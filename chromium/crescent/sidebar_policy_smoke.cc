@@ -42,6 +42,7 @@
 #include "crescent/sidebar_keys.h"
 #include "crescent/space_create_policy.h"
 #include "crescent/space_delete_policy.h"
+#include "crescent/hub_presence_read.h"
 #include "crescent/sync_status_policy.h"
 #include "crescent/split_row_policy.h"
 #include "crescent/sidebar_outline.h"
@@ -5657,10 +5658,12 @@ void SyncStatusPolicy() {
     return f;
   };
   const auto none = [](SyncStatusFacts&) {};
-  // Sync that was never set up on this Mac shows nothing; the Hub Mac and a paused connection show even with no phase.
+  // Sync that was never set up on this Mac shows nothing; a paused connection shows even with no phase. The Mac that is the Hub shows the Hub indicator, never a sync status, whatever its own sync phase
+  // says (hub_chip_smoke has the whole table).
   CHECK(SyncStatusOf(SyncStatusFacts{}).kind == SyncStatusKind::kHidden && SyncStatusOf(SyncStatusFacts{}).word.empty());
   CHECK(SyncStatusOf(facts(SyncStatusPhase::kOff, none)).kind == SyncStatusKind::kHidden);
-  CHECK(SyncStatusOf(facts(SyncStatusPhase::kOff, [](SyncStatusFacts& f) { f.hub_mac = true; })).word == u"Synced");
+  CHECK(SyncStatusOf(facts(SyncStatusPhase::kOff, [](SyncStatusFacts& f) { f.hub_mac = true; f.hub_service = HubService::kOn; f.hub_devices = 3; })).word == u"Hub · 3 devices");
+  CHECK(SyncStatusOf(facts(SyncStatusPhase::kUpToDate, [](SyncStatusFacts& f) { f.hub_service = HubService::kOn; })).kind == SyncStatusKind::kHub);
   CHECK(SyncStatusOf(facts(SyncStatusPhase::kOff, [](SyncStatusFacts& f) { f.paused = true; })).word == u"Paused");
   CHECK(SyncStatusOf(facts(SyncStatusPhase::kUpToDate, [](SyncStatusFacts& f) { f.paused = true; })).kind == SyncStatusKind::kPaused);
   // A joined Mac: the words follow MacSync's phase.
@@ -5708,6 +5711,30 @@ void SyncStatusPolicy() {
     CHECK(SyncStatusOf(moved).word == u"Not syncing");
   }
   std::cout << "SYNC_STATUS_PASS\n";
+}
+
+// The Hub's "devices" answer as the Hub indicator reads it (crescent/hub_presence_read.h): the shape DesktopHub::Call("devices") makes (keys in the canonical order, "seen" a millisecond clock beyond 32 bits).
+// What is done with it (how many count as connected) is in hub_chip_smoke.
+void HubPresenceRead() {
+  using namespace crescent::hub_presence;
+  const auto answer = ReadDevices(R"({"devices":[{"acked":12,"device":"hub","role":"member","seen":1800000000123},{"acked":12,"device":"phone","role":"member","seen":1800000010000},)"
+                                  R"({"acked":0,"device":"kit","role":"recovery","seen":0}],"head":12,"ok":true,"self":"hub"})");
+  CHECK(answer && answer->self == "hub" && answer->devices.size() == 3);
+  CHECK(answer->devices[0].id == "hub" && answer->devices[0].seen_ms == 1800000000123);
+  CHECK(answer->devices[1].id == "phone" && answer->devices[1].role == "member" && answer->devices[1].seen_ms == 1800000010000);
+  CHECK(answer->devices[2].role == "recovery" && answer->devices[2].seen_ms == 0);
+  // The Hub's own device and the Recovery Kit's key are no one's connection; the phone is, for half a minute after its last call.
+  CHECK(ConnectedNow(*answer, 1800000020000) == 1);
+  CHECK(ConnectedNow(*answer, 1800000040000) == 1);
+  CHECK(ConnectedNow(*answer, 1800000040001) == 0);
+  const auto empty = ReadDevices(R"({"devices":[],"head":0,"ok":true,"self":"hub"})");
+  CHECK(empty && empty->devices.empty() && ConnectedNow(*empty, 1800000000000) == 0);
+  // What is not an answer is not read as "no devices": the caller keeps the number it had.
+  for (const char* other : {"", "[]", "{}", R"({"ok":false,"error":"NOT_READY"})", R"({"error":"NOT_RUNNING","ok":false})", R"({"ok":true,"self":"hub"})", R"({"ok":true,"devices":[]})",
+                            R"({"ok":true,"self":"hub","devices":[{"device":"a","role":"member"}]})", R"({"ok":true,"self":"hub","devices":[7]})"}) {
+    CHECK(!ReadDevices(other));
+  }
+  std::cout << "HUB_PRESENCE_READ_PASS\n";
 }
 
 // A Profile with no Space has no icon in the bottom row; a draft is never a destination and a draft with no panel is an orphan (crescent/space_create_policy.h).
@@ -6893,6 +6920,7 @@ int main() {
   ProfileRowAndDraftPolicy();
   SpaceDeletePolicy();
   SyncStatusPolicy();
+  HubPresenceRead();
   SplitRowTextPolicy();
   DownloadIndicator();
   DownloadWarningMarks();

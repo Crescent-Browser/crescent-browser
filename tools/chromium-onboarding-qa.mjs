@@ -4,20 +4,32 @@
 // Launches the built browser with a fresh synthetic Profile and a synthetic
 // source root (fake Arc, Chrome and Brave data folders built from fixtures/import,
 // passed with --crescent-import-source-root so the real home is never
-// consulted).
+// consulted), and a fixture accounts service on 127.0.0.1
+// (tools/welcome-fake-accounts.mjs, passed with --crescent-accounts-origin) with one
+// synthetic account that has no library yet.
 // This suite exercises the directly opened welcome and guide pages. The
 // standalone launch gate and first browser window are checked by
 // chromium-standalone-onboarding-qa.mjs.
+//
+// The way through Welcome (2026-12-18): page 1 only signs in (no way on without an
+// account); page 2 is "How will you use Crescent?" ("Just this Mac" is one click, "On
+// several devices" opens the slider and the plan cards that fit it, side by side); then
+// Import (found browsers can be chosen; there is no checklist page between), Appearance,
+// Favorites and Privacy, whose first switch is "Make Crescent your default browser" (on until
+// turned off) and whose button is Finish: it plays "You’re all set." and then the window closes
+// (a tab, here, goes on to Getting Started).
 //
 // Accessibility is forced on (--force-renderer-accessibility) so Blink's
 // WebUI accessibility DCHECKs (e.g. names on generic containers) fire here as
 // they would for VoiceOver users of a DCHECK build.
 //
 // Safety: macOS system notifications are disabled for the run
-// (--disable-features=SystemNotifications), the default-browser control is
-// only read (never set), and no real browser data is consulted.
+// (--disable-features=SystemNotifications), the default-browser switch is turned off before
+// Finish (Finish would otherwise ask macOS to change the default browser, with its own
+// confirmation), and no real browser data is consulted.
 //
 // Usage: node tools/chromium-onboarding-qa.mjs [browser-binary] [--out <dir>]
+import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {mkdtemp, mkdir, readFile, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
@@ -25,6 +37,8 @@ import {join, resolve, dirname} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {connectCDP} from './chromium-cdp-client.mjs';
 import {findTestBrowser} from './chromium-test-process.mjs';
+import {FAKE_ACCOUNT, startFakeAccounts} from './welcome-fake-accounts.mjs';
+import * as pageTwoChecks from './welcome-page-two-checks.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const argv = process.argv.slice(2);
@@ -65,11 +79,15 @@ const chromeProfiles = await syntheticSource('Chrome', 'Google/Chrome');
 const braveProfiles = await syntheticSource('Brave', 'BraveSoftware/Brave-Browser', 'chrome');
 await mkdir(userData, {recursive: true});
 
+// The account service of this run: one synthetic account, no library yet. Nothing here listens beyond 127.0.0.1, and it is closed at the end.
+const accounts = await startFakeAccounts({providers: ['apple', 'google', 'microsoft']});
+
 let browserLog = '';
-function launch({importFeature = true, dataDir = userData} = {}) {
+// reducedMotion: the "all set" moment is 1 s with no confetti (the default here); without it, 1.5 s with confetti.
+function launch({importFeature = true, dataDir = userData, reducedMotion = true} = {}) {
   const child = spawn(app, [
-    '--headless=new', '--no-first-run', '--disable-gpu', '--use-mock-keychain', '--force-prefers-reduced-motion',
-    '--force-renderer-accessibility',
+    '--headless=new', '--no-first-run', '--disable-gpu', '--use-mock-keychain', ...(reducedMotion ? ['--force-prefers-reduced-motion'] : []),
+    '--force-renderer-accessibility', `--crescent-accounts-origin=${accounts.origin}`,
     // Page-level test: Welcome is driven from a tab. The app moves such a tab to the setup window; this switch turns that guard off (see chromium-standalone-onboarding-qa.mjs for the guard).
     '--crescent-allow-welcome-tab',
     // The import sheet is on by default, so "import off" turns it off explicitly.
@@ -171,44 +189,96 @@ try {
   check('network fetches blocked by CSP', await evaluate(`fetch('https://example.com').then(() => false, () => true)`));
   check('bundled Geist font is loaded', await evaluate(`document.fonts.ready.then(() => document.fonts.check('16px Geist'))`));
   check('step 1 shown and labelled', (await step()) === 1 && await evaluate(`document.getElementById('steps').getAttribute('aria-valuetext') === 'Account' && document.activeElement.id === 'title-1'`));
+  // Page 1 only signs in: there is no way on without an account (no "Use without multi-device sync", no notice about Arc or Dia, no import card).
+  const pageOne = await evaluate(`(() => {
+    const first = document.querySelector('.step[data-step="1"]');
+    return {
+      gone: ['setup-continue', 'setup-continue-hint', 'source-notice', 'source-notice-title', 'setup-other'].filter(id => document.getElementById(id)),
+      wayOn: [...first.querySelectorAll('button, a')].map(b => b.textContent.trim()).filter(t => /without|just this mac|skip|start fresh/i.test(t)),
+      anyAction: first.querySelectorAll('[data-action="browse-local"], [data-action="skip-import"], #sources').length,
+      words: /Arc or Dia|Coming from Arc|multi-device sync/.test(document.body.innerText + first.textContent),
+    };
+  })()`);
+  check('page 1 has no local-only exit, no Arc/Dia notice and no import card', pageOne.gone.length === 0 && pageOne.wayOn.length === 0 && pageOne.anyAction === 0 && !pageOne.words, pageOne);
   if (process.platform === 'darwin') {
     await evaluate(`cr.webUIListenerCallback('social-providers-changed', ['apple', 'google', 'microsoft'])`);
-    check('initial screen offers three social sign-in options and local browsing', await waitFor(`
-      !document.getElementById('setup-social').hidden && !document.getElementById('setup-continue').hidden &&
+    check('initial screen offers three social sign-in options and nothing that skips the account', await waitFor(`
+      !document.getElementById('setup-social').hidden && !document.getElementById('setup-continue') &&
       [...document.querySelectorAll('[data-social-provider]')].map(button => button.dataset.socialProvider).join(',') === 'apple,google,microsoft'`));
     await evaluate("document.getElementById('setup-open-email').click()");
   }
-  check('account screen offers direct email sign-in and local browsing', await waitFor(`
-    !document.getElementById('setup-email').hidden && !document.getElementById('setup-continue').hidden &&
+  check('account screen offers direct email sign-in and nothing that skips the account', await waitFor(`
+    !document.getElementById('setup-email').hidden && !document.getElementById('setup-continue') &&
     document.getElementById('setup-email').method === 'dialog' &&
     document.getElementById('setup-email-address').type === 'email' &&
     document.getElementById('setup-password').type === 'password' &&
     document.getElementById('setup-signin').textContent === 'Sign in'`));
-  check('detects Arc on the account screen', await waitFor(`
-    !document.getElementById('source-notice').hidden && document.getElementById('source-notice-title').textContent.includes('Arc')`));
+  // Detected browsers are not announced on this page (the old "Coming from Arc" notice): Import is its own step, after the sync choice.
+  await sleep(600);
+  check('page 1 never mentions the detected Arc, even after the sources were looked at', await evaluate(`!document.getElementById('source-notice') && !/Arc/.test(document.querySelector('.step[data-step="1"]').innerText)`));
   await shoot('step-1-welcome-spectrum');
 
-  // 2. Local browsing can import from synthetic data.
-  await click('#setup-continue');
-  // The checklist is the one place for the default browser, notifications and open at login, on every way on.
-  check('Use without multi-device sync reaches the checklist', await waitFor(`window.crescentWelcome.step === 16 && window.crescentWelcome.checklist.kind === 'local'`));
-  check('the local checklist has the default browser (first) and notifications only',
-        await evaluate(`[...document.querySelectorAll('#checklist [data-row]')].map(r => r.dataset.row).join() === 'defaultBrowser,notifications'`));
-  check('default-browser state comes from shell integration', await waitFor(
-    `['Default', 'Not default'].includes(document.querySelector('[data-row=defaultBrowser] .pill')?.textContent)`));
-  await shoot('step-16-checklist-local');
-  await click('[data-check="toggleNotifications"]');
-  check('notifications opt-in recorded', await waitFor(`window.crescentWelcome.server.notifications.optedIn === true`));
-  const notifications = (await server()).notifications;
-  check('notification default is ask; macOS prompt not triggered with SystemNotifications disabled',
-        notifications.default === 'ask' && notifications.system === false, notifications);
-  await click('#check-continue');
-  check('Continue on the checklist advances to import', await waitFor(`window.crescentWelcome.step === 2`));
+  // 1b. Signing in is the only way on. The email form goes to the fixture accounts service; its answer ("no library yet") leads to page 2.
+  const pointer = (x, y) => cdp.send('Input.dispatchMouseEvent', {type: 'mouseMoved', x, y});
+  await evaluate(`(() => {
+    document.getElementById('setup-email-address').value = ${JSON.stringify(FAKE_ACCOUNT.email)};
+    document.getElementById('setup-password').value = ${JSON.stringify(FAKE_ACCOUNT.password)};
+    document.getElementById('setup-email').requestSubmit();
+  })()`);
+  check('signing in with the email form leads to page 2, "How will you use Crescent?"', await waitFor(`window.crescentWelcome.step === 9 && document.getElementById('title-9').textContent === 'How will you use Crescent?'`));
+  check('the account service was asked who this is and what library it has, and nothing was claimed', accounts.signIns === 1 && accounts.hubActions.includes('lookup') &&
+        accounts.hubActions.every(a => a === 'lookup'), {signIns: accounts.signIns, hubActions: accounts.hubActions});
+  check('focus is on page 2’s heading', await evaluate(`document.activeElement.id === 'title-9'`));
+  check('page 2 is ready: both ways enabled for an account with no library', await waitFor(`!document.getElementById('use-local').disabled && !document.getElementById('use-devices').disabled`));
+  await shoot('step-9-how-will-you-use-crescent');
+
+  // 1c. Page 2, in a real renderer: the two ways, the slider, the plan cards and the picture (tools/welcome-page-two-checks.mjs).
+  const adapter = {
+    assert, pause: sleep,
+    page: expression => evaluate(expression),
+    click: selector => click(selector),
+    until: async (read, label) => { for (let i = 0; i < 150; i++) { if (await read()) return true; await sleep(100); } throw new Error(label); },
+    key: async name => {
+      const codes = {Home: 36, End: 35, ArrowLeft: 37, ArrowRight: 39};
+      const base = {key: name, code: name, windowsVirtualKeyCode: codes[name], nativeVirtualKeyCode: codes[name]};
+      await cdp.send('Input.dispatchKeyEvent', {type: 'rawKeyDown', ...base});
+      await cdp.send('Input.dispatchKeyEvent', {type: 'keyUp', ...base});
+    },
+    mouse: (x, y) => pointer(x, y),
+    shot: name => shoot(name),
+  };
+  for (const [name, run] of pageTwoChecks.PAGE_TWO_CHECKS) {
+    let failure;
+    try { await run(adapter); } catch (error) { failure = error; }
+    check(`page 2 · ${name}`, !failure, failure && String(failure.message || failure).slice(0, 600));
+  }
+  check('four page 2 check groups ran', pageTwoChecks.PAGE_TWO_CHECKS.length === 4);
+  // Leave the slider as a person would who then changes their mind: "Just this Mac" is one click.
+  await evaluate(`document.getElementById('use-devices').getAttribute('aria-expanded') === 'true' && document.getElementById('use-devices').click()`);
+  await shoot('step-9-several-devices');
+
+  // 2. "Just this Mac" is one click: this Mac is recorded as local-only and Import is on the screen, with no page between (the default browser is Privacy's first switch now; notifications are
+  // left at Chromium's own default and not asked about in Welcome).
+  await click('#use-local');
+  check('Just this Mac reaches Import in one click', await waitFor(`window.crescentWelcome.step === 2`));
+  check('no default-browser, notifications or Local Network row is left in Welcome', await evaluate(`!document.querySelector('#checklist [data-row="defaultBrowser"], #checklist [data-row="notifications"], #checklist [data-row="localNetwork"], [data-check="toggleNotifications"]')`));
   check('sources rendered (the five main ones plus detected Brave)', await waitFor(`document.querySelectorAll('#sources [data-source]').length === 6`));
-  const sources = await evaluate(`[...document.querySelectorAll('#sources [data-source]')].map(b => ({id: b.dataset.source, checked: b.getAttribute('aria-checked') === 'true', badge: !!b.querySelector('.badge'), label: b.getAttribute('aria-label')}))`);
+  check('Import follows the sync choice and is titled “Bring your browser with you.”', await evaluate(`document.getElementById('title-2').textContent === 'Bring your browser with you.'`));
+  const sources = await evaluate(`[...document.querySelectorAll('#sources [data-source]')].map(b => ({id: b.dataset.source, checked: b.getAttribute('aria-checked') === 'true', found: b.dataset.found === 'true',
+    disabled: b.disabled, badge: b.querySelector('.badge-missing')?.textContent ?? '', label: b.getAttribute('aria-label')}))`);
   result.sources = sources;
-  check('found on this computer only for detected Arc, Chrome and Brave', sources.filter(s => s.badge).map(s => s.id).join() === 'arc,chrome,brave', sources);
+  // The browsers found on this Mac can be chosen and come first; the others are greyed out as “Not on this Mac”.
+  check('found on this computer only for detected Arc, Chrome and Brave, and listed first', sources.filter(s => s.found).map(s => s.id).join() === 'arc,chrome,brave' &&
+        sources.slice(0, 3).every(s => s.found && !s.disabled && !s.badge && /, found on this Mac$/.test(s.label)), sources);
+  check('the browsers that are not here are disabled and say “Not on this Mac”', sources.slice(3).length === 3 &&
+        sources.slice(3).every(s => !s.found && s.disabled && s.badge === 'Not on this Mac' && !s.checked && /, not on this Mac$/.test(s.label)), sources);
   check('detected sources preselected', sources.filter(s => s.checked).map(s => s.id).join() === 'arc,chrome,brave');
+  check('Import says how many browsers it found', await evaluate(`document.getElementById('sources-status').textContent`) === 'Found 3 browsers on this Mac. Review import brings them over; Start fresh skips this.');
+  check('a browser that is not on this Mac cannot be focused or toggled', await evaluate(`(() => {
+    const tile = document.querySelector('#sources [data-source="zen"]');
+    tile.focus(); tile.click();
+    return document.activeElement !== tile && tile.getAttribute('aria-checked') === 'false' && window.crescentWelcome.selected.join() === 'arc,chrome,brave';
+  })()`));
   await click('#sources [data-source="arc"]');
   await click('#sources [data-source="arc"]');
   check('selection keeps list order after re-selecting', (await evaluate('window.crescentWelcome.selected')).join() === 'arc,chrome,brave');
@@ -227,7 +297,7 @@ try {
         previewNames('brave') === [...braveProfiles].sort().join('|'), result.previews);
   const reviewText = await evaluate(`document.getElementById('review').innerText`);
   check('review shows what each source brings and leaves behind',
-        /other split views become folders/.test(reviewText) && /Bookmarks/i.test(reviewText), reviewText.slice(0, 1500));
+        /pinned split view of two pages stays a split view/.test(reviewText) && /Bookmarks/i.test(reviewText), reviewText.slice(0, 1500));
   check('review button counts Profiles', /^Import \d+ Profiles?$/.test(await evaluate(`document.getElementById('start-import').textContent`)));
   // Confirmed once, here: every previewed Profile has its own box, ticked; unticking one is counted at once.
   const totalProfiles = previews.reduce((sum, p) => sum + (p.profiles || []).length, 0);
@@ -337,20 +407,51 @@ try {
   await click('#cookies');
   check('third-party cookie blocking on', await waitFor(`window.crescentWelcome.server.thirdPartyCookiesBlocked === true`));
   check('privacy no longer carries notifications', await evaluate(`!document.getElementById('notifications')`));
+  // "Make Crescent your default browser" is Privacy's first switch, on until turned off, where this build can offer it. It is turned off here: Finish would ask macOS to change the default browser.
+  const defaultRow = await evaluate(`(() => {
+    const row = document.getElementById('default-rule');
+    return {shown: !!row && !row.closest('[hidden]') && !!row.getClientRects().length, first: document.querySelector('.step[data-step="7"] .rules').firstElementChild === row,
+      on: document.getElementById('default-browser').getAttribute('aria-checked') === 'true', label: document.getElementById('default-label').firstChild.textContent};
+  })()`);
+  check('Privacy’s default-browser row is first and says “Make Crescent your default browser”', defaultRow.first && defaultRow.label === 'Make Crescent your default browser', defaultRow);
+  if (defaultRow.shown) {
+    check('the default-browser switch is on to begin with', defaultRow.on, defaultRow);
+    if (!(await evaluate(`document.getElementById('default-browser').disabled`))) {
+      await click('#default-browser');
+      check('the default-browser switch can be turned off (so this run never asks macOS)', await evaluate(`document.getElementById('default-browser').getAttribute('aria-checked') === 'false'`));
+    }
+  }
   await shoot('step-7-privacy');
 
+  // Privacy is the last real step: its button is Finish. There is no "Settle in on this Mac" page, no Get started and no Dock tip after it.
+  check('Privacy ends setup: its button is Finish and no page follows it', await evaluate(`(() => {
+    const primary = document.querySelector('.step[data-step="7"] [data-primary]');
+    return primary.dataset.action === 'finish' && primary.textContent.replace(/\\s+/g, ' ').trim().startsWith('Finish') &&
+      !document.querySelector('.step[data-step="8"]') && !document.getElementById('summary-next') && !document.getElementById('dock-help') &&
+      !/Settle in on this Mac|Get started/.test(document.body.textContent) && document.getElementById('all-set').hidden;
+  })()`));
+  check('Mac settings no longer carry open at login', await evaluate(`!document.getElementById('open-at-login')`));
+  // Finish (Enter on the page) plays "You’re all set." over the window; with reduced motion (this launch) it has no confetti and stays about a second. Then the window is asked to
+  // close (a tab here: it goes on to Getting Started instead).
   await key('Enter', 'Enter');
-  check('Mac settings follow privacy', await waitFor(`window.crescentWelcome.step === 8`));
-  check('Mac settings no longer carry the default browser or open at login', await evaluate(`!document.getElementById('default-browser') && !document.getElementById('open-at-login')`));
-  check('finish says the Welcome guide is next', await evaluate(`!document.getElementById('summary-next').hidden`));
-  await shoot('step-8-mac-settings');
-  await click('.step[data-step="8"] [data-primary]');
+  let allSet = null;
+  for (let i = 0; i < 40 && !allSet; i++) {
+    allSet = await evaluate(`(() => {
+      const o = document.getElementById('all-set');
+      return o && !o.hidden ? {title: document.getElementById('all-set-title').textContent, motion: o.dataset.motion, confetti: document.getElementById('all-set-confetti').children.length,
+        inert: document.getElementById('frame').inert, focus: document.activeElement.id, mark: (document.getElementById('all-set-mark').getAttribute('src') || '').slice(0, 15), visible: !!o.getClientRects().length} : null;
+    })()`).catch(() => null);
+    if (!allSet) await sleep(25);
+  }
+  check('Finish shows “You’re all set.” over the window, with reduced motion and no confetti', !!allSet && allSet.title === 'You’re all set.' && allSet.motion === 'reduced' &&
+        allSet.confetti === 0 && allSet.visible && allSet.inert && allSet.focus === 'all-set-title' && allSet.mark === 'data:image/png;', allSet);
+  await shoot('step-7-all-set');
   let finished = false;
   for (let i = 0; i < 40 && !finished; i++) {
     await sleep(250);
     finished = (await listTargets(port)).some(t => t.id === target.id && /^chrome:\/\/crescent-welcome\/guide/.test(t.url));
   }
-  check('Get started opens the guide', finished);
+  check('after the moment the window is done: this tab goes on to the guide (a Welcome window would close)', finished);
 
   check('guide includes the tour, Spaces, pins, shortcuts and sync', await waitFor(`
     ['film', 'spaces', 'pin', 'keys', 'sync'].every(id => document.getElementById(id))`));
@@ -379,7 +480,6 @@ try {
     'crescent.theme.id': get(prefs, 'crescent.theme.id'),
     'crescent.theme.options.afterglow': get(prefs, 'crescent.theme.options.afterglow'),
     'crescent.onboarding.completed': get(prefs, 'crescent.onboarding.completed'),
-    'crescent.onboarding.notifications': get(prefs, 'crescent.onboarding.notifications'),
     'profile.cookie_controls_mode': get(prefs, 'profile.cookie_controls_mode'),
     'vertical_tabs.enabled': get(prefs, 'vertical_tabs.enabled'),
     notificationsDefault: get(prefs, 'profile.default_content_setting_values.notifications'),
@@ -389,7 +489,6 @@ try {
   check('pref crescent.theme.id = prism (last choice)', [undefined, 'prism'].includes(result.prefs['crescent.theme.id']), result.prefs['crescent.theme.id']);
   check('Pixel palette persisted', prefs.crescent?.theme?.options?.eclipse?.preset === 'pixel');
   check('pref crescent.onboarding.completed = true', result.prefs['crescent.onboarding.completed'] === true);
-  check('pref crescent.onboarding.notifications = true', result.prefs['crescent.onboarding.notifications'] === true);
   check('pref profile.cookie_controls_mode = 1 (block third-party)', result.prefs['profile.cookie_controls_mode'] === 1);
   check('pref vertical_tabs.enabled restored (true or default)', result.prefs['vertical_tabs.enabled'] !== false);
   // Ask is Chromium's registered default, so the stored value is cleared
@@ -436,11 +535,17 @@ try {
       lookStep = (await look.send('Runtime.evaluate', {expression: 'window.crescentWelcome?.step', returnByValue: true})).result.value;
     }
     check('chrome://crescent-welcome/#look opens the Look step', lookStep === 5, lookStep);
-    await look.send('Runtime.evaluate', {expression: 'window.crescentWelcome.show(8)', returnByValue: true});
-    const nextHidden = (await look.send('Runtime.evaluate', {expression: `document.getElementById('summary-next').hidden`, returnByValue: true})).result.value;
-    check('Ready: a completed Profile isn\'t told Getting Started opens next', nextHidden === true, nextHidden);
-    const kept = (await look.send('Runtime.evaluate', {expression: 'window.crescentWelcome?.theme', returnByValue: true})).result.value;
+    const lookEval = async expression => (await look.send('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true})).result.value;
+    // The look-only window (Settings › Appearance › Customize) has Done, no Back, and no celebration: it is not setup finishing.
+    check('the look-only page has Done and no Back', await lookEval(`(() => {
+      const step = document.querySelector('.step[data-step="5"]');
+      return step.querySelector('[data-primary]').textContent.trim() === 'Done' && step.querySelector('[data-action="back"]').hidden;
+    })()`));
+    const kept = await lookEval('window.crescentWelcome?.theme');
     check('a completed Profile keeps its theme (no import preselection)', kept === 'prism', kept);
+    await lookEval(`document.querySelector('.step[data-step="5"] [data-primary]').click()`);
+    await sleep(150);
+    check('Done plays no “all set” moment', await lookEval(`document.getElementById('all-set') ? document.getElementById('all-set').hidden : true`).catch(() => true));
     look.close();
   }
   await quit(port2, child);
@@ -449,7 +554,8 @@ try {
   // import is unavailable (no fake source list) and Enter skips to step 5.
   const plainData = join(scratch, 'user-data-no-import');
   await mkdir(plainData, {recursive: true});
-  child = launch({importFeature: false, dataDir: plainData});
+  // (Motion is left on in this launch: the all-set moment has its confetti.)
+  child = launch({importFeature: false, dataDir: plainData, reducedMotion: false});
   const port3 = await debuggerPort(plainData);
   await openWelcome(port3);
   let plain = [];
@@ -466,6 +572,20 @@ try {
     await ev(`document.querySelector('.step[data-step="2"] [data-primary]').click()`);
     await sleep(300);
     check('import off: Continue goes straight to step 5', (await ev('window.crescentWelcome.step')) === 5);
+    // Finish with motion allowed: “You’re all set.” with its confetti and the mark, about a second and a half, then the page is done.
+    await ev(`window.crescentWelcome.show(7)`);
+    await sleep(300);
+    // A QA run never asks macOS to change the default browser: Privacy's first switch goes off before every Finish.
+    if (!(await ev(`(() => { const b = document.getElementById('default-browser'); if (b && !b.disabled && b.getAttribute('aria-checked') === 'true') b.click(); return !b || b.disabled || b.getAttribute('aria-checked') !== 'true'; })()`))) throw new Error('The default-browser switch could not be turned off before Finish');
+    await ev(`document.querySelector('.step[data-step="7"] [data-primary]').click()`);
+    let moment = null;
+    for (let i = 0; i < 40 && !moment; i++) {
+      moment = await ev(`(() => { const o = document.getElementById('all-set'); return o && !o.hidden ? {motion: o.dataset.motion, confetti: document.getElementById('all-set-confetti').children.length,
+        title: document.getElementById('all-set-title').textContent, mark: (document.getElementById('all-set-mark').getAttribute('src') || '').slice(0, 15)} : null; })()`).catch(() => null);
+      if (!moment) await sleep(25);
+    }
+    check('Finish with motion allowed shows “You’re all set.” with confetti and the mark', !!moment && moment.motion === 'full' && moment.confetti >= 20 &&
+          moment.title === 'You’re all set.' && moment.mark === 'data:image/png;', moment);
     p3.close();
   }
   await quit(port3, child);
@@ -475,6 +595,7 @@ try {
   try { process.kill(-child.pid, 'SIGTERM'); } catch {}
 } finally {
   await sleep(500);
+  await accounts.close();
   if (!process.env.CRESCENT_QA_KEEP) await rm(scratch, {recursive: true, force: true}).catch(() => {});
   else console.error('kept', scratch);
 }

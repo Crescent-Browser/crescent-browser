@@ -209,6 +209,11 @@ button:disabled { cursor: default; opacity: .55; }
 .src .logo-brand { background: none; }
 .src .logo-brand img { width: 100%; height: 100%; object-fit: contain; border-radius: 7px; }
 .badge { color: #b9e4d1; font-size: 10px; }
+/* Every known browser is one tile with its icon; only the ones found on this Mac can be chosen. The others stay in the list, greyed out and out of the tab order, with "Not on this Mac". */
+.source-tile:disabled { opacity: .5; cursor: default; filter: grayscale(1); background: transparent; border-style: dashed; }
+.source-tile:disabled .logo { filter: grayscale(1); }
+.badge-missing { color: var(--muted); font-size: 11px; }
+#sources-status { margin: 0; }
 /* Hovering or focusing a browser option takes on that browser's own colour; the right half previews it (welcome.js showImportPreview). */
 .sources .optcard {
   --brand: var(--accent);
@@ -340,8 +345,10 @@ button:disabled { cursor: default; opacity: .55; }
 .toggle[aria-checked="true"] { background: var(--accent); color: var(--panel); }
 .toggle[aria-checked="true"]::after { transform: translateX(18px); background: var(--panel); }
 
-.hub-choices { display: grid; gap: 8px; }
-.hub-choice {
+/* Step 9: how will you use Crescent? Two ways; "On several devices" opens a slider and the plans that fit it. */
+.use-choices, .hub-resume { display: grid; gap: 8px; }
+.use-choice, .hub-choice {
+  width: 100%;
   flex-direction: column;
   align-items: flex-start;
   gap: 3px;
@@ -349,46 +356,63 @@ button:disabled { cursor: default; opacity: .55; }
   text-align: left;
   font-size: 14px;
 }
-.hub-choice .muted { font-size: 12px; font-weight: 400; }
-.hub-choice { width: 100%; }
-.hub-title { display: flex; align-items: center; gap: 8px; }
-.hub-line { font-size: 12px; font-weight: 500; color: var(--ink); opacity: .86; }
-.hub-tag {
-  padding: 1px 7px;
-  border-radius: 99px;
-  font-size: 10px;
-  font-weight: 650;
-  letter-spacing: .04em;
-  text-transform: uppercase;
+.use-choice .muted, .hub-choice .muted { font-size: 12px; font-weight: 400; }
+.use-title { font-weight: 650; }
+.use-choice[aria-expanded="true"] { border-color: var(--accent); background: var(--selected); }
+.hub-title { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.devices-panel { display: grid; gap: 10px; padding: 10px; border: 1px solid color-mix(in srgb, var(--accent) 38%, var(--line)); border-radius: 12px; background: color-mix(in srgb, var(--surface) 55%, transparent); }
+.devices-slider { display: grid; gap: 6px; }
+.devices-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; font-size: 13px; font-weight: 650; }
+.devices-head output { color: var(--accent); font-weight: 650; }
+.devices-slider input[type="range"] { width: 100%; margin: 0; accent-color: var(--accent); cursor: pointer; }
+.devices-scale { display: flex; justify-content: space-between; color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
+/* Tall cards side by side, like a pricing table: three columns, each card in its own (a card that does not fit leaves its column empty at the end of the row).
+   The row keeps one height as the slider moves (holdPlanAreaHeight keeps the tallest so far) and is never a scroll anchor, so the page stays still under the pointer. */
+.plan-area { overflow-anchor: none; }
+.plan-cards { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; align-items: stretch; overflow-anchor: none; }
+.plan-card {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  box-sizing: border-box;
+  padding: 10px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface);
 }
-.hub-tag-free { background: #1f3b2d; color: #8fe0b0; }
-.hub-tag-paid { background: color-mix(in srgb, var(--accent) 22%, var(--surface)); color: var(--accent); }
-.hub-tag-soon { background: var(--background); color: var(--muted); border: 1px solid var(--line); letter-spacing: .02em; text-transform: none; font-weight: 600; }
-:root[data-mode="mono"] .hub-tag-free { background: var(--selected); color: var(--ink); }
-.hub-title { flex-wrap: wrap; }
-.hub-choice[aria-expanded="true"] { border-color: var(--accent); background: var(--selected); }
-.hub-cloud { border-color: color-mix(in srgb, var(--accent) 38%, var(--line)); }
-#hub-cloud-preview { display: block; }
-/* The chosen Crescent Cloud card is the pay button: its own line is a primary-styled call to action. */
-.hub-cta {
-  align-self: stretch;
-  margin-top: 6px;
-  padding: 7px 12px;
-  border-radius: 8px;
-  text-align: center;
-  font-size: 13px;
-  font-weight: 650;
-}
-.hub-cta[data-state="go"] { background: var(--button); color: #281e32; }
-.hub-cta[data-state="idle"] { background: var(--background); color: var(--muted); border: 1px dashed var(--line); font-weight: 550; }
-.hub-cta[data-state="soon"] { background: var(--background); color: var(--muted); border: 1px solid var(--line); opacity: .8; }
-.hub-cloud:is(:hover, :focus-visible) .hub-cta[data-state="go"] { filter: brightness(1.06); }
-.hub-cloud-note { font-size: 12px; font-weight: 400; color: var(--muted); }
+.plan-card:is(:hover, :focus-within) { border-color: color-mix(in srgb, var(--accent) 60%, var(--line)); }
+.plan-card-name { margin: 2px 0 0; font: 650 13px/1.25 Geist, sans-serif; }
+.plan-card-line { margin: 0; font-size: 12px; font-weight: 550; }
+.plan-card-line .nowrap { white-space: nowrap; }
+.plan-card-price { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 6px; margin: 0; font-size: 12px; }
+.plan-card-now { font: 400 18px/1.1 Georgia, 'Times New Roman', serif; letter-spacing: -.02em; }
+.plan-card-was { color: var(--muted); }
+.plan-card-was:empty, .plan-card-offer:empty { display: none; }
+.plan-card-per { color: var(--muted); }
+.plan-card-offer { color: #f0d38a; font-size: 10.5px; font-weight: 650; letter-spacing: .02em; }
+.plan-card-text, .plan-card-note { margin: 0; font-size: 11.5px; line-height: 1.4; }
+/* Recovery Kit step: where the file went, with a link that shows it. */
+.kit-saved { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 0; color: var(--ink); }
+.link-button { padding: 0; border: 0; background: none; color: var(--accent); font: inherit; text-decoration: underline; cursor: pointer; }
+.link-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 3px; }
+.plan-go { width: 100%; min-height: 30px; padding: 5px 8px; font-size: 12px; white-space: normal; line-height: 1.2; }
+/* Takes the room left in a card, so that every card's button sits on the row's bottom line. */
+.plan-card-spacer { flex: 1 0 6px; }
+.plan-card[data-plan-card="free"] .plan-go { background: var(--button); border-color: transparent; color: #281e32; }
+#plan-limit { margin: 8px 0 0; }
+/* The icon beside a choice's name: a line drawing in the text's colour. */
+.choice-icon { display: inline-block; flex: none; width: 18px; height: 18px; background: currentColor; -webkit-mask: var(--icon) center / contain no-repeat; mask: var(--icon) center / contain no-repeat; }
+.use-title { display: inline-flex; align-items: center; gap: 8px; }
+.plan-card .choice-icon { width: 20px; height: 20px; color: var(--accent); }
+.choice-icon[data-icon="laptop"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='5' width='16' height='11' rx='1.5'/%3E%3Cpath d='M2 19h20'/%3E%3C/svg%3E"); }
+.choice-icon[data-icon="devices"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='2' y='5' width='13' height='9' rx='1.5'/%3E%3Cpath d='M1 17h13'/%3E%3Crect x='17' y='8' width='6' height='12' rx='1.5'/%3E%3Cpath d='M19.5 17.5h1'/%3E%3C/svg%3E"); }
+.choice-icon[data-icon="hub"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Crect x='4' y='4' width='16' height='10' rx='1.5'/%3E%3Cpath d='M2 17h20'/%3E%3Ccircle cx='12' cy='9' r='1.6'/%3E%3Cpath d='M8.5 6.5a5 5 0 0 0 0 5M15.5 6.5a5 5 0 0 1 0 5'/%3E%3C/svg%3E"); }
+.choice-icon[data-icon="cloud"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 18h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.1 4.5 4.5 0 0 0 7 18z'/%3E%3C/svg%3E"); }
+.choice-icon[data-icon="cloud-plus"] { --icon: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.7' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M7 18h10.5a4 4 0 0 0 .6-7.95A6 6 0 0 0 6.6 9.1 4.5 4.5 0 0 0 7 18z'/%3E%3Cpath d='M12 10.5v5M9.5 13h5'/%3E%3C/svg%3E"); }
 
-/* The plans over the cloud picture on the right half: the picture stays, dimmed and softened behind a frosted card. */
+/* The plans over the cloud picture on the right half (checkout only): the picture stays, dimmed and softened behind a frosted card. The caption would peek out under the plans, so it hides while they show. */
 .right[data-pricing] .sync-tour { pointer-events: none; }
-/* The tabs stay clickable: another tab takes the plans away. The caption would peek out under the plans, so it hides while they show. */
-.right[data-pricing] .sync-tour .tour-choices { pointer-events: auto; position: relative; z-index: 3; }
 .right[data-pricing] .sync-tour figcaption { visibility: hidden; }
 /* A veil dims the picture instead of an opacity on it, so the picture keeps repainting when its slide changes behind the plans. */
 .right[data-pricing]::after { content: ''; position: absolute; inset: 0; z-index: 1; background: color-mix(in srgb, var(--panel) 38%, transparent); pointer-events: none; }
@@ -565,29 +589,6 @@ button:disabled { cursor: default; opacity: .55; }
 .check-action.btn-quiet { text-decoration: underline; padding-inline: 4px; }
 .check-hint { grid-area: hint; color: var(--muted); font-size: 12px; }
 .check-warning { margin: 0; padding: 7px 10px; border-radius: 8px; background: #3b3420; color: #f0d38a; font-size: 12px; }
-.check-hero {
-  display: grid;
-  grid-template-columns: 34px minmax(0, 1fr) auto;
-  grid-template-areas: "icon main pill" "actions actions actions";
-  align-items: center;
-  gap: 6px 12px;
-  padding: 9px 14px;
-  border: 1px solid color-mix(in srgb, var(--accent) 55%, var(--line));
-  border-radius: 14px;
-  background:
-    radial-gradient(ellipse at 100% 0%, color-mix(in srgb, var(--accent) 26%, transparent), transparent 62%),
-    linear-gradient(135deg, color-mix(in srgb, var(--selected) 80%, var(--surface)), var(--surface));
-  box-shadow: 0 8px 26px color-mix(in srgb, var(--accent) 12%, transparent);
-}
-.check-hero .check-icon { grid-area: icon; width: 34px; height: 34px; padding: 7px; border-radius: 11px; background: var(--accent); stroke: #281e32; }
-.hero-main { grid-area: main; display: grid; gap: 2px; min-width: 0; }
-.hero-name { font: 400 16.5px/1.15 Georgia, 'Times New Roman', serif; letter-spacing: -.01em; }
-.hero-main > :is(.check-name, .check-why) { grid-area: auto; }
-.check-hero .check-why { font-size: 12px; }
-.check-hero .check-pill { grid-area: pill; align-self: start; }
-.check-hero .hero-actions { grid-area: actions; justify-content: flex-start; flex-wrap: wrap; }
-.check-hero .check-action { min-height: 30px; font-size: 12.5px; padding: 5px 12px; }
-:root[data-mode="mono"] .check-hero { background: linear-gradient(135deg, var(--selected), var(--surface)); border-color: var(--muted); }
 
 /* Step 16's right half: one small picture per setting. Each picture is plain SVG shapes with gentle CSS motion. */
 .showcase { width: min(88%, 390px); text-align: center; color: var(--ink); }
@@ -679,15 +680,8 @@ body[data-step="13"] .right { display: none; }
 }
 @keyframes hub-orbit { to { transform: rotate(1turn); } }
 
-.hub-instructions { margin: 0; padding-inline-start: 21px; line-height: 1.55; }
-.hub-instructions li { padding-inline-start: 3px; }
-.hub-instructions li::marker { color: var(--accent); font-weight: 650; }
-.hub-instructions li + li { margin-top: 12px; }
-#other-hub-status { min-height: 2lh; }
-#other-hub-check { margin-inline-start: auto; min-width: 100px; }
-#other-hub-check[aria-disabled="true"] { cursor: default; opacity: .55; filter: none; }
-#kit-save { width: 38px; padding: 0; }
-#other-hub-renew { align-self: flex-start; }
+/* The Recovery Kit step's foot wraps: Back and "I changed my mind" on the first row, Download Recovery Kit and Continue under them, the button's words never broken. */
+#kit-save { white-space: nowrap; }
 #verified-route:not([hidden]) + #hub-route-options { margin-top: 8px; }
 
 #hub-route-options summary { color: var(--accent); cursor: pointer; }
@@ -814,6 +808,7 @@ body[data-step="13"] .right { display: none; }
 .tour-hub { stroke: var(--accent); stroke-width: 2; }
 #tour-network use { fill: none; stroke: var(--ink); stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 #tour-network text { fill: var(--ink); text-anchor: middle; font: 600 12px Geist, sans-serif; }
+#tour-network text.tour-more { font: 600 22px Geist, sans-serif; }
 .tour-lock-bg { fill: var(--selected); stroke: var(--accent); }
 .tour-packet { fill: var(--accent); animation: tour-transfer 2.6s linear infinite; }
 @keyframes tour-transfer { to { transform: translate(var(--dx), var(--dy)); } }
@@ -1219,9 +1214,9 @@ body[data-step="13"] .right { display: none; }
 .look-caption { margin: 0; color: var(--muted); font-size: 11px; font-weight: 550; letter-spacing: .02em; text-align: center; }
 
 @media (max-width: 800px), (max-height: 600px) {
-  .step:is([data-step="1"], [data-step="5"], [data-step="8"], [data-step="9"]) { --section-gap: 10px; }
+  .step:is([data-step="1"], [data-step="5"], [data-step="9"]) { --section-gap: 10px; }
   #title-1 { font-size: clamp(29px, 4.5vw, 39px); }
-  #title-5, #title-9, #title-12 { font-size: clamp(29px, 4.5vw, 39px); }
+  #title-5, #title-9 { font-size: clamp(29px, 4.5vw, 39px); }
   .step[data-step="5"] .lede { font-size: 13px; }
   .theme-grid { grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 6px; }
   .theme-grid .optcard {
@@ -1282,3 +1277,45 @@ body[data-step="13"] .right { display: none; }
 .pull-row-icon { margin-right: 8px; }
 .pull-listed { margin: 6px 0; padding-left: 18px; }
 .pull-details { white-space: pre-wrap; user-select: text; margin: 6px 0; }
+
+/* The all-set moment after the last step: a short confetti, the Crescent mark and "You’re all set.", then the window closes itself (welcome.js playAllSet). */
+.all-set {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  display: grid;
+  place-items: center;
+  overflow: hidden;
+  background: var(--panel);
+  animation: all-set-in .22s ease both;
+}
+.all-set-body { display: grid; justify-items: center; gap: 14px; text-align: center; }
+.all-set-mark { width: 96px; height: 96px; animation: all-set-mark .7s cubic-bezier(.2, .9, .3, 1.2) both; }
+.all-set-title { margin: 0; font: 400 clamp(28px, 4.6vw, 40px)/1.1 Georgia, 'Times New Roman', serif; letter-spacing: -.02em; outline: none; animation: all-set-title .5s ease .15s both; }
+.all-set-confetti { position: absolute; inset: 0; pointer-events: none; }
+.all-set-confetti i {
+  position: absolute;
+  top: -14px;
+  left: var(--x);
+  width: var(--w);
+  height: calc(var(--w) * 1.6);
+  border-radius: 2px;
+  background: var(--c);
+  opacity: 0;
+  animation: all-set-fall 1.35s cubic-bezier(.3, .5, .5, 1) var(--d) both;
+}
+@keyframes all-set-in { from { opacity: 0; } }
+@keyframes all-set-mark { from { opacity: 0; transform: scale(.55) rotate(-12deg); } }
+@keyframes all-set-title { from { opacity: 0; transform: translateY(8px); } }
+@keyframes all-set-fall {
+  0% { opacity: 1; transform: translate(0, 0) rotate(0); }
+  85% { opacity: 1; }
+  100% { opacity: 0; transform: translate(var(--drift), calc(100vh + 20px)) rotate(var(--r)); }
+}
+/* With reduced motion there is no confetti and nothing moves: the line alone, fading in. */
+@media (prefers-reduced-motion: reduce) {
+  .all-set, .all-set-mark, .all-set-title { animation: none; }
+  .all-set-confetti { display: none; }
+}
+.all-set[data-motion="reduced"] .all-set-confetti { display: none; }
+.all-set[data-motion="reduced"], .all-set[data-motion="reduced"] :is(.all-set-mark, .all-set-title) { animation: none; }

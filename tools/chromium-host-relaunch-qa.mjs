@@ -3,7 +3,7 @@
 // A Mac that hosts a Personal Hub is quit during onboarding and opened again on the same Profile:
 //   - the Hub is FINISHED (the Recovery Kit was saved here, the service says setup is done): the Hub starts by itself, Welcome never shows the
 //     Hub choices or the Recovery Kit again and resumes at Import, and nothing but a lookup is sent (no claim, no "start" from a click);
-//   - the Hub is NOT finished (the kit was never confirmed): Welcome shows the Hub choices with "Start my Personal Hub" and Undo, and the Hub is
+//   - the Hub is NOT finished (the kit was never confirmed): Welcome shows the Hub choices with "Start my Personal Hub" and "I changed my mind — just use this Mac (no sync)", and the Hub is
 //     NOT started by itself.
 //   - F4/F6: the account's reservation is removed while Welcome is on Import (a notice, nothing moved); this Mac uses its earlier Hub again (the same Hub files, said once),
 //     or, with another Mac hosting now, retires it (parked whole, never deleted) before connecting;
@@ -12,8 +12,11 @@
 //     two accounts can each be paired on one Mac and switching accounts (in one run, with Sign out) closes one and opens the other; a Mac is a Hub OR a joining Mac, never both:
 //     another account's pairing or Hub on this Mac refuses hosting or joining with its own reason, and the refusal's way out is signing out, never "Check again".
 //   - F9: a Hub Mac whose Hub is not running says so in its route rows (hubRunning false, a "silent" pill).
-//   - F7: the retire choice shows the other Mac's Hub picture on the right (no sync switch, no rotation); F8: a Hub Mac that reopens Welcome with its finished Hub gets host
+//   - F7: the retire choice shows the other Mac's Hub picture on the right (nothing to press, no rotation); F8: a Hub Mac that reopens Welcome with its finished Hub gets host
 //     wording and the host picture, not the joining Mac's page; F3: the native `joined` fact (first full pull done) is kept in Local State per relationship and read back.
+// The Hub choices are page 2, "How will you use Crescent?" (2026-12-18): this Mac becomes the Hub through "On several devices" and the Free plan's "Continue free" (claimFree below); there is no
+// "Use another Mac as my Hub" and no "Use without multi-device sync". An account with no Hub that this Mac cannot host for (another account's pairing here) is answered on page 2, where
+// "Just this Mac" is the way on; every other refusal stays on page 1 with Check again / Sign out only.
 // Usage: node tools/chromium-host-relaunch-qa.mjs <browser binary> [--out <screenshot folder>]
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
@@ -119,6 +122,10 @@ async function launch(profile) {
   const active = join(profile, 'DevToolsActivePort');
   await rm(active, {force: true});
   await mkdir(join(profile, '..', 'sources'), {recursive: true});
+  // The Recovery Kit step downloads the kit into the Profile's download folder, with no panel: a folder of this run's own, set before the Profile exists (a Profile that is opened again keeps its own).
+  await mkdir(join(profile, '..', 'downloads'), {recursive: true});
+  await mkdir(join(profile, 'Default'), {recursive: true});
+  await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({download: {default_directory: join(profile, '..', 'downloads'), prompt_for_download: false}}), {flag: 'wx'}).catch(() => {});
   child = spawn(binary, ['--user-data-dir=' + profile, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     '--headless=new', '--force-first-run', '--no-default-browser-check', '--use-mock-keychain',
     '--disable-features=SystemNotifications,MacAppCodeSignClone', '--disable-background-networking', ONLY_LOCAL_HOSTS,
@@ -135,14 +142,10 @@ const page = async expression => {
 };
 const step = () => page('window.crescentWelcome?.step');
 const click = id => page(`document.getElementById(${JSON.stringify(id)}).click()`);
-// The checklist stands between the Recovery Kit and Import: it is there, it has the three settings, and Continue goes on (twice when a needed row is off).
-async function passChecklist(kind) {
-  await until(async () => (await step()) === 16, 'the checklist');
-  assert.equal(await page('window.crescentWelcome.checklist.kind'), kind);
-  const rows = await page("[...document.querySelectorAll('#checklist [data-row]')].map(r => r.dataset.row)");
-  assert.deepEqual(rows.filter(row => row !== 'localNetwork'), ['defaultBrowser', 'login', 'notifications']);
-  await click('check-continue');
-  if (await page("window.crescentWelcome.step === 16 && !document.getElementById('check-warning').hidden")) await click('check-continue');
+// Continue on the Recovery Kit step downloads the kit (no panel), confirms it and goes on to Import in one click: there is no checklist page between them.
+async function continueFromKit() {
+  await click('kit-continue');
+  await until(async () => (await step()) === 2, 'Import after the Recovery Kit');
 }
 async function shot(name) {
   if (outIndex === -1) return;
@@ -183,13 +186,19 @@ async function signIn(account = accounts.a) {
     document.getElementById('setup-email').requestSubmit();
   })()`);
 }
+// "Continue free" on page 2 (under "On several devices") claims this Mac as the account's Hub.
+const claimReady = () => until(() => page("!!document.getElementById('plan-go-free') && !document.getElementById('plan-go-free').disabled"), 'the Continue free button');
+async function claimFree() {
+  await claimReady();
+  await page("document.getElementById('devices-panel').hidden && document.getElementById('use-devices').click()");
+  await click('plan-go-free');
+}
 async function signInAndClaim() {
   await signIn();
   await until(async () => (await step()) === 9, 'the Hub choices after signing in');
-  await until(() => page("document.getElementById('setup-host').dataset.accountAction === 'claim' && !document.getElementById('setup-host').disabled"), 'the claim button');
-  await click('setup-host');
+  await claimFree();
   await until(async () => (await step()) === 10, 'the Recovery Kit');
-  await until(() => page("!document.getElementById('kit-copy').disabled"), 'the kit to be ready');
+  await until(() => page("!document.getElementById('kit-save').disabled"), 'the kit to be ready');
 }
 
 // The optional VPN route against the REAL Hub that runs here (Recovery Kit step): the page's own calls, through the real native side
@@ -207,10 +216,10 @@ const rawSetup = (action = 'lookup') => page(`new Promise(resolve => {
   cr.webUIResponse = (rid, ok, value) => { if (rid === id) { cr.webUIResponse = original; resolve(value); } else original(rid, ok, value); };
   chrome.send('accountSetup', [id, ${JSON.stringify(action)}]);
 })`);
-// The right-hand picture of Welcome's Hub steps: [on screen, switch hidden, title, label of the Hub, label of this Mac].
+// The right-hand picture of Welcome's Hub steps: [on screen, nothing in it to press, title, label of the Hub, label of this Mac].
 const hubPicture = () => page(`(() => {
   const tour = document.getElementById('sync-tour');
-  return [!tour.hidden, !tour.querySelector('.tour-choices').getClientRects().length, document.getElementById('tour-title').textContent,
+  return [!tour.hidden, !tour.querySelector('button, [data-slide]'), document.getElementById('tour-title').textContent,
     document.getElementById('tour-label-desktop').textContent, document.getElementById('tour-label-notebook').textContent].join('|');
 })()`);
 const cgnat = address => { const [a, b] = address.split('.').map(Number); return a === 100 && b >= 64 && b <= 127; };
@@ -267,9 +276,12 @@ async function realRouteChecks() {
     await until(() => page("document.querySelectorAll('#route-panel-host .route-tile').length === 6"), 'the provider tiles');
     await page("document.querySelector('.route-tile[data-provider=tailscale]').click()");
     if (tailscale) {
-      await until(() => page(`document.getElementById('route-result')?.textContent === ${JSON.stringify('This Mac is at ' + tailscale + '. Check connection to make sure your Hub answers there.')}`), 'this Mac’s own Tailscale address on the guide before Check');
-      assert.equal(await page("document.querySelector('#route-panel-host .route-row[data-route=vpn] .pill').textContent"), 'Set up');
-      await shot('route-host-detected-before-check');
+      // This Mac is on Tailscale, so the page checks by itself as soon as the provider is picked (nothing to press): the Hub answers on this Mac's own address.
+      // A route that is ready shows its diagram ("Home and away"); the guide is a tab away.
+      await until(() => page("document.querySelector('#route-panel-host .route-row[data-route=vpn] .pill')?.textContent === 'Ready'"), 'the automatic check of this Mac’s own Tailscale address');
+      assert.match(await page("document.getElementById('route-stage').textContent"), /Home and away.*at home and on Tailscale everywhere else/);
+      assert.equal((await rawRoute('describe')).vpn.address, tailscale);
+      await shot('route-host-detected-checked-by-itself');
     } else {
       await until(() => page("document.getElementById('route-result')?.textContent.includes('isn’t on Tailscale yet')"), 'the missing-VPN words');
     }
@@ -299,7 +311,7 @@ async function realRouteChecks() {
   // Turning the switch off takes it out again, and the Recovery Kit controls never moved.
   await click('route-switch-host');
   await until(async () => (await rawRoute('describe')).vpn.saved === false, 'the route to be given back');
-  assert.equal(await page("!document.getElementById('kit-copy').disabled && !!document.getElementById('kit-continue')"), true);
+  assert.equal(await page("!document.getElementById('kit-save').disabled && !!document.getElementById('kit-continue')"), true);
 }
 
 try {
@@ -310,13 +322,14 @@ try {
   assert.equal(hub.role, 'host');
   assert.equal(hub.ready, false, 'The Hub was finished before the kit was saved');
   await realRouteChecks();
-  await click('kit-copy');
-  await until(() => page("!document.getElementById('kit-continue').disabled"), 'the kit to be confirmable');
-  await click('kit-continue');
-  await until(() => page("document.getElementById('kit-continue').dataset.saved === 'true'"), 'the kit to be saved');
-  await click('kit-continue');
-  await passChecklist('host');
-  await until(async () => (await step()) === 2, 'Import');
+  // Download Recovery Kit writes the file and says where; it does not confirm the kit (the Hub is not finished until Continue), and "I changed my mind" stays.
+  await click('kit-save');
+  await until(() => page("!document.getElementById('kit-saved').hidden"), 'the kit to be downloaded');
+  assert.match(await page("document.getElementById('kit-saved-text').textContent"), /^Saved to [^›]+ › Crescent Recovery Kit( \(\d+\))?\.txt$/);
+  assert.equal(hub.ready, false, 'Downloading the kit finished the Hub');
+  assert.equal(await page("document.getElementById('kit-undo').hidden"), false, 'Downloading the kit took the way out away');
+  assert.deepEqual((await readdir(join(finished, '..', 'downloads'))).filter(name => name.startsWith('Crescent Recovery Kit')), ['Crescent Recovery Kit.txt']);
+  await continueFromKit();
   await until(() => hub.ready, 'the account service to hear that the Hub is ready');
   await shot('host-before-quit');
   await quit();
@@ -346,7 +359,7 @@ try {
   await launch(unfinished);
   await until(async () => (await step()) === 9, 'the Hub choices for an unfinished host');
   await until(() => page("document.getElementById('setup-host-label').textContent === 'Start my Personal Hub' && !document.getElementById('hub-undo').hidden"),
-    'Start my Personal Hub and Undo Hub setup');
+    'Start my Personal Hub and “I changed my mind — just use this Mac (no sync)”');
   assert.equal(await page("document.getElementById('setup-host').dataset.accountAction"), 'resumeHost');
   await pause(3000);  // a start would reach the loader by itself within a second or two
   assert.equal(await step(), 9, 'An unfinished Hub was started without a click');
@@ -365,13 +378,7 @@ try {
   // ---- C. The reservation is removed while this Hub Mac is on Import (F4), and it uses its earlier Hub again (F6) ----
   const finishHub = async () => {
     await signInAndClaim();
-    await click('kit-copy');
-    await until(() => page("!document.getElementById('kit-continue').disabled"), 'the kit to be confirmable');
-    await click('kit-continue');
-    await until(() => page("document.getElementById('kit-continue').dataset.saved === 'true'"), 'the kit to be saved');
-    await click('kit-continue');
-    await passChecklist('host');
-    await until(async () => (await step()) === 2, 'Import');
+    await continueFromKit();
     await until(() => hub.ready, 'the account service to hear that the Hub is ready');
   };
   const reset = account => Object.assign(hubs[account], newRow());
@@ -396,11 +403,12 @@ try {
   // Set it up again: the Hub choices say what happens to the Hub that is still here, before the click.
   await click('hub-lost-again');
   await until(async () => (await step()) === 9, 'the Hub choices');
-  await until(() => page("document.getElementById('setup-host').dataset.accountAction === 'claim' && !document.getElementById('setup-host').disabled"), 'the claim button');
-  assert.match(await page("document.getElementById('setup-host-detail').textContent"), /Your earlier Hub is still on this Mac.*reconnects that same Hub to your account.*paired phones stay/);
+  await claimReady();
+  await page("document.getElementById('devices-panel').hidden && document.getElementById('use-devices').click()");
+  assert.match(await page("document.querySelector('[data-plan-card=\"free\"] .plan-card-note').textContent"), /Your earlier Hub is still on this Mac.*reconnects that same Hub to your account.*paired phones stay/);
   await shot('f6-use-this-mac-again');
   actions = [];
-  await click('setup-host');
+  await claimFree();
   const seenAgain = await watchSteps(steps => steps.at(-1) === 2, 'Import after using the earlier Hub again');
   assert.ok(!seenAgain.includes(10), 'The Recovery Kit was asked for again for a Hub whose kit was saved: ' + JSON.stringify(seenAgain));
   assert.ok(actions.includes('claim') && hub.role === 'host');
@@ -414,11 +422,11 @@ try {
   Object.assign(hub, {role: 'none', initialized: false, ready: false});
   await launch(reused);
   await until(async () => (await step()) === 9, 'the Hub choices after a restart');
-  await until(() => page("document.getElementById('setup-host').dataset.accountAction === 'claim' && !document.getElementById('setup-host').disabled"), 'the claim button after a restart');
-  assert.match(await page("document.getElementById('setup-host-detail').textContent"), /Your earlier Hub is still on this Mac/);
-  assert.match(await page("document.getElementById('setup-other-detail').textContent"), /asked first to retire the old one; nothing is deleted/);
+  await claimReady();
+  assert.match(await page("document.querySelector('[data-plan-card=\"free\"] .plan-card-note').textContent"), /Your earlier Hub is still on this Mac/);
+  assert.equal(await page("!!document.getElementById('setup-other') || !!document.getElementById('setup-other-detail')"), false, 'The other-Mac choice is back');
   await shot('f6-choices-after-restart');
-  await click('setup-host');
+  await claimFree();
   await until(async () => (await step()) === 2, 'Import after a restart');
   assert.equal((await stat(join(sync(reused), 'hub.sqlite'))).ino, hubFile.ino);
   await quit();
@@ -443,13 +451,13 @@ try {
   assert.deepEqual(await retired(joining), []);
   assert.equal(await exists(join(joining, 'Crescent Sync Client')), false, 'Joining started before the choice');
   await shot('f6-old-hub-choice');
-  // F7: the right side is the other Mac hosting the Hub, with no sync switch, and it does not rotate to the Cloud slide.
-  assert.equal(await hubPicture(), 'true|true|Your other Mac hosts the Hub|Other Mac · Hub|This Mac', 'The retire choice showed the sync switch or the wrong picture');
+  // F7: the right side is the other Mac hosting the Hub, with nothing to press, and it does not rotate to the Cloud picture.
+  assert.equal(await hubPicture(), 'true|true|Your other Mac hosts the Hub|Other Mac · Hub|This Mac', 'The retire choice showed the wrong picture');
   await pause(5600);
   assert.equal(await hubPicture(), 'true|true|Your other Mac hosts the Hub|Other Mac · Hub|This Mac', 'The retire choice’s picture rotated');
   await shot('f7-retire-choice-other-mac-right-panel');
   await click('old-hub-retire');
-  await until(async () => [11, 12].includes(await step()), 'connecting to the other Mac’s Hub after retiring');
+  await until(async () => (await step()) === 11, 'connecting to the other Mac’s Hub after retiring');
   const parked = await retired(joining);
   assert.equal(parked.length, 1, 'Expected one retired Hub folder: ' + JSON.stringify(parked));
   assert.equal(await exists(sync(joining)), false, 'The old Hub is still at its place');
@@ -459,7 +467,7 @@ try {
   await quit();
   // Reopened: the old Hub stays retired (no choice again), this Mac keeps connecting.
   await launch(joining);
-  await watchSteps(steps => [11, 12].includes(steps.at(-1)), 'connecting after a restart');
+  await watchSteps(steps => steps.at(-1) === 11, 'connecting after a restart');
   assert.deepEqual(await retired(joining), parked);
   await quit();
 
@@ -520,12 +528,14 @@ try {
   await launch(switched);
   await signIn(accounts.b);
   await until(async () => (await step()) === 9, 'the Hub choices for the second account');
-  await until(() => page("document.getElementById('setup-host').dataset.accountAction === 'claim' && !document.getElementById('setup-host').disabled"), 'the claim button');
+  await claimReady();
   await pause(1500);
-  await click('setup-host');
-  await until(async () => (await step()) === 1 && await page(`document.getElementById('setup-message').textContent === ${JSON.stringify(CONFLICT_WORDS.otherAccount)}`), 'the words for another account’s pairing');
-  assert.equal(await page(`['setup-retry', 'setup-signout', 'setup-continue'].map(id => !document.getElementById(id).hidden).join()`), 'false,true,true',
-    'The refusal must offer Sign out and Use without multi-device sync, and no Check again');
+  await claimFree();
+  // An account with no Hub that this Mac cannot host for is answered on page 2: the words, Sign out, and Just this Mac; no Check again (waiting cannot change it) and no several devices.
+  await until(async () => (await step()) === 9 && await page(`document.getElementById('hub-status').textContent === ${JSON.stringify(CONFLICT_WORDS.otherAccount)}`), 'the words for another account’s pairing');
+  assert.equal(await page(`['hub-retry', 'hub-signout', 'use-local', 'use-devices'].map(id => !!document.getElementById(id).getClientRects().length).join()`), 'false,true,true,false',
+    'The refusal must offer Sign out and Just this Mac, and no Check again or several devices');
+  assert.equal(await page("!!document.getElementById('setup-continue')"), false, 'The old way round the account is back');
   assert.ok(!actionsOf.b.includes('claim'), 'A claim was sent for an account that cannot host here: ' + JSON.stringify(actionsOf.b));
   await shot('account-switch-pairing-kept');
   await quit();
@@ -537,9 +547,8 @@ try {
   await launch(aSlotOnly);
   await signIn(accounts.b);
   await until(async () => (await step()) === 9, 'the Hub choices for B beside A’s slot pairing');
-  await until(() => page("document.getElementById('setup-host').dataset.accountAction === 'claim' && !document.getElementById('setup-host').disabled"), 'the claim button');
-  await click('setup-host');
-  await until(async () => (await step()) === 1 && await page(`document.getElementById('setup-message').textContent === ${JSON.stringify(CONFLICT_WORDS.otherAccount)}`), 'the refusal to host beside A’s slot pairing');
+  await claimFree();
+  await until(async () => (await step()) === 9 && await page(`document.getElementById('hub-status').textContent === ${JSON.stringify(CONFLICT_WORDS.otherAccount)}`), 'the refusal to host beside A’s slot pairing');
   await quit();
   assert.equal(await savedAccount(aSlotOnly, legacyFolder + ' ' + slotKey(accounts.a.id)), R, 'A’s slot pairing was touched by B');
   assert.equal((await slotOf(aSlotOnly, accounts.a)).relationship, R);
@@ -552,7 +561,7 @@ try {
   actions = [];
   await launch(back);
   await signIn(accounts.a);
-  await until(async () => [11, 12].includes(await step()), 'the first account to resume its connection');
+  await until(async () => (await step()) === 11, 'the first account to resume its connection');
   assert.ok(!actions.includes('claim'));
   await shot('account-switch-first-account-resumes');
   await quit();
@@ -563,7 +572,7 @@ try {
   await launch(gone);
   await signIn(accounts.a);
   await until(async () => (await step()) === 9, 'the Hub choices after the first account’s Hub is gone');
-  await until(() => page("document.getElementById('setup-host').dataset.accountAction === 'claim' && !document.getElementById('setup-host').disabled"), 'the claim button');
+  await claimReady();
   await quit();
   assert.equal(await savedAccount(gone), false, 'The owner’s answer did not remove the dead pairing');
   assert.equal(await exists(join(gone, legacyFolder)), false, 'The dead pairing’s folder is still there');
@@ -585,7 +594,7 @@ try {
   Object.assign(hub, {role: 'client', initialized: false, ready: true, relationship: R});
   await launch(legacyMine);
   await signIn(accounts.a);
-  await until(async () => [11, 12].includes(await step()), 'the first account to resume its older pairing');
+  await until(async () => (await step()) === 11, 'the first account to resume its older pairing');
   await pause(1500);
   await quit();
   await movedInto(legacyMine, accounts.a, false);
@@ -596,7 +605,7 @@ try {
   Object.assign(hub, {role: 'client', initialized: false, ready: true, relationship: R});
   await launch(unjoined);
   await signIn(accounts.a);
-  await until(async () => [11, 12].includes(await step()), 'a paired Mac that has not finished its first pull');
+  await until(async () => (await step()) === 11, 'a paired Mac that has not finished its first pull');
   assert.equal((await rawSetup()).joined, false, 'A pairing without a finished first pull said it had joined');
   assert.equal(await page("!document.getElementById('client-continue').getClientRects().length"), true, 'A Mac that never finished its first pull was offered to continue');
   await shot('f3-never-pulled-real-browser');
@@ -620,7 +629,7 @@ try {
   await writeFile(join(foreign, 'Local State'), JSON.stringify({crescent: {account_replica: R, account_replica_owner: accounts.a.id, account_replica_joined: randomUUID()}}));
   await launch(foreign);
   await signIn(accounts.a);
-  await until(async () => [11, 12].includes(await step()), 'a Mac with another relationship’s mark');
+  await until(async () => (await step()) === 11, 'a Mac with another relationship’s mark');
   assert.equal((await rawSetup()).joined, false, 'Another relationship’s joined mark counted');
   await quit();
   // The account's own answer says its Hub is gone: the dead pairing goes, and its joined mark with it.
@@ -629,7 +638,7 @@ try {
   await launch(deadJoined);
   await signIn(accounts.a);
   await until(async () => (await step()) === 9, 'the Hub choices after a joined pairing’s Hub is gone');
-  await until(() => page("document.getElementById('setup-host').dataset.accountAction === 'claim' && !document.getElementById('setup-host').disabled"), 'the claim button');
+  await claimReady();
   await quit();
   assert.equal(await slotOf(deadJoined, accounts.a), undefined, 'A dead pairing kept its slot (and its joined mark)');
   await noLegacy(deadJoined, 'A dead pairing kept its joined mark');
@@ -663,7 +672,7 @@ try {
   Object.assign(linkPosts, {a: 0, b: 0});
   await launch(two);
   await signIn(accounts.a);
-  await until(async () => [11, 12].includes(await step()), 'account A to resume its own pairing');
+  await until(async () => (await step()) === 11, 'account A to resume its own pairing');
   await until(() => store(two, folderA), 'account A’s replica store to be opened');
   await until(() => linkPosts.a > 0, 'account A’s pairing to ask the service for a link');
   assert.equal(linkPosts.b, 0, 'Account B’s pairing was used while A is signed in');
@@ -674,7 +683,7 @@ try {
   // Switch to B in the same run: A is signed out (the refusal screens' own way out, here sent straight), then B signs in.
   await signOut();
   await signIn(accounts.b);
-  await until(async () => [11, 12].includes(await step()), 'account B to resume its own pairing');
+  await until(async () => (await step()) === 11, 'account B to resume its own pairing');
   await until(() => store(two, legacyFolder), 'account B’s replica store to be opened');
   await until(() => linkPosts.b > 0, 'account B’s pairing to ask the service for a link');
   // A's pairing is closed now: it asks the service for nothing (its polls come every few seconds while it is open), and its files do not change.
@@ -688,7 +697,7 @@ try {
   // And back to A: its pairing opens again, nothing was paired anew, nothing was deleted.
   await signOut();
   await signIn(accounts.a);
-  await until(async () => [11, 12].includes(await step()), 'account A to resume after the switch back');
+  await until(async () => (await step()) === 11, 'account A to resume after the switch back');
   await until(() => linkPosts.a > aPosts, 'account A’s pairing to open again');
   assert.ok(!actions.includes('claim') && !actions.includes('release'), 'Switching accounts claimed or released a Hub: ' + JSON.stringify(actions));
   await shot('e7-switched-back-to-a');
@@ -717,7 +726,8 @@ try {
   await launch(hostA);
   await signIn(accounts.b);
   await until(async () => (await step()) === 1 && await page(`document.getElementById('setup-message').textContent === ${JSON.stringify(CONFLICT_WORDS.otherHub)}`), 'the words for another account’s Hub on this Mac');
-  assert.equal(await page(`['setup-retry', 'setup-signout', 'setup-continue'].map(id => !document.getElementById(id).hidden).join()`), 'false,true,true');
+  assert.equal(await page(`['setup-retry', 'setup-signout'].map(id => !document.getElementById(id).hidden).join()`), 'false,true');
+  assert.equal(await page("!!document.getElementById('setup-continue')"), false, 'The old way round the account is back');
   assert.equal(await page("!!document.getElementById('old-hub') && !document.getElementById('old-hub').hidden"), false, 'The retire choice was offered for another account’s Hub');
   assert.ok(!actionsOf.b.some(action => !['lookup'].includes(action)), 'Something other than lookups was sent for B: ' + JSON.stringify(actionsOf.b));
   assert.equal(await exists(join(hostA, 'Crescent Sync Client')), false, 'B started a pairing beside A’s Hub');
@@ -728,9 +738,10 @@ try {
   reset('b');
   await signIn(accounts.b);
   await until(async () => (await step()) === 9, 'the Hub choices for B beside A’s Hub');
-  assert.ok(!/earlier Hub/.test(await page("document.getElementById('setup-host-detail').textContent")), 'B was told A’s Hub is B’s earlier Hub');
-  await until(() => page("document.getElementById('setup-host').dataset.accountAction === 'claim' && !document.getElementById('setup-host').disabled"), 'the claim button');
-  await click('setup-host');
+  await claimReady();
+  await page("document.getElementById('devices-panel').hidden && document.getElementById('use-devices').click()");
+  assert.ok(!/earlier Hub/.test(await page("document.querySelector('[data-plan-card=\"free\"] .plan-card-note').textContent")), 'B was told A’s Hub is B’s earlier Hub');
+  await claimFree();
   await until(async () => (await step()) === 1 && await page(`document.getElementById('setup-message').textContent === ${JSON.stringify(CONFLICT_WORDS.otherHub)}`), 'the refusal to host on A’s Hub');
   assert.ok(!actionsOf.b.includes('claim'), 'B claimed a Hub on A’s Mac');
   // Sign out and sign in as A: its own Hub is still here, untouched, and A is the Hub Mac again.
@@ -765,7 +776,7 @@ try {
   await until(async () => (await step()) === 5, 'Appearance');
   assert.equal(await page('crescentWelcome.syncRoute'), 'host', 'The Hub Mac went on as a joining Mac');
   await quit();
-  console.log('HOST_RELAUNCH_PASS finished Hub resumes at Import without a click and writes hub.mac; unfinished Hub waits for Start and Undo; the VPN route is checked against the real Hub; a removed reservation is noticed on Import, the earlier Hub is used again or retired (never deleted) to connect; each account has its own pairing (switching and switching back resumes without pairing again, nothing is deleted), a Mac is a Hub or a joining Mac never both');
+  console.log('HOST_RELAUNCH_PASS finished Hub resumes at Import without a click and writes hub.mac; unfinished Hub waits for Start and “I changed my mind”; the VPN route is checked against the real Hub; a removed reservation is noticed on Import, the earlier Hub is used again or retired (never deleted) to connect; each account has its own pairing (switching and switching back resumes without pairing again, nothing is deleted), a Mac is a Hub or a joining Mac never both');
 } finally {
   await quit().catch(() => {});
   server.closeAllConnections();

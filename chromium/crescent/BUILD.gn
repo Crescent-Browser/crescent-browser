@@ -283,7 +283,7 @@ source_set("sidebar_reveal_policy") {
   sources = [ "sidebar_reveal_policy.cc", "sidebar_reveal_policy.h" ]
 }
 source_set("sidebar_commands") {
-  public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h" ]
+  public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "theme_popover_policy.h", "scroll_hint_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h" ]
   public_deps = [ ":sidebar_reveal_policy", "//base", "//chrome/app:command_ids" ]  # last_tab_navigation.h includes sidebar_reveal_policy.h
   public_configs = [ ":sync_include" ]  # command_registry.h includes <native/core/config/...>
 }
@@ -506,6 +506,39 @@ executable("keychain_namespace_smoke") {
   sources = [ "keychain_namespace_smoke.cc" ]
   deps = [ ":keychain_files", ":keychain_namespace", "//base" ]
 }
+# Asking the Keychain again when the person chooses Try again (keychain_retry_policy.h is the rule, pure; keychain_retry.cc gives it Chromium's OSCryptAsync). Chromium asks once at
+# launch and keeps the answer for the whole run; this hands out that answer for work nobody is waiting on and asks again, once, for work a person is waiting on. It is compiled into
+# //chrome/browser/ui/views/frame:browser_view (it uses the browser process), like cloud_account.cc.
+source_set("keychain_retry") {
+  sources = [ "keychain_retry.cc", "keychain_retry.h", "keychain_retry_policy.h" ]
+  public_deps = [
+    "//base",
+    "//components/os_crypt/async/browser",
+    "//components/os_crypt/async/common",
+  ]
+  if (is_mac) {
+    deps = [
+      "//chrome/common:chrome_features",
+      "//chrome/common:constants",
+      "//components/os_crypt/async/browser:keychain_key_provider",
+    ]
+  }
+}
+# What a macOS Keychain gives the browser's Encryptor when it refuses and when it allows, for the smokes that check a Try again.
+source_set("keychain_test_encryptors") {
+  testonly = true
+  sources = [ "keychain_test_encryptors.cc", "keychain_test_encryptors.h" ]
+  public_deps = [
+    "//base",
+    "//components/os_crypt/async/browser:test_support",
+    "//components/os_crypt/async/common",
+  ]
+}
+# The rule alone: who is told what, how often the Keychain is asked (once for a click, never in a loop), which answer is kept. Pure, no Chromium types.
+executable("keychain_retry_smoke") {
+  testonly = true
+  sources = [ "keychain_retry_policy.h", "keychain_retry_smoke.cc" ]
+}
 # Snapshots on the desktop: the pure rules (addresses, refusals, space, the index).
 executable("snapshot_policy_smoke") {
   testonly = true
@@ -552,7 +585,7 @@ executable("snapshot_pdf_smoke") {
 }
 executable("sidebar_policy_smoke") {
   testonly = true
-  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_filter_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "start_page.h", "start_page_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_refresh_policy.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h", "sidebar_policy_smoke.cc" ]
+  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_filter_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "start_page.h", "start_page_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_refresh_policy.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h", "sidebar_policy_smoke.cc" ]
   deps = [ ":sidebar_reveal_policy", ":theme_test_support", ":themes", "//base", "//base:i18n", "//net", "//services/data_decoder/public/cpp:safe_xml_parser", "//third_party/icu",
            "//ui/gfx/geometry", "//url" ]
 }
@@ -561,7 +594,7 @@ executable("sidebar_policy_smoke") {
 # network side (cloud_account.cc) is compiled into
 # //chrome/browser/ui/views/frame:browser_view.
 source_set("cloud_account_policy") {
-  public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h", "hosted_follow_policy.h" ]
+  public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h", "hosted_follow_policy.h", "keychain_retry_policy.h" ]
   public_deps = [ "//base", "//crypto", "//url" ]
 }
 source_set("cloud_session_store") {
@@ -575,6 +608,7 @@ executable("cloud_account_smoke") {
   deps = [
     ":cloud_account_policy",
     ":cloud_session_store",
+    ":keychain_test_encryptors",
     "//base",
     "//components/os_crypt/async/browser:test_support",
     "//crypto",
@@ -1039,6 +1073,16 @@ portable_cpp("plan_end_smoke") {
 executable("hosted_move_text_smoke") {
   testonly = true
   sources = [ "hosted_move_text_smoke.cc", "hosted_move_text.h", "hosted_move_policy.h", "hub_move_policy.h", "sync_status_policy.h" ]
+}
+# What the chip beside the sidebar toggle shows (nothing, the sync status, or the Hub indicator "Hub · 3 devices") and how the devices connected to a Hub are counted (sync_status_policy.h, hub_presence_policy.h), pure.
+executable("hub_chip_smoke") {
+  testonly = true
+  sources = [ "hub_chip_smoke.cc", "hub_presence_policy.h", "sync_status_policy.h" ]
+}
+# Where the "Sidebar appearance" popover goes over the Welcome window (its left half, never the right), when its header gives up its mode switch (theme_popover_policy.h), and when its scroll hint shows and nudges (scroll_hint_policy.h), pure.
+executable("theme_popover_smoke") {
+  testonly = true
+  sources = [ "theme_popover_smoke.cc", "theme_popover_policy.h", "scroll_hint_policy.h" ]
 }
 # What the screens say when a Crescent Cloud plan ends: the panel that covers the browser, the Settings card and the sidebar (plan_end_text.h), pure.
 executable("plan_end_text_smoke") {
@@ -1590,6 +1634,7 @@ executable("sync_sealed_store_smoke") {
   testonly = true
   sources = [ "sync_sealed_store_smoke.cc" ]
   deps = [
+    ":keychain_test_encryptors",
     ":sync_crypto",
     ":sync_sealed_store",
     ":sync_sqlite_store",
@@ -1605,6 +1650,7 @@ if (is_posix) {
     testonly = true
     sources = [ "sync_hub_service_smoke.cc" ]
     deps = [
+      ":keychain_test_encryptors",
       ":sync_blob_store",
       ":sync_crypto",
       ":sync_hub_service",
@@ -1672,9 +1718,12 @@ group("sync_core_smokes") {
     ":hub_move_hosted_smoke",
     ":hosted_move_smoke",
     ":hosted_follow_smoke",
+    ":keychain_retry_smoke",
     ":plan_end_smoke",
     ":plan_end_text_smoke",
     ":hosted_move_text_smoke",
+    ":hub_chip_smoke",
+    ":theme_popover_smoke",
     ":hub_link_smoke",
     ":hub_rediscovery_smoke",
     ":mac_sync_smoke",

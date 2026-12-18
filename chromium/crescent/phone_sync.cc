@@ -2,6 +2,7 @@
 #include "crescent/phone_sync.h"
 #include "crescent/site_icon_sync.h"
 #include "crescent/recovery_kit_file.h"
+#include "crescent/recovery_kit_name.h"
 
 #include "chrome/browser/download/download_prefs.h"
 #include "chrome/browser/ui/select_file_policy/chrome_select_file_policy.h"
@@ -60,6 +61,7 @@
 #if BUILDFLAG(IS_MAC)
 #include "crescent/desktop_sync_join.h"
 #include "crescent/hub_move.h"
+#include "crescent/keychain_retry.h"
 #endif
 #include "crescent/phone_sync_qa.h"
 #include "crescent/browser_import.h"
@@ -298,22 +300,30 @@ void PhoneSync::StartIfEnabled() {
         self->reconcile_timer_.Start(FROM_HERE, base::Seconds(2),
             base::BindRepeating(&PhoneSync::ReconcileTick, self));
         // A resumed Hub writes its mark again (the same as a Turn On), so that the next start does not depend on the owner record.
-        if (*start != Start::kOff) self->Begin(/*turned_on_by_person=*/*start == Start::kResume);
+        if (*start != Start::kOff) self->Begin(/*turned_on_by_person=*/*start == Start::kResume, keychain_retry::Ask::kQuietly);
       }, weak_factory_.GetWeakPtr()));
 }
 
 void PhoneSync::TurnOn() {
+  TurnOnAs(keychain_retry::Ask::kAgain);
+}
+
+void PhoneSync::TurnOnQuietly() {
+  TurnOnAs(keychain_retry::Ask::kQuietly);
+}
+
+void PhoneSync::TurnOnAs(keychain_retry::Ask ask) {
   if (stopping_ || view_.kind == View::Kind::kStarting || view_.kind == View::Kind::kOn) {
-    return;  // (a start must not overtake a stop that is still being carried out)
+    return;  // (a start must not overtake a stop that is still being carried out; a second click while the first start waits for the Keychain adds no second prompt)
   }
   view_ = View();
   other_feed_->Clear();
   claims_scanned_ = false;  // each run reads the Profile folders afresh before it shows another computer's tabs
   claims_known_ = false;
-  Begin(/*turned_on_by_person=*/true);
+  Begin(/*turned_on_by_person=*/true, ask);
 }
 
-void PhoneSync::Begin(bool turned_on_by_person) {
+void PhoneSync::Begin(bool turned_on_by_person, keychain_retry::Ask ask) {
 #if BUILDFLAG(IS_MAC)
   if (DesktopSyncJoin::QaEnabled()) return;
 #endif
@@ -341,7 +351,9 @@ void PhoneSync::Begin(bool turned_on_by_person) {
   view_.kind = View::Kind::kStarting;
   view_.error.clear();
   Notify();
-  g_browser_process->os_crypt_async()->GetInstance(base::BindOnce(&PhoneSync::OnEncryptor, weak_factory_.GetWeakPtr(), turned_on_by_person, ++start_));
+  // The key comes from the Keychain: asked again, when a person is waiting and the browser's own answer was a refusal (keychain_retry.h), so a retry shows macOS's prompt again.
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), ask,
+                               base::BindOnce(&PhoneSync::OnEncryptor, weak_factory_.GetWeakPtr(), turned_on_by_person, ++start_));
 }
 
 bool PhoneSync::CancelStart() {
@@ -3060,6 +3072,54 @@ void SaveRecoveryKitFile(content::WebContents* contents, gfx::NativeWindow paren
   saver->Show(parent);
 }
 
+namespace {
+// The kit written into `folder` under the first name nothing has (recovery_kit_name.h). The name is reserved first by creating the file exclusively (it fails when anything is there, a
+// symbolic link included, so no file of the person's is ever replaced), then the kit takes the reserved file's place whole through the temporary file of crescent::SaveToUserPath, which
+// makes it owner-only. On any failure the empty file this call reserved is removed again. Empty when nothing was written (the folder is not there or cannot be written to).
+base::FilePath WriteKitToFolder(const base::FilePath& folder, const std::string& kit) {
+  for (int attempt = 1; attempt <= kKitDownloadAttempts; ++attempt) {
+    const base::FilePath path = folder.AppendASCII(KitDownloadName(attempt));
+    base::File reserved(path, base::File::FLAG_CREATE | base::File::FLAG_WRITE);
+    if (!reserved.IsValid()) {
+      if (reserved.error_details() == base::File::FILE_ERROR_EXISTS) continue;
+      return base::FilePath();
+    }
+    reserved.Close();
+    if (crescent::SaveToUserPath(path, kit)) return path;
+    base::DeleteFile(path);
+    return base::FilePath();
+  }
+  return base::FilePath();
+}
+}  // namespace
+
+void DownloadRecoveryKitFile(content::WebContents* contents,
+                             base::OnceCallback<bool()> still_authorized,
+                             base::OnceCallback<void(KitFileResult, base::FilePath)> done) {
+  DownloadRecoveryKitFile(contents, base::BindRepeating([]() {
+    auto host = PhoneSync::Get()->view();
+    return host.kind == View::Kind::kOn ? std::move(host.kit) : std::string();
+  }), std::move(still_authorized), std::move(done));
+}
+
+void DownloadRecoveryKitFile(content::WebContents* contents,
+                             base::RepeatingCallback<std::string()> read_kit,
+                             base::OnceCallback<bool()> still_authorized,
+                             base::OnceCallback<void(KitFileResult, base::FilePath)> done) {
+  std::string kit = read_kit.Run();
+  if (!contents || kit.empty() || !std::move(still_authorized).Run()) {
+    std::move(done).Run(KitFileResult::kFailed, base::FilePath());
+    return;
+  }
+  const base::FilePath folder = DownloadPrefs::FromBrowserContext(contents->GetBrowserContext())->DownloadPath();
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_BLOCKING, base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
+      base::BindOnce(&WriteKitToFolder, folder, std::move(kit)),
+      base::BindOnce([](base::OnceCallback<void(KitFileResult, base::FilePath)> done, base::FilePath path) {
+        std::move(done).Run(path.empty() ? KitFileResult::kFailed : KitFileResult::kSaved, path);
+      }, std::move(done)));
+}
+
 void PhoneSync::ConfirmKit() {
   ConfirmKitWithReply({});
 }
@@ -3229,7 +3289,7 @@ void PhoneSync::ParkUnfinishedHost(std::string relationship, base::OnceCallback<
     return;
   }
   stopping_ = true;
-  g_browser_process->os_crypt_async()->GetInstance(base::BindOnce(
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), keychain_retry::Ask::kQuietly, base::BindOnce(
       [](base::WeakPtr<PhoneSync> self, base::FilePath archive, base::OnceCallback<void(bool)> done,
          scoped_refptr<os_crypt_async::Encryptor> encryptor) {
         if (!self) return;

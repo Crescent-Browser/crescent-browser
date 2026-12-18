@@ -13,6 +13,7 @@
 #include "base/strings/utf_string_conversions.h"
 #include "crescent/phone_sync_model.h"
 #include "crescent/phone_sync_qa.h"
+#include "crescent/recovery_kit_name.h"
 
 namespace {
 
@@ -251,6 +252,11 @@ void Words() {
     const std::string text = base::UTF16ToUTF8(ErrorText(code));
     Check(text.size() > 20 && text.find("unexpected problem") == std::string::npos && text.find(code) == std::string::npos, std::string(code) + " has words of its own, not the code");
   }
+  // The Keychain refusal says what to choose and what to answer when macOS asks: Try again asks the Keychain again, so the words are the way through, not "wait a moment".
+  Check(ErrorText("SECRETS_UNAVAILABLE") == u"macOS didn’t let Crescent use the Keychain. Choose Try again, and when macOS asks, enter your Mac login password and choose Always Allow.",
+        "the Keychain refusal says what to choose, and what to answer when macOS asks");
+  const std::string refused = base::UTF16ToUTF8(ErrorText("SECRETS_UNAVAILABLE"));
+  Check(refused.find("in a moment") == std::string::npos && refused.find("wouldn") == std::string::npos, "the old words that told the person to wait are gone");
   const std::string unknown = base::UTF16ToUTF8(ErrorText("SOMETHING_NEW"));
   Check(unknown.find("unexpected problem") != std::string::npos && unknown.find("SOMETHING_NEW") != std::string::npos, "an unknown code is said plainly, with the code for support");
   Check(base::UTF16ToUTF8(ErrorText(std::string(200, 'Z'))).size() < 200, "a very long code is cut");
@@ -366,6 +372,29 @@ void Qr() {
 
 }  // namespace
 
+// BEGIN recovery-kit-name-smoke
+// The Recovery Kit file "Download Recovery Kit" writes to the download folder is named so that no earlier file is ever replaced: the first name, then numbered ones.
+void KitDownloadNames() {
+  using crescent::phone_sync::kKitDownloadAttempts;
+  using crescent::phone_sync::KitDownloadName;
+  Check(KitDownloadName(1) == "Crescent Recovery Kit.txt", "the first name is plain");
+  Check(KitDownloadName(2) == "Crescent Recovery Kit (2).txt", "the next is numbered from 2, not 1");
+  Check(KitDownloadName(3) == "Crescent Recovery Kit (3).txt" && KitDownloadName(12) == "Crescent Recovery Kit (12).txt", "and counts up");
+  Check(KitDownloadName(0) == KitDownloadName(1) && KitDownloadName(-5) == KitDownloadName(1), "a number below one is the first name");
+  std::set<std::string> seen;
+  bool clean = true;
+  for (int attempt = 1; attempt <= kKitDownloadAttempts; ++attempt) {
+    const std::string name = KitDownloadName(attempt);
+    seen.insert(name);
+    // A file name on every system this browser runs on: no folder separators or colons, always the .txt the Save panel used to offer.
+    clean = clean && name.find('/') == std::string::npos && name.find('\\') == std::string::npos && name.find(':') == std::string::npos &&
+            name.size() > 4 && name.compare(name.size() - 4, 4, ".txt") == 0;
+  }
+  Check(static_cast<int>(seen.size()) == kKitDownloadAttempts, "every attempt has a name of its own, so a name already taken is always passed over");
+  Check(clean, "every name is an ordinary .txt file name");
+}
+// END recovery-kit-name-smoke
+
 int main(int argc, char** argv) {
   base::AtExitManager exit_manager;
   base::CommandLine::Init(argc, argv);
@@ -378,6 +407,7 @@ int main(int argc, char** argv) {
   RememberedPorts();
   Words();
   Qr();
+  KitDownloadNames();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

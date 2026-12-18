@@ -30,6 +30,7 @@
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "crescent/held_folders.h"
 #include "crescent/hub_link_policy.h"
+#include "crescent/keychain_retry_policy.h"
 #include "crescent/mass_removal_policy.h"
 #include "crescent/other_computers_rules.h"
 #include "crescent/unplaced_policy.h"
@@ -125,7 +126,10 @@ class PhoneSync : private ProfileDeletionObserver {
   // Settings: turns phone sync on (founding the vault the first time) or off (the vault and its keys are kept; only the listening stops).
   // TurnOff does nothing while Local State names an account as the owner of the Hub on this Mac: the Hub of an account is never turned off by the person (owner decision 2026-12-06,
   // mac_sync_policy.h: OffersTurnOff). StartIfEnabled starts such a Hub even when an earlier build's Turn Off had removed the mark (mac_sync_policy.h: StartsHubAtLaunch).
+  // TurnOn is the person's choice (Settings: Turn On and Try Again; Welcome: Use this Mac as my Hub and its Try again): when the Keychain refused the browser, macOS is asked again now, once, so
+  // its prompt shows again (keychain_retry_policy.h). TurnOnQuietly is for a start nobody asked for (the next launch, a step of a move): it never asks the Keychain anything of its own.
   void TurnOn();
+  void TurnOnQuietly();
   void TurnOff();
   // A start that never finishes: lets it go and puts the Hub back to Off (its directory is left as it is), so a new start or ParkUnfinishedHost can follow. The start's late answers are
   // ignored, and a service it may still open is stopped on the Hub's sequence. False when no start is under way (or the Hub is being stopped or the browser is quitting).
@@ -216,6 +220,9 @@ class PhoneSync : private ProfileDeletionObserver {
   void StopForMove(base::OnceCallback<void(bool)> done);
   // For the move to Crescent Cloud (hosted_move.h): the running Hub's loan (SyncHubService::Loan), null when no Hub runs.
   void LendHub(base::OnceCallback<void(scoped_refptr<HubLoan>)> reply);
+  // The devices the running Hub has heard from, for the Hub indicator (hub_presence.h): the answer of the core's "devices" action as JSON text ({"ok":true,"head","self","devices":[{"device",
+  // "role","acked","seen"}]}, "seen" the Hub's clock in milliseconds at the device's last call that counted), or {"ok":false,"error":"NOT_RUNNING"} while no Hub runs. Read only; `reply` runs here.
+  void AskDevices(base::OnceCallback<void(std::string)> reply) { Call("devices", "{}", std::move(reply)); }
 
   // At exit (the browser calls it as the app terminates, once phone sync has started): stops the Hub, with the browser's
   // shutdown waiting for it, so the vault is closed as a Turn Off closes it rather than left to the OS. Nothing starts again.
@@ -240,7 +247,8 @@ class PhoneSync : private ProfileDeletionObserver {
 
   void StopHost(base::FilePath archive, base::OnceCallback<void(bool)> done,
                 scoped_refptr<os_crypt_async::Encryptor> encryptor = nullptr, bool retire = false);
-  void Begin(bool turned_on_by_person);
+  void TurnOnAs(keychain_retry::Ask ask);
+  void Begin(bool turned_on_by_person, keychain_retry::Ask ask);
   void OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_refptr<os_crypt_async::Encryptor> encryptor);
   void OnStarted(uint64_t start, StartResult result);
   void Call(const std::string& action, const std::string& args_json, base::OnceCallback<void(std::string)> reply);
