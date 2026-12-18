@@ -95,6 +95,8 @@ std::string ScriptResult::FailureText(ScriptKind kind) const {
   return config::ProgramRunText(kind, run, over_limit);
 }
 
+std::string CommandHomeFolder() { return base::Environment::Create()->GetVar("HOME").value_or(std::string()); }
+
 std::string DeclaringFileName(const base::FilePath& config_folder, const base::FilePath& declared_in) {
   // HookPathText, not FilePath::value(): that one is a wide string on Windows.
   base::FilePath relative;
@@ -118,7 +120,7 @@ ProgramCheck CheckProgram(const base::FilePath& config_folder, const base::FileP
   config::PlaceInputs inputs;
   inputs.os = ThisOs();
   inputs.config_folder = HookPathText(config_folder);
-  if (std::unique_ptr<base::Environment> environment = base::Environment::Create(); auto home = environment->GetVar("HOME")) inputs.home = *home;
+  inputs.home = CommandHomeFolder();
   const config::ResolvedPlace place = config::ResolvePlace(argv0, inputs, config::PlaceUse::kProgram);
   if (!place.ok) {
     check.skipped = PlaceRefusal(place);

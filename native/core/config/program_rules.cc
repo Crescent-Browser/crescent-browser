@@ -117,6 +117,21 @@ std::string DeclaringFileRefusal(std::string_view file_name, const HookFileFacts
   return message;
 }
 
+bool OpensAsProgram(std::string_view name, bool folder, bool executable) {
+  // A name the system reads by its end, whatever the case it was written in.
+  const auto ends = [name](std::string_view suffix) {
+    if (name.size() < suffix.size()) return false;
+    const std::string_view tail = name.substr(name.size() - suffix.size());
+    for (size_t i = 0; i < suffix.size(); ++i) {
+      const char c = tail[i] >= 'A' && tail[i] <= 'Z' ? static_cast<char>(tail[i] - 'A' + 'a') : tail[i];
+      if (c != suffix[i]) return false;
+    }
+    return true;
+  };
+  if (folder) return ends(".app") || ends(".pkg") || ends(".mpkg");
+  return executable || ends(".command") || ends(".tool") || ends(".terminal") || ends(".pkg") || ends(".mpkg");
+}
+
 bool DeclaresPrograms(std::string_view file_name) {
   const std::string_view base = BaseName(file_name);
   return base == "commands.jsonc" || base == "live-folders.toml" || base == "layout.toml";

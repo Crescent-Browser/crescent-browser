@@ -348,14 +348,16 @@ struct FilledRun {
 //   * a `{path:name}` and a folder word are put in as the full path `context` gives them; one it does not give is refused;
 //   * each filled element goes through CheckFilledPathArgument with the same `context` (argv[0] with ArgumentRole::kProgram), the check the file read could only make on the
 //     written text: an empty {title} that turns `{downloads}/..{title}/x` into `..` is refused here;
+//   * an element written with a leading `~/` is given as the full path that was checked (nothing else would expand it), argv[0] included;
 //   * more than kMaxCommandArgs arguments, or an element longer than 4,096 bytes once filled, is refused.
 // `context` must be the one the runner starts the program with (home, downloads, documents, desktop, config_folder and paths).
 FilledRun FillRunArguments(const std::vector<std::string>& written, const RunTexts& texts, const CommandContext& context);
 
-// Whether running this entry would hand the page's address, its host or its tab's title to a program or to another page: a `run` or an `open` that uses {url}, {host} or
-// {title}, or a chain with such a step, or a step that names such an entry (`entries` is the list the step ids are looked up in). A private or guest window does not offer
-// such an entry (0.7). A `url` entry is not one: it is the person's own page, and it works as in any window.
-bool CommandUsesPageText(const CommandEntry& entry, const std::vector<CommandEntry>& entries);
+// Whether running this entry would hand the page's address, its host or its tab's title to a program: a `run` (or a provider) whose template uses {url}, {host} or {title},
+// or a chain with such a run step, or with a step that names such an entry (`entries` is the list the step ids are looked up in). A private or guest window does not offer
+// such an entry, and refuses it before anything of it starts (0.7). A `url` entry, an `open` entry and an `open` step are not: they open a page in that window, and work
+// as in any window.
+bool CommandGivesPageTextToProgram(const CommandEntry& entry, const std::vector<CommandEntry>& entries);
 
 // A path an `open` entry or step opens (`open.path`, as written): a place, a folder word, `~/` or a full path. Filled and checked as an argument that is a path is: a place
 // that does not resolve, a `..` and a control character refuse it. `path` is the full path to open when ok.

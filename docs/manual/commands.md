@@ -9,7 +9,15 @@ There are five kinds. The browser runs four: `url`, `open`, `steps` and `run`. I
 
 In the command bar a `url` entry opens its page, as any page typed in the bar does. An `open`, a `steps` and a `run` entry show up in `@actions` and are found by their title or alias like the others, with the word "Command" beside them. Return runs the entry. A key in `keybindings.toml` that names one runs it the same way. See [Keyboard shortcuts](keybindings.md#your-own-commands). `crescent config check` reads and checks all five kinds.
 
-An entry that cannot run yet is shown with the reason after its title, for example "Standup: turn on Run my programs" or "Notes: choose a folder for `notes` on this computer". Return on it does nothing. A private or guest window does not offer an entry that uses `{url}`, `{host}` or `{title}`.
+An entry that cannot run yet is shown with the reason after its title, for example "Standup: turn on Run my programs" or "Notes: choose a folder for `notes` on this computer". Return on it does nothing.
+
+## Sites
+
+`sites` is a list of up to 10 domains. The entry is offered only while the page is on one of them or a subdomain. This holds for every kind, and it is checked again when the entry runs, whether a row, a key or a step asked. A `steps`, a `run`, or an `open` with `in`, `space` or `path` that is off its sites does nothing and a notice says so: "Deploy: it is only offered on its own sites, and this page is not one of them". A chain's own `sites` are looked at once, when it starts, so its steps may leave them. An entry a step names keeps its own `sites` at that step.
+
+## Private and guest windows
+
+A private or guest window never hands the page's address, host or title to a program. It does not offer a `run` entry whose arguments use `{url}`, `{host}` or `{title}`. Nor does it offer a chain that has such a `run` step, or a step that names such an entry: nothing of that chain runs, and a key says "Note is not offered in a private window". Everything else works as in a normal window. That includes a `url` or `open` entry and an `open` step that use `{url}`, `{host}` or `{title}`, since they only open a page in that window.
 
 An entry with a `provider` object is a [provider](#live-results-providers). It has no `url`, and at most one of `open`, `steps` and `run`, written next to `provider` and not inside it. This version reads and checks it, and does not run it: the command bar does not offer it (an alias or a title of a provider finds nothing, `@actions` does not list it, and its alias does not take a search engine's keyword away). A key that names a provider in `keybindings.toml` is read and does nothing, and the check and `config-status.json` say so.
 
@@ -34,7 +42,7 @@ A page, with a place, or a file.
 
 * A string is the page. Same address rules as `url`, and `{title}` is allowed as well.
 * `{ "url", "in", "space" }`. `in` is `tab` (the default: where a typed page opens, and Cmd and Shift still choose), `background`, `split` or `window`. A written `in` wins over those keys. `space` is a Space's name, as the sidebar shows it.
-* `{ "path" }` opens a file or folder with the system's app. The path is `{path:name}`, `{path:name}/sub`, `{home}`, `{downloads}`, `{documents}`, `{desktop}`, `~/…` or a full path. `..` is never allowed. A path takes no `in` and no `space`.
+* `{ "path" }` opens a file or folder with the system's app. The path is `{path:name}`, `{path:name}/sub`, `{home}`, `{downloads}`, `{documents}`, `{desktop}`, `~/…` or a full path. `..` is never allowed. A path takes no `in` and no `space`. A path that would start a program has [a rule of its own](#a-path-that-starts-a-program).
 
 A `{path:name}` that `local/paths.toml` does not have is kept. The entry waits, and `crescent config check` says to choose that folder on this computer. A full path works here and is marked as this computer only.
 
@@ -43,6 +51,16 @@ A `{path:name}` that `local/paths.toml` does not have is kept. The entry waits, 
 * A page opens as `in` says. Without `in`, Return in the command bar behaves as for any page: Cmd+Return opens a background tab, Cmd+Shift+Return a new tab in front, Shift+Return a split. A key opens a new tab. A written `in` wins over those keys. `split` is refused with "a split cannot be made here: the tab is pinned or already split" when the tab in front cannot be split.
 * With `space`, the window shows that Space first, and the page opens in it. When no Space has that name, nothing opens and a notice says "this Profile has no Space named Work".
 * A path is opened with the app the system chooses for it. A path that is not there says "<path> is not there".
+
+### A path that starts a program
+
+Asking the system to open some files starts them. Such a path opens only while **Run my programs** is on (Settings > Advanced), and only in a normal window:
+
+* a folder whose name ends in `.app`, `.pkg` or `.mpkg`;
+* a file with any execute bit set (some network and USB disks set it on every file);
+* a file whose name ends in `.command`, `.tool`, `.terminal`, `.pkg` or `.mpkg`.
+
+Links are followed first: what counts is the file a link leads to. While the switch is off the notice is "<path> opens a program: turn on Run my programs". Other folders and documents open as usual. The check knows these names and the execute bit only. A file of another kind that tells the system to start something, such as a Finder alias to an app, is opened as a document.
 
 ## steps
 
@@ -63,11 +81,12 @@ A step that names an entry may name one written later in the file. It may name a
 **How a chain runs.**
 
 * Each step starts after the one before it, as a task of its own, so the window has settled. A command that needs longer than that (a split being made) can be followed by `{ "wait_ms": 300 }`.
+* A step that names a `run` entry with `{query}`, in a chain that was given no text, stops the chain with "it needs text after its alias".
 * A step that fails stops the chain. Nothing that already ran is undone. A notice names the step: "Standup stopped at step 2: split.create is not available now". A step marked `optional` that fails is skipped and the chain goes on.
 * A command step fails with "is not available now" when the command is switched off in that window (the Split View command in a pinned tab, say).
 * An `open` step that follows a command that made a new tab, such as `split.create`, fills that new tab instead of opening another one next to it. Written with `"in": "split"` right after `split.create`, it fails with "a split cannot be made here", because the tab is already split.
 * A `run` step waits for its program unless it says `"wait": false`. A program that is not waited for is started and left alone; if it fails later, a notice says so.
-* One chain runs in a window at a time. Asking for a second says "Standup is still running". A chain is stopped after 120 seconds, and so is the program it is waiting for. A chain whose window is closed ends without a notice.
+* One chain runs in a window at a time. Asking for a second says "Standup is still running". A chain is stopped after 120 seconds, and so is the program it is waiting for. A chain whose window is closed or closing ends without a notice, and no later step runs.
 * `notify` is `failure` (the default: a notice when the chain stops), `always` (also "Standup: done") or `never`. A request that is refused before anything starts says why whatever `notify` says.
 
 A `steps` entry that names an entry with `{query}` needs text after its alias, as the entry does.
@@ -90,7 +109,7 @@ A `steps` entry or a provider never depends on another one, because a step may n
 
 Your own program, with no shell. The first argument is `scripts/<name>` (a program in the config folder's `scripts/`), `{path:name}`, `~/…` or a full path. A bare name such as `gh` is refused: write the full path, or name it in `local/paths.toml`. Nothing is looked up on `PATH`.
 
-At most 32 arguments. Each is one argument: a value is not split and not escaped. `{query}`, `{url}`, `{host}`, `{title}`, `{space}`, `{date}` and `{time}` are allowed, also after a place (`{downloads}/notes-{date}.md`, `{path:notes}/{title}`, `~/notes-{date}`). An argument that is a path is checked as one: it may not contain `..`, and a place is only at its start. `{query}` needs an alias. `timeout` is a whole number of seconds from 1 to 300. `notify` is `failure` (the default), `always` or `never`.
+At most 32 arguments. Each is one argument: a value is not split and not escaped. `{query}`, `{url}`, `{host}`, `{title}`, `{space}`, `{date}` and `{time}` are allowed, also after a place (`{downloads}/notes-{date}.md`, `{path:notes}/{title}`, `~/notes-{date}`). There is no shell, so nothing would expand `~`: an argument that starts with `~/` is given to the program as the full path under your home folder (`HOME`). A `~` anywhere else in an argument is plain text. An argument that is a path is checked as one: it may not contain `..`, and a place is only at its start. `{query}` needs an alias. `timeout` is a whole number of seconds from 1 to 300. `notify` is `failure` (the default), `always` or `never`.
 
 A value may start with `-`. **`{title}`, `{query}`, `{url}` and `{host}` are text you do not control**: a page can put anything in its title. A program that passes them to a shell (`sh -c`, `osascript -e`, `eval`) is at risk; do not do that. Quote them in a script.
 

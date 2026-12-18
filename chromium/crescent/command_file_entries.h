@@ -8,7 +8,8 @@
 // In the bar an entry is a row like Crescent's own actions (command_bar.cc): found by its title or an alias, offered under @actions, run with Return. A plain entry
 // opens its page the way a typed page opens (a new tab; the destinations Cmd and Shift give; in a blank window and on Cmd+L, the tab the bar was opened for). A template entry (a URL with {query}) is found by title or alias too, but its row says "<title>: type what to search" and runs nothing
 // until text follows the alias: "gh crescent browser" shows "Search GitHub: crescent browser" and Return opens the filled URL. An entry whose URL has {url} or {host} is
-// offered only while the tab shows a web page, and one with `sites` only on those sites.
+// offered only while the tab shows a web page, and one with `sites` only on those sites. A `run` or `steps` entry's `sites` are checked when it runs (command_actions.h),
+// whether a row, a key or a step asked for it.
 //
 // Placeholders are filled when the entry RUNS, not when it is matched, and the `sites` guard and the web page {url} and {host} need are checked again then, against the tab as
 // it is then. If the entry is not offered for it, or the finished address is not a valid http(s) address, the entry does nothing (the bar stays as it was) and the reason is
@@ -16,7 +17,8 @@
 //
 // The other kinds (`open`, `steps` and `run`) are rows of the bar too: the bar finds them like a url entry, says "Command" next to them and the key their keybindings.toml
 // line gives them, and runs them through command_actions.h. A row that cannot run now says why after its title ("Add Page to Notes: turn on Run my programs"; CommandEntryWaitText).
-// A private or guest window does not offer an entry that would hand the page's address, host or title to a program or another page (config::CommandUsesPageText).
+// A private or guest window does not offer an entry that would hand the page's address, host or title to a program (config::CommandGivesPageTextToProgram). Its `url` and
+// `open` entries, and the `open` steps of its chains, work there as in a normal window.
 //
 // The matching, filling and what the bar offers and runs (CommandBarEntryRows, PlanCommandEntryRun) are pure (tested in commands_file_smoke); everything else runs on the UI
 // thread. The entries are checked once, on the config service's file sequence (ConfigService::commands_resolved); nothing here checks them again.
@@ -62,17 +64,29 @@ config::SiteNormalizer CommandSiteNormalizer();
 // empty GURL: the entries that need a page are then not offered.
 inline GURL CommandPageURL(const GURL& url) { return url.is_valid() && url.SchemeIsHTTPOrHTTPS() && !url.host().empty() ? url : GURL(); }
 
-// Whether the entry is offered for this page (`page` is CommandPageURL's answer): an entry with {url} or {host} needs a web page, and an entry with `sites` needs the
-// page to be on one of them or a subdomain (link routing's "Site is" rule, link_routing.h).
-inline bool CommandEntryOffered(const config::CommandEntry& entry, const GURL& page) {
-  if (entry.uses_page && !page.is_valid()) return false;
-  if (entry.sites.empty()) return true;
+// Why an entry did nothing on this page, wherever that is said.
+inline constexpr char kCommandNeedsWebPage[] = "it needs the tab to show a web page";
+inline constexpr char kCommandNotOnItsSites[] = "it is only offered on its own sites, and this page is not one of them";
+
+// Whether `sites` let an entry run on this page (`page` is CommandPageURL's answer): none written, or the page is on one of them or a subdomain (link routing's "Site is"
+// rule, link_routing.h).
+inline bool CommandSiteAllows(const std::vector<std::string>& sites, const GURL& page) {
+  if (sites.empty()) return true;
   if (!page.is_valid()) return false;
-  for (const std::string& site : entry.sites) {
+  for (const std::string& site : sites) {
     if (LinkRouteMatches({LinkRouteMatch::kSite, site, std::string()}, page)) return true;
   }
   return false;
 }
+
+// Why what needs this page cannot run on it, or empty: `uses_page` is a {url} or {host} in the address it opens, `sites` its entry's own.
+inline std::string CommandPageProblem(bool uses_page, const std::vector<std::string>& sites, const GURL& page) {
+  if (uses_page && !page.is_valid()) return kCommandNeedsWebPage;
+  return CommandSiteAllows(sites, page) ? std::string() : std::string(kCommandNotOnItsSites);
+}
+
+// Whether the entry is offered for this page: an entry with {url} or {host} needs a web page, and an entry with `sites` needs the page to be on one of them.
+inline bool CommandEntryOffered(const config::CommandEntry& entry, const GURL& page) { return CommandPageProblem(entry.uses_page, entry.sites, page).empty(); }
 
 // What goes into a URL for typed text: escaped as a query component, so a space is %20 and & # + = / and every non-ASCII character are escaped.
 inline std::string EscapeCommandText(std::u16string_view text) { return base::EscapeQueryParamValue(base::UTF16ToUTF8(text), /*use_plus=*/false); }
@@ -97,8 +111,8 @@ inline GURL FillCommandEntryURL(const config::CommandEntry& entry, std::u16strin
   };
   const GURL page = CommandPageURL(tab_page);
   if (entry.uses_query && text.empty()) return fail("it needs text after its alias");
-  if (entry.uses_page && !page.is_valid()) return fail("it needs the tab to show a web page");
-  if (!CommandEntryOffered(entry, page)) return fail("it is only offered on its own sites, and this page is not one of them");
+  if (entry.uses_page && !page.is_valid()) return fail(kCommandNeedsWebPage);
+  if (!CommandEntryOffered(entry, page)) return fail(kCommandNotOnItsSites);
   const std::string filled = config::FillCommandUrl(entry.url, EscapeCommandText(text), page.is_valid() ? base::EscapeQueryParamValue(CommandPageAddress(page), false) : std::string(),
                                                      page.is_valid() ? base::EscapeQueryParamValue(page.host(), false) : std::string());
   const GURL url(filled);
@@ -116,7 +130,7 @@ inline GURL FillOpenSpecURL(const config::OpenSpec& open, std::u16string_view te
   };
   const GURL page = CommandPageURL(tab_page);
   if (open.uses_query && text.empty()) return fail("it needs text after its alias");
-  if (open.uses_page && !page.is_valid()) return fail("it needs the tab to show a web page");
+  if (open.uses_page && !page.is_valid()) return fail(kCommandNeedsWebPage);
   config::TemplateValues values;
   values.query = EscapeCommandText(text);
   if (page.is_valid()) {
@@ -129,9 +143,10 @@ inline GURL FillOpenSpecURL(const config::OpenSpec& open, std::u16string_view te
   return url;
 }
 
-// Whether the entry is offered in this window: for this page (CommandEntryOffered) and, in a private or guest window, only when it does not hand the page's text on.
+// Whether the entry is offered in this window: for this page (CommandEntryOffered) and, in a private or guest window, only when it does not hand the page's text to a
+// program.
 inline bool CommandOfferedHere(const config::CommandEntry& entry, const std::vector<config::CommandEntry>& entries, const GURL& page, bool off_the_record) {
-  return CommandEntryOffered(entry, page) && !(off_the_record && config::CommandUsesPageText(entry, entries));
+  return CommandEntryOffered(entry, page) && !(off_the_record && config::CommandGivesPageTextToProgram(entry, entries));
 }
 
 // Why an entry cannot run now, as the words that follow its title in a row ("turn on Run my programs"), or empty when it can. `programs_refusal` is
@@ -158,7 +173,7 @@ struct CommandEntryMatch {
 
 // What the matching asks of the window besides the typed text.
 struct CommandMatchOptions {
-  // A private or guest window: an entry that would hand the page's address, host or title on is not offered (CommandOfferedHere).
+  // A private or guest window: an entry that would hand the page's address, host or title to a program is not offered (CommandOfferedHere).
   bool off_the_record = false;
   // Why an entry cannot run now, or empty (CommandEntryWaitText). Not set: every offered entry can.
   std::function<std::string(const config::CommandEntry&)> wait_text;
@@ -383,7 +398,7 @@ inline CommandEntryKeyPlan PlanCommandEntryKey(const config::CommandEntry& entry
 // What the bar knows about itself when it lists entries (command_bar.cc fills it in; everything it decides is here, so the smoke can test it).
 struct CommandBarEntryContext {
   bool pane = false;            // a split pane's bar (the new pane and the neighbour's): it has no place for a new tab, so it offers no entry
-  bool off_the_record = false;  // a private or guest window: it offers every entry that does not hand the page's address, host or title on (CommandOfferedHere)
+  bool off_the_record = false;  // a private or guest window: it offers every entry that does not hand the page's address, host or title to a program (CommandOfferedHere)
   bool actions_scope = false;   // the @actions scope: with nothing typed it lists every entry that is offered here
 };
 
@@ -400,7 +415,7 @@ inline std::vector<CommandEntryMatch> CommandBarEntryRows(const std::vector<conf
 
 // What Return does on a row of an entry. kNothing: the row cannot run (a template with no text, or an entry that waits: `waits`), or the address does not come out valid, or
 // the entry is not offered for this tab any more (its sites, or the web page it needs: the guard is checked again now, whatever the bar showed when the row was found), or
-// this is a private window and the entry would hand the page's text on; `problem` says why in the last three cases. kRebuild: the entry is gone (the file changed while the bar
+// this is a private window and the entry would hand the page's text to a program; `problem` says why in the last three cases. kRebuild: the entry is gone (the file changed while the bar
 // was open): nothing runs and the list is made again. kOpen: open `url` the way a typed page opens (a `url` entry, and an `open` entry that names no place to open it in).
 // kPlaced: an `open` entry that names `in`, a Space or a path: command_actions.h runs it. kSteps and kRun: command_actions.h runs the chain or the program; whatever it
 // refuses there it says in a notice.
@@ -426,7 +441,7 @@ inline CommandEntryRun PlanCommandEntryRun(const config::CommandEntry* entry, bo
     return run;
   }
   const std::vector<config::CommandEntry> none;
-  if (facts.off_the_record && config::CommandUsesPageText(*entry, facts.entries ? *facts.entries : none)) {
+  if (facts.off_the_record && config::CommandGivesPageTextToProgram(*entry, facts.entries ? *facts.entries : none)) {
     run.problem = "it is not offered in a private window";
     return run;
   }
@@ -440,11 +455,8 @@ inline CommandEntryRun PlanCommandEntryRun(const config::CommandEntry* entry, bo
         run.kind = CommandEntryRun::Kind::kPlaced;
         break;
       }
-      if (!CommandEntryOffered(*entry, CommandPageURL(tab_page))) {
-        run.problem = entry->uses_page && !CommandPageURL(tab_page).is_valid() ? "it needs the tab to show a web page"
-                                                                               : "it is only offered on its own sites, and this page is not one of them";
-        break;
-      }
+      run.problem = CommandPageProblem(entry->uses_page, entry->sites, CommandPageURL(tab_page));
+      if (!run.problem.empty()) break;
       run.url = FillOpenSpecURL(entry->open, text, tab_page, facts.title, &run.problem);
       if (run.url.is_valid()) run.kind = CommandEntryRun::Kind::kOpen;
       break;
@@ -460,6 +472,48 @@ inline CommandEntryRun PlanCommandEntryRun(const config::CommandEntry* entry, bo
       break;
   }
   return run;
+}
+
+// What pressing a key bound to an entry does on this tab (RunCommandFileEntry in command_bar.cc does exactly this). kNotOffered: a private or guest window, and the entry
+// would hand the page's text to a program; a notice says so. kWaitInBar: a search entry, so the bar opens with `bar` and waits for the text. kRunner: command_actions.h
+// runs it (a chain, a program, or a page with a place of its own), and says what it could not do, a page that is not one of its sites included. kOpen: `url` opens as a
+// typed page does. kNothing: nothing happens, and `problem` says why, for the log.
+struct CommandKeyPress {
+  enum class Kind { kNothing, kNotOffered, kWaitInBar, kRunner, kOpen };
+  Kind kind = Kind::kNothing;
+  CommandEntryKeyPlan bar;
+  GURL url;
+  std::string problem;
+};
+inline CommandKeyPress PlanCommandKeyPress(const config::CommandEntry& entry, const config::MenuNode* over, const GURL& tab_page, const CommandPlanFacts& facts) {
+  CommandKeyPress press;
+  const std::vector<config::CommandEntry> none;
+  if (facts.off_the_record && config::CommandGivesPageTextToProgram(entry, facts.entries ? *facts.entries : none)) {
+    press.kind = CommandKeyPress::Kind::kNotOffered;
+    return press;
+  }
+  press.bar = PlanCommandEntryKey(entry, over, tab_page);
+  if (press.bar.bar_waits_for_text) {
+    press.kind = CommandKeyPress::Kind::kWaitInBar;
+    return press;
+  }
+  const CommandEntryRun run = PlanCommandEntryRun(&entry, /*runnable=*/true, {}, tab_page, facts);
+  switch (run.kind) {
+    case CommandEntryRun::Kind::kNothing:
+    case CommandEntryRun::Kind::kRebuild:
+      press.problem = run.problem;
+      break;
+    case CommandEntryRun::Kind::kPlaced:
+    case CommandEntryRun::Kind::kSteps:
+    case CommandEntryRun::Kind::kRun:
+      press.kind = CommandKeyPress::Kind::kRunner;
+      break;
+    case CommandEntryRun::Kind::kOpen:
+      press.kind = CommandKeyPress::Kind::kOpen;
+      press.url = run.url;
+      break;
+  }
+  return press;
 }
 
 // The entries of commands.jsonc and what is wrong with the file, as the browser's one config service last read them.
@@ -490,7 +544,8 @@ class CommandFileEntries : public ConfigObserver {
   void LogRefusedOnce(const std::string& id, const std::string& problem);
 
   // Tells the config service the programs the entries declare (each `run` entry, and each `run` step of a chain), kind "command", for config-status.json: what program each is,
-  // where it resolves, and why it does not run now (the platform, the Run my programs switch, or what the disk says: CheckProgram). The disk is looked at on a pool thread and
+  // where it resolves, and why it does not run now (the platform, the Run my programs switch, or what the disk says: CheckProgram, asked about the resolved path, which is
+  // the one a run starts). The disk is looked at on a pool thread and
   // the list is handed over when that is done; a later call makes an earlier one's answer stale. Called when the entries or local/paths.toml change and when the switch does.
   void DeclarePrograms();
 

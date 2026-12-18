@@ -5,7 +5,6 @@
 #include <algorithm>
 #include <utility>
 
-#include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
@@ -55,11 +54,11 @@ std::vector<DeclaredProgram> DeclaredProgramsOf(const std::vector<config::Comman
   return found;
 }
 
-// Looks at the disk for each program: why it would not start, or empty. A pool thread.
+// Looks at the disk for each program (its full path; empty for one whose place did not resolve, which already says why): why it would not start, or empty. A pool thread.
 std::vector<std::string> LookAtPrograms(base::FilePath config_folder, base::FilePath declared_in, std::vector<std::string> programs) {
   std::vector<std::string> skipped;
   skipped.reserve(programs.size());
-  for (const std::string& program : programs) skipped.push_back(CheckProgram(config_folder, declared_in, program).skipped);
+  for (const std::string& program : programs) skipped.push_back(program.empty() ? std::string() : CheckProgram(config_folder, declared_in, program).skipped);
   return skipped;
 }
 
@@ -157,7 +156,7 @@ void CommandFileEntries::DeclarePrograms() {
   config::PlaceInputs inputs;
   inputs.os = ThisOs();
   inputs.config_folder = folder.AsUTF8Unsafe();
-  if (auto home = base::Environment::Create()->GetVar("HOME")) inputs.home = *home;
+  inputs.home = CommandHomeFolder();
   if (const config::Value* merged = service_->merged(config::kPathsFileName)) inputs.paths = config::ResolvePaths(*merged, ThisOs()).paths;
   std::vector<config::ProgramEntry> programs;
   std::vector<std::string> names;
@@ -170,8 +169,9 @@ void CommandFileEntries::DeclarePrograms() {
     const config::ResolvedPlace place = config::ResolvePlace(item.program, inputs, config::PlaceUse::kProgram);
     if (place.ok) entry.resolved = place.path;
     else entry.skipped = place.message.empty() ? std::string("the place it names is not on this computer") : place.message;
+    // The disk is asked about the resolved path, which is what a run starts: argv[0] as written may name a place that only this list of places knows.
+    names.push_back(entry.resolved);
     programs.push_back(std::move(entry));
-    names.push_back(item.program);
   }
   // The platform and the switch first, as the runner looks at them first: the disk is not looked at when they already say no.
   const std::string refusal = config::ProgramStartRefusal(ThisOs(), ScriptRunner::Get().allowed());

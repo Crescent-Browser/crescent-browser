@@ -21,6 +21,7 @@
 
 #include <chrono>
 #include <memory>
+#include <optional>
 #include <string>
 #include <thread>
 #include <utility>
@@ -34,19 +35,24 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/i18n/icu_util.h"
+#include "base/json/json_reader.h"
 #include "base/no_destructor.h"
 #include "base/run_loop.h"
 #include "base/strings/escape.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
 #include "base/time/time.h"
+#include "base/values.h"
+#include "build/build_config.h"
 #include "crescent/command_file_entries.h"
 #include "crescent/config_service.h"
 #include "crescent/file_settings.h"
 #include "crescent/link_file_routes.h"
+#include "crescent/script_runner.h"
 #include "url/gurl.h"
 
 namespace {
@@ -737,16 +743,17 @@ void NewKindsAreRows() {
   Check(plan(5, u"", u"A & B/c").url.spec() == "https://plain.example/A%20%26%20B%2Fc" && plan(5, u"", u"").url.spec() == "https://plain.example/",
         "…a title that has & and / stays one piece of the path, and an empty title is a value");
   Check(plan(6).kind == crescent::CommandEntryRun::Kind::kPlaced, "…an open entry with a path has the actions run it");
-  // A private or guest window does not hand the page's text on.
+  // A private or guest window does not hand the page's text to a program.
   const crescent::CommandEntryRun private_note = plan(4, u"", u"Hello", /*private_window=*/true);
   Check(private_note.kind == crescent::CommandEntryRun::Kind::kNothing && private_note.problem == "it is not offered in a private window", "a run that uses {url} and {title} is not run in a private window: " + private_note.problem);
-  Check(plan(5, u"", u"Hello", true).kind == crescent::CommandEntryRun::Kind::kNothing, "…nor an open that uses {title}");
+  const crescent::CommandEntryRun private_open = plan(5, u"", u"Hello", /*private_window=*/true);
+  Check(private_open.kind == crescent::CommandEntryRun::Kind::kOpen && private_open.url.spec() == "https://plain.example/Hello", "…but an open that uses {title} opens its page there: " + private_open.problem);
   Check(plan(0, u"", u"Hello", true).kind == crescent::CommandEntryRun::Kind::kOpen && plan(2, u"", u"Hello", true).kind == crescent::CommandEntryRun::Kind::kSteps &&
             plan(3, u"", u"Hello", true).kind == crescent::CommandEntryRun::Kind::kRun && plan(1, u"", u"Hello", true).kind == crescent::CommandEntryRun::Kind::kPlaced,
         "…while a url entry, a chain of those, a run and an open that use none of it work there as anywhere");
   Check(BarRows("nn", "https://example.com/", false, /*private_window=*/true).empty() && !BarRows("nn", "https://example.com/", false, false).empty(), "the bar does not offer such an entry in a private window");
   Check(Ids(BarRows("zz", "", false, true)) == "user.split_board" && Ids(BarRows("board", "", false, true)).find("user.board_run") != std::string::npos, "…and offers every other one");
-  Check(Ids(BarRows("pp", "", false, true)).empty() && Ids(BarRows("pp", "", false, false)) == "user.plain_open", "…not an open that uses {title}");
+  Check(Ids(BarRows("pp", "", false, true)) == "user.plain_open" && Ids(BarRows("pp", "", false, false)) == "user.plain_open", "…an open that uses {title} among them");
   // A search run: like a template, it waits for text.
   const std::vector<CommandEntryMatch> needs = Match("fn");
   Check(needs.size() == 1 && !needs[0].runnable && needs[0].is_template && needs[0].title == u"Find Note: type what to search", "a run that uses {query} says what to type");
@@ -798,6 +805,74 @@ void NewKindsAreRows() {
   Check(filled.spec() == "https://site.example/example.com/a%20b/https%3A%2F%2Fexample.com%2Fp%3Fq%3D1/T%20%231", "an open's address is filled and escaped: " + filled.spec());
   Check(!crescent::FillOpenSpecURL(spec, u"", GURL("https://example.com/"), u"T", &problem).is_valid() && problem == "it needs text after its alias", "…with no text it says so: " + problem);
   Check(!crescent::FillOpenSpecURL(spec, u"x", GURL("chrome://settings/"), u"T", &problem).is_valid() && problem == "it needs the tab to show a web page", "…and with no web page it says so: " + problem);
+}
+
+// ---- The programs config-status.json lists ----
+
+// The item of `programs` for `id`, from the status file; none while there is no such item.
+std::optional<base::DictValue> ProgramStatus(const World& w, const std::string& id) {
+  const std::optional<base::DictValue> status = base::JSONReader::ReadDict(Read(w.Status()), base::JSON_PARSE_RFC);
+  const base::ListValue* programs = status ? status->FindList("programs") : nullptr;
+  if (!programs) return std::nullopt;
+  for (const base::Value& item : *programs) {
+    const base::DictValue* program = item.GetIfDict();
+    const std::string* found = program ? program->FindString("id") : nullptr;
+    if (found && *found == id) return program->Clone();
+  }
+  return std::nullopt;
+}
+
+// Why the status says `id` does not run; "-" while it is not listed, empty when it would run.
+std::string Skipped(const World& w, const std::string& id) {
+  const std::optional<base::DictValue> program = ProgramStatus(w, id);
+  if (!program) return "-";
+  const std::string* skipped = program->FindString("skipped");
+  return skipped ? *skipped : std::string();
+}
+
+// DeclarePrograms: what config-status.json says follows the Run my programs switch and local/paths.toml, asks the disk about the path a run would start, and an answer that
+// comes back late does not replace a newer one.
+void TheDeclaredProgramsFollowTheSwitchAndThePlaces() {
+#if BUILDFLAG(IS_POSIX)
+  World w;
+  const base::FilePath tools = w.dir.GetPath().AppendASCII("tools");
+  Check(base::CreateDirectory(tools) && base::SetPosixFilePermissions(tools, 0755), "a folder of tools");
+  const base::FilePath note = tools.AppendASCII("note");
+  Check(base::WriteFile(note, "#!/bin/sh\nexit 0\n") && base::SetPosixFilePermissions(note, 0755), "a program in it");
+  Write(w.Commands(), R"({"commands": [{"id": "user.tool", "title": "Tool", "run": ["{path:tools}/note"]}]})");
+  Check(base::SetPosixFilePermissions(w.Config(), 0755) && base::SetPosixFilePermissions(w.Commands(), 0644), "a file only this user writes");
+  Check(base::CreateDirectory(w.Config().AppendASCII("local")), "the local folder");
+  const std::string no_place = "choose a folder for `tools` on this computer";
+  const std::string switch_off = config::kProgramsSwitchMessage;
+
+  crescent::ScriptRunner::Get().SetAllowed(false);
+  {
+    Attached attached(w.Options());
+    Check(WaitUntil([&] { return Skipped(w, "user.tool") == no_place; }), "with no place for `tools` the status says to choose one: " + Skipped(w, "user.tool"));
+
+    // A paths change: the place is named. The switch is still off.
+    Write(w.Config().AppendASCII("local/paths.toml"), "[paths]\ntools = \"" + tools.value() + "\"\n");
+    Check(WaitUntil([&] { return Skipped(w, "user.tool") == switch_off; }), "local/paths.toml names it, and then the switch is what stops it: " + Skipped(w, "user.tool"));
+
+    // A switch change (settings_services.cc declares again when the pref changes). The disk is asked about the resolved path, not the one with {path:tools} in it.
+    crescent::ScriptRunner::Get().SetAllowed(true);
+    CommandFileEntries::Get().DeclarePrograms();
+    Check(WaitUntil([&] { return Skipped(w, "user.tool").empty(); }), "with the switch on the program would run: " + Skipped(w, "user.tool"));
+    const std::optional<base::DictValue> listed = ProgramStatus(w, "user.tool");
+    Check(listed && listed->FindString("program") && *listed->FindString("program") == "{path:tools}/note", "the status gives the program as it is written");
+
+    // A stale answer. The first call looks at the disk on a pool thread; the switch goes off and the second call answers at once. The first one's answer reaches this
+    // thread only when the loop runs, after the second's, and says the program would run: it is dropped.
+    CommandFileEntries::Get().DeclarePrograms();
+    crescent::ScriptRunner::Get().SetAllowed(false);
+    CommandFileEntries::Get().DeclarePrograms();
+    base::ThreadPoolInstance::Get()->FlushForTesting();
+    Settle(base::Milliseconds(300));
+    base::ThreadPoolInstance::Get()->FlushForTesting();
+    Check(Skipped(w, "user.tool") == switch_off, "an answer that comes after a newer one changes nothing: " + Skipped(w, "user.tool"));
+  }
+  crescent::ScriptRunner::Get().SetAllowed(false);
+#endif
 }
 
 // ---- The brief's examples, the shipped default, the browser's start ----
@@ -915,6 +990,7 @@ int main(int argc, char** argv) {
   ASymbolicLinkIsRead();
   TheLimits();
   NewKindsAreRows();
+  TheDeclaredProgramsFollowTheSwitchAndThePlaces();
   ShippedDefaultSetsNothing();
   StartBrowserServiceAttachesTheEntries();
   printf("commands file: %d checks, %d failures\n", g_checks, g_failures);

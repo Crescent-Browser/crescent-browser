@@ -66,7 +66,12 @@
 // or never, for a "run" or a "steps" entry. A program runs only while Run my programs is on (Settings > Advanced); the command bar shows an entry that needs it with the
 // words "turn on Run my programs". {query}, {url}, {host} and {title} are text you do not control: quote them in a script, and never pass them to a shell.
 //
-// A private or guest window does not offer an entry that uses {url}, {host} or {title}, or a step that does.
+// "sites" holds for every kind, and is checked again when the entry runs, whether a row, a key or a step asked. An "open" path that would start a program (an app or an
+// installer, a file with an execute bit, a .command, .tool, .terminal, .pkg or .mpkg file) opens only while Run my programs is on, in a normal window. A "run" argument
+// that starts with ~/ is given to the program as the full path.
+//
+// A private or guest window does not offer a "run" entry that uses {url}, {host} or {title}, or a chain with such a "run" step or a step that names such an entry. "url"
+// and "open" entries and "open" steps work there as in a normal window.
 //
 // "provider" is live results: the command bar shows rows that your own program prints while you type after the alias. It needs an alias. It is an object:
 // "provider": { "run": [program, "{query}"], "min_chars", "timeout_ms", "cache_seconds", "max_rows" }, and "run" is the only key it must have. What Return does with a

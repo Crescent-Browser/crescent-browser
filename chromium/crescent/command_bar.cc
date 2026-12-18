@@ -28,7 +28,6 @@
 #include "base/base_paths.h"
 #include "base/feature_list.h"
 #include "base/files/file_path.h"
-#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/location.h"
@@ -77,6 +76,7 @@
 #include "chrome/common/webui_url_constants.h"
 #include "components/favicon/core/favicon_service.h"
 #include "components/favicon_base/favicon_callback.h"
+#include "components/sessions/core/session_id.h"
 #include "components/favicon_base/favicon_types.h"
 #include "components/keyed_service/core/service_access_type.h"
 #include "components/omnibox/browser/autocomplete_controller.h"
@@ -390,7 +390,7 @@ config::CommandContext CommandPlaces(BrowserWindowInterface* browser) {
     base::FilePath folder;
     return base::PathService::Get(key, &folder) ? folder.AsUTF8Unsafe() : std::string();
   };
-  places.home = folder_text(base::DIR_HOME);
+  places.home = CommandHomeFolder();  // HOME, as the runner takes it: `~/` is one folder for what is checked and what is started
   places.documents = folder_text(chrome::DIR_USER_DOCUMENTS);
   places.desktop = folder_text(base::DIR_USER_DESKTOP);
   // The Profile's own download folder (Settings > Downloads), not the system's.
@@ -3425,14 +3425,15 @@ namespace {
 // host is made for each run and kept by it, so what it remembers is that run's.
 class WindowCommandHost final : public CommandActionsHost {
  public:
-  explicit WindowCommandHost(BrowserWindowInterface* browser) : browser_(browser->GetWeakPtr()), window_id_(reinterpret_cast<uintptr_t>(browser)) {}
+  // The window's session id, not its address: a new window can be made where a closed one was, and must not be told the closed one's chain is still running.
+  explicit WindowCommandHost(BrowserWindowInterface* browser) : browser_(browser->GetWeakPtr()), window_id_(static_cast<uint64_t>(browser->GetSessionID().id())) {}
 
   uint64_t WindowId() const override { return window_id_; }
 
   CommandWindowFacts Facts() const override {
     CommandWindowFacts facts;
     auto* browser = browser_.get();
-    facts.alive = browser && IsNormalWindow(browser);
+    facts.alive = IsOpenWindow(browser);
     if (!facts.alive) return facts;
     facts.private_window = browser->GetProfile()->IsOffTheRecord();
     if (auto* active = browser->GetTabStripModel()->GetActiveTab()) {
@@ -3458,7 +3459,7 @@ class WindowCommandHost final : public CommandActionsHost {
 
   std::string RunCommand(const std::string& id) override {
     auto* browser = browser_.get();
-    if (!browser || !IsNormalWindow(browser)) return "cannot run: the window is closed";
+    if (!IsOpenWindow(browser)) return "cannot run: the window is closed";
     const std::optional<RegisteredTarget> target = RegisteredTargetOf(id);
     if (!target) return "cannot be run by this version";
     // What the window had before: a command that makes a tab (a split pane) is told apart from one that does not by what changed (FreshTab).
@@ -3482,7 +3483,7 @@ class WindowCommandHost final : public CommandActionsHost {
 
   void Open(const CommandOpenRequest& request, base::OnceCallback<void(std::string)> done) override {
     auto* browser = browser_.get();
-    if (!browser || !IsNormalWindow(browser)) {
+    if (!IsOpenWindow(browser)) {
       std::move(done).Run("the window is closed");
       return;
     }
@@ -3490,9 +3491,9 @@ class WindowCommandHost final : public CommandActionsHost {
       std::move(done).Run(OpenPage(browser, request));
       return;
     }
-    // The system opens it, and it may take a while: the answer comes when it has.
+    // What the path is is looked at off this thread, and the system, which can take a while, opens it: the answer comes when it has.
     const base::FilePath file = base::FilePath::FromUTF8Unsafe(request.path);
-    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE}, base::BindOnce(&KindOfPath, file),
+    base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE}, base::BindOnce(&LookAtCommandPath, file),
                                                  base::BindOnce(&WindowCommandHost::OpenKnownPath, browser_, file, std::move(done)));
   }
 
@@ -3503,23 +3504,23 @@ class WindowCommandHost final : public CommandActionsHost {
   }
 
  private:
-  enum class PathKind { kMissing, kFile, kFolder };
-
-  static PathKind KindOfPath(const base::FilePath& file) {
-    if (base::DirectoryExists(file)) return PathKind::kFolder;
-    return base::PathExists(file) ? PathKind::kFile : PathKind::kMissing;
+  // A window that can still be acted on: it is there, and is not closing.
+  static bool IsOpenWindow(BrowserWindowInterface* browser) {
+    return browser && IsNormalWindow(browser) && !browser->IsDeleteScheduled() && !browser->GetTabStripModel()->closing_all();
   }
 
-  static void OpenKnownPath(base::WeakPtr<BrowserWindowInterface> window, base::FilePath file, base::OnceCallback<void(std::string)> done, PathKind kind) {
-    if (!window) {
+  static void OpenKnownPath(base::WeakPtr<BrowserWindowInterface> window, base::FilePath file, base::OnceCallback<void(std::string)> done, CommandPathFacts facts) {
+    if (!IsOpenWindow(window.get())) {
       std::move(done).Run("the window is closed");
       return;
     }
-    if (kind == PathKind::kMissing) {
-      std::move(done).Run(file.AsUTF8Unsafe() + " is not there");
+    // The switch as it is now, after the look at the disk.
+    const std::string refusal = CommandPathRefusal(file, facts, window->GetProfile()->IsOffTheRecord(), config::ProgramStartRefusal(ThisOs(), ScriptRunner::Get().allowed()));
+    if (!refusal.empty()) {
+      std::move(done).Run(refusal);
       return;
     }
-    platform_util::OpenItem(window->GetProfile(), file, kind == PathKind::kFolder ? platform_util::OPEN_FOLDER : platform_util::OPEN_FILE,
+    platform_util::OpenItem(window->GetProfile(), facts.real, facts.folder ? platform_util::OPEN_FOLDER : platform_util::OPEN_FILE,
                             base::BindOnce(
                                 [](base::OnceCallback<void(std::string)> done, platform_util::OpenOperationResult result) {
                                   std::move(done).Run(result == platform_util::OPEN_SUCCEEDED ? std::string() : std::string("the system could not open it"));
@@ -3620,43 +3621,39 @@ void RunCommandFileEntry(BrowserWindowInterface* browser, const std::string& id)
   if (!IsNormalWindow(browser)) return;
   const config::CommandEntry* entry = CommandFileEntries::Get().Find(id);
   if (!entry) return;
-  // A private or guest window does not hand the page's address, host or title on: the key says so, as the bar's own row would not have been there.
-  if (browser->GetProfile()->IsOffTheRecord() && config::CommandUsesPageText(*entry, CommandFileEntries::Get().entries())) {
+  auto* active = browser->GetTabStripModel()->GetActiveTab();
+  CommandPlanFacts facts;
+  facts.title = active ? active->GetContents()->GetTitle() : std::u16string();
+  facts.off_the_record = browser->GetProfile()->IsOffTheRecord();
+  facts.entries = &CommandFileEntries::Get().entries();
+  const CommandKeyPress press = PlanCommandKeyPress(*entry, MenuFileEntries::Get().OverrideOf(entry->id), CommandPageURL(active ? PageURL(active) : GURL()), facts);
+  // A private or guest window does not hand the page's address, host or title to a program: the key says so, as the bar's own row would not have been there.
+  if (press.kind == CommandKeyPress::Kind::kNotOffered) {
     ShowTextNotice(browser, base::UTF8ToUTF16(CommandNotOfferedText(entry->title)));
     return;
   }
   auto* host = HostFor(browser, true);
   if (!host) return;
   if (auto* open = host->bar()) open->Close(false);
-  auto* active = browser->GetTabStripModel()->GetActiveTab();
-  const GURL page = CommandPageURL(active ? PageURL(active) : GURL());
-  // A search entry that is offered here: the bar waits for the text, as when the alias is typed there. The word is the one a hidden entry is selected by, so a key
-  // bound to an entry that menus.toml hides still finds it.
-  const CommandEntryKeyPlan plan = PlanCommandEntryKey(*entry, MenuFileEntries::Get().OverrideOf(entry->id), page);
-  if (plan.bar_waits_for_text) {
-    host->Open(Mode::kNewTab, {}, plan.prefill, /*pasted=*/true, plan.bound_id, plan.bound_word);
-    return;
-  }
-  CommandPlanFacts facts;
-  facts.title = active ? active->GetContents()->GetTitle() : std::u16string();
-  facts.off_the_record = browser->GetProfile()->IsOffTheRecord();
-  facts.entries = &CommandFileEntries::Get().entries();
-  const CommandEntryRun run = PlanCommandEntryRun(entry, /*runnable=*/true, {}, page, facts);
-  switch (run.kind) {
-    case CommandEntryRun::Kind::kNothing:
-    case CommandEntryRun::Kind::kRebuild:
-      CommandFileEntries::Get().LogRefusedOnce(entry->id, run.problem);
+  switch (press.kind) {
+    case CommandKeyPress::Kind::kNothing:
+      CommandFileEntries::Get().LogRefusedOnce(entry->id, press.problem);
       return;
-    case CommandEntryRun::Kind::kPlaced:
-    case CommandEntryRun::Kind::kSteps:
-    case CommandEntryRun::Kind::kRun:
+    case CommandKeyPress::Kind::kNotOffered:
+      return;  // said above
+    case CommandKeyPress::Kind::kWaitInBar:
+      // A search entry that is offered here: the bar waits for the text, as when the alias is typed there. The word is the one a hidden entry is selected by, so a key
+      // bound to an entry that menus.toml hides still finds it.
+      host->Open(Mode::kNewTab, {}, press.bar.prefill, /*pasted=*/true, press.bar.bound_id, press.bar.bound_word);
+      return;
+    case CommandKeyPress::Kind::kRunner:
       // A key has no bar to wait for: it runs now, and a notice says what it could not do.
       RunCommandEntry(browser, *entry, {}, CommandBarDestination::kDefault);
       return;
-    case CommandEntryRun::Kind::kOpen:
+    case CommandKeyPress::Kind::kOpen:
       break;
   }
-  NavigateParams params(browser, run.url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+  NavigateParams params(browser, press.url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
   // Over a Space's empty state the page opens there, as from the bar.
   params.disposition = active && IsSpaceFiller(active) ? WindowOpenDisposition::kCurrentTab : WindowOpenDisposition::kNewForegroundTab;
   ::Navigate(&params);

@@ -15,6 +15,7 @@ using crescent::config::HookSkipReason;
 using crescent::config::LimitsFor;
 using crescent::config::Os;
 using crescent::config::ProgramFacts;
+using crescent::config::OpensAsProgram;
 using crescent::config::ProgramOverLimitText;
 using crescent::config::ProgramSkipReason;
 using crescent::config::ProgramStartRefusal;
@@ -159,10 +160,24 @@ void StartAndLimits() {
 
 }  // namespace
 
+// What an `open` path must not start while Run my programs is off.
+void OpenPaths() {
+  for (const char* name : {"Notes.app", "NOTES.APP", "setup.pkg", "Setup.mpkg"}) Check(OpensAsProgram(name, /*folder=*/true, false), std::string("a folder the system runs: ") + name);
+  for (const char* name : {"plain", "app", "x.app.d", "run.command", "a.tool", "w.terminal", "Notes.ap"}) Check(!OpensAsProgram(name, /*folder=*/true, false), std::string("a plain folder: ") + name);
+  // Every folder has execute bits; they say nothing about what opening it does.
+  Check(!OpensAsProgram("Documents", /*folder=*/true, /*executable=*/true), "a folder's execute bit does not count");
+  for (const char* name : {"tool", "a.txt", "photo.jpg", "x.app"}) Check(OpensAsProgram(name, false, /*executable=*/true), std::string("a file with an execute bit: ") + name);
+  for (const char* name : {"run.command", "Run.COMMAND", "a.tool", "w.terminal", "setup.pkg", "setup.mpkg", ".command"}) {
+    Check(OpensAsProgram(name, false, false), std::string("a file the system runs by its name: ") + name);
+  }
+  for (const char* name : {"notes.txt", "command", "a.commands", "tool", "a.app", "a.sh", "a.pkg.txt", ""}) Check(!OpensAsProgram(name, false, false), std::string("a document: ") + name);
+}
+
 int main() {
   Skip();
   Declaring();
   StartAndLimits();
+  OpenPaths();
   std::printf("program rules: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

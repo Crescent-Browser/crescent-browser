@@ -8,11 +8,13 @@
 //
 // An entry is run as a list of steps (a `url`, `open` or `run` entry is a list of one):
 //   * a registry command or an action (split.add_left, welcome.open, guide.open): the host runs it;
-//   * an `open`: a page (the host opens it as `in` and `space` say) or a path (FillOpenPath, then the system opens it);
+//   * an `open`: a page (the host opens it as `in` and `space` say) or a path (FillOpenPath, then the system opens it; a path that would start a program, LookAtCommandPath,
+//     only while Run my programs is on and in a normal window);
 //   * a `run`: ScriptRunner starts the program. The arguments are filled and checked (config::FillRunArguments) when the step runs, against the tab as it is then, and the
 //     time limit is the entry's `timeout` (a run step has the command's own);
 //   * a wait of 50 to 5,000 ms.
-// Every next step is a posted task, so the window settles between steps. A step that fails stops the chain; nothing is undone. A step marked `optional` that fails is
+// Every next step is a posted task, so the window settles between steps. A step that fails stops the chain; nothing is undone. An entry's `sites` hold here too: a chain's
+// when it starts, and a `url`, `open` or `run` entry's when it runs, on its own or as a step. A window that has gone or is closing ends its chain with no notice. A step marked `optional` that fails is
 // logged and the chain goes on. A run step with `wait: false` is started and not waited for; if it fails later, a notice says so (unless `notify` is "never"). The whole
 // chain stops after 120 seconds, and so does the program it is waiting for. One chain runs in a window at a time: asking for a second says so.
 //
@@ -52,7 +54,7 @@ inline constexpr base::TimeDelta kCommandChainLimit = base::Seconds(120);
 
 // What the runner needs to know about the window an entry runs in, read again at each step.
 struct CommandWindowFacts {
-  bool alive = true;           // false once the window is gone: the chain ends without a notice
+  bool alive = true;           // false once the window is gone or is closing: the chain ends without a notice
   bool private_window = false;  // a private or guest window (0.7)
   GURL page;                    // the address of the tab that is active now (any scheme; CommandPageURL is applied to it)
   std::string title;            // that tab's title
@@ -71,6 +73,17 @@ struct CommandOpenRequest {
   // CommandActionsHost::Open.
   bool after_command = false;
 };
+
+// What the file or folder of an `open` path is. Looked at on a thread that may block.
+struct CommandPathFacts {
+  bool exists = false;
+  bool folder = false;
+  bool program = false;   // asking the system to open it would start it (config::OpensAsProgram)
+  base::FilePath real;    // the path with every link followed: what was looked at, and what is opened
+};
+CommandPathFacts LookAtCommandPath(const base::FilePath& path);
+// Why the system is not asked to open `path` (as the entry resolves it), or empty. `programs_refusal` is config::ProgramStartRefusal as it is now.
+std::string CommandPathRefusal(const base::FilePath& path, const CommandPathFacts& facts, bool private_window, const std::string& programs_refusal);
 
 class CommandActionsHost {
  public:
@@ -136,7 +149,8 @@ class CommandActions {
 
   // How many runs have not ended.
   size_t running_for_testing() const { return jobs_.size(); }
-  // Stops every run: a program waited for is cancelled, no notice is shown, `done` is not run. A browser that quits, and the smoke.
+  // Stops every run: a program waited for is cancelled, no notice is shown, `done` is not run. For the smoke: a browser that quits does not need it (its windows are
+  // closing, so a chain says nothing; ScriptRunner::Quit stops the programs; and no posted step runs once the message loop has ended).
   void CancelAll();
 
  private:
@@ -147,7 +161,7 @@ class CommandActions {
     std::string command;  // kCommand: the registry id
     std::string id;       // kRun: the entry the program is declared in (the chain's, or the entry the step names); the id its runs are reported under
     config::OpenSpec open;
-    std::vector<std::string> sites;  // kOpen made from an entry: where that entry is offered
+    std::vector<std::string> sites;  // kOpen or kRun made from an entry: where that entry is offered
     std::vector<std::string> argv;   // kRun
     int timeout_s = 0;
     bool wait = true;

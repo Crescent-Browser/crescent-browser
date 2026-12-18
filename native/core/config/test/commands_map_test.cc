@@ -1166,12 +1166,22 @@ void FillingARun() {
   run = FillRunArguments({"/bin/echo", "{title}"}, with_nul, context);
   Check(run.ok && run.argv[1] == "a", "a value is cut at its first NUL");
 
-  // The places: a {path:name}, a folder word and ~/ are put in as the full path; the program may be a place or scripts/<name>.
+  // The places: a {path:name}, a folder word and ~/ are put in as the full path (nothing after this would expand ~/); the program may be a place or scripts/<name>.
   run = FillRunArguments({"{path:tools}/run", "{path:notes}/{date}.md", "{downloads}/n-{time}", "~/x", "{documents}", "{desktop}/{title}", "{home}"}, PageTexts(), context);
-  Check(run.ok && Join(run.argv) == "/opt/tools/run|/srv/home/Documents/Notes/2026-12-13.md|/srv/home/Downloads/n-141502|~/x|/srv/home/Documents|/srv/home/Desktop/My page|/srv/home",
+  Check(run.ok && Join(run.argv) == "/opt/tools/run|/srv/home/Documents/Notes/2026-12-13.md|/srv/home/Downloads/n-141502|/srv/home/x|/srv/home/Documents|/srv/home/Desktop/My page|/srv/home",
         "the places are put in as full paths: " + run.problem + Join(run.argv));
-  run = FillRunArguments({"~/bin/note"}, PageTexts(), context);
-  Check(run.ok && run.argv[0] == "~/bin/note", "a program under ~/ is given as it is written; the runner resolves it");
+  run = FillRunArguments({"~/bin/note", "~/notes-{date}.md", "~/", "a~/b", "--to=~/c"}, PageTexts(), context);
+  Check(run.ok && Join(run.argv) == "/srv/home/bin/note|/srv/home/notes-2026-12-13.md|/srv/home|a~/b|--to=~/c",
+        "an argument written with a leading ~/ is given as the full path that was checked, the program too; ~/ anywhere else is text: " + run.problem + Join(run.argv));
+  // The size limit holds for the full path the program is given, not only for the text the file wrote.
+  run = FillRunArguments({"/bin/echo", "~/" + std::string(crescent::config::kMaxTemplateArgBytes - 2, 'a')}, PageTexts(), context);
+  Check(!run.ok && run.problem == "argument 1: an argument is longer than " + std::to_string(crescent::config::kMaxTemplateArgBytes) + " bytes",
+        "a ~/ argument that grows past the limit as a full path is refused: " + run.problem);
+  // A title is not a home path: only what the file writes with ~/ is.
+  RunTexts tilde_title = PageTexts();
+  tilde_title.title = "~/x";
+  run = FillRunArguments({"/bin/echo", "{title}"}, tilde_title, context);
+  Check(!run.ok, "a title that begins with ~/ is still refused in an argument that was not written as a path: " + run.problem);
 
   // The 3.3 contract: an empty {title} is a real value, and what it makes is checked again.
   RunTexts empty_title = PageTexts();
@@ -1347,7 +1357,7 @@ void OpenPathsAndPlaces() {
   Check(named.entries.size() == 2 && CommandRunsProgram(named.entries[1], named.entries), "a chain that names a run entry starts a program");
 }
 
-// What a private or guest window does not offer (0.7): an entry that would hand the page's address, host or title to a program or another page.
+// What a private or guest window does not offer (0.7): an entry that would hand the page's address, host or title to a program. An open of a page does not.
 void PrivateWindow() {
   g_section = "private window";
   CommandsResolved r = Resolve(R"({"commands": [
@@ -1363,22 +1373,31 @@ void PrivateWindow() {
     {"id": "user.chain_step", "title": "Chain with a step", "steps": ["split.create", {"run": ["/bin/echo", "{url}"]}]},
     {"id": "user.chain_open", "title": "Chain with an open", "steps": [{"open": "https://e.com/{title}"}]},
     {"id": "user.chain_names", "title": "Chain that names one", "steps": ["user.note"]},
-    {"id": "user.chain_names_page", "title": "Chain that names a page", "steps": ["user.page", "user.plain"]}
+    {"id": "user.chain_names_page", "title": "Chain that names a page", "steps": ["user.page", "user.plain"]},
+    {"id": "user.chain_names_open", "title": "Chain that names an open", "steps": ["user.open_url", "user.open_title"]},
+    {"id": "user.chain_open_then_run", "title": "Chain that opens, then runs", "steps": [{"open": "https://e.com/{url}"}, {"run": ["/bin/echo", "{date}"]}]},
+    {"id": "user.chain_run_title", "title": "Chain with a titled run", "steps": [{"open": "https://e.com"}, {"run": ["/bin/echo", "x-{title}"]}]},
+    {"id": "user.chain_run_host", "title": "Chain with a host run", "steps": [{"run": ["/bin/echo", "{host}"], "wait": false}]}
   ]})");
-  Check(r.entries.size() == 13, "all thirteen entries read: " + Joined(r.warnings));
+  Check(r.entries.size() == 17, "all seventeen entries read: " + Joined(r.warnings));
   const auto uses = [&](const char* id) {
     for (const CommandEntry& entry : r.entries) {
-      if (entry.id == id) return CommandUsesPageText(entry, r.entries);
+      if (entry.id == id) return CommandGivesPageTextToProgram(entry, r.entries);
     }
+    Check(false, std::string("no entry ") + id);
     return false;
   };
   Check(!uses("user.page"), "a url entry works in a private window, {url} or not");
   Check(uses("user.note") && uses("user.host"), "a run with {title} or {host} is not offered");
   Check(!uses("user.plain") && !uses("user.q"), "a run with only {date} or {query} is");
-  Check(uses("user.open_url") && uses("user.open_title"), "an open with {url} or {title} is not offered");
+  Check(!uses("user.open_url") && !uses("user.open_title"), "an open with {url} or {title} opens a page in that window, and is offered");
   Check(!uses("user.open_plain"), "an open with a place and no page text is");
   Check(!uses("user.chain_plain"), "a chain of commands, a plain open and a plain run is");
-  Check(uses("user.chain_step") && uses("user.chain_open"), "a chain with a run or an open that uses the page is not offered");
+  Check(uses("user.chain_step"), "a chain with a run step that uses {url} is not offered");
+  Check(!uses("user.chain_open"), "a chain whose open step uses {title} is offered");
+  Check(!uses("user.chain_names_open"), "so is a chain that names opens that use the page");
+  Check(!uses("user.chain_open_then_run"), "so is one whose open step uses {url} beside a run step that uses none of it");
+  Check(uses("user.chain_run_title") && uses("user.chain_run_host"), "a run step with {title} or {host} is refused, after an open or not waited for");
   Check(uses("user.chain_names"), "a chain that names a run that uses the page is not offered");
   Check(!uses("user.chain_names_page"), "a chain that names a url entry and a plain run is");
   CommandEntry stranger;
@@ -1386,7 +1405,7 @@ void PrivateWindow() {
   CommandStep step;
   step.command = "user.missing";
   stranger.steps.push_back(step);
-  Check(!CommandUsesPageText(stranger, r.entries), "a step that names nothing adds nothing");
+  Check(!CommandGivesPageTextToProgram(stranger, r.entries), "a step that names nothing adds nothing");
 }
 
 // A provider entry: its object, then the other keys (each with its comma first). The default alias is "j".

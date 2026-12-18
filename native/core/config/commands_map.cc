@@ -1708,7 +1708,13 @@ FilledRun FillRunArguments(const std::vector<std::string>& written, const RunTex
     return out;
   }
   for (size_t i = 0; i < written.size() && i < filled.args.size(); ++i) {
-    const std::string problem = CheckFilledPathArgument(written[i], filled.args[i], &context, i == 0 ? ArgumentRole::kProgram : ArgumentRole::kArgument);
+    const ArgumentRole role = i == 0 ? ArgumentRole::kProgram : ArgumentRole::kArgument;
+    std::string problem = CheckFilledPathArgument(written[i], filled.args[i], &context, role);
+    // Nothing after this expands `~/`: there is no shell, and a program's working folder is the config folder. The program is given the full path that was checked.
+    if (problem.empty() && written[i].starts_with("~/")) {
+      filled.args[i] = ResolvePlace(filled.args[i], InputsOf(&context), i == 0 ? PlaceUse::kProgram : PlaceUse::kPath).path;
+      if (filled.args[i].size() > kMaxTemplateArgBytes) problem = "an argument is longer than " + std::to_string(kMaxTemplateArgBytes) + " bytes";
+    }
     if (!problem.empty()) {
       out.problem = (i == 0 ? std::string("the program: ") : "argument " + std::to_string(i) + ": ") + problem;
       return out;
@@ -1799,14 +1805,24 @@ bool CommandRunsProgram(const CommandEntry& entry, const std::vector<CommandEntr
   return false;
 }
 
-bool CommandUsesPageText(const CommandEntry& entry, const std::vector<CommandEntry>& entries) {
-  const auto uses = [](const CommandEntry& one) { return one.kind != CommandKind::kUrl && (one.uses_page || one.uses_title); };
+bool CommandGivesPageTextToProgram(const CommandEntry& entry, const std::vector<CommandEntry>& entries) {
+  // A `run` entry's uses_page and uses_title come from its argument list alone. A provider's come from what its Return does.
+  const auto uses = [](const CommandEntry& one) {
+    return (one.kind == CommandKind::kRun || one.kind == CommandKind::kProvider) && (one.uses_page || one.uses_title);
+  };
   if (entry.kind != CommandKind::kSteps) return uses(entry);
-  if (entry.uses_page || entry.uses_title) return true;  // its own open and run steps
+  // A chain's own flags say what any of its steps uses, an open among them, so its run steps are read one by one.
   for (const CommandStep& step : entry.steps) {
-    if (step.kind != StepKind::kCommand) continue;
-    const auto named = std::find_if(entries.begin(), entries.end(), [&step](const CommandEntry& one) { return one.id == step.command; });
-    if (named != entries.end() && named->kind != CommandKind::kSteps && uses(*named)) return true;
+    if (step.kind == StepKind::kRun) {
+      for (const std::string& argument : step.argv) {
+        for (const PlaceholderUse& use : ScanTemplate(argument, CommandRunAllow()).placeholders) {
+          if (use.kind == PlaceholderKind::kUrl || use.kind == PlaceholderKind::kHost || use.kind == PlaceholderKind::kTitle) return true;
+        }
+      }
+    } else if (step.kind == StepKind::kCommand) {
+      const auto named = std::find_if(entries.begin(), entries.end(), [&step](const CommandEntry& one) { return one.id == step.command; });
+      if (named != entries.end() && uses(*named)) return true;
+    }
   }
   return false;
 }

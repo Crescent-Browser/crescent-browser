@@ -25,7 +25,7 @@ class BoundEntryWiringTest(unittest.TestCase):
 
     def test_the_key_hands_the_bar_the_entry_and_the_word(self):
         run = body_of(self.bar, "RunCommandFileEntry")
-        self.assertRegex(run, r"host->Open\(Mode::kNewTab, \{\}, plan\.prefill,\s*true,\s*plan\.bound_id,\s*plan\.bound_word\)")
+        self.assertRegex(run, r"host->Open\(Mode::kNewTab, \{\}, press\.bar\.prefill,\s*true,\s*press\.bar\.bound_id,\s*press\.bar\.bound_word\)")
 
     def test_the_host_and_the_bar_carry_them(self):
         self.assertRegex(self.bar, r"bool pasted = false, std::string bound_entry = \{\}, std::u16string bound_word = \{\}\) \{")

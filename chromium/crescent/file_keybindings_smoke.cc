@@ -20,8 +20,10 @@
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/i18n/icu_util.h"
+#include "base/notreached.h"
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/bind.h"
 #include "base/test/task_environment.h"
@@ -32,9 +34,13 @@
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_registry_simple.h"
 #include "components/prefs/testing_pref_service.h"
+#include "crescent/command_actions.h"
+#include "crescent/command_file_entries.h"
 #include "crescent/config_service.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/sidebar_commands.h"
+#include <native/core/config/commands_map.h>
+#include <native/core/config/jsonc.h>
 
 #if BUILDFLAG(IS_POSIX)
 #include <sys/stat.h>
@@ -316,6 +322,125 @@ void EveryKindOfEntryIsBound() {
   Check(world.Status().find("is not a url entry") == std::string::npos && world.Status().find("does not run from a key") == std::string::npos && world.Status().find("has no entry") == std::string::npos,
         "config-status.json does not say that an entry is not run by a key, or that it does not exist");
   service.reset();
+}
+
+// ---- What a key bound to an entry then does ----
+
+// A window that records what an entry asks of it (command_actions.h).
+class RecordingWindow final : public crescent::CommandActionsHost {
+ public:
+  std::vector<config::CommandEntry> entries;
+  crescent::CommandWindowFacts facts;
+  std::vector<std::string> log;
+  std::vector<std::string> notices;
+
+  uint64_t WindowId() const override { return 1; }
+  crescent::CommandWindowFacts Facts() const override { return facts; }
+  const std::vector<config::CommandEntry>& Entries() const override { return entries; }
+  config::CommandContext Places() const override {
+    config::CommandContext places;
+    places.config_folder = "/srv/config";  // scripts/<name> resolves here
+    return places;
+  }
+  base::FilePath DeclaredIn() const override { return base::FilePath(); }
+  std::string ProgramsRefusal() const override { return std::string(); }
+  std::string RunCommand(const std::string& id) override {
+    log.push_back("command " + id);
+    return std::string();
+  }
+  void Open(const crescent::CommandOpenRequest& request, base::OnceCallback<void(std::string)> done) override {
+    log.push_back("open " + (request.path.empty() ? request.url.spec() : request.path));
+    std::move(done).Run(std::string());
+  }
+  uint64_t RunProgram(crescent::ScriptRequest request, base::OnceCallback<void(crescent::ScriptResult)> done) override {
+    std::string line = "run";
+    for (const std::string& argument : request.argv) line += " " + argument;
+    log.push_back(line);
+    crescent::ScriptResult result;
+    result.started = true;
+    result.run.outcome = config::HookRun::Outcome::kExited;
+    std::move(done).Run(std::move(result));
+    return 1;
+  }
+  void CancelProgram(uint64_t) override {}
+  void ShowNotice(const std::u16string& text) override { notices.push_back(base::UTF16ToUTF8(text)); }
+};
+
+// What RunCommandFileEntry (command_bar.cc) does with the id a key hands it, as far as it goes without a browser window: the plan of the press and, for the runner, the run
+// itself. Returns what the press came to.
+std::string Press(crescent::CommandActions& runs, const std::shared_ptr<RecordingWindow>& window, const std::string& id) {
+  window->log.clear();
+  window->notices.clear();
+  const config::CommandEntry* entry = nullptr;
+  for (const config::CommandEntry& candidate : window->entries) {
+    if (candidate.id == id) entry = &candidate;
+  }
+  if (!entry) return "no entry " + id;
+  crescent::CommandPlanFacts facts;
+  facts.title = base::UTF8ToUTF16(window->facts.title);
+  facts.off_the_record = window->facts.private_window;
+  facts.entries = &window->entries;
+  const crescent::CommandKeyPress press = crescent::PlanCommandKeyPress(*entry, nullptr, crescent::CommandPageURL(window->facts.page), facts);
+  switch (press.kind) {
+    case crescent::CommandKeyPress::Kind::kNotOffered:
+      return crescent::CommandNotOfferedText(entry->title);
+    case crescent::CommandKeyPress::Kind::kWaitInBar:
+      return "bar " + base::UTF16ToUTF8(press.bar.prefill);
+    case crescent::CommandKeyPress::Kind::kOpen:
+      return "open " + press.url.spec();
+    case crescent::CommandKeyPress::Kind::kRunner: {
+      crescent::CommandRunRequest request;
+      request.entry = *entry;
+      const std::string refused = runs.Run(window, std::move(request));
+      Check(WaitUntil([&] { return runs.running_for_testing() == 0; }), id + ": the run ends");
+      return refused.empty() ? "runs" : refused;
+    }
+    case crescent::CommandKeyPress::Kind::kNothing:
+      return "nothing: " + press.problem;
+  }
+  NOTREACHED();
+}
+
+void AKeyRunsItsEntry() {
+  const config::ParseResult parsed = config::ParseJsonc(R"({"commands": [
+    {"id": "user.board", "title": "Board", "url": "https://example.com/board"},
+    {"id": "user.search", "title": "Search", "url": "https://example.com/?q={query}", "aliases": ["se"]},
+    {"id": "user.note", "title": "Note", "run": ["scripts/add-note", "{url}"]},
+    {"id": "user.chain", "title": "Chain", "steps": ["user.board", {"wait_ms": 100}, {"open": "https://example.com/{title}"}]},
+    {"id": "user.chain_note", "title": "Chain Note", "steps": [{"open": "https://example.com/first"}, "user.note"]},
+    {"id": "user.opener", "title": "Opener", "open": {"url": "https://example.com/open/{title}", "in": "split"}},
+    {"id": "user.elsewhere", "title": "Elsewhere", "sites": ["github.com"], "run": ["scripts/add-note"]}]})");
+  Check(parsed.ok, "the entries parse");
+  const config::CommandsResolved resolved = config::ResolveCommands(parsed.value);
+  Check(resolved.entries.size() == 7 && resolved.warnings.empty(), "…and are all kept");
+  auto window = std::make_shared<RecordingWindow>();
+  window->entries = resolved.entries;
+  window->facts.page = GURL("https://example.com/");
+  window->facts.title = "Hello";
+  crescent::CommandActions runs;
+  const auto log = [&] {
+    std::string out;
+    for (const std::string& line : window->log) out += (out.empty() ? "" : " | ") + line;
+    return out;
+  };
+
+  Check(Press(runs, window, "user.board") == "open https://example.com/board", "a key opens a url entry's page");
+  Check(Press(runs, window, "user.search") == "bar se ", "…opens the bar with the alias typed for a search");
+  Check(Press(runs, window, "user.note") == "runs" && log() == "run scripts/add-note https://example.com/", "…runs a program with the page's address: " + log());
+  Check(Press(runs, window, "user.chain") == "runs" && log() == "open https://example.com/board | open https://example.com/Hello", "…runs a chain's steps: " + log());
+  Check(Press(runs, window, "user.chain_note") == "runs" && log() == "open https://example.com/first | run scripts/add-note https://example.com/", "…and a chain with a program: " + log());
+  Check(Press(runs, window, "user.opener") == "runs" && log() == "open https://example.com/open/Hello", "…and a page with a place of its own: " + log());
+  const std::string elsewhere = Press(runs, window, "user.elsewhere");
+  Check(elsewhere == "Elsewhere: it is only offered on its own sites, and this page is not one of them" && window->notices == std::vector<std::string>{elsewhere} && window->log.empty(),
+        "a program kept to other sites does not run from a key, and a notice says so: " + elsewhere);
+
+  // A private or guest window (0.7).
+  window->facts.private_window = true;
+  Check(Press(runs, window, "user.note") == "Note is not offered in a private window" && window->log.empty(), "a key does not hand a private page to a program");
+  Check(Press(runs, window, "user.chain_note") == "Chain Note is not offered in a private window" && window->log.empty(), "…not through a chain either, before any of it runs: " + log());
+  Check(Press(runs, window, "user.board") == "open https://example.com/board", "…while a url entry works as anywhere");
+  Check(Press(runs, window, "user.opener") == "runs" && log() == "open https://example.com/open/Hello", "…and so does an open that uses {title}: " + log());
+  Check(Press(runs, window, "user.chain") == "runs" && log() == "open https://example.com/board | open https://example.com/Hello", "…and a chain of opens that do: " + log());
 }
 
 // ---- Settings > Shortcuts (issue #282, PR 4) ----
@@ -1276,6 +1401,7 @@ int main(int argc, char** argv) {
   KeyNames();
   Run();
   EveryKindOfEntryIsBound();
+  AKeyRunsItsEntry();
   SettingsPage();
   Move();
   MoveBeforeAChange();

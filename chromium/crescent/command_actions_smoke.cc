@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The steps of commands.jsonc's entries (crescent/command_actions.h), with a fake window and a fake program runner, on mock time. Nothing starts a process or touches the
-// disk or the person's folders: the window is a list of what it was asked to do, and a program is a number of seconds and an exit code.
+// person's folders: the window is a list of what it was asked to do, and a program is a number of seconds and an exit code. Only the test of what an `open` path is writes
+// files, in a temporary folder.
 //
 //   * the steps run in order, each on a task of its own, and a wait is a wait;
 //   * a step that fails stops the chain and nothing is undone; an optional one does not stop it; the notice names the step and says why;
@@ -8,7 +9,10 @@
 //   * the whole chain stops after 120 seconds, and so does the program it waits for;
 //   * a program is filled from the window as it is when its step runs, and a filled path is checked again (an empty {title} cannot make `..`);
 //   * `notify`, `wait: false`, `timeout`, the id and the declaring file the runner is given;
-//   * what is refused before anything starts: a private window, programs that are off, a place this computer lacks, text that is missing, a step that is gone;
+//   * what is refused before anything starts: a private window, a page that is not one of the entry's sites, programs that are off, a place this computer lacks, text that
+//     is missing, a step that is gone;
+//   * a window that has gone or is closing ends its chain with no notice, while a program or a path is waited for;
+//   * an `open` path that would start a program needs Run my programs and a normal window;
 //   * a provider is not run (the browser runs a url, an open, a steps and a run entry), and a step that names one is refused;
 //   * a command of the registry followed by an open (split.create, then a page): the open is told it follows a command, and only the open right after it.
 // Each test ends with the number of checks and failures, as the other smokes do.
@@ -27,6 +31,9 @@
 
 #include "base/at_exit.h"
 #include "base/command_line.h"
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback.h"
 #include "base/i18n/icu_util.h"
@@ -44,6 +51,7 @@
 #include "url/gurl.h"
 #include <native/core/config/commands_map.h>
 #include <native/core/config/jsonc.h>
+#include <native/core/config/program_rules.h>
 
 namespace {
 
@@ -96,6 +104,9 @@ class FakeHost final : public CommandActionsHost {
   std::vector<ScriptRequest> requests;
   std::vector<uint64_t> cancelled;
   uint64_t last_run = 0;
+  bool hold_opens = false;  // an open is answered only when the test answers it, as the real one is while the system opens a path
+  std::vector<base::OnceCallback<void(std::string)>> held_opens;
+  std::optional<GURL> page_after_split;  // the active tab's address once split.create has made its pane
 
   FakeHost() {
     facts.page = GURL("https://user:pw@example.com/p?q=1#frag");
@@ -117,7 +128,9 @@ class FakeHost final : public CommandActionsHost {
   std::string ProgramsRefusal() const override { return programs_refusal; }
 
   std::string RunCommand(const std::string& id) override {
+    if (!facts.alive) return "cannot run: the window is closed";
     log.push_back("command " + id);
+    if (id == "split.create" && page_after_split) facts.page = *page_after_split;
     const auto fails = command_fails.find(id);
     if (fails != command_fails.end()) return fails->second;
     if (id == "split.create") split_made_ = true;
@@ -125,6 +138,10 @@ class FakeHost final : public CommandActionsHost {
   }
 
   void Open(const CommandOpenRequest& request, base::OnceCallback<void(std::string)> done) override {
+    if (!facts.alive) {
+      std::move(done).Run("the window is closed");
+      return;
+    }
     const std::string what = request.path.empty() ? request.url.spec() : request.path;
     std::string line = "open " + what + " in=" + (request.in == config::OpenIn::kTab          ? "tab"
                                                   : request.in == config::OpenIn::kBackground ? "background"
@@ -140,6 +157,10 @@ class FakeHost final : public CommandActionsHost {
     if (fails != open_fails.end()) reason = fails->second;
     // The real window cannot make a split of a tab that is already one.
     if (request.in == config::OpenIn::kSplit && split_made_) reason = "a split cannot be made here: the tab is pinned or already split";
+    if (hold_opens) {
+      held_opens.push_back(std::move(done));
+      return;
+    }
     std::move(done).Run(reason);
   }
 
@@ -518,14 +539,29 @@ void WhatIsRefusedBeforeAnythingStarts(base::test::TaskEnvironment& env) {
     {"id": "user.docs", "title": "Docs", "open": {"path": "{path:finance}"}},
     {"id": "user.find", "title": "Find", "run": ["scripts/find", "{query}"], "aliases": ["fd"]},
     {"id": "user.chain", "title": "Chain", "steps": ["user.plain", {"open": "https://after.example/"}]},
-    {"id": "user.chain_titled", "title": "Chain Titled", "steps": ["user.title_open"]}]})");
+    {"id": "user.chain_titled", "title": "Chain Titled", "steps": ["user.title_open"]},
+    {"id": "user.chain_open", "title": "Chain Open", "steps": [{"open": "https://o.example/{url}"}, {"run": ["scripts/plain"]}]},
+    {"id": "user.chain_hands", "title": "Chain Hands", "steps": [{"open": "https://first.example/"}, {"run": ["scripts/note", "{url}"]}]},
+    {"id": "user.chain_names", "title": "Chain Names", "steps": [{"open": "https://first.example/"}, "user.note"]}]})");
   host->facts.private_window = true;
   std::string refused = Start(actions, host, "user.note");
   Check(refused == "Note Page is not offered in a private window" && host->notices.size() == 1 && host->notices[0] == refused && host->requests.empty(),
         "a run that uses {url} and {title} is refused in a private window: " + refused);
-  Check(Start(actions, host, "user.title_open") == "Titled is not offered in a private window", "…and an open that uses {title}");
-  Check(Start(actions, host, "user.chain_titled") == "Chain Titled is not offered in a private window", "…and a chain whose step names such an entry");
+  Check(Start(actions, host, "user.chain_hands") == "Chain Hands is not offered in a private window" && Start(actions, host, "user.chain_names") == "Chain Names is not offered in a private window",
+        "…and a chain whose run step, or a step that names such a run, takes the page");
+  env.FastForwardBy(base::Seconds(1));
+  Check(host->log.empty(), "…before anything of it starts, the open before that step included: " + Joined(host->log));
   host->notices.clear();
+  // One chain runs in a window at a time, so each ends before the next starts.
+  for (const char* id : {"user.title_open", "user.chain_titled", "user.chain_open"}) {
+    Check(Start(actions, host, id).empty(), std::string("an open that uses the page works there as anywhere: ") + id);
+    env.FastForwardBy(base::Seconds(1));
+  }
+  Check(Joined(host->log).find("open https://t.example/Hello") != std::string::npos && Joined(host->log).find("open https://o.example/https%3A%2F%2Fexample.com") != std::string::npos &&
+            host->notices.empty(),
+        "…filled from that window's tab: " + Joined(host->log));
+  host->log.clear();
+  host->requests.clear();
   Check(Start(actions, host, "user.plain").empty() && Start(actions, host, "user.chain").empty(), "a run and a chain that use none of it work in a private window");
   env.FastForwardBy(base::Seconds(1));
   host->facts.private_window = false;
@@ -600,7 +636,165 @@ void TheWindowGoingAwayEndsAChain(base::test::TaskEnvironment& env) {
   host->facts.alive = false;
   env.FastForwardBy(base::Seconds(1));
   Check(ended && !outcome.ok && Joined(host->log) == "open https://a.example/ in=tab", "when the window goes the chain ends and opens nothing more: " + Joined(host->log));
+  Check(host->notices.empty(), "…with no notice: " + Joined(host->notices));
   Check(actions.running_for_testing() == 0, "nothing is left running");
+
+  // While a program is waited for: it ends well or badly, and either way nothing is said and no step follows.
+  for (const int exit_code : {0, 1}) {
+    host = HostWith(R"({"commands": [{"id": "user.go", "title": "Go", "notify": "always", "steps": [{"run": ["scripts/slow"]}, {"open": "https://after.example/"}]}]})");
+    host->programs["scripts/slow"] = {exit_code, base::Seconds(5), ""};
+    ended = false;
+    Check(Start(actions, host, "user.go", &outcome, &ended).empty(), "a chain that waits for a program starts");
+    env.RunUntilIdle();
+    host->facts.alive = false;
+    env.FastForwardBy(base::Seconds(10));
+    Check(ended && !outcome.ok && host->notices.empty() && Joined(host->log) == "run scripts/slow",
+          "a window closed while its program runs gets no notice and no later step: " + Joined(host->notices) + " / " + Joined(host->log));
+  }
+
+  // While a path is being opened.
+  for (const char* answer : {"", "the window is closed"}) {
+    host = HostWith(R"({"commands": [{"id": "user.go", "title": "Go", "notify": "always", "steps": [{"open": {"path": "{path:docs}"}}, {"open": "https://after.example/"}]}]})");
+    host->hold_opens = true;
+    ended = false;
+    Check(Start(actions, host, "user.go", &outcome, &ended).empty(), "a chain that opens a path starts");
+    env.RunUntilIdle();
+    Check(host->held_opens.size() == 1 && !ended, "…and waits for the system");
+    if (host->held_opens.size() != 1) return;
+    host->facts.alive = false;
+    std::move(host->held_opens.front()).Run(answer);
+    env.FastForwardBy(base::Seconds(1));
+    Check(ended && !outcome.ok && host->notices.empty() && Joined(host->log) == "open /srv/docs in=tab",
+          "a window closed while a path opens gets no notice and no later step: " + Joined(host->notices) + " / " + Joined(host->log));
+  }
+
+  // A program that is not waited for, and fails after the window has gone.
+  host = HostWith(R"({"commands": [{"id": "user.go", "title": "Go", "steps": [{"run": ["scripts/slow"], "wait": false}]}]})");
+  host->programs["scripts/slow"] = {3, base::Seconds(5), ""};
+  Check(Start(actions, host, "user.go").empty(), "a chain with a program it does not wait for starts");
+  env.RunUntilIdle();
+  host->facts.alive = false;
+  env.FastForwardBy(base::Seconds(10));
+  Check(host->notices.empty(), "its failure is not told to a window that has gone: " + Joined(host->notices));
+}
+
+// ---- `sites` ----
+
+void SitesHoldForAProgramAndAChain(base::test::TaskEnvironment& env) {
+  CommandActions actions;
+  auto host = HostWith(R"({"commands": [
+    {"id": "user.gh", "title": "On GitHub", "sites": ["github.com"], "run": ["scripts/gh", "{url}"]},
+    {"id": "user.quiet", "title": "Quiet", "sites": ["github.com"], "notify": "never", "run": ["scripts/gh"]},
+    {"id": "user.gh_chain", "title": "GitHub Chain", "sites": ["github.com"], "steps": [{"wait_ms": 100}, {"run": ["scripts/after"]}]},
+    {"id": "user.names", "title": "Names", "steps": [{"wait_ms": 100}, "user.gh"]},
+    {"id": "user.folder", "title": "Folder", "sites": ["github.com"], "open": {"path": "{path:docs}"}},
+    {"id": "user.names_folder", "title": "Names Folder", "steps": ["user.folder"]}]})");
+  const std::string not_here = "it is only offered on its own sites, and this page is not one of them";
+  // The tab shows example.com: a key, or Return on a row found on another page, gets here.
+  for (const auto& [id, title] : std::vector<std::pair<std::string, std::string>>{{"user.gh", "On GitHub"}, {"user.quiet", "Quiet"}, {"user.gh_chain", "GitHub Chain"}}) {
+    host->notices.clear();
+    const std::string refused = Start(actions, host, id);
+    Check(refused == title + ": " + not_here && host->notices == std::vector<std::string>{refused}, "off its sites a program and a chain are refused, and say so: " + refused);
+  }
+  env.FastForwardBy(base::Seconds(1));
+  Check(host->log.empty() && host->requests.empty(), "…and nothing of them starts: " + Joined(host->log));
+  host->notices.clear();
+  Start(actions, host, "user.folder");
+  env.FastForwardBy(base::Seconds(1));
+  Check(host->notices == std::vector<std::string>{"Folder: " + not_here} && host->log.empty(), "an open of a path keeps to its sites too: " + Joined(host->notices));
+  host->notices.clear();
+  Start(actions, host, "user.names_folder");
+  env.FastForwardBy(base::Seconds(1));
+  Check(host->notices == std::vector<std::string>{"Names Folder stopped at step 1: " + not_here} && host->log.empty(), "…as a step too: " + Joined(host->notices));
+
+  // On its site they run.
+  host->notices.clear();
+  host->facts.page = GURL("https://github.com/a/b");
+  Check(Start(actions, host, "user.gh").empty(), "on its site a program starts");
+  env.FastForwardBy(base::Seconds(1));
+  Check(host->requests.size() == 1 && host->notices.empty(), "…and runs");
+  // A step that names it is held to its sites against the tab as it is when the step runs.
+  host->log.clear();
+  host->requests.clear();
+  Check(Start(actions, host, "user.names").empty(), "a chain that names it starts");
+  host->facts.page = GURL("https://example.com/");
+  env.FastForwardBy(base::Seconds(1));
+  Check(host->requests.empty() && host->notices == std::vector<std::string>{"Names stopped at step 2: " + not_here}, "…and stops there when the tab has left the site: " + Joined(host->notices));
+  // A chain's own sites are looked at once, when it starts: its steps may leave them.
+  host->notices.clear();
+  host->facts.page = GURL("https://github.com/");
+  Check(Start(actions, host, "user.gh_chain").empty(), "a chain starts on its site");
+  host->facts.page = GURL("https://example.com/");
+  env.FastForwardBy(base::Seconds(1));
+  Check(host->requests.size() == 1 && host->requests[0].argv == std::vector<std::string>{"scripts/after"} && host->notices.empty(), "…and goes on when the tab leaves it: " + Joined(host->notices));
+}
+
+// ---- What a step is not given ----
+
+void AChainStepWithNoTextDoesNotStartTheProgram(base::test::TaskEnvironment& env) {
+  CommandActions actions;
+  auto host = HostWith(R"({"commands": [
+    {"id": "user.find", "title": "Find", "run": ["scripts/find", "{query}"], "aliases": ["fd"]},
+    {"id": "user.chain", "title": "Chain", "steps": ["user.find"]}]})");
+  CommandRunOutcome outcome;
+  bool ended = false;
+  Check(Start(actions, host, "user.chain", &outcome, &ended).empty(), "a chain that names a run with {query} starts");
+  env.FastForwardBy(base::Seconds(1));
+  Check(host->requests.empty() && ended && !outcome.ok && host->notices == std::vector<std::string>{"Chain stopped at step 1: it needs text after its alias"},
+        "…and stops: the program is not started with an empty argument: " + Joined(host->notices));
+}
+
+void APageAStepNeedsAndDoesNotHaveIsSaid(base::test::TaskEnvironment& env) {
+  CommandActions actions;
+  auto host = HostWith(R"({"commands": [{"id": "user.a", "title": "Split Url", "steps": ["split.create", {"open": "https://a.example/{url}"}]}]})");
+  host->page_after_split = GURL("chrome://newtab/");
+  Check(Start(actions, host, "user.a").empty(), "a chain that opens the page's address after a split starts");
+  env.FastForwardBy(base::Seconds(1));
+  Check(host->notices == std::vector<std::string>{"Split Url stopped at step 2: it needs the tab to show a web page"},
+        "the new pane shows no web page, and that is the reason given, not the entry's sites: " + Joined(host->notices));
+}
+
+// ---- What an `open` path is (real files, in a temporary folder) ----
+
+void AnOpenPathThatWouldStartAProgramNeedsTheSwitch() {
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a temporary folder");
+  const auto at = [&dir](const char* name) { return dir.GetPath().AppendASCII(name); };
+  const auto file = [&at](const char* name, int mode) {
+    Check(base::WriteFile(at(name), "text\n") && base::SetPosixFilePermissions(at(name), mode), std::string("writing ") + name);
+  };
+  Check(base::CreateDirectory(at("Tool.app")) && base::CreateDirectory(at("plain")), "an app folder and a plain one");
+  file("tool", 0755);
+  file("group-only", 0614);
+  file("run.command", 0644);
+  file("a.terminal", 0644);
+  file("notes.txt", 0644);
+  Check(base::CreateSymbolicLink(at("tool"), at("link.txt")) && base::CreateSymbolicLink(at("notes.txt"), at("doc.command")), "two links");
+
+  const std::string off = config::ProgramStartRefusal(config::Os::kMac, /*allowed=*/false);
+  const std::string on = config::ProgramStartRefusal(config::Os::kMac, /*allowed=*/true);
+  // link.txt is a program because what it leads to is one; doc.command is a document for the same reason.
+  for (const char* name : {"Tool.app", "tool", "group-only", "run.command", "a.terminal", "link.txt"}) {
+    const crescent::CommandPathFacts facts = crescent::LookAtCommandPath(at(name));
+    const std::string shown = at(name).value();
+    Check(facts.exists && facts.program, std::string(name) + " starts a program");
+    Check(crescent::CommandPathRefusal(at(name), facts, /*private_window=*/false, off) == shown + " opens a program: turn on Run my programs", std::string(name) + " does not open while the switch is off");
+    Check(crescent::CommandPathRefusal(at(name), facts, false, on).empty(), std::string(name) + " opens with the switch on");
+    Check(crescent::CommandPathRefusal(at(name), facts, /*private_window=*/true, on) == shown + " opens a program, which a private window does not do", std::string(name) + " does not open in a private window");
+  }
+  for (const char* name : {"plain", "notes.txt", "doc.command"}) {
+    const crescent::CommandPathFacts facts = crescent::LookAtCommandPath(at(name));
+    Check(facts.exists && !facts.program, std::string(name) + " starts nothing");
+    for (const bool private_window : {false, true}) {
+      Check(crescent::CommandPathRefusal(at(name), facts, private_window, off).empty() && crescent::CommandPathRefusal(at(name), facts, private_window, on).empty(),
+            std::string(name) + " opens whatever the switch says");
+    }
+  }
+  const crescent::CommandPathFacts folder = crescent::LookAtCommandPath(at("Tool.app"));
+  const crescent::CommandPathFacts linked = crescent::LookAtCommandPath(at("link.txt"));
+  Check(folder.folder && !linked.folder && linked.real == base::MakeAbsoluteFilePath(at("tool")), "the path that is opened is the one that was looked at, links followed");
+  const crescent::CommandPathFacts missing = crescent::LookAtCommandPath(at("gone"));
+  Check(!missing.exists && crescent::CommandPathRefusal(at("gone"), missing, false, on) == at("gone").value() + " is not there", "a path with nothing there says so");
 }
 
 // ---- An open follows a command ----
@@ -725,6 +919,10 @@ int main(int argc, char** argv) {
   TheWindowGoingAwayEndsAChain(env);
   AnOpenThatFollowsACommandIsToldSo(env);
   APlainOpenEntryKeepsTheBarsChoice(env);
+  SitesHoldForAProgramAndAChain(env);
+  AChainStepWithNoTextDoesNotStartTheProgram(env);
+  APageAStepNeedsAndDoesNotHaveIsSaid(env);
+  AnOpenPathThatWouldStartAProgramNeedsTheSwitch();
   CancelAllEndsEverything(env);
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

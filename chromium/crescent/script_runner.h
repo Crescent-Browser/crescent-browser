@@ -139,6 +139,10 @@ struct ProgramCheck {
 };
 ProgramCheck CheckProgram(const base::FilePath& config_folder, const base::FilePath& declared_in, const std::string& argv0);
 
+// The home folder that `~/` means for every program and path of these files: HOME as the browser was started with it, which is what a program is given too. Empty when
+// HOME is not set. The runner, the status and the browser's filling of an entry all ask here, so that what is checked is what is started. Safe on any thread.
+std::string CommandHomeFolder();
+
 // The name of the declaring file as an entry gives it: its path under the config folder ("local/commands.jsonc"), else its own name.
 std::string DeclaringFileName(const base::FilePath& config_folder, const base::FilePath& declared_in);
 

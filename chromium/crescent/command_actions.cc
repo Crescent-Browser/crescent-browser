@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <utility>
 
+#include "base/files/file.h"
+#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/strings/strcat.h"
@@ -11,6 +13,7 @@
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
+#include "build/build_config.h"
 #include "crescent/command_file_entries.h"
 #include <native/core/config/command_registry.h>
 #include <native/core/config/program_rules.h>
@@ -26,7 +29,8 @@ std::u16string ToUtf16(const std::string& text) {
 // What a run is filled with (0.6), from the window as it is now and what was typed.
 config::RunTexts TextsOf(const std::u16string& typed, const CommandWindowFacts& facts) {
   config::RunTexts texts;
-  texts.query = base::UTF16ToUTF8(typed);
+  // Set only when something was typed: an empty one would fill {query} with nothing, and a chain step that needs text would start its program with an empty argument.
+  if (!typed.empty()) texts.query = base::UTF16ToUTF8(typed);
   const GURL page = CommandPageURL(facts.page);
   if (page.is_valid()) {
     texts.url = CommandPageAddress(page);
@@ -58,7 +62,7 @@ void DetachedDone(std::shared_ptr<CommandActionsHost> host, std::string title, c
   if (result.ok()) return;
   const std::string reason = ProgramReason(label, result);
   LOG(WARNING) << "Crescent commands: " << title << ": " << reason;
-  if (notify != config::CommandNotify::kNever) host->ShowNotice(ToUtf16(CommandFailedText(title, reason)));
+  if (notify != config::CommandNotify::kNever && host->Facts().alive) host->ShowNotice(ToUtf16(CommandFailedText(title, reason)));
 }
 
 }  // namespace
@@ -73,6 +77,34 @@ std::string CommandFailedText(const std::string& title, const std::string& reaso
 
 std::string CommandNotOfferedText(const std::string& title) {
   return base::StrCat({title, " is not offered in a private window"});
+}
+
+CommandPathFacts LookAtCommandPath(const base::FilePath& path) {
+  CommandPathFacts facts;
+  facts.real = base::MakeAbsoluteFilePath(path);  // every link followed; empty when there is nothing there
+  base::File::Info info;
+  if (facts.real.empty() || !base::GetFileInfo(facts.real, &info)) return facts;
+  facts.exists = true;
+  facts.folder = info.is_directory;
+  bool executable = false;
+#if BUILDFLAG(IS_POSIX)
+  int mode = 0;
+  if (!facts.folder && base::GetPosixFilePermissions(facts.real, &mode)) {
+    executable = (mode & (base::FILE_PERMISSION_EXECUTE_BY_USER | base::FILE_PERMISSION_EXECUTE_BY_GROUP | base::FILE_PERMISSION_EXECUTE_BY_OTHERS)) != 0;
+  }
+#endif
+  facts.program = config::OpensAsProgram(facts.real.BaseName().AsUTF8Unsafe(), facts.folder, executable);
+  return facts;
+}
+
+std::string CommandPathRefusal(const base::FilePath& path, const CommandPathFacts& facts, bool private_window, const std::string& programs_refusal) {
+  const std::string shown = path.AsUTF8Unsafe();
+  if (!facts.exists) return shown + " is not there";
+  if (!facts.program) return std::string();
+  if (private_window) return shown + " opens a program, which a private window does not do";
+  if (programs_refusal.empty()) return std::string();
+  const std::string_view why = programs_refusal == config::kProgramsSwitchMessage ? std::string_view("turn on Run my programs") : std::string_view(programs_refusal);
+  return base::StrCat({shown, " opens a program: ", why});
 }
 
 CommandActions& CommandActions::Get() {
@@ -103,6 +135,7 @@ CommandActions::Step CommandActions::StepOfEntry(const config::CommandEntry& ent
       step.id = entry.id;
       step.argv = entry.argv;
       step.timeout_s = entry.timeout_s;
+      step.sites = entry.sites;
       break;
     case config::CommandKind::kSteps:
       break;  // a chain is never a step: the caller does not pass one
@@ -182,8 +215,13 @@ std::string CommandActions::Run(std::shared_ptr<CommandActionsHost> host, Comman
   };
   const std::vector<config::CommandEntry>& entries = host->Entries();
   if (!config::CommandRunsInBrowser(entry)) return refuse(CommandFailedText(entry.title, "the browser does not run a provider yet"));
-  // 0.7: a private or guest window does not hand the page's address, host or title to a program or to another page.
-  if (facts.private_window && config::CommandUsesPageText(entry, entries)) return refuse(CommandNotOfferedText(entry.title));
+  // 0.7: a private or guest window does not hand the page's address, host or title to a program. Refused here, so that nothing of a chain has run before its program step.
+  if (facts.private_window && config::CommandGivesPageTextToProgram(entry, entries)) return refuse(CommandNotOfferedText(entry.title));
+  // The `sites` of a chain and of a program, against the tab as it is now, whatever asked: a row found on another page, a key, a step. A chain's are looked at once, here
+  // (its own steps may leave the site); a `url` or `open` entry's when it opens.
+  if (entry.kind == config::CommandKind::kSteps || entry.kind == config::CommandKind::kRun) {
+    if (!CommandSiteAllows(entry.sites, CommandPageURL(facts.page))) return refuse(CommandFailedText(entry.title, kCommandNotOnItsSites));
+  }
   if (entry.uses_query && request.text.empty()) return refuse(CommandFailedText(entry.title, "it needs text after its alias"));
   if (entry.kind == config::CommandKind::kSteps) {
     std::string running_title;
@@ -284,6 +322,8 @@ void CommandActions::StepDone(uint64_t id, std::string reason) {
 
 std::string CommandActions::DoProgram(Job& job, const Step& step) {
   const CommandWindowFacts facts = job.host->Facts();
+  // A step that names a `run` entry is held to that entry's sites, against the tab as it is when the step runs.
+  if (std::string not_here = CommandPageProblem(/*uses_page=*/false, step.sites, CommandPageURL(facts.page)); !not_here.empty()) return not_here;
   const config::FilledRun filled = config::FillRunArguments(step.argv, TextsOf(job.text, facts), job.host->Places());
   if (!filled.ok) return filled.problem;
   ScriptRequest request;
@@ -329,17 +369,15 @@ std::string CommandActions::DoOpen(Job& job, const Step& step) {
   request.space = step.open.space;
   request.destination = job.chain ? CommandBarDestination::kDefault : job.destination;
   request.after_command = job.after_command;
+  // The entry's `sites` and the web page its address needs, looked at now, against the tab as it is now, the way the bar does.
+  const bool needs_page = step.open.path.empty() && step.open.uses_page;
+  if (std::string not_here = CommandPageProblem(needs_page, step.sites, CommandPageURL(facts.page)); !not_here.empty()) return not_here;
   if (!step.open.path.empty()) {
     const config::FilledPath path = config::FillOpenPath(step.open.path, job.host->Places());
     if (!path.ok) return path.problem;
     request.path = path.path;
     return OpenAndWait(job, request);
   }
-  // The entry's `sites` guard is looked at now, against the tab as it is now, the way the bar does.
-  config::CommandEntry guard;
-  guard.sites = step.sites;
-  guard.uses_page = step.open.uses_page;
-  if (!CommandEntryOffered(guard, CommandPageURL(facts.page))) return "it is only offered on its own sites, and this page is not one of them";
   std::string problem;
   request.url = FillOpenSpecURL(step.open, job.text, facts.page, base::UTF8ToUTF16(facts.title), &problem);
   if (!request.url.is_valid()) return problem;
@@ -369,11 +407,13 @@ void CommandActions::Finish(uint64_t id, CommandRunOutcome outcome) {
   Job job = std::move(found->second);
   jobs_.erase(found);
   const config::CommandNotify notify = NotifyOf(job.entry);
+  // A window that has gone, or is closing, is told nothing.
+  const bool tell = job.host->Facts().alive;
   if (!outcome.ok) {
     const std::string text = job.chain ? CommandStoppedText(job.entry.title, outcome.step, outcome.reason) : CommandFailedText(job.entry.title, outcome.reason);
     LOG(WARNING) << "Crescent commands: " << text;
-    if (notify != config::CommandNotify::kNever) job.host->ShowNotice(ToUtf16(text));
-  } else if (notify == config::CommandNotify::kAlways) {
+    if (tell && notify != config::CommandNotify::kNever) job.host->ShowNotice(ToUtf16(text));
+  } else if (tell && notify == config::CommandNotify::kAlways) {
     job.host->ShowNotice(ToUtf16(CommandFailedText(job.entry.title, "done")));
   }
   if (job.done) std::move(job.done).Run(outcome);

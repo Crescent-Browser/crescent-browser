@@ -64,6 +64,11 @@ bool DeclaresPrograms(std::string_view file_name);
 // Windows refuses even when the switch is on. Elsewhere the switch refuses while it is off. Empty when a program may start.
 std::string ProgramStartRefusal(Os os, bool allowed);
 
+// Whether asking the system to open this path (`open.path`) would start a program: a folder named `.app`, `.pkg` or `.mpkg` (an app and an installer are folders on
+// macOS), or a file with any execute bit set or named `.command`, `.tool`, `.terminal`, `.pkg` or `.mpkg`. `name` is the file's own name with every link followed;
+// its letters are compared without case. Such a path opens only while Run my programs is on, in a normal window.
+bool OpensAsProgram(std::string_view name, bool folder, bool executable);
+
 // What a program is given (0.5, "The start"): HookEnvironment's list, with CRESCENT_KIND and CRESCENT_ID in place of CRESCENT_EVENT. A name the browser does not have is
 // not made up. `id` ends at its first NUL.
 std::map<std::string, std::string> ProgramEnvironment(const std::map<std::string, std::string>& browser, std::string_view config_folder, ScriptKind kind, std::string_view id,
