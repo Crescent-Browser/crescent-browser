@@ -5,7 +5,8 @@
 // unrelated files, through many reloads and a swapped shipped-defaults folder, and compares every byte, symlink target and modification time afterwards.
 // It also covers what a real disk does that a tidy test does not: pipes where files should be (never opened, so never a hang), a config folder that is
 // unreadable or a link to nowhere (the last good values stay), overrides that are empty or point at the root or home, an editor that saves in the middle of
-// a write (the write stops, the editor's bytes survive), a failing watcher on a link's target, and the count of notifications one write makes.
+// a write (the write stops, the editor's bytes survive), a failing watcher on a link's target, the count of notifications one write makes, and on macOS the
+// edits that are seen with every folder event dropped.
 // Everything lives in temporary folders; nothing of the person's is read.
 #include <stdint.h>
 #include <stdio.h>
@@ -184,6 +185,20 @@ void Start(ConfigService* service, Recorder* recorder) {
 
 const config::FileStatus* StatusOf(ConfigService& s, const char* file) { return s.status(file); }
 
+// The service has read what is on disk now, and this thread has been told: EnsureFolderExists reads every changed file on the file sequence and answers after
+// what that read found is delivered. For a check that something did not change, which must not pass only because no watcher had spoken yet.
+void ReadNow(ConfigService& service) {
+  bool done = false;
+  service.EnsureFolderExists(base::BindLambdaForTesting([&](bool) { done = true; }));
+  Check(WaitUntil([&] { return done; }), "the service reads what is on disk");
+}
+
+// A test of a watcher: the looks macOS makes beside it would see the same edit.
+struct NoLooks {
+  NoLooks() { ConfigService::HoldBackLooksForTesting(true); }
+  ~NoLooks() { ConfigService::HoldBackLooksForTesting(false); }
+};
+
 int64_t Int(const config::Value* v, const config::Path& path) {
   if (!v) return -1;
   return v->GetInteger(path).value_or(-1);
@@ -319,7 +334,7 @@ void FailSoftAndLiveReload() {
   Check(Int(service.merged("settings.toml"), {"sidebar", "width"}) == 240, "the defaults keep working");
   const int errors = recorder.Count("settings.toml");
   Write(settings, "[appearance]\nscale = 10\nbroken = \n");  // a different file, the same error at the same place
-  Settle(base::Milliseconds(900));
+  ReadNow(service);
   Check(recorder.Count("settings.toml") == errors, "the same error again is not reported again");
   Write(settings, "[appearance]\nscale = 10\nwrong\n");  // another error, another line
   Check(WaitUntil([&] { return recorder.Count("settings.toml") == errors + 1; }), "a different error is reported");
@@ -340,7 +355,8 @@ void FailSoftAndLiveReload() {
   // a file the service does not know changes: nothing happens
   const int events = static_cast<int>(recorder.events.size());
   Write(w.Config().AppendASCII("notes.txt"), "hello");
-  Settle(base::Milliseconds(900));
+  Settle(base::Milliseconds(900));  // for the watcher's event, if it comes
+  ReadNow(service);
   Check(static_cast<int>(recorder.events.size()) == events, "an unrelated file is not news");
 }
 
@@ -380,6 +396,7 @@ void FolderCreatedAfterStart() {
 
 void SymlinkTargetEdited() {
 #if BUILDFLAG(IS_POSIX)
+  NoLooks no_looks;
   World w;
   const base::FilePath target = w.Elsewhere().AppendASCII("settings.toml");
   Write(target, "[a]\nx = 1\n");
@@ -992,6 +1009,7 @@ void WriteMeetsAnEditor() {
 
 void TargetWatcherErrorKeepsTheFolderWatcher() {
 #if BUILDFLAG(IS_POSIX)
+  NoLooks no_looks;
   World w;
   const base::FilePath target = w.Elsewhere().AppendASCII("settings.toml");
   Write(target, "[a]\nx = 1\n");
@@ -1045,6 +1063,68 @@ void OneWriteOneNotification() {
   r = DoWrite(&service, "settings.toml", {"appearance", "scale"}, config::Value::MakeInteger(6));
   Settle(base::Milliseconds(1500));
   Check(recorder.events.size() - events_before == 2, "the second write adds exactly one more");
+}
+
+// macOS's folder events can come seconds or minutes after an edit, or never (a slow fseventsd). Here every one is dropped once the watcher has been heard from: what
+// is done to a config file is still seen, by the looks (config_service.cc, kLook).
+void LateOrLostFolderEvents() {
+#if BUILDFLAG(IS_MAC)
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), kDefaultsSettings);
+  const base::FilePath settings = w.Config().AppendASCII("settings.toml");
+  Write(settings, "[appearance]\nscale = 2\n");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  Check(WaitUntil([] { return ConfigService::AllWatchersHeardForTesting(); }, base::Seconds(30)), "the folder's watcher is heard from");
+  Settle(base::Milliseconds(1500));  // past the start's second look (kStartupRecheck), which would see the first edit in the looks' place
+  ConfigService::HoldBackWatchersForTesting(true);
+  const int unheard = ConfigService::UnheardReloadsForTesting();
+  const base::TimeDelta soon = base::Seconds(5);
+  auto scale = [&] { return Int(service.merged("settings.toml"), {"appearance", "scale"}); };
+
+  Write(settings, "[appearance]\nscale = 3\n");
+  Check(WaitUntil([&] { return scale() == 3; }, soon), "with no folder event, an edit is seen");
+  Write(settings, "[appearance]\nscale = 4\n");
+  Write(settings, "[appearance]\nscale = 5\n");
+  Check(WaitUntil([&] { return scale() == 5; }, soon), "two writes of one size back to back end on the second");
+  const base::FilePath saved = w.Config().AppendASCII("settings.toml.swp");
+  Write(saved, "[appearance]\nscale = 6\n");
+  Check(base::ReplaceFile(saved, settings, nullptr) && WaitUntil([&] { return scale() == 6; }, soon), "a rename over the file is seen");
+  base::DeleteFile(settings);
+  Check(WaitUntil([&] { return StatusOf(service, "settings.toml")->state == config::FileState::kMissing; }, soon), "a delete is seen");
+  Write(w.Config().AppendASCII("local/paths.toml"), "[paths]\nfinance = \"/tmp\"\n");
+  Check(WaitUntil([&] { return StatusOf(service, "local/paths.toml")->state == config::FileState::kOk; }, soon), "a new file is seen, under local/ too");
+
+  // An editor that is writing a file in place: half of it is there, and it goes on being written for longer than the looks are apart.
+  Write(settings, "[appearance]\nscale = 7\n");
+  Check(WaitUntil([&] { return scale() == 7; }, soon), "the file comes back");
+  const int told = recorder.Count("settings.toml");
+  Write(settings, "[appearance]\nscale = \n");
+  for (int i = 0; i < 40; ++i) {
+    Settle(base::Milliseconds(50));
+    const base::Time now = base::Time::Now();
+    base::TouchFile(settings, now, now);
+  }
+  Write(settings, "[appearance]\nscale = 8\n");
+  Check(WaitUntil([&] { return scale() == 8; }, soon), "the finished save is seen");
+  Check(recorder.Count("settings.toml") == told + 1, "and no half of it was read: " + std::to_string(recorder.Count("settings.toml") - told));
+
+  const int quiet = ConfigService::ReloadsForTesting();
+  Settle(base::Milliseconds(2500));
+  Check(ConfigService::ReloadsForTesting() == quiet, "with nothing changing, nothing is read");
+
+  // What the service writes it reads at once, so the looks find nothing: no second read, let alone a loop of them.
+  const size_t events = recorder.events.size();
+  const ConfigWriteResult r = DoWrite(&service, "settings.toml", {"appearance", "scale"}, config::Value::MakeInteger(9));
+  const int written = ConfigService::ReloadsForTesting();
+  Settle(base::Milliseconds(2500));
+  Check(r.status == config::WriteStatus::kOk && scale() == 9 && recorder.events.size() == events + 1, "a write of the service's own is told once");
+  Check(ConfigService::ReloadsForTesting() == written, "and is not read again");
+
+  Check(ConfigService::UnheardReloadsForTesting() == unheard, "none of this by the looks made for a watcher that is not heard from");
+  ConfigService::HoldBackWatchersForTesting(false);
+#endif
 }
 
 // ---- The update test ----
@@ -1164,7 +1244,7 @@ void UpdateNeverTouchesUserFiles() {
       service.ReloadAll();
       Settle(base::Milliseconds(10));
     }
-    Settle(base::Milliseconds(400));
+    ReadNow(service);
     Check(Snapshot(config_dir) == before, "many reloads: unchanged");
 
     // an update installs new shipped defaults: the whole defaults folder is replaced
@@ -1187,7 +1267,7 @@ void UpdateNeverTouchesUserFiles() {
     Recorder recorder;
     Start(&service, &recorder);
     service.ReloadAll();
-    Settle(base::Milliseconds(500));
+    ReadNow(service);
     Check(Int(service.merged("settings.toml"), {"sidebar", "width"}) == 999, "after a restart the user's value still wins");
   }
   Check(Snapshot(config_dir) == before, "after teardown and a restart: unchanged");
@@ -1225,7 +1305,7 @@ void UpdateNeverTouchesOddFiles() {
         service->ReloadAll();
         Settle(base::Milliseconds(10));
       }
-      Settle(base::Milliseconds(400));
+      ReadNow(*service);
       base::DeletePathRecursively(w.Defaults());
       Write(w.Defaults().AppendASCII("settings.toml"), "# version 2\n[sidebar]\nwidth = 260\n");
       service->ReloadAll();
@@ -1264,7 +1344,7 @@ void UpdateNeverTouchesOddFiles() {
         service.ReloadAll();
         Settle(base::Milliseconds(10));
       }
-      Settle(base::Milliseconds(400));
+      ReadNow(service);
       Check(Snapshot(real) == before, "a symlinked config folder: every byte and mtime unchanged by loading");
     }
     Check(Snapshot(real) == before && base::IsLink(w.Config()), "and after teardown, with the folder still a link");
@@ -1425,6 +1505,7 @@ int main(int argc, char** argv) {
   WriteMeetsAnEditor();
   TargetWatcherErrorKeepsTheFolderWatcher();
   OneWriteOneNotification();
+  LateOrLostFolderEvents();
   TeardownIsClean();
   BadOverridesAreRefused();
   UpdateNeverTouchesUserFiles();

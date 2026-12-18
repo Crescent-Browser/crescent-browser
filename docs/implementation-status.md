@@ -1,5 +1,17 @@
 # Implementation status — 2026-11-13
 
+## An edit to a config file is seen even when macOS is late to say so (2026-12-19, branch `v0.2/config-look`)
+
+**What was wrong.** On macOS the config service learned of an edit only from the folder watcher, which is FSEvents. On a Mac whose `fseventsd` is slow (busy with builds or syncing), an edit arrived 4 to 11 seconds late, and under heavy file changes nothing arrived for about three minutes. kqueue saw each of the same writes within about a millisecond. The service did look every second at first, but stopped for good at the watcher's first call. That call only says the replay of past events is over, not that later events come quickly.
+
+**What changed.** On macOS the config service now also looks at its config files every second, for as long as it runs (`config_service.cc`, `kLook`). It takes a fingerprint of each file, `local/paths.toml` too, and reads nothing unless one changed. A file written within the last 300 ms is left a little longer, so half of a save is not read, at most ten times in a row. The folder watcher stays as it was; the look is the fallback for late and lost events. Other systems are unchanged.
+
+**Known limit.** Themes (also Omarchy's current theme) and hooks still depend on FSEvents alone. On such a Mac an outside change to them can show late, unless a config file changes too, which reads them again. A second watcher on the files was not added: Chromium's non-recursive watcher opens what it watches, and a pipe there would hang the config sequence.
+
+**Smokes.** `config_service_smoke` drops every folder event once the watcher has been heard from, then checks an edit, two writes of one size, a rename over the file, a delete, a new file, a save in progress, no reads while nothing changes, and no second read of the service's own write. Two watcher checks there turn the look off, so they still test the watcher. Checks that an edit changes nothing (`config_service_smoke`, `commands_file_smoke`, `menus_file_smoke`, `file_settings_smoke`) now have the service read the file before they look, not wait a fixed time. `safe_mode_smoke` waits up to 20 seconds, like the others.
+
+**Not run yet:** the Chromium code and its smokes are not built.
+
 ## Live rows: how a program's items are drawn and handled (2026-12-19, v0.2 step 3, PR 3.9)
 
 The items of a folder with `live_script` are **live rows**: an identity in the folder's `live_items` and not on `live_closed`, whose pin is in that folder, is no Favorite and is in no split view (`IsLiveRow`, `live_folders.cc`; the rows of a folder, `LiveRowsOf`, `live_script_state.cc`). A closed identity whose pin the person put back is their pin. Feed folders (`live_feed`) are unchanged. The design is section (d), "How items appear", of [the plan](plans/v0.2/files-and-rules.md); the person's page is [the manual](manual/live-folders.md#live-rows).

@@ -115,10 +115,15 @@ constexpr base::TimeDelta kStartupRecheck = base::Seconds(1);
 constexpr base::TimeDelta kSwapWait = base::Seconds(1);
 // On macOS a new recursive watcher first reads back what happened since it was asked for, and holds every event until that is done; it then calls, even when
 // nothing happened. Now and then this takes some 20 seconds. So until such a watcher has called, the folders are looked at again this often, and after
-// kUnheardQuickLooks of those every kWatchRetry.
+// kUnheardQuickLooks of those every kWatchRetry. That first call says only that the replay is over, not that later events come quickly (kLook).
 constexpr base::TimeDelta kUnheardLook = base::Seconds(1);
 constexpr int kUnheardQuickLooks = 60;
-// Such a look is put off while a file it would read was written within the quiet moment (it may be half written), this many times at most.
+#if BUILDFLAG(IS_MAC)
+// macOS's folder events (FSEvents) can come seconds or minutes after an edit, or never, on a computer whose fseventsd is slow (busy with builds or syncing). So
+// for as long as the service runs, the config files' fingerprints are also looked at this often. Themes and hooks have the folder events only.
+constexpr base::TimeDelta kLook = base::Seconds(1);
+#endif
+// Either look is put off while a file it would read was written within the quiet moment (it may be half written), this many times at most.
 constexpr int kUnheardPutOffs = 10;
 // The shortcut move's record: two hashes, a flag and the bounded sentences (config::kMaxMoveNotes), however JSON escapes them.
 constexpr size_t kMaxMoveRecordBytes = 128 * 1024;
@@ -126,6 +131,7 @@ std::atomic<int> g_reloads{0};  // ConfigService::ReloadsForTesting
 std::atomic<bool> g_hold_back_watchers{false};  // ConfigService::HoldBackWatchersForTesting
 std::atomic<int> g_unheard_watchers{0};  // ConfigService::AllWatchersHeardForTesting
 std::atomic<int> g_unheard_reloads{0};   // ConfigService::UnheardReloadsForTesting
+std::atomic<bool> g_hold_back_looks{false};  // ConfigService::HoldBackLooksForTesting
 
 // A platform watcher that knows whether it has been heard from (kUnheardLook).
 class HeardWatcher {
@@ -797,6 +803,9 @@ class ConfigService::Worker {
     Publish(std::move(batch), /*status_changed=*/true);
     EnsureWatchers();
     recheck_timer_.Start(FROM_HERE, kStartupRecheck, base::BindOnce(&Worker::RetryWatching, base::Unretained(this)));
+#if BUILDFLAG(IS_MAC)
+    if (!options_.config_folder.empty()) look_timer_.Start(FROM_HERE, kLook, base::BindRepeating(&Worker::OnLook, base::Unretained(this)));
+#endif
   }
 
   // Startup only, on the thread that creates the first Profile, with a Worker made for this one read (it is not Start()ed and is then dropped): reads one file once
@@ -2109,6 +2118,24 @@ class ConfigService::Worker {
     }
   }
 
+#if BUILDFLAG(IS_MAC)
+  // Every kLook, for the folder events that are late or lost. A fingerprint of each config file; a file is read only where its fingerprint is not the one it was
+  // read with.
+  void OnLook() {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (g_hold_back_looks) return;  // HoldBackLooksForTesting
+    if (debounce_timer_.IsRunning()) return;  // a read is coming
+    const bool differs = std::ranges::any_of(config::kKnownFiles, [this](const char* name) { return MakeFingerprint(UserPath(name)) != entries_[name].fingerprint; });
+    // As for OnUnheard: no watcher's debounce waits for an editor that is saving a file in place, so the look does.
+    if (differs && look_put_offs_ < kUnheardPutOffs && JustWritten()) {
+      ++look_put_offs_;
+      return;
+    }
+    look_put_offs_ = 0;
+    if (differs) ScheduleReload();
+  }
+#endif
+
   // Whether a config file or a theme's file (through any link) was written within the quiet moment.
   bool JustWritten() const {
     const base::Time now = base::Time::Now();
@@ -2266,6 +2293,10 @@ class ConfigService::Worker {
   base::OneShotTimer unheard_timer_;
   int unheard_looks_ = 0;
   int unheard_put_offs_ = 0;  // since the last look (kUnheardPutOffs)
+#if BUILDFLAG(IS_MAC)
+  base::RepeatingTimer look_timer_;  // kLook
+  int look_put_offs_ = 0;            // of OnLook, since the files last matched or a read was asked for
+#endif
   base::TimeTicks first_event_;
   SEQUENCE_CHECKER(sequence_checker_);
 };
@@ -2458,6 +2489,9 @@ bool ConfigService::AllWatchersHeardForTesting() { return g_unheard_watchers.loa
 
 // static
 int ConfigService::UnheardReloadsForTesting() { return g_unheard_reloads.load(); }
+
+// static
+void ConfigService::HoldBackLooksForTesting(bool held) { g_hold_back_looks = held; }
 
 // static
 std::vector<config::MigrationResult> ConfigService::RunMigrations(const ConfigServiceOptions& options) {
