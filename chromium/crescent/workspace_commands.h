@@ -305,6 +305,7 @@ void MoveSplitRowToFolder(tabs::TabInterface* page, const std::string& folder);
 // region of the window under the pointer; the zone under `point_in_screen`
 // is highlighted until EndSidebarDrop(). `favorites`: the drag holds a
 // Favorite, which belongs to every Space, so no Space icon takes it.
+struct TabsDropPlan;  // folder_views.cc
 struct SidebarDropTarget {
   std::string folder;
   std::string space;
@@ -316,7 +317,22 @@ struct SidebarDropTarget {
   bool by_pointer = false;
   bool joins = false;
   gfx::Rect zone;  // Screen coordinates; the drop must land inside it.
+  // A drag drawn by the line (DropsByLine): where the tabs would be placed, among the pins or in Today (kept as the
+  // sidebar's own drop target, folder_views.cc). Null: no place, or a folder, Space or row above.
+  std::shared_ptr<const TabsDropPlan> plan;
 };
+// Whether a drag of `dragged` shows where it lands by the sidebar's line, as a drag of the pins in folders does, and changes nothing until the
+// drop: tabs of one window's shown Space that are not Favorites or in a tab group. Any other drag is Chromium's own, which moves the tabs as the
+// pointer goes (a Favorite's tile, a page from another window or Space).
+bool DropsByLine(const std::vector<tabs::TabInterface*>& dragged);
+// The line for a drag of tabs that `DropsByLine`: the one insertion line (or the outline round a folder or Space icon, or the row a page joins)
+// at the closest place under `point_in_screen` in the pinned rows, Today and the footer, until EndSidebarDrop(). `region`: the vertical tab
+// strip region. The rows stay where they are; the target says where the drop lands (`plan`, or the folder, Space or row as UpdateSidebarDrop).
+SidebarDropTarget UpdateTabsDrop(views::View* region, const gfx::Point& point_in_screen,
+                                 const std::vector<tabs::TabInterface*>& dragged,
+                                 base::FunctionRef<bool(const views::View&)> dragging);
+// The drop of `tabs` at the place `plan` named: they are pinned or unpinned as the place is, then put there, together, in the order they had.
+void ApplyTabsDrop(std::vector<base::WeakPtr<tabs::TabInterface>> tabs, std::shared_ptr<const TabsDropPlan> plan);
 // `dragged`: the tabs being dragged; `dragging`: whether a view is one of them
 // (never a target).
 SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point_in_screen, bool favorites,

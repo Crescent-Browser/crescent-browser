@@ -491,3 +491,17 @@ So what is left is **10 to 20 ms an interaction at 600 tabs**, and for the folde
 
 ### If the work is picked up again
 Order: (b) the pins and folders on the row list, with the drop zones, keyboard order, selection, context menus, previews, the press mark and virtual AX children as on the Spaces page; (c) Today and Favorites as row kinds; (d) no tab views. The harness (`tools/sidebar-latency-harness.mjs`, the bench in `chromium/crescent/sidebar_bench.cc`), the 19-tab and 601-tab floors above and the trace method of sections 11 to 13 (a `sample` of the running app, then scopes where it points) are the way to see what a slice buys. The checklist of section 3.5 is the list of what must keep working.
+
+## 15. Drags show one insertion line and move nothing (2026-12-18)
+
+Owner report: a tab row dragged from the pinned section or Today could not be dropped between rows of a long Today list: the only line showed at the end, and the rows shuffled under the pointer as Chromium's tab drag moved the tabs live.
+
+**Rule.** While any sidebar row is dragged, the sidebar shows one line (or the outline round a folder, a Space icon, or the row a page joins) at the closest place under the pointer, and nothing moves. The drop puts the rows where the line was. The dragged rows are drawn under the pointer (or the ghost); their places stay empty.
+
+**Two drag paths, one resolver.**
+- A pin in a folder, or a folder, is dragged by `SidebarRowDrag` (a ghost and the line; as before).
+- Loose pins, Today's tabs, split views and a selection of them are dragged by Chromium's `TabDragController`. `crescent::DropsByLine` says a drag is drawn by the line: every tab is in one window's shown Space, none a Favorite or in a tab group. Then patch 0006 does not move the model as the pointer goes (`DraggedTabsContainer::HandleTabDragInContainer`, `HandleTabDragEnteredContainer`), keeps the places of rows dragged along with the held one (`CrescentKeepsPlaces`, the pinned vertical layout), and asks `crescent::UpdateTabsDrop` for the line on each move and after each scroll of the list (`OnDraggedScrolled`).
+- Both call `ResolveRowDragTarget` (`folder_views.cc`), which reads row bounds only: the Space icons, the Favorites, the rows of Today (`InsertionSlotAt` and `InsertionLineFor` in `sidebar_row_drop.h`) and the pinned outline (`ResolveRowDrop`, with depth). The dragged views are left out (`dragging`). No relayout per move.
+- A tab drag keeps its place in `SidebarDropTarget::plan` (`TabsDropPlan`), which `TabDragHandler::EndDrag` hands to `crescent::ApplyTabsDrop` once the controller is done: the rows are pinned or unpinned as the place is and put there together in the order they had (`PlacementOrder`). Space icons, a row's middle and a full split view keep the old pending drop (`ApplyCrescentDrop`).
+
+**Not by the line (Chromium's own live drag, as before).** A Favorite's tile and anything over the Favorites area, tabs in a tab group, tabs dragged in from another window or Space, a tear-off.
