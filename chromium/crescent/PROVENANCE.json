@@ -811,10 +811,28 @@
     "keychain_namespace_smoke.cc": {
       "provenance": "crescent"
     },
+    "keychain_retry.cc": {
+      "provenance": "crescent"
+    },
+    "keychain_retry.h": {
+      "provenance": "crescent"
+    },
+    "keychain_retry_policy.h": {
+      "provenance": "crescent"
+    },
+    "keychain_retry_smoke.cc": {
+      "provenance": "crescent"
+    },
     "keychain_startup.h": {
       "provenance": "crescent"
     },
     "keychain_startup_mac.mm": {
+      "provenance": "crescent"
+    },
+    "keychain_test_encryptors.cc": {
+      "provenance": "crescent"
+    },
+    "keychain_test_encryptors.h": {
       "provenance": "crescent"
     },
     "last_tab_navigation.cc": {

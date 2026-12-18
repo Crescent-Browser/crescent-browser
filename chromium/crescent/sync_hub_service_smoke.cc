@@ -13,6 +13,7 @@
 #include <fstream>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -30,6 +31,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "components/os_crypt/async/browser/test_utils.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/keychain_test_encryptors.h"
 #include "crescent/sync_blob_store.h"
 #include "crescent/sync_hub_service.h"
 #include "crescent/sync_sealed_store.h"
@@ -556,6 +558,87 @@ void RefusalsRatherThanGuesses() {
 
 // A `Crescent Sync/` that holds nothing but the traces of a move to or from Crescent Cloud, and no vault, would refuse every new Hub: it is set aside whole and a new one is founded. A Hub
 // with a vault is left where it is, whatever traces it keeps.
+// The Keychain that refuses and then allows: what a first run on a Mac does when the person closes macOS's prompt and chooses Try again. A refused Keychain leaves Chromium an Encryptor whose
+// key ring holds the provider with no key (not an empty ring: GetTestEncryptorWithoutKeysForTesting is not this). Each start is a new service on the same directory, as Try again makes it.
+void KeychainRefusedThenAllowed() {
+  using crescent::keychain_testing::AllowedEncryptor;
+  using crescent::keychain_testing::RefusedEncryptor;
+  g_scenario = "the Keychain refuses, then allows";
+  Prompts prompts;
+  {
+    // A refused ring is what the test calls "refused": it can be asked to open, but not to seal.
+    Encryptor refused = RefusedEncryptor();
+    Encryptor allowed = AllowedEncryptor();
+    Check(refused->IsDecryptionAvailable() && !refused->IsEncryptionAvailable() && !refused->EncryptString("secret").has_value(), "a refused Keychain holds no key to seal with");
+    Check(allowed->IsEncryptionAvailable() && allowed->EncryptString("secret").has_value(), "an allowed one does");
+    const std::optional<std::vector<uint8_t>> sealed = allowed->EncryptString("secret");
+    Check(sealed && AllowedEncryptor()->DecryptData(*sealed) == std::optional<std::string>("secret"), "and the key is the same on another ask of the same Keychain");
+    Check(sealed && !refused->DecryptData(*sealed).has_value() && !AllowedEncryptor("other")->DecryptData(*sealed).has_value(), "while the refused one and another Keychain cannot open it");
+  }
+
+  // A first run: nothing was started or saved on a refusal, and every try after it is the same, until the Keychain allows.
+  base::ScopedTempDir temp;
+  Check(temp.CreateUniqueTempDir(), "temp dir");
+  const base::FilePath fresh = temp.GetPath().AppendASCII("Crescent Sync");
+  for (int attempt = 1; attempt <= 3; ++attempt) {
+    auto service = MakeService(fresh, RefusedEncryptor(), &prompts);
+    Check(service->Start() == -1 && service->last_error() == "SECRETS_UNAVAILABLE" && !service->running(), "try " + std::to_string(attempt) + " with the Keychain refused: nothing starts: " + service->last_error());
+  }
+  {
+    crescent::SyncSqliteStore raw;
+    Check(raw.Open(fresh.AppendASCII("device.sqlite")), "open the device file");
+    Check(Raw(raw, "host.key", "device").empty() && Raw(raw, "host.dek", "v1").empty() && CountRows(raw, "core.meta") == 0 && CountRows(raw, "core.keys") == 0, "no key, no sealed key and no vault were written by three refusals");
+  }
+  int port = 0;
+  {
+    auto service = MakeService(fresh, AllowedEncryptor(), &prompts);
+    port = service->Start();
+    Check(port > 0 && service->running() && S(Parse(service->open_result()), "state") == "founded", "the first try after the Keychain allowed starts the Hub: " + service->last_error());
+    Expect(Parse(service->Call("status")), "and it answers");
+  }
+  std::string device_key, data_key;
+  {
+    crescent::SyncSqliteStore raw;
+    Check(raw.Open(fresh.AppendASCII("device.sqlite")), "open");
+    device_key = Raw(raw, "host.key", "device");
+    data_key = Raw(raw, "host.dek", "v1");
+    Check(!device_key.empty() && !data_key.empty(), "the keys are sealed on disk now");
+  }
+
+  // The same directory after the person refused the Keychain on a later launch: the Hub is not started, nothing is replaced, and the next allow opens it with the keys it has.
+  for (int attempt = 1; attempt <= 3; ++attempt) {
+    auto service = MakeService(fresh, RefusedEncryptor(), &prompts);
+    Check(service->Start() == -1 && service->last_error() == "SECRETS_UNREADABLE" && !service->running(), "try " + std::to_string(attempt) + " of an existing Hub with the Keychain refused: unreadable, not started: " + service->last_error());
+  }
+  {
+    crescent::SyncSqliteStore raw;
+    Check(raw.Open(fresh.AppendASCII("device.sqlite")), "open");
+    Check(Raw(raw, "host.key", "device") == device_key && Raw(raw, "host.dek", "v1") == data_key && CountRows(raw, "core.keys") == 1, "the sealed keys are byte for byte what they were: nothing was replaced");
+  }
+  {
+    auto service = MakeService(fresh, AllowedEncryptor("other"), &prompts);  // a Keychain that holds another key: unreadable as well, and still not replaced
+    Check(service->Start() == -1 && service->last_error() == "SECRETS_UNREADABLE", "another Keychain's key is refused too: " + service->last_error());
+  }
+  {
+    crescent::SyncSqliteStore raw;
+    Check(raw.Open(fresh.AppendASCII("device.sqlite")), "open");
+    Check(Raw(raw, "host.key", "device") == device_key && Raw(raw, "host.dek", "v1") == data_key, "and nothing was replaced then either");
+  }
+  {
+    auto service = MakeService(fresh, AllowedEncryptor(), &prompts);
+    Check(service->Start() > 0 && S(Parse(service->open_result()), "state") == "opened", "the Keychain that allowed it before opens it again: " + service->last_error());
+    Expect(Parse(service->Call("status")), "and it answers");
+  }
+
+  // The refusal that comes while the Hub is running does not touch it: a Hub that is up stays up (its keys are in memory), and a second start on it is still refused as running.
+  {
+    auto service = MakeService(fresh, AllowedEncryptor(), &prompts);
+    Check(service->Start() > 0, "start again");
+    Check(service->Start() == -1, "a running service does not start twice, whatever the Keychain says");
+    Expect(Parse(service->Call("status")), "it stays up");
+  }
+}
+
 void HostedTracesDoNotBlockANewHub() {
   g_scenario = "hosted traces with no vault";
   base::ScopedTempDir temp;
@@ -791,6 +874,7 @@ int main(int argc, char** argv) {
   PhoneSyncRestartRevoke();
   FrozenHubStaysFrozen();
   RefusalsRatherThanGuesses();
+  KeychainRefusedThenAllowed();
   HostedTracesDoNotBlockANewHub();
   RoutesAndBonjour();
   CallsFromManyThreadsAndStop();
