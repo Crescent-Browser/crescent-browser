@@ -43,7 +43,9 @@ no cache has a current answer:
 An answer is shared by every browser until Web Risk's expiry for it: the found
 hashes' `expireTime` (typically minutes) and the prefix's `negativeExpireTime`
 (typically an hour). So a prefix costs at most about one call per expiry period,
-however many people visit the page. List diffs are cached per list and version
+however many people visit the page. Requests for a prefix whose lookup is
+still on its way wait for that answer rather than starting another; a browser
+often asks about the same prefix several times at once while a page loads. List diffs are cached per list and version
 until Web Risk's `recommendedNextDiff`, which also keeps the project under Web
 Risk's 600 `computeDiff` requests a minute.
 

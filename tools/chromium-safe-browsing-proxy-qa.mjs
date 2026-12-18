@@ -126,6 +126,8 @@ const browser = launchTestBrowser(app, data, null, 'Default', [
   // tested here: these two origins count as secure, as https:// sites would.
   `--unsafely-treat-insecure-origin-as-secure=${at('files.crescent-test', '')},${at('phishing.crescent-test', '')}`,
   `--log-net-log=${netlog}`, '--net-log-capture-mode=Default',
+  // No copy of the app per launch in the temporary folder (about 1 GB each, left behind when a run is stopped).
+  '--disable-features=MacAppCodeSignClone',
 ], ['about:blank'], process.env, {backgroundNetworking: true});
 const report = {app, proxy: proxyPrefix};
 let client;

@@ -144,6 +144,28 @@ async function requestBytes(request) {
 // store(key, text, untilMs), reserve(count) -> boolean (false once today's budget is spent) }.
 // limiter: { limit(key) -> boolean }, per client, for lookups that would reach Web Risk.
 export function createProxy({ webRisk, diffCache, hashCache, ledger, limiter, now = Date.now }) {
+  // Billed lookups still waiting for Web Risk, by cache key. A browser asks about the same
+  // prefix in requests that arrive together; the later ones wait for the first answer
+  // instead of paying for their own.
+  const searching = new Map();
+
+  function search(key, prefix, types) {
+    const pending = (async () => {
+      const result = await webRisk.searchHashes(prefix, types);
+      const until = searchValidUntil(result);
+      if (until > now()) {
+        const text = serializeSearch(result);
+        await ledger.store(key, text, until);
+        await hashCache.put(key, text, Math.floor((until - now()) / 1000));
+      }
+      return result;
+    })();
+    searching.set(key, pending);
+    const done = () => { if (searching.get(key) === pending) searching.delete(key); };
+    pending.then(done, done);
+    return pending;
+  }
+
   async function diffFor(type, state) {
     const token = equal(state, EMPTY_LIST_STATE) ? new Uint8Array(0) : state;
     const key = `diff/${type}/${b64url(token)}`;
@@ -248,18 +270,17 @@ export function createProxy({ webRisk, diffCache, hashCache, ledger, limiter, no
     }
 
     if (missing.length) {
-      if (!(await limiter.limit(client))) return reply(429, null, { 'retry-after': '60' });
-      if (!(await ledger.reserve(missing.length))) return reply(503, null, { 'retry-after': '3600' });
-      for (const { key, prefix } of missing) {
-        const result = await webRisk.searchHashes(prefix, types);
-        const until = searchValidUntil(result);
-        if (until > now()) {
-          const text = serializeSearch(result);
-          await ledger.store(key, text, until);
-          await hashCache.put(key, text, Math.floor((until - now()) / 1000));
-        }
-        results.set(key, { prefix, result });
+      // Joining a lookup already on its way costs neither the client's limit nor the budget.
+      const joined = new Map();
+      for (const { key } of missing) if (searching.has(key)) joined.set(key, searching.get(key));
+      const fresh = missing.length - joined.size;
+      if (fresh) {
+        if (!(await limiter.limit(client))) return reply(429, null, { 'retry-after': '60' });
+        if (!(await ledger.reserve(fresh))) return reply(503, null, { 'retry-after': '3600' });
       }
+      const answers = await Promise.all(missing.map(({ key, prefix }) =>
+        joined.get(key) ?? searching.get(key) ?? search(key, prefix, types)));
+      missing.forEach(({ key, prefix }, index) => results.set(key, { prefix, result: answers[index] }));
     }
 
     const matches = [];

@@ -276,6 +276,36 @@ test('a matching prefix is confirmed once and shared until Web Risk says it expi
   assert.equal(calls.search.length, 3);
 });
 
+test('requests that arrive together share one billed lookup per prefix', async () => {
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const { calls, ledger, handle } = setup({
+    budget: 1,
+    search: async (prefix, types, now) => { await gate; return malwareSearch(prefix, types, now); },
+  });
+  const request = hashRequest({ threatTypes: [ThreatType.MALWARE_THREAT], prefixes: [PREFIX] });
+  const waiting = [get(handle, 'fullHashes:find', request), get(handle, 'fullHashes:find', request)];
+  await new Promise((resolve) => setTimeout(resolve, 10));
+  release();
+  const responses = await Promise.all(waiting);
+  // The second request joined the first one's lookup: one call, and the budget of one was enough.
+  assert.deepEqual(responses.map((response) => response.status), [200, 200]);
+  assert.equal(calls.search.length, 1);
+  assert.equal(await ledger.usedToday(), 1);
+  for (const response of responses) {
+    const found = readHashes(new Uint8Array(await response.arrayBuffer()));
+    assert.deepEqual(found.matches.map((match) => match.hash), [b64(BAD)]);
+  }
+
+  // A failed lookup fails every request waiting on it, and the next one asks again.
+  const down = setup({ search: async () => { await new Promise((resolve) => setTimeout(resolve, 5)); throw new WebRiskError(503, 'down'); } });
+  const failed = await Promise.all([get(down.handle, 'fullHashes:find', request), get(down.handle, 'fullHashes:find', request)]);
+  assert.deepEqual(failed.map((response) => response.status), [503, 503]);
+  assert.equal(down.calls.search.length, 1);
+  await get(down.handle, 'fullHashes:find', request);
+  assert.equal(down.calls.search.length, 2);
+});
+
 test('a prefix with nothing found is cached for its negative time', async () => {
   const { clock, calls, handle } = setup({ search: malwareSearch });
   const request = hashRequest({ threatTypes: [ThreatType.UNWANTED_SOFTWARE], prefixes: [new Uint8Array([1, 2, 3, 4, 5])] });
