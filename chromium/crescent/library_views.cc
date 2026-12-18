@@ -3281,6 +3281,16 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
     if(s) ShowSpaceMenu(s.get(),path,id,button,gfx::Point(),/*context_menu=*/false,base::RepeatingClosure(),SpaceMenuPlacement::kAboveBack);
   },source,path,id,base::Unretained(more)));
   page->Track("more:"+key,more);
+  // The footer's two icons are drawn in the card's own text colour, as its rows are: they read on a dark Space and on a light one alike (the
+  // window's toolbar colour follows the window's look, not the card's).
+  const auto footer_icons=[](views::Button* handle,views::Button* more,const ThemeTokens& tokens) {
+   const SkColor ink=SkColor(tokens.text),faint=SkColorSetA(tokens.text,90);
+   handle->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(kMoveCrossIcon,ink,16));
+   handle->SetImageModel(views::Button::STATE_DISABLED,ui::ImageModel::FromVectorIcon(kMoveCrossIcon,faint,16));
+   more->SetImageModel(views::Button::STATE_NORMAL,ui::ImageModel::FromVectorIcon(views::kMoreHorizIcon,ink,16));
+  };
+  footer_icons(handle,more,tokens);
+  card->OnRestyle(base::BindRepeating(footer_icons,base::Unretained(static_cast<views::Button*>(handle)),base::Unretained(static_cast<views::Button*>(more))));
   page->AddCard(card,slot,handle,window,SpaceCardSignature(profile,target,record,id),key);
   page->SetInputs(key,page->InputsStamp(profile,target,id));
   return card;
