@@ -3913,6 +3913,39 @@ void WindowPins() {
       without.erase(without.begin() + 5);
       CHECK_EQ(InsertionSlotAt(without, 100 + 5 * 32 + 10), 5u);
     }
+    // The rows are found in the order of their views, which is not the order they show in once a tab has been moved (its view stays at the end of the
+    // container's children: a pin dragged out of a folder into Today landed 3 rows below its line, before the row whose view came first). They are put
+    // top to bottom first. Today shows t1 t8 t3 [t7|t9: a split view, two tabs tall] p2 t0; its views are in the order t0 t1 t3 t7|t9 t8 p2.
+    {
+      using crescent::InsertionSlotAt;
+      using crescent::RowOrderByTop;
+      const std::vector<std::string> visual = {"t1", "t8", "t3", "t7|t9", "p2", "t0"};
+      const std::vector<int> heights = {28, 28, 28, 60, 28, 28};
+      std::map<std::string, gfx::Rect> placed;
+      int y_top = 100;
+      for (size_t i = 0; i < visual.size(); ++i) {
+        placed[visual[i]] = gfx::Rect(10, y_top, 200, heights[i]);
+        y_top += heights[i] + 4;
+      }
+      const std::vector<std::string> view_order = {"t0", "t1", "t3", "t7|t9", "t8", "p2"};
+      std::vector<gfx::Rect> in_view_order;
+      for (const std::string& name : view_order) in_view_order.push_back(placed.at(name));
+      const int between_t3_and_split = placed.at("t3").bottom() + 2;
+      // In the order of the views the first row whose middle is below the pointer is t0, which shows last: the drop went before it.
+      CHECK(view_order[InsertionSlotAt(in_view_order, between_t3_and_split)] == "t0");
+      std::vector<gfx::Rect> top_down_rects;
+      std::vector<std::string> sorted_names;
+      for (const size_t which : RowOrderByTop(in_view_order)) {
+        top_down_rects.push_back(in_view_order[which]);
+        sorted_names.push_back(view_order[which]);
+      }
+      CHECK((sorted_names == visual));
+      CHECK(sorted_names[InsertionSlotAt(top_down_rects, between_t3_and_split)] == "t7|t9");
+      CHECK(InsertionSlotAt(top_down_rects, placed.at("t0").bottom() + 10) == visual.size());  // under the last: the end
+      CHECK(RowOrderByTop({}).empty());
+      // Rows with one top keep the order they were found in.
+      CHECK((RowOrderByTop({gfx::Rect(0, 5, 10, 10), gfx::Rect(0, 5, 10, 10), gfx::Rect(0, 0, 10, 10)}) == std::vector<size_t>{2, 0, 1}));
+    }
     // Several rows dragged to one place keep their order: each goes before the same row (or one after another at the end), the first first; to the start
     // of a list each goes to the very front, so the last first.
     {

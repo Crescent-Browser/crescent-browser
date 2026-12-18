@@ -340,6 +340,17 @@ inline gfx::Rect InsertionLineFor(const std::vector<gfx::Rect>& rows, size_t slo
   return gfx::Rect(rows.back().x(), rows.back().bottom() - 3, rows.back().width(), 8);
 }
 
+// The order of rows top to bottom as they show, from their rects in whatever order the views were found: a view's place among its siblings is not
+// where it shows (a tab moved to another place in Today keeps its view at the end of the container's children, and the layout puts it by the tab
+// strip's order), so a walk of the views finds the rows out of order and the places above (InsertionSlotAt) need them sorted. Returns the indexes
+// of `rects`, topmost first; rects with the same top keep their order.
+inline std::vector<size_t> RowOrderByTop(const std::vector<gfx::Rect>& rects) {
+  std::vector<size_t> order(rects.size());
+  for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+  std::stable_sort(order.begin(), order.end(), [&rects](size_t a, size_t b) { return rects[a].y() < rects[b].y(); });
+  return order;
+}
+
 // The place under a pointer at `y` among those rows: before the first row whose middle is below the pointer, else after the last. Rows are
 // about as tall as each other, so between two rows that is the gap the pointer is nearer, and every y has exactly one place.
 inline size_t InsertionSlotAt(const std::vector<gfx::Rect>& rows, int y) {
