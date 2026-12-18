@@ -23,6 +23,7 @@
 #include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/web_contents.h"
+#include "crescent/live_row_policy.h"
 #include "crescent/sidebar_row_drop.h"
 #include "crescent/split_layout.h"
 #include "crescent/split_widths.h"
@@ -63,7 +64,8 @@ std::vector<JoinPage> DraggedFacts(BrowserWindowInterface* browser,
       browser->GetTabStripModel()->closing_all())
     return pages;
   for (tabs::TabInterface* tab : dragged) {
-    if (!tab || tab->GetBrowserWindowInterface() != browser || !IsIn(browser->GetTabStripModel(), tab)) return {};
+    if (!tab || tab->GetBrowserWindowInterface() != browser || !IsIn(browser->GetTabStripModel(), tab) ||
+        LiveRowRefuses(tab, PinCommand::kJoinSplit)) return {};
     pages.push_back(PageFacts(browser, tab, /*dragged=*/true));
   }
   return pages;
@@ -78,7 +80,7 @@ bool CanDragJoin(BrowserWindowInterface* browser, const std::vector<tabs::TabInt
 RowJoin RowJoinFor(const std::vector<tabs::TabInterface*>& dragged, tabs::TabInterface* target) {
   BrowserWindowInterface* browser = target ? target->GetBrowserWindowInterface() : nullptr;
   const std::vector<JoinPage> pages = DraggedFacts(browser, dragged);
-  if (pages.empty() || !IsIn(browser->GetTabStripModel(), target)) return RowJoin::kNo;
+  if (pages.empty() || !IsIn(browser->GetTabStripModel(), target) || LiveRowRefuses(target, PinCommand::kJoinSplit)) return RowJoin::kNo;
   std::vector<JoinPage> row;
   for (tabs::TabInterface* tab : RowPages(browser->GetTabStripModel(), target)) row.push_back(PageFacts(browser, tab));
   return RowJoinAnswer(pages, row);

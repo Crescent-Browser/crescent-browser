@@ -798,6 +798,28 @@ struct Holder {
   bool placeholder = false;
 };
 
+// One copy of the pin `identity` leaves a window, as PlanPinSync says: closed, or (`keep_page`) left open as an ordinary tab under an identity of its own, not as a
+// second holder of the pin's. A filled window the person hasn't touched stays that; with the pin gone (`gone`) its record of the copy goes too. False when the tab
+// is not in the window's strip.
+bool LetCopyGo(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& identity, bool keep_page, bool gone) {
+  TabStripModel* model = window->GetTabStripModel();
+  const int index = model->GetIndexOfTab(tab);
+  if (index == TabStripModel::kNoTab) return false;
+  CopiesWatch* watch = WatchFor(window);
+  if (watch) {
+    ++watch->adding;
+    if (gone) watch->made.erase(identity);
+  }
+  if (keep_page) {
+    RenewIdentity(tab->GetContents());
+    model->SetTabPinned(index, false);
+  } else {
+    model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
+  }
+  if (watch) --watch->adding;
+  return true;
+}
+
 // One pass: for each pin that changed, what the rules say of the Profile's
 // windows (crescent/window_pins_policy.h PlanPinSync) is done.
 //  - kEdit, or a pin removed: the person's word, for every window.
@@ -918,7 +940,6 @@ void FlushNotes() {
 
     for (const PinSyncStep& step : steps) {
       BrowserWindowInterface* window = windows[step.window];
-      TabStripModel* model = window->GetTabStripModel();
       CopiesWatch* watch = WatchFor(window);  // a filled window the person hasn't touched stays that
       switch (step.action) {
         case PinSyncAction::kAdd: {
@@ -959,34 +980,12 @@ void FlushNotes() {
           changed.insert(window);
           break;
         }
-        case PinSyncAction::kClose: {
-          const int index = model->GetIndexOfTab(copies[step.window][step.held]);
-          if (index == TabStripModel::kNoTab) break;
-          if (watch) {
-            ++watch->adding;
-            if (!truth.pinned) watch->made.erase(truth.identity);
-          }
-          model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
-          if (watch) --watch->adding;
-          changed.insert(window);
+        case PinSyncAction::kClose:
+          if (LetCopyGo(window, copies[step.window][step.held], truth.identity, /*keep_page=*/false, !truth.pinned)) changed.insert(window);
           break;
-        }
-        case PinSyncAction::kUnpin: {
-          tabs::TabInterface* tab = copies[step.window][step.held];
-          const int index = model->GetIndexOfTab(tab);
-          if (index == TabStripModel::kNoTab) break;
-          if (watch) {
-            ++watch->adding;
-            watch->made.erase(truth.identity);
-          }
-          // It stays open as an ordinary tab, not as a second holder of the
-          // pin's identity.
-          RenewIdentity(tab->GetContents());
-          model->SetTabPinned(index, false);
-          if (watch) --watch->adding;
-          changed.insert(window);
+        case PinSyncAction::kUnpin:
+          if (LetCopyGo(window, copies[step.window][step.held], truth.identity, /*keep_page=*/true, /*gone=*/true)) changed.insert(window);
           break;
-        }
       }
     }
   }
@@ -1462,6 +1461,24 @@ bool PinShownElsewhere(const tabs::TabInterface* tab) {
   return shown;
 }
 
+void NotifyPinGone(Profile* profile, const std::string& identity) {
+  if (!profile || profile->IsOffTheRecord() || identity.empty()) return;
+  ++g_generation;
+  PinFacts facts;
+  facts.identity = identity;  // not a pin, and nothing else: the pass reads no page for it
+  auto& notes = Notes();
+  std::erase_if(notes, [&](const PinNote& note) { return note.profile.get() == profile && note.facts.identity == identity; });
+  notes.push_back({profile->GetWeakPtr(), nullptr, std::move(facts), PinChangeKind::kGone});
+  PostFlush(base::Milliseconds(150));
+}
+
+void LetGoOfPinCopy(content::WebContents* contents, bool keep_page) {
+  auto* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+  BrowserWindowInterface* window = tab ? tab->GetBrowserWindowInterface() : nullptr;
+  if (!window) return;
+  LetCopyGo(window, tab, TabArchiveIdentity(contents), keep_page, /*gone=*/true);
+}
+
 void FlushPinSync() {
   FlushNotes();  // (the task already posted for these finds nothing left to do)
   RefreshDueSnapshots();
@@ -1474,15 +1491,8 @@ void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {
   ++g_generation;
   const std::string identity = TabArchiveIdentity(contents);
   if (identity.empty()) return;
-  PinNote note{profile->GetWeakPtr(), contents->GetWeakPtr(), FactsOf(contents, identity), kind};
-  auto& notes = Notes();
-  const auto same = std::ranges::find_if(
-      notes, [&](const PinNote& other) { return other.profile.get() == profile && other.facts.identity == identity; });
-  if (same == notes.end()) {
-    notes.push_back(std::move(note));
-  } else if (PinReportReplaces(same->kind, same->facts.pinned, kind, note.facts.pinned)) {
-    *same = std::move(note);
-  }
+  QueuePinReport(Notes(), PinNote{profile->GetWeakPtr(), contents->GetWeakPtr(), FactsOf(contents, identity), kind},
+                 [&](const PinNote& other) { return other.profile.get() == profile && other.facts.identity == identity; });
   // A moment later: the tab strip has settled (a tab made a pin is moved into
   // the pinned part after the stash is written), and a burst is one pass.
   PostFlush(base::Milliseconds(150));

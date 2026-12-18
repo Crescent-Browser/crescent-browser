@@ -1,5 +1,63 @@
 # Implementation status — 2026-11-13
 
+## Live rows: how a program's items are drawn and handled (2026-12-19, v0.2 step 3, PR 3.9)
+
+The items of a folder with `live_script` are **live rows**: an identity in the folder's `live_items` and not on `live_closed`, whose pin is in that folder, is no Favorite and is in no split view (`IsLiveRow`, `live_folders.cc`; the rows of a folder, `LiveRowsOf`, `live_script_state.cc`). A closed identity whose pin the person put back is their pin. Feed folders (`live_feed`) are unchanged. The design is section (d), "How items appear", of [the plan](plans/v0.2/files-and-rules.md); the person's page is [the manual](manual/live-folders.md#live-rows).
+
+**What a live row is like.** Below the person's own pins and subfolders, in the program's order (no sort rule moves it). It looks like a pin, unloaded until opened, with one mark: a 4-point dot in the row's inset, before the icon. Without it an unloaded live row cannot be told from the person's own unloaded pin, and its menu and keys are not a pin's. Assistive technology reads "Open live item: <title>". Its menu is **Open**, **Keep as Pin**, **Remove** (`live_row_policy.h`, `LiveRowMenu`).
+
+- **Keep as Pin** (also Cmd+D on its page): the page takes a new identity, goes to the end of the person's pins in the folder and is given to the Profile's other windows as a new pin; the old identity goes on `live_closed` and every other window's copy of it goes at once, as after an unpin (`LiveFolderEngine::KeepAsPin`, `PlanPinSync`; `NotifyPinGone` in `window_pins.cc`). So a copy that was open in another window stays there as an ordinary Today tab. The new identity is in no `live_items`, so phone sync sends the pin like any other; nothing in sync changed.
+- **Remove** (also the row's "×"): the identity goes on `live_closed`, the Profile stops keeping the pin, and its tab closes in every window with `CLOSE_NONE`: no Archive entry. A window that would be left without a tab gets one first, only once Remove is going through. A page that answers "stay" to the close is kept, and is the person's pin.
+- **Cmd+W and the "−"** close the page and keep the row, as for any pin. This reads "keyboard commands do what the menu allows" as being about the pin, not its page: making Cmd+W Remove would drop an item with the most used key, and making it do nothing would leave no way to close the page.
+- Everything else a pin offers does nothing: Rename, emoji, the pinned address, Snooze, Move To (and Move to Folder or Space, one tab or several), Favorite, join into a split view, ⌘- and ⇧-selection.
+
+**Every place that lists a folder's pins or acts on one, and what a live row gets there.** This is the design's largest risk, so the list is here; a new command on pins must be checked against it.
+
+| Place | With a live row |
+| --- | --- |
+| Sidebar folder rows (`folder_views.cc` `AppendList`, `BlockKey`) | listed after the own rows, in the program's order, with the dot; rebuilt when which rows are live or their order changes |
+| Collapsed folder (kept tabs), due count, Live Folder header | counted and shown like any pin of the folder |
+| Folder hover preview (`FolderPreviewContents`) | listed after the own pins, in the program's order; a click opens it |
+| Library's Spaces page (`SpaceOutline`, `library_views.cc`, `sidebar_row_list.cc`) | listed after the own rows; "−" closes the page, "×" is Remove; click opens; drag as in the sidebar |
+| Row click, Return and Space, context-menu key | Open; the menu key gives the live menu |
+| Hover card | none: folder rows never had one |
+| Row menu (`ShowContextMenuForViewImpl`) | `LiveRowMenu` instead of the tab menu |
+| Tab menu (a selection, or a strip that shows the pin): pin items | Rename, emoji, replace and reset address disabled (patch 0004) |
+| Tab menu: Move To, Move to Folder, Move to Space, one tab or several | left out or disabled while the selection holds a live row (`CanMoveTabsTo`, `PinFolderChoices`, `SpaceMoveChoices`, `BulkTabFacts::live`, patch 0006) |
+| Tab menu and panel: Snooze | skips live rows (`CanSnoozeTab`); the Move To panel is closed to them (`CanMoveTabsTo`) |
+| Tab menu: Archive, Close, Unload, Keep Loaded, Copy Links, Take Snapshot | as for pins (Archive takes Today tabs only) |
+| Tab menu: Add to Split View, a new split with the current tab, Swap with split view | not offered (`CanAddTabToActiveSplit`, patch 0006; patch 0004) |
+| Tab menu: Pin or Unpin on a selection that holds one | unpins it, which takes it out as before (a live row is in a selection only as the tab in front, or in a range Chromium makes where the sidebar has no rows to read) |
+| ⌘-click, ⇧-range, folder ⌘-click | no live row is added; a range passes over them |
+| Cmd+D, and Tab > Pin Tab in the menu bar | Keep as Pin (patch 0004); the menu item reads "Keep as Pin" with no checkmark (patch 0007); selected tabs that are not pinned yet are pinned too |
+| Cmd+W, Close Tab, the row's "−" | closes the page, keeps the row |
+| "Add or Remove Favorite" command | disabled |
+| Command bar, tab switcher | lists and opens it as a pin (it has no other action on a pin) |
+| Drag from the row (sidebar and Spaces page) | out of the folder as any pin; inside its folder nothing happens (the sidebar shows no line) |
+| Another row dropped among live rows | goes to the end of the person's pins; the line shows above the first live row |
+| Drag to join a split view (`row_join.cc`) | refused, as the dragged row and as the target |
+| A folder's order by hand, "Keep This Order" (`OutlineOrder`) | live rows take no part |
+| Drag to Favorites, Today, a Space icon, another folder | as before: it is then the person's |
+| Delete Folder, Delete Space with Delete or with Move (`space_menu.cc`) | unchanged: deleted or archived with the Space; a moved folder is plain and its pins are ordinary |
+| Sync (`phone_sync_collect.cc`, `phone_sync_apply.cc`) | unchanged: live rows are not sent, a kept pin is; a removal from elsewhere closes the item as before |
+| Other windows, window restore (`window_pins.cc`, `FillLiveFolders`) | unchanged, plus `NotifyPinGone` and `LetGoOfPinCopy` |
+| Settings export of saved pages, imports, onboarding, snapshot placing | read the pins as before; they act on no row |
+| Pins of an unrelated folder or a feed folder | unchanged |
+
+**Round 2 (review fixes).**
+
+- **Keep as Pin left a second pin behind.** Other windows' copies of the old identity stayed pinned until the next pin-sync pass. A rename or move of one in that time replaced the waiting "gone" report, and every window then got the old pin back. Now `KeepAsPin` closes or unpins those copies itself, by the pass's own rules. A waiting "gone" report (`PinChangeKind::kGone`) is also never replaced, so a window still being restored cannot bring the identity back.
+- **Remove could leave a blank tab and remove nothing.** Room is now made only after the engine knows it removes, and only for the tabs it closes (`MakeRoomFor`).
+- **Cmd+D with a selection** that had a live row in front stopped after keeping the row. Selected tabs that are not pinned are now pinned as before (`PinCommandGoesOn`).
+- **The status count** in `config-status.json` is written again after Keep as Pin and after Remove.
+- **No menu splits a live row.** The tab menu does not offer it Add to Split View, a new split or Swap with split view.
+- **The menu bar** showed "Pin Tab" with a checkmark on a live row, while the command kept the row. It reads "Keep as Pin" there now.
+- **Tests.** The smoke's stand-ins no longer copy or close tabs for the engine. They queue reports, and a stand-in pass applies them with the browser's own queue and plan rules (`QueuePinReport`, `PlanPinSync`). `window_pins.cc` itself needs a browser; `tests/live_folder_wiring.test.mjs` guards it.
+
+**Known edges.** Keep as Pin in a folder with a sort rule lands where the rule puts it. A drag, the tab menu, the keyboard and the command bar do not put a live row into a split view; Chromium's Open Link in Split View from the row's own page was not checked. From reading the code, not tried: a window that was closed before Keep as Pin and is reopened after it can bring the old pin back, as after any unpin; it is then a pin of the person's.
+
+**Checked.** `live_script_smoke` (live rows and their order; Keep as Pin with its new identity, the closed old one, two answers with the pin there and two after it is removed, with the page open elsewhere and with a late report of the old identity; Remove in two windows, with folders that cannot be written and with a window that has only the row; both in a moved folder; the status count), `sidebar_policy_smoke` (`LiveRows`: order, menu, commands, drops, bulk moves, the pin command on a selection; the report queue), `phone_sync_collect_smoke` (a kept pin is published), `tests/live_folder_wiring.test.mjs` (the browser-side calls). **Needs the Chromium build and a live test:** the dot and row look in both themes and right to left; the menu opening and each item; Cmd+D (also with a selection), Cmd+W, "−" and "×"; the menu bar's item on a live row and on another tab after it; drags inside, out of and onto a live folder; Keep as Pin and Remove with two windows, also with the page open in the other; the Spaces page.
+
 ## Safe Browsing through Crescent's proxy (2026-12-18, branch `safe-browsing/web-risk-proxy`, off until deployed)
 
 Crescent builds have no Google key, so Safe Browsing is off. This adds the way to turn it on without one: a proxy that answers Chromium's own Safe Browsing protocol from Google Cloud Web Risk, and the browser changes to use it. Builds behave as before until the proxy is deployed and `kSafeBrowsingProxyLive` is set ([plan](plans/safe-browsing.md)).
@@ -959,7 +1017,7 @@ the serialized state, so after a restart a record written back to exactly what i
 * The phone's `CountPins` still counts a script folder's items, because the same function says whether a folder or Space is empty on this computer, where those items are real. The published pin loop leaves them out.
 * No `live_folders_keys` source set was added to GN: `live_folders.h` is owned by no target, so a header-only target would not be checked either.
 
-**Checked (browser, 2026-12-18):** the strict Chromium build compiles everything, `chrome` included. `live_script_smoke` 441 checks and `phone_sync_collect_smoke` 402 pass, with the 50 sync suites, and the config service, safe mode, menus, commands and sidebar smokes. In a `.dev` copy with its own data and config folders: a real program filled a real folder in its Space; with the switch off the folder said "Turn on Run my programs" and showed no mark, and turned on, both folders ran within seconds; a program that exits with 1 drew the mark with its tooltip; an unpinned item kept its tab and was not added again, after two refreshes, after its tab was closed and after a restart; an edited `run` ran at once; and after three restarts in a row the folders ran at start and the status never named the switch while it was on. Moving a folder to another Space is checked by the smoke only. Drawing the live rows and their menu (Open, Keep as Pin, Remove, Cmd+D) is PR 3.9.
+**Checked (browser, 2026-12-18):** the strict Chromium build compiles everything, `chrome` included. `live_script_smoke` 441 checks and `phone_sync_collect_smoke` 402 pass, with the 50 sync suites, and the config service, safe mode, menus, commands and sidebar smokes. In a `.dev` copy with its own data and config folders: a real program filled a real folder in its Space; with the switch off the folder said "Turn on Run my programs" and showed no mark, and turned on, both folders ran within seconds; a program that exits with 1 drew the mark with its tooltip; an unpinned item kept its tab and was not added again, after two refreshes, after its tab was closed and after a restart; an edited `run` ran at once; and after three restarts in a row the folders ran at start and the status never named the switch while it was on. Moving a folder to another Space is checked by the smoke only. Drawing the live rows and their menu (Open, Keep as Pin, Remove, Cmd+D) came with PR 3.9 (above).
 
 ## links.toml: link-routing rules in a file (2026-12-07, #279 PR 5a, not yet merged)
 

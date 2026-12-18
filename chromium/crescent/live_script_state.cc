@@ -203,6 +203,18 @@ std::vector<std::string> LiveClosedOf(const base::DictValue& record) {
   return closed;
 }
 
+std::vector<std::string> LiveRowsOf(const base::DictValue& record) {
+  std::vector<std::string> rows;
+  if (!LiveScriptIdOf(record)) return rows;
+  for (const config::LiveStoredItem& item : config::LiveItemsNotClosed(LiveStoredItemsOf(record), LiveClosedOf(record))) rows.push_back(item.identity);
+  return rows;
+}
+
+std::vector<std::string> LiveRowsOfFolder(const base::DictValue& folders, std::string_view folder_id) {
+  const base::DictValue* record = folder_id.empty() ? nullptr : FindSidebarFolder(folders, folder_id);
+  return record ? LiveRowsOf(*record) : std::vector<std::string>();
+}
+
 bool CloseLiveItem(base::DictValue& folders, const std::string& identity) {
   base::ListValue* list = folders.FindList("folders");
   if (!list || identity.empty()) return false;

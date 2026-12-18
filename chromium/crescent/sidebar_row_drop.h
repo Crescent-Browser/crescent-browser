@@ -211,6 +211,7 @@ struct SidebarRow {
   std::string list;        // The list it sits in: "" for the top level, else its folder.
   int depth = 0;           // 0 in the top level.
   RowJoin join = RowJoin::kNo;  // A pin row's answer to the dragged row.
+  bool live = false;            // A pin row that is a Live Folder's item (crescent/live_row_policy.h).
 };
 
 // kJoin: onto a page's row, which the dragged page joins in a split view.

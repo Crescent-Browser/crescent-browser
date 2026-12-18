@@ -163,13 +163,15 @@ enum class PinChangeKind {
   kPin,   // its pinned state changed: made, removed, or put into a window (a restored or dragged tab)
   kLoad,  // loaded or unloaded: what other windows' rows say, not what the pin is
   kPinnedHere,  // a tab already open in a window was made a pin there: the person's word, not a copy catching up
+  kGone,  // the identity is no pin any more, though the tab that held it may stay under another (NotifyPinGone): nothing said of it later makes it one again
 };
 
 // How much a report decides. A pin made into one, removed, or edited is the
 // person's word; a pin put into a window with a copy of it already open is that
 // copy catching up (it has old data); a load changes no data at all.
 inline int PinChangeRank(PinChangeKind kind, bool pinned) {
-  if (kind == PinChangeKind::kEdit || kind == PinChangeKind::kPinnedHere || (kind == PinChangeKind::kPin && !pinned))
+  if (kind == PinChangeKind::kEdit || kind == PinChangeKind::kPinnedHere || kind == PinChangeKind::kGone ||
+      (kind == PinChangeKind::kPin && !pinned))
     return 3;
   return kind == PinChangeKind::kPin ? 2 : 1;
 }
@@ -182,10 +184,26 @@ inline bool PinCopyCatchesUp(PinChangeKind kind, bool pinned, bool pinned_elsewh
 }
 // Whether a report waiting is replaced by a later one for the same pin: the
 // later wins unless it decides less (an old copy turning up after an edit must
-// not undo it).
+// not undo it). Nothing takes the place of a waiting "gone": no report decides
+// more, and one that decides as much (an old copy renamed before it was let go)
+// would bring the identity back.
 inline bool PinReportReplaces(PinChangeKind waiting, bool waiting_pinned, PinChangeKind later,
                               bool later_pinned) {
-  return PinChangeRank(later, later_pinned) >= PinChangeRank(waiting, waiting_pinned);
+  return waiting != PinChangeKind::kGone &&
+         PinChangeRank(later, later_pinned) >= PinChangeRank(waiting, waiting_pinned);
+}
+// Puts `report` with the reports waiting for the pass, which hold one for each
+// Profile and pin (`same_pin` finds it): it waits beside the others when none is
+// of its pin, and else takes that one's place only by PinReportReplaces.
+// `Note` has `kind` and `facts.pinned`.
+template <typename Note, typename SamePin>
+void QueuePinReport(std::vector<Note>& waiting, Note report, SamePin same_pin) {
+  const auto same = std::find_if(waiting.begin(), waiting.end(), same_pin);
+  if (same == waiting.end()) {
+    waiting.push_back(std::move(report));
+  } else if (PinReportReplaces(same->kind, same->facts.pinned, report.kind, report.facts.pinned)) {
+    *same = std::move(report);
+  }
 }
 
 enum class PinSyncAction {

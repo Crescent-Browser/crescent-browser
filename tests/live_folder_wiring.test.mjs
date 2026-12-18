@@ -73,7 +73,7 @@ test('a pin removed or unpinned on another device is told to the Live Folders', 
 });
 
 test('the engine sees a Favorite as outside every folder, and the pins where they are now', () => {
-  assert.match(between(adapter, 'std::vector<LiveTab> Tabs() override', '\n  }\n'), /IsFavorite\(contents\) \? std::string\(\) : TabFolder\(contents\), tab->IsPinned\(\)/);
+  assert.match(between(adapter, 'std::vector<LiveTab> Tabs() override', '\n  }\n'), /IsFavorite\(contents\) \? std::string\(\) : TabFolder\(contents\), tab->IsPinned\(\), IsStashed\(contents\)/);
   const kept = between(adapter, 'std::vector<LiveKeptPin> KeptPins() override', '\n  }\n');
   assert.match(kept, /FlushPinSync\(\);[\s\S]*RetainedProfilePins\(profile_\)/);
   assert.match(kept, /pin\.favorite \? std::string\(\) : pin\.folder/);
@@ -142,4 +142,96 @@ test('the switch reaches the engine as a posted task, and its first look waits f
   assert.match(look, /if \(!before && !LiveFolderFileEntries::Get\(\)\.loaded\(\)\) return;/);
   // The status counts what the folder shows, not what the person took out.
   assert.match(engine, /status\.items = static_cast<int>\(config::LiveItemsNotClosed\(LiveStoredItemsOf\(\*record\), LiveClosedOf\(\*record\)\)\.size\(\)\);/);
+});
+
+// ---- Live rows: how a script folder's items are drawn and handled (crescent/live_row_policy.h). The rules run in live_script_smoke and sidebar_policy_smoke. ----
+
+const views = read('folder_views.cc');
+const closing = read('split_close.cc');
+const keys = read('keyboard_parity.cc');
+const windowPins = read('window_pins.cc');
+const patch = (name) => readFileSync(resolve(root, 'chromium/patches', name), 'utf8').replace(/\r\n/g, '\n');
+
+test("a live row has its own menu, and Cmd+D keeps it as a pin before anything else the key does", () => {
+  const menu = between(views, 'void ShowContextMenuForViewImpl(views::View*, const gfx::Point& point,\n      ui::mojom::MenuSourceType source) override {\n    if (!window_ || !tab_', '\n  }\n');
+  assert.match(menu, /if \(!IsLiveRow\(tab_\.get\(\)\)\) \{\s*ShowFolderPinContext\(tab_\.get\(\), point, source\);\s*return;\s*\}/);
+  assert.match(menu, /std::make_unique<LiveRowMenu>/);
+  const pinTab = between(patch('0004-pinned-stash-lifecycle.patch'), 'Cmd+D on a live row of a Live Folder is Keep as Pin', 'chrome::PinTab(bwi);');
+  assert.match(pinTab, /if \(crescent::KeepActiveLiveRowAsPin\(bwi\)\) \{\n\+\s*return;/);
+  assert.ok(pinTab.includes('crescent::ToggleFavorite(bwi, tab);'), 'the live row is asked about first');
+  // With a selection, the row is kept and the command goes on when a selected tab is left to pin.
+  const active = between(adapter, 'bool KeepActiveLiveRowAsPin(', '\n}\n');
+  assert.match(active, /KeepLiveRowAsPin\(tab\);[\s\S]*if \(each->IsSelected\(\)\) pinned\.push_back\(each->IsPinned\(\)\);[\s\S]*const bool goes_on = PinCommandGoesOn\(pinned\);[\s\S]*return !goes_on;/);
+});
+
+test('the menu bar says Keep as Pin for a live row, and takes its own name back for any other tab', () => {
+  const item = between(patch('0007-macos-shell-integration.patch'), 'Crescent: on a live row of a Live Folder Pin Tab is Keep as Pin', 'break;');
+  assert.match(item, /if \(crescent::IsLiveRow\(model->GetActiveTab\(\)\)\) \{\n\+\s*result->new_toggle_state = false;\n\+\s*result->new_title\.emplace\(u"Keep as Pin"\);\n\+\s*\} else \{\n\+\s*result->new_title\.emplace\(l10n_util::GetStringUTF16\(IDS_PIN_TAB_MAC\)\);/);
+});
+
+test('no menu puts a live row into a split view', () => {
+  assert.match(patch('0006-sidebar-and-window-views.patch'), /\+bool CanAddTabToActiveSplit\(tabs::TabInterface\* tab\) \{\n\+[^\n]*\|\| IsLiveRow\(tab\)\) return false;/);
+  // The tab menu's other two: a new split with the current tab, and Swap with split view.
+  assert.match(patch('0004-pinned-stash-lifecycle.patch'), /\(crescent_active_split_size > 2 \|\| crescent::IsLiveRow\(tab_interface_\.get\(\)\)\)\) \{\n\+[^\n]*\n\+\s*\} else if \(!context_tab_ptr->IsSplit\(\)\) \{/);
+});
+
+test("a live row's ✕ is Remove, and neither it nor the fill's close leaves an Archive entry", () => {
+  const remove = between(closing, 'void RemovePinNow(', 'bool RemovePinFromRow(');
+  const live = remove.indexOf('RemoveLiveRow(row.get());\n    return;');
+  assert.ok(live >= 0 && live < remove.indexOf('ArchiveAtSavedURL('), 'a live row is removed before anything is archived');
+  const close = between(adapter, 'void ClosePin(size_t index) override {', '\n  }\n');
+  assert.match(close, /model->CloseWebContentsAt\(at, TabCloseTypes::CLOSE_NONE\);/);
+  // Room is made where the engine asks for it, once it knows it removes: not before the engine is asked.
+  assert.doesNotMatch(between(adapter, 'bool RemoveLiveRow(', '\n}\n'), /CLOSE_CREATE_HISTORICAL_TAB|ArchiveAtSavedURL|CloseTab\(|ShowBlankAfterTabClose|EnsureSpaceSurvivor/);
+  assert.match(between(adapter, 'void MakeRoomFor(', '\n  }\n'), /ShowBlankAfterTabClose\(window_\.get\(\)\);\s*else EnsureSpaceSurvivor\(window_\.get\(\), leaving\);/);
+});
+
+test('Keep as Pin gives the page a new identity, and the old one goes from every window', () => {
+  const make = between(adapter, 'std::string MakeOwnPin(size_t index) override {', '\n  }\n');
+  const renewed = make.indexOf('RenewIdentity(contents);');
+  const placed = make.indexOf('PlaceAtEndOfOwnPins(tab);');
+  const told = make.indexOf('NotifyPinChanged(contents, PinChangeKind::kPinnedHere);');
+  assert.ok(renewed >= 0 && placed > renewed && told > placed, 'renewed, moved, then reported');
+  assert.match(between(adapter, 'void DropPin(const std::string& identity) override {', '\n  }\n'), /ForgetRetainedPin\(profile_, identity\);\s*NotifyPinGone\(profile_, identity\);/);
+  const gone = between(windowPins, 'void NotifyPinGone(', '\n}\n');
+  assert.match(gone, /notes\.push_back\(\{profile->GetWeakPtr\(\), nullptr, std::move\(facts\), PinChangeKind::kGone\}\);\s*PostFlush\(/);
+  // Every report waits by the queue rule live_script_smoke runs, so none takes the place of a waiting "gone".
+  assert.match(between(windowPins, 'void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {', '\n}\n'), /QueuePinReport\(Notes\(\), PinNote\{/);
+  // The engine lets the other windows' copies go itself, as the pass lets a copy go.
+  assert.match(between(adapter, 'void LetGoOfCopy(size_t index, bool keep_page) override {', '\n  }\n'), /LetGoOfPinCopy\(contents, keep_page\);/);
+  assert.match(between(windowPins, 'void LetGoOfPinCopy(', '\n}\n'), /LetCopyGo\(window, tab, TabArchiveIdentity\(contents\), keep_page, \/\*gone=\*\/true\);/);
+  assert.equal(between(windowPins, 'void FlushNotes() {', 'The pins to add, a batch').match(/LetCopyGo\(/g).length, 2);
+  const go = between(windowPins, 'bool LetCopyGo(', '\n}\n');
+  assert.match(go, /\+\+watch->adding;[\s\S]*RenewIdentity\(tab->GetContents\(\)\);\s*model->SetTabPinned\(index, false\);\s*\} else \{\s*model->CloseWebContentsAt\(index, TabCloseTypes::CLOSE_NONE\);/);
+});
+
+test('the other commands of a pin do nothing on a live row', () => {
+  const refuses = (text, from, to, command) => assert.match(between(text, from, to), new RegExp(`LiveRowRefuses\\(tab, PinCommand::${command}\\)`), `${from} refuses ${command}`);
+  refuses(views, 'PinFolderChoices(tabs::TabInterface* tab) {', 'return choices;', 'kMove');
+  refuses(views, 'bool CanSnoozeTab(', '\n}', 'kSnooze');
+  refuses(views, 'bool CanMoveTabsTo(', '\n}', 'kMove');
+  refuses(views, 'bool ToggleFolderSelection(', 'std::vector<bool> selected;', 'kSelect');
+  refuses(views, 'bool ExtendSelectionInSidebar(', 'if (add) {', 'kSelect');
+  assert.match(keys, /!tab->IsSplit\(\) && !LiveRowRefuses\(tab, PinCommand::kFavorite\);/);
+  const windows = patch('0006-sidebar-and-window-views.patch');
+  assert.match(windows, /if \(!CanMoveTabToSpace\(tab\) \|\| IsLiveRow\(tab\)\) return result;/);
+  assert.match(windows, /\.live = IsLiveRow\(tab\)\};/);
+  assert.match(patch('0004-pinned-stash-lifecycle.patch'), /crescent::IsPinMenuCommand\(command\)\) \{\n[^\n]*==\s*TabStripModel::kNoTab \|\|\n\+\s*crescent::IsLiveRow\(tab_interface_\.get\(\)\)\)/);
+});
+
+test('live rows are listed after the own pins everywhere they are listed, and take no part in the order by hand', () => {
+  for (const [from, to] of [['void AppendList(views::View* group', 'base::WeakPtr<BrowserWindowInterface> window_;'], ['void AppendOutlineList(', 'std::u16string SpaceOutlinePinTitle']]) {
+    const list = between(views, from, to);
+    assert.match(list, /TakeLiveRows\(rows, LiveRowsOfFolder\(/);
+    assert.match(list, /for \(const auto& (row|pages) : live_rows\) append_(row|pin)\((row|pages)\);/);
+  }
+  assert.match(between(views, 'std::string BlockKey(', 'return key;'), /for \(const std::string& live : LiveRowsOf\(\*folder\)\) key \+= ":l" \+ live;/);
+  assert.match(between(views, 'std::vector<SourceItem> OutlineOrder(', 'return order;'), /if \(IsLiveRow\(tab\)\) continue;/);
+  assert.match(between(views, 'bool PlaceRowInSpace(', 'auto draft ='), /DropWithLiveRows\(IsLiveRow\(tab\), from_list, place\.list, false\) == LiveRowDrop::kRefused\) return false;/);
+  const drag = between(views, 'RowDragTarget ResolveRowDragTarget(', '\nvoid ShowRowDragTarget(');
+  assert.match(drag, /if \(live_drop == LiveRowDrop::kRefused\) return RowDragTarget\(\);/);
+  // No page joins a live row, and a live row joins none: every join asks row_join.cc.
+  const join = read('row_join.cc');
+  assert.match(between(join, 'std::vector<JoinPage> DraggedFacts(', 'return pages;\n}'), /LiveRowRefuses\(tab, PinCommand::kJoinSplit\)\) return \{\};/);
+  assert.match(between(join, 'RowJoin RowJoinFor(', '\n}'), /LiveRowRefuses\(target, PinCommand::kJoinSplit\)\) return RowJoin::kNo;/);
 });

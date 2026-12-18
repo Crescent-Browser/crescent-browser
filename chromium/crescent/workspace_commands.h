@@ -38,6 +38,7 @@ namespace download { class DownloadItem; }
 class GURL;
 namespace crescent {
 enum class RowJoin;
+enum class PinCommand;
 struct SidebarFolderBlock;
 bool ShowCrescentSettings(BrowserWindowInterface* browser);
 // Settings > Account (the sync status button, prism_views.cc).
@@ -272,6 +273,21 @@ bool IsDownloadListOpen(const views::View* button);
 // Whether the Library's Downloads page is on screen in `view` and lists `item`.
 bool LibraryListsDownload(BrowserView* view, download::DownloadItem* item);
 void ShowFolderPinContext(tabs::TabInterface* tab, const gfx::Point& point, ui::mojom::MenuSourceType source);
+
+// ---- Live rows: the items a person's program put in a Live Folder (crescent/live_row_policy.h) ----
+// Whether the pin is drawn and handled as a live row: an item of its script folder that is not closed, in no split view and no Favorite.
+bool IsLiveRow(tabs::TabInterface* tab);
+// Keep as Pin: the row becomes the person's pin, at the end of their pins in the folder. False when the tab is no live row.
+bool KeepLiveRowAsPin(tabs::TabInterface* tab);
+// Remove: the row's tab closes in every window, with no Archive entry, and the item stays away while the program lists it. False when the tab is no live row.
+bool RemoveLiveRow(tabs::TabInterface* tab);
+// Pin Tab (Cmd+D, the menu bar): when the page in front is a live row's, keeps it as a pin. True when the command is then done; false when the page is no live row's,
+// or when the selection holds tabs that are not pinned yet, which the command goes on to pin (crescent/live_row_policy.h PinCommandGoesOn).
+bool KeepActiveLiveRowAsPin(BrowserWindowInterface* browser);
+// Whether `command` does nothing on this pin because it is a live row (LiveRowCommand).
+bool LiveRowRefuses(tabs::TabInterface* tab, PinCommand command);
+// Moves a folder's pin after the person's other pins of that folder (crescent/folder_views.cc); nothing under a sort rule, which decides the order itself.
+void PlaceAtEndOfOwnPins(tabs::TabInterface* tab);
 std::unique_ptr<views::View> CreateSidebarFolderActions(BrowserWindowInterface* browser);
 // "On your other computers": the collapsed section under Today with the open tabs of the other computers and phones (crescent/other_computers.h). It shows nothing until the window's
 // Space is known; RefreshOtherComputers looks again (the Space changed, or what the Hub said did).

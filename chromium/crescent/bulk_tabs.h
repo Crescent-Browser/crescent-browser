@@ -28,13 +28,14 @@ struct BulkTabFacts {
   bool in_space = true;  // Shown in the window's Space.
   bool kept = false;     // Keep Loaded is on.
   bool unloadable = false;
+  bool live = false;  // A Live Folder's item drawn as a live row: no move takes it (crescent/live_row_policy.h).
 };
 
 // Several pins (not Favorites or split panes) can move into one folder.
 inline bool CanBulkMoveToFolder(const std::vector<BulkTabFacts>& tabs) {
   if (tabs.size() < 2) return false;
   for (const BulkTabFacts& tab : tabs)
-    if (!tab.pinned || tab.split || tab.favorite || !tab.in_space) return false;
+    if (!tab.pinned || tab.split || tab.favorite || !tab.in_space || tab.live) return false;
   return true;
 }
 
@@ -44,7 +45,7 @@ inline bool CanBulkMoveToFolder(const std::vector<BulkTabFacts>& tabs) {
 inline bool CanBulkMoveToSpace(const std::vector<BulkTabFacts>& tabs) {
   if (tabs.size() < 2) return false;
   for (const BulkTabFacts& tab : tabs)
-    if (tab.favorite || tab.grouped || !tab.in_space) return false;
+    if (tab.favorite || tab.grouped || !tab.in_space || tab.live) return false;
   return true;
 }
 

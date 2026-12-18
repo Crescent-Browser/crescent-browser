@@ -31,6 +31,7 @@
 #include "crescent/hover_intent_policy.h"
 #include "crescent/link_routing.h"
 #include "crescent/live_feed.h"
+#include "crescent/live_row_policy.h"
 #include "crescent/move_to_policy.h"
 #include "crescent/now_playing_policy.h"
 #include "crescent/page_capture_policy.h"
@@ -2497,6 +2498,53 @@ void TabSwitcher() {
   std::cout << "TAB_SWITCHER_POLICY_PASS\n";
 }
 
+// Live rows (crescent/live_row_policy.h): the order of a folder's rows, a live row's menu, what commands and drops do with one.
+void LiveRows() {
+  using crescent::LiveRowDrop;
+  using crescent::LiveRowMenuItem;
+  using crescent::LiveRowResult;
+  using crescent::PinCommand;
+  // The person's own rows keep their order; the live rows follow in the program's, whatever order the tabs are in.
+  const auto order = crescent::OrderLiveRows({"c", "mine", "a", "yours", "b"}, {"a", "b", "c"});
+  CHECK(order.own == std::vector<size_t>({1, 3}));
+  CHECK(order.live == std::vector<size_t>({2, 4, 0}));
+  // A live item with no row is skipped, and a split view's row (no identity) is never one.
+  const auto missing = crescent::OrderLiveRows({"", "a"}, {"gone", "", "a"});
+  CHECK(missing.own == std::vector<size_t>({0}));
+  CHECK(missing.live == std::vector<size_t>({1}));
+  const auto none = crescent::OrderLiveRows({"x", "y"}, {});
+  CHECK(none.own == std::vector<size_t>({0, 1}) && none.live.empty());
+  // The menu: these three, in this order.
+  CHECK_EQ(crescent::kLiveRowMenu.size(), 3u);
+  CHECK(crescent::kLiveRowMenu[0] == LiveRowMenuItem::kOpen && crescent::kLiveRowMenu[1] == LiveRowMenuItem::kKeepAsPin &&
+        crescent::kLiveRowMenu[2] == LiveRowMenuItem::kRemove);
+  CHECK(crescent::LiveRowMenuLabel(LiveRowMenuItem::kOpen) == u"Open" && crescent::LiveRowMenuLabel(LiveRowMenuItem::kKeepAsPin) == u"Keep as Pin" &&
+        crescent::LiveRowMenuLabel(LiveRowMenuItem::kRemove) == u"Remove");
+  // Keys and buttons: what the menu has, and closing the page. Nothing else.
+  CHECK(crescent::LiveRowCommand(PinCommand::kOpen) == LiveRowResult::kAsAnyPin);
+  CHECK(crescent::LiveRowCommand(PinCommand::kClosePage) == LiveRowResult::kAsAnyPin);
+  CHECK(crescent::LiveRowCommand(PinCommand::kPinToggle) == LiveRowResult::kKeepAsPin);
+  CHECK(crescent::LiveRowCommand(PinCommand::kRemove) == LiveRowResult::kRemove);
+  for (const PinCommand command : {PinCommand::kEdit, PinCommand::kSnooze, PinCommand::kMove, PinCommand::kFavorite, PinCommand::kJoinSplit, PinCommand::kSelect})
+    CHECK(crescent::LiveRowCommand(command) == LiveRowResult::kNothing);
+  // Drops: a live row stays put inside its folder; what is dropped among live rows goes to the end of the person's pins there; out of the folder is as any pin.
+  CHECK(crescent::DropWithLiveRows(true, "live", "live", true) == LiveRowDrop::kRefused);
+  CHECK(crescent::DropWithLiveRows(true, "live", "live", false) == LiveRowDrop::kRefused);
+  CHECK(crescent::DropWithLiveRows(false, "live", "live", true) == LiveRowDrop::kEndOfOwnPins);
+  CHECK(crescent::DropWithLiveRows(false, "", "live", true) == LiveRowDrop::kEndOfOwnPins);
+  CHECK(crescent::DropWithLiveRows(false, "live", "live", false) == LiveRowDrop::kAsAnyPin);
+  CHECK(crescent::DropWithLiveRows(true, "live", "", false) == LiveRowDrop::kAsAnyPin);
+  CHECK(crescent::DropWithLiveRows(true, "live", "other", false) == LiveRowDrop::kAsAnyPin);
+  CHECK(crescent::DropWithLiveRows(true, "live", "other", true) == LiveRowDrop::kEndOfOwnPins);
+  // Cmd+D with a live row in front of a selection: the command goes on only when a selected tab is left to pin.
+  CHECK(!crescent::PinCommandGoesOn({true}));
+  CHECK(!crescent::PinCommandGoesOn({true, true}));
+  CHECK(crescent::PinCommandGoesOn({true, false}));
+  CHECK(crescent::PinCommandGoesOn({false, true}));
+  CHECK(!crescent::PinCommandGoesOn({}));
+  std::cout << "LIVE_ROW_POLICY_PASS\n";
+}
+
 void BulkTabs() {
   using crescent::BulkTabFacts;
   const BulkTabFacts pin{.pinned = true};
@@ -2516,6 +2564,9 @@ void BulkTabs() {
   CHECK(!crescent::CanBulkMoveToSpace({today, {.pinned = true, .favorite = true}}));
   CHECK(!crescent::CanBulkMoveToSpace({today, {.grouped = true}}));
   CHECK(!crescent::CanBulkMoveToSpace({today, {.in_space = false}}));
+  // A live row is in no bulk move.
+  CHECK(!crescent::CanBulkMoveToFolder({pin, {.pinned = true, .live = true}}));
+  CHECK(!crescent::CanBulkMoveToSpace({today, {.pinned = true, .live = true}}));
   // Keep Loaded is checked only when every tab is kept.
   CHECK(crescent::AllKeptLoaded({{.kept = true}, {.kept = true}}));
   CHECK(!crescent::AllKeptLoaded({{.kept = true}, {}}));
@@ -4552,6 +4603,13 @@ void WindowPinsSync() {
   CHECK(PinReportReplaces(PinChangeKind::kLoad, true, PinChangeKind::kPin, true));
   CHECK(PinReportReplaces(PinChangeKind::kLoad, true, PinChangeKind::kLoad, true));
   CHECK(!PinReportReplaces(PinChangeKind::kPin, true, PinChangeKind::kLoad, true));
+  // An identity that is gone stays gone: nothing takes that report's place, and it takes the place of any other.
+  for (const PinChangeKind later : {PinChangeKind::kEdit, PinChangeKind::kPin, PinChangeKind::kLoad, PinChangeKind::kPinnedHere, PinChangeKind::kGone}) {
+    CHECK(!PinReportReplaces(PinChangeKind::kGone, false, later, true));
+    CHECK(!PinReportReplaces(PinChangeKind::kGone, false, later, false));
+    CHECK(PinReportReplaces(later, true, PinChangeKind::kGone, false) || later == PinChangeKind::kGone);
+    CHECK(PinReportReplaces(later, false, PinChangeKind::kGone, false) || later == PinChangeKind::kGone);
+  }
 
   // The window a new one copies: the first with the most pins, none when nobody has any.
   CHECK_EQ(crescent::TemplateWindow({}), -1);
@@ -6928,6 +6986,7 @@ int main() {
   SidebarDownloadsList();
   PinnedDividerPolicy();
   PreviewLookPolicy();
+  LiveRows();
   SidebarRevealPolicy();
   return 0;
 }

@@ -30,6 +30,7 @@
 #include "crescent/onboarding.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/link_copy.h"
+#include "crescent/live_row_policy.h"
 #include "crescent/split_layout.h"
 #include "crescent/split_row.h"
 #include "crescent/space_row.h"
@@ -207,7 +208,7 @@ bool CanRunKeyboardParityCommand(BrowserWindowInterface* browser,
     case kToggleFavoriteCommand: {
       auto* tab = browser->GetTabStripModel()->GetActiveTab();
       return browser->GetType() == BrowserWindowInterface::TYPE_NORMAL && tab &&
-             !tab->IsSplit();
+             !tab->IsSplit() && !LiveRowRefuses(tab, PinCommand::kFavorite);
     }
   }
   return false;
