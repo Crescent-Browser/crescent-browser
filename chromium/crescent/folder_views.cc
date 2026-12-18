@@ -5566,6 +5566,11 @@ void FinishPinRowDrag(PinRowDrag drag, bool moved_away, bool called_off) {
   }
 }
 
+HoverCardGate& SidebarHoverCards() {
+  static base::NoDestructor<HoverCardGate> gate;
+  return *gate;
+}
+
 std::unique_ptr<HoverCardDragScope> HoldHoverCardsForDrag(views::View* in_window) {
   auto scope = std::make_unique<HoverCardDragScope>();
   views::Widget* widget = in_window ? in_window->GetWidget() : nullptr;

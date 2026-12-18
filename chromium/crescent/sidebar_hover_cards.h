@@ -41,11 +41,9 @@ class HoverCardGate {
   bool waiting_for_pointer_ = false;
 };
 
-// One for the process: there is one pointer, so at most one drag at a time, whichever window it is in.
-inline HoverCardGate& SidebarHoverCards() {
-  static HoverCardGate gate;
-  return gate;
-}
+// One for the process: there is one pointer, so at most one drag at a time, whichever window it is in. Defined in folder_views.cc (one object in
+// the browser, not one per library that includes this); the smoke defines its own.
+HoverCardGate& SidebarHoverCards();
 
 // Held for as long as a drag goes on.
 class HoverCardDragScope {

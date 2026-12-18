@@ -6581,6 +6581,13 @@ void PinnedDividerPolicy() {
   std::cout << "PINNED_DIVIDER_POLICY_PASS\n";
 }
 
+namespace crescent {
+HoverCardGate& SidebarHoverCards() {
+  static HoverCardGate gate;
+  return gate;
+}
+}  // namespace crescent
+
 // Tab hover cards in the sidebar (crescent/sidebar_hover_cards.h): none while any drag goes on, and none from a hover after it until the pointer has
 // really moved.
 void SidebarHoverCardRules() {
