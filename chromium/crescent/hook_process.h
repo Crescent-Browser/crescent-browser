@@ -131,6 +131,10 @@ class HookProcess {
   HookReap Reap(bool unless_told = false);
   // True once this process's group is no longer ours: nothing is signalled to it, waited for or reaped.
   bool Forgotten() const;
+  // For a group that is kept after its leader has ended (PollExit): whether some other process of the group has not ended. False only when the system lists the group and
+  // shows nothing in it but the ended leader, so nothing of it can start anything any more. True when it cannot be told, and for a group that is forgotten. It signals
+  // nothing.
+  bool OthersInGroup() const;
   // TERM, or KILL, to the hook and whatever it started. Nothing for a group that is forgotten.
   void Stop(bool force);
   // Whether TERM or KILL has been sent to this process's group by anyone (Stop(), HookProcessGroups::Quit() from the UI thread, KillAll()). It is set before the signal goes,

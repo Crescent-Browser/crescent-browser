@@ -5,7 +5,7 @@
 //   * an override renames a command (the bar and Settings > Shortcuts show "Done · Archive Tab"), the old name and the new aliases still find it, and `hidden` takes
 //     it out of the bar while its override stays known (so its keys can keep working); a row of a menu that names a hidden command is not shown either;
 //   * a hidden entry of commands.jsonc is out of title search and lists, and its alias and a space (and a key bound to it) still select it;
-//   * a group lists its rows and groups in their order (`order`, then the file's), without hidden ones, rows that cannot run here and entries the browser does not run;
+//   * a group lists its rows and groups in their order (`order`, then the file's), without hidden ones, rows that cannot run here and rows of a provider;
 //     typed text finds a row by its title, by the command's own name and by the names it had before; typing filters and keeps the order, and the top of @actions lists
 //     the groups first; a group is found by its alias; an empty group is still listed; a row is offered by the rule of the ordinary lists (CatalogCommandOffered);
 //   * the path of groups the bar is in goes up one level, leaves, names itself ("Work › CI") and is cut where the file no longer has the group;
@@ -155,7 +155,7 @@ struct RowWorld {
 
 void OverridesRenameHideAndFind() {
   const config::MenusResolved menus = Resolve(kMenus, {"user.standup", "user.jira"}, {"user.later"});
-  Check(menus.warnings.size() == 1 && menus.warnings[0].find("menu.work.later: user.later is an entry the browser does not run yet") == 0, "the only warning is the waiting row");
+  Check(menus.warnings.size() == 1 && menus.warnings[0].find("menu.work.later: user.later is a provider, which runs only after its alias") == 0, "the only warning is the waiting row");
   const config::MenuNode* done = menus.OverrideOf("tab.archive");
   const config::MenuNode* blocking = menus.OverrideOf("site.toggle_blocking");
   Check(done != nullptr && done->title == "Done" && blocking != nullptr && blocking->hidden && menus.OverrideOf("tab.close") == nullptr, "an override is found by the command's id");
@@ -188,7 +188,7 @@ void GroupsListTheirRowsInOrder() {
   const std::string top = RowIds(crescent::MenuGroupRows(menus, "", u"", world));
   Check(top == "work play", "the top level lists the groups in the file's order, not the hidden one or the overrides: " + top);
   const std::vector<crescent::MenuListedRow> work = crescent::MenuGroupRows(menus, "work", u"", world);
-  Check(RowIds(work) == "work.ci work.jira work.standup", "a group lists its rows by order, then the file's, and leaves out the entry the browser does not run: " + RowIds(work));
+  Check(RowIds(work) == "work.ci work.jira work.standup", "a group lists its rows by order, then the file's, and leaves out the row of a provider: " + RowIds(work));
   Check(work.size() == 3 && work[0].title == u"CI" && work[1].title == u"Board" && work[2].title == u"Standup",
         "a row shows its own title, else its command's own name; a group its title");
   Check(RowIds(crescent::MenuGroupRows(menus, "work.ci", u"", world)) == "work.ci.rerun" && crescent::MenuGroupRows(menus, "work.ci", u"", world)[0].title == u"Run CI Again",

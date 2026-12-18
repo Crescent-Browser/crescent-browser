@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Tests for menus.toml's portable half (menus_map.h): the three kinds of node (an override of a command, a row, a group), each node checked on its own while the
 // others apply, the reserved first parts, the quoted-key and field-written-as-table refusals, the limits (500 nodes, 4 levels, 20 warnings), the order, entries the
-// browser does not run, that titles and aliases follow the rules of commands.jsonc, local/menus.toml laid over the shared file, and that the shipped default parses
+// no menu row runs (a provider), that titles and aliases follow the rules of commands.jsonc, local/menus.toml laid over the shared file, and that the shipped default parses
 // and sets nothing.
 #include <chrono>
 #include <cstdio>
@@ -296,12 +296,12 @@ void Entries() {
   const MenuNode* a = r.Find("work.a");
   Check(a != nullptr && a->target == MenuTarget::kEntry && a->runs, "an entry that runs");
   const MenuNode* b = r.Find("work.b");
-  Check(b != nullptr && b->target == MenuTarget::kEntry && !b->runs, "an entry the browser does not run yet is kept, and the bar leaves it out");
+  Check(b != nullptr && b->target == MenuTarget::kEntry && !b->runs, "a row for a provider is kept, and the bar leaves it out");
   const MenuNode* script = r.Find("user.script");
   Check(script != nullptr && script->kind == MenuNodeKind::kOverride && !script->runs && script->title == "Script", "so is its override");
   Check(r.warnings.size() == 4, "four warnings: " + Joined(r.warnings));
   if (r.warnings.size() == 4) {
-    CheckEq(r.warnings[0], "menu.work.b: user.script is an entry the browser does not run yet, so the command bar leaves this row out", "a waiting row says why");
+    CheckEq(r.warnings[0], "menu.work.b: user.script is a provider, which runs only after its alias in the command bar, so this row is left out", "a waiting row says why");
     CheckEq(r.warnings[1], "menu.work.c: command \"user.other\" is not a command or an entry of commands.jsonc", "an entry the file does not have");
     CheckEq(r.warnings[2], "menu.user.other: user.other is not a command; a group of your own cannot be called user", "a name under user. that is no entry is no override");
     CheckEq(r.warnings[3], "menu.work.a: names user.standup, which is hidden; the row is not shown", "a row for a command an override hides says so");
@@ -582,7 +582,7 @@ void Combined() {
   Check(capped.local.warnings.size() == 20 && capped.local.more_warnings == 3 && capped.shared.warnings.empty() && capped.resolved.warnings.size() == 20, "the local file's warnings are capped as well");
   // Entries come from the caller: a waiting entry is a warning of whichever file has the row.
   CombinedMenus waiting = Combine(kSharedWork, "[menu.work.script]\ncommand = \"user.script\"\n", kRuns, {"user.script"});
-  Check(waiting.local.warnings.size() == 1 && waiting.local.warnings[0].find("does not run yet") != std::string::npos && waiting.resolved.Find("work.script") != nullptr && !waiting.resolved.Find("work.script")->runs,
+  Check(waiting.local.warnings.size() == 1 && waiting.local.warnings[0].find("runs only after its alias") != std::string::npos && waiting.resolved.Find("work.script") != nullptr && !waiting.resolved.Find("work.script")->runs,
         "a local row for an entry that waits: " + Joined(waiting.local.warnings));
 }
 

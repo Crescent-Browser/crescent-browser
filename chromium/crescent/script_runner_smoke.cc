@@ -861,6 +861,90 @@ void TheKillReachesTheRestOfTheGroup() {
 
 // ---- Cancel and Quit ----
 
+// Three quick queries against a program that starts a helper which ignores TERM. The provider's own place is free as soon as a stopped query's first process has ended,
+// but the stopped group is one of the two providers until nothing of it runs: at no moment are there more than two groups, and the next query starts as soon as one of
+// them is gone, whether its processes ended by themselves or the KILL time came.
+void AStoppedProviderStaysOneOfTheTwo() {
+  World w;
+  if (!w.clean()) return;
+  // The helper of query $1 writes its number and runs until out/release.$1 is there or it is killed.
+  w.Script("child", "trap '' TERM\necho $$ > '" + w.out("child.") + "'$1\nwhile [ ! -e '" + w.out("release.") + "'$1 ]; do sleep 0.05; done");
+  w.Script("query", "echo $$ > '" + w.out("leader.") + "'$1\nif [ \"$1\" != last ]; then '" + w.Scripts().AppendASCII("child").value() + "' $1 & wait; fi");
+  auto clock = std::make_shared<Clock>();
+  auto signals = std::make_shared<Signals>();
+  w.Start(World::Graced(base::Seconds(5), signals, clock));
+  auto query = [&](const std::string& provider, const std::string& tag, uint64_t* number) {
+    ScriptRequest request = w.Request(ScriptKind::kProvider, provider, "scripts/query", {tag});
+    request.timeout = base::Seconds(10);
+    return w.Run(request, number);
+  };
+  auto helper = [&](const std::string& tag) { return base::FilePath(w.out("child." + tag)); };
+  uint64_t a = 0;
+  uint64_t b = 0;
+  uint64_t c = 0;
+  const OutcomePtr first = query("user.p", "a", &a);
+  Check(WaitUntil([&] { return Alive(helper("a")); }), "the first query runs, with a helper that ignores TERM");
+  ScriptRunner::Get().Cancel(a);
+  const OutcomePtr second = query("user.p", "b", &b);
+  Check(WaitUntil([&] { return first->done && first->result.cancelled; }), "the first is cancelled");
+  Check(WaitUntil([&] { return Alive(helper("b")); }), "and the second runs without the clock moving: the provider's own place is free");
+  Check(Alive(helper("a")) && signals->Kills() == 0, "while the first one's helper still runs");
+  clock->Advance(base::Seconds(2));
+  ScriptRunner::Get().Cancel(b);
+  const OutcomePtr third = query("user.p", "c", &c);
+  Check(WaitUntil([&] { return second->done && second->result.cancelled; }), "the second is cancelled");
+  Settle(base::Milliseconds(600));
+  Check(!w.Has("leader.c") && !third->done, "the third waits: two groups of the provider still run");
+  Check(PlacesHeld() == 3, "two groups and the query that waits");
+  // Every process of the first group ends by itself, before its KILL time: the third query starts at once, without the clock moving.
+  w.Put(base::FilePath(w.out("release.a")), "", 0644);
+  Check(WaitUntil([&] { return Alive(helper("c")); }), "when nothing of the first group runs, the third query starts");
+  Check(signals->Kills() == 0 && Alive(helper("b")), "before any KILL, the second group still there");
+  // And again, with a group that is only ended by the KILL: the second group's at 7 s on the clock, the third's at 7 s too.
+  ScriptRunner::Get().Cancel(c);
+  uint64_t d = 0;
+  const OutcomePtr fourth = query("user.q", "last", &d);
+  Check(WaitUntil([&] { return third->done; }), "the third is cancelled");
+  Settle(base::Milliseconds(600));
+  Check(!w.Has("leader.last") && !fourth->done, "another provider waits too: two in all");
+  clock->Advance(base::Seconds(5));
+  Check(WaitUntil([&] { return fourth->done; }), "and runs once the groups are killed");
+  Check(fourth->result.ok() && w.Has("leader.last"), "it ran");
+  Check(WaitUntil([&] { return signals->Kills() == 3 && !Alive(helper("b")) && !Alive(helper("c")); }), "the KILL reaches every group that was stopped");
+  Check(w.reports.size() == 1, "the cancelled queries are not runs; the last is: " + base::NumberToString(w.reports.size()));
+  Check(WaitUntil([&] { return PlacesHeld() == 0; }), "and nothing is held");
+}
+
+// A stopped provider whose group has nothing left running counts for nothing: quick queries follow one another without waiting for a KILL time.
+void AStoppedProviderWithNothingLeftGivesItsPlaceBackAtOnce() {
+  World w;
+  if (!w.clean()) return;
+  w.Script("query", "echo $$ > '" + w.out("leader.") + "'$1\nif [ \"$1\" != last ]; then " + Spin() + "; fi");
+  auto clock = std::make_shared<Clock>();
+  auto signals = std::make_shared<Signals>();
+  w.Start(World::Graced(base::Seconds(5), signals, clock));
+  auto query = [&](const std::string& tag, uint64_t* number) {
+    ScriptRequest request = w.Request(ScriptKind::kProvider, "user.p", "scripts/query", {tag});
+    request.timeout = base::Seconds(10);
+    return w.Run(request, number);
+  };
+  uint64_t a = 0;
+  uint64_t b = 0;
+  uint64_t c = 0;
+  query("a", &a);
+  Check(WaitUntil([&] { return w.Has("leader.a"); }), "the first query runs");
+  ScriptRunner::Get().Cancel(a);
+  query("b", &b);
+  Check(WaitUntil([&] { return w.Has("leader.b"); }), "the second follows");
+  ScriptRunner::Get().Cancel(b);
+  const OutcomePtr third = query("last", &c);
+  Check(WaitUntil([&] { return third->done; }), "and the third, with the clock still: nothing of the two stopped groups runs");
+  Check(third->result.ok() && signals->Kills() == 0, "it ran, before any KILL time");
+  clock->Advance(base::Seconds(5));
+  Check(WaitUntil([&] { return signals->Kills() == 2 && PlacesHeld() == 0; }), "the stopped groups are still ended at their KILL time, and nothing is held");
+}
+
+
 void CancelEndsARun() {
   World w;
   if (!w.clean()) return;
@@ -1704,6 +1788,8 @@ int main(int argc, char** argv) {
   TheTimeLimit();
   TheKillReachesTheRestOfTheGroup();
   CancelEndsARun();
+  AStoppedProviderStaysOneOfTheTwo();
+  AStoppedProviderWithNothingLeftGivesItsPlaceBackAtOnce();
   AQuitStopsPrograms();
   AQuitKillsWhatIgnoresTerm();
   AQuitDoesNotLoseAGroupWhoseLeaderEndsAtTerm();

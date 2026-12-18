@@ -1429,7 +1429,7 @@ void Providers() {
               entry.provider.cache_seconds == 60 && entry.provider.max_rows == 8,
           "the object's program and four numbers");
     Check(entry.uses_query && !entry.uses_page && !entry.uses_title && entry.local_only && !entry.inert && entry.aliases == std::vector<std::string>({"jira"}), "it uses {query}, is local_only for its full path");
-    Check(!CommandRunsInBrowser(entry), "the browser does not run a provider");
+    Check(!CommandRunsFromKey(entry), "no key or menu row runs a provider");
   }
   CommandsResolved bare = One(ProviderJson());
   Check(bare.entries.size() == 1 && bare.warnings.empty(), "a provider with only a run and an alias is good: " + Joined(bare.warnings));
@@ -1847,12 +1847,12 @@ void KeyIds() {
     {"id": "user.note", "title": "Note", "run": ["/bin/echo"]},
     {"id": "user.find", "title": "Find", "aliases": ["f"], "provider": {"run": ["/bin/echo", "{query}"]}}
   ]})");
-  Check(r.entries.size() == 5 && CommandRunsInBrowser(r.entries[0]) && CommandRunsInBrowser(r.entries[1]) && CommandRunsInBrowser(r.entries[2]) &&
-            CommandRunsInBrowser(r.entries[3]) && !CommandRunsInBrowser(r.entries[4]),
-        "the browser runs a url, an open, a steps and a run entry, and not a provider");
+  Check(r.entries.size() == 5 && CommandRunsFromKey(r.entries[0]) && CommandRunsFromKey(r.entries[1]) && CommandRunsFromKey(r.entries[2]) &&
+            CommandRunsFromKey(r.entries[3]) && !CommandRunsFromKey(r.entries[4]),
+        "a key runs a url, an open, a steps and a run entry, and not a provider");
   const CommandKeyIds ids = KeyIdsOf(r.entries);
   Check(ids.runs == std::vector<std::string>({"user.page", "user.open", "user.chain", "user.note"}) && ids.waits == std::vector<std::string>({"user.find"}),
-        "a key may name every entry, runs the four kinds the browser runs, and waits on a provider");
+        "a key may name every entry, runs four kinds, and waits on a provider");
 }
 
 // Two files read as one (loader.h). The shared file is commands.jsonc, the local one is this computer's.
@@ -1988,6 +1988,71 @@ void LocalIds() {
 
 }  // namespace
 
+// What the browser asks of a provider when its rows are shown and one is chosen: it starts a program; its places are its program's and its Return's; a private window
+// judges what Return does; and Return's run is filled with the row.
+void ChoosingARow() {
+  g_section = "choosing a provider's row";
+  const CommandContext context = RunContext();
+  CommandsResolved r = Resolve(R"({"commands": [
+    {"id": "user.address", "title": "Address", "aliases": ["a"], "provider": {"run": ["/bin/echo", "{query}"]}},
+    {"id": "user.open", "title": "Open", "aliases": ["o"], "provider": {"run": ["/bin/echo"]}, "open": "https://e.com/{value}", "sites": ["e.com"]},
+    {"id": "user.run", "title": "Run", "aliases": ["r"], "provider": {"run": ["/bin/echo"]}, "run": ["/bin/echo", "{value}", "{label}", "{query}"], "timeout": 5, "notify": "always"},
+    {"id": "user.chain", "title": "Chain", "aliases": ["c"], "provider": {"run": ["/bin/echo"]}, "steps": [{"run": ["/bin/echo", "{value}"]}]},
+    {"id": "user.page_run", "title": "Page run", "run": ["/bin/echo", "{url}"]},
+    {"id": "user.private", "title": "Private", "aliases": ["p"], "provider": {"run": ["/bin/echo"]}, "steps": ["user.page_run"]},
+    {"id": "user.far", "title": "Far", "aliases": ["f"], "provider": {"run": ["{path:finance}/search"]}},
+    {"id": "user.far_return", "title": "Far return", "aliases": ["g"], "provider": {"run": ["{path:tools}/search"]}, "run": ["/bin/echo", "{path:finance}/{value}"]},
+    {"id": "user.far_open", "title": "Far open", "aliases": ["h"], "provider": {"run": ["/bin/echo"]}, "open": {"path": "{path:finance}"}}
+  ]})");
+  Check(r.entries.size() == 9 && r.warnings.size() == 0, "nine entries read: " + Joined(r.warnings));
+  const auto named = [&](const char* id) -> CommandEntry {
+    for (const CommandEntry& entry : r.entries) {
+      if (entry.id == id) return entry;
+    }
+    Check(false, std::string("no entry ") + id);
+    return CommandEntry();
+  };
+  for (const char* id : {"user.address", "user.open", "user.run", "user.chain"}) {
+    Check(CommandRunsProgram(named(id), r.entries), std::string(id) + " starts a program: the one that prints its rows");
+    Check(!CommandRunsFromKey(named(id)), std::string(id) + " is not run by a key");
+  }
+  Check(CommandRunsFromKey(named("user.page_run")), "a run entry is");
+
+  // The Return action as an entry of its own kind, everything else kept.
+  Check(ProviderReturnEntry(named("user.open")).kind == CommandKind::kOpen && ProviderReturnEntry(named("user.run")).kind == CommandKind::kRun &&
+            ProviderReturnEntry(named("user.chain")).kind == CommandKind::kSteps && ProviderReturnEntry(named("user.address")).kind == CommandKind::kProvider &&
+            ProviderReturnEntry(named("user.page_run")).kind == CommandKind::kRun,
+        "open, run and steps become their own kind; an address Return and every other entry stay");
+  const CommandEntry acted = ProviderReturnEntry(named("user.open"));
+  Check(acted.id == "user.open" && acted.title == "Open" && acted.open.url == "https://e.com/{value}" && acted.sites == std::vector<std::string>({"e.com"}), "with the id, title, page and sites");
+  const CommandEntry ran = ProviderReturnEntry(named("user.run"));
+  Check(ran.argv.size() == 4 && ran.timeout_s == 5 && ran.notify == CommandNotify::kAlways, "and the run's arguments, time and notice");
+
+  Check(!CommandGivesPageTextToProgram(named("user.address"), r.entries) && !CommandGivesPageTextToProgram(named("user.open"), r.entries) &&
+            !CommandGivesPageTextToProgram(named("user.run"), r.entries) && !CommandGivesPageTextToProgram(named("user.chain"), r.entries),
+        "a provider that hands its program the query and the row is offered in a private window");
+  Check(CommandGivesPageTextToProgram(named("user.private"), r.entries), "one whose Return steps name an entry that sends the page's address is not");
+
+  CheckEq(CommandPlaceProblem(named("user.address"), r.entries, context), "", "a program that is there");
+  CheckEq(CommandPlaceProblem(named("user.run"), r.entries, context), "", "a Return run that needs no place");
+  CheckEq(CommandPlaceProblem(named("user.far"), r.entries, context), "choose a folder for `finance` on this computer", "the provider's own program in a place that is not there");
+  CheckEq(CommandPlaceProblem(named("user.far_return"), r.entries, context), "choose a folder for `finance` on this computer", "a place of the Return run");
+  CheckEq(CommandPlaceProblem(named("user.far_open"), r.entries, context), "choose a folder for `finance` on this computer", "a place of the Return open");
+
+  RunTexts texts;
+  texts.value = "ENG-12";
+  texts.label = "Fix login";
+  texts.query = "";
+  FilledRun run = FillRunArguments(named("user.run").argv, texts, context);
+  Check(run.ok && Join(run.argv) == "/bin/echo|ENG-12|Fix login|", "the row fills {value} and {label}, and an empty query is a value: " + run.problem + Join(run.argv));
+  RunTexts no_row;
+  no_row.query = "x";
+  CheckEq(FillRunArguments({"/bin/echo", "{value}"}, no_row, context).problem, "it needs a row from a provider", "no row, no value");
+  CheckEq(FillRunArguments({"/bin/echo", "{label}"}, no_row, context).problem, "it needs a row from a provider", "no row, no label");
+  texts.value = "/etc/hosts";
+  Check(!FillRunArguments({"/bin/echo", "{value}"}, texts, context).ok, "a value does not turn an argument into a path");
+}
+
 int main(int argc, char** argv) {
   Entries();
   Actions();
@@ -1999,6 +2064,7 @@ int main(int argc, char** argv) {
   PrivateWindow();
   PlaceholderWarnings();
   Providers();
+  ChoosingARow();
   ProviderKeeping();
   RowArguments();
   ProvidersOnWindows();

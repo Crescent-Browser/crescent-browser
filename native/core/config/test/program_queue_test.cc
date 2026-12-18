@@ -135,6 +135,36 @@ void ABlockedProviderDoesNotHoldUpAnEligibleOne() {
   Check(then.has_value() && *then == a2, "and starts when a1 has ended");
 }
 
+// A provider's run that was told to stop, and whose group still has processes, is released: its provider may start again, and it is still one of the two.
+void AReleasedRunStillCountsAmongTheTwo() {
+  g_section = "released";
+  Fixture f;
+  ProgramAdmitted answer;
+  const uint64_t a1 = f.Add(ScriptKind::kProvider, "a");
+  const uint64_t a2 = f.Add(ScriptKind::kProvider, "a", &answer);
+  Check(answer.admission == ProgramAdmission::kWait, "a's second query waits for the first");
+  f.queue.Release(a2);
+  Check(f.queue.Waits(a2) && !f.queue.Next().has_value(), "releasing a run that waits changes nothing");
+  f.queue.Release(a1);
+  Check(f.queue.Runs(a1) && f.queue.running(ScriptKind::kProvider) == 1, "a released run is still counted");
+  auto next = f.queue.Next();
+  Check(next.has_value() && *next == a2, "and its provider's next query starts");
+  const uint64_t a3 = f.Add(ScriptKind::kProvider, "a", &answer);
+  Check(answer.admission == ProgramAdmission::kWait, "one at a time for a provider still: a2 is not released");
+  f.queue.Release(a2);
+  Check(!f.queue.Next().has_value() && f.queue.Waits(a3), "two released runs are the two: nothing more starts");
+  const uint64_t b1 = f.Add(ScriptKind::kProvider, "b", &answer);
+  Check(answer.admission == ProgramAdmission::kWait, "not another provider either");
+  f.queue.Done(a1);
+  next = f.queue.Next();
+  Check(next.has_value() && *next == a3 && !f.queue.Next().has_value(), "when a released run is gone, one place is free");
+  f.queue.Done(a2);
+  next = f.queue.Next();
+  Check(next.has_value() && *next == b1, "and then the other");
+  f.queue.Release(9999);
+  Check(f.queue.running() == 2, "releasing a run nobody knows does nothing");
+}
+
 void LiveFoldersAndWidgets() {
   g_section = "live folders and widgets";
   Fixture f;
@@ -370,6 +400,7 @@ int main() {
   Commands();
   Providers();
   ABlockedProviderDoesNotHoldUpAnEligibleOne();
+  AReleasedRunStillCountsAmongTheTwo();
   LiveFoldersAndWidgets();
   KindsDoNotShareACount();
   Environment();

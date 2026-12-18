@@ -2410,15 +2410,15 @@ void MenusFiles(const Sandbox& box) {
   Write(folder / "commands.jsonc", "{ \"commands\": [ " + board_entry + ", { \"id\": \"user.chain\", \"title\": \"Chain\", \"steps\": [\"user.board\", { \"wait_ms\": 100 }] } ] }\n");
   Write(folder / "menus.toml", "[menu.work]\ntitle = \"Work\"\n[menu.work.chain]\ncommand = \"user.chain\"\n");
   Result waits = RunCli(box, {"config", "check", "--dir", folder.string()});
-  Check(waits.out.find("does not run yet") == std::string::npos, "a row for a steps entry is not said to be left out of the command bar");
+  Check(waits.out.find("is left out") == std::string::npos, "a row for a steps entry is not said to be left out of the command bar");
   Check(waits.out.find("is not a command or an entry") == std::string::npos, "...and is not refused as no entry");
-  // A row for a provider is kept too, and the check says the command bar leaves it out: the browser does not run a provider yet.
+  // A row for a provider is kept too, and the check says it is left out: a provider runs only after its alias.
   Write(folder / "commands.jsonc",
         "{ \"commands\": [ " + board_entry + ", { \"id\": \"user.find\", \"title\": \"Find\", \"aliases\": [\"f\"], \"provider\": { \"run\": [\"/usr/bin/true\", \"{query}\"] } } ] }\n");
   Write(folder / "menus.toml", "[menu.work]\ntitle = \"Work\"\n[menu.work.find]\ncommand = \"user.find\"\n");
   Result provider_row = RunCli(box, {"config", "check", "--dir", folder.string()});
-  Check(provider_row.out.find("user.find is an entry the browser does not run yet, so the command bar leaves this row out") != std::string::npos,
-        "a row for a provider is kept and said to be left out of the command bar");
+  Check(provider_row.out.find("user.find is a provider, which runs only after its alias in the command bar, so this row is left out") != std::string::npos,
+        "a row for a provider is kept and said to be left out");
   Check(provider_row.out.find("is not a command or an entry") == std::string::npos, "...and is not refused as no entry");
   Write(folder / "commands.jsonc", "{ \"commands\": [ " + board_entry + " ] }\n");
 
@@ -2777,7 +2777,7 @@ void LocalFiles(const Sandbox& box) {
           "the local file says the program's placeholder and the step that names a provider: " + JoinLines(local));
     const std::vector<std::string> keys = FileWarnings(FileNamed(document, "keybindings.toml"));
     bool not_run = false;
-    for (const std::string& line : keys) not_run = not_run || (line.find("line 2") != std::string::npos && line.find("\"user.good\" is an entry this version does not run from a key") != std::string::npos);
+    for (const std::string& line : keys) not_run = not_run || (line.find("line 2") != std::string::npos && line.find("\"user.good\" is a provider, which runs only after its alias in the command bar") != std::string::npos);
     Check(keys.size() == 1 && not_run, "a key for a provider is read and does nothing, and says so: " + JoinLines(keys));
     Check(document.GetInteger({"warningCount"}) == 5, "five warnings in all");
     Result words = RunCli(box, {"config", "check", "--dir", providers.string()});

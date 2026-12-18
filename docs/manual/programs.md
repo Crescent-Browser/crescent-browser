@@ -3,7 +3,7 @@
 
 Some entries in your config files can name a program of yours: a command that runs something, a search provider, a Live Folder, a widget. This page is about the one switch that lets any of them run, and the rules every program must meet first.
 
-**So far two things use this: commands and Live Folders filled by a program.** A command uses it for a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)) and an `open` path that starts a program ([which paths](commands.md#a-path-that-starts-a-program)). A Live Folder uses it when a program fills it ([Live Folders](live-folders.md)). Providers and widgets come later.
+**So far two things use this: commands and Live Folders filled by a program.** A command uses it for a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)), a `provider`'s program ([Live results](commands.md#live-results-providers)) and an `open` path that starts a program ([which paths](commands.md#a-path-that-starts-a-program)). A Live Folder uses it when a program fills it ([Live Folders](live-folders.md)). Widgets come later.
 
 ## Run my programs
 
@@ -45,6 +45,8 @@ An `open` path of `commands.jsonc` that would start a program is held to the swi
 | Widget | 10 seconds | the first 8 KiB | 2 | the next tick is skipped |
 
 A provider, Live Folder or widget that prints more than it may keep **fails**: Crescent stops it and says "printed more than 64 KiB" (256 for a Live Folder, 8 for a widget). A command keeps the end of its output and does not fail for printing a lot.
+
+A provider run that is stopped because you typed again does not hold back the next query of the same provider. It still counts among the 2 while any process it started is running, up to the 5 seconds after which it is ended.
 
 ## What `config-status.json` says
 

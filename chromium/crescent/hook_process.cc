@@ -2,6 +2,7 @@
 #include "crescent/hook_process.h"
 
 #include <algorithm>
+#include <array>
 #include <utility>
 
 #include "base/logging.h"
@@ -25,14 +26,21 @@
 #if BUILDFLAG(IS_MAC)
 #include <mach/mach.h>
 #include <spawn.h>
+#include <sys/proc.h>
+#include <sys/sysctl.h>
 
 extern "C" {
 // As base/process/launch_mac.cc declares it.
 int responsibility_spawnattrs_setdisclaim(posix_spawnattr_t attrs, int disclaim);
 }  // extern "C"
 #elif BUILDFLAG(IS_POSIX)
+#include <string_view>
+
+#include "base/files/file_enumerator.h"
 #include "base/process/launch.h"
 #include "base/process/process.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_split.h"
 #endif
 
 namespace crescent {
@@ -189,6 +197,50 @@ pid_t Spawn(const std::vector<std::string>& argv, const std::map<std::string, st
 void Signal(pid_t group, int signal_number) {
   if (kill(-group, signal_number) != 0) kill(group, signal_number);
 }
+
+// Whether a process other than `leader` that has not ended is in the process group `leader`. `leader` is an ended process that has not been reaped, so the system lists
+// it in its group: an answer without it is not an answer, and counts as "there are others".
+#if BUILDFLAG(IS_MAC)
+bool GroupHasOthers(pid_t leader) {
+  std::array<int, 4> name = {CTL_KERN, KERN_PROC, KERN_PROC_PGRP, leader};
+  std::vector<kinfo_proc> found(64);  // a group with more processes than this has others: sysctl then fails
+  size_t bytes = found.size() * sizeof(kinfo_proc);
+  if (sysctl(name.data(), static_cast<u_int>(name.size()), found.data(), &bytes, nullptr, 0) != 0) return true;
+  found.resize(bytes / sizeof(kinfo_proc));
+  bool listed = false;
+  for (const kinfo_proc& process : found) {
+    if (process.kp_proc.p_pid == leader) {
+      listed = true;
+    } else if (process.kp_proc.p_stat != SZOMB) {
+      return true;
+    }
+  }
+  return !listed;
+}
+#else
+bool GroupHasOthers(pid_t leader) {
+  bool listed = false;
+  base::FileEnumerator processes(base::FilePath("/proc"), /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath folder = processes.Next(); !folder.empty(); folder = processes.Next()) {
+    int pid = 0;
+    std::string stat;
+    if (!base::StringToInt(folder.BaseName().value(), &pid) || !base::ReadFileToString(folder.Append("stat"), &stat)) continue;
+    // "pid (name) state ppid pgrp ...": the name may hold anything, so the fields are read after its last ")".
+    const size_t end = stat.rfind(')');
+    if (end == std::string::npos) continue;
+    const std::vector<std::string_view> fields =
+        base::SplitStringPiece(std::string_view(stat).substr(end + 1), " ", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+    int group = 0;
+    if (fields.size() < 3 || !base::StringToInt(fields[2], &group) || group != leader) continue;
+    if (pid == leader) {
+      listed = true;
+    } else if (fields[0] != "Z" && fields[0] != "X") {
+      return true;
+    }
+  }
+  return !listed;
+}
+#endif  // BUILDFLAG(IS_MAC)
 
 }  // namespace
 
@@ -381,6 +433,11 @@ bool HookProcess::Forgotten() const {
   return !state_->groups->live_.contains(state_->pid);
 }
 
+bool HookProcess::OthersInGroup() const {
+  // Outside the lock: nothing is signalled here, and a leader that has not been reaped keeps the group's number from being used again.
+  return Forgotten() || GroupHasOthers(state_->pid);
+}
+
 bool HookProcess::TermSent() const {
   base::AutoLock lock(state_->groups->lock_);
   return state_->groups->told_.contains(state_->pid);
@@ -423,6 +480,7 @@ std::optional<config::HookRun> HookProcess::Poll() { return config::HookRun(); }
 std::optional<config::HookRun> HookProcess::PollExit() { return config::HookRun(); }
 HookReap HookProcess::Reap(bool) { return HookReap::kReaped; }
 bool HookProcess::Forgotten() const { return false; }
+bool HookProcess::OthersInGroup() const { return true; }
 bool HookProcess::TermSent() const { return false; }
 void HookProcess::Stop(bool) {}
 std::string HookProcess::Output() const { return std::string(); }

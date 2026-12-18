@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <initializer_list>
+#include <limits>
 #include <numeric>
 #include <string>
 #include <string_view>
@@ -25,6 +26,16 @@ inline constexpr int kCommandBarURLSubstringScore = 950;
 inline constexpr int kCommandBarAliasScore = 1150;
 inline constexpr int kCommandBarActionPrefixScore = 1240;  // < verbatim search 1300
 inline constexpr int kCommandBarActionWordScore = 1150;
+
+// Row i of a command-bar provider's list scores this less i, as a template with its text does (crescent/command_providers.h).
+inline constexpr int kCommandBarProviderScore = kCommandBarNameStartScore + 100;
+
+// The score another result of the bar gets while `rows` rows of a provider are listed: below the last of them, so the provider's rows lead and the bar's own results
+// fill the list below. The highest score there is (the entry a key was bound to) keeps its lead.
+inline int CommandBarScoreBelowProvider(int score, size_t rows) {
+  if (rows == 0 || score == std::numeric_limits<int>::max()) return score;
+  return std::min(score, kCommandBarProviderScore - static_cast<int>(rows));
+}
 
 inline std::u16string CommandBarFold(std::u16string_view text) {
   std::u16string trimmed;
@@ -179,10 +190,13 @@ inline std::vector<size_t> CommandBarMergeOrder(const std::vector<int>& scores,
 // Like CommandBarMergeOrder, but each index in `reserved` stays in the list:
 // one that did not make the cut replaces the lowest-scoring unreserved row.
 // Commands, Spaces and folders score below search suggestions on purpose
-// (Enter keeps searching); this keeps the best of each findable.
+// (Enter keeps searching); this keeps the best of each findable. No index in
+// `held` is replaced: a reserved row with only held and reserved rows to take
+// the place of is left out.
 inline std::vector<size_t> CommandBarMergeOrderKeeping(const std::vector<int>& scores,
                                                        size_t limit,
-                                                       const std::vector<size_t>& reserved) {
+                                                       const std::vector<size_t>& reserved,
+                                                       const std::vector<size_t>& held = {}) {
   std::vector<size_t> kept = CommandBarMergeOrder(scores, limit);
   auto contains = [](const std::vector<size_t>& list, size_t value) {
     return std::find(list.begin(), list.end(), value) != list.end();
@@ -190,7 +204,7 @@ inline std::vector<size_t> CommandBarMergeOrderKeeping(const std::vector<int>& s
   for (size_t index : reserved) {
     if (index >= scores.size() || contains(kept, index)) continue;
     for (auto it = kept.rbegin(); it != kept.rend(); ++it) {
-      if (!contains(reserved, *it)) {
+      if (!contains(reserved, *it) && !contains(held, *it)) {
         *it = index;
         break;
       }
@@ -200,5 +214,14 @@ inline std::vector<size_t> CommandBarMergeOrderKeeping(const std::vector<int>& s
     return scores[a] != scores[b] ? scores[a] > scores[b] : a < b;
   });
   return kept;
+}
+
+// The merge of the bar's typed list. `leading` are the rows the person asked for by name: the rows of a provider, or the row that says why the provider cannot run. Every
+// other score is held below them (CommandBarScoreBelowProvider), and a reserved row takes none of their places, however short the list is.
+inline std::vector<size_t> CommandBarMergeOrderLed(std::vector<int> scores, size_t limit, const std::vector<size_t>& reserved, const std::vector<size_t>& leading) {
+  for (size_t i = 0; i < scores.size(); ++i) {
+    if (std::find(leading.begin(), leading.end(), i) == leading.end()) scores[i] = CommandBarScoreBelowProvider(scores[i], leading.size());
+  }
+  return CommandBarMergeOrderKeeping(scores, limit, reserved, leading);
 }
 }  // namespace crescent

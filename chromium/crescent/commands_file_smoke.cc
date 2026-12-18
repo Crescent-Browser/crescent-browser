@@ -720,7 +720,7 @@ void NewKindsAreRows() {
   Check(Entries().size() == 8 && attached.Status() && attached.Status()->warnings.empty(), "a url, an open, a steps and a run entry are good entries");
   if (Entries().size() != 8) return;  // nothing below can be read from a shorter list
   Check(Entries()[1].kind == config::CommandKind::kOpen && Entries()[2].kind == config::CommandKind::kSteps && Entries()[3].kind == config::CommandKind::kRun, "…of their own kinds");
-  Check(Entries()[2].steps.size() == 2 && Entries()[2].steps[1].kind == config::StepKind::kWait && Entries()[2].url.empty() && config::CommandRunsInBrowser(Entries()[2]),
+  Check(Entries()[2].steps.size() == 2 && Entries()[2].steps[1].kind == config::StepKind::kWait && Entries()[2].url.empty() && config::CommandRunsFromKey(Entries()[2]),
         "…and the chain keeps both its steps and is run by the browser");
 
   // They are found like any entry: by alias, by title, listed in @actions.
@@ -925,6 +925,10 @@ void TheProgramsOfCommandsAndLiveFoldersAreListedTogether() {
     lists("command:user.b,live_folder:reading,live_folder:review");
     Check(Skipped(w, "user.b") != config::kProgramsSwitchMessage, "with the switch on the disk was asked about the command's program: " + Skipped(w, "user.b"));
 
+    // A provider's own program is listed as a provider's, and what its Return runs as a command's; both go when the entry does.
+    Write(w.Commands(), R"({"commands": [{"id": "user.find", "title": "Find", "aliases": ["f"], "provider": {"run": ["scripts/find"]}, "run": ["scripts/open", "{value}"]}]})");
+    lists("command:user.find,live_folder:reading,live_folder:review,provider:user.find");
+
     Write(w.Commands(), R"({"commands": []})");
     lists("live_folder:reading,live_folder:review");
     Write(w.Commands(), R"({"commands": [)" + command("user.a") + "]}");
@@ -956,8 +960,8 @@ void ShippedDefaultSetsNothing() {
   Check(Entries().empty() && CommandFileEntries::Get().warnings().empty(), "no entry, no warning");
   Check(attached.service.status_line().kind == config::StatusLine::Kind::kNoFiles, "the status line says there are no config files yet");
 
-  // The examples in its comments, uncommented, are good entries. url ones open a page; open, steps and run are run by command_actions.h; the provider one is resolved and
-  // not run (the browser runs four of the five kinds).
+  // The examples in its comments, uncommented, are good entries. url ones open a page; open, steps and run are run by command_actions.h; the provider one is a row of the
+  // bar that says what to type (command_providers.h runs it).
   std::string examples;
   size_t pos = 0;
   while (pos < shipped.size()) {
@@ -981,15 +985,30 @@ void ShippedDefaultSetsNothing() {
   Check(standup && standup->kind == config::CommandKind::kSteps && standup->url.empty(), "a steps example is resolved and has no page");
   const crescent::CommandEntryRun chain_run = crescent::PlanCommandEntryRun(standup, true, {}, GURL("https://example.com/"));
   Check(chain_run.kind == crescent::CommandEntryRun::Kind::kSteps, "the browser runs a steps entry");
-  // The provider example is resolved too, and the browser neither finds it nor runs it: it runs a url, an open, a steps and a run entry, and not a provider.
+  // The provider example is a row too: by its title or alias it says what to type and runs nothing; its alias beats a search engine's keyword; with its alias, a space and
+  // text it is the provider the bar asks, and its own row gives way to the program's.
   const config::CommandEntry* issues = nullptr;
   for (const config::CommandEntry& entry : Entries()) {
     if (entry.id == "user.issues") issues = &entry;
   }
-  Check(issues && issues->kind == config::CommandKind::kProvider && issues->url.empty() && !config::CommandRunsInBrowser(*issues), "a provider example is resolved and is not run by the browser");
-  Check(Match("issue login").empty() && Match("issues").empty(), "the browser does not offer a provider yet");
+  Check(issues && issues->kind == config::CommandKind::kProvider && issues->url.empty() && !config::CommandRunsFromKey(*issues), "a provider example is resolved, and no key runs it");
+  if (issues && !issues->aliases.empty()) {
+    const std::u16string alias = base::UTF8ToUTF16(issues->aliases.front());
+    const std::vector<CommandEntryMatch> found = crescent::MatchCommandEntries(Entries(), alias, GURL(), false);
+    Check(Ids(found) == "user.issues" && !found[0].runnable && found[0].title == base::UTF8ToUTF16(issues->title) + u": type what to search",
+          "by its alias a provider is one row that says what to type: " + Ids(found));
+    Check(crescent::CommandEntriesHaveAlias(Entries(), alias), "its alias beats a search engine's keyword");
+    crescent::CommandMatchOptions shows;
+    shows.provider_rows = true;
+    std::u16string query;
+    const config::CommandEntry* asked = crescent::CommandProviderAsked(Entries(), alias + u" login bug", GURL(), nullptr, shows, &query);
+    Check(asked == issues && query == u"login bug", "with its alias, a space and text the provider is asked");
+    Check(crescent::MatchCommandEntries(Entries(), alias + u" login bug", GURL(), false, nullptr, {}, shows).empty(), "and has no row of its own then");
+  } else {
+    Check(false, "the provider example has an alias");
+  }
   const crescent::CommandEntryRun provider_run = crescent::PlanCommandEntryRun(issues, true, {}, GURL("https://example.com/"));
-  Check(provider_run.kind == crescent::CommandEntryRun::Kind::kNothing && provider_run.problem == "the browser does not run a provider yet", "the browser does not run a provider yet: " + provider_run.problem);
+  Check(provider_run.kind == crescent::CommandEntryRun::Kind::kNothing && provider_run.problem == "a provider runs only from a row of its list", "with no row nothing runs: " + provider_run.problem);
   // The comment tells what the file says it does: the words in it are the words of the checks.
   for (const char* phrase : {"{query}", "{url}", "{host}", "\"aliases\"", "\"sites\"", "user.", "200 entries", "2048 bytes", "steps", "provider"})
     Check(shipped.find(phrase) != std::string::npos, std::string("the shipped default's comment mentions ") + phrase);
