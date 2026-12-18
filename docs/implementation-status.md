@@ -6,8 +6,8 @@ The items of a folder with `live_script` are **live rows**: an identity in the f
 
 **What a live row is like.** Below the person's own pins and subfolders, in the program's order (no sort rule moves it). It looks like a pin, unloaded until opened, with one mark: a 4-point dot in the row's inset, before the icon. Without it an unloaded live row cannot be told from the person's own unloaded pin, and its menu and keys are not a pin's. Assistive technology reads "Open live item: <title>". Its menu is **Open**, **Keep as Pin**, **Remove** (`live_row_policy.h`, `LiveRowMenu`).
 
-- **Keep as Pin** (also Cmd+D on its page): the page takes a new identity, goes to the end of the person's pins in the folder and is given to the Profile's other windows as a new pin; the old identity goes on `live_closed` and every other window's copy of it goes as after an unpin (`LiveFolderEngine::KeepAsPin`, `NotifyPinGone` in `window_pins.cc`). So a copy that was open in another window stays there as an ordinary Today tab. The new identity is in no `live_items`, so phone sync sends the pin like any other; nothing in sync changed.
-- **Remove** (also the row's "×"): the identity goes on `live_closed`, the Profile stops keeping the pin, and its tab closes in every window with `CLOSE_NONE`: no Archive entry. A window that would be left without a tab gets one first. A page that answers "stay" to the close is kept, and is the person's pin.
+- **Keep as Pin** (also Cmd+D on its page): the page takes a new identity, goes to the end of the person's pins in the folder and is given to the Profile's other windows as a new pin; the old identity goes on `live_closed` and every other window's copy of it goes at once, as after an unpin (`LiveFolderEngine::KeepAsPin`, `PlanPinSync`; `NotifyPinGone` in `window_pins.cc`). So a copy that was open in another window stays there as an ordinary Today tab. The new identity is in no `live_items`, so phone sync sends the pin like any other; nothing in sync changed.
+- **Remove** (also the row's "×"): the identity goes on `live_closed`, the Profile stops keeping the pin, and its tab closes in every window with `CLOSE_NONE`: no Archive entry. A window that would be left without a tab gets one first, only once Remove is going through. A page that answers "stay" to the close is kept, and is the person's pin.
 - **Cmd+W and the "−"** close the page and keep the row, as for any pin. This reads "keyboard commands do what the menu allows" as being about the pin, not its page: making Cmd+W Remove would drop an item with the most used key, and making it do nothing would leave no way to close the page.
 - Everything else a pin offers does nothing: Rename, emoji, the pinned address, Snooze, Move To (and Move to Folder or Space, one tab or several), Favorite, join into a split view, ⌘- and ⇧-selection.
 
@@ -26,9 +26,10 @@ The items of a folder with `live_script` are **live rows**: an identity in the f
 | Tab menu: Move To, Move to Folder, Move to Space, one tab or several | left out or disabled while the selection holds a live row (`CanMoveTabsTo`, `PinFolderChoices`, `SpaceMoveChoices`, `BulkTabFacts::live`, patch 0006) |
 | Tab menu and panel: Snooze | skips live rows (`CanSnoozeTab`); the Move To panel is closed to them (`CanMoveTabsTo`) |
 | Tab menu: Archive, Close, Unload, Keep Loaded, Copy Links, Take Snapshot | as for pins (Archive takes Today tabs only) |
+| Tab menu: Add to Split View, a new split with the current tab, Swap with split view | not offered (`CanAddTabToActiveSplit`, patch 0006; patch 0004) |
 | Tab menu: Pin or Unpin on a selection that holds one | unpins it, which takes it out as before (a live row is in a selection only as the tab in front, or in a range Chromium makes where the sidebar has no rows to read) |
 | ⌘-click, ⇧-range, folder ⌘-click | no live row is added; a range passes over them |
-| Cmd+D and the Tab menu's Pin | Keep as Pin (patch 0004) |
+| Cmd+D, and Tab > Pin Tab in the menu bar | Keep as Pin (patch 0004); the menu item reads "Keep as Pin" with no checkmark (patch 0007); selected tabs that are not pinned yet are pinned too |
 | Cmd+W, Close Tab, the row's "−" | closes the page, keeps the row |
 | "Add or Remove Favorite" command | disabled |
 | Command bar, tab switcher | lists and opens it as a pin (it has no other action on a pin) |
@@ -39,13 +40,23 @@ The items of a folder with `live_script` are **live rows**: an identity in the f
 | Drag to Favorites, Today, a Space icon, another folder | as before: it is then the person's |
 | Delete Folder, Delete Space with Delete or with Move (`space_menu.cc`) | unchanged: deleted or archived with the Space; a moved folder is plain and its pins are ordinary |
 | Sync (`phone_sync_collect.cc`, `phone_sync_apply.cc`) | unchanged: live rows are not sent, a kept pin is; a removal from elsewhere closes the item as before |
-| Other windows, window restore (`window_pins.cc`, `FillLiveFolders`) | unchanged, plus `NotifyPinGone` |
+| Other windows, window restore (`window_pins.cc`, `FillLiveFolders`) | unchanged, plus `NotifyPinGone` and `LetGoOfPinCopy` |
 | Settings export of saved pages, imports, onboarding, snapshot placing | read the pins as before; they act on no row |
 | Pins of an unrelated folder or a feed folder | unchanged |
 
-**Known edges.** A page of a live row split from the keyboard or the command bar is drawn as a split view, with a pin's menu, until the split ends. Keep as Pin in a folder with a sort rule lands where the rule puts it.
+**Round 2 (review fixes).**
 
-**Checked.** `live_script_smoke` (live rows and their order; Keep as Pin with its new identity, the closed old one, two answers with the pin there and two after it is removed; Remove in two windows), `sidebar_policy_smoke` (`LiveRows`: order, menu, commands, drops, bulk moves), `phone_sync_collect_smoke` (a kept pin is published), `tests/live_folder_wiring.test.mjs` (the browser-side calls). **Needs the Chromium build and a live test:** the dot and row look in both themes and right to left; the menu opening and each item; Cmd+D, Cmd+W, "−" and "×"; drags inside, out of and onto a live folder; Keep as Pin and Remove with two windows; the Spaces page.
+- **Keep as Pin left a second pin behind.** Other windows' copies of the old identity stayed pinned until the next pin-sync pass. A rename or move of one in that time replaced the waiting "gone" report, and every window then got the old pin back. Now `KeepAsPin` closes or unpins those copies itself, by the pass's own rules. A waiting "gone" report (`PinChangeKind::kGone`) is also never replaced, so a window still being restored cannot bring the identity back.
+- **Remove could leave a blank tab and remove nothing.** Room is now made only after the engine knows it removes, and only for the tabs it closes (`MakeRoomFor`).
+- **Cmd+D with a selection** that had a live row in front stopped after keeping the row. Selected tabs that are not pinned are now pinned as before (`PinCommandGoesOn`).
+- **The status count** in `config-status.json` is written again after Keep as Pin and after Remove.
+- **No menu splits a live row.** The tab menu does not offer it Add to Split View, a new split or Swap with split view.
+- **The menu bar** showed "Pin Tab" with a checkmark on a live row, while the command kept the row. It reads "Keep as Pin" there now.
+- **Tests.** The smoke's stand-ins no longer copy or close tabs for the engine. They queue reports, and a stand-in pass applies them with the browser's own queue and plan rules (`QueuePinReport`, `PlanPinSync`). `window_pins.cc` itself needs a browser; `tests/live_folder_wiring.test.mjs` guards it.
+
+**Known edges.** Keep as Pin in a folder with a sort rule lands where the rule puts it. A drag, the tab menu, the keyboard and the command bar do not put a live row into a split view; Chromium's Open Link in Split View from the row's own page was not checked. From reading the code, not tried: a window that was closed before Keep as Pin and is reopened after it can bring the old pin back, as after any unpin; it is then a pin of the person's.
+
+**Checked.** `live_script_smoke` (live rows and their order; Keep as Pin with its new identity, the closed old one, two answers with the pin there and two after it is removed, with the page open elsewhere and with a late report of the old identity; Remove in two windows, with folders that cannot be written and with a window that has only the row; both in a moved folder; the status count), `sidebar_policy_smoke` (`LiveRows`: order, menu, commands, drops, bulk moves, the pin command on a selection; the report queue), `phone_sync_collect_smoke` (a kept pin is published), `tests/live_folder_wiring.test.mjs` (the browser-side calls). **Needs the Chromium build and a live test:** the dot and row look in both themes and right to left; the menu opening and each item; Cmd+D (also with a selection), Cmd+W, "−" and "×"; the menu bar's item on a live row and on another tab after it; drags inside, out of and onto a live folder; Keep as Pin and Remove with two windows, also with the page open in the other; the Spaces page.
 
 ## Safe Browsing through Crescent's proxy (2026-12-18, branch `safe-browsing/web-risk-proxy`, off until deployed)
 

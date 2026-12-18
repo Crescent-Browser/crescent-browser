@@ -97,6 +97,13 @@ inline LiveRowResult LiveRowCommand(PinCommand command) {
   return LiveRowResult::kNothing;
 }
 
+// The pin command on a selection whose front tab is a live row: the row is kept, and the command then goes on to the selection as it would for any pins when a
+// selected tab is not pinned yet, so that it is pinned with the others. With none left to pin, going on would unpin the lot, the kept row too, so it stops.
+// `selected_pinned`: for each selected tab, whether it is pinned (after the row was kept).
+inline bool PinCommandGoesOn(const std::vector<bool>& selected_pinned) {
+  return std::ranges::find(selected_pinned, false) != selected_pinned.end();
+}
+
 // ---- What a drop does ----
 
 enum class LiveRowDrop {

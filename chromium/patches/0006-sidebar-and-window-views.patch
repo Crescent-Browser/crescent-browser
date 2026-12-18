@@ -1676,7 +1676,7 @@ index eaab09bd42..5cc667d284 100644
 +  return true;
 +}
 +bool CanAddTabToActiveSplit(tabs::TabInterface* tab) {
-+  if (!tab || tab->IsSplit() || !tab->GetBrowserWindowInterface()) return false;
++  if (!tab || tab->IsSplit() || !tab->GetBrowserWindowInterface() || IsLiveRow(tab)) return false;
 +  auto* browser = tab->GetBrowserWindowInterface();
 +  auto* model = browser->GetTabStripModel();
 +  tabs::TabInterface* active = model->GetActiveTab();

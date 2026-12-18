@@ -776,7 +776,23 @@ index 261d990252..75b49eaa95 100644
    switch (tag) {
      case IDC_CLOSE_TAB:
        // Disable "close tab" if the receiving window is not tabbed.
-@@ -667,7 +692,28 @@ bool BrowserNativeWidgetMac::ExecuteCommand(
+@@ -605,6 +630,15 @@ void BrowserNativeWidgetMac::ValidateUserInterfaceItem(
+       result->new_toggle_state =
+           !model->empty() && model->GetActiveTab() &&
+           !model->WillContextMenuPin(model->GetActiveTab()->GetHandle());
++      // Crescent: on a live row of a Live Folder Pin Tab is Keep as Pin, and
++      // says so (crescent/live_row_policy.h). The title is set each time, so it
++      // turns back on other tabs.
++      if (crescent::IsLiveRow(model->GetActiveTab())) {
++        result->new_toggle_state = false;
++        result->new_title.emplace(u"Keep as Pin");
++      } else {
++        result->new_title.emplace(l10n_util::GetStringUTF16(IDS_PIN_TAB_MAC));
++      }
+       break;
+     }
+     case IDC_WINDOW_GROUP_TAB: {
+@@ -667,7 +701,28 @@ bool BrowserNativeWidgetMac::ExecuteCommand(
      int32_t command,
      ui::mojom::WindowOpenDisposition window_open_disposition,
      bool is_before_first_responder) {

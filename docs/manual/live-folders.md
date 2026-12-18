@@ -85,9 +85,9 @@ The pages a program lists are **live rows**. They are the program's, not your pi
 * Each has a small dot before its icon. Until you open it, it looks like a pin that is not loaded; open, it looks like an open pin.
 * Right-click one for its menu. It has three items:
   * **Open**: what a click does.
-  * **Keep as Pin**: the row becomes your pin, at the end of your pins in the folder. It is then like any pin of yours: you can rename, snooze and move it, and it syncs to your phone and other computers. The program never adds that address to this folder again while it keeps listing it, also after you remove the pin.
+  * **Keep as Pin**: the row becomes your pin, at the end of your pins in the folder. It is then like any pin of yours: you can rename, snooze and move it, and it syncs to your phone and other computers. The program never adds that address to this folder again while it keeps listing it, also after you remove the pin. If another window has the page open, it stays there as an ordinary tab, and that window shows your new pin too.
   * **Remove**: the row goes and its page closes, in every window. It stays away while the program lists the address. Nothing goes to the Archive.
-* **Cmd+D** on the page of a live row is **Keep as Pin**.
+* **Cmd+D** on the page of a live row is **Keep as Pin**. So is **Pin Tab** in the menu bar's **Tab** menu, which reads **Keep as Pin** then. If you have several tabs selected, the ones that are not pinned are pinned too.
 * **Cmd+W** and the row's **−** close the page and keep the row, as for a pin. The **×** on a row that is not loaded is **Remove**.
 * A live row has no Rename, emoji, Snooze, Move To, Archive or Favorite, and it cannot be joined into a split view. ⌘-click and ⇧-click do not select it.
 * You can drag a live row out of its folder, to another folder, another Space, Today or the Favorites. It is then yours. A drag inside its own folder does nothing. A pin of yours that you drop among the live rows goes to the end of your pins.

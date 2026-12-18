@@ -2536,6 +2536,12 @@ void LiveRows() {
   CHECK(crescent::DropWithLiveRows(true, "live", "", false) == LiveRowDrop::kAsAnyPin);
   CHECK(crescent::DropWithLiveRows(true, "live", "other", false) == LiveRowDrop::kAsAnyPin);
   CHECK(crescent::DropWithLiveRows(true, "live", "other", true) == LiveRowDrop::kEndOfOwnPins);
+  // Cmd+D with a live row in front of a selection: the command goes on only when a selected tab is left to pin.
+  CHECK(!crescent::PinCommandGoesOn({true}));
+  CHECK(!crescent::PinCommandGoesOn({true, true}));
+  CHECK(crescent::PinCommandGoesOn({true, false}));
+  CHECK(crescent::PinCommandGoesOn({false, true}));
+  CHECK(!crescent::PinCommandGoesOn({}));
   std::cout << "LIVE_ROW_POLICY_PASS\n";
 }
 
@@ -4597,6 +4603,13 @@ void WindowPinsSync() {
   CHECK(PinReportReplaces(PinChangeKind::kLoad, true, PinChangeKind::kPin, true));
   CHECK(PinReportReplaces(PinChangeKind::kLoad, true, PinChangeKind::kLoad, true));
   CHECK(!PinReportReplaces(PinChangeKind::kPin, true, PinChangeKind::kLoad, true));
+  // An identity that is gone stays gone: nothing takes that report's place, and it takes the place of any other.
+  for (const PinChangeKind later : {PinChangeKind::kEdit, PinChangeKind::kPin, PinChangeKind::kLoad, PinChangeKind::kPinnedHere, PinChangeKind::kGone}) {
+    CHECK(!PinReportReplaces(PinChangeKind::kGone, false, later, true));
+    CHECK(!PinReportReplaces(PinChangeKind::kGone, false, later, false));
+    CHECK(PinReportReplaces(later, true, PinChangeKind::kGone, false) || later == PinChangeKind::kGone);
+    CHECK(PinReportReplaces(later, false, PinChangeKind::kGone, false) || later == PinChangeKind::kGone);
+  }
 
   // The window a new one copies: the first with the most pins, none when nobody has any.
   CHECK_EQ(crescent::TemplateWindow({}), -1);

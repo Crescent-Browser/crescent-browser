@@ -281,7 +281,8 @@ bool IsLiveRow(tabs::TabInterface* tab);
 bool KeepLiveRowAsPin(tabs::TabInterface* tab);
 // Remove: the row's tab closes in every window, with no Archive entry, and the item stays away while the program lists it. False when the tab is no live row.
 bool RemoveLiveRow(tabs::TabInterface* tab);
-// Cmd+D: true when the page in front is a live row's, which it then keeps as a pin (the Pin command does nothing else with it).
+// Pin Tab (Cmd+D, the menu bar): when the page in front is a live row's, keeps it as a pin. True when the command is then done; false when the page is no live row's,
+// or when the selection holds tabs that are not pinned yet, which the command goes on to pin (crescent/live_row_policy.h PinCommandGoesOn).
 bool KeepActiveLiveRowAsPin(BrowserWindowInterface* browser);
 // Whether `command` does nothing on this pin because it is a live row (LiveRowCommand).
 bool LiveRowRefuses(tabs::TabInterface* tab, PinCommand command);

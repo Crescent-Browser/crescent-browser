@@ -17,6 +17,7 @@
 #include "components/prefs/pref_service.h"
 #include "crescent/folder_registry.h"
 #include "crescent/live_folder_file_entries.h"
+#include "crescent/window_pins_policy.h"
 #include "crescent/workspace_registry.h"
 #include "url/gurl.h"
 
@@ -43,6 +44,23 @@ bool IsPinIn(const LiveTab& tab, const std::string& folder_id) { return tab.pinn
 bool IsLiveRowIn(const base::DictValue& folders, const std::string& folder_id, const std::string& identity) {
   const std::vector<std::string> rows = LiveRowsOfFolder(folders, folder_id);
   return std::ranges::find(rows, identity) != rows.end();
+}
+
+// Closes or unpins the window's pinned copies of `identity`, which names no pin any more, by the pin-sync pass's own rules (PlanPinSync): an unloaded copy closes,
+// a page that is open stays as an ordinary tab, and so does a copy that is the window's only tab.
+void LetGoOfCopies(LiveFolderWindow& window, const std::string& identity) {
+  const std::vector<LiveTab> tabs = window.Tabs();
+  WindowHolds holds;
+  std::vector<size_t> at;  // where each held copy is in `tabs`
+  for (size_t i = 0; i < tabs.size(); ++i) {
+    if (!tabs[i].pinned || tabs[i].identity != identity) continue;
+    holds.held.push_back({PinFacts(), tabs[i].unloaded});
+    at.push_back(i);
+  }
+  holds.has_other_tabs = tabs.size() > at.size();
+  PinFacts gone;
+  gone.identity = identity;
+  for (const PinSyncStep& step : PlanPinSync(gone, {holds})) window.LetGoOfCopy(at[step.held], step.action == PinSyncAction::kUnpin);
 }
 
 std::set<std::string> IdentitiesIn(LiveFolderWindow& window) {
@@ -147,6 +165,9 @@ bool LiveFolderEngine::KeepAsPin(LiveFolderProfile& profile, LiveFolderWindow& w
   base::DictValue folders = prefs->GetDict(kSidebarFoldersPref).Clone();
   if (CloseLiveItem(folders, identity)) prefs->SetDict(kSidebarFoldersPref, std::move(folders));
   profile.DropPin(identity);
+  // Now, not at the next pass: until then another window's copy would be a pin under a closed identity, drawn and synced as the person's own.
+  for (const auto& each : profile.Windows()) LetGoOfCopies(*each, identity);
+  Publish(profile);  // one item fewer
   RedrawAll(profile);
   return true;
 }
@@ -161,10 +182,15 @@ bool LiveFolderEngine::RemoveRow(LiveFolderProfile& profile, const std::string& 
   profile.ForgetPin(identity);
   for (const auto& window : profile.Windows()) {
     const std::vector<LiveTab> tabs = window->Tabs();
+    std::vector<size_t> closing;
     for (size_t i = 0; i < tabs.size(); ++i) {
-      if (IsPinIn(tabs[i], folder_id) && tabs[i].identity == identity) window->ClosePin(i);
+      if (IsPinIn(tabs[i], folder_id) && tabs[i].identity == identity) closing.push_back(i);
     }
+    if (closing.empty()) continue;
+    window->MakeRoomFor(closing);  // only here: a Remove that does nothing opens nothing
+    for (size_t i : closing) window->ClosePin(i);
   }
+  Publish(profile);
   RedrawAll(profile);
   return true;
 }

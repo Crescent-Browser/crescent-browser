@@ -78,8 +78,13 @@ tabs::TabInterface* LoadedTwinElsewhere(BrowserWindowInterface* window, tabs::Ta
 void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind);
 
 // `identity` is no pin of the Profile any more, and no page to report it by is left (the tab that held it has another identity now: Keep as Pin on a live row). The
-// next pass treats it as an unpin: the Profile stops keeping it, its unloaded copies close and open ones stay as ordinary tabs.
+// next pass treats it as an unpin: the Profile stops keeping it, its unloaded copies close and open ones stay as ordinary tabs. No later report of the identity
+// takes this one's place while it waits, so a copy that turns up in the meantime (a window still being restored) cannot bring it back.
 void NotifyPinGone(Profile* profile, const std::string& identity);
+
+// Does now to one window's copy of such a pin what the pass would do later: without `keep_page` it closes (a copy that has not loaded), with it the page stays as an
+// ordinary tab under an identity of its own (window_pins_policy.h PlanPinSync says which). For a caller that must not leave the copy pinned until the pass.
+void LetGoOfPinCopy(content::WebContents* contents, bool keep_page);
 
 // Does now what a pin change leaves for a moment later: the pass over the changes NotifyPinChanged reported (the other windows brought in step, the Profile's kept pins
 // updated) and the reading of the kept pins' order. For a caller that changed pins and reads RetainedProfilePins in the same task (phone sync's apply).
