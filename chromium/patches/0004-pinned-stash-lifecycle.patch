@@ -42,7 +42,7 @@ index 4765f10..9174c09 100644
  </dict>
  </plist>
 diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
-index fb791c67e0..0cf3048b9f 100644
+index 91ce212631..0acb38854c 100644
 --- a/chrome/app/generated_resources.grd
 +++ b/chrome/app/generated_resources.grd
 @@ -5968,7 +5968,7 @@ Keep your key file in a safe place. You will need it to create new versions of y
@@ -127,7 +127,7 @@ index fb791c67e0..0cf3048b9f 100644
        </if>
        <if expr="not is_macosx">
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index 58b7213..70f8677 100644
+index b9794d979a..cf232f87fe 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
 @@ -1599,6 +1599,12 @@
@@ -8428,6 +8428,19 @@ index 08807f084b..fcb6c4fb4b 100644
    void RequestBitmapForContextNodeWithBoundsHint(
        RequestBitmapForContextNodeWithBoundsHintCallback callback) override;
    void RequestBoundsHintForAllImages(
+diff --git a/chrome/test/data/webui/chrome_urls/app_test.ts b/chrome/test/data/webui/chrome_urls/app_test.ts
+index c005f3a0ff..44113ebd3a 100644
+--- a/chrome/test/data/webui/chrome_urls/app_test.ts
++++ b/chrome/test/data/webui/chrome_urls/app_test.ts
+@@ -66,7 +66,7 @@ suite('ChromeUrlsAppTest', function() {
+     const headings = app.shadowRoot.querySelectorAll('h2');
+     const expectedLength = internalsSection ? 3 : 2;
+     assertEquals(expectedLength, headings.length);
+-    assertEquals('List of Chrome URLs', headings[0]!.textContent);
++    assertEquals('List of Crescent URLs', headings[0]!.textContent);
+     assertEquals(
+         'Command URLs for Debug', headings[expectedLength - 1]!.textContent);
+     if (internalsSection) {
 diff --git a/components/bookmarks/browser/bookmark_model.cc b/components/bookmarks/browser/bookmark_model.cc
 index e1e25ba222..99f5f3d411 100644
 --- a/components/bookmarks/browser/bookmark_model.cc
@@ -8497,6 +8510,20 @@ index 6e791d2ecf..77aae4803a 100644
    // ImportantFileWriter::BackgroundDataSerializer implementation.
    base::ImportantFileWriter::BackgroundDataProducerCallback
    GetSerializedDataProducerForBackgroundSequence() override;
+diff --git a/components/policy/core/browser/policy_conversions.h b/components/policy/core/browser/policy_conversions.h
+index 7a9c25b6a8..682c0dc454 100644
+--- a/components/policy/core/browser/policy_conversions.h
++++ b/components/policy/core/browser/policy_conversions.h
+@@ -48,7 +48,8 @@ inline constexpr char kNameKey[] = "name";
+ inline constexpr char kPoliciesKey[] = "policies";
+ inline constexpr char kPolicyNamesKey[] = "policyNames";
+ inline constexpr char kChromePoliciesId[] = "chrome";
+-inline constexpr char kChromePoliciesName[] = "Chrome Policies";
++// Crescent: the browser's own policies are named for it (chrome://policy shows the name).
++inline constexpr char kChromePoliciesName[] = "Crescent Policies";
+ inline constexpr char kExtensionInstallPoliciesId[] = "extensionInstall";
+ inline constexpr char kExtensionInstallPoliciesName[] =
+     "Extension Install Policies";
 diff --git a/components/renderer_context_menu/render_view_context_menu_base.cc b/components/renderer_context_menu/render_view_context_menu_base.cc
 index 301077b413..017b0e4fda 100644
 --- a/components/renderer_context_menu/render_view_context_menu_base.cc
@@ -9994,3 +10021,43 @@ index d7790736c6..70f6e141f3 100644
        !IsOnDeviceSpeechRecognitionSupported()) {
      return media::mojom::AvailabilityStatus::kUnavailable;
    }
+diff --git a/components/webui/chrome_urls/resources/app.html.ts b/components/webui/chrome_urls/resources/app.html.ts
+index 984553e281..b57e433d9c 100644
+--- a/components/webui/chrome_urls/resources/app.html.ts
++++ b/components/webui/chrome_urls/resources/app.html.ts
+@@ -8,7 +8,7 @@ import type {ChromeUrlsAppElement} from './app.js';
+ 
+ export function getHtml(this: ChromeUrlsAppElement) {
+   return html`
+-<h2>List of Chrome URLs</h2>
++<h2>List of Crescent URLs</h2>
+ <ul>
+   ${this.webuiUrlInfos_.map(info => html`
+     ${this.isChromeUrlsUrl_(info) ? html`
+diff --git a/components/webui/chrome_urls/resources/chrome_urls.html b/components/webui/chrome_urls/resources/chrome_urls.html
+index 09beee59cb..5303012b34 100644
+--- a/components/webui/chrome_urls/resources/chrome_urls.html
++++ b/components/webui/chrome_urls/resources/chrome_urls.html
+@@ -11,7 +11,7 @@
+   <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1, maximum-scale=1">
+   <link rel="stylesheet" href="chrome://resources/css/text_defaults.css">
+ </if>
+-    <title>Chrome URLs</title>
++    <title>Crescent URLs</title>
+ <if expr="is_ios">
+     <script type="module" src="chrome://resources/js/ios/mojo_api.js"></script>
+ </if>
+diff --git a/components/webui/flags/resources/app.html.ts b/components/webui/flags/resources/app.html.ts
+index 9e16b140a9..c5b778b84a 100644
+--- a/components/webui/flags/resources/app.html.ts
++++ b/components/webui/flags/resources/app.html.ts
+@@ -89,7 +89,8 @@ export function getHtml(this: AppElement) {
+       </p>
+ </if>
+     </div>
+-    <p id="promos" ?hidden="${!this.shouldShowPromos_()}">
++    <!-- Crescent: no promotion of Google Chrome's beta and dev channels. -->
++    <p id="promos" hidden>
+       <!-- Those strings are not localized because they only
+       appear in chrome://flags, which is not localized. -->
+       <span id="channel-promo-beta"

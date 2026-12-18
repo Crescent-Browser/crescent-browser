@@ -14,7 +14,9 @@ backs off on 429).
 
 DIR/merged/<path> holds each result, with `<<<<<<< crescent-patched` conflict markers where both sides changed the same
 lines. DIR/report.json says, per file, which patch owns it and what happened: clean, conflicted (with line ranges),
-deleted upstream (the edit has to be ported to wherever the code went), both added, binary changed on both sides.
+deleted upstream (the edit has to be ported to wherever the code went), both added, binary changed on both sides. A string
+file made by rule (tools/generate_product_strings.py) is made again from the new upstream (regenerated); where a later patch
+also edits it, that patch's edits are merged onto the rule's new result (regenerated-merged, or conflict).
 It also lists the upstream headers Crescent's own code includes that changed (what may stop compiling) and the version
 constants of the profile databases (cookies, history, logins, web data) that changed, because a profile written by the old
 build has to open in the new one.
@@ -67,7 +69,7 @@ REF_PATTERN = re.compile(r'[0-9A-Za-z][0-9A-Za-z._/-]*')
 
 # Statuses that need no work, and those that do.
 OK = ('unchanged', 'upstream-deleted', 'added', 'added-same', 'deleted', 'deleted-both', 'upstream-unchanged', 'converged', 'clean',
-      'regenerated')
+      'regenerated', 'regenerated-merged')
 MANUAL = ('deleted-upstream', 'conflict-binary', 'conflict-deleted', 'conflict-added', 'generator-mismatch')
 CONFLICT = ('conflict',) + MANUAL
 
@@ -265,14 +267,24 @@ def classify(base, patched, new, tag):
     return ('clean' if conflicts == 0 else 'conflict'), merged, conflicts
 
 
-def classify_generated(base, patched, new, generate):
+def classify_generated(base, patched, new, generate, tag):
     """(status, merged bytes or None, conflicts) for a file made by rule. The rule must reproduce our current version
-    from the base exactly, or it cannot be trusted to carry the change to the new upstream."""
-    if base is None or patched is None or generate(base.decode()).encode() != patched:
+    from the base exactly, or it cannot be trusted to carry the change to the new upstream. A later patch may also edit
+    the file, stacked on the rule's result (tools/export-chromium-patches.py): then our version must be one the rule
+    leaves as it is, and that patch's edits are merged onto the rule's result for the new upstream (`regenerated-merged`,
+    or `conflict`). The rule's own edits are on both sides of that merge, so they never conflict."""
+    if base is None or patched is None:
+        return 'generator-mismatch', None, 1
+    ours, rule_base = patched.decode(), generate(base.decode())
+    if ours != rule_base and generate(ours) != ours:
         return 'generator-mismatch', None, 1
     if new is None:
         return 'deleted-upstream', None, 1
-    return 'regenerated', generate(new.decode()).encode(), 0
+    rule_new = generate(new.decode()).encode()
+    if ours == rule_base:
+        return 'regenerated', rule_new, 0
+    merged, conflicts = merge_text(patched, rule_base.encode(), rule_new, tag)
+    return ('regenerated-merged' if conflicts == 0 else 'conflict'), merged, conflicts
 
 
 def owners(patches):
@@ -329,11 +341,13 @@ def run_merge(source, patches, base_rev, read_new, tag, work, overlay_paths=(), 
     for path in sorted(patched):
         base, new = read_base(path), read_new(path)
         if path in generators:
-            status, merged, conflicts = classify_generated(base, patched[path], new, generators[path])
+            status, merged, conflicts = classify_generated(base, patched[path], new, generators[path], tag)
         else:
             status, merged, conflicts = classify(base, patched[path], new, tag)
         entry = {'path': path, 'patch': owner.get(path, ['?'])[0], 'patches': owner.get(path, ['?']), 'status': status,
                  'conflicts': conflicts, 'upstreamChanged': new != base}
+        if path in generators and status in ('regenerated-merged', 'conflict'):
+            entry['onRule'] = True  # merged onto the rule's results: `verify` compares against those, not upstream's
         if status == 'conflict':
             entry['regions'] = conflict_ranges(merged, tag)
         entries.append(entry)
@@ -341,7 +355,8 @@ def run_merge(source, patches, base_rev, read_new, tag, work, overlay_paths=(), 
             target = work / 'merged' / path
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(merged)
-        if patched[path] is not None and status in ('conflict', 'clean', 'regenerated', 'deleted-upstream', 'conflict-binary'):
+        if patched[path] is not None and status in ('conflict', 'clean', 'regenerated', 'regenerated-merged', 'deleted-upstream',
+                                                   'conflict-binary'):
             ours = work / 'ours' / path
             ours.parent.mkdir(parents=True, exist_ok=True)
             ours.write_bytes(patched[path])
@@ -466,7 +481,7 @@ NOTHING_TO_CHECK = ('regenerated', 'deleted', 'deleted-both', 'upstream-deleted'
                     'upstream-unchanged', 'converged')
 
 
-def verify(work, source, base_rev, read_new, skipped=None):
+def verify(work, source, base_rev, read_new, skipped=None, generators=None):
     """[{path, patch, status, markers, lost: [...], resurrected: [...]}] for the merged files of `work`, from report.json.
     A file the metric cannot check (ported by hand because upstream deleted it, binary, or a work folder made before `ours/`
     was kept) is not in the list; when `skipped` is a list, a (path, patch, status, reason) tuple is appended for each."""
@@ -490,6 +505,12 @@ def verify(work, source, base_rev, read_new, skipped=None):
         if base is None or theirs is None or is_binary(resolved):
             skip('binary, or missing from a revision')
             continue
+        if entry.get('onRule'):  # a later patch's edits, merged onto the rule's results: the rule's own edits are no loss
+            generate = (GENERATORS if generators is None else generators).get(entry['path'])
+            if generate is None:
+                skip('made by a rule this tool no longer has')
+                continue
+            base, theirs = generate(base.decode()).encode(), generate(theirs.decode()).encode()
         patched_path = work / 'ours' / entry['path']
         patched = patched_path.read_bytes() if patched_path.is_file() else None
         if patched is None:
