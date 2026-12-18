@@ -91,7 +91,7 @@ test('a pin row has the sidebar\'s own button; a row is styled by the sidebar\'s
   assert.match(rowList, /PinRowButtonDrawn\(button_, \/\*activated=\*\/false, hot, \/\*collapsed=\*\/false\)/);
   assert.match(rowList, /gfx::Size\(0, list_->RowHeight\(\)\)/);
   assert.match(rowList, /BuildRowGeometry\(heights, row_gap_\)/, 'the list is as tall as the rows are, by the sidebar\'s metrics (the divider has its own height)');
-  assert.match(rowList, /heights\.push_back\(rows_\[index\]\.kind == SpaceOutlineRow::Kind::kDivider \? kDividerHeight : row_height_\)/);
+  assert.match(rowList, /heights\.push_back\(rows_\[index\]\.kind == SpaceOutlineRow::Kind::kDivider \|\| rows_\[index\]\.kind == SpaceOutlineRow::Kind::kSnoozeHeader \? kDividerHeight : row_height_\)/);
   assert.match(rowList, /row_height_ = SidebarRowHeight\(\);/);
   assert.match(rowList, /SplitRowHoverAlpha\(tokens\.increase_contrast\)/);
 });
