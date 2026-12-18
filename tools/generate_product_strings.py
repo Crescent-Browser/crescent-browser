@@ -66,7 +66,7 @@ FILES = ('chrome/app/chromium_strings.grd', 'chrome/app/settings_chromium_string
          'components/privacy_sandbox_strings.grd', 'components/reset_password_strings.grdp',
          'components/search_engine_choice_strings.grdp', 'components/send_tab_to_self_strings.grdp',
          'components/smart_tab_sharing.grdp', 'components/ssl_errors_strings.grdp',
-         'extensions/strings/extensions_strings.grd')
+         'extensions/strings/extensions_chromium_strings.grdp', 'extensions/strings/extensions_strings.grd')
 KEEP_MESSAGES = frozenset({'IDS_CHROMIUM_SHORCUT_DESCRIPTION'})
 REWORDED = {
     # Safe Browsing's download checks are not built in: nobody turned them off.

@@ -7142,6 +7142,42 @@ index b071895a60..65e617c59b 100644
        </message>
      </if>
    </if>
+diff --git a/extensions/strings/extensions_chromium_strings.grdp b/extensions/strings/extensions_chromium_strings.grdp
+index 49d980c638..c9f8673964 100644
+--- a/extensions/strings/extensions_chromium_strings.grdp
++++ b/extensions/strings/extensions_chromium_strings.grdp
+@@ -2,26 +2,26 @@
+ <!-- Extensions-specific Chromium strings (included from extensions_strings.grd). -->
+ <grit-part>
+   <message name="IDS_EXTENSION_EXTERNAL_INSTALL_PROMPT_TITLE_APP" desc="Titlebar of the prompt window for an externally installed app">
+-    Another program on your computer added an app that may change the way Chromium works.
++    Another program on your computer added an app that may change the way Crescent works.
+ 
+ <ph name="EXTENSION_NAME">$1<ex>Babylon Toolbar</ex></ph>
+   </message>
+   <message name="IDS_EXTENSION_EXTERNAL_INSTALL_PROMPT_TITLE_EXTENSION" desc="Titlebar of the prompt window for an externally installed extension">
+-    Another program on your computer added an extension that may change the way Chromium works.
++    Another program on your computer added an extension that may change the way Crescent works.
+ 
+ <ph name="EXTENSION_NAME">$1<ex>Babylon Toolbar</ex></ph>
+   </message>
+   <message name="IDS_EXTENSION_EXTERNAL_INSTALL_PROMPT_TITLE_THEME" desc="Titlebar of the prompt window for an externally installed theme">
+-    Another program on your computer added a theme that may change the way Chromium works.
++    Another program on your computer added a theme that may change the way Crescent works.
+ 
+ <ph name="EXTENSION_NAME">$1<ex>Babylon Toolbar</ex></ph>
+   </message>
+   <message name="IDS_EXTENSION_EXTERNAL_INITIAL_INSTALL_PROMPT_TITLE_EXTENSION" desc="">
+-    <ph name="PARTNER_NAME">$1<ex>Google</ex></ph> has added an extension that may change the way Chromium works.
++    <ph name="PARTNER_NAME">$1<ex>Google</ex></ph> has added an extension that may change the way Crescent works.
+ 
+ <ph name="EXTENSION_NAME">$2<ex>Babylon Toolbar</ex></ph>
+   </message>
+   <message name="IDS_EXTENSION_EXTERNAL_INSTALL_PROMPT_ABORT_BUTTON" desc="Button on the external install prompt to remove an extension installed by a third party.">
+-    Remove from Chromium
++    Remove from Crescent
+   </message>
+ </grit-part>
 diff --git a/extensions/strings/extensions_strings.grd b/extensions/strings/extensions_strings.grd
 index f9b2679ff7..9aa5e08dbe 100644
 --- a/extensions/strings/extensions_strings.grd
