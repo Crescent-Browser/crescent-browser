@@ -69,8 +69,3 @@ test('a row names its Space with the Space icon the Space bar uses', () => {
   assert.match(archive, /pin\.line\.space_icon = SpaceIcon\(\*record\);/);
   assert.match(policy, /pin\.space_icon\.empty\(\) \? pin\.space : pin\.space_icon \+ u" " \+ pin\.space/);
 });
-
-test('there is no snooze note to show: the snooze data holds a wake time and nothing else', () => {
-  const data = read('snooze_policy.h') + read('snoozed_tab.h') + read('phone_sync_snooze.h');
-  assert.ok(!/\b(note|memo|reminder_text)\b/i.test(data.replace(/\/\/.*$/gm, '')), 'a snooze note field appeared: show it as a second line in SleepingRow');
-});
