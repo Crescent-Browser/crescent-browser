@@ -18,7 +18,9 @@
 
 namespace crescent {
 
-enum class OutlineKind { kFolder, kPin, kPending };
+// A card's list has the Space's pinned rows (folders, pins, imported pins not made yet), then, when its Profile has a window, the divider (Arc's "↓ Clear" line) and the Space's
+// Today tabs under it.
+enum class OutlineKind { kFolder, kPin, kPending, kToday, kDivider };
 
 // What a row says and paints. Two rows with the same key and equal data need nothing done to them.
 struct OutlineRowData {
@@ -29,6 +31,7 @@ struct OutlineRowData {
   std::string address;      // the page's address (what its icon is looked up by)
   bool has_icon = false;    // the page has an icon of its own yet
   int64_t handle = 0;       // the tab's handle (0 for a folder or a pin not made yet)
+  int count = 0;            // the divider's: how many Today rows are under it (Clear shows while there are some)
   friend bool operator==(const OutlineRowData&, const OutlineRowData&) = default;
 };
 
@@ -41,14 +44,18 @@ struct OutlineEntry {
   friend bool operator==(const OutlineEntry&, const OutlineEntry&) = default;
 };
 
-// The key of every row: "f:<id>#0" for a folder, "p:<id>#<n>" for a pin and "n:<id>#<n>" for a pending one, where n counts the
+// The key of every row: "f:<id>#0" for a folder, "p:<id>#<n>" for a pin, "n:<id>#<n>" for a pending one, "t:<id>#<n>" for a Today tab and "d:<id>#0" for the divider, where n counts the
 // rows of the same kind and id before it (two pins of one address keep apart; a key does not change with the title or the place).
 inline std::vector<std::string> OutlineKeys(const std::vector<OutlineEntry>& rows) {
   std::vector<std::string> keys;
   keys.reserve(rows.size());
   std::map<std::string, size_t> seen;
   for (const OutlineEntry& row : rows) {
-    const char* tag = row.kind == OutlineKind::kFolder ? "f:" : row.kind == OutlineKind::kPin ? "p:" : "n:";
+    const char* tag = row.kind == OutlineKind::kFolder  ? "f:"
+                      : row.kind == OutlineKind::kPin   ? "p:"
+                      : row.kind == OutlineKind::kToday ? "t:"
+                      : row.kind == OutlineKind::kDivider ? "d:"
+                                                        : "n:";
     const std::string base = std::string(tag) + row.id;
     keys.push_back(base + "#" + std::to_string(seen[base]++));
   }

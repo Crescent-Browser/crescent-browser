@@ -566,3 +566,20 @@ Where the code differs from the text above (the code is right):
 ### Not in this change
 - The Library's Spaces page still has no join (it never had); a later change can add it with the same rule.
 - Dragging a page out of a split view, or reordering pages inside one, is not a join (`CanDragJoinRows` refuses split pages) and stays as it is.
+
+## 17. A Space's Today on its card of the Spaces page (2026-12-18)
+
+Owner request: each card looks like Arc's: under the pinned rows the line with "↓ Clear" at its right end, then the Space's Today tabs as rows.
+
+- **One list, one scroll.** The card's `SidebarRowList` holds the pinned rows (`SpaceOutline`), then a divider row and a row for each of the Space's unpinned tabs in the window's strip (`SpaceTodayOutline`, a split view as one row, the Space's hidden Start Page not at all). The footer stays. The divider is 24 px tall (`kDividerHeight`), so the list's geometry is no longer uniform (`BuildRowGeometry`).
+- **Which window.** The card's target window (the one its pins are read from: the Profile's most recently active normal window). A card whose Profile has no window shows no Today and no divider: its tabs are in windows. Today tabs of the Profile's other windows are not listed.
+- **Divider and Clear.** The line is drawn by the row itself; "↓ Clear" shows at its end while the pointer or the keyboard is on the line and Today has rows, and the line stops short of it. Clear is the sidebar's: the Space the window shows runs `kClearTodayCommand`; any other Space is cleared by `ClearSpaceToday` with the same `ClearTodayTabs` routine and the same close (`CLOSE_USER_GESTURE | CLOSE_CREATE_HISTORICAL_TAB`, so the tabs are in the Archive and Reopen Closed Tab brings them back), without the blank tab the window keeps for the Space it shows.
+- **Row.** Icon and title; "x" while the pointer is on it closes the page into the Archive (`CloseTodayRow`; a split view as one); a click shows the Space and the tab, as a pin's does.
+- **Drags** (the page's `DragRow`/`LiftRow`/`FollowRow`/`ReleaseRow`, one line and nothing moves until the drop): `ResolveRowTarget` picks the section (`CardZoneAt`: the divider's upper half is the end of the pinned rows, its lower half the top of Today), then the pinned rows by `ResolveRowDrop` and Today by `InsertionSlotAt`/`InsertionLineFor` over the rows that stay, sorted by bounds (`RowOrderByTop`). The moves (`CardMoveFor`):
+  - within Today, a pin to Today, Today to another Space's Today: `MoveTabToTodayAt` (a pin leaves its folder and the pins; another Space is `SetTabSpace` as Move to Space does; the tab lands beside its new neighbours as the sidebar's Today drop puts it);
+  - Today to the pinned rows of any Space of the Profile: `PinTodayTabAt` (pin, then `PlaceRowInSpace`);
+  - the pinned rows within and across Spaces: unchanged (`PlaceSpaceRow`, `MovePinToSpaceAt`, `MoveFolderToSpaceAt`);
+  - another Profile, any of the four combinations: `MoveRowToOtherProfile`, which now also takes a Today tab (made again in the other Profile's window from its address and title, as a Space's move carries Today pages: web pages only) and a place in the other Profile's Today (`TodayPlace`); the same safeguards: the other Profile's session is written, every page must have arrived, and only then is the old tab closed, without an Archive record.
+  - Refused with a reason on the dragged copy: a folder to Today, a tab in a tab group, a split view to another Space or between Today and the pins, a snapshot to another Profile, a Profile with no window.
+- **Refresh.** `SpacesTabFeed` tells the page when unpinned tabs of a strip came, went, moved or were replaced, or a tab was pinned or unpinned (`TodayChanged`). Each tab strip has its own epoch in the card's inputs stamp, so only the cards of that window are rebuilt; a title or icon change is a `kRowState` change and only repaints rows (`RefreshFacts`); a page loading changes nothing.
+- Not done: Today tabs of the Profile's other windows; multi-selection on the page; a drop of a Today tab on a folder row of another Profile's card carries only a web page.

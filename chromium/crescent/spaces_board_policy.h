@@ -180,7 +180,10 @@ enum class BoardReach { kSameSpace, kOtherSpace, kOtherProfile };
 
 struct BoardDropFacts {
   bool folder = false;        // the dragged row is a folder (with what is in it)
-  bool split = false;         // a pinned split view's row
+  bool split = false;         // a split view's row (pinned, or in Today)
+  bool from_today = false;    // the dragged row is a Today tab
+  bool to_today = false;      // it would land in a Space's Today
+  bool grouped = false;       // the dragged tab is in a tab group
   bool holds_split = false;   // a folder with a split view inside it
   bool holds_snapshot = false;  // a saved page (snapshot) among the pages: a file in this Profile's own folder, which cannot go to another Profile
   BoardReach reach = BoardReach::kSameSpace;
@@ -193,7 +196,12 @@ struct BoardDropFacts {
 
 // Why a row cannot be dropped there: one short line the dragged copy shows (the sidebar's own words where it has them); empty when it can.
 inline std::u16string BoardDropRefusal(const BoardDropFacts& facts) {
+  if (facts.to_today && facts.folder) return u"A folder can't go to Today";
+  // A tab in a group keeps its group where it is (the sidebar's own line takes no tab of a group either).
+  if (facts.grouped) return u"A tab in a tab group can't be moved here yet";
   if (facts.split && facts.reach != BoardReach::kSameSpace) return u"Split views can't move to another Space yet";
+  // A split view is one row of the section it is in: it is reordered there, and neither pinned nor unpinned by a drop.
+  if (facts.split && facts.from_today != facts.to_today) return u"Split views stay in their section";
   if (facts.holds_split && facts.reach == BoardReach::kOtherProfile) return u"A folder with a split view can't move to another Profile yet";
   if (facts.holds_snapshot && facts.reach == BoardReach::kOtherProfile) return u"Saved pages (snapshots) can't move to another Profile yet";
   if (facts.target_unwritable) return u"That Space can't be changed right now";
