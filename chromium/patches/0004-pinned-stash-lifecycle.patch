@@ -127,15 +127,18 @@ index fb791c67e0..0cf3048b9f 100644
        </if>
        <if expr="not is_macosx">
 diff --git a/chrome/app/settings_strings.grdp b/chrome/app/settings_strings.grdp
-index 58b7213a06..8e7d47e72a 100644
+index 58b7213..70f8677 100644
 --- a/chrome/app/settings_strings.grdp
 +++ b/chrome/app/settings_strings.grdp
-@@ -1599,6 +1599,9 @@
+@@ -1599,6 +1599,12 @@
      <message name="IDS_SETTINGS_SAFEBROWSING_NONE" desc="Label for safe browsing no protection mode">
        No protection (not recommended)
      </message>
 +    <message name="IDS_SETTINGS_CRESCENT_SAFEBROWSING_UNAVAILABLE" desc="Crescent: shown instead of the Safe Browsing protection choices when the build has no threat-list service.">
-+      Safe Browsing isn't available in Crescent yet. It needs a list of dangerous sites that this build doesn't have, so Crescent doesn't check sites or downloads against one and sends nothing to a Safe Browsing service. Downloads of risky file types still show a warning.
++      Safe Browsing isn't available in this build of Crescent. It needs a list of dangerous sites that this build doesn't have, so Crescent doesn't check sites or downloads against one and sends nothing to a Safe Browsing service. Your computer may still check a downloaded file when you open it.
++    </message>
++    <message name="IDS_SETTINGS_CRESCENT_SAFEBROWSING_STANDARD_DESC_PROXY" desc="Crescent: description of Standard protection when the threat lists come from Crescent's own server.">
++      Protects against sites and downloads that are known to be dangerous. Crescent checks addresses against lists kept on your computer. When one might be on a list, Crescent asks its own server with part of a scrambled address. Google doesn't see your IP address, and Crescent doesn't keep it.
 +    </message>
      <message name="IDS_SETTINGS_SAFEBROWSING_NONE_DESC" desc="Description for safe browsing no protection mode">
        Does not protect you against dangerous websites, downloads, and extensions. Your Safe Browsing settings in other Google products won't be affected.
@@ -958,6 +961,79 @@ index c818b8b083..1223777645 100644
  };
  
  }  // namespace resource_coordinator
+diff --git a/chrome/browser/safe_browsing/download_protection/download_protection_delegate_desktop.cc b/chrome/browser/safe_browsing/download_protection/download_protection_delegate_desktop.cc
+index 39a3694..9b37261 100644
+--- a/chrome/browser/safe_browsing/download_protection/download_protection_delegate_desktop.cc
++++ b/chrome/browser/safe_browsing/download_protection/download_protection_delegate_desktop.cc
+@@ -16,6 +16,7 @@
+ #include "content/public/browser/browser_context.h"
+ #include "content/public/browser/download_item_utils.h"
+ #include "content/public/browser/file_system_access_write_item.h"
++#include "crescent/safe_browsing_availability.h"
+ #include "google_apis/google_api_keys.h"
+ #include "net/http/http_request_headers.h"
+ #include "services/network/public/cpp/resource_request.h"
+@@ -68,7 +69,11 @@ bool DownloadProtectionDelegateDesktop::ShouldCheckDownloadUrl(
+ 
+ bool DownloadProtectionDelegateDesktop::MayCheckClientDownload(
+     download::DownloadItem* item) const {
+-  if (!IsSafeBrowsingEnabledForDownloadProfile(item)) {
++  // Crescent: a download check sends the file's details to Google itself.
++  // With Crescent's proxy only the download's address is checked
++  // (ShouldCheckDownloadUrl), against the lists on this computer.
++  if (!crescent::GoogleSafeBrowsingServicesAvailable() ||
++      !IsSafeBrowsingEnabledForDownloadProfile(item)) {
+     return false;
+   }
+   return IsSupportedDownload(*item, item->GetTargetFilePath()) !=
+@@ -78,7 +83,9 @@ bool DownloadProtectionDelegateDesktop::MayCheckClientDownload(
+ bool DownloadProtectionDelegateDesktop::MayCheckFileSystemAccessWrite(
+     content::FileSystemAccessWriteItem* item) const {
+   Profile* profile = Profile::FromBrowserContext(item->browser_context);
+-  if (!profile || !IsSafeBrowsingEnabled(*profile->GetPrefs())) {
++  // Crescent: as MayCheckClientDownload.
++  if (!crescent::GoogleSafeBrowsingServicesAvailable() || !profile ||
++      !IsSafeBrowsingEnabled(*profile->GetPrefs())) {
+     return false;
+   }
+   DownloadCheckResultReason ignored_reason = REASON_MAX;
+@@ -90,6 +97,12 @@ bool DownloadProtectionDelegateDesktop::MayCheckFileSystemAccessWrite(
+ MayCheckDownloadResult DownloadProtectionDelegateDesktop::IsSupportedDownload(
+     download::DownloadItem& item,
+     const base::FilePath& target_path) const {
++  // Crescent: a file's content is checked only by Google's own services.
++  // Without them no check would come, so a download must not wait for one
++  // (marked as maybe dangerous until a scan that never starts).
++  if (!crescent::GoogleSafeBrowsingServicesAvailable()) {
++    return MayCheckDownloadResult::kMayNotCheckDownload;
++  }
+   // TODO(nparker): Remove the CRX check here once can support
+   // UNKNOWN types properly.  http://crbug.com/41236548
+   if (download_type_util::GetDownloadType(target_path) ==
+diff --git a/chrome/browser/safe_browsing/password_protection/chrome_password_protection_service.cc b/chrome/browser/safe_browsing/password_protection/chrome_password_protection_service.cc
+index c08534d..cc2dc36 100644
+--- a/chrome/browser/safe_browsing/password_protection/chrome_password_protection_service.cc
++++ b/chrome/browser/safe_browsing/password_protection/chrome_password_protection_service.cc
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/safe_browsing/password_protection/chrome_password_protection_service.h"
+ 
++#include "crescent/safe_browsing_availability.h"
++
+ #include <algorithm>
+ #include <memory>
+ #include <string>
+@@ -1728,7 +1730,9 @@ bool ChromePasswordProtectionService::IsInPasswordAlertMode(
+ bool ChromePasswordProtectionService::IsPingingEnabled(
+     LoginReputationClientRequest::TriggerType trigger_type,
+     ReusedPasswordAccountType password_type) {
+-  if (!IsSafeBrowsingEnabled()) {
++  // Crescent: these pings go to Google itself.
++  if (!crescent::GoogleSafeBrowsingServicesAvailable() ||
++      !IsSafeBrowsingEnabled()) {
+     return false;
+   }
+   bool extended_reporting_enabled = IsExtendedReporting();
 diff --git a/chrome/browser/sessions/BUILD.gn b/chrome/browser/sessions/BUILD.gn
 index 8f8cd00697..07e2d7d139 100644
 --- a/chrome/browser/sessions/BUILD.gn

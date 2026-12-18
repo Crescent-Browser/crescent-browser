@@ -12,6 +12,7 @@
 // - ask the proxy to confirm only prefixes that matched, and nothing else of Google's: every other host resolves to nothing, and the
 //   browser's own requests are recorded in a NetLog that must name no Safe Browsing host of Google's.
 import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {mkdir, mkdtemp, readdir, readFile, rm, writeFile} from 'node:fs/promises';
 import {createServer} from 'node:http';
@@ -113,7 +114,7 @@ await writeFile(join(data, 'Default', 'Preferences'), JSON.stringify({
 // browser itself with the same fixture switches minus that one.
 const browser = launchTestBrowser(app, data, null, 'Default', [
   onlyLocalHosts(['MAP *.crescent-test 127.0.0.1']),
-  `--crescent-safe-browsing-proxy=${proxyPrefix}`, '--sb-fast-initial-lists-update',
+  `--crescent-safe-browsing-proxy=${proxyPrefix}`, '--safebrowsing-fast-initial-lists-update',
   `--log-net-log=${netlog}`, '--net-log-capture-mode=Default',
 ], ['about:blank'], process.env, {backgroundNetworking: true});
 const report = {app, proxy: proxyPrefix};
@@ -127,9 +128,11 @@ async function open(url) {
 async function pageText(sessionId) {
   let last = '';
   for (let i = 0; i < 60; ++i) {
-    const {result} = await client.send('Runtime.evaluate', {expression: 'document.readyState + "|" + document.title + "|" + (document.body?.innerText ?? "").slice(0, 400)'}, sessionId).catch(() => ({result: {}}));
-    last = result.value ?? '';
-    if (last.startsWith('complete|')) return last;
+    // A new tab is a complete about:blank for a moment before its page arrives.
+    const {result} = await client.send('Runtime.evaluate', {expression: '[location.href === "about:blank", document.readyState + "|" + document.title + "|" + (document.body?.innerText ?? "").slice(0, 400)]', returnByValue: true}, sessionId).catch(() => ({result: {}}));
+    const [blank, text] = result.value ?? [true, ''];
+    last = text;
+    if (!blank && last.startsWith('complete|')) return last;
     await sleep(100);
   }
   return last;
@@ -140,13 +143,16 @@ async function download(name, host) {
   await client.send('Page.bringToFront', {}, sessionId);
   for (const type of ['mousePressed', 'mouseReleased'])
     await client.send('Input.dispatchMouseEvent', {type, x: 100, y: 70, button: 'left', clickCount: 1}, sessionId);
+  // Only files that appear after this click count: an earlier download's partial file is not this one's.
+  const before = new Set(await readdir(folder));
   let state = null;
   for (let i = 0; i < 80 && state === null; ++i) {
     await sleep(150);
-    const names = await readdir(folder);
+    const names = (await readdir(folder)).filter(n => !before.has(n));
     if (names.includes(name)) state = 'saved';
     else if (i > 30) state = names.some(n => n.endsWith('.crdownload')) ? 'held' : 'blocked';
   }
+  report.folder = {...report.folder, [name]: await readdir(folder)};
   await client.send('Target.closeTarget', {targetId}).catch(() => {});
   return state;
 }
@@ -159,7 +165,7 @@ try {
   assert.ok(devtools, 'the browser gave no debugging port');
   client = await connectCDP(`ws://127.0.0.1:${devtools[0]}${devtools[1]}`);
 
-  // The lists arrive within a minute with --sb-fast-initial-lists-update.
+  // The lists arrive within a minute with --safebrowsing-fast-initial-lists-update.
   for (let i = 0; i < 180 && !calls.diff.includes('SOCIAL_ENGINEERING'); ++i) await sleep(500);
   report.listsFetched = [...new Set(calls.diff)].sort();
   assert.deepEqual(report.listsFetched, ['MALWARE', 'SOCIAL_ENGINEERING', 'UNWANTED_SOFTWARE'], 'the browser fetched its lists from the proxy');
@@ -194,6 +200,11 @@ try {
 } finally {
   client?.close();
   await browser.stop();
+  // What the browser decided about each download (its danger type and state), for a failure's report.
+  try {
+    report.downloads = execFileSync('/usr/bin/sqlite3', ['-readonly', join(data, 'Default', 'History'),
+      "select tab_url, danger_type, state, interrupt_reason from downloads order by id"], {encoding: 'utf8'}).trim().split('\n');
+  } catch {}
   // Google's Safe Browsing hosts never appear in the browser's own requests.
   const log = await readFile(netlog, 'utf8').catch(() => '');
   report.googleSafeBrowsingInNetLog = ['safebrowsing.googleapis.com', 'sb-ssl.google.com', 'safebrowsing.google.com', 'ohttp-relay-safebrowsing']
