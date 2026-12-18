@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/live_folders.h"
 
+#include <algorithm>
 #include <map>
 #include <memory>
 #include <optional>
@@ -35,10 +36,12 @@
 #include "content/public/browser/web_contents.h"
 #include "crescent/browser_import.h"
 #include "crescent/folder_registry.h"
+#include "crescent/last_tab_navigation.h"
 #include "crescent/link_file_routes.h"
 #include "crescent/live_feed.h"
 #include "crescent/live_folder_engine.h"
 #include "crescent/live_folder_file_entries.h"
+#include "crescent/live_row_policy.h"
 #include "crescent/live_script_state.h"
 #include "crescent/script_runner.h"
 #include "crescent/space_menu.h"
@@ -157,6 +160,17 @@ class ChromeLiveWindow : public LiveFolderWindow {
     return true;
   }
 
+  std::string MakeOwnPin(size_t index) override {
+    content::WebContents* contents = Listed(index);
+    auto* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    if (!tab || !tab->IsPinned() || tab->GetBrowserWindowInterface() != window_.get()) return std::string();
+    RenewIdentity(contents);
+    PlaceAtEndOfOwnPins(tab);
+    // As a pin made where the tab is: every other window is given it.
+    NotifyPinChanged(contents, PinChangeKind::kPinnedHere);
+    return TabArchiveIdentity(contents);
+  }
+
   void Redraw() override {
     if (window_) RefreshSpaces(window_.get(), false);
   }
@@ -226,6 +240,10 @@ class ChromeLiveProfile : public LiveFolderProfile {
   }
 
   void ForgetPin(const std::string& identity) override { ForgetRetainedPin(profile_, identity); }
+  void DropPin(const std::string& identity) override {
+    ForgetRetainedPin(profile_, identity);
+    NotifyPinGone(profile_, identity);
+  }
   void UpdatePinTitle(const std::string& identity, const std::string& title) override { UpdateRetainedPinTitle(profile_, identity, title); }
   std::string IdentityFor(const std::string& text) override { return ImportUUID(text); }
 
@@ -392,6 +410,60 @@ LiveFolderNotice NoticeForLiveFolder(BrowserWindowInterface* window, const std::
   if (!window) return LiveFolderNotice();
   ChromeLiveProfile profile(window->GetProfile());
   return ChromeLiveFolders::Get().engine().Notice(profile, folder_id);
+}
+
+bool IsLiveRow(tabs::TabInterface* tab) {
+  if (!tab || !tab->IsPinned() || tab->IsSplit()) return false;
+  BrowserWindowInterface* window = tab->GetBrowserWindowInterface();
+  content::WebContents* contents = tab->GetContents();
+  if (!window || !contents || IsFavorite(contents)) return false;
+  const std::string folder = TabFolder(contents);
+  if (folder.empty()) return false;
+  const std::vector<std::string> rows = LiveRowsOfFolder(window->GetProfile()->GetPrefs()->GetDict(kSidebarFoldersPref), folder);
+  return std::ranges::find(rows, TabArchiveIdentity(contents)) != rows.end();
+}
+
+bool LiveRowRefuses(tabs::TabInterface* tab, PinCommand command) {
+  return LiveRowCommand(command) == LiveRowResult::kNothing && IsLiveRow(tab);
+}
+
+bool KeepLiveRowAsPin(tabs::TabInterface* tab) {
+  if (!IsLiveRow(tab)) return false;
+  BrowserWindowInterface* browser = tab->GetBrowserWindowInterface();
+  if (!CanRunLiveFolders(browser)) return false;
+  const int index = browser->GetTabStripModel()->GetIndexOfTab(tab);
+  if (index == TabStripModel::kNoTab) return false;
+  ChromeLiveProfile profile(browser->GetProfile());
+  ChromeLiveWindow window(browser);
+  window.Tabs();  // the engine names the tab by its place in this list, the strip's order
+  return ChromeLiveFolders::Get().engine().KeepAsPin(profile, window, static_cast<size_t>(index));
+}
+
+bool RemoveLiveRow(tabs::TabInterface* tab) {
+  if (!IsLiveRow(tab)) return false;
+  BrowserWindowInterface* browser = tab->GetBrowserWindowInterface();
+  if (!CanRunLiveFolders(browser)) return false;
+  const std::string folder = TabFolder(tab->GetContents());
+  const std::string identity = TabArchiveIdentity(tab->GetContents());
+  // No window is left without a tab, nor its Space when others have some: each gets one before the row's tab closes.
+  for (BrowserWindowInterface* each : ProfileWindows(browser->GetProfile())) {
+    std::vector<tabs::TabInterface*> closing;
+    for (auto* other : *each->GetTabStripModel()) {
+      if (other->IsPinned() && TabArchiveIdentity(other->GetContents()) == identity) closing.push_back(other);
+    }
+    if (closing.empty()) continue;
+    if (static_cast<int>(closing.size()) >= each->GetTabStripModel()->count()) ShowBlankAfterTabClose(each);
+    else EnsureSpaceSurvivor(each, closing);
+  }
+  ChromeLiveProfile profile(browser->GetProfile());
+  return ChromeLiveFolders::Get().engine().RemoveRow(profile, folder, identity);
+}
+
+bool KeepActiveLiveRowAsPin(BrowserWindowInterface* browser) {
+  tabs::TabInterface* tab = browser ? browser->GetTabStripModel()->GetActiveTab() : nullptr;
+  if (!IsLiveRow(tab)) return false;
+  if (KeepLiveRowAsPin(tab)) PlayInteractionFeedback(browser->GetProfile(), false);
+  return true;
 }
 
 void FillLiveFolders(BrowserWindowInterface* window) {

@@ -857,6 +857,11 @@ namespace {
 void RemovePinNow(base::WeakPtr<tabs::TabInterface> row) {
   // Looked at again: a moment has passed since the press.
   if (!row || PinRowButtonOf(row.get(), /*fresh=*/true) != PinRowButton::kRemove) return;
+  // A live row's "×" is its menu's Remove: the item stays away while its program lists it, and nothing goes to the Archive (crescent/live_row_policy.h).
+  if (IsLiveRow(row.get())) {
+    RemoveLiveRow(row.get());
+    return;
+  }
   BrowserWindowInterface* window = row->GetBrowserWindowInterface();
   TabStripModel* model = window ? window->GetTabStripModel() : nullptr;
   const int index = model ? model->GetIndexOfTab(row.get()) : TabStripModel::kNoTab;

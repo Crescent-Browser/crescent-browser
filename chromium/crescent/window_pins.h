@@ -77,6 +77,10 @@ tabs::TabInterface* LoadedTwinElsewhere(BrowserWindowInterface* window, tabs::Ta
 // of the Profile has been closed.
 void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind);
 
+// `identity` is no pin of the Profile any more, and no page to report it by is left (the tab that held it has another identity now: Keep as Pin on a live row). The
+// next pass treats it as an unpin: the Profile stops keeping it, its unloaded copies close and open ones stay as ordinary tabs.
+void NotifyPinGone(Profile* profile, const std::string& identity);
+
 // Does now what a pin change leaves for a moment later: the pass over the changes NotifyPinChanged reported (the other windows brought in step, the Profile's kept pins
 // updated) and the reading of the kept pins' order. For a caller that changed pins and reads RetainedProfilePins in the same task (phone sync's apply).
 void FlushPinSync();

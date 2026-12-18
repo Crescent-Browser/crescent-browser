@@ -46,6 +46,7 @@
 #include "base/json/values_util.h"
 #include "base/memory/raw_ptr.h"
 #include "base/run_loop.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/task_environment.h"
@@ -624,6 +625,8 @@ struct FakeProfileState {
   std::map<std::string, std::string> space_ids;          // a Space's name -> its id
   std::map<std::string, crescent::LiveKeptPin> kept;     // the pins the Profile keeps, by identity
   std::vector<std::string> forgotten;                    // the pins the Profile was told to stop keeping
+  std::vector<std::string> dropped;                      // the identities that are no pin any more (Keep as Pin)
+  int own_pins = 0;                                      // identities given to pins made the person's
   std::map<std::string, std::string> retitled_pins;      // identity -> the title the Profile was told
   std::vector<FakeFetch> fetches;
 };
@@ -662,6 +665,24 @@ class FakeWindow : public crescent::LiveFolderWindow {
     }
     return false;
   }
+  // As the browser's: the pin takes a new identity, goes to the end of its folder, and the other windows are given it.
+  std::string MakeOwnPin(size_t index) override {
+    const std::string identity = listed_.at(index);
+    const auto at = std::ranges::find(state_->tabs, identity, &FakeTab::identity);
+    if (at == state_->tabs.end() || !at->pinned) return std::string();
+    FakeTab tab = *at;
+    tab.identity = "own:" + base::NumberToString(++profile_->own_pins);
+    state_->tabs.erase(at);
+    state_->tabs.push_back(tab);
+    profile_->kept[tab.identity] = {tab.identity, tab.url, tab.folder};
+    for (const auto& other : profile_->windows) {
+      if (other.get() == state_) continue;
+      FakeTab copy = tab;
+      copy.open = false;
+      other->tabs.push_back(copy);
+    }
+    return tab.identity;
+  }
   void Redraw() override { ++state_->redraws; }
 
  private:
@@ -690,6 +711,20 @@ class FakeProfile : public crescent::LiveFolderProfile {
   void ForgetPin(const std::string& identity) override {
     state_->forgotten.push_back(identity);
     state_->kept.erase(identity);
+  }
+  // As window_pins.cc takes a pin that has gone: unopened copies close, opened ones stay as ordinary tabs.
+  void DropPin(const std::string& identity) override {
+    state_->dropped.push_back(identity);
+    state_->kept.erase(identity);
+    for (const auto& window : state_->windows) {
+      std::erase_if(window->tabs, [&](const FakeTab& tab) { return tab.identity == identity && !tab.open; });
+      for (FakeTab& tab : window->tabs) {
+        if (tab.identity != identity) continue;
+        tab.identity += "-was";
+        tab.pinned = false;
+        tab.folder.clear();
+      }
+    }
   }
   void UpdatePinTitle(const std::string& identity, const std::string& title) override { state_->retitled_pins[identity] = title; }
   std::string IdentityFor(const std::string& text) override { return "pin:" + text; }
@@ -785,6 +820,20 @@ class FakeBrowser : public crescent::LiveFolderHost {
     FakeProfile wrapped(&profile);
     FakeWindow filled(&profile, window);
     engine.Fill(wrapped, filled);
+  }
+  // Keep as Pin on the row of the item `name` in this window, as the row's menu asks for it.
+  bool KeepAsPin(FakeProfileState& profile, FakeWindowState* window, const std::string& name) {
+    FakeProfile wrapped(&profile);
+    FakeWindow asked(&profile, window);
+    const std::vector<crescent::LiveTab> tabs = asked.Tabs();
+    for (size_t i = 0; i < tabs.size(); ++i) {
+      if (window->tabs[i].url == "https://example.com/" + name) return engine.KeepAsPin(wrapped, asked, i);
+    }
+    return false;
+  }
+  bool Remove(FakeProfileState& profile, const std::string& folder, const std::string& identity) {
+    FakeProfile wrapped(&profile);
+    return engine.RemoveRow(wrapped, folder, identity);
   }
   crescent::LiveFolderNotice Notice(FakeProfileState& profile, const std::string& folder) {
     FakeProfile wrapped(&profile);
@@ -1002,6 +1051,126 @@ void TheRetryTimesAreCountedFromTheRunsStart() {
   browser.Minutes(2);
   browser.Answer("review", Lists({"a"}));
   Check(browser.MinutesUntilARun(60) == 28, "after a success the next run is `every` after the last one started");
+}
+
+// The folder's live rows by name, in their order.
+std::string LiveRows(FakeProfileState& profile, const FakeWindowState* window, const std::string& folder) {
+  std::string out;
+  for (const std::string& identity : crescent::LiveRowsOfFolder(profile.prefs.GetDict(crescent::kSidebarFoldersPref), folder)) {
+    const auto tab = std::ranges::find(window->tabs, identity, &FakeTab::identity);
+    out += (out.empty() ? "" : " ") + (tab == window->tabs.end() ? std::string("?") : tab->url.substr(tab->url.rfind('/') + 1));
+  }
+  return out;
+}
+std::vector<std::string> ClosedIn(FakeProfileState& profile, const std::string& folder) { return crescent::LiveClosedOf(*RecordIn(profile, folder)); }
+
+void TheLiveRowsAreTheItemsNotClosedInTheProgramsOrder() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  FakeWindowState* first = browser.AddWindow(personal);
+  browser.Refresh(personal);
+  browser.Answer("review", Lists({"a", "b", "c"}));
+  const std::string folder = FolderOf(personal, "review");
+  CheckText(LiveRows(personal, first, folder), "a b c", "every item is a live row");
+  browser.RefreshNow(personal, folder);
+  browser.Answer("review", Lists({"c", "a", "b"}));
+  CheckText(LiveRows(personal, first, folder), "c a b", "in the order of the latest answer");
+  Unpin(personal, first, "a");
+  CheckText(LiveRows(personal, first, folder), "c b", "a closed item is none");
+  Check(crescent::LiveRowsOfFolder(personal.prefs.GetDict(crescent::kSidebarFoldersPref), "").empty() &&
+            crescent::LiveRowsOfFolder(personal.prefs.GetDict(crescent::kSidebarFoldersPref), "no-such-folder").empty(),
+        "no folder has none");
+  // A feed folder's items are pins, as before.
+  base::DictValue feed = RecordIn(personal, folder)->Clone();
+  Check(!crescent::LiveRowsOf(feed).empty(), "the script folder's record has rows");
+  feed.Remove(crescent::kLiveScriptKey);
+  feed.Set(crescent::kLiveFeedKey, "https://example.com/feed");
+  Check(crescent::LiveRowsOf(feed).empty(), "a feed folder has no live rows");
+}
+
+void KeepAsPinMakesTheRowThePersonsOwnPin() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  FakeWindowState* first = browser.AddWindow(personal);
+  FakeWindowState* second = browser.AddWindow(personal);
+  browser.Refresh(personal);
+  browser.Answer("review", Lists({"a", "b", "c"}));
+  const std::string folder = FolderOf(personal, "review");
+  const std::string b = IdentityOf(first, "b");
+  const int redraws = first->redraws;
+  Check(browser.KeepAsPin(personal, first, "b"), "Keep as Pin on a live row");
+  const std::string kept = IdentityOf(first, "b");
+  Check(!kept.empty() && kept != b, "the pin has a new identity, as the person's own pins have");
+  CheckText(Held(first, folder), "a c b", "it stays in the folder, after what was there");
+  CheckText(Held(second, folder), "a c b", "and so in the other window");
+  Check(IdentityOf(second, "b") == kept && personal.kept.contains(kept) && !personal.kept.contains(b), "every window and the Profile hold the new pin, not the old");
+  Check(personal.dropped == std::vector<std::string>{b}, "the old identity is no pin any more");
+  Check(ClosedIn(personal, folder) == std::vector<std::string>{b}, "and is closed");
+  CheckText(LiveRows(personal, first, folder), "a c", "the kept row is no live row");
+  Check(first->redraws > redraws, "the folder is drawn again");
+  Check(!browser.KeepAsPin(personal, first, "b"), "a pin that is the person's is not kept again");
+
+  for (int answer = 0; answer < 2; ++answer) {
+    browser.RefreshNow(personal, folder);
+    Check(browser.Answer("review", Lists({"a", "b", "c"})), "the program lists it still");
+    CheckText(Held(first, folder), "a c b", "the address is not added again while the pin is there");
+  }
+  // The person removes the pin they kept: the program still does not give the address back.
+  Unpin(personal, first, "b");
+  CloseTab(first, "b");
+  for (int answer = 0; answer < 2; ++answer) {
+    browser.RefreshNow(personal, folder);
+    Check(browser.Answer("review", Lists({"a", "b", "c"})), "the program answers after the pin is removed");
+    CheckText(Held(first, folder), "a c", "nor after it, in the first window");
+    CheckText(Held(second, folder), "a c", "and in the second");
+  }
+  FakeWindowState* later = browser.AddWindow(personal);
+  browser.Fill(personal, later);
+  CheckText(Pins(later), "a c", "a new window is not given it");
+
+  // Only a live row can be kept.
+  personal.kept["mine"] = {"mine", "https://example.com/mine", folder};
+  first->tabs.push_back({"mine", "https://example.com/mine", "mine", folder, ""});
+  Check(!browser.KeepAsPin(personal, first, "mine") && IdentityOf(first, "mine") == "mine", "a pin of the person's own is left as it is");
+  FakeProfile wrapped(&personal);
+  FakeWindow asked(&personal, first);
+  Check(!browser.engine.KeepAsPin(wrapped, asked, asked.Tabs().size()), "a place past the window's tabs is no row");
+}
+
+void RemoveClosesTheRowAndKeepsItAway() {
+  UseFile(kOne);
+  FakeBrowser browser;
+  FakeProfileState& personal = browser.AddProfile("Personal", {"Work"});
+  FakeWindowState* first = browser.AddWindow(personal);
+  FakeWindowState* second = browser.AddWindow(personal);
+  browser.Refresh(personal);
+  browser.Answer("review", Lists({"a", "b", "c"}));
+  const std::string folder = FolderOf(personal, "review");
+  const std::string b = IdentityOf(first, "b");
+  second->tabs[1].open = true;
+  Check(browser.Remove(personal, folder, b), "Remove on a live row");
+  CheckText(Held(first, folder), "a c", "the row goes");
+  CheckText(Held(second, folder), "a c", "and its tab in the other window, opened or not; nothing is left as an ordinary tab");
+  Check(ClosedIn(personal, folder) == std::vector<std::string>{b}, "its identity is closed");
+  Check(personal.forgotten == std::vector<std::string>{b} && personal.dropped.empty(), "the Profile stops keeping it, and it is no unpin");
+  Check(!browser.Remove(personal, folder, b), "what is removed is no live row any more");
+  for (int answer = 0; answer < 2; ++answer) {
+    browser.RefreshNow(personal, folder);
+    Check(browser.Answer("review", Lists({"a", "b", "c"})), "the program lists it still");
+    CheckText(Held(first, folder), "a c", "it is not added again");
+  }
+  FakeWindowState* later = browser.AddWindow(personal);
+  browser.Fill(personal, later);
+  CheckText(Pins(later), "a c", "a new window is not given it");
+  Check(!browser.Remove(personal, "no-such-folder", IdentityOf(first, "a")), "a row is removed from the folder that holds it");
+  // Once the program drops it, listing it again makes a new item.
+  browser.RefreshNow(personal, folder);
+  browser.Answer("review", Lists({"a", "c"}));
+  browser.RefreshNow(personal, folder);
+  browser.Answer("review", Lists({"a", "b", "c"}));
+  CheckText(Pins(first), "a c b", "listed again after it left the list, it is a new item");
 }
 
 void AnItemThePersonClosedStaysClosed() {
@@ -1592,6 +1761,7 @@ void AnItemPutBackStaysThePersons() {
   browser.RefreshNow(personal, folder);
   Check(browser.Answer("review", Lists({"y"})), "it lists x no longer");
   CheckText(Held(first, folder), "x y", "the pin that was put back stays");
+  Check(std::ranges::count(crescent::LiveRowsOfFolder(personal.prefs.GetDict(crescent::kSidebarFoldersPref), folder), x) == 0, "it is the person's pin, not a live row");
   Check(personal.forgotten.empty(), "and is not forgotten");
 }
 
@@ -1877,6 +2047,9 @@ int main(int argc, char** argv) {
   AFailureKeepsTheItemsAndMarksEveryWindow();
   TheRetryTimesAreCountedFromTheRunsStart();
   AnItemThePersonClosedStaysClosed();
+  TheLiveRowsAreTheItemsNotClosedInTheProgramsOrder();
+  KeepAsPinMakesTheRowThePersonsOwnPin();
+  RemoveClosesTheRowAndKeepsItAway();
   ADeletedFolderIsNotMadeAgainByTheEngine();
   AWindowClosingWhileAnotherStays();
   TheLastWindowClosingCancelsTheRuns();

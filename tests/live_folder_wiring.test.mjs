@@ -143,3 +143,72 @@ test('the switch reaches the engine as a posted task, and its first look waits f
   // The status counts what the folder shows, not what the person took out.
   assert.match(engine, /status\.items = static_cast<int>\(config::LiveItemsNotClosed\(LiveStoredItemsOf\(\*record\), LiveClosedOf\(\*record\)\)\.size\(\)\);/);
 });
+
+// ---- Live rows: how a script folder's items are drawn and handled (crescent/live_row_policy.h). The rules run in live_script_smoke and sidebar_policy_smoke. ----
+
+const views = read('folder_views.cc');
+const closing = read('split_close.cc');
+const keys = read('keyboard_parity.cc');
+const windowPins = read('window_pins.cc');
+const patch = (name) => readFileSync(resolve(root, 'chromium/patches', name), 'utf8').replace(/\r\n/g, '\n');
+
+test("a live row has its own menu, and Cmd+D keeps it as a pin before anything else the key does", () => {
+  const menu = between(views, 'void ShowContextMenuForViewImpl(views::View*, const gfx::Point& point,\n      ui::mojom::MenuSourceType source) override {\n    if (!window_ || !tab_', '\n  }\n');
+  assert.match(menu, /if \(!IsLiveRow\(tab_\.get\(\)\)\) \{\s*ShowFolderPinContext\(tab_\.get\(\), point, source\);\s*return;\s*\}/);
+  assert.match(menu, /std::make_unique<LiveRowMenu>/);
+  const pinTab = between(patch('0004-pinned-stash-lifecycle.patch'), 'Cmd+D on a live row of a Live Folder is Keep as Pin', 'chrome::PinTab(bwi);');
+  assert.match(pinTab, /if \(crescent::KeepActiveLiveRowAsPin\(bwi\)\) \{\n\+\s*return;/);
+  assert.ok(pinTab.includes('crescent::ToggleFavorite(bwi, tab);'), 'the live row is asked about first');
+});
+
+test("a live row's ✕ is Remove, and neither it nor the fill's close leaves an Archive entry", () => {
+  const remove = between(closing, 'void RemovePinNow(', 'bool RemovePinFromRow(');
+  const live = remove.indexOf('RemoveLiveRow(row.get());\n    return;');
+  assert.ok(live >= 0 && live < remove.indexOf('ArchiveAtSavedURL('), 'a live row is removed before anything is archived');
+  const close = between(adapter, 'void ClosePin(size_t index) override {', '\n  }\n');
+  assert.match(close, /model->CloseWebContentsAt\(at, TabCloseTypes::CLOSE_NONE\);/);
+  assert.doesNotMatch(between(adapter, 'bool RemoveLiveRow(', '\n}\n'), /CLOSE_CREATE_HISTORICAL_TAB|ArchiveAtSavedURL|CloseTab\(/);
+  assert.match(between(adapter, 'bool RemoveLiveRow(', '\n}\n'), /ShowBlankAfterTabClose\(each\);\s*else EnsureSpaceSurvivor\(each, closing\);/);
+});
+
+test('Keep as Pin gives the page a new identity, and the old one goes from every window', () => {
+  const make = between(adapter, 'std::string MakeOwnPin(size_t index) override {', '\n  }\n');
+  const renewed = make.indexOf('RenewIdentity(contents);');
+  const placed = make.indexOf('PlaceAtEndOfOwnPins(tab);');
+  const told = make.indexOf('NotifyPinChanged(contents, PinChangeKind::kPinnedHere);');
+  assert.ok(renewed >= 0 && placed > renewed && told > placed, 'renewed, moved, then reported');
+  assert.match(between(adapter, 'void DropPin(const std::string& identity) override {', '\n  }\n'), /ForgetRetainedPin\(profile_, identity\);\s*NotifyPinGone\(profile_, identity\);/);
+  const gone = between(windowPins, 'void NotifyPinGone(', '\n}\n');
+  assert.match(gone, /notes\.push_back\(\{profile->GetWeakPtr\(\), nullptr, std::move\(facts\), PinChangeKind::kEdit\}\);\s*PostFlush\(/);
+});
+
+test('the other commands of a pin do nothing on a live row', () => {
+  const refuses = (text, from, to, command) => assert.match(between(text, from, to), new RegExp(`LiveRowRefuses\\(tab, PinCommand::${command}\\)`), `${from} refuses ${command}`);
+  refuses(views, 'PinFolderChoices(tabs::TabInterface* tab) {', 'return choices;', 'kMove');
+  refuses(views, 'bool CanSnoozeTab(', '\n}', 'kSnooze');
+  refuses(views, 'bool CanMoveTabsTo(', '\n}', 'kMove');
+  refuses(views, 'bool ToggleFolderSelection(', 'std::vector<bool> selected;', 'kSelect');
+  refuses(views, 'bool ExtendSelectionInSidebar(', 'if (add) {', 'kSelect');
+  assert.match(keys, /!tab->IsSplit\(\) && !LiveRowRefuses\(tab, PinCommand::kFavorite\);/);
+  const windows = patch('0006-sidebar-and-window-views.patch');
+  assert.match(windows, /if \(!CanMoveTabToSpace\(tab\) \|\| IsLiveRow\(tab\)\) return result;/);
+  assert.match(windows, /\.live = IsLiveRow\(tab\)\};/);
+  assert.match(patch('0004-pinned-stash-lifecycle.patch'), /crescent::IsPinMenuCommand\(command\)\) \{\n[^\n]*==\s*TabStripModel::kNoTab \|\|\n\+\s*crescent::IsLiveRow\(tab_interface_\.get\(\)\)\)/);
+});
+
+test('live rows are listed after the own pins everywhere they are listed, and take no part in the order by hand', () => {
+  for (const [from, to] of [['void AppendList(views::View* group', 'base::WeakPtr<BrowserWindowInterface> window_;'], ['void AppendOutlineList(', 'std::u16string SpaceOutlinePinTitle']]) {
+    const list = between(views, from, to);
+    assert.match(list, /TakeLiveRows\(rows, LiveRowsOfFolder\(/);
+    assert.match(list, /for \(const auto& (row|pages) : live_rows\) append_(row|pin)\((row|pages)\);/);
+  }
+  assert.match(between(views, 'std::string BlockKey(', 'return key;'), /for \(const std::string& live : LiveRowsOf\(\*folder\)\) key \+= ":l" \+ live;/);
+  assert.match(between(views, 'std::vector<SourceItem> OutlineOrder(', 'return order;'), /if \(IsLiveRow\(tab\)\) continue;/);
+  assert.match(between(views, 'bool PlaceRowInSpace(', 'auto draft ='), /DropWithLiveRows\(IsLiveRow\(tab\), from_list, place\.list, false\) == LiveRowDrop::kRefused\) return false;/);
+  const drag = between(views, 'RowDragTarget ResolveRowDragTarget(', '\nvoid ShowRowDragTarget(');
+  assert.match(drag, /if \(live_drop == LiveRowDrop::kRefused\) return RowDragTarget\(\);/);
+  // No page joins a live row, and a live row joins none: every join asks row_join.cc.
+  const join = read('row_join.cc');
+  assert.match(between(join, 'std::vector<JoinPage> DraggedFacts(', 'return pages;\n}'), /LiveRowRefuses\(tab, PinCommand::kJoinSplit\)\) return \{\};/);
+  assert.match(between(join, 'RowJoin RowJoinFor(', '\n}'), /LiveRowRefuses\(target, PinCommand::kJoinSplit\)\) return RowJoin::kNo;/);
+});

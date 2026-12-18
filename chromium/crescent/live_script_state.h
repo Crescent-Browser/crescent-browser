@@ -77,6 +77,11 @@ std::vector<config::LiveStoredItem> LiveStoredItemsOf(const base::DictValue& rec
 // page address is left out (the program's reading and the browser's must not disagree on one).
 std::vector<config::LiveItem> LiveItemsToShow(const std::vector<config::LiveItem>& items);
 
+// The identities of the folder's live rows, in the program's order: the stored items that are not on the closed list. None for a folder that a program does not fill (a
+// feed folder's items are drawn as pins, as before).
+std::vector<std::string> LiveRowsOf(const base::DictValue& record);
+std::vector<std::string> LiveRowsOfFolder(const base::DictValue& folders, std::string_view folder_id);
+
 // The identities the person closed in the folder of `record` (kLiveClosedKey).
 std::vector<std::string> LiveClosedOf(const base::DictValue& record);
 // The person closed (or unpinned) the pin `identity`: the live folders that hold it as an item keep it closed. True when `folders` changed.

@@ -40,6 +40,11 @@ FolderFacts FactsOf(PrefService* prefs, const std::string& folder_id) {
 // Whether the tab is a pin in the folder `folder_id`. Only such a pin is the fill's to close or retitle: one that was unpinned, or moved out of the folder, is the person's.
 bool IsPinIn(const LiveTab& tab, const std::string& folder_id) { return tab.pinned && tab.folder == folder_id; }
 
+bool IsLiveRowIn(const base::DictValue& folders, const std::string& folder_id, const std::string& identity) {
+  const std::vector<std::string> rows = LiveRowsOfFolder(folders, folder_id);
+  return std::ranges::find(rows, identity) != rows.end();
+}
+
 std::set<std::string> IdentitiesIn(LiveFolderWindow& window) {
   std::set<std::string> identities;
   for (const LiveTab& tab : window.Tabs()) identities.insert(tab.identity);
@@ -130,6 +135,39 @@ void NoteLiveItemRemoved(PrefService* prefs, const std::string& identity) {
 
 LiveFolderEngine::LiveFolderEngine(LiveFolderHost* host) : host_(host) {}
 LiveFolderEngine::~LiveFolderEngine() = default;
+
+bool LiveFolderEngine::KeepAsPin(LiveFolderProfile& profile, LiveFolderWindow& window, size_t tab) {
+  PrefService* prefs = profile.Prefs();
+  if (!HasWritableSidebarFolders(prefs)) return false;
+  const std::vector<LiveTab> tabs = window.Tabs();
+  if (tab >= tabs.size() || !tabs[tab].pinned || !IsLiveRowIn(prefs->GetDict(kSidebarFoldersPref), tabs[tab].folder, tabs[tab].identity)) return false;
+  const std::string identity = tabs[tab].identity;
+  if (window.MakeOwnPin(tab).empty()) return false;
+  // Read after the pin moved: making it the person's writes the folder's order.
+  base::DictValue folders = prefs->GetDict(kSidebarFoldersPref).Clone();
+  if (CloseLiveItem(folders, identity)) prefs->SetDict(kSidebarFoldersPref, std::move(folders));
+  profile.DropPin(identity);
+  RedrawAll(profile);
+  return true;
+}
+
+bool LiveFolderEngine::RemoveRow(LiveFolderProfile& profile, const std::string& folder_id, const std::string& identity) {
+  PrefService* prefs = profile.Prefs();
+  if (!HasWritableSidebarFolders(prefs)) return false;
+  base::DictValue folders = prefs->GetDict(kSidebarFoldersPref).Clone();
+  if (!IsLiveRowIn(folders, folder_id, identity) || !CloseLiveItem(folders, identity)) return false;
+  // Closed in the record first: nothing that looks at the folder while its tabs close finds the row live.
+  prefs->SetDict(kSidebarFoldersPref, std::move(folders));
+  profile.ForgetPin(identity);
+  for (const auto& window : profile.Windows()) {
+    const std::vector<LiveTab> tabs = window->Tabs();
+    for (size_t i = 0; i < tabs.size(); ++i) {
+      if (IsPinIn(tabs[i], folder_id) && tabs[i].identity == identity) window->ClosePin(i);
+    }
+  }
+  RedrawAll(profile);
+  return true;
+}
 
 void LiveFolderEngine::Refresh(LiveFolderProfile& profile) {
   if (profile.IsPrivate() || profile.Windows().empty()) return;

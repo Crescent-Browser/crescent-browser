@@ -1462,6 +1462,17 @@ bool PinShownElsewhere(const tabs::TabInterface* tab) {
   return shown;
 }
 
+void NotifyPinGone(Profile* profile, const std::string& identity) {
+  if (!profile || profile->IsOffTheRecord() || identity.empty()) return;
+  ++g_generation;
+  PinFacts facts;
+  facts.identity = identity;  // not a pin, and nothing else: the pass reads no page for it
+  auto& notes = Notes();
+  std::erase_if(notes, [&](const PinNote& note) { return note.profile.get() == profile && note.facts.identity == identity; });
+  notes.push_back({profile->GetWeakPtr(), nullptr, std::move(facts), PinChangeKind::kEdit});
+  PostFlush(base::Milliseconds(150));
+}
+
 void FlushPinSync() {
   FlushNotes();  // (the task already posted for these finds nothing left to do)
   RefreshDueSnapshots();

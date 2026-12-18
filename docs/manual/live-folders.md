@@ -6,7 +6,7 @@ A Live Folder is a folder in the sidebar that fills itself. Crescent has two kin
 * A **feed** folder follows an RSS or Atom address. Make one from the Space menu: **Live Folders > Feed (RSS or Atom)…**.
 * A **program** folder is filled by one of your own programs. You declare it in `live-folders.toml` in [your config folder](config-folder.md). This page is about that kind.
 
-The program prints a list of pages as JSON. Crescent shows them as pins that are not loaded until you open one. The next time the program runs, pins whose page went away close, and new pages appear.
+The program prints a list of pages as JSON. Crescent shows each as a [live row](#live-rows) in the folder, not loaded until you open it. The next time the program runs, rows whose page went away close, and new pages appear.
 
 Programs run only when **Settings > Advanced > Programs > Run my programs** is on, and only for files and programs that meet the rules in [Programs Crescent runs](programs.md).
 
@@ -68,14 +68,32 @@ exec gh search prs --review-requested=@me --state=open --json title,url
 
 ## What the folder does with the answer
 
-* A new address becomes a pin that is not loaded. It opens when you click it.
+* A new address becomes a live row that is not loaded. It opens when you click it.
 * An address that is no longer listed closes its pin in every window. Only a pin that is still in the folder closes.
-* A pin the folder made is yours once you unpin it, move it out of the folder or make it a Favorite. The folder does not close it or rename it, also if you put it back.
+* A pin the folder made is yours once you keep it as a pin, unpin it, move it out of the folder or make it a Favorite. The folder does not close it or rename it, also if you put it back.
 * The folder does not add that address again while the program keeps listing it, even after you later remove your own copy. If the program stops listing the address and lists it again later, it is a new page and the folder adds it. It does not add it while you still have your copy, except when the folder was moved to another Space since it first added the page. An address past the first `max_items` counts as not listed.
-* A pin you unpin or remove stays gone while the program keeps listing its address: in new windows too, and after a restart. It comes back only after the program stops listing it and lists it again later. Removing or unpinning it on your phone or another computer counts the same. A feed folder does the same.
+* A row you remove, or a pin of the folder that you unpin or remove, stays gone while the program keeps listing its address: in new windows too, and after a restart. It comes back only after the program stops listing it and lists it again later. Removing or unpinning it on your phone or another computer counts the same. A feed folder does the same.
 * The pins you made in the folder are yours. Crescent never closes, moves or renames them. If you pinned a page that the program lists too, the program does not add it again.
 * A pin that is not loaded takes the program's latest title.
 * The items are not sent to your other computers or your phone. Each computer runs the program itself. The folder itself, and the pins you made in it, are synced like any folder.
+
+## Live rows
+
+The pages a program lists are **live rows**. They are the program's, not your pins.
+
+* They sit below your own pins and folders in the folder, in the order the program printed them. A sort rule on the folder orders your pins only.
+* Each has a small dot before its icon. Until you open it, it looks like a pin that is not loaded; open, it looks like an open pin.
+* Right-click one for its menu. It has three items:
+  * **Open**: what a click does.
+  * **Keep as Pin**: the row becomes your pin, at the end of your pins in the folder. It is then like any pin of yours: you can rename, snooze and move it, and it syncs to your phone and other computers. The program never adds that address to this folder again while it keeps listing it, also after you remove the pin.
+  * **Remove**: the row goes and its page closes, in every window. It stays away while the program lists the address. Nothing goes to the Archive.
+* **Cmd+D** on the page of a live row is **Keep as Pin**.
+* **Cmd+W** and the row's **−** close the page and keep the row, as for a pin. The **×** on a row that is not loaded is **Remove**.
+* A live row has no Rename, emoji, Snooze, Move To, Archive or Favorite, and it cannot be joined into a split view. ⌘-click and ⇧-click do not select it.
+* You can drag a live row out of its folder, to another folder, another Space, Today or the Favorites. It is then yours. A drag inside its own folder does nothing. A pin of yours that you drop among the live rows goes to the end of your pins.
+* The Spaces page in the Library lists live rows in the same place, with the same **×**.
+
+The rows of a **feed** folder are not live rows: they are pins, as before.
 
 ## When it runs
 

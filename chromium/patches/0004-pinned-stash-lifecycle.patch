@@ -2130,11 +2130,16 @@ index e0224615ed..b44c6d5bd0 100644
                  if (chrome::IsCtrlTabMruEnabled(bwi)) {
                    base::RecordAction(
                        base::UserMetricsAction("Accel_CycleToPrevTab"));
-@@ -3476,7 +3504,22 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+@@ -3476,7 +3504,27 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
            base::BindRepeating(
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
 +                auto* tab = bwi->GetTabStripModel()->GetActiveTab();
++                // Crescent: Cmd+D on a live row of a Live Folder is Keep as Pin
++                // (crescent/live_row_policy.h).
++                if (crescent::KeepActiveLiveRowAsPin(bwi)) {
++                  return;
++                }
 +                // Crescent: Cmd+D on a Favorite moves it back to the pinned
 +                // rows.
 +                if (tab && tab->IsPinned() &&
@@ -2153,7 +2158,7 @@ index e0224615ed..b44c6d5bd0 100644
                },
                bwi))
            .SetActionId(kActionWindowPinTab)
-@@ -4926,7 +4969,11 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+@@ -4926,7 +4974,11 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
            base::BindRepeating(
                [](BrowserWindowInterface* bwi, actions::ActionItem* item,
                   actions::ActionInvocationContext context) {
@@ -6175,7 +6180,7 @@ index 001dffea4e..c1b7c61025 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdChecked(GetCommandIdAt(index));
-@@ -729,6 +1176,60 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
+@@ -729,6 +1176,61 @@ bool TabMenuModel::IsItemCheckedAt(size_t index) const {
  // Overridden to check if the enabled status of the item
  // should be evaluated by the extension matcher instead of the simple model.
  bool TabMenuModel::IsEnabledAt(size_t index) const {
@@ -6225,7 +6230,8 @@ index 001dffea4e..c1b7c61025 100644
 +    return tab_interface_ && tab_strip_->GetIndexOfTab(tab_interface_.get()) != TabStripModel::kNoTab &&
 +        !crescent::SpaceMoveChoices(tab_interface_.get()).empty();
 +  if (crescent::IsPinMenuCommand(command)) {
-+    if (!tab_interface_ || tab_strip_->GetIndexOfTab(tab_interface_.get()) == TabStripModel::kNoTab)
++    if (!tab_interface_ || tab_strip_->GetIndexOfTab(tab_interface_.get()) == TabStripModel::kNoTab ||
++        crescent::IsLiveRow(tab_interface_.get()))
 +      return false;
 +    if ((command == crescent::kRenamePinnedTabCommand || command == crescent::kPinEmojiCommand))
 +      return !tab_interface_->IsSplit();
@@ -6236,7 +6242,7 @@ index 001dffea4e..c1b7c61025 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    if (auto* matcher = GetMatcherIfExtension(index)) {
      return matcher->IsCommandIdEnabled(GetCommandIdAt(index));
-@@ -755,6 +1256,127 @@ void TabMenuModel::ActivatedAt(size_t index) {
+@@ -755,6 +1257,127 @@ void TabMenuModel::ActivatedAt(size_t index) {
  // Overridden to execute core context menu command logic on activation for
  // extension items.
  void TabMenuModel::ActivatedAt(size_t index, int event_flags) {

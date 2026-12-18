@@ -71,6 +71,9 @@ class LiveFolderWindow {
   virtual void ClosePin(size_t tab) = 0;
   // The pin takes the title when it is not open yet; returns whether it did.
   virtual bool RetitleUnopened(size_t tab, const std::string& title) = 0;
+  // Keep as Pin: the pinned tab becomes the person's own pin. It gets a new identity, goes to the end of the person's pins in its folder, and the Profile's other
+  // windows are given that pin. Returns the new identity; empty when nothing was done.
+  virtual std::string MakeOwnPin(size_t tab) = 0;
   // The sidebar is drawn again.
   virtual void Redraw() = 0;
 };
@@ -90,6 +93,9 @@ class LiveFolderProfile {
   virtual std::vector<LiveKeptPin> KeptPins() = 0;
   // The Profile stops keeping the pin (crescent/window_pins.h).
   virtual void ForgetPin(const std::string& identity) = 0;
+  // `identity` names no pin any more, though one of the tabs that held it may stay under another: the Profile stops keeping it, and the other windows' copies of it
+  // go as after an unpin (crescent/window_pins.h NotifyPinGone).
+  virtual void DropPin(const std::string& identity) = 0;
   virtual void UpdatePinTitle(const std::string& identity, const std::string& title) = 0;
   // The identity of a new item, made from `text`.
   virtual std::string IdentityFor(const std::string& text) = 0;
@@ -147,6 +153,11 @@ class LiveFolderEngine {
   void SwitchChanged();
   // The Profile's last window closed: its program runs that wait or run are cancelled, and nothing is recorded for them.
   void LastWindowClosed(const std::string& profile_key);
+  // Keep as Pin on the live row at `tab` of `window` (a place in what its Tabs() last gave): the row becomes the person's pin under a new identity, and the old
+  // identity is closed, so the program never adds that address to the folder again. False when the tab is no live row.
+  bool KeepAsPin(LiveFolderProfile& profile, LiveFolderWindow& window, size_t tab);
+  // Remove on a live row: its identity stays closed while the program lists it, and its tabs close in every window, with no Archive entry.
+  bool RemoveRow(LiveFolderProfile& profile, const std::string& folder_id, const std::string& identity);
   // What a folder's header shows besides its name.
   LiveFolderNotice Notice(LiveFolderProfile& profile, const std::string& folder_id);
 

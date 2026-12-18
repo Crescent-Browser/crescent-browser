@@ -979,6 +979,9 @@
     "live_folders.h": {
       "provenance": "crescent"
     },
+    "live_row_policy.h": {
+      "provenance": "crescent"
+    },
     "live_script_smoke.cc": {
       "provenance": "crescent"
     },

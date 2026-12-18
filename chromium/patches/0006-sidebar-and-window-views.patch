@@ -1548,7 +1548,7 @@ index eaab09bd42..5cc667d284 100644
 +}
 +std::vector<std::pair<std::string, std::u16string>> SpaceMoveChoices(tabs::TabInterface* tab) {
 +  std::vector<std::pair<std::string, std::u16string>> result;
-+  if (!CanMoveTabToSpace(tab)) return result;
++  if (!CanMoveTabToSpace(tab) || IsLiveRow(tab)) return result;
 +  auto* browser = tab->GetBrowserWindowInterface();
 +  for (const auto& value : *browser->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces")) {
 +    const auto& record = value.GetDict();
@@ -1630,7 +1630,7 @@ index eaab09bd42..5cc667d284 100644
 +}
 +BulkTabFacts BulkFactsForTab(tabs::TabInterface* tab) {
 +  return {.pinned = tab->IsPinned(), .split = tab->IsSplit(), .favorite = IsFavorite(tab->GetContents()),
-+          .grouped = tab->GetGroup().has_value(), .in_space = CanMoveTabToSpace(tab)};
++          .grouped = tab->GetGroup().has_value(), .in_space = CanMoveTabToSpace(tab), .live = IsLiveRow(tab)};
 +}
 +std::vector<std::pair<std::string, std::u16string>> BulkSpaceMoveChoices(const std::vector<tabs::TabInterface*>& tabs) {
 +  if (tabs.empty() || !tabs.front()) return {};
