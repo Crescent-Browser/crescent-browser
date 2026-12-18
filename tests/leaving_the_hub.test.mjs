@@ -126,8 +126,8 @@ test('a Hub that an earlier build turned off starts again at launch', () => {
   assert.match(start, /StartsHubAtLaunch\(/);
   assert.match(start, /kHubOwnerPref/);
   assert.match(start, /kVaultFile/);
-  // The start of a resumed Hub writes the mark again, as a Turn On does.
-  assert.match(start, /Begin\(\/\*turned_on_by_person=\*\/\*start == Start::kResume\)/);
+  // The start of a resumed Hub writes the mark again, as a Turn On does. It is made at launch, with nobody waiting, so it asks the Keychain nothing of its own (keychain_retry_policy.h).
+  assert.match(start, /Begin\(\/\*turned_on_by_person=\*\/\*start == Start::kResume, keychain_retry::Ask::kQuietly\)/);
   assert.match(phoneSync, /constexpr char kVaultFile\[\] = "hub\.sqlite";/);
 });
 

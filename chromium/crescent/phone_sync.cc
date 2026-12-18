@@ -61,6 +61,7 @@
 #if BUILDFLAG(IS_MAC)
 #include "crescent/desktop_sync_join.h"
 #include "crescent/hub_move.h"
+#include "crescent/keychain_retry.h"
 #endif
 #include "crescent/phone_sync_qa.h"
 #include "crescent/browser_import.h"
@@ -299,22 +300,30 @@ void PhoneSync::StartIfEnabled() {
         self->reconcile_timer_.Start(FROM_HERE, base::Seconds(2),
             base::BindRepeating(&PhoneSync::ReconcileTick, self));
         // A resumed Hub writes its mark again (the same as a Turn On), so that the next start does not depend on the owner record.
-        if (*start != Start::kOff) self->Begin(/*turned_on_by_person=*/*start == Start::kResume);
+        if (*start != Start::kOff) self->Begin(/*turned_on_by_person=*/*start == Start::kResume, keychain_retry::Ask::kQuietly);
       }, weak_factory_.GetWeakPtr()));
 }
 
 void PhoneSync::TurnOn() {
+  TurnOnAs(keychain_retry::Ask::kAgain);
+}
+
+void PhoneSync::TurnOnQuietly() {
+  TurnOnAs(keychain_retry::Ask::kQuietly);
+}
+
+void PhoneSync::TurnOnAs(keychain_retry::Ask ask) {
   if (stopping_ || view_.kind == View::Kind::kStarting || view_.kind == View::Kind::kOn) {
-    return;  // (a start must not overtake a stop that is still being carried out)
+    return;  // (a start must not overtake a stop that is still being carried out; a second click while the first start waits for the Keychain adds no second prompt)
   }
   view_ = View();
   other_feed_->Clear();
   claims_scanned_ = false;  // each run reads the Profile folders afresh before it shows another computer's tabs
   claims_known_ = false;
-  Begin(/*turned_on_by_person=*/true);
+  Begin(/*turned_on_by_person=*/true, ask);
 }
 
-void PhoneSync::Begin(bool turned_on_by_person) {
+void PhoneSync::Begin(bool turned_on_by_person, keychain_retry::Ask ask) {
 #if BUILDFLAG(IS_MAC)
   if (DesktopSyncJoin::QaEnabled()) return;
 #endif
@@ -342,7 +351,9 @@ void PhoneSync::Begin(bool turned_on_by_person) {
   view_.kind = View::Kind::kStarting;
   view_.error.clear();
   Notify();
-  g_browser_process->os_crypt_async()->GetInstance(base::BindOnce(&PhoneSync::OnEncryptor, weak_factory_.GetWeakPtr(), turned_on_by_person, ++start_));
+  // The key comes from the Keychain: asked again, when a person is waiting and the browser's own answer was a refusal (keychain_retry.h), so a retry shows macOS's prompt again.
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), ask,
+                               base::BindOnce(&PhoneSync::OnEncryptor, weak_factory_.GetWeakPtr(), turned_on_by_person, ++start_));
 }
 
 bool PhoneSync::CancelStart() {
@@ -3278,7 +3289,7 @@ void PhoneSync::ParkUnfinishedHost(std::string relationship, base::OnceCallback<
     return;
   }
   stopping_ = true;
-  g_browser_process->os_crypt_async()->GetInstance(base::BindOnce(
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), keychain_retry::Ask::kQuietly, base::BindOnce(
       [](base::WeakPtr<PhoneSync> self, base::FilePath archive, base::OnceCallback<void(bool)> done,
          scoped_refptr<os_crypt_async::Encryptor> encryptor) {
         if (!self) return;

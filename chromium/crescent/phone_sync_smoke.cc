@@ -252,6 +252,11 @@ void Words() {
     const std::string text = base::UTF16ToUTF8(ErrorText(code));
     Check(text.size() > 20 && text.find("unexpected problem") == std::string::npos && text.find(code) == std::string::npos, std::string(code) + " has words of its own, not the code");
   }
+  // The Keychain refusal says what to choose and what to answer when macOS asks: Try again asks the Keychain again, so the words are the way through, not "wait a moment".
+  Check(ErrorText("SECRETS_UNAVAILABLE") == u"macOS didn’t let Crescent use the Keychain. Choose Try again, and when macOS asks, enter your Mac login password and choose Always Allow.",
+        "the Keychain refusal says what to choose, and what to answer when macOS asks");
+  const std::string refused = base::UTF16ToUTF8(ErrorText("SECRETS_UNAVAILABLE"));
+  Check(refused.find("in a moment") == std::string::npos && refused.find("wouldn") == std::string::npos, "the old words that told the person to wait are gone");
   const std::string unknown = base::UTF16ToUTF8(ErrorText("SOMETHING_NEW"));
   Check(unknown.find("unexpected problem") != std::string::npos && unknown.find("SOMETHING_NEW") != std::string::npos, "an unknown code is said plainly, with the code for support");
   Check(base::UTF16ToUTF8(ErrorText(std::string(200, 'Z'))).size() < 200, "a very long code is cut");

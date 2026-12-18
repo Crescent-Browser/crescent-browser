@@ -19,6 +19,7 @@
 #include "crescent/cloud_endpoints.h"
 #include "crescent/cloud_session_store.h"
 #include "crescent/cloud_social_auth_page.h"
+#include "crescent/keychain_test_encryptors.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/replica_slots.h"
 #include "url/gurl.h"
@@ -701,6 +702,21 @@ void Storage() {
   CHECK(!OpenSession(*encryptor, tampered));
   CHECK(!SealSession(*os_crypt_async::GetTestEncryptorWithoutKeysForTesting(), session));
   CHECK(!SealSession(*encryptor, StoredSession{}));
+  {
+    // A Keychain that refused (Chromium keeps its provider in the key ring with no key, which is not an empty ring) cannot seal a session, so it is kept in memory and the person is
+    // told; the same sign-in saved at a later try, once the Keychain allows, is opened by the next launch's own ask of that Keychain. Nothing is ever written in the clear.
+    using crescent::keychain_testing::AllowedEncryptor;
+    using crescent::keychain_testing::RefusedEncryptor;
+    const auto refused = RefusedEncryptor();
+    CHECK(!SealSession(*refused, session));
+    CHECK(!SealSession(*refused, session));  // and again: a refusal is not remembered as anything else
+    const auto saved = SealSession(*AllowedEncryptor(), session);
+    CHECK(saved);
+    CHECK(OpenSession(*AllowedEncryptor(), *saved));
+    CHECK_EQ(OpenSession(*AllowedEncryptor(), *saved)->token, session.token);
+    CHECK(!OpenSession(*refused, *saved));  // a launch whose prompt was refused cannot open it, and does not lose it
+    CHECK(!OpenSession(*AllowedEncryptor("another"), *saved));
+  }
   // On disk: its own file, user-only, atomic, removable.
   base::ScopedTempDir dir;
   CHECK(dir.CreateUniqueTempDir());
