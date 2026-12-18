@@ -22,7 +22,13 @@ production signing identifiers require further work.
 
 `0003-crescent-product-strings.patch` changes prominent product, native menu,
 window/accessibility-title and helper labels. It retains upstream copyright and
-company attribution. Other inherited product flows and icons still need review.
+company attribution. It is made by rule (`tools/generate_product_strings.py`):
+"Chromium", and every "Chrome" that means the browser, become "Crescent" in the
+string files the rule lists; other products keep their names (Google Chrome,
+the Chrome Web Store, Chrome Remote Desktop, Chrome Apps, Chrome Enterprise).
+`0004` also edits two of those files (`generated_resources.grd`,
+`settings_strings.grdp`); its edits are stacked on the rule's result, and the
+exporter and the rebase tool both keep them apart.
 
 `0004-pinned-stash-lifecycle.patch` was one patch of every other edit; it is now split by
 area (see "Patch layout" below). Its stash milestone, the tab model and session

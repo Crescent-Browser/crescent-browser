@@ -196,7 +196,44 @@ class Merge(Fixture):
         self.assertEqual(report['summary']['byStatus']['regenerated'], 1)
         self.assertEqual(report['summary']['conflictFiles'], 4)  # one fewer than before
 
-    def test_the_real_generator_covers_exactly_the_three_string_files(self):
+    def rule_patch(self, *names):
+        """Patch 0000, before the stack, makes the rule's change to `names`: line 1 becomes "RULE 1"."""
+        for name in names:
+            (self.src / name).write_text(edit(BASE, 1, 'RULE 1'))
+        (self.patches / '0000.patch').write_text(diff(self.src))
+        git(self.src, 'reset', '-q', '--hard')
+        return lambda text: text.replace('line 1\n', 'RULE 1\n', 1) if text.startswith('line 1\n') else text
+
+    def test_a_later_patch_s_edits_are_merged_onto_the_rule_s_new_result(self):
+        # Patch 0000 is the rule's (line 1), patch 0001 edits line 5 on top of it, upstream changed line 30.
+        rule = self.rule_patch('clean.txt')
+        report = self.merge(generators={'clean.txt': rule})
+        self.assertEqual(self.status(report)['clean.txt'], 'regenerated-merged')
+        merged = (self.work / 'merged/clean.txt').read_text().split('\n')
+        self.assertEqual((merged[0], merged[4], merged[29]), ('RULE 1', 'ours 5', 'upstream 30'))
+        entry = next(e for e in report['files'] if e['path'] == 'clean.txt')
+        self.assertEqual(entry['patches'], ['0000.patch', '0001.patch'])
+        self.assertTrue(entry['onRule'])
+        checked = {item['path']: item for item in rebase.verify(
+            self.work, self.src, self.base, rebase.GitProvider(self.src, self.new).read, generators={'clean.txt': rule})}
+        self.assertEqual((checked['clean.txt']['lost'], checked['clean.txt']['resurrected']), ([], []))
+
+    def test_a_later_patch_s_edit_that_upstream_also_changed_still_conflicts(self):
+        rule = self.rule_patch('conflict.txt')
+        report = self.merge(generators={'conflict.txt': rule})
+        self.assertEqual(self.status(report)['conflict.txt'], 'conflict')
+        merged = (self.work / 'merged/conflict.txt').read_text()
+        self.assertTrue(merged.startswith('RULE 1\n'))  # the rule's own edit is on both sides: no conflict there
+        self.assertIn('ours 10', merged)
+        self.assertIn('upstream 10', merged)
+
+    def test_a_later_patch_that_adds_what_the_rule_would_change_is_not_trusted(self):
+        rule = self.rule_patch('clean.txt')
+        (self.patches / '0000.patch').unlink()  # the rule's change is missing: line 1 is still "line 1"
+        report = self.merge(generators={'clean.txt': rule})
+        self.assertEqual(self.status(report)['clean.txt'], 'generator-mismatch')
+
+    def test_the_real_generator_covers_exactly_the_rule_s_string_files(self):
         self.assertEqual(sorted(rebase.GENERATORS), sorted(rebase.generate_product_strings.FILES))
 
 
