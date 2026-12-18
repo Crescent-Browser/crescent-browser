@@ -88,6 +88,8 @@ struct CommandPathFacts {
   // A program only: why it must not be started even with the switch on, in the words a `run` gets (the file that declares the entry, then the owner, who can write to
   // the file and the folders above it); empty when it may.
   std::string skipped;
+  // A program only: a symbolic link or a Finder alias led to `real`, so a reason about that file says what is pointed at (config::PointedAtReason).
+  bool pointed = false;
 };
 // `declared_in` is the file that declares the entry (commands.jsonc). Both block.
 CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FilePath& declared_in);

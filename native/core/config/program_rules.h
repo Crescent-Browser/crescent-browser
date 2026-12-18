@@ -113,6 +113,11 @@ bool IsAddressLocation(std::string_view name);   // .webloc or .inetloc, in any 
 // Why a location file that holds `address` (its URL key; none when it cannot be read) is not opened, or empty when it may: an http, https or mailto address.
 std::string LocationAddressRefusal(const std::optional<std::string>& address);
 
+// The reasons of OpenedProgramSkipReason and of a location file say "it" of the file that was looked at. When a symbolic link or a Finder alias led to that file, "it"
+// would read as the link or the alias the entry names, so the reason says what is pointed at: "it points at <target> and others can write to that (chmod go-w)".
+// A reason that is not about the file itself (a folder's, which names the folder; the declaring file's) is returned as it is.
+std::string PointedAtReason(std::string_view reason, std::string_view target);
+
 // A notice has one line, so a long path in it is cut in the middle: the start and the end are kept, with "…" between, `limit` characters in all.
 inline constexpr size_t kNoticePathLimit = 40;
 std::string ShortenedPath(std::string_view path, size_t limit = kNoticePathLimit);

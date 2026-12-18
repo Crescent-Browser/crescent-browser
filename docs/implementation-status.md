@@ -896,6 +896,8 @@ the serialized state, so after a restart a record written back to exactly what i
 **Round 7 (2026-12-19): `next/v0.2` merged in again, and three small changes.**
 * **The merge** brought Live Folders filled by a program (PR 3.8). Commands and Live Folders both start programs under Run my programs, so what Settings, the manual, the skill pages and the note in `scripts/` say names both, and a change of the switch is told to both.
 * **Programs in `config-status.json`** are declared by kind. `CommandFileEntries` uses `SetDeclaredProgramsOfKind` with `command`, so neither file erases the other's programs. `SetDeclaredPrograms`, which replaced every kind, is removed. `commands_file_smoke` changes each file in turn on the real config service and reads both kinds back.
+* **What an alias points at.** A refusal about the file that a Finder alias or a symbolic link leads to now says so: "not opened, it points at <target> and others can write to that (chmod go-w): <path>" (`PointedAtReason`). A folder's reason and the declaring file's name their own folder or file, so they are as before, and so are the refusals of a `run`. The smoke's temporary folder is now taken as the disk has it, because macOS reaches it through a link (`/var`).
+* **Checked without a Chromium build:** the core tests; and the path check with the path cases of `command_actions_smoke`, compiled against small stand-ins for `base`, on real files, links and aliases on macOS (226 checks). The chain cases of that smoke, `commands_file_smoke` and `script_runner_smoke` need the Chromium build.
 
 ## commands.jsonc: providers, the core half (2026-12-15, v0.2 step 3, PR 3.5)
 

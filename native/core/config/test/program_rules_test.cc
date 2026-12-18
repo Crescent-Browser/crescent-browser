@@ -31,6 +31,7 @@ using crescent::config::LimitsFor;
 using crescent::config::Os;
 using crescent::config::ProgramFacts;
 using crescent::config::OpensAsProgram;
+using crescent::config::PointedAtReason;
 using crescent::config::ProgramOverLimitText;
 using crescent::config::ProgramSkipReason;
 using crescent::config::ProgramStartRefusal;
@@ -440,6 +441,40 @@ void Locations() {
   CheckEq(LocationAddressRefusal(std::nullopt), "the address in this location file cannot be read", "a file that holds none");
 }
 
+// Behind a link or an alias, a reason about the file says that the path points at it: "it" would read as the link.
+void PointedAt() {
+  // Every reason an opened file itself can give.
+  std::vector<HookFileFacts> refused(9, Good());
+  refused[0].owner = 502;
+  refused[1].owner = 502;
+  refused[1].link = true;
+  refused[2].mode = 0664;
+  refused[3].acl_writable = true;
+  refused[4].readable = false;
+  refused[5].type = HookFileType::kOther;
+  refused[6].type = HookFileType::kBrokenLink;
+  refused[7].type = HookFileType::kUnreadable;
+  refused[8].mode = 0646;
+  const std::vector<std::string> said = {"that is not owned by you", "that belongs to another user", "others can write to that (chmod go-w)",
+                                         "an access list lets others write to that (ls -le)", "that can't be read", "that is not a regular file", "that is a link to nothing",
+                                         "that cannot be looked at", "others can write to that (chmod go-w)"};
+  for (size_t i = 0; i < refused.size() && i < said.size(); ++i) {
+    CheckEq(PointedAtReason(Skipped(refused[i]), "/t/tool"), "it points at /t/tool and " + said[i], "pointed at: " + Skipped(refused[i]));
+  }
+  Check(refused.size() == said.size(), "each with its words");
+  CheckEq(PointedAtReason("it is an alias whose target cannot be found", "/t/a"), "it points at /t/a and that is an alias whose target cannot be found", "a link to a broken alias");
+  CheckEq(PointedAtReason(crescent::config::kFileLocationRefusal, "/t/n.fileloc"), "it points at /t/n.fileloc and that points at another file; name that file in the entry", "a .fileloc");
+  CheckEq(PointedAtReason(LocationAddressRefusal(std::nullopt), "/t/n.webloc"), "it points at /t/n.webloc and the address in that location file cannot be read", "an address that cannot be read");
+  CheckEq(PointedAtReason(LocationAddressRefusal(std::string("file:///x")), "/t/n.webloc"), "it points at /t/n.webloc and that location file does not point at a web page or a mail address",
+          "another kind of address");
+  // A folder's reason names its folder, and the declaring file's names that file: neither is about what is pointed at.
+  for (const char* reason : {"others can write to the folder /shared (chmod go-w)", "the folder /theirs belongs to another user",
+                             "an access list lets others write to the folder /shared (ls -lde)", "commands.jsonc can be changed by other users of this computer, so its programs do not run",
+                             "the file that declares this program is not known", ""}) {
+    CheckEq(PointedAtReason(reason, "/t/tool"), reason, std::string("as it is: ") + reason);
+  }
+}
+
 void ShortPaths() {
   CheckEq(ShortenedPath("/Applications/Tool.app"), "/Applications/Tool.app", "a short path is whole");
   const std::string forty = "/" + std::string(39, 'a');
@@ -470,6 +505,7 @@ int main() {
   AppBundles();
   WrittenWays();
   Locations();
+  PointedAt();
   ShortPaths();
   Declaring();
   StartAndLimits();

@@ -2,6 +2,9 @@
 // Program rules: see program_rules.h.
 #include "native/core/config/program_rules.h"
 
+#include <array>
+#include <utility>
+
 namespace crescent::config {
 
 namespace {
@@ -199,6 +202,33 @@ std::string LocationAddressRefusal(const std::optional<std::string>& address) {
   }
   if (scheme == "http" || scheme == "https" || scheme == "mailto") return std::string();
   return "this location file does not point at a web page or a mail address";
+}
+
+std::string PointedAtReason(std::string_view reason, std::string_view target) {
+  // Each reason about the file itself, and the same said of what is pointed at.
+  static constexpr auto kAboutTheFile = std::to_array<std::pair<std::string_view, std::string_view>>({
+      {"it is not a regular file", "that is not a regular file"},
+      {"it is a link to nothing", "that is a link to nothing"},
+      {"it cannot be looked at", "that cannot be looked at"},
+      {"it is a link to a file that belongs to another user", "that belongs to another user"},
+      {"it is not owned by you", "that is not owned by you"},
+      {"others can write to it (chmod go-w)", "others can write to that (chmod go-w)"},
+      {"an access list lets others write to it (ls -le)", "an access list lets others write to that (ls -le)"},
+      {"it can't be read", "that can't be read"},
+      {"it is an alias whose target cannot be found", "that is an alias whose target cannot be found"},
+      {kFileLocationRefusal, "that points at another file; name that file in the entry"},
+      {"the address in this location file cannot be read", "the address in that location file cannot be read"},
+      {"this location file does not point at a web page or a mail address", "that location file does not point at a web page or a mail address"},
+  });
+  for (const auto& [about_it, about_that] : kAboutTheFile) {
+    if (reason != about_it) continue;
+    std::string said = "it points at ";
+    said += target;
+    said += " and ";
+    said += about_that;
+    return said;
+  }
+  return std::string(reason);
 }
 
 std::string ShortenedPath(std::string_view path, size_t limit) {

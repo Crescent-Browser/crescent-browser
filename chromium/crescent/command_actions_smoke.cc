@@ -17,7 +17,8 @@
 //   * an app in a system app folder opens without the folders above it being looked at, however the path writes that folder (Calculator and Safari are looked at for
 //     real, not opened); ~/Applications and the home above it are looked at like any folder;
 //   * on macOS a Finder alias is held to the rules for what it points at, and a location file may only name a web page or a mail address;
-//   * a notice about a path or a program that was refused says why before it names it, with long paths shortened;
+//   * a notice about a path or a program that was refused says why before it names it, with long paths shortened, and behind a link or an alias it says what is
+//     pointed at;
 //   * a chain with such a path is refused before its first step;
 //   * a provider is not run (the browser runs a url, an open, a steps and a run entry), and a step that names one is refused;
 //   * a command of the registry followed by an open (split.create, then a page): the open is told it follows a command, and only the open right after it.
@@ -798,10 +799,12 @@ void APageAStepNeedsAndDoesNotHaveIsSaid(base::test::TaskEnvironment& env) {
 struct PathWorld {
   PathWorld() {
     Check(dir.CreateUniqueTempDir(), "a temporary folder");
+    // As the disk has it: macOS reaches its temporary folder through a link (/var), and a path with a link on the way is told as pointing elsewhere.
+    root = base::MakeAbsoluteFilePath(dir.GetPath());
     Folder("config", 0755);
     File("config/commands.jsonc", 0644);
   }
-  base::FilePath At(const std::string& name) const { return dir.GetPath().AppendASCII(name); }
+  base::FilePath At(const std::string& name) const { return root.AppendASCII(name); }
   base::FilePath Declared() const { return At("config/commands.jsonc"); }
   void File(const std::string& name, int mode) const {
     Check(base::WriteFile(At(name), "text\n") && base::SetPosixFilePermissions(At(name), mode), "writing " + name);
@@ -813,8 +816,13 @@ struct PathWorld {
   // What a notice calls it, and what it says when `name` is not opened.
   std::string Shown(const std::string& name) const { return config::ShortenedPath(At(name).value()); }
   std::string Refused(const std::string& name, const std::string& why) const { return "not opened, " + config::WithShortFolder(why) + ": " + Shown(name); }
+  // …and when a link or an alias leads from `name` to `target`, and the reason, `why`, is about that.
+  std::string RefusedFor(const std::string& name, const std::string& target, const std::string& why) const {
+    return "not opened, it points at " + Shown(target) + " and " + why + ": " + Shown(name);
+  }
   std::string Refusal(const std::string& name) const;
   base::ScopedTempDir dir;
+  base::FilePath root;
 };
 
 // Run my programs, off and on, as the runner is told it.
@@ -933,7 +941,8 @@ void ALocationFileMayNameOnlyAWebPageOrAMailAddress() {
   Check(world.Refusal("broken.webloc") == world.Refused("broken.webloc", "the address in this location file cannot be read"), "one that cannot be read: " + world.Refusal("broken.webloc"));
   // A symbolic link to one is that file.
   Check(base::CreateSymbolicLink(world.At("file.webloc"), world.At("page.txt")), "a link to a location file");
-  Check(world.Refusal("page.txt") == world.Refused("page.txt", elsewhere), "a link to a file: location is refused: " + world.Refusal("page.txt"));
+  Check(world.Refusal("page.txt") == world.RefusedFor("page.txt", "file.webloc", "that location file does not point at a web page or a mail address"),
+        "a link to a file: location is refused, and says what it points at: " + world.Refusal("page.txt"));
 #endif
 }
 
@@ -951,12 +960,13 @@ void AnAliasIsHeldToTheRulesOfWhatItPointsAt() {
   world.File("shared/notes.txt", 0644);
   world.File("mine/gone", 0644);
   world.File("mine/n.fileloc", 0644);
+  world.File("mine/loose", 0777);
   WriteLocation(world, "mine/file.webloc", "file:///System/Applications/Calculator.app");
   const std::vector<std::pair<std::string, std::string>> aliases = {
       {"mine/Tool.app", "mine/app"}, {"shared/Tool.app", "mine/shared app"}, {"mine/Open.app", "mine/open app"}, {"mine/tool", "mine/tool alias"},
       {"mine/Tool.app", "shared/app"}, {"mine/notes.txt", "mine/notes"}, {"shared/notes.txt", "mine/shared notes"}, {"mine/app", "mine/app again"},
       {"shared/Tool.app", "mine/shared once"}, {"mine/shared once", "mine/shared twice"}, {"mine/gone", "mine/broken"}, {"mine/n.fileloc", "mine/fileloc alias"},
-      {"mine/file.webloc", "mine/webloc alias"}};
+      {"mine/file.webloc", "mine/webloc alias"}, {"mine/loose", "mine/loose alias"}};
   for (const auto& [target, alias] : aliases) {
     if (!WriteFinderAlias(world.At(target), world.At(alias))) {
       printf("note: skipped the Finder aliases: the system would not write one here\n");
@@ -977,7 +987,10 @@ void AnAliasIsHeldToTheRulesOfWhatItPointsAt() {
   for (const char* name : {"mine/link", "mine/shared app", "mine/shared once", "mine/shared twice"}) {
     Check(world.Refusal(name) == world.Refused(name, by_shared), std::string(name) + " does not open: " + world.Refusal(name));
   }
-  Check(world.Refusal("mine/open app") == world.Refused("mine/open app", "others can write to it (chmod go-w)"), "an alias to a bundle others can write: " + world.Refusal("mine/open app"));
+  Check(world.Refusal("mine/open app") == world.RefusedFor("mine/open app", "mine/Open.app", "others can write to that (chmod go-w)"),
+        "an alias to a bundle others can write: " + world.Refusal("mine/open app"));
+  Check(world.Refusal("mine/loose alias") == world.RefusedFor("mine/loose alias", "mine/loose", "others can write to that (chmod go-w)"),
+        "an alias to a program others can write: " + world.Refusal("mine/loose alias"));
   // The alias's own folder counts, as a symbolic link's does.
   Check(world.Refusal("shared/app").starts_with("not opened, others can write to the folder "), "an alias in a folder others can write: " + world.Refusal("shared/app"));
   // A document: as before, the alias needs the switch and is what is opened, wherever its target is.
@@ -986,10 +999,16 @@ void AnAliasIsHeldToTheRulesOfWhatItPointsAt() {
     Check(world.Look(name).real == base::MakeAbsoluteFilePath(world.At(name)), std::string(name) + " is opened as the alias");
   }
   Check(world.Refusal("mine/broken") == world.Refused("mine/broken", "it is an alias whose target cannot be found"), "an alias that leads nowhere: " + world.Refusal("mine/broken"));
-  Check(world.Refusal("mine/fileloc alias") == world.Refused("mine/fileloc alias", "it points at another file; name that file in the entry"),
+  Check(world.Refusal("mine/fileloc alias") == world.RefusedFor("mine/fileloc alias", "mine/n.fileloc", "that points at another file; name that file in the entry"),
         "an alias to a .fileloc: " + world.Refusal("mine/fileloc alias"));
-  Check(world.Refusal("mine/webloc alias") == world.Refused("mine/webloc alias", "this location file does not point at a web page or a mail address"),
+  Check(world.Refusal("mine/webloc alias") == world.RefusedFor("mine/webloc alias", "mine/file.webloc", "that location file does not point at a web page or a mail address"),
         "an alias to a file: location: " + world.Refusal("mine/webloc alias"));
+  Check(base::CreateSymbolicLink(world.At("mine/broken"), world.At("mine/to broken")), "a symbolic link to an alias that leads nowhere");
+  Check(world.Refusal("mine/to broken") == world.RefusedFor("mine/to broken", "mine/broken", "that is an alias whose target cannot be found"),
+        "…says which alias: " + world.Refusal("mine/to broken"));
+  // When the alias itself is what others can write, "it" is the alias.
+  Check(base::SetPosixFilePermissions(world.At("mine/tool alias"), 0666), "an alias others can write");
+  Check(world.Refusal("mine/tool alias") == world.Refused("mine/tool alias", "others can write to it (chmod go-w)"), "…is refused for itself: " + world.Refusal("mine/tool alias"));
 #endif
 }
 
@@ -1014,6 +1033,16 @@ void AProgramPathKeepsToTheOwnershipRules() {
         "a link to a safe program from such a folder: " + refusal("shared/link.command"));
   Check(refusal("w.command") == did_not_run("w.command", "others can write to it (chmod go-w)"), "a file others can write: " + refusal("w.command"));
   Check(refusal("Open.app") == did_not_run("Open.app", "others can write to it (chmod go-w)"), "a bundle others can write: " + refusal("Open.app"));
+  // Behind a symbolic link, as the last part or a folder on the way, a reason about the file says what is pointed at.
+  world.Folder("kept", 0755);
+  world.File("kept/w.command", 0666);
+  Check(base::CreateSymbolicLink(world.At("w.command"), world.At("w link")) && base::CreateSymbolicLink(world.At("Open.app"), world.At("open link")) &&
+            base::CreateSymbolicLink(world.At("kept"), world.At("via")),
+        "links to what others can write, and a link to a folder");
+  const std::string by_that = "others can write to that (chmod go-w)";
+  Check(refusal("w link") == world.RefusedFor("w link", "w.command", by_that), "a link to a file others can write: " + refusal("w link"));
+  Check(refusal("open link") == world.RefusedFor("open link", "Open.app", by_that), "a link to a bundle others can write: " + refusal("open link"));
+  Check(refusal("via/w.command") == world.RefusedFor("via/w.command", "kept/w.command", by_that), "a file behind a linked folder: " + refusal("via/w.command"));
   CheckDocumentPath(world, "shared/notes.txt");
   // The switch is said first, as for a run.
   Check(crescent::CommandPathRefusal(world.At("w.command"), world.Look("w.command"), false, Off()) == world.Refused("w.command", "turn on Run my programs"),
@@ -1045,12 +1074,10 @@ void AnAppInTheHomesApplicationsFolderKeepsTheFolderRules() {
   world.Folder("home", 0755);
   world.Folder("home/Applications", 0755);
   world.Folder("home/Applications/Mine.app", 0755);
-  // The path as it really is, so that the folder a refusal names is this one.
-  const base::FilePath root = base::MakeAbsoluteFilePath(world.dir.GetPath());
-  const base::FilePath mine = root.AppendASCII("home/Applications/Mine.app");
+  const base::FilePath mine = world.At("home/Applications/Mine.app");
   const auto refusal = [&]() { return crescent::CommandPathRefusal(mine, crescent::LookAtCommandPath(mine, world.Declared()), false, On()); };
   const auto others_write = [&](const std::string& folder) {
-    return "not opened, " + config::WithShortFolder("others can write to the folder " + root.AppendASCII(folder).value() + " (chmod go-w)") + ": " + config::ShortenedPath(mine.value());
+    return "not opened, " + config::WithShortFolder("others can write to the folder " + world.At(folder).value() + " (chmod go-w)") + ": " + config::ShortenedPath(mine.value());
   };
   Check(refusal().empty(), "an app in ~/Applications opens when only the person can write the folders above it: " + refusal());
   Check(base::SetPosixFilePermissions(world.At("home/Applications"), 0777), "~/Applications anyone can write");
@@ -1127,7 +1154,7 @@ void AChainWithAProgramPathIsRefusedBeforeItsFirstStep(base::test::TaskEnvironme
     {"id": "user.docs", "title": "Docs", "steps": ["split.create", {"open": {"path": "{path:here}/notes.txt"}}, {"open": {"path": "{path:here}/gone"}}]}]})";
   const auto host_for = [&](const std::string& programs, bool private_window) {
     auto host = HostWith(entries);
-    host->places.paths = {{"here", world.dir.GetPath().value()}};
+    host->places.paths = {{"here", world.root.value()}};
     host->declared_in = world.Declared();
     host->programs_refusal = programs;
     host->facts.private_window = private_window;
@@ -1213,6 +1240,17 @@ void ANoticeSaysWhyBeforeALongPath(base::test::TaskEnvironment& env) {
   Check(host->notices == std::vector<std::string>{start + config::ShortenedPath(app)}, "the reason, then the path: " + Joined(host->notices));
   Check(config::ShortenedPath(app) != app && config::ShortenedPath(app).ends_with("/Open writable copy.app") && config::ShortenedPath(app).find("\xE2\x80\xA6") != std::string::npos,
         "the path is cut in the middle and keeps the name: " + config::ShortenedPath(app));
+
+  // Behind a link, what is pointed at is shortened too, and both come where they would: the reason, then the path.
+  Check(base::CreateSymbolicLink(world.At(deep + "/Open writable copy.app"), world.At(deep + "/A link to the writable copy.app")), "a link to the bundle");
+  host = HostWith(R"({"commands": [{"id": "user.link", "title": "Link", "steps": [{"open": {"path": "{path:here}/A link to the writable copy.app"}}]}]})");
+  host->places.paths = {{"here", world.At(deep).value()}};
+  host->declared_in = world.Declared();
+  Check(Start(actions, host, "user.link").empty(), "a chain that opens a link to it");
+  env.FastForwardBy(base::Seconds(1));
+  const std::string pointed = "Link stopped at step 1: not opened, it points at " + config::ShortenedPath(app) + " and others can write to that (chmod go-w): " +
+                              config::ShortenedPath(world.At(deep + "/A link to the writable copy.app").value());
+  Check(host->notices == std::vector<std::string>{pointed}, "what the link points at: " + Joined(host->notices));
 
   // A `run` that was not started says the same way, with the folder in its reason shortened too.
   const std::string program = "/srv/a-folder-with-quite-a-long-name/and-another/scripts/standup-notes";

@@ -86,8 +86,8 @@ bool StartsAProgram(const base::FilePath& real, bool folder) {
 
 // Why a path that would start a program must not, whatever the switch says: what CheckProgram holds a `run` to (crescent/script_runner.cc), without the rules about
 // executing a file. `real` is the file that is opened, and `written` leads to it: the path as the entry writes it, with links on the way or not, or, when `alias`, the
-// Finder alias that points at it.
-std::string OpenedProgramRefusal(const base::FilePath& written, const base::FilePath& real, bool alias, const base::FilePath& declared_in) {
+// Finder alias that points at it. `pointed` is set to whether it leads there by a link or an alias.
+std::string OpenedProgramRefusal(const base::FilePath& written, const base::FilePath& real, bool alias, const base::FilePath& declared_in, bool* pointed) {
 #if BUILDFLAG(IS_POSIX)
   const uint32_t user = geteuid();
   if (declared_in.empty()) return "the file that declares this program is not known";
@@ -101,6 +101,7 @@ std::string OpenedProgramRefusal(const base::FilePath& written, const base::File
       HookPathText(written), [](const std::string& part) { return base::IsLink(base::FilePath(part)); },
       [](const std::string& part) { return HookPathText(base::MakeAbsoluteFilePath(base::FilePath(part))); });
   opened.written = way.path;
+  *pointed = way.link || alias;
   // Whoever can write a folder on the way can point the link or the alias at another of the person's files.
   if (way.link || alias) {
     const base::FilePath named(way.path);
@@ -155,7 +156,7 @@ CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FileP
   facts.folder = info.is_directory;
   facts.program = StartsAProgram(facts.real, facts.folder);
   if (!facts.program) return facts;
-  facts.skipped = OpenedProgramRefusal(path, facts.real, /*alias=*/false, declared_in);
+  facts.skipped = OpenedProgramRefusal(path, facts.real, /*alias=*/false, declared_in, &facts.pointed);
   // What follows reads the file to see what it points at, so only a file that passed is looked into.
   if (!facts.skipped.empty() || facts.folder) return facts;
 #if BUILDFLAG(IS_MAC)
@@ -168,7 +169,7 @@ CommandPathFacts LookAtCommandPath(const base::FilePath& path, const base::FileP
       return facts;
     }
     if (!StartsAProgram(target, pointed.is_directory)) return facts;  // a document or a folder: the alias itself is opened
-    facts.skipped = OpenedProgramRefusal(facts.real, target, /*alias=*/true, declared_in);
+    facts.skipped = OpenedProgramRefusal(facts.real, target, /*alias=*/true, declared_in, &facts.pointed);
     facts.real = target;
     facts.folder = pointed.is_directory;
     if (!facts.skipped.empty() || facts.folder) return facts;
@@ -196,8 +197,11 @@ std::string CommandPathRefusal(const base::FilePath& path, const CommandPathFact
   } else if (!programs_refusal.empty()) {
     why = programs_refusal == config::kProgramsSwitchMessage ? std::string("turn on Run my programs") : programs_refusal;
   } else if (!facts.skipped.empty()) {
-    LOG(WARNING) << "Crescent commands: not opened: " << path.AsUTF8Unsafe() << ": " << facts.skipped;  // whole, for the log
+    const std::string real = facts.real.AsUTF8Unsafe();
+    LOG(WARNING) << "Crescent commands: not opened: " << path.AsUTF8Unsafe() << ": "
+                 << (facts.pointed ? config::PointedAtReason(facts.skipped, real) : facts.skipped);  // whole, for the log
     why = config::WithShortFolder(facts.skipped);
+    if (facts.pointed) why = config::PointedAtReason(why, config::ShortenedPath(real));
   } else {
     return std::string();
   }

@@ -91,7 +91,7 @@ Some files only point at something else. What they point at is what has to pass.
 
 ### What the notice says
 
-A refusal gives the reason first and the path after it: "not opened, others can write to it (chmod go-w): /opt/tools/…/bin/Tool.app". A long path is cut in the middle. `crescent config check` does not look at the disk for this; the notice is where the reason shows.
+A refusal gives the reason first and the path after it: "not opened, others can write to it (chmod go-w): /opt/tools/…/bin/Tool.app". When the entry's path leads to the file by a Finder alias or a symbolic link, and the reason is about that file, the notice says what is pointed at: "not opened, it points at /opt/tools/…/bin/Tool.app and others can write to that (chmod go-w): /opt/bin/tool". A long path is cut in the middle. `crescent config check` does not look at the disk for this; the notice is where the reason shows.
 
 A `steps` entry that opens paths has all of them looked at before its first step. If one would be refused, none of the steps runs, and the notice names that step.
 
