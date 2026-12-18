@@ -15,7 +15,8 @@ those files from the new upstream instead of merging them.
 The rule, per line of a string file (.grd / .grdp):
   - an XML comment, a `<message ...>` tag and any line holding a `desc="..."` attribute are left alone (they are notes for
     translators, not what people read); when a message's text follows its opening tag on the same line, that text is not;
-  - the attribution sentences ("Chromium is made possible by ...") are left alone;
+  - the attribution sentences ("Chromium is made possible by the Chromium open source project ...") keep the credit; only
+    the product they open with becomes `Crescent` ("Crescent is made possible by the Chromium open source project");
   - the body of a message named in KEEP_MESSAGES is left alone (IDS_CHROMIUM_SHORCUT_DESCRIPTION names the `.crwebloc` file
     type);
   - elsewhere `Chromium` becomes `Crescent` (also inside `ChromiumOS`), except inside `<ex>...</ex>` examples and in "The
@@ -101,6 +102,8 @@ BROWSER_PHRASES = {'Chrome help center': "Google's help center", 'Google Chrome 
 BROWSER = re.compile(r'\b(?:' + '|'.join(OTHER_PRODUCTS) + r')|\bChrome\b')
 EXAMPLE = re.compile(r'(<ex>.*?</ex>)')  # an example for translators, kept as it is
 ATTRIBUTION = re.compile(r'made possible by')
+# The product an attribution sentence opens with ("Chromium is made possible by ..."): the browser, not the project credited.
+MADE_POSSIBLE = re.compile(r'\b(?:Google Chrome|Chromium|Chrome)(?= is (?:also )?made possible by)')
 MESSAGE = re.compile(r'<message\s+name="([^"]+)"')
 # A line that opens with a complete `<message ...>` tag (quote-aware: a `>` may sit inside an attribute value), then the rest.
 OPENING_TAG = re.compile(r'''^(\s*<message\b(?:[^>"']|"[^"]*"|'[^']*')*>)(.*)$''', re.S)
@@ -188,6 +191,11 @@ def transform(text):
         if kind == 'tail':
             head, tail = OPENING_TAG.match(line).groups()
             return head + replace_name(tail)
+        if kind == 'rule' and ATTRIBUTION.search(line):
+            opening = OPENING_TAG.match(line)
+            if opening:  # the text follows the tag: only the text is read
+                return opening.group(1) + MADE_POSSIBLE.sub('Crescent', opening.group(2))
+            return MADE_POSSIBLE.sub('Crescent', line)
         return line
     converted = (convert(line, message, kind) for line, message, kind in walk(text) if kind != 'drop')
     return '\n'.join(converted)

@@ -62,7 +62,8 @@ class OneLineMessages(unittest.TestCase):
         self.assertEqual(self.out[4], '<message name="IDS_C" desc="x > y">The <ex>Chromium</ex> app, Crescent</message>')
 
     def test_the_rules_that_keep_a_name_still_apply(self):
-        self.assertEqual(self.out[2], ONE_LINE.split('\n')[2])  # attribution
+        # attribution: the credited project stays, the product it opens with is Crescent
+        self.assertEqual(self.out[2], '<message name="IDS_B" desc="a > b">Crescent is made possible by Chromium</message>')
         self.assertEqual(self.out[3], ONE_LINE.split('\n')[3])  # a kept message
 
     def test_review_lists_what_the_rule_decided_for_new_one_line_messages(self):
@@ -101,7 +102,7 @@ class Rule(unittest.TestCase):
     def test_copyright_attribution_and_kept_messages_are_left_alone(self):
         self.assertIn('The Chromium Authors', self.line('All rights reserved'))
         self.assertIn('Copyright 2026 The Chromium Authors', '\n'.join(self.out))
-        self.assertIn('Chromium is made possible by the', self.line('made possible by'))
+        self.assertIn('Crescent is made possible by the', self.line('made possible by'))  # the product, not the credit
         self.assertIn('Chromium<ph name="END">', self.line('made possible by'))
         self.assertEqual(self.out[self.in_.index('      Chromium Shortcut')], '      Chromium Shortcut')
 
