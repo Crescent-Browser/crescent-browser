@@ -220,6 +220,9 @@ class PhoneSync : private ProfileDeletionObserver {
   void StopForMove(base::OnceCallback<void(bool)> done);
   // For the move to Crescent Cloud (hosted_move.h): the running Hub's loan (SyncHubService::Loan), null when no Hub runs.
   void LendHub(base::OnceCallback<void(scoped_refptr<HubLoan>)> reply);
+  // The devices the running Hub has heard from, for the Hub indicator (hub_presence.h): the answer of the core's "devices" action as JSON text ({"ok":true,"head","self","devices":[{"device",
+  // "role","acked","seen"}]}, "seen" the Hub's clock in milliseconds at the device's last call that counted), or {"ok":false,"error":"NOT_RUNNING"} while no Hub runs. Read only; `reply` runs here.
+  void AskDevices(base::OnceCallback<void(std::string)> reply) { Call("devices", "{}", std::move(reply)); }
 
   // At exit (the browser calls it as the app terminates, once phone sync has started): stops the Hub, with the browser's
   // shutdown waiting for it, so the vault is closed as a Turn Off closes it rather than left to the OS. Nothing starts again.
