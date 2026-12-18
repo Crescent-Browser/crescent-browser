@@ -4457,10 +4457,19 @@ index 8461dee471..432dd10978 100644
      "//cc/paint",
      "//chrome/app/theme:theme_resources",
 diff --git a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
-index 647040470b..b7cb9ac7ee 100644
+index 647040470b..2db858a279 100644
 --- a/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
 +++ b/chrome/browser/ui/views/tabs/common/dragged_tabs_container.cc
-@@ -16,14 +16,17 @@
+@@ -4,6 +4,8 @@
+ 
+ #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
+ 
++#include "crescent/workspace_commands.h"
++
+ #include <algorithm>
+ 
+ #include "base/auto_reset.h"
+@@ -16,14 +18,17 @@
  #include "chrome/browser/ui/layout_constants.h"
  #include "chrome/browser/ui/tabs/tab_style.h"
  #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
@@ -4478,7 +4487,7 @@ index 647040470b..b7cb9ac7ee 100644
  #include "ui/compositor/layer.h"
  #include "ui/gfx/geometry/point.h"
  #include "ui/gfx/geometry/vector2d.h"
-@@ -164,6 +167,21 @@ void DraggedTabsContainer::ApplyUpdatesForDragPositionChange() {
+@@ -164,6 +169,21 @@ void DraggedTabsContainer::ApplyUpdatesForDragPositionChange() {
    UpdateDraggingViewTransforms(point_in_container);
  
    HandleTabDragInContainer(dragged_bounds_in_container, point_in_container);
@@ -4500,7 +4509,7 @@ index 647040470b..b7cb9ac7ee 100644
  }
  
  void DraggedTabsContainer::OnTabDragExited(const gfx::Point& point_in_screen) {
-@@ -192,7 +210,10 @@ bool DraggedTabsContainer::CanDropTab() {
+@@ -192,7 +212,10 @@ bool DraggedTabsContainer::CanDropTab() {
  void DraggedTabsContainer::HandleTabDragEnteredContainer() {
    last_move_drag_x_ = std::nullopt;
    CHECK(collection_node_);
@@ -4512,7 +4521,7 @@ index 647040470b..b7cb9ac7ee 100644
  
    // We don't need to snap any views here, since the layout manager already
    // skips animating dragged views.
-@@ -259,8 +280,7 @@ void DraggedTabsContainer::InitializeDragState(
+@@ -259,8 +282,7 @@ void DraggedTabsContainer::InitializeDragState(
    CHECK(scroll_view);
    on_scrolled_subscription_ =
        scroll_view->AddContentsScrolledCallback(base::BindRepeating(
@@ -4522,7 +4531,7 @@ index 647040470b..b7cb9ac7ee 100644
  
    const auto& session_data = controller.GetSessionData();
    BuildDragLayout(session_data);
-@@ -587,6 +607,10 @@ gfx::Vector2d DraggedTabsContainer::GetDraggingViewPositionForBounds(
+@@ -587,6 +609,10 @@ gfx::Vector2d DraggedTabsContainer::GetDraggingViewPositionForBounds(
      const views::View* dragging_view,
      const gfx::Rect& dragging_views_bounding_box,
      const gfx::Vector2d& target_offset) const {
@@ -4533,7 +4542,7 @@ index 647040470b..b7cb9ac7ee 100644
    gfx::Vector2d target(IsHorizontalDragSupported()
                             ? dragging_views_bounding_box.x() + target_offset.x()
                             : dragging_view->GetMirroredX(),
-@@ -775,8 +799,35 @@ void DraggedTabsContainer::HandleTabDragInContainer(
+@@ -775,8 +801,35 @@ void DraggedTabsContainer::HandleTabDragInContainer(
    }
  
    TabDragHandler& drag_handler = GetDragHandler();
@@ -4570,7 +4579,7 @@ index 647040470b..b7cb9ac7ee 100644
  
    // A null target implies the drag is at the end of the container. We
    // intentionally invalidate layout here to support resizing the container as
-@@ -791,6 +842,100 @@ void DraggedTabsContainer::HandleTabDragInContainer(
+@@ -791,6 +844,100 @@ void DraggedTabsContainer::HandleTabDragInContainer(
    }
  }
  

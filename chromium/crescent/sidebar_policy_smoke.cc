@@ -3882,13 +3882,13 @@ void WindowPins() {
       const std::vector<SourceItem> list = {{"a", false}, {"b", false}, {"c", false}, {"d", false}};
       std::vector<SourceItem> now = list;
       const std::vector<SourceItem> dragged = {{"a", false}, {"c", false}};
-      for (const size_t i : PlacementOrder(dragged.size(), false)) now = MoveInOrder(now, dragged[i], RowPlace{"", "d", false});
+      for (const size_t at : PlacementOrder(dragged.size(), false)) now = MoveInOrder(now, dragged[at], RowPlace{"", "d", false});
       CHECK(ids(now) == "bacd");
       now = list;
-      for (const size_t i : PlacementOrder(dragged.size(), true)) now = MoveInOrder(now, dragged[i], RowPlace{"", "", true});
+      for (const size_t at : PlacementOrder(dragged.size(), true)) now = MoveInOrder(now, dragged[at], RowPlace{"", "", true});
       CHECK(ids(now) == "acbd");
       now = list;
-      for (const size_t i : PlacementOrder(dragged.size(), false)) now = MoveInOrder(now, dragged[i], RowPlace{"", "", false});
+      for (const size_t at : PlacementOrder(dragged.size(), false)) now = MoveInOrder(now, dragged[at], RowPlace{"", "", false});
       CHECK(ids(now) == "bdac");
     }
     // A split torn out from between folders and loose pins: the Space shows Welcome, Research, [Left|Right], p1, p2. The folders are placed before the split's
