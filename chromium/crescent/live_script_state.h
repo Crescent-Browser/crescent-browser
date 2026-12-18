@@ -51,6 +51,13 @@ struct LiveFoldersEnsured {
   std::vector<std::string> made;                // entry ids whose folder was made now, in the file's order
   std::map<std::string, std::string> problems;  // entry id -> why it has no folder or does not run: "live.review: no Space named Work in this Profile"
 };
+// The id of the Space of `registry` that a folder of an entry with `space = "<name>"` is made in: the first real Space whose name matches, as links.toml's do (a Space still
+// being made does not count). "" when there is none.
+std::string LiveSpaceIdOf(const base::DictValue& registry, std::string_view space_name);
+// Whether the Space `space_id`'s menu offers `entry` under Live Folders: it is for the Profile, does not wait for a place of this computer, has no folder, and this is the Space
+// its folder would be made in.
+bool OffersLiveEntry(const config::LiveFolderEntry& entry, std::string_view profile_name, const base::DictValue& registry, const base::DictValue& folders,
+                     std::string_view space_id);
 // Makes, in `folders`, the folder of each of `entries` that is for the Profile named `profile_name` (an entry with a `profile` names one; without, every Profile), has no
 // folder yet, is not on `dismissed`, and whose Space is in `registry` (its name matches as links.toml's do; a Space still being made does not count): at the top level of
 // that Space, named as the entry says, open, with `live_script` = the entry's id and no items yet. At most one folder is made for an id, here or ever: an entry that has a
@@ -83,10 +90,11 @@ struct LiveApplied {
 // Takes `items` (as LiveItemsToShow gives them) into the record of `folder_id` in `folders`: the folder's items become the answer's, `live_updated` becomes `now`. Items the
 // folder held keep their identity, a new one has `identity_for(url)`, a new one whose address is in `own_urls` (a pin of the person's own in this folder) is not added. The
 // person's own pins are not touched, and an item the person closed is still stored, so it does not come back; what the answer no longer lists is forgotten from the closed
-// ones too. None when there is no such folder. Does not look at the Spaces:
+// ones too. An address whose identity is in `held` (a tab or pin of the person's that is not a pinned item of this folder) is the person's: it is not stored
+// (LivePlan::held), and a closed one stays closed while it is listed. None when there is no such folder. Does not look at the Spaces:
 // the caller saves `folders` after checking it (IsValidSidebarFolders).
 std::optional<LiveApplied> ApplyLiveItems(base::DictValue& folders, std::string_view folder_id, const std::vector<config::LiveItem>& items, const std::set<std::string>& own_urls,
-                                          base::Time now, const std::function<std::string(const std::string& url)>& identity_for);
+                                          base::Time now, const std::function<std::string(const std::string& url)>& identity_for, const std::set<std::string>& held = {});
 
 // ---- Runs ----
 

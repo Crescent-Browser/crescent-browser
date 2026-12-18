@@ -7,6 +7,7 @@
 
 #include "native/core/config/durations.h"
 #include "native/core/config/jsonc.h"
+#include "native/core/config/program_queue.h"
 #include "native/core/config/program_rules.h"
 #include "native/core/config/templates.h"
 
@@ -410,7 +411,7 @@ std::string LiveFailureText(const LiveFailure& failure) {
 // ---- What an answer does to a folder ----
 
 LivePlan PlanLiveAnswer(const std::vector<LiveStoredItem>& stored, const std::vector<LiveItem>& answer, const std::set<std::string>& own_urls,
-                        const std::function<std::string(const std::string& url)>& identity_for) {
+                        const std::function<std::string(const std::string& url)>& identity_for, const std::set<std::string>& held) {
   LivePlan plan;
   std::map<std::string, const LiveStoredItem*> by_url;
   std::set<std::string> previous;
@@ -426,15 +427,17 @@ LivePlan PlanLiveAnswer(const std::vector<LiveStoredItem>& stored, const std::ve
     LiveStoredItem next;
     next.url = item.url;
     next.title = item.title;
-    if (known != by_url.end()) {
-      next.identity = known->second->identity;
-    } else {
-      // The person's own pin has this address already: the item is not added (a stored item is never taken away by it).
-      if (own_urls.contains(item.url)) {
-        ++plan.own;
-        continue;
-      }
-      next.identity = identity_for(item.url);
+    next.identity = known != by_url.end() ? known->second->identity : identity_for(item.url);
+    // The person has a tab or pin of this identity elsewhere: the address is theirs, whether it was stored or not.
+    if (held.contains(next.identity)) {
+      ++plan.own;
+      plan.held.push_back(next.identity);
+      continue;
+    }
+    // The person's own pin has this address already: the item is not added (a stored item is never taken away by it).
+    if (known == by_url.end() && own_urls.contains(item.url)) {
+      ++plan.own;
+      continue;
     }
     if (!current.insert(next.identity).second) continue;
     if (!previous.contains(next.identity)) {
@@ -512,7 +515,8 @@ std::string LiveRunInput(const LiveFolderEntry& entry) {
 }
 
 bool LiveRunWasNotMade(std::string_view skipped, bool cancelled) {
-  return cancelled || skipped == "cancelled" || skipped == "the browser is quitting" || skipped == kProgramsSwitchMessage || skipped == kProgramsPlatformMessage;
+  return cancelled || skipped == "cancelled" || skipped == "the browser is quitting" || skipped == kProgramsSwitchMessage || skipped == kProgramsPlatformMessage ||
+         skipped == kTooManyRefreshesMessage;
 }
 
 // ---- What the person closed ----

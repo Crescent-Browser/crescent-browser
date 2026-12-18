@@ -16,6 +16,7 @@
 #include "base/uuid.h"
 #include "base/values.h"
 #include "crescent/folder_registry.h"
+#include "crescent/live_folders.h"
 #include "crescent/workspace_registry.h"
 
 namespace crescent {
@@ -191,6 +192,9 @@ inline std::optional<std::string> ExportSpaceIntoFolder(base::DictValue& registr
 // stays in its Space"), so a changed parent would be refused there and the folder would stay in the Space that is gone.
 // A new folder in the target, with the pins moved into it (a pin may move to a folder of another Space) and the old
 // folder removed, is what every computer and phone applies today, with no change to the contract.
+//
+// The new folder of a Live Folder is a plain folder (no feed, no program, no items): the old one keeps its own until it is removed, so that a move that stops half way
+// never leaves two folders that one feed or program fills. The pins that move are the person's from then on.
 inline std::optional<std::map<std::string, std::string>> MoveSpaceFoldersInto(base::DictValue& registry,
                                                                               base::DictValue& folders,
                                                                               std::string_view source,
@@ -214,6 +218,7 @@ inline std::optional<std::map<std::string, std::string>> MoveSpaceFoldersInto(ba
       record.Set("id", renamed.at(*record.FindString("id")));
       record.Set("space_id", target);
       if (const auto it = renamed.find(parent); it != renamed.end()) record.Set("parent_id", it->second);
+      for (const char* key : {kLiveFeedKey, kLiveScriptKey, kLiveItemsKey, kLiveClosedKey, kLiveUpdatedKey}) record.Remove(key);
     }
   }
   // A nesting inside the folders is unchanged, so the depth limit cannot be passed by the move.

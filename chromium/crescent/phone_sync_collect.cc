@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <map>
 #include <set>
+#include <utility>
 #include <string_view>
 
 #include "base/hash/hash.h"
@@ -89,27 +90,29 @@ void MarkImportedPins(const base::DictValue& library, CollectedProfile* profile)
 }
 
 void MarkGeneratedPins(const base::DictValue& folders, CollectedProfile* profile) {
-  std::set<std::string> generated;
+  std::set<std::pair<std::string, std::string>> generated;  // (the folder, the item's identity)
   const base::ListValue* list = folders.FindList("folders");
   if (list) {
     for (const base::Value& value : *list) {
       const base::DictValue* record = value.GetIfDict();
       const std::string* script = record ? record->FindString(kLiveScriptKey) : nullptr;
       const base::ListValue* items = record && script && !script->empty() ? record->FindList(kLiveItemsKey) : nullptr;
-      if (!items) {
+      const std::string* folder = items ? record->FindString("id") : nullptr;
+      if (!folder) {
         continue;
       }
       for (const base::Value& item : *items) {
         // An item is {id, url, title}; early builds stored the identity alone.
         const std::string* identity = item.is_string() ? &item.GetString() : (item.is_dict() ? item.GetDict().FindString("id") : nullptr);
         if (identity && !identity->empty()) {
-          generated.insert(*identity);
+          generated.emplace(*folder, *identity);
         }
       }
     }
   }
   for (CollectedPin& pin : profile->pins) {
-    pin.generated = generated.contains(pin.identity);
+    // Only while it is still a pin in that folder: moved out of it, or made a Favorite, it is the person's.
+    pin.generated = !pin.favorite && generated.contains({pin.folder, pin.identity});
   }
 }
 

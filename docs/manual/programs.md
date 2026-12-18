@@ -39,7 +39,7 @@ Crescent looks again just before each start, so a file you fix or break takes ef
 | --- | --- | --- | --- | --- |
 | Command | 30 seconds (the entry's `timeout`, 1 to 300 seconds) | the last 64 KiB | 4 | the 5th waits; 16 can wait, then the next is refused |
 | Provider | 2 seconds (200 ms to 10 s) | the first 64 KiB | 1 for each provider, 2 in all | a newer query replaces the one that waits |
-| Live Folder | 30 seconds | the first 256 KiB | 1 | the others queue; 64 can wait, then the next refresh is refused ("too many Live Folder refreshes are waiting") |
+| Live Folder | 30 seconds | the first 256 KiB | 1 | the others queue; 64 can wait, then the next refresh is refused ("too many Live Folder refreshes are waiting") and asked for again a minute later, which is not a failure |
 | Widget | 10 seconds | the first 8 KiB | 2 | the next tick is skipped |
 
 A provider, Live Folder or widget that prints more than it may keep **fails**: Crescent stops it and says "printed more than 64 KiB" (256 for a Live Folder, 8 for a widget). A command keeps the end of its output and does not fail for printing a lot.

@@ -6,6 +6,8 @@
 #include <functional>
 #include <utility>
 
+#include <native/core/config/program_queue.h>
+
 #include "base/functional/bind.h"
 #include "base/i18n/time_formatting.h"
 #include "base/json/values_util.h"
@@ -35,10 +37,19 @@ FolderFacts FactsOf(PrefService* prefs, const std::string& folder_id) {
   return facts;
 }
 
+// Whether the tab is a pin in the folder `folder_id`. Only such a pin is the fill's to close or retitle: one that was unpinned, or moved out of the folder, is the person's.
+bool IsPinIn(const LiveTab& tab, const std::string& folder_id) { return tab.pinned && tab.folder == folder_id; }
+
+std::set<std::string> IdentitiesIn(LiveFolderWindow& window) {
+  std::set<std::string> identities;
+  for (const LiveTab& tab : window.Tabs()) identities.insert(tab.identity);
+  return identities;
+}
+
 // Gives `window` the items it does not have yet. Every window of a Profile keeps its own unloaded copy of each Live Folder (the items come from the feed or the program, not
 // from the person), so a second window shows them too.
 void FillWindow(LiveFolderWindow& window, const std::string& folder_id, const std::string& space_id, const std::vector<config::LiveStoredItem>& items) {
-  const std::set<std::string> present = window.TabIdentities();
+  const std::set<std::string> present = IdentitiesIn(window);
   std::vector<LivePin> missing;
   for (const config::LiveStoredItem& item : items) {
     const GURL url(item.url);
@@ -183,7 +194,7 @@ void LiveFolderEngine::Fill(LiveFolderProfile& profile, LiveFolderWindow& window
   }
   for (const Folder& folder : folders) {
     // A window restored with some of the items is left as it was restored.
-    const std::set<std::string> present = window.TabIdentities();
+    const std::set<std::string> present = IdentitiesIn(window);
     if (std::ranges::any_of(folder.items, [&present](const config::LiveStoredItem& item) { return present.contains(item.identity); })) continue;
     FillWindow(window, folder.id, folder.space, folder.items);
   }
@@ -303,11 +314,12 @@ void LiveFolderEngine::RunFeed(LiveFolderProfile& profile, const std::string& fo
 
 // One run serves every window of the Profile (BeginLiveRun is by folder). True when the folder's entry changed, or a run began.
 bool LiveFolderEngine::RunScript(LiveFolderProfile& profile, const std::string& folder_id, const config::LiveFolderEntry& entry, bool force) {
-  if (entry.inert || entry.argv.empty()) return false;
   const base::FilePath declared_in = host_->DeclaringFile();
   if (declared_in.empty()) return false;
+  // Recorded also while the entry waits for a place of this computer, so that the place being chosen again is a change.
   const std::string input = config::LiveRunInput(entry);
   const bool changed = SetLiveRunInput(folder_id, input);
+  if (entry.inert || entry.argv.empty()) return changed;
   // Run my programs is off (or this system runs none): no run, so no failure, and no longer wait when it can run again.
   if (!host_->ProgramsRefusal().empty()) return changed;
   const base::TimeDelta every = base::Seconds(entry.every_seconds);
@@ -341,6 +353,8 @@ void LiveFolderEngine::ScriptRan(std::string folder_id, std::string entry_id, st
   const std::unique_ptr<LiveFolderProfile> profile = host_->FindProfile(run->profile);
   if (!profile || config::LiveRunWasNotMade(result.skipped, result.cancelled)) {
     AbandonLiveRun(folder_id);
+    // The runner's queue was full: what asked for the run still wants it, at the next tick.
+    if (result.skipped == config::kTooManyRefreshesMessage) MakeLiveRunDue(folder_id);
     if (profile) RedrawIfNoticesChanged(*profile);
     return;
   }
@@ -378,12 +392,15 @@ void LiveFolderEngine::FeedRead(std::string folder_id, uint64_t token, std::opti
   if (answer) Apply(*profile, folder_id, answer->title, answer->items);
 }
 
-// Brings the folder's pins in line with the answer in every window of the Profile: new items become unloaded pins, items that left the list close. The person's own pins stay.
+// Brings the folder's pins in line with the answer in every window of the Profile: new items become unloaded pins, items that left the list close. The person's own pins stay,
+// and so does whatever they unpinned or moved out of the folder.
 // An answer is a feed's items (their addresses as the feed wrote them) or a program's (LiveItemsToShow). For a script folder an item whose address is one of the person's own
 // pins in the folder is not added, and an item that is not open yet follows the program's latest title; a feed folder does neither.
 void LiveFolderEngine::Apply(LiveFolderProfile& profile, const std::string& folder_id, const std::string& feed_title, const std::vector<config::LiveItem>& items) {
   PrefService* prefs = profile.Prefs();
   if (!HasWritableSidebarFolders(prefs)) return;
+  // Read before the folders are copied: the browser brings its pins up to date to answer, and that can record what the person closed (NoteLiveItemRemoved).
+  const std::vector<LiveKeptPin> kept = profile.KeptPins();
   base::DictValue folders = prefs->GetDict(kSidebarFoldersPref).Clone();
   const base::DictValue& registry = prefs->GetDict(kWorkspaceRegistryPref);
   const base::DictValue* record = FindSidebarFolder(folders, folder_id);
@@ -392,21 +409,31 @@ void LiveFolderEngine::Apply(LiveFolderProfile& profile, const std::string& fold
   const std::string folder_name = *record->FindString("name");
   std::set<std::string> previous;
   for (const config::LiveStoredItem& item : LiveStoredItemsOf(*record)) previous.insert(item.identity);
+  // What the person has: the tabs and pins that are not pinned items of this folder (unpinned, or moved out of it), and their own pins inside it.
+  std::set<std::string> held;
+  std::set<std::string> own;
+  for (const LiveKeptPin& pin : kept) {
+    if (pin.folder != folder_id) {
+      held.insert(pin.identity);
+    } else if (script && !previous.contains(pin.identity)) {
+      if (const GURL url(pin.url); url.is_valid()) own.insert(url.spec());
+    }
+  }
+  for (const auto& window : profile.Windows()) {
+    for (const LiveTab& tab : window->Tabs()) {
+      if (!IsPinIn(tab, folder_id)) held.insert(tab.identity);
+    }
+  }
   // An item already stored keeps its identity whatever the folder's id is now: Delete Space with Move gives a Live Folder a new id in the receiving Space, and an identity
   // derived from the new id would close every pin and make them again. A new item's identity is made from the folder and the address.
-  const std::set<std::string> own = script ? profile.OwnAddresses(folder_id, previous) : std::set<std::string>();
   const auto identity_for = [&profile, &folder_id](const std::string& url) { return profile.IdentityFor("live-folder/" + folder_id + "/" + url); };
-  const std::optional<LiveApplied> applied = ApplyLiveItems(folders, folder_id, items, own, host_->Now(), identity_for);
+  const std::optional<LiveApplied> applied = ApplyLiveItems(folders, folder_id, items, own, host_->Now(), identity_for, held);
   if (!applied) return;
   const config::LivePlan& plan = applied->plan;
-  // Items that left the list close in every window. The Profile stops keeping their pins whether or not a window holds one (window_pins.h). What the person had closed
-  // or unpinned is theirs: a tab of it is left as it is.
+  // Items that left the list close in every window. What the person had closed or unpinned, and what they hold elsewhere, is theirs: it is left as it is.
   std::set<std::string> gone(plan.removed.begin(), plan.removed.end());
   for (const std::string& identity : applied->closed) gone.erase(identity);
-  for (const std::string& identity : gone) profile.ForgetPin(identity);
-  if (!gone.empty()) {
-    for (const auto& window : profile.Windows()) window->ClosePins(gone);
-  }
+  for (const std::string& identity : plan.held) gone.erase(identity);
   // A new feed folder takes the feed's name.
   if (folder_name == kLiveFeedPlaceholderName && !script) {
     if (const auto name = NormalizeSpaceName(base::UTF8ToUTF16(std::string(base::TruncateUTF8ToByteSize(feed_title, 200))))) {
@@ -416,15 +443,35 @@ void LiveFolderEngine::Apply(LiveFolderProfile& profile, const std::string& fold
   }
   if (!IsValidSidebarFolders(folders, registry)) return;
   prefs->SetDict(kSidebarFoldersPref, std::move(folders));
+  // After the record is saved: it no longer holds them when their pins close. Only a pin that is still in this folder is the fill's: the Profile stops keeping it, whether
+  // or not a window holds one (window_pins.h), and each window closes its copy.
+  if (!gone.empty()) {
+    for (const LiveKeptPin& pin : kept) {
+      if (pin.folder == folder_id && gone.contains(pin.identity)) profile.ForgetPin(pin.identity);
+    }
+    for (const auto& window : profile.Windows()) {
+      const std::vector<LiveTab> tabs = window->Tabs();
+      for (size_t i = 0; i < tabs.size(); ++i) {
+        if (IsPinIn(tabs[i], folder_id) && gone.contains(tabs[i].identity)) window->ClosePin(i);
+      }
+    }
+  }
   if (script && !plan.retitled.empty()) {
     std::map<std::string, std::string> titles;
     for (const config::LiveStoredItem& item : plan.retitled) titles.emplace(item.identity, item.title);
     std::set<std::string> retitled;
-    for (const auto& window : profile.Windows()) retitled.merge(window->RetitleUnopened(titles));
+    for (const auto& window : profile.Windows()) {
+      const std::vector<LiveTab> tabs = window->Tabs();
+      for (size_t i = 0; i < tabs.size(); ++i) {
+        const auto title = titles.find(tabs[i].identity);
+        if (IsPinIn(tabs[i], folder_id) && title != titles.end() && window->RetitleUnopened(i, title->second)) retitled.insert(title->first);
+      }
+    }
     for (const std::string& identity : retitled) profile.UpdatePinTitle(identity, titles.at(identity));
   }
   // Only items new to the list are added: one the person closed stays closed.
-  for (const auto& window : profile.Windows()) FillWindow(*window, folder_id, applied->space_id, plan.added);
+  const std::vector<config::LiveStoredItem> added = config::LiveItemsNotClosed(plan.added, applied->closed);
+  for (const auto& window : profile.Windows()) FillWindow(*window, folder_id, applied->space_id, added);
 }
 
 void LiveFolderEngine::Publish(LiveFolderProfile& profile) {

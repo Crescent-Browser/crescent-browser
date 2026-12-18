@@ -104,11 +104,23 @@ bool LiveEntryIsForProfile(const config::LiveFolderEntry& entry, std::string_vie
   return entry.profile.empty() || config::SameName(entry.profile, profile_name);
 }
 
+std::string LiveSpaceIdOf(const base::DictValue& registry, std::string_view space_name) {
+  for (const config::SpaceName& space : SpaceNamesFromRegistry(registry)) {
+    if (!space.id.empty() && HasRealSpaceID(registry, space.id) && config::SameName(space.name, space_name)) return space.id;
+  }
+  return std::string();
+}
+
+bool OffersLiveEntry(const config::LiveFolderEntry& entry, std::string_view profile_name, const base::DictValue& registry, const base::DictValue& folders,
+                     std::string_view space_id) {
+  return !entry.inert && LiveEntryIsForProfile(entry, profile_name) && FolderOfLiveScript(folders, entry.id).empty() && !space_id.empty() &&
+         LiveSpaceIdOf(registry, entry.space) == space_id;
+}
+
 LiveFoldersEnsured EnsureLiveScriptFolders(const std::vector<config::LiveFolderEntry>& entries, std::string_view profile_name, const base::ListValue& dismissed,
                                            const base::DictValue& registry, base::DictValue& folders, bool* changed) {
   LiveFoldersEnsured out;
   if (changed) *changed = false;
-  const std::vector<config::SpaceName> spaces = SpaceNamesFromRegistry(registry);
   for (const config::LiveFolderEntry& entry : entries) {
     if (!LiveEntryIsForProfile(entry, profile_name)) continue;
     // One folder for an id: one that is there is the entry's (it follows the entry whatever the person called it), and one the person deleted is not made again.
@@ -118,13 +130,7 @@ LiveFoldersEnsured EnsureLiveScriptFolders(const std::vector<config::LiveFolderE
       out.problems[entry.id] = where + entry.status;
       continue;
     }
-    std::string space_id;
-    for (const config::SpaceName& space : spaces) {
-      if (!space.id.empty() && HasRealSpaceID(registry, space.id) && config::SameName(space.name, entry.space)) {
-        space_id = space.id;
-        break;
-      }
-    }
+    const std::string space_id = LiveSpaceIdOf(registry, entry.space);
     if (space_id.empty()) {
       out.problems[entry.id] = where + "no Space named " + entry.space + " in this Profile";
       continue;
@@ -218,7 +224,7 @@ bool CloseLiveItem(base::DictValue& folders, const std::string& identity) {
 }
 
 std::optional<LiveApplied> ApplyLiveItems(base::DictValue& folders, std::string_view folder_id, const std::vector<config::LiveItem>& items, const std::set<std::string>& own_urls,
-                                          base::Time now, const std::function<std::string(const std::string& url)>& identity_for) {
+                                          base::Time now, const std::function<std::string(const std::string& url)>& identity_for, const std::set<std::string>& held) {
   base::ListValue* list = folders.FindList("folders");
   if (!list) return std::nullopt;
   for (base::Value& value : *list) {
@@ -227,15 +233,18 @@ std::optional<LiveApplied> ApplyLiveItems(base::DictValue& folders, std::string_
     if (!id || *id != folder_id) continue;
     LiveApplied applied;
     if (const std::string* space = record->FindString("space_id")) applied.space_id = *space;
-    applied.plan = config::PlanLiveAnswer(LiveStoredItemsOf(*record), items, own_urls, identity_for);
+    applied.plan = config::PlanLiveAnswer(LiveStoredItemsOf(*record), items, own_urls, identity_for, held);
     base::ListValue stored;
     for (const config::LiveStoredItem& item : applied.plan.items) {
       stored.Append(base::DictValue().Set("id", item.identity).Set("url", item.url).Set("title", item.title));
     }
     record->Set(kLiveItemsKey, std::move(stored));
     applied.closed = LiveClosedOf(*record);
+    // What the person holds elsewhere is still listed: a closed one stays closed.
+    std::vector<config::LiveStoredItem> listed = applied.plan.items;
+    for (const std::string& identity : applied.plan.held) listed.push_back({identity, std::string(), std::string()});
     base::ListValue still_closed;
-    for (const std::string& identity : config::KeepListedClosed(applied.closed, applied.plan.items)) still_closed.Append(identity);
+    for (const std::string& identity : config::KeepListedClosed(applied.closed, listed)) still_closed.Append(identity);
     if (still_closed.empty()) {
       record->Remove(kLiveClosedKey);
     } else {

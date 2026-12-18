@@ -106,11 +106,17 @@ class ChromeLiveWindow : public LiveFolderWindow {
  public:
   explicit ChromeLiveWindow(BrowserWindowInterface* window) : window_(window->GetWeakPtr()) {}
 
-  std::set<std::string> TabIdentities() override {
-    std::set<std::string> identities;
-    if (!window_) return identities;
-    for (auto* tab : *window_->GetTabStripModel()) identities.insert(TabArchiveIdentity(tab->GetContents()));
-    return identities;
+  std::vector<LiveTab> Tabs() override {
+    std::vector<LiveTab> tabs;
+    listed_.clear();
+    if (!window_) return tabs;
+    for (auto* tab : *window_->GetTabStripModel()) {
+      content::WebContents* contents = tab->GetContents();
+      // A Favorite is shown in the sidebar's grid, not in the folder it was made in.
+      tabs.push_back({TabArchiveIdentity(contents), IsFavorite(contents) ? std::string() : TabFolder(contents), tab->IsPinned()});
+      listed_.push_back(contents->GetWeakPtr());
+    }
+    return tabs;
   }
 
   void AddPins(const std::vector<LivePin>& pins, const std::string& space_id) override {
@@ -128,40 +134,26 @@ class ChromeLiveWindow : public LiveFolderWindow {
     AddUnloadedSpaceTabs(window_.get(), specs, space_id);
   }
 
-  void ClosePins(const std::set<std::string>& identities) override {
-    if (!window_) return;
-    std::vector<base::WeakPtr<content::WebContents>> stale;
-    for (auto* tab : *window_->GetTabStripModel()) {
-      if (identities.contains(TabArchiveIdentity(tab->GetContents()))) stale.push_back(tab->GetContents()->GetWeakPtr());
-    }
-    for (const auto& contents : stale) {
-      if (!contents) continue;
-      auto* tab = tabs::TabInterface::MaybeGetFromContents(contents.get());
-      if (!tab || !tab->GetBrowserWindowInterface()) continue;
-      auto* model = tab->GetBrowserWindowInterface()->GetTabStripModel();
-      const int index = model->GetIndexOfWebContents(contents.get());
-      if (index == TabStripModel::kNoTab) continue;
-      if (tab->IsPinned()) ForgetPinWhenClosed(contents.get());  // also while its page asks whether to leave (window_pins.h)
-      model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
-    }
+  void ClosePin(size_t index) override {
+    content::WebContents* contents = Listed(index);
+    auto* tab = contents ? tabs::TabInterface::MaybeGetFromContents(contents) : nullptr;
+    if (!tab || !tab->GetBrowserWindowInterface()) return;
+    auto* model = tab->GetBrowserWindowInterface()->GetTabStripModel();
+    const int at = model->GetIndexOfWebContents(contents);
+    if (at == TabStripModel::kNoTab) return;
+    ForgetPinWhenClosed(contents);  // also while its page asks whether to leave (window_pins.h)
+    model->CloseWebContentsAt(at, TabCloseTypes::CLOSE_NONE);
   }
 
   // "Not open yet" is "unloaded" (crescent_stash.h): the pin shows the title it was made with. One the person has opened shows the page's own.
-  std::set<std::string> RetitleUnopened(const std::map<std::string, std::string>& titles) override {
-    std::set<std::string> done;
-    if (!window_) return done;
-    for (auto* tab : *window_->GetTabStripModel()) {
-      content::WebContents* contents = tab->GetContents();
-      const std::string identity = TabArchiveIdentity(contents);
-      const auto found = titles.find(identity);
-      if (found == titles.end() || !IsStashed(contents)) continue;
-      if (content::NavigationEntry* entry = contents->GetController().GetVisibleEntry()) {
-        entry->SetTitle(base::UTF8ToUTF16(found->second));
-        contents->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TITLE);
-        done.insert(identity);
-      }
-    }
-    return done;
+  bool RetitleUnopened(size_t index, const std::string& title) override {
+    content::WebContents* contents = Listed(index);
+    if (!contents || !IsStashed(contents)) return false;
+    content::NavigationEntry* entry = contents->GetController().GetVisibleEntry();
+    if (!entry) return false;
+    entry->SetTitle(base::UTF8ToUTF16(title));
+    contents->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TITLE);
+    return true;
   }
 
   void Redraw() override {
@@ -169,7 +161,10 @@ class ChromeLiveWindow : public LiveFolderWindow {
   }
 
  private:
+  content::WebContents* Listed(size_t index) const { return index < listed_.size() ? listed_[index].get() : nullptr; }
+
   Window window_;
+  std::vector<base::WeakPtr<content::WebContents>> listed_;  // the pages Tabs() last gave, in its order
 };
 
 // A feed's items as the folder shows them: the feed's own addresses, the title the feed gave, cut at 300 bytes, or the site's name.
@@ -220,16 +215,13 @@ class ChromeLiveProfile : public LiveFolderProfile {
     return windows;
   }
 
-  std::set<std::string> OwnAddresses(const std::string& folder_id, const std::set<std::string>& made) override {
-    std::set<std::string> own;
+  std::vector<LiveKeptPin> KeptPins() override {
+    FlushPinSync();  // a pin moved a moment ago is where it was moved to
+    std::vector<LiveKeptPin> pins;
     const std::optional<std::vector<RetainedPin>> kept = RetainedProfilePins(profile_);
-    if (!kept) return own;
-    for (const RetainedPin& pin : *kept) {
-      if (pin.folder != folder_id || made.contains(pin.identity)) continue;
-      const GURL url(pin.url);
-      if (url.is_valid()) own.insert(url.spec());
-    }
-    return own;
+    if (!kept) return pins;
+    for (const RetainedPin& pin : *kept) pins.push_back({pin.identity, pin.url, pin.favorite ? std::string() : pin.folder});
+    return pins;
   }
 
   void ForgetPin(const std::string& identity) override { ForgetRetainedPin(profile_, identity); }

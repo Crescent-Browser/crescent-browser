@@ -208,6 +208,9 @@ void ProgramFilledFolders() {
   script_items.Append(base::DictValue().Set("id", "item-1").Set("url", "https://example.com/1").Set("title", "One"));
   script_items.Append(base::DictValue().Set("id", "item-2").Set("url", "https://example.com/2").Set("title", "Two"));
   script_items.Append("early-build-item");  // early builds stored identities alone
+  // Two the folder still lists that the person has taken: moved to another folder, and made a Favorite.
+  script_items.Append(base::DictValue().Set("id", "moved-item").Set("url", "https://example.com/4").Set("title", "Four"));
+  script_items.Append(base::DictValue().Set("id", "favorite-item").Set("url", "https://example.com/5").Set("title", "Five"));
   base::ListValue feed_items;
   feed_items.Append(base::DictValue().Set("id", "feed-1").Set("url", "https://example.com/news/1").Set("title", "News one"));
   auto record = [](const char* id, const char* name) { return base::DictValue().Set("id", id).Set("name", name).Set("space_id", kHome).Set("parent_id", ""); };
@@ -233,7 +236,9 @@ void ProgramFilledFolders() {
             {"mine", "https://example.com/mine", "My own pin", "", kHome, "script-folder", false},
             {"feed-1", "https://example.com/news/1", "News one", "", kHome, "feed-folder", false},
             {"plain-pin", "https://example.com/plain", "Plain", "", kHome, "plain", false},
-            {"odd-item", "https://example.com/odd", "Odd", "", kHome, "odd", false}};
+            {"odd-item", "https://example.com/odd", "Odd", "", kHome, "odd", false},
+            {"moved-item", "https://example.com/4", "Four", "", kHome, "plain", false},
+            {"favorite-item", "https://example.com/5", "Five", "", kHome, "script-folder", true}};
   MarkGeneratedPins(folders, &p);
   std::set<std::string> generated;
   for (const CollectedPin& pin : p.pins)
@@ -246,6 +251,7 @@ void ProgramFilledFolders() {
   Check(Find(s, Id(p, "mine")) && Find(s, Id(p, "mine"))->parent == Id(p, "script-folder"), "a pin the person made in it is published");
   Check(Find(s, Id(p, "feed-1")) && Find(s, Id(p, "feed-1"))->parent == Id(p, "feed-folder"), "the items of a feed's folder are still published");
   Check(Find(s, Id(p, "plain-pin")) && Find(s, Id(p, "odd-item")), "pins of other folders are published, and a live_script with no id is none");
+  Check(Find(s, Id(p, "moved-item")) && Find(s, Id(p, "favorite-item")), "an item the person moved out of the folder, or made a Favorite, is theirs and published");
   Check(Find(s, Id(p, "new-script-folder")) != nullptr, "a folder that has no items yet is published");
 
   // Nothing is marked from a Profile with no folders, and a mark does not outlive the items it was made from.

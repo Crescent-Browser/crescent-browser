@@ -47,17 +47,30 @@ struct LiveFeedAnswer {
   std::vector<config::LiveItem> items;
 };
 
+// A tab of a window, pinned or not.
+struct LiveTab {
+  std::string identity;
+  std::string folder;  // the sidebar folder it is in: "" for none, and for a Favorite
+  bool pinned = false;
+};
+
+// A pin as the Profile keeps it, whatever windows are open (crescent/window_pins.h).
+struct LiveKeptPin {
+  std::string identity, url;
+  std::string folder;  // as LiveTab's
+};
+
 // One normal window of a Profile that can show Spaces.
 class LiveFolderWindow {
  public:
   virtual ~LiveFolderWindow() = default;
-  // The identities of the pins and tabs the window holds.
-  virtual std::set<std::string> TabIdentities() = 0;
+  // The pins and tabs the window holds. `tab` below is a place in what this last gave.
+  virtual std::vector<LiveTab> Tabs() = 0;
   virtual void AddPins(const std::vector<LivePin>& pins, const std::string& space_id) = 0;
-  // Closes the pins and tabs of these identities, as the fill closes its own (not as the person does).
-  virtual void ClosePins(const std::set<std::string>& identities) = 0;
-  // A pin of one of these identities that is not open yet takes the title; returns the identities that did.
-  virtual std::set<std::string> RetitleUnopened(const std::map<std::string, std::string>& titles) = 0;
+  // Closes the pinned tab, as the fill closes its own (not as the person does).
+  virtual void ClosePin(size_t tab) = 0;
+  // The pin takes the title when it is not open yet; returns whether it did.
+  virtual bool RetitleUnopened(size_t tab, const std::string& title) = 0;
   // The sidebar is drawn again.
   virtual void Redraw() = 0;
 };
@@ -73,8 +86,8 @@ class LiveFolderProfile {
   virtual bool IsPrivate() = 0;
   virtual PrefService* Prefs() = 0;
   virtual std::vector<std::unique_ptr<LiveFolderWindow>> Windows() = 0;
-  // The addresses of the person's own pins in the folder: the pins whose identity is not one of `made`.
-  virtual std::set<std::string> OwnAddresses(const std::string& folder_id, const std::set<std::string>& made) = 0;
+  // The pins the Profile keeps.
+  virtual std::vector<LiveKeptPin> KeptPins() = 0;
   // The Profile stops keeping the pin (crescent/window_pins.h).
   virtual void ForgetPin(const std::string& identity) = 0;
   virtual void UpdatePinTitle(const std::string& identity, const std::string& title) = 0;

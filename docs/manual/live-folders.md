@@ -69,8 +69,9 @@ exec gh search prs --review-requested=@me --state=open --json title,url
 ## What the folder does with the answer
 
 * A new address becomes a pin that is not loaded. It opens when you click it.
-* An address that is no longer listed closes its pin in every window.
-* A pin you unpin or remove stays gone while the program keeps listing its address: in new windows too, and after a restart. It comes back only after the program stops listing it and lists it again later. A feed folder does the same.
+* An address that is no longer listed closes its pin in every window. Only a pin that is still in the folder closes.
+* A pin the folder made is yours once you unpin it, move it out of the folder or make it a Favorite. While you keep it, the folder does not close it or rename it, and does not add the address a second time, however often the program lists it.
+* A pin you unpin or remove stays gone while the program keeps listing its address: in new windows too, and after a restart. It comes back only after the program stops listing it and lists it again later. Removing or unpinning it on your phone or another computer counts the same. A feed folder does the same.
 * The pins you made in the folder are yours. Crescent never closes, moves or renames them. If you pinned a page that the program lists too, the program does not add it again.
 * A pin that is not loaded takes the program's latest title.
 * The items are not sent to your other computers or your phone. Each computer runs the program itself. The folder itself, and the pins you made in it, are synced like any folder.
@@ -82,6 +83,7 @@ exec gh search prs --review-requested=@me --state=open --json title,url
 * Nothing runs when no window of the Profile is open, and nothing runs in a private or guest window. Closing the Profile's last window stops a program that is running or waiting. That is not a failure, and the program runs again when a window opens.
 * While **Run my programs** is off (and on Windows, where programs do not run yet), nothing runs. The folder says why ("Not updating: Turn on Run my programs in Settings > Advanced"), with no warning mark. When you turn the switch on, every program folder runs at once.
 * **Refresh Now** in the folder's menu runs it at once. It is in the menu of a feed folder too.
+* One program runs at a time and 64 can wait. When more folders are due than that, Crescent asks for the rest again a minute later. That is not a failure, and no folder is marked for it.
 * Saving the file makes new folders and runs their programs within a few seconds. A folder whose `run`, `space`, `profile` or `max_items` you changed runs at once. A change of `name` or `every` alone runs nothing early.
 
 ## When the program fails
@@ -98,7 +100,8 @@ A run fails when the program exits with a code that is not 0, takes more than 30
 
 ## Delete and change
 
-* **Delete Folder**, or deleting the folder's Space, removes the folder, and Crescent does not make it again, even though the file still has the entry. To get it back, use the Space menu: **Live Folders**, then the entry's name.
+* **Delete Folder**, or deleting the folder's Space, removes the folder, and Crescent does not make it again, even though the file still has the entry. To get it back, use the menu of the Space the entry names: **Live Folders**, then the entry's name. With two Spaces of that name, it is the first of them.
+* **Delete Space** with **Move** moves the folder and its pins to the other Space as a plain folder. It no longer updates, and its pins are yours. Crescent does not make the Live Folder again by itself. For a feed folder, make a new one with the feed's address.
 * If you take the entry out of the file, the folder stays and stops updating. Its tooltip says "Not updating: live-folders.toml has no [live.review]".
 * If you change `name`, nothing happens to a folder that exists. The folder follows the entry by its id, whatever you called it.
 * An entry with `profile` for another Profile does not touch this Profile's folder; the folder's tooltip says which Profile the entry is for.
@@ -114,4 +117,4 @@ A run fails when the program exits with a code that is not 0, takes more than 30
 ## Limits
 
 * At most 50 tables, 50 items a folder, 256 KiB of output and 30 seconds a run.
-* One Live Folder program at a time on this computer. Others wait, and 64 refreshes can wait.
+* One Live Folder program at a time on this computer. Others wait, and 64 refreshes can wait. One more than that is asked for again a minute later.

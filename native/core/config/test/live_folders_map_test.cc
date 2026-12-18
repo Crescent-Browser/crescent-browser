@@ -15,6 +15,7 @@
 #include "native/core/config/entry_id.h"
 #include "native/core/config/jsonc.h"
 #include "native/core/config/live_folders_map.h"
+#include "native/core/config/program_queue.h"
 #include "native/core/config/program_rules.h"
 #include "native/core/config/loader.h"
 #include "native/core/config/places.h"
@@ -598,6 +599,19 @@ void Plan() {
   p = PlanLiveAnswer({Stored("https://own")}, {Item("https://own")}, {"https://own"}, Ident);
   Check(p.items.size() == 1 && p.removed.empty() && p.added.empty() && p.own == 0, "an item already stored stays");
 
+  // A tab or pin of the person's elsewhere holds the identity: the address is theirs, new or stored.
+  p = PlanLiveAnswer({}, {Item("https://held"), Item("https://new")}, none, Ident, {"id:https://held"});
+  CheckEq(Urls(p.items), "https://new", "an address the person holds elsewhere is not added");
+  CheckEq(Urls(p.added), "https://new", "and is not new");
+  Check(p.own == 1 && JoinedIds(p.held) == "id:https://held", "it is counted and told");
+  p = PlanLiveAnswer({Stored("https://held", "Old"), Stored("https://other")}, {Item("https://held", "New"), Item("https://other")}, none, Ident, {"id:https://held"});
+  CheckEq(Urls(p.items), "https://other", "a stored item the person holds elsewhere is an item no longer");
+  Check(p.retitled.empty() && JoinedIds(p.held) == "id:https://held", "and is not retitled");
+  CheckEq(JoinedIds(p.removed), "id:https://held", "the record gives it up");
+  // The stored identity is the one that counts, not the one the address would make now.
+  p = PlanLiveAnswer({Stored("https://a", "A", "old-identity")}, {Item("https://a", "A")}, none, Ident, {"old-identity"});
+  Check(p.items.empty() && JoinedIds(p.held) == "old-identity", "a stored item is held by its stored identity");
+
   // A repeat inside an answer: the first wins.
   p = PlanLiveAnswer({}, {Item("https://a", "first"), Item("https://a", "second")}, none, Ident);
   Check(p.items.size() == 1 && p.items[0].title == "first" && p.added.size() == 1, "the first item with an address wins");
@@ -750,6 +764,7 @@ void NotMade() {
   Check(LiveRunWasNotMade(kProgramsPlatformMessage, false), "nor one because of the system");
   Check(LiveRunWasNotMade("cancelled", false) && LiveRunWasNotMade("", true), "nor a cancelled one");
   Check(LiveRunWasNotMade("the browser is quitting", false), "nor one the quit dropped");
+  Check(LiveRunWasNotMade(kTooManyRefreshesMessage, false), "nor one the full queue refused");
   Check(!LiveRunWasNotMade("", false) && !LiveRunWasNotMade("it is writable by others", false), "a run, and a program that is refused, are");
 }
 

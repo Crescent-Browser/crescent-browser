@@ -162,16 +162,19 @@ struct LivePlan {
   std::vector<std::string> removed;
   // The stored items that are still listed with another title than the one stored: an item that is not open takes it.
   std::vector<LiveStoredItem> retitled;
-  // How many new items were left out because the person's own pins in the folder hold the address already.
+  // How many items were left out because the person has the address already: in a pin of their own in the folder, or in a tab or pin elsewhere.
   size_t own = 0;
+  // The identities of the listed addresses that the person holds elsewhere (`held`): not stored, and nothing of theirs is closed for them.
+  std::vector<std::string> held;
   bool operator==(const LivePlan&) const = default;
 };
 
 // `stored` is what the record held, `answer` the program's items with their addresses and titles already in the form the browser shows (address as the browser writes it,
 // the site's name for a missing title), `own_urls` the addresses of the person's own pins in the folder (pins that are not one of `stored`). A stored item keeps its identity
 // whatever the folder's id is now; a new one takes `identity_for(url)`. In one answer the first item with an address wins, and so does the first with an identity.
+// `held` are the identities of the tabs and pins of the person's that are not pinned items of this folder: an address with one of them, stored or new, is left out.
 LivePlan PlanLiveAnswer(const std::vector<LiveStoredItem>& stored, const std::vector<LiveItem>& answer, const std::set<std::string>& own_urls,
-                        const std::function<std::string(const std::string& url)>& identity_for);
+                        const std::function<std::string(const std::string& url)>& identity_for, const std::set<std::string>& held = {});
 
 // ---- When a folder runs ----
 
@@ -201,8 +204,8 @@ bool SetLiveScheduleInput(LiveSchedule& schedule, std::string input);
 // waits for a place of this computer. The name and `every` are not in it.
 std::string LiveRunInput(const LiveFolderEntry& entry);
 
-// Whether a result of the runner is of a run that was never made: cancelled, refused because Run my programs is off or programs do not run on this system, or dropped
-// because the browser quits. Nothing is recorded for it, and it is not a failure. `skipped` is the runner's sentence, empty for a run that started.
+// Whether a result of the runner is of a run that was never made: cancelled, refused because Run my programs is off, programs do not run on this system or too many
+// refreshes wait, or dropped because the browser quits. Nothing is recorded for it, and it is not a failure. `skipped` is the runner's sentence, empty for a run that started.
 bool LiveRunWasNotMade(std::string_view skipped, bool cancelled);
 
 // ---- What the person closed ----

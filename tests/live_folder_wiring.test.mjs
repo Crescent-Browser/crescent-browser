@@ -21,6 +21,7 @@ const adapter = read('live_folders.cc');
 const services = read('settings_services.cc');
 const spaces = read('space_menu.cc');
 const pins = read('window_pins.cc');
+const phone = read('phone_sync_apply.cc');
 
 test('a pin the person unpins is told to the Live Folders, and only there', () => {
   assert.match(pins, /SnapshotRemove\(profile, truth\.identity\);\n(\s*\/\/[^\n]*\n)*\s*NoteLiveItemRemoved\(profile->GetPrefs\(\), truth\.identity\);/);
@@ -59,8 +60,33 @@ test('programs go to the script runner, and a fill closes its own pins as its ow
   assert.match(adapter, /ScriptRunner::Get\(\)\.Run\(std::move\(request\), std::move\(done\)\)/);
   assert.match(adapter, /ScriptRunner::Get\(\)\.Cancel\(run\)/);
   assert.match(adapter, /ScriptRunner::Get\(\)\.StartRefusal\(\)/);
-  const close = between(adapter, 'void ClosePins(', '\n  }\n');
+  const close = between(adapter, 'void ClosePin(', '\n  }\n');
   assert.ok(close.indexOf('ForgetPinWhenClosed(') > 0 && close.indexOf('ForgetPinWhenClosed(') < close.indexOf('CloseWebContentsAt('));
   // config-status.json says why a program does not run, on a system that runs none too.
   assert.match(read('live_folder_file_entries.cc'), /LiveProgramEntries\(resolved_, ScriptRunner::Get\(\)\.StartRefusal\(\)/);
+});
+
+test('a pin removed or unpinned on another device is told to the Live Folders', () => {
+  for (const [from, to] of [['bool RemovePin(', '\n  }\n'], ['bool UnpinPin(', '\n  }\n']]) {
+    assert.match(between(phone, from, to), /ForgetRetainedPin\(place\.profile, \*raw\);[\s\S]*?NoteLiveItemRemoved\(prefs, \*raw\);/);
+  }
+});
+
+test('the engine sees a Favorite as outside every folder, and the pins where they are now', () => {
+  assert.match(between(adapter, 'std::vector<LiveTab> Tabs() override', '\n  }\n'), /IsFavorite\(contents\) \? std::string\(\) : TabFolder\(contents\), tab->IsPinned\(\)/);
+  const kept = between(adapter, 'std::vector<LiveKeptPin> KeptPins() override', '\n  }\n');
+  assert.match(kept, /FlushPinSync\(\);[\s\S]*RetainedProfilePins\(profile_\)/);
+  assert.match(kept, /pin\.favorite \? std::string\(\) : pin\.folder/);
+});
+
+test('the Space menu offers an entry where its folder would be made', () => {
+  assert.match(between(spaces, 'void AddLiveFileEntries(', '\n  }\n'), /if \(!OffersLiveEntry\(entry, profile_name, registry, folders, space_\)\) continue;/);
+});
+
+test('Delete Space with Move dismisses the entries whose folders arrive as plain folders, only once every move was made', () => {
+  const move = between(spaces, 'void DeleteSpaceMoving(', '\nvoid DeleteSpaceAsked(');
+  const kept = move.indexOf('if (!MayRemoveSourceSpace(not_moved))');
+  const dismissed = move.indexOf('DismissLiveScripts(prefs, LiveScriptIdsOfSpace(original_folders, id));');
+  const saved = move.indexOf('prefs->SetDict(kSidebarFoldersPref, std::move(folders));\n  done.push_back(MoveSpaceStep::kRemoveFolders);');
+  assert.ok(kept > 0 && dismissed > kept && saved > dismissed);
 });

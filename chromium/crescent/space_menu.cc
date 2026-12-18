@@ -1041,7 +1041,9 @@ void DeleteSpaceMoving(Window window, std::string id, std::string target) {
   std::vector<BrowserWindowInterface*> showing;
   for (auto* browser : ProfileWindows(profile))
     if (ActiveSpace(browser) == id) showing.push_back(browser);
-  // The old folders go, then the Space (the registry is written last).
+  // The old folders go, then the Space (the registry is written last). The copies of its Live Folders are plain folders, so their entries are dismissed, as when a Space is
+  // deleted with its pages archived: the file does not make them again.
+  DismissLiveScripts(prefs, LiveScriptIdsOfSpace(original_folders, id));
   prefs->SetDict(kSidebarFoldersPref, std::move(folders));
   done.push_back(MoveSpaceStep::kRemoveFolders);
   prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
@@ -3163,15 +3165,15 @@ class SpaceMenu : public ui::SimpleMenuModel::Delegate {
     kExportBase = 300,
     kLiveFileBase = 500,
   };
-  // The entries of live-folders.toml that are for this Space and have no folder in the Profile (never made, or the person deleted it): each makes its folder here.
+  // The entries of live-folders.toml that have no folder in the Profile (never made, or the person deleted it) and whose folder would be made in this Space: each makes it.
   void AddLiveFileEntries(Profile* owner) {
     const config::LiveFoldersResolved& file = LiveFolderFileEntries::Get().resolved();
     const std::string profile_name = LinkRouteProfileName(owner);
-    const std::string space_name = base::UTF16ToUTF8(SpaceName(owner->GetPrefs(), space_));
+    const base::DictValue& registry = owner->GetPrefs()->GetDict(kWorkspaceRegistryPref);
     const base::DictValue& folders = owner->GetPrefs()->GetDict(kSidebarFoldersPref);
     for (const config::LiveFolderEntry& entry : file.entries) {
       if (live_file_ids_.size() >= kMaxLiveFileItems) break;
-      if (entry.inert || !LiveEntryIsForProfile(entry, profile_name) || !config::SameName(entry.space, space_name) || !FolderOfLiveScript(folders, entry.id).empty()) continue;
+      if (!OffersLiveEntry(entry, profile_name, registry, folders, space_)) continue;
       if (live_file_ids_.empty()) live_.AddSeparator(ui::NORMAL_SEPARATOR);
       live_.AddItem(kLiveFileBase + static_cast<int>(live_file_ids_.size()), u"“" + base::UTF8ToUTF16(entry.name) + u"” (live-folders.toml)");
       live_file_ids_.push_back(entry.id);
