@@ -23,10 +23,10 @@
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
+#include "base/uuid.h"
 #include "base/values.h"
 #include "crescent/cloud_endpoints.h"
 #include "crescent/hosted_follow_policy.h"
-#include "crypto/hash.h"
 #include "crescent/replica_slots.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -82,13 +82,6 @@ inline std::string TokenRequestBody(std::string_view device_code) {
 inline std::optional<base::DictValue> ParseObject(std::string_view body) {
   if (body.size() > kMaxResponseBytes) return std::nullopt;
   return base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
-}
-
-// The code a waiting computer and the approving one both show. It comes from the key that is being approved, so a service that put another key
-// into the request would change the code.
-inline std::string HostedDeviceCode(std::string_view public_key) {
-  const std::string hex = base::HexEncode(crypto::hash::Sha256(public_key)).substr(0, 12);
-  return hex.substr(0, 4) + "-" + hex.substr(4, 4) + "-" + hex.substr(8, 4);
 }
 
 // Buying a plan from Welcome. POST /api/computers/checkout answers the Stripe page for the signed-in account, so nobody signs in a second time to pay. This is its
@@ -172,6 +165,60 @@ inline std::string ErrorCode(std::string_view body) {
   const auto dict = ParseObject(body);
   const std::string* error = dict ? dict->FindString("error") : nullptr;
   return error ? *error : std::string();
+}
+
+// ---- A device asks to join the vault on Crescent Cloud, and a computer of the vault answers (CloudAccount::LetDevicesIn) ----
+
+// One request of GET /api/hosted-hub/enroll: its id, and the device as the sync core's `approve` takes it.
+struct HostedJoinRequest {
+  std::string id;
+  base::DictValue device;
+};
+
+inline std::vector<HostedJoinRequest> ParseHostedJoinRequests(int status, std::string_view body) {
+  std::vector<HostedJoinRequest> requests;
+  const auto answer = status == 200 ? ParseObject(body) : std::nullopt;
+  const auto* list = answer ? answer->FindList("requests") : nullptr;
+  if (!list) return requests;
+  for (const base::Value& item : *list) {
+    const auto* row = item.GetIfDict();
+    const auto* id = row ? row->FindString("id") : nullptr;
+    const auto* device = row ? row->FindString("device") : nullptr;
+    const auto* key = row ? row->FindString("publicKey") : nullptr;
+    if (!id || !device || !key || !base::Uuid::ParseLowercase(*id).is_valid()) continue;
+    requests.push_back({*id, base::DictValue().Set("device", *device).Set("publicKey", *key)});
+    if (requests.size() == 12) break;  // the service keeps no more for one account
+  }
+  return requests;
+}
+
+// What GET /api/hosted-hub/enroll/<id> says of a request nobody has answered and whose device has not stopped waiting.
+inline bool HostedJoinStillWaiting(int status, std::string_view body) {
+  const auto answer = status == 200 ? ParseObject(body) : std::nullopt;
+  const auto* state = answer ? answer->FindString("state") : nullptr;
+  return state && *state == "pending";
+}
+
+// What the waiting device is told when the plan has no room for it.
+inline constexpr std::string_view kNoRoomAnswer = "device_limit";
+
+// What to PUT as the answer, from what the core's `approve` gave: the signed record, or that there is no room. nullopt: it could not be done now (no connection, a plan that isn’t
+// active, a busy core), so nothing is answered and the request stays for a later look.
+inline std::optional<std::string> HostedJoinAnswer(std::string_view approved) {
+  auto answer = ParseObject(approved);
+  if (!answer) return std::nullopt;
+  if (answer->FindBool("ok").value_or(false)) {
+    answer->Remove("ok");
+    return base::WriteJson(*answer);
+  }
+  if (ErrorCode(approved) == "DEVICE_LIMIT") return base::WriteJson(base::DictValue().Set("error", kNoRoomAnswer));
+  return std::nullopt;
+}
+
+// Said on the Mac that let devices in.
+inline std::u16string_view HostedJoinedText(int devices) {
+  return devices == 1 ? u"A new device joined your plan. It is signed in to your Crescent account. If it isn’t yours, secure your account’s sign-in."
+                      : u"New devices joined your plan. They are signed in to your Crescent account. If one isn’t yours, secure your account’s sign-in.";
 }
 
 // The listener accepts only this origin-form HTTP request target.

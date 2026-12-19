@@ -12,6 +12,18 @@ struct ImportedFavicon {
   skia.mojom.BitmapN32 bitmap;
 };
 
+// A page icon's picture as the source browser or the page's site had it (a PNG, at most 256 KiB), under a name the browser gave it.
+struct PageIconImage {
+  string id;
+  array<uint8> png;
+};
+
+// The same, decoded in this sandbox: at most 64 x 64.
+struct PageIconBitmap {
+  string id;
+  skia.mojom.BitmapN32 bitmap;
+};
+
 // A synced site icon's PNG (SPEC 6.12), as the record carried it: at most 3051 bytes.
 struct SyncIconPng {
   string img;
@@ -52,6 +64,8 @@ interface BrowserImportParser {
   // by the browser without parsing; it is opened in memory, read-only.
   DecodeFavicons(mojo_base.mojom.BigBuffer database, array<string> page_urls)
       => (array<ImportedFavicon> favicons);
+  // Page icons that came as single pictures (Arc keeps one for each sidebar item): those that fail are left out. At most 4096 pictures and 32 MiB are looked at.
+  DecodePageIconImages(array<PageIconImage> images) => (array<PageIconBitmap> decoded);
   // Synced site icons (SPEC 6.12): each PNG is checked (size, signature, a 32 x 32 header) and decoded here; those that fail are left out. At most 1024 icons and 3 MiB are looked at.
   DecodeSyncIcons(array<SyncIconPng> icons) => (array<SyncIcon> decoded);
   // `databases` are the source Profile's "Login Data" files, read by the

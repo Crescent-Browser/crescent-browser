@@ -160,7 +160,7 @@ A disk image, installer or script from a site first visited the same day was hel
 
 ## Crescent Cloud hosted sync in the macOS browser (2026-12-16, branch `desktop/cloud-sync-client`, for desktop-v0.1.2)
 
-The macOS browser has a hosted-sync client. A person picks Cloud in Welcome, pays on Stripe's page in a small Crescent window (2026-12-19; before that, on the accounts site in the default browser, after a second sign-in), and the Mac makes an end-to-end encrypted vault, saves a Recovery Kit and syncs; another Mac of the account joins by being approved on a syncing one (Settings > Account). The client was brought over from the parked `cloud/desktop-hosted-sync` work and checked against today's server.
+The macOS browser has a hosted-sync client. A person picks Cloud in Welcome, pays on Stripe's page in a small Crescent window (2026-12-19; before that, on the accounts site in the default browser, after a second sign-in), and the Mac makes an end-to-end encrypted vault and syncs; another Mac of the account is let in by a syncing one by itself (2026-12-19; until then it had to be approved in Settings > Account, and the first Mac had to save a Recovery Kit). The client was brought over from the parked `cloud/desktop-hosted-sync` work and checked against today's server.
 
 **Where:** `native/core/sync` (`desktop_replica.cc`: prepare, bind, founder setup, approve, accept, further Profiles, signed `/v2/vaults/<vault>` requests with a pinned Hub key), `chromium/crescent/cloud_account.cc` (accounts routes, state), `sync_replica_service` (transport), `hosted_watch_socket.mm`, `mac_sync` (cadence and socket), `settings_view.cc`, `onboarding_ui.cc` and `onboarding/welcome.*`. Contract and behaviour: `docs/plans/onboarding-cloud-checkout.md`; network use: `docs/privacy.md`.
 
@@ -738,7 +738,7 @@ the serialized state, so after a restart a record written back to exactly what i
 
 **Limits:** a value of 55 or 60 someone picked by hand cannot be told from the default and moves too. A theme of one's own that is not on this computer at the first start of this build (or at import) keeps its old numbers.
 
-**Sync:** no change; looks are not synced.
+**Sync:** no change; looks were not synced then (they are since 2026-12-19: SPEC 6.13).
 
 **Tests:** `theme_smoke` (the wash in both colour modes, its contrast, both accessibility settings), `theme_files_smoke` (Facets digests recorded before the change; Prism's digests and rows, Afterglow's rows and the stored rows updated for the new values), `workspace_registry_smoke` (the migration), `settings_actions_smoke` and `browser_import_smoke` (old and new exports), `sidebar_policy_smoke` (the page capture card).
 

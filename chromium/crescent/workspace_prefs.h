@@ -33,6 +33,8 @@ inline constexpr char kHubInstallationPref[] = "crescent.hub_installation";
 inline constexpr char kPendingHubReleasePref[] = "crescent.pending_hub_release";  // Profile-scoped reservation UUID.
 // Profile-scoped: the account (the service's id) this Profile chose Crescent Cloud for. A setup state of its own: it keeps a Cloud setup going across restarts.
 inline constexpr char kCloudHostedPref[] = "crescent.cloud_hosted";
+// Profile-scoped: the Hub relationship whose person turned this Mac away. Nothing is asked of that Hub again, also after a restart, until the person here says so.
+inline constexpr char kHubDeniedPref[] = "crescent.hub_denied";
 inline constexpr char kAccountReplicaPref[] = "crescent.account_replica";
 // Local State: the account (the service's id for it, never the email address) that owns the saved client replica above. Empty for a replica saved before owners were recorded; a
 // later answer for the account whose Hub it is adopts it (cloud_account_policy.h: ReplicaOwner). Switching to another account never deletes the first account's replica.
@@ -79,6 +81,8 @@ inline constexpr char kProfileAccountsPref[] = "crescent.profile_accounts";
 inline constexpr char kFirstPullPref[] = "crescent.first_pull";
 // Pages that named a Profile with no prepared window when the first pull revealed its window, and every queued page kept because no window could be shown (profile ""): they open in the Profile Welcome ran in (MacSync::DeliverWaiting). Kept so that quitting before they open does not lose them. A JSON list of {url, untrusted, profile}.
 inline constexpr char kFirstPullWaitingPref[] = "crescent.first_pull_waiting";
+// Local State: per library (the vault's id), {"local": [folders this Mac keeps to itself], "gone": [Profiles of the library the person deleted here]} (mac_sync_policy.h: LibraryMemory).
+inline constexpr char kLibraryProfilesPref[] = "crescent.library_profiles";
 // Profile-scoped, the default Profile of a first setup that imported into it (import_default_policy.h): {"phase":"reserved"|"committed","token":<source token>}, and what Undo needs
 // ({"token","name_before","name_imported","icon_before","icon_imported","spaces_added":[..],"folders_added":[..],"bookmarks_added":[..],"stores_added":[..]}).
 inline constexpr char kImportInPlacePref[] = "crescent.import_in_place";
@@ -98,8 +102,11 @@ inline constexpr char kThemeDefaultsVersionPref[] = "crescent.theme.defaults_ver
 inline constexpr char kDeadSpacesPref[] = "crescent.dead_spaces";
 // Local State: "Sync my themes" (issue #281), a choice of this computer. Its home is settings.toml ([sync] themes; native/core/config/settings_map.cc).
 inline constexpr char kSyncThemesPref[] = "crescent.sync.themes";
+// Local State: per library, what this computer and the vault last agreed each look is (look_sync.h: LookMemory), key -> [this computer's fingerprint, the record's].
+inline constexpr char kLookSyncPref[] = "crescent.look_sync";
 inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kSyncThemesPref, false);
+  registry->RegisterDictionaryPref(kLookSyncPref);
   registry->RegisterListPref(kPendingSpaceMovesPref);
   registry->RegisterStringPref(kHubInstallationPref, "");
   registry->RegisterStringPref(kPlanEndPref, "");
@@ -112,6 +119,7 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kProfileAccountsPref);
   registry->RegisterStringPref(kFirstPullPref, "");
   registry->RegisterStringPref(kFirstPullWaitingPref, "");
+  registry->RegisterDictionaryPref(kLibraryProfilesPref);
   registry->RegisterDictionaryPref(kHubVpnPref);
   registry->RegisterStringPref(kHubVpnDeclinedPref, "");
   registry->RegisterDictionaryPref(kHubMovePref);
@@ -121,6 +129,7 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
 inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kPendingHubReleasePref, "");
   registry->RegisterStringPref(kCloudHostedPref, "");
+  registry->RegisterStringPref(kHubDeniedPref, "");
   registry->RegisterBooleanPref(kJoinPausedPref, false);
   registry->RegisterBooleanPref(kSignedOutByHubPref, false);
   registry->RegisterBooleanPref(kObsoleteWebpageTopDragPref, false);

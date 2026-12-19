@@ -6,6 +6,7 @@
 #include "native/core/sync/model.h"
 #include "native/core/sync/store.h"
 #include "native/core/sync/icon_sync.h"
+#include "native/core/sync/look_sync.h"
 #include "native/core/sync/theme_sync.h"
 #include "native/core/sync/transport.h"
 
@@ -1042,6 +1043,14 @@ Json DesktopHub::Call(const std::string& action, const Json& raw_args) {
       if (!replica || core_->vault().empty() || (blocked && !blocked->is_null()) || (bootstrap && bootstrap->as_bool())) return Failure("NOT_READY");
       const Json* held = args.Get("held");
       return IconRecordsAnswer(*crypto_, replica->confirmed(), replica->pending(), held && held->is_bool() && held->as_bool());
+    }
+    if (action == "lookRecords") {
+      const Json status = core_->Status();
+      const Json* blocked = status.Get("blocked");
+      const Json* bootstrap = status.Get("needsBootstrap");
+      const Replica* replica = core_->replica();
+      if (!replica || core_->vault().empty() || (blocked && !blocked->is_null()) || (bootstrap && bootstrap->as_bool())) return Failure("NOT_READY");
+      return LookRecordsAnswer(replica->confirmed(), replica->pending());
     }
     if (action == "placedBy") {
       const Json* ids = args.Get("ids");

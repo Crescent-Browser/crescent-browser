@@ -54,9 +54,9 @@ class DesktopSyncJoin {
   struct View {
     bool busy = false;
     bool hosted = false;
-    // Hosted only: this Mac made the vault; its Recovery Kit is saved; what the service refused the outbox with ("" when nothing was refused).
+    // Hosted only: this Mac made the vault; the code of its Recovery Kit is still here, not saved by the person; what the service refused the outbox with ("" when nothing was refused).
     bool hosted_founder = false;
-    bool hosted_recovery_saved = false;
+    bool hosted_kit_waiting = false;
     std::string hosted_stopped;
     bool last_pull_succeeded = false;
     std::string phase;
@@ -183,6 +183,8 @@ class DesktopSyncJoin {
   void Pair(std::string code);
   void CheckApproval();
   void CancelPairing();
+  // The person asks the Hub again: that it turned this Mac away is over.
+  void ForgetDenial() { if (view_.error == "PAIRING_DENIED") view_.error.clear(); }
   void SyncNow();
   // The typed address (Settings > Hub address > Change): when it proves to be this account's own Hub it becomes the first route and is saved. Asked for while another action runs (a pull
   // against a Hub that does not answer holds this several seconds), it waits for that action's answer instead of being dropped.

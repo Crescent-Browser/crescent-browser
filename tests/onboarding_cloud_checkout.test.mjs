@@ -85,18 +85,13 @@ test('nothing is sent to the browser for a feature it has not said it has', () =
   assert.equal([...js.matchAll(/send\('setDefaultBrowser'/g)].length, 1);
 });
 
-test('the Cloud step has the Recovery Kit, the Included row and Open at login, and nothing about the default browser or notifications', () => {
-  const block = js.match(/const CHECK_ROWS = \[([\s\S]*?)\n  \];/)[1];
-  const rows = [...block.matchAll(/\{id: '(\w+)', icon: '[\w-]+', name: '([^']+)', needed: (true|false)/g)];
-  assert.deepEqual(rows.map(row => row[1]), ['cloudKit', 'cloudHub', 'login']);
-  assert.deepEqual(rows.filter(row => row[3] === 'true').map(row => row[1]), ['cloudKit']);
-  // The Recovery Kit row and the "Included" row take the same place: never both.
-  assert.match(js, /\(row\.id !== 'cloudKit' \|\| \(cloudCheckoutAvailable\(\) && cloudSetup\.state !== 'cloudReady'\)\) &&/);
-  assert.match(js, /\(row\.id !== 'cloudHub' \|\| !cloudCheckoutAvailable\(\) \|\| cloudSetup\.state === 'cloudReady'\)\);/);
-  assert.match(js, /Without \$\{problems\.length > 1 \? 'these' : 'this'\}, /);
-  // Just this Mac and the Personal Hub go straight to Import: no checklist for them, so no rows for local, host or notifications.
-  assert.ok(!/kinds: \[|checklist\.kind|openChecklist\('(host|local)'/.test(js));
-  assert.ok(!/id: 'notifications'|id: 'defaultBrowser'|id: 'localNetwork'|setNotifications|data-scene="(defaultBrowser|localNetwork|notifications)"/.test(js + html));
+test('after paying nothing is asked: no checklist, no Recovery Kit and no Open at login in the Cloud way', () => {
+  // (the Recovery Kit step that is left, 10, is the Personal Hub's)
+  for (const gone of ['data-step="16"', 'checklist', 'CHECK_ROWS', 'cloudKit', 'saveCloudKit', 'Open at login', 'setOpenAtLogin', 'openLoginSettings', 'Set up Crescent', 'showcase'])
+    assert.ok(!(html + js).includes(gone), `${gone} is still in Welcome`);
+  const ui = read('chromium/crescent/onboarding_ui.cc');
+  assert.ok(!/confirmHostedKit|HostedKit\(\)|SetOpenAtLogin|hostedRequestCode/.test(ui));
+  assert.ok(!/id: 'notifications'|id: 'defaultBrowser'|id: 'localNetwork'|setNotifications|data-scene="/.test(js + html));
 });
 
 test('the default browser is Privacy’s first switch, on until turned off, applied by Finish', () => {
@@ -106,29 +101,19 @@ test('the default browser is Privacy’s first switch, on until turned off, appl
   assert.match(js, /await applyDefaultBrowser\(\);/);
 });
 
-test('open at login is a switch that goes both ways', () => {
-  assert.match(js, /class: 'check-switch', role: 'switch'/);
-  assert.match(js, /send\('setOpenAtLogin', on\)/);
-  assert.ok(!/\['Turn on'/.test(js), 'no Turn on button is left');
-});
-
-test('the new steps are known to the step machinery', () => {
-  assert.match(js, /'Crescent Cloud checkout', 'Set up Crescent'\]/);
-  assert.match(js, /15: enterCloudCheckout,\n    16: enterChecklist,/);
+test('the checkout step is the last one the step machinery knows', () => {
+  assert.match(js, /'Crescent Cloud checkout'\];/);
+  assert.match(js, /15: enterCloudCheckout,\n  \};/);
   assert.match(html, /data-step="15"/);
-  assert.match(html, /data-step="16"/);
-  assert.match(js, /scene === 'cloudKit' \? 'cloudHub' : scene/);
-  for (const scene of ['login', 'cloudHub'])
-    assert.ok(html.includes(`data-scene="${scene}"`), scene);
 });
 
 test('the checkout hardening is in place', () => {
-  // Paid goes straight to the checklist: no "Payment received" page in between.
-  assert.match(js, /if \(phase === 'active'\) \{\n      clearTimeout\(cloudFlow\.poll\);\n      cloudSetup\.state = '';\n      cloudSetup\.letGo = false;\n      return openChecklist\(\);/);
+  // Paid sets the library up on the same page and goes on by itself: no "Payment received" page in between.
+  assert.match(js, /if \(phase === 'active'\) \{\n      clearTimeout\(cloudFlow\.poll\);\n      return void runCloudSetup\(\);/);
   assert.ok(!/Payment received|cloudAdvanceMs/.test(js));
   assert.match(html, /data-action="cloud-self-host" hidden>I prefer free self-hosting</);
   assert.match(js, /async function retryCloud\(\)/);
-  assert.match(js, /\['opening', 'waiting'\]\.includes\(cloudFlow\.phase\) \? undefined : void show\(9\)/);
+  assert.match(js, /\['opening', 'waiting', 'setup'\]\.includes\(cloudFlow\.phase\) \? undefined : chooseAnotherWay\(\)/);
   assert.match(js, /if \(cloudFlow\.inflight\) return pollCloud\(\)/);
   assert.match(js, /\+\+cloudFlow\.errors >= 3/);
   assert.match(js, /async function recheckCloud\(\)/);
@@ -156,11 +141,10 @@ test('an account with a Personal Hub is told so and never sent to pay', () => {
   assert.match(js, /\n    moving: 'Your library is moving/);
 });
 
-test('a Cloud Mac saves its Recovery Kit on the checklist, and a second Mac shows its code', () => {
-  for (const message of ["send('accountSetup', 'cloud')", "cloudKitAction('saveKit')", "cloudKitAction('copyKit')", "cloudKitAction('confirmKit')"])
-    assert.ok(js.includes(message), message);
-  assert.match(js, /approve this Mac\. Check that it shows the code \$\{result\.hostedRequestCode/);
-  // The kit itself never reaches the page: native saves or copies it.
+test('a second Mac on Crescent Cloud is told it is let in by itself, with nothing to approve', () => {
+  assert.match(js, /It lets this Mac in by itself, and your library comes over\. There is nothing to approve\./);
+  assert.ok(!/'Approve this Mac|and approve this Mac|hostedRequestCode/.test(js));
+  // No kit ever reaches the page.
   assert.ok(!/recoveryKit\b\s*[:=]\s*result\.|result\.kit\b/.test(js));
 });
 

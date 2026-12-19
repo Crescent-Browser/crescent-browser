@@ -9,10 +9,14 @@
 #include "base/json/json_writer.h"
 #include "base/base64.h"
 #include <algorithm>
+#include <array>
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/json/string_escape.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
+#include "crypto/hash.h"
+#include "third_party/boringssl/src/include/openssl/md5.h"
 #include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
@@ -436,5 +440,44 @@ std::string ReadSourceFavicons(const base::FilePath& selected, const std::string
   const auto profile=SourceProfileFolder(selected,*source,profile_key);
   if(profile.empty()) return std::string();
   return ReadDatabaseFile(profile.AppendASCII("Favicons"),96*1024*1024,nullptr);
+}
+SourcePageIcons::SourcePageIcons()=default;
+SourcePageIcons::SourcePageIcons(SourcePageIcons&&)=default;
+SourcePageIcons& SourcePageIcons::operator=(SourcePageIcons&&)=default;
+SourcePageIcons::~SourcePageIcons()=default;
+SourcePageIcons ReadSourcePageIcons(const base::FilePath& selected,const std::string& browser,const std::string& profile_key,
+                                    const std::vector<std::pair<std::string,std::string>>& pages) {
+  // What the parser looks at (favicon_import.h); a picture is a few kilobytes.
+  constexpr int64_t kMaxPicture=256*1024;
+  constexpr size_t kMaxPictures=4096,kMaxPictureBytes=32u*1024*1024;
+  SourcePageIcons out;
+  const auto* source=FindImportSource(browser);
+  if(source && source->family==ImportFamily::kArc && selected.IsAbsolute() && !selected.ReferencesParent() && !Linked(selected)) {
+    const auto folder=selected.AppendASCII("SidebarItemsFaviconCache");
+    size_t bytes=0;
+    if(!Linked(folder) && base::DirectoryExists(folder)) for(const auto& [item,page]:pages) {
+      if(item.empty() || page.empty() || out.picture_of.contains(page)) continue;
+      std::array<uint8_t,MD5_DIGEST_LENGTH> name;
+      MD5(reinterpret_cast<const uint8_t*>(item.data()),item.size(),name.data());
+      auto file=OpenNoLinks(folder.AppendASCII(base::ToLowerASCII(base::HexEncode(name))));
+      base::File::Info info;
+      if(!file.IsValid() || !file.GetInfo(&info) || info.is_directory || info.size<=0 || info.size>kMaxPicture) continue;
+#if BUILDFLAG(IS_POSIX)
+      struct stat status={};
+      if(fstat(file.GetPlatformFile(),&status)!=0 || !S_ISREG(status.st_mode)) continue;
+#endif
+      std::string picture(static_cast<size_t>(info.size),'\0');
+      if(!file.ReadAtCurrentPosAndCheck(base::as_writable_byte_span(picture))) continue;
+      const std::string id=base::ToLowerASCII(base::HexEncode(crypto::hash::Sha256(picture)));
+      if(!out.pictures.contains(id)) {
+        if(out.pictures.size()>=kMaxPictures || bytes+picture.size()>kMaxPictureBytes) break;
+        bytes+=picture.size();
+        out.pictures.emplace(id,std::move(picture));
+      }
+      out.picture_of.emplace(page,id);
+    }
+  }
+  out.database=ReadSourceFavicons(selected,browser,profile_key);
+  return out;
 }
 }

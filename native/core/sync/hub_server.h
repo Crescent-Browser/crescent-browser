@@ -42,7 +42,7 @@ size_t RequestBodyLimit(const std::string& target);
 size_t ResponseBodyLimit(const std::string& target);
 
 struct HubServerEvents {
-  std::function<void(const Json& pairing)> pairing_request;                      // {pairingId, name, platform, checkNumber}: show it to the person
+  std::function<void(const Json& pairing)> pairing_request;                      // {pairingId, name, platform, checkNumber, device}: show it to the person
   std::function<void(const std::vector<std::string>& changed, const Json& conflicts)> state_changed;  // the desktop's own tree changed through the journal
   std::function<void(const std::string& line)> log;
   // The move of the Hub (SPEC 8.9) changed through a call of another device: the move as the Hub keeps it, or null when it ended.

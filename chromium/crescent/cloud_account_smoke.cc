@@ -927,7 +927,22 @@ void HostedCrescentCloud() {
   CHECK(!IsHostedSyncEndpoint(GURL("https://sync.crescentbrowser.com.evil.example/")));
   CHECK(!IsHostedSyncEndpoint(GURL("https://accounts.crescentbrowser.com/")));
 
-  CHECK(HostedDeviceCode("abc") == "BA78-16BF-8F01");
+  // A device asks to join, and a computer of the vault answers.
+  const auto joins = ParseHostedJoinRequests(200, R"({"requests":[
+      {"id":"4b4f6d2e-7c1a-4c53-9d0e-2f1a3b5c7d9e","device":"d1","publicKey":"k1","nonce":"n"},
+      {"id":"not-a-uuid","device":"d2","publicKey":"k2"},{"id":"4b4f6d2e-7c1a-4c53-9d0e-2f1a3b5c7d9f","device":"d3"},7]})");
+  CHECK(joins.size() == 1 && joins[0].id == "4b4f6d2e-7c1a-4c53-9d0e-2f1a3b5c7d9e");
+  CHECK(joins[0].device.size() == 2 && *joins[0].device.FindString("device") == "d1" && *joins[0].device.FindString("publicKey") == "k1");
+  CHECK(ParseHostedJoinRequests(403, R"({"error":"not_approver"})").empty());
+  CHECK(ParseHostedJoinRequests(0, "").empty());
+  CHECK(HostedJoinStillWaiting(200, R"({"state":"pending"})"));
+  for (const char* over : {R"({"state":"approved"})", R"({"state":"refused","error":"device_limit"})", "{}", ""}) CHECK(!HostedJoinStillWaiting(200, over));
+  CHECK(!HostedJoinStillWaiting(404, R"({"error":"not_found"})") && !HostedJoinStillWaiting(0, ""));
+  const auto let_in = ParseObject(HostedJoinAnswer(R"({"ok":true,"record":{"a":1},"membership":[]})").value_or(""));
+  CHECK(let_in && let_in->size() == 2 && let_in->FindDict("record") && let_in->FindList("membership"));
+  CHECK(HostedJoinAnswer(R"({"ok":false,"error":"DEVICE_LIMIT"})") == R"({"error":"device_limit"})");
+  for (const char* later : {R"({"ok":false,"error":"UNAVAILABLE"})", R"({"ok":false,"error":"NOT_READY"})", R"({"ok":false,"error":"ENTITLEMENT_INACTIVE"})", "{}", ""}) CHECK(!HostedJoinAnswer(later));
+  CHECK(HostedJoinedText(1) != HostedJoinedText(2));
 
   const auto checkout = ParseObject(HostedCheckoutBody("cloud-plus", "year").value_or(""));
   CHECK(checkout && checkout->size() == 2 && *checkout->FindString("plan") == "cloud-plus" && *checkout->FindString("interval") == "year");

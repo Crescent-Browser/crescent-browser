@@ -137,3 +137,11 @@ test('a Hub staged for a computer leaves out the Profiles deleted on it, in both
   assert.match(body(hubMove, 'std::string StageTask('), /records\.gone_folders = in\.gone_folders;/);
   assert.match(hostedMove, /GoneFolders\(hub_move::LinkedFolders\(facts->links_json\)/);
 });
+
+test('every computer of the vault looks for devices that ask to join, the one that made the vault too', () => {
+  // The founder's way ends in its idempotent setup, each time; the others' in OnHostedBound. A way that leaves the look out keeps every new device waiting.
+  const bound = body(account, 'void CloudAccount::OnHostedBound(');
+  assert.match(bound, /if \(founder\) \{\s*SetupHostedFounder\("setup"/);
+  assert.match(bound, /if \(ReplicaJoined\(\)\) LetDevicesIn\(/);
+  assert.match(body(account, 'void CloudAccount::SetupHostedFounder('), /LetDevicesIn\([\s\S]*Run\("cloudReady"\)/);
+});

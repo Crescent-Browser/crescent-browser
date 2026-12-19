@@ -117,6 +117,8 @@ class PhoneSync : private ProfileDeletionObserver {
   // The Profile folders a Hub computer must not read for publishing (held pairs, a damaged list, a Hub link under way): the site icon pass leaves them out as the
   // publish does (mac_sync_policy.h, "Held folders"). Empty on a computer that is not the Hub.
   std::set<std::string> FoldersNotToRead() const { return ExcludedFolders(); }
+  // The Hub's ids of the browser's nodes, as the last round left them.
+  const NodeIds& node_ids() const { return node_ids_; }
 
   View view() const { return view_; }
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback) { return callbacks_.Add(std::move(callback)); }
@@ -151,14 +153,18 @@ class PhoneSync : private ProfileDeletionObserver {
   void ConfirmKitWithReply(base::OnceCallback<void(bool)> done);
   void Revoke(const std::string& device);
   // (Whether this computer shares its open tabs, and its name, are ShareStore's: the same for a Hub computer and a joined one.)
-  // Linking a phone through the person's Crescent account (crescent/cloud_account_policy.h). A one-time pairing code made for a phone signed
-  // in to the same account as a Profile here: the request that arrives on it is approved without the prompt, once, and the code ends after
-  // kLinkCodeLife. `done` gets the attempt's id and the code, or nullopt when none can be made now (phone sync off, a code the person is
-  // showing or asked for, a link code already out, the Recovery Kit not saved yet). Every other code (a QR code, one typed) keeps the prompt.
+  // Linking a device through the person's Crescent account (crescent/cloud_account_policy.h). A one-time pairing code made for a device signed
+  // in to the same account as a Profile here. The device that uses it is let in by the person, in the small window that opens here by itself (join_prompt.h; owner decision 2026-12-19, before
+  // that it was let in without asking) or in Settings. The code ends after kLinkCodeLife when nothing used it. `done` gets the attempt's id and the code, or nullopt when none can be made now (phone sync off, a code the person is
+  // showing or asked for, a link code already out, the Recovery Kit not saved yet).
   void MintLinkCode(const std::string& phone_name, base::OnceCallback<void(uint64_t attempt, std::optional<std::string>)> done);
   // Ends that attempt's code if it is still the one out and no phone has used it (the request ended, the Profile signed out). A later attempt,
   // or the person's own code, is never touched.
   void EndLinkCode(uint64_t attempt);
+  // The person turned such a device away and it may not ask again yet (phone_sync_model.h: TurnedAwayFor); the names of those, for Settings; and the person's "let them ask again".
+  bool TurnedAway(const std::string& device) const;
+  bool AnyTurnedAway() const;
+  void LetTurnedAwayAsk();
   // The optional VPN route (crescent/hub_routes.h): writes this Hub's address on a VPN into the vault's `settings` collection (key "hub.vpn"), or removes it. It is sealed with the vault key like
   // everything the vault holds, so only a paired Mac or phone reads it and the account service never sees it. `done` runs with whether the Hub took the change (false: phone sync is not on).
   void PublishVpnRoute(const std::string& provider, const std::string& host, base::OnceCallback<void(bool)> done);
@@ -287,7 +293,15 @@ class PhoneSync : private ProfileDeletionObserver {
   // No code of the person's is showing, waiting for a decision or on its way: a Hub call to end a link code cannot hit theirs.
   bool PersonCodeIdle() const { return view_.pairing_url.empty() && !view_.request && !person_code_requested_; }
   void OnEvent(const std::string& kind, const std::string& json);
-  void Notify() { callbacks_.Notify(); }
+  void Notify() {
+    UpdateJoinPrompt();
+    callbacks_.Notify();
+  }
+  // The window that asks about the device waiting on a link code: on screen exactly while one waits.
+  void UpdateJoinPrompt();
+  void AnswerJoinPrompt(std::string id, bool allow);
+  // The request on a link code ends with no decision here (nobody answered, the account signed out, another code took its place).
+  void WithdrawLinkRequest();
   // ---- The record's operations: one at a time, none while a send, an apply round or a Space move is under way (a stale write brings deleted text back) ----
   // True while anything but the link step is reading or writing the record. The link step's own record write (the seed) asks this, and does not start while it is true.
   bool RecordWorkBesidesLink() const;
@@ -329,6 +343,8 @@ class PhoneSync : private ProfileDeletionObserver {
   void ReconcileTick();
   void QueueSendOwed(bool something_to_send_from);
   void RefreshWindowless();
+  // An imported Profile nobody has opened yet is read through a window that is never shown, so that the Hub has its Spaces too (mac_sync_policy.h: "The whole library on every Mac"). One at a time.
+  void PrepareLibraryWindow(const std::set<std::string>& excluded);
   void RegenerateProfileIds(const std::set<std::string>& profile_ids);
   void ApplyMovedSpaces();
   void OnDeletionCertain(Pending pending);
@@ -348,6 +364,9 @@ class PhoneSync : private ProfileDeletionObserver {
   std::unique_ptr<Holder, base::OnTaskRunnerDeleter> holder_;
   base::RepeatingTimer pairing_expiry_;  // looks at the code's wall-clock deadline every five seconds until the code ends
   base::RepeatingTimer bonjour_check_;  // the responder's state, read again every ten seconds while on
+  bool window_step_ = false;                     // PrepareLibraryWindow: one is being made,
+  std::map<std::string, base::TimeTicks> window_after_;  // folder -> not before: one seen for the first time, or whose window could not be made
+  std::set<std::string> window_settled_;         // the folders that have, had or were given a window
   base::RepeatingTimer publish_check_;  // what the browser has, looked at every five seconds while on, and sent to the Hub once it has held still
   crescent::phone_sync::PublishGate publish_gate_;  // when what the browser has is sent (phone_sync_gate.h)
   std::map<std::string, int> unplaced_rounds_;  // per Profile: apply rounds in a row that skipped something the browser has no place for (unplaced_policy.h)
@@ -430,13 +449,21 @@ class PhoneSync : private ProfileDeletionObserver {
   bool apply_again_ = false;  // the Hub changed while one was, or while a send was: another round follows
   bool last_space_retry_scheduled_ = false;  // a later round is waiting for a Profile's last Space another computer deleted (see ApplyStep)
   base::Time pairing_expires_;
-  // The code made for a phone of the same account (MintLinkCode): one at a time, as the Hub has one code at a time. kWaiting: handed out,
-  // and the request that arrives on it is approved without the prompt (kApproving). Everything about it is keyed by its attempt id.
-  enum class LinkState { kNone, kMinting, kWaiting, kApproving };
+  // The code made for a device of the same account (MintLinkCode): one at a time, as the Hub has one code at a time. kWaiting: handed out. kAsking: a device used it and the person is asked
+  // (view_.request). kApproving: they allowed it. Everything about it is keyed by its attempt id.
+  enum class LinkState { kNone, kMinting, kWaiting, kAsking, kApproving };
   LinkState link_state_ = LinkState::kNone;
   uint64_t link_attempt_ = 0;       // the attempt in hand, 0 for none
   uint64_t last_link_attempt_ = 0;
   base::Time link_expires_;
+  base::Time link_asks_until_;      // the Hub's own deadline for the request on it
+  std::string link_device_;  // the device that asks on the link's code
+  std::string prompt_shown_;        // the request the window on screen asks about
+  struct AwayDevice {
+    int times = 0;
+    base::TimeTicks until;
+  };
+  std::map<std::string, AwayDevice> turned_away_;  // by device id
   bool person_code_requested_ = false;  // the person asked for a code and it has not arrived yet: no link code meanwhile
   uint64_t person_code_generation_ = 0;
   bool replaced_link_ = false;  // a person's request replaced a link code that may still be the Hub's, until a code of theirs arrives  // which of the person's code requests is the latest: only its answer is shown, or ends a code

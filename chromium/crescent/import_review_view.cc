@@ -65,7 +65,7 @@ std::u16string RowLabel(const ImportReviewRow& row) {
     case ImportRowState::kNew: break;
   }
   if (row.kind == ImportRowKind::kPage && !row.openable && row.state == ImportRowState::kNew)
-    text += u" — kept in Imported Pages, not a pin";
+    text += u" — can’t open in Crescent";
   return text;
 }
 

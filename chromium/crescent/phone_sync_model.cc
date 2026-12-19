@@ -43,6 +43,7 @@ std::optional<Request> ParseRequest(std::string_view json) {
   request.name = Plain(Str(*dict, "name"));
   request.platform = Plain(Str(*dict, "platform"));
   request.check_number = Plain(Str(*dict, "checkNumber"));
+  request.device = Str(*dict, "device");
   if (request.id.empty() || request.check_number.empty()) {
     return std::nullopt;
   }
@@ -204,6 +205,15 @@ std::u16string BonjourNote(int error) {
 bool IsRetryable(std::string_view code) {
   return code == "BUSY" || code == "UNAVAILABLE" || code == "RATE_LIMITED" || code == "NOT_READY";
 }
+
+AskToJoin AskToJoinText(const Request& request) {
+  const std::u16string name = request.name.empty() ? u"A device" : u"“" + base::UTF8ToUTF16(request.name) + u"”";
+  const std::u16string kind = request.platform == "macos" ? u"This Mac" : request.platform == "ios" ? u"This iPhone or iPad" : request.platform == "android" ? u"This Android phone" : u"This device";
+  return {name + u" wants to sync with this computer",
+          kind + u" is signed in to your Crescent account. If you allow it, it gets your Spaces, folders, pins and open tabs.\n\nIts screen shows " + base::UTF8ToUTF16(request.check_number) + u"."};
+}
+
+base::TimeDelta TurnedAwayFor(int times) { return times <= 1 ? base::TimeDelta() : times == 2 ? base::Minutes(10) : base::TimeDelta::Max(); }
 
 std::u16string PlatformName(std::string_view platform) {
   if (platform == "ios") {

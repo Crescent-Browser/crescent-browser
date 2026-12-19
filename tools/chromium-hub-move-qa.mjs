@@ -146,7 +146,7 @@ async function launch(name) {
   computer.child = spawn(binary, ['--user-data-dir=' + profile, '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--headless=new', '--force-first-run',
     '--no-default-browser-check', '--use-mock-keychain', '--disable-features=SystemNotifications,MacAppCodeSignClone', '--disable-background-networking', ONLY_LOCAL_HOSTS,
     '--crescent-import-source-root=' + join(root, 'sources'), '--crescent-accounts-origin=' + origin, '--crescent-phone-sync-qa=' + join(root, 'phone-sync.jsonl'),
-    '--crescent-mac-sync-qa=' + join(root, 'mac-sync.jsonl'), '--crescent-hub-move-qa=' + computer.command], {stdio: 'ignore'});
+    '--crescent-mac-sync-qa=' + join(root, 'mac-sync.jsonl'), '--crescent-hub-move-qa=' + computer.command, '--crescent-join-prompt-qa=allow'], {stdio: 'ignore'});
   const [port, path] = (await until(() => readFile(active, 'utf8'), 'the debugging port', 60000)).trim().split('\n');
   computer.cdp = await connectCDP('ws://127.0.0.1:' + port + path);
   const target = await until(async () => (await computer.cdp.send('Target.getTargets')).targetInfos.find(t => t.url === welcome), 'the Welcome window', 60000);

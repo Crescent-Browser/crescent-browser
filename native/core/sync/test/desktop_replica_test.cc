@@ -13,15 +13,18 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <functional>
 #include <future>
 #include <map>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/desktop_transport.h"
 #include "native/core/sync/providers/openssl_crypto.h"
 #include "native/core/sync/icon_sync.h"
+#include "native/core/sync/look_sync.h"
 #include "native/core/sync/pos.h"
 #include "native/core/sync/test/icon_test_support.h"
 #include "native/core/sync/theme_sync.h"
@@ -952,6 +955,33 @@ void ThemeCommands() {
   CHECK_TEST(smuggled == static_cast<int>(refused.size()));
 }
 
+// Look records (SPEC 6.13): a joined computer sends puts of them, checked when queued and before sending, and both sides answer them.
+void LookCommandsTravel() {
+  OpenSslCrypto provider;
+  HubFixture host(&provider);
+  CHECK_TEST(True(host.Call("confirmKit")));
+  host.Publish({Create("p1", "profile", "root", "a", "meta", Meta("Work")), Create("s1", "space", "p1", "a", "meta", Meta("Space one"))});
+  JoinedMac mac(&provider, &host);
+  const Crypto crypto(provider.table());
+  const std::string key = LookKey(crypto, "s1");
+  const auto write = [](const std::string& item, const std::string& value) { return *ParseJson(LookCommands({{item, value}}).at(0).args).Get("command"); };
+  const Json command = write(key, R"({"color":"#3366AA","v":1})");
+  CHECK_TEST(Str(mac.Command(*command.Get("ops")), "error") == "NOT_LINKED");
+  CHECK_TEST(True(mac.replica->LinkProfile("Default", "p1")));
+  Json beside = Json::MakeArray();
+  beside.Push(command.Get("ops")->items()[0]);
+  beside.Push(Create("x", "pin", "s1", "b", "content", Page("X")));
+  CHECK_TEST(Str(mac.Command(beside), "error") == "UNSAFE_OP");
+  CHECK_TEST(True(mac.Command(*command.Get("ops"))));
+  LookRecords here, hub;
+  CHECK_TEST(ReadLookRecords(mac.replica->CallText("lookRecords", "{}"), &here) && here.values.empty() && here.queued.count(key) == 1);
+  CHECK_TEST(True(mac.replica->Sync(), "complete") && True(mac.replica->SyncPull(), "complete"));
+  CHECK_TEST(ReadLookRecords(mac.replica->CallText("lookRecords", "{}"), &here) && here.values.count(key) == 1 && here.queued.empty());
+  CHECK_TEST(ReadLookRecords(CanonicalJson(host.Call("lookRecords")), &hub) && hub.values == here.values);
+  CHECK_TEST(True(host.Call("command", Object({{"command", write(key, R"({"v":1})")}}))) && True(mac.replica->SyncPull(), "complete"));
+  CHECK_TEST(ReadLookRecords(mac.replica->CallText("lookRecords", "{}"), &here) && here.values.at(key) == R"({"v":1})");
+}
+
 // Site icon records (SPEC 6.12): a joined computer may send puts of exactly the shapes, checked when queued and again before sending; only the Hub computer deletes.
 void IconCommands() {
   using crescent::sync::testing::MakePng;
@@ -1206,6 +1236,7 @@ void HostedVault() {
   bool wrong_signer = false;
   // The service's signed refusal of every write (a lapsed plan), or of new members only (a full plan).
   std::string refuse_writes, refuse_members;
+  std::function<void()> before_member;  // what another computer does just before a membership record arrives
   std::string prefix;
   auto transport = [&](const HttpRequest& request) {
     ++hosted_requests;
@@ -1240,7 +1271,12 @@ void HostedVault() {
       } else if (route == "/v2/members" && !refuse_members.empty()) {
         body = Object({{"ok", false}, {"error", refuse_members}});
       } else if (route == "/v2/members") {
-        body = vault.AppendMember(ParseJson(request.body), Now());
+        if (const auto act = std::exchange(before_member, nullptr)) act();
+        try {
+          body = vault.AppendMember(ParseJson(request.body), Now());
+        } catch (const ProtocolError& error) {
+          body = Object({{"ok", false}, {"error", std::string(error.code())}});
+        }
       } else if (route == "/v2/ops") {
         body = vault.Append(ParseJson(request.body), Now());
       } else if (route == "/v2/ack") {
@@ -1280,17 +1316,19 @@ void HostedVault() {
   CHECK_TEST(True(founder->Hosted("bind", grant)));
   CHECK_TEST(!True(founder->Hosted("bind", Object({{"vault", vault_id}, {"hubPublicKey", Base64(other.public_key)}}))));
   const Json profile = Object({{"local", "Default"}, {"profile", "profile1"}, {"name", "Default"}});
-  const Json pending = founder->Hosted("setup", profile);
-  if (!True(pending)) std::fprintf(stderr, "Hosted setup: %s\n", CanonicalJson(pending).c_str());
-  CHECK_TEST(True(pending) && pending.Get("kit")->is_object());
+  // Nobody is stopped for the Recovery Kit: the vault has one, the Profile is linked, and the code waits sealed on this computer.
+  const Json made = founder->Hosted("setup", profile);
+  if (!True(made)) std::fprintf(stderr, "Hosted setup: %s\n", CanonicalJson(made).c_str());
+  CHECK_TEST(True(made) && !made.Has("kit"));
   CHECK_TEST(vault.records().size() == 2);
+  CHECK_TEST(founder->LinkedProfiles().size() == 1 && Str(founder->Status(), "phase") != "hostedSetup");
+  CHECK_TEST(True(founder->Status(), "hostedKitWaiting") && !True(founder->Status(), "hostedRecoverySaved"));
+  const Json pending = founder->Hosted("recoveryKit", Json::MakeObject());
+  CHECK_TEST(True(pending) && pending.Get("kit")->is_object());
   founder = std::make_unique<DesktopReplica>(config(founder_disk));
   CHECK_TEST(True(founder->Open()));
-  CHECK_TEST(Str(*founder->Hosted("setup", profile).Get("kit"), "code") == Str(*pending.Get("kit"), "code"));
-  const Json confirmed = founder->Hosted("confirmKit", profile);
-  if (!True(confirmed)) std::fprintf(stderr, "Hosted confirm: %s\n", CanonicalJson(confirmed).c_str());
-  CHECK_TEST(True(confirmed));
-  CHECK_TEST(founder->LinkedProfiles().size() == 1);
+  CHECK_TEST(True(founder->Hosted("setup", profile)) && vault.records().size() == 2);
+  CHECK_TEST(Str(*founder->Hosted("recoveryKit", Json::MakeObject()).Get("kit"), "code") == Str(*pending.Get("kit"), "code"));
   CHECK_TEST(Str(founder->HubMacRecord(), "profile") == "profile1");
 
   DesktopReplica joining(config(client_disk));
@@ -1299,6 +1337,7 @@ void HostedVault() {
   CHECK_TEST(True(joining_identity) && !True(joining_identity, "founder"));
   CHECK_TEST(True(joining.Hosted("bind", grant)));
   CHECK_TEST(!joining.PrepareHostedWatch());
+  CHECK_TEST(!True(joining.Hosted("approve", identity)));  // not in the vault yet: it lets nobody in
   const auto approval = founder->Hosted("approve", joining_identity);
   CHECK_TEST(True(approval));
   wrong_signer = true;
@@ -1406,6 +1445,48 @@ void HostedVault() {
     CHECK_TEST(Str(founder->Hosted("approve", fourth_identity), "error") == "ENTITLEMENT_INACTIVE");
     refuse_members.clear();
     CHECK_TEST(True(founder->Hosted("approve", fourth_identity)));
+    // The second computer lets one in too. The first, asked about the same one at the same moment, answers with the record that was taken.
+    const Json second = joining.Hosted("approve", third_identity);
+    if (!True(second)) std::fprintf(stderr, "Second computer: %s\n", CanonicalJson(second).c_str());
+    CHECK_TEST(True(second));
+    const size_t records = vault.records().size();
+    const Json same = founder->Hosted("approve", third_identity);
+    CHECK_TEST(True(same) && CanonicalJson(*same.Get("record")) == CanonicalJson(*second.Get("record")) && vault.records().size() == records);
+    CHECK_TEST(True(third.Hosted("bind", grant)) && True(third.Hosted("accept", same), "complete"));
+  }
+  // Two computers, two joiners, one moment: the record that came second no longer fits, is made again on top of the first, and both are in.
+  {
+    E2eStore left_disk, right_disk;
+    DesktopReplica left(config(left_disk)), right(config(right_disk));
+    CHECK_TEST(True(left.Open()) && True(right.Open()));
+    const Json left_identity = left.Hosted("prepare", Json::MakeObject());
+    const Json right_identity = right.Hosted("prepare", Json::MakeObject());
+    before_member = [&] {
+      CHECK_TEST(True(joining.Hosted("approve", right_identity)));
+    };
+    const Json raced = founder->Hosted("approve", left_identity);
+    if (!True(raced)) std::fprintf(stderr, "Raced approval: %s\n", CanonicalJson(raced).c_str());
+    CHECK_TEST(True(raced) && !before_member);
+    // The same joiner, let in by the other computer between this one's pull and its record.
+    E2eStore both_disk;
+    DesktopReplica both(config(both_disk));
+    CHECK_TEST(True(both.Open()));
+    const Json both_identity = both.Hosted("prepare", Json::MakeObject());
+    before_member = [&] {
+      CHECK_TEST(True(joining.Hosted("approve", both_identity)));
+    };
+    const Json twice = founder->Hosted("approve", both_identity);
+    CHECK_TEST(True(twice) && vault.MemberOf(Str(both_identity, "device"))->active);
+    CHECK_TEST(True(both.Hosted("bind", grant)) && True(both.Hosted("accept", twice), "complete"));
+  }
+  // Saved from Settings at last, or never: the code goes only once they say so.
+  {
+    const Json confirmed = founder->Hosted("confirmKit", profile);
+    if (!True(confirmed)) std::fprintf(stderr, "Hosted confirm: %s\n", CanonicalJson(confirmed).c_str());
+    CHECK_TEST(True(confirmed));
+    CHECK_TEST(True(founder->Status(), "hostedRecoverySaved") && !True(founder->Status(), "hostedKitWaiting"));
+    CHECK_TEST(!True(founder->Hosted("recoveryKit", Json::MakeObject())) && !True(founder->Hosted("confirmKit", profile)));
+    CHECK_TEST(True(founder->Hosted("setup", profile)) && founder->LinkedProfiles().size() == 1);
   }
 
   // A still-unexpired approval loses its authority when the live chain revokes
@@ -1557,6 +1638,7 @@ int main(int argc, char** argv) {
   LinkedProfiles();
   ThemeCommands();
   IconCommands();
+  LookCommandsTravel();
   WatchSeesTheJournal();
   QaOutboxStaysRefused();
   LegacyBindingIsOneLink();
