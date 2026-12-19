@@ -63,7 +63,8 @@ struct GrantsKeyStore {
   base::RepeatingCallback<void()> forget;
   // Whether the key can be had without the system asking the person. Asks nothing itself.
   base::RepeatingCallback<bool()> unlocked;
-  // Runs the closure, on the caller's sequence, each time a keychain is unlocked, until the returned one is destroyed. Null where there is no such notice.
+  // Runs the closure, on the caller's sequence, each time the item's keychain is unlocked, until the returned one is destroyed. Null where there is no such
+  // notice.
   base::RepeatingCallback<base::ScopedClosureRunner(base::RepeatingClosure unlocked)> watch_unlock;
   // How often a save that waits for the keychain looks whether it has been unlocked.
   base::TimeDelta retry_every = base::Seconds(30);
@@ -133,17 +134,19 @@ class ControlGrants {
   // Saves the changes not yet saved, one save at a time.
   void StartSave();
   void AskKeyForWriting();
-  void OnKeyForWriting(GrantsKeyStore::Found found);
-  void OnFileBeforeWriting(control::GrantsKey key, FileRead file);
+  // `unlocked`: when the key was not given, whether the keychain was unlocked just then.
+  void OnKeyForWriting(GrantsKeyStore::Found found, bool unlocked);
+  // `removal`: the last removal when the read was asked for.
+  void OnFileBeforeWriting(control::GrantsKey key, uint64_t removal, FileRead file);
   // Has the system keep `key` with the next number, then writes the file sealed under it.
   void WriteSealed(control::GrantsKey key);
   // How a save ended. `change` is the last one it holds.
-  enum class Saved { kWritten, kNoAnswer, kKeyNotKept, kFileNotWritten };
+  enum class Saved { kWritten, kKeyNotKept, kFileNotWritten };
   void OnSaved(uint64_t change, Saved saved);
   // Drops the saved file and the key, so that nothing opens with them, and says that the change is not saved.
   void GiveUp(uint64_t change);
-  // The system did not answer: tried again when the keychain is unlocked.
-  void Wait();
+  // The system did not answer: tried again when the keychain is unlocked, unless it was unlocked and refused.
+  void Wait(bool unlocked);
   void Retry();
   void OnUnlocked(bool unlocked);
   void OnUnlockEvent();
@@ -165,6 +168,11 @@ class ControlGrants {
   uint64_t saved_ = 0;
   uint64_t removal_ = 0;
   bool saving_ = false;
+  // Why a change is not saved and nothing is under way to save it.
+  enum class Unsaved { kNotWaiting, kForUnlock, kRefused };
+  Unsaved waiting_ = Unsaved::kNotWaiting;
+  // Something was removed while the saved file had never been read, which deleted it.
+  bool dropped_unread_ = false;
   // The keychain has been seen locked, or was just unlocked: one more try is owed. A save that fails while it is unlocked is not tried again and again, since
   // the system may ask the person each time.
   bool try_when_unlocked_ = false;

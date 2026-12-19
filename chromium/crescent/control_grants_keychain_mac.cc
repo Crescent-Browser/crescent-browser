@@ -3,6 +3,7 @@
 
 #include <CoreFoundation/CoreFoundation.h>
 #include <Security/Security.h>
+#include <limits.h>
 #include <pwd.h>
 #include <unistd.h>
 
@@ -19,6 +20,7 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/logging.h"
+#include "base/no_destructor.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/sys_string_conversions.h"
@@ -198,19 +200,6 @@ class KeychainItem : public control::GrantsItem {
   base::apple::ScopedCFTypeRef<SecKeychainRef> keychain_;
 };
 
-OSStatus OnUnlock(SecKeychainEvent event, SecKeychainCallbackInfo* info, void* context) {
-  static_cast<base::RepeatingClosure*>(context)->Run();
-  return errSecSuccess;
-}
-
-// Told of unlocks until the returned closure runs. The system delivers them on the thread that asked, which has to run a CFRunLoop: the browser's UI thread.
-base::ScopedClosureRunner WatchUnlock(base::RepeatingClosure unlocked) {
-  auto held = std::make_unique<base::RepeatingClosure>(std::move(unlocked));
-  if (SecKeychainAddCallback(&OnUnlock, kSecUnlockEventMask, held.get()) != errSecSuccess) return base::ScopedClosureRunner();
-  return base::ScopedClosureRunner(
-      base::BindOnce([](std::unique_ptr<base::RepeatingClosure>) { SecKeychainRemoveCallback(&OnUnlock); }, std::move(held)));
-}
-
 // Never from HOME: the program that starts the browser chooses it.
 std::string LoginKeychainPath() {
   passwd entry = {};
@@ -220,7 +209,48 @@ std::string LoginKeychainPath() {
   return std::string(found->pw_dir) + "/Library/Keychains/login.keychain-db";
 }
 
+// The path the system gives for a keychain; empty when it gives none.
+std::string PathOf(SecKeychainRef keychain) {
+  std::string path(PATH_MAX, '\0');
+  UInt32 length = Length(path);
+  if (!keychain || SecKeychainGetPath(keychain, &length, path.data()) != errSecSuccess) return std::string();
+  path.resize(length);
+  return path;
+}
+
+// What the process's one unlock callback runs, and the keychain it is told of. SecKeychainRemoveCallback does not stop a notice already queued, which still
+// calls the function with the context it was registered with: so it is registered once, never removed, and given nothing that is ever freed. Watching sets
+// these and unwatching empties the closure. UI thread only.
+base::RepeatingClosure& UnlockClosure() {
+  static base::NoDestructor<base::RepeatingClosure> closure;
+  return *closure;
+}
+std::string& WatchedKeychain() {
+  static base::NoDestructor<std::string> path;
+  return *path;
+}
+
+OSStatus OnUnlock(SecKeychainEvent event, SecKeychainCallbackInfo* info, void* context) {
+  // Another keychain's unlock says nothing of this one.
+  const std::string path = info ? PathOf(info->keychain) : std::string();
+  if (path.empty() || path != WatchedKeychain()) return errSecSuccess;
+  // A copy: what runs may end the watch.
+  if (const base::RepeatingClosure unlocked = UnlockClosure(); unlocked) unlocked.Run();
+  return errSecSuccess;
+}
+
 }  // namespace
+
+base::ScopedClosureRunner WatchKeychainUnlock(const std::string& keychain_path, base::RepeatingClosure unlocked) {
+  static bool registered = false;
+  if (!registered) registered = SecKeychainAddCallback(&OnUnlock, kSecUnlockEventMask, nullptr) == errSecSuccess;
+  base::apple::ScopedCFTypeRef<SecKeychainRef> keychain;
+  if (!registered || SecKeychainOpen(keychain_path.c_str(), keychain.InitializeInto()) != errSecSuccess) return base::ScopedClosureRunner();
+  // The system's own spelling of the path, which its notices carry.
+  WatchedKeychain() = PathOf(keychain.get());
+  UnlockClosure() = std::move(unlocked);
+  return base::ScopedClosureRunner(base::BindOnce([] { UnlockClosure().Reset(); }));
+}
 
 std::unique_ptr<control::GrantsItem> KeychainGrantsItem(const std::string& keychain_path, const std::string& account) {
   return std::make_unique<KeychainItem>(keychain_path, account);
@@ -258,7 +288,8 @@ GrantsKeyStore KeychainGrantsKeys(const std::string& data_folder) {
   GrantsKeyStore store = ItemGrantsKeys(
       base::BindRepeating([](const std::string& account) { return KeychainGrantsItem(LoginKeychainPath(), account); }, data_folder),
       base::BindRepeating(&OwnKeychainIdentity));
-  store.watch_unlock = base::BindRepeating(&WatchUnlock);
+  store.watch_unlock =
+      base::BindRepeating([](base::RepeatingClosure unlocked) { return WatchKeychainUnlock(LoginKeychainPath(), std::move(unlocked)); });
   return store;
 }
 

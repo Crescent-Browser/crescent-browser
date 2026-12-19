@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <string_view>
 #include <utility>
 
 #include "base/files/file_util.h"
@@ -66,12 +67,29 @@ std::optional<control::GrantsKey> NewKey() {
   return key;
 }
 
+// The key, and, when the system did not give it, whether the keychain was unlocked just then: it was then refused and not merely locked.
+struct KeyToWrite {
+  GrantsKeyStore::Found found;
+  bool unlocked = false;
+};
+KeyToWrite ReadKeyToWrite(const GrantsKeyStore& store) {
+  KeyToWrite key{store.read.Run()};
+  if (key.found.state == GrantsKeyStore::Found::State::kLocked) key.unlocked = store.unlocked.Run();
+  return key;
+}
+
 // Keeps the number with the system, then writes the file that carries it: an older copy is never newer than what the system holds. One task, so that nothing
-// comes between the two: a stop between them leaves a file older than the number, which is refused. Second: the file was written.
-std::pair<control::GrantsKeyWrite, bool> KeepThenWrite(const GrantsKeyStore& store, const control::GrantsKey& key, const std::string& folder,
-                                                       const std::string& file) {
-  const control::GrantsKeyWrite kept = store.write.Run(key);
-  return {kept, kept == control::GrantsKeyWrite::kKept && WriteFile(folder, file)};
+// comes between the two: a stop between them leaves a file older than the number, which is refused.
+struct Kept {
+  control::GrantsKeyWrite key;
+  bool file_written = false;
+  bool unlocked = false;  // when the system gave no answer, as above
+};
+Kept KeepThenWrite(const GrantsKeyStore& store, const control::GrantsKey& key, const std::string& folder, const std::string& file) {
+  Kept kept{store.write.Run(key)};
+  if (kept.key == control::GrantsKeyWrite::kKept) kept.file_written = WriteFile(folder, file);
+  if (kept.key == control::GrantsKeyWrite::kNoAnswer) kept.unlocked = store.unlocked.Run();
+  return kept;
 }
 
 }  // namespace
@@ -246,6 +264,8 @@ void ControlGrants::Save(bool removed) {
   }
   ++changes_;
   if (removed) removal_ = changes_;
+  // The saved file was never read and the removal deletes it: what else it held is gone.
+  if (removed && file_state_ == FileState::kLocked) dropped_unread_ = true;
   // The person is here and has just changed something: a failure to come is not retried while the keychain stays unlocked.
   try_when_unlocked_ = false;
   if (!saving_) return StartSave();
@@ -255,6 +275,7 @@ void ControlGrants::Save(bool removed) {
 
 void ControlGrants::StartSave() {
   saving_ = true;
+  waiting_ = Unsaved::kNotWaiting;
   // A removal has to hold at the next start even if the system never answers: the saved file goes before the key is asked for.
   if (removal_ > saved_) {
     file_runner_->PostTaskAndReply(FROM_HERE, base::BindOnce(&DeleteStoredFile, folder_),
@@ -266,18 +287,23 @@ void ControlGrants::StartSave() {
 
 void ControlGrants::AskKeyForWriting() {
   // The write that follows the key takes the table as it is by then.
-  key_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(key_store_.read),
-                                          base::BindOnce(&ControlGrants::OnKeyForWriting, weak_.GetWeakPtr()));
+  key_runner_->PostTaskAndReplyWithResult(
+      FROM_HERE, base::BindOnce(&ReadKeyToWrite, key_store_),
+      base::BindOnce(
+          [](base::WeakPtr<ControlGrants> self, KeyToWrite key) {
+            if (self) self->OnKeyForWriting(key.found, key.unlocked);
+          },
+          weak_.GetWeakPtr()));
 }
 
-void ControlGrants::OnKeyForWriting(GrantsKeyStore::Found found) {
+void ControlGrants::OnKeyForWriting(GrantsKeyStore::Found found, bool unlocked) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   switch (found.state) {
     case GrantsKeyStore::Found::State::kFound:
       // A file that was never opened for want of the key is read first, so that what it holds is not written over.
       if (file_state_ == FileState::kLocked) {
         file_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadFile, folder_.value()),
-                                                 base::BindOnce(&ControlGrants::OnFileBeforeWriting, weak_.GetWeakPtr(), found.key));
+                                                 base::BindOnce(&ControlGrants::OnFileBeforeWriting, weak_.GetWeakPtr(), found.key, removal_));
         return;
       }
       return WriteSealed(found.key);
@@ -290,14 +316,15 @@ void ControlGrants::OnKeyForWriting(GrantsKeyStore::Found found) {
     }
     case GrantsKeyStore::Found::State::kLocked:
       // Nothing more is asked of the system now: a second question would follow the one just refused. A file that only gained since it was saved stays.
-      return Wait();
+      return Wait(unlocked);
   }
 }
 
-void ControlGrants::OnFileBeforeWriting(control::GrantsKey key, FileRead file) {
+void ControlGrants::OnFileBeforeWriting(control::GrantsKey key, uint64_t removal, FileRead file) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   file_state_ = FileState::kFine;
-  if (file.first == control::PrivateRead::kOk) Use(key, file.second);
+  // Something was removed while the file was being read: what was read may still hold it, and the file is deleted.
+  if (removal == removal_ && file.first == control::PrivateRead::kOk) Use(key, file.second);
   WriteSealed(key);
 }
 
@@ -309,13 +336,13 @@ void ControlGrants::WriteSealed(control::GrantsKey key) {
   key_runner_->PostTaskAndReplyWithResult(
       FROM_HERE, base::BindOnce(&KeepThenWrite, key_store_, key, folder_.value(), *file),
       base::BindOnce(
-          [](base::WeakPtr<ControlGrants> self, uint64_t change, std::pair<control::GrantsKeyWrite, bool> done) {
+          [](base::WeakPtr<ControlGrants> self, uint64_t change, Kept kept) {
             if (!self) return;
-            switch (done.first) {
+            switch (kept.key) {
               case control::GrantsKeyWrite::kKept:
-                return self->OnSaved(change, done.second ? Saved::kWritten : Saved::kFileNotWritten);
+                return self->OnSaved(change, kept.file_written ? Saved::kWritten : Saved::kFileNotWritten);
               case control::GrantsKeyWrite::kNoAnswer:
-                return self->Wait();
+                return self->Wait(kept.unlocked);
               case control::GrantsKeyWrite::kFailed:
                 return self->GiveUp(change);
             }
@@ -334,6 +361,7 @@ void ControlGrants::OnSaved(uint64_t change, Saved saved) {
   if (saved != Saved::kWritten) LOG(ERROR) << "Crescent control: the grants file could not be written";
   saved_ = change;
   saving_ = false;
+  waiting_ = Unsaved::kNotWaiting;
   // Changed meanwhile: that is saved too.
   if (changes_ != saved_) return StartSave();
   retry_.Stop();
@@ -341,15 +369,16 @@ void ControlGrants::OnSaved(uint64_t change, Saved saved) {
   Changed();
 }
 
-void ControlGrants::Wait() {
+void ControlGrants::Wait(bool unlocked) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   saving_ = false;
+  waiting_ = unlocked ? Unsaved::kRefused : Unsaved::kForUnlock;
+  // Locked when it failed: the next time the keychain is seen unlocked is worth a try. Unlocked, it was refused, and a try would only ask the person again.
+  try_when_unlocked_ = !unlocked;
   if (!watch_ && key_store_.watch_unlock) {
     watch_ = key_store_.watch_unlock.Run(base::BindPostTaskToCurrentDefault(base::BindRepeating(&ControlGrants::OnUnlockEvent, weak_.GetWeakPtr())));
   }
   if (!retry_.IsRunning()) retry_.Start(FROM_HERE, key_store_.retry_every, base::BindRepeating(&ControlGrants::Retry, weak_.GetWeakPtr()));
-  // Looked at once now too: an unlock before the first tick is then one that the tick knows to act on.
-  Retry();
   Changed();
 }
 
@@ -365,6 +394,10 @@ void ControlGrants::OnUnlocked(bool unlocked) {
   if (saving_ || changes_ == saved_) return;
   if (!unlocked) {
     try_when_unlocked_ = true;
+    if (waiting_ == Unsaved::kRefused) {
+      waiting_ = Unsaved::kForUnlock;  // locked since: unlocking it now does save
+      Changed();
+    }
     return;
   }
   if (!try_when_unlocked_) return;
@@ -374,6 +407,8 @@ void ControlGrants::OnUnlocked(bool unlocked) {
 
 void ControlGrants::OnUnlockEvent() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // An unlock during a save is that save's: if it fails anyway, a second try would follow the refusal at once.
+  if (saving_) return;
   try_when_unlocked_ = true;
   Retry();
 }
@@ -386,9 +421,21 @@ void ControlGrants::PlainWritten(bool ok) {
 }
 
 std::string ControlGrants::FileNote() const {
-  if (changes_ != saved_) {
-    return "The last change is not saved yet, so it may be undone the next time Crescent starts. Unlock your login keychain, in Keychain Access, and Crescent "
-           "saves it.";
+  static constexpr std::string_view kDroppedUnread =
+      "The list saved before was never read, so what you removed took the whole list with it: whatever else it held has to be allowed again.";
+  if (waiting_ != Unsaved::kNotWaiting) {
+    std::string note = waiting_ == Unsaved::kForUnlock
+                           ? "A change is not saved yet: your login keychain is locked. Unlock your login keychain and Crescent saves it."
+                           : "A change is not saved yet: Crescent was not let use its key. It is saved with your next change.";
+    note += " ";
+    if (dropped_unread_) {
+      note += kDroppedUnread;
+    } else if (removal_ > saved_) {
+      note += "What you removed stays removed. If you quit before it is saved, everything you had always allowed is lost and has to be allowed again.";
+    } else {
+      note += "If you quit before it is saved, you are asked for it again.";
+    }
+    return note;
   }
   switch (file_state_) {
     case FileState::kBad:
@@ -411,6 +458,7 @@ std::string ControlGrants::FileNote() const {
     case FileState::kFine:
       break;
   }
+  if (dropped_unread_) return std::string(kDroppedUnread);
   if (key_store_.memory_only) {
     return "This copy of Crescent was started with --use-mock-keychain, so what is always allowed is not saved: it lasts until you quit.";
   }

@@ -11,6 +11,8 @@
 #include <memory>
 #include <string>
 
+#include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "crescent/control_grants.h"
 #include "native/core/control/grants_item.h"
 
@@ -21,6 +23,9 @@ GrantsKeyStore KeychainGrantsKeys(const std::string& data_folder);
 
 // The item of one account in the keychain file at `keychain_path`, and in no other. It asks the system on the calling sequence, which may block.
 std::unique_ptr<control::GrantsItem> KeychainGrantsItem(const std::string& keychain_path, const std::string& account);
+// Runs `unlocked` each time the keychain at `keychain_path` is unlocked, until the returned one is destroyed. One watch at a time in a process. Called, and
+// the closure run, on a thread that runs a CFRunLoop: the browser's UI thread.
+base::ScopedClosureRunner WatchKeychainUnlock(const std::string& keychain_path, base::RepeatingClosure unlocked);
 // This process as the system names it in an item: its signing identity and its designated requirement. Either is empty when the system does not say.
 control::ItemOwner OwnKeychainIdentity();
 

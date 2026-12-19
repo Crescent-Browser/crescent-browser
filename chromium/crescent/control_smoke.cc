@@ -53,6 +53,7 @@
 #include "base/task/thread_pool.h"
 #include "base/test/bind.h"
 #include "base/test/simple_test_tick_clock.h"
+#include "base/test/test_simple_task_runner.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
 #include "base/threading/thread.h"
@@ -236,6 +237,11 @@ class FakeKeys : public base::RefCountedThreadSafe<FakeKeys> {
   }
   control::GrantsKeyWrite Write(const control::GrantsKey& key) {
     base::AutoLock held(lock_);
+    if (stops_write_) {
+      locked_ = locked_ || *stops_write_;
+      stops_write_.reset();
+      return control::GrantsKeyWrite::kNoAnswer;
+    }
     if (locked_ || denies_) return control::GrantsKeyWrite::kNoAnswer;
     if (refuses_writes_) return control::GrantsKeyWrite::kFailed;
     kept_ = key;
@@ -270,6 +276,11 @@ class FakeKeys : public base::RefCountedThreadSafe<FakeKeys> {
   void Deny(bool denies) {
     base::AutoLock held(lock_);
     denies_ = denies;
+  }
+  // The next write gets no answer, after the key was given: the keychain was locked meanwhile, or the person said no.
+  void StopWrite(bool by_locking) {
+    base::AutoLock held(lock_);
+    stops_write_ = by_locking;
   }
   bool watching() {
     base::AutoLock held(lock_);
@@ -325,6 +336,7 @@ class FakeKeys : public base::RefCountedThreadSafe<FakeKeys> {
   bool locked_ = false;
   bool refuses_writes_ = false;
   bool denies_ = false;
+  std::optional<bool> stops_write_;
   base::RepeatingClosure notice_;
   int reads_ = 0;
   int forgets_ = 0;
@@ -472,12 +484,7 @@ struct World {
     } else if (memory_only) {
       options.grants_keys.memory_only = true;
     } else if (!plain_grants) {
-      options.grants_keys.read = base::BindRepeating(&FakeKeys::Read, keys);
-      options.grants_keys.write = base::BindRepeating(&FakeKeys::Write, keys);
-      options.grants_keys.forget = base::BindRepeating(&FakeKeys::Forget, keys);
-      options.grants_keys.unlocked = base::BindRepeating(&FakeKeys::Unlocked, keys);
-      options.grants_keys.watch_unlock = base::BindRepeating(&FakeKeys::Watch, keys);
-      options.grants_keys.retry_every = retry_every;
+      options.grants_keys = Store();
     }
     options.prompt_hold = hold;
     options.config = config_service->AsWeakPtr();
@@ -486,6 +493,17 @@ struct World {
     options.own_user_for_testing = listener_user;
     service = std::make_unique<crescent::ControlService>(std::move(options));
     service->Start();
+  }
+  // The key kept by `keys`, as the browser's store would be.
+  crescent::GrantsKeyStore Store() {
+    crescent::GrantsKeyStore store;
+    store.read = base::BindRepeating(&FakeKeys::Read, keys);
+    store.write = base::BindRepeating(&FakeKeys::Write, keys);
+    store.forget = base::BindRepeating(&FakeKeys::Forget, keys);
+    store.unlocked = base::BindRepeating(&FakeKeys::Unlocked, keys);
+    store.watch_unlock = base::BindRepeating(&FakeKeys::Watch, keys);
+    store.retry_every = retry_every;
+    return store;
   }
   // The browser quits and starts again on the same data folder, and has read its grants.
   void Restart() {
@@ -1821,10 +1839,17 @@ void TheSaveThatWaits() {
     world.Restart();
     Check(world.service->grants().gate().Granted().size() == 1, "read");
   };
-  const auto take_away = [](World& world) {
-    Check(world.service->grants().Remove(Person(), "script:cli", "commands.all", ""), "removed");
+  const auto take_away = [](World& world, const std::string& capability = "commands.all") {
+    Check(world.service->grants().Remove(Person(), "script:cli", capability, ""), "removed");
   };
-  const auto saved = [](World& world) { return Exists(world.GrantsFile()) && world.service->grants().FileNote().empty(); };
+  const auto allow = [](World& world, const std::string& capability) {
+    Check(world.service->grants().AllowRefused(Person(), "script:cli", capability, ""), "one more allowed");
+  };
+  const auto note = [](World& world) { return world.service->grants().FileNote(); };
+  // The file has been written anew, and nothing is left to say.
+  const auto saved = [&note](World& world, const std::string& before) {
+    return Exists(world.GrantsFile()) && Read(world.GrantsFile()) != before && note(world).empty();
+  };
 
   {
     // No notice of the unlock: found by looking.
@@ -1834,8 +1859,22 @@ void TheSaveThatWaits() {
     world.keys->SetLocked(true);
     take_away(world);
     Check(Until([&] { return world.keys->watching() && world.keys->looks() > 2; }), "it looks again and again whether the keychain is unlocked");
+    Check(Has(note(world), "Unlock your login keychain and Crescent saves it") && Has(note(world), "What you removed stays removed") &&
+              Has(note(world), "has to be allowed again"),
+          "a removal that waits for the keychain: " + note(world));
     world.keys->SetLocked(false);
-    Check(Until([&] { return saved(world) && world.keys->generation() == 4; }), "found unlocked, it saves: " + world.service->grants().FileNote());
+    Check(Until([&] { return saved(world, "") && world.keys->generation() == 4; }), "found unlocked, it saves: " + note(world));
+  }
+  {
+    // Locked when it failed, and unlocked before the first look.
+    World world;
+    world.retry_every = base::Seconds(2);
+    with_the_grant(world);
+    world.keys->SetLocked(true);
+    take_away(world);
+    Check(Until([&] { return world.keys->watching(); }), "waits");
+    world.keys->SetLocked(false);
+    Check(Until([&] { return saved(world, "") && world.keys->generation() == 4; }), "the first look that finds it unlocked saves: " + note(world));
   }
   {
     // A change that only adds leaves the saved file, which the number still fits.
@@ -1843,11 +1882,13 @@ void TheSaveThatWaits() {
     with_the_grant(world);
     const std::string before = Read(world.GrantsFile());
     world.keys->SetLocked(true);
-    Check(world.service->grants().AllowRefused(Person(), "script:cli", "tabs.close", ""), "one more allowed");
-    Check(Until([&] { return world.keys->watching() && world.keys->looks() == 1; }), "waits, and looks at once whether the keychain is locked");
-    Check(Read(world.GrantsFile()) == before && Has(world.service->grants().FileNote(), "not saved yet"), "the saved file stays");
+    allow(world, "tabs.close");
+    Check(Until([&] { return world.keys->watching(); }), "waits");
+    Check(Read(world.GrantsFile()) == before && Has(note(world), "not saved yet") && Has(note(world), "you are asked for it again") &&
+              !Has(note(world), "stays removed"),
+          "the saved file stays: " + note(world));
     world.keys->Unlock();
-    Check(Until([&] { return saved(world) && world.keys->generation() == 4; }), "then both are saved");
+    Check(Until([&] { return saved(world, before) && world.keys->generation() == 4; }), "then both are saved: " + note(world));
     world.Restart();
     Check(world.service->grants().gate().Granted().size() == 2, "and read");
   }
@@ -1861,6 +1902,40 @@ void TheSaveThatWaits() {
     take_away(world);
     Check(Until([&] { return world.keys->looks() > 3; }), "it has looked a few times");
     Check(world.keys->reads() == reads + 1 && !Exists(world.GrantsFile()), "and asked once: " + base::NumberToString(world.keys->reads() - reads));
+    Check(Has(note(world), "saved with your next change") && !Has(note(world), "Unlock your login keychain"), "said as a refusal: " + note(world));
+    world.keys->SetLocked(true);
+    Check(Until([&] { return Has(note(world), "Unlock your login keychain"); }), "locked since, it says to unlock: " + note(world));
+  }
+  for (const bool locks : {false, true}) {
+    // No answer at the write, after the key was given: which kind of wait it is comes from how the keychain was left.
+    World world;
+    with_the_grant(world);
+    world.keys->StopWrite(locks);
+    allow(world, "tabs.close");
+    Check(Until([&] { return world.keys->watching(); }), "waits");
+    Check(Has(note(world), locks ? "Unlock your login keychain" : "saved with your next change"),
+          std::string(locks ? "locked at the write, it says to unlock: " : "refused at the write, it says so: ") + note(world));
+  }
+  {
+    // An unlock during a save that fails all the same earns no second question.
+    World world;
+    world.retry_every = base::Milliseconds(50);
+    with_the_grant(world);
+    world.keys->SetLocked(true);
+    allow(world, "tabs.close");
+    Check(Until([&] { return world.keys->watching(); }), "waits");
+    world.keys->HoldUp();
+    world.keys->Deny(true);
+    allow(world, "organize");
+    Settle();
+    Check(note(world).empty(), "a save under way says nothing: " + note(world));
+    const int reads = world.keys->reads();
+    world.keys->Unlock();
+    Settle();
+    world.keys->Answer();
+    Check(Until([&] { return Has(note(world), "saved with your next change"); }), "refused: " + note(world));
+    Settle();
+    Check(world.keys->reads() == reads + 1, "and not asked again: " + base::NumberToString(world.keys->reads() - reads));
   }
   {
     // The system never answers, and the browser quits: what was removed does not come back.
@@ -1869,7 +1944,6 @@ void TheSaveThatWaits() {
     world.keys->HoldUp();
     take_away(world);
     Check(Until([&] { return !Exists(world.GrantsFile()); }), "the saved file goes before the key is asked for");
-    Check(Has(world.service->grants().FileNote(), "not saved yet"), "and Settings says that it is not saved");
     world.Restart();
     Check(world.service->grants().gate().Granted().empty(), "nothing at the next start");
     world.keys->Answer();
@@ -1878,17 +1952,65 @@ void TheSaveThatWaits() {
     // Removed while another save waits for the person.
     World world;
     with_the_grant(world);
+    const std::string before = Read(world.GrantsFile());
     world.keys->HoldUp();
-    Check(world.service->grants().AllowRefused(Person(), "script:cli", "tabs.close", ""), "one allowed");
+    allow(world, "tabs.close");
     Settle();
     Check(Exists(world.GrantsFile()), "an addition waits with the file in place");
     take_away(world);
     Check(Until([&] { return !Exists(world.GrantsFile()); }), "a removal does not wait for it");
     world.keys->Answer();
-    Check(Until([&] { return saved(world); }), "then saved");
+    Check(Until([&] { return saved(world, before); }), "then saved");
     world.Restart();
     const std::vector<control::GrantGate::Held> held = world.service->grants().gate().Granted();
     Check(held.size() == 1 && held[0].capability == "tabs.close", "as the person left it");
+  }
+  {
+    // The saved list was never read, since the keychain was locked at the start: a removal takes all of it.
+    World world;
+    with_the_grant(world);
+    world.keys->SetLocked(true);
+    world.Restart();
+    allow(world, "tabs.close");
+    Check(Until([&] { return world.keys->watching(); }), "waits");
+    take_away(world, "tabs.close");
+    Check(Until([&] { return !Exists(world.GrantsFile()) && Has(note(world), "was never read"); }), "Settings says the unread list went: " + note(world));
+    world.keys->Unlock();
+    Check(Until([&] { return Exists(world.GrantsFile()) && !Has(note(world), "not saved yet") && Has(note(world), "was never read"); }),
+          "and still says so once saved: " + note(world));
+    world.Restart();
+    Check(world.service->grants().gate().Granted().empty(), "none of it is left");
+  }
+  {
+    // A removal while the unread file is being read: what the read gives is not taken. The reads are held by a runner this test runs.
+    World world;
+    Check(world.Listen(), "listening");
+    world.service.reset();
+    Settle();
+    base::CreateDirectory(world.Folder());
+    world.keys->Keep(ours);
+    Plant(world.GrantsFile(), SealedFile(ours, world.data, table));
+    world.keys->SetLocked(true);
+    const auto files = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+    crescent::ControlGrants grants(world.Folder(), world.Store(), files);
+    grants.Load();
+    files->RunUntilIdle();
+    Check(Until([&] { return grants.loaded(); }) && grants.gate().Granted().empty(), "not read: the keychain is locked");
+    Check(grants.AllowRefused(Person(), "script:cli", "commands.all", ""), "allowed again");
+    Check(Until([&] { return world.keys->watching(); }), "waits");
+    world.keys->SetLocked(false);
+    Check(grants.AllowRefused(Person(), "script:cli", "tabs.close", ""), "one more");
+    Check(Until([&] { return files->HasPendingTask(); }), "the file is to be read before it is written over");
+    Check(grants.Remove(Person(), "script:cli", "commands.all", ""), "removed meanwhile");
+    Check(Until([&] {
+            files->RunUntilIdle();
+            return Exists(world.GrantsFile()) && grants.FileNote().find("not saved") == std::string::npos && world.keys->generation() == 4;
+          }),
+          "saved");
+    Settle();
+    files->RunUntilIdle();
+    const std::vector<control::GrantGate::Held> held = grants.gate().Granted();
+    Check(held.size() == 1 && held[0].capability == "tabs.close", "what was removed stays removed: " + base::NumberToString(held.size()));
   }
 }
 
