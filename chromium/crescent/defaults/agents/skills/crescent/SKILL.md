@@ -2,6 +2,7 @@
 name: crescent
 description: "Customize the person's installed Crescent Browser by editing plain-text files in its config folder, without rebuilding it: settings, link rules that send links to a Space, command-bar entries, command-bar menus, keyboard shortcuts, Live Folders that a program fills, themes and hooks. Use it whenever someone wants to change how Crescent looks, behaves or responds to keys, and say plainly when a request is not supported yet. Triggers: customize Crescent, change a Crescent setting, make Crescent tabs smaller, move the Crescent sidebar, route links to a Space, add a command-bar entry, add a search shortcut to Crescent, rebind a Crescent keyboard shortcut, rename a Crescent command, hide a command from the Crescent command bar, group commands in the Crescent command bar, make a Crescent folder that a script fills, show my pull requests in a Crescent folder, write a Crescent hook, run a script when a download finishes, name a folder on this computer, edit the Crescent config folder."
 ---
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
 
 # Customize Crescent
 

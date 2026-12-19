@@ -1,3 +1,4 @@
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
 # live-folders.toml
 
 `live-folders.toml` declares Live Folders that a program of the person's fills: a folder in the sidebar whose rows are the pages the program prints. It is TOML, and every table is called `live.<id>`. The id is the table's name: lowercase letters, digits, `_` and `-`, starting with a letter or digit, at most 48 bytes.

@@ -488,6 +488,39 @@
     "default_keys_mac.mm": {
       "provenance": "crescent"
     },
+    "defaults/agents/skills/crescent-make-theme/SKILL.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent/SKILL.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent/commands.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent/hooks.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent/keybindings.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent/links.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent/live-folders.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent/menus.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent/programs.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent/settings.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent/themes.md": {
+      "provenance": "crescent"
+    },
     "defaults/commands.jsonc": {
       "provenance": "crescent"
     },

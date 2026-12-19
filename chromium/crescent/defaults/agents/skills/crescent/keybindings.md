@@ -1,3 +1,4 @@
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
 # keybindings.toml
 
 `keybindings.toml` holds the person's own keyboard shortcuts, one line for each key. Crescent reads it again whenever it is saved. Settings > Shortcuts writes into it too, in this computer's own section, so read the file before you edit and keep what is there.

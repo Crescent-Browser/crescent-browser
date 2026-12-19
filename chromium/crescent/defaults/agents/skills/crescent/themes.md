@@ -1,3 +1,4 @@
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
 # themes/
 
 A theme is a folder in `themes/` in the config folder: `themes/<id>/crescent.toml`, or an Omarchy-style `themes/<id>/colors.toml`, or both. **To make or change one, use the `crescent-make-theme` skill**; this page is the short version.

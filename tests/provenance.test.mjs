@@ -194,6 +194,38 @@ test('--fix rewrites only the license comment and keeps every other byte', () =>
   });
 });
 
+test('Markdown carries an HTML comment, after the YAML front matter when the file opens with one', () => {
+  const MD = '<!-- Copyright 2026 Crescent Authors. MIT License. -->';
+  const files = {
+    'skill/SKILL.md': '---\nname: example\ndescription: An example.\n---\n\n# Example\n',
+    'skill/crlf.md': '---\r\nname: crlf\r\n---\r\nBody\r\n',
+    'skill/page.md': '# A page\n\nText.\n',
+    'skill/unclosed.md': '---\nnot front matter\n',
+    'skill/rule.md': 'Intro\n\n---\n\nAfter a rule.\n',
+    'skill/done.md': `---\nname: done\n---\n${MD}\nBody\n`,
+    'skill/top.md': `${MD}\n---\nname: top\n---\n`,
+    'skill/note.md': '<!-- a note -->\n---\nname: note\n---\n',
+  };
+  const manifest = Object.fromEntries(Object.keys(files).map(path => [path, {provenance: 'crescent'}]));
+  withTree(files, manifest, root => {
+    const before = run(root);
+    assert.equal(before.status, 1);
+    assert.doesNotMatch(before.err, /unsupported-type/);
+    assert.doesNotMatch(before.err, /done\.md/, 'a header right after the front matter is accepted');
+    assert.match(before.err, /^skill\/top\.md: misplaced-header:/m, 'a header above the front matter is not accepted: the front matter must open the file');
+    const fix = run(root, '--fix');
+    assert.equal(fix.status, 0, fix.err);
+    assert.equal(read(root, 'skill/SKILL.md'), `---\nname: example\ndescription: An example.\n---\n${MD}\n\n# Example\n`, 'the front matter still opens the file');
+    assert.equal(read(root, 'skill/crlf.md'), `---\r\nname: crlf\r\n---\r\n${MD}\r\nBody\r\n`);
+    assert.equal(read(root, 'skill/page.md'), `${MD}\n# A page\n\nText.\n`);
+    assert.equal(read(root, 'skill/unclosed.md'), `${MD}\n---\nnot front matter\n`, 'an opening line with no closing one is not front matter');
+    assert.equal(read(root, 'skill/rule.md'), `${MD}\nIntro\n\n---\n\nAfter a rule.\n`, 'a rule later in the file is not front matter');
+    assert.equal(read(root, 'skill/top.md'), `---\nname: top\n---\n${MD}\n`, 'a comment above the front matter is moved below it');
+    assert.equal(read(root, 'skill/note.md'), `${MD}\n<!-- a note -->\n---\nname: note\n---\n`, 'another comment is left where it is');
+    assert.equal(run(root).status, 0);
+  });
+});
+
 test('--fix cannot repair the manifest: it still fails for a missing file or entry', () => {
   withTree({'a.h': `${OLD}\n`, 'extra.h': `${OLD}\n`}, {'a.h': {provenance: 'crescent'}, 'gone.h': {provenance: 'crescent'}}, root => {
     const result = run(root, '--fix');
