@@ -1,5 +1,47 @@
 # Implementation status — 2026-11-13
 
+## Grants, the prompt and Settings › Advanced › Scripts (2026-12-19, v0.2 step 4, branch `v0.2/control-grants`)
+
+PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for something that needs permission now waits while Crescent asks the person ([manual](manual/agents.md#when-crescent-asks-you)). `crescent commands run`, moved here from PR 4.5, is the first request that does.
+
+**What is in it.**
+- `native/core/control/grants.{h,cc}`: the three lifetimes (one connection, this launch, always), the queue (one prompt and three waiting), ten minutes of rest after "Not now", what Settings lists, and the words and buttons of the prompt. Only a `user` actor changes anything.
+- `chromium/crescent/control_grants.{h,cc}`: the file `Crescent Control/grants`, sealed with a key the system keeps. One that does not open holds nothing and Settings says so. One that is locked is read again before it is written over. On Linux without a secret service it is plain text, 0600.
+- `chromium/crescent/control_prompt.{h,cc}`: the dialog. **Not now** has the focus. The allow buttons take no input for 500 ms, and Chromium's own input guard stays on after that.
+- The dispatcher holds a request for up to 60 seconds, sends a `prompt_shown` line, and is now told when a connection closes: its prompt and its "once" grant go with it.
+- `commands run <id> [--window W]`, in the browser and in the tool. A `safe` id runs, an `ask` id needs `commands.all`, a `never` id is `never_allowed`.
+- Settings › Advanced › Scripts: the switch, what is allowed (Remove), what was refused (Allow) and the recent lines of the script log.
+- The tool's `not_running` message names the switch.
+
+**The owner's answer to question 18** is in section 2.6 of the plan: "Allow once" lasts for one connection. A site's grant will belong to a page session, keyed by a secret the browser makes (PR 4.7).
+
+**Departures and choices.**
+- A `never` id answers `never_allowed`. The plan had `command_not_runnable`; section 3.4 is changed.
+- Nobody is asked to allow a verb that has no handler yet: `tabs close` answers `unsupported`, where 4.2 answered `grant_required`.
+- "Stop this script" and `crescent log` (plan, section 2.7) are not built.
+- After "Not now", a request in the ten minutes answers `grant_required` with `prompt: "denied"`. With no window to ask in it answers `blocked`.
+- Closing the dialog, or the window it is on, counts as "Not now".
+- A request sent with `wait: false` is answered at once, and its prompt stays while the connection does.
+- A client that ends its side while its request is held has given up: the connection closes.
+- `--window` takes the number that an earlier `commands run` reported. No request lists windows yet.
+- A chat that a caller names is shown in the prompt as its own claim. No chat is verified.
+- The script log's line for `commands run` has the command's id.
+
+**Known limits.** A program that runs as the person could put an older copy of the grants file back. The check that refuses a data key written in the clear, and the Linux test for a missing secret service, have no test.
+
+**Checked.** ctest passes (61 tests). `crescent_control` and `crescent_cli` also pass under AddressSanitizer. The Python suite has the one failure it had before (`build_release_test`'s ad-hoc pipeline). `npm test` and the provenance check pass.
+
+**Not verified.** Nothing on the Chromium side has been built or run here: the new files, the changes to the listener, the dispatcher, the service and Settings, patch 0013 and the new cases of `control_smoke`. No button has been clicked. The 500 ms guard in the dialog is not covered by a smoke; its rule is covered by ctest.
+
+**For PR 4.4 onwards.**
+- A new verb gets its handler in `ControlDispatcher::Run` and its name in `kAnswered` (`server.cc`). Until it is there nobody is asked for it.
+- `tabs list` should give each window's number, so that `--window` can be used without running a command first.
+- A request that returns addresses without `tabs.read` must leave them out, not ask: check with `GrantGate::Holds`.
+- Page grants (4.7) are a fourth holder in `GrantGate`, beside the stored, until-quit and once grants. The stored table does not change. The button reads "Allow for this script session", with a line saying when it ends.
+- `crescent log` moved to 4.4 in the "arrives in" message.
+- A handler that writes after a task hop must set the change origin again.
+- Turn the default on when step 4's QA passes: the pref (`workspace_prefs.h`), the example `settings.toml`, the skill's `settings.md` and the manual.
+
 ## The control channel, the browser's side (2026-12-19, v0.2 step 4, branch `v0.2/control-listener`)
 
 PR 4.2 of [the plan](plans/v0.2/cli-and-agents.md). The running browser now listens, when `settings.toml` has `[scripts] control = true` ([manual](manual/agents.md#let-programs-talk-to-the-running-browser)). **It is off by default** until step 4's QA passes; the plan's recommendation is on for the v0.2.0 release.

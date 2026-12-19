@@ -214,12 +214,21 @@ The defaults are the ones issue #280 decided. Moves are behind a prompt because 
 A script wants to see your tabs' addresses and titles
 Asked by: crescent · started from Terminal (pid 4312)
 
-            [ Not now ]   [ Allow this time ]   [ Allow until I quit ]   [ Always allow ]
+     [ Not now ]   [ Allow once ]   [ Allow all scripts until I quit ]   [ Always allow ]
 ```
 
 - The default button is **Not now**. Allow buttons take no input for the first 500 ms (`views::InputEventActivationProtector`, **F** `ui/views/input_event_activation_protector.h`), so a key already on its way cannot approve.
-- "This time" lasts for one connection (the `connection` id of the hello, so one CLI run), or for the chat when a chat asked, and never for the `cause`, which the client chooses and `log` shows, so another script could copy it. "Until I quit" lasts for this launch. "Always" is stored. How long "this time" lasts is not settled (open question 18).
-- One prompt at a time, at most three waiting; the rest get `grant_required` with `prompt: "blocked"`. After **Not now**, the same grant is not asked again for ten minutes of this launch; Settings shows it under "Asked and refused" with an Allow button.
+- How long each button lasts (the owner's answer to question 18). The `cause` is never the key of a grant: the client chooses it and `log` shows it, so another script could copy it.
+  - **Allow once** lasts for one connection (the `connection` id of the hello, so one CLI run). This is the rule for `tabs.read`, `tabs.close`, `organize` and `commands.all`.
+  - **Allow all scripts until I quit** lasts for this launch. The button says "all scripts" because the grant goes to the actor `script:cli`, which is every script.
+  - **Always allow** is stored. A site has no such button.
+  - A chat (Part B) will have **Allow for this chat**. It is not built.
+- **Page grants** (`page.read:<site>`, `page.act:<site>`), from PR 4.7 on. The button reads **Allow for this script session**, with a line under it saying when it ends.
+  - The grant belongs to a page session and is keyed by a secret that the browser makes when the session starts. The secret is given only in that reply, printed as an `export` line. It is never in argv or in the script log.
+  - It covers that session, that site and that Profile. It ends when the session closes, on **Stop** or **Stop all scripts**, at quit, after 15 minutes without use, or after 4 hours at most.
+  - A caller without the secret gets a grant for its one connection.
+  - The browser makes no hard check of the caller's terminal session. The log records the pid and the session.
+- One prompt at a time, at most three waiting; the rest get `grant_required` with `prompt: "blocked"`. After **Not now**, the same grant is not asked again for ten minutes of this launch; Settings shows it under "Asked and refused" with an Allow button. Closing the prompt or its window counts as **Not now**. A prompt that nobody answers for 60 seconds goes away, and that is not a refusal. When there is no normal window to ask in, the request is refused and no window is opened.
 - The prompt has no verb, is not a web page, and is not in any tab a page session can attach to. It is not reachable through the socket.
 
 **Storage.** `<user data dir>/Crescent Control/grants`, in the sealed store with a keychain key (**F** `SyncSealedStore`), because a plain file could be edited by the very script it limits. A file that does not open is treated as empty and reported in Settings. On Linux without a secret service the file is 0600 and unsealed; Settings says so.
@@ -232,7 +241,7 @@ Asked by: crescent · started from Terminal (pid 4312)
 
 The file holds "always" grants alone. A site cannot be allowed "always" (open question 3), so no `page.*` grant is ever stored, and a file that holds one is not read.
 
-**Settings › Advanced › Scripts** lists the switch for the channel, the granted capabilities with a Remove button each, the sites, what was refused, and the recent activity (section 2.7). Only this page and the prompt write the table.
+**Settings › Advanced › Scripts** lists the switch for the channel, the granted capabilities with a Remove button each (sites too, once page verbs exist), what was refused, and the recent activity (section 2.7). Only this page and the prompt write the table.
 
 ### 2.7 The script log
 
@@ -245,8 +254,9 @@ The file holds "always" grants alone. A site cannot be allowed "always" (open qu
 ```
 
 - `verdict` is `ok`, `error`, `denied`, `asked` (a prompt was shown; `code` then says how it ended).
+- A line of `commands run` also has `command`, the id, when it is one of the registry's.
 - **No content.** Never typed text, page text, full addresses, script source or results. `fill` and `type` record the length; `eval` records the length and a SHA-256; `open` records the site only.
-- Settings shows the last 200 lines grouped by `cause`, with "Stop this script" (closes that client's connections and ends its "this time" grants). `crescent log --json` prints the same lines.
+- Settings shows the last 200 lines grouped by `cause`, with "Stop this script" (closes that client's connections and ends its "this time" grants). `crescent log --json` prints the same lines. PR 4.3 built the list in Settings; "Stop this script" and `crescent log` are not built yet.
 - It never syncs (**F** sync-design 2.3 row 21: tier D).
 
 ### 2.8 Cookies, passwords and sync keys
@@ -340,9 +350,9 @@ The registry holds 126 ids, from `page.reload` to `browsing_data.clear` and `app
 | --- | --- | --- |
 | `safe` | `sidebar.toggle`, `space.next`, `split.create`, `zoom.in`, `page.reload`, `settings.open`, `archive.show` | `commands.safe` |
 | `ask` | `tab.archive`, `today.clear`, `window.close`, `tab_group.close`, `tab.toggle_pin`, `url.copy_clean` and the other copy commands (they write the clipboard), `downloads.open` (it shows file names and where they came from) | `commands.all` |
-| `never` | `app.quit`, `browsing_data.clear`, `profile.show_menu`, `devtools.*`, `page.save_as`, `page.print*`, `file.open`, `window.new_private` | refused: `command_not_runnable` |
+| `never` | `app.quit`, `browsing_data.clear`, `profile.show_menu`, `devtools.*`, `page.save_as`, `page.print*`, `file.open`, `window.new_private` | refused: `never_allowed` |
 
-Commands with no number (actions such as `split.add_left`, `welcome.open`; **F** number 0 in `command_registry.h`) need a small dispatcher of their own. **U:** where the Command Bar runs them today; PR 4.5 finds it and reuses it.
+Commands with no number (actions such as `split.add_left`; **F** number 0 in `command_registry.h`) run through `RunCommandById` (`command_bar.cc`), the same code a `run` entry of the config folder uses. PR 4.3 built this with `commands run`.
 
 ## 4. Page automation in agent-browser's syntax
 
@@ -539,9 +549,9 @@ Each is at most about 1,500 changed lines, into `next/v0.2`, branch `v0.2/<topic
 | --- | --- | --- | --- |
 | 4.1 | `v0.2/control-protocol` | `native/core/control/`: protocol, verb table and lock, capabilities, command classes, log line. CLI: `control_client`, `status`, `instances`. No browser | ctest: shapes, limits, every command id has a class, the lock; a fake server in the test speaks to the real client |
 | 4.2 | `v0.2/control-listener` | `ControlService`, listener, connection, endpoint file, the switch, the log writer; verbs `status`, `config reload`, `commands list` | smoke: wrong user id, wrong token, symlinked run dir, long data-folder path, oversize line, stale endpoint after a crash. Live: a `.dev` copy with its own `--user-data-dir`; two copies at once reach the right one |
-| 4.3 | `v0.2/control-grants` | `ControlGrants`, `ControlPrompt`, Settings › Advanced › Scripts | smoke: defaults, never list, a tampered file reads as empty, a script actor cannot write the table, refusal cool-down. Live: click each button; the 500 ms guard |
+| 4.3 | `v0.2/control-grants` | `ControlGrants`, `ControlPrompt`, Settings › Advanced › Scripts, and `commands run` (moved here from 4.5, so that the prompt has a real verb to ask for) | smoke: defaults, never list, a tampered file reads as empty, a script actor cannot write the table, refusal cool-down. Live: click each button; the 500 ms guard |
 | 4.4 | `v0.2/control-read` | `tabs list`, `spaces list`, `pins list`, `folders list`, with redaction | live: two windows, two Profiles, a private window is absent; without `tabs.read` no address appears anywhere in the reply (a test greps the bytes) |
-| 4.5 | `v0.2/control-tabs` | `tabs open/close/archive/mute`, `spaces new/switch`, `commands run` | live: a pin survives `close`, `archive` refuses it; Archive records name a script; every `never` id is refused |
+| 4.5 | `v0.2/control-tabs` | `tabs open/close/archive/mute`, `spaces new/switch` (`commands run` moved to 4.3) | live: a pin survives `close`, `archive` refuses it; Archive records name a script |
 | 4.6 | `v0.2/control-pins` | `pins add/move`, `pin --folder`, `folders new/move`, `tabs move` | live: a pin added with one window open appears in a second window; names with clashes give `ambiguous`; the Hub publishes the change once |
 | 4.7 | `v0.2/page-sessions` | `PageSessions`, `PageDevToolsClient`, `tab`, `tab new`, `tab tN`, `tab close`, `tab adopt`, `open`, `back`, `forward`, `reload`, `close`, the site prompt, the indicators | unit: the method list is exactly the allowed one; `MayAttachToURL` table. Live against a local fixture site (no network): ids never reused, an unadopted tab cannot be touched, Stop detaches. Fixtures recorded from agent-browser pin the JSON envelope |
 | 4.8 | `v0.2/page-read` | `snapshot`, `-i`, refs, `get`, `is`, `wait` | ctest: snapshot text from recorded trees; live: refs die on navigation; password values never appear; a cross-site frame is one line |
@@ -861,7 +871,7 @@ Step 8's other parts (look tools, crash to agent, history, undo, sharing) are no
 | 15 | Does attaching a tab to a prompt give that chat read-only use of the tab's site without a second prompt? | Yes. The person did it by hand in the browser's own UI, for that tab |
 | 16 | A default key for the agents panel? | None for now; left-hand keys are scarce, and Cmd+T already reaches it |
 | 17 | AppleScript (SCOPE-12) | After step 4, as a second front end on the same dispatcher. Not in v0.2.0 unless asked |
-| 18 | What does "Allow this time" last for? Each page verb is its own `crescent` call, so this must be answered before PR 4.3. (a) The connection: the strictest, but one prompt for every call, so `open`, "Allow this time", `snapshot` asks again. (b) The caller's terminal session, which the browser takes from the peer (`getsid` of the peer's pid from `SO_PEERCRED` or `LOCAL_PEERPID`), so the client cannot choose it: but every script in that session shares the grant, and a harness that gives each command its own session asks every time. (c) The browser's page session, for page verbs: one prompt for a run of page verbs, but the client names the session (`--session`, `default` unless given). That brings back the reason `cause` was refused (section 2.6): the client chooses the key. Every script that gives no `--session` shares `default`, and a session lasts while calls come within an hour, so for a site "this time" becomes nearly "until I quit". Verbs outside pages still need another rule. (c') As (c), with a secret the browser makes when the session starts and gives only in that reply, like a chat's secret: other scripts cannot learn it, but a script must keep it between its calls (an environment variable it passes on). (d) The connection, with the button renamed "Allow once": nothing is promised that is not kept, and the prompt on every call stays | (c') for page grants, (a) for the others |
+| 18 | **Answered by the owner.** What does "Allow this time" last for? Each page verb is its own `crescent` call, so this had to be answered before PR 4.3. (a) The connection: the strictest, but one prompt for every call, so `open`, "Allow this time", `snapshot` asks again. (b) The caller's terminal session, which the browser takes from the peer (`getsid` of the peer's pid from `SO_PEERCRED` or `LOCAL_PEERPID`), so the client cannot choose it: but every script in that session shares the grant, and a harness that gives each command its own session asks every time. (c) The browser's page session, for page verbs: one prompt for a run of page verbs, but the client names the session (`--session`, `default` unless given). That brings back the reason `cause` was refused (section 2.6): the client chooses the key. Every script that gives no `--session` shares `default`, and a session lasts while calls come within an hour, so for a site "this time" becomes nearly "until I quit". Verbs outside pages still need another rule. (c') As (c), with a secret the browser makes when the session starts and gives only in that reply, like a chat's secret: other scripts cannot learn it, but a script must keep it between its calls (an environment variable it passes on). (d) The connection, with the button renamed "Allow once": nothing is promised that is not kept, and the prompt on every call stays | **Answer:** (c') for page grants, as section 2.6 says ("Allow for this script session"); (d) for the others ("Allow once") |
 
 # Not verified
 
