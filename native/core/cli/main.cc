@@ -10,6 +10,7 @@
 
 #if defined(__APPLE__)
 #include <mach-o/dyld.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -43,9 +44,17 @@ int main(int argc, char** argv) {
   // CRESCENT_SAFE_MODE is not read here, on purpose: safe mode is the browser's (it does not read the config folder for that run), and this program is the tool for
   // fixing the folder, so it always reads it. `crescent config check` says what is wrong, safe mode or not.
   // A variable that is set to nothing is still set: a request for an empty folder is refused, not skipped (config/loader.h).
-  for (const char* name : {"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "CRESCENT_CONFIG_DIR", "APPDATA"}) {
+  for (const char* name : {"HOME", "USERPROFILE", "XDG_CONFIG_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "CRESCENT_CONFIG_DIR", "APPDATA", "CRESCENT_USER_DATA_DIR",
+                           "CRESCENT_CONTROL_ENDPOINT", "CRESCENT_CAUSE"}) {
     if (const char* value = std::getenv(name)) env.vars[name] = value;
   }
+#if defined(__APPLE__)
+  // The control channel's run folder: the user's own temporary folder, whatever TMPDIR says, as the browser asks for it too.
+  if (const size_t length = confstr(_CS_DARWIN_USER_TEMP_DIR, nullptr, 0); length > 1) {
+    std::string temp(length, '\0');
+    if (confstr(_CS_DARWIN_USER_TEMP_DIR, temp.data(), temp.size()) == length) env.darwin_temp_dir = temp.c_str();
+  }
+#endif
   env.executable = ExecutablePath(argc > 0 ? argv[0] : nullptr);
   crescent::cli::Context context{env, std::cout, std::cerr};
   std::vector<std::string> args;

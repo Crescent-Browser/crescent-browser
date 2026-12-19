@@ -89,6 +89,8 @@ A Unix socket path is limited to 104 bytes on macOS, and a `--user-data-dir` can
 3. `CRESCENT_CONTROL_ENDPOINT` (the path of an `endpoint.json`; Crescent sets it for agents it starts)
 4. the default data folder of the app bundle the tool sits in. A `.dev` copy has its own, so a test copy's tool never reaches the person's own browser, and the reverse (**F** the hazard in the memory note "Test copy identity hazard").
 
+The fourth rule is not used when the app names the release's data folder, `Crescent`, and is not `com.crescentbrowser.macos`, as a build of an older source tree can.
+
 There is no guessing. If the chosen data folder has no live browser, the call fails with `not_running` and lists what `crescent instances` finds in `<run dir>`. The tool never starts the browser on its own; `crescent launch` (later) does that on request.
 
 **Which Profile:** `--profile <name or directory>`; otherwise the Profile of the normal window used most recently. A private window is never a target, and a Profile that is not loaded is not loaded for a script (`profile_not_open`).
@@ -99,7 +101,9 @@ Three checks, all required:
 
 1. **File modes.** The run dir is 0700, the socket and `endpoint.json` 0600. The browser refuses to start the listener if any of them is a symlink or has another owner.
 2. **Peer user.** The `AuthCallback` accepts a connection only when `Credentials.user_id == geteuid()`.
-3. **Token.** The first line a client sends must carry the token from `endpoint.json`. It is compared in constant time. A wrong token closes the connection, and five wrong tokens from one process id close the listener for 30 seconds.
+3. **Token.** The first line a client sends must carry the token from `endpoint.json`. It is compared in constant time. A wrong token closes the connection, and five wrong tokens from one process id close the listener for 30 seconds. A connection that closes without a hello (`instances`, and `status` when it looks for running browsers) does not count.
+
+The tool checks the same things from its side. It opens each folder, checks it on that descriptor and opens the files from it. It takes only a socket called `<pid>.sock` after the process the endpoint names, in a folder that is the person's own, mode 0700 and no link, and checks the socket there. That folder need not be the tool's own `<run dir>`: a script that cron, `su` or ssh started can have another `XDG_RUNTIME_DIR` than the browser. Only `instances` looks in the tool's `<run dir>`. The token is sent only when the system says the person's own user (on macOS and Linux, that process) is listening. The folder checks look at the last folder only: a link higher up is followed, and `connect` finds the socket by its path again. So it is the check of who is listening, not the folder check, that keeps the token from anyone else.
 
 The token is what stops a same-user process that can reach the socket but cannot read the data folder, such as a sandboxed app or one of Chromium's own renderers. It also ties a connection to this launch.
 
@@ -113,9 +117,11 @@ UTF-8, one JSON object per line, no embedded newlines. A request line is at most
 
 ```json
 → {"v":1,"hello":{"token":"…","client":{"name":"crescent","version":"0.2.0"},"chat":null}}
-← {"v":1,"ok":true,"data":{"browser":"0.2.0","protocol":{"min":1,"max":1},
+← {"v":1,"ok":true,"data":{"connection":"<random id>","browser":"0.2.0","protocol":{"min":1,"max":1},
                            "profiles":[{"dir":"Default","name":"Personal","active":true}]}}
 ```
+
+`connection` is a random id the browser makes for this connection. The browser never logs it, the CLI never prints it, no request carries it, and it ends with the connection.
 
 **Request and reply:**
 
@@ -128,7 +134,8 @@ UTF-8, one JSON object per line, no embedded newlines. A request line is at most
 ```
 
 - `verb` is the dotted name from the verb table (section 3.1). `args` is an object checked against that verb's schema; an unknown key is `bad_args`, never ignored.
-- `cause` is one id per CLI run, so the log groups a script's calls. The CLI makes it; a wrapper can pass `CRESCENT_CAUSE` to group several calls.
+- `cause` is one id per CLI run, so the log groups a script's calls. The CLI makes it; a wrapper can pass `CRESCENT_CAUSE` to group several calls. No grant depends on it.
+- Every reply to a request carries its `id`, a refusal too; the CLI takes no other.
 - `wait` says whether to hold the request while a prompt is open (default true, at most 60 seconds).
 - While a request waits, the browser may send progress lines: `{"v":1,"id":"1","event":"prompt_shown","data":{"grant":"tabs.read"}}`. The CLI prints "Waiting for you to allow this in Crescent…" on stderr.
 
@@ -145,11 +152,12 @@ UTF-8, one JSON object per line, no embedded newlines. A request line is at most
 
 ### 2.5 Errors
 
-Exit codes: `0` done, `1` the verb failed, `2` wrong usage (prints help, runs nothing), `3` no browser reached, `4` refused (grant missing or denied), `5` version mismatch.
+Exit codes: `0` done, `1` the verb failed, `2` wrong usage (prints help, runs nothing), `3` no browser got the request (so a script may run it again), `4` refused (grant missing or denied, or a policy refusal: `never_allowed`, `command_not_runnable`, `eval_not_allowed`), `5` version mismatch.
 
 | Code | Meaning |
 | --- | --- |
 | `not_running`, `connect_failed`, `bad_token`, `version_mismatch` | channel |
+| `connection_lost` (exit 1) | channel: the connection closed after the request was sent, so the browser may have acted |
 | `bad_request`, `unknown_verb`, `bad_args`, `too_large` | shape |
 | `grant_required` (with `grant`, and `prompt`: `shown`, `timed_out`, `denied`, `blocked`), `never_allowed` | permission |
 | `profile_not_open`, `no_window`, `private_window` | target |
@@ -184,12 +192,12 @@ Each write a verb makes runs inside `ScopedChangeOrigin(ChangeActor::kScript, "c
 | `status` | `status`, `instances`, `commands list`, `log` | granted |
 | `config.reload` | `config reload` | granted |
 | `structure.read` | Spaces, folders and pins by name and structure. A pin's address and page title are left out unless `tabs.read` is granted | granted |
-| `open` | open a URL in a new tab; `tab new` | granted |
+| `open` | open a URL in a new tab; `tab new`; `tab close` and `close --tabs` for tabs the session opened | granted |
 | `spaces.write` | create a Space, switch Space | granted |
 | `pins.add` | add a pin, create a folder | granted |
 | `commands.safe` | `commands run` for ids of class `safe` (section 3.4) | granted |
 | `tabs.read` | tab and pin addresses and titles | **prompt** |
-| `tabs.close` | close, archive | **prompt** |
+| `tabs.close` | close, archive: anything the person had open, a tab a session adopted too | **prompt** |
 | `organize` | move tabs, pins and folders; mute | **prompt** |
 | `commands.all` | `commands run` for ids of class `ask` | **prompt** |
 | `page.read:<site>` | `snapshot`, `get`, `is`, `wait`, `screenshot` on that site in the person's Profile | **prompt**, per site and Profile |
@@ -210,7 +218,7 @@ Asked by: crescent · started from Terminal (pid 4312)
 ```
 
 - The default button is **Not now**. Allow buttons take no input for the first 500 ms (`views::InputEventActivationProtector`, **F** `ui/views/input_event_activation_protector.h`), so a key already on its way cannot approve.
-- "This time" lasts for the `cause` (one CLI run), or for the chat when a chat asked. "Until I quit" lasts for this launch. "Always" is stored.
+- "This time" lasts for one connection (the `connection` id of the hello, so one CLI run), or for the chat when a chat asked, and never for the `cause`, which the client chooses and `log` shows, so another script could copy it. "Until I quit" lasts for this launch. "Always" is stored. How long "this time" lasts is not settled (open question 18).
 - One prompt at a time, at most three waiting; the rest get `grant_required` with `prompt: "blocked"`. After **Not now**, the same grant is not asked again for ten minutes of this launch; Settings shows it under "Asked and refused" with an Allow button.
 - The prompt has no verb, is not a web page, and is not in any tab a page session can attach to. It is not reachable through the socket.
 
@@ -219,8 +227,10 @@ Asked by: crescent · started from Terminal (pid 4312)
 ```json
 {"v":1,"grants":[
   {"actor":"script:cli","cap":"tabs.read","since":"2026-12-13T09:20:11Z"},
-  {"actor":"script:chat","cap":"page.read:https://github.com","profile":"<profile id>","since":"…"}]}
+  {"actor":"script:chat","cap":"organize","since":"…"}]}
 ```
+
+The file holds "always" grants alone. A site cannot be allowed "always" (open question 3), so no `page.*` grant is ever stored, and a file that holds one is not read.
 
 **Settings › Advanced › Scripts** lists the switch for the channel, the granted capabilities with a Remove button each, the sites, what was refused, and the recent activity (section 2.7). Only this page and the prompt write the table.
 
@@ -310,7 +320,7 @@ Every verb takes `--json`, `--profile`, and prints a short table without `--json
 | `spaces switch <S> [--window W]` | Show that Space in the window | `spaces.write` | `space.select_N`, `space.next` | `SwitchSpace` (**F** `workspace_commands.h:384`) |
 | `pins list [--space S] [--folder F]` | Pins and Favorites in order, with folder paths | `structure.read` (+ `tabs.read`) | none | `RetainedProfilePins(profile)` (**F** `window_pins.h`) |
 | `pins add <url> [--space S] [--folder F] [--name N] [--favorite]` | A new unloaded pin | `pins.add` | none | `AddUnloadedSpaceTabs` with a `SpaceTabSpec` (**F** `space_menu.h:86-93`) |
-| `pin [<tab>] [--folder F]` | Pin an open tab (default: the session's active tab), into a folder | `pins.add` | `tab.toggle_pin` | `TabStripModel::SetTabPinned`, then `MovePinToFolder` (**F** `workspace_commands.h:228`) |
+| `pin [<tab>] [--folder F]` | Pin an open tab (default: the session's active tab), into a folder | `organize`; `pins.add` for a tab the session opened (a pin of a tab the person had open is a move, and nothing can undo it yet) | `tab.toggle_pin` | `TabStripModel::SetTabPinned`, then `MovePinToFolder` (**F** `workspace_commands.h:228`) |
 | `pins move <id> [--space S] [--folder F]` | Move a pin | `organize` | none | `MovePinToFolder`, `MoveTabsTo` |
 | `folders list [--space S]` | The tree | `structure.read` | none | pref `crescent.sidebar_folders` |
 | `folders new <name> [--space S] [--parent F]` | Create | `pins.add` | none | `CreateSidebarFolder`, `MoveSidebarFolder` (**F** `folder_registry.h`) |
@@ -329,7 +339,7 @@ The registry holds 126 ids, from `page.reload` to `browsing_data.clear` and `app
 | Class | Examples | Needs |
 | --- | --- | --- |
 | `safe` | `sidebar.toggle`, `space.next`, `split.create`, `zoom.in`, `page.reload`, `settings.open`, `archive.show` | `commands.safe` |
-| `ask` | `tab.archive`, `today.clear`, `window.close`, `tab_group.close`, `tab.toggle_pin`, `url.copy_clean` and the other copy commands (they write the clipboard) | `commands.all` |
+| `ask` | `tab.archive`, `today.clear`, `window.close`, `tab_group.close`, `tab.toggle_pin`, `url.copy_clean` and the other copy commands (they write the clipboard), `downloads.open` (it shows file names and where they came from) | `commands.all` |
 | `never` | `app.quit`, `browsing_data.clear`, `profile.show_menu`, `devtools.*`, `page.save_as`, `page.print*`, `file.open`, `window.new_private` | refused: `command_not_runnable` |
 
 Commands with no number (actions such as `split.add_left`, `welcome.open`; **F** number 0 in `command_registry.h`) need a small dispatcher of their own. **U:** where the Command Bar runs them today; PR 4.5 finds it and reuses it.
@@ -362,7 +372,7 @@ Facts about agent-browser's syntax come from its README and commands page, read 
 **Differences a script may notice,** all stricter:
 
 - `open` navigates the session's active tab, as in agent-browser. With no tab yet, it opens one as `t1`. It never takes over a tab the person has open.
-- `close` ends the session and detaches. It closes the tabs the session opened only with `--tabs`.
+- `close` ends the session and detaches. It closes the tabs the session opened only with `--tabs`. That and `tab close` of such a tab need only `open`; `tab close` of an adopted tab needs `tabs.close`. The verb table holds `tabs.close` for `tab close`; the session code lowers it to `open` for a tab the session opened.
 - Refs stop working after any change of the main document, back and forward included (`unknown_ref`, and `refsValid: false`). agent-browser keeps them when Chrome restores a cached document.
 - Cross-site frames are shown as one line, not entered.
 
@@ -414,7 +424,7 @@ It could read whatever you can see on github.com while you are signed in.
 | --- | --- |
 | The tab's row in the sidebar | a small script mark, in the place the audio mark uses |
 | The page | a thin accent border while a session is attached (Chromium has the same idea for its own actor, `chrome/browser/actor/ui/actor_border_view_controller.h`, **F**, which Crescent does not use) |
-| The page bar | "A script is using this tab · **Stop**". Stop detaches the session from the tab and ends its "this time" grant for the site |
+| The page bar | "A script is using this tab · **Stop**". Stop detaches the session from the tab and ends its "this time" grant for the site. That grant outlasts one call only if "this time" does (open question 18) |
 | The sidebar footer | "1 script connected" while any client has a session; its menu has **Stop all scripts**, which closes every connection and session |
 | Settings › Advanced › Scripts | the activity list |
 
@@ -547,7 +557,7 @@ Rules for all of them, from `docs/plans/customization-v0.2.md`: the reviewer com
 | --- | --- |
 | Any program of the person's can connect | By design. Reads of browsing, closes, moves and pages need a click; the three secrets are closed whatever is granted; the log shows everything |
 | A program with macOS Accessibility rights could click the prompt | Outside what a browser can stop. The prompt's default is Not now, with a delay; the manual says who can do this |
-| Prompt fatigue | Three scopes, one prompt at a time, a ten-minute rest after a refusal |
+| Prompt fatigue | Three scopes, one prompt at a time, a ten-minute rest after a refusal. While "this time" lasts for one connection, each page verb asks again (open question 18) |
 | A click by a script counts as the person's gesture for the page (pop-ups, fullscreen, clipboard, autofill) | Autofill is off in controlled tabs; pop-ups open as session tabs; the rest is noted in the manual |
 | A page can sometimes tell it is being driven | No `Runtime.enable`, isolated world for reads; not claimed to be invisible |
 | agent-browser changes its syntax or output | Fixtures name the version they were recorded from; a refresh script re-records and shows the diff |
@@ -851,6 +861,7 @@ Step 8's other parts (look tools, crash to agent, history, undo, sharing) are no
 | 15 | Does attaching a tab to a prompt give that chat read-only use of the tab's site without a second prompt? | Yes. The person did it by hand in the browser's own UI, for that tab |
 | 16 | A default key for the agents panel? | None for now; left-hand keys are scarce, and Cmd+T already reaches it |
 | 17 | AppleScript (SCOPE-12) | After step 4, as a second front end on the same dispatcher. Not in v0.2.0 unless asked |
+| 18 | What does "Allow this time" last for? Each page verb is its own `crescent` call, so this must be answered before PR 4.3. (a) The connection: the strictest, but one prompt for every call, so `open`, "Allow this time", `snapshot` asks again. (b) The caller's terminal session, which the browser takes from the peer (`getsid` of the peer's pid from `SO_PEERCRED` or `LOCAL_PEERPID`), so the client cannot choose it: but every script in that session shares the grant, and a harness that gives each command its own session asks every time. (c) The browser's page session, for page verbs: one prompt for a run of page verbs, but the client names the session (`--session`, `default` unless given). That brings back the reason `cause` was refused (section 2.6): the client chooses the key. Every script that gives no `--session` shares `default`, and a session lasts while calls come within an hour, so for a site "this time" becomes nearly "until I quit". Verbs outside pages still need another rule. (c') As (c), with a secret the browser makes when the session starts and gives only in that reply, like a chat's secret: other scripts cannot learn it, but a script must keep it between its calls (an environment variable it passes on). (d) The connection, with the button renamed "Allow once": nothing is promised that is not kept, and the prompt on every call stays | (c') for page grants, (a) for the others |
 
 # Not verified
 

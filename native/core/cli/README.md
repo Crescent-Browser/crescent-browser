@@ -7,10 +7,31 @@ Portable C++20 (no Chromium, no third-party code) that CMake builds and tests on
 * `cli.h`, `cli.cc`: the router. A `CommandTable` holds each command's route, summary, arguments, examples and exit-code meanings; `Run` reads the arguments, answers `--help` (stops everything else, except after `--`), prints help and exits 2 for a missing argument, and exits 127 with "did you mean" for a name it does not know. `crescent commands --json` is generated from the same table, so help and JSON cannot disagree. A later command is one more entry in `DefaultCommands()`.
 * `config_check.cc`: `config check`. It uses the config core's own loader, parsers and validators (`ResolveConfigFolder`, `LoadLayer`, `ResolveSettings`, `ResolveLinks`, `ResolveCommands`, `ResolveKeybindings`, theme reading) and `BuildStatusJson`/`SummarizeStatus`, and never writes.
 * `skills.cc`: `skills install|status|remove`. See the table of harness folders at the top of the file; every path other than Claude Code's is marked UNVERIFIED there.
+* `verbs_browser.cc`: `status` and `instances`, the commands about a running browser.
+* `control_client.h`, `control_client.cc`: the tool's end of the control channel: which browser a call is for, and one hello and one request over its Unix socket. The wire format and the rules about folders and files are in `../control` ([its README](../control/README.md)).
 * `../fs/fs.h`, `../fs/fs.cc` (namespace `crescent::fs`, moved here from this folder so the browser's sync files share it): the few file calls (bounded regular-file read, link target, folder listing).
 * `main.cc`: reads the environment and the path of the running program and calls `Run`.
 
 The shipped defaults are found from the program's own real path: `<exe>/../Resources/defaults` (a link on `PATH` is followed). There is no command-line option for another folder: the tests put one in `Context::env.defaults_folder`, or run a copy of the program inside a test app.
+
+## The running browser
+
+`crescent status [--json] [--user-data-dir <folder>] [--profile <name>]` says hello and sends the `status` verb. `crescent instances [--json]` lists the live `<pid>.json` files of this environment's run folder. `status` follows the endpoint file to the browser's socket, whichever private folder it is in. It reads no token and sends nothing. Neither starts a browser. No browser listens yet: the listener comes with the browser's half of the channel, so `status` reports `not_running` until then.
+
+The browser is chosen by `--user-data-dir`, then `CRESCENT_USER_DATA_DIR`, then `CRESCENT_CONTROL_ENDPOINT`, then the data folder of the app the tool is in. That last one is `~/Library/Application Support/<CrProductDirName>`, read from the app's `Contents/Info.plist` (XML or binary) after the program's links are resolved. It is not taken from the bundle id, because QA copies share one bundle id and have their own folders. The bundle id only guards one case: an app that names the release's folder, `Crescent`, without being `com.crescentbrowser.macos` is not used (`not_running`, with the reason). A tool that is in no app (every Linux build) has no default folder.
+
+Waits: 10 seconds for the hello and 75 for the reply (`ControlTimeouts`). A request line is at most 1 MiB and a reply line at most 32 MiB. A browser that closes the connection at the hello is reported as `bad_token`, which is how it turns a wrong token away. One that closes after the whole request was sent is `connection_lost` (exit 1): it may have acted. Before the hello, the tool checks who is listening (`PeerAccepted` in `../control`), and sends nothing to anyone else.
+
+`CRESCENT_CAUSE` sets the request's `cause`; without it each run makes a random one.
+
+## Two JSON shapes
+
+The tool prints two shapes until the output of the older commands is settled against a real agent-browser:
+
+* `status` and `instances` print one line in agent-browser's envelope: `{"success":true,"data":…}`, or `{"success":false,"error":"…","code":"…"}` with `grant`, `prompt`, `site` or `candidates` where the refusal has them. `status` adds `instances` to a `not_running` failure. A usage error of these two is the same envelope with `code` `bad_args`.
+* `commands`, `config check` and `skills` print their own documents, described below and under "Usage errors as JSON".
+
+`status`'s `data` has `pid`, `userDataDir` (not when the browser was named by its endpoint file), `browser`, `protocol`, `profiles` and `status`, the data of the `status` verb as the browser sent it. `instances`'s `data` has `instances` (`pid`, `userDataDir`, `bundleId`, `channel`) and, when a file was not believed, `skipped` (`path`, `reason`).
 
 ## `config check --json`
 
@@ -47,7 +68,7 @@ An entry in an agent's skills folder that cannot be looked at (a link whose targ
 
 ## One layer for the file system, and an error is never an answer
 
-Everything the tool asks of the file system goes through `native/core/fs/fs.h` and `fs.cc` (nothing else in `native/core/cli` calls `std::filesystem` or POSIX). Every question has three answers: present (with what it is), absent (ENOENT or ENOTDIR and nothing else) or an error (the errno, and the caller has the path). A caller never turns an error into absent or present: it says the path and the reason and the command exits 1 (3 for the config folder itself). That includes a directory read that fails half-way (the partial list is dropped, not used), a `SKILL.md` that does not open, a `defaults/agents` that cannot be searched (no link is called ours or old then), a skills folder that can be read but not searched, and an entry of the themes folder that cannot be looked at. Each entry of an agent's skills folder is looked at once, and every later step uses that answer.
+Everything the tool asks of the file system goes through `native/core/fs/fs.h` and `fs.cc` (nothing else in `native/core/cli` asks it through `std::filesystem` or POSIX; the control channel's sockets are in `control_client.cc` and `../control/run_dir.cc`). Every question has three answers: present (with what it is), absent (ENOENT or ENOTDIR and nothing else) or an error (the errno, and the caller has the path). A caller never turns an error into absent or present: it says the path and the reason and the command exits 1 (3 for the config folder itself). That includes a directory read that fails half-way (the partial list is dropped, not used), a `SKILL.md` that does not open, a `defaults/agents` that cannot be searched (no link is called ours or old then), a skills folder that can be read but not searched, and an entry of the themes folder that cannot be looked at. Each entry of an agent's skills folder is looked at once, and every later step uses that answer.
 
 A link made under a strict `umask` (macOS applies it to links: `0400` gives mode `0377`, which `readlinkat` cannot read) gets its mode set to 0755 where the system has link modes, and is read back before `install` calls it done; one that does not read back is removed again (it was made a moment ago by that very call) and reported.
 
@@ -81,9 +102,9 @@ The browser's URL-based site and pattern checks, Profile and Space name checks, 
 
 ## Tests
 
-`test/cli_test.cc` (`ctest -R crescent_cli`): routing and help, `commands --json`, `config check` on good, broken, warning, theme and refused folders and without a folder or without defaults, `skills` against a temporary HOME (a folder of the person's own under a skill's name, old-app and retired links, a link of the person's into another project, `Crescent` for `crescent` on a file system that ignores case, entries that appear or change between the look and the change, a listing of the whole HOME before and after every run to show nothing is written outside the agents' folders, and a copy of the real program run inside a test app), and checks of the shipped skills (front matter, every code block parsed by the real parsers, every file listed in `BUILD.gn`). Tests never read or write the real home.
+`test/cli_test.cc` (`ctest -R crescent_cli`): routing and help, `commands --json`, `config check` on good, broken, warning, theme and refused folders and without a folder or without defaults, `skills` against a temporary HOME (a folder of the person's own under a skill's name, old-app and retired links, a link of the person's into another project, `Crescent` for `crescent` on a file system that ignores case, entries that appear or change between the look and the change, a listing of the whole HOME before and after every run to show nothing is written outside the agents' folders, and a copy of the real program run inside a test app), and checks of the shipped skills (front matter, every code block parsed by the real parsers, every file listed in `BUILD.gn`). `status` and `instances` run against a fake browser on a real Unix socket in a short temporary folder: the hello and reply, a wrong token, progress lines, refusals, a reply over the limit, a browser that never answers, versions, the order of the target rules, files that are not safe, and the data folder of a test app. Tests never read or write the real home or the real run folder.
 
 
 ## Usage errors as JSON
 
-If `--json` is among the arguments, a mistake in the command line (a missing value, an unknown option or command, an unexpected argument) is answered on the normal output as `{"version": 1, "command", "ok": false, "exitCode": 2 (127 for an unknown command), "error"}`, decided before anything else is checked. Without `--json` the message and the help go to the error output.
+If `--json` is among the arguments, a mistake in the command line (a missing value, an unknown option or command, an unexpected argument) is answered on the normal output as (for `status` and `instances`, as their envelope instead) `{"version": 1, "command", "ok": false, "exitCode": 2 (127 for an unknown command), "error"}`, decided before anything else is checked. Without `--json` the message and the help go to the error output.

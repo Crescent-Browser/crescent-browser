@@ -919,7 +919,8 @@ config("sync_include") {
   }
 }
 # The library sources are the list in sources.txt (CMake and the iOS package read it too) and the desktop-only list in desktop_sources.txt; the headers are listed here.
-sync_library_sources = filter_exclude(read_file("native/core/sync/sources.txt", "list lines"), [ "#*", "" ])
+# json.cc is its own target (sync_json), so that a program that only reads and writes JSON does not take the whole sync core with it.
+sync_library_sources = filter_exclude(read_file("native/core/sync/sources.txt", "list lines"), [ "#*", "", "json.cc" ])
 sync_library_sources += filter_exclude(read_file("native/core/sync/desktop_sources.txt", "list lines"), [ "#*", "" ])
 # (In-app updater, after the portable_cpp template, which GN needs defined before use.)
 # The portable half (native/core/update, tested by CMake on every OS): the manifest verifier, the release pointer, the offer rules and the state machine.
@@ -952,6 +953,12 @@ portable_cpp("update_logic_smoke") {
   defines = [ "CRESCENT_UPDATE_TEST_DIR=\"" + rebase_path("native/core/update/test") + "\"" ]
   deps = [ ":update_core" ]
 }
+# The sync core's JSON reader and writer, which the control channel uses too.
+portable_cpp("sync_json") {
+  kind = "source_set"
+  sources = [ "native/core/sync/json.cc", "native/core/sync/json.h" ]
+  public_configs = [ ":sync_include" ]
+}
 portable_cpp("sync_core") {
   kind = "source_set"
   sources = []
@@ -961,11 +968,12 @@ portable_cpp("sync_core") {
   sources += [
     "native/core/sync/apply.h", "native/core/sync/bytes.h", "native/core/sync/client.h", "native/core/sync/config_link.h", "native/core/sync/core.h", "native/core/sync/crescent_sync.h", "native/core/sync/crypto.h", "native/core/sync/desktop.h",
     "native/core/sync/desktop_replica.h", "native/core/sync/dev_record.h", "native/core/sync/envelope.h", "native/core/sync/hosting_disk.h", "native/core/sync/hosting_move.h", "native/core/sync/hosting_transfer.h", "native/core/sync/hub.h", "native/core/sync/hub_client.h",
-    "native/core/sync/hub_server.h", "native/core/sync/icon_sync.h", "native/core/sync/json.h", "native/core/sync/kit.h", "native/core/sync/locate_budget.h", "native/core/sync/membership.h", "native/core/sync/model.h", "native/core/sync/pairing.h",
+    "native/core/sync/hub_server.h", "native/core/sync/icon_sync.h", "native/core/sync/kit.h", "native/core/sync/locate_budget.h", "native/core/sync/membership.h", "native/core/sync/model.h", "native/core/sync/pairing.h",
     "native/core/sync/pos.h", "native/core/sync/publisher.h", "native/core/sync/record_host.h", "native/core/sync/record_sync.h", "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/sweep_report.h", "native/core/sync/theme_host.h",
     "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
   ]
   deps = [ ":config_core" ]  # theme_sync.cc checks theme folders with it
+  public_deps = [ ":sync_json" ]
   if (is_mac) {
     sources += [ "native/core/sync/desktop_transport.cc", "native/core/sync/desktop_transport.h" ]
   }
@@ -1334,6 +1342,31 @@ if (!is_win) {
     deps = [ ":fs_core" ]
   }
 }
+# ---- The control channel (native/core/control, tested by CMake; docs/plans/v0.2/cli-and-agents.md): the wire format, the verbs and their capabilities, the script log's
+# line and how a running browser is found. The command-line tool uses it now, and the browser will. POSIX only, like the file layer under it.
+if (!is_win) {
+  portable_cpp("control_core") {
+    kind = "source_set"
+    sources = [
+      "native/core/control/capabilities.cc",
+      "native/core/control/capabilities.h",
+      "native/core/control/command_classes.cc",
+      "native/core/control/command_classes.h",
+      "native/core/control/protocol.cc",
+      "native/core/control/protocol.h",
+      "native/core/control/run_dir.cc",
+      "native/core/control/run_dir.h",
+      "native/core/control/script_log.cc",
+      "native/core/control/script_log.h",
+      "native/core/control/verbs.cc",
+      "native/core/control/verbs.h",
+      "native/core/control/verbs_table.h",
+    ]
+    deps = [ ":config_core" ]  # (capabilities.h takes the command layer's actor types from its header alone)
+    public_deps = [ ":fs_core", ":sync_json" ]  # (run_dir.h names fs::Folder)
+    public_configs = [ ":sync_include" ]
+  }
+}
 # ---- The command-line tool (issue #280): `crescent`, which checks the config folder and links the shipped agent skills into coding agents ----
 # The portable half (native/core/cli, tested by CMake) built as its own program. It is not linked into the browser. On macOS it ships as Contents/MacOS/crescent
 # (see crescent_cli_bundle below); `ninja -C out/Crescent crescent_cli` builds it alone, `ninja chrome` builds it with the app because crescent_defaults depends on it.
@@ -1346,9 +1379,15 @@ if (!is_win) {
       "native/core/cli/cli.h",
       "native/core/cli/commands.h",
       "native/core/cli/config_check.cc",
+      "native/core/cli/control_client.cc",
+      "native/core/cli/control_client.h",
       "native/core/cli/skills.cc",
+      "native/core/cli/verbs_browser.cc",
     ]
-    deps = [ ":config_core", ":fs_core" ]
+    deps = [ ":config_core", ":control_core", ":fs_core" ]
+    if (is_mac) {
+      frameworks = [ "CoreFoundation.framework" ]  # it reads the Info.plist of the app it is in
+    }
   }
   portable_cpp("crescent_cli") {
     kind = "executable"
