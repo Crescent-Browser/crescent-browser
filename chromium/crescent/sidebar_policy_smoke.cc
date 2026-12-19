@@ -6583,6 +6583,30 @@ void PinnedDividerPolicy() {
   CHECK(!none.shown);
   CHECK_EQ(none.today_top, 50);
   CHECK_EQ(none.reserved, 0);
+  // Today's first row, New Tab: under the line, a whole row, with the gap between rows before the first tab. It moves
+  // Today's tabs down and nothing above it, whatever Today and the pinned area hold.
+  {
+    constexpr TodayNewTabRow kNewTab{.height = kRow, .gap = 2};
+    const PinnedDividerStack row = StackPinnedAndToday(150, 1, 6, true, kNewTab);
+    CHECK_EQ(row.divider_top, pinned.divider_top);
+    CHECK_EQ(row.new_tab_top, pinned.today_top);
+    CHECK_EQ(row.today_top, row.new_tab_top + kRow + 2);
+    CHECK_EQ(row.today_top, 150 + row.reserved);
+    CHECK_EQ(pinned.today_top, 150 + pinned.reserved);
+    CHECK_EQ(StackPinnedAndToday(0, 1, 6, true, kNewTab).reserved, row.reserved);
+    // Tight tab spacing: the first tab follows at once. No row at all: as before it.
+    CHECK_EQ(StackPinnedAndToday(150, 1, 6, true, {.height = kRow, .gap = 0}).today_top, row.new_tab_top + kRow);
+    CHECK_EQ(StackPinnedAndToday(150, 1, 6, true, {.height = 0, .gap = 2}).today_top, pinned.today_top);
+    // Tabs on top: no line and no row.
+    const PinnedDividerStack top = StackPinnedAndToday(50, 1, 6, false, kNewTab);
+    CHECK_EQ(top.today_top, 50);
+    CHECK_EQ(top.reserved, 0);
+    // The words need room; the ink is quieter at rest and never with Increase Contrast.
+    CHECK(NewTabRowShowsLabel(126));
+    CHECK(!NewTabRowShowsLabel(40));
+    CHECK(NewTabRowInkAlpha(false, false) < NewTabRowInkAlpha(true, false));
+    CHECK_EQ(NewTabRowInkAlpha(false, true), 0xFF);
+  }
   // The "Clear" on the line: centred on it, shown on hover alone, and only with Today's tabs to clear and room for it.
   {
     const ClearLineBand band = ClearLineBandFor(/*divider_top=*/100, /*divider_height=*/1);

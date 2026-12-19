@@ -3587,7 +3587,7 @@ index 7ad0e2b5aa..dd361fbbfe 100644
      // For the bottom tab of a stacked split, have the dialog overlap half of
      // the resize handle.
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index 6aab2644ff..3c3e6d7a17 100644
+index 6aab264..6c809c9 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -3,6 +3,15 @@
@@ -3821,7 +3821,7 @@ index 6aab2644ff..3c3e6d7a17 100644
      bg->ClipViewToBackground(organizer_panel_view_);
      organizer_panel_view_->layer()->SetOpacity(organizer_panel_show_percent_);
    }
-@@ -857,27 +943,100 @@ void VerticalTabStripRegionView::RegionViewFocusListener::OnDidChangeFocus(
+@@ -857,27 +943,109 @@ void VerticalTabStripRegionView::RegionViewFocusListener::OnDidChangeFocus(
        (focused_now && region_view_->Contains(focused_now))) {
      region_view_->UpdateExpandOnHoverState();
    }
@@ -3911,6 +3911,15 @@ index 6aab2644ff..3c3e6d7a17 100644
 +    list_parent = views::AsViewClass<views::ScrollView>(list_parent)->contents();
 +  }
 +  list_parent->AddChildView(std::move(view));
++  // Crescent: Today's first row, "New Tab", always there (crescent/tab_strip_buttons.h). Before Today's tabs among the
++  // children, so the keyboard and assistive technology meet it where it shows; the strip's layout puts it there.
++  if (!tab_strip_view()->GetViewByID(crescent::kTodayNewTabRowViewId)) {
++    tab_strip_view()->AddChildViewAt(
++        crescent::CreateTodayNewTabRow(browser_view()->browser()),
++        tab_strip_view()
++            ->GetIndexOf(tab_strip_view()->unpinned_tabs_scroll_view())
++            .value());
++  }
 +  // Crescent: "↓ Clear" on the line between the pinned tabs and Today, shown while
 +  // the pointer is on it (crescent/tab_strip_buttons.h); the strip's layout puts it there.
 +  if (!tab_strip_view()->GetViewByID(crescent::kTodayClearLineViewId)) {
@@ -3934,7 +3943,7 @@ index 6aab2644ff..3c3e6d7a17 100644
  
    // Pre-set the animation values to the appropriate state.
    auto* const animation_controller =
-@@ -903,6 +1062,7 @@ void VerticalTabStripRegionView::AddTabStripView(
+@@ -903,6 +1071,7 @@ void VerticalTabStripRegionView::AddTabStripView(
  
  std::unique_ptr<views::View> VerticalTabStripRegionView::RemoveTabStripView(
      views::View* view) {
@@ -3942,7 +3951,7 @@ index 6aab2644ff..3c3e6d7a17 100644
    on_animation_update_subscription_.reset();
    expand_on_hover_enabled_changed_subscription_.reset();
    omnibox_tab_helper_observation_.Reset();
-@@ -959,13 +1119,28 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
+@@ -959,13 +1128,28 @@ gfx::Rect VerticalTabStripRegionView::GetTabStripDraggableBounds() const {
    // Tabs should be draggable from the top of the tab strip to the bottom of the
    // tab strip's max size, saving space for the bottom button container and
    // padding.
@@ -3972,7 +3981,7 @@ index 6aab2644ff..3c3e6d7a17 100644
    return tab_strip_draggable_bounds;
  }
  
-@@ -1003,6 +1178,20 @@ void VerticalTabStripRegionView::HandlePaintAsActiveChanged() {
+@@ -1003,6 +1187,20 @@ void VerticalTabStripRegionView::HandlePaintAsActiveChanged() {
  
  void VerticalTabStripRegionView::UpdateExpandOnHoverState(
      std::optional<bool> hovered) {
@@ -3993,7 +4002,7 @@ index 6aab2644ff..3c3e6d7a17 100644
    // If not collapsed, then we shouldn't be in or entering the expand on hover
    // state.
    if (!state_controller_->ShouldDisplayVerticalTabs() ||
-@@ -1234,6 +1423,16 @@ void VerticalTabStripRegionView::UnregisterExpandOnHoverLock(
+@@ -1234,6 +1432,16 @@ void VerticalTabStripRegionView::UnregisterExpandOnHoverLock(
    }
  }
  
@@ -7940,7 +7949,7 @@ index 5321afc..3111a6e 100644
    } else {
      // Request a final scroll to ensure the tracked views are moved beyond the
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
-index 5843f08..ea66fab 100644
+index 5843f08..081d945 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.cc
 @@ -18,6 +18,9 @@
@@ -7999,7 +8008,7 @@ index 5843f08..ea66fab 100644
  
    if (!size_bounds.width().is_bounded()) {
      return layouts;
-@@ -275,22 +306,23 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+@@ -275,22 +306,39 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
    const int unpinned_preferred_height =
        unpinned_tabs_scroll_view->GetPreferredSize(size_bounds).height();
  
@@ -8012,6 +8021,22 @@ index 5843f08..ea66fab 100644
 +  const bool should_show_separator =
 +      crescent::PinnedDividerShown(/*vertical_strip=*/true);
 +  const int separator_height = tabs_separator->GetPreferredSize().height();
++  // Crescent: what shows over and under the line (crescent/tab_strip_buttons.h):
++  // its "Clear", and Today's first row, "New Tab".
++  views::View* clear_line = nullptr;
++  views::View* new_tab_row = nullptr;
++  for (views::View* child : tab_strip_view->children()) {
++    if (child->GetID() == crescent::kTodayClearLineViewId) {
++      clear_line = child;
++    } else if (child->GetID() == crescent::kTodayNewTabRowViewId) {
++      new_tab_row = child;
++    }
++  }
++  const crescent::TodayNewTabRow new_tab{
++      .height = new_tab_row
++                    ? GetLayoutConstant(LayoutConstant::kVerticalTabHeight)
++                    : 0,
++      .gap = crescent::SidebarRowGap()};
  
    // If the height is bounded, calculate the available space for laying out the
    // pinned and unpinned containers.
@@ -8028,12 +8053,12 @@ index 5843f08..ea66fab 100644
 +    remaining_height -=
 +        crescent::StackPinnedAndToday(0, separator_height,
 +                                      region_vertical_padding,
-+                                      should_show_separator)
++                                      should_show_separator, new_tab)
 +            .reserved;
      // Clamp the remaining height to 0 if we have less space.
      remaining_height = std::max(remaining_height, 0);
    }
-@@ -316,13 +348,11 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+@@ -316,13 +364,12 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
                                       pinned_tabs_scroll_view->GetVisible(),
                                       pinned_container_bounds);
  
@@ -8044,15 +8069,16 @@ index 5843f08..ea66fab 100644
 -      y += region_vertical_padding;
 -    }
 -  }
-+  // Crescent: the pinned area, the line and Today, top to bottom.
++  // Crescent: the pinned area, the line, the New Tab row and Today, top to
++  // bottom.
 +  const crescent::PinnedDividerStack stack = crescent::StackPinnedAndToday(
 +      pinned_container_bounds.height(), separator_height,
-+      region_vertical_padding, should_show_separator);
++      region_vertical_padding, should_show_separator, new_tab);
 +  y = stack.today_top;
  
    // Place the tabs separator if visible.
    gfx::Rect separator_bounds;
-@@ -330,9 +360,24 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
+@@ -330,12 +377,28 @@ views::ProposedLayout TabStripViewLayout::CalculateVerticalLayout(
      int separator_width =
          size_bounds.width().value() - 2 * region_horizontal_padding;
      int separator_x = region_horizontal_padding;
@@ -8062,14 +8088,7 @@ index 5843f08..ea66fab 100644
 +    separator_bounds = gfx::Rect(separator_x, stack.divider_top,
 +                                 separator_width, separator_height);
 +  }
-+  // Crescent: the "Clear" on the line shows over it while the pointer is there
-+  // (crescent/tab_strip_buttons.h).
-+  views::View* clear_line = nullptr;
-+  for (views::View* child : tab_strip_view->children()) {
-+    if (child->GetID() == crescent::kTodayClearLineViewId) {
-+      clear_line = child;
-+    }
-+  }
++  // Crescent: the "Clear" on the line shows over it while the pointer is there.
 +  if (clear_line) {
 +    const crescent::ClearLineBand band = crescent::ClearLineBandFor(
 +        separator_bounds.y(), separator_bounds.height());
@@ -8080,6 +8099,17 @@ index 5843f08..ea66fab 100644
    }
    layouts.child_layouts.emplace_back(tabs_separator, should_show_separator,
                                       separator_bounds);
++  if (new_tab_row) {
++    layouts.child_layouts.emplace_back(
++        new_tab_row, should_show_separator,
++        gfx::Rect(region_horizontal_padding, stack.new_tab_top,
++                  std::max(0, size_bounds.width().value() -
++                                  2 * region_horizontal_padding),
++                  new_tab.height));
++  }
+ 
+   // Place the unpinned container using the entire available width, we do not
+   // inset the x value by `region_horizontal_padding` here because, when the tab
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.h b/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.h
 index c2e402b..c269f36 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view_layout.h
