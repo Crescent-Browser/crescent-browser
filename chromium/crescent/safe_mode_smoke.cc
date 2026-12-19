@@ -925,6 +925,7 @@ struct LocalState {
     auto registry = base::MakeRefCounted<PrefRegistrySimple>();
     crescent::RegisterBlockingLocalStatePrefs(registry.get());
     registry->RegisterBooleanPref(crescent::kSyncThemesPref, false);  // as the browser's setup does
+    registry->RegisterBooleanPref(crescent::kControlEnabledPref, false);
     auto first = base::MakeRefCounted<TestingPrefStore>();
     first->SetInitializationCompleted();
     PrefServiceFactory factory;
