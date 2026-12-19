@@ -1,6 +1,7 @@
 # Crescent's Safe Browsing proxy (README.md). Secrets, set with `wrangler secret put`:
 #   WEB_RISK_API_KEY  a Google Cloud API key limited to the Web Risk API, from the project whose
 #                     billing pays for hashes.search.
+#   USAGE_KEY         optional: 32 or more random characters that open GET /usage (usage.mjs).
 name = "crescent-safe-browsing"
 account_id = "5975a9db83099549c9d31ca7b4acf474"
 main = "src/index.mjs"

@@ -853,8 +853,8 @@ TEST_F(DownloadChoicesTest, AHeldFileTypeNeverOffersSafeBrowsing) {
 }
 
 // Crescent's Safe Browsing proxy is chosen only among its own addresses (or one
-// on this computer, for tests), never by default until it is live, and with it
-// Chromium's Google-only services stay off.
+// on this computer, for tests). By default releases use production and every
+// other build uses dev. Chromium's Google-only services stay off.
 TEST(SafeBrowsingProxyTest, OnlyCrescentsProxiesOrOneOnThisComputer) {
   for (const char* good : {"https://safebrowsing.crescentbrowser.com/v4",
                            "https://safebrowsing-dev.crescentbrowser.com/v4",
@@ -874,15 +874,19 @@ TEST(SafeBrowsingProxyTest, OnlyCrescentsProxiesOrOneOnThisComputer) {
     EXPECT_EQ(ParseSafeBrowsingProxy(bad), "") << bad;
   }
   base::CommandLine none(base::CommandLine::NO_PROGRAM);
+  EXPECT_STREQ(DefaultSafeBrowsingProxy(/*official_build=*/true),
+               "https://safebrowsing.crescentbrowser.com/v4");
+  EXPECT_STREQ(DefaultSafeBrowsingProxy(/*official_build=*/false),
+               "https://safebrowsing-dev.crescentbrowser.com/v4");
   EXPECT_EQ(SafeBrowsingProxyFor(none),
-            kSafeBrowsingProxyLive ? kProductionSafeBrowsingProxy : "");
+            DefaultSafeBrowsingProxy(kOfficialBuild));
   base::CommandLine dev(base::CommandLine::NO_PROGRAM);
   dev.AppendSwitchASCII(kSafeBrowsingProxySwitch, kDevelopmentSafeBrowsingProxy);
   EXPECT_EQ(SafeBrowsingProxyFor(dev), kDevelopmentSafeBrowsingProxy);
   base::CommandLine off(base::CommandLine::NO_PROGRAM);
   off.AppendSwitchASCII(kSafeBrowsingProxySwitch, "off");
   EXPECT_EQ(SafeBrowsingProxyFor(off), "");
-  // This test binary runs with neither a proxy nor a key.
+  // This test binary runs with neither a proxy (main turns it off) nor a key.
   EXPECT_FALSE(SafeBrowsingProxyConfigured());
   EXPECT_FALSE(GoogleSafeBrowsingServicesAvailable());
 }
@@ -1145,6 +1149,8 @@ std::unique_ptr<content::UnitTestTestSuite::ContentClients> CreateContentClients
 int main(int argc, char** argv) {
   base::PlatformThread::SetName("MainThread");
   content::UnitTestTestSuite suite(new ChromeUnitTestSuite(argc, argv), base::BindRepeating(CreateContentClients));
+  // The choices are tested as a build without Safe Browsing shows them.
+  base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(crescent::kSafeBrowsingProxySwitch, "off");
   base::TestIOThread io_thread(base::TestIOThread::kAutoStart);
   mojo::core::ScopedIPCSupport ipc(io_thread.task_runner(), mojo::core::ScopedIPCSupport::ShutdownPolicy::FAST);
   return base::LaunchUnitTestsSerially(argc, argv,

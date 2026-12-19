@@ -3,11 +3,11 @@
 // and the per-client limit. Nothing about a request is logged or stored besides the shared,
 // per-prefix answers.
 import { DurableObject } from 'cloudflare:workers';
+import { locationCache } from './cache.mjs';
 import { LedgerCore } from './ledger.mjs';
 import { createProxy } from './proxy.mjs';
+import { USAGE_PATH, answerUsage } from './usage.mjs';
 import { createWebRisk } from './webrisk.mjs';
-
-const CACHE_ORIGIN = 'https://safe-browsing-cache.invalid/';
 
 export class SafeBrowsingLedger extends DurableObject {
   constructor(ctx, env) {
@@ -24,34 +24,24 @@ export class SafeBrowsingLedger extends DurableObject {
 
   reserve(count) { return this.core.reserve(count); }
 
+  usage() { return this.core.usage(); }
+
   async alarm() {
     await this.ctx.storage.setAlarm(await this.core.sweep());
   }
 }
 
-function locationCache(prefix) {
-  const request = (key) => new Request(`${CACHE_ORIGIN}${prefix}/${key}`);
-  return {
-    async get(key) {
-      const response = await caches.default.match(request(key));
-      return response ? response.text() : undefined;
-    },
-    async put(key, text, seconds) {
-      if (!(seconds > 0)) return;
-      await caches.default.put(request(key), new Response(text, {
-        headers: { 'cache-control': `max-age=${Math.floor(seconds)}`, 'content-type': 'application/json' },
-      }));
-    },
-  };
-}
-
 export default {
   async fetch(request, env) {
     const ledger = env.LEDGER.get(env.LEDGER.idFromName('global'));
+    const { hostname, pathname } = new URL(request.url);
+    if (pathname === USAGE_PATH) {
+      return answerUsage(request, { key: env.USAGE_KEY, usage: () => ledger.usage() });
+    }
     const handle = createProxy({
       webRisk: createWebRisk({ apiKey: env.WEB_RISK_API_KEY }),
-      diffCache: locationCache('diff'),
-      hashCache: locationCache('hash'),
+      diffCache: locationCache(caches.default, hostname, 'diff'),
+      hashCache: locationCache(caches.default, hostname, 'hash'),
       ledger: {
         lookup: (key) => ledger.lookup(key),
         store: (key, text, until) => ledger.store(key, text, until),

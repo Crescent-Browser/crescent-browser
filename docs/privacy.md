@@ -32,18 +32,19 @@ Where Safe Browsing's lists come from decides what it does
   list updates and hash lookups (Chromium's v4 protocol) go to Crescent's
   server, which answers from Google Cloud Web Risk. The browser sends no Google
   key; Google sees only the proxy, and only 4-byte hash prefixes; the proxy
-  logs nothing and keeps only shared per-prefix answers. Standard protection
+  logs nothing and keeps only shared per-prefix answers and one number a day,
+  its billed lookups in total. Standard protection
   only: pages and download addresses are checked against the malware, phishing
   and unwanted-software lists. `GoogleSafeBrowsingServicesAvailable()` is false,
   so Enhanced protection, extended reporting, download and File System Access
   pings, password-reuse pings and the phishing classifier stay off, and
-  Settings offers Standard and None with a description of the proxy. Chosen by
-  `--crescent-safe-browsing-proxy=<prefix>` (the production or dev proxy, or
-  one on this computer for tests); builds use the production proxy by default
-  once `kSafeBrowsingProxyLive` is set, which it is not yet.
+  Settings offers Standard and None with a description of the proxy. Releases
+  use the production proxy and every other build the dev proxy;
+  `--crescent-safe-browsing-proxy=<prefix>` chooses another (either of them, or
+  one on this computer for tests) or none (`off`).
 - **A Google key at run time** (`GOOGLE_API_KEY`, development only):
   Chromium's own Safe Browsing, unchanged.
-- **Neither** (today's builds): `crescent::SafeBrowsingAvailable()` is false.
+- **Neither** (`--crescent-safe-browsing-proxy=off`, as automated runs use): `crescent::SafeBrowsingAvailable()` is false.
   `IsSafeBrowsingEnabled()` and `GetSafeBrowsingState()` report off. The Safe
   Browsing service, download protection pings, SCT auditing, the generated
   settings pref and Safety Check all see the real state. Nothing is sent to a

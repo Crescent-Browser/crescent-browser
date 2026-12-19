@@ -37,7 +37,8 @@ when a page's address matches a 4-byte prefix in the browser's local list and
 no cache has a current answer:
 
 1. the browser's own cache (Chromium, by the durations the proxy passes on);
-2. this location's cache (Cloudflare Cache API);
+2. this location's cache (Cloudflare Cache API), kept apart for dev and
+   production, which share a domain;
 3. the global ledger (`SafeBrowsingLedger`, one Durable Object).
 
 An answer is shared by every browser until Web Risk's expiry for it: the found
@@ -62,16 +63,30 @@ stopping. Web Risk's own errors are answered the same way.
   hash prefixes, as with Google's own Safe Browsing.
 - The proxy reads the client address only for the per-address limit. It logs
   nothing (`observability` is off) and stores only the shared, per-prefix
-  answers, which name no person.
+  answers, which name no person, and the number of billed calls per day.
 - The Web Risk key is a Worker secret and never appears in an answer or error.
 
 ## Deploy
 
-Not deployed yet; see [docs/plans/safe-browsing.md](../../docs/plans/safe-browsing.md).
+Two Workers, each with its own ledger, so their counts and budgets never mix:
+production (`safebrowsing.crescentbrowser.com`, what releases use) and dev
+(`safebrowsing-dev.crescentbrowser.com`, what every other build uses). Both are
+deployed; see [docs/plans/safe-browsing.md](../../docs/plans/safe-browsing.md).
+Leave out `--env dev` for production.
 
 ```sh
 npx wrangler secret put WEB_RISK_API_KEY --env dev   # a key limited to the Web Risk API
+npx wrangler secret put USAGE_KEY --env dev          # optional: 32 or more random characters
 npx wrangler deploy --env dev
+```
+
+## What it costs
+
+`GET /usage` gives the billed calls of each of the last five weeks' days to
+whoever sends the Worker's `USAGE_KEY`, and 404 to anyone else:
+
+```sh
+SAFE_BROWSING_USAGE_KEY="$(cat <key file>)" node usage.mjs dev          # or production
 ```
 
 ## Tests
