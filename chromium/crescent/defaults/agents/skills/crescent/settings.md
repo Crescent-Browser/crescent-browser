@@ -1,3 +1,4 @@
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
 # settings.toml
 
 `settings.toml` holds the settings that Settings also has. It is TOML. A key you write here applies to **every Profile** and wins over what each Profile chose; take the line out and each Profile goes back to its own choice. A key you do not write is left to each Profile, as before. A key that does not exist, or a value that is not allowed, is ignored on its own (the other keys still apply) and shows up as a warning in `crescent config check`.

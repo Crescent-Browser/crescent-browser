@@ -26,15 +26,18 @@ export const MANIFEST_NAME = 'PROVENANCE.json';
 const IGNORED_FILES = new Set(['.DS_Store']);
 
 // How each file type writes a comment. The license sits on the first line after an
-// optional `#!` line (and `<!doctype>` for HTML).
+// optional `#!` line (and `<!doctype>` for HTML). In Markdown it sits right after the YAML
+// front matter when the file opens with one: coding agents read the front matter only when
+// it is the first thing in the file.
 const SLASH = {open: '// ', close: ''};
 const HASH = {open: '# ', close: ''};
 const BLOCK = {open: '/* ', close: ' */'};
 const HTML = {open: '<!-- ', close: ' -->'};
+const MARKDOWN = {open: '<!-- ', close: ' -->'};
 const STYLES = new Map([
   ['.h', SLASH], ['.cc', SLASH], ['.mm', SLASH], ['.mojom', SLASH], ['.js', SLASH], ['.mjs', SLASH], ['.ts', SLASH], ['.jsonc', SLASH],
   ['.gn', HASH], ['.gni', HASH], ['.py', HASH], ['.toml', HASH], ['.sh', HASH],
-  ['.css', BLOCK], ['.html', HTML], ['.svg', HTML],
+  ['.css', BLOCK], ['.html', HTML], ['.svg', HTML], ['.md', MARKDOWN],
 ]);
 // A note shipped without an extension (defaults/hooks/README), written with `#` comments.
 const HASH_NAMES = new Set(['README']);
@@ -143,11 +146,22 @@ function commentBody(raw, style) {
   return {body, closed};
 }
 
+// The line after a YAML front matter that opens the file (`---` ... `---`), or 0 when there is
+// none (or it is never closed).
+function afterFrontMatter(lines) {
+  if (lines[0]?.replace(/\r$/, '') !== '---') return 0;
+  for (let at = 1; at < lines.length; at += 1) {
+    if (lines[at].replace(/\r$/, '') === '---') return at + 1;
+  }
+  return 0;
+}
+
 /** Where the license comment starts and how many lines it covers in `lines`. */
 function locateHeader(lines, style) {
   let at = 0;
   if (lines[0]?.startsWith('#!')) at = 1;
   if (style === HTML && /^<!doctype\b/i.test(lines[at] ?? '')) at += 1;
+  if (style === MARKDOWN) at = afterFrontMatter(lines);
   const first = at < lines.length ? commentBody(lines[at], style) : null;
   if (!first || !/^(Copyright\b|Derived from\b)/.test(first.body)) return {at, count: 0, text: null, closed: false};
   let count = 1;
@@ -173,8 +187,13 @@ function checkFile(root, rel, entry, fix) {
   const path = join(root, rel);
   const original = readText(path);
   const lines = original.split('\n');
+  // A license comment above a front matter hides the front matter from coding agents.
+  if (style === MARKDOWN && /^(Copyright\b|Derived from\b)/.test(commentBody(lines[0] ?? '', style)?.body ?? '') && afterFrontMatter(lines.slice(1)) > 0) {
+    if (!fix) return {code: 'misplaced-header', message: 'the license comment is above the YAML front matter, which must open the file; put the comment right after the closing ---'};
+    lines.splice(0, 1);
+  }
   const header = locateHeader(lines, style);
-  if (header.text === expected && header.count === 1) return null;
+  if (header.text === expected && header.count === 1 && lines.join('\n') === original) return null;
   if (!fix) {
     const wanted = `${style.open}${expected}${style.close}`;
     if (header.text === null) return {code: 'missing-header', message: `no license header; provenance "${entry.provenance}" requires: ${wanted}`};
