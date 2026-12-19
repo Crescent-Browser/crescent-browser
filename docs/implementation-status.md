@@ -28,13 +28,22 @@ PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for somet
 **After the second review.**
 - The login keychain is opened by its path, from the password database, and named to every read, add, change and delete. The search list, the default keychain and `HOME` are not asked.
 - The item's value is asked for only when its partition list is exactly this copy's signing identity and its access list trusts no other program. Otherwise nothing is read, so nobody is asked: the file counts as bad, Settings says so, and the next change makes a new key in a new item. Both lists are looked at again after the value.
-- Crescent's own item is changed in place. The new number goes to the item before the file is written, in one task, and a file numbered above the item's is refused. If the number cannot be kept, the file is deleted and the item dropped.
+- Crescent's own item is changed in place. The new number goes to the item before the file is written, in one task, and a file numbered above the item's is refused. If the system refuses the number, the file is deleted and the item dropped.
 - With `--use-mock-keychain` nothing is read or written: there is no fixed key any more.
 - "Started from" is the whole path of the program's file, in the prompt and in the log's `from`. A name alone is marked as the program's own.
 - The buttons are **Always allow**, **Allow all scripts until I quit**, **Allow once**, **Not now**, from left to right.
 - A request that waits for the key to be read is refused after 60 seconds, `wait: false` too.
 - Settings' text about the file is right for each state, the mock keychain included.
 - The macOS sheet was checked against Chromium's source at the pinned revision: `Widget::IsActive()` of a sheet is its window's key status, which is what the guard expects. Only a comment changed.
+
+**After the third review.**
+- A removal deletes the saved file before the key is asked for. When the system gives no answer (a locked keychain, a cancelled password, or none before quit), nothing more is asked of it, so there is no second dialog. Settings says the change is not saved yet and may be undone at the next start. Crescent saves it on the system's notice of an unlock, or when a look every 30 seconds finds the keychain unlocked. A save that fails with the keychain unlocked is not asked about again by the timer.
+- The partition list's entry must hold that one authorization. Anything else that names it is refused.
+- A trusted application is compared by its code requirement, not its path, so a copy that macOS runs from a new path (from a disk image or Downloads) keeps its item.
+- An access list that does not read is another program's item, replaced on the next change. Only a locked or gone keychain and refused or forbidden interaction count as no answer.
+- A long "Started from" keeps its beginning and end and loses the middle.
+- A request refused because the key was not read in time is logged as `not_loaded`, and Settings says it was not run.
+- With the mock keychain Settings' rows say "Until you quit".
 
 **The owner's answer to question 18** is in section 2.6 of the plan: "Allow once" lasts for one connection. A site's grant will belong to a page session, keyed by a secret the browser makes (PR 4.7).
 
@@ -53,29 +62,71 @@ PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for somet
 - `--use-mock-keychain` is handled by Crescent: every copy, the release too, keeps grants in memory only. A random key each launch would have written a file nothing could read back.
 - The number goes to the item before the file, not after. So a file newer than the item is no longer taken and the item caught up: it is refused.
 - A request refused because the key was not read in time answers `prompt: "timed_out"`, with its own message.
-- A "Started from" path is cut only past 1024 bytes, from the front, so that padding cannot push the program's own place out of sight.
-- A copy that was moved, or rebuilt without a signing team, finds that its item is not its own and starts over.
+- A "Started from" path is cut only past 1024 bytes, in the middle.
+- A copy rebuilt without a signing team finds that its item is not its own and starts over. A moved copy keeps it.
+- `SecTrustedApplicationCopyRequirement` is exported by Security.framework and declared only in Apple's private headers: Crescent declares it.
+- Settings shows "not saved yet" for the moment any sealed save takes, not only when it is stuck.
+- A removal made before the file could ever be read drops that file: what else it held is asked for again.
 - Linux has no secret-service item: the service hands its secrets to any program of the person's.
 
 **Known limits.**
 - Linux: any program the person runs can edit the grants file and allow itself.
 - macOS: a program that swaps the whole login keychain file for one whose password it knows can make an item that passes. The person's other items vanish. So can one that puts back an older keychain file together with the older grants file.
-- macOS: when the keychain is locked at the time of a change, the grants file is deleted but the item keeps the old number, so a copy of the file a program kept is accepted again until the next change.
-- macOS: the partition list of a team-signed copy (`teamid:<team>`) has not been seen on a real item. The ad-hoc form (`cdhash:<hash>`) and the access list were seen on throwaway keychains. If the team form differs, Crescent refuses its own item and nothing lasts across a restart.
+- macOS: something removed while the keychain is locked, with Crescent quit before it is unlocked, comes back if a program kept a copy of the file from before and puts it back. Crescent asks nothing more of a keychain that gave no answer. A locked throwaway keychain did accept a delete of the item without a question, so deleting it then could close this.
+- macOS: a program that swaps the item between Crescent's check and its read can make a stray Keychain password dialog naming Crescent's grants item appear. The person should deny it; what is read is not used.
+- macOS: the partition list of a team-signed copy (`teamid:<team>`) and its requirement have not been seen on a real item. The ad-hoc forms (`cdhash`) and the access list were seen on throwaway keychains. If the team forms differ, Crescent refuses its own item and nothing lasts across a restart.
 - `window.close` closes after the command has returned, so nothing about it says that a script did it. An Archive record has no actor at all yet, for any change.
 - The check that the grants file belongs to the person has no test of its own: a test cannot make another user's file, and the folder's check refuses first.
 
-**Checked.** ctest passes (61 tests). `crescent_control` and `crescent_cli` also pass under AddressSanitizer. The Python suite has the one failure it had before (`build_release_test`'s ad-hoc pipeline). `npm test` and the provenance check pass. The Keychain code was compiled against stand-ins for Chromium's headers and run against throwaway keychain files: a new item, a change in place, and items replaced or planted by another program, which were refused without their values being read. `control_grants.cc` was run the same way, against a stand-in for the Keychain.
+**Checked.** ctest passes (61 tests). `crescent_control` and `crescent_cli` also pass under AddressSanitizer. The Python suite has the one failure it had before (`build_release_test`'s ad-hoc pipeline). `npm test` and the provenance check pass. `control_grants.cc` and `control_grants_keychain_mac.cc` were compiled against stand-ins for Chromium's headers and run against a throwaway keychain file: a save, a removal while it was locked and its save on the unlock notice and on the timer, a kept copy refused, a copy of the program at another path reading its item, and a value replaced by another program refused.
 
 **Not verified.** Nothing on the Chromium side has been built here: the new files, the changes to the listener, the dispatcher, the service and Settings, patch 0013 and `control_smoke`. Crescent has never touched a real login keychain. No button has been clicked. No test covers the dialog following its visibility, or the browser finding another dialog on a window: the smoke answers both for the browser. The rule of the 500 ms is covered by ctest.
 
+**Mutations for the built smoke.** Each is one change that should make the named check of `control_smoke` fail.
+
+| Break | Check |
+| --- | --- |
+| `grants_item.cc`: no `IsOwnItem` refusal in `ReadGrantsKey` | "a replaced value: its value was not asked for, and it stays for now" |
+| `control_grants.cc`: a foreign read sets `kBad` | "a replaced value: Settings is told" |
+| `OnKeyForWriting`: a foreign item ends the save (`return GiveUp(changes_)`) | "written anew" |
+| `GiveUp`: no `DropStored` post | "a number that is not kept: the key is gone, and an old copy opens nowhere" |
+| `StartSave`: no delete before asking for the key | "locked at a write: the file is gone, and an unlock is waited for" |
+| `Save`: no delete for a removal during a save | "a removal does not wait for it" |
+| `OnKeyForWriting`: a locked read gives up (`return GiveUp(changes_)`) | "locked at a write: the file is gone, and an unlock is waited for" |
+| `Wait`: no watch registered | "locked at a write: the file is gone, and an unlock is waited for" |
+| `OnUnlockEvent`: does nothing | "locked at a write: saved once it is unlocked" |
+| `Wait`: no timer | "it looks again and again whether the keychain is unlocked" |
+| `Wait`: no `Retry()` | "waits, and looks at once whether the keychain is locked" |
+| `OnUnlocked`: no `!try_when_unlocked_` test | "and asked once" |
+| `FileNote`: no "not saved yet" | "locked at a write: Settings says so" |
+| `WriteSealed`: no `+ 1` | "the removal is numbered and written" |
+| `Load`: no `memory_only` return | "no file is read, and Settings says why" |
+| `Save`: no `memory_only` test | "and no file is written" |
+| `saves()` returns true | "Settings is told that nothing is saved" |
+| Keychain: `--use-mock-keychain` ignored | "nothing of the Keychain under the mock keychain" (macOS) |
+| Dispatcher: `load_timer` not started | "timed out" (the request waiting for the key) |
+| `NotRead` refuses with `kTimedOut` | "timed out" (the message differs) |
+| `Finish`: no `not_loaded` verdict | "logged as not read, not as asked" |
+| `ProgramOrNameOf` returns the file name alone | "what started the caller" |
+| `ConnectionClosed` without `CloseConnection` | "the connection closes and the prompt goes" |
+| No `!request.wait` block | "told at once" |
+| No `retry_.Start` for a busy window | "shown once the dialog has closed" |
+| `DropAll` without `CloseAll()` | "switching the channel off drops what lasted until quit" |
+| The ask's timer not started | "timed out: " |
+| `pending.window` not set | "in the window that is named" |
+| A file with no key kept leaves the state fine | "a file where the system keeps no key: Settings is told" |
+
+No smoke check reaches `control_grants_keychain_mac.cc`'s calls (the access list, the requirement, the statuses, the unlock notice), the dialog's 500 ms or Settings' rows: the live checks do.
+
 **Live checks.** A `.dev` copy with its own `--user-data-dir`, the switch on, and no `--use-mock-keychain` for the Keychain ones.
-- A planted keychain first in the search list, holding an item `Crescent Control Grants` for that data folder, and a grants file sealed with its key: nothing of it is read or allowed.
-- Replace the value of Crescent's item from another program (`security add-generic-password -U`), then start the copy: no question from the Keychain, nothing allowed, and Settings says why. **Always allow** then makes a new item.
+- A planted keychain first in the search list, holding an item `Crescent Control Grants` for that data folder, and a grants file sealed with its key: nothing of it is read or allowed. Put the search list back afterwards.
+- Replace the value of Crescent's item from another program (`security add-generic-password -U`), then start the copy: no question from the Keychain, nothing allowed, and Settings says why. **Always allow** then makes a new item. Record the partition list `security dump-keychain -a` shows for the item before and after the replacement.
 - The same after deleting the item and adding another program's in its place (`security add-generic-password -A`).
-- **Always allow** survives a restart on a team-signed copy, with no question from the Keychain. This is the check that the team's partition list reads as expected.
+- **Always allow** survives a restart on a team-signed copy, with no question from the Keychain. This is the check that the team's partition list and requirement read as expected.
+- The same after moving the app, and on a copy run straight from a disk image or Downloads.
 - The same on an ad-hoc copy without a rebuild; after a rebuild it is refused without a question.
-- With the login keychain locked: macOS asks for its password (note how often), a request waiting on it is refused after a minute, and the list is kept.
+- With the login keychain locked, remove a grant in Settings: macOS asks once at most, Settings says the change is not saved yet, and after unlocking the keychain the note goes without another click.
+- With the login keychain locked at start: a request waiting on it is refused after a minute, its line says it was not run, and the list is kept.
 - Ask while another dialog or a sheet is open on the window (a file picker, the quit confirmation): the prompt comes only after it closes.
 - With the target Profile's window minimized and another Profile's window on screen: the prompt goes to the minimized one, asks for attention, and its allow buttons take nothing until 500 ms after it is in view.
 - Click **Always allow** quickly after bringing the window back from behind another app: nothing happens the first half second.
