@@ -55,7 +55,8 @@ In every case but Google's own services, a download is not held for its file
 type alone (disk images, installers, scripts): only Google's download checks
 could clear such a warning, so it only said that the file could not be
 verified. On macOS the file is quarantined and Gatekeeper checks it when it is
-opened. Still held: a file whose server calls it something else (a disk image
+opened. Still held: a file type that Chromium's file type policies call
+dangerous outright (none on a Mac today), a file whose server calls it something else (a disk image
 sent as a PDF), a download over an unencrypted connection, whatever a download
 policy blocks, and, with the proxy, a download from an address on the malware
 list.
