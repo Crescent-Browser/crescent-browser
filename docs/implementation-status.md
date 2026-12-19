@@ -5,7 +5,7 @@
 PR 4.2 of [the plan](plans/v0.2/cli-and-agents.md). The running browser now listens, when `settings.toml` has `[scripts] control = true` ([manual](manual/agents.md#let-programs-talk-to-the-running-browser)). **It is off by default** until step 4's QA passes; the plan's recommendation is on for the v0.2.0 release.
 
 **What is in it.**
-- `chromium/crescent/control_service.{h,cc}`: one per data folder. It starts after the config service, follows the pref `crescent.control.enabled`, makes a new token at each start and removes its own files when it stops.
+- `chromium/crescent/control_service.{h,cc}`: one per data folder. It starts after the config service, follows the pref `crescent.control.enabled`, makes a new token at each start and removes its own files when it stops. At the browser's start, with the switch on or off, it first clears what a crash left.
 - `control_socket_posix.cc` (`ControlListener`) and `control_connection.{h,cc}`, on the IO thread: only the person's own user connects, at most 8 at once, lines and replies are limited, a line without its newline is never acted on, and five wrong tokens from one process close the listener for 30 seconds.
 - `control_dispatcher.{h,cc}`, on the UI thread: verb, arguments, Profile, capability, handler, one script-log line, then the reply.
 - `control_browser.{h,cc}`: the browser's windows and Profiles, and the start and stop calls (patch 0013).
@@ -13,18 +13,29 @@ PR 4.2 of [the plan](plans/v0.2/cli-and-agents.md). The running browser now list
 
 **Verbs.** `status`, `config reload` and `commands list` answer. Every verb that needs a prompt answers `grant_required` with `prompt: "blocked"`. Every other verb answers `unsupported` and names the PR it arrives in. The tool has a command for `status` alone; `config reload` and `commands list` can only be asked over the channel so far.
 
-**The listening socket stays in the browser.** Chromium's `UnixDomainServerSocket` keeps its descriptor to itself and does not set close-on-exec. After `BindAndListen`, the listener finds it in `/dev/fd` by the socket's path and sets the flag, and it does not listen if it finds none. Chromium's own process launchers also close descriptors they were not told to pass on. A `fork` and `exec` from another thread in the instant between the two calls would still inherit it; on macOS and Linux the tool would then be refused if that process used the socket.
+**The listening socket stays in the browser.** The listener makes, binds and accepts on its own descriptor; Chromium's `UnixDomainServerSocket` keeps its descriptor to itself and does not set close-on-exec, so only its peer check is used. No child may hold the listener. On Linux the tool could not tell if one did: `SO_PEERCRED` names the process that called `listen()`, so the tool would send its token to a child accepting on an inherited socket.
+- Linux: `socket` with `SOCK_CLOEXEC` and `accept4` with `SOCK_CLOEXEC`, so there is no instant without the flag. This branch is compiled only in CI.
+- macOS: there is no such flag for these calls, so `FD_CLOEXEC` is set by the very next call after `socket` and after `accept`. A `fork` and `exec` from another thread between the two calls would still inherit the descriptor. Chromium's own process launchers close descriptors they were not told to pass on, and the tool is refused when the process that last used the socket is not the browser.
+
+**What a crash leaves.** `endpoint.json`, `<pid>.sock` and `<pid>.json` stay, and the system may give the process id to another program later.
+- The browser clears them at its next start. When `endpoint.json` names another process and nothing that could be that browser answers on `<pid>.sock`, it goes, with the two run folder files. Those two go only when `<pid>.json` names this data folder or is not there.
+- The listener never refuses to start because of an old `endpoint.json`; publishing replaces it. Only the browser that holds the data folder (Chromium's `ProcessSingleton`) gets that far, so the file cannot belong to a running one. An earlier check that the named process was alive kept the channel off when the id had been used again. Trying to connect would add nothing: what could answer there is another data folder's browser.
+- The tool reads `<pid>.json` beside the socket before it sends the token. If it does not name the endpoint file's data folder, or is missing, the answer is `not_running`. So an old token never reaches another data folder's browser, which would count it as a wrong one. `CRESCENT_CONTROL_ENDPOINT` must therefore name the file where the browser wrote it, not a copy somewhere else.
 
 **Choices beyond the design.**
 - A connection that sends no hello within 10 seconds, or stops reading a reply for 60, is closed, so that such programs cannot hold the 8 places. One that has said hello and then waits is kept.
 - "Five wrong tokens" counts wrong tokens in a row from one process id; a right one starts over.
 - After a line over 1 MiB the reply has no `id`, because the line is never read, and the connection closes.
-- A running process named in `endpoint.json` keeps the listener from starting, even if the id was reused after a crash. It listens again after that process ends and the switch is turned or Crescent restarts.
+- The listener removes its socket's file when it goes, if it made it. A switch-off or a quit can remove the service's files before the listener has bound.
 - `config reload` answers when the files have been read. The `script:cli` change origin covers the call that starts the reload; the config service applies the files in its own task.
 
-**Not verified.** None of the Chromium code has been built: not the strict build, `control_smoke`, `chrome` or patch 0013. The Chromium files were only checked for syntax against hand-written stand-ins for the headers. Patch 0013 is written by hand and was not applied to the Chromium tree; run the exporter after it builds. Nothing was tried in a running browser, and nothing on Linux.
+**Checked in Chromium (before the review's changes).** Patch 0013 applies to the Chromium tree. `chrome` and the other targets compile in the strict build; `control_smoke` passed (160 checks) once its reply callback was made a `OnceCallback`. The config smokes, `live_script_smoke`, the 53 sync suites and `crescent_cli` build and pass.
 
-**Live checks.** A `.dev` copy with its own `--user-data-dir`, the switch on, reached by `crescent status`. Two copies at once, each reached by its own tool, and `instances` listing both. A quit removes the socket, `<pid>.json` and `endpoint.json`. Turning the switch off and on while it runs. `--profile` with an open, a closed and an unknown Profile, and with a private window in front. No child process holds the socket (`lsof`). A Linux build.
+**Not verified.** The changes made after the review have not been built in Chromium, so neither the new listener nor the new cases of `control_smoke` have run. Their Chromium files were only checked for syntax against hand-written stand-ins for the headers. Run the exporter for patch 0013. Nothing was tried in a running browser, and nothing on Linux.
+
+**Tests for the review's changes.** `crescent_control` covers the clearing after a crash, the listener starting beside an old `endpoint.json`, and the tool's `<pid>.json` check; `crescent_cli` shows that nothing is sent to another data folder's browser. `control_smoke` has new cases for both, for a listener that expects another user id, for the two timeouts (with shorter waits that only the test sets), for close-on-exec on accepted connections and for a socket bound after the files were removed.
+
+**Live checks.** A `.dev` copy with its own `--user-data-dir`, the switch on, reached by `crescent status`. Kill it (`kill -9`), start it with the switch off: `endpoint.json` and the run folder's two files are gone. Two copies at once, each reached by its own tool, and `instances` listing both. A quit removes the socket, `<pid>.json` and `endpoint.json`. Turning the switch off and on while it runs. `--profile` with an open, a closed and an unknown Profile, and with a private window in front. No child process holds the socket (`lsof`). A Linux build.
 
 **For PR 4.3 (grants and prompts), from the listener.**
 - `control::CheckCapability` (`server.h`) refuses every prompted capability. The grant table and the prompt go in there and in `ControlDispatcher`.
