@@ -1,3 +1,4 @@
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
 # hooks/
 
 A hook is a program of the person's own in the `hooks/` folder, which Crescent runs when something happens. Crescent ships none and never copies, changes or resets them. **A hook is code that runs later, on its own: show the person the whole script, and say when it runs, before you write it.**

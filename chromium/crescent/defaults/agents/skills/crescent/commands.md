@@ -1,3 +1,4 @@
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
 # commands.jsonc
 
 `commands.jsonc` adds your own entries to the command bar. It is JSON with two extras: `//` and `/* */` comments, and a comma after the last item. It is one `{ }` object with one list, `"commands"`.

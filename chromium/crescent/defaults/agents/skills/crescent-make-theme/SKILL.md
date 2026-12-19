@@ -2,6 +2,7 @@
 name: crescent-make-theme
 description: "Make a theme for the person's installed Crescent Browser: a folder with a crescent.toml, or an Omarchy-style colors.toml palette, in the themes folder of the config folder. Use it to turn a description, a mood, a brand colour or an existing Omarchy theme into a readable Crescent theme, then check it. Triggers: make a Crescent theme, new Crescent theme, recolor Crescent, dark blue Crescent theme, Crescent colour scheme, use my Omarchy theme in Crescent, change the sidebar colours."
 ---
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
 
 # Make a Crescent theme
 

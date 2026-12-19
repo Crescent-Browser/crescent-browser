@@ -1,3 +1,4 @@
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
 # menus.toml
 
 `menus.toml` changes how Crescent's commands read in the command bar (Cmd+T) and in Settings > Shortcuts. It renames a command, hides it, or makes groups of your own with the commands the person picks. It is TOML, and every table is called `menu.<id>`. The id is the table's path, written without quotes: `[menu.work.ci]` is the id `work.ci`.

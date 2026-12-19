@@ -1,3 +1,4 @@
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
 # links.toml
 
 `links.toml` holds link rules: a link that comes from another app (a chat, a mail, a terminal) opens as a tab in the Space you choose, instead of in Little Crescent. It is TOML, and each rule is one `[[route]]` table.
