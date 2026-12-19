@@ -52,12 +52,21 @@ PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for somet
 - A removal made while the unread file is being read is not undone by what the read gives.
 - A removal made before the file was ever read says, in Settings and in the manual, that the whole saved list went with it.
 
+**After the fifth review.**
+- An unlock that starts a save tells Settings, so the waiting note goes when the save starts.
+- When an unread list went with a removal, the note also says that a quit before the save loses what was allowed since.
+- The manual and the plan say that a refusal made while the keychain was unlocked is tried again after a later lock and unlock, and that a notice delivered only after a failed save can cost one more try.
+- One unlock watch at a time is checked (`DCHECK`).
+
 **The owner's answer to question 18** is in section 2.6 of the plan: "Allow once" lasts for one connection. A site's grant will belong to a page session, keyed by a secret the browser makes (PR 4.7).
 
 **Departures and choices.**
 - A `never` id answers `never_allowed`. The plan had `command_not_runnable`; section 3.4 is changed.
 - Nobody is asked to allow a verb that has no handler yet: `tabs close` answers `unsupported`, where 4.2 answered `grant_required`.
 - "Stop this script" and `crescent log` (plan, section 2.7) are not built.
+- `Wait` does not look at the keychain at once: the failing task's report takes the place of that look.
+- A refusal's note turns into "unlock your login keychain" when a later look finds the keychain locked.
+- The note that the unread list went stays until quit, also after the save.
 - After "Not now", a request in the ten minutes answers `grant_required` with `prompt: "denied"`. With no window to ask in it answers `blocked`.
 - Closing the dialog, or the window it is on, counts as "Not now".
 - The ten-minute rest after "Not now" survives turning the channel off: the switch is a line in a file that a script can edit.
@@ -88,7 +97,9 @@ PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for somet
 
 Before the changes of the fourth review, the Chromium build passed and `control_smoke` gave 725 checks with no failure. Of the 29 mutations listed then, 27 failed their named check, one failed other checks and one did not compile; the table below has both put right.
 
-**Not verified.** The changes after the fourth review have not been built in Chromium: the save that waits, the unlock callback and the new cases of `control_smoke`. The rows of the table below for them have not been run. Not run live: a keychain that is locked when the browser starts, and a team-signed copy. No test covers the dialog following its visibility, or the browser finding another dialog on a window: the smoke answers both for the browser. The rule of the 500 ms is covered by ctest.
+After the changes of the fourth review, the Chromium build passed, `control_smoke` gave 805 checks with no failure, and 35 rows of the table below failed their named check (rows for a locked read giving up, no watch, `OnUnlockEvent` doing nothing and no "not saved yet" are run with the fifth review's build).
+
+**Not verified.** No smoke check sees the waiting note go when an unlock starts a save; the live check of a removal that waits for an unlock does. Not run live: a keychain that is locked when the browser starts, and a team-signed copy. No test covers the dialog following its visibility, or the browser finding another dialog on a window: the smoke answers both for the browser. The rule of the 500 ms is covered by ctest.
 
 **Mutations for the built smoke.** Each is one change that should make the named check of `control_smoke` fail.
 

@@ -14,6 +14,7 @@
 
 #include "base/apple/foundation_util.h"
 #include "base/apple/scoped_cftyperef.h"
+#include "base/check.h"
 #include "base/command_line.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
@@ -247,6 +248,8 @@ base::ScopedClosureRunner WatchKeychainUnlock(const std::string& keychain_path, 
   base::apple::ScopedCFTypeRef<SecKeychainRef> keychain;
   if (!registered || SecKeychainOpen(keychain_path.c_str(), keychain.InitializeInto()) != errSecSuccess) return base::ScopedClosureRunner();
   // The system's own spelling of the path, which its notices carry.
+  // One watch at a time: the service is one a process.
+  DCHECK(UnlockClosure().is_null());
   WatchedKeychain() = PathOf(keychain.get());
   UnlockClosure() = std::move(unlocked);
   return base::ScopedClosureRunner(base::BindOnce([] { UnlockClosure().Reset(); }));

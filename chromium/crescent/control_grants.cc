@@ -403,11 +403,13 @@ void ControlGrants::OnUnlocked(bool unlocked) {
   if (!try_when_unlocked_) return;
   try_when_unlocked_ = false;
   StartSave();
+  Changed();  // the waiting note goes with the save it starts
 }
 
 void ControlGrants::OnUnlockEvent() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  // An unlock during a save is that save's: if it fails anyway, a second try would follow the refusal at once.
+  // An unlock during a save is usually that save's: if it fails anyway, a second try would follow the refusal at once. A notice that arrives only after
+  // such a save has failed still costs one more try (docs: Known limits).
   if (saving_) return;
   try_when_unlocked_ = true;
   Retry();
@@ -430,6 +432,7 @@ std::string ControlGrants::FileNote() const {
     note += " ";
     if (dropped_unread_) {
       note += kDroppedUnread;
+      note += " If you quit before it is saved, what you allowed since is lost too.";
     } else if (removal_ > saved_) {
       note += "What you removed stays removed. If you quit before it is saved, everything you had always allowed is lost and has to be allowed again.";
     } else {
