@@ -95,6 +95,8 @@ std::string SerializeInstance(const Instance& instance);
 
 // Whether a process of this user has this id.
 bool ProcessAlive(long pid);
+// Whether two full paths name one folder: written the same, or the same folder on the disk (through a link, or spelled another way).
+bool SameFolder(const std::string& a, const std::string& b);
 // A connected, non-blocking descriptor for the Unix socket at `path`, or -1 with the errno in *error. The caller closes it.
 int ConnectUnix(const std::string& path, int* error);
 // Whether something accepts a connection there: false when it refuses or is not there. Nothing is sent.
@@ -156,7 +158,8 @@ struct EndpointResult {
 };
 // Reads an endpoint file with every check: its folder, itself, the process it names and the socket. The socket must be called <that pid>.sock, in a folder that
 // OpenPrivateFolder accepts (no "." or ".." in its path), and pass CheckSocket there. It need not be in this environment's run folder, which only
-// ListInstances looks in. It does not connect.
+// ListInstances looks in. Beside the socket, <that pid>.json must name the data folder the endpoint file is in (the folder above its own): else the process id
+// has gone to another data folder's browser since the file was written, and the answer is kNotRunning. It does not connect.
 EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid);
 
 }  // namespace crescent::control

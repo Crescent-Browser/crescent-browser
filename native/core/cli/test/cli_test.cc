@@ -3282,6 +3282,7 @@ void ControlStatus() {
     PrivateFolder(other);
     Launch moved = launch;
     moved.socket = other + "/" + std::to_string(launch.pid) + ".sock";
+    Private(other + "/" + std::to_string(launch.pid) + ".json", control::SerializeInstance({launch.pid, data, "com.crescentbrowser.macos.dev", "dev"}));
     FakeBrowser browser(moved.socket, Answering({kStatusReply}));
     Private(data + "/Crescent Control/endpoint.json", EndpointText(moved));
     Result away = RunControl(root.path, json);
@@ -3297,6 +3298,22 @@ void ControlStatus() {
     Check(browser.Stop().size() == 2, "only the first call sent its hello and request");
     chmod(other.c_str(), 0700);
     Private(data + "/Crescent Control/endpoint.json", EndpointText(launch));
+  }
+
+  // The process id of a browser that crashed went to the browser of another data folder: the old token is not sent to it, which would count it as a wrong one.
+  {
+    const std::string instance = launch.run + "/" + std::to_string(launch.pid) + ".json";
+    FakeBrowser browser(launch.socket, Answering({kStatusReply}));
+    PrivateFolder(root.path + "/another-data");
+    Private(instance, control::SerializeInstance({launch.pid, root.path + "/another-data", "com.crescentbrowser.macos.dev", "dev"}));
+    Result theirs = RunControl(root.path, json);
+    CheckCode(theirs.code, 3, "another data folder's browser has the process id: " + theirs.out);
+    CheckHas(theirs.out, R"("code":"not_running")", "not_running");
+    // What it did find is listed: the other browser.
+    CheckHas(theirs.out, "another-data", "and the one that does run is named");
+    Check(browser.Served(1), "only `instances` looked at its socket");
+    Check(browser.Stop().empty(), "and nothing was sent to it");
+    Private(instance, control::SerializeInstance({launch.pid, data, "com.crescentbrowser.macos.dev", "dev"}));
   }
 
   // Versions.

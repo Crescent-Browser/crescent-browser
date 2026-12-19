@@ -82,18 +82,6 @@ bool PrepareControlFiles(const ControlPaths& paths, unsigned long uid, std::stri
     *why = "the socket's path " + fs::ShownName(paths.SocketPath()) + " is too long for a Unix socket";
     return false;
   }
-  fs::Folder folder;
-  std::string refused;
-  if (OpenPrivateFolder(paths.ControlFolder(), uid, &folder, &refused) != Safety::kSafe) {
-    *why = "the folder " + fs::ShownName(paths.ControlFolder()) + " is not used: " + refused;
-    return false;
-  }
-  // Chromium lets one browser use a data folder, so a live process here is one that check did not stop. Its file is not taken from it.
-  const std::optional<Endpoint> left = ReadOwnEndpoint(folder);
-  if (left && left->pid != paths.pid && ProcessAlive(left->pid)) {
-    *why = "process " + std::to_string(left->pid) + " is running and " + fs::ShownName(paths.EndpointPath()) + " is its own";
-    return false;
-  }
   RemoveFrom(paths.run_dir, std::to_string(paths.pid) + ".sock", uid);
   RemoveFrom(paths.run_dir, std::to_string(paths.pid) + ".json", uid);
   return true;
@@ -117,6 +105,37 @@ void RemoveControlFiles(const ControlPaths& paths, unsigned long uid, const std:
   if (OpenPrivateFolder(paths.ControlFolder(), uid, &folder, &why) != Safety::kSafe) return;
   const std::optional<Endpoint> there = ReadOwnEndpoint(folder);
   if (there && there->pid == paths.pid && (token.empty() || there->token == token)) folder.Unlink(kEndpointFileName);
+}
+
+void RemoveStaleControlFiles(const ControlPaths& paths, unsigned long uid) {
+  fs::Folder control;
+  std::string why;
+  if (OpenPrivateFolder(paths.ControlFolder(), uid, &control, &why) != Safety::kSafe) return;
+  const std::optional<Endpoint> left = ReadOwnEndpoint(control);
+  if (!left || left->pid == paths.pid) return;
+  const std::string name = std::to_string(left->pid);
+  // Whose <pid>.json is: a browser that did not finish starting has none.
+  fs::Folder run;
+  bool ours_to_remove = false;
+  bool anothers = false;
+  if (OpenPrivateFolder(paths.run_dir, uid, &run, &why) == Safety::kSafe) {
+    std::string text;
+    const Safety safety = ReadPrivateFile(run, name + ".json", uid, kMaxEndpointFile, &text, &why);
+    if (safety == Safety::kAbsent) {
+      ours_to_remove = true;
+    } else if (safety == Safety::kSafe) {
+      if (const std::optional<Instance> instance = ParseInstance(text, &why)) {
+        ours_to_remove = SameFolder(instance->user_data_dir, paths.user_data_dir);
+        anothers = !ours_to_remove;
+      }
+    }
+  }
+  if (!anothers && SocketAccepts(fs::Join(paths.run_dir, name + ".sock"))) return;  // something answers there
+  if (ours_to_remove) {
+    run.Unlink(name + ".sock");
+    run.Unlink(name + ".json");
+  }
+  control.Unlink(kEndpointFileName);
 }
 
 ScriptLogFile::ScriptLogFile(std::string folder, unsigned long uid, size_t max_bytes) : folder_(std::move(folder)), uid_(uid), max_bytes_(max_bytes) {}

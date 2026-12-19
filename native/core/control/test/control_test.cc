@@ -760,6 +760,12 @@ void EndpointFiles() {
   const int listener = Listen(socket_path);
   Check(listener >= 0, "listening at " + socket_path);
   const std::string path = control + "/endpoint.json";
+  // What a browser writes beside its socket.
+  const auto beside = [](const std::string& folder, long pid, const std::string& data) {
+    Write(folder + "/" + std::to_string(pid) + ".json", SerializeInstance({pid, data, "com.crescentbrowser.macos.dev", "dev"}));
+  };
+  const std::string instance_path = run + "/" + std::to_string(getpid()) + ".json";
+  beside(run, getpid(), root.path + "/data");
 
   Endpoint endpoint;
   endpoint.pid = getpid();
@@ -829,6 +835,7 @@ void EndpointFiles() {
   const std::string other_folder = root.path + "/other";
   MakeFolder(other_folder);
   const std::string other_socket = other_folder + "/" + name;
+  beside(other_folder, getpid(), root.path + "/data");
   const int other_listener = Listen(other_socket);
   Check(other_listener >= 0, "listening at " + other_socket);
   const auto naming = [&](const std::string& socket) {
@@ -872,6 +879,7 @@ void EndpointFiles() {
     const std::string decoy = root.path + "/decoy";
     MakeFolder(decoy);
     Write(decoy + "/" + name, "not a socket");
+    beside(decoy, getpid(), root.path + "/data");
     bool swapped = false;
     const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string& at) {
       if (op == "fstat" && at == other_folder && !swapped) {
@@ -897,6 +905,41 @@ void EndpointFiles() {
   Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "not a socket"), "a file where the socket should be");
   unlink(socket_path.c_str());
   rename((socket_path + ".away").c_str(), socket_path.c_str());
+
+  // A process id that went to another data folder's browser after a crash: its socket has the name the old file gives, and what it says about itself beside the
+  // socket is what tells them apart. The answer is "not running", so the tool sends nothing.
+  {
+    const auto with_beside = [&](const std::string& what) {
+      const EndpointResult result = read();
+      Check(result.outcome == EndpointOutcome::kNotRunning && result.endpoint.token.empty(), what + ": " + result.why);
+    };
+    beside(run, getpid(), root.path + "/another-data");
+    with_beside("<pid>.json names another data folder that is not there");
+    MakeFolder(root.path + "/another-data");
+    with_beside("<pid>.json names another data folder");
+    Write(instance_path, SerializeInstance({getpid() + 1, root.path + "/data", "", ""}));
+    with_beside("<pid>.json names another process");
+    Write(instance_path, SerializeInstance({getpid(), "data", "", ""}));
+    with_beside("<pid>.json names a folder that is no full path");
+    unlink(instance_path.c_str());
+    with_beside("no <pid>.json");
+    // One folder, however it is written.
+    Check(symlink((root.path + "/data").c_str(), (root.path + "/data-link").c_str()) == 0, "linked");
+    beside(run, getpid(), root.path + "/data-link");
+    Check(read().outcome == EndpointOutcome::kFound, "<pid>.json names the data folder through a link: " + read().why);
+    beside(run, getpid(), root.path + "/data/");
+    Check(read().outcome == EndpointOutcome::kFound, "and with a slash at its end: " + read().why);
+    Check(SameFolder("/no/such", "/no/such") && !SameFolder("/no/such", "/no/such-other") && !SameFolder("data", "data") &&
+              SameFolder(root.path + "/data", root.path + "/data-link"),
+          "one folder or two");
+    beside(run, getpid(), root.path + "/data");
+    chmod(instance_path.c_str(), 0644);
+    Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "0600"), "a <pid>.json others can read: " + read().why);
+    chmod(instance_path.c_str(), 0600);
+    Write(instance_path, "not json");
+    Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "cannot be read"), "a <pid>.json that cannot be read: " + read().why);
+    beside(run, getpid(), root.path + "/data");
+  }
 
   // The files are read from the folder that was checked: one swapped into its place after the check changes nothing.
   {
@@ -1503,12 +1546,13 @@ void ServerFiles() {
   RemoveControlFiles(paths, me, "");
   Check(!Exists(paths.EndpointPath()), "without a token the pid is enough");
 
+  // A process id that was used again, as after a restart of the computer: the old file names a process that is there and listens nowhere.
   const long parent = getppid();
   endpoint_of(parent);
-  Check(!PrepareControlFiles(paths, me, &why) && Has(why, std::to_string(parent)), "a live process's endpoint.json stops the listener: " + why);
-  Check(Has(ReadFile(paths.EndpointPath()), "\"pid\":" + std::to_string(parent)), "and is left as it was");
+  Check(PrepareControlFiles(paths, me, &why), "a live process's endpoint.json is no obstacle either: " + why);
   RemoveControlFiles(paths, me, "the-token");
-  Check(Exists(paths.EndpointPath()), "and is never removed");
+  Check(Exists(paths.EndpointPath()), "it is not this process's to remove");
+  Check(PublishControlFiles(paths, instance, endpoint, &why) && Has(ReadFile(paths.EndpointPath()), "\"pid\":" + std::to_string(paths.pid) + ","), "and is replaced");
   Write(paths.EndpointPath(), "garbage");
   Check(PrepareControlFiles(paths, me, &why), "a file that names nobody is no obstacle: " + why);
 
@@ -1516,6 +1560,100 @@ void ServerFiles() {
   Write(paths.SocketPath(), "stale");
   Write(paths.InstancePath(), "stale");
   Check(PrepareControlFiles(paths, me, &why) && !Exists(paths.SocketPath()) && !Exists(paths.InstancePath()), "stale files of this id go: " + why);
+}
+
+// What a browser that did not quit cleanly left behind, looked at by the next one of the same data folder.
+void StaleFiles() {
+  g_section = "stale files";
+  Folder root;
+  const unsigned long me = geteuid();
+  const std::string data = root.path + "/data";
+  const std::string other_data = root.path + "/other-data";
+  MakeFolder(data);
+  MakeFolder(other_data);
+  ControlPaths paths;
+  paths.run_dir = root.path + "/run";
+  paths.user_data_dir = data;
+  paths.pid = getpid();
+
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.run_dir) && !Exists(paths.ControlFolder()), "nothing there: nothing is made");
+  MakeFolder(paths.run_dir);
+  MakeFolder(paths.ControlFolder());
+
+  const long dead = DeadPid();
+  const long parent = getppid();  // there, and listening nowhere
+  const auto socket_of = [&paths](long pid) { return paths.run_dir + "/" + std::to_string(pid) + ".sock"; };
+  const auto json_of = [&paths](long pid) { return paths.run_dir + "/" + std::to_string(pid) + ".json"; };
+  // endpoint.json of `pid`, its socket that nothing listens on, and <pid>.json naming `owner` (none when empty).
+  const auto left = [&](long pid, const std::string& owner) {
+    Write(paths.EndpointPath(), SerializeEndpoint({1, pid, socket_of(pid), "old", {1, 1}, "0.1.0", "2026-01-01T00:00:00Z"}));
+    const int fd = Listen(socket_of(pid));
+    Check(fd >= 0, "a socket was made");
+    close(fd);
+    unlink(json_of(pid).c_str());
+    if (!owner.empty()) Write(json_of(pid), SerializeInstance({pid, owner, "", "dev"}));
+  };
+  const auto all_gone = [&](long pid) { return !Exists(paths.EndpointPath()) && !Exists(socket_of(pid)) && !Exists(json_of(pid)); };
+
+  left(dead, data);
+  RemoveStaleControlFiles(paths, me);
+  Check(all_gone(dead), "a dead process's three files go");
+  left(parent, data);
+  RemoveStaleControlFiles(paths, me);
+  Check(all_gone(parent), "and those of a live one that listens nowhere");
+  left(dead, "");
+  RemoveStaleControlFiles(paths, me);
+  Check(all_gone(dead), "without <pid>.json too");
+  Check(symlink(data.c_str(), (root.path + "/data-link").c_str()) == 0, "linked");
+  left(dead, root.path + "/data-link");
+  RemoveStaleControlFiles(paths, me);
+  Check(all_gone(dead), "<pid>.json naming this data folder through a link");
+
+  // Another data folder's files stay, listening or not; this one's endpoint.json goes.
+  left(dead, other_data);
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && Exists(socket_of(dead)) && Exists(json_of(dead)), "another data folder's socket and <pid>.json stay");
+  left(parent, other_data);
+  int listener = Listen(socket_of(parent));
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && Exists(json_of(parent)) && SocketAccepts(socket_of(parent)), "another browser that has the id now is left alone");
+  close(listener);
+
+  // Something answers, and it is not another data folder's: all of it stays.
+  for (const std::string& owner : {data, std::string()}) {
+    left(parent, owner);
+    listener = Listen(socket_of(parent));
+    RemoveStaleControlFiles(paths, me);
+    Check(Exists(paths.EndpointPath()) && SocketAccepts(socket_of(parent)) && Exists(json_of(parent)) == !owner.empty(), "a socket that answers: " + owner);
+    close(listener);
+  }
+
+  // What cannot be told to be this folder's stays.
+  left(dead, data);
+  chmod(json_of(dead).c_str(), 0644);
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && Exists(socket_of(dead)) && Exists(json_of(dead)), "a <pid>.json that is not safe keeps the run folder's files");
+  left(dead, data);
+  Write(json_of(dead), "garbage");
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && Exists(socket_of(dead)) && Exists(json_of(dead)), "and one that cannot be read");
+  left(dead, data);
+  chmod(paths.run_dir.c_str(), 0755);
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && Exists(socket_of(dead)) && Exists(json_of(dead)), "nothing is removed from a run folder others can use");
+  chmod(paths.run_dir.c_str(), 0700);
+  left(dead, data);
+  RemoveStaleControlFiles(paths, me + 1);
+  Check(Exists(paths.EndpointPath()) && Exists(socket_of(dead)), "nor from another user's folders");
+
+  // This process's own, and a file that names nobody, are not this call's.
+  left(paths.pid, data);
+  RemoveStaleControlFiles(paths, me);
+  Check(Exists(paths.EndpointPath()) && Exists(socket_of(paths.pid)) && Exists(json_of(paths.pid)), "this process's own stay");
+  Write(paths.EndpointPath(), "garbage");
+  RemoveStaleControlFiles(paths, me);
+  Check(Exists(paths.EndpointPath()), "a file that names no process stays");
 }
 
 void ScriptLog() {
@@ -1630,6 +1768,7 @@ int main(int argc, char** argv) {
   Dispatch();
   Answers();
   ServerFiles();
+  StaleFiles();
   ScriptLog();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

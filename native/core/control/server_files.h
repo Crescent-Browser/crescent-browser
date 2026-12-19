@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The files the running browser keeps for the control channel (docs/plans/v0.2/cli-and-agents.md, sections 2.2, 2.3 and 2.7), written so that the tool's checks
-// (run_dir.h) accept them: the two private folders, endpoint.json and <pid>.json, what is removed at quit, and the script log with its rotation. Their formats
-// are run_dir.h's and script_log.h's; nothing here writes a format of its own.
+// (run_dir.h) accept them: the two private folders, endpoint.json and <pid>.json, what is removed at quit and after a crash, and the script log with its
+// rotation. Their formats are run_dir.h's and script_log.h's; nothing here writes a format of its own.
 //
 // Every call blocks on the disk: the browser makes them on a background sequence, never on its UI or IO thread. POSIX only. Nothing here throws.
 #pragma once
@@ -36,13 +36,20 @@ struct ControlPaths {
   std::string EndpointPath() const;   // <data folder>/Crescent Control/endpoint.json
 };
 
-// Before the socket is made: both folders are there and private, the socket's path fits a Unix socket, no live process's endpoint.json is in the way, and
-// nothing is left under this process's own names. False with why, and then no listener starts.
+// Before the socket is made: both folders are there and private, the socket's path fits a Unix socket, and nothing is left under this process's own names. False
+// with why, and then no listener starts. An endpoint.json that is already there is never a reason: Chromium lets one browser use a data folder, and only that
+// browser calls this, so the file is an earlier one's and PublishControlFiles replaces it.
 bool PrepareControlFiles(const ControlPaths& paths, unsigned long uid, std::string* why);
 // After the socket listens: <pid>.json, then endpoint.json.
 bool PublishControlFiles(const ControlPaths& paths, const Instance& instance, const Endpoint& endpoint, std::string* why);
 // Removes this process's socket and <pid>.json, and endpoint.json when it is this process's: its pid and, unless `token` is empty, that token.
 void RemoveControlFiles(const ControlPaths& paths, unsigned long uid, const std::string& token);
+
+// Once at the browser's start, whether or not it is going to listen: what an earlier browser of this data folder left when it did not quit cleanly. When
+// endpoint.json names another process than this one and nothing that could be that browser answers at <run dir>/<pid>.sock, it goes, with <pid>.sock and
+// <pid>.json. Those two go only when <pid>.json names this data folder or is not there. When it names another one, that browser has the id now: only
+// endpoint.json goes, whether or not the socket answers.
+void RemoveStaleControlFiles(const ControlPaths& paths, unsigned long uid);
 
 // ---- The script log ----
 
