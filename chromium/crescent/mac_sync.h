@@ -232,6 +232,9 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void CutLinkShort();
   void OnLinkTaskDone(uint64_t round, bool made);
   void MakeProfileFor(const std::string& remote, const std::u16string& name, base::WeakPtr<BrowserWindowInterface> window);
+  void OnFolderForNew(std::string remote, std::u16string name, base::WeakPtr<BrowserWindowInterface> window, base::FilePath path);
+  void CreateInFolder(const base::FilePath& path, const std::u16string& name, base::OnceCallback<void(Profile*)> done);
+  void NotMade(const std::string& remote);
   // The whole library on every Mac (mac_sync_policy.h): one step of it, when there is one to make and nothing else is under way.
   struct LibraryWork {
     std::vector<std::string> bring, sync, window;  // Profiles of the library to make here; folders to put in the library; folders to make a never-shown window for
@@ -239,7 +242,11 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   };
   LibraryWork LibraryWorkNow();
   void KeepLibraryWhole();
-  void OnLibraryLook(uint64_t pairing, std::map<std::string, std::string> ids, std::set<std::string> opened);
+  struct LibraryLook {                        // what the folders' own files say
+    std::map<std::string, std::string> holds;  // a Profile of the library -> the folder that has its id, or was made for it
+    std::set<std::string> opened;              // folders that had a window before
+  };
+  void OnLibraryLook(uint64_t pairing, LibraryLook look);
   bool PrepareLibraryWindow(Profile* profile);
   void LoadForLibrary(const std::string& folder, base::OnceCallback<void(Profile*)> then);
   void LibraryStepDone(const std::string& key, bool ok);
@@ -389,9 +396,11 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::map<std::string, int64_t> refused_until_;          // Hub Profile id -> when it is sent again: a Profile whose send was refused rests, the others go on
   std::map<std::string, std::string> refused_name_;       // and what it is called, for Settings
   std::vector<std::string> pending_remotes_;  // Hub Profiles a local Profile was made for that is not linked yet
+  bool library_decided_ = false;          // what this Mac keeps to itself was decided (or read) for this pairing
   bool library_working_ = false;          // a step of KeepLibraryWhole is under way,
   int64_t library_began_ms_ = 0;          // since
   std::map<std::string, std::pair<int, int64_t>> library_rests_;  // what a step failed for (a folder, or a Profile of the library): how often, and when it is tried again
+  std::set<std::string> library_seen_;    // folders a look has seen
   std::set<std::string> library_opened_;  // folders that had a window before (saved tabs on disk)
   std::set<std::string> kept_folders_;    // the replica's kept-apart list, as the last round read it
   std::set<std::string> own_window_remotes_;  // AddHubProfile(own_window): opened in a window of their own once made

@@ -26,6 +26,8 @@
 #include "base/no_destructor.h"
 #include "base/task/single_thread_task_runner.h"
 #include "crescent/memory_relief.h"
+#include "crescent/profile_restoring.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/task/thread_pool.h"
@@ -1771,6 +1773,37 @@ BrowserWindowInterface* CreateNeverShownWindow(Profile* profile) {
   chrome::AddTabAt(browser, GURL(chrome::kChromeUINewTabURL), /*index=*/-1, /*foreground=*/true);
   MarkHidden(browser, true);  // a restart restores it hidden, as after a Space switch
   return browser;
+}
+
+bool HadAWindowOnDisk(const base::FilePath& path) {
+  for (const char* folder : {"Sessions", "Sessions_Encrypted"}) {
+    if (!base::FileEnumerator(path.AppendASCII(folder), /*recursive=*/false, base::FileEnumerator::FILES, FILE_PATH_LITERAL("Session_*")).Next().empty()) return true;
+  }
+  return false;
+}
+
+void GiveNeverShownWindow(const base::FilePath& path, base::OnceCallback<void(NeverShown)> done) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE}, base::BindOnce(&HadAWindowOnDisk, path),
+      base::BindOnce(
+          [](base::FilePath path, base::OnceCallback<void(NeverShown)> done, bool had) {
+            auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+            if (had || !manager) {
+              std::move(done).Run(had ? NeverShown::kNotNeeded : NeverShown::kFailed);
+              return;
+            }
+            manager->LoadProfileByPath(path, /*incognito=*/false, base::BindOnce([](base::OnceCallback<void(NeverShown)> done, Profile* profile) {
+              bool has = false;
+              if (profile) {
+                ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+                  has = window->GetProfile() == profile && window->GetType() == BrowserWindowInterface::TYPE_NORMAL && !window->IsDeleteScheduled();
+                  return !has;
+                });
+              }
+              std::move(done).Run(has ? NeverShown::kNotNeeded : profile && !ProfileIsRestoring(profile) && CreateNeverShownWindow(profile) ? NeverShown::kMade : NeverShown::kFailed);
+            }, std::move(done)));
+          },
+          path, std::move(done)));
 }
 
 void RevealPreparedWindow(BrowserWindowInterface* window) {

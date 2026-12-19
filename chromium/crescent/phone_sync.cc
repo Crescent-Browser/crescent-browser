@@ -64,7 +64,9 @@
 #include "crescent/desktop_sync_join.h"
 #include "crescent/hub_move.h"
 #include "crescent/join_prompt.h"
+#include "chrome/browser/ui/profiles/profile_picker.h"
 #include "crescent/keychain_retry.h"
+#include "crescent/profile_handoff.h"
 #else
 #include "chrome/browser/ui/simple_message_box.h"
 #endif
@@ -915,6 +917,7 @@ void PhoneSync::PublishTick() {
   }
   std::map<std::string, std::string> seen;
   const std::set<std::string> excluded = ExcludedFolders();
+  PrepareLibraryWindow(excluded);
   crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(&seen, &node_ids_, nullptr, &excluded);
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot, &open_tab_saved_);  // (a look counts a row's saved title and page in its size, as the plan does)
   NoteProfilesSeen(seen);
@@ -943,6 +946,30 @@ void PhoneSync::PublishTick() {
     return;
   }
   PostSend(std::move(snapshot), base::BindOnce(&PhoneSync::OnPublished, weak_factory_.GetWeakPtr()));
+}
+
+void PhoneSync::PrepareLibraryWindow([[maybe_unused]] const std::set<std::string>& excluded) {
+#if BUILDFLAG(IS_MAC)
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager || window_step_ || base::TimeTicks::Now() < window_retry_at_ || ProfilePicker::IsFirstRunOpen() || BrowserIsQuitting()) return;
+  for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+    const base::FilePath path = entry->GetPath();
+    const std::string folder = path.BaseName().AsUTF8Unsafe();
+    // (An import's unfinished Profile is omitted and ephemeral. An organization's Profile is read only once the person opens it.)
+    if (window_settled_.contains(folder) || excluded.contains(folder) || entry->IsOmitted() || entry->IsEphemeral() || IsProfileDirectoryMarkedForDeletion(path) ||
+        entry->UserAcceptedAccountManagement() || entry->GetIsManaged() == signin::Tribool::kTrue) continue;
+    if (window_seen_.insert(folder).second) continue;  // (one that was just made may be about to get its window: at the next look)
+    window_step_ = true;
+    crescent::GiveNeverShownWindow(path, base::BindOnce([](base::WeakPtr<PhoneSync> self, std::string folder, crescent::NeverShown result) {
+      if (!self) return;
+      self->window_step_ = false;
+      if (result == crescent::NeverShown::kFailed) self->window_retry_at_ = base::TimeTicks::Now() + base::Seconds(30);
+      else self->window_settled_.insert(folder);
+      if (result == crescent::NeverShown::kMade) self->Qa(base::DictValue().Set("event", "library-window").Set("folder", folder));
+    }, weak_factory_.GetWeakPtr(), folder));
+    return;
+  }
+#endif
 }
 
 // A look with no Profile covered sends nothing of the browser's state, and the two things that are known anyway used to go with it: the person closed the last window of a Profile (the Hub's rows

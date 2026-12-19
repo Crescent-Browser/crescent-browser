@@ -343,6 +343,8 @@ class PhoneSync : private ProfileDeletionObserver {
   void ReconcileTick();
   void QueueSendOwed(bool something_to_send_from);
   void RefreshWindowless();
+  // An imported Profile nobody has opened yet is read through a window that is never shown, so that the Hub has its Spaces too (mac_sync_policy.h: "The whole library on every Mac"). One at a time.
+  void PrepareLibraryWindow(const std::set<std::string>& excluded);
   void RegenerateProfileIds(const std::set<std::string>& profile_ids);
   void ApplyMovedSpaces();
   void OnDeletionCertain(Pending pending);
@@ -362,6 +364,9 @@ class PhoneSync : private ProfileDeletionObserver {
   std::unique_ptr<Holder, base::OnTaskRunnerDeleter> holder_;
   base::RepeatingTimer pairing_expiry_;  // looks at the code's wall-clock deadline every five seconds until the code ends
   base::RepeatingTimer bonjour_check_;  // the responder's state, read again every ten seconds while on
+  bool window_step_ = false;                     // PrepareLibraryWindow: one is being made,
+  base::TimeTicks window_retry_at_;              // and after a failure none is until then
+  std::set<std::string> window_seen_, window_settled_;  // folders seen at an earlier look, and the ones that have, had or were given a window
   base::RepeatingTimer publish_check_;  // what the browser has, looked at every five seconds while on, and sent to the Hub once it has held still
   crescent::phone_sync::PublishGate publish_gate_;  // when what the browser has is sent (phone_sync_gate.h)
   std::map<std::string, int> unplaced_rounds_;  // per Profile: apply rounds in a row that skipped something the browser has no place for (unplaced_policy.h)

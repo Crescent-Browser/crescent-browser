@@ -293,18 +293,18 @@ void WholeLibrary() {
 
   // The Mac that made the library imported four Profiles: "Default" is linked, the three others go in, in order.
   LibraryMemory founder;
-  Check(ProfilesToSync(true, {"Default", "Profile 1", "Profile 2", "Profile 3"}, {"Default"}, founder, 1).empty(), "nothing before it is decided what stays local");
+  Check(ProfilesToSync(true, {"Default", "Profile 1", "Profile 2", "Profile 3"}, {"Default"}, founder).empty(), "nothing before it is decided what stays local");
   founder.known = true;
   founder.local_only = KeptToItself(/*made_the_library=*/true, {"Profile 1", "Profile 2", "Profile 3"});
   Check(founder.local_only.empty(), "the Mac that made the library keeps nothing to itself");
-  Check(ProfilesToSync(true, {"Default", "Profile 1", "Profile 2", "Profile 3"}, {"Default"}, founder, 1) == V{"Profile 1", "Profile 2", "Profile 3"}, "every imported Profile goes into the library");
-  Check(ProfilesToSync(true, {"Default", "Profile 1"}, {"Default", "Profile 1"}, founder, 2).empty(), "one kept apart, waiting or resting does not");
-  Check(ProfilesToSync(false, {"Default", "Profile 1"}, {"Default"}, founder, 1).empty(), "not on a Mac joined to a Hub on another Mac");
+  Check(ProfilesToSync(true, {"Default", "Profile 1", "Profile 2", "Profile 3"}, {"Default"}, founder) == V{"Profile 1", "Profile 2", "Profile 3"}, "every imported Profile goes into the library");
+  Check(ProfilesToSync(true, {"Default", "Profile 1"}, {"Default", "Profile 1"}, founder).empty(), "one kept apart, waiting or resting does not");
+  Check(ProfilesToSync(false, {"Default", "Profile 1"}, {"Default"}, founder).empty(), "not on a Mac joined to a Hub on another Mac");
   // A Mac that joined keeps what it had; what is made there later goes in.
   LibraryMemory joined;
   joined.known = true;
   joined.local_only = KeptToItself(false, {"Profile 1"});
-  Check(ProfilesToSync(true, {"Default", "Profile 1", "Profile 2"}, {"Default"}, joined, 1) == V{"Profile 2"}, "a joined Mac's own earlier Profiles stay its own");
+  Check(ProfilesToSync(true, {"Default", "Profile 1", "Profile 2"}, {"Default"}, joined) == V{"Profile 2"}, "a joined Mac's own earlier Profiles stay its own");
 
   Check(ProfilesToBringIn({"b", "c", "d"}, {}, joined, 1) == V{"b", "c", "d"}, "every Profile of the library is made here");
   joined.let_go = {"c"};
@@ -315,7 +315,7 @@ void WholeLibrary() {
     folders.push_back("Profile " + std::to_string(i + 1));
   }
   Check(ProfilesToBringIn(many, {}, founder, 1).size() == kFirstJoinProfiles && ProfilesToBringIn(many, {}, founder, 9).empty(), "at most 8 beside the first");
-  Check(ProfilesToSync(true, folders, {}, founder, 4).size() == 5, "and as many go in");
+  Check(ProfilesToSync(true, folders, {}, founder).size() == folders.size(), "every Profile goes in, however many");
 
   Check(WantsNeverShownWindow(true, false, false), "a Profile that never had a window gets one nobody sees");
   Check(!WantsNeverShownWindow(false, false, false) && !WantsNeverShownWindow(true, true, false) && !WantsNeverShownWindow(true, false, true), "not one that does not sync, has one, or has saved tabs");

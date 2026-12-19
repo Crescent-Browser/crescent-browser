@@ -149,6 +149,7 @@ bool UseProfileLook(Profile* profile, const base::DictValue& value) {
   const auto* options = value.FindDict("options");
   const auto* mode = value.FindString("mode");
   if (!id) {
+    if (value.size() != 1) return false;  // ({"v":1} alone takes a look off; a record with something else and no theme is one nobody here can read)
     prefs->ClearPref(kThemePref);
     prefs->ClearPref(kAppearanceModePref);
   } else {
@@ -166,6 +167,7 @@ bool UseSpaceLook(Profile* profile, const std::string& space, const base::DictVa
   if (!HasWritableWorkspaceRegistry(prefs)) return false;
   base::DictValue registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
   base::DictValue look;
+  if (value.contains("look") && !value.FindDict("look")) return false;
   if (const auto* given = value.FindDict("look")) {
     const std::optional<ThemeSettings> settings = SpaceLookSettings(value, ReadAppearanceMode(prefs));
     if (!settings) return false;  // a theme nobody here knows, and that does not say what it was
@@ -178,7 +180,7 @@ bool UseSpaceLook(Profile* profile, const std::string& space, const base::DictVa
     for (const char* key : {"color", "color2"}) {
       const auto* colour = value.FindString(key);
       if (colour && IsSpaceColor(*colour)) record.Set(key, *colour);
-      else record.Remove(key);
+      else if (!value.contains(key)) record.Remove(key);  // (one that is there and is no color changes nothing)
     }
   }
   if (!IsValidWorkspaceRegistry(registry)) return false;

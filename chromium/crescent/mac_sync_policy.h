@@ -612,17 +612,16 @@ inline bool MayKeepLibraryWhole(const LibraryMoment& m) {
   return m.linked && m.lists_known && m.up_to_date && !m.round && !m.paused && !m.pull_running && !m.welcome_open && !m.working;
 }
 
-// The local Profiles that go into the library by themselves, in the order given. `held`: folders linked, waiting to be linked, kept apart, spoken for by a rejoin, or refused a moment ago.
-inline std::vector<std::string> ProfilesToSync(bool hosted, const std::vector<std::string>& folders, const std::set<std::string>& held, const LibraryMemory& memory, size_t linked_or_waiting) {
+// The local Profiles that go into the library by themselves, in the order given. `held`: folders linked, waiting to be linked, kept apart, spoken for by a rejoin, an organization's, or refused a moment ago.
+inline std::vector<std::string> ProfilesToSync(bool hosted, const std::vector<std::string>& folders, const std::set<std::string>& held, const LibraryMemory& memory) {
   std::vector<std::string> out;
   if (!hosted || !memory.known) return out;
   for (const std::string& folder : folders) {
-    if (linked_or_waiting + out.size() >= 1 + kFirstJoinProfiles) break;
     if (!folder.empty() && !held.contains(folder) && !memory.local_only.contains(folder)) out.push_back(folder);
   }
   return out;
 }
-// The Profiles of the library that are made here by themselves. `held`: the ones a Profile is being made for, or whose making failed a moment ago.
+// The Profiles of the library that are made here by themselves, at most 8 beside the first. `held`: the ones a Profile is being made for, or whose making failed a moment ago.
 inline std::vector<std::string> ProfilesToBringIn(const std::vector<std::string>& addable, const std::set<std::string>& held, const LibraryMemory& memory, size_t linked_or_waiting) {
   std::vector<std::string> out;
   for (const std::string& remote : addable) {
