@@ -105,7 +105,8 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
           "private network addresses and a short-lived enrollment invitation. "
           "A signed-in Mac also sends its name, platform, the identifier and size "
           "of the library it syncs through Crescent Cloud and, when a plan ends, "
-          "its free disk space."
+          "its free disk space. Buying a Crescent Cloud plan in Welcome sends "
+          "the chosen plan and asks for its payment page."
         destination: OTHER
         destination_other:
           "The Crescent Cloud accounts service (accounts.crescentbrowser.com)."
@@ -882,7 +883,7 @@ void CloudAccount::Forget() {
   // This account's pairing is closed (kept on disk for when it signs in again); another account that signs in next opens its own.
   hosted_loader_.reset();
   entitlement_loader_.reset();
-  probe_loader_.reset();
+  checkout_loader_.reset();
   personal_hub_ = false;
   hosted_sync_ = hosted_flow_ = false;
   hosted_kit_.clear();
@@ -941,7 +942,7 @@ void CloudAccount::SendTo(const GURL& url,
   }
   request->headers.SetHeader(net::HttpRequestHeaders::kAccept, "application/json");
   if (with_token && session_ && (url.path() == "/api/hub-setup" || url.path().starts_with("/api/link") ||
-                                 url.path().starts_with("/api/hosted-hub") || url.path() == "/api/computers/this" || url.path().starts_with("/api/plan-end"))) {
+                                 url.path().starts_with("/api/hosted-hub") || url.path().starts_with("/api/computers/") || url.path().starts_with("/api/plan-end"))) {
     auto* prefs = g_browser_process->local_state();
     std::string key = prefs->GetString(kHubInstallationPref);
     if (!key.empty()) request->headers.SetHeader("Crescent-Installation", key);
@@ -1383,33 +1384,24 @@ bool CloudAccount::AccountHasPersonalHub() const {
   return phase_ == Phase::kSignedIn && (personal_hub_ || HostsHubHere());
 }
 
-GURL CloudAccount::HostedCheckoutPage(std::string_view plan, std::string_view interval) const {
+void CloudAccount::HostedCheckout(std::string_view plan, std::string_view interval, CheckoutReply done) {
   // Either nothing is claimed for the account yet, or it is on Crescent Cloud already (a plan that lapsed is bought again).
-  const auto path = HostedCheckoutPath(plan, interval);
-  if (!path || phase_ != Phase::kSignedIn || !HostedAvailable() || AccountHasPersonalHub() ||
-      (!MayChooseHostedSync() && !UsesHostedSync())) {
-    return GURL();
-  }
-  return origin_.Resolve(*path);
-}
-
-void CloudAccount::CheckComputerSession(base::OnceCallback<void(std::string)> done) {
-  if (!session_ || phase_ != Phase::kSignedIn || !HostedAvailable() || probe_loader_) {
-    std::move(done).Run("failed");
+  const auto body = HostedCheckoutBody(plan, interval);
+  if (!body || !session_ || phase_ != Phase::kSignedIn || !HostedAvailable() || AccountHasPersonalHub() ||
+      (!MayChooseHostedSync() && !UsesHostedSync()) || checkout_loader_) {
+    std::move(done).Run(GURL(), "failed");
     return;
   }
   auto* local = g_browser_process->local_state();
   if (local->GetString(kHubInstallationPref).empty())
     local->SetString(kHubInstallationPref, base::Uuid::GenerateRandomV4().AsLowercaseString());
-  // A relationship nobody has: the service's UPDATE matches no row whoever asks, and it looks at the kind of session first.
-  base::DictValue body;
-  body.Set("action", "ready");
-  body.Set("relationship", base::Uuid::GenerateRandomV4().AsLowercaseString());
-  SendTo(origin_.Resolve("/api/hub-setup"), "POST", base::WriteJson(body), true, &probe_loader_,
-         base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string token, base::OnceCallback<void(std::string)> done,
-                           int status, std::string response) {
+  SendTo(origin_.Resolve("/api/computers/checkout"), "POST", *body, true, &checkout_loader_,
+         base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string token, CheckoutReply done, int status, std::string response) {
+           // The page is the account's that asked: nothing opens once another account is signed in.
            const bool current = self && self->session_ && self->session_->token == token;
-           std::move(done).Run(current ? std::string(ComputerSessionAnswer(status, ErrorCode(response))) : "failed");
+           GURL page = current && status == 200 ? ParseHostedCheckout(response) : GURL();
+           std::string problem = page.is_valid() ? "" : current ? std::string(HostedCheckoutRefusal(status, ErrorCode(response))) : "failed";
+           std::move(done).Run(std::move(page), std::move(problem));
          }, weak_.GetWeakPtr(), session_->token, std::move(done)));
 }
 

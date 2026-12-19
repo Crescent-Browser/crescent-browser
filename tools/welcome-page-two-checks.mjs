@@ -2,15 +2,15 @@
 // Page-level checks of Welcome's page 2, "How will you use Crescent?", in a real renderer. Shared by tools/chromium-onboarding-qa.mjs (the browser's own account code, against the fixture
 // accounts service of tools/welcome-fake-accounts.mjs) and tools/chromium-standalone-onboarding-qa.mjs (the browser's answers faked in the page).
 //   - the two ways ("Just this Mac", "On several devices"), the words under them, and what is gone with the old page (the other-Mac choice, the sync switch, "Hub" wording);
-//   - the "How many devices? (computers, tablets and phones)" slider (2 to 10+) and the plan cards that fit the number: Self-host (free) always; Cloud up to 2 devices; Cloud Plus up to 6; above 6 only
+//   - the "How many devices? (computers, tablets and phones)" slider (2 to 7+) and the plan cards that fit the number: Self-host (free) always; Cloud up to 2 devices; Cloud Plus up to 6; above 6 only
 //     Self-host (free), with the limit said; the cards are one list, one per row, and opening "On several devices" scrolls it to the top of the scroll area, never past it;
-//   - what each plan card says, and the Cloud cards while the accounts server has no hosted sync (the same button, disabled, and "This accounts server doesn’t offer Crescent Cloud."; never "Coming soon") or "Continue to payment →" once it has;
+//   - what each plan card says, and the Cloud cards while the accounts server has no hosted sync (the same button, disabled, and "This accounts server doesn’t offer Crescent Cloud."; never "Coming soon") or "See plan →" once it has; the whole card is pressed like its button;
 //   - the picture on the right follows the number of devices, and the card that is pointed at.
 // Every check expects the page to be on step 9, signed in with no library yet (the browser's answer "choose"), and takes an adapter `h`:
 //   h.page(expression), h.click(selector), h.until(read, label), h.pause(ms), h.assert; optional: h.key(name) (a real key press), h.mouse(x, y) (a real pointer move), h.shot(name).
 export const PLAN_CARDS_BY_DEVICES = {
   2: ['free', 'cloud', 'cloud-plus'], 3: ['free', 'cloud-plus'], 4: ['free', 'cloud-plus'], 5: ['free', 'cloud-plus'], 6: ['free', 'cloud-plus'],
-  7: ['free'], 8: ['free'], 9: ['free'], 10: ['free'],
+  7: ['free'],
 };
 const PLAN_NAMES = {free: 'Self-host (free)', cloud: 'Cloud', 'cloud-plus': 'Cloud Plus'};
 const NOT_OFFERED = 'This accounts server doesn’t offer Crescent Cloud.';
@@ -22,7 +22,7 @@ const text = (h, selector) => h.page(`(document.querySelector(${literal(selector
 const shown = (h, selector) => h.page(`(() => { const e = document.querySelector(${literal(selector)}); return !!e && !e.closest('[hidden]') && !!e.getClientRects().length; })()`);
 const shownCards = h => h.page(`[...document.querySelectorAll('#plan-cards [data-plan-card]')].filter(c => !c.hidden && !!c.getClientRects().length).map(c => c.dataset.planCard)`);
 const slide = (h, count) => h.page(`(() => { const r = document.getElementById('device-count'); r.value = ${literal(String(count))}; r.dispatchEvent(new Event('input', {bubbles: true})); })()`);
-const deviceText = count => count >= 10 ? '10 or more devices' : `${count} devices`;
+const deviceText = count => count >= 7 ? '7 or more devices' : `${count} devices`;
 // The picture of the devices: its caption, and how many tiles it draws (this Mac or the cloud in the middle, the other devices round it, one "+" place when there are more than six).
 const picture = h => h.page(`(() => ({
   title: document.getElementById('tour-title').textContent, copy: document.getElementById('tour-copy').textContent,
@@ -31,7 +31,7 @@ const picture = h => h.page(`(() => ({
   network: !document.getElementById('tour-network').hasAttribute('hidden'), laptop: !document.getElementById('tour-laptop').hidden,
   shown: !document.getElementById('sync-tour').hidden && !!document.getElementById('sync-tour').getClientRects().length,
 }))()`);
-// Tiles drawn for `count` devices: the middle one, and the others round it (the cloud keeps all of them; this Mac keeps one fewer), at most six, the sixth being a "+" when there are more.
+// Tiles drawn for `count` devices: the middle one, and the others round it (the cloud keeps all of them; this Mac keeps one fewer), at most six, the sixth being a "+" when there are or may be more.
 const tilesFor = (count, cloud) => 1 + Math.min(6, cloud ? count : count - 1);
 const point = async (h, selector) => {
   // The cards are one per row, so the one pointed at may be below the fold: bring it into view first, as a person would scroll to it.
@@ -127,10 +127,10 @@ export async function checkDeviceSlider(h) {
   await openDevices(h);
   assert.equal(await h.page('document.getElementById("use-devices").getAttribute("aria-expanded")'), 'true');
   assert.ok(await shown(h, '#plan-cards') && await shown(h, '#device-count'));
-  assert.deepEqual(await h.page(`(() => { const r = document.getElementById('device-count'); return [r.type, r.min, r.max, r.step, r.value]; })()`), ['range', '2', '10', '1', '2']);
+  assert.deepEqual(await h.page(`(() => { const r = document.getElementById('device-count'); return [r.type, r.min, r.max, r.step, r.value]; })()`), ['range', '2', '7', '1', '2']);
   assert.equal(await text(h, '#device-count-label'), 'How many devices? (computers, tablets and phones)');
   assert.equal(await h.page('document.getElementById("device-count-label").htmlFor'), 'device-count');
-  assert.deepEqual(await h.page(`[...document.querySelectorAll('.devices-scale span')].map(s => s.textContent)`), ['2', '10+'], 'The scale under the slider');
+  assert.deepEqual(await h.page(`[...document.querySelectorAll('.devices-scale span')].map(s => s.textContent)`), ['2', '7+'], 'The scale under the slider');
   const seen = [];
   for (const [count, expected] of Object.entries(PLAN_CARDS_BY_DEVICES)) {
     await slide(h, Number(count));
@@ -144,14 +144,14 @@ export async function checkDeviceSlider(h) {
     assert.equal(await shown(h, '#plan-limit'), expected.length === 1, `${count} devices: the limit line`);
     if (expected.length === 1) assert.equal(await text(h, '#plan-limit'), 'Crescent Cloud plans cover up to 6 devices.');
     assert.equal(await text(h, '#plan-status'), `For ${words}: ${expected.map(id => PLAN_NAMES[id]).join(', ')}.`, `${count} devices: the status line for screen readers`);
-    // The picture follows the number: this Mac in the middle, the other devices round it, a "+" past six.
+    // The picture follows the number: this Mac in the middle, the other devices round it, a "+" at 7 or more.
     const now = await picture(h);
     assert.equal(now.title, `${words}, in step`, `${count} devices: the picture's caption`);
     assert.equal(now.tiles, tilesFor(Number(count), false), `${count} devices: the picture's tiles`);
-    assert.equal(now.more, Number(count) - 1 > 6 ? 1 : 0, `${count} devices: the "+" place`);
+    assert.equal(now.more, Number(count) >= 7 ? 1 : 0, `${count} devices: the "+" place`);
     seen.push(count);
   }
-  assert.equal(seen.length, 9);
+  assert.equal(seen.length, 6);
   // The same, from the keyboard: Home, the arrow keys and End on the slider itself.
   if (h.key) {
     await h.page('document.getElementById("device-count").focus()');
@@ -161,10 +161,10 @@ export async function checkDeviceSlider(h) {
     await h.until(async () => (await text(h, '#device-count-text')) === '3 devices', 'ArrowRight on the slider did not go to 3 devices');
     assert.deepEqual(await shownCards(h), ['free', 'cloud-plus']);
     await h.key('End');
-    await h.until(async () => (await text(h, '#device-count-text')) === '10 or more devices', 'End on the slider did not go to 10 or more devices');
+    await h.until(async () => (await text(h, '#device-count-text')) === '7 or more devices', 'End on the slider did not go to 7 or more devices');
     assert.deepEqual(await shownCards(h), ['free']);
     await h.key('ArrowLeft');
-    await h.until(async () => (await text(h, '#device-count-text')) === '9 devices', 'ArrowLeft on the slider did not go to 9 devices');
+    await h.until(async () => (await text(h, '#device-count-text')) === '6 devices', 'ArrowLeft on the slider did not go to 6 devices');
   }
   await slide(h, 2);
   // Choosing "On several devices" again closes the slider; the choice is a toggle, and the number is kept.
@@ -222,7 +222,7 @@ export async function checkPlanCards(h) {
       const go = card(id, '[data-plan-go]');
       // The card and its one button are the same either way; only whether it can be pressed, and the note, change. Nothing says "Coming soon".
       assert.ok(await shown(h, card(id, '.plan-card-name')) && await shown(h, go), `${id}: the card or its button is not on the page`);
-      assert.equal(await text(h, go), 'Continue to payment →', `${id}: the button text`);
+      assert.equal(await text(h, go), 'See plan →', `${id}: the button text`);
       assert.equal(await h.page(`(document.querySelector('#plan-cards [data-plan-card="${id}"]')?.textContent.match(/coming soon|later update/i) ?? null)`), null, `${id}: a coming-soon line`);
       if (!open) {
         assert.ok(await h.page(`document.querySelector(${literal(go)}).disabled`), `${id}: the button can be pressed while the accounts server has no Cloud`);
@@ -230,10 +230,11 @@ export async function checkPlanCards(h) {
         // A disabled button goes nowhere, even when it is clicked or Enter is pressed on its card.
         const before = await h.page('crescentWelcome.step');
         await h.page(`document.querySelector(${literal(go)}).click()`);
+        await h.page(`document.querySelector(${literal(card(id, '.plan-card-name'))}).click()`);
         await h.pause(150);
-        assert.equal(await h.page('crescentWelcome.step'), before, `${id}: a press on the disabled button moved the page`);
+        assert.equal(await h.page('crescentWelcome.step'), before, `${id}: a press on the disabled button or its card moved the page`);
       } else {
-        assert.ok(await h.page(`!document.querySelector(${literal(go)}).disabled`), `${id}: Continue to payment is disabled`);
+        assert.ok(await h.page(`!document.querySelector(${literal(go)}).disabled`), `${id}: See plan is disabled`);
         assert.notEqual(await text(h, card(id, '.plan-card-note')), NOT_OFFERED, `${id}: the note says the accounts server has no Cloud`);
       }
     }

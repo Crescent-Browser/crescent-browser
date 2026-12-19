@@ -1034,7 +1034,7 @@ try {
   await accountStep(9);
   await account("qaAccount.state='waitingForKit';window.crescentWelcome.show(9)");
   await accountStep(11);
-  assert.match(await account("document.getElementById('client-message').textContent"), /I changed my mind — just use this Mac (no sync)/);
+  assert.match(await account("document.getElementById('client-message').textContent"), /I changed my mind — just use this Mac \(no sync\)/);
   await account("qaAccount.state='connecting'");
   await accountClick('#client-retry');
   await until(() => account("document.getElementById('title-11').textContent === 'Connecting to your Hub.'"), 'Connection status was stale');

@@ -175,7 +175,7 @@ try {
     if (i > 0) assert.ok(top === boxes[i - 1][2] && left >= boxes[i - 1][0] + boxes[i - 1][1] - 1, 'The plan cards are not side by side: ' + JSON.stringify(boxes));
   });
   assert.equal(await text('[data-plan-card="free"] [data-plan-go]'), 'Continue free');
-  assert.equal(await text('[data-plan-card="cloud"] [data-plan-go]'), 'Continue to payment →');
+  assert.equal(await text('[data-plan-card="cloud"] [data-plan-go]'), 'See plan →');
   assert.ok(await page("document.querySelector('[data-plan-card=cloud] [data-plan-go]').disabled && document.querySelector('[data-plan-card=cloud-plus] [data-plan-go]').disabled"), 'The Cloud buttons are disabled without hosted sync');
   assert.equal(await text('[data-plan-card="cloud"] .plan-card-note'), 'This accounts server doesn’t offer Crescent Cloud.');
   assert.equal(await text('[data-plan-card="cloud-plus"] .plan-card-note'), 'This accounts server doesn’t offer Crescent Cloud.');
@@ -203,7 +203,7 @@ try {
   await until('crescentWelcome.step === 9', 'page 2');
   await pause(300);
   assert.ok(await visible('#devices-panel'), 'On several devices stays open');
-  assert.equal(await text('[data-plan-card="cloud"] [data-plan-go]'), 'Continue to payment →');
+  assert.equal(await text('[data-plan-card="cloud"] [data-plan-go]'), 'See plan →');
   assert.equal(await text('[data-plan-card="cloud"] .plan-card-line'), 'Up to 2 devices · 1 GB');
   assert.equal(await text('[data-plan-card="cloud-plus"] .plan-card-line'), 'Up to 6 devices · 25 GB');
   assert.equal(await text('[data-plan-card="cloud-plus"] .plan-card-was'), '$6.99');
@@ -212,13 +212,16 @@ try {
   await setDevices(3);
   assert.deepEqual(await cards(), ['free', 'cloud-plus']);
   await shot('04-three-devices');
-  await setDevices(8);
+  const sliderTop = () => page("document.getElementById('device-count').offsetTop");
+  const before = await sliderTop();
+  await setDevices(7);
+  assert.equal(await sliderTop(), before, 'The slider moved under the pointer');
   assert.deepEqual(await cards(), ['free']);
   assert.equal(await text('#plan-limit'), 'Crescent Cloud plans cover up to 6 devices.');
-  assert.equal(await text('#device-count-text'), '8 devices');
-  await shot('05-eight-devices-only-free');
-  await setDevices(10);
-  assert.equal(await text('#device-count-text'), '10 or more devices');
+  assert.equal(await text('#device-count-text'), '7 or more devices');
+  assert.equal(await text('#tour-title'), '7 or more devices, in step');
+  assert.equal(await page("document.querySelectorAll('#tour-devices .tour-more').length"), 1, 'The picture has a + place');
+  await shot('05-seven-or-more-devices-only-free');
   await setDevices(5);
   // Hovering Cloud Plus draws a cloud in the middle of the picture; Self-host (free) draws this Mac.
   await page("document.querySelector('[data-plan-card=cloud-plus]').scrollIntoView({block: 'center'})");

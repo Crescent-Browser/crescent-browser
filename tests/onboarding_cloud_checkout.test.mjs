@@ -164,12 +164,19 @@ test('a Cloud Mac saves its Recovery Kit on the checklist, and a second Mac show
   assert.ok(!/recoveryKit\b\s*[:=]\s*result\.|result\.kit\b/.test(js));
 });
 
-test('nobody pays from a sign-in that could not set up the vault', () => {
-  const ui = read('chromium/crescent/onboarding_ui.cc');
-  const open = ui.slice(ui.indexOf('void OpenCloudCheckout'), ui.indexOf('void AccountSetup'));
-  // The checkout page is opened only inside the answer of the session check, and only when it refuses nothing.
-  assert.ok(open.indexOf('CheckComputerSession') > 0 && open.indexOf('CheckComputerSession') < open.indexOf('OpenExternal'));
+test('checkout opens in a window of this browser, for the account that is signed in', () => {
+  const ui = read('chromium/crescent/onboarding_ui.cc'), account = read('chromium/crescent/cloud_account.cc');
+  const open = ui.slice(ui.indexOf('void OpenCloudCheckout'), ui.indexOf('"Download Recovery Kit" on the Recovery Kit step'));
+  // The payment page goes to a small window; only "manage", for a plan that is already there, opens the default browser.
+  assert.match(open, /OpenQuickWindowForSignIn\(profile\(\), page\)/);
   assert.equal(open.split('OpenExternal').length, 2);
+  assert.match(open, /FindBool\("manage"\)\.value_or\(false\)\) \{\n\s+platform_util::OpenExternal\(cloud::CloudAccount::ServiceOrigin\(\)\)/);
+  // The page comes from a computer-only route, which refuses a sign-in that could not set up the vault, and only Stripe's own address is opened.
+  const ask = account.slice(account.indexOf('void CloudAccount::HostedCheckout('), account.indexOf('void CloudAccount::HostedEntitlement('));
+  assert.match(ask, /\/api\/computers\/checkout/);
+  assert.match(ask, /ParseHostedCheckout\(response\)/);
+  assert.match(ask, /AccountHasPersonalHub\(\)/);
+  assert.ok(!/subscribe=/.test(ui + account + js), 'the old link to the accounts page is still used');
   assert.match(js, /signInAgainForCloud/);
   assert.match(js, /so checkout wasn’t opened\. Sign out/);
 });

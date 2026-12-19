@@ -5,7 +5,7 @@
 | Crescent Cloud | $1.99 | $19.99 | 2 | 1 GB |
 | Crescent Cloud Plus | $6.99 | $69.99 | 6 | 25 GB |
 
-Prices live in `plans.mjs` as integer cents. Annual pricing is a launch assumption. Storage uses decimal GB. Paid checkout and subscription management belong on the web through Stripe. Apps consume entitlement status and contain no checkout or pricing logic.
+Prices live in `plans.mjs` as integer cents. Annual pricing is a launch assumption. Storage uses decimal GB. Payment is always on Stripe's own page, and subscription management is on the accounts site. The macOS browser may open that page for a new plan (`docs/plans/onboarding-cloud-checkout.md`); the phone apps contain no checkout or prices. Apps otherwise only consume entitlement status.
 
 ## Hosted transport
 

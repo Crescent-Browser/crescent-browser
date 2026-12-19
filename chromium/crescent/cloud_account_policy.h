@@ -18,7 +18,6 @@
 
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
-#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
@@ -30,6 +29,7 @@
 #include "crypto/hash.h"
 #include "crescent/replica_slots.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace crescent::cloud {
 
@@ -91,10 +91,33 @@ inline std::string HostedDeviceCode(std::string_view public_key) {
   return hex.substr(0, 4) + "-" + hex.substr(4, 4) + "-" + hex.substr(8, 4);
 }
 
-// The accounts page where a plan is bought, for the two plans and intervals it knows (apps/accounts/public/app.js). Opening it never starts a payment by itself.
-inline std::optional<std::string> HostedCheckoutPath(std::string_view plan, std::string_view interval) {
+// Buying a plan from Welcome. POST /api/computers/checkout answers the Stripe page for the signed-in account, so nobody signs in a second time to pay. This is its
+// body, for the two plans and intervals the accounts service knows; opening the page charges nothing by itself.
+inline std::optional<std::string> HostedCheckoutBody(std::string_view plan, std::string_view interval) {
   if ((plan != "cloud" && plan != "cloud-plus") || (interval != "month" && interval != "year")) return std::nullopt;
-  return base::StrCat({"/?subscribe=", plan, "&interval=", interval});
+  base::DictValue body;
+  body.Set("plan", plan);
+  body.Set("interval", interval);
+  return base::WriteJson(body);
+}
+
+// The page to open from that answer: Stripe's own checkout over https and nothing else, whatever the answer says. Invalid otherwise.
+inline GURL ParseHostedCheckout(std::string_view body) {
+  const auto answer = ParseObject(body);
+  const auto* url = answer ? answer->FindString("url") : nullptr;
+  if (!url) return GURL();
+  GURL page(*url);
+  const bool stripe = page.is_valid() && page.SchemeIs("https") && page.host() == "checkout.stripe.com" && page.EffectiveIntPort() == 443 &&
+                      !page.has_username() && !page.has_password();
+  return stripe ? page : GURL();
+}
+
+// Where Stripe sends the person afterwards: pages of the accounts service that need no sign-in. "paid", "cancelled", or "" for any other page. "paid" only closes
+// the window; the plan starts when the accounts service says so.
+inline std::string_view HostedCheckoutResult(const GURL& page, const GURL& accounts_origin) {
+  if (!url::IsSameOriginWith(page, accounts_origin)) return "";
+  if (page.path() == "/checkout-complete") return "paid";
+  return page.path() == "/checkout-cancelled" ? "cancelled" : "";
 }
 
 // Welcome's cloudEntitlement answer, from get-session's user.hostedAccess and the plan and subscription status of GET /api/billing.
@@ -111,13 +134,19 @@ inline base::DictValue HostedEntitlementAnswer(std::string_view hosted_access, s
   return answer;
 }
 
-// What POST /api/hub-setup says to "ready" for a Hub that does not exist, asked before anyone is sent to pay (CloudAccount::CheckComputerSession). Only a computer's
-// own session gets as far as "not_owner"; an email-and-password sign-in, or one from before computer sessions, is refused first and could never make the vault.
-// "" (may pay), "computerSession", "offline" or "failed" (not known: nobody is sent to pay).
+// What POST /api/hub-setup says about this sign-in. Only a computer's own session gets as far as "not_owner"; an email-and-password sign-in, or one from before
+// computer sessions, is refused first and could never make a Hub or a vault. "" (a computer's session), "computerSession", "offline" or "failed" (not known).
 inline std::string_view ComputerSessionAnswer(int status, std::string_view error) {
   if (status == 409 && error == "not_owner") return "";
   if (status == 403 && (error == "computer_session_required" || error == "installation_required")) return "computerSession";
   return status == 0 ? "offline" : "failed";
+}
+
+// Why POST /api/computers/checkout answered no page: "computerSession" (the accounts service sells only to a sign-in that can set up the vault), "subscribed" (there
+// is a plan already, starting or needing attention on the account page), "offline" or "failed".
+inline std::string_view HostedCheckoutRefusal(int status, std::string_view error) {
+  if (status == 409 && (error == "subscription_exists" || error == "granted")) return "subscribed";
+  return ComputerSessionAnswer(status, error) == "computerSession" ? "computerSession" : status == 0 ? "offline" : "failed";
 }
 
 // Why Crescent Cloud could not be set up or is not syncing, in plain words. `code` is the accounts service's, the sync service's or the sync core's refusal.

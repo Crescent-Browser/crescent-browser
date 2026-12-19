@@ -227,11 +227,11 @@
         <div class="devices-panel" id="devices-panel" hidden>
           <div class="devices-slider">
             <div class="devices-head">
-              <label for="device-count" id="device-count-label">How many devices? (computers, tablets and phones)</label>
+              <label for="device-count" id="device-count-label">How many devices? <span class="devices-kinds">(computers, tablets and phones)</span></label>
               <output id="device-count-text" for="device-count">2 devices</output>
             </div>
-            <input type="range" id="device-count" min="2" max="10" step="1" value="2" aria-valuetext="2 devices">
-            <div class="devices-scale" aria-hidden="true"><span>2</span><span>10+</span></div>
+            <input type="range" id="device-count" min="2" max="7" step="1" value="2" aria-valuetext="2 devices">
+            <div class="devices-scale" aria-hidden="true"><span>2</span><span>7+</span></div>
           </div>
           <div class="plan-area" id="plan-area">
             <div class="plan-cards" id="plan-cards" role="group" aria-label="Plans for this many devices"></div>
