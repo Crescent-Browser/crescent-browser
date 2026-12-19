@@ -12,7 +12,7 @@ namespace crescent::control {
 enum class CommandClass {
   kSafe,   // needs commands.safe, which is granted
   kAsk,    // needs commands.all, which asks
-  kNever,  // refused: command_not_runnable
+  kNever,  // refused: never_allowed
 };
 struct CommandClassEntry {
   std::string_view id;

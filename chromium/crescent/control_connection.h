@@ -37,12 +37,19 @@ struct ControlCall {
   std::string client;               // "crescent 0.2.0", as the hello said
   int64_t pid = 0;                  // the process at the other end; 0 where the system gives none
   std::string exe;                  // its program; empty when that cannot be told
+  // What started it, as the system reports it: the app macOS holds responsible for it, else its parent process. The whole path of its file, or
+  // control::StarterByName when the system gives none. Empty when nothing can be told.
+  std::string starter;
+  int64_t starter_pid = 0;
   std::optional<std::string> chat;  // as the hello gave it
-  std::string connection;           // this connection's id: what an "Allow this time" will belong to. Never logged.
+  std::string connection;           // this connection's id: what an "Allow once" belongs to. Never logged.
+  // Says that the request is held for the person, with the progress line to send now. From then on the connection is also watched while the reply is awaited:
+  // a client that ends its side has given up, and the connection closes. Run at most once, on the connection's thread or posted to it.
+  base::RepeatingCallback<void(std::string)> hold;
 };
 
-// What a connection asks of the UI thread. Both are run on the connection's thread, and each answers, once, by running the callback it was given on that
-// thread again.
+// What a connection asks of the UI thread. Each is run on the connection's thread, and the first two answer, once, by running the callback they were given on
+// that thread again.
 struct ControlCallbacks {
   ControlCallbacks();
   ControlCallbacks(const ControlCallbacks&);
@@ -52,6 +59,8 @@ struct ControlCallbacks {
   base::RepeatingCallback<void(base::OnceCallback<void(control::HelloData)>)> hello;
   // The reply's line for one request, or for a line that is none.
   base::RepeatingCallback<void(ControlCall, base::OnceCallback<void(std::string)>)> request;
+  // A connection that said hello has closed: its "Allow once" grants and its prompts end. May be empty.
+  base::RepeatingCallback<void(std::string connection)> closed;
 };
 
 // How long a connection is waited for before it is closed: for its hello, and while it takes none of a reply. A test gives shorter ones.
@@ -91,6 +100,8 @@ class ControlConnection {
   void Hello(const std::string& line);
   void HelloAnswered(control::HelloData data);
   void Answered(std::string line);
+  // The request under way waits for the person: `event` goes out, and the other end is watched.
+  void Held(std::string event);
   void Send(std::string line, bool then_close);
   void Flush();
 
@@ -105,7 +116,10 @@ class ControlConnection {
   std::string out_;
   size_t written_ = 0;
   bool said_hello_ = false;
-  bool busy_ = false;  // a line is being answered: nothing more is read until its reply has gone
+  bool busy_ = false;  // a line is being answered: nothing more is read until its reply has gone, unless it is held
+  bool held_ = false;  // the request under way waits for the person
+  bool replying_ = false;  // what is being sent ends with the reply
+  size_t read_while_held_ = 0;
   bool end_of_input_ = false;
   bool close_after_reply_ = false;
   std::vector<char> chunk_;

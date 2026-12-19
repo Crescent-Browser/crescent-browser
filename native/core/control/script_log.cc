@@ -2,10 +2,14 @@
 #include "native/core/control/script_log.h"
 
 #include <algorithm>
+#include <exception>
 
+#include "native/core/config/command_registry.h"
 #include "native/core/config/migrations.h"  // Sha256Hex
 #include "native/core/control/capabilities.h"
+#include "native/core/control/grants.h"  // ShownProgram
 #include "native/core/control/verbs.h"
+#include "native/core/fs/fs.h"
 
 namespace crescent::control {
 
@@ -50,13 +54,21 @@ std::string LogLine(const LogContext& context, const Request& request) {
   line.Set("pid", context.pid);
   const size_t slash = context.exe.find_last_of("/\\");
   line.Set("exe", Plain(slash == std::string::npos ? context.exe : context.exe.substr(slash + 1), 64, " .-_"));
+  // What started the caller, when the system told: the whole path of its file, since two programs can have one name.
+  if (const std::string from = ShownProgram(context.from); !from.empty()) {
+    line.Set("from", from);
+    line.Set("from_pid", context.from_pid);
+  }
   line.Set("chat", chat.empty() ? Json() : Json(chat));
   line.Set("cause", Plain(request.cause, 64, ".:-_"));
   line.Set("verb", verb);
   line.Set("profile", Plain(context.profile, 128, " .-_"));
   line.Set("tab", Plain(context.tab, 64, "-_"));
   line.Set("site", NormalizeSite(address).value_or(std::string()));
-  if (verb == "fill" || verb == "type") {
+  if (verb == "commands.run") {
+    // Which command, when it is one: an id of Crescent's own, never other text of the caller's.
+    if (const std::string* id = StringArg(request, "id"); id && crescent::config::FindCommand(*id)) line.Set("command", *id);
+  } else if (verb == "fill" || verb == "type") {
     if (const std::string* text = StringArg(request, "text")) line.Set("length", text->size());
   } else if (verb == "eval") {
     if (const std::string* script = StringArg(request, "script")) {
@@ -64,12 +76,78 @@ std::string LogLine(const LogContext& context, const Request& request) {
       line.Set("sha256", crescent::config::Sha256Hex(*script));
     }
   }
-  line.Set("verdict", Plain(context.verdict, 16, ""));
+  line.Set("verdict", Plain(context.verdict, 16, "_"));
   line.Set("code", Plain(context.code, 64, "_"));
   line.Set("ms", context.ms);
 
   std::string out;
-  if (!WriteJson(line, &out)) out.clear();  // every string above is ASCII
+  if (!WriteJson(line, &out)) out.clear();  // every string above is ASCII, but `from`, which ShownProgram made UTF-8
+  return out;
+}
+
+std::vector<LogGroup> GroupLog(std::span<const std::string> lines) {
+  std::vector<LogGroup> groups;
+  for (size_t index = lines.size(); index > 0; --index) {
+    Json line;
+    try {
+      crescent::sync::ParseOptions options;
+      options.strict_keys = false;
+      line = crescent::sync::ParseJson(lines[index - 1], options);
+    } catch (const std::exception&) {
+      continue;
+    }
+    if (!line.is_object()) continue;
+    const auto text = [&line](const char* key) {
+      const Json* value = line.Get(key);
+      // Shown to the person: a line another program wrote into the file cannot reorder or break the words.
+      return value && value->is_string() ? crescent::fs::ShownName(value->as_string()) : std::string();
+    };
+    LogRow row;
+    row.at = text("at");
+    row.verb = text("verb");
+    row.command = text("command");
+    row.verdict = text("verdict");
+    row.code = text("code");
+    row.client = text("client");
+    row.cause = text("cause");
+    row.from = text("from");
+    const auto number = [&line](const char* key) -> int64_t {
+      const Json* value = line.Get(key);
+      return value && value->is_int() ? value->as_int() : 0;
+    };
+    row.pid = number("pid");
+    row.from_pid = number("from_pid");
+    if (row.verb.empty()) continue;
+    LogGroup* group = nullptr;
+    for (LogGroup& held : groups) {
+      if (held.cause == row.cause && (!row.cause.empty() || held.pid == row.pid)) {
+        group = &held;
+        break;
+      }
+    }
+    if (!group) {
+      groups.push_back({row.cause, row.pid, {}});
+      group = &groups.back();
+    }
+    group->rows.push_back(std::move(row));
+  }
+  return groups;
+}
+
+std::string LogRowOutcome(const LogRow& row) {
+  if (row.verdict == kNotLoadedVerdict) return "not run: Crescent had not yet read what you allowed";
+  return row.code.empty() ? row.verdict : row.verdict + " (" + row.code + ")";
+}
+
+std::string LogGroupTitle(const LogGroup& group) {
+  if (!group.cause.empty()) return "Run " + group.cause;
+  return "Process " + std::to_string(group.pid);
+}
+
+std::string LogRowCaller(const LogRow& row) {
+  std::string out = row.client.empty() ? std::string("a program with no name") : "\"" + row.client + "\" (its own name for itself)";
+  out += ", process " + std::to_string(row.pid);
+  if (!row.from.empty()) out += ", started from " + row.from + " (pid " + std::to_string(row.from_pid) + ")";
   return out;
 }
 

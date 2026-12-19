@@ -23,10 +23,10 @@ struct Arrives {
 // The verbs of the table that have no handler yet, and the PR of the design's plan (section 6) that brings each. ctest fails when a verb is neither answered nor
 // here (`instances` is the tool's own and has its own words below).
 constexpr auto kArrives = std::to_array<Arrives>({
-    {"log", "4.3"},
+    {"log", "4.4"},
     {"tabs.list", "4.4"},      {"spaces.list", "4.4"},    {"pins.list", "4.4"},      {"folders.list", "4.4"},
     {"tabs.open", "4.5"},      {"tabs.close", "4.5"},     {"tabs.archive", "4.5"},   {"tabs.mute", "4.5"},
-    {"spaces.new", "4.5"},     {"spaces.switch", "4.5"},  {"commands.run", "4.5"},
+    {"spaces.new", "4.5"},     {"spaces.switch", "4.5"},
     {"tabs.move", "4.6"},      {"pins.add", "4.6"},       {"pin", "4.6"},            {"pins.move", "4.6"},
     {"folders.new", "4.6"},    {"folders.move", "4.6"},
     {"open", "4.7"},           {"back", "4.7"},           {"forward", "4.7"},        {"reload", "4.7"},         {"close", "4.7"},
@@ -41,7 +41,7 @@ constexpr auto kArrives = std::to_array<Arrives>({
     {"screenshot", "4.10"},    {"eval", "4.10"},
 });
 
-constexpr auto kAnswered = std::to_array<std::string_view>({"status", "config.reload", "commands.list"});
+constexpr auto kAnswered = std::to_array<std::string_view>({"status", "config.reload", "commands.list", "commands.run"});
 
 std::string Words(const Verb& verb) { return std::string(verb.words); }
 
@@ -197,15 +197,127 @@ std::string FrontProfile(std::span<const WindowFacts> by_activation) {
   return std::string();
 }
 
-// ---- Capabilities and verbs ----
+// ---- The window of `commands run` ----
 
-std::optional<Error> CheckCapability(const Verb& verb) {
-  const CapabilityInfo* info = FindCapability(verb.capability);
-  if (info && info->fallback == CapabilityDefault::kGranted) return std::nullopt;
-  Error error = MakeError(ErrorCode::kGrantRequired, "\"" + Words(verb) + "\" needs the grant " + std::string(verb.capability) +
-                                                         ", and this Crescent cannot ask you for it yet.");
-  error.grant = verb.capability;
-  error.prompt = "blocked";
+WindowChoice ChooseWindow(const std::optional<std::string>& wanted, bool profile_named, const std::string& profile_dir,
+                          std::span<const WindowFacts> by_activation) {
+  WindowChoice choice;
+  const WindowFacts* found = nullptr;
+  for (const WindowFacts& window : by_activation) {
+    const bool takes = wanted ? window.id == *wanted
+                              : window.normal && !window.private_or_guest && !profile_dir.empty() && window.profile_dir == profile_dir;
+    if (takes) {
+      found = &window;
+      break;
+    }
+  }
+  if (!found) {
+    choice.error = MakeError(ErrorCode::kNoWindow, wanted ? "No window has that number." : "There is no window to run it in. Open one in Crescent.");
+  } else if (found->private_or_guest) {
+    choice.error = MakeError(ErrorCode::kPrivateWindow, "A script does not act in a private or Guest window.");
+  } else if (!found->normal) {
+    choice.error = MakeError(ErrorCode::kNoWindow, "That window is not a browser window.");
+  } else if (wanted && profile_named && found->profile_dir != profile_dir) {
+    choice.error = MakeError(ErrorCode::kNotFound, "That window is not of the Profile named by --profile.");
+  } else {
+    choice.id = found->id;
+    choice.profile_dir = found->profile_dir;
+  }
+  return choice;
+}
+
+std::optional<Error> RunError(RunOutcome outcome, std::string_view id) {
+  switch (outcome) {
+    case RunOutcome::kRan:
+      return std::nullopt;
+    case RunOutcome::kNoWindow:
+      return MakeError(ErrorCode::kNoWindow, "The window closed before the command could run.");
+    case RunOutcome::kNotRunnable:
+      return MakeError(ErrorCode::kCommandNotRunnable, "This Crescent cannot run " + std::string(id) + " from a script.");
+    case RunOutcome::kDisabled:
+      return MakeError(ErrorCode::kCommandDisabled, std::string(id) + " is not available in that window now.");
+  }
+  return std::nullopt;
+}
+
+const WindowFacts* ChoosePromptWindow(const std::string& wanted, const std::string& profile_dir, std::span<const WindowFacts> by_activation) {
+  const WindowFacts* best = nullptr;
+  int best_rank = 0;
+  for (const WindowFacts& window : by_activation) {
+    if (!window.normal || window.private_or_guest) continue;
+    if (!wanted.empty()) {
+      if (window.id == wanted) return &window;
+      continue;
+    }
+    const int rank = 1 + (window.profile_dir == profile_dir ? 4 : 0) + (window.minimized ? 0 : 2) + (window.busy ? 0 : 1);
+    if (rank > best_rank) {
+      best = &window;
+      best_rank = rank;
+    }
+  }
+  return best;
+}
+
+std::optional<int64_t> ParentInProcessStat(std::string_view stat) {
+  // "<pid> (<name>) <state> <parent> …"
+  const size_t name_end = stat.rfind(')');
+  if (name_end == std::string_view::npos || name_end + 4 > stat.size() || stat[name_end + 1] != ' ' || stat[name_end + 3] != ' ') return std::nullopt;
+  int64_t parent = 0;
+  size_t at = name_end + 4;
+  for (; at < stat.size() && stat[at] >= '0' && stat[at] <= '9' && parent < 1000000000; ++at) parent = parent * 10 + (stat[at] - '0');
+  if (at == name_end + 4 || at >= stat.size() || stat[at] != ' ') return std::nullopt;
+  return parent;
+}
+
+Json CommandRunData(std::string_view id, std::string_view window, std::string_view profile_dir) {
+  Json out = Json::MakeObject();
+  out.Set("id", std::string(id));
+  out.Set("window", std::string(window));
+  out.Set("profile", std::string(profile_dir));
+  return out;
+}
+
+// ---- Grants and verbs ----
+
+Error GrantError(const Verb& verb, std::string_view capability, GrantRefusal why) {
+  std::string_view prompt = "blocked";
+  std::string_view said;
+  switch (why) {
+    case GrantRefusal::kShown:
+      prompt = "shown";
+      said = "Crescent is asking you now. Answer there, then send it again.";
+      break;
+    case GrantRefusal::kQueued:
+      prompt = "queued";
+      said = "the question waits behind another one, or behind a dialog that is open in Crescent. It is asked while the connection stays, at most a minute.";
+      break;
+    case GrantRefusal::kTimedOut:
+      prompt = "timed_out";
+      said = "nobody answered Crescent's prompt in time. Run it again and answer in Crescent.";
+      break;
+    case GrantRefusal::kNotRead:
+      prompt = "timed_out";
+      said = "Crescent could not read in time what you have allowed: macOS may be asking you for your keychain password. Run it again.";
+      break;
+    case GrantRefusal::kDenied:
+      prompt = "denied";
+      said = "you chose Not now.";
+      break;
+    case GrantRefusal::kResting:
+      prompt = "denied";
+      said = "you chose Not now less than ten minutes ago, so Crescent does not ask again yet. Settings > Advanced > Scripts can allow it.";
+      break;
+    case GrantRefusal::kFull:
+      said = "Crescent already has a prompt open and three more waiting.";
+      break;
+    case GrantRefusal::kNoWindow:
+      said = "Crescent has no normal window to ask you in. Open a window, then run it again.";
+      break;
+  }
+  Error error = MakeError(ErrorCode::kGrantRequired,
+                          "\"" + Words(verb) + "\" needs the grant " + std::string(capability) + ": " + std::string(said));
+  error.grant = std::string(capability);
+  error.prompt = std::string(prompt);
   return error;
 }
 
@@ -232,16 +344,28 @@ Error NotBuiltYet(const Verb& verb) {
   return MakeError(ErrorCode::kUnsupported, pr ? cannot + ": it arrives in PR " + std::string(*pr) + " of the plan." : cannot + ".");
 }
 
-std::optional<Error> CheckRequest(const Request& request, std::span<const ProfileFacts> profiles, std::string* profile_dir) {
+std::optional<Error> CheckRequest(const Request& request, std::span<const ProfileFacts> profiles, std::string* profile_dir, std::string* capability) {
   profile_dir->clear();
+  capability->clear();
   if (std::optional<Error> error = CheckArgs(request.verb, request.args)) return error;
   const Verb* verb = FindVerb(request.verb);
   if (!verb) return MakeError(ErrorCode::kUnknownVerb, "No such verb.");
   ProfileChoice choice = ChooseProfile(request.profile, profiles);
   if (choice.error) return choice.error;
   *profile_dir = std::move(choice.dir);
-  if (std::optional<Error> error = CheckCapability(*verb)) return error;
+  // Nobody is asked to allow what cannot be done.
   if (!BrowserAnswers(verb->name)) return NotBuiltYet(*verb);
+  if (verb->name != "commands.run") {
+    *capability = verb->capability;
+    return std::nullopt;
+  }
+  // The command decides what `commands run` needs.
+  const std::string& id = request.args.Get("id")->as_string();
+  const std::optional<CommandClass> command_class = ClassOf(id);
+  if (!command_class) return MakeError(ErrorCode::kUnknownCommand, "No command has that id. `crescent commands list` lists them.");
+  const std::optional<std::string_view> needed = CapabilityForCommand(id);
+  if (!needed) return MakeError(ErrorCode::kNeverAllowed, "No script may run " + id + ". `crescent commands list` shows each command's class.");
+  *capability = *needed;
   return std::nullopt;
 }
 

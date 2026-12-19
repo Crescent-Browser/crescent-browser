@@ -10,11 +10,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <set>
@@ -25,6 +27,9 @@
 #include "native/core/config/command_registry.h"
 #include "native/core/control/capabilities.h"
 #include "native/core/control/command_classes.h"
+#include "native/core/control/grants.h"
+#include "native/core/control/grants_file.h"
+#include "native/core/control/grants_item.h"
 #include "native/core/control/protocol.h"
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
@@ -32,6 +37,9 @@
 #include "native/core/control/server_files.h"
 #include "native/core/control/verbs.h"
 #include "native/core/fs/fs.h"
+#ifdef CRESCENT_CONTROL_TEST_CRYPTO
+#include "native/core/sync/providers/openssl_crypto.h"
+#endif
 
 using namespace crescent::control;
 namespace command = crescent::command;
@@ -507,6 +515,282 @@ void Grants() {
     Check(ScopeOffered(plain, scope) && ScopeOffered(site, scope), "this time and until quit are offered for both");
   }
   Check(ScopeOffered(plain, GrantScope::kAlways) && !ScopeOffered(site, GrantScope::kAlways), "always is not offered for a site");
+}
+
+// ---- The gate: lifetimes, the queue and the rest after a refusal ----
+
+std::string Settled(const std::vector<GrantGate::Settled>& settled) {
+  std::string out;
+  for (const GrantGate::Settled& one : settled) out += (out.empty() ? "" : " ") + std::to_string(one.ticket) + (one.allowed ? "+" : "-");
+  return out;
+}
+
+void Gate() {
+  g_section = "gate";
+  using Entry = GrantGate::Entry;
+  const command::Actor person{command::ActorType::kUser, "prompt"};
+  const command::Actor script{command::ActorType::kScript, "cli"};
+  const auto ask = [](const std::string& connection, const std::string& capability, const std::string& profile = "Default", const std::string& actor = "script:cli") {
+    return Ask{actor, connection, capability, profile};
+  };
+
+  {
+    GrantGate gate;
+    for (const CapabilityInfo& info : Capabilities()) {
+      if (info.per_site) continue;
+      const bool granted = info.fallback == CapabilityDefault::kGranted;
+      Check(gate.Holds(ask("a", std::string(info.name))) == granted, std::string(info.name) + ": held without a grant only when it is a default");
+    }
+    Check(gate.Enter(1, ask("a", "commands.safe"), 0) == Entry::kAllowed && !gate.Front(), "a default is never asked about");
+    for (const NeverItem& item : NeverList()) Check(gate.Enter(2, ask("a", std::string(item.id)), 0) == Entry::kNever, std::string(item.id) + ": never, not asked");
+    Check(gate.Enter(3, ask("a", "tabs.write"), 0) == Entry::kNever && !gate.Front(), "a word that is no capability is never asked");
+  }
+
+  // "Once" is one connection.
+  {
+    GrantGate gate;
+    Check(gate.Enter(1, ask("a", "tabs.close"), 0) == Entry::kHeld && gate.Front() && gate.Front()->ticket == 1, "held for the person");
+    Check(gate.Answer(script, 1, PromptChoice::kOnce, 0, "t").empty() && gate.Front(), "a script cannot answer the prompt");
+    Check(gate.Answer(person, 9, PromptChoice::kOnce, 0, "t").empty() && gate.Front(), "an answer for another prompt does nothing");
+    CheckEq(Settled(gate.Answer(person, 1, PromptChoice::kOnce, 0, "t")), "1+", "allowed once");
+    Check(!gate.Front() && gate.Holds(ask("a", "tabs.close")), "the connection holds it");
+    Check(!gate.Holds(ask("b", "tabs.close")), "another connection does not");
+    Check(!gate.Holds(ask("a", "tabs.read")), "nor this one another grant");
+    Check(!gate.Holds(ask("a", "tabs.close", "Default", "script:chat")), "nor another actor");
+    Check(gate.Granted().empty() && gate.stored().grants().empty(), "once is neither listed nor stored");
+    Check(gate.CloseConnection("a").empty() && !gate.Holds(ask("a", "tabs.close")), "it ends with the connection");
+    Check(gate.Answer(person, 1, PromptChoice::kOnce, 0, "t").empty() && !gate.Holds(ask("a", "tabs.close")), "a second answer does nothing");
+  }
+
+  // "Until I quit" covers every later connection of the actor, and is not stored.
+  {
+    GrantGate gate;
+    gate.Enter(1, ask("a", "tabs.close"), 0);
+    CheckEq(Settled(gate.Answer(person, 1, PromptChoice::kUntilQuit, 0, "now")), "1+", "allowed until quit");
+    Check(gate.Enter(2, ask("b", "tabs.close"), 0) == Entry::kAllowed, "a second connection is covered");
+    Check(!gate.Holds(ask("b", "tabs.close", "Default", "script:chat")), "not a chat");
+    const std::vector<GrantGate::Held> granted = gate.Granted();
+    Check(granted.size() == 1 && granted[0].capability == "tabs.close" && granted[0].scope == GrantScope::kUntilQuit && granted[0].since == "now", "listed");
+    Check(gate.stored().grants().empty(), "never written");
+    Check(!gate.Remove(script, "script:cli", "tabs.close", "") && gate.Holds(ask("c", "tabs.close")), "a script cannot take it away");
+    Check(gate.Remove(person, "script:cli", "tabs.close", "") && !gate.Holds(ask("c", "tabs.close")), "the person removes it");
+    Check(!gate.Remove(person, "script:cli", "tabs.close", ""), "and there is nothing left to remove");
+  }
+
+  // The channel switched off drops what is only in memory, as quit does. The stored grants stay, and so does the rest after "Not now".
+  {
+    GrantGate gate;
+    gate.Enter(1, ask("a", "tabs.close"), 0);
+    gate.Answer(person, 1, PromptChoice::kUntilQuit, 0, "t");
+    gate.Enter(2, ask("a", "organize"), 0);
+    gate.Answer(person, 2, PromptChoice::kAlways, 0, "t");
+    gate.Enter(3, ask("a", "tabs.read"), 0);
+    gate.Answer(person, 3, PromptChoice::kNotNow, 0, "t");
+    gate.Enter(4, ask("a", "commands.all"), 0);
+    gate.Answer(person, 4, PromptChoice::kOnce, 0, "t");
+    Check(gate.Holds(ask("b", "tabs.close")) && gate.Holds(ask("a", "commands.all")), "held before");
+    Check(gate.CloseAll().empty(), "nothing was waiting");
+    Check(!gate.Holds(ask("b", "tabs.close")), "until quit ends with the channel");
+    Check(!gate.Holds(ask("a", "commands.all")), "and so does once");
+    Check(gate.Holds(ask("b", "organize")) && gate.Granted().size() == 1, "the stored grant stays");
+    Check(gate.Enter(5, ask("b", "tabs.read"), 1) == Entry::kResting, "and the rest after Not now");
+  }
+
+  // "Always" is the stored table, which a restart reads again.
+  {
+    GrantGate gate;
+    gate.Enter(1, ask("a", "organize"), 0);
+    CheckEq(Settled(gate.Answer(person, 1, PromptChoice::kAlways, 0, "2026-12-19T10:00:00Z")), "1+", "allowed always");
+    Check(gate.stored().grants().size() == 1 && gate.stored().grants()[0].cap == "organize" && gate.stored().grants()[0].profile.empty(), "it is in the table");
+    GrantGate next;
+    const std::optional<GrantTable> read = GrantTable::Parse(gate.stored().Serialize());
+    Check(read.has_value(), "the table reads back");
+    if (read) next.SetStored(*read);
+    Check(next.Enter(1, ask("z", "organize"), 0) == Entry::kAllowed, "a new launch keeps it");
+    Check(next.Granted().size() == 1 && next.Granted()[0].scope == GrantScope::kAlways, "listed as always");
+    Check(next.Remove(person, "script:cli", "organize", "") && next.stored().grants().empty(), "removed from the table");
+  }
+
+  // A site: the Profile is part of the grant, and it is never stored.
+  {
+    GrantGate gate;
+    const std::string page = "page.read:https://github.com";
+    gate.Enter(1, ask("a", page), 0);
+    Check(gate.Answer(person, 1, PromptChoice::kAlways, 0, "t").empty() && gate.Front(), "a site's prompt has no Always: the answer is not taken");
+    CheckEq(Settled(gate.Answer(person, 1, PromptChoice::kUntilQuit, 0, "t")), "1+", "until quit");
+    Check(gate.Holds(ask("b", page)) && !gate.Holds(ask("b", page, "Profile 1")), "for that Profile only");
+    Check(gate.stored().grants().empty(), "not stored");
+    gate.Enter(2, ask("a", "page.act:https://github.com"), 0);
+    gate.Answer(person, 2, PromptChoice::kNotNow, 0, "t");
+    // A site's Allow is held in memory, where the table's own guard is not in the way.
+    Check(!gate.AllowRefused(script, "script:cli", "page.act:https://github.com", "Default", "t") && !gate.Holds(ask("c", "page.act:https://github.com")),
+          "a script cannot allow a refused site");
+    const auto allowed = gate.AllowRefused(person, "script:cli", "page.act:https://github.com", "Default", "t");
+    Check(allowed && gate.stored().grants().empty() && gate.Holds(ask("c", "page.act:https://github.com")), "Settings' Allow of a site lasts until quit, unstored");
+  }
+
+  // Not now: the same grant is not asked for again for ten minutes.
+  {
+    GrantGate gate;
+    gate.Enter(1, ask("a", "tabs.close"), 1000);
+    CheckEq(Settled(gate.Answer(person, 1, PromptChoice::kNotNow, 2000, "then")), "1-", "refused");
+    Check(!gate.Holds(ask("a", "tabs.close")) && !gate.Front(), "nothing is granted");
+    Check(gate.refused().size() == 1 && gate.refused()[0].capability == "tabs.close" && gate.refused()[0].at == "then", "Settings lists it");
+    Check(gate.Enter(2, ask("b", "tabs.close"), 2000 + kRefusalRestMs - 1) == Entry::kResting && !gate.Front(), "not asked for ten minutes");
+    Check(gate.Enter(3, ask("b", "tabs.close", "Default", "script:chat"), 3000) == Entry::kHeld, "another actor is asked");
+    gate.Withdraw(3);
+    Check(gate.Enter(4, ask("b", "tabs.read"), 3000) == Entry::kHeld, "another grant is asked");
+    gate.Withdraw(4);
+    Check(gate.Enter(5, ask("b", "tabs.close"), 2000 + kRefusalRestMs) == Entry::kHeld, "asked again after ten minutes");
+    gate.Answer(person, 5, PromptChoice::kNotNow, 2000 + kRefusalRestMs, "again");
+    Check(gate.refused().size() == 1 && gate.refused()[0].at == "again", "one row for one grant");
+    Check(!gate.AllowRefused(script, "script:cli", "tabs.close", "", "t") && !gate.Holds(ask("b", "tabs.close")), "a script cannot allow what was refused");
+    const auto allowed = gate.AllowRefused(person, "script:cli", "tabs.close", "", "t");
+    Check(allowed && allowed->empty() && gate.Holds(ask("b", "tabs.close")) && gate.refused().empty() && gate.stored().grants().size() == 1,
+          "the person allows it from Settings, always");
+  }
+
+  // One prompt and three waiting.
+  {
+    GrantGate gate;
+    Check(kMaxWaitingPrompts == 3, "three may wait");
+    for (uint64_t ticket = 1; ticket <= 4; ++ticket) {
+      Check(gate.Enter(ticket, ask("c" + std::to_string(ticket), ticket % 2 ? "tabs.close" : "tabs.read"), 0) == Entry::kHeld, "held " + std::to_string(ticket));
+    }
+    Check(gate.Enter(5, ask("c5", "tabs.close"), 0) == Entry::kFull, "the fourth that would wait is refused");
+    CheckEq(Settled(gate.Answer(person, 2, PromptChoice::kOnce, 0, "t")), "", "only the oldest is being asked");
+    CheckEq(Settled(gate.Answer(person, 1, PromptChoice::kOnce, 0, "t")), "1+", "once allows its own connection alone, though another waits for the same grant");
+    Check(gate.Front() && gate.Front()->ticket == 2, "the next one's turn");
+    // Not now decides every ask for the same grant.
+    CheckEq(Settled(gate.Answer(person, 2, PromptChoice::kNotNow, 0, "t")), "2- 4-", "the same grant has its answer");
+    Check(gate.Front() && gate.Front()->ticket == 3, "the other grant still waits");
+    Check(gate.Enter(6, ask("c6", "tabs.close"), 0) == Entry::kHeld, "there is room again");
+    CheckEq(Settled(gate.Answer(person, 3, PromptChoice::kUntilQuit, 0, "t")), "3+ 6+", "a lasting allow releases the ones behind");
+    Check(!gate.Front(), "nothing waits");
+  }
+
+  // A waiting ask goes with its connection, with a time out and with the channel.
+  {
+    GrantGate gate;
+    gate.Enter(1, ask("a", "tabs.close"), 0);
+    gate.Enter(2, ask("b", "tabs.close"), 0);
+    gate.Enter(3, ask("c", "tabs.close"), 0);
+    const std::vector<uint64_t> gone = gate.CloseConnection("a");
+    Check(gone == std::vector<uint64_t>{1} && gate.Front() && gate.Front()->ticket == 2, "a closed connection's prompt goes and the next comes");
+    Check(gate.Answer(person, 1, PromptChoice::kAlways, 0, "t").empty() && gate.stored().grants().empty(), "its late answer grants nothing");
+    gate.Withdraw(2);
+    Check(gate.Front() && gate.Front()->ticket == 3, "a timed out ask goes");
+    Check(gate.refused().empty(), "neither is a refusal");
+    Check(gate.CloseAll() == std::vector<uint64_t>{3} && !gate.Front(), "the channel closing ends all");
+  }
+}
+
+void Prompts() {
+  g_section = "prompt";
+  const auto labels = [](const Capability& capability) {
+    std::string out;
+    for (const PromptChoice choice : PromptChoices(capability)) out += std::string(ChoiceLabel(choice)) + ";";
+    return out;
+  };
+  CheckEq(labels({"tabs.close", ""}), "Always allow;Allow all scripts until I quit;Allow once;Not now;", "the buttons left to right, the default last");
+  CheckEq(labels({"page.act", "https://github.com"}), "Allow all scripts until I quit;Allow once;Not now;", "a site has no Always");
+  Check(ChoiceTakesInput(PromptChoice::kNotNow, 0), "Not now at once");
+  for (const PromptChoice allow : {PromptChoice::kOnce, PromptChoice::kUntilQuit, PromptChoice::kAlways}) {
+    Check(!ChoiceTakesInput(allow, 0) && !ChoiceTakesInput(allow, kPromptGuardMs - 1) && ChoiceTakesInput(allow, kPromptGuardMs), "an allow waits half a second");
+  }
+  Check(kPromptGuardMs == 500 && kPromptHoldMs == 60000 && kRefusalRestMs == 600000, "half a second, a minute, ten minutes");
+
+  // The half second runs from when the prompt can be seen and typed into, and again each time that comes back.
+  {
+    PromptGuard guard;
+    const auto allows = [&guard](int64_t at) { return guard.TakesInput(PromptChoice::kAlways, at); };
+    Check(!guard.in_view() && !allows(100000) && guard.TakesInput(PromptChoice::kNotNow, 0), "not on screen: no allow, however long it has been asked for");
+    Check(!guard.Look(false, 10) && !allows(100000), "still not on screen");
+    Check(guard.Look(true, 5000) && guard.in_view(), "it comes into view");
+    Check(!allows(5000) && !allows(5000 + kPromptGuardMs - 1) && allows(5000 + kPromptGuardMs), "half a second from then");
+    Check(!guard.Look(true, 5400) && allows(5000 + kPromptGuardMs), "another look does not start it again");
+    Check(guard.Look(false, 6000) && !allows(9000) && guard.TakesInput(PromptChoice::kNotNow, 9000), "hidden: no allow");
+    Check(guard.Look(true, 9000) && !allows(9000 + kPromptGuardMs - 1) && allows(9000 + kPromptGuardMs), "back: half a second again");
+    Check(!allows(100), "a press from before it was in view");
+    for (const PromptChoice allow : {PromptChoice::kOnce, PromptChoice::kUntilQuit}) Check(!guard.TakesInput(allow, 9001), "every allow waits");
+  }
+
+  const auto joined = [](const PromptText& text) {
+    std::string out = text.title;
+    for (const std::string& line : text.lines) out += "\n" + line;
+    return out;
+  };
+  PromptFacts facts;
+  facts.capability = "commands.all";
+  facts.client = "crescent 0.2.0";
+  facts.exe = "/opt/tools/bin/crescent";
+  facts.pid = 4312;
+  facts.command = "window.close";
+  const std::string text = joined(DescribePrompt(facts));
+  Check(Has(text, "run commands that ask first") && Has(text, "not only this one"), "what is asked, and that it is more than the one command");
+  for (const char* covered : {"closing", "copying the page's address", "email", "picture or a snapshot of the page, to the clipboard or a file", "downloads",
+                              "bookmarks", "permission question"}) {
+    Check(Has(text, covered), std::string("commands.all names what it covers: ") + covered);
+  }
+  Check(Has(text, "Started from: unknown") && !Has(text, "Profile:"), "what is not known");
+  Check(Has(text, "in every Profile"), "a stored grant is not one Profile's");
+  Check(Has(text, "window.close") && Has(text, std::string(crescent::config::FindCommand("window.close")->description)), "the command that was asked for");
+  Check(Has(text, "\"crescent 0.2.0\", as it calls itself"), "the client, as its own claim");
+  Check(Has(text, "/opt/tools/bin/crescent") && Has(text, "4312"), "the program and its pid");
+  Check(!Has(text, "Chat"), "no chat when there is none");
+  facts.starter = "Terminal";
+  facts.starter_pid = 4000;
+  facts.profile = "Work";
+  const std::string more = joined(DescribePrompt(facts));
+  Check(Has(more, "Started from: Terminal (pid 4000), as the system reports it"), "what started it, as the system says: " + more);
+  Check(Has(more, "Profile: Work") && !Has(more, "window (window") && !Has(more, "(window "), "the Profile, and no window when there is one");
+  facts.window = "7";
+  Check(Has(joined(DescribePrompt(facts)), "Profile: Work. It runs in this window (window 7)."), "and the window when there are several");
+  facts.starter = "/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+  Check(Has(joined(DescribePrompt(facts)), "Started from: /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal (pid 4000)"), "the whole path");
+  // A long path that ends as a real program's does still shows where it is.
+  facts.starter = "/private/tmp/x/" + std::string(300, 'z') + "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+  Check(Has(joined(DescribePrompt(facts)), "Started from: " + facts.starter + " (pid"), "and no cut within what a path can be");
+  facts.starter = "/a\n\xe2\x80\xae" + std::string(500, 'z');
+  facts.profile = "w\n\xe2\x80\xae";
+  const std::string unclean = joined(DescribePrompt(facts));
+  Check(!Has(unclean, "\xe2\x80\xae") && !Has(unclean, "/a\nz"), "cleaned as the other words");
+  facts.chat = "c-12:topsecret";
+  const std::string chat = joined(DescribePrompt(facts));
+  Check(Has(chat, "Chat it names: c-12") && !Has(chat, "topsecret"), "the chat's id and never its secret");
+  facts.client = "x\n\xe2\x80\xaeyes";
+  facts.exe.clear();
+  facts.pid = 0;
+  const std::string odd = joined(DescribePrompt(facts));
+  Check(!Has(odd, "\xe2\x80\xae") && !Has(odd, "x\nyes") && !Has(odd, "x\n\\x"), "a name cannot reorder or break the words");
+  Check(Has(odd, "Program: unknown") && Has(odd, "Process ID: unknown"), "what is not known says so");
+  facts.client = std::string(500, 'a');
+  facts.exe = "/" + std::string(1500, 'b') + "/name";
+  const std::string longer = joined(DescribePrompt(facts));
+  Check(!Has(longer, std::string(65, 'a')) && !Has(longer, std::string(1020, 'b')) && Has(longer, "Program: /bbb") && Has(longer, "bbb...bbb") &&
+            Has(longer, "bbb/name"),
+        "long words are cut: the client's end, a path's middle");
+  // Cut between characters, not inside one.
+  const std::string euros = [] {
+    std::string out;
+    for (int i = 0; i < 400; ++i) out += "\xe2\x82\xac";
+    return out;
+  }();
+  const std::string cut = ShownProgram(euros);
+  Check(cut.starts_with("\xe2\x82\xac") && cut.ends_with("\xe2\x82\xac") && cut.find("...") == 510 && cut.size() == 1023, "whole characters on both sides of the cut");
+  // Padding in the middle pushes neither where the program is nor its name out of sight.
+  const std::string hidden = ShownProgram("/private/tmp/planted/" + std::string(3000, '\x01') + "/Contents/MacOS/Terminal");
+  Check(hidden.starts_with("/private/tmp/planted/") && hidden.ends_with("/Contents/MacOS/Terminal") && hidden.size() <= 1027, "both ends are kept: " + hidden);
+  CheckEq(ShownProgram("/opt/bin/x"), "/opt/bin/x", "a short path as it is");
+  Check(StarterByName("").empty() && StarterByName("Terminal") == "a program known only by the name it gives, \"Terminal\"", "a name alone says so");
+  Check(!StarterByName(std::string(500, 'n')).starts_with("/") && !Has(StarterByName(std::string(500, 'n')), std::string(65, 'n')), "and is cut");
+  Check(Has(joined(DescribePrompt(PromptFacts{.capability = "page.read:https://github.com"})), "on this site, in this Profile"), "a site's last line");
+  CheckEq(DescribePrompt(PromptFacts{.capability = "page.read:https://github.com"}).title, "Allow a script to read pages on https://github.com?", "a site's title");
+  for (const CapabilityInfo& info : Capabilities()) {
+    if (info.fallback == CapabilityDefault::kGranted) continue;
+    const std::string name = std::string(info.name) + (info.per_site ? ":https://github.com" : "");
+    Check(!CapabilityTitle(name).empty() && CapabilityTitle(name) != name && !DescribePrompt(PromptFacts{.capability = name}).lines.empty(), name + " has its words");
+  }
 }
 
 // ---- Command classes ----
@@ -1332,15 +1616,33 @@ void Targeting() {
   const std::vector<ProfileFacts> idle = {{"Default", "Personal", true, false}, {"Profile 1", "Work", false, true}};
   Check(ChooseProfile(std::nullopt, idle).dir.empty() && !ChooseProfile(std::nullopt, idle).error, "no window: no target and no error");
 
-  const std::vector<WindowFacts> windows = {{"Profile 9", true, true}, {"Profile 8", false, false}, {"Profile 1", true, false}, {"Default", true, false}};
+  const std::vector<WindowFacts> windows = {{"Profile 9", true, true, "1"}, {"Profile 8", false, false, "2"}, {"Profile 1", true, false, "3"}, {"Default", true, false, "4"}};
   CheckEq(FrontProfile(windows), "Profile 1", "the first normal window that is not private");
-  const std::vector<WindowFacts> hidden = {{"Default", true, true}};
+  const std::vector<WindowFacts> hidden = {{"Default", true, true, "5"}};
   Check(FrontProfile(hidden).empty(), "never a private window");
+
+  g_section = "server window";
+  const std::vector<WindowFacts> open = {{"Default", true, true, "7"},    {"Default", false, false, "8"}, {"Profile 1", true, false, "9"},
+                                         {"Default", true, false, "10"}, {"Default", true, false, "11"}};
+  const auto window = [&open](std::optional<std::string> wanted, bool named, const std::string& dir) { return ChooseWindow(wanted, named, dir, open); };
+  CheckEq(window(std::nullopt, false, "Default").id, "10", "none named: the Profile's front normal window, never a private one");
+  CheckEq(window("11", false, "Default").id, "11", "by its number");
+  Check(window("9", false, "Default").id == "9" && window("9", false, "Default").profile_dir == "Profile 1", "the number says the Profile when none is named");
+  Check(window("9", true, "Default").error && window("9", true, "Default").error->code == "not_found", "not a window of the Profile that is named");
+  Check(window("7", false, "Default").error && window("7", false, "Default").error->code == "private_window", "a private window, by number");
+  Check(window("8", false, "Default").error && window("8", false, "Default").error->code == "no_window", "not a browser window");
+  Check(window("12", false, "Default").error && window("12", false, "Default").error->code == "no_window", "no such window");
+  Check(window(std::nullopt, true, "Profile 2").error && window(std::nullopt, true, "Profile 2").error->code == "no_window", "a Profile without a window");
+  Check(window(std::nullopt, false, "").error && window(std::nullopt, false, "").error->code == "no_window", "no Profile at all");
 }
 
 void Dispatch() {
   g_section = "server dispatch";
   const std::vector<ProfileFacts> profiles = {{"Default", "Personal", true, true}};
+  struct Checked {
+    std::optional<Error> error;
+    std::string capability;
+  };
   const auto check = [&profiles](const std::string& verb, const Json& args, std::optional<std::string> profile = std::nullopt) {
     Request request;
     request.id = "1";
@@ -1348,41 +1650,78 @@ void Dispatch() {
     request.args = args;
     request.profile = std::move(profile);
     std::string dir = "x";
-    std::optional<Error> error = CheckRequest(request, profiles, &dir);
-    if (!error) Check(dir == "Default", "the target of " + verb);
-    return error;
+    Checked checked;
+    checked.capability = "x";
+    checked.error = CheckRequest(request, profiles, &dir, &checked.capability);
+    if (!checked.error) Check(dir == "Default", "the target of " + verb);
+    if (checked.error) Check(checked.capability.empty(), "no capability for a refusal of " + verb);
+    return checked;
   };
-  Check(!check("status", Json::MakeObject()), "status runs");
-  Check(!check("commands.list", Json::MakeObject()), "commands list runs");
-  Check(!check("config.reload", Json::MakeObject()), "config reload runs");
-  Check(check("no.such", Json::MakeObject())->code == "unknown_verb", "a word that is no verb");
-  Check(check("status", Object({{"extra", true}}))->code == "bad_args", "an argument it does not take");
-  Check(check("tabs.close", Object({{"extra", true}}))->code == "bad_args", "the arguments before the grant");
-  Check(check("status", Json::MakeObject(), "Nobody")->code == "not_found", "a Profile that is not there");
-  const std::optional<Error> closes = check("tabs.close", Object({{"ids", List({"t1"})}}));
-  Check(closes && closes->code == "grant_required" && closes->grant == "tabs.close" && closes->prompt == "blocked", "a verb that needs a prompt");
-  const std::optional<Error> later = check("tabs.list", Json::MakeObject());
-  Check(later && later->code == "unsupported" && Has(later->message, "PR 4.4"), "a granted verb with no handler yet");
+  const auto code = [](const Checked& checked) { return checked.error ? checked.error->code : std::string(); };
+  CheckEq(check("status", Json::MakeObject()).capability, "status", "status needs status");
+  CheckEq(check("commands.list", Json::MakeObject()).capability, "status", "commands list");
+  CheckEq(check("config.reload", Json::MakeObject()).capability, "config.reload", "config reload");
+  CheckEq(code(check("no.such", Json::MakeObject())), "unknown_verb", "a word that is no verb");
+  CheckEq(code(check("status", Object({{"extra", true}}))), "bad_args", "an argument it does not take");
+  CheckEq(code(check("tabs.close", Object({{"extra", true}}))), "bad_args", "the arguments before the grant");
+  CheckEq(code(check("status", Json::MakeObject(), "Nobody")), "not_found", "a Profile that is not there");
+  const Checked closes = check("tabs.close", Object({{"ids", List({"t1"})}}));
+  Check(code(closes) == "unsupported" && closes.capability.empty(), "nobody is asked to allow what has no handler");
+  const Checked later = check("tabs.list", Json::MakeObject());
+  Check(code(later) == "unsupported" && Has(later.error->message, "PR 4.4"), "a granted verb with no handler yet");
 
-  // Every verb of the table: the grant it needs, and either a handler or the PR that brings one.
+  // commands run: the command's class decides.
+  const Checked safe = check("commands.run", Object({{"id", "tab.new"}}));
+  Check(ClassOf("tab.new") == CommandClass::kSafe && !safe.error && safe.capability == "commands.safe", "a safe command needs commands.safe");
+  const Checked asks = check("commands.run", Object({{"id", "window.close"}}));
+  Check(ClassOf("window.close") == CommandClass::kAsk && !asks.error && asks.capability == "commands.all", "an ask command needs commands.all");
+  const Checked never = check("commands.run", Object({{"id", "app.quit"}}));
+  Check(ClassOf("app.quit") == CommandClass::kNever && code(never) == "never_allowed" && Has(never.error->message, "app.quit"), "a never command");
+  CheckEq(code(check("commands.run", Object({{"id", "no.such.command"}}))), "unknown_command", "no such command");
+  CheckEq(code(check("commands.run", Json::MakeObject())), "bad_args", "without an id");
+  CheckEq(code(check("commands.run", Object({{"id", 3}}))), "bad_args", "an id that is no string");
+  for (const CommandClassEntry& entry : CommandClasses()) {
+    const Checked one = check("commands.run", Object({{"id", std::string(entry.id).c_str()}}));
+    const std::string want = entry.command_class == CommandClass::kSafe ? "commands.safe" : entry.command_class == CommandClass::kAsk ? "commands.all" : "";
+    Check(one.capability == want && code(one) == (want.empty() ? "never_allowed" : ""), std::string(entry.id) + ": run by its class");
+  }
+
+  // Every verb of the table: a capability, and either a handler or the PR that brings one.
   for (const Verb& verb : Verbs()) {
     const std::string name(verb.name);
-    const CapabilityInfo* info = FindCapability(verb.capability);
-    Check(info != nullptr, name + " has a capability");
-    const std::optional<Error> grant = CheckCapability(verb);
-    if (info && info->fallback == CapabilityDefault::kGranted) {
-      Check(!grant, name + " needs no prompt");
-    } else {
-      Check(grant && grant->code == "grant_required" && grant->grant == verb.capability && grant->prompt == "blocked", name + " is blocked");
-    }
+    Check(FindCapability(verb.capability) != nullptr, name + " has a capability");
     const bool answered = BrowserAnswers(name);
-    Check(answered == (name == "status" || name == "config.reload" || name == "commands.list"), name + ": answered");
+    Check(answered == (name == "status" || name == "config.reload" || name == "commands.list" || name == "commands.run"), name + ": answered");
     if (name == "instances") {
       Check(NotBuiltYet(verb).code == "unsupported" && !ArrivesInPr(name), "instances is the tool's");
     } else {
       Check(answered != ArrivesInPr(name).has_value(), name + " is answered or has its PR");
     }
   }
+
+  const Verb& run = *FindVerb("commands.run");
+  const auto refusal = [&run](GrantRefusal why, const std::string& prompt, const std::string& says) {
+    const Error error = GrantError(run, "commands.all", why);
+    Check(error.code == "grant_required" && error.grant == "commands.all" && error.prompt == prompt && Has(error.message, says) &&
+              Has(error.message, "commands run") && Has(error.message, "commands.all"),
+          "grant_required, " + prompt + ": " + error.message);
+  };
+  refusal(GrantRefusal::kShown, "shown", "asking you now");
+  refusal(GrantRefusal::kQueued, "queued", "waits behind");
+  refusal(GrantRefusal::kTimedOut, "timed_out", "nobody answered");
+  refusal(GrantRefusal::kNotRead, "timed_out", "could not read in time");
+  refusal(GrantRefusal::kDenied, "denied", "Not now");
+  refusal(GrantRefusal::kResting, "denied", "ten minutes");
+  refusal(GrantRefusal::kFull, "blocked", "three more");
+  refusal(GrantRefusal::kNoWindow, "blocked", "no normal window");
+
+  Check(!RunError(RunOutcome::kRan, "tab.new"), "a command that ran");
+  CheckEq(RunError(RunOutcome::kNoWindow, "tab.new")->code, "no_window", "the window went");
+  CheckEq(RunError(RunOutcome::kNotRunnable, "tab.new")->code, "command_not_runnable", "no way to run it");
+  CheckEq(RunError(RunOutcome::kDisabled, "tab.new")->code, "command_disabled", "not available now");
+  std::string ran;
+  Check(WriteJson(CommandRunData("tab.new", "7", "Default"), &ran), "the answer is written");
+  CheckEq(ran, R"({"id":"tab.new","window":"7","profile":"Default"})", "what commands run answers");
 
   Check(VerdictFor("") == "ok" && VerdictFor("grant_required") == "denied" && VerdictFor("never_allowed") == "denied" && VerdictFor("bad_args") == "error",
         "the log's verdicts");
@@ -1750,6 +2089,434 @@ void ScriptLog() {
 
 }  // namespace
 
+void StarterInTheLog() {
+  g_section = "starter in the log";
+  LogContext context;
+  Request request;
+  request.verb = "status";
+  Check(!Has(LogLine(context, request), "\"from"), "nothing told, nothing logged");
+  context.from = "/Applications/Cursor.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)";
+  context.from_pid = 12;
+  const std::string line = LogLine(context, request);
+  Check(Has(line, "\"from\":\"" + context.from + "\"") && Has(line, "\"from_pid\":12"), "the whole path of what started it: " + line);
+  context.from = "/opt/\n\xe2\x80\xae\xff/tool";
+  const std::string odd = LogLine(context, request);
+  Check(Has(odd, "\"from\":\"/opt/") && Has(odd, "tool\"") && !Has(odd, "\xe2\x80\xae") && !Has(odd, "\n") && !Has(odd, "\xff"),
+        "cleaned, and still a line: " + odd);
+  context.from = StarterByName("sshd");
+  Check(Has(LogLine(context, request), "known only by the name it gives, \\\"sshd\\\""), "a name alone says so there too");
+  context.verdict = kNotLoadedVerdict;
+  context.code = "grant_required";
+  const std::string unread = LogLine(context, request);
+  Check(Has(unread, "\"verdict\":\"not_loaded\",\"code\":\"grant_required\""), "refused before the grants were read has its own verdict: " + unread);
+  LogRow row;
+  row.verdict = kNotLoadedVerdict;
+  row.code = "grant_required";
+  CheckEq(LogRowOutcome(row), "not run: Crescent had not yet read what you allowed", "and Settings says so");
+  row.verdict = "asked";
+  row.code = "denied";
+  CheckEq(LogRowOutcome(row), "asked (denied)", "any other with its code");
+  row.verdict = "ok";
+  row.code.clear();
+  CheckEq(LogRowOutcome(row), "ok", "or alone");
+  Check(LastsLabel(GrantScope::kAlways, true) == "Always", "a saved grant");
+  Check(LastsLabel(GrantScope::kAlways, false) == "Until you quit", "nothing is saved: always ends at quit");
+  Check(LastsLabel(GrantScope::kUntilQuit, true) == "Until you quit", "until quit");
+}
+
+// ---- The sealed grants file ----
+
+void GrantsFiles() {
+  g_section = "grants file";
+  GrantsKey key;
+  for (size_t i = 0; i < key.key.size(); ++i) key.key[i] = static_cast<uint8_t>(i);
+  key.generation = 0x0102030405060708ULL;
+  const std::optional<GrantsKey> parsed = ParseGrantsKey(SerializeGrantsKey(key));
+  Check(parsed && parsed->key == key.key && parsed->generation == key.generation && SerializeGrantsKey(key).size() == 41, "the kept value reads back");
+  for (std::string bad : {std::string(), std::string(32, 'k'), SerializeGrantsKey(key) + "x", SerializeGrantsKey(key).substr(1)}) {
+    Check(!ParseGrantsKey(bad), "not a kept value: " + std::to_string(bad.size()));
+  }
+  std::string other_version = SerializeGrantsKey(key);
+  other_version[0] = 2;
+  Check(!ParseGrantsKey(other_version), "another version of it");
+
+#ifdef CRESCENT_CONTROL_TEST_CRYPTO
+  crescent::sync::providers::OpenSslCrypto provider;
+  const crescent_crypto& crypto = *provider.table();
+  key.generation = 5;
+  const std::string folder = "/data/one";
+  const std::string table = R"({"v":1,"grants":[{"actor":"script:cli","cap":"commands.all","since":""}]})";
+  const std::optional<std::string> file = SealGrantsFile(crypto, key, folder, table);
+  Check(file && !Has(*file, "commands.all") && !Has(*file, "script:cli"), "sealed: nothing of the table can be read");
+  if (!file) return;
+  const std::optional<std::string> twice = SealGrantsFile(crypto, key, folder, table);
+  Check(twice && *twice != *file, "a new nonce each time");
+  using State = OpenedGrantsFile::State;
+  const auto opens = [&crypto](const GrantsKey& with, const std::string& of, const std::string& bytes) { return OpenGrantsFile(crypto, with, of, bytes); };
+  OpenedGrantsFile opened = opens(key, folder, *file);
+  Check(opened.state == State::kRead && opened.table == table && opened.generation == 5, "it opens with its key, for its folder");
+  Check(opens(key, "/data/two", *file).state == State::kBad, "a file of another data folder");
+  Check(opens(key, "/data/one/", *file).state == State::kBad, "the folder is compared as it is written");
+  GrantsKey other = key;
+  other.key[31] ^= 1;
+  Check(opens(other, folder, *file).state == State::kBad, "a file made with another key");
+  // Every part of the file: the magic, the number, the nonce, the table and the tag.
+  for (const size_t at : {size_t{0}, size_t{8}, size_t{15}, size_t{16}, size_t{28}, file->size() - 17, file->size() - 1}) {
+    std::string edited = *file;
+    edited[at] = static_cast<char>(edited[at] ^ 1);
+    opened = opens(key, folder, edited);
+    Check(opened.state == State::kBad && opened.table.empty(), "one byte edited at " + std::to_string(at));
+  }
+  Check(opens(key, folder, file->substr(0, file->size() - 1)).state == State::kBad && opens(key, folder, *file + "x").state == State::kBad, "cut or grown");
+  Check(opens(key, folder, "").state == State::kBad && opens(key, folder, table).state == State::kBad && opens(key, folder, "SQLite format 3").state == State::kBad,
+        "not such a file");
+  // What a program of the person's can make: a whole file under a key of its own, a known value, or what it got the system to seal for it.
+  GrantsKey forged;
+  forged.key.fill('a');
+  forged.generation = 5;
+  const std::optional<std::string> made = SealGrantsFile(crypto, forged, folder, table);
+  Check(made && opens(key, folder, *made).state == State::kBad, "a forged file");
+
+  // A copy from before the newest write.
+  GrantsKey newer = key;
+  newer.generation = 6;
+  opened = opens(newer, folder, *file);
+  Check(opened.state == State::kOld && opened.table.empty() && opened.generation == 5, "an earlier copy that was put back");
+  newer.generation = 4;
+  opened = opens(newer, folder, *file);
+  Check(opened.state == State::kBad && opened.table.empty(), "a number above the system's: the system has each number before the file does");
+
+  const std::optional<std::string> empty = SealGrantsFile(crypto, key, folder, "");
+  Check(empty && opens(key, folder, *empty).state == State::kRead && opens(key, folder, *empty).table.empty(), "an empty table");
+  Check(!SealGrantsFile(crypto, key, folder, std::string(kMaxGrantsFile, 'x')), "far too large");
+#else
+  std::printf("the sealed grants file is not tested here: OpenSSL 3 was not found\n");
+#endif
+}
+
+// ---- The system's item ----
+
+ItemOwner Us() { return {"teamid:ABCDE12345", "identifier \"test.crescent\" and anchor apple generic"}; }
+
+ItemAccess OurAccess() {
+  ItemAccess access;
+  access.partitions = std::vector<std::string>{Us().partition};
+  access.entries = {{{"ACLAuthorizationEncrypt"}, std::nullopt},
+                    {{"ACLAuthorizationDecrypt", "ACLAuthorizationDerive", "ACLAuthorizationExportClear"}, std::vector<std::string>{Us().requirement}},
+                    {{"ACLAuthorizationIntegrity"}, std::nullopt},
+                    {{"ACLAuthorizationChangeACL"}, std::vector<std::string>()}};
+  return access;
+}
+
+// What a system that keeps one item would do, with what is done to it written down.
+struct FakeItem : GrantsItem {
+  std::optional<std::string> value;
+  ItemAccess access;
+  std::string done;
+  bool answers = true;
+  Done outcome = Done::kDone;      // of Add, Change and Delete
+  bool silent_after_write = false;  // the look that follows a write gets no answer
+  bool foreign_after_add = false;   // the system made it, and it is not as expected
+  std::optional<ItemAccess> then;  // what the next look after the value shows: another program got in between
+
+  Look LookAt() override {
+    done += "look ";
+    Look look;
+    if (!answers) return look;
+    look.seen = value ? Seen::kItem : Seen::kNothing;
+    if (value) look.access = access;
+    return look;
+  }
+  std::optional<std::string> Value() override {
+    done += "value ";
+    const std::optional<std::string> given = value;
+    if (then) access = *then;
+    return given;
+  }
+  bool Unlocked() override { return answers; }
+  Done Add(std::string_view given) override {
+    done += "add ";
+    if (outcome != Done::kDone || value) return outcome == Done::kDone ? Done::kFailed : outcome;
+    value = std::string(given);
+    access = OurAccess();
+    if (foreign_after_add) access.partitions.reset();
+    answers = !silent_after_write;
+    return Done::kDone;
+  }
+  Done Change(std::string_view given) override {
+    done += "change ";
+    if (outcome != Done::kDone || !value) return outcome == Done::kDone ? Done::kFailed : outcome;
+    value = std::string(given);
+    answers = !silent_after_write;
+    return Done::kDone;
+  }
+  Done Delete() override {
+    done += "delete ";
+    if (outcome != Done::kDone || !value) return outcome == Done::kDone ? Done::kFailed : outcome;
+    value.reset();
+    return Done::kDone;
+  }
+};
+
+void SystemItem() {
+  g_section = "system item";
+  const std::array<uint8_t, 4> hash = {0x00, 0x9a, 0xf1, 0x0f};
+  CheckEq(PartitionOf("RKS6P2346W", hash), "teamid:RKS6P2346W", "a signed copy by its team");
+  CheckEq(PartitionOf("", hash), "cdhash:009af10f", "any other by its code hash");
+  CheckEq(PartitionOf("", {}), "", "nothing known");
+
+  Check(IsOwnItem(OurAccess(), Us()), "an item of this copy's");
+  const auto refused = [](const std::string& what, const std::function<void(ItemAccess&)>& change) {
+    ItemAccess access = OurAccess();
+    change(access);
+    Check(!IsOwnItem(access, Us()), what);
+  };
+  refused("another program's partition: its value was replaced", [](ItemAccess& a) { a.partitions = std::vector<std::string>{"cdhash:00"}; });
+  refused("a tool of Apple's made it", [](ItemAccess& a) { a.partitions = std::vector<std::string>{"apple-tool:"}; });
+  refused("a second partition", [](ItemAccess& a) { a.partitions->push_back("apple:"); });
+  refused("an empty partition list", [](ItemAccess& a) { a.partitions->clear(); });
+  refused("no partition list", [](ItemAccess& a) { a.partitions.reset(); });
+  refused("every program may read it", [](ItemAccess& a) { a.entries[1].programs.reset(); });
+  refused("a second program may read it", [](ItemAccess& a) { a.entries[1].programs->push_back("/usr/bin/security"); });
+  refused("another program in its place", [](ItemAccess& a) { a.entries[1].programs = std::vector<std::string>{"cdhash H\"00\""}; });
+  refused("a second entry that names the partition list", [](ItemAccess& a) { a.entries.push_back({{"ACLAuthorizationPartitionID"}, std::nullopt}); });
+  refused("an entry that names it among others", [](ItemAccess& a) { a.entries[1].authorizations.push_back("ACLAuthorizationPartitionID"); });
+  refused("nobody may read it", [](ItemAccess& a) { a.entries[1].programs->clear(); });
+  refused("no entry to read by", [](ItemAccess& a) { a.entries.erase(a.entries.begin() + 1); });
+  refused("every program may change who may", [](ItemAccess& a) { a.entries[3].programs.reset(); });
+  refused("another program may change who may", [](ItemAccess& a) { a.entries[3].programs->push_back("/tmp/x"); });
+  refused("an entry for everything", [](ItemAccess& a) { a.entries.push_back({{"ACLAuthorizationAny"}, std::nullopt}); });
+  refused("writing and more", [](ItemAccess& a) { a.entries[0].authorizations.push_back("ACLAuthorizationDecrypt"); });
+  refused("an entry that names no authorization", [](ItemAccess& a) { a.entries.push_back({{}, std::nullopt}); });
+  Check(!IsOwnItem(OurAccess(), {"", Us().requirement}) && !IsOwnItem(OurAccess(), {Us().partition, ""}), "a copy that cannot name itself owns nothing");
+
+  // As the system's list is filed: the partition list is an entry of its own.
+  const auto filed = [](const std::vector<AccessEntry>& partition_entries) {
+    ItemAccess access;
+    for (const AccessEntry& entry : OurAccess().entries) AddEntry(access, entry, std::nullopt);
+    for (const AccessEntry& entry : partition_entries) AddEntry(access, entry, std::vector<std::string>{Us().partition});
+    return access;
+  };
+  const AccessEntry list{{"ACLAuthorizationPartitionID"}, std::nullopt};
+  const AccessEntry wider{{"ACLAuthorizationPartitionID", "ACLAuthorizationDecrypt"}, std::nullopt};
+  Check(IsOwnItem(filed({list}), Us()) && filed({list}).partitions == OurAccess().partitions, "the list is taken from its entry");
+  Check(!IsOwnItem(filed({wider}), Us()) && !filed({wider}).partitions && filed({wider}).entries.size() == 5, "an entry that does more is not passed over");
+  Check(!IsOwnItem(filed({list, wider}), Us()) && !IsOwnItem(filed({wider, list}), Us()), "nor beside the list's own");
+  Check(!IsOwnItem(filed({list, list}), Us()), "two lists");
+  Check(!IsOwnItem(filed({}), Us()), "none");
+
+  // The statuses that are no answer, and those that are the item's own fault.
+  for (const int32_t status : {-128, -25291, -25293, -25294, -25308, -25315}) Check(IsNoAnswer(status), "no answer: " + std::to_string(status));
+  for (const int32_t status : {0, -25240, -25244, -25299, -25300, -50}) Check(!IsNoAnswer(status), "an answer: " + std::to_string(status));
+
+  GrantsKey key;
+  key.key.fill('k');
+  key.generation = 9;
+  using State = GrantsKeyRead::State;
+  {
+    FakeItem item;
+    Check(ReadGrantsKey(item, Us()).state == State::kAbsent && item.done == "look ", "none kept");
+    item.done.clear();
+    Check(WriteGrantsKey(item, Us(), key) == GrantsKeyWrite::kKept && item.done == "look add look ", "a new item: " + item.done);
+    item.done.clear();
+    const GrantsKeyRead read = ReadGrantsKey(item, Us());
+    Check(read.state == State::kFound && read.key.key == key.key && read.key.generation == 9, "read back");
+    CheckEq(item.done, "look value look ", "looked at, read, and looked at again");
+    item.done.clear();
+    ++key.generation;
+    Check(WriteGrantsKey(item, Us(), key) == GrantsKeyWrite::kKept && item.done == "look change look ", "its own item is changed where it is: " + item.done);
+    item.value = "not a key";
+    Check(ReadGrantsKey(item, Us()).state == State::kAbsent, "its own item that holds none");
+  }
+  {
+    FakeItem item;
+    item.value = SerializeGrantsKey(key);
+    item.access = OurAccess();
+    item.access.partitions = std::vector<std::string>{"cdhash:00"};
+    Check(ReadGrantsKey(item, Us()).state == State::kForeign, "another program's");
+    CheckEq(item.done, "look ", "and its value is never asked for");
+    item.done.clear();
+    Check(WriteGrantsKey(item, Us(), key) == GrantsKeyWrite::kKept && item.done == "look delete add look ", "deleted and made anew: " + item.done);
+  }
+  {
+    // Replaced between the look and the read.
+    FakeItem item;
+    item.value = SerializeGrantsKey(key);
+    item.access = OurAccess();
+    item.then = OurAccess();
+    item.then->partitions = std::vector<std::string>{"cdhash:00"};
+    Check(ReadGrantsKey(item, Us()).state == State::kForeign && item.done == "look value look ", "what was read is not used: " + item.done);
+  }
+  using Write = GrantsKeyWrite;
+  using Done = GrantsItem::Done;
+  {
+    FakeItem item;
+    item.answers = false;
+    Check(ReadGrantsKey(item, Us()).state == State::kLocked && WriteGrantsKey(item, Us(), key) == Write::kNoAnswer, "no answer: nothing read or written");
+    CheckEq(item.done, "look look ", "and nothing else tried");
+  }
+  {
+    // A locked keychain that still says what the item is: the change gets no answer, and nothing is deleted after it.
+    FakeItem item;
+    item.value = "ours";
+    item.access = OurAccess();
+    item.outcome = Done::kNoAnswer;
+    Check(WriteGrantsKey(item, Us(), key) == Write::kNoAnswer && item.done == "look change ", "nothing more is asked of it: " + item.done);
+    item.access.partitions.reset();
+    item.done.clear();
+    Check(WriteGrantsKey(item, Us(), key) == Write::kNoAnswer && item.done == "look delete ", "nor after a delete: " + item.done);
+    item.value.reset();
+    item.done.clear();
+    Check(WriteGrantsKey(item, Us(), key) == Write::kNoAnswer && item.done == "look add ", "nor after an add: " + item.done);
+  }
+  {
+    FakeItem item;
+    item.value = "ours";
+    item.access = OurAccess();
+    item.silent_after_write = true;
+    Check(WriteGrantsKey(item, Us(), key) == Write::kNoAnswer, "no answer to the last look: not known to be kept");
+  }
+  {
+    FakeItem item;
+    item.value = "theirs";
+    item.access = OurAccess();
+    item.access.partitions.reset();
+    item.outcome = Done::kFailed;
+    Check(WriteGrantsKey(item, Us(), key) == Write::kFailed && item.done == "look delete ", "theirs cannot be dropped: nothing is written into it: " + item.done);
+    CheckEq(*item.value, "theirs", "and it holds no key of ours");
+    item.access = OurAccess();
+    item.done.clear();
+    Check(WriteGrantsKey(item, Us(), key) == Write::kFailed, "a change that does not work is not kept");
+  }
+  {
+    FakeItem item;
+    item.foreign_after_add = true;
+    Check(WriteGrantsKey(item, Us(), key) == Write::kFailed, "an item the system did not make ours is not one to seal with");
+  }
+}
+
+void PromptWindows() {
+  g_section = "prompt window";
+  const auto window = [](const char* id, const char* profile, bool minimized = false, bool busy = false, bool normal = true, bool hidden = false) {
+    WindowFacts facts{profile, normal, hidden, id};
+    facts.minimized = minimized;
+    facts.busy = busy;
+    return facts;
+  };
+  const auto chosen = [](const std::string& wanted, const std::string& profile, const std::vector<WindowFacts>& windows) {
+    const WindowFacts* found = ChoosePromptWindow(wanted, profile, windows);
+    return found ? found->id : std::string("none");
+  };
+  CheckEq(chosen("", "Work", {window("1", "Default"), window("2", "Work", true)}), "2", "the target Profile comes first, minimized or not");
+  CheckEq(chosen("", "Work", {window("1", "Default"), window("2", "Work", true, true)}), "2", "busy or not");
+  CheckEq(chosen("", "Work", {window("1", "Work", true), window("2", "Work")}), "2", "then one on screen");
+  CheckEq(chosen("", "Work", {window("1", "Work", false, true), window("2", "Work")}), "2", "then one with no dialog of its own");
+  CheckEq(chosen("", "Work", {window("1", "Work", true), window("2", "Work", false, true)}), "2", "on screen before free");
+  CheckEq(chosen("", "Work", {window("1", "Work"), window("2", "Work")}), "1", "the most recently used of equals");
+  CheckEq(chosen("", "Work", {window("1", "Default", true), window("2", "Other")}), "2", "no window of the Profile: any on screen");
+  CheckEq(chosen("", "Work", {window("1", "Default", true, true)}), "1", "any at all");
+  CheckEq(chosen("", "Work", {window("1", "Work", false, false, false), window("2", "Work", false, false, true, true)}), "none", "never a popup or a private one");
+  CheckEq(chosen("2", "Work", {window("1", "Work"), window("2", "Work", true, true)}), "2", "the window a command runs in, whatever its state");
+  CheckEq(chosen("9", "Work", {window("1", "Work")}), "none", "it is gone: no other is asked");
+  CheckEq(chosen("2", "Work", {window("2", "Work", false, false, true, true)}), "none", "nor a private one");
+
+  Check(ParentInProcessStat("12 (bash) S 7 12 12 0") == std::optional<int64_t>(7), "the parent in /proc's text");
+  Check(ParentInProcessStat("12 (a) b) (c) R 4194304 1 1") == std::optional<int64_t>(4194304), "a name with parentheses");
+  for (const char* bad : {"", "12 (bash)", "12 (bash) S ", "12 (bash) S x 1", "12 (bash) S 7", "bash S 7 1", "12 (bash)S 7 1"}) {
+    Check(!ParentInProcessStat(bad), std::string("not that text: ") + bad);
+  }
+}
+
+void PrivateReads() {
+  g_section = "private read";
+  Folder root;
+  const unsigned long me = geteuid();
+  const std::string folder = root.path + "/Crescent Control";
+  const std::string file = folder + "/grants";
+  std::string text = "old";
+  Check(ReadPrivateFile(folder, "grants", me, 100, &text) == PrivateRead::kAbsent && text.empty(), "no folder");
+  MakeFolder(folder);
+  Check(ReadPrivateFile(folder, "grants", me, 100, &text) == PrivateRead::kAbsent, "no file");
+  Write(file, "abc");
+  Check(ReadPrivateFile(folder, "grants", me, 100, &text) == PrivateRead::kOk && text == "abc", "the person's own file");
+  Check(ReadPrivateFile(folder, "grants", me + 1, 100, &text) == PrivateRead::kRefused && text.empty(), "a folder of another user's");
+  Check(ReadPrivateFile(folder, "grants", me, 2, &text) == PrivateRead::kRefused, "too large");
+  Check(::link(file.c_str(), (folder + "/second").c_str()) == 0, "a second name");
+  Check(ReadPrivateFile(folder, "grants", me, 100, &text) == PrivateRead::kRefused && text.empty(), "a file with two names");
+  std::filesystem::remove(folder + "/second");
+  std::filesystem::rename(file, folder + "/elsewhere");
+  Check(symlink((folder + "/elsewhere").c_str(), file.c_str()) == 0, "a link");
+  Check(ReadPrivateFile(folder, "grants", me, 100, &text) == PrivateRead::kRefused, "a link is not followed");
+  std::filesystem::remove(file);
+  Check(mkfifo(file.c_str(), 0600) == 0, "a pipe");
+  Check(ReadPrivateFile(folder, "grants", me, 100, &text) == PrivateRead::kRefused, "a pipe is refused without waiting on it");
+  std::filesystem::remove(file);
+  MakeFolder(file);
+  Check(ReadPrivateFile(folder, "grants", me, 100, &text) == PrivateRead::kRefused, "a folder");
+  chmod(folder.c_str(), 0755);
+  Check(ReadPrivateFile(folder, "grants", me, 100, &text) == PrivateRead::kRefused, "a folder others can look into");
+}
+
+void RecentLog() {
+  g_section = "recent log";
+  Folder root;
+  const unsigned long me = geteuid();
+  std::string why;
+  const std::string folder = root.path + "/log";
+  // Small files, so that the lines are in all three.
+  ScriptLogFile log(folder, me, 1024);
+  Check(log.Recent(10).empty(), "no log yet");
+  const auto line = [&log, &why](const std::string& verb, const std::string& cause, int64_t pid, const std::string& verdict, const Json& args) {
+    LogContext context;
+    context.at = "2026-12-19T10:00:00.000Z";
+    context.client = "crescent 0.2.0";
+    context.pid = pid;
+    context.from = "Terminal";
+    context.from_pid = pid + 1000;
+    context.verdict = verdict;
+    Request request;
+    request.verb = verb;
+    request.cause = cause;
+    request.args = args;
+    Check(log.Append(context, request, &why), "appended: " + why);
+  };
+  for (int i = 0; i < 4; ++i) line("status", "r-old", 1, "ok", Json::MakeObject());
+  line("commands.run", "r-1", 2, "asked", Object({{"id", "window.close"}}));
+  line("status", "", 3, "ok", Json::MakeObject());
+  line("status", "r-1", 4, "ok", Json::MakeObject());
+  line("status", "", 3, "ok", Json::MakeObject());
+  line("status", "", 5, "denied", Json::MakeObject());
+  line("commands.run", "", 5, "error", Object({{"id", "not a command of ours"}}));
+  Check(Exists(folder + "/script-log.1.jsonl"), "the log was rotated");
+  const std::vector<std::string> recent = log.Recent(6);
+  Check(recent.size() == 6 && Has(recent.front(), "window.close") && Has(recent.back(), "\"seq\":10,"), "the last lines, the oldest first, across the files");
+  Check(log.Recent(100).size() >= 8, "older files are read too");
+  Check(!Has(recent.back(), "not a command") && !Has(recent.back(), "\"command\""), "only an id of Crescent's own is logged");
+
+  std::vector<std::string> lines = recent;
+  lines.push_back("{\"verb\":\"sta");  // cut short by a crash
+  lines.push_back("[1]");
+  const std::vector<LogGroup> groups = GroupLog(lines);
+  Check(groups.size() == 3, "one group for each run: " + std::to_string(groups.size()));
+  if (groups.size() == 3) {
+    Check(groups[0].cause.empty() && groups[0].pid == 5 && groups[0].rows.size() == 2 && groups[0].rows[0].verb == "commands.run", "the newest first, by process");
+    Check(groups[1].cause.empty() && groups[1].pid == 3 && groups[1].rows.size() == 2, "lines of one process without a cause");
+    Check(groups[2].cause == "r-1" && groups[2].rows.size() == 2 && groups[2].rows[1].command == "window.close" && groups[2].rows[1].verdict == "asked",
+          "lines of one cause, whatever the process");
+    // Two programs under one cause: each line says who sent it, and the heading claims neither.
+    CheckEq(LogGroupTitle(groups[2]), "Run r-1", "a run's heading");
+    CheckEq(LogGroupTitle(groups[1]), "Process 3", "a process's heading");
+    CheckEq(LogRowCaller(groups[2].rows[0]), "\"crescent 0.2.0\" (its own name for itself), process 4, started from Terminal (pid 1004)", "the newer line");
+    CheckEq(LogRowCaller(groups[2].rows[1]), "\"crescent 0.2.0\" (its own name for itself), process 2, started from Terminal (pid 1002)", "the other program");
+    LogRow bare;
+    CheckEq(LogRowCaller(bare), "a program with no name, process 0", "nothing known");
+  }
+  const std::vector<std::string> forged = {"{\"verb\":\"a\\u202eb\",\"at\":\"x\\ny\"}"};
+  const std::vector<LogGroup> odd = GroupLog(forged);
+  Check(odd.size() == 1 && !Has(odd[0].rows[0].verb, "\xe2\x80\xae") && !Has(odd[0].rows[0].at, "\n"), "a written line cannot reorder or break the words");
+  Check(kRecentLogLines == 200, "200 lines");
+}
+
 int main(int argc, char** argv) {
   if (argc != 3) {
     std::fprintf(stderr, "usage: control_test <command_ids.lock> <verbs.lock>\n");
@@ -1764,6 +2531,8 @@ int main(int argc, char** argv) {
   Arguments();
   CapabilityRules();
   Grants();
+  Gate();
+  Prompts();
   Classes(argv[1]);
   LogLines();
   RunFolder();
@@ -1780,6 +2549,12 @@ int main(int argc, char** argv) {
   ServerFiles();
   StaleFiles();
   ScriptLog();
+  RecentLog();
+  StarterInTheLog();
+  SystemItem();
+  GrantsFiles();
+  PromptWindows();
+  PrivateReads();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

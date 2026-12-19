@@ -73,7 +73,7 @@ struct Error {
   std::string code;
   std::string message;
   std::string grant;
-  std::string prompt;  // "shown", "timed_out", "denied" or "blocked"
+  std::string prompt;  // "shown", "queued", "timed_out", "denied" or "blocked"
   std::string site;
   Json candidates;     // null when there are none
 };

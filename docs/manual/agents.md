@@ -42,18 +42,19 @@ Two things the tool cannot check, because only the running browser knows them: w
 
 ## The running browser
 
-Two commands are about a Crescent that is running:
+Three commands are about a Crescent that is running:
 
 ```sh
-crescent status       # is it running, its version and protocol, and its Profiles
-crescent instances    # every running Crescent: process id, channel and data folder
+crescent status               # is it running, its version and protocol, and its Profiles
+crescent instances            # every running Crescent: process id, channel and data folder
+crescent commands run tab.new # run one of Crescent's commands by its id
 ```
 
-A running Crescent answers them only when you have let it. It is off until you do:
+A running Crescent answers only when you have let it. It is off until you do:
 
 ### Let programs talk to the running browser
 
-Add this to `settings.toml` in [your config folder](config-folder.md#settingstoml):
+Turn on **Let programs talk to this browser** in **Settings › Advanced › Scripts**, or add this to `settings.toml` in [your config folder](config-folder.md#settingstoml):
 
 ```toml
 [scripts]
@@ -62,17 +63,81 @@ control = true
 
 The switch is off by default while this part of Crescent is being tested. It takes effect as soon as the file is saved: `true` starts listening, and `false`, or taking the line out, stops it and removes the files that a tool uses to find the browser. While it is off there is no socket and no such file, so `status` reports `not_running` and ends with exit code 3, and `instances` does not list that copy. A crash can leave the files behind; Crescent removes them the next time it starts, with the switch on or off. The switch is for the whole browser, not for one Profile. Safe mode does not read the config folder, so the channel is off in safe mode. Windows has no channel.
 
-With it on, a program of your own user can ask the browser three things:
+With it on, a program of your own user can ask the browser four things:
 
 | Request | What the browser does |
 | --- | --- |
 | `status` | Gives its version, the protocol versions it speaks and its Profiles: each one's folder name and name, whether it is open, and whether it is the active one. |
 | `config reload` | Reads the config folder again now, and then answers with each file's state and its problems. `ok` is true when no file has a problem. |
-| `commands list` | Gives every browser command: its id, its name and its class (`safe`, `ask` or `never`), which says what a later `commands run` will need for it. |
+| `commands list` | Gives every browser command: its id, its name and its class (`safe`, `ask` or `never`), which says what `commands run` needs for it. |
+| `commands run` | Runs one command by its id, in the front window of the Profile (or the window named with `--window`). |
 
-The tool has a command for the first only (`crescent status`). The other two are requests on the channel; the tool gets commands for them in a later step. `crescent commands` is something else: it lists what the tool itself can do.
+The tool has commands for `status` and `commands run`. The other two are requests on the channel; the tool gets commands for them in a later step. `crescent commands` on its own is something else: it lists what the tool itself can do.
 
-Every other request is refused. One that would need your permission is refused with `grant_required`: the browser cannot ask you yet. One that needs no permission and is not built yet answers `unsupported`.
+Every other request is refused with `unsupported`: it is not built yet, and nobody is asked to allow it.
+
+### Running a command
+
+`commands run` takes the id of a command, such as `tab.new`. Its class says what it needs:
+
+- `safe`: nothing, every script may run it. Examples: `tab.new`, `sidebar.toggle`, `page.reload`, `zoom.in`.
+- `ask`: your permission, since it acts on what you have open or writes the clipboard. Examples: `tab.archive`, `today.clear`, `tab.toggle_pin`, `url.copy_clean`.
+- `never`: no script may run it, and you are not asked (`never_allowed`). Examples: `app.quit`, `browsing_data.clear`, `profile.show_menu`.
+
+It runs in the front window of the Profile. `--window <number>` names a window by the number that an earlier run gave. A private or Guest window is never used. An id that no command has gives `unknown_command`; a command that cannot run in that window now gives `command_disabled`.
+
+### When Crescent asks you
+
+When a script asks for something that needs your permission, Crescent asks you in its window. The dialog says:
+
+* what is asked, and for `commands run` which command;
+* the program that asked, with its process id. Its name is what the program says about itself. For the tool this is `crescent`;
+* what started that program, as your system reports it: the full path of the app macOS holds responsible, such as your terminal or editor, else of the program's parent; on Linux of its parent. When the system gives no file, you see the name alone, marked as the one the program gives, which any program can choose;
+* the Profile, and for a command with several windows open, the window.
+
+It opens in a window of the Profile the request is for, one that is on screen before a minimized one. A command is asked about in the window it will run in. A window that already has a dialog or a sheet open is not covered with another: the question waits until that one closes. The tool prints `Waiting for you to allow this in Crescent…` and waits up to a minute.
+
+The buttons, from left to right:
+
+| Button | What it allows |
+| --- | --- |
+| **Always allow** | Every script, from now on, until you remove it in Settings. A website can never be allowed this way. |
+| **Allow all scripts until I quit** | Every script, not only this one, until you quit Crescent. |
+| **Allow once** | This one run of the tool. |
+| **Not now** (the default) | Nothing. Crescent does not ask for the same thing again for ten minutes. Closing the dialog or its window does the same. |
+
+**Not now** is the rightmost button and has the focus, so a click or a Return meant for the main button of another dialog allows nothing.
+
+The allow buttons ignore clicks and keys for the first half second that you can see the dialog and type into it, so that something you were already doing cannot allow anything. The half second starts again each time the dialog comes back: from behind another app, from a minimized window or from another desktop.
+
+One dialog shows at a time and three more requests may wait. One more is refused. If there is no normal window to ask in, the request is refused and Crescent opens none. A request that waits and gets no answer is refused after a minute, and that is not a "Not now". The same minute holds for a request that waits while Crescent is still reading what you allowed, for instance while macOS asks for your keychain password (`timed_out`). A request that will not wait (`wait: false`) is answered at once, and its question goes away after the same minute, or when its connection closes. Every one of these refusals is `grant_required`, with `prompt` saying what happened: `shown`, `queued` (it waits behind another question or dialog), `timed_out`, `denied` or `blocked`.
+
+### Settings › Advanced › Scripts
+
+The page has:
+
+* the switch for the channel;
+* what you allowed scripts, with a **Remove** button for each;
+* what you refused since Crescent started, with an **Allow** button, which allows it for every script until you remove it;
+* the recent activity, from the script log: one group for each run, and on each line who asked. The program's name is its own claim.
+
+Turning the switch off ends every **Allow once** and **Allow all scripts until I quit**, and takes away any question on screen.
+
+Your **Always allow** choices are kept in `Crescent Control/grants` in the browser's data folder. What protects that file depends on your system.
+
+* **macOS.** The file is sealed with a key that is not in it. Crescent keeps the key in your **login keychain**, as "Crescent Control Grants", one item for each data folder. It opens that keychain by its own place in your home folder, so a program cannot send it to a keychain of its own by changing the keychain list, the default keychain or `HOME`. Before Crescent reads the key, it checks that the item is still its own: that only this copy of Crescent may use it without your password. An item that another program made or changed is not read, nothing in the list is allowed, Settings says so, and your next **Always allow** makes a new item with a new key. A file that was changed, sealed with another key, made for another data folder, or is an older copy that was put back counts as empty, and Settings says so.
+  * **If macOS asks for your password about "Crescent Control Grants" and you did not expect it, choose Deny.** Then delete the item in Keychain Access and allow things again. Crescent checks the item before it reads it, but a program that swaps the item between the check and the read can still make that dialog appear.
+  * A change is saved only once the keychain has taken it. While one waits, Settings says that it is not saved yet, and what happens next:
+    * **The keychain is locked:** unlock your login keychain and Crescent saves it.
+    * **You said no while the keychain was unlocked:** Crescent does not ask again while it stays unlocked. It saves the change with your next one, or after the keychain is next locked and unlocked again (for example after the Mac sleeps), when macOS may ask again.
+  * A removal deletes the saved list at once, before the keychain is asked, so what you removed stays removed. But if you quit before the change is saved, **everything you had allowed "always" before is lost** and has to be allowed again.
+  * If the keychain was locked when Crescent started, the saved list was not read. Removing something then takes the whole saved list with it: your earlier **Always allow** choices are lost, and Settings says so. If you then quit before the change is saved, what you allowed since is lost too.
+  * You can move the app. Allow things again after you move the data folder. A development build that is not signed by a developer has a new identity after each rebuild, and treats its item as another program's.
+  * A copy started with `--use-mock-keychain`, which the tests use, saves nothing: what you allow "always" lasts until you quit, and Settings says so on each line.
+* **What this does not stop on macOS.** A program that replaces your whole login keychain file with one whose password it knows can make its own list. You would notice: your other saved passwords and items are gone. A program that puts back an older copy of the whole keychain file together with the older list brings back what you removed. And if you remove something while the keychain is locked and quit before unlocking it, a copy of the list that a program kept from before would be accepted at the next start: what you removed can come back. Unlock the keychain while Crescent still runs.
+* **Linux.** The file is not sealed. It is plain text that only your account can open, and **any program you run can edit it and allow itself**. The system's secret service gives its secrets to any program of yours, so sealing the file with it would protect nothing. Settings says this too.
+
+A program that runs as you can still delete the file or the Keychain item. That takes your choices away and allows nothing.
 
 A request may name a Profile (`--profile`), by folder name or by name. Without one, it is for the Profile of the normal window you used last. A private window is never the target. A Profile that is not open is refused (`profile_not_open`): the browser does not open one for a script.
 
@@ -80,11 +145,11 @@ One program may hold up to 8 connections at a time, together with every other. A
 
 ### The script log
 
-Each request is written to `Crescent Control/script-log.jsonl` in the browser's data folder, one JSON object a line, refused requests too: when, who asked (the program's name, process id and path), which request, which Profile, and whether it was allowed. It holds no token, no typed text, no page text and no full address. The file is yours alone (mode 0600). When it reaches 1 MiB it is renamed to `script-log.1.jsonl`, the one before that to `script-log.2.jsonl`, and the oldest is deleted. A request that fails before the hello, such as one with a wrong token, is not in the log.
+Each request is written to `Crescent Control/script-log.jsonl` in the browser's data folder, one JSON object a line, refused requests too: when, who asked (the name the program gives itself, its process id and file name, and the full path of what started it), which request, which command for `commands run`, which Profile, and whether it was allowed. A request that waited for your answer has the verdict `asked`, and `code` says how it ended. One that was refused because the list of what is allowed was not read in time has the verdict `not_loaded`. It holds no token, no typed text, no page text and no full address. The file is yours alone (mode 0600). When it reaches 1 MiB it is renamed to `script-log.1.jsonl`, the one before that to `script-log.2.jsonl`, and the oldest is deleted. A request that fails before the hello, such as one with a wrong token, is not in the log.
 
 ### Which browser is asked
 
-`status` asks one browser. It is chosen by the first of these that is there:
+`status` and `commands run` ask one browser. It is chosen by the first of these that is there:
 
 1. `--user-data-dir <folder>`
 2. the `CRESCENT_USER_DATA_DIR` variable
@@ -95,13 +160,11 @@ The fourth is not used when the app names the release's data folder, `Crescent`,
 
 A folder or path must be written in full. One of these that is set and cannot be used is an error: the tool does not go on to the next and reach a browser you did not mean. On Linux the tool is in no app, so name the folder with one of the first three. The tool never starts Crescent.
 
-`--profile <name>` names the Profile the request is for. `--json` prints one line: `{"success":true,"data":{…}}`, or `{"success":false,"error":"…","code":"…"}`. A refusal for a missing grant also has `grant`. When nothing is running, `status` adds `instances`, what `crescent instances` would list. The other commands on this page keep their own JSON shape for now.
+`--profile <name>` names the Profile the request is for. `--json` prints one line: `{"success":true,"data":{…}}`, or `{"success":false,"error":"…","code":"…"}`. A refusal for a missing grant also has `grant` and `prompt`. When nothing is running, `status` and `commands run` add `instances`, what `crescent instances` would list. The other commands on this page keep their own JSON shape for now.
 
 The tool finds a browser through small private files: the folder `Crescent Control` in the browser's data folder, and a run folder in your temporary folder (`$XDG_RUNTIME_DIR/crescent` on Linux). Those folders must be yours with mode 0700 and the files 0600. The tool does not use a file that is open to others, that belongs to another user or that is a link. It connects only to a socket named after the browser's process, in a folder of yours with mode 0700 that is itself no link (links in the folders above it are followed), and it sends the launch's token only when your own user (on macOS and Linux, that very process) is listening there. It is that last check, of who is listening, that keeps the token from other users. Beside the socket, the browser's small `<process id>.json` must name the same data folder as the `endpoint.json` that was read, or the tool reports `not_running` and sends nothing: after a crash the process id can go to another copy of Crescent. So `CRESCENT_CONTROL_ENDPOINT` must be the file where the browser wrote it, not a copy of it. That folder is where the browser said it listens, so a script that cron or ssh started reaches the browser even when its `XDG_RUNTIME_DIR` differs. `crescent instances` lists only the browsers in the run folder of the shell it runs in.
 
 A script can retry after exit code 3: the request reached no browser. It must not simply retry after `connection_lost` or `timeout` (exit code 1): the browser may have done what was asked, so check first. `never_allowed`, `command_not_runnable` and `eval_not_allowed` end with 4, like a missing grant: asking again does not help.
-
-When the browser asks you about a request, "Allow this time" will last for that one run of `crescent`. This may change before the browser asks anything.
 
 Set `CRESCENT_CAUSE` to give several runs one id in the browser's script log (at most 64 letters, digits, `.`, `:`, `-` or `_`). Without it each run has its own. It only groups lines of the log: it never carries a permission from one run to another.
 
@@ -157,6 +220,12 @@ Every command ends with one of these codes. A command that does not exist ends w
 | --- | --- | --- |
 | `commands` | 0 | The list was printed. |
 | `commands` | 2 | The command was used wrongly. |
+| `commands run` | 0 | The command ran. |
+| `commands run` | 1 | The browser answered with an error (no such id or window, or the command is not available there now), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `commands run` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `commands run` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `commands run` | 4 | The browser refused: a grant is missing or was denied, no script may run this command, or this Crescent cannot run it from a script. |
+| `commands run` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `status` | 0 | The browser answered. |
 | `status` | 1 | The browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
 | `status` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |

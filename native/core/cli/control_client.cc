@@ -224,7 +224,7 @@ Browser FindBrowser(const std::optional<std::string>& user_data_dir, const Envir
       browser.error = control::MakeError(
           ErrorCode::kNotRunning, "Crescent is not running for " +
                                       fs::ShownName(target.user_data_dir.empty() ? target.endpoint_path : target.user_data_dir) +
-                                      ": open it, or name another data folder with --user-data-dir.");
+                                      ": open it, or name another data folder with --user-data-dir. If it is open, the control channel is off in Settings › Advanced › Scripts.");
       break;
     case control::EndpointOutcome::kRefused:
       browser.error = control::MakeError(ErrorCode::kConnectFailed, result.why);

@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
@@ -23,6 +24,11 @@ bool MakePrivateFolder(const std::string& path, unsigned long uid, std::string* 
 
 // Writes `text` to `path` whole or not at all: a new file beside it, mode 0600, renamed over it. A link at `path` is replaced, never followed.
 bool WritePrivateFile(const std::string& path, const std::string& text, std::string* why);
+
+// Reads the file `name` of a private folder into *text when it is a regular file of the person's own with one name, at most `max_bytes`: a link, a pipe, another
+// user's file or a second name is refused, and nothing waits on any of them.
+enum class PrivateRead { kOk, kAbsent, kRefused };
+PrivateRead ReadPrivateFile(const std::string& folder, const std::string& name, unsigned long uid, size_t max_bytes, std::string* text);
 
 // ---- What a browser publishes ----
 
@@ -60,6 +66,8 @@ class ScriptLogFile {
 
   // Adds the line of one request. context.seq is set here, going on from the last line in the files. False with why when it could not be written.
   bool Append(LogContext context, const Request& request, std::string* why);
+  // The last `max` lines of the files, the oldest first; a line a crash cut short is one of them.
+  std::vector<std::string> Recent(size_t max) const;
 
  private:
   std::string Path(int index) const;  // 0 is the current file

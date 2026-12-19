@@ -2,6 +2,7 @@
 #pragma once
 
 #include <string>
+#include <string_view>
 
 class BrowserWindowInterface;
 namespace content {
@@ -24,6 +25,14 @@ void AddSplitOnLeft(BrowserWindowInterface* browser);
 // An entry of commands.jsonc by its id. A plain one opens its page in a new tab; one that takes text opens the bar with its alias typed. Nothing for an entry that
 // is gone, or not offered on this page (logged once).
 void RunCommandFileEntry(BrowserWindowInterface* browser, const std::string& id);
+// What running a command by its stable id (native/core/config/command_registry.h) came to.
+enum class CommandByIdResult {
+  kRan,
+  kNotRunnable,  // this Crescent has no way to run that id
+  kDisabled,     // not available in this window now
+};
+// Runs the command `id` in `browser`, a normal window that is not closing: what a commands.toml entry and `crescent commands run` do.
+CommandByIdResult RunCommandById(BrowserWindowInterface* browser, std::string_view id);
 // True while this window shows its (single) command bar.
 bool IsCommandBarOpen(BrowserWindowInterface* browser);
 // A new split pane beside `tab` (before it, or after), with the command bar

@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The commands that talk about the running browser: `status` and `instances`. With --json each prints one line in agent-browser's shape,
+// The commands that talk about the running browser: `status`, `instances` and `commands run`. With --json each prints one line in agent-browser's shape,
 // {"success":true,"data":…} or {"success":false,"error":"…","code":"…"}; the commands of step 1 keep their own shape (cli/README.md).
 #include <array>
 #include <cstdio>
@@ -99,38 +99,69 @@ std::optional<std::string> Cause(const Environment& env) {
 
 }  // namespace
 
-int RunStatus(const Invocation& invocation, Context& context) {
+namespace {
+
+// What every verb's command shares: the cause and --profile are checked, the browser is found and asked, and a refusal is said. Fills `browser` and `call`;
+// returns the exit code when there is no answer to print.
+std::optional<int> Ask(const std::string& route, control::Request& request, const Invocation& invocation, Context& context, Browser& browser, CallResult& call) {
   const std::optional<std::string> cause = Cause(context.env);
   if (!cause) {
-    return Fail("status", control::MakeError(ErrorCode::kBadArgs, "CRESCENT_CAUSE must be at most 64 letters, digits, dots, colons, hyphens or underscores."), nullptr,
+    return Fail(route, control::MakeError(ErrorCode::kBadArgs, "CRESCENT_CAUSE must be at most 64 letters, digits, dots, colons, hyphens or underscores."), nullptr,
                 invocation, context);
   }
   const std::optional<std::string> profile = invocation.Option("profile");
   if (profile && profile->empty()) {
-    return Fail("status", control::MakeError(ErrorCode::kBadArgs, "--profile needs a Profile's name or directory."), nullptr, invocation, context);
+    return Fail(route, control::MakeError(ErrorCode::kBadArgs, "--profile needs a Profile's name or directory."), nullptr, invocation, context);
   }
-  const Browser browser = FindBrowser(invocation.Option("user-data-dir"), context.env);
+  browser = FindBrowser(invocation.Option("user-data-dir"), context.env);
 
-  control::Request request;
   request.id = "1";
-  request.verb = "status";
   request.profile = profile;
   request.cause = *cause;
 
-  CallResult call;
   call.error = browser.error;
   if (browser.endpoint) {
     bool said = false;
     call = CallBrowser(*browser.endpoint, request, context.control_timeouts, [&context, &said](const control::Event& event) {
-      if (event.event == "prompt_shown" && !said) context.err << "Waiting for you to allow this in Crescent…\n";
-      said = said || event.event == "prompt_shown";
+      if (event.event != "prompt_shown" || said) return;
+      said = true;
+      context.err << "Waiting for you to allow this in Crescent…\n";
     }, context.control_peer);
   }
-  if (call.error) {
-    if (call.error->code != control::ErrorCodeName(ErrorCode::kNotRunning)) return Fail("status", *call.error, nullptr, invocation, context);
-    const control::Instances running = FindInstances(context);
-    return Fail("status", *call.error, &running, invocation, context);
-  }
+  if (!call.error) return std::nullopt;
+  if (call.error->code != control::ErrorCodeName(ErrorCode::kNotRunning)) return Fail(route, *call.error, nullptr, invocation, context);
+  const control::Instances running = FindInstances(context);
+  return Fail(route, *call.error, &running, invocation, context);
+}
+
+}  // namespace
+
+int RunCommandsRun(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "commands.run";
+  request.args = Json::MakeObject();
+  request.args.Set("id", invocation.positionals.front());
+  if (const std::optional<std::string> window = invocation.Option("window")) request.args.Set("window", *window);
+
+  Browser browser;
+  CallResult call;
+  if (const std::optional<int> failed = Ask("commands run", request, invocation, context, browser, call)) return *failed;
+
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  const auto said = [&call](const char* key) {
+    const Json* value = call.data.is_object() ? call.data.Get(key) : nullptr;
+    return value && value->is_string() ? fs::ShownName(value->as_string()) : std::string("?");
+  };
+  context.out << "Ran " << said("id") << " in window " << said("window") << " (Profile " << said("profile") << ").\n";
+  return kExitOk;
+}
+
+int RunStatus(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "status";
+  Browser browser;
+  CallResult call;
+  if (const std::optional<int> failed = Ask("status", request, invocation, context, browser, call)) return *failed;
 
   if (invocation.Flag("json")) {
     Json data = Json::MakeObject();
