@@ -131,6 +131,12 @@ split-pane and "can ask before leaving" checks, so Crescent adds them through th
 (patch 0008). **A tab that owns a Peek is also protected:** replacing the parent's page closes its Peek, which may hold
 unsaved input.
 
+Two ways around these checks were closed on 2026-12-19. Chromium discards a *frozen* page whose memory has grown by
+100 MB since it froze, and does so without asking any policy; a page in use now stays there too. And a page counts as
+able to ask before leaving when the person has used any part of it: a gesture also counts for the other frames of the
+same origin, which Chromium's record of gestures leaves out. `tools/chromium-frozen-unload-qa.mjs` and
+`tools/chromium-idle-unload-qa.mjs` check both in a running browser.
+
 - **2a. Critical pressure may unload idle pins and Favorites.** For the urgent reason only, Crescent's eligibility drops the
   pinned-tab protection and keeps every other one (the pinned check in `DiscardEligibilityPolicy`; the urgent path already
   skips protected pages). An urgently unloaded pin reloads its current page when selected; a stashed (closed) pin still

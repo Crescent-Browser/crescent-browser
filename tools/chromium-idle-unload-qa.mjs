@@ -5,7 +5,7 @@
 //   node tools/chromium-idle-unload-qa.mjs [<browser executable>] [<result.json>]
 //
 // Opens pins and Today tabs on loopback sites, then asks for urgent unloads through chrome://discards, which skips only the ten-minute wait after a tab was last seen.
-// Idle pins and tabs must go; the open page, a page with typed text, a page that asks before leaving and a page with a Peek over it must stay. An unloaded pin keeps its
+// Idle pins and tabs must go; the open page, a page with typed text, a page that asks before leaving (itself, or a frame in it) and a page with a Peek over it must stay. An unloaded pin keeps its
 // place, title and last-used time, and loads again when it is opened. The Memory Saver starting values are read from the browser as well.
 import assert from 'node:assert/strict';
 import {mkdir, mkdtemp, readFile, rm, writeFile} from 'node:fs/promises';
@@ -26,19 +26,25 @@ const PAGES = [
   {name: 'pin-typed', pinned: true, goes: false},
   {name: 'pin-asks', pinned: true, goes: false},
   {name: 'pin-peek', pinned: true, goes: false},
+  // The prompt is a frame's of the same origin, and the gesture is in the page around it.
+  {name: 'pin-frame-asks', pinned: true, goes: false},
+  {name: 'pin-frame-unused', pinned: true, goes: true},
   {name: 'today-idle', pinned: false, goes: true},
   {name: 'today-typed', pinned: false, goes: false},
   {name: 'today-open', pinned: false, goes: false},
 ];
+const ASKS = '<script>addEventListener("beforeunload", e => { e.preventDefault(); e.returnValue = "x"; });</script>';
 const loads = {};
 const server = createServer((req, res) => {
   const host = String(req.headers.host).split('.')[0];
+  if (req.url === '/frame') { res.writeHead(200, {'content-type': 'text/html'}); return res.end('<!doctype html>' + ASKS); }
   if (req.url !== '/') { res.writeHead(404); return res.end(); }
   loads[host] = (loads[host] || 0) + 1;
   res.writeHead(200, {'content-type': 'text/html', 'cache-control': 'no-store'});
   res.end(`<!doctype html><title>${host}</title><body style="margin:0"><input id="text" style="position:absolute;left:40px;top:40px;width:200px;height:40px">`
     + `<a id="out" href="http://elsewhere.test:${server.address().port}/" style="position:absolute;left:40px;top:140px;width:200px;height:60px;background:#ddd">Elsewhere</a>`
-    + (host === 'pin-asks' ? '<script>addEventListener("beforeunload", e => { e.preventDefault(); e.returnValue = "x"; });</script>' : ''));
+    + (host.includes('-frame-') ? '<iframe src="/frame" style="position:absolute;left:40px;top:240px;width:200px;height:60px"></iframe>' : '')
+    + (host === 'pin-asks' ? ASKS : ''));
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const urlOf = name => `http://${name}.test:${server.address().port}/`;
@@ -68,8 +74,9 @@ try {
   client = await connectCDP(`ws://127.0.0.1:${port[0]}${port[1]}`);
   const targets = async () => (await client.send('Target.getTargets')).targetInfos;
   const attach = async targetId => (await client.send('Target.attachToTarget', {targetId, flatten: true})).sessionId;
+  // Never as a user gesture: that would count as the person using the page, which may then ask before leaving.
   const evaluate = async (expression, sessionId) => {
-    const {result, exceptionDetails} = await client.send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true, userGesture: true}, sessionId);
+    const {result, exceptionDetails} = await client.send('Runtime.evaluate', {expression, awaitPromise: true, returnByValue: true}, sessionId);
     if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
     return result.value;
   };
@@ -100,7 +107,7 @@ try {
     if (page.name.endsWith('-typed')) {
       await click(session, 100, 60);
       await client.send('Input.insertText', {text: 'not saved anywhere'}, session);
-    } else if (page.name === 'pin-asks') {
+    } else if (page.name === 'pin-asks' || page.name === 'pin-frame-asks') {
       await click(session, 400, 400);                   // a page may only ask after the person has used it
     } else if (page.name === 'pin-peek') {
       await click(session, 100, 170);                   // a link to another site, from a pin, opens over it

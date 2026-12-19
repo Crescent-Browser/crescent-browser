@@ -16,7 +16,7 @@ namespace crescent {
 // tab's session data. Defined in chrome/browser/ui/tabs/crescent_stash.cc.
 void SetKeepLoaded(content::WebContents* contents, bool kept);
 
-// Whether closing the page could make it ask "Leave site?": a frame with a beforeunload handler that has had a user gesture (or has no record). Unload and pagehide handlers never ask.
+// Whether closing the page could make it ask "Leave site?": a frame with a beforeunload handler, in a page that has had a user gesture (or has no record). Unload and pagehide handlers never ask.
 bool PageMayAskBeforeLeaving(content::WebContents* contents);
 
 // The facts the residency rules need, read from the live tab.

@@ -19,6 +19,8 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/test/launcher/unit_test_launcher.h"
 #include "base/test/scoped_feature_list.h"
+#include "base/task/single_thread_task_runner.h"
+#include "base/test/test_future.h"
 #include "base/test/test_io_thread.h"
 #include "base/threading/platform_thread.h"
 #include "base/time/time.h"
@@ -31,6 +33,9 @@
 #include "chrome/browser/download/download_item_model.h"
 #include "chrome/browser/download/download_item_warning_data.h"
 #include "chrome/browser/download/download_item_web_app_data.h"
+#include "chrome/browser/download/download_prefs.h"
+#include "chrome/browser/download/download_target_determiner.h"
+#include "chrome/browser/download/download_target_determiner_delegate.h"
 #include "chrome/browser/download/download_ui_model.h"
 #include "chrome/browser/download/offline_item_utils.h"
 #include "chrome/browser/safe_browsing/download_protection/download_protection_service.h"
@@ -44,7 +49,9 @@
 #include "components/enterprise/common/proto/connectors.pb.h"
 #include "components/enterprise/connectors/core/common.h"
 #include "components/download/public/common/download_features.h"
+#include "components/download/public/common/download_target_info.h"
 #include "components/download/public/common/mock_download_item.h"
+#include "components/safe_browsing/content/common/file_type_policies/file_type_policies_test_util.h"
 #include "components/safe_browsing/core/common/proto/csd.pb.h"
 #include "components/safe_browsing/core/common/safe_browsing_prefs.h"
 #include "content/public/browser/download_item_utils.h"
@@ -59,10 +66,13 @@
 #include "mojo/core/embedder/scoped_ipc_support.h"
 #include "testing/gmock/include/gmock/gmock.h"
 #include "testing/gtest/include/gtest/gtest.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/events/event.h"
 #include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/shell_dialogs/selected_file_info.h"
 #include "ui/views/metrics.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace crescent {
 namespace {
@@ -850,6 +860,95 @@ TEST_F(DownloadChoicesTest, AHeldFileTypeNeverOffersSafeBrowsing) {
     EXPECT_EQ(reading.summary.find(u"Safe Browsing"), std::u16string::npos) << reading.summary;
     EXPECT_FALSE(reading.summary.empty());
   }
+}
+
+// Answers everything Chromium asks while it chooses where a download goes, with nothing to object to.
+class QuietTarget : public DownloadTargetDeterminerDelegate {
+ public:
+  void GetInsecureDownloadStatus(DownloadItem*, const base::FilePath&, GetInsecureDownloadStatusCallback done) override {
+    Post(base::BindOnce(std::move(done), DownloadItem::InsecureDownloadStatus::SAFE));
+  }
+  void NotifyExtensions(DownloadItem*, const base::FilePath&, NotifyExtensionsCallback done) override {
+    Post(base::BindOnce(std::move(done), base::FilePath(), download::DownloadPathReservationTracker::UNIQUIFY));
+  }
+  void ReserveVirtualPath(DownloadItem*, const base::FilePath& path, bool,
+                          download::DownloadPathReservationTracker::FilenameConflictAction, const base::FilePath&,
+                          ReservedPathCallback done) override {
+    Post(base::BindOnce(std::move(done), download::PathValidationResult::SUCCESS, path));
+  }
+  void RequestConfirmation(DownloadItem*, const base::FilePath& path, DownloadConfirmationReason,
+                           ConfirmationCallback done) override {
+    ADD_FAILURE() << "asked where to save " << path;
+    Post(base::BindOnce(std::move(done), DownloadConfirmationResult::CONFIRMED, ui::SelectedFileInfo(path)));
+  }
+  void DetermineLocalPath(DownloadItem*, const base::FilePath& path, download::LocalPathCallback done) override {
+    Post(base::BindOnce(std::move(done), path, path.BaseName()));
+  }
+  void CheckDownloadUrl(DownloadItem*, const base::FilePath&, CheckDownloadUrlCallback done) override {
+    Post(base::BindOnce(std::move(done), download::DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS));
+  }
+  void GetFileMimeType(const base::FilePath&, GetFileMimeTypeCallback done) override {
+    Post(base::BindOnce(std::move(done), std::string()));
+  }
+
+ private:
+  static void Post(base::OnceClosure task) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(task));
+  }
+};
+
+// Without Google's download checks a file is not held for a type that is often legitimate, but one the file type
+// policies call dangerous still is. No type has that level on a Mac in the list Chromium ships; the list can be
+// updated without a new browser, so the types here are made up.
+TEST_F(DownloadChoicesTest, OnlyOftenLegitimateTypesAreSavedWithoutGooglesChecks) {
+  using safe_browsing::DownloadFileType;
+  ASSERT_FALSE(GoogleSafeBrowsingServicesAvailable());
+  auto config = std::make_unique<safe_browsing::DownloadFileTypeConfig>();
+  const auto level = [](DownloadFileType* type, DownloadFileType::DangerLevel danger) {
+    type->set_uma_value(-1);
+    auto* settings = type->add_platform_settings();
+    settings->set_danger_level(danger);
+    settings->set_auto_open_hint(DownloadFileType::DISALLOW_AUTO_OPEN);
+  };
+  level(config->mutable_default_file_type(), DownloadFileType::NOT_DANGEROUS);
+  for (const auto& [extension, danger] : {std::pair{"kindabad", DownloadFileType::ALLOW_ON_USER_GESTURE},
+                                          std::pair{"bad", DownloadFileType::DANGEROUS}}) {
+    auto* type = config->add_file_types();
+    type->set_extension(extension);
+    level(type, danger);
+  }
+  safe_browsing::FileTypePoliciesTestOverlay policies;
+  policies.SwapConfig(config);
+
+  DownloadPrefs prefs(&profile_);
+  prefs.SkipSanitizeDownloadTargetPathForTesting();
+  prefs.SetDownloadPath(profile_.GetPath().AppendASCII("downloads"));
+  QuietTarget target;
+  const auto danger_of = [&](const std::string& name) {
+    auto item = Make({});
+    const GURL url("https://files.test/" + name);
+    ON_CALL(*item, GetURL()).WillByDefault(ReturnRefOfCopy(url));
+    ON_CALL(*item, GetOriginalUrl()).WillByDefault(ReturnRefOfCopy(url));
+    ON_CALL(*item, GetUrlChain()).WillByDefault(ReturnRefOfCopy(std::vector<GURL>{url}));
+    ON_CALL(*item, GetReferrerUrl()).WillByDefault(ReturnRefOfCopy(url));
+    ON_CALL(*item, GetRequestInitiator()).WillByDefault(ReturnRefOfCopy(std::optional<url::Origin>()));
+    ON_CALL(*item, GetForcedFilePath()).WillByDefault(ReturnRefOfCopy(base::FilePath()));
+    ON_CALL(*item, GetTargetFilePath()).WillByDefault(ReturnRefOfCopy(base::FilePath()));
+    ON_CALL(*item, GetFullPath()).WillByDefault(ReturnRefOfCopy(base::FilePath()));
+    ON_CALL(*item, GetTargetDisposition()).WillByDefault(Return(DownloadItem::TARGET_DISPOSITION_OVERWRITE));
+    ON_CALL(*item, GetTransitionType()).WillByDefault(Return(ui::PAGE_TRANSITION_LINK));
+    ON_CALL(*item, HasUserGesture()).WillByDefault(Return(true));
+    base::test::TestFuture<download::DownloadTargetInfo, DownloadFileType::DangerLevel> result;
+    DownloadTargetDeterminer::Start(item.get(), base::FilePath(), download::DownloadPathReservationTracker::UNIQUIFY,
+                                    &prefs, &target, result.GetCallback());
+    return std::pair(result.Get<0>().danger_type, result.Get<1>());
+  };
+  EXPECT_EQ(danger_of("notes.txt"),
+            std::pair(download::DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS, DownloadFileType::NOT_DANGEROUS));
+  EXPECT_EQ(danger_of("tool.kindabad"),
+            std::pair(download::DOWNLOAD_DANGER_TYPE_NOT_DANGEROUS, DownloadFileType::NOT_DANGEROUS));
+  EXPECT_EQ(danger_of("tool.bad"),
+            std::pair(download::DOWNLOAD_DANGER_TYPE_DANGEROUS_FILE, DownloadFileType::DANGEROUS));
 }
 
 // Crescent's Safe Browsing proxy is chosen only among its own addresses (or one

@@ -1,5 +1,14 @@
 # Implementation status — 2026-11-13
 
+## Three gaps closed in idle-tab unloading and download warnings (2026-12-19, branch `memory/unload-protections`)
+
+Found by a review of #21 and #24 after they were merged; the two about tabs could lose unsaved work.
+
+- **Frozen pages that keep growing.** Chromium discards them for `FROZEN_WITH_GROWING_MEMORY` before any of the usual checks, so only Keep Loaded held. `DiscardEligibilityPolicy` (patch 0008) now asks `crescent::MayUnloadOnItsOwn` there too.
+- **A frame that asks before leaving.** Clicking a page also lets its same-origin frames ask, but Chromium records the gesture only for the clicked frame and those around it. `PageMayAskBeforeLeaving` (`residency.cc`) now counts a gesture anywhere in the page, which its main frame always records.
+- **Dangerous file types.** Without Google's download checks, a warning for the file type alone is skipped. That now covers only types that are often legitimate (`ALLOW_ON_USER_GESTURE`); a type the file type policies call `DANGEROUS` keeps its warning. No type has that level on a Mac today, but the list is updated without a new browser.
+- **Tests:** `tools/chromium-frozen-unload-qa.mjs` (new), two pins with a frame in `tools/chromium-idle-unload-qa.mjs`, and `OnlyOftenLegitimateTypesAreSavedWithoutGooglesChecks` in `download_choices_smoke`. Each fails on the code before this change.
+
 ## The control channel, portable half: `crescent status` and `instances` (2026-12-19, branch `v0.2/control-protocol`)
 
 PR 4.1 of [the plan](plans/v0.2/cli-and-agents.md). There is no browser code yet, so nothing listens: `status` reports `not_running`.
