@@ -757,6 +757,19 @@ class Xcode(unittest.TestCase):
             os.symlink(newest, root / 'Xcode.app')
             self.assertEqual(ci_build.select_xcode(root), root / 'Xcode_27.10.app/Contents/Developer')
 
+    def test_never_a_prerelease(self):
+        with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=False):
+            os.environ.pop('DEVELOPER_DIR', None)
+            root = Path(temp)
+            self.make(root, 'Xcode_27.2.app', '27.2')
+            self.make(root, 'Xcode_27.3_Release_Candidate.app', '27.3')
+            self.make(root, 'Xcode_28.0_beta_2.app', '28.0')
+            self.make(root, 'Xcode_28.0_RC.app', '28.0')
+            self.assertEqual(ci_build.select_xcode(root), root / 'Xcode_27.2.app/Contents/Developer')
+            shutil.rmtree(root / 'Xcode_27.2.app')
+            with self.assertRaisesRegex(ci_build.BuildError, 'No released Xcode'):
+                ci_build.select_xcode(root)
+
     def test_none_new_enough(self):
         with tempfile.TemporaryDirectory() as temp, patch.dict(os.environ, {}, clear=False):
             os.environ.pop('DEVELOPER_DIR', None)
