@@ -47,6 +47,16 @@ PR 4.2 of [the plan](plans/v0.2/cli-and-agents.md). The running browser now list
 - The Settings switch of the design (Settings › Advanced › Scripts) is not there yet: the pref comes from `settings.toml` only.
 - Turn the default on when step 4's QA passes: the pref (`workspace_prefs.h`), the example `settings.toml`, the skill's `settings.md` and the manual.
 
+## Today's first row is "New Tab" (2026-12-19, branch `sidebar/today-new-tab-row`)
+
+As in Arc, the sidebar always has a "+ New Tab" row right under the line between the pinned tabs and Today, also when Today is empty. A click opens the Command Bar, as Cmd+T does (`kCommandBarCommand`), and nothing is opened until something is chosen.
+
+- **What it is.** `TodayNewTabButton` (`tab_strip_buttons.cc`), a button of the tab strip and not one of Today's tabs, so dragging, selecting, the arrow keys and Clear Today never take it for a tab. It scrolls with the list. The strip's layout (patch 0006) puts it between the line and Today by `StackPinnedAndToday` (`pinned_divider_policy.h`).
+- **How it looks.** A tab's row height, corners, icon place and title font at every tab size and spacing; the tint of a tab's row under the pointer; its words a little quieter than a title until the pointer or the keyboard is on it (always as clear as a title with Increase Contrast). Collapsed to icons it is the plus alone. The tooltip and VoiceOver give the present key.
+- **Dragging.** A tab held over the row goes first in Today, with the line drawn under the row (the rules for Today's empty space, unchanged).
+- **The + menu at the bottom of the sidebar** already ended in New Split and New Tab, with their keys; `tests/today_new_tab_row.test.mjs` now holds it to that.
+- **Tests:** `PinnedDividerPolicy` in `sidebar_policy_smoke`, and `tests/today_new_tab_row.test.mjs` for the wiring.
+
 ## Three gaps closed in idle-tab unloading and download warnings (2026-12-19, branch `memory/unload-protections`)
 
 Found by a review of #21 and #24 after they were merged; the two about tabs could lose unsaved work.

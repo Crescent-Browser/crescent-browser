@@ -22,4 +22,10 @@ std::unique_ptr<views::View> CreateTabStripButtons(BrowserWindowInterface* brows
 inline constexpr int kTodayClearLineViewId = 2213;
 std::unique_ptr<views::View> CreateTodayClearLine(BrowserWindowInterface* browser);
 
+// The sidebar's first row of Today, always there: "New Tab", which opens the Command Bar as Cmd+T does
+// (crescent/pinned_divider_policy.h). A view of the tab strip and not of Today's tabs, found by this id, that the strip's
+// layout puts between the line and Today: no drag, selection or Clear Today takes it for a tab.
+inline constexpr int kTodayNewTabRowViewId = 2214;
+std::unique_ptr<views::View> CreateTodayNewTabRow(BrowserWindowInterface* browser);
+
 }  // namespace crescent
