@@ -1,5 +1,9 @@
 # Implementation status — 2026-11-13
 
+## Safe Browsing is on: releases use the production proxy, other builds the dev one (2026-12-19, branch `safe-browsing/go-live`)
+
+Both proxies are deployed. `kSafeBrowsingProxyLive` is gone: `DefaultSafeBrowsingProxy` picks production for an official build and dev for any other, so each proxy's daily count of billed lookups is about its own builds only. The counts are kept for 35 days (it was 7) and read with `packages/safe-browsing/usage.mjs` and the Worker's `USAGE_KEY`. Test browsers started through `tools/chromium-test-process.mjs` have Safe Browsing off unless a test chooses a proxy. The section below is how it was built; its "off until deployed" is over.
+
 ## Safe Browsing through Crescent's proxy (2026-12-18, branch `safe-browsing/web-risk-proxy`, off until deployed)
 
 Crescent builds have no Google key, so Safe Browsing is off. This adds the way to turn it on without one: a proxy that answers Chromium's own Safe Browsing protocol from Google Cloud Web Risk, and the browser changes to use it. Builds behave as before until the proxy is deployed and `kSafeBrowsingProxyLive` is set ([plan](plans/safe-browsing.md)).

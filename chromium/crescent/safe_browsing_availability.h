@@ -29,12 +29,21 @@ inline constexpr char kProductionSafeBrowsingProxy[] =
     "https://safebrowsing.crescentbrowser.com/v4";
 inline constexpr char kDevelopmentSafeBrowsingProxy[] =
     "https://safebrowsing-dev.crescentbrowser.com/v4";
-// Whether builds use the production proxy by default. Off until it is
-// deployed with its Web Risk key (docs/plans/safe-browsing.md).
-inline constexpr bool kSafeBrowsingProxyLive = false;
-// --crescent-safe-browsing-proxy=<prefix> chooses the proxy: either one above,
+#if defined(OFFICIAL_BUILD)
+inline constexpr bool kOfficialBuild = true;
+#else
+inline constexpr bool kOfficialBuild = false;
+#endif
+// The proxy a build uses unless told otherwise. Releases are official builds
+// and use production; every other build uses dev, so development never counts
+// towards production's lookups (each proxy keeps its own count and budget).
+constexpr const char* DefaultSafeBrowsingProxy(bool official_build) {
+  return official_build ? kProductionSafeBrowsingProxy
+                        : kDevelopmentSafeBrowsingProxy;
+}
+// --crescent-safe-browsing-proxy=<prefix> chooses another: either one above,
 // one on this computer for tests (http://localhost:<port>/v4 or 127.0.0.1), or
-// "off" for none. Anything else is ignored.
+// "off" for none. Anything else also means none.
 inline constexpr char kSafeBrowsingProxySwitch[] =
     "crescent-safe-browsing-proxy";
 
@@ -61,8 +70,7 @@ inline std::string SafeBrowsingProxyFor(const base::CommandLine& command_line) {
     return ParseSafeBrowsingProxy(
         command_line.GetSwitchValueASCII(kSafeBrowsingProxySwitch));
   }
-  return kSafeBrowsingProxyLive ? std::string(kProductionSafeBrowsingProxy)
-                                : std::string();
+  return DefaultSafeBrowsingProxy(kOfficialBuild);
 }
 
 // The prefix Safe Browsing's v4 requests go to, or empty for Google's own.
