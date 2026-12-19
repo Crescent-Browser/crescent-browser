@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <vector>
 
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
@@ -60,6 +61,8 @@ class ScriptLogFile {
 
   // Adds the line of one request. context.seq is set here, going on from the last line in the files. False with why when it could not be written.
   bool Append(LogContext context, const Request& request, std::string* why);
+  // The last `max` lines of the files, the oldest first; a line a crash cut short is one of them.
+  std::vector<std::string> Recent(size_t max) const;
 
  private:
   std::string Path(int index) const;  // 0 is the current file

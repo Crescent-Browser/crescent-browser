@@ -1,7 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The browser's side of the control channel (docs/plans/v0.2/cli-and-agents.md, sections 2.2 to 2.7 and 2.10): while `[scripts] control` is on, a socket in
 // the run folder and the files that lead the `crescent` tool to it, for this data folder. One per browser. UI thread; the socket is on the thread it is given
-// (control_socket.h), and the files and the script log are written on a sequence of the thread pool that finishes before the browser quits. POSIX only.
+// (control_socket.h), and the files and the script log are written on a sequence of the thread pool that finishes before the browser quits. It also keeps the
+// grants (control_grants.h), which Settings shows whether the channel is on or off. POSIX only.
 #ifndef CRESCENT_CONTROL_SERVICE_H_
 #define CRESCENT_CONTROL_SERVICE_H_
 
@@ -11,6 +12,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
@@ -21,9 +23,12 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/threading/sequence_bound.h"
 #include "base/time/tick_clock.h"
+#include "base/time/time.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "crescent/control_dispatcher.h"
+#include "crescent/control_grants.h"
 #include "crescent/control_socket.h"
+#include "native/core/control/grants.h"
 #include "native/core/control/server_files.h"
 
 class PrefService;
@@ -47,8 +52,12 @@ struct ControlOptions {
   base::WeakPtr<ConfigService> config;
   // The browser's version. Run on the file sequence, since finding it may read a file.
   base::RepeatingCallback<std::string()> read_version;
-  raw_ptr<const base::TickClock> clock = nullptr;  // tests: the lockout's clock
+  // The key that seals the grants file.
+  ControlGrants::GetEncryptor get_encryptor;
+  raw_ptr<const base::TickClock> clock = nullptr;  // tests: the clock of the lockout and of the rest after "Not now"
   std::optional<uid_t> own_user_for_testing;      // tests: who the listener lets in
+  base::TimeDelta prompt_hold = base::Milliseconds(control::kPromptHoldMs);  // tests give a shorter one
+  bool plain_grants_for_testing = false;                                     // tests: the grants file of a Linux without a secret service
 };
 
 // Why the files could not be prepared (empty when the socket may be made), and the browser's version.
@@ -71,6 +80,8 @@ class ControlFiles {
   void Remove(std::string token);
   // Adds a line to the script log. A failure is said once and goes no further.
   void Log(control::LogContext context, control::Request request);
+  // The last `max` lines of the script log, the oldest first.
+  std::vector<std::string> RecentLog(size_t max);
 
  private:
   const control::ControlPaths paths_;
@@ -96,6 +107,14 @@ class ControlService {
   // Listening, with the files published.
   bool listening() const { return state_ == State::kListening; }
 
+  // For Settings: what is granted and refused, and the recent lines of the script log.
+  ControlGrants& grants() { return *grants_; }
+  void ReadRecentLog(base::OnceCallback<void(std::vector<std::string>)> done);
+
+  // The running browser's service, for Settings; null before it starts, after it stops and in a test.
+  static ControlService* OfBrowser();
+  static void SetOfBrowser(ControlService* service);
+
   // Tests only: looks at the lockout on the socket's thread, then runs `done` here.
   void CheckLockoutForTesting(base::OnceClosure done);
 
@@ -110,7 +129,8 @@ class ControlService {
   void OnPublished(uint64_t generation, std::string why);
   void Fail(const std::string& why);
   void Hello(base::OnceCallback<void(control::HelloData)> reply);
-  void Request(ControlCall call, base::OnceCallback<void(std::string)> reply);
+  void Request(uint64_t generation, ControlCall call, base::OnceCallback<void(std::string)> reply);
+  void Closed(uint64_t generation, std::string connection);
   void Log(control::LogContext context, control::Request request, base::OnceClosure done);
 
   ControlOptions options_;
@@ -123,7 +143,8 @@ class ControlService {
   scoped_refptr<base::SequencedTaskRunner> file_runner_;
   base::SequenceBound<ControlFiles> files_;
   base::SequenceBound<ControlListener> listener_;
-  std::unique_ptr<ControlDispatcher> dispatcher_;
+  std::unique_ptr<ControlGrants> grants_;
+  std::unique_ptr<ControlDispatcher> dispatcher_;  // uses grants_
 
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<ControlService> weak_{this};

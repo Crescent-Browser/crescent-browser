@@ -236,7 +236,7 @@ void Routing(const Sandbox& box) {
   g_section = "routing";
   Result top = RunCli(box, {"--help"});
   CheckCode(top.code, 0, "--help");
-  for (const char* route : {"commands", "config check", "skills install", "skills status", "skills remove", "status", "instances"}) CheckHas(top.out, route, "the top help lists " + std::string(route));
+  for (const char* route : {"commands", "config check", "skills install", "skills status", "skills remove", "status", "instances", "commands run"}) CheckHas(top.out, route, "the top help lists " + std::string(route));
 
   Result bare = RunCli(box, {});
   CheckCode(bare.code, 2, "no command");
@@ -3381,6 +3381,72 @@ void ControlStatus() {
   CheckCode(RunControl(root.path, {"status", "--user-data-dir", data}, {{"CRESCENT_CAUSE", std::string(65, 'a')}}).code, 2, "or too long");
 }
 
+void ControlCommandsRun() {
+  g_section = "commands run";
+  ShortFolder root;
+  Check(!root.path.empty(), "a temporary folder");
+  const std::string data = root.path + "/data";
+  const Launch launch = Launched(root.path, data);
+  const char* const ran = R"({"v":1,"id":"1","ok":true,"data":{"id":"tab.new","window":"7","profile":"Default"}})";
+
+  {
+    FakeBrowser browser(launch.socket, Answering({ran}));
+    Result result = RunControl(root.path, {"commands", "run", "tab.new", "--json", "--user-data-dir", data});
+    CheckCode(result.code, 0, "commands run --json: " + result.out + result.err);
+    CheckEq(result.out, "{\"success\":true,\"data\":{\"id\":\"tab.new\",\"window\":\"7\",\"profile\":\"Default\"}}\n", "the envelope");
+    const std::vector<std::string> seen = browser.Stop();
+    const control::Parsed<control::Request> request = seen.size() == 2 ? control::ParseRequest(seen[1]) : control::Parsed<control::Request>();
+    Check(seen.size() == 2 && request && request.value->verb == "commands.run" && request.value->args.members().size() == 1 &&
+              request.value->args.Get("id") && request.value->args.Get("id")->as_string() == "tab.new" && !request.value->profile,
+          "the request names the id alone: " + (seen.size() == 2 ? seen[1] : std::string()));
+  }
+  {
+    FakeBrowser browser(launch.socket, Answering({ran}));
+    Result result = RunControl(root.path, {"commands", "run", "tab.new", "--window", "7", "--profile", "Work", "--user-data-dir", data});
+    CheckCode(result.code, 0, "with a window and a Profile");
+    CheckEq(result.out, "Ran tab.new in window 7 (Profile Default).\n", "as text");
+    const std::vector<std::string> seen = browser.Stop();
+    const control::Parsed<control::Request> request = seen.size() == 2 ? control::ParseRequest(seen[1]) : control::Parsed<control::Request>();
+    Check(seen.size() == 2 && request && request.value->args.Get("window") && request.value->args.Get("window")->as_string() == "7" &&
+              request.value->profile == "Work",
+          "--window and --profile are sent: " + (seen.size() == 2 ? seen[1] : std::string()));
+  }
+  // What the browser says is not trusted to be plain text.
+  {
+    FakeBrowser browser(launch.socket, Answering({R"({"v":1,"id":"1","ok":true,"data":{"id":"a\u001b[2J","window":7}})"}));
+    Result result = RunControl(root.path, {"commands", "run", "tab.new", "--user-data-dir", data});
+    CheckCode(result.code, 0, "an odd reply");
+    CheckNo(result.out, "\x1b", "no control character reaches the terminal");
+    CheckHas(result.out, "in window ? (Profile ?)", "what is not text is not shown");
+  }
+  // Waiting for the person, then each way the browser says no.
+  {
+    FakeBrowser browser(launch.socket, Answering({R"({"v":1,"id":"1","event":"prompt_shown","data":{"grant":"commands.all"}})",
+                                                  R"({"v":1,"id":"1","ok":false,"error":{"code":"grant_required","message":"Not allowed.","grant":"commands.all","prompt":"denied"}})"}));
+    Result result = RunControl(root.path, {"commands", "run", "tab.pin", "--user-data-dir", data});
+    CheckCode(result.code, 4, "refused after the prompt");
+    CheckHas(result.err, "Waiting for you to allow this in Crescent…\n", "says it is waiting");
+    CheckHas(result.err, "crescent commands run: Not allowed. (grant_required)", "names the command");
+    CheckEq(result.out, "", "nothing on the output");
+  }
+  for (const auto& [code, exit] : std::vector<std::pair<std::string, int>>{
+           {"never_allowed", 4}, {"command_not_runnable", 4}, {"unknown_command", 1}, {"command_disabled", 1}, {"no_window", 1}}) {
+    FakeBrowser browser(launch.socket, Answering({R"({"v":1,"id":"1","ok":false,"error":{"code":")" + code + R"(","message":"No."}})"}));
+    CheckCode(RunControl(root.path, {"commands", "run", "tab.new", "--user-data-dir", data}).code, exit, code);
+  }
+
+  CheckCode(RunControl(root.path, {"commands", "run", "--user-data-dir", data}).code, 2, "no id");
+  CheckCode(RunControl(root.path, {"commands", "run", "tab.new", "tab.pin", "--user-data-dir", data}).code, 2, "two ids");
+  CheckCode(RunControl(root.path, {"commands", "run", "tab.new", "--profile", "", "--user-data-dir", data}).code, 2, "an empty Profile");
+  CheckCode(RunControl(root.path, {"commands"}).code, 0, "`commands` alone still lists the commands");
+
+  // Nothing listening: the message also names the switch.
+  Result off = RunControl(root.path, {"commands", "run", "tab.new", "--json", "--user-data-dir", root.path + "/other"});
+  CheckCode(off.code, 3, "nothing is running");
+  CheckHas(off.out, R"("code":"not_running")", "not_running");
+  CheckHas(off.out, "Settings › Advanced › Scripts", "where the channel is switched on");
+}
+
 void ControlInstances() {
   g_section = "instances";
   ShortFolder root;
@@ -3534,6 +3600,7 @@ int main(int argc, char** argv) {
   Issue374(box);
   SyncNames(box);
   ControlStatus();
+  ControlCommandsRun();
   ControlInstances();
   ControlBundle();
   std::error_code ec;

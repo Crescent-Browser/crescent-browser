@@ -2,10 +2,13 @@
 #include "native/core/control/script_log.h"
 
 #include <algorithm>
+#include <exception>
 
+#include "native/core/config/command_registry.h"
 #include "native/core/config/migrations.h"  // Sha256Hex
 #include "native/core/control/capabilities.h"
 #include "native/core/control/verbs.h"
+#include "native/core/fs/fs.h"
 
 namespace crescent::control {
 
@@ -56,7 +59,10 @@ std::string LogLine(const LogContext& context, const Request& request) {
   line.Set("profile", Plain(context.profile, 128, " .-_"));
   line.Set("tab", Plain(context.tab, 64, "-_"));
   line.Set("site", NormalizeSite(address).value_or(std::string()));
-  if (verb == "fill" || verb == "type") {
+  if (verb == "commands.run") {
+    // Which command, when it is one: an id of Crescent's own, never other text of the caller's.
+    if (const std::string* id = StringArg(request, "id"); id && crescent::config::FindCommand(*id)) line.Set("command", *id);
+  } else if (verb == "fill" || verb == "type") {
     if (const std::string* text = StringArg(request, "text")) line.Set("length", text->size());
   } else if (verb == "eval") {
     if (const std::string* script = StringArg(request, "script")) {
@@ -71,6 +77,50 @@ std::string LogLine(const LogContext& context, const Request& request) {
   std::string out;
   if (!WriteJson(line, &out)) out.clear();  // every string above is ASCII
   return out;
+}
+
+std::vector<LogGroup> GroupLog(std::span<const std::string> lines) {
+  std::vector<LogGroup> groups;
+  for (size_t index = lines.size(); index > 0; --index) {
+    Json line;
+    try {
+      crescent::sync::ParseOptions options;
+      options.strict_keys = false;
+      line = crescent::sync::ParseJson(lines[index - 1], options);
+    } catch (const std::exception&) {
+      continue;
+    }
+    if (!line.is_object()) continue;
+    const auto text = [&line](const char* key) {
+      const Json* value = line.Get(key);
+      // Shown to the person: a line another program wrote into the file cannot reorder or break the words.
+      return value && value->is_string() ? crescent::fs::ShownName(value->as_string()) : std::string();
+    };
+    LogRow row;
+    row.at = text("at");
+    row.verb = text("verb");
+    row.command = text("command");
+    row.verdict = text("verdict");
+    row.code = text("code");
+    row.client = text("client");
+    row.cause = text("cause");
+    const Json* pid = line.Get("pid");
+    row.pid = pid && pid->is_int() ? pid->as_int() : 0;
+    if (row.verb.empty()) continue;
+    LogGroup* group = nullptr;
+    for (LogGroup& held : groups) {
+      if (held.cause == row.cause && (!row.cause.empty() || held.pid == row.pid)) {
+        group = &held;
+        break;
+      }
+    }
+    if (!group) {
+      groups.push_back({row.cause, row.client, row.pid, {}});
+      group = &groups.back();
+    }
+    group->rows.push_back(std::move(row));
+  }
+  return groups;
 }
 
 }  // namespace crescent::control

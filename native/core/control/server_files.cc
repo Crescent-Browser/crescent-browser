@@ -182,6 +182,23 @@ int64_t ScriptLogFile::LastSeq() const {
   return 0;
 }
 
+std::vector<std::string> ScriptLogFile::Recent(size_t max) const {
+  std::vector<std::string> lines;
+  for (int index = kLogFiles - 1; index >= 0; --index) {
+    std::string text;
+    if (fs::ReadOwnRegularFile(Path(index), max_bytes_ * 2, &text) != fs::ReadOutcome::kOk) continue;
+    size_t start = 0;
+    while (start < text.size()) {
+      size_t end = text.find('\n', start);
+      if (end == std::string::npos) end = text.size();
+      if (end > start) lines.push_back(text.substr(start, end - start));
+      start = end + 1;
+    }
+  }
+  if (lines.size() > max) lines.erase(lines.begin(), lines.end() - static_cast<std::ptrdiff_t>(max));
+  return lines;
+}
+
 int ScriptLogFile::OpenForAppend(std::string* why) const {
   const std::string path = Path(0);
   const int fd = open(path.c_str(), O_RDWR | O_APPEND | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC, 0600);

@@ -455,6 +455,18 @@
     "control_dispatcher.h": {
       "provenance": "crescent"
     },
+    "control_grants.cc": {
+      "provenance": "crescent"
+    },
+    "control_grants.h": {
+      "provenance": "crescent"
+    },
+    "control_prompt.cc": {
+      "provenance": "crescent"
+    },
+    "control_prompt.h": {
+      "provenance": "crescent"
+    },
     "control_service.cc": {
       "provenance": "crescent"
     },

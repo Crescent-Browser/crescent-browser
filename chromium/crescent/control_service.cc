@@ -35,6 +35,8 @@ std::string StartTime() {
   return base::StringPrintf("%04d-%02d-%02dT%02d:%02d:%02dZ", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
 }
 
+ControlService* g_browser_service = nullptr;
+
 control::ControlPaths PathsOf(const ControlOptions& options) {
   control::ControlPaths paths;
   paths.run_dir = options.run_dir.value();
@@ -70,6 +72,8 @@ std::string ControlFiles::Publish(std::string token, std::string started_at) {
 
 void ControlFiles::Remove(std::string token) { control::RemoveControlFiles(paths_, geteuid(), token); }
 
+std::vector<std::string> ControlFiles::RecentLog(size_t max) { return log_.Recent(max); }
+
 void ControlFiles::Log(control::LogContext context, control::Request request) {
   std::string why;
   if (log_.Append(std::move(context), request, &why) || said_) return;
@@ -88,8 +92,11 @@ ControlService::ControlService(ControlOptions options)
   const control::ControlPaths paths = PathsOf(options_);
   socket_path_ = paths.SocketPath();
   files_ = base::SequenceBound<ControlFiles>(file_runner_, paths, options_.bundle_id, options_.read_version);
-  dispatcher_ = std::make_unique<ControlDispatcher>(options_.host.get(), options_.config,
-                                                    base::BindRepeating(&ControlService::Log, base::Unretained(this)));
+  grants_ = std::make_unique<ControlGrants>(options_.user_data_dir.AppendASCII(control::kControlFolderName), options_.get_encryptor, file_runner_,
+                                            options_.plain_grants_for_testing);
+  dispatcher_ = std::make_unique<ControlDispatcher>(options_.host.get(), grants_.get(), options_.config,
+                                                    base::BindRepeating(&ControlService::Log, base::Unretained(this)), options_.clock.get(),
+                                                    options_.prompt_hold);
 }
 
 ControlService::~ControlService() {
@@ -102,6 +109,7 @@ void ControlService::Start() {
   registrar_.Add(kControlEnabledPref, base::BindRepeating(&ControlService::Follow, base::Unretained(this)));
   // With the switch off too: a crash may have left files, and the tool would go by them. Before Prepare, on the same sequence.
   files_.AsyncCall(&ControlFiles::RemoveStale);
+  grants_->Load();
   Follow();
 }
 
@@ -135,6 +143,7 @@ void ControlService::Enable() {
 void ControlService::Disable() {
   ++generation_;
   listener_.Reset();
+  dispatcher_->DropAll();  // the connections are gone: their prompts and "Allow once" grants with them
   files_.AsyncCall(&ControlFiles::Remove).WithArgs(token_);
   state_ = State::kOff;
 }
@@ -152,7 +161,9 @@ void ControlService::OnPrepared(uint64_t generation, ControlPrepared prepared) {
   options.own_user_for_testing = options_.own_user_for_testing;
   const scoped_refptr<base::SequencedTaskRunner> ui = base::SequencedTaskRunner::GetCurrentDefault();
   options.callbacks.hello = base::BindPostTask(ui, base::BindRepeating(&ControlService::Hello, weak_.GetWeakPtr()));
-  options.callbacks.request = base::BindPostTask(ui, base::BindRepeating(&ControlService::Request, weak_.GetWeakPtr()));
+  // With the listener's number: a request that was on its way when the channel closed must raise no prompt.
+  options.callbacks.request = base::BindPostTask(ui, base::BindRepeating(&ControlService::Request, weak_.GetWeakPtr(), generation));
+  options.callbacks.closed = base::BindPostTask(ui, base::BindRepeating(&ControlService::Closed, weak_.GetWeakPtr(), generation));
   listener_ = base::SequenceBound<ControlListener>(options_.io_runner, std::move(options));
   listener_.AsyncCall(&ControlListener::Listen).Then(base::BindOnce(&ControlService::OnListening, weak_.GetWeakPtr(), generation));
 }
@@ -185,10 +196,26 @@ void ControlService::Hello(base::OnceCallback<void(control::HelloData)> reply) {
   dispatcher_->Hello(std::move(reply));
 }
 
-void ControlService::Request(ControlCall call, base::OnceCallback<void(std::string)> reply) {
+void ControlService::Request(uint64_t generation, ControlCall call, base::OnceCallback<void(std::string)> reply) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (generation != generation_) return;
   dispatcher_->Dispatch(std::move(call), std::move(reply));
 }
+
+void ControlService::Closed(uint64_t generation, std::string connection) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (generation != generation_) return;
+  dispatcher_->ConnectionClosed(connection);
+}
+
+void ControlService::ReadRecentLog(base::OnceCallback<void(std::vector<std::string>)> done) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  files_.AsyncCall(&ControlFiles::RecentLog).WithArgs(control::kRecentLogLines).Then(std::move(done));
+}
+
+ControlService* ControlService::OfBrowser() { return g_browser_service; }
+
+void ControlService::SetOfBrowser(ControlService* service) { g_browser_service = service; }
 
 void ControlService::Log(control::LogContext context, control::Request request, base::OnceClosure done) {
   files_.AsyncCall(&ControlFiles::Log).WithArgs(std::move(context), std::move(request)).Then(std::move(done));

@@ -90,6 +90,7 @@ void ControlConnection::Close() {
   read_watcher_.reset();  // before the descriptor goes
   write_watcher_.reset();
   fd_.reset();
+  if (said_hello_ && callbacks_.closed) callbacks_.closed.Run(about_.connection);
   owner_->Closed();
 }
 
@@ -109,7 +110,11 @@ void ControlConnection::Readable() {
   if (length == 0) {
     end_of_input_ = true;
     read_watcher_.reset();
+    // A client that leaves while the person is asked has given up: nothing is done for it.
+    if (held_) return Close();
   } else {
+    // Lines sent ahead of the reply wait their turn. Far more than a request is a client that does not keep the protocol.
+    if (held_ && (read_while_held_ += static_cast<size_t>(length)) > control::kMaxRequestLine) return Close();
     in_.Append(base::as_string_view(base::span(chunk_).first(static_cast<size_t>(length))));
   }
   Next();
@@ -142,6 +147,7 @@ void ControlConnection::Next() {
   if (!too_long) request = control::ReadRequest(line);
   ControlCall call(about_);
   call.line = std::move(request);
+  call.hold = base::BindPostTaskToCurrentDefault(base::BindRepeating(&ControlConnection::Held, weak_.GetWeakPtr()));
   callbacks_.request.Run(std::move(call), base::BindPostTaskToCurrentDefault(base::BindOnce(&ControlConnection::Answered, weak_.GetWeakPtr())));
 }
 
@@ -183,14 +189,28 @@ void ControlConnection::HelloAnswered(control::HelloData data) {
 
 void ControlConnection::Answered(std::string line) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  held_ = false;
+  read_while_held_ = 0;
   Send(std::move(line), close_after_reply_);
+}
+
+void ControlConnection::Held(std::string event) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (closed() || !busy_ || replying_) return;
+  if (end_of_input_) return Close();
+  held_ = true;
+  Watch();
+  out_ += event;
+  out_.push_back('\n');
+  Flush();
 }
 
 void ControlConnection::Send(std::string line, bool then_close) {
   if (closed()) return;
-  out_ = std::move(line);
+  // After what is left of a progress line, when the other end has not taken it all.
+  out_ += line;
   out_.push_back('\n');
-  written_ = 0;
+  replying_ = true;
   close_after_reply_ = then_close;
   Flush();
 }
@@ -223,6 +243,8 @@ void ControlConnection::Flush() {
   stall_timer_.Stop();
   std::string().swap(out_);
   written_ = 0;
+  if (!replying_) return;  // a progress line: the reply is still to come
+  replying_ = false;
   if (close_after_reply_) {
     Close();
     return;

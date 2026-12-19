@@ -8,7 +8,9 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
+#include <vector>
 
 #include "native/core/control/protocol.h"
 
@@ -33,5 +35,30 @@ struct LogContext {
 
 // The line, without its newline. Text a caller chose (the verb, the cause, the client's name) is kept only when it is short and plain.
 std::string LogLine(const LogContext& context, const Request& request);
+
+// ---- Reading it back, for Settings ----
+
+// Settings shows this many of the last lines.
+inline constexpr size_t kRecentLogLines = 200;
+
+struct LogRow {
+  std::string at;
+  std::string verb;
+  std::string command;  // of `commands run`
+  std::string verdict;
+  std::string code;
+  std::string client;
+  std::string cause;
+  int64_t pid = 0;
+};
+// The lines of one run of a script: those with one cause or, without a cause, of one process.
+struct LogGroup {
+  std::string cause;
+  std::string client;
+  int64_t pid = 0;
+  std::vector<LogRow> rows;  // the newest first
+};
+// Groups the lines of the log (the oldest first, as the files hold them): the group of the newest line first. A line that cannot be read is left out.
+std::vector<LogGroup> GroupLog(std::span<const std::string> lines);
 
 }  // namespace crescent::control

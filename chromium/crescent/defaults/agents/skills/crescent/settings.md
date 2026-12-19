@@ -42,7 +42,7 @@ side = "right"
 | `content_blocking.ads_and_trackers` | `true`, `false` | Block ads and trackers. One setting for the whole browser. |
 | `content_blocking.cookie_banners` | `true`, `false` | Block cookie banners. One setting for the whole browser. |
 | `sync.themes` | `true`, `false` | Keep the themes folder the same on the person's computers through their Hub. Turning it on is the person's choice: ask first. |
-| `scripts.control` | `true`, `false` | Let programs on this computer, such as `crescent status`, talk to the running browser. Off by default while it is being tested. Turning it on is the person's choice: ask first. |
+| `scripts.control` | `true`, `false` | Let programs on this computer, such as `crescent status` and `crescent commands run`, talk to the running browser. Also in Settings › Advanced › Scripts. Off by default while it is being tested. Turning it on is the person's choice: ask first. |
 
 `content_blocking`, `sync` and `scripts` belong to the whole browser, not to a Profile, so without a line the default applies. The shipped example, `settings.toml` in `Contents/Resources/defaults/` inside the app, lists every setting with its default as a comment. You may read it. Never edit it.
 

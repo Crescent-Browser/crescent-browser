@@ -186,6 +186,12 @@
 #include "ui/gfx/image/image_skia.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include <native/core/config/command_registry.h>
+#if !BUILDFLAG(IS_WIN)
+#include "base/i18n/time_formatting.h"
+#include "crescent/control_service.h"
+#include "native/core/control/grants.h"
+#include "native/core/control/script_log.h"
+#endif
 #if BUILDFLAG(IS_MAC)
 #include "ui/views/widget/native_widget_mac.h"
 #include "components/remote_cocoa/common/native_widget_ns_window.mojom.h"
@@ -2155,6 +2161,14 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
           if (view && view->section_ == kPageAppearance) view->QueueSelect(kPageAppearance);
         }, weak_.GetWeakPtr()));
       }
+#if !BUILDFLAG(IS_WIN)
+      // The switch of the control channel can be changed in another window of Settings too.
+      if (state->FindPreference(kControlEnabledPref)) {
+        local_changes_.Add(kControlEnabledPref, base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+          if (view && view->section_ == kPageAdvanced) view->QueueSelect(kPageAdvanced);
+        }, weak_.GetWeakPtr()));
+      }
+#endif
       // "Run my programs" can be changed in another window of Settings, so the row here follows the pref.
       if (state->FindPreference(kProgramsAllowedPref)) {
         local_changes_.Add(kProgramsAllowedPref, base::BindRepeating([](base::WeakPtr<SettingsView> view) {
@@ -3522,6 +3536,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     // A page drawn again where it is keeps its place in the scroll.
     const int scroll_y = (moved || !scroll_) ? 0 : scroll_->GetVisibleRect().y();
     if (moved && section == kPageAdvanced) snapshots_stale_ = true;
+#if !BUILDFLAG(IS_WIN)
+    if (moved && section == kPageAdvanced) script_log_stale_ = true;
+#endif
     shortcut_search_changed_ = {};
     shortcut_search_ = nullptr;
     shortcut_rows_ = nullptr;
@@ -3803,7 +3820,118 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Action(Card(), u"Memory and energy use", u"Performance…", Page("performance"));
     ConfigFolderCard();
     ProgramsCard();
+#if !BUILDFLAG(IS_WIN)
+    ScriptsCard();
+#endif
   }
+#if !BUILDFLAG(IS_WIN)
+  // Settings > Advanced > Scripts (docs/plans/v0.2/cli-and-agents.md, sections 2.6, 2.7 and 2.10): the switch of the control channel, what scripts were allowed and
+  // refused, and what they did. Remove and Allow change the grants with the person as the one acting, which no request of the channel is.
+  void ScriptsCard() {
+    PrefService* local = g_browser_process->local_state();
+    if (!local || !local->FindPreference(kControlEnabledPref) || browser_->GetProfile()->IsGuestSession() || browser_->GetProfile()->IsOffTheRecord()) return;
+    Header(u"Scripts");
+    auto* card = Card();
+    Bool(card, u"Let programs talk to this browser", local, kControlEnabledPref);
+    Label(card,
+          u"The crescent tool and your coding agents can connect while this is on. Only your own user account can. Some requests are answered as they come; for the "
+          u"others Crescent asks you first.",
+          true);
+    auto* service = ControlService::OfBrowser();
+    if (!service) return;
+    ControlGrants& grants = service->grants();
+    if (!scripts_subscription_) {
+      scripts_subscription_ = grants.Subscribe(base::BindRepeating(
+          [](base::WeakPtr<SettingsView> view) {
+            if (!view || view->section_ != kPageAdvanced) return;
+            view->script_log_stale_ = true;
+            view->QueueSelect(kPageAdvanced);
+          },
+          weak_.GetWeakPtr()));
+    }
+    if (const std::string note = grants.FileNote(); !note.empty()) Note(card, base::UTF8ToUTF16(note));
+
+    Header(u"Allowed to scripts");
+    auto* allowed = Card();
+    const std::vector<control::GrantGate::Held> held_grants = grants.gate().Granted();
+    if (held_grants.empty()) Note(allowed, u"Nothing beyond what every script may do.");
+    for (const control::GrantGate::Held& held : held_grants) {
+      const std::u16string title = base::UTF8ToUTF16(control::CapabilityTitle(held.capability));
+      auto* button = Action(allowed, title, u"Remove",
+                            base::BindRepeating(&SettingsView::RemoveScriptGrant, weak_.GetWeakPtr(), held.actor, held.capability, held.profile),
+                            base::StrCat({u"Remove: ", title}));
+      std::u16string lasts = base::StrCat({ScriptActor(held.actor), held.scope == control::GrantScope::kAlways ? u" · Always" : u" · Until you quit",
+                                           u", allowed ", ScriptTime(held.since)});
+      if (!held.profile.empty()) lasts = base::StrCat({lasts, u" · Profile ", base::UTF8ToUTF16(held.profile)});
+      Label(button->parent(), lasts, true);
+    }
+
+    Header(u"Asked and refused");
+    auto* asked = Card();
+    const std::vector<control::GrantGate::Refusal>& refused = grants.gate().refused();
+    Note(asked, refused.empty() ? u"Nothing since Crescent started." : u"Allow lets every script do it from now on, until you remove it.");
+    for (auto it = refused.rbegin(); it != refused.rend(); ++it) {
+      const std::u16string title = base::UTF8ToUTF16(control::CapabilityTitle(it->capability));
+      auto* button = Action(asked, title, u"Allow",
+                            base::BindRepeating(&SettingsView::AllowScriptRefusal, weak_.GetWeakPtr(), it->actor, it->capability, it->profile),
+                            base::StrCat({u"Allow: ", title}));
+      Label(button->parent(), base::StrCat({ScriptActor(it->actor), u" · Refused ", ScriptTime(it->at)}), true);
+    }
+
+    Header(u"Recent script activity");
+    auto* recent = Card();
+    if (script_log_stale_) ReadScriptLog();
+    if (script_log_.empty()) Note(recent, script_log_read_ ? u"No script has asked for anything." : u"Reading…");
+    constexpr size_t kRunsShown = 10;
+    constexpr size_t kLinesShown = 8;
+    for (size_t i = 0; i < std::min(script_log_.size(), kRunsShown); ++i) {
+      const control::LogGroup& run = script_log_[i];
+      // The client's name is the program's own word for itself.
+      auto* row = Row(recent, base::StrCat({run.client.empty() ? std::u16string(u"A program") : base::UTF8ToUTF16(run.client), u" (process ",
+                                            base::NumberToString16(run.pid), u")"}));
+      for (size_t j = 0; j < std::min(run.rows.size(), kLinesShown); ++j) {
+        const control::LogRow& line = run.rows[j];
+        std::u16string text = base::StrCat({ScriptTime(line.at), u"  ", base::UTF8ToUTF16(line.verb)});
+        if (!line.command.empty()) text = base::StrCat({text, u" ", base::UTF8ToUTF16(line.command)});
+        text = base::StrCat({text, u": ", base::UTF8ToUTF16(line.verdict)});
+        if (!line.code.empty()) text = base::StrCat({text, u" (", base::UTF8ToUTF16(line.code), u")"});
+        row->AddSubtitle(text);
+      }
+      if (run.rows.size() > kLinesShown) row->AddSubtitle(base::StrCat({u"and ", base::NumberToString16(run.rows.size() - kLinesShown), u" more"}));
+    }
+    Action(recent, u"The newest run first.", u"Refresh", base::BindRepeating(&SettingsView::RefreshScriptLog, weak_.GetWeakPtr()), u"Refresh script activity");
+  }
+  // The grants name a script by its actor; "script:cli" is every program that uses the channel.
+  static std::u16string ScriptActor(const std::string& actor) { return actor == "script:cli" ? std::u16string(u"Every script") : base::UTF8ToUTF16(actor); }
+  // A time the channel wrote (UTC, ISO 8601), in the person's own words; as it is when it cannot be read.
+  static std::u16string ScriptTime(const std::string& at) {
+    base::Time time;
+    return base::Time::FromString(at.c_str(), &time) ? base::TimeFormatShortDateAndTime(time) : base::UTF8ToUTF16(at);
+  }
+  void ReadScriptLog() {
+    script_log_stale_ = false;
+    auto* service = ControlService::OfBrowser();
+    if (!service) return;
+    service->ReadRecentLog(base::BindOnce(
+        [](base::WeakPtr<SettingsView> view, std::vector<std::string> lines) {
+          if (!view) return;
+          view->script_log_ = control::GroupLog(lines);
+          view->script_log_read_ = true;
+          if (view->section_ == kPageAdvanced) view->QueueSelect(kPageAdvanced);
+        },
+        weak_.GetWeakPtr()));
+  }
+  void RefreshScriptLog() {
+    script_log_stale_ = true;
+    QueueSelect(kPageAdvanced);
+  }
+  void RemoveScriptGrant(const std::string& actor, const std::string& capability, const std::string& profile) {
+    if (auto* service = ControlService::OfBrowser()) service->grants().Remove({command::ActorType::kUser, "settings"}, actor, capability, profile);
+  }
+  void AllowScriptRefusal(const std::string& actor, const std::string& capability, const std::string& profile) {
+    if (auto* service = ControlService::OfBrowser()) service->grants().AllowRefused({command::ActorType::kUser, "settings"}, actor, capability, profile);
+  }
+#endif
   // Settings > Advanced: "Run my programs" (docs/plans/v0.2/files-and-rules.md 0.5), the one switch for the programs that commands, command-bar providers and Live Folders
   // name (crescent/script_runner.h). It is this computer's own, kept in Local State and never in a file, so that only a person in Crescent's own window can turn it on.
   // Hooks are not under it. Commands and the Live Folders that a program fills use it today.
@@ -5568,6 +5696,12 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   SnapshotListing snapshots_;
   bool snapshots_loaded_ = false;
   bool snapshots_stale_ = true;
+#if !BUILDFLAG(IS_WIN)
+  base::CallbackListSubscription scripts_subscription_;  // the Scripts card follows the grants
+  std::vector<control::LogGroup> script_log_;
+  bool script_log_read_ = false;
+  bool script_log_stale_ = true;
+#endif
   views::ViewTracker snapshot_usage_;
   views::ViewTracker snapshot_list_;
   size_t section_ = 0;

@@ -1,0 +1,267 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "native/core/control/grants.h"
+
+#include <algorithm>
+
+#include "native/core/config/command_registry.h"
+#include "native/core/fs/fs.h"
+
+namespace crescent::control {
+
+namespace {
+
+// Refusals kept for Settings: far more than a person makes, and a bound for sites.
+constexpr size_t kMaxRefusals = 100;
+// A program's own words and its path, as long as the dialog shows them.
+constexpr size_t kMaxShownClient = 64;
+constexpr size_t kMaxShownPath = 160;
+
+// The profile is part of a grant only for a site.
+std::string ProfileOf(const Capability& capability, std::string_view profile) { return capability.site.empty() ? std::string() : std::string(profile); }
+
+// Text that another program chose, made safe to show: nothing that reorders or hides the words around it.
+std::string Shown(std::string_view text) { return crescent::fs::ShownName(std::string(text)); }
+
+// "tabs.close" of "Close and archive your tabs": the words for the title, the dialog's sentence and Settings.
+struct Words {
+  std::string title;
+  std::string explains;
+  std::string settings;
+};
+Words WordsFor(const Capability& capability) {
+  const std::string site = Shown(capability.site);
+  if (capability.name == "tabs.read") {
+    return {"Allow a script to read your tabs' addresses and titles?", "It could see the address and title of every tab and pin.",
+            "Read the addresses and titles of your tabs and pins"};
+  }
+  if (capability.name == "tabs.close") {
+    return {"Allow a script to close your tabs?", "It could close and archive tabs you have open.", "Close and archive your tabs"};
+  }
+  if (capability.name == "organize") {
+    return {"Allow a script to move and mute your tabs?", "It could move tabs, pins and folders, and mute tabs. A move cannot be undone yet.",
+            "Move tabs, pins and folders, and mute tabs"};
+  }
+  if (capability.name == "commands.all") {
+    return {"Allow a script to run commands that ask first?", "This covers every command that asks first, such as closing a window, not only this one.",
+            "Run the commands that ask first"};
+  }
+  if (capability.name == "page.read") {
+    return {"Allow a script to read pages on " + site + "?", "It could see what those pages show while you are signed in.", "Read pages on " + site};
+  }
+  if (capability.name == "page.act") {
+    return {"Allow a script to control pages on " + site + "?", "It could read those pages, click, type and submit as you.", "Control pages on " + site};
+  }
+  return {"Allow a script to use " + capability.name + "?", std::string(), capability.name};
+}
+
+}  // namespace
+
+// ---- The prompt ----
+
+std::vector<PromptChoice> PromptChoices(const Capability& capability) {
+  std::vector<PromptChoice> choices = {PromptChoice::kNotNow};
+  if (ScopeOffered(capability, GrantScope::kThisTime)) choices.push_back(PromptChoice::kOnce);
+  if (ScopeOffered(capability, GrantScope::kUntilQuit)) choices.push_back(PromptChoice::kUntilQuit);
+  if (ScopeOffered(capability, GrantScope::kAlways)) choices.push_back(PromptChoice::kAlways);
+  return choices;
+}
+
+std::string_view ChoiceLabel(PromptChoice choice) {
+  switch (choice) {
+    case PromptChoice::kNotNow:
+      return "Not now";
+    case PromptChoice::kOnce:
+      return "Allow once";
+    case PromptChoice::kUntilQuit:
+      return "Allow all scripts until I quit";
+    case PromptChoice::kAlways:
+      return "Always allow";
+  }
+  return "Not now";
+}
+
+bool ChoiceTakesInput(PromptChoice choice, int64_t ms_since_shown) { return choice == PromptChoice::kNotNow || ms_since_shown >= kPromptGuardMs; }
+
+PromptText DescribePrompt(const PromptFacts& facts) {
+  PromptText text;
+  const std::optional<Capability> capability = ParseCapability(facts.capability);
+  if (!capability) {
+    text.title = "Allow a script?";
+    return text;
+  }
+  const Words words = WordsFor(*capability);
+  text.title = words.title;
+  if (!words.explains.empty()) text.lines.push_back(words.explains);
+  if (const config::CommandInfo* command = config::FindCommand(facts.command)) {
+    text.lines.push_back("It asked to run: " + std::string(command->description) + " (" + std::string(command->id) + ")");
+  }
+  const std::string client = Shown(std::string_view(facts.client).substr(0, kMaxShownClient));
+  text.lines.push_back("Asked by: " + (client.empty() ? std::string("a program with no name") : "\"" + client + "\", as it calls itself"));
+  std::string_view path = facts.exe;
+  const bool cut = path.size() > kMaxShownPath;
+  if (cut) path = path.substr(path.size() - kMaxShownPath);  // the end names the program
+  text.lines.push_back("Program: " + (path.empty() ? std::string("unknown") : (cut ? "..." : "") + Shown(path)));
+  text.lines.push_back("Process ID: " + (facts.pid > 0 ? std::to_string(facts.pid) : std::string("unknown")));
+  if (facts.chat) {
+    const std::string_view id = std::string_view(*facts.chat).substr(0, facts.chat->find(':'));
+    // Its own claim too: no chat is verified yet.
+    text.lines.push_back("Chat it names: " + Shown(id.substr(0, kMaxShownClient)));
+  }
+  text.lines.push_back("\"Allow once\" is for this one run. The other two allow every script, not this one alone.");
+  return text;
+}
+
+std::string CapabilityTitle(std::string_view capability) {
+  const std::optional<Capability> parsed = ParseCapability(capability);
+  return parsed ? WordsFor(*parsed).settings : Shown(capability);
+}
+
+// ---- The gate ----
+
+GrantGate::GrantGate() = default;
+GrantGate::~GrantGate() = default;
+
+void GrantGate::SetStored(GrantTable table) { stored_ = std::move(table); }
+
+bool GrantGate::Holds(const Ask& ask) const {
+  const std::optional<Capability> capability = ParseCapability(ask.capability);
+  if (!capability) return false;
+  const CapabilityInfo* info = FindCapability(capability->name);
+  if (info && info->fallback == CapabilityDefault::kGranted) return true;
+  const std::string profile = ProfileOf(*capability, ask.profile);
+  for (const Grant& grant : stored_.grants()) {
+    if (grant.actor == ask.actor && grant.cap == ask.capability && grant.profile == profile) return true;
+  }
+  for (const Held& held : until_quit_) {
+    if (held.actor == ask.actor && held.capability == ask.capability && held.profile == profile) return true;
+  }
+  return std::any_of(once_.begin(), once_.end(), [&](const Once& once) {
+    return once.connection == ask.connection && once.actor == ask.actor && once.capability == ask.capability && once.profile == profile;
+  });
+}
+
+GrantGate::Entry GrantGate::Enter(uint64_t ticket, const Ask& ask, int64_t now_ms) {
+  const std::optional<Capability> capability = ParseCapability(ask.capability);
+  if (!capability || IsNeverAllowed(capability->name)) return Entry::kNever;
+  if (Holds(ask)) return Entry::kAllowed;
+  const std::string profile = ProfileOf(*capability, ask.profile);
+  for (const Refusal& refusal : refused_) {
+    if (refusal.actor == ask.actor && refusal.capability == ask.capability && refusal.profile == profile && now_ms - refusal.at_ms < kRefusalRestMs) {
+      return Entry::kResting;
+    }
+  }
+  if (queue_.size() > kMaxWaitingPrompts) return Entry::kFull;
+  Waiting waiting{ticket, ask};
+  waiting.ask.profile = profile;
+  queue_.push_back(std::move(waiting));
+  return Entry::kHeld;
+}
+
+const GrantGate::Waiting* GrantGate::Front() const { return queue_.empty() ? nullptr : &queue_.front(); }
+
+std::vector<GrantGate::Settled> GrantGate::Answer(const command::Actor& by, uint64_t ticket, PromptChoice choice, int64_t now_ms, std::string_view at) {
+  std::vector<Settled> settled;
+  if (!MayEditGrants(by) || queue_.empty() || queue_.front().ticket != ticket) return settled;
+  const Ask ask = queue_.front().ask;
+  const std::optional<Capability> capability = ParseCapability(ask.capability);
+  if (!capability) return settled;
+  const std::vector<PromptChoice> choices = PromptChoices(*capability);
+  if (std::find(choices.begin(), choices.end(), choice) == choices.end()) return settled;
+
+  if (choice == PromptChoice::kNotNow) {
+    Forget(ask.actor, ask.capability, ask.profile);
+    if (refused_.size() >= kMaxRefusals) refused_.erase(refused_.begin());
+    refused_.push_back({ask.actor, ask.capability, ask.profile, std::string(at), now_ms});
+    // Every ask for the same grant has its answer.
+    std::erase_if(queue_, [&](const Waiting& waiting) {
+      if (waiting.ask.actor != ask.actor || waiting.ask.capability != ask.capability || waiting.ask.profile != ask.profile) return false;
+      settled.push_back({waiting.ticket, false});
+      return true;
+    });
+    return settled;
+  }
+  if (choice == PromptChoice::kOnce) {
+    once_.push_back({ask.connection, ask.actor, ask.capability, ask.profile});
+  } else if (choice == PromptChoice::kUntilQuit) {
+    until_quit_.push_back({ask.actor, ask.capability, ask.profile, std::string(at), GrantScope::kUntilQuit});
+  } else if (!stored_.Add(by, {ask.actor, ask.capability, ask.profile, std::string(at)})) {
+    return settled;
+  }
+  Forget(ask.actor, ask.capability, ask.profile);
+  Release(&settled);
+  return settled;
+}
+
+void GrantGate::Forget(std::string_view actor, std::string_view capability, std::string_view profile) {
+  std::erase_if(refused_, [&](const Refusal& refusal) { return refusal.actor == actor && refusal.capability == capability && refusal.profile == profile; });
+}
+
+void GrantGate::Release(std::vector<Settled>* settled) {
+  std::erase_if(queue_, [&](const Waiting& waiting) {
+    if (!Holds(waiting.ask)) return false;
+    settled->push_back({waiting.ticket, true});
+    return true;
+  });
+}
+
+void GrantGate::Withdraw(uint64_t ticket) {
+  std::erase_if(queue_, [ticket](const Waiting& waiting) { return waiting.ticket == ticket; });
+}
+
+std::vector<uint64_t> GrantGate::CloseConnection(std::string_view connection) {
+  std::vector<uint64_t> tickets;
+  std::erase_if(once_, [connection](const Once& once) { return once.connection == connection; });
+  std::erase_if(queue_, [&](const Waiting& waiting) {
+    if (waiting.ask.connection != connection) return false;
+    tickets.push_back(waiting.ticket);
+    return true;
+  });
+  return tickets;
+}
+
+std::vector<uint64_t> GrantGate::CloseAll() {
+  std::vector<uint64_t> tickets;
+  for (const Waiting& waiting : queue_) tickets.push_back(waiting.ticket);
+  queue_.clear();
+  once_.clear();
+  return tickets;
+}
+
+std::vector<GrantGate::Held> GrantGate::Granted() const {
+  std::vector<Held> granted;
+  for (const Grant& grant : stored_.grants()) granted.push_back({grant.actor, grant.cap, grant.profile, grant.since, GrantScope::kAlways});
+  for (const Held& held : until_quit_) {
+    const bool stored = std::any_of(granted.begin(), granted.end(), [&held](const Held& other) {
+      return other.actor == held.actor && other.capability == held.capability && other.profile == held.profile;
+    });
+    if (!stored) granted.push_back(held);
+  }
+  return granted;
+}
+
+bool GrantGate::Remove(const command::Actor& by, std::string_view actor, std::string_view capability, std::string_view profile) {
+  if (!MayEditGrants(by)) return false;
+  const auto same = [&](const auto& grant) { return grant.actor == actor && grant.capability == capability && grant.profile == profile; };
+  const size_t stored = stored_.Remove(by, actor, capability, profile) ? 1 : 0;
+  const size_t removed = stored + std::erase_if(until_quit_, same) + std::erase_if(once_, same);
+  return removed > 0;
+}
+
+std::optional<std::vector<GrantGate::Settled>> GrantGate::AllowRefused(const command::Actor& by, std::string_view actor, std::string_view capability,
+                                                                      std::string_view profile, std::string_view at) {
+  if (!MayEditGrants(by)) return std::nullopt;
+  const std::optional<Capability> parsed = ParseCapability(capability);
+  if (!parsed) return std::nullopt;
+  const std::string of_profile = ProfileOf(*parsed, profile);
+  if (ScopeOffered(*parsed, GrantScope::kAlways)) {
+    if (!stored_.Add(by, {std::string(actor), std::string(capability), of_profile, std::string(at)})) return std::nullopt;
+  } else {
+    until_quit_.push_back({std::string(actor), std::string(capability), of_profile, std::string(at), GrantScope::kUntilQuit});
+  }
+  Forget(actor, capability, of_profile);
+  std::vector<Settled> settled;
+  Release(&settled);
+  return settled;
+}
+
+}  // namespace crescent::control
