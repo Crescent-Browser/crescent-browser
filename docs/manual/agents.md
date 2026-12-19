@@ -92,23 +92,25 @@ When a script asks for something that needs your permission, Crescent asks you i
 
 * what is asked, and for `commands run` which command;
 * the program that asked, with its process id. Its name is what the program says about itself. For the tool this is `crescent`;
-* what started that program, as your system reports it: on macOS the app the system holds responsible, such as your terminal or editor, else the program's parent; on Linux its parent;
+* what started that program, as your system reports it: the full path of the app macOS holds responsible, such as your terminal or editor, else of the program's parent; on Linux of its parent. When the system gives no file, you see the name alone, marked as the one the program gives, which any program can choose;
 * the Profile, and for a command with several windows open, the window.
 
 It opens in a window of the Profile the request is for, one that is on screen before a minimized one. A command is asked about in the window it will run in. A window that already has a dialog or a sheet open is not covered with another: the question waits until that one closes. The tool prints `Waiting for you to allow this in Crescent…` and waits up to a minute.
 
+The buttons, from left to right:
+
 | Button | What it allows |
 | --- | --- |
-| **Not now** (the default) | Nothing. Crescent does not ask for the same thing again for ten minutes. Closing the dialog or its window does the same. |
-| **Allow once** | This one run of the tool. |
-| **Allow all scripts until I quit** | Every script, not only this one, until you quit Crescent. |
 | **Always allow** | Every script, from now on, until you remove it in Settings. A website can never be allowed this way. |
+| **Allow all scripts until I quit** | Every script, not only this one, until you quit Crescent. |
+| **Allow once** | This one run of the tool. |
+| **Not now** (the default) | Nothing. Crescent does not ask for the same thing again for ten minutes. Closing the dialog or its window does the same. |
 
-**Not now** is the leftmost button and has the focus. **Always allow** is the rightmost.
+**Not now** is the rightmost button and has the focus, so a click or a Return meant for the main button of another dialog allows nothing.
 
 The allow buttons ignore clicks and keys for the first half second that you can see the dialog and type into it, so that something you were already doing cannot allow anything. The half second starts again each time the dialog comes back: from behind another app, from a minimized window or from another desktop.
 
-One dialog shows at a time and three more requests may wait. One more is refused. If there is no normal window to ask in, the request is refused and Crescent opens none. A request that waits and gets no answer is refused after a minute, and that is not a "Not now". A request that will not wait (`wait: false`) is answered at once, and its question goes away after the same minute, or when its connection closes. Every one of these refusals is `grant_required`, with `prompt` saying what happened: `shown`, `queued` (it waits behind another question or dialog), `timed_out`, `denied` or `blocked`.
+One dialog shows at a time and three more requests may wait. One more is refused. If there is no normal window to ask in, the request is refused and Crescent opens none. A request that waits and gets no answer is refused after a minute, and that is not a "Not now". The same minute holds for a request that waits while Crescent is still reading what you allowed, for instance while macOS asks for your keychain password (`timed_out`). A request that will not wait (`wait: false`) is answered at once, and its question goes away after the same minute, or when its connection closes. Every one of these refusals is `grant_required`, with `prompt` saying what happened: `shown`, `queued` (it waits behind another question or dialog), `timed_out`, `denied` or `blocked`.
 
 ### Settings › Advanced › Scripts
 
@@ -123,7 +125,11 @@ Turning the switch off ends every **Allow once** and **Allow all scripts until I
 
 Your **Always allow** choices are kept in `Crescent Control/grants` in the browser's data folder. What protects that file depends on your system.
 
-* **macOS.** The file is sealed with a key of its own, which Crescent keeps in your Keychain as "Crescent Control Grants", one item for each data folder. The key is not in the file, so a program without the key can neither write a file that Crescent accepts nor change one. macOS asks you before another program may read the item. A file that was changed, sealed with another key, made for another data folder, or is an older copy that was put back counts as empty, and Settings says so. If you move the data folder, allow things again. Crescent reads its own item without a question: if macOS asks you about "Crescent Control Grants", something else made or changed it, so choose **Deny**, delete the item in Keychain Access and allow things again.
+* **macOS.** The file is sealed with a key that is not in it. Crescent keeps the key in your **login keychain**, as "Crescent Control Grants", one item for each data folder. It opens that keychain by its own place in your home folder, so a program cannot send it to a keychain of its own by changing the keychain list, the default keychain or `HOME`. Before Crescent reads the key, it checks that the item is still its own: that only this copy of Crescent may use it without your password. An item that another program made or changed is not read, nothing in the list is allowed, Settings says so, and your next **Always allow** makes a new item with a new key. A file that was changed, sealed with another key, made for another data folder, or is an older copy that was put back counts as empty, and Settings says so.
+  * **If macOS asks for your password about "Crescent Control Grants" and you did not expect it, choose Deny.** Then delete the item in Keychain Access and allow things again.
+  * Allow things again after you move the data folder or the app. A development build that is not signed by a developer also has a new identity after each rebuild, and treats its item as another program's.
+  * A copy started with `--use-mock-keychain`, which the tests use, saves nothing: what you allow "always" lasts until you quit.
+* **What this does not stop on macOS.** A program that replaces your whole login keychain file with one whose password it knows can make its own list. You would notice: your other saved passwords and items are gone. A program that puts back an older copy of the whole keychain file together with the older list brings back what you removed. And if the keychain is locked when a change is saved, Crescent deletes the saved list, but a copy that a program kept from before would be accepted again until your next change.
 * **Linux.** The file is not sealed. It is plain text that only your account can open, and **any program you run can edit it and allow itself**. The system's secret service gives its secrets to any program of yours, so sealing the file with it would protect nothing. Settings says this too.
 
 A program that runs as you can still delete the file or the Keychain item. That takes your choices away and allows nothing.
@@ -134,7 +140,7 @@ One program may hold up to 8 connections at a time, together with every other. A
 
 ### The script log
 
-Each request is written to `Crescent Control/script-log.jsonl` in the browser's data folder, one JSON object a line, refused requests too: when, who asked (the program's name, process id and path), which request, which command for `commands run`, which Profile, and whether it was allowed. A request that waited for your answer has the verdict `asked`, and `code` says how it ended. It holds no token, no typed text, no page text and no full address. The file is yours alone (mode 0600). When it reaches 1 MiB it is renamed to `script-log.1.jsonl`, the one before that to `script-log.2.jsonl`, and the oldest is deleted. A request that fails before the hello, such as one with a wrong token, is not in the log.
+Each request is written to `Crescent Control/script-log.jsonl` in the browser's data folder, one JSON object a line, refused requests too: when, who asked (the name the program gives itself, its process id and file name, and the full path of what started it), which request, which command for `commands run`, which Profile, and whether it was allowed. A request that waited for your answer has the verdict `asked`, and `code` says how it ended. It holds no token, no typed text, no page text and no full address. The file is yours alone (mode 0600). When it reaches 1 MiB it is renamed to `script-log.1.jsonl`, the one before that to `script-log.2.jsonl`, and the oldest is deleted. A request that fails before the hello, such as one with a wrong token, is not in the log.
 
 ### Which browser is asked
 

@@ -213,15 +213,16 @@ The defaults are the ones issue #280 decided. Moves are behind a prompt because 
 ```
 A script wants to see your tabs' addresses and titles
 Asked by: "crescent", as it calls itself
-Started from: Terminal (pid 4302), as the system reports it
+Started from: /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal (pid 4302), as the system reports it
+Program: /Applications/Crescent Browser.app/Contents/MacOS/crescent
 Process ID: 4312
 Profile: Personal
 
-     [ Not now ]   [ Allow once ]   [ Allow all scripts until I quit ]   [ Always allow ]
+     [ Always allow ]   [ Allow all scripts until I quit ]   [ Allow once ]   [ Not now ]
 ```
 
-- The default button is **Not now**, the leftmost; **Always allow** is the rightmost. Allow buttons take no input for the first 500 ms (`views::InputEventActivationProtector`, **F** `ui/views/input_event_activation_protector.h`), so a key or a click already on its way cannot approve. The time runs from when the dialog is in view and has the keyboard, not from when it was asked for, and again each time it comes back into view. A window that has a dialog or a sheet of its own is waited for: a second sheet would wait unseen behind it and then appear where the pointer is.
-- "Started from" is what the system reports of the caller: on macOS the app it holds responsible for the process (`responsibility_get_pid_responsible_for_pid`), else the parent; on Linux the parent. It names what a person knows, since the program that connects is usually the `crescent` tool. It is in the script log too. It is not checked further and keys no grant.
+- The default button is **Not now**, the rightmost, where macOS habit sends a click; **Always allow**, the broadest lasting grant, is the leftmost. Allow buttons take no input for the first 500 ms (`views::InputEventActivationProtector`, **F** `ui/views/input_event_activation_protector.h`), so a key or a click already on its way cannot approve. The time runs from when the dialog is in view and has the keyboard, not from when it was asked for, and again each time it comes back into view. A window that has a dialog or a sheet of its own is waited for: a second sheet would wait unseen behind it and then appear where the pointer is.
+- "Started from" is what the system reports of the caller: on macOS the app it holds responsible for the process (`responsibility_get_pid_responsible_for_pid`), else the parent; on Linux the parent. It names what a person knows, since the program that connects is usually the `crescent` tool. It is the whole path of the program's file (`proc_pidpath`, `/proc/<pid>/exe`), because any program can be given another's name; a path longer than 1024 bytes keeps its end. With no file (another user's process, or a deleted one) it is the name alone, marked as the program's own. It is in the script log too. It is not checked further and keys no grant.
 - The window is of the request's Profile first, then one on screen before a minimized one, then one without a dialog. For `commands run` it is the window the command runs in.
 - How long each button lasts (the owner's answer to question 18). The `cause` is never the key of a grant: the client chooses it and `log` shows it, so another script could copy it.
   - **Allow once** lasts for one connection (the `connection` id of the hello, so one CLI run). This is the rule for `tabs.read`, `tabs.close`, `organize` and `commands.all`.
@@ -233,17 +234,20 @@ Profile: Personal
   - It covers that session, that site and that Profile. It ends when the session closes, on **Stop** or **Stop all scripts**, at quit, after 15 minutes without use, or after 4 hours at most.
   - A caller without the secret gets a grant for its one connection.
   - The browser makes no hard check of the caller's terminal session. The log records the pid and the session.
-- One prompt at a time, at most three waiting; the rest get `grant_required` with `prompt: "blocked"`. After **Not now**, the same grant is not asked again for ten minutes of this launch; Settings shows it under "Asked and refused" with an Allow button. Closing the prompt or its window counts as **Not now**. A prompt that nobody answers for 60 seconds goes away, and that is not a refusal. This holds for a request sent with `wait: false` too, which is answered at once with `prompt: "shown"`, or `"queued"` when its question is not on screen yet. When there is no normal window to ask in, the request is refused and no window is opened.
+- One prompt at a time, at most three waiting; the rest get `grant_required` with `prompt: "blocked"`. After **Not now**, the same grant is not asked again for ten minutes of this launch; Settings shows it under "Asked and refused" with an Allow button. Closing the prompt or its window counts as **Not now**. A prompt that nobody answers for 60 seconds goes away, and that is not a refusal. This holds for a request sent with `wait: false` too, which is answered at once with `prompt: "shown"`, or `"queued"` when its question is not on screen yet. A request that needs a grant while the stored grants are still being read (macOS may be asking for the keychain's password) waits at most the same 60 seconds, `wait: false` included, and is then refused with `prompt: "timed_out"`. When there is no normal window to ask in, the request is refused and no window is opened.
 - The prompt has no verb, is not a web page, and is not in any tab a page session can attach to. It is not reachable through the socket.
 
 **Storage.** `<user data dir>/Crescent Control/grants`. A plain file could be edited by the very script it limits, so forging or editing it must need a secret that a program of the person's cannot get without the person's approval. What gives that differs by system.
 
-- **macOS.** The whole table is sealed with AES-256-GCM. The key is 32 random bytes that Crescent keeps in a Keychain item of its own (service `Crescent Control Grants`, one for each data folder, the folder's path as the account), never in the file. It is apart from Chromium's "Safe Storage", and nothing in the file is taken as the key or as proof of it. A fixed label, the data folder and the file's number are authenticated with the table. macOS asks the person before another program reads the item. That it also asks before another program changes the item, and before Crescent reads an item another program put in its place, rests on the Keychain's access rules and partition list, which live checks have to confirm.
+- **macOS.** The whole table is sealed with AES-256-GCM. The key is 32 random bytes that Crescent keeps in a Keychain item of its own (service `Crescent Control Grants`, one for each data folder, the folder's path as the account), never in the file. It is apart from Chromium's "Safe Storage", and nothing in the file is taken as the key or as proof of it. A fixed label, the data folder and the file's number are authenticated with the table.
+  - **One keychain.** The item is in the person's login keychain, opened by its path, `Library/Keychains/login.keychain-db` under the home folder the password database gives, and named to every call. The search list, the default keychain and `HOME` are never asked: a program of the person's can change all three without a question.
+  - **Only Crescent's own item.** Before the value is asked for, the item's partition list must be exactly this copy's signing identity (`teamid:<team>`, or `cdhash:<hash>` for an ad-hoc copy) and its access list must trust no other program. A program can replace the item's value, or make an item of its own, without any question, and then the partition list names that program. Such an item is not read (so nobody is asked), the file is treated as bad, Settings says so, and the next change the person makes deletes it and keeps a new key in a new item. Both lists are looked at again after the value is read. An ad-hoc test copy has a new identity after each rebuild, so it takes its own item for another program's.
+  - **Writes.** Crescent's own item is changed in place. The new number goes to the item before the file is written, so no file is ever newer than the item's number, and a file numbered above it is refused. When the number cannot be kept, the saved file is deleted and the item dropped, so that nothing removed comes back. A stop between the two leaves a file older than the number, which is refused.
 - **Linux.** A plain file, mode 0600. The secret service hands its secrets to any program of the person's, so sealing would not protect the file. Any program the person runs can edit it, and the manual and Settings say so.
 
-With `--use-mock-keychain` (tests) the Keychain is not touched: a test copy gets a fixed key, and a copy with the release's bundle identifier gets none. The key is asked for only when there is a file to read or a grant to write.
+With `--use-mock-keychain` (tests, QA copies) nothing is stored: no file is read or written and "always" lasts until quit, because there is no key there that a program could not know. The key is asked for only when there is a file to read or a grant to write.
 
-A file that does not open (forged, changed, another key, another data folder, an older copy, not a regular file of the person's own with one name) is treated as empty and reported in Settings. A locked Keychain leaves the file as it is.
+A file that does not open (forged, changed, another key, another data folder, another number, not a regular file of the person's own with one name) is treated as empty and reported in Settings. A locked Keychain leaves a file that has not been read as it is.
 
 ```json
 {"v":1,"grants":[
@@ -265,6 +269,7 @@ The file holds "always" grants alone. A site cannot be allowed "always" (open qu
  "verdict":"ok","code":"","ms":41}
 ```
 
+- `from` and `from_pid`, when the system told what started the caller: the whole path of its file, cleaned, or its name marked as the program's own.
 - `verdict` is `ok`, `error`, `denied`, `asked` (a prompt was shown; `code` then says how it ended).
 - A line of `commands run` also has `command`, the id, when it is one of the registry's.
 - **No content.** Never typed text, page text, full addresses, script source or results. `fill` and `type` record the length; `eval` records the length and a SHA-256; `open` records the site only.
@@ -578,7 +583,8 @@ Rules for all of them, from `docs/plans/customization-v0.2.md`: the reviewer com
 | Risk | What is done about it |
 | --- | --- |
 | Any program of the person's can connect | By design. Reads of browsing, closes, moves and pages need a click; the three secrets are closed whatever is granted; the log shows everything |
-| A program keeps a copy of the grants file from before the person removed a grant, and puts it back | macOS: each file carries a number, and the Keychain item holds that of the newest, so an older copy is refused. A write that stops between the file and the item leaves the copy before it acceptable until the next start. Linux: nothing, since any program of the person's can edit the file |
+| A program keeps a copy of the grants file from before the person removed a grant, and puts it back | macOS: each file carries a number, and the Keychain item is given the number before the file is written, so only the newest file is accepted. When a change cannot reach a locked Keychain the saved file is deleted, but the item keeps the old number, so a kept copy is accepted again until the next change. Linux: nothing, since any program of the person's can edit the file |
+| A program puts its own key where Crescent looks: a keychain of its own first in the search list or as the default, another `HOME`, or a new value or item under the same name | macOS: the login keychain alone, by its path; an item is read only while its partition list and access list are this Crescent's own. What is left: a program that swaps the whole login keychain file for one whose password it knows (the person's other items vanish), or puts back an older copy of the keychain file with the older grants file |
 | A script places the prompt where the person is about to click | It waits for other dialogs to close, and its allow buttons take no input until it has been in view for 500 ms |
 | A program with macOS Accessibility rights could click the prompt | Outside what a browser can stop. The prompt's default is Not now, with a delay; the manual says who can do this |
 | Prompt fatigue | Three scopes, one prompt at a time, a ten-minute rest after a refusal. While "this time" lasts for one connection, each page verb asks again (open question 18) |

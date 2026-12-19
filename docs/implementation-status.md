@@ -1,13 +1,14 @@
 # Implementation status — 2026-11-13
 
-## Grants, the prompt and Settings › Advanced › Scripts (2026-12-19, v0.2 step 4, branch `v0.2/control-grants-r2`)
+## Grants, the prompt and Settings › Advanced › Scripts (2026-12-19, v0.2 step 4, branch `v0.2/control-grants-r3`)
 
 PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for something that needs permission now waits while Crescent asks the person ([manual](manual/agents.md#when-crescent-asks-you)). `crescent commands run`, moved here from PR 4.5, is the first request that does.
 
 **What is in it.**
 - `native/core/control/grants.{h,cc}`: the three lifetimes (one connection, this launch, always), the queue (one prompt and three waiting), ten minutes of rest after "Not now", what Settings lists, the words and buttons of the prompt, and when the 500 ms of its guard runs. Only a `user` actor changes anything.
 - `native/core/control/grants_file.{h,cc}`: the sealed file of the "always" grants: AES-256-GCM over the whole table, with a label, the data folder and the file's number.
-- `chromium/crescent/control_grants.{h,cc}` and `control_grants_keychain*`: the file `Crescent Control/grants`. On macOS its key is in a Keychain item of Crescent's own (`Crescent Control Grants`), never in the file. On Linux it is plain text, 0600, and any program of the person's can edit it. A file that does not open holds nothing and Settings says so. One that is locked is read again before it is written over.
+- `native/core/control/grants_item.{h,cc}`: the Keychain item of the file's key: when it is Crescent's own (partition list and access list, from what the system reports), and how it is read and written.
+- `chromium/crescent/control_grants.{h,cc}` and `control_grants_keychain*`: the file `Crescent Control/grants`. On macOS its key is in a Keychain item of Crescent's own (`Crescent Control Grants`) in the login keychain, never in the file. On Linux it is plain text, 0600, and any program of the person's can edit it. A file that does not open holds nothing and Settings says so. One that is locked is read again before it is written over.
 - `chromium/crescent/control_prompt.{h,cc}`: the dialog. **Not now** has the focus. The allow buttons take no input for 500 ms of being in view, and Chromium's own input guard runs from the same moments.
 - The dispatcher holds a request for up to 60 seconds, sends a `prompt_shown` line, and is told when a connection closes: its prompt and its "once" grant go with it. It waits for another dialog of the window to close.
 - The connection records what started the caller. The prompt, the log and Settings show it.
@@ -24,6 +25,17 @@ PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for somet
 - Turning the channel off drops the "until quit" grants too.
 - Recent activity shows the caller on each line, with the name marked as the program's own claim.
 
+**After the second review.**
+- The login keychain is opened by its path, from the password database, and named to every read, add, change and delete. The search list, the default keychain and `HOME` are not asked.
+- The item's value is asked for only when its partition list is exactly this copy's signing identity and its access list trusts no other program. Otherwise nothing is read, so nobody is asked: the file counts as bad, Settings says so, and the next change makes a new key in a new item. Both lists are looked at again after the value.
+- Crescent's own item is changed in place. The new number goes to the item before the file is written, in one task, and a file numbered above the item's is refused. If the number cannot be kept, the file is deleted and the item dropped.
+- With `--use-mock-keychain` nothing is read or written: there is no fixed key any more.
+- "Started from" is the whole path of the program's file, in the prompt and in the log's `from`. A name alone is marked as the program's own.
+- The buttons are **Always allow**, **Allow all scripts until I quit**, **Allow once**, **Not now**, from left to right.
+- A request that waits for the key to be read is refused after 60 seconds, `wait: false` too.
+- Settings' text about the file is right for each state, the mock keychain included.
+- The macOS sheet was checked against Chromium's source at the pinned revision: `Widget::IsActive()` of a sheet is its window's key status, which is what the guard expects. Only a comment changed.
+
 **The owner's answer to question 18** is in section 2.6 of the plan: "Allow once" lasts for one connection. A site's grant will belong to a page session, keyed by a secret the browser makes (PR 4.7).
 
 **Departures and choices.**
@@ -37,29 +49,37 @@ PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for somet
 - `--window` takes the number that an earlier `commands run` reported. No request lists windows yet.
 - A chat that a caller names is shown in the prompt as its own claim. No chat is verified.
 - The script log's line for `commands run` has the command's id.
-- The Keychain item is read and written with Security.framework directly. `--use-mock-keychain` is handled by Crescent: a test copy gets a fixed key, the release gets none.
+- The Keychain item is read and written with the deprecated `SecKeychain` and `SecAccess` calls: only they name one keychain and report a partition list.
+- `--use-mock-keychain` is handled by Crescent: every copy, the release too, keeps grants in memory only. A random key each launch would have written a file nothing could read back.
+- The number goes to the item before the file, not after. So a file newer than the item is no longer taken and the item caught up: it is refused.
+- A request refused because the key was not read in time answers `prompt: "timed_out"`, with its own message.
+- A "Started from" path is cut only past 1024 bytes, from the front, so that padding cannot push the program's own place out of sight.
+- A copy that was moved, or rebuilt without a signing team, finds that its item is not its own and starts over.
 - Linux has no secret-service item: the service hands its secrets to any program of the person's.
 
 **Known limits.**
 - Linux: any program the person runs can edit the grants file and allow itself.
-- macOS: two things rest on the Keychain's access rules and neither has been tried. A program must not be able to write its own key into Crescent's item without the person's approval, and Crescent must get a question, or a refusal, when it reads an item another program put in place of its own. If either fails, a program of the person's can forge the grants file.
-- A write that stops between the grants file and the Keychain item leaves the copy before it acceptable until the next start.
-- **Not now** is the leftmost button, so **Always allow** is at the right end, where many dialogs have their main button. What protects against a click meant for another dialog is that the prompt waits for it and the 500 ms, not the order.
+- macOS: a program that swaps the whole login keychain file for one whose password it knows can make an item that passes. The person's other items vanish. So can one that puts back an older keychain file together with the older grants file.
+- macOS: when the keychain is locked at the time of a change, the grants file is deleted but the item keeps the old number, so a copy of the file a program kept is accepted again until the next change.
+- macOS: the partition list of a team-signed copy (`teamid:<team>`) has not been seen on a real item. The ad-hoc form (`cdhash:<hash>`) and the access list were seen on throwaway keychains. If the team form differs, Crescent refuses its own item and nothing lasts across a restart.
 - `window.close` closes after the command has returned, so nothing about it says that a script did it. An Archive record has no actor at all yet, for any change.
 - The check that the grants file belongs to the person has no test of its own: a test cannot make another user's file, and the folder's check refuses first.
 
-**Checked.** ctest passes (61 tests). `crescent_control` and `crescent_cli` also pass under AddressSanitizer. The Python suite has the one failure it had before (`build_release_test`'s ad-hoc pipeline). `npm test` and the provenance check pass.
+**Checked.** ctest passes (61 tests). `crescent_control` and `crescent_cli` also pass under AddressSanitizer. The Python suite has the one failure it had before (`build_release_test`'s ad-hoc pipeline). `npm test` and the provenance check pass. The Keychain code was compiled against stand-ins for Chromium's headers and run against throwaway keychain files: a new item, a change in place, and items replaced or planted by another program, which were refused without their values being read. `control_grants.cc` was run the same way, against a stand-in for the Keychain.
 
-**Not verified.** Nothing on the Chromium side has been built or run here: the new files, the changes to the listener, the dispatcher, the service and Settings, patch 0013 and `control_smoke`. The Keychain file was only checked for syntax against stand-ins for Chromium's headers, and it has never touched a Keychain. No button has been clicked. No test covers the dialog following its visibility, or the browser finding another dialog on a window: the smoke answers both for the browser. The rule of the 500 ms is covered by ctest.
+**Not verified.** Nothing on the Chromium side has been built here: the new files, the changes to the listener, the dispatcher, the service and Settings, patch 0013 and `control_smoke`. Crescent has never touched a real login keychain. No button has been clicked. No test covers the dialog following its visibility, or the browser finding another dialog on a window: the smoke answers both for the browser. The rule of the 500 ms is covered by ctest.
 
-**Live checks.** A `.dev` copy with its own `--user-data-dir`, the switch on.
+**Live checks.** A `.dev` copy with its own `--user-data-dir`, the switch on, and no `--use-mock-keychain` for the Keychain ones.
+- A planted keychain first in the search list, holding an item `Crescent Control Grants` for that data folder, and a grants file sealed with its key: nothing of it is read or allowed.
+- Replace the value of Crescent's item from another program (`security add-generic-password -U`), then start the copy: no question from the Keychain, nothing allowed, and Settings says why. **Always allow** then makes a new item.
+- The same after deleting the item and adding another program's in its place (`security add-generic-password -A`).
+- **Always allow** survives a restart on a team-signed copy, with no question from the Keychain. This is the check that the team's partition list reads as expected.
+- The same on an ad-hoc copy without a rebuild; after a rebuild it is refused without a question.
+- With the login keychain locked: macOS asks for its password (note how often), a request waiting on it is refused after a minute, and the list is kept.
 - Ask while another dialog or a sheet is open on the window (a file picker, the quit confirmation): the prompt comes only after it closes.
 - With the target Profile's window minimized and another Profile's window on screen: the prompt goes to the minimized one, asks for attention, and its allow buttons take nothing until 500 ms after it is in view.
 - Click **Always allow** quickly after bringing the window back from behind another app: nothing happens the first half second.
-- **Always allow**, quit, start: still allowed, with no question from the Keychain.
-- After an **Always allow**, try to change the value of `Crescent Control Grants` for that data folder from another program without deleting it (`security add-generic-password -U`): macOS must ask.
-- Delete that item and add one of another program's in its place (`security add-generic-password -A`), then start the copy: Crescent must get a question from macOS or a refusal, and allow nothing without it.
-- "Started from" for a run from Terminal, from an editor and from `launchd`.
+- "Started from" for a run from Terminal, from an editor and from `launchd`: a full path each time.
 - A Linux build.
 
 **For PR 4.4 onwards.**
