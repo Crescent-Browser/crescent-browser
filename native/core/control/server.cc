@@ -72,6 +72,9 @@ LineBuffer::Take LineBuffer::Next(std::string* line) {
 
 // ---- Wrong tokens ----
 
+TokenThrottle::TokenThrottle() = default;
+TokenThrottle::~TokenThrottle() = default;
+
 bool TokenThrottle::Wrong(int64_t pid, int64_t now_ms) {
   if (wrong_.size() >= kMaxThrottledPids && !wrong_.contains(pid)) wrong_.erase(wrong_.begin());
   if (++wrong_[pid] < kWrongTokenLimit) return false;

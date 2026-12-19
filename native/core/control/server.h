@@ -58,6 +58,8 @@ class LineBuffer {
 
 class TokenThrottle {
  public:
+  TokenThrottle();
+  ~TokenThrottle();
   // A wrong token from the process `pid`. True when it is the fifth in a row from it: the listener is then closed until `now_ms` + 30 seconds.
   bool Wrong(int64_t pid, int64_t now_ms);
   // The right token from `pid` starts its count again.
