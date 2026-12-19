@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/mac_sync.h"
+#include "crescent/look_sync_browser.h"
 #include "crescent/site_icon_sync.h"
 
 #include <sys/stat.h>
@@ -265,6 +266,31 @@ void MarkStarterSpaceStandIn(Profile* profile) {
   if (registry.empty() || !IsValidWorkspaceRegistry(registry) || registry.FindList("spaces")->size() != 1) return;
   registry.FindList("spaces")->front().GetDict().Set(kSpaceStandInKey, true);
   prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
+}
+
+// The first Space, by position, of the Hub's Profile `remote` ("" for none): the one a starter Space stands for. `held`: one another Profile here still has (moved on the Hub, not here yet) is never taken,
+// one Hub id being one node.
+// Whether the record has `id` as a node this Mac still has (not one it dropped, which the Hub has in the Trash or has since brought back).
+bool HasLiveEntry(const sync::Published& published, const std::string& id) {
+  const auto entry = published.entries.find(id);
+  return entry != published.entries.end() && entry->second.gone_at == 0;
+}
+
+std::string FirstHubSpace(const std::string& remote, const std::map<std::string, sync::HubNode>& hub, base::FunctionRef<bool(const std::string&)> held) {
+  std::string first;
+  std::pair<std::string, std::string> best;
+  for (const auto& [node_id, node] : hub) {
+    if (!sync::IsHubSpaceOf(node_id, remote, hub) || (!first.empty() && best < std::make_pair(node.pos, node_id)) || held(node_id)) continue;
+    first = node_id;
+    best = {node.pos, node_id};
+  }
+  return first;
+}
+
+// A Profile whose last Space was deleted (here, or on another computer): it has none on purpose, and a window made for it would give it a new one (space_menu.cc: GiveProfileItsFirstSpace).
+bool IsEmptied(Profile* profile) {
+  PrefService* prefs = profile->GetPrefs();
+  return prefs->GetBoolean(kProfileSpacesRemovedPref) && prefs->GetDict(kWorkspaceRegistryPref).empty();
 }
 
 std::string FolderOf(Profile* profile) {
@@ -928,6 +954,11 @@ void MacSync::OnHostedWatchEvent(uint64_t generation, HostedWatchSocket::Event e
       break;
     case HostedWatchSocket::Event::kChanged:
       break;
+    case HostedWatchSocket::Event::kJoining:
+      // Nothing of the library changed: a device asks to join, and this Mac may be the one that lets it in.
+      Qa(base::DictValue().Set("event", "hosted-watch").Set("state", "joining"));
+      cloud::CloudAccount::LookForJoiningDevices();
+      return;
     case HostedWatchSocket::Event::kRevoked:
       // Only a signed HTTP answer can change membership.
       [[fallthrough]];
@@ -1265,6 +1296,7 @@ void MacSync::Tick() {
     StartRound(reason);
     return;
   }
+  KeepLibraryWhole();
   MaybeSweep(hosted);
   WatchFacts watch;
   watch.busy = round_ != nullptr || move_paused_;  // (a long poll holds the replica's sequence; none starts while it must hold still)
@@ -1401,6 +1433,8 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   // (Crescent Cloud is asked seldom: what could not be sent is owed, or it would wait for the next pull)
   if (!hosted_watch_key_.empty() && read.unsent > 0) r.send_owed = true;
   r.kept = read.kept;
+  kept_folders_.clear();
+  kept_folders_.insert(read.kept.begin(), read.kept.end());
   r.pending = read.pending;
   pull_pending_links_ = read.pending;
   relink_pairs_.clear();
@@ -1474,6 +1508,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
     std::set<std::string> taken;
     for (const auto& [folder, remote] : links_) taken.insert(remote);
     for (const auto& [folder, remote] : read.pending) taken.insert(remote);
+    std::erase_if(pending_remotes_, [&](const std::string& remote) { return taken.contains(remote); });  // (its mapping is on disk: that speaks for it from here on)
     for (const std::string& remote : pending_remotes_) taken.insert(remote);
     std::vector<View::HubProfile> addable;
     if (!links_.empty()) {
@@ -1586,6 +1621,12 @@ bool MacSync::ReleaseGone(uint64_t id) {
       }
       manager->LoadProfileByPath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder)), /*incognito=*/false,
                                  base::BindOnce(give_own_id, post, weak_.GetWeakPtr(), id, folder, remote, hub_deleted, name));
+    } else if (!hub_deleted) {
+      // The person deleted it on this Mac: it stays away from here, and "Add" in Settings brings it back. On disk before the link is let go of, so that a crash between the two cannot make it again.
+      LibraryMemory memory = ReadLibraryMemory();
+      memory.let_go.insert(remote);
+      WriteLibraryMemory(memory);
+      g_browser_process->local_state()->CommitPendingWrite(base::BindOnce(post, weak_.GetWeakPtr(), id, folder, remote, hub_deleted, name));
     } else {
       post(weak_.GetWeakPtr(), id, folder, remote, hub_deleted, name);
     }
@@ -1651,26 +1692,7 @@ void MacSync::AnswerHeld(mass_removal::Direction direction, const std::string& p
 void MacSync::AddHubProfile(const std::string& remote, base::WeakPtr<BrowserWindowInterface> window, bool own_window) {
   const auto offered = std::find_if(view_.addable.begin(), view_.addable.end(), [&](const View::HubProfile& p) { return p.id == remote; });
   if (offered == view_.addable.end() || std::find(pending_remotes_.begin(), pending_remotes_.end(), remote) != pending_remotes_.end()) return;
-  // A Profile of this browser that already holds the Hub Profile's own id IS that Profile (left unlinked, e.g. by a move of the Hub before #274's fix): it is linked, as a
-  // first link is (a union), instead of a second Profile being made beside it (found on two real Macs, 2026-12-08: "Created later · Add" on the Mac that had it).
-  if (auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr) {
-    const std::set<std::string> linked = LinkedFolders();
-    for (Profile* existing : manager->GetLoadedProfiles()) {
-      if (!existing || existing->IsOffTheRecord() || phone_sync::ProfileSyncIdIfAny(existing->GetPrefs()) != remote) continue;  // (read as it is: looking at a Profile never gives it an id)
-      const std::string folder = FolderOf(existing);
-      if (folder.empty() || linked.contains(folder)) continue;
-      pending_remotes_.push_back(remote);
-      view_.addable.erase(offered);
-      Notify();
-      DesktopSyncJoin::Get()->PostToReplica<bool>(base::BindOnce(&NoteTask, /*pending=*/true, folder, remote),
-                                                  base::BindOnce([](base::WeakPtr<MacSync> self, bool ok) {
-                                                    if (!self || !ok) return;
-                                                    self->requested_ = true;
-                                                    self->not_before_ms_ = 0;
-                                                  }, weak_.GetWeakPtr()));
-      return;
-    }
-  }
+  if (LibraryMemory memory = ReadLibraryMemory(); memory.let_go.erase(remote) > 0) WriteLibraryMemory(memory);
   if (own_window && !window) own_window_remotes_.insert(remote);
   const std::string name = offered->name.empty() ? std::string("Hub Profile") : offered->name;
   pending_remotes_.push_back(remote);
@@ -1679,9 +1701,298 @@ void MacSync::AddHubProfile(const std::string& remote, base::WeakPtr<BrowserWind
   MakeProfileFor(remote, base::UTF8ToUTF16(name), window);
 }
 
+// ---------------------------------------------------------------- the whole library on every Mac --
+
+LibraryMemory MacSync::ReadLibraryMemory() const {
+  LibraryMemory memory;
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string vault = DesktopSyncJoin::Get()->view().vault;
+  const base::DictValue* saved = local && !vault.empty() ? local->GetDict(kLibraryProfilesPref).FindDict(vault) : nullptr;
+  if (!saved) return memory;
+  const auto read = [saved](const char* key, std::set<std::string>* out) {
+    const base::ListValue* list = saved->FindList(key);
+    if (!list) return false;
+    for (const base::Value& value : *list) {
+      if (value.is_string()) out->insert(value.GetString());
+    }
+    return true;
+  };
+  memory.known = read("local", &memory.local_only);
+  read("gone", &memory.let_go);
+  return memory;
+}
+
+void MacSync::WriteLibraryMemory(const LibraryMemory& memory) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string vault = DesktopSyncJoin::Get()->view().vault;
+  if (!local || vault.empty()) return;
+  const auto list = [](const std::set<std::string>& values) {
+    base::ListValue out;
+    for (const std::string& value : values) out.Append(value);
+    return out;
+  };
+  base::DictValue saved;
+  if (memory.known) saved.Set("local", list(memory.local_only));
+  if (!memory.let_go.empty()) saved.Set("gone", list(memory.let_go));
+  base::DictValue all = local->GetDict(kLibraryProfilesPref).Clone();
+  all.Set(vault, std::move(saved));
+  local->SetDict(kLibraryProfilesPref, std::move(all));
+}
+
+MacSync::LibraryWork MacSync::LibraryWorkNow() {
+  LibraryWork work;
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager) return work;
+  const auto replica = DesktopSyncJoin::Get()->view();
+  const int64_t now = NowMs();
+  const auto rests = [&](const std::string& key) {
+    const auto it = library_rests_.find(key);
+    return it != library_rests_.end() && now < it->second.second;
+  };
+  // The Profiles of this browser that are the person's (an import's unfinished one is omitted and ephemeral), oldest first.
+  std::vector<std::string> folders;
+  std::set<std::string> managed;  // an organization's: never put in the person's library by itself
+  for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+    if (entry->IsOmitted() || entry->IsEphemeral() || IsProfileDirectoryMarkedForDeletion(entry->GetPath())) continue;
+    folders.push_back(entry->GetPath().BaseName().AsUTF8Unsafe());
+    // (One that was just made may be about to get its window: it is looked at a little later.)
+    if (library_seen_.insert(folders.back()).second && !library_rests_.contains(folders.back())) library_rests_[folders.back()] = {0, now + 5000};
+    if (entry->UserAcceptedAccountManagement() || entry->GetIsManaged() == signin::Tribool::kTrue) managed.insert(folders.back());
+  }
+  std::sort(folders.begin(), folders.end(), [](const std::string& a, const std::string& b) { return a.size() != b.size() ? a.size() < b.size() : a < b; });
+  const std::set<std::string> existing(folders.begin(), folders.end());
+  std::set<std::string> ours, remotes;  // linked or waiting to be: the folders, and the Profiles of the library
+  for (const auto& [folder, remote] : links_) {
+    ours.insert(folder);
+    remotes.insert(remote);
+  }
+  for (const auto& [folder, remote] : pull_pending_links_) {
+    if (!existing.contains(folder)) continue;
+    ours.insert(folder);
+    remotes.insert(remote);
+  }
+  remotes.insert(pending_remotes_.begin(), pending_remotes_.end());
+  std::set<std::string> held = ours;
+  held.insert(kept_folders_.begin(), kept_folders_.end());
+  held.insert(pull_.kept_apart);
+  for (const auto& [folder, remote] : relink_pairs_) held.insert(folder);
+  for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths()) held.insert(path.BaseName().AsUTF8Unsafe());
+  LibraryMemory memory = ReadLibraryMemory();
+  if (replica.hosted && !memory.known) {
+    std::set<std::string> unlinked;
+    for (const std::string& folder : folders) {
+      if (!held.contains(folder)) unlinked.insert(folder);
+    }
+    memory.known = true;
+    memory.local_only = KeptToItself(replica.hosted_founder, unlinked);
+    WriteLibraryMemory(memory);
+  }
+  held.merge(managed);
+  for (const std::string& folder : folders) {
+    if (rests(folder)) held.insert(folder);
+  }
+  std::vector<std::string> addable;
+  std::set<std::string> remotes_held = pull_in_flight_;
+  for (const View::HubProfile& profile : view_.addable) {
+    addable.push_back(profile.id);
+    if (rests(profile.id)) remotes_held.insert(profile.id);
+  }
+  for (const auto& [folder, remote] : relink_pairs_) remotes_held.insert(remote);
+  if (first_pull::Running(pull_.state)) remotes_held.insert(pull_.expected.begin(), pull_.expected.end());  // (the first pull makes those itself)
+  work.bring = ProfilesToBringIn(addable, remotes_held, memory, remotes.size());
+  work.sync = ProfilesToSync(replica.hosted, folders, held, memory);
+  for (const std::string& folder : folders) {
+    if (rests(folder)) continue;
+    Profile* profile = ProfileOfFolder(folder);
+    if (WantsNeverShownWindow(ours.contains(folder), profile && (WindowOfProfile(profile) || IsEmptied(profile)), library_opened_.contains(folder))) work.window.push_back(folder);
+  }
+  return work;
+}
+
+void MacSync::KeepLibraryWhole() {
+  EnsurePullLoaded();
+  // What this Mac keeps to itself is decided at the first look after it is linked, not once it may act: a Profile made meanwhile is the library's.
+  if (!library_decided_ && !links_.empty() && lists_known_ && !DesktopSyncJoin::Get()->view().vault.empty()) {
+    LibraryWorkNow();
+    library_decided_ = true;
+  }
+  LibraryMoment moment;
+  moment.linked = !links_.empty();
+  moment.lists_known = lists_known_;
+  moment.up_to_date = view_.phase == View::Phase::kUpToDate;
+  moment.round = round_ != nullptr || requested_;
+  moment.paused = move_paused_;
+  moment.pull_running = pull_.state == first_pull::State::kPending || holding_for_reveal_;  // (one that goes on in the background waits for windows itself: this makes them)
+  moment.welcome_open = FirstRunFlowLive();
+  moment.working = library_working_ && NowMs() - library_began_ms_ < 5 * 60 * 1000;  // (an answer that never comes holds this back for five minutes, not for good)
+  if (!MayKeepLibraryWhole(moment) || DesktopSyncJoin::Get()->view().vault.empty()) return;
+  if (LibraryWorkNow().empty()) return;
+  library_working_ = true;
+  library_began_ms_ = NowMs();
+  // The folders' own files say which of them had a window before.
+  std::set<std::string> folders;
+  auto* manager = g_browser_process->profile_manager();
+  for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) folders.insert(entry->GetPath().BaseName().AsUTF8Unsafe());
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](base::FilePath user_data_dir, std::set<std::string> folders) {
+            std::set<std::string> opened;
+            for (const std::string& folder : folders) {
+              if (HadAWindowOnDisk(user_data_dir.Append(base::FilePath::FromUTF8Unsafe(folder)))) opened.insert(folder);
+            }
+            return opened;
+          },
+          manager->user_data_dir(), std::move(folders)),
+      base::BindOnce(&MacSync::OnLibraryLook, weak_.GetWeakPtr(), pairing_generation_));
+}
+
+void MacSync::LoadForLibrary(const std::string& folder, base::OnceCallback<void(Profile*)> then) {
+  auto* manager = g_browser_process->profile_manager();
+  manager->LoadProfileByPath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder)), /*incognito=*/false, std::move(then));  // (answers null itself for one that is gone)
+}
+
+// A window that nobody sees, through which the Profile is read and filled.
+bool MacSync::PrepareLibraryWindow(Profile* profile) {
+  if (WindowOfProfile(profile)) return true;
+  if (crescent::ProfileIsRestoring(profile) || !NeverShownWindowAllowed(profile) || !CreateNeverShownWindow(profile)) return false;
+  Qa(base::DictValue().Set("event", "library-window").Set("folder", FolderOf(profile)));
+  return true;
+}
+
+void MacSync::OnLibraryLook(uint64_t pairing, std::set<std::string> opened) {
+  if (pairing != pairing_generation_) return;  // (PairingClosed ended the step)
+  library_opened_.merge(opened);
+  const LibraryWork work = LibraryWorkNow();
+  if (work.empty() || !g_browser_process || !g_browser_process->profile_manager()) {
+    library_working_ = false;
+    return;
+  }
+  if (!work.bring.empty()) {
+    const std::string remote = work.bring.front();
+    Qa(base::DictValue().Set("event", "library-bring").Set("profile", remote));
+    AddHubProfile(remote, nullptr);
+    LibraryStepDone(remote, true);
+    return;
+  }
+  const bool sync_it = work.window.empty();
+  const std::string folder = sync_it ? work.sync.front() : work.window.front();
+  LoadForLibrary(folder, base::BindOnce(
+      [](base::WeakPtr<MacSync> self, uint64_t pairing, std::string folder, bool sync_it, Profile* profile) {
+        if (!self || self->pairing_generation_ != pairing) return;
+        const bool ready = profile && (self->library_opened_.contains(folder) || self->PrepareLibraryWindow(profile));
+        Profile* signed_in = self->SignedInProfile();
+        auto* account = ready && sync_it && signed_in ? cloud::CloudAccount::ForProfile(signed_in) : nullptr;
+        if (!sync_it || !account) {
+          self->LibraryStepDone(folder, ready && !sync_it);
+          return;
+        }
+        if (auto* own = cloud::CloudAccount::ForProfile(profile); own && own->View().kind == cloud::AccountView::Kind::kLoading) {
+          // Just opened: whether it is signed in to an account of its own is still being read. Again in a moment, and no failure.
+          self->library_working_ = false;
+          self->library_rests_[folder] = {0, NowMs() + 1000};
+          return;
+        }
+        account->AddHostedProfile(profile, base::BindOnce(
+            [](base::WeakPtr<MacSync> self, uint64_t pairing, std::string folder, std::string answer) {
+              if (!self || self->pairing_generation_ != pairing) return;
+              self->Qa(base::DictValue().Set("event", "library-sync").Set("folder", folder).Set("answer", answer));
+              self->LibraryStepDone(folder, answer == "profileLinked" || answer == "profileQueued");
+            },
+            self, pairing, folder));
+      },
+      weak_.GetWeakPtr(), pairing, folder, sync_it));
+}
+
+void MacSync::LibraryStepDone(const std::string& key, bool ok) {
+  library_working_ = false;
+  if (ok) {
+    library_rests_[key] = {0, NowMs() + LibraryRestMs(0)};  // (the round shows it as done; one that does not is asked for again later, not at once)
+    requested_ = true;  // what it holds is read and sent, or brought in, and the next step follows that round
+    not_before_ms_ = 0;
+    Tick();
+    return;
+  }
+  auto& [failures, until] = library_rests_[key];
+  until = NowMs() + LibraryRestMs(++failures);
+}
+
+// The folder of this browser that is the Hub Profile `remote`'s already, "" when none is (blocking): one that holds its id (left unlinked, e.g. by a move of the Hub before #274's fix; found on two real Macs,
+// 2026-12-08: "Created later" was made twice on the Mac that had it), or one that was claimed for it just before a crash (its marker) and has no other id.
+static std::string FolderHolding(base::FilePath user_data_dir, std::set<std::string> folders, std::string remote) {
+  const auto [owners, ids] = ReadReservationOwners(user_data_dir, folders);
+  for (const auto& [folder, id] : ids) {
+    if (id == remote) return folder;
+  }
+  for (const auto& [folder, owner] : owners) {
+    if (owner == remote && !ids.contains(folder)) return folder;
+  }
+  return std::string();
+}
+
 void MacSync::MakeProfileFor(const std::string& remote, const std::u16string& name, base::WeakPtr<BrowserWindowInterface> window) {
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager) return;
+  adding_[remote] = pairing_generation_;
   pull_in_flight_.insert(remote);  // until its mapping is saved (OnNewProfile): the first pull never makes a Hub Profile's Profile twice
-  ProfileManager::CreateMultiProfileAsync(name, profiles::GetPlaceholderAvatarIndex(), /*is_hidden=*/false, base::BindOnce(&MacSync::OnNewProfile, weak_.GetWeakPtr(), remote, name, window, /*open_window_if_none=*/false));
+  std::set<std::string> folders;
+  for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+    const std::string folder = entry->GetPath().BaseName().AsUTF8Unsafe();
+    if (!entry->IsOmitted() && !entry->IsEphemeral() && !IsProfileDirectoryMarkedForDeletion(entry->GetPath()) && !LinkedFolders().contains(folder)) folders.insert(folder);
+  }
+  // What this pairing asked for is not finished under another one: its replica would take a link to a Profile of the library that was left.
+  base::OnceCallback<void(Profile*)> made = base::BindOnce(
+      [](base::WeakPtr<MacSync> self, uint64_t pairing, std::string remote, std::u16string name, base::WeakPtr<BrowserWindowInterface> window, Profile* profile) {
+        if (!self) return;
+        if (self->pairing_generation_ == pairing) self->OnNewProfile(remote, name, window, /*open_window_if_none=*/false, profile);
+        else self->Dropped(remote, pairing);
+      },
+      weak_.GetWeakPtr(), pairing_generation_, remote, name, window);
+  base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE}, base::BindOnce(&FolderHolding, manager->user_data_dir(), std::move(folders), remote),
+                                               base::BindOnce(&MacSync::OnFolderHolding, weak_.GetWeakPtr(), pairing_generation_, remote, name, std::move(made)));
+}
+
+void MacSync::OnFolderHolding(uint64_t pairing, std::string remote, std::u16string name, base::OnceCallback<void(Profile*)> made, std::string folder) {
+  if (pairing != pairing_generation_) {
+    Dropped(remote, pairing);
+    return;
+  }
+  if (!folder.empty()) {
+    LoadForLibrary(folder, std::move(made));  // it IS that Profile: linked as a first link is (a union), and no second one is made beside it
+    return;
+  }
+  // In a folder claimed for it first (its marker names the Hub Profile), so that a crash before its mapping is saved leaves a Profile that is found again, not one nobody knows.
+  ReserveFolder(remote, first_pull::kReserveAttempts, base::BindOnce([](base::WeakPtr<MacSync> self, uint64_t pairing, std::u16string name, base::OnceCallback<void(Profile*)> made, base::FilePath path) {
+    if (!self) return;
+    if (path.empty() || self->pairing_generation_ != pairing) std::move(made).Run(nullptr);
+    else self->CreateInFolder(path, name, std::move(made));
+  }, weak_.GetWeakPtr(), pairing, name, std::move(made)));
+}
+
+// As ProfileManager::CreateMultiProfileAsync makes one, in the folder that was reserved: its storage entry first, then the Profile.
+void MacSync::CreateInFolder(const base::FilePath& path, const std::u16string& name, base::OnceCallback<void(Profile*)> done) {
+  auto* manager = g_browser_process->profile_manager();
+  ProfileAttributesInitParams init;
+  init.profile_path = path;
+  init.profile_name = name;
+  init.icon_index = profiles::GetPlaceholderAvatarIndex();
+  init.is_ephemeral = false;
+  init.is_omitted = false;
+  manager->GetProfileAttributesStorage().AddProfile(std::move(init));
+  manager->CreateProfileAsync(path, std::move(done));
+}
+
+// What an earlier pairing asked for ended with nothing made. Not when this pairing has asked for the same Profile since: that request is its own.
+void MacSync::Dropped(const std::string& remote, uint64_t pairing) {
+  if (const auto asked = adding_.find(remote); asked == adding_.end() || asked->second != pairing) return;
+  adding_.erase(remote);
+  pull_in_flight_.erase(remote);
+  NotMade(remote);
+}
+
+// No Profile was made or mapped for `remote`: it is offered again. (A Profile the first pull is to make stays with it while it runs: its own record says what is still to be made.)
+void MacSync::NotMade(const std::string& remote) {
+  if (!first_pull::Running(pull_.state) || !std::ranges::contains(pull_.expected, remote)) std::erase(pending_remotes_, remote);
 }
 
 void MacSync::QaStop() {
@@ -1708,6 +2019,9 @@ void MacSync::PauseForMove(bool pause) {
 }
 
 void MacSync::PairingClosed() {
+  library_working_ = false;
+  library_decided_ = false;
+  library_rests_.clear();
   ++pairing_generation_;  // a read still under way was asked of the pairing that is gone: OnRead refuses it
   HubRediscovery::Get()->PairingClosed();  // (a look for the Hub of the pairing that closed ends with it)
   other_feed_->Clear();   // the others' tabs of a pairing that is closed are never shown, opened or copied
@@ -1738,6 +2052,7 @@ void MacSync::PairingRetired() {
   refused_until_.clear();
   refused_name_.clear();
   pending_remotes_.clear();
+  kept_folders_.clear();
   // The first pull belonged to the pairing that ended: the next one begins its own. (A person who signs in again after being removed gets a new snapshot and the pull screen again.)
   pull_ = first_pull::Record();
   pull_loaded_ = true;
@@ -1830,6 +2145,8 @@ void MacSync::DoLinkStep(uint64_t id) {
   }
   for (const auto& [folder, hub_profile] : pending) {
     if (linked.contains(folder)) continue;
+    // Deleted on the Hub before it was linked: it waits, in case that is taken back, and never holds back what is linked.
+    if (const auto node = r.hub.find(hub_profile); !linked.empty() && (node == r.hub.end() || node->second.parent != "root")) continue;
     Profile* made = ProfileOfFolder(folder);
     // A Profile on the pending list that has no id of its own (made by a build that did not give it one, or its id was not written before a quit) gets the Hub Profile's now, before it is read.
     if (made) GiveHubIdToPending(made, hub_profile);
@@ -2032,15 +2349,9 @@ void MacSync::DoLinkStep(uint64_t id) {
   else if (stand_in) MarkStarterSpaceStandIn(profile);
   if (starter) {
     // The starter Space is the Hub Profile's first Space: the same node, so that the pages open in it stay where they are and the Hub gets no extra Space.
-    std::string first_hub_space;
-    std::pair<std::string, std::string> best;
-    for (const auto& [node_id, node] : r.hub) {
-      if (!sync::IsHubSpaceOf(node_id, remote, r.hub)) continue;
-      if (first_hub_space.empty() || std::make_pair(node.pos, node_id) < best) {
-        first_hub_space = node_id;
-        best = {node.pos, node_id};
-      }
-    }
+    // (never one the record has: see BindStandIns)
+    const sync::Published published = sync::Published::Parse(r.record);
+    const std::string first_hub_space = FirstHubSpace(remote, r.hub, [&](const std::string& space) { return HasLiveEntry(published, space) || HeldByAnother(r.ids, FolderOf(profile), space); });
     if (!first_hub_space.empty()) {
       const sync::PublishSnapshot with_new_id = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
       for (const sync::PublishNode& node : with_new_id.nodes) {
@@ -2269,6 +2580,7 @@ void MacSync::NoteKeptApart() {
 void MacSync::OnNewProfile(std::string remote, std::u16string, base::WeakPtr<BrowserWindowInterface> window, bool open_window_if_none, Profile* profile) {
   if (!profile) {
     pull_in_flight_.erase(remote);  // not made: it has no mapping, so the marker waits and the next round or start makes it again
+    NotMade(remote);
     SetPhase(View::Phase::kError, "PROFILE_NOT_MADE");
     return;
   }
@@ -2285,7 +2597,10 @@ void MacSync::OnNewProfile(std::string remote, std::u16string, base::WeakPtr<Bro
 // The replica's pending list has the Profile made for `remote` (NoteTask, idempotent). The pull's record then saves the mapping; the marker follows once every Profile has its mapping.
 void MacSync::AfterProfileNoted(std::string remote, std::string folder, base::WeakPtr<BrowserWindowInterface> window, bool open_window_if_none, base::FilePath path, bool ok) {
   pull_in_flight_.erase(remote);
-  if (!ok) return;
+  if (!ok) {
+    NotMade(remote);
+    return;
+  }
   // The new Profile takes the Hub Profile's id only once the pending note is on disk (the order mac_sync_policy.h's invariant needs, see GiveHubIdToPending).
   if (Profile* made = ProfileOfFolder(folder)) GiveHubIdToPending(made, remote);
   EnsurePullLoaded();
@@ -2367,6 +2682,83 @@ void MacSync::NoteUnplaced(const sync::ApplyPlan& plan, const sync::PublishSnaps
   }
 }
 
+// Whether a linked Profile here other than the one in `folder` still has the Hub's Space `space` (a Profile that is not open is taken to).
+bool MacSync::HeldByAnother(const phone_sync::NodeIds& ids, const std::string& folder, const std::string& space) const {
+  for (const auto& [other, remote] : links_) {
+    const std::optional<std::string> raw = other == folder ? std::nullopt : ids.RawId(remote, space);
+    if (!raw) continue;
+    Profile* profile = ProfileOfFolder(other);
+    if (!profile || HasSpaceID(profile->GetPrefs()->GetDict(kWorkspaceRegistryPref), *raw)) return true;
+  }
+  return false;
+}
+
+// A Profile linked while the Hub's had no Space keeps its own first one as a stand-in (StarterSpaceIsStandIn). Once the Hub's Profile gets a Space, the stand-in becomes that one, as it does when a Profile is
+// linked (DoLinkStep): without it the planner has no Space of this Profile's to put the Hub's beside, and nothing the Hub's Profile gets from then on would ever arrive. True when one was bound: the round then
+// saves the ids and the record and ends (SaveStandIns), with nothing changed in the browser and nothing sent.
+bool MacSync::BindStandIns(Round& r) {
+  bool bound = false;
+  for (const auto& [folder, remote] : links_) {
+    Profile* profile = ProfileOfFolder(folder);
+    const base::ListValue* spaces = profile ? profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces") : nullptr;
+    if (!spaces || spaces->size() != 1 || !spaces->front().is_dict() || !IsStandInSpaceRecord(spaces->front().GetDict())) continue;
+    const std::string* raw = spaces->front().GetDict().FindString("id");
+    if (!raw) continue;
+    // Bound already: done, unless the record was not saved after the ids (a quit between the two), in which case it is seeded now, before anything of this Mac's could be sent for it.
+    const std::string now_id = r.ids.IsBound(remote, *raw) ? r.ids.HubId(remote, *raw) : std::string();
+    const sync::Published published = sync::Published::Parse(r.record);
+    if (!now_id.empty() && published.entries.contains(now_id)) continue;
+    // Never a Space the record has as this Mac's (one of another Profile here, deleted there but not yet sent, say; one whose deletion was sent can come back, moved, and is free): its entry would be taken as the record of the stand-in, and the stand-in's name and
+    // icon sent over it as an edit.
+    const std::string space = !now_id.empty() && sync::IsHubSpaceOf(now_id, remote, r.hub) ? now_id
+        : FirstHubSpace(remote, r.hub, [&](const std::string& id) { return HasLiveEntry(published, id) || HeldByAnother(r.ids, folder, id); });
+    if (space.empty()) {
+      // A binding whose record was not saved, to a Space the Hub no longer has (it went to the Trash meanwhile): let go, so the stand-in is a stand-in again and never sent as that Space, out of the Trash.
+      if (!now_id.empty()) {
+        r.ids.Keep(remote, *raw, remote + "_" + *raw);
+        bound = true;
+        Qa(base::DictValue().Set("event", "stand-in-released").Set("space", now_id));
+      }
+      continue;
+    }
+    const std::set<std::string> only = {folder};
+    const sync::PublishSnapshot before = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
+    // Not one that cannot be read now, not one the person has put something in (it is theirs, and is sent), and never for a Space they deleted here.
+    if (!before.covered.contains(remote) || before.removed_spaces.contains(space) ||
+        std::ranges::any_of(before.nodes, [&](const sync::PublishNode& node) { return node.type == "space" && node.id != now_id && !before.made_up_spaces.contains(node.id); })) continue;
+    r.ids.Keep(remote, *raw, space);
+    sync::PublishSnapshot now = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
+    sync::MatchProfileText(&now, r.hub, {remote});
+    const sync::LinkResult baseline = sync::LinkBaseline(r.record, remote, now, r.hub);
+    if (!baseline.error.empty() || !baseline.changed) continue;  // (the record cannot be read: the round says so and writes nothing)
+    r.record = baseline.record;
+    bound = true;
+    Qa(base::DictValue().Set("event", "stand-in").Set("space", space));
+  }
+  return bound;
+}
+
+// The ids, then the record; then a fresh round, which brings the Hub's library in. A save that fails leaves a stand-in (no ids) or one whose record is seeded again (BindStandIns).
+void MacSync::SaveStandIns(uint64_t id) {
+  Round& r = *round_;
+  r.ids_revision = r.ids.revision();
+  auto ended = [](base::WeakPtr<MacSync> self, uint64_t id, bool ok) {
+    if (!self || !self->round_ || self->round_->id != id) return;
+    if (!ok) self->SetPhase(View::Phase::kError, "RECORD_NOT_SAVED");
+    self->EndRound(id, !ok);
+    if (!ok) return;
+    self->requested_ = true;
+    self->not_before_ms_ = 0;
+  };
+  auto record = [](base::WeakPtr<MacSync> self, uint64_t id, std::string text, base::OnceCallback<void(bool)> ended, bool ids_ok) {
+    if (!self || !self->round_ || self->round_->id != id) return;
+    if (!ids_ok) std::move(ended).Run(false);
+    else if (!DesktopSyncJoin::Get()->PostToReplica<bool>(base::BindOnce(&WriteRecordTask, std::move(text)), std::move(ended))) self->EndRound(id, true);
+  };
+  if (!DesktopSyncJoin::Get()->PostToReplica<bool>(base::BindOnce(&WriteIdsTask, r.ids.Serialize()),
+                                                   base::BindOnce(record, weak_.GetWeakPtr(), id, r.record, base::BindOnce(ended, weak_.GetWeakPtr(), id)))) EndRound(id, true);
+}
+
 void MacSync::ApplyStep(uint64_t id) {
   Round& r = *round_;
   const std::set<std::string> folders = LinkedFolders();
@@ -2376,6 +2768,10 @@ void MacSync::ApplyStep(uint64_t id) {
   }
   std::set<std::string> remotes;
   for (const auto& [folder, remote] : links_) remotes.insert(remote);
+  if (BindStandIns(r)) {
+    SaveStandIns(id);
+    return;
+  }
   std::map<std::string, std::string> seen;
   sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(&seen, &r.ids, &folders, nullptr);
   if (phone_sync::ShareStore::Get()->loaded()) phone_sync::SetOpenTabFields(phone_sync::ShareStore::Get()->settings(), &snapshot);  // (with the open tabs in it, the plan knows which of this computer's pages another computer holds as an open tab)
@@ -2686,6 +3082,7 @@ void MacSync::SendStep(uint64_t id) {
   // Everything the Hub has is in the browser now (the last apply chunk of the round, also a round that brought only settings): site icon records the vault holds are given to pages that have
   // none, and icons this Mac has that the vault lacks are written (crescent/site_icon_sync.h). It looks later, on its own turn, so it does not hold this round.
   SiteIconSyncRoundApplied();
+  LookSyncRoundApplied();
   if (folders.empty() && r.reached && OwnTabsOwed(id, {})) return;
   if (!MaySend(r.reached, /*record_readable=*/true, /*ids_readable=*/true, r.actions_left > 0, wanted) || folders.empty()) {
     SetPhase(r.reached ? View::Phase::kUpToDate : view_.phase);
@@ -3212,15 +3609,7 @@ void MacSync::OnReservationChecked(std::string remote, base::FilePath path, bool
     if (!manager->LoadProfileByPath(path, /*incognito=*/false, std::move(done))) pull_in_flight_.erase(remote);
     return;
   }
-  // As ProfileManager::CreateMultiProfileAsync makes one, in the folder that was reserved: its storage entry first, then the Profile.
-  ProfileAttributesInitParams init;
-  init.profile_path = path;
-  init.profile_name = name16;
-  init.icon_index = profiles::GetPlaceholderAvatarIndex();
-  init.is_ephemeral = false;
-  init.is_omitted = false;
-  storage.AddProfile(std::move(init));
-  manager->CreateProfileAsync(path, std::move(done));
+  CreateInFolder(path, name16, std::move(done));
 }
 
 // The first-join marker, once every Profile that was to be made has its mapping saved (first_pull::MarkerReady) AND the record that holds them is confirmed on disk: the marker file is written, checked, and only
@@ -3286,7 +3675,7 @@ void MacSync::EnsurePullWindows() {
   for (const std::string& remote : pull_.expected) {
     const std::string folder = first_pull::FolderOfRemote(pull_, linked, remote);
     if (folder.empty() || !loaded.contains(folder)) continue;
-    if (Profile* profile = ProfileOfFolder(folder)) has_window[folder] = WindowOfProfile(profile) != nullptr;
+    if (Profile* profile = ProfileOfFolder(folder)) has_window[folder] = WindowOfProfile(profile) != nullptr || IsEmptied(profile);
   }
   // A window the browser may not make for a Profile now (shutdown, forced private browsing, a policy that forbids browser windows, a Profile being deleted) is not asked for: it is said on the pull screen, and
   // looked at again each time (the factory itself ends the process when asked for one it may not make).
@@ -3329,12 +3718,27 @@ void MacSync::NotePullApplied(const Round& round, const first_pull::RoundWrites&
   pull_total_ = round.apply_total;
   if (first_pull::Running(pull_.state) && round.cursor >= 0 && first_pull::CountsAsApplied(writes, round.planned, round.outstanding)) {
     const first_pull::Record before = pull_;
+    // (A Profile the Hub emptied since has nothing left to bring in, and no window to be read through.)
+    auto emptied = [this](const std::string& remote) { return std::ranges::any_of(links_, [&](const auto& link) { Profile* profile = link.second == remote ? ProfileOfFolder(link.first) : nullptr; return profile && IsEmptied(profile); }); };
     for (const std::string& remote : pull_.expected) {
-      if (round.apply_covered.contains(remote)) first_pull::NoteApplied(&pull_, remote, round.cursor);
+      if (round.apply_covered.contains(remote) || emptied(remote)) first_pull::NoteApplied(&pull_, remote, round.cursor);
     }
     if (!(pull_ == before)) SavePull();
   }
   EvaluatePull();
+}
+
+// How far one Profile of the Hub's library is.
+first_pull::TargetFacts MacSync::PullTarget(const std::string& remote) const {
+  first_pull::TargetFacts target;
+  const auto link = std::ranges::find_if(links_, [&](const auto& entry) { return entry.second == remote; });
+  Profile* profile = link == links_.end() ? nullptr : ProfileOfFolder(link->first);
+  target.linked = link != links_.end();
+  target.covered = pull_covered_.contains(remote) || (profile && IsEmptied(profile));
+  target.actions_left = pull_actions_left_;
+  // Deleted on the Hub since the pull began, before it was linked here: nothing is waited for (its folder stays, and is linked if the Profile comes back). Never the Hub's own.
+  target.gone = !target.linked && remote != pull_.hub_profile && !live_hub_profiles_.empty() && !live_hub_profiles_.contains(remote);
+  return target;
 }
 
 void MacSync::EvaluatePull() {
@@ -3344,14 +3748,9 @@ void MacSync::EvaluatePull() {
     return;
   }
   if (!first_pull::Running(pull_.state)) return;
-  std::set<std::string> linked_remotes;
-  for (const auto& [folder, remote] : links_) linked_remotes.insert(remote);
   std::map<std::string, first_pull::TargetFacts> targets;
   for (const std::string& remote : pull_.expected) {
-    first_pull::TargetFacts target;
-    target.linked = linked_remotes.contains(remote);
-    target.covered = pull_covered_.contains(remote);
-    target.actions_left = pull_actions_left_;
+    const first_pull::TargetFacts target = PullTarget(remote);
     targets[remote] = target;
   }
   if (!first_pull::IsDone(pull_, targets)) return;
@@ -3389,10 +3788,7 @@ void MacSync::UpdatePullProgress() {
   size_t rows_done = 0;
   int items = 0;
   for (const std::string& remote : pull_.expected) {
-    first_pull::TargetFacts target;
-    target.linked = linked_remotes.contains(remote);
-    target.covered = pull_covered_.contains(remote);
-    target.actions_left = pull_actions_left_;
+    const first_pull::TargetFacts target = PullTarget(remote);
     rows_done += first_pull::TargetDone(pull_, remote, target) ? 1 : 0;
     const auto have = pull_have_.find(remote);
     const auto total = pull_total_.find(remote);
@@ -3775,10 +4171,7 @@ base::DictValue MacSync::PullFacts() {
   for (const auto& [folder, remote] : links_) linked_remotes.insert(remote);
   base::ListValue rows;
   for (const std::string& remote : pull_.expected) {
-    first_pull::TargetFacts target;
-    target.linked = linked_remotes.contains(remote);
-    target.covered = pull_covered_.contains(remote);
-    target.actions_left = pull_actions_left_;
+    const first_pull::TargetFacts target = PullTarget(remote);
     const auto have = pull_have_.find(remote);
     const auto total = pull_total_.find(remote);
     const int have_n = have == pull_have_.end() ? 0 : have->second;

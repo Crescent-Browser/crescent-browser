@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // Copyright 2026 Crescent Authors. MIT License.
-// Writes packages/protocol/vectors/dev-records.json (SPEC 6.13) and updates the manifest. It leaves every other vector file as it is (generate-vectors.mjs rewrites all of them, and
+// Writes packages/protocol/vectors/dev-records.json (SPEC 6.14) and updates the manifest. It leaves every other vector file as it is (generate-vectors.mjs rewrites all of them, and
 // ECDSA signatures are random per signing):
 //   node packages/protocol/scripts/generate-dev-vectors.mjs
 import { readFileSync, writeFileSync } from 'node:fs';

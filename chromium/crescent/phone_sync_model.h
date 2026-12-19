@@ -13,6 +13,7 @@
 #include <string_view>
 #include <vector>
 
+#include "base/time/time.h"
 #include "crescent/device_names_policy.h"
 
 namespace crescent::phone_sync {
@@ -23,6 +24,7 @@ struct Request {
   std::string name;          // what the phone calls itself (it is the phone's word, shown as text)
   std::string platform;      // "ios", "android"
   std::string check_number;  // "482 913"
+  std::string device;        // its id, from the key its request proved to hold
 };
 
 // A device that can sync with this desktop.
@@ -76,6 +78,14 @@ std::u16string BonjourNote(int error);
 // Whether an approval that failed with this code left the pairing as it was, so it can be tried again as it is (the journal was busy, the Hub could not be reached for a moment)
 // rather than being over (the code ran out or was cancelled, the request is gone, it was already decided, or a failure to save reset the pairing: STORAGE and INTERNAL do not say).
 bool IsRetryable(std::string_view code);
+// What a Hub computer asks when a device signed in to the person's account wants to sync with it.
+struct AskToJoin {
+  std::u16string title, text;
+};
+AskToJoin AskToJoinText(const Request& request);
+// How long a device the person turned away is refused without the question. After the first time not at all: a device asks again only when its person says so ("Ask again"), and the window
+// they were told to look for must open. Turned away again, ten minutes; after that until Crescent starts again. Settings lets it ask again at any time.
+base::TimeDelta TurnedAwayFor(int times);
 // "iPhone or iPad", "Android phone", "Mac"; the platform string is the device's own and unknown ones are shown as "Phone".
 std::u16string PlatformName(std::string_view platform);
 // A device id shortened for a list: "5tBPeS…".

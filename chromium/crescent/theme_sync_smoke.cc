@@ -4791,7 +4791,7 @@ void MoveGivesUpWaitingForTheVault(base::test::TaskEnvironment& tasks, const bas
 
 }  // namespace
 
-// ---- Computer records (SPEC 6.13, docs/plans/v0.2/sync-phase-1.md 3.4, PR 6) ----
+// ---- Computer records (SPEC 6.14, docs/plans/v0.2/sync-phase-1.md 3.4, PR 6) ----
 
 // The device id in an answer of `status`.
 std::string DeviceIn(const std::string& status) { return Hub::Text(sync::ParseJson(status), "device"); }

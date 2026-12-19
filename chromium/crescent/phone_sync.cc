@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/phone_sync.h"
+#include "crescent/look_sync_browser.h"
 #include "crescent/site_icon_sync.h"
 #include "crescent/recovery_kit_file.h"
 #include "crescent/recovery_kit_name.h"
@@ -12,6 +13,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <memory>
 #include <utility>
 
@@ -61,7 +63,12 @@
 #if BUILDFLAG(IS_MAC)
 #include "crescent/desktop_sync_join.h"
 #include "crescent/hub_move.h"
+#include "crescent/join_prompt.h"
+#include "chrome/browser/ui/profiles/profile_picker.h"
 #include "crescent/keychain_retry.h"
+#include "crescent/profile_handoff.h"
+#else
+#include "chrome/browser/ui/simple_message_box.h"
 #endif
 #include "crescent/phone_sync_qa.h"
 #include "crescent/browser_import.h"
@@ -910,6 +917,7 @@ void PhoneSync::PublishTick() {
   }
   std::map<std::string, std::string> seen;
   const std::set<std::string> excluded = ExcludedFolders();
+  PrepareLibraryWindow(excluded);
   crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(&seen, &node_ids_, nullptr, &excluded);
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot, &open_tab_saved_);  // (a look counts a row's saved title and page in its size, as the plan does)
   NoteProfilesSeen(seen);
@@ -938,6 +946,31 @@ void PhoneSync::PublishTick() {
     return;
   }
   PostSend(std::move(snapshot), base::BindOnce(&PhoneSync::OnPublished, weak_factory_.GetWeakPtr()));
+}
+
+void PhoneSync::PrepareLibraryWindow([[maybe_unused]] const std::set<std::string>& excluded) {
+#if BUILDFLAG(IS_MAC)
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager || window_step_ || ProfilePicker::IsFirstRunOpen() || BrowserIsQuitting()) return;
+  for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+    const base::FilePath path = entry->GetPath();
+    const std::string folder = path.BaseName().AsUTF8Unsafe();
+    // (An import's unfinished Profile is omitted and ephemeral. An organization's Profile is read only once the person opens it.)
+    if (window_settled_.contains(folder) || excluded.contains(folder) || entry->IsOmitted() || entry->IsEphemeral() || IsProfileDirectoryMarkedForDeletion(path) ||
+        entry->UserAcceptedAccountManagement() || entry->GetIsManaged() == signin::Tribool::kTrue) continue;
+    // (One that was just made may be about to get its window: at the next look.)
+    if (base::TimeTicks::Now() < window_after_.try_emplace(folder, base::TimeTicks::Now() + base::Seconds(4)).first->second) continue;
+    window_step_ = true;
+    crescent::GiveNeverShownWindow(path, base::BindOnce([](base::WeakPtr<PhoneSync> self, std::string folder, crescent::NeverShown result) {
+      if (!self) return;
+      self->window_step_ = false;
+      if (result == crescent::NeverShown::kFailed) self->window_after_[folder] = base::TimeTicks::Now() + base::Seconds(30);
+      else self->window_settled_.insert(folder);
+      if (result == crescent::NeverShown::kMade) self->Qa(base::DictValue().Set("event", "library-window").Set("folder", folder));
+    }, weak_factory_.GetWeakPtr(), folder));
+    return;
+  }
+#endif
 }
 
 // A look with no Profile covered sends nothing of the browser's state, and the two things that are known anyway used to go with it: the person closed the last window of a Profile (the Hub's rows
@@ -1486,6 +1519,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   // The Hub computer's own apply path: what the Hub's journal brought is in the browser now, a settings-only round included, so site icon records the vault holds are given to pages that have none
   // and icons this computer has that the vault lacks are written (crescent/site_icon_sync.h).
   crescent::SiteIconSyncRoundApplied();
+  crescent::LookSyncRoundApplied();
   // A Space another computer deleted that is still here (refused: a page the Archive cannot hold, no Archive, no other Profile to take the window; or the window is moving): a Profile's last one is tried once in
   // five minutes (space_delete_policy.h), and nothing else asks for another round, so one is scheduled for when the wait is over. Closing the page that held it back lets the deletion finish on that round.
   if (!last_space_retry_scheduled_) {
@@ -2729,8 +2763,7 @@ void PhoneSync::SaveDeviceLabels() {
 
 void PhoneSync::OnEvent(const std::string& kind, const std::string& json) {
   if (kind == "pairing" && link_state_ == LinkState::kWaiting) {
-    // A request on the code made for a phone of the same account (MintLinkCode): approved without the prompt, and only this one (the Hub
-    // binds the code to the first device that uses it).
+    // A request on the code made for a device of the same account (MintLinkCode; the Hub binds the code to the first device that uses it): the person is asked, in a window that opens by itself.
     if (std::optional<Request> request = ParseRequest(json)) {
       if (!cloud::CloudAccount::SignedInProfilesShareOneAccount()) {
         // A Profile of another account signed in since the code was made: the Hub is the whole browser's, so this phone is not let in without the person. (Two Profiles signed in to the same account are fine.)
@@ -2743,8 +2776,20 @@ void PhoneSync::OnEvent(const std::string& kind, const std::string& json) {
         Notify();
         return;
       }
-      link_state_ = LinkState::kApproving;
-      AutoApprove(std::move(*request), link_attempt_, 0);
+      link_device_ = request->device;
+      if (TurnedAway(request->device)) {
+        // The person turned it away: asking again does not bring the question back. (Which device it is is known only now: every Mac asks for its code under the same name.)
+        Qa(base::DictValue().Set("event", "link-denied-again"));
+        ClearLink();
+        Notify();
+        Call("deny", Json(base::DictValue().Set("pairingId", request->id)), base::BindOnce([](std::string) {}));
+        return;
+      }
+      link_state_ = LinkState::kAsking;
+      Qa(base::DictValue().Set("event", "link-asked"));
+      view_.request = std::move(request);
+      view_.message.clear();
+      Notify();
     }
     return;
   }
@@ -2779,6 +2824,7 @@ void PhoneSync::NewPairingCode() {
   if (link_state_ != LinkState::kNone) {
     replaced_link_ = true;
   }
+  if (link_state_ == LinkState::kAsking) view_.request.reset();
   ClearLink();
   person_code_requested_ = true;
   const uint64_t generation = ++person_code_generation_;
@@ -2820,6 +2866,10 @@ void PhoneSync::CheckPairingExpiry() {
   const base::Time now = base::Time::Now();
   if (link_state_ == LinkState::kWaiting && now >= link_expires_) {
     EndLinkCode(link_attempt_);
+  }
+  if (link_state_ == LinkState::kAsking && now >= link_asks_until_) {
+    // The Hub would refuse it by now; the device asks again by itself.
+    WithdrawLinkRequest();
   }
   if (!view_.pairing_url.empty() && now >= pairing_expires_) {
     view_.message = ErrorText("CODE_EXPIRED");
@@ -2865,6 +2915,8 @@ void PhoneSync::MintLinkCode(const std::string& phone_name, base::OnceCallback<v
                                   }
                                   self->link_state_ = LinkState::kWaiting;
                                   self->link_expires_ = base::Time::Now() + cloud::kLinkCodeLife;
+                                  const std::optional<int64_t> ends = ParsePairingExpiry(answer);
+                                  self->link_asks_until_ = ends ? base::Time::FromMillisecondsSinceUnixEpoch(*ends) : base::Time::Now() + kPairingCodeLife;
                                   self->Qa(base::DictValue().Set("event", "link-code"));
                                   if (!self->pairing_expiry_.IsRunning()) {
                                     self->pairing_expiry_.Start(FROM_HERE, base::Seconds(5), base::BindRepeating(&PhoneSync::CheckPairingExpiry, base::Unretained(self.get())));
@@ -2878,6 +2930,10 @@ void PhoneSync::EndLinkCode(uint64_t attempt) {
   if (attempt == 0 || attempt != link_attempt_ || link_state_ == LinkState::kApproving) {
     return;  // another attempt's, already ended, or a phone is being approved on it (it proved it had the code)
   }
+  if (link_state_ == LinkState::kAsking) {
+    WithdrawLinkRequest();
+    return;
+  }
   const bool handed_out = link_state_ == LinkState::kWaiting;
   ClearLink();
   if (handed_out && PersonCodeIdle()) {
@@ -2889,6 +2945,72 @@ void PhoneSync::EndLinkCode(uint64_t attempt) {
 void PhoneSync::ClearLink() {
   link_state_ = LinkState::kNone;
   link_attempt_ = 0;
+}
+
+void PhoneSync::WithdrawLinkRequest() {
+  if (link_state_ != LinkState::kAsking) return;
+  ClearLink();
+  view_.request.reset();
+  Qa(base::DictValue().Set("event", "link-withdrawn"));
+  Notify();
+  if (PersonCodeIdle()) Call("cancelPairing", "{}", base::BindOnce([](std::string) {}));
+}
+
+namespace {
+// Tests with two browsers on one computer cannot press the window's buttons: --crescent-join-prompt-qa=allow (or deny) answers it a second after it opens. Like the other QA switches, never in an
+// official (release) build, and only with --use-mock-keychain, under which no vault made with the real Keychain opens.
+std::optional<bool> QaJoinAnswer() {
+#if !defined(OFFICIAL_BUILD)
+  const base::CommandLine& command = *base::CommandLine::ForCurrentProcess();
+  if (command.HasSwitch("use-mock-keychain") && command.HasSwitch("crescent-join-prompt-qa")) return command.GetSwitchValueASCII("crescent-join-prompt-qa") == "allow";
+#endif
+  return std::nullopt;
+}
+}  // namespace
+
+void PhoneSync::UpdateJoinPrompt() {
+  const std::string wanted = link_state_ == LinkState::kAsking && view_.request && !shut_down_ ? view_.request->id : std::string();
+  if (wanted == prompt_shown_) return;
+  prompt_shown_ = wanted;
+#if BUILDFLAG(IS_MAC)
+  CloseJoinPrompt();
+#endif
+  if (wanted.empty()) return;
+  if (const std::optional<bool> qa = QaJoinAnswer()) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted, *qa), base::Seconds(1));
+  }
+  const AskToJoin ask = AskToJoinText(*view_.request);
+  auto answer = base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted);
+#if BUILDFLAG(IS_MAC)
+  ShowJoinPrompt(ask.title, ask.text, std::move(answer));
+#else
+  chrome::ShowQuestionMessageBoxAsync(gfx::NativeWindow(), ask.title, ask.text + u"\n\nAllow it?",
+                                      base::BindOnce([](base::OnceCallback<void(bool)> answer, chrome::MessageBoxResult result) {
+                                        std::move(answer).Run(result == chrome::MESSAGE_BOX_RESULT_YES);
+                                      }, std::move(answer)));
+#endif
+}
+
+void PhoneSync::AnswerJoinPrompt(std::string id, bool allow) {
+  // (Settings may have answered it, or the request may have ended, while the window was on screen.)
+  if (link_state_ != LinkState::kAsking || !view_.request || view_.request->id != id) return;
+  if (allow) Approve();
+  else Deny();
+}
+
+bool PhoneSync::TurnedAway(const std::string& device) const {
+  const auto away = turned_away_.find(device);
+  return away != turned_away_.end() && base::TimeTicks::Now() < away->second.until;
+}
+
+bool PhoneSync::AnyTurnedAway() const {
+  return std::ranges::any_of(turned_away_, [](const auto& entry) { return base::TimeTicks::Now() < entry.second.until; });
+}
+
+void PhoneSync::LetTurnedAwayAsk() {
+  turned_away_.clear();
+  view_.message.clear();
+  Notify();
 }
 
 void PhoneSync::AutoApprove(Request request, uint64_t attempt, int tries) {
@@ -2911,7 +3033,7 @@ void PhoneSync::AutoApprove(Request request, uint64_t attempt, int tries) {
                               const std::u16string name = request.name.empty() ? u"A phone" : base::UTF8ToUTF16(request.name);
                               if (error.empty()) {
                                 self->NoteApproved(request);
-                                self->view_.message = name + u" joined: it is signed in to the same Crescent account. Remove it below if that wasn’t you.";
+                                self->view_.message = name + u" joined.";
                                 self->Qa(base::DictValue().Set("event", "linked"));
                                 self->RefreshStatus();
                               } else {
@@ -2929,6 +3051,7 @@ void PhoneSync::AutoApprove(Request request, uint64_t attempt, int tries) {
 void PhoneSync::CancelPairing() {
   pairing_expiry_.Stop();
   const bool had_code = !view_.pairing_url.empty() || view_.request;
+  if (link_state_ == LinkState::kAsking) ClearLink();
   view_.pairing_url.clear();
   view_.request.reset();
   Notify();
@@ -2940,6 +3063,15 @@ void PhoneSync::CancelPairing() {
 
 void PhoneSync::Approve() {
   if (!view_.request) {
+    return;
+  }
+  if (link_state_ == LinkState::kAsking) {
+    link_state_ = LinkState::kApproving;
+    turned_away_.erase(link_device_);
+    Request allowed = std::move(*view_.request);
+    view_.request.reset();
+    Notify();
+    AutoApprove(std::move(allowed), link_attempt_, 0);
     return;
   }
   const std::u16string name = base::UTF8ToUTF16(view_.request->name);
@@ -2983,10 +3115,16 @@ void PhoneSync::Deny() {
     return;
   }
   const std::string args = Json(base::DictValue().Set("pairingId", view_.request->id));
+  if (link_state_ == LinkState::kAsking) {
+    AwayDevice& away = turned_away_[link_device_];
+    away.until = base::TimeTicks::Now() + TurnedAwayFor(++away.times);
+    ClearLink();
+    Qa(base::DictValue().Set("event", "link-denied"));
+  }
   view_.request.reset();
   view_.pairing_url.clear();  // a denial ends the code in the Hub: the QR code would show something no phone can use
   pairing_expiry_.Stop();
-  view_.message = u"The phone was turned away.";
+  view_.message = u"The device was turned away.";
   Notify();
   Call("deny", args, base::BindOnce([](std::string) {}));
 }
@@ -3442,6 +3580,7 @@ void PhoneSync::Shutdown() {
   ++link_generation_;
   link_running_ = false;
   ClearLink();
+  UpdateJoinPrompt();  // (a question still on screen goes with it)
   pairing_expiry_.Stop();
   bonjour_check_.Stop();
   publish_check_.Stop();

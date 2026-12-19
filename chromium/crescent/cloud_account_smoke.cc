@@ -927,13 +927,50 @@ void HostedCrescentCloud() {
   CHECK(!IsHostedSyncEndpoint(GURL("https://sync.crescentbrowser.com.evil.example/")));
   CHECK(!IsHostedSyncEndpoint(GURL("https://accounts.crescentbrowser.com/")));
 
-  CHECK(HostedDeviceCode("abc") == "BA78-16BF-8F01");
+  // A device asks to join, and a computer of the vault answers.
+  const auto joins = ParseHostedJoinRequests(200, R"({"requests":[
+      {"id":"4b4f6d2e-7c1a-4c53-9d0e-2f1a3b5c7d9e","device":"d1","publicKey":"k1","nonce":"n"},
+      {"id":"not-a-uuid","device":"d2","publicKey":"k2"},{"id":"4b4f6d2e-7c1a-4c53-9d0e-2f1a3b5c7d9f","device":"d3"},7]})");
+  CHECK(joins.size() == 1 && joins[0].id == "4b4f6d2e-7c1a-4c53-9d0e-2f1a3b5c7d9e");
+  CHECK(joins[0].device.size() == 2 && *joins[0].device.FindString("device") == "d1" && *joins[0].device.FindString("publicKey") == "k1");
+  CHECK(ParseHostedJoinRequests(403, R"({"error":"not_approver"})").empty());
+  CHECK(ParseHostedJoinRequests(0, "").empty());
+  CHECK(HostedJoinStillWaiting(200, R"({"state":"pending"})"));
+  for (const char* over : {R"({"state":"approved"})", R"({"state":"refused","error":"device_limit"})", "{}", ""}) CHECK(!HostedJoinStillWaiting(200, over));
+  CHECK(!HostedJoinStillWaiting(404, R"({"error":"not_found"})") && !HostedJoinStillWaiting(0, ""));
+  const auto let_in = ParseObject(HostedJoinAnswer(R"({"ok":true,"record":{"a":1},"membership":[]})").value_or(""));
+  CHECK(let_in && let_in->size() == 2 && let_in->FindDict("record") && let_in->FindList("membership"));
+  CHECK(HostedJoinAnswer(R"({"ok":false,"error":"DEVICE_LIMIT"})") == R"({"error":"device_limit"})");
+  for (const char* later : {R"({"ok":false,"error":"UNAVAILABLE"})", R"({"ok":false,"error":"NOT_READY"})", R"({"ok":false,"error":"ENTITLEMENT_INACTIVE"})", "{}", ""}) CHECK(!HostedJoinAnswer(later));
+  CHECK(HostedJoinedText(1) != HostedJoinedText(2));
 
-  CHECK(HostedCheckoutPath("cloud", "month") == "/?subscribe=cloud&interval=month");
-  CHECK(HostedCheckoutPath("cloud-plus", "year") == "/?subscribe=cloud-plus&interval=year");
-  CHECK(!HostedCheckoutPath("team", "month"));
-  CHECK(!HostedCheckoutPath("cloud", "week"));
-  CHECK(!HostedCheckoutPath("cloud&x=1", "month"));
+  const auto checkout = ParseObject(HostedCheckoutBody("cloud-plus", "year").value_or(""));
+  CHECK(checkout && checkout->size() == 2 && *checkout->FindString("plan") == "cloud-plus" && *checkout->FindString("interval") == "year");
+  CHECK(HostedCheckoutBody("cloud", "month"));
+  CHECK(!HostedCheckoutBody("team", "month"));
+  CHECK(!HostedCheckoutBody("cloud", "week"));
+  CHECK(!HostedCheckoutBody("", ""));
+  CHECK(ParseHostedCheckout(R"({"url":"https://checkout.stripe.com/c/pay/cs_test_1#frag"})") == GURL("https://checkout.stripe.com/c/pay/cs_test_1#frag"));
+  for (const char* refused : {R"({"url":"http://checkout.stripe.com/c/pay/a"})", R"({"url":"https://checkout.stripe.com.evil.example/c/pay/a"})",
+                              R"({"url":"https://checkout.stripe.com:8443/c/pay/a"})", R"({"url":"https://me@checkout.stripe.com/c/pay/a"})",
+                              R"({"url":"https://accounts.crescentbrowser.com/"})", R"({"url":"javascript:void 0"})", R"({"url":7})", "{}", "[]", ""}) {
+    CHECK(!ParseHostedCheckout(refused).is_valid());
+  }
+  const GURL accounts("https://accounts.crescentbrowser.com");
+  CHECK(HostedCheckoutResult(GURL("https://accounts.crescentbrowser.com/checkout-complete"), accounts) == "paid");
+  CHECK(HostedCheckoutResult(GURL("https://accounts.crescentbrowser.com/checkout-cancelled?a=b"), accounts) == "cancelled");
+  CHECK(HostedCheckoutResult(GURL("https://accounts.crescentbrowser.com/"), accounts).empty());
+  CHECK(HostedCheckoutResult(GURL("https://accounts-dev.crescentbrowser.com/checkout-complete"), accounts).empty());
+  CHECK(HostedCheckoutResult(GURL("http://accounts.crescentbrowser.com/checkout-complete"), accounts).empty());
+  CHECK(HostedCheckoutResult(GURL("https://checkout.stripe.com/checkout-complete"), accounts).empty());
+  CHECK(HostedCheckoutRefusal(409, "subscription_exists") == "subscribed");
+  CHECK(HostedCheckoutRefusal(409, "granted") == "subscribed");
+  CHECK(HostedCheckoutRefusal(403, "computer_session_required") == "computerSession");
+  CHECK(HostedCheckoutRefusal(403, "email_not_verified") == "failed");
+  CHECK(HostedCheckoutRefusal(0, "") == "offline");
+  CHECK(HostedCheckoutRefusal(429, "rate_limited") == "failed");
+  CHECK(HostedCheckoutRefusal(404, "not_found") == "failed");
+  CHECK(HostedCheckoutRefusal(200, "") == "failed");  // an answer with no Stripe page in it
 
   const auto state = [](const base::DictValue& answer) { return *answer.FindString("state"); };
   CHECK(state(HostedEntitlementAnswer("entitled", "cloud", "active", false)) == "active");

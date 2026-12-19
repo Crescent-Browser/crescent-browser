@@ -25,6 +25,22 @@ bool BecomesPin(const base::DictValue& n) {
   return kind && category && *kind == "tab" && (*category == "saved" || *category == "favorite") &&
          !n.FindBool("removed").value_or(false) && n.FindBool("openable").value_or(false);
 }
+// A page that was open in the source: the materializer makes it a tab of Today.
+bool BecomesTodayTab(const base::DictValue& n) {
+  const auto* kind = n.FindString("kind");
+  const auto* category = n.FindString("category");
+  return kind && category && *kind == "tab" && *category == "today" && !n.FindBool("removed").value_or(false) &&
+         n.FindBool("openable").value_or(false);
+}
+// A site's page that was open in the source and that Crescent must not open by itself (it was signed in inside a container): the one kind of open page that stays a greyed row, so that
+// its address is not lost. A browser's own page (its settings, an empty tab) is nothing without that browser.
+bool InertTodayPage(const base::DictValue& n) {
+  const auto* kind = n.FindString("kind");
+  const auto* category = n.FindString("category");
+  const auto* url = n.FindString("url");
+  return kind && category && url && *kind == "tab" && *category == "today" && !n.FindBool("openable").value_or(false) &&
+         GURL(*url).SchemeIsHTTPOrHTTPS();
+}
 // The split views the Imported pages list shows as one row (SplitRowOf), by id, and the pages in those rows.
 struct SplitRows {
   std::map<std::string, ImportedSplitPages> rows;
@@ -33,15 +49,14 @@ struct SplitRows {
 SplitRows SplitRowsOf(const base::DictValue& library);
 }  // namespace
 ImportedCatalogPage BuildImportedCatalogPage(
-    const base::DictValue& library, const std::string& space,
-    const std::set<std::string>& live_tabs, size_t requested_page) {
+    const base::DictValue& library, const std::string& space, size_t requested_page) {
   ImportedCatalogPage out;
   if (library.empty() || !IsValidImportedLibrary(library)) return out;
   const auto& nodes = *library.FindList("nodes");
   const SplitRows split_rows = SplitRowsOf(library);
   std::map<std::string, std::vector<size_t>> children;
   // Materialized items are native pins/folders now; only what is left
-  // (inert pages, Today tabs, items of Spaces not opened yet) stays in this
+  // (inert pages, items of Spaces not opened yet) stays in this
   // list.
   std::set<std::string> materialized;
   std::map<std::string, std::string> parent_of;
@@ -83,16 +98,19 @@ ImportedCatalogPage BuildImportedCatalogPage(
   for (size_t i = 0; i < nodes.size(); ++i) {
     const auto& n = nodes[i].GetDict();
     const auto& category = *n.FindString("category");
-    if (n.FindBool("removed").value_or(false) || category == "bookmark" ||
-        materialized.contains(*n.FindString("id")) ||
-        (category == "today" && live_tabs.contains(*n.FindString("id")))) continue;
+    if (n.FindBool("removed").value_or(false) || category == "bookmark" || (category == "today" && !InertTodayPage(n)) ||
+        materialized.contains(*n.FindString("id"))) continue;
     // A page that was another device's local file (an earlier import kept it, greyed) is not shown; the item stays in the data.
     if (const auto* url = n.FindString("url"); *n.FindString("kind") == "tab" && url && IsOtherDeviceLocalFile(*url)) continue;
+    if (category == "today") {  // a row of its own: the folder or split view it was open in is made of tabs
+      if (*n.FindString("space_id") == space) children[""].push_back(i);
+      continue;
+    }
     bool under_native = false;
     const std::string parent = listed_parent(*n.FindString("parent_id"), under_native);
     // A future pin inside a native folder waits in that folder (its pin is
     // created when the folder is expanded). Anything there that can never
-    // become a pin (an inert page, a Today tab) stays listed, moved up to
+    // become a pin (an inert page) stays listed, moved up to
     // the nearest listed ancestor.
     if (under_native && BecomesPin(n)) continue;
     if (waiting_splits.contains(*n.FindString("id"))) continue;
@@ -801,6 +819,43 @@ std::vector<ImportedPin> PendingImportedPins(const base::DictValue& library,
   return favorites;
 }
 
+std::vector<ImportedPin> PendingImportedToday(const base::DictValue& library, const std::set<std::string>& live_ids) {
+  std::vector<ImportedPin> tabs;
+  if (library.empty() || !IsValidImportedLibrary(library)) return tabs;
+  for (const auto& value : *library.FindList("nodes")) {
+    const auto& node = value.GetDict();
+    if (!BecomesTodayTab(node) || node.FindBool("materialized").value_or(false)) continue;
+    ImportedPin tab;
+    tab.id = NodeText(node, "id");
+    if (live_ids.contains(tab.id)) continue;
+    tab.space_id = NodeText(node, "space_id");
+    tab.url = NodeText(node, "url");
+    tab.title = NodeText(node, "title");
+    tab.custom_name = NodeText(node, "custom_name");
+    tab.today = true;
+    tabs.push_back(std::move(tab));
+  }
+  return tabs;
+}
+
+bool ImportedTodayWaiting(const base::DictValue& library, const std::string& space) {
+  if (library.empty() || !IsValidImportedLibrary(library)) return false;
+  return std::ranges::any_of(*library.FindList("nodes"), [&](const base::Value& value) {
+    const auto& node = value.GetDict();
+    return BecomesTodayTab(node) && !node.FindBool("materialized").value_or(false) && NodeText(node, "space_id") == space;
+  });
+}
+
+std::map<std::string, ImportedSplitPages> ImportedTodaySplits(const base::DictValue& library) {
+  auto splits = ImportedSplitRows(library);
+  if (splits.empty()) return splits;
+  std::set<std::string> today;
+  for (const auto& value : *library.FindList("nodes"))
+    if (NodeText(value.GetDict(), "category") == "today") today.insert(NodeText(value.GetDict(), "id"));
+  std::erase_if(splits, [&](const auto& entry) { return !today.contains(entry.first); });
+  return splits;
+}
+
 bool ImportedPinsWaiting(const base::DictValue& library) {
   if (library.empty() || !IsValidImportedLibrary(library)) return false;
     return std::ranges::any_of(*library.FindList("nodes"), [&](const base::Value& value) {
@@ -814,7 +869,7 @@ std::map<std::string, std::string> ImportedPinsStillWanted(const base::DictValue
   if (library.empty() || !IsValidImportedLibrary(library)) return wanted;
     for (const auto& value : *library.FindList("nodes")) {
     const auto& node = value.GetDict();
-    if (!BecomesPin(node) || node.FindBool("materialized").value_or(false)) continue;
+    if ((!BecomesPin(node) && !BecomesTodayTab(node)) || node.FindBool("materialized").value_or(false)) continue;
     const std::string id = NodeText(node, "id"), space = NodeText(node, "space_id");
     const bool favorite = NodeText(node, "category") == "favorite";
     if (live_ids.contains(id) || (!favorite && !HasSpaceID(registry, space))) continue;

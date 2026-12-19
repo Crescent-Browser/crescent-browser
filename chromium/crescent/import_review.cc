@@ -102,14 +102,14 @@ const std::vector<IssueGroup>& IssueGroups() {
        "1 pinned split view becomes a folder holding its pages: it has fewer than two pages Crescent can open.",
        "$1 pinned split views become folders holding their pages: each has fewer than two pages Crescent can open."},
       {{"unsupported-url-retained-inert"},
-       "1 page with an address Crescent doesn’t open (such as a browser’s own page) is kept in Imported Pages "
-       "and doesn’t become a pin.",
-       "$1 pages with addresses Crescent doesn’t open (such as a browser’s own pages) are kept in Imported "
-       "Pages and don’t become pins."},
+       "1 page with an address Crescent doesn’t open (such as a browser’s own page) comes greyed out if it was "
+       "pinned, and stays behind if it was only open.",
+       "$1 pages with addresses Crescent doesn’t open (such as a browser’s own pages) come greyed out if they "
+       "were pinned, and stay behind if they were only open."},
       {{"container-isolation-choice-required"},
-       "1 page from a container is kept in Imported Pages and doesn’t open there: Crescent has no containers, "
+       "1 page from a container comes greyed out and doesn’t open: Crescent has no containers, "
        "so it would lose its separate sign-in.",
-       "$1 pages from containers are kept in Imported Pages and don’t open there: Crescent has no containers, "
+       "$1 pages from containers come greyed out and don’t open: Crescent has no containers, "
        "so they would lose their separate sign-ins."},
       {{"gecko-layout-adapter-required"}, "Tab groups and split views come as separate tabs.", nullptr},
       {{"missing-session", "session-truncated-tail", "session-commands-skipped", "invalid-session-tab"},

@@ -11,6 +11,7 @@ class BrowserImportParserService : public mojom::BrowserImportParser {
                          NormalizeSnapshotCallback callback) override;
   void DecodeFavicons(mojo_base::BigBuffer database,const std::vector<std::string>& page_urls,
                       DecodeFaviconsCallback callback) override;
+  void DecodePageIconImages(std::vector<mojom::PageIconImagePtr> images,DecodePageIconImagesCallback callback) override;
   void DecodeSyncIcons(std::vector<mojom::SyncIconPngPtr> icons,DecodeSyncIconsCallback callback) override;
   void DecodeLogins(std::vector<mojo_base::BigBuffer> databases,DecodeLoginsCallback callback) override;
  private:

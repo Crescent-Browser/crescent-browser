@@ -187,7 +187,9 @@
 #include "chrome/app/vector_icons/vector_icons.h"
 #include <native/core/config/command_registry.h>
 #if BUILDFLAG(IS_MAC)
+#include "ui/base/hit_test.h"
 #include "ui/views/widget/native_widget_mac.h"
+#include "ui/views/window/frame_view.h"
 #include "components/remote_cocoa/common/native_widget_ns_window.mojom.h"
 #endif
 
@@ -2069,7 +2071,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     auto* toolbar_layout = toolbar->SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(8, 10, 8, 20), 12));
     toolbar_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
-    auto* pill = toolbar->AddChildView(std::make_unique<views::View>());
+    views::View* pill = arrows_ = toolbar->AddChildView(std::make_unique<views::View>());
     pill->SetBackground(views::CreateRoundedRectBackground(SkColorSetRGB(48, 48, 48), 18));
     pill->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal));
     auto make_arrow = [&](const gfx::VectorIcon& icon, const std::u16string& name, base::RepeatingClosure action) {
@@ -2166,6 +2168,11 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
  public:
   // Takes the window to a page (after the dispatch that asked).
   void ShowPage(size_t section, size_t sub) { QueueGoSub(section, sub); }
+  // Whether the window moves when it is dragged at `point` (in this view): the bar across the top, except its two arrows.
+  bool InDragArea(const gfx::Point& point) const {
+    return GetLocalBounds().Contains(point) && point.y() < kToolbarHeight &&
+           !arrows_->GetLocalBounds().Contains(views::View::ConvertPointToTarget(this, arrows_.get(), point));
+  }
  private:
   gfx::Size GetMinimumSize() const override { return gfx::Size(700, 480); }
   void AddedToWidget() override {
@@ -4781,6 +4788,11 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     return cloud::CloudAccount::ForProfile(account_profile ? account_profile : browser_->GetProfile());
   }
 
+  void AskHubAgainRow(views::View* card, const std::u16string& why) {
+    Action(card, why, u"Ask Again", base::BindRepeating([](base::WeakPtr<SettingsView> view) {
+      if (auto* account = view ? view->SyncAccount() : nullptr) account->AskHubAgain();
+    }, weak_.GetWeakPtr()));
+  }
   void JoinHubCard(views::View* card) {
     auto* join = DesktopSyncJoin::Get();
     if (!join_subscription_) {
@@ -4794,7 +4806,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     const bool qa = DesktopSyncJoin::QaEnabled();
     // (A Mac the Hub removed says so in words below, never by its code.)
     // (A Hub that cannot be reached says so in words below, "Your Hub isn’t answering…", never by its code; found on a real Mac while the Hub Mac was quit, 2026-12-06.)
-    if (!state.error.empty() && state.phase != "revoked" && state.error != "DEVICE_REVOKED" && state.error != "UNAVAILABLE" && state.error != "HUB_MOVED" &&
+    if (!state.error.empty() && state.phase != "revoked" && state.error != "DEVICE_REVOKED" && state.error != "PAIRING_DENIED" && state.error != "INVITATION_ENDED" && state.error != "UNAVAILABLE" && state.error != "HUB_MOVED" &&
         state.error != state.route_error)
       Note(card, u"Sync error: " + base::UTF8ToUTF16(state.error));
     auto action = [&](std::u16string description, std::u16string text, void (DesktopSyncJoin::*method)()) {
@@ -4813,6 +4825,11 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       return;
     }
     if (state.phase.empty() || state.phase == "idle") {
+      const auto* denied_account = SyncAccount();
+      if (!qa && (state.error == "PAIRING_DENIED" || (denied_account && denied_account->HubDenied()))) {
+        AskHubAgainRow(card, u"Your Hub didn’t allow this Mac. Nothing on this Mac changed.");
+        return;
+      }
       if (!qa) { Note(card, u"Waiting for your registered Hub to connect."); return; }
       auto* field = Item(card)->AddChildView(std::make_unique<views::Textfield>());
       field->SetTextInputType(ui::TEXT_INPUT_TYPE_PASSWORD);
@@ -4826,7 +4843,15 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       return;
     }
     if (state.phase == "pairing") {
-      if (!qa) { Note(card, u"Waiting for your Hub to approve this Mac."); return; }
+      if (!qa && state.error == "INVITATION_ENDED") {
+        AskHubAgainRow(card, u"Nobody answered on your Hub in time.");
+        return;
+      }
+      if (!qa) {
+        Note(card, u"Waiting for your Hub. Choose Allow in the window that opened on the computer that is your Hub." +
+                       (state.check_number.empty() ? std::u16string() : u" It shows " + base::UTF8ToUTF16(state.check_number) + u"."));
+        return;
+      }
       if (!state.check_number.empty()) Label(card, u"Compare on the Hub: " + base::UTF8ToUTF16(state.check_number));
       action(u"Approve this Mac on the Hub after the numbers match.", u"Check approval", &DesktopSyncJoin::CheckApproval);
       action(u"The Hub may still show the original request.", u"Abandon attempt", &DesktopSyncJoin::CancelPairing);
@@ -4927,7 +4952,89 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
            base::BindRepeating([] { HostedFollow::Get()->Asked(); }));
     return true;
   }
-  // Settings > Account on a Mac that syncs through Crescent Cloud: how it stands, what stopped it, and the computers asking to join.
+  // The account and the library a Recovery Kit belongs to, "" when there is none. A code that was shown is never shown, copied or saved for another.
+  std::string HostedKitOwner() const {
+    auto* account = SyncAccount();
+    const std::string vault = DesktopSyncJoin::Get()->view().vault;
+    return account && !account->AccountId().empty() && !vault.empty() ? account->AccountId() + "/" + vault : std::string();
+  }
+  bool HostedKitShown() const { return !hosted_kit_.empty() && hosted_kit_of_ == HostedKitOwner(); }
+  void ForgetHostedKit() {
+    hosted_kit_.clear();
+    hosted_kit_note_.clear();
+    hosted_kit_of_.clear();
+  }
+  // The Recovery Kit made with the vault: offered, never asked for (nothing waits for it). Shown only after a click, with its code, a copy, a file and "I’ve Saved It".
+  void HostedKitRows(views::View* card, cloud::CloudAccount* hosted) {
+    if (!hosted->HostedKitWaiting()) {
+      ForgetHostedKit();
+      return;
+    }
+    if (hosted_kit_of_ != HostedKitOwner()) ForgetHostedKit();  // (another account's, or another library's)
+    if (hosted_kit_.empty()) {
+      Action(card, u"Save a Recovery Kit (optional)", u"Show",
+             base::BindRepeating([](base::WeakPtr<SettingsView> self) {
+               auto* account = self ? self->SyncAccount() : nullptr;
+               if (!account) return;
+               account->ReadHostedKit(base::BindOnce([](base::WeakPtr<SettingsView> self, std::string owner, std::string code) {
+                 if (!self || owner.empty() || self->HostedKitOwner() != owner) return;
+                 self->hosted_kit_of_ = owner;
+                 self->hosted_kit_ = std::move(code);
+                 self->hosted_kit_note_ = self->hosted_kit_.empty() ? u"The Recovery Kit isn’t available right now. Try again in a moment." : u"";
+                 self->QueueSelect(kPageAccount);
+               }, self, self->HostedKitOwner()));
+             }, weak_.GetWeakPtr()));
+      Label(card, hosted_kit_note_.empty() ? u"Only your devices can open your library. A Recovery Kit brings it back if you ever lose all of them." : hosted_kit_note_, true);
+      return;
+    }
+    auto* code = Label(card, base::UTF8ToUTF16(hosted_kit_));
+    code->SetSelectable(true);
+    code->GetViewAccessibility().SetName(u"Recovery Kit");
+    Label(card, hosted_kit_note_.empty() ? u"Keep it somewhere safe, such as a password manager. Anyone who has it can open your library." : hosted_kit_note_, true);
+    auto* row = Row(card, u"");
+    auto add = [&](const std::u16string& text, base::RepeatingClosure action) {
+      auto* button = row->AddChildView(std::make_unique<views::LabelButton>(std::move(action), text));
+      StyleButton(button);
+      button->GetViewAccessibility().SetName(text);
+    };
+    add(u"Copy", base::BindRepeating([](base::WeakPtr<SettingsView> self) {
+      if (!self || !self->HostedKitShown()) return;
+      {
+        ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+        writer.MarkAsConfidential();
+        writer.WriteText(base::UTF8ToUTF16(self->hosted_kit_));
+      }
+      self->hosted_kit_note_ = u"Recovery Kit copied.";
+      self->QueueSelect(kPageAccount);
+    }, weak_.GetWeakPtr()));
+    add(u"Save File…", base::BindRepeating([](base::WeakPtr<SettingsView> self) {
+      if (!self || !self->browser_ || !self->GetWidget()) return;
+      phone_sync::SaveRecoveryKitFile(self->browser_->GetTabStripModel()->GetActiveWebContents(), self->GetWidget()->GetNativeWindow(),
+          base::BindRepeating([](base::WeakPtr<SettingsView> self) { return self && self->HostedKitShown() ? self->hosted_kit_ : std::string(); }, self),
+          base::BindOnce([](base::WeakPtr<SettingsView> self) { return self && self->section_ == kPageAccount && self->HostedKitShown(); }, self),
+          base::BindOnce([](base::WeakPtr<SettingsView> self, std::string owner, phone_sync::KitFileResult result) {
+            if (!self || !self->HostedKitShown() || self->hosted_kit_of_ != owner || result == phone_sync::KitFileResult::kCancelled) return;
+            self->hosted_kit_note_ = result == phone_sync::KitFileResult::kSaved ? u"Recovery Kit file saved." : u"Couldn’t save the Recovery Kit file. Try again.";
+            self->QueueSelect(kPageAccount);
+          }, self, self->hosted_kit_of_));
+    }, weak_.GetWeakPtr()));
+    add(u"I’ve Saved It", base::BindRepeating([](base::WeakPtr<SettingsView> self) {
+      auto* account = self && self->HostedKitShown() ? self->SyncAccount() : nullptr;
+      if (!account) return;
+      account->ConfirmHostedKit(base::BindOnce([](base::WeakPtr<SettingsView> self, bool saved) {
+        if (!self) return;
+        if (saved) self->hosted_kit_.clear();
+        self->hosted_kit_note_ = saved ? u"" : u"That didn’t work just now. Try again in a moment.";
+        self->QueueSelect(kPageAccount);
+      }, self));
+    }, weak_.GetWeakPtr()));
+    add(u"Hide", base::BindRepeating([](base::WeakPtr<SettingsView> self) {
+      if (!self) return;
+      self->ForgetHostedKit();
+      self->QueueSelect(kPageAccount);
+    }, weak_.GetWeakPtr()));
+  }
+  // Settings > Account on a Mac that syncs through Crescent Cloud: how it stands and what stopped it.
   void HostedCard(views::View* card, cloud::CloudAccount* hosted) {
     auto* join = DesktopSyncJoin::Get();
     if (!join_subscription_) {
@@ -4939,16 +5046,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     const std::string problem = hosted->HostedProblem();
     if (!problem.empty()) Note(card, base::UTF8ToUTF16(cloud::HostedProblemText(problem)));
     const bool waiting = FollowWaitingRow(card);
-    auto open_setup = [&](const char16_t* description) {
-      Action(card, description, u"Open setup", base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
-               if (browser) ShowCrescentWelcome(browser.get());
-             }, browser_));
-    };
-    if (hosted->IsHostedFounder() && !hosted->HostedKitSaved()) {
-      open_setup(u"Save your Recovery Kit to finish setting up sync. Without it, losing every device loses your library.");
-    } else if (!hosted->HostedRequestCode().empty()) {
-      Note(card, u"Waiting for approval. On your first Mac, open Settings > Account and approve this Mac with code " +
-                     base::UTF8ToUTF16(hosted->HostedRequestCode()) + u".");
+    if (hosted->HostedJoinWaiting() && !hosted->ReplicaJoined()) {
+      if (problem.empty()) Note(card, u"Joining. Open Crescent Browser on a computer that is already on your plan, and it lets this Mac in by itself. If it has an older version of Crescent, update it first.");
     } else if (hosted->ReplicaJoined()) {
       if (problem.empty() && !waiting) {
         Note(card, replica.reach == DesktopSyncJoin::View::Reach::kSilent ||
@@ -4979,14 +5078,14 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     } else if (problem.empty()) {
       Note(card, u"Waiting for the first Crescent Cloud sync.");
     }
-    for (const auto& request : hosted->HostedApprovals()) {
-      Action(card, u"A computer is asking to join. Approve it only if it shows the code " + base::UTF8ToUTF16(request.code) + u".", u"Approve",
-             base::BindRepeating([](base::WeakPtr<SettingsView> self, const std::string& id) {
+    if (const std::u16string joined = hosted->HostedJoinedNote(); !joined.empty()) {
+      Action(card, joined, u"Dismiss", base::BindRepeating([](base::WeakPtr<SettingsView> self) {
                if (self) {
-                 if (auto* account = self->SyncAccount()) account->ApproveHostedDevice(id);
+                 if (auto* account = self->SyncAccount()) account->DismissHostedJoinedNote();
                }
-             }, weak_.GetWeakPtr(), request.id));
+             }, weak_.GetWeakPtr()));
     }
+    HostedKitRows(card, hosted);
     Action(card, u"Check Crescent Cloud and connected devices", u"Check now",
            base::BindRepeating([](base::WeakPtr<SettingsView> self) {
              if (self) {
@@ -5160,12 +5259,15 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (state.request) {
       const phone_sync::Request& request = *state.request;
       Label(card, base::UTF8ToUTF16(request.name.empty() ? std::string("A phone") : request.name) + u" (" + phone_sync::PlatformName(request.platform) + u") wants to join.", false);
-      Label(card, u"Check that its screen shows this number. If it doesn’t, deny it:", true);
+      Label(card, u"Check that its screen shows this number. If it doesn’t, don’t allow it:", true);
       auto* number = Label(card, base::UTF8ToUTF16(request.check_number), false);
       number->SetFontList(number->font_list().DeriveWithSizeDelta(12).DeriveWithWeight(gfx::Font::Weight::BOLD));
       number->SetSelectable(true);
       number->GetViewAccessibility().SetName(u"Check number " + base::UTF8ToUTF16(request.check_number));
-      buttons({{u"Approve", base::BindRepeating([] { phone_sync::PhoneSync::Get()->Approve(); })}, {u"Deny", base::BindRepeating([] { phone_sync::PhoneSync::Get()->Deny(); })}});
+      buttons({{u"Allow", base::BindRepeating([] { phone_sync::PhoneSync::Get()->Approve(); })}, {u"Don’t Allow", base::BindRepeating([] { phone_sync::PhoneSync::Get()->Deny(); })}});
+    } else if (phone_sync::PhoneSync::Get()->AnyTurnedAway()) {
+      // (The window that asks does not come back by itself for a device that was turned away: this is the way to change one’s mind.)
+      Action(card, u"A device was turned away and can’t ask again for now.", u"Let It Ask Again", base::BindRepeating([] { phone_sync::PhoneSync::Get()->LetTurnedAwayAsk(); }));
     }
     // Phones pair only through the same Crescent account (owner decision 2026-12-02): there is no code to show here.
     Note(card, u"To add a phone, sign in to Crescent on it with this account. It connects on the same Wi‑Fi, or over your VPN when you’re away.");
@@ -5510,6 +5612,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   base::CallbackListSubscription phone_sync_subscription_;
 #if BUILDFLAG(IS_MAC)
   std::u16string hosted_profile_status_;
+  std::string hosted_kit_;  // the Recovery Kit while its code is shown (HostedKitRows), in memory only
+  std::string hosted_kit_of_;  // whose it is (HostedKitOwner)
+  std::u16string hosted_kit_note_;  // how reading, copying or saving it went
 #endif
   base::DictValue vpn_state_;  // the last answer of crescent/hub_routes.h, of the SAVED route, shown by VpnCard
   bool vpn_requested_ = false;
@@ -5575,6 +5680,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   std::vector<raw_ptr<SettingsTabButton>> buttons_;
   raw_ptr<views::View> content_ = nullptr;
   raw_ptr<views::ScrollView> scroll_ = nullptr;
+  raw_ptr<views::View> arrows_ = nullptr;  // the pill that holds Back and Forward
   raw_ptr<views::ImageButton> back_ = nullptr;
   raw_ptr<views::ImageButton> forward_ = nullptr;
   raw_ptr<views::Label> title_ = nullptr;
@@ -5612,10 +5718,20 @@ END_METADATA
 #if BUILDFLAG(IS_MAC)
 // The Settings window's native widget: the page runs under a transparent title bar with no title drawn (the title is still set, for accessibility and the Window menu), and the
 // sidebar fills the left column behind the traffic lights.
+// The bar across the top moves the window, as a title bar does, in both columns; Back and Forward keep their clicks (and AppKit keeps the traffic lights').
 class SettingsNativeWidgetMac : public views::NativeWidgetMac {
  public:
   explicit SettingsNativeWidgetMac(views::internal::NativeWidgetDelegate* delegate) : views::NativeWidgetMac(delegate) {}
  protected:
+  std::unique_ptr<views::FrameView> CreateFrameView() override {
+    auto frame = views::NativeWidgetMac::CreateFrameView();
+    frame->set_non_client_hit_test_callback(base::BindRepeating([](views::FrameView* frame, const gfx::Point& point) -> int {
+      auto* widget = frame->GetWidget();
+      auto* view = widget && widget->widget_delegate() ? views::AsViewClass<SettingsView>(widget->widget_delegate()->GetContentsView()) : nullptr;
+      return view && view->InDragArea(views::View::ConvertPointToTarget(frame, view, point)) ? HTCAPTION : HTNOWHERE;
+    }, base::Unretained(frame.get())));
+    return frame;
+  }
   void PopulateCreateWindowParams(const views::Widget::InitParams& widget_params, remote_cocoa::mojom::CreateWindowParams* params) override {
     views::NativeWidgetMac::PopulateCreateWindowParams(widget_params, params);
     constexpr uint64_t kFullSizeContentView = 1ull << 15;  // NSWindowStyleMaskFullSizeContentView

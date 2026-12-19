@@ -1010,7 +1010,7 @@ Json DeviceCore::PairingRequest(const Json& request, int64_t now) {
     Json r = Ok();
     r.Set("state", j.state); r.Set("pairingId", s.pairing_id); r.Set("response", j.response);
     r.Set("checkNumber", CheckNumber(crypto_, s.secret, key_.public_key, j.public_key));
-    r.Set("name", j.name); r.Set("platform", j.platform);
+    r.Set("name", j.name); r.Set("platform", j.platform); r.Set("device", j.device);
     return r;
   } catch (const ProtocolError& e) { ++s.attempts; return Fail("BAD_REQUEST", e.what()); }
 }

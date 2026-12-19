@@ -31,10 +31,6 @@ final class HostedHubTests: XCTestCase {
         }
     }
 
-    func testTheDeviceCodeIsTheOneTheDesktopShows() {
-        XCTAssertEqual(HostedDeviceCode.code(publicKey: "abc"), "BA78-16BF-8F01")   // chromium/crescent/cloud_account_smoke.cc
-    }
-
     func testTheLimitsOfAVaultsCallsAreThoseOfTheCallNotOfItsPrefix() {
         let prefix = "/v2/vaults/AAAAAAAAAAAAAAAAAAAAAA"
         XCTAssertEqual(HubLimits.responseLimit(forPath: prefix + "/v2/bootstrap"), 48 << 20)

@@ -57,6 +57,11 @@ bool IsHiddenByHandOff(BrowserWindowInterface* browser);
 BrowserWindowInterface* CreateNeverShownWindow(Profile* profile);
 // Whether CreateNeverShownWindow may make a window for `profile` now (false: defer it and say why on the pull screen).
 bool NeverShownWindowAllowed(Profile* profile);
+// Whether the Profile in `path` had a window before: its saved tabs are on disk (Chromium's session files, plain or encrypted). Blocking. A window made for such a Profile would stand in place of its tabs.
+bool HadAWindowOnDisk(const base::FilePath& path);
+// Opens the Profile in `path` with a window that is never shown, unless it has a window or had one before. Answers later, or at once.
+enum class NeverShown { kMade, kNotNeeded, kFailed };
+void GiveNeverShownWindow(const base::FilePath& path, base::OnceCallback<void(NeverShown)> done);
 // At the reveal: `window` is shown (as ShowHandedOffWindow does), or stays hidden and is marked handed off, as after a Space switch.
 void RevealPreparedWindow(BrowserWindowInterface* window);
 void KeepPreparedWindowHidden(BrowserWindowInterface* window);

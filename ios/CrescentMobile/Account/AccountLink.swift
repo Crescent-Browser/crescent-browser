@@ -1,13 +1,13 @@
 import Foundation
 import Observation
 
-/// Links this phone to the computer signed in to the **same Crescent account** (by account ID, never only the email), with nothing to
-/// approve (owner decision 2026-11-25: the same account is the same person, and their devices sync by default). It is the only way a phone
-/// pairs (owner, 2026-12-02: no QR code, no typed code).
+/// Links this phone to the computer signed in to the **same Crescent account** (by account ID, never only the email). It is the only way a phone
+/// pairs (owner, 2026-12-02: no QR code, no typed code). The computer asks its person once, in a window that opens by itself and shows the number this
+/// phone shows (owner, 2026-12-19; from 2026-11-25 until then the computer let it in without asking, as older versions still do).
 ///
 /// While the phone is signed in, open and not yet paired, it asks the accounts service to be linked (`POST /api/link`). The computer, signed
 /// in to the same account with phone sync on, answers with a one-time pairing code from its Hub; the phone pairs with it exactly as if it had
-/// been given the code by hand (SPEC 9), over the same Wi-Fi or the person's own tailnet, and the computer approves it without asking and lists the phone.
+/// been given the code by hand (SPEC 9), over the same Wi-Fi or the person's own tailnet, and once its person chooses Allow the computer lists the phone.
 /// Sync stays end-to-end encrypted on the wire; what the account adds is that whoever controls it (or the accounts service) can add a device.
 ///
 /// An account whose library is on Crescent Cloud needs no computer to link it: each look asks `CloudJoin` first, and while the library is (or may be)
@@ -216,7 +216,7 @@ final class AccountLink {
                 return
             }
             status = .pairing
-            // The computer approves by itself; the engine waits for that in the background. Wait here while it decides, as long as the app is
+            // The engine waits for the computer's answer in the background. Wait here while its person decides, as long as the app is
             // open and signed in; otherwise the next look (or the sign-out) takes over.
             let deadline = now().addingTimeInterval(10 * 60)
             while case .pairing = hooks.syncState(), now() < deadline, shouldRun { await sleep(1) }

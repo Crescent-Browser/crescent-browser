@@ -449,8 +449,10 @@ struct TargetFacts {
   bool covered = false;      // that Profile can be read (a window of it is open)
   size_t actions_left = 0;   // planned actions that are applicable and not made yet (mac_sync::ActionsLeftAfter of its plan)
   size_t listed = 0;         // refused, unplaceable or held items: listed on the screen, never waited on
+  bool gone = false;         // deleted on the Hub before it was linked here: nothing is left to bring in
 };
 inline bool TargetDone(const Record& record, const std::string& remote, const TargetFacts& target) {
+  if (target.gone) return true;
   const auto applied = record.applied.find(remote);
   return target.linked && target.covered && target.actions_left == 0 && applied != record.applied.end() && applied->second >= record.snapshot_up_to;
 }

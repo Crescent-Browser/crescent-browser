@@ -82,7 +82,7 @@ final class SyncStatusTests: XCTestCase {
         XCTAssertEqual(status(.pairing(checkNumber: "")).checkNumber, "…", "restored before the number is read")
         let ours = status(.pairing(checkNumber: "123 456"), link: .pairing, owns: true)
         XCTAssertEqual(ours.id, "linkPairing")
-        XCTAssertNil(ours.checkNumber, "the computer approves the link's pairing by itself")
+        XCTAssertEqual(ours.checkNumber, "123 456", "the window on the computer shows the same number")
         XCTAssertEqual(ours.actions, [], "and it cannot be cancelled: the phone is on its account's Hub")
     }
 

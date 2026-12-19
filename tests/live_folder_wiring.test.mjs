@@ -120,7 +120,10 @@ test('a folder or a Space that sync deletes goes through the functions that dism
   // A Profile's last Space: the window moves away first, then it is the same deletion.
   assert.match(between(spaces, 'bool RemoveLastSpaceNow(', '\n}\n'), /DeleteLastSpace\(window->GetWeakPtr\(\), space_id, std::move\(unchanged\)\);/);
   assert.match(between(spaces, 'void DeleteLastSpace(Window window, std::string id, base::RepeatingCallback<bool()> unchanged) {', '\n}\n'), /&FinishLastSpaceDeletion/);
-  assert.match(between(spaces, 'void FinishLastSpaceDeletion(', '\n}\n'), /DeleteSpaceOf\(from->GetWeakPtr\(\), deletion->id, std::string\(\), \/\*last=\*\/true\);/);
+  assert.match(between(spaces, 'void FinishLastSpaceDeletion(', '\n}\n'), /DeleteLastSpaceFrom\(from, deletion->id, notice\);/);
+  // A Profile none of whose windows is on screen: sync's deletion goes where the Space is, through the same function.
+  assert.match(between(spaces, 'void DeleteLastSpace(Window window, std::string id, base::RepeatingCallback<bool()> unchanged) {', '\n}\n'), /if \(unchanged\.Run\(\)\) DeleteLastSpaceFrom\(window\.get\(\), id, \/\*notice=\*\/nullptr\);/);
+  assert.match(between(spaces, 'void DeleteLastSpaceFrom(', '\n}\n'), /DeleteSpaceOf\(from->GetWeakPtr\(\), id, std::string\(\), \/\*last=\*\/true\);/);
 });
 
 test('a stored item the person took stays closed, and one they put back keeps its title', () => {

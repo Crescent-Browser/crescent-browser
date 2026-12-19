@@ -1,4 +1,3 @@
-import CryptoKit
 import Foundation
 
 /// Which Crescent Cloud an account belongs to. The two are separate services, each with its own origin, vaults and service keys: what the phone
@@ -47,15 +46,6 @@ public struct HostedHub: Equatable, Sendable {
               let bytes = Data(base64Encoded: vault.replacingOccurrences(of: "-", with: "+").replacingOccurrences(of: "_", with: "/") + "==")
         else { return false }
         return bytes.base64EncodedString().replacingOccurrences(of: "+", with: "-").replacingOccurrences(of: "/", with: "_") == vault + "=="
-    }
-}
-
-/// The short code a waiting device and the computer that approves it both show. It comes from the key being approved, so a service that put another
-/// key into the request would change the code (the desktop's `HostedDeviceCode`, which hashes the key as it is written).
-public enum HostedDeviceCode {
-    public static func code(publicKey base64: String) -> String {
-        let hex = Array(SHA256.hash(data: Data(base64.utf8)).prefix(6).map { String(format: "%02X", $0) }.joined())
-        return stride(from: 0, to: 12, by: 4).map { String(hex[$0..<$0 + 4]) }.joined(separator: "-")
     }
 }
 

@@ -1486,7 +1486,8 @@ struct Born {
     grant = Object({{"vault", At(identity, "vault")}, {"hubPublicKey", Json(cloud.Key())}});
     Must(founder->Hosted("bind", grant), "bind");
     const Json profile = Object({{"local", Json("Default")}, {"profile", Json("pa")}, {"name", Json("Default")}});
-    Check(Must(founder->Hosted("setup", profile), "setup").Has("kit"), "a Recovery Kit to save");
+    Must(founder->Hosted("setup", profile), "setup");
+    Check(Must(founder->Hosted("recoveryKit", Json::MakeObject()), "the Kit").Has("kit"), "a Recovery Kit to save");
     Must(founder->Hosted("confirmKit", profile), "it is saved");
     const Json space = Object({{"op", Json("node.create")}, {"id", Json("sa")}, {"type", Json("space")}, {"parent", Json("pa")}, {"pos", Json("a")},
                                {"meta", Object({{"name", Json("Home")}})}});

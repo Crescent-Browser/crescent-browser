@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Computer records (SPEC 6.13): see dev_record.h.
+// Computer records (SPEC 6.14): see dev_record.h.
 #include "native/core/sync/dev_record.h"
 
 #include <algorithm>

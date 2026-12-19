@@ -79,6 +79,9 @@ using WatchEvent = crescent::HostedWatchSocket::Event;
         [message.string isEqualToString:@"changed"]) {
       delegate->event_.Run(WatchEvent::kChanged);
     } else if (message.type == NSURLSessionWebSocketMessageTypeString &&
+               [message.string isEqualToString:@"joining"]) {
+      delegate->event_.Run(WatchEvent::kJoining);
+    } else if (message.type == NSURLSessionWebSocketMessageTypeString &&
                [message.string isEqualToString:@"revoked"]) {
       delegate->event_.Run(WatchEvent::kRevoked);
     } else {

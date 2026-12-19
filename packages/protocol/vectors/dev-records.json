@@ -1,6 +1,6 @@
 {
  "protocol": 2,
- "description": "Computer record vectors (SPEC 6.13). `devices`: the ids used. `rows`: a record, its value and the command that writes it. `reads`: the rows of the `settings` collection and what a reader makes of them, by device (`kind` live, newer or broken). `active`: which of them a reader uses. `ops`: what a joined desktop may send (`self` is its device id). `wanted`: what a computer writes, from its switches and what the vault holds for it (`expect` null: nothing). `reader`: readers of version 2 and 4 reach the same state.",
+ "description": "Computer record vectors (SPEC 6.14). `devices`: the ids used. `rows`: a record, its value and the command that writes it. `reads`: the rows of the `settings` collection and what a reader makes of them, by device (`kind` live, newer or broken). `active`: which of them a reader uses. `ops`: what a joined desktop may send (`self` is its device id). `wanted`: what a computer writes, from its switches and what the vault holds for it (`expect` null: nothing). `reader`: readers of version 2 and 4 reach the same state.",
  "limits": {
   "nameBytes": 64,
   "switches": 8,

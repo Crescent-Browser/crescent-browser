@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Vectors for SPEC 6.13 (computer records). Nothing here is signed, so the file is the same every time it is generated: the reader's sealed entries are made by the tests themselves
+// Vectors for SPEC 6.14 (computer records). Nothing here is signed, so the file is the same every time it is generated: the reader's sealed entries are made by the tests themselves
 // from the commands below.
 import { applyCommand, newState, serializeState, stateHash } from '../../src/model.mjs';
 import { DEV_LIMITS, activeDevRecords, devOpsAllowed, devPutCommand, devRecordValue, readDevRecords, wantedDevRecord } from '../../src/devrecords.mjs';
@@ -159,7 +159,7 @@ export function devRecords() {
   };
 
   return {
-    description: 'Computer record vectors (SPEC 6.13). `devices`: the ids used. `rows`: a record, its value and the command that writes it. `reads`: the rows of the `settings` collection and what a reader makes of them, by device (`kind` live, newer or broken). `active`: which of them a reader uses. `ops`: what a joined desktop may send (`self` is its device id). `wanted`: what a computer writes, from its switches and what the vault holds for it (`expect` null: nothing). `reader`: readers of version 2 and 4 reach the same state.',
+    description: 'Computer record vectors (SPEC 6.14). `devices`: the ids used. `rows`: a record, its value and the command that writes it. `reads`: the rows of the `settings` collection and what a reader makes of them, by device (`kind` live, newer or broken). `active`: which of them a reader uses. `ops`: what a joined desktop may send (`self` is its device id). `wanted`: what a computer writes, from its switches and what the vault holds for it (`expect` null: nothing). `reader`: readers of version 2 and 4 reach the same state.',
     limits: DEV_LIMITS,
     devices: { self: SELF, other: OTHER, third: THIRD, stranger: STRANGER },
     rows,

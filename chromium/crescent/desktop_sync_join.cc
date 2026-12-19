@@ -838,7 +838,7 @@ void DesktopSyncJoin::OnResult(Action action, std::string result, std::string st
     view_.port = replica->FindInt("port").value_or(0);
     view_.route_verified = replica->FindBool("routeVerified").value_or(false);
     view_.hosted_founder = replica->FindBool("hostedFounder").value_or(false);
-    view_.hosted_recovery_saved = replica->FindBool("hostedRecoverySaved").value_or(false);
+    view_.hosted_kit_waiting = replica->FindBool("hostedKitWaiting").value_or(false);
     view_.hosted_stopped = ReadField(*replica, "stopped");
     view_.vpn_verified = replica->FindBool("vpnVerified").value_or(false);
     view_.vpn_host = ReadField(*replica, "vpnHost");

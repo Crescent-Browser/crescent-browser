@@ -123,7 +123,7 @@ No pref records whose themes the config folder holds.
 | The scope rule at `model.cc:466` | `model.cc:580` |
 | The guard at `desktop_replica.cc:770` | `:787-801` |
 | `themeRecords` at `desktop.cc:786`, `desktop_replica.cc:920` | `:893`, `:973` |
-| New SPEC sections 6.12 and 6.13 | 6.12 is site icons. This step adds **6.13**; later steps take 6.14 on |
+| New SPEC sections 6.12 and 6.13 | 6.12 is site icons. This step added **6.13**; when look records took 6.13 first, computer records became **6.14** (the notes below keep the number they had) |
 | `mac_sync_policy.h:103` | `MaySignOut` is at `:106` |
 
 ## 2. The gap, verified in the code
@@ -209,7 +209,7 @@ In this step no shipped code path writes the root marker, because no kind is kep
 
 In this step nothing shipped writes here either. The first writers are step 5 (a synced change to a root file) and step 7 (`crescent mods remove`).
 
-### 3.4 `dev.<id>` records (SPEC 6.13, new)
+### 3.4 `dev.<id>` records (SPEC 6.14, new)
 
 One record for each desktop that has turned a sync switch on, in the `settings` collection.
 

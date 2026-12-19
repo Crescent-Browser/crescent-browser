@@ -13,6 +13,7 @@
 #include "ui/base/models/image_model.h"
 #include "ui/color/color_id.h"
 
+#include <algorithm>
 #include <tuple>
 #include <array>
 #include <functional>
@@ -781,6 +782,26 @@ struct LastDeletion {
   base::RepeatingCallback<bool()> unchanged;     // sync's deletion: still what sync planned
 };
 
+// The deletion itself, from a window of the Profile that nobody sees: the ordinary Delete Space, then the Profile's windows, which hold nothing now, are closed.
+void DeleteLastSpaceFrom(BrowserWindowInterface* from, const std::string& id, BrowserWindowInterface* notice) {
+  const base::WeakPtr<Profile> source = from->GetProfile()->GetWeakPtr();
+  DeleteSpaceOf(from->GetWeakPtr(), id, std::string(), /*last=*/true);
+  if (!source) return;
+  if (FindSpace(source->GetPrefs(), id)) {
+    NoteSpaceKept(notice, u"The Space is still there: some of what it had could not be moved. Nothing more was changed.");
+    return;
+  }
+  // The Space is gone and its pages are in the Archive: the Profile's windows hold nothing now. They are closed, not kept hidden, so that opening the Profile again makes a new window (and with it the Profile's first Space), and sync
+  // does not read a Profile with a window as covered.
+  std::vector<base::WeakPtr<BrowserWindowInterface>> leftovers;
+  // Every normal window of the Profile: ProfileWindows lists only windows that can show Spaces, and with its registry empty this Profile's can't.
+  for (auto* browser : GetAllBrowserWindowInterfaces())
+    if (browser->GetProfile() == source.get() && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL)
+      leftovers.push_back(browser->GetWeakPtr());
+  for (auto& leftover : leftovers)
+    if (leftover) leftover->GetWindow()->Close();
+}
+
 // The second half, once the window has moved (the old one is hidden) or the move was dropped: everything is looked at again, and anything that changed since the Space was chosen keeps everything as it was (MayFinishLastDeletion).
 // Then it is the ordinary deletion of the Space, from the old window (DeleteSpaceOf).
 void FinishLastSpaceDeletion(std::shared_ptr<LastDeletion> deletion) {
@@ -826,21 +847,7 @@ void FinishLastSpaceDeletion(std::shared_ptr<LastDeletion> deletion) {
     NoteSpaceKept(notice, kLastSpaceChangedNote);
     return;
   }
-  DeleteSpaceOf(from->GetWeakPtr(), deletion->id, std::string(), /*last=*/true);
-  if (!deletion->source) return;
-  if (FindSpace(deletion->source->GetPrefs(), deletion->id)) {
-    NoteSpaceKept(notice, u"The Space is still there: some of what it had could not be moved. Nothing more was changed.");
-    return;
-  }
-  // The Space is gone and its pages are in the Archive: the Profile's windows hold nothing now. They are closed, not kept hidden, so that opening the Profile again makes a new window (and with it the Profile's first Space), and sync
-  // does not read a Profile with a window as covered.
-  std::vector<base::WeakPtr<BrowserWindowInterface>> leftovers;
-  // Every normal window of the Profile: ProfileWindows lists only windows that can show Spaces, and with its registry empty this Profile's can't.
-  for (auto* browser : GetAllBrowserWindowInterfaces())
-    if (browser->GetProfile() == deletion->source.get() && browser->GetType() == BrowserWindowInterface::TYPE_NORMAL)
-      leftovers.push_back(browser->GetWeakPtr());
-  for (auto& leftover : leftovers)
-    if (leftover) leftover->GetWindow()->Close();
+  DeleteLastSpaceFrom(from, deletion->id, notice);
 }
 
 // Delete Space for a Profile's last Space (owner decision 2026-12-13, as Arc): the Profile is kept with no Spaces ("Not used" in Settings) and the Space's pages go to the Archive of the SAME Profile, where the Library's Archived
@@ -865,6 +872,12 @@ void DeleteLastSpace(Window window, std::string id, base::RepeatingCallback<bool
   }
   const std::optional<size_t> to = LastSpaceDestination(others);
   if (!to || !LastSpaceCanGo(prefs, id)) return;
+  // Sync, for a Profile none of whose windows is on screen (one never opened here, or one left for another Profile): there is no window to move. A hand-off would put another Profile's window in front of the person for a
+  // deletion made on another computer, so the Space goes where it is.
+  if (const auto windows = ProfileWindows(profile); unchanged && std::ranges::all_of(windows, &IsHiddenByHandOff)) {
+    if (unchanged.Run()) DeleteLastSpaceFrom(window.get(), id, /*notice=*/nullptr);
+    return;
+  }
   auto deletion = std::make_shared<LastDeletion>();
   deletion->source = profile->GetWeakPtr();
   deletion->window = window->GetWeakPtr();

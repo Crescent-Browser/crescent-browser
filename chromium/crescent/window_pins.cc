@@ -13,6 +13,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <variant>
 #include <vector>
 
 #include "base/files/file_path.h"
@@ -25,13 +26,16 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/session_restore.h"
+#include "chrome/browser/sessions/session_service_factory.h"
 #include "crescent/profile_restoring.h"
 #include "chrome/browser/sessions/tab_restore_service_factory.h"
 #include "chrome/browser/ui/browser_init_state.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -47,7 +51,9 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "crescent/command_bar.h"
 #include "crescent/live_folder_engine.h"
+#include "crescent/quick_window.h"
 #include "crescent/space_menu.h"
 #include "crescent/window_pins_policy.h"
 #include "crescent/workspace_commands.h"
@@ -1051,6 +1057,70 @@ void RequestWindowPins(Profile* profile) {
   if (profile && !profile->IsOffTheRecord()) Requests()[profile].push_back(base::TimeTicks::Now());
 }
 
+namespace {
+// Windows NoteReopenedWindows named whose fill has not run yet.
+std::set<SessionID>& ReopenedWindows() {
+  static base::NoDestructor<std::set<SessionID>> windows;
+  return *windows;
+}
+}  // namespace
+
+void NoteReopenedWindows(Profile* profile) {
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+    if (IsNormalProfileWindow(window, profile)) ReopenedWindows().insert(window->GetSessionID());
+    return true;
+  });
+}
+
+bool KeepTodayTabsOfClosingWindow(BrowserWindowInterface* window) {
+  // Quitting and restarting close every window, and each keeps its own tabs. So does whatever closes all of a Profile's windows
+  // (deleting or locking it): that shuts the session service down first.
+  if (browser_shutdown::IsTryingToQuit() || browser_shutdown::HasShutdownStarted()) return false;
+  Profile* profile = window->GetProfile();
+  if (profile->IsOffTheRecord() || profile->IsGuestSession() || !SessionServiceFactory::GetForProfileIfExisting(profile)) return false;
+  if (window->GetType() != BrowserWindowInterface::TYPE_NORMAL || window->IsDeleteScheduled() || IsQuickWindow(window)) return false;
+  TabStripModel* model = window->GetTabStripModel();
+  if (!model || model->closing_all()) return false;
+  // A lone blank page is nothing to keep.
+  std::vector<int> today;
+  for (int i = model->IndexOfFirstNonPinnedTab(); i < model->count(); ++i) {
+    const tabs::TabInterface* tab = model->GetTabAtIndex(i);
+    if (tab->GetGroup() || !IsSpaceFiller(tab)) today.push_back(i);
+  }
+  if (today.empty()) return false;
+
+  std::vector<BrowserWindowInterface*> others;
+  std::vector<TodayTargetFacts> facts;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* other) {
+    if (other == window || !IsNormalProfileWindow(other, profile) || IsQuickWindow(other)) return true;
+    TabStripModel* other_model = other->GetTabStripModel();
+    others.push_back(other);
+    facts.push_back({.closing = other_model->closing_all() || other_model->empty() || other->capabilities()->IsAttemptingToCloseBrowser(),
+                     .hidden = IsHiddenByHandOff(other)});
+    return true;
+  });
+  const int pick = TodayTabsTarget(facts);
+  if (pick < 0) return false;
+  BrowserWindowInterface* target = others[static_cast<size_t>(pick)];
+  TabStripModel* to = target->GetTabStripModel();
+  // Taking the last tab out closes `window` at once (Browser::TabStripEmpty); it and its strip are deleted only later.
+  for (auto& moved : model->DetachTabsAndCollectionsForInsertion(today)) {
+    if (auto* tab = std::get_if<std::unique_ptr<DetachedTab>>(&moved)) {
+      to->InsertDetachedTabAt(to->count(), std::move((*tab)->tab), AddTabTypes::ADD_NONE);
+      continue;
+    }
+    auto& collection = std::get<std::unique_ptr<DetachedTabCollection>>(moved);
+    // An active tab among them would be brought to the front of the other window.
+    collection->active_index_.reset();
+    if (std::holds_alternative<std::unique_ptr<tabs::TabGroupTabCollection>>(collection->collection_))
+      to->InsertDetachedTabGroupAt(std::move(collection), to->count());
+    else
+      to->InsertDetachedSplitTabAt(std::move(collection), to->count(), /*pinned=*/false);
+  }
+  if (CanUseSpaces(target)) RefreshSpaces(target, /*follow_active=*/false);
+  return model->empty();
+}
+
 static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls);
 
 void FillNewWindowPins(BrowserWindowInterface* window) { FillNewWindowPinsAfter(window, 0); }
@@ -1074,6 +1144,7 @@ static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls) {
   facts.tabs_held = model && model->count() > 0;
   facts.requested = request != Requests().end();
   facts.own_pins = model && model->IndexOfFirstNonPinnedTab() > 0;  // it has pins of its own
+  facts.reopening = ReopenedWindows().erase(window->GetSessionID()) > 0;
   const NewWindowFillPlan plan_for_window = PlanNewWindowFill(facts);
   if (plan_for_window.fill == NewWindowFill::kWaitForDrag) {
     // The new window is part of the drag until it is dropped: a drag that goes on into another window's tab strip closes it.

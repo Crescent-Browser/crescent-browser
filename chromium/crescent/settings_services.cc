@@ -17,6 +17,7 @@
 #include "crescent/browser_import.h"
 #include "crescent/prism_views.h"
 #include "crescent/themes.h"
+#include "crescent/look_sync_browser.h"
 #include "crescent/site_icon_sync.h"
 #include "crescent/theme_sync_browser.h"
 #include "crescent/workspace_commands.h"
@@ -520,6 +521,8 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
   StartThemeSync();
   // Site icons travel with sync (crescent/site_icon_sync.h): a window of a Profile that has just opened is looked at again for pages whose icons the vault has.
   NoteWindowForSiteIconSync();
+  // So do the looks of Profiles and Spaces (crescent/look_sync_browser.h).
+  StartLookSync();
   // A move of a Space that was cut short by a quit or a crash is taken back (once, at the first window).
   static bool repaired = false;
   if (!repaired) {

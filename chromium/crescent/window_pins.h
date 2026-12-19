@@ -37,6 +37,22 @@ namespace crescent {
 // windows don't. (PlanNewWindowFill, crescent/window_pins_policy.h)
 void RequestWindowPins(Profile* profile);
 
+// Every normal window of the Profile there is now was just brought back because
+// the person asked for a window when there was none (SessionService,
+// RestoreIfNecessary): each is filled like a requested one, request or none.
+// Call it before returning to the message loop, where the fills run.
+void NoteReopenedWindows(Profile* profile);
+
+// The person is closing `window`: its Today tabs go, live, to the most recently
+// used other window of the Profile (a shown one before one a Profile switch
+// hid), unloaded ones as they are, split views and tab groups whole, at the end
+// of its Today, with nothing shown or selected there. Nothing moves when there is
+// no other window, when the window is private, Guest, a popup, an app or a Quick
+// Window, or when every window is being closed (quitting, deleting or locking
+// the Profile). True when that left the window empty: it has closed itself, so
+// the close under way must stop.
+bool KeepTodayTabsOfClosingWindow(BrowserWindowInterface* window);
+
 // Called once for every window: a requested window of a Profile with Spaces,
 // not yet holding pins (or one made by a dragged tab, whatever it holds), gets unloaded copies of the pins and Favorites of
 // the Profile's window with the most pins (the most recently used of equals):

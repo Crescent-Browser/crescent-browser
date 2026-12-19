@@ -92,6 +92,27 @@ void TestSelectedTab() {
   CHECK_EQ(crescent::SelectedAfterTrim({false, false}, 1), 0);
 }
 
+void TestTodayOnly() {
+  // The window a person asks for after closing the last one: the Today tabs, in order; the pins are the Profile's to give.
+  const std::vector<RecoveryTab> tabs = {Pin("a", "https://a.example/"), Pin("", "https://old.example/"),
+                                         Today("https://t1.example/"), Pin("b", "https://b.example/", "space-a", 0),
+                                         Today("https://half.example/", 0), Today("https://s1.example/", 1),
+                                         Today("https://s2.example/", 1), Today("https://t2.example/")};
+  // A split view with one pinned pane is a pinned one and is left out whole.
+  const std::vector<bool> keep = crescent::TabsToRestore(tabs, RecoveryMode::kTodayOnly, PresentPins());
+  CHECK(keep == std::vector<bool>({false, false, true, false, false, true, true, true}));
+  // The selected tab was a Today tab: it stays selected. It was a pin: the next Today tab, or the last one.
+  CHECK_EQ(crescent::SelectedAfterTrim(keep, 5), 1);
+  CHECK_EQ(crescent::SelectedAfterTrim(keep, 0), 0);
+  CHECK_EQ(crescent::SelectedAfterTrim(keep, 4), 1);
+  CHECK_EQ(crescent::SelectedAfterTrim({true, false}, 1), 0);
+  // Every Today tab was closed before the window: nothing is left of it.
+  const std::vector<bool> none = crescent::TabsToRestore({Pin("a", "https://a.example/"), Pin("b", "https://b.example/")},
+                                                         RecoveryMode::kTodayOnly, PresentPins());
+  CHECK(none == std::vector<bool>({false, false}));
+  CHECK_EQ(crescent::SelectedAfterTrim(none, 1), 0);
+}
+
 void TestGuardLifecycle() {
   crescent::CrashPinsGuard guard;
   const std::string first = "/profiles/Default", second = "/profiles/Profile 2";
@@ -168,6 +189,7 @@ int main() {
   TestPinsOnlyAndPresent();
   TestSplits();
   TestSelectedTab();
+  TestTodayOnly();
   TestGuardLifecycle();
   TestWindowMap();
   TestBackUp();

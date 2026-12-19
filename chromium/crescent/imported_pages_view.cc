@@ -318,17 +318,13 @@ void AppendImportedPages(views::View* parent,BrowserWindowInterface* browser,
     base::RepeatingClosure opened,base::RepeatingClosure closed) {
   TRACE_EVENT0("views", "Crescent.AppendImportedPages");
   const auto& library=browser->GetProfile()->GetPrefs()->GetDict(kImportedLibraryPref);
-  // (Before the walk over every tab: a Profile with no imported library, most of them, has nothing to show.)
   if(library.empty() || !IsValidImportedLibrary(library)) return;
-  std::set<std::string> live;
-  for(auto* tab:*browser->GetTabStripModel()) live.insert(TabArchiveIdentity(tab->GetContents()));
   auto* browser_view=BrowserView::GetBrowserViewForBrowser(browser);
-  const auto page=BuildImportedCatalogPage(library,ActiveSpace(browser),live,
+  const auto page=BuildImportedCatalogPage(library,ActiveSpace(browser),
       browser_view?std::max(0,browser_view->GetProperty(kImportedCatalogPage)):0);
   if(browser_view) browser_view->SetProperty(kImportedCatalogPage,static_cast<int>(page.page));
-  if(page.rows.empty()) return;  // Everything is a native pin or folder now.
-  auto* heading=parent->AddChildView(std::make_unique<views::Label>(u"Imported pages"));
-  heading->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  if(page.rows.empty()) return;  // Everything is a native pin, folder or tab now.
+  // No heading: what is left is saved pages among the Space's other saved pages, greyed when Crescent cannot open them.
   if(page.total>kImportedCatalogPageSize) {
     auto* range=parent->AddChildView(std::make_unique<views::Label>(
         u"Items "+base::NumberToString16(page.page*kImportedCatalogPageSize+1)+u"–"+
@@ -379,7 +375,6 @@ void AppendImportedPages(views::View* parent,BrowserWindowInterface* browser,
       const bool collapsed=n->FindBool("collapsed").value_or(false);
       auto label=base::UTF8ToUTF16(Text(*n,"title"));
       if(folder) label=(collapsed?u"▸ ":u"▾ ")+label;
-      else if(Text(*n,"category")=="today") label+=u" · Today";
       else if(Text(*n,"category")=="favorite") label=u"⭐ "+label;
       auto action=folder ? base::BindRepeating(&ToggleImported,browser->GetWeakPtr(),Text(*n,"id"))
           : base::BindRepeating(&OpenImported,browser->GetWeakPtr(),Text(*n,"id"));

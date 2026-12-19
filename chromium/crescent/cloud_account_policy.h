@@ -18,18 +18,18 @@
 
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
-#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
+#include "base/uuid.h"
 #include "base/values.h"
 #include "crescent/cloud_endpoints.h"
 #include "crescent/hosted_follow_policy.h"
-#include "crypto/hash.h"
 #include "crescent/replica_slots.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace crescent::cloud {
 
@@ -84,17 +84,33 @@ inline std::optional<base::DictValue> ParseObject(std::string_view body) {
   return base::JSONReader::ReadDict(body, base::JSON_PARSE_RFC);
 }
 
-// The code a waiting computer and the approving one both show. It comes from the key that is being approved, so a service that put another key
-// into the request would change the code.
-inline std::string HostedDeviceCode(std::string_view public_key) {
-  const std::string hex = base::HexEncode(crypto::hash::Sha256(public_key)).substr(0, 12);
-  return hex.substr(0, 4) + "-" + hex.substr(4, 4) + "-" + hex.substr(8, 4);
+// Buying a plan from Welcome. POST /api/computers/checkout answers the Stripe page for the signed-in account, so nobody signs in a second time to pay. This is its
+// body, for the two plans and intervals the accounts service knows; opening the page charges nothing by itself.
+inline std::optional<std::string> HostedCheckoutBody(std::string_view plan, std::string_view interval) {
+  if ((plan != "cloud" && plan != "cloud-plus") || (interval != "month" && interval != "year")) return std::nullopt;
+  base::DictValue body;
+  body.Set("plan", plan);
+  body.Set("interval", interval);
+  return base::WriteJson(body);
 }
 
-// The accounts page where a plan is bought, for the two plans and intervals it knows (apps/accounts/public/app.js). Opening it never starts a payment by itself.
-inline std::optional<std::string> HostedCheckoutPath(std::string_view plan, std::string_view interval) {
-  if ((plan != "cloud" && plan != "cloud-plus") || (interval != "month" && interval != "year")) return std::nullopt;
-  return base::StrCat({"/?subscribe=", plan, "&interval=", interval});
+// The page to open from that answer: Stripe's own checkout over https and nothing else, whatever the answer says. Invalid otherwise.
+inline GURL ParseHostedCheckout(std::string_view body) {
+  const auto answer = ParseObject(body);
+  const auto* url = answer ? answer->FindString("url") : nullptr;
+  if (!url) return GURL();
+  GURL page(*url);
+  const bool stripe = page.is_valid() && page.SchemeIs("https") && page.host() == "checkout.stripe.com" && page.EffectiveIntPort() == 443 &&
+                      !page.has_username() && !page.has_password();
+  return stripe ? page : GURL();
+}
+
+// Where Stripe sends the person afterwards: pages of the accounts service that need no sign-in. "paid", "cancelled", or "" for any other page. "paid" only closes
+// the window; the plan starts when the accounts service says so.
+inline std::string_view HostedCheckoutResult(const GURL& page, const GURL& accounts_origin) {
+  if (!url::IsSameOriginWith(page, accounts_origin)) return "";
+  if (page.path() == "/checkout-complete") return "paid";
+  return page.path() == "/checkout-cancelled" ? "cancelled" : "";
 }
 
 // Welcome's cloudEntitlement answer, from get-session's user.hostedAccess and the plan and subscription status of GET /api/billing.
@@ -111,13 +127,19 @@ inline base::DictValue HostedEntitlementAnswer(std::string_view hosted_access, s
   return answer;
 }
 
-// What POST /api/hub-setup says to "ready" for a Hub that does not exist, asked before anyone is sent to pay (CloudAccount::CheckComputerSession). Only a computer's
-// own session gets as far as "not_owner"; an email-and-password sign-in, or one from before computer sessions, is refused first and could never make the vault.
-// "" (may pay), "computerSession", "offline" or "failed" (not known: nobody is sent to pay).
+// What POST /api/hub-setup says about this sign-in. Only a computer's own session gets as far as "not_owner"; an email-and-password sign-in, or one from before
+// computer sessions, is refused first and could never make a Hub or a vault. "" (a computer's session), "computerSession", "offline" or "failed" (not known).
 inline std::string_view ComputerSessionAnswer(int status, std::string_view error) {
   if (status == 409 && error == "not_owner") return "";
   if (status == 403 && (error == "computer_session_required" || error == "installation_required")) return "computerSession";
   return status == 0 ? "offline" : "failed";
+}
+
+// Why POST /api/computers/checkout answered no page: "computerSession" (the accounts service sells only to a sign-in that can set up the vault), "subscribed" (there
+// is a plan already, starting or needing attention on the account page), "offline" or "failed".
+inline std::string_view HostedCheckoutRefusal(int status, std::string_view error) {
+  if (status == 409 && (error == "subscription_exists" || error == "granted")) return "subscribed";
+  return ComputerSessionAnswer(status, error) == "computerSession" ? "computerSession" : status == 0 ? "offline" : "failed";
 }
 
 // Why Crescent Cloud could not be set up or is not syncing, in plain words. `code` is the accounts service's, the sync service's or the sync core's refusal.
@@ -143,6 +165,60 @@ inline std::string ErrorCode(std::string_view body) {
   const auto dict = ParseObject(body);
   const std::string* error = dict ? dict->FindString("error") : nullptr;
   return error ? *error : std::string();
+}
+
+// ---- A device asks to join the vault on Crescent Cloud, and a computer of the vault answers (CloudAccount::LetDevicesIn) ----
+
+// One request of GET /api/hosted-hub/enroll: its id, and the device as the sync core's `approve` takes it.
+struct HostedJoinRequest {
+  std::string id;
+  base::DictValue device;
+};
+
+inline std::vector<HostedJoinRequest> ParseHostedJoinRequests(int status, std::string_view body) {
+  std::vector<HostedJoinRequest> requests;
+  const auto answer = status == 200 ? ParseObject(body) : std::nullopt;
+  const auto* list = answer ? answer->FindList("requests") : nullptr;
+  if (!list) return requests;
+  for (const base::Value& item : *list) {
+    const auto* row = item.GetIfDict();
+    const auto* id = row ? row->FindString("id") : nullptr;
+    const auto* device = row ? row->FindString("device") : nullptr;
+    const auto* key = row ? row->FindString("publicKey") : nullptr;
+    if (!id || !device || !key || !base::Uuid::ParseLowercase(*id).is_valid()) continue;
+    requests.push_back({*id, base::DictValue().Set("device", *device).Set("publicKey", *key)});
+    if (requests.size() == 12) break;  // the service keeps no more for one account
+  }
+  return requests;
+}
+
+// What GET /api/hosted-hub/enroll/<id> says of a request nobody has answered and whose device has not stopped waiting.
+inline bool HostedJoinStillWaiting(int status, std::string_view body) {
+  const auto answer = status == 200 ? ParseObject(body) : std::nullopt;
+  const auto* state = answer ? answer->FindString("state") : nullptr;
+  return state && *state == "pending";
+}
+
+// What the waiting device is told when the plan has no room for it.
+inline constexpr std::string_view kNoRoomAnswer = "device_limit";
+
+// What to PUT as the answer, from what the core's `approve` gave: the signed record, or that there is no room. nullopt: it could not be done now (no connection, a plan that isn’t
+// active, a busy core), so nothing is answered and the request stays for a later look.
+inline std::optional<std::string> HostedJoinAnswer(std::string_view approved) {
+  auto answer = ParseObject(approved);
+  if (!answer) return std::nullopt;
+  if (answer->FindBool("ok").value_or(false)) {
+    answer->Remove("ok");
+    return base::WriteJson(*answer);
+  }
+  if (ErrorCode(approved) == "DEVICE_LIMIT") return base::WriteJson(base::DictValue().Set("error", kNoRoomAnswer));
+  return std::nullopt;
+}
+
+// Said on the Mac that let devices in.
+inline std::u16string_view HostedJoinedText(int devices) {
+  return devices == 1 ? u"A new device joined your plan. It is signed in to your Crescent account. If it isn’t yours, secure your account’s sign-in."
+                      : u"New devices joined your plan. They are signed in to your Crescent account. If one isn’t yours, secure your account’s sign-in.";
 }
 
 // The listener accepts only this origin-form HTTP request target.

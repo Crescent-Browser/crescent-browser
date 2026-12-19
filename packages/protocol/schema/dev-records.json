@@ -1,7 +1,7 @@
 {
  "$schema": "https://json-schema.org/draft/2020-12/schema",
  "$id": "https://crescent.invalid/protocol/v2/dev-records.json",
- "title": "Values of the computer records of the settings collection (SPEC 6.13)",
+ "title": "Values of the computer records of the settings collection (SPEC 6.14)",
  "$defs": {
   "key": {
    "description": "dev.<device id>: the row of one computer; the key is its own device id (SPEC 2.3).",

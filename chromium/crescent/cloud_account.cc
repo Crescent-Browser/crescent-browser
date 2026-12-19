@@ -34,6 +34,7 @@
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "net/http/http_request_headers.h"
 #include "net/http/http_response_headers.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -105,7 +106,8 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation =
           "private network addresses and a short-lived enrollment invitation. "
           "A signed-in Mac also sends its name, platform, the identifier and size "
           "of the library it syncs through Crescent Cloud and, when a plan ends, "
-          "its free disk space."
+          "its free disk space. Buying a Crescent Cloud plan in Welcome sends "
+          "the chosen plan and asks for its payment page."
         destination: OTHER
         destination_other:
           "The Crescent Cloud accounts service (accounts.crescentbrowser.com)."
@@ -775,6 +777,10 @@ void CloudAccount::SignOut() {
     Notify();
     return;
   }
+#if BUILDFLAG(IS_MAC)
+  WithdrawHostedEnrollment();
+#endif
+  profile_->GetPrefs()->ClearPref(kHubDeniedPref);
   phase_ = Phase::kSigningOut;
   sign_out_failed_ = false;
   message_.clear();
@@ -891,14 +897,12 @@ void CloudAccount::Forget() {
   // This account's pairing is closed (kept on disk for when it signs in again); another account that signs in next opens its own.
   hosted_loader_.reset();
   entitlement_loader_.reset();
-  probe_loader_.reset();
+  checkout_loader_.reset();
   personal_hub_ = false;
   hosted_sync_ = hosted_flow_ = false;
-  hosted_kit_.clear();
   hosted_problem_.clear();
   hosted_enrollment_.clear();
-  hosted_request_code_.clear();
-  hosted_requests_.clear();
+  hosted_refusal_.clear();
   // Not while another Profile of this computer is still signed in to the same account: that Profile still uses the pairing.
   if (session_ && !AnotherProfileUsesThisAccount()) {
     HostedFollow::Get()->Forget(session_->account_id);
@@ -950,7 +954,7 @@ void CloudAccount::SendTo(const GURL& url,
   }
   request->headers.SetHeader(net::HttpRequestHeaders::kAccept, "application/json");
   if (with_token && session_ && (url.path() == "/api/hub-setup" || url.path().starts_with("/api/link") ||
-                                 url.path().starts_with("/api/hosted-hub") || url.path() == "/api/computers/this" || url.path().starts_with("/api/plan-end"))) {
+                                 url.path().starts_with("/api/hosted-hub") || url.path().starts_with("/api/computers/") || url.path().starts_with("/api/plan-end"))) {
     auto* prefs = g_browser_process->local_state();
     std::string key = prefs->GetString(kHubInstallationPref);
     if (!key.empty()) request->headers.SetHeader("Crescent-Installation", key);
@@ -1022,8 +1026,7 @@ void CloudAccount::ForgetHostedChoice() {
   hosted_sync_ = hosted_flow_ = setup_client_ = false;
   hosted_problem_.clear();
   hosted_enrollment_.clear();
-  hosted_request_code_.clear();
-  hosted_requests_.clear();
+  hosted_refusal_.clear();
   confirmed_setup_relationship_.clear();
 #endif
   Notify();
@@ -1032,11 +1035,9 @@ void CloudAccount::ForgetHostedChoice() {
 void CloudAccount::FollowedLibrary() {
 #if BUILDFLAG(IS_MAC)
   hosted_sync_ = personal_hub_ = false;
-  hosted_kit_.clear();
   hosted_problem_.clear();
   hosted_enrollment_.clear();
-  hosted_request_code_.clear();
-  hosted_requests_.clear();
+  hosted_refusal_.clear();
 #endif
   setup_request_.clear();
   confirmed_setup_relationship_.clear();
@@ -1103,13 +1104,24 @@ void CloudAccount::ContinueSetup() {
         self->profile_->GetPrefs()->GetBoolean(kOnboardingCompletedPref);
     if (finishing || state == "connecting" || state == "waiting" || state == "waitingForKit" || state == "busy" ||
         state == "starting" || state == "unavailable" || state == "choose" ||
-        state == "connected" || state == "hubOffline" || state == "recoveryKit" || state == "cloudKit" ||
+        state == "connected" || state == "hubOffline" || state == "recoveryKit" ||
         state == "cloudReady" || state == "cloudWaiting" || state == "cloudError" || state == "cloudMoved") {
       const auto delay = state == "choose" || state == "unavailable" || state == "connected" ||
-                                 state == "recoveryKit" || state == "cloudKit" || state == "cloudReady" ||
+                                 state == "recoveryKit" || state == "cloudReady" ||
                                  state == "cloudError" || state == "cloudMoved" ? base::Minutes(1) : base::Seconds(5);
       self->setup_timer_.Start(FROM_HERE, delay, self.get(), &CloudAccount::ContinueSetup);
     }
+  }, weak_.GetWeakPtr()));
+}
+
+bool CloudAccount::HubDenied() const {
+  const std::string& denied = profile_->GetPrefs()->GetString(kHubDeniedPref);
+  return session_ && !denied.empty() && denied == confirmed_setup_relationship_;
+}
+
+void CloudAccount::AskHubAgain() {
+  OnboardingSetup("retryEnrollment", base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string) {
+    if (self && self->phase_ == Phase::kSignedIn) self->setup_timer_.Start(FROM_HERE, base::Seconds(2), self.get(), &CloudAccount::ContinueSetup);
   }, weak_.GetWeakPtr()));
 }
 
@@ -1160,10 +1172,21 @@ void CloudAccount::WatchJoinForRemoval() {
   if (join_subscription_) return;
   join_subscription_ = DesktopSyncJoin::Get()->Subscribe(base::BindRepeating(
       [](base::WeakPtr<CloudAccount> self) {
+        if (self) self->NoteHubDenied();
         base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
             FROM_HERE, base::BindOnce([](base::WeakPtr<CloudAccount> self) { if (self) self->CheckRemovedByHub(); }, self));
       },
       weak_.GetWeakPtr()));
+#endif
+}
+
+// The Hub's person turned this Mac away: written as soon as the Hub's answer is read, so that a browser quit right after it still knows.
+void CloudAccount::NoteHubDenied() {
+#if BUILDFLAG(IS_MAC)
+  const auto& view = DesktopSyncJoin::Get()->view();
+  if (phase_ != Phase::kSignedIn || view.error != "PAIRING_DENIED" || view.phase != "idle" || confirmed_setup_relationship_.empty() || HubDenied()) return;
+  setup_request_.clear();  // (its code is spent)
+  profile_->GetPrefs()->SetString(kHubDeniedPref, confirmed_setup_relationship_);
 #endif
 }
 
@@ -1369,8 +1392,32 @@ bool CloudAccount::IsHostedFounder() const {
   return hosted_sync_ && (HostedChosen() || DesktopSyncJoin::Get()->view().hosted_founder);
 }
 
-bool CloudAccount::HostedKitSaved() const {
-  return hosted_sync_ && DesktopSyncJoin::Get()->view().hosted_recovery_saved;
+bool CloudAccount::HostedKitWaiting() const {
+  return hosted_sync_ && DesktopSyncJoin::Get()->view().hosted_kit_waiting;
+}
+
+void CloudAccount::ReadHostedKit(base::OnceCallback<void(std::string)> done) {
+  if (!HostedKitWaiting()) {
+    std::move(done).Run({});
+    return;
+  }
+  DesktopSyncJoin::Get()->HostedAction("recoveryKit", "{}", base::BindOnce([](base::OnceCallback<void(std::string)> done, std::string answer) {
+    const auto parsed = ParseObject(answer);
+    const auto* kit = parsed ? parsed->FindDict("kit") : nullptr;
+    const auto* code = kit ? kit->FindString("code") : nullptr;
+    std::move(done).Run(code ? *code : std::string());
+  }, std::move(done)));
+}
+
+void CloudAccount::ConfirmHostedKit(base::OnceCallback<void(bool)> done) {
+  if (!HostedKitWaiting()) {
+    std::move(done).Run(false);
+    return;
+  }
+  RunHosted(base::BindOnce(&CloudAccount::SetupHostedFounder, weak_.GetWeakPtr(), "confirmKit"),
+            base::BindOnce([](base::WeakPtr<CloudAccount> self, base::OnceCallback<void(bool)> done, std::string) {
+              std::move(done).Run(self && !self->HostedKitWaiting());
+            }, weak_.GetWeakPtr(), std::move(done)));
 }
 
 std::string CloudAccount::HostedProblem() const {
@@ -1378,47 +1425,47 @@ std::string CloudAccount::HostedProblem() const {
   return hosted_sync_ ? DesktopSyncJoin::Get()->view().hosted_stopped : std::string();
 }
 
-std::vector<CloudAccount::HostedApproval> CloudAccount::HostedApprovals() const {
-  std::vector<HostedApproval> approvals;
-  for (const auto [id, request] : hosted_requests_) {
-    const auto* row = request.GetIfDict();
-    const auto* key = row ? row->FindString("publicKey") : nullptr;
-    if (key) approvals.push_back({id, HostedDeviceCode(*key)});
+// static
+void CloudAccount::LookForJoiningDevices() {
+  for (CloudAccount* account : LiveAccounts()) {
+    if (account->phase_ != Phase::kSignedIn || !account->hosted_sync_ || !account->ReplicaJoined()) continue;
+    // Not every computer of the vault in the same instant: the first to answer lets the device in, and the others find nothing to do.
+    account->setup_timer_.Start(FROM_HERE, base::Milliseconds(base::RandIntInclusive(0, 1500)), account, &CloudAccount::ContinueSetup);
+    return;  // (the Profiles signed in here share one account and one pairing)
   }
-  return approvals;
+}
+
+std::u16string CloudAccount::HostedJoinedNote() const {
+  return hosted_joined_ ? std::u16string(HostedJoinedText(hosted_joined_)) : std::u16string();
+}
+
+void CloudAccount::DismissHostedJoinedNote() {
+  hosted_joined_ = 0;
+  Notify();
 }
 
 bool CloudAccount::AccountHasPersonalHub() const {
   return phase_ == Phase::kSignedIn && (personal_hub_ || HostsHubHere());
 }
 
-GURL CloudAccount::HostedCheckoutPage(std::string_view plan, std::string_view interval) const {
+void CloudAccount::HostedCheckout(std::string_view plan, std::string_view interval, CheckoutReply done) {
   // Either nothing is claimed for the account yet, or it is on Crescent Cloud already (a plan that lapsed is bought again).
-  const auto path = HostedCheckoutPath(plan, interval);
-  if (!path || phase_ != Phase::kSignedIn || !HostedAvailable() || AccountHasPersonalHub() ||
-      (!MayChooseHostedSync() && !UsesHostedSync())) {
-    return GURL();
-  }
-  return origin_.Resolve(*path);
-}
-
-void CloudAccount::CheckComputerSession(base::OnceCallback<void(std::string)> done) {
-  if (!session_ || phase_ != Phase::kSignedIn || !HostedAvailable() || probe_loader_) {
-    std::move(done).Run("failed");
+  const auto body = HostedCheckoutBody(plan, interval);
+  if (!body || !session_ || phase_ != Phase::kSignedIn || !HostedAvailable() || AccountHasPersonalHub() ||
+      (!MayChooseHostedSync() && !UsesHostedSync()) || checkout_loader_) {
+    std::move(done).Run(GURL(), "failed");
     return;
   }
   auto* local = g_browser_process->local_state();
   if (local->GetString(kHubInstallationPref).empty())
     local->SetString(kHubInstallationPref, base::Uuid::GenerateRandomV4().AsLowercaseString());
-  // A relationship nobody has: the service's UPDATE matches no row whoever asks, and it looks at the kind of session first.
-  base::DictValue body;
-  body.Set("action", "ready");
-  body.Set("relationship", base::Uuid::GenerateRandomV4().AsLowercaseString());
-  SendTo(origin_.Resolve("/api/hub-setup"), "POST", base::WriteJson(body), true, &probe_loader_,
-         base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string token, base::OnceCallback<void(std::string)> done,
-                           int status, std::string response) {
+  SendTo(origin_.Resolve("/api/computers/checkout"), "POST", *body, true, &checkout_loader_,
+         base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string token, CheckoutReply done, int status, std::string response) {
+           // The page is the account's that asked: nothing opens once another account is signed in.
            const bool current = self && self->session_ && self->session_->token == token;
-           std::move(done).Run(current ? std::string(ComputerSessionAnswer(status, ErrorCode(response))) : "failed");
+           GURL page = current && status == 200 ? ParseHostedCheckout(response) : GURL();
+           std::string problem = page.is_valid() ? "" : current ? std::string(HostedCheckoutRefusal(status, ErrorCode(response))) : "failed";
+           std::move(done).Run(std::move(page), std::move(problem));
          }, weak_.GetWeakPtr(), session_->token, std::move(done)));
 }
 
@@ -1513,6 +1560,8 @@ void CloudAccount::RunHosted(base::OnceCallback<void(SetupReply)> step, SetupRep
     return;
   }
   hosted_flow_ = true;
+  // A sign-out drops the request that is out, and its answer with it (Forget): whoever waits (a page of Welcome) is still told.
+  done = mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(done), std::string("changed"));
   std::move(step).Run(base::BindOnce([](base::WeakPtr<CloudAccount> self, SetupReply done, std::string state) {
     if (!self) return;
     self->hosted_flow_ = false;
@@ -1637,7 +1686,7 @@ void CloudAccount::OnHostedVault(base::DictValue identity, SetupReply done, int 
   if (!pinned.empty() && ReplicaJoined()) {
     if (!client->view().busy) client->SyncNow();
     hosted_problem_.clear();
-    std::move(done).Run(founder && HostedKitSaved() ? "cloudReady" : "hubOffline");
+    std::move(done).Run(founder ? "cloudReady" : "hubOffline");
     return;
   }
   FailHosted(status == 503 ? "hosted_unavailable" : "offline", std::move(done));
@@ -1692,22 +1741,20 @@ void CloudAccount::OnHostedBound(base::DictValue identity, bool first_binding, S
     return;
   }
   hosted_problem_.clear();
-  auto* client = DesktopSyncJoin::Get();
   if (founder) {
-    const auto view = client->view();
-    if (view.hosted_recovery_saved && !view.local_profile.empty()) {
-      PullHosted();
-      WatchHostedEnrollments(std::move(done));
-      return;
-    }
     SetupHostedFounder("setup", std::move(done));
     return;
   }
   if (identity.FindBool("enrolled").value_or(false)) {
-    PullHosted();
-    const auto view = client->view();
-    std::move(done).Run(!ReplicaJoined() ? "connecting"
-                        : view.reach == DesktopSyncJoin::View::Reach::kSilent ? "hubOffline" : "connected");
+    hosted_refusal_.clear();
+    auto answer = base::BindOnce([](base::WeakPtr<CloudAccount> self, SetupReply done) {
+      if (!self) return;
+      self->PullHosted();
+      std::move(done).Run(!self->ReplicaJoined() ? "connecting"
+                          : DesktopSyncJoin::Get()->view().reach == DesktopSyncJoin::View::Reach::kSilent ? "hubOffline" : "connected");
+    }, weak_.GetWeakPtr(), std::move(done));
+    if (ReplicaJoined()) LetDevicesIn(std::move(answer));
+    else std::move(answer).Run();
     return;
   }
   if (hosted_enrollment_.empty()) {
@@ -1754,15 +1801,10 @@ void CloudAccount::SetupHostedFounder(std::string action, SetupReply done) {
                 return;
               }
               self->hosted_problem_.clear();
-              if (const auto* kit = parsed->FindDict("kit")) {
-                const auto* code = kit->FindString("code");
-                self->hosted_kit_ = code ? *code : std::string();
-                std::move(done).Run("cloudKit");
-                return;
-              }
-              self->hosted_kit_.clear();
-              self->PullHosted();
-              self->WatchHostedEnrollments(std::move(done));
+              self->LetDevicesIn(base::BindOnce([](base::WeakPtr<CloudAccount> self, SetupReply done) {
+                if (self) self->PullHosted();
+                std::move(done).Run("cloudReady");
+              }, self, std::move(done)));
             }, self, std::move(done)));
       }, weak_.GetWeakPtr(), std::move(action), base::WriteJson(args).value_or("{}"), std::move(done)));
 }
@@ -1777,9 +1819,8 @@ void CloudAccount::StartHostedEnrollment(base::DictValue identity, SetupReply do
     }
     request.Set(field, *value);
   }
-  const std::string code = HostedDeviceCode(*identity.FindString("publicKey"));
   SendHostedAccount("POST", kHostedEnrollPath, base::WriteJson(request),
-      base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string code, SetupReply done, int status, std::string body) {
+      base::BindOnce([](base::WeakPtr<CloudAccount> self, SetupReply done, int status, std::string body) {
         if (!self) return;
         if (status < 0) {
           std::move(done).Run("changed");
@@ -1793,9 +1834,10 @@ void CloudAccount::StartHostedEnrollment(base::DictValue identity, SetupReply do
           return;
         }
         self->hosted_enrollment_ = *id;
-        self->hosted_request_code_ = std::move(code);
-        std::move(done).Run("cloudWaiting");
-      }, weak_.GetWeakPtr(), code, std::move(done)));
+        // Asked again after there was no room: it keeps saying so until a computer of the vault answers otherwise.
+        if (!self->hosted_refusal_.empty()) self->FailHosted(self->hosted_refusal_, std::move(done));
+        else std::move(done).Run("cloudWaiting");
+      }, weak_.GetWeakPtr(), std::move(done)));
 }
 
 void CloudAccount::PollHostedEnrollment(SetupReply done) {
@@ -1817,7 +1859,7 @@ void CloudAccount::PollHostedEnrollment(SetupReply done) {
                 const auto parsed = ParseObject(response);
                 if (parsed && parsed->FindBool("ok").value_or(false)) {
                   self->hosted_enrollment_.clear();
-                  self->hosted_request_code_.clear();
+                  self->hosted_refusal_.clear();
                   self->hosted_problem_.clear();
                   std::move(done).Run("connecting");
                   return;
@@ -1832,30 +1874,82 @@ void CloudAccount::PollHostedEnrollment(SetupReply done) {
               }, self, std::move(done)));
           return;
         }
-        std::move(done).Run("cloudWaiting");
+        // A computer of the vault answered, and could not let this Mac in: the plan is full. The next look asks again, so that making room is enough.
+        if (status == 200 && state && *state == "refused") {
+          const auto* why = reply->FindString("error");
+          self->hosted_enrollment_.clear();
+          self->hosted_refusal_ = why && *why == kNoRoomAnswer ? "DEVICE_LIMIT" : "enrollment_closed";
+          self->FailHosted(self->hosted_refusal_, std::move(done));
+          return;
+        }
+        if (!self->hosted_refusal_.empty()) self->FailHosted(self->hosted_refusal_, std::move(done));
+        else std::move(done).Run("cloudWaiting");
       }, weak_.GetWeakPtr(), std::move(done)));
 }
 
-// The founder Mac: the computers asking to join, for Settings > Account.
-void CloudAccount::WatchHostedEnrollments(SetupReply done) {
+// A computer of the vault: the account's devices that ask to join are let in, one after another. Nobody is asked (owner decision 2026-12-19): the accounts service lists only devices signed in to
+// this account, and the sync service refuses one more than the plan covers. An accounts service from before this answers only the Mac that made the vault, and the others simply find nothing.
+void CloudAccount::LetDevicesIn(base::OnceClosure done) {
   SendHostedAccount("GET", kHostedEnrollPath, std::nullopt,
-      base::BindOnce([](base::WeakPtr<CloudAccount> self, SetupReply done, int status, std::string body) {
+      base::BindOnce([](base::WeakPtr<CloudAccount> self, base::OnceClosure done, int status, std::string body) {
         if (!self) return;
-        if (status == 200) {
-          const auto parsed = ParseObject(body);
-          const auto* requests = parsed ? parsed->FindList("requests") : nullptr;
-          base::DictValue pending;
-          if (requests) {
-            for (const auto& request : *requests) {
-              const auto* row = request.GetIfDict();
-              const auto* id = row ? row->FindString("id") : nullptr;
-              if (id && base::Uuid::ParseLowercase(*id).is_valid()) pending.Set(*id, row->Clone());
-            }
-          }
-          self->hosted_requests_ = std::move(pending);
-        }
-        std::move(done).Run("cloudReady");
+        self->LetNextDeviceIn(ParseHostedJoinRequests(status, body), 0, std::move(done));
       }, weak_.GetWeakPtr(), std::move(done)));
+}
+
+void CloudAccount::LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int tries, base::OnceClosure done) {
+  if (waiting.empty() || phase_ != Phase::kSignedIn || !hosted_sync_) {
+    std::move(done).Run();
+    return;
+  }
+  // A pull is under way: the core does one thing at a time.
+  if (DesktopSyncJoin::Get()->view().busy) {
+    if (tries >= 40) {
+      std::move(done).Run();  // (the next look is at most a minute away)
+      return;
+    }
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce(&CloudAccount::LetNextDeviceIn, weak_.GetWeakPtr(), std::move(waiting), tries + 1, std::move(done)), base::Milliseconds(250));
+    return;
+  }
+  HostedJoinRequest request = std::move(waiting.front());
+  waiting.erase(waiting.begin());
+  // Looked at once more just before it is let in: a device that stopped waiting since the list was read would use a place of the plan for nothing.
+  const std::string path = std::string(kHostedEnrollPath) + "/" + request.id;
+  SendHostedAccount("GET", path, std::nullopt,
+      base::BindOnce([](base::WeakPtr<CloudAccount> self, HostedJoinRequest request, std::vector<HostedJoinRequest> waiting, base::OnceClosure done, int status, std::string body) {
+        if (!self) return;
+        if (HostedJoinStillWaiting(status, body)) self->LetDeviceIn(std::move(request), std::move(waiting), std::move(done));
+        else self->LetNextDeviceIn(std::move(waiting), 0, std::move(done));
+      }, weak_.GetWeakPtr(), std::move(request), std::move(waiting), std::move(done)));
+}
+
+void CloudAccount::LetDeviceIn(HostedJoinRequest request, std::vector<HostedJoinRequest> waiting, base::OnceClosure done) {
+  DesktopSyncJoin::Get()->HostedAction("approve", base::WriteJson(request.device).value_or("{}"),
+      base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string id, std::vector<HostedJoinRequest> waiting, base::OnceClosure done, std::string text) {
+        if (!self) return;
+        const std::optional<std::string> answer = HostedJoinAnswer(text);
+        if (!answer) {  // it could not be done now: the request stays, for this Mac's next look or another computer's
+          self->LetNextDeviceIn(std::move(waiting), 0, std::move(done));
+          return;
+        }
+        const bool let_in = ErrorCode(text).empty();
+        self->SendHostedAccount("PUT", std::string(kHostedEnrollPath) + "/" + id, *answer,
+            base::BindOnce([](base::WeakPtr<CloudAccount> self, bool let_in, std::vector<HostedJoinRequest> waiting, base::OnceClosure done, int status, std::string) {
+              if (!self) return;
+              if (let_in && status == 200) ++self->hosted_joined_;
+              self->LetNextDeviceIn(std::move(waiting), 0, std::move(done));
+            }, self, let_in, std::move(waiting), std::move(done)));
+      }, weak_.GetWeakPtr(), request.id, std::move(waiting), std::move(done)));
+}
+
+// This Mac stops waiting to be let in: without this, a computer of the vault could still let it in for ten minutes, and the plan would count a device nobody uses. Best effort, on its own
+// request: what comes next does not wait for it.
+void CloudAccount::WithdrawHostedEnrollment() {
+  if (hosted_enrollment_.empty() || !session_) return;
+  SendTo(origin_.Resolve(std::string(kHostedEnrollPath) + "/" + hosted_enrollment_), "DELETE", std::nullopt, /*with_token=*/true, &withdraw_loader_,
+         base::BindOnce([](int, std::string) {}));
+  hosted_enrollment_.clear();
 }
 
 // Only for a Mac that never pinned a vault: its unused hosted state is set aside whole (never deleted), and `next` runs as on a Mac that never chose Crescent Cloud.
@@ -1870,6 +1964,7 @@ void CloudAccount::AbandonHosted(std::string next, SetupReply done) {
     return;
   }
   profile_->GetPrefs()->ClearPref(kCloudHostedPref);
+  WithdrawHostedEnrollment();
   auto go_on = base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string next, SetupReply done, bool retired) {
     if (!self) return;
     if (!retired) {
@@ -1938,37 +2033,6 @@ void CloudAccount::AddHostedProfile(Profile* profile, SetupReply done) {
             }, std::move(done)));
       }, weak_.GetWeakPtr(), profile->GetWeakPtr(), remote, std::move(done)));
 }
-
-void CloudAccount::ApproveHostedDevice(std::string id) {
-  const auto* request = hosted_requests_.FindDict(id);
-  if (!request || !UsesHostedSync() || !ReplicaJoined() || !HostedKitSaved() || hosted_flow_) return;
-  hosted_flow_ = true;
-  message_.clear();
-  DesktopSyncJoin::Get()->HostedAction("approve", base::WriteJson(*request).value_or("{}"),
-      base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string id, std::string answer) {
-        if (!self) return;
-        auto reply = ParseObject(answer);
-        if (!reply || !reply->FindBool("ok").value_or(false)) {
-          self->hosted_flow_ = false;
-          self->message_ = base::UTF8ToUTF16(HostedProblemText(ErrorCode(answer)));
-          self->Notify();
-          return;
-        }
-        reply->Remove("ok");
-        self->SendHostedAccount("PUT", std::string(kHostedEnrollPath) + "/" + id, base::WriteJson(*reply),
-            base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string id, int status, std::string body) {
-              if (!self) return;
-              self->hosted_flow_ = false;
-              if (status == 200) {
-                self->hosted_requests_.Remove(id);
-              } else {
-                self->message_ = base::UTF8ToUTF16(HostedProblemText(status > 0 ? ErrorCode(body) : "offline"));
-              }
-              self->Notify();
-              self->ContinueSetup();
-            }, self, std::move(id)));
-      }, weak_.GetWeakPtr(), std::move(id)));
-}
 #endif  // BUILDFLAG(IS_MAC)
 
 void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
@@ -1999,15 +2063,8 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
     // The choice is written first, so that a browser quit in the middle of the setup goes on with it.
     profile_->GetPrefs()->SetString(kCloudHostedPref, AccountId());
     hosted_problem_.clear();
+    hosted_refusal_.clear();
     action = "lookup";
-  }
-  if (action == "confirmHostedKit") {
-    if (!IsHostedFounder() || hosted_kit_.empty()) {
-      std::move(done).Run("conflict");
-      return;
-    }
-    RunHosted(base::BindOnce(&CloudAccount::SetupHostedFounder, weak_.GetWeakPtr(), "confirmKit"), std::move(done));
-    return;
   }
   // Another choice instead of a Crescent Cloud setup that never got a vault: the choice and its unused state are let go.
   if ((action == "claim" || action == "local") && HostedChosen() && DesktopSyncJoin::Get()->view().vault.empty()) {
@@ -2164,6 +2221,12 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
       setup_request_.clear();
       client->CancelPairing();  // Rechecks for approval before removing any tentative state.
       std::move(done).Run("connecting");
+      return;
+    }
+    if (client->view().phase == "idle" && (client->view().error == "PAIRING_DENIED" || HubDenied()) && setup_request_.empty()) {
+      client->ForgetDenial();
+      profile_->GetPrefs()->ClearPref(kHubDeniedPref);
+      RequestDesktopLink(session_->token, std::move(done));  // a new request: DriveReplica goes on with it
       return;
     }
   }
@@ -2540,6 +2603,7 @@ void CloudAccount::DriveReplica(const std::string& relationship, bool registry_o
   confirmed_setup_relationship_ = relationship;
   if (!registry_online && replica.vault.empty()) { std::move(done).Run("waiting"); return; }
   if (replica.phase == "pairing") {
+    setup_request_.clear();  // its code has been used: the next attempt needs a new one
     if (replica.error == "INVITATION_ENDED") { std::move(done).Run("invitationEnded"); return; }
     client->CheckApproval();
     if (replica.error == "PAIRING_STATUS_UNAVAILABLE") {
@@ -2553,6 +2617,12 @@ void CloudAccount::DriveReplica(const std::string& relationship, bool registry_o
       return;
     }
   } else if (replica.phase == "idle" && setup_ready_) {
+    // Turned away on the Hub: nothing is asked again until the person here says so (AskHubAgain, Welcome's Ask again).
+    if (setup_request_.empty() && (replica.error == "PAIRING_DENIED" || HubDenied())) {
+      profile_->GetPrefs()->SetString(kHubDeniedPref, relationship);
+      std::move(done).Run("hubDenied");
+      return;
+    }
     if (replica.error == "PAIRING_REQUEST_FAILED" || replica.error == "NO_PRIVATE_ROUTE") {
       RequestDesktopLink(session_->token, base::BindOnce(
           [](SetupReply done, std::string state) {
@@ -2681,7 +2751,7 @@ void CloudAccount::OnLinkRequests(int status, std::string body) {
     LinkDone();
     return;
   }
-  const std::vector<LinkRequest> requests = ParseLinkRequests(status, body);
+  std::vector<LinkRequest> requests = ParseLinkRequests(status, body);
   if (requests.empty()) {
     LinkDone();
     return;

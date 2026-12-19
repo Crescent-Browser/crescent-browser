@@ -118,11 +118,14 @@ struct ImportedCatalogPage {
   size_t total = 0;
   size_t page = 0;
 };
-// Page the visible tree, keeping source sibling order and collapsed subtrees.
+// Page the visible tree, keeping source sibling order and collapsed subtrees:
+// the saved pages that are not pins here (they cannot open, or wait to be
+// made). Pages that were open in the source become tabs of the Space's Today
+// section instead (PendingImportedToday); only one that must not open here (it
+// was signed in inside a container) is a greyed row.
 // Indices refer to this exact library snapshot; they are not persistent IDs.
 ImportedCatalogPage BuildImportedCatalogPage(
-    const base::DictValue& library, const std::string& space,
-    const std::set<std::string>& live_tabs, size_t requested_page);
+    const base::DictValue& library, const std::string& space, size_t requested_page);
 // Native organization for an imported library (written before its pins are
 // created): Spaces with icon and colour, sidebar folders built from folder
 // and split nodes (names normalized, depth <= 32, at most 2,048, collapsed),
@@ -155,13 +158,20 @@ struct ImportedPin {
   std::string id, space_id, folder_id, url, title, custom_name;
   std::string emoji;  // the pin's emoji (a Crescent export, or set after import)
   bool favorite = false;
+  bool today = false;  // a tab of Today, not a pin (PendingImportedToday)
 };
 std::vector<ImportedPin> PendingImportedPins(const base::DictValue& library,
                                              const std::map<std::string, std::string>& tab_folder,
                                              const std::set<std::string>& live_ids);
+// The pages that were open in the source browser (Arc's Today list, another browser's open tabs) and are not tabs here yet, in source order: each becomes an unpinned, unloaded
+// tab of its Space's Today section, once. A page with no address Crescent can open is left out (nothing could ever be shown for it).
+std::vector<ImportedPin> PendingImportedToday(const base::DictValue& library, const std::set<std::string>& live_ids);
+bool ImportedTodayWaiting(const base::DictValue& library, const std::string& space);
+// The split views among them, by id, as the source laid them out.
+std::map<std::string, ImportedSplitPages> ImportedTodaySplits(const base::DictValue& library);
 // Whether any page of the library still waits to become a pin (the materializer's quick check).
 bool ImportedPinsWaiting(const base::DictValue& library);
-// The pins still wanted now, as the materializer checks them before each batch it makes: the id of each page that still becomes a pin (not made, not live) in
+// The pins (and the Today tabs, PendingImportedToday) still wanted now, as the materializer checks them before each batch it makes: the id of each page that still becomes a pin or a tab (not made, not live) in
 // a Space `registry` still holds, with the Space it is in now ("" for a Favorite). A queued batch holds the ids and Spaces it read when it began; one whose
 // Space moved or went since, or that something else made already, is not in this list and must not be made again.
 std::map<std::string, std::string> ImportedPinsStillWanted(const base::DictValue& library, const base::DictValue& registry,

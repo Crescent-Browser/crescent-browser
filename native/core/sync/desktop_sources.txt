@@ -13,3 +13,4 @@ theme_host.cc
 icon_sync.cc
 config_link.cc
 dev_record.cc
+look_sync.cc
