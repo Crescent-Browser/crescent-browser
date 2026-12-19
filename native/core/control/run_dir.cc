@@ -27,6 +27,21 @@ std::string ParentOf(const std::string& path) {
   return slash == 0 ? "/" : path.substr(0, slash);
 }
 
+std::string FileNameOf(const std::string& path) { return path.substr(path.find_last_of('/') + 1); }
+
+// Whether a part of the path is "." or "..". "link/." names what the link leads to, so such a path would get past the check that the folder is no link.
+bool HasDotPart(const std::string& path) {
+  size_t start = 0;
+  while (start <= path.size()) {
+    size_t slash = path.find('/', start);
+    if (slash == std::string::npos) slash = path.size();
+    const std::string part = path.substr(start, slash - start);
+    if (part == "." || part == "..") return true;
+    start = slash + 1;
+  }
+  return false;
+}
+
 std::string Octal(unsigned mode) {
   std::string digits;
   do {
@@ -156,17 +171,28 @@ Safety ReadPrivateFile(const fs::Folder& folder, const std::string& name, unsign
   return Safety::kRefused;
 }
 
+// Each system builds one of these three. A Mac build compiles only the first. The Linux one is compiled only in CI. Nothing builds the third, which is there
+// for other systems that have getpeereid.
 std::optional<Peer> PeerOf(int fd) {
 #if defined(__APPLE__)
   uid_t uid = 0;
   gid_t gid = 0;
   if (getpeereid(fd, &uid, &gid) != 0) return std::nullopt;
-  return Peer{static_cast<unsigned long>(uid), 0};
-#else
+  // For a connection to a listening socket, the listening process. Without an answer there is no process to compare.
+  pid_t pid = 0;
+  socklen_t length = sizeof(pid);
+  if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) != 0 || length != sizeof(pid)) pid = 0;
+  return Peer{static_cast<unsigned long>(uid), static_cast<long>(pid)};
+#elif defined(__linux__)
   ucred credentials{};
   socklen_t length = sizeof(credentials);
   if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0 || length != sizeof(credentials)) return std::nullopt;
   return Peer{static_cast<unsigned long>(credentials.uid), static_cast<long>(credentials.pid)};
+#else
+  uid_t uid = 0;
+  gid_t gid = 0;
+  if (getpeereid(fd, &uid, &gid) != 0) return std::nullopt;
+  return Peer{static_cast<unsigned long>(uid), 0};
 #endif
 }
 
@@ -398,7 +424,7 @@ Target ChooseTarget(const TargetInputs& inputs) {
   return target;
 }
 
-EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid, const std::string& run_dir) {
+EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid) {
   EndpointResult result;
   std::string why;
   const auto refused = [&result, &why](const std::string& what) {
@@ -412,25 +438,38 @@ EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid,
   if (folder_safety == Safety::kAbsent) return result;
   if (folder_safety == Safety::kRefused) return refused("The folder " + fs::ShownName(folder_path) + " is not safe");
   std::string text;
-  const Safety file_safety = ReadPrivateFile(folder, endpoint_path.substr(endpoint_path.find_last_of('/') + 1), uid, kMaxEndpointFile, &text, &why);
+  const Safety file_safety = ReadPrivateFile(folder, FileNameOf(endpoint_path), uid, kMaxEndpointFile, &text, &why);
   if (file_safety == Safety::kAbsent) return result;
   if (file_safety == Safety::kRefused) return refused("The file " + fs::ShownName(endpoint_path) + " is not safe");
   const std::optional<Endpoint> endpoint = ParseEndpoint(text, &why);
   if (!endpoint) return refused("The file " + fs::ShownName(endpoint_path) + " cannot be read");
   if (!ProcessAlive(endpoint->pid)) return result;  // left behind by a browser that did not quit cleanly
-  // The file says where to connect, and only one place is a browser of this process: nothing else is looked at or connected to.
+  // The file says where to connect. Only a socket named after that process, in a folder of the person's own, is looked at. The folder need not be this
+  // environment's run folder: cron, su or ssh can give a script another XDG_RUNTIME_DIR than the browser has.
   const std::string socket_name = std::to_string(endpoint->pid) + ".sock";
-  if (endpoint->socket != fs::Join(run_dir, socket_name)) {
-    why = "a Crescent of this session listens at " + fs::ShownName(fs::Join(run_dir, socket_name)) + " (on Linux, XDG_RUNTIME_DIR must be the browser's)";
-    return refused("The socket " + fs::ShownName(endpoint->socket) + " is not in the run folder");
+  const std::string socket_in_file = "The socket " + fs::ShownName(endpoint->socket) + " named in " + fs::ShownName(endpoint_path);
+  if (FileNameOf(endpoint->socket) != socket_name) {
+    why = "its name is not " + socket_name + ", after the process the file names. Quit Crescent and open it again";
+    return refused(socket_in_file + " is not used");
   }
-  fs::Folder run;
-  const Safety run_safety = OpenPrivateFolder(run_dir, uid, &run, &why);
-  if (run_safety == Safety::kAbsent) return result;
-  if (run_safety == Safety::kRefused) return refused("The run folder " + fs::ShownName(run_dir) + " is not safe");
-  const Safety socket_safety = CheckSocket(run, socket_name, uid, &why);
+  if (HasDotPart(endpoint->socket)) {
+    why = "its path has a \".\" or \"..\" part. Quit Crescent and open it again";
+    return refused(socket_in_file + " is not used");
+  }
+  const std::string socket_folder_path = ParentOf(endpoint->socket);
+  fs::Folder socket_folder;
+  const Safety socket_folder_safety = OpenPrivateFolder(socket_folder_path, uid, &socket_folder, &why);
+  if (socket_folder_safety == Safety::kAbsent) return result;
+  if (socket_folder_safety == Safety::kRefused) {
+    why += ". It must be a folder of yours with mode 0700, and no link: put that right, then quit Crescent and open it again";
+    return refused("The folder " + fs::ShownName(socket_folder_path) + " of Crescent's socket is not safe");
+  }
+  const Safety socket_safety = CheckSocket(socket_folder, socket_name, uid, &why);
   if (socket_safety == Safety::kAbsent) return result;
-  if (socket_safety == Safety::kRefused) return refused("The socket " + fs::ShownName(endpoint->socket) + " is not safe");
+  if (socket_safety == Safety::kRefused) {
+    why += ". Quit Crescent and open it again";
+    return refused("The socket " + fs::ShownName(endpoint->socket) + " is not safe");
+  }
   result.outcome = EndpointOutcome::kFound;
   result.endpoint = *endpoint;
   return result;

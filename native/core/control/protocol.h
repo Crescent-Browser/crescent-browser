@@ -126,6 +126,7 @@ struct Profile {
 struct HelloData {
   // An id the browser makes for this connection and keeps in its own record of the socket: what an "Allow this time" belongs to (capabilities.h). Random, never
   // logged, never printed by the tool, gone when the connection closes. No message of a client carries it: the browser takes it from the socket a request came on.
+  // The browser always sends it. The tool does not use it and reads a reply without it (then this is empty).
   std::string connection;
   std::string browser;
   VersionRange protocol;

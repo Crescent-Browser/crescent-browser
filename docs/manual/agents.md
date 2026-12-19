@@ -64,11 +64,11 @@ A folder or path must be written in full. One of these that is set and cannot be
 
 `--profile <name>` names the Profile the request is for. `--json` prints one line: `{"success":true,"data":{…}}`, or `{"success":false,"error":"…","code":"…"}`. A refusal for a missing grant also has `grant`. When nothing is running, `status` adds `instances`, what `crescent instances` would list. The other commands on this page keep their own JSON shape for now.
 
-The tool finds a browser through small private files: the folder `Crescent Control` in the browser's data folder, and a run folder in your temporary folder (`$XDG_RUNTIME_DIR/crescent` on Linux). Those folders must be yours with mode 0700 and the files 0600. The tool does not use a file that is open to others, that belongs to another user or that is a link. It connects only to the socket named after the browser's process in that run folder, and it sends the launch's token only when your own user (on Linux, that very process) is listening there.
+The tool finds a browser through small private files: the folder `Crescent Control` in the browser's data folder, and a run folder in your temporary folder (`$XDG_RUNTIME_DIR/crescent` on Linux). Those folders must be yours with mode 0700 and the files 0600. The tool does not use a file that is open to others, that belongs to another user or that is a link. It connects only to a socket named after the browser's process, in a folder of yours with mode 0700 that is no link, and it sends the launch's token only when your own user (on macOS and Linux, that very process) is listening there. That folder is where the browser said it listens, so a script that cron or ssh started reaches the browser even when its `XDG_RUNTIME_DIR` differs. `crescent instances` lists only the browsers in the run folder of the shell it runs in.
 
 A script can retry after exit code 3: the request reached no browser. It must not simply retry after `connection_lost` or `timeout` (exit code 1): the browser may have done what was asked, so check first. `never_allowed`, `command_not_runnable` and `eval_not_allowed` end with 4, like a missing grant: asking again does not help.
 
-When the browser asks you about a request, "Allow this time" will last for that one run of `crescent`.
+When the browser asks you about a request, "Allow this time" will last for that one run of `crescent`. This may change before the browser asks anything.
 
 Set `CRESCENT_CAUSE` to give several runs one id in the browser's script log (at most 64 letters, digits, `.`, `:`, `-` or `_`). Without it each run has its own. It only groups lines of the log: it never carries a permission from one run to another.
 

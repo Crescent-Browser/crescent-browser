@@ -369,8 +369,11 @@ Parsed<HelloData> ParseHelloData(const Json& data) {
   if (!data.is_object()) return Refuse<HelloData>(ErrorCode::kBadRequest, "the reply to the hello has no data");
   HelloData out;
   Fields fields(data);
-  fields.String("connection", &out.connection, true);
-  if (fields.ok() && (out.connection.empty() || out.connection.size() > 128)) return Refuse<HelloData>(ErrorCode::kBadRequest, "\"connection\" is empty or over 128 bytes");
+  // The browser always sends it. A client does not use it, so a reply without it is read; one that has it must have it in this shape.
+  if (data.Has("connection")) {
+    fields.String("connection", &out.connection, true);
+    if (fields.ok() && (out.connection.empty() || out.connection.size() > 128)) return Refuse<HelloData>(ErrorCode::kBadRequest, "\"connection\" is empty or over 128 bytes");
+  }
   fields.String("browser", &out.browser, true);
   if (const Json* protocol = fields.Object("protocol", true)) {
     Fields range(*protocol);

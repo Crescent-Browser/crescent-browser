@@ -103,7 +103,7 @@ Three checks, all required:
 2. **Peer user.** The `AuthCallback` accepts a connection only when `Credentials.user_id == geteuid()`.
 3. **Token.** The first line a client sends must carry the token from `endpoint.json`. It is compared in constant time. A wrong token closes the connection, and five wrong tokens from one process id close the listener for 30 seconds. A connection that closes without a hello (`instances`, and `status` when it looks for running browsers) does not count.
 
-The tool checks the same things from its side. It opens each folder, checks it on that descriptor and opens the files from it, takes only the socket `<run dir>/<pid>.sock` of the process the endpoint names, and sends the token only when the system says the person's own user (on Linux, that process) is listening.
+The tool checks the same things from its side. It opens each folder, checks it on that descriptor and opens the files from it. It takes only a socket called `<pid>.sock` after the process the endpoint names, in a folder that is the person's own, mode 0700 and no link, and checks the socket there. That folder need not be the tool's own `<run dir>`: a script that cron, `su` or ssh started can have another `XDG_RUNTIME_DIR` than the browser. Only `instances` looks in the tool's `<run dir>`. The token is sent only when the system says the person's own user (on macOS and Linux, that process) is listening.
 
 The token is what stops a same-user process that can reach the socket but cannot read the data folder, such as a sandboxed app or one of Chromium's own renderers. It also ties a connection to this launch.
 
@@ -218,7 +218,7 @@ Asked by: crescent · started from Terminal (pid 4312)
 ```
 
 - The default button is **Not now**. Allow buttons take no input for the first 500 ms (`views::InputEventActivationProtector`, **F** `ui/views/input_event_activation_protector.h`), so a key already on its way cannot approve.
-- "This time" lasts for one connection (the `connection` id of the hello, so one CLI run), or for the chat when a chat asked, and never for the `cause`, which the client chooses and `log` shows, so another script could copy it. "Until I quit" lasts for this launch. "Always" is stored.
+- "This time" lasts for one connection (the `connection` id of the hello, so one CLI run), or for the chat when a chat asked, and never for the `cause`, which the client chooses and `log` shows, so another script could copy it. "Until I quit" lasts for this launch. "Always" is stored. How long "this time" lasts is not settled (open question 18).
 - One prompt at a time, at most three waiting; the rest get `grant_required` with `prompt: "blocked"`. After **Not now**, the same grant is not asked again for ten minutes of this launch; Settings shows it under "Asked and refused" with an Allow button.
 - The prompt has no verb, is not a web page, and is not in any tab a page session can attach to. It is not reachable through the socket.
 
@@ -372,7 +372,7 @@ Facts about agent-browser's syntax come from its README and commands page, read 
 **Differences a script may notice,** all stricter:
 
 - `open` navigates the session's active tab, as in agent-browser. With no tab yet, it opens one as `t1`. It never takes over a tab the person has open.
-- `close` ends the session and detaches. It closes the tabs the session opened only with `--tabs`. That and `tab close` of such a tab need only `open`; `tab close` of an adopted tab needs `tabs.close`.
+- `close` ends the session and detaches. It closes the tabs the session opened only with `--tabs`. That and `tab close` of such a tab need only `open`; `tab close` of an adopted tab needs `tabs.close`. The verb table holds `tabs.close` for `tab close`; the session code lowers it to `open` for a tab the session opened.
 - Refs stop working after any change of the main document, back and forward included (`unknown_ref`, and `refsValid: false`). agent-browser keeps them when Chrome restores a cached document.
 - Cross-site frames are shown as one line, not entered.
 
@@ -424,7 +424,7 @@ It could read whatever you can see on github.com while you are signed in.
 | --- | --- |
 | The tab's row in the sidebar | a small script mark, in the place the audio mark uses |
 | The page | a thin accent border while a session is attached (Chromium has the same idea for its own actor, `chrome/browser/actor/ui/actor_border_view_controller.h`, **F**, which Crescent does not use) |
-| The page bar | "A script is using this tab · **Stop**". Stop detaches the session from the tab and ends its "this time" grant for the site |
+| The page bar | "A script is using this tab · **Stop**". Stop detaches the session from the tab and ends its "this time" grant for the site. That grant outlasts one call only if "this time" does (open question 18) |
 | The sidebar footer | "1 script connected" while any client has a session; its menu has **Stop all scripts**, which closes every connection and session |
 | Settings › Advanced › Scripts | the activity list |
 
@@ -557,7 +557,7 @@ Rules for all of them, from `docs/plans/customization-v0.2.md`: the reviewer com
 | --- | --- |
 | Any program of the person's can connect | By design. Reads of browsing, closes, moves and pages need a click; the three secrets are closed whatever is granted; the log shows everything |
 | A program with macOS Accessibility rights could click the prompt | Outside what a browser can stop. The prompt's default is Not now, with a delay; the manual says who can do this |
-| Prompt fatigue | Three scopes, one prompt at a time, a ten-minute rest after a refusal |
+| Prompt fatigue | Three scopes, one prompt at a time, a ten-minute rest after a refusal. While "this time" lasts for one connection, each page verb asks again (open question 18) |
 | A click by a script counts as the person's gesture for the page (pop-ups, fullscreen, clipboard, autofill) | Autofill is off in controlled tabs; pop-ups open as session tabs; the rest is noted in the manual |
 | A page can sometimes tell it is being driven | No `Runtime.enable`, isolated world for reads; not claimed to be invisible |
 | agent-browser changes its syntax or output | Fixtures name the version they were recorded from; a refresh script re-records and shows the diff |
@@ -861,6 +861,7 @@ Step 8's other parts (look tools, crash to agent, history, undo, sharing) are no
 | 15 | Does attaching a tab to a prompt give that chat read-only use of the tab's site without a second prompt? | Yes. The person did it by hand in the browser's own UI, for that tab |
 | 16 | A default key for the agents panel? | None for now; left-hand keys are scarce, and Cmd+T already reaches it |
 | 17 | AppleScript (SCOPE-12) | After step 4, as a second front end on the same dispatcher. Not in v0.2.0 unless asked |
+| 18 | What does "Allow this time" last for? Each page verb is its own `crescent` call, so this must be answered before PR 4.3. (a) The connection: the strictest, but one prompt for every call, so `open`, "Allow this time", `snapshot` asks again. (b) The caller's terminal session, which the browser takes from the peer (`getsid` of the peer's pid from `SO_PEERCRED` or `LOCAL_PEERPID`), so the client cannot choose it: but every script in that session shares the grant, and a harness that gives each command its own session asks every time. (c) The browser's page session, for page verbs: one prompt for a run of page verbs, but the client names the session (`--session`, `default` unless given), so another script that uses the name gets the grant until the session ends, and verbs outside pages still need another rule. (d) The connection, with the button renamed "Allow once": nothing is promised that is not kept, and the prompt on every call stays | (c) for page grants, (a) for the others |
 
 # Not verified
 

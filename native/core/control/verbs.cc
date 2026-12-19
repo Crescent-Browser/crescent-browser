@@ -73,7 +73,9 @@ std::vector<std::string_view> VerbOps(const Verb& verb) {
   return ops;
 }
 
-std::string_view CapabilityToCloseSessionTab(bool opened_by_session) { return opened_by_session ? "open" : "tabs.close"; }
+std::string_view CapabilityToCloseSessionTab(bool opened_by_session) {
+  return opened_by_session ? std::string_view("open") : FindVerb("tab.close")->capability;
+}
 
 std::optional<Error> CheckArgs(std::string_view name, const Json& args) {
   const Verb* verb = FindVerb(name);

@@ -215,7 +215,7 @@ Browser FindBrowser(const std::optional<std::string>& user_data_dir, const Envir
                                        "This crescent is not inside the Crescent app, so it has no data folder of its own: give --user-data-dir <folder> or set CRESCENT_USER_DATA_DIR.");
     return browser;
   }
-  const control::EndpointResult result = control::ReadEndpoint(target.endpoint_path, static_cast<unsigned long>(geteuid()), RunDirFor(env));
+  const control::EndpointResult result = control::ReadEndpoint(target.endpoint_path, static_cast<unsigned long>(geteuid()));
   switch (result.outcome) {
     case control::EndpointOutcome::kFound:
       browser.endpoint = result.endpoint;

@@ -3274,7 +3274,8 @@ void ControlStatus() {
     FakeBrowser browser(launch.socket, Answering({kStatusReply}));
     CheckCode(RunControl(root.path, {"status"}, {{"CRESCENT_USER_DATA_DIR", data}}, {10000, 30000}, std::string(), told(true, me, launch.pid)).code, 0, "the person's own");
   }
-  // An endpoint that names a socket elsewhere is not connected to.
+  // A browser whose run folder is not this environment's, as for a script that cron or ssh started without the browser's XDG_RUNTIME_DIR: its endpoint is
+  // followed to a folder of the person's own, and to no other kind.
   {
     const std::string other = root.path + "/elsewhere";
     PrivateFolder(other);
@@ -3283,9 +3284,17 @@ void ControlStatus() {
     FakeBrowser browser(moved.socket, Answering({kStatusReply}));
     Private(data + "/Crescent Control/endpoint.json", EndpointText(moved));
     Result away = RunControl(root.path, json);
-    CheckCode(away.code, 3, "a socket outside the run folder");
-    CheckHas(away.out, R"("code":"connect_failed")", "is refused");
-    Check(browser.Stop().empty(), "and nothing was sent");
+    CheckCode(away.code, 0, "a socket in another private folder: " + away.out);
+    Check(browser.Served(1), "it was connected to");
+    chmod(other.c_str(), 0755);
+    Result open_folder = RunControl(root.path, json);
+    CheckCode(open_folder.code, 3, "a socket in a folder others can use");
+    CheckHas(open_folder.out, R"("code":"connect_failed")", "is refused");
+    CheckHas(open_folder.out, "its mode is 0755, not 0700", "says what is wrong");
+    CheckHas(open_folder.out, "open it again", "and what to do");
+    CheckNo(open_folder.out, "XDG_RUNTIME_DIR", "and nothing that was not looked at");
+    Check(browser.Stop().size() == 2, "only the first call sent its hello and request");
+    chmod(other.c_str(), 0700);
     Private(data + "/Crescent Control/endpoint.json", EndpointText(launch));
   }
 
@@ -3298,6 +3307,8 @@ void ControlStatus() {
   CheckCode(says_newer.code, 5, "a browser that says it speaks only newer versions");
   Result higher = answered(kStatusReply, R"({"v":1,"ok":true,"data":{"connection":"c","browser":"9","protocol":{"min":1,"max":7},"profiles":[]}})");
   CheckCode(higher.code, 0, "a browser that speaks more: " + higher.out);
+  Result unnumbered = answered(kStatusReply, R"({"v":1,"ok":true,"data":{"browser":"9","protocol":{"min":1,"max":1},"profiles":[]}})");
+  CheckCode(unnumbered.code, 0, "a hello answered without a connection id, which the tool does not use: " + unnumbered.out);
   {
     Private(data + "/Crescent Control/endpoint.json", EndpointText(launch, kToken, {2, 3}));
     FakeBrowser browser(launch.socket, Answering({kStatusReply}));

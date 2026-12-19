@@ -40,11 +40,11 @@ Give it a class in `command_classes.cc`. The test fails while an id of `command_
 
 `GrantTable` is only the shape of what the browser will store sealed. Only the `user` actor changes it. It holds "always" grants alone. A per-site grant cannot be held "always", so a table that has one is refused whole.
 
-Closing a tab of a page session needs `open` for a tab the session opened and `tabs.close` for one the person had open (`CapabilityToCloseSessionTab`).
+The verb table holds `tabs.close` for `tab close`, so a check of the row alone asks. The session code lowers it to `open`, for a tab the session itself opened and no other (`CapabilityToCloseSessionTab`).
 
 ## Finding the browser
 
-A folder is opened without following a link, checked on that descriptor, and its files are opened from it. A socket cannot be opened that way, so the caller asks the system who is on the other end of the connection (`PeerOf`, `PeerAccepted`) before it sends the token. The endpoint's socket must be exactly `<run folder>/<its pid>.sock`.
+A folder is opened without following a link, checked on that descriptor, and its files are opened from it. A socket cannot be opened that way, so the caller asks the system who is on the other end of the connection (`PeerOf`, `PeerAccepted`) before it sends the token. The endpoint's socket must be called `<its pid>.sock`, in a folder that passes the private-folder check, and pass the socket check there. It need not be the caller's run folder, which only `ListInstances` looks in. The peer's process is compared on macOS (`LOCAL_PEERPID`) and Linux (`SO_PEERCRED`).
 
 ## Tests
 

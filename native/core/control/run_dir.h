@@ -56,12 +56,12 @@ Safety ReadPrivateFile(const crescent::fs::Folder& folder, const std::string& na
 
 // ---- Who is on the other end ----
 
-// The process at the other end of a connected Unix socket, as the system reports it. `pid` is 0 where the system gives none (macOS).
+// The process at the other end of a connected Unix socket, as the system reports it. `pid` is 0 where the system gives none.
 struct Peer {
   unsigned long uid = 0;
   long pid = 0;
 };
-// getpeereid on macOS, SO_PEERCRED on Linux; nullopt when the system will not say.
+// getpeereid and LOCAL_PEERPID on macOS, SO_PEERCRED on Linux, getpeereid alone elsewhere; nullopt when the system will not say who the user is.
 std::optional<Peer> PeerOf(int fd);
 // Whether the token may be sent there: the peer is known, is `uid`'s, and, where its pid is known, is the process the endpoint names (when it names one).
 bool PeerAccepted(const std::optional<Peer>& peer, unsigned long uid, long endpoint_pid, std::string* why);
@@ -154,8 +154,9 @@ struct EndpointResult {
   Endpoint endpoint;
   std::string why;
 };
-// Reads an endpoint file with every check: its folder, itself, the process it names and the socket, which must be exactly <run_dir>/<that pid>.sock. It does
-// not connect.
-EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid, const std::string& run_dir);
+// Reads an endpoint file with every check: its folder, itself, the process it names and the socket. The socket must be called <that pid>.sock, in a folder that
+// OpenPrivateFolder accepts (no "." or ".." in its path), and pass CheckSocket there. It need not be in this environment's run folder, which only
+// ListInstances looks in. It does not connect.
+EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid);
 
 }  // namespace crescent::control

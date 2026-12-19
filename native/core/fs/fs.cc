@@ -155,10 +155,6 @@ ReadOutcome ReadOwnRegularFile(const std::string& path, size_t max_bytes, std::s
   return ReadFile(path, max_bytes, out, error, /*own=*/true);
 }
 
-ReadOutcome ReadOwnRegularFile(const std::string& path, size_t max_bytes, std::string* out, int* error, Ownership* ownership) {
-  return ReadFile(path, max_bytes, out, error, /*own=*/true, ownership);
-}
-
 namespace {
 
 // A file opened for a comparison: regular, within the limit, its size known. Absent (ENOENT, ENOTDIR) is an error here, since the caller names two files it has seen.
@@ -311,21 +307,6 @@ PathKind KindOf(const std::string& path, int* error, unsigned long* hard_links) 
     return KindFromMode(info.st_mode);
   }
   // Not there is "absent"; a parent that cannot be searched, or any other error, is not: nothing says that the path is free.
-  if (IsAbsentErrno(why)) return PathKind::kAbsent;
-  SetError(error, why);
-  return PathKind::kInaccessible;
-}
-
-PathKind OwnershipOf(const std::string& path, Ownership* ownership, int* error) {
-  SetError(error, 0);
-  *ownership = Ownership();
-  struct stat info;
-  int why = Injected("lstat", path);
-  if (why == 0 && lstat(path.c_str(), &info) != 0) why = errno;
-  if (why == 0) {
-    *ownership = {static_cast<unsigned>(info.st_mode & 07777), static_cast<unsigned long>(info.st_uid), S_ISSOCK(info.st_mode)};
-    return KindFromMode(info.st_mode);
-  }
   if (IsAbsentErrno(why)) return PathKind::kAbsent;
   SetError(error, why);
   return PathKind::kInaccessible;

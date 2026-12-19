@@ -75,17 +75,13 @@ int WriteNewFile(const std::string& path, unsigned mode, const std::string& text
 // kInaccessible is the error answer: something stopped the path from being looked at (a parent folder that cannot be searched, say); the errno is in *error.
 // It is not "absent".
 enum class PathKind { kAbsent, kFile, kFolder, kLink, kOther, kInaccessible };
-// Who owns what is at a path, its permission bits (07777), and whether it is a socket (PathKind has no kind of its own for one: it is kOther).
+// Who owns a folder or an entry of one, its permission bits (07777), and whether it is a socket (PathKind has no kind of its own for one: it is kOther). It is
+// asked of an open folder (below), never of a path, so that what was checked is what is used.
 struct Ownership {
   unsigned mode = 0;
   unsigned long owner = 0;
   bool socket = false;
 };
-// KindOf (lstat: a link at the end is not followed) with the owner and the bits, which are filled only when the path could be looked at.
-PathKind OwnershipOf(const std::string& path, Ownership* ownership, int* error = nullptr);
-// ReadOwnRegularFile that also says who owns the file and its bits, taken with fstat from the descriptor that was read, so they are of those very bytes. For a
-// file whose content is only to be believed when nobody else could have written or read it. The caller decides; the text is returned either way.
-ReadOutcome ReadOwnRegularFile(const std::string& path, size_t max_bytes, std::string* out, int* error, Ownership* ownership);
 // Without following a link at the end (lstat). *hard_links (when given) is the number of names the file has (st_nlink), 0 when the answer is not kFile or
 // another kind that was looked at.
 PathKind KindOf(const std::string& path, int* error = nullptr, unsigned long* hard_links = nullptr);
@@ -144,9 +140,11 @@ class Folder {
   bool ok() const { return fd_ >= 0; }
   // Who owns this folder and its bits, taken with fstat from the open descriptor: of the very folder the other calls look in. False, with the errno in *error.
   bool Own(Ownership* ownership, int* error = nullptr) const;
-  // Kind with the owner and the bits of the entry, as fs::OwnershipOf gives them for a path.
+  // Kind (below) with the owner and the bits of the entry, which are filled only when it could be looked at.
   PathKind OwnershipOfEntry(const std::string& name, Ownership* ownership, int* error = nullptr) const;
-  // fs::ReadOwnRegularFile of an entry, opened from this folder's descriptor (openat), so the file is in the folder that was looked at.
+  // fs::ReadOwnRegularFile of an entry, opened from this folder's descriptor (openat), so the file is in the folder that was looked at. It also says who owns
+  // the file and its bits, taken with fstat from the descriptor that was read, so they are of those very bytes. For a file whose content is only to be believed
+  // when nobody else could have written or read it. The caller decides; the text is returned either way.
   ReadOutcome ReadOwnFile(const std::string& name, size_t max_bytes, std::string* out, int* error, Ownership* ownership) const;
   // What the entry is, not following a link (like lstat); kInaccessible, with the errno in *error, when that could not be told.
   PathKind Kind(const std::string& name, int* error = nullptr) const;

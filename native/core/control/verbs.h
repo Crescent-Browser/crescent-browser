@@ -46,8 +46,8 @@ const Verb* FindVerb(std::string_view name);
 // The ops of a verb, one by one.
 std::vector<std::string_view> VerbOps(const Verb& verb);
 
-// What closing a tab of a page session needs (`close --tabs`, `tab close`): "open", the table's own, for a tab the session opened, and "tabs.close" for one
-// the person had open, which a session gets by `tab adopt`. Closing anything the person had open needs "tabs.close".
+// What `tab close` needs for one tab. The verb's row holds the strict value, "tabs.close". This is the only place that lowers it, to "open", and only for a tab
+// the session itself opened; one the person had open, which a session gets by `tab adopt`, keeps the row's value. Session code passes true for nothing else.
 std::string_view CapabilityToCloseSessionTab(bool opened_by_session);
 
 // nullopt when `args` (an object, or null for none) is good for the verb; else unknown_verb or bad_args with a sentence. An unknown key is bad_args, never ignored.

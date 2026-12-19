@@ -14,16 +14,20 @@ PR 4.1 of [the plan](plans/v0.2/cli-and-agents.md). There is no browser code yet
 
 **Checked in Chromium (the first round's code).** `control_core`, `cli_core`, `crescent_cli`, `sync_core_smokes` (53 suites) and `chrome` compile in the strict build, and the smokes that link the sync core pass. In the packaged development app, `crescent status` says not running for `…/Library/Application Support/Crescent Dev` and exits 3, as text and as JSON, and `instances --json` lists nothing.
 
-**Not verified.** The review's changes below have not been built in Chromium. Nothing was run on Linux, where `SO_PEERCRED` and the process-id comparison are compiled but untested.
+**Not verified.** The first round of review changes compiles in the strict build, `chrome` included; the 53 sync suites and the smokes that link the sync core pass; the packaged development app says `not_running` and `instances` lists nothing. The changes made after the second review have not been built in Chromium. Nothing was run on Linux: the `SO_PEERCRED` branch is compiled and tested only in CI, and the branch for other systems is not compiled anywhere.
+
+**Test folders.** A Unix socket's path has to stay under 104 bytes. When `TMPDIR` is longer than 60 characters, the control and tool tests make their socket folders under `/tmp` instead. They remove them when they end.
 
 **Changes after review.**
 - "Allow this time" belongs to a connection, not to `cause`: the client chooses `cause` and the script log shows it, so another script could copy it. The reply to the hello carries `connection`; the tool reads it and never prints it. A wrapper that groups runs with `CRESCENT_CAUSE` still groups log lines, but each run is asked about again.
 - A connection that closes after the whole request was sent is `connection_lost` (exit 1), not `connect_failed` (exit 3): a script that retries on 3 would have run a write twice.
 - The request's `id` is checked before `ok`, so another request's refusal is not taken either.
-- The tool opens each private folder, checks it on that descriptor and opens the files from it. The endpoint's socket must be `<run folder>/<pid>.sock`, and the token is sent only when the peer is the person's own user (on Linux, the endpoint's process).
+- The tool opens each private folder, checks it on that descriptor and opens the files from it. The token is sent only when the peer is the person's own user and, on macOS and Linux, the endpoint's process.
+- The endpoint's socket must be called `<pid>.sock`, in a folder that is the person's own, mode 0700 and no link, and be a socket no one else can use. It need not be in the tool's run folder: cron, `su` or ssh can give a script another `XDG_RUNTIME_DIR` than the browser has, and such a script was refused even with `--user-data-dir`. `instances` still looks only in its own run folder.
 - The stored grant table is refused whole when it holds a per-site grant.
 - `downloads.open` is `ask`. `command_not_runnable` and `eval_not_allowed` end with 4.
-- `tab close` needs `open` for a tab the session opened; closing a tab the person had open needs `tabs.close` (`CapabilityToCloseSessionTab`).
+- The verb table holds `tabs.close` for `tab close`. The session code lowers it to `open` only for a tab the session opened (`CapabilityToCloseSessionTab`), so a dispatcher that checks the table's row alone asks.
+- The tool reads a reply to the hello without `connection`, which it does not use. The browser still sends it.
 - An app that names the release's folder without being `com.crescentbrowser.macos` is not used (`not_running`).
 - The deadline holds while progress lines keep arriving; before, they could keep the tool waiting for ever.
 
@@ -32,7 +36,10 @@ PR 4.1 of [the plan](plans/v0.2/cli-and-agents.md). There is no browser code yet
 - The reply to the hello must carry `connection`: a random id of at most 128 bytes, one per connection, never logged. Key "this time" on the listener's own record of the socket, never on anything a request says.
 - Every reply to a request carries its `id`, a refusal too.
 - Do not act on a line that has no newline: a client that could not send all of its request reports `connect_failed`, and a script may run it again.
-- `endpoint.json` must name exactly `RunDirPath(…)/<pid>.sock`, built from the same `confstr` text the tool uses (not the resolved `/private/var` path), and `<pid>` must be the process that calls `listen()`.
+- `endpoint.json` must name `<pid>.sock`, where `<pid>` is the process that calls `listen()`, by a full path with no `.` or `..` part whose folder is the person's own, mode 0700 and no link (links higher up are followed). Make it in `RunDirPath(…)`, built from the same `confstr` text the tool uses, so that `instances` finds it.
+
+**For PR 4.3 (grants and prompts).**
+- Ask the owner what "Allow this time" lasts for before building it (open question 18 of [the plan](plans/v0.2/cli-and-agents.md#open-questions-for-the-owner)). The code ties it to the connection, the strictest choice, which means one prompt for every `crescent` call.
 
 **Choices the design left open.**
 - A per-site capability is named by scheme and host (and port when not the usual one), not by registrable domain (design section 4.3).

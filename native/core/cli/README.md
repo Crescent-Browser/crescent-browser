@@ -16,7 +16,7 @@ The shipped defaults are found from the program's own real path: `<exe>/../Resou
 
 ## The running browser
 
-`crescent status [--json] [--user-data-dir <folder>] [--profile <name>]` says hello and sends the `status` verb. `crescent instances [--json]` lists the live `<pid>.json` files of the run folder. It reads no token and sends nothing. Neither starts a browser. No browser listens yet: the listener comes with the browser's half of the channel, so `status` reports `not_running` until then.
+`crescent status [--json] [--user-data-dir <folder>] [--profile <name>]` says hello and sends the `status` verb. `crescent instances [--json]` lists the live `<pid>.json` files of this environment's run folder. `status` follows the endpoint file to the browser's socket, whichever private folder it is in. It reads no token and sends nothing. Neither starts a browser. No browser listens yet: the listener comes with the browser's half of the channel, so `status` reports `not_running` until then.
 
 The browser is chosen by `--user-data-dir`, then `CRESCENT_USER_DATA_DIR`, then `CRESCENT_CONTROL_ENDPOINT`, then the data folder of the app the tool is in. That last one is `~/Library/Application Support/<CrProductDirName>`, read from the app's `Contents/Info.plist` (XML or binary) after the program's links are resolved. It is not taken from the bundle id, because QA copies share one bundle id and have their own folders. The bundle id only guards one case: an app that names the release's folder, `Crescent`, without being `com.crescentbrowser.macos` is not used (`not_running`, with the reason). A tool that is in no app (every Linux build) has no default folder.
 

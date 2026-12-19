@@ -33,7 +33,7 @@ BundleNames NamesOfBundle(const Environment& env);
 // <app>/Contents/MacOS/crescent for a browser's executable inside an app, else empty.
 std::string ToolBesideExecutable(const std::string& executable);
 
-// The run folder of this environment.
+// The run folder of this environment: where `instances` looks. A browser named by its data folder or endpoint file is found wherever its endpoint says.
 std::string RunDirFor(const Environment& env);
 
 struct Browser {

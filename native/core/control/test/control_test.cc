@@ -213,8 +213,10 @@ void BadInputs() {
     return Object({{"connection", std::move(connection)}, {"browser", "1"}, {"protocol", Object({{"min", 1}, {"max", 1}})}, {"profiles", List({})}});
   };
   Check(static_cast<bool>(ParseHelloData(hello_data("c"))) && static_cast<bool>(ParseHelloData(hello_data(std::string(128, 'c')))), "a connection id");
-  Check(!ParseHelloData(Object({{"browser", "1"}, {"protocol", Object({{"min", 1}, {"max", 1}})}, {"profiles", List({})}})), "no connection id");
-  Check(!ParseHelloData(hello_data("")) && !ParseHelloData(hello_data(std::string(129, 'c'))) && !ParseHelloData(hello_data(7)), "not a connection id");
+  const Parsed<HelloData> without = ParseHelloData(Object({{"browser", "1"}, {"protocol", Object({{"min", 1}, {"max", 1}})}, {"profiles", List({})}}));
+  Check(without && without.value->connection.empty(), "a client reads a reply without a connection id");
+  Check(!ParseHelloData(hello_data("")) && !ParseHelloData(hello_data(std::string(129, 'c'))) && !ParseHelloData(hello_data(7)) && !ParseHelloData(hello_data(Json())),
+        "one that is there has its shape and its limits");
 
   // The limits, to the byte.
   const std::string head = R"({"v":1,"id":"1","verb":"fill","args":{"text":")";
@@ -352,6 +354,7 @@ void VerbTable(const std::string& lock_path) {
       {"folders.new", "pins.add"},   {"folders.move", "organize"}, {"snapshot", "page.read"},     {"get.value", "page.read"},      {"is.checked", "page.read"},
       {"wait", "page.read"},         {"screenshot", "page.read"}, {"click", "page.act"},          {"fill", "page.act"},            {"type", "page.act"},
       {"press", "page.act"},         {"open", "open"},            {"tab.new", "open"},            {"eval", "page.isolated"},
+      {"close", "open"},             {"tab.close", "tabs.close"},
   };
   for (const auto& [name, capability] : capabilities) {
     const Verb* verb = FindVerb(name);
@@ -508,10 +511,13 @@ void Grants() {
 
 void Classes(const std::string& lock_path) {
   g_section = "closing";
-  Check(FindVerb("close")->capability == "open" && FindVerb("tab.close")->capability == "open", "closing the session's own tabs needs open");
+  Check(FindVerb("close")->capability == "open", "`close --tabs` closes only the session's own tabs");
   Check(FindVerb("tabs.close")->capability == "tabs.close" && FindVerb("tabs.archive")->capability == "tabs.close", "closing by id needs tabs.close");
-  Check(CapabilityToCloseSessionTab(true) == "open", "a tab the session opened");
-  Check(CapabilityToCloseSessionTab(false) == "tabs.close", "a tab the person had open");
+  // A dispatcher that checks the row, as for every other verb, asks: the row is the strict value.
+  const CapabilityInfo* by_row = FindCapability(FindVerb("tab.close")->capability);
+  Check(FindVerb("tab.close")->capability == "tabs.close" && by_row && by_row->fallback == CapabilityDefault::kPrompt, "`tab close` is asked for by its row");
+  Check(CapabilityToCloseSessionTab(true) == "open", "lowered for a tab the session opened");
+  Check(CapabilityToCloseSessionTab(false) == "tabs.close", "not for one the person had open");
   g_section = "command classes";
   Check(ClassOf("downloads.open") == CommandClass::kAsk && ClassOf("history.open") == CommandClass::kNever, "what was fetched from where is asked for");
   Check(CapabilityForCommand("downloads.open") == "commands.all", "and needs commands.all");
@@ -670,6 +676,8 @@ int Listen(const std::string& path) {
   return fd;
 }
 
+ssize_t ReadByte(int fd, char* byte) { return ::read(fd, byte, 1); }
+
 // The id of a process that has ended.
 long DeadPid() {
   const pid_t child = fork();
@@ -773,13 +781,13 @@ void EndpointFiles() {
     Check(!ParseEndpoint(bad, &why), "not an endpoint: " + bad);
   }
 
-  const auto read = [&path, &run, me] { return ReadEndpoint(path, me, run); };
+  const auto read = [&path, me] { return ReadEndpoint(path, me); };
   Check(read().outcome == EndpointOutcome::kNotRunning, "no file: not running");
-  Check(ReadEndpoint(root.path + "/nothing/Crescent Control/endpoint.json", me, run).outcome == EndpointOutcome::kNotRunning, "no folder: not running");
+  Check(ReadEndpoint(root.path + "/nothing/Crescent Control/endpoint.json", me).outcome == EndpointOutcome::kNotRunning, "no folder: not running");
   Write(path, SerializeEndpoint(endpoint));
   EndpointResult found = read();
   Check(found.outcome == EndpointOutcome::kFound && found.endpoint.token == endpoint.token, "a live endpoint: " + found.why);
-  Check(ReadEndpoint(path, me + 1, run).outcome == EndpointOutcome::kRefused, "another owner");
+  Check(ReadEndpoint(path, me + 1).outcome == EndpointOutcome::kRefused, "another owner");
   chmod(path.c_str(), 0644);
   Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "0600"), "a file others can read");
   chmod(path.c_str(), 0600);
@@ -806,20 +814,69 @@ void EndpointFiles() {
   chmod(run.c_str(), 0755);
   Check(read().outcome == EndpointOutcome::kRefused, "a socket in a folder others can use");
   chmod(run.c_str(), 0700);
-  // The socket is the one a browser of that process has in the run folder, and nothing else is looked at.
+  // The socket need not be in this environment's run folder: one under its process's name in another folder of the person's own is taken.
+  const std::string name = std::to_string(getpid()) + ".sock";
   const std::string other_folder = root.path + "/other";
   MakeFolder(other_folder);
-  const std::string other_socket = other_folder + "/" + std::to_string(getpid()) + ".sock";
+  const std::string other_socket = other_folder + "/" + name;
   const int other_listener = Listen(other_socket);
-  for (const std::string& socket : {other_socket, run + "/else.sock", run + "/" + std::to_string(getpid() + 1) + ".sock", run + "/./" + std::to_string(getpid()) + ".sock"}) {
+  Check(other_listener >= 0, "listening at " + other_socket);
+  const auto naming = [&](const std::string& socket) {
     Endpoint elsewhere = endpoint;
     elsewhere.socket = socket;
     Write(path, SerializeEndpoint(elsewhere));
-    Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "not in the run folder"), "not the run folder's socket: " + socket);
+    return read();
+  };
+  const auto refused = [&naming](const std::string& socket, const std::string& because) {
+    const EndpointResult result = naming(socket);
+    Check(result.outcome == EndpointOutcome::kRefused && Has(result.why, because), "refused (" + because + "): " + socket + ": " + result.why);
+  };
+  found = naming(other_socket);
+  Check(found.outcome == EndpointOutcome::kFound && found.endpoint.socket == other_socket, "a socket in another private folder: " + found.why);
+  Check(naming(root.path + "/gone/" + name).outcome == EndpointOutcome::kNotRunning, "no socket folder: not running");
+  // Only the process's own name.
+  for (const std::string& socket : {run + "/else.sock", run + "/" + std::to_string(getpid() + 1) + ".sock", other_folder + "/" + std::to_string(getpid()),
+                                    other_folder + "/x" + name}) {
+    refused(socket, "its name is not " + name);
+  }
+  // Only a folder that is no link, of mode 0700 and the person's own.
+  Check(symlink(other_folder.c_str(), (root.path + "/other-link").c_str()) == 0, "linked");
+  refused(root.path + "/other-link/" + name, "it is a link");
+  for (const std::string& socket : {run + "/./" + name, root.path + "/other-link/./" + name, other_folder + "/../run/" + name}) {
+    refused(socket, "part");
+  }
+  chmod(other_folder.c_str(), 0750);
+  refused(other_socket, "its mode is 0750, not 0700");
+  chmod(other_folder.c_str(), 0700);
+  if (me != 0) refused("/usr/" + name, "another user");  // root's folder; as root there is no folder of another's to name
+  // And the socket in it has to pass, whatever the run folder's one is like.
+  chmod(other_socket.c_str(), 0666);
+  refused(other_socket, "lets others connect");
+  chmod(other_socket.c_str(), 0600);
+  // The socket is looked at in the folder that was checked: one swapped into its place after the check changes nothing.
+  {
+    const std::string decoy = root.path + "/decoy";
+    MakeFolder(decoy);
+    Write(decoy + "/" + name, "not a socket");
+    bool swapped = false;
+    const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string& at) {
+      if (op == "fstat" && at == other_folder && !swapped) {
+        swapped = rename(other_folder.c_str(), (other_folder + ".real").c_str()) == 0 && rename(decoy.c_str(), other_folder.c_str()) == 0;
+      }
+      return 0;
+    };
+    EndpointResult during;
+    {
+      const crescent::fs::ScopedFaults faults(&hook);
+      during = naming(other_socket);
+    }
+    Check(swapped, "the socket's folder was swapped after it was opened");
+    Check(during.outcome == EndpointOutcome::kFound, "the checked folder's socket was looked at: " + during.why);
+    rename(other_folder.c_str(), decoy.c_str());
+    rename((other_folder + ".real").c_str(), other_folder.c_str());
   }
   close(other_listener);
   Write(path, SerializeEndpoint(endpoint));
-  Check(ReadEndpoint(path, me, other_folder + "/none").outcome == EndpointOutcome::kRefused, "a socket outside this environment's run folder");
   rename(socket_path.c_str(), (socket_path + ".away").c_str());
   Check(read().outcome == EndpointOutcome::kNotRunning, "no socket: not running");
   Write(socket_path, "x");
@@ -867,7 +924,7 @@ void EndpointFiles() {
     const int fd = ConnectUnix(socket_path, &error);
     const std::optional<Peer> peer = PeerOf(fd);
     Check(fd >= 0 && peer && peer->uid == me, "the peer of a socket of one's own");
-#if defined(__linux__)
+#if defined(__APPLE__) || defined(__linux__)
     Check(peer && peer->pid == getpid(), "and its process");
 #else
     Check(peer && peer->pid == 0, "no process id here");
@@ -876,6 +933,38 @@ void EndpointFiles() {
     if (fd >= 0) close(fd);
     Check(!PeerOf(-1), "no answer for what is not a socket");
   }
+#if defined(__APPLE__) || defined(__linux__)
+  // The process is the one that listens, not the one that asks: another process listens here until the pipe to it closes.
+  {
+    const std::string theirs = root.path + "/child.sock";
+    int ready[2] = {-1, -1};
+    int done[2] = {-1, -1};
+    Check(pipe(ready) == 0 && pipe(done) == 0, "pipes");
+    const pid_t child = fork();
+    if (child == 0) {
+      close(done[1]);
+      const char said = Listen(theirs) >= 0 ? 'y' : 'n';
+      char byte = 0;
+      if (write(ready[1], &said, 1) == 1) static_cast<void>(ReadByte(done[0], &byte));
+      _exit(0);
+    }
+    char said = 0;
+    Check(child > 0 && ReadByte(ready[0], &said) == 1 && said == 'y', "another process listens");
+    int error = 0;
+    const int fd = ConnectUnix(theirs, &error);
+    const std::optional<Peer> peer = PeerOf(fd);
+    Check(fd >= 0 && peer && peer->pid == child, "the listening process");
+    Check(PeerAccepted(peer, me, child, &why), "is the one an endpoint of its own names: " + why);
+    Check(!PeerAccepted(peer, me, getpid(), &why) && Has(why, "another process"), "and not the one another process's endpoint names");
+    if (fd >= 0) close(fd);
+    close(done[1]);
+    int status = 0;
+    waitpid(child, &status, 0);
+    close(done[0]);
+    close(ready[0]);
+    close(ready[1]);
+  }
+#endif
   Check(!PeerAccepted(std::nullopt, me, 7, &why) && Has(why, "does not say"), "an unknown peer");
   Check(!PeerAccepted(Peer{me + 1, 7}, me, 7, &why) && Has(why, "another user"), "another user's program");
   Check(!PeerAccepted(Peer{me + 1, 0}, me, 7, &why), "another user's, without a process id");
