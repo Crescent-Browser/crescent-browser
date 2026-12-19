@@ -357,7 +357,10 @@ inline bool QueuedReportDiesWithRemoteUnpin(bool for_the_pin, bool says_pinned, 
   return for_the_pin && says_pinned && !only_rows;
 }
 
-// How a window that has just been made comes by the Profile's pins (FillNewWindowPins). Three kinds of new window:
+// How a window that has just been made comes by the Profile's pins (FillNewWindowPins). Four kinds of new window:
+//  - one macOS brought back with its Today tabs because the person asked for a window when there was none (NoteReopenedWindows): it
+//    carries a session restore's marks, and some menu commands leave no request; it is filled all the same, and takes a request that
+//    was left, so no later window does. It holds the person's own pages, so it is never watched;
 //  - one the person asked for (⌘N and the like: RequestWindowPins): it gets the pins when it has none of its own;
 //  - one made by dragging a tab out of a window: it gets them too, without anyone asking, once the drag is over (a drag that ends in
 //    another window's tab strip closes the new window, and it must not have been given pins meanwhile). The dragged tabs are its own,
@@ -373,6 +376,7 @@ struct NewWindowFacts {
   bool tabs_held = true;        // it holds a tab (the dragged ones), not an empty window about to close
   bool requested = false;       // the person asked for a window of the Profile a moment ago, and nothing has taken the request
   bool own_pins = false;        // it holds pins already (not counting a dragged window's)
+  bool reopening = false;       // brought back by the restore that answers the person asking for a window (NoteReopenedWindows)
 };
 enum class NewWindowFill {
   kNone,
@@ -386,6 +390,8 @@ struct NewWindowFillPlan {
 };
 inline NewWindowFillPlan PlanNewWindowFill(const NewWindowFacts& facts) {
   if (facts.private_window || !facts.spaces) return {};
+  // Pins it holds already (a restore of the whole session) are not added twice (FillAddsPin).
+  if (facts.reopening) return {NewWindowFill::kFill, facts.requested, false};
   // A window made by a drag says it was a drag even when it carries a restore's marks: Chromium clones the source window's creation
   // parameters (a restored window's too) and then sets the drag's, so `restoring` is no sign that this one was restored.
   if (facts.dragged_out) {
@@ -528,6 +534,23 @@ inline int TemplateWindow(const std::vector<int>& pin_counts) {
     }
   }
   return best;
+}
+
+// Where the Today tabs of a window the person closes go (KeepTodayTabsOfClosingWindow). `windows` are the Profile's other windows, most
+// recently used first: the first that is shown, else the first that a Profile switch hid; never one that is closing. -1 with none: the
+// tabs stay in their window and come back with the next one.
+struct TodayTargetFacts {
+  bool closing = false;
+  bool hidden = false;  // by a Profile switch (IsHiddenByHandOff)
+};
+inline int TodayTabsTarget(const std::vector<TodayTargetFacts>& windows) {
+  int hidden = -1;
+  for (size_t i = 0; i < windows.size(); ++i) {
+    if (windows[i].closing) continue;
+    if (!windows[i].hidden) return static_cast<int>(i);
+    if (hidden < 0) hidden = static_cast<int>(i);
+  }
+  return hidden;
 }
 
 }  // namespace crescent
