@@ -2,14 +2,15 @@
 
 How a program on the same computer talks to a running Crescent. The design is Part A of [docs/plans/v0.2/cli-and-agents.md](../../../docs/plans/v0.2/cli-and-agents.md). This folder is C++20 with POSIX calls and no Chromium: the `crescent` tool uses it now and the browser will use the same code. CMake builds it on macOS and Linux (`crescent_control_core`), and `chromium/crescent/BUILD.gn` builds it as `control_core`. Windows is left out.
 
-The browser's half is in `chromium/crescent/control_*`: the service, the listener, one connection, the dispatcher and the smoke (`control_smoke`). The rules it follows that need no Chromium are in `server.h` and `server_files.h` here. The grants' rules are in `grants.h`; the browser keeps them in `control_grants.*` and asks with `control_prompt.*` (smoked in `control_smoke`). Most verbs' handlers are not written yet.
+The browser's half is in `chromium/crescent/control_*`: the service, the listener, one connection, the dispatcher and the smoke (`control_smoke`). The rules it follows that need no Chromium are in `server.h` and `server_files.h` here. The grants' rules are in `grants.h`; the browser keeps them in `control_grants.*` (smoked in `control_smoke`) and asks with `control_prompt.*`. Most verbs' handlers are not written yet.
 
 ## Files
 
 * `protocol.h`, `protocol.cc`: the wire format. One JSON object per line over a Unix socket: a hello with the launch's token, then requests, replies and progress lines. Error codes, exit codes, limits, versions.
 * `verbs_table.h`, `verbs.h`, `verbs.cc`: every verb, with its words on the command line, its arguments, its capability and the ops of the command layer it stands for. Most have no handler yet.
 * `verbs.lock`: the released verbs.
-* `grants.h`, `grants.cc`: the three lifetimes of a grant, the queue of prompts, the rest after "Not now", what Settings lists, and the words and buttons of the prompt.
+* `grants.h`, `grants.cc`: the three lifetimes of a grant, the queue of prompts, the rest after "Not now", what Settings lists, the words and buttons of the prompt, and when the half second of its guard runs.
+* `grants_file.h`, `grants_file.cc`: the sealed file of the "always" grants where the system keeps a key for Crescent (macOS): its format, and when a file is refused.
 * `capabilities.h`, `capabilities.cc`: what a script may ask for, the defaults, what is never allowed, sites, and the shape of the grant table.
 * `command_classes.h`, `command_classes.cc`: safe, ask or never for every command id.
 * `script_log.h`, `script_log.cc`: one line of the script log, redacted.
@@ -26,6 +27,7 @@ The browser's half is in `chromium/crescent/control_*`: the service, the listene
 * The token is compared in constant time (`TokenMatches`).
 * The reply to a hello carries `connection`, an id of that connection. "Allow this time" belongs to it, never to `cause`, which the client chooses and the script log shows. It is never logged and never printed.
 * Every reply to a request carries the request's `id`, a refusal too.
+* A client keeps its side of the connection open until it has the reply. One that ends its sending side while its request is held for the person is treated as gone: the connection closes and the question is taken away. So `nc -N`, which half-closes after its input, loses such a request.
 
 ## Adding a verb
 
@@ -41,7 +43,7 @@ Give it a class in `command_classes.cc`. The test fails while an id of `command_
 
 ## Grants
 
-`GrantTable` is only the shape of what the browser will store sealed. Only the `user` actor changes it. It holds "always" grants alone. A per-site grant cannot be held "always", so a table that has one is refused whole.
+`GrantTable` is only the shape of what the browser stores (`grants_file.h`; a plain file on Linux). Only the `user` actor changes it. It holds "always" grants alone. A per-site grant cannot be held "always", so a table that has one is refused whole.
 
 The verb table holds `tabs.close` for `tab close`, so a check of the row alone asks. The session code lowers it to `open`, for a tab the session itself opened and no other (`CapabilityToCloseSessionTab`).
 

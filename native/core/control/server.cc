@@ -240,6 +240,35 @@ std::optional<Error> RunError(RunOutcome outcome, std::string_view id) {
   return std::nullopt;
 }
 
+const WindowFacts* ChoosePromptWindow(const std::string& wanted, const std::string& profile_dir, std::span<const WindowFacts> by_activation) {
+  const WindowFacts* best = nullptr;
+  int best_rank = 0;
+  for (const WindowFacts& window : by_activation) {
+    if (!window.normal || window.private_or_guest) continue;
+    if (!wanted.empty()) {
+      if (window.id == wanted) return &window;
+      continue;
+    }
+    const int rank = 1 + (window.profile_dir == profile_dir ? 4 : 0) + (window.minimized ? 0 : 2) + (window.busy ? 0 : 1);
+    if (rank > best_rank) {
+      best = &window;
+      best_rank = rank;
+    }
+  }
+  return best;
+}
+
+std::optional<int64_t> ParentInProcessStat(std::string_view stat) {
+  // "<pid> (<name>) <state> <parent> …"
+  const size_t name_end = stat.rfind(')');
+  if (name_end == std::string_view::npos || name_end + 4 > stat.size() || stat[name_end + 1] != ' ' || stat[name_end + 3] != ' ') return std::nullopt;
+  int64_t parent = 0;
+  size_t at = name_end + 4;
+  for (; at < stat.size() && stat[at] >= '0' && stat[at] <= '9' && parent < 1000000000; ++at) parent = parent * 10 + (stat[at] - '0');
+  if (at == name_end + 4 || at >= stat.size() || stat[at] != ' ') return std::nullopt;
+  return parent;
+}
+
 Json CommandRunData(std::string_view id, std::string_view window, std::string_view profile_dir) {
   Json out = Json::MakeObject();
   out.Set("id", std::string(id));
@@ -257,6 +286,10 @@ Error GrantError(const Verb& verb, std::string_view capability, GrantRefusal why
     case GrantRefusal::kShown:
       prompt = "shown";
       said = "Crescent is asking you now. Answer there, then send it again.";
+      break;
+    case GrantRefusal::kQueued:
+      prompt = "queued";
+      said = "the question waits behind another one, or behind a dialog that is open in Crescent. It is asked while the connection stays, at most a minute.";
       break;
     case GrantRefusal::kTimedOut:
       prompt = "timed_out";

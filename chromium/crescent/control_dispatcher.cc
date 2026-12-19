@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/control_dispatcher.h"
 
+#include <algorithm>
 #include <optional>
 #include <string_view>
 #include <utility>
@@ -16,6 +17,9 @@ namespace crescent {
 
 namespace {
 
+// How often a window with a dialog of its own is looked at again.
+constexpr base::TimeDelta kBusyRetry = base::Milliseconds(200);
+
 // "2026-12-13T09:20:14.118Z"
 std::string LogTime() {
   base::Time::Exploded now;
@@ -30,7 +34,7 @@ ControlDispatcher::Pending::Pending(Pending&&) = default;
 ControlDispatcher::Pending::~Pending() = default;
 
 ControlDispatcher::Words::Words() = default;
-ControlDispatcher::Words::Words(const Words&) = default;
+ControlDispatcher::Words::Words(Words&&) = default;
 ControlDispatcher::Words::~Words() = default;
 
 ControlDispatcher::ControlDispatcher(ControlHost* host,
@@ -126,12 +130,25 @@ void ControlDispatcher::Authorize(uint64_t ticket) {
   const control::Request request = *pending.call.line.request;
   Words words;
   words.profile_dir = pending.profile_dir;
+  words.window = pending.window;
   words.facts.capability = pending.capability;
   words.facts.client = pending.call.client;
   words.facts.exe = pending.call.exe;
   words.facts.pid = pending.call.pid;
   words.facts.chat = pending.call.chat;
-  if (request.verb == "commands.run") words.facts.command = request.args.Get("id")->as_string();
+  words.facts.starter = pending.call.starter;
+  words.facts.starter_pid = pending.call.starter_pid;
+  words.facts.profile = ProfileName(pending.profile_dir);
+  if (request.verb == "commands.run") {
+    words.facts.command = request.args.Get("id")->as_string();
+    // The window is worth naming when it is not the only one.
+    const std::vector<control::WindowFacts> windows = host_->Windows();
+    if (std::ranges::count_if(windows, [](const control::WindowFacts& window) { return window.normal && !window.private_or_guest; }) > 1) {
+      words.facts.window = pending.window;
+    }
+  }
+  words.timer = std::make_unique<base::OneShotTimer>();
+  words.timer->Start(FROM_HERE, hold_, base::BindOnce(&ControlDispatcher::TimedOut, weak_.GetWeakPtr(), ticket));
   asks_.emplace(ticket, std::move(words));
   waiting_.emplace(ticket, std::move(pending));
   ShowNext();
@@ -141,7 +158,8 @@ void ControlDispatcher::Authorize(uint64_t ticket) {
   if (!request.wait) {
     Pending unwilling = std::move(held->second);
     waiting_.erase(held);
-    return Refuse(std::move(unwilling), control::GrantRefusal::kShown);  // the prompt stays while the connection does
+    // The ask stays, while the connection does and no longer than a waiting one.
+    return Refuse(std::move(unwilling), showing_ == ticket ? control::GrantRefusal::kShown : control::GrantRefusal::kQueued);
   }
   control::Event event;
   event.id = request.id;
@@ -150,11 +168,17 @@ void ControlDispatcher::Authorize(uint64_t ticket) {
   event.data.Set("grant", held->second.capability);
   std::string line;
   if (held->second.call.hold && control::Serialize(event, &line)) held->second.call.hold.Run(std::move(line));
-  held->second.timer = std::make_unique<base::OneShotTimer>();
-  held->second.timer->Start(FROM_HERE, hold_, base::BindOnce(&ControlDispatcher::TimedOut, weak_.GetWeakPtr(), ticket));
+}
+
+std::string ControlDispatcher::ProfileName(const std::string& dir) {
+  for (const control::ProfileFacts& profile : host_->Profiles()) {
+    if (profile.dir == dir && !profile.name.empty()) return profile.name;
+  }
+  return dir;
 }
 
 void ControlDispatcher::ShowNext() {
+  retry_.Stop();
   const control::GrantGate::Waiting* front = grants_->gate().Front();
   if (showing_ && (!front || front->ticket != showing_)) {
     showing_ = 0;
@@ -167,12 +191,19 @@ void ControlDispatcher::ShowNext() {
     const std::optional<control::Capability> capability = control::ParseCapability(front->ask.capability);
     const auto words = asks_.find(ticket);
     if (capability && words != asks_.end()) {
-      showing_ = ticket;
-      if (host_->ShowPrompt(words->second.profile_dir, control::DescribePrompt(words->second.facts), control::PromptChoices(*capability),
-                            base::BindPostTaskToCurrentDefault(base::BindOnce(&ControlDispatcher::Answered, weak_.GetWeakPtr(), ticket)))) {
-        return;
+      switch (host_->ShowPrompt(words->second.profile_dir, words->second.window, control::DescribePrompt(words->second.facts),
+                                control::PromptChoices(*capability),
+                                base::BindPostTaskToCurrentDefault(base::BindOnce(&ControlDispatcher::Answered, weak_.GetWeakPtr(), ticket)))) {
+        case PromptShown::kShown:
+          showing_ = ticket;
+          return;
+        case PromptShown::kBusy:
+          // The ask keeps waiting, under its own time.
+          retry_.Start(FROM_HERE, kBusyRetry, base::BindOnce(&ControlDispatcher::ShowNext, weak_.GetWeakPtr()));
+          return;
+        case PromptShown::kNoWindow:
+          break;
       }
-      showing_ = 0;
     }
     // Nowhere to ask: no window is opened for it.
     grants_->gate().Withdraw(ticket);
@@ -215,7 +246,6 @@ void ControlDispatcher::Settle(control::PromptChoice choice, const std::vector<c
     waiting_.erase(held);
   }
   for (auto& [pending, ran] : decided) {
-    pending.timer.reset();
     if (ran) {
       pending.asked = std::string(allowed);
       Run(std::move(pending));
@@ -227,13 +257,14 @@ void ControlDispatcher::Settle(control::PromptChoice choice, const std::vector<c
 
 void ControlDispatcher::TimedOut(uint64_t ticket) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  const auto held = waiting_.find(ticket);
-  if (held == waiting_.end()) return;
-  Pending pending = std::move(held->second);
-  waiting_.erase(held);
+  if (!asks_.erase(ticket)) return;
   grants_->gate().Withdraw(ticket);
-  asks_.erase(ticket);
-  Refuse(std::move(pending), control::GrantRefusal::kTimedOut);
+  // A client that would not wait has had its answer already.
+  if (const auto held = waiting_.find(ticket); held != waiting_.end()) {
+    Pending pending = std::move(held->second);
+    waiting_.erase(held);
+    Refuse(std::move(pending), control::GrantRefusal::kTimedOut);
+  }
   ShowNext();
 }
 
@@ -254,8 +285,8 @@ void ControlDispatcher::ConnectionClosed(const std::string& connection) {
 void ControlDispatcher::DropAll() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   loading_.clear();
-  grants_->gate().CloseAll();
   asks_.clear();
+  grants_->CloseAll();
   std::map<uint64_t, Pending> held;
   held.swap(waiting_);
   for (auto& [ticket, pending] : held) Abandon(std::move(pending));
@@ -263,7 +294,6 @@ void ControlDispatcher::DropAll() {
 }
 
 void ControlDispatcher::Abandon(Pending pending) {
-  pending.timer.reset();
   pending.asked = "closed";
   control::Reply answer;
   answer.id = pending.call.line.id;
@@ -306,11 +336,11 @@ void ControlDispatcher::Run(Pending pending) {
 }
 
 void ControlDispatcher::Refuse(Pending pending, control::GrantRefusal why) {
-  pending.timer.reset();
   control::Reply answer;
   answer.id = pending.call.line.id;
   answer.error = control::GrantError(*control::FindVerb(pending.call.line.request->verb), pending.capability, why);
-  if (why == control::GrantRefusal::kShown || why == control::GrantRefusal::kTimedOut || why == control::GrantRefusal::kDenied) {
+  if (why == control::GrantRefusal::kShown || why == control::GrantRefusal::kQueued || why == control::GrantRefusal::kTimedOut ||
+      why == control::GrantRefusal::kDenied) {
     pending.asked = answer.error.prompt;
   }
   Finish(std::move(pending), std::move(answer));
@@ -339,6 +369,8 @@ void ControlDispatcher::Finish(Pending pending, control::Reply answer) {
   context.client = pending.call.client;
   context.pid = pending.call.pid;
   context.exe = pending.call.exe;
+  context.from = pending.call.starter;
+  context.from_pid = pending.call.starter_pid;
   context.chat = pending.call.chat;
   context.profile = pending.profile_dir;
   if (pending.asked.empty()) {

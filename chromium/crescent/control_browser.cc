@@ -25,20 +25,26 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "components/os_crypt/async/common/encryptor.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "components/sessions/core/session_id.h"
+#include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/web_contents.h"
 #include "crescent/command_bar.h"
 #include "crescent/config_service.h"
 #include "crescent/control_prompt.h"
 #include "crescent/control_service.h"
-#include "crescent/keychain_retry.h"
 #include "native/core/control/run_dir.h"
 #include "ui/base/base_window.h"
+#include "ui/base/mojom/ui_base_types.mojom-shared.h"
+#include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_delegate.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "base/apple/foundation_util.h"
+#include "crescent/control_grants_keychain.h"
+#include "crescent/control_window_mac.h"
 #endif
 
 namespace crescent {
@@ -53,6 +59,26 @@ bool IsOpenNormalWindow(BrowserWindowInterface* browser) {
 std::string DirOf(Profile* profile) { return profile->GetPath().BaseName().AsUTF8Unsafe(); }
 
 std::string NumberOf(BrowserWindowInterface* browser) { return base::NumberToString(browser->GetSessionID().id()); }
+
+// Whether the window has a dialog or a sheet of its own open: the prompt would wait behind it, unseen, and take its place when it goes, under a pointer
+// that was about to click.
+bool HasDialog(BrowserWindowInterface* browser) {
+  if (content::WebContents* const contents = browser->GetTabStripModel()->GetActiveWebContents()) {
+    const auto* const dialogs = web_modal::WebContentsModalDialogManager::FromWebContents(contents);
+    if (dialogs && dialogs->IsDialogActive()) return true;
+  }
+  auto* const view = BrowserView::GetBrowserViewForBrowser(browser);
+  views::Widget* const widget = view ? view->GetWidget() : nullptr;
+  if (!widget) return false;
+  for (views::Widget* owned : views::Widget::GetAllOwnedWidgets(widget->GetNativeView())) {
+    if (!owned->IsClosed() && owned->widget_delegate() && owned->widget_delegate()->GetModalType() == ui::mojom::ModalType::kWindow) return true;
+  }
+#if BUILDFLAG(IS_MAC)
+  // The system's own sheets, such as a file picker, are no widgets.
+  if (HasAttachedSheet(widget->GetNativeWindow())) return true;
+#endif
+  return false;
+}
 
 class BrowserControlHost : public ControlHost {
  public:
@@ -84,38 +110,32 @@ class BrowserControlHost : public ControlHost {
     return windows;
   }
 
-  bool ShowPrompt(const std::string& profile_dir,
-                  control::PromptText text,
-                  std::vector<control::PromptChoice> choices,
-                  base::OnceCallback<void(control::PromptChoice)> answered) override {
+  PromptShown ShowPrompt(const std::string& profile_dir,
+                         const std::string& window,
+                         control::PromptText text,
+                         std::vector<control::PromptChoice> choices,
+                         base::OnceCallback<void(control::PromptChoice)> answered) override {
     prompt_.reset();
-    // A window of the Profile the request is for, when one is on screen; else any, a minimized one last.
-    BrowserWindowInterface* best = nullptr;
-    int best_rank = 0;
-    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
-      if (!IsOpenNormalWindow(browser) || !browser->GetProfile()->IsRegularProfile()) return true;
-      const int rank = (browser->GetWindow()->IsMinimized() ? 1 : 3) + (DirOf(browser->GetProfile()) == profile_dir ? 1 : 0);
-      if (rank > best_rank) {
-        best = browser;
-        best_rank = rank;
-      }
-      return true;
-    });
-    if (!best) return false;
-    prompt_ = ControlPrompt::Show(best, text, choices, std::move(answered));
-    best->GetWindow()->FlashFrame(true);  // asks for attention without taking the focus from where the script was run
-    return true;
+    std::vector<control::WindowFacts> windows = Windows();
+    for (control::WindowFacts& facts : windows) {
+      BrowserWindowInterface* const browser = FindWindow(facts.id);
+      if (!browser || !facts.normal || facts.private_or_guest) continue;
+      facts.minimized = browser->GetWindow()->IsMinimized();
+      facts.busy = HasDialog(browser);
+    }
+    const control::WindowFacts* const chosen = control::ChoosePromptWindow(window, profile_dir, windows);
+    BrowserWindowInterface* const found = chosen ? FindWindow(chosen->id) : nullptr;
+    if (!found) return PromptShown::kNoWindow;
+    if (chosen->busy) return PromptShown::kBusy;
+    prompt_ = ControlPrompt::Show(found, text, choices, std::move(answered));
+    found->GetWindow()->FlashFrame(true);  // asks for attention without taking the focus from where the script was run
+    return PromptShown::kShown;
   }
 
   void ClosePrompt() override { prompt_.reset(); }
 
   control::RunOutcome RunCommand(const std::string& window, const std::string& id) override {
-    BrowserWindowInterface* found = nullptr;
-    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
-      if (NumberOf(browser) != window) return true;
-      found = browser;
-      return false;
-    });
+    BrowserWindowInterface* const found = FindWindow(window);
     if (!found || !IsOpenNormalWindow(found) || !found->GetProfile()->IsRegularProfile()) return control::RunOutcome::kNoWindow;
     switch (RunCommandById(found, id)) {
       case CommandByIdResult::kRan:
@@ -129,14 +149,18 @@ class BrowserControlHost : public ControlHost {
   }
 
  private:
+  static BrowserWindowInterface* FindWindow(const std::string& number) {
+    BrowserWindowInterface* found = nullptr;
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
+      if (NumberOf(browser) != number) return true;
+      found = browser;
+      return false;
+    });
+    return found;
+  }
+
   std::unique_ptr<ControlPrompt> prompt_;
 };
-
-// The key of the grants file, as every secret of Crescent's gets it (keychain_retry.h).
-void GetGrantsEncryptor(bool person_waiting, base::OnceCallback<void(scoped_refptr<os_crypt_async::Encryptor>)> done) {
-  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), person_waiting ? keychain_retry::Ask::kAgain : keychain_retry::Ask::kQuietly,
-                               std::move(done));
-}
 
 // The run folder of this login session, from what the tool itself asks (native/core/cli/main.cc), so that `crescent instances` looks where this browser is.
 base::FilePath RunFolder() {
@@ -174,7 +198,10 @@ void StartControlService(const base::FilePath& user_data_dir) {
   options.host = std::make_unique<BrowserControlHost>();
   if (ConfigService* const config_service = ConfigService::Get()) options.config = config_service->AsWeakPtr();
   options.read_version = base::BindRepeating(&ConfigService::AppVersion);
-  options.get_encryptor = base::BindRepeating(&GetGrantsEncryptor);
+#if BUILDFLAG(IS_MAC)
+  // On Linux there is no store that keeps a secret from another program of the person, so the file is plain there.
+  options.grants_keys = KeychainGrantsKeys(user_data_dir.StripTrailingSeparators().value(), options.bundle_id);
+#endif
   BrowserControlService() = std::make_unique<ControlService>(std::move(options));
   ControlService::SetOfBrowser(BrowserControlService().get());
   BrowserControlService()->Start();

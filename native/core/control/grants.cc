@@ -42,7 +42,11 @@ Words WordsFor(const Capability& capability) {
             "Move tabs, pins and folders, and mute tabs"};
   }
   if (capability.name == "commands.all") {
-    return {"Allow a script to run commands that ask first?", "This covers every command that asks first, such as closing a window, not only this one.",
+    // What the class holds today (command_classes.cc).
+    return {"Allow a script to run commands that ask first?",
+            "This covers every command that asks first, not only this one: closing, moving, pinning and reopening tabs and windows; adding bookmarks; copying "
+            "the page's address or a quote from it, or putting it in an email; taking a picture or a snapshot of the page, to the clipboard or a file; "
+            "opening your downloads; and putting the keyboard on an open pop-up, such as a permission question.",
             "Run the commands that ask first"};
   }
   if (capability.name == "page.read") {
@@ -82,6 +86,21 @@ std::string_view ChoiceLabel(PromptChoice choice) {
 
 bool ChoiceTakesInput(PromptChoice choice, int64_t ms_since_shown) { return choice == PromptChoice::kNotNow || ms_since_shown >= kPromptGuardMs; }
 
+bool PromptGuard::Look(bool in_view, int64_t now_ms) {
+  if (in_view == since_ms_.has_value()) return false;
+  if (in_view) {
+    since_ms_ = now_ms;
+  } else {
+    since_ms_.reset();
+  }
+  return true;
+}
+
+bool PromptGuard::TakesInput(PromptChoice choice, int64_t at_ms) const {
+  if (choice == PromptChoice::kNotNow) return true;
+  return since_ms_ && ChoiceTakesInput(choice, at_ms - *since_ms_);
+}
+
 PromptText DescribePrompt(const PromptFacts& facts) {
   PromptText text;
   const std::optional<Capability> capability = ParseCapability(facts.capability);
@@ -97,17 +116,29 @@ PromptText DescribePrompt(const PromptFacts& facts) {
   }
   const std::string client = Shown(std::string_view(facts.client).substr(0, kMaxShownClient));
   text.lines.push_back("Asked by: " + (client.empty() ? std::string("a program with no name") : "\"" + client + "\", as it calls itself"));
+  const std::string starter = Shown(std::string_view(facts.starter).substr(0, kMaxShownClient));
+  text.lines.push_back("Started from: " + (starter.empty() || facts.starter_pid <= 0
+                                               ? std::string("unknown")
+                                               : starter + " (pid " + std::to_string(facts.starter_pid) + "), as the system reports it"));
   std::string_view path = facts.exe;
   const bool cut = path.size() > kMaxShownPath;
   if (cut) path = path.substr(path.size() - kMaxShownPath);  // the end names the program
   text.lines.push_back("Program: " + (path.empty() ? std::string("unknown") : (cut ? "..." : "") + Shown(path)));
   text.lines.push_back("Process ID: " + (facts.pid > 0 ? std::to_string(facts.pid) : std::string("unknown")));
+  if (!facts.profile.empty()) {
+    const std::string profile = Shown(std::string_view(facts.profile).substr(0, kMaxShownClient));
+    const std::string window = Shown(std::string_view(facts.window).substr(0, kMaxShownClient));
+    text.lines.push_back("Profile: " + profile + (window.empty() ? std::string() : ". It runs in this window (window " + window + ")."));
+  }
   if (facts.chat) {
     const std::string_view id = std::string_view(*facts.chat).substr(0, facts.chat->find(':'));
     // Its own claim too: no chat is verified yet.
     text.lines.push_back("Chat it names: " + Shown(id.substr(0, kMaxShownClient)));
   }
-  text.lines.push_back("\"Allow once\" is for this one run. The other two allow every script, not this one alone.");
+  // A grant that is not a site's is for every Profile, whichever one this request is about.
+  text.lines.push_back(capability->site.empty()
+                           ? "\"Allow once\" is for this one run. The other two allow every script, not this one alone, in every Profile."
+                           : "\"Allow once\" is for this one run. The other one allows every script on this site, in this Profile.");
   return text;
 }
 
@@ -224,6 +255,7 @@ std::vector<uint64_t> GrantGate::CloseAll() {
   for (const Waiting& waiting : queue_) tickets.push_back(waiting.ticket);
   queue_.clear();
   once_.clear();
+  until_quit_.clear();
   return tickets;
 }
 

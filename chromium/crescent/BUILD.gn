@@ -1356,6 +1356,8 @@ if (!is_win) {
       "native/core/control/command_classes.h",
       "native/core/control/grants.cc",
       "native/core/control/grants.h",
+      "native/core/control/grants_file.cc",
+      "native/core/control/grants_file.h",
       "native/core/control/protocol.cc",
       "native/core/control/protocol.h",
       "native/core/control/run_dir.cc",
@@ -1379,7 +1381,13 @@ if (!is_win) {
   source_set("control_service") {
     sources = [ "change_origin.h", "control_connection.cc", "control_connection.h", "control_dispatcher.cc", "control_dispatcher.h", "control_grants.cc", "control_grants.h", "control_service.cc", "control_service.h", "control_socket.h", "control_socket_posix.cc" ]
     public_deps = [ ":config_service", ":control_core", "//base", "//components/prefs", "//net" ]
-    deps = [ ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", ":workspace_prefs", "//components/os_crypt/async/common" ]
+    deps = [ ":sync_crypto", ":workspace_prefs" ]
+    if (is_mac) {
+      # The Keychain item of the grants file's key, and whether a window has a sheet down.
+      sources += [ "control_grants_keychain.h", "control_grants_keychain_mac.cc", "control_window_mac.h", "control_window_mac.mm" ]
+      deps += [ "//ui/gfx" ]
+      frameworks = [ "AppKit.framework", "CoreFoundation.framework", "Security.framework" ]
+    }
   }
   # Real sockets and files in temporary folders, the tool's own client, and the switch. change_origin.cc is compiled into the browser by its own patch.
   executable("control_smoke") {

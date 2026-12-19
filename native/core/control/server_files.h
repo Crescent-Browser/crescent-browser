@@ -25,6 +25,11 @@ bool MakePrivateFolder(const std::string& path, unsigned long uid, std::string* 
 // Writes `text` to `path` whole or not at all: a new file beside it, mode 0600, renamed over it. A link at `path` is replaced, never followed.
 bool WritePrivateFile(const std::string& path, const std::string& text, std::string* why);
 
+// Reads the file `name` of a private folder into *text when it is a regular file of the person's own with one name, at most `max_bytes`: a link, a pipe, another
+// user's file or a second name is refused, and nothing waits on any of them.
+enum class PrivateRead { kOk, kAbsent, kRefused };
+PrivateRead ReadPrivateFile(const std::string& folder, const std::string& name, unsigned long uid, size_t max_bytes, std::string* text);
+
 // ---- What a browser publishes ----
 
 struct ControlPaths {

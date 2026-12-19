@@ -92,8 +92,7 @@ ControlService::ControlService(ControlOptions options)
   const control::ControlPaths paths = PathsOf(options_);
   socket_path_ = paths.SocketPath();
   files_ = base::SequenceBound<ControlFiles>(file_runner_, paths, options_.bundle_id, options_.read_version);
-  grants_ = std::make_unique<ControlGrants>(options_.user_data_dir.AppendASCII(control::kControlFolderName), options_.get_encryptor, file_runner_,
-                                            options_.plain_grants_for_testing);
+  grants_ = std::make_unique<ControlGrants>(options_.user_data_dir.AppendASCII(control::kControlFolderName), options_.grants_keys, file_runner_);
   dispatcher_ = std::make_unique<ControlDispatcher>(options_.host.get(), grants_.get(), options_.config,
                                                     base::BindRepeating(&ControlService::Log, base::Unretained(this)), options_.clock.get(),
                                                     options_.prompt_hold);

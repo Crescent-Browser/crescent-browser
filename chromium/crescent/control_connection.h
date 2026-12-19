@@ -37,6 +37,9 @@ struct ControlCall {
   std::string client;               // "crescent 0.2.0", as the hello said
   int64_t pid = 0;                  // the process at the other end; 0 where the system gives none
   std::string exe;                  // its program; empty when that cannot be told
+  // What started it, as the system reports it: the app macOS holds responsible for it, else its parent process. Empty when that cannot be told.
+  std::string starter;
+  int64_t starter_pid = 0;
   std::optional<std::string> chat;  // as the hello gave it
   std::string connection;           // this connection's id: what an "Allow once" belongs to. Never logged.
   // Says that the request is held for the person, with the progress line to send now. From then on the connection is also watched while the reply is awaited:

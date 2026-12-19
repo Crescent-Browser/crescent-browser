@@ -4,7 +4,7 @@
 # build with the command-line tool. chromium/crescent/BUILD.gn builds the same sources (control_core). Compiled with exceptions on: the sync core's JSON parser
 # throws, and every throw is caught here.
 set(CRESCENT_STRICT $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall$<SEMICOLON>-Wextra$<SEMICOLON>-Werror>$<$<CXX_COMPILER_ID:MSVC>:/W3>)
-set(CRESCENT_CONTROL_SOURCES protocol.cc verbs.cc capabilities.cc command_classes.cc grants.cc script_log.cc run_dir.cc server.cc server_files.cc)
+set(CRESCENT_CONTROL_SOURCES protocol.cc verbs.cc capabilities.cc command_classes.cc grants.cc grants_file.cc script_log.cc run_dir.cc server.cc server_files.cc)
 list(TRANSFORM CRESCENT_CONTROL_SOURCES PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
 add_library(crescent_control_core STATIC ${CRESCENT_CONTROL_SOURCES})
 target_link_libraries(crescent_control_core PUBLIC crescent_sync_core crescent_config_core crescent_fs_core)
@@ -17,4 +17,9 @@ target_compile_options(crescent_control_core PRIVATE ${CRESCENT_STRICT})
 add_executable(crescent_control_test ${CMAKE_CURRENT_SOURCE_DIR}/test/control_test.cc)
 target_link_libraries(crescent_control_test PRIVATE crescent_control_core crescent_command_core)
 target_compile_options(crescent_control_test PRIVATE ${CRESCENT_STRICT})
+# The sealed grants file needs real crypto: the sync core's test provider, where OpenSSL 3 is found.
+if(TARGET crescent_sync_test_crypto)
+  target_link_libraries(crescent_control_test PRIVATE crescent_sync_test_crypto)
+  target_compile_definitions(crescent_control_test PRIVATE CRESCENT_CONTROL_TEST_CRYPTO=1)
+endif()
 add_test(NAME crescent_control COMMAND crescent_control_test ${PROJECT_SOURCE_DIR}/native/core/config/command_ids.lock ${CMAKE_CURRENT_SOURCE_DIR}/verbs.lock)

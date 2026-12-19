@@ -120,6 +120,8 @@ struct WindowFacts {
   bool normal = false;             // a browser window, not a popup, an app or DevTools
   bool private_or_guest = false;   // never a target
   std::string id;                  // the window's number in this launch, as a reply names it
+  bool minimized = false;
+  bool busy = false;  // it has a dialog or a sheet of its own open
 };
 // The Profile of the first window of `by_activation` (the most recently used first) that a script may act in; empty when there is none.
 std::string FrontProfile(std::span<const WindowFacts> by_activation);
@@ -133,6 +135,11 @@ struct WindowChoice {
 // is never it, and with `profile_named` the numbered window has to be that Profile's.
 WindowChoice ChooseWindow(const std::optional<std::string>& wanted, bool profile_named, const std::string& profile_dir,
                           std::span<const WindowFacts> by_activation);
+
+// The window a prompt is asked in, never a private or Guest one: the one numbered `wanted` when the request acts in one (null when that window is gone), else the
+// best of the others. One of `profile_dir` comes first, then one that is on screen, then one with no dialog of its own, and among equals the most recently used.
+// Null when there is none. A window that is `busy` can still be the answer: the prompt then waits for its dialog to close.
+const WindowFacts* ChoosePromptWindow(const std::string& wanted, const std::string& profile_dir, std::span<const WindowFacts> by_activation);
 
 // What running a command in a window came to.
 enum class RunOutcome {
@@ -151,13 +158,14 @@ Json CommandRunData(std::string_view id, std::string_view window, std::string_vi
 // Why a request that needs a grant does not get it (grants.h has the rules).
 enum class GrantRefusal {
   kShown,     // the client would not wait: the prompt is open
+  kQueued,    // the client would not wait: the prompt is not up yet (another question, or a dialog in the way)
   kTimedOut,  // nobody answered in time
   kDenied,    // "Not now", just now
   kResting,   // "Not now" less than ten minutes ago: not asked again
   kFull,      // a prompt is open and three more wait
   kNoWindow,  // there is no normal window to ask in
 };
-// grant_required, with the grant and `prompt`: "shown", "timed_out", "denied" or "blocked".
+// grant_required, with the grant and `prompt`: "shown", "queued", "timed_out", "denied" or "blocked".
 Error GrantError(const Verb& verb, std::string_view capability, GrantRefusal why);
 
 // ---- Verbs ----
@@ -187,6 +195,10 @@ Json CommandsListData();
 Json ReloadData(const std::string& folder, const std::string& folder_error, std::span<const config::FileStatus> files, const config::StatusLine& summary);
 // What `status` answers: {"browser","protocol":{"min","max"},"profiles":[{"dir","name","active","loaded"}]}.
 Json StatusData(const std::string& browser, std::span<const ProfileFacts> profiles);
+
+// The parent's process id in the text of Linux's /proc/<pid>/stat: the second field after the command's name, which is in parentheses and may itself hold
+// spaces and parentheses. Nothing when the text is not that.
+std::optional<int64_t> ParentInProcessStat(std::string_view stat);
 
 // The channel of an app by its bundle identifier: "release", "dev", "qa" or "".
 std::string ChannelFor(std::string_view bundle_id);

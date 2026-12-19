@@ -1,17 +1,23 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The grants of one data folder in the running browser (docs/plans/v0.2/cli-and-agents.md, section 2.6): the rules (native/core/control/grants.h) and the file
-// the "always" grants are kept in, "<user data dir>/Crescent Control/grants". The file is a sealed store (sync_sealed_store.h) whose key the operating system
-// keeps, since a plain file could be edited by the very script it limits. One that does not open is treated as empty, and Settings says so. On Linux without a
-// secret service there is no key to keep, so the file is plain text that only the person can read, and Settings says that too.
+// the "always" grants are kept in, "<user data dir>/Crescent Control/grants".
+//
+// On macOS the file is sealed under a key of its own (native/core/control/grants_file.h), which is never in the file: the browser keeps it in its own item of
+// the person's Keychain (control_grants_keychain.h), since a plain file could be edited by the very script it limits. A file that does not open is treated as
+// empty, and Settings says so. On Linux there is no store that keeps a secret from another program of the same person, so the file is plain text that only
+// their account can open, and Settings says that a program they run could edit it.
 //
 // Only the person writes it: the prompt's answer and Settings › Advanced › Scripts, both through this class, which takes who is acting. No verb and no message
-// of the control channel reaches a change. UI thread; the file is read and written on the sequence it is given.
+// of the control channel reaches a change. UI thread; the file is read and written on the sequence it is given, and the key on a sequence of its own, since the
+// system may hold that call while it asks the person.
 #ifndef CRESCENT_CONTROL_GRANTS_H_
 #define CRESCENT_CONTROL_GRANTS_H_
 
 #include <stdint.h>
 
+#include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -22,46 +28,47 @@
 #include "base/sequence_checker.h"
 #include "base/task/sequenced_task_runner.h"
 #include "native/core/control/grants.h"
-
-namespace os_crypt_async {
-class Encryptor;
-}
+#include "native/core/control/grants_file.h"
+#include "native/core/control/server_files.h"
 
 namespace crescent {
 
 inline constexpr char kGrantsFileName[] = "grants";
 
-// What reading the file gave.
-struct GrantsFileRead {
-  enum class State {
-    kAbsent,  // there is none
-    kRead,    // `text` is the stored table
-    kBad,     // it does not open: changed, damaged, or sealed with another key
-    kLocked,  // the system did not give the key, so it was not looked at
+// Where the system keeps the key of one data folder's grants file. Both calls run on a sequence that may block. Empty where the system keeps none for Crescent
+// (Linux): the file is then plain text.
+struct GrantsKeyStore {
+  struct Found {
+    enum class State {
+      kFound,
+      kAbsent,  // there is none, or what is there is not one
+      kLocked,  // the system did not give it
+    };
+    State state = State::kLocked;
+    control::GrantsKey key;
   };
-  State state = State::kAbsent;
-  std::string text;
-  bool plain = false;  // the file is not sealed here
+
+  GrantsKeyStore();
+  GrantsKeyStore(const GrantsKeyStore&);
+  GrantsKeyStore& operator=(const GrantsKeyStore&);
+  ~GrantsKeyStore();
+  explicit operator bool() const { return !read.is_null(); }
+
+  base::RepeatingCallback<Found()> read;
+  // Keeps `key` in place of whatever is kept. False when it could not.
+  base::RepeatingCallback<bool(const control::GrantsKey& key)> write;
 };
 
 class ControlGrants {
  public:
-  using Encryptor = scoped_refptr<os_crypt_async::Encryptor>;
-  // Hands over the key that seals. `person_waiting`: a person has just asked for something, so a Keychain that refused the browser may be asked again
-  // (keychain_retry.h).
-  using GetEncryptor = base::RepeatingCallback<void(bool person_waiting, base::OnceCallback<void(Encryptor)>)>;
   using Settled = std::vector<control::GrantGate::Settled>;
 
-  // `plain_for_testing` takes the path of a Linux without a secret service.
-  ControlGrants(base::FilePath control_folder,
-                GetEncryptor get_encryptor,
-                scoped_refptr<base::SequencedTaskRunner> file_runner,
-                bool plain_for_testing = false);
+  ControlGrants(base::FilePath control_folder, GrantsKeyStore key_store, scoped_refptr<base::SequencedTaskRunner> file_runner);
   ControlGrants(const ControlGrants&) = delete;
   ControlGrants& operator=(const ControlGrants&) = delete;
   ~ControlGrants();
 
-  // Reads the stored grants, once.
+  // Reads the stored grants, once. The key is asked for only when there is a file.
   void Load();
   bool loaded() const { return loaded_; }
   // Runs `done` when they have been read: at once if they have.
@@ -76,6 +83,8 @@ class ControlGrants {
   bool Remove(const command::Actor& by, const std::string& actor, const std::string& capability, const std::string& profile);
   // Settings' Allow of something refused. The requests it lets go are told to the settled callback.
   bool AllowRefused(const command::Actor& by, const std::string& actor, const std::string& capability, const std::string& profile);
+  // The channel closed: what was not to outlast it goes (GrantGate::CloseAll).
+  void CloseAll();
 
   // What Settings says about the file; empty when there is nothing to say.
   std::string FileNote() const;
@@ -85,30 +94,42 @@ class ControlGrants {
   base::CallbackListSubscription Subscribe(base::RepeatingClosure changed);
 
  private:
-  enum class FileState { kFine, kBad, kLocked, kNotSaved };
+  enum class FileState { kFine, kBad, kOld, kLocked, kNotSaved };
 
-  void Looked(bool exists);
-  void WithEncryptor(bool person_waiting, base::OnceCallback<void(Encryptor)> task);
-  void Read(Encryptor encryptor);
-  void OnRead(GrantsFileRead read);
+  // What reading the file gave, and its bytes.
+  using FileRead = std::pair<control::PrivateRead, std::string>;
+
+  void OnFile(FileRead file);
+  void OnKeyForReading(std::string bytes, GrantsKeyStore::Found found);
+  // Takes what a sealed file holds into the gate, beside what is there.
+  void Use(const std::string& bytes);
+  void Take(const std::string& table);
   void Loaded();
   // Writes the stored grants.
   void Save();
-  void Write(Encryptor encryptor);
-  void ReadBeforeWriting(Encryptor encryptor, GrantsFileRead read);
-  void WriteNow(Encryptor encryptor);
+  void OnKeyForWriting(GrantsKeyStore::Found found);
+  void OnNewKey(const control::GrantsKey& key, bool kept);
+  void OnFileBeforeWriting(FileRead file);
+  void WriteSealed();
+  // Has the system keep the key with its new number.
+  void KeepNumber(const control::GrantsKey& key);
+  void OnSealedWritten(const control::GrantsKey& key, bool ok);
   void Written(bool ok);
   void Changed() { changed_.Notify(); }
 
-  const base::FilePath path_;
-  const GetEncryptor get_encryptor_;
+  const base::FilePath folder_;
+  // The data folder, which a sealed file is tied to.
+  const std::string data_folder_;
+  const GrantsKeyStore key_store_;
   const scoped_refptr<base::SequencedTaskRunner> file_runner_;
-  const bool plain_for_testing_;
+  const scoped_refptr<base::SequencedTaskRunner> key_runner_;
 
   control::GrantGate gate_;
+  // Once the system has given it, or taken the one made here. Its number is that of the newest file written or opened.
+  std::optional<control::GrantsKey> key_;
+  bool getting_key_ = false;
   bool loading_ = false;
   bool loaded_ = false;
-  bool plain_ = false;
   FileState file_state_ = FileState::kFine;
   std::vector<base::OnceClosure> waiting_for_load_;
   base::RepeatingCallback<void(Settled)> settled_;

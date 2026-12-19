@@ -33,6 +33,13 @@ namespace crescent {
 
 class ConfigService;
 
+// What became of asking for the prompt to be shown.
+enum class PromptShown {
+  kShown,
+  kBusy,      // the window has a dialog or a sheet of its own: ask again a little later
+  kNoWindow,  // there is no window to ask in
+};
+
 // What the dispatcher asks the browser around it, so that a test can answer in its place.
 class ControlHost {
  public:
@@ -41,13 +48,15 @@ class ControlHost {
   virtual std::vector<control::ProfileFacts> Profiles() = 0;
   // Every window, the most recently used first.
   virtual std::vector<control::WindowFacts> Windows() = 0;
-  // Shows the prompt in a normal window that is neither private nor Guest, one of `profile_dir` when there is one. False when there is no such window: none is
-  // opened for it. `answered` runs at most once and never during this call, with the button pressed, or "Not now" for a dialog that went without one. It does
-  // not run after ClosePrompt().
-  virtual bool ShowPrompt(const std::string& profile_dir,
-                          control::PromptText text,
-                          std::vector<control::PromptChoice> choices,
-                          base::OnceCallback<void(control::PromptChoice)> answered) = 0;
+  // Shows the prompt in a normal window that is neither private nor Guest: the one numbered `window` when the request acts in one, else the best of them
+  // (control::ChoosePromptWindow). No window is opened for it, and it is not put behind another dialog. Unless the result is kShown, `answered` is dropped;
+  // else it runs at most once and never during this call, with the button pressed, or "Not now" for a dialog that went without one. It does not run after
+  // ClosePrompt().
+  virtual PromptShown ShowPrompt(const std::string& profile_dir,
+                                 const std::string& window,
+                                 control::PromptText text,
+                                 std::vector<control::PromptChoice> choices,
+                                 base::OnceCallback<void(control::PromptChoice)> answered) = 0;
   // Takes the prompt away unanswered.
   virtual void ClosePrompt() = 0;
   // Runs the command with this id in the window with this number.
@@ -94,15 +103,17 @@ class ControlDispatcher {
     std::string asked;   // how the prompt ended, for the log; empty when the request waited on none
     base::TimeTicks started;
     base::OnceCallback<void(std::string)> reply;
-    std::unique_ptr<base::OneShotTimer> timer;  // while it is held
   };
   // What the prompt says of one ask, kept while the ask waits (a client that would not wait has no request left to take it from).
   struct Words {
     Words();
-    Words(const Words&);
+    Words(Words&&);
     ~Words();
     control::PromptFacts facts;
     std::string profile_dir;
+    std::string window;  // of commands run: the prompt is asked there
+    // How long the ask is held, the same for a client that waits and one that does not: the one prompt is nobody's to keep.
+    std::unique_ptr<base::OneShotTimer> timer;
   };
 
   // Looks at the grant of the request that waits under `ticket` for the grants to be read.
@@ -115,6 +126,8 @@ class ControlDispatcher {
   void Finish(Pending pending, control::Reply answer);
   // Shows the prompt of the oldest ask, when it is not the one on screen.
   void ShowNext();
+  // The name of the Profile in this directory, or the directory.
+  std::string ProfileName(const std::string& dir);
   void Answered(uint64_t ticket, control::PromptChoice choice);
   void TimedOut(uint64_t ticket);
   // Runs or refuses the held requests an answer decided.
@@ -133,6 +146,7 @@ class ControlDispatcher {
 
   uint64_t last_ticket_ = 0;
   uint64_t showing_ = 0;                // the ticket of the prompt on screen; 0 for none
+  base::OneShotTimer retry_;            // while the prompt waits for another dialog to close
   std::map<uint64_t, Pending> loading_;  // until the grants have been read
   std::map<uint64_t, Pending> waiting_;  // held for the person
   std::map<uint64_t, Words> asks_;

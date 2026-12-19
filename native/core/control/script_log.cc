@@ -53,6 +53,11 @@ std::string LogLine(const LogContext& context, const Request& request) {
   line.Set("pid", context.pid);
   const size_t slash = context.exe.find_last_of("/\\");
   line.Set("exe", Plain(slash == std::string::npos ? context.exe : context.exe.substr(slash + 1), 64, " .-_"));
+  // What started the caller, when the system told: "Code Helper (Plugin)".
+  if (const std::string from = Plain(context.from, 64, " .-_+()"); !from.empty()) {
+    line.Set("from", from);
+    line.Set("from_pid", context.from_pid);
+  }
   line.Set("chat", chat.empty() ? Json() : Json(chat));
   line.Set("cause", Plain(request.cause, 64, ".:-_"));
   line.Set("verb", verb);
@@ -104,8 +109,13 @@ std::vector<LogGroup> GroupLog(std::span<const std::string> lines) {
     row.code = text("code");
     row.client = text("client");
     row.cause = text("cause");
-    const Json* pid = line.Get("pid");
-    row.pid = pid && pid->is_int() ? pid->as_int() : 0;
+    row.from = text("from");
+    const auto number = [&line](const char* key) -> int64_t {
+      const Json* value = line.Get(key);
+      return value && value->is_int() ? value->as_int() : 0;
+    };
+    row.pid = number("pid");
+    row.from_pid = number("from_pid");
     if (row.verb.empty()) continue;
     LogGroup* group = nullptr;
     for (LogGroup& held : groups) {
@@ -115,12 +125,24 @@ std::vector<LogGroup> GroupLog(std::span<const std::string> lines) {
       }
     }
     if (!group) {
-      groups.push_back({row.cause, row.client, row.pid, {}});
+      groups.push_back({row.cause, row.pid, {}});
       group = &groups.back();
     }
     group->rows.push_back(std::move(row));
   }
   return groups;
+}
+
+std::string LogGroupTitle(const LogGroup& group) {
+  if (!group.cause.empty()) return "Run " + group.cause;
+  return "Process " + std::to_string(group.pid);
+}
+
+std::string LogRowCaller(const LogRow& row) {
+  std::string out = row.client.empty() ? std::string("a program with no name") : "\"" + row.client + "\" (its own name for itself)";
+  out += ", process " + std::to_string(row.pid);
+  if (!row.from.empty()) out += ", started from " + row.from + " (pid " + std::to_string(row.from_pid) + ")";
+  return out;
 }
 
 }  // namespace crescent::control

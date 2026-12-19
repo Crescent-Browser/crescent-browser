@@ -461,6 +461,12 @@
     "control_grants.h": {
       "provenance": "crescent"
     },
+    "control_grants_keychain.h": {
+      "provenance": "crescent"
+    },
+    "control_grants_keychain_mac.cc": {
+      "provenance": "crescent"
+    },
     "control_prompt.cc": {
       "provenance": "crescent"
     },
@@ -480,6 +486,12 @@
       "provenance": "crescent"
     },
     "control_socket_posix.cc": {
+      "provenance": "crescent"
+    },
+    "control_window_mac.h": {
+      "provenance": "crescent"
+    },
+    "control_window_mac.mm": {
       "provenance": "crescent"
     },
     "crash_recovery.cc": {

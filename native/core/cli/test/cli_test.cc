@@ -22,6 +22,7 @@
 #include <map>
 #include <algorithm>
 #include <memory>
+#include <optional>
 #include <set>
 #include <sstream>
 #include <string>
@@ -47,6 +48,7 @@
 #include "native/core/config/places.h"
 #include "native/core/config/settings_map.h"
 #include "native/core/config/theme_files.h"
+#include "native/core/control/command_classes.h"
 #include "native/core/control/protocol.h"
 #include "native/core/control/run_dir.h"
 
@@ -237,6 +239,22 @@ void Routing(const Sandbox& box) {
   Result top = RunCli(box, {"--help"});
   CheckCode(top.code, 0, "--help");
   for (const char* route : {"commands", "config check", "skills install", "skills status", "skills remove", "status", "instances", "commands run"}) CheckHas(top.out, route, "the top help lists " + std::string(route));
+
+  // The examples of `commands run` name real command ids: the first one runs without asking, the second one asks, as its note says.
+  std::istringstream examples(RunCli(box, {"commands", "run", "--help"}).out);
+  std::string classes;
+  for (std::string line; std::getline(examples, line);) {
+    const std::string route = "crescent commands run ";
+    const std::size_t at = line.find(route);
+    if (at == std::string::npos) continue;
+    std::istringstream words(line.substr(at + route.size()));
+    std::string id;
+    words >> id;
+    if (id.empty() || id.front() == '<' || id.front() == '[') continue;
+    const std::optional<crescent::control::CommandClass> command_class = crescent::control::ClassOf(id);
+    classes += !command_class ? "unknown;" : *command_class == crescent::control::CommandClass::kSafe ? "safe;" : *command_class == crescent::control::CommandClass::kAsk ? "ask;" : "never;";
+  }
+  CheckEq(classes, "safe;ask;", "the help of commands run names real ids");
 
   Result bare = RunCli(box, {});
   CheckCode(bare.code, 2, "no command");
@@ -3423,7 +3441,7 @@ void ControlCommandsRun() {
   {
     FakeBrowser browser(launch.socket, Answering({R"({"v":1,"id":"1","event":"prompt_shown","data":{"grant":"commands.all"}})",
                                                   R"({"v":1,"id":"1","ok":false,"error":{"code":"grant_required","message":"Not allowed.","grant":"commands.all","prompt":"denied"}})"}));
-    Result result = RunControl(root.path, {"commands", "run", "tab.pin", "--user-data-dir", data});
+    Result result = RunControl(root.path, {"commands", "run", "tab.toggle_pin", "--user-data-dir", data});
     CheckCode(result.code, 4, "refused after the prompt");
     CheckHas(result.err, "Waiting for you to allow this in Crescent…\n", "says it is waiting");
     CheckHas(result.err, "crescent commands run: Not allowed. (grant_required)", "names the command");
@@ -3436,7 +3454,7 @@ void ControlCommandsRun() {
   }
 
   CheckCode(RunControl(root.path, {"commands", "run", "--user-data-dir", data}).code, 2, "no id");
-  CheckCode(RunControl(root.path, {"commands", "run", "tab.new", "tab.pin", "--user-data-dir", data}).code, 2, "two ids");
+  CheckCode(RunControl(root.path, {"commands", "run", "tab.new", "tab.toggle_pin", "--user-data-dir", data}).code, 2, "two ids");
   CheckCode(RunControl(root.path, {"commands", "run", "tab.new", "--profile", "", "--user-data-dir", data}).code, 2, "an empty Profile");
   CheckCode(RunControl(root.path, {"commands"}).code, 0, "`commands` alone still lists the commands");
 

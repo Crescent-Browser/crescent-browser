@@ -39,6 +39,20 @@ std::string_view ChoiceLabel(PromptChoice choice);
 // Whether a button takes a click or a key `ms_since_shown` after the prompt appeared: "Not now" always, an allow only from kPromptGuardMs on.
 bool ChoiceTakesInput(PromptChoice choice, int64_t ms_since_shown);
 
+// When the half second starts. A dialog that was asked for may not be on screen yet (another sheet in front of it, a minimized window, another Space), so the
+// time runs from the moment the person can see it and type into it, and runs again each time that comes back.
+class PromptGuard {
+ public:
+  // Told whether the prompt is in view and has the keyboard, whenever that may have changed. True when this changed it.
+  bool Look(bool in_view, int64_t now_ms);
+  bool in_view() const { return since_ms_.has_value(); }
+  // Whether a press of `choice` at `at_ms` counts.
+  bool TakesInput(PromptChoice choice, int64_t at_ms) const;
+
+ private:
+  std::optional<int64_t> since_ms_;
+};
+
 // Who asked and for what, as the browser knows it: the facts of one connection (ControlCall) and of the request.
 struct PromptFacts {
   std::string capability;
@@ -47,6 +61,10 @@ struct PromptFacts {
   int64_t pid = 0;
   std::optional<std::string> chat;  // "<chat id>:<secret>": only the id is shown
   std::string command;              // of `commands run`: the command's id
+  std::string starter;              // the app or program that started the caller, as the system reports it; may be empty
+  int64_t starter_pid = 0;
+  std::string profile;              // the name of the Profile the request is for; may be empty
+  std::string window;               // the number of the window a command will run in, set when there are several
 };
 struct PromptText {
   std::string title;
@@ -109,7 +127,8 @@ class GrantGate {
   void Withdraw(uint64_t ticket);
   // A connection closed: its "once" grants end and its asks go. The tickets of those asks.
   std::vector<uint64_t> CloseConnection(std::string_view connection);
-  // The channel closed: every ask and every "once" grant.
+  // The channel closed: every ask, every "once" grant and every grant that was to last until quit, as at quit. The stored grants stay, and so does the rest
+  // after "Not now": the switch is a line in a file that any program of the person's can change.
   std::vector<uint64_t> CloseAll();
 
   // ---- For Settings ----

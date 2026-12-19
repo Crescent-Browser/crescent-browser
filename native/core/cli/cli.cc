@@ -433,7 +433,7 @@ CommandTable DefaultCommands() {
               {"user-data-dir", Arg::Kind::kOption, "path", "Ask the browser of this data folder (a full path)."},
               {"profile", Arg::Kind::kOption, "name", "Run it in a window of this Profile, by name or directory."}},
              {{"crescent commands run tab.new", "Open a new tab in the front window."},
-              {"crescent commands run tab.pin --json", "A command that acts on what you have open: Crescent asks you first."}},
+              {"crescent commands run tab.toggle_pin --json", "A command that acts on what you have open: Crescent asks you first."}},
              {{0, "The command ran."},
               {1, "The browser answered with an error (no such id or window, or the command is not available there now), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted."},
               {2, "The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used."},

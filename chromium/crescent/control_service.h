@@ -52,12 +52,11 @@ struct ControlOptions {
   base::WeakPtr<ConfigService> config;
   // The browser's version. Run on the file sequence, since finding it may read a file.
   base::RepeatingCallback<std::string()> read_version;
-  // The key that seals the grants file.
-  ControlGrants::GetEncryptor get_encryptor;
+  // Where the key of the grants file is kept; empty where the system keeps none, and the file is then plain.
+  GrantsKeyStore grants_keys;
   raw_ptr<const base::TickClock> clock = nullptr;  // tests: the clock of the lockout and of the rest after "Not now"
   std::optional<uid_t> own_user_for_testing;      // tests: who the listener lets in
   base::TimeDelta prompt_hold = base::Milliseconds(control::kPromptHoldMs);  // tests give a shorter one
-  bool plain_grants_for_testing = false;                                     // tests: the grants file of a Linux without a secret service
 };
 
 // Why the files could not be prepared (empty when the socket may be made), and the browser's version.

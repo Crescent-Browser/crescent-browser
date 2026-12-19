@@ -7,6 +7,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/ptr_util.h"
 #include "base/memory/raw_ptr.h"
+#include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -23,6 +24,7 @@
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_observer.h"
 #include "ui/views/window/dialog_delegate.h"
 
 namespace crescent {
@@ -34,27 +36,35 @@ constexpr int kPromptInset = 20;
 
 }  // namespace
 
-class ControlPromptView : public views::View {
+class ControlPromptView : public views::View, public views::WidgetObserver {
  public:
   ControlPromptView(const std::vector<std::string>& lines, const std::vector<control::PromptChoice>& choices, ControlPrompt::Answered answered);
   ControlPromptView(const ControlPromptView&) = delete;
   ControlPromptView& operator=(const ControlPromptView&) = delete;
   ~ControlPromptView() override;
 
-  // The dialog is on screen: the half second starts.
-  void Shown();
+  // The dialog's own window, before it is shown: the half second runs from when the person can see it.
+  void Watch(views::Widget* widget);
+  // Whether the person can see the dialog and type into it, which may have changed.
+  void Look();
   // Nothing is to be told from here on.
   void Silence() { answered_.Reset(); }
   views::View* not_now() { return not_now_; }
   base::WeakPtr<ControlPromptView> AsWeakPtr() { return weak_.GetWeakPtr(); }
+
+  // views::WidgetObserver:
+  void OnWidgetVisibilityChanged(views::Widget* widget, bool visible) override;
+  void OnWidgetActivationChanged(views::Widget* widget, bool active) override;
+  void OnWidgetDestroying(views::Widget* widget) override;
 
  private:
   void Press(control::PromptChoice choice, const ui::Event& event);
 
   ControlPrompt::Answered answered_;
   raw_ptr<views::View> not_now_ = nullptr;
-  base::TimeTicks shown_at_;
+  control::PromptGuard guard_;
   views::InputEventActivationProtector protector_;
+  base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{this};
   base::WeakPtrFactory<ControlPromptView> weak_{this};
 };
 
@@ -92,14 +102,25 @@ ControlPromptView::~ControlPromptView() {
   if (answered_) std::move(answered_).Run(control::PromptChoice::kNotNow);
 }
 
-void ControlPromptView::Shown() {
-  shown_at_ = base::TimeTicks::Now();
-  protector_.VisibilityChanged(true);
+void ControlPromptView::Watch(views::Widget* widget) { observation_.Observe(widget); }
+
+void ControlPromptView::Look() {
+  // A sheet behind another, in a minimized window or on another Space is not the one that has the keyboard.
+  const views::Widget* const widget = observation_.GetSource();
+  const bool in_view = widget && widget->IsVisible() && widget->IsActive() && !widget->IsMinimized();
+  if (guard_.Look(in_view, (base::TimeTicks::Now() - base::TimeTicks()).InMilliseconds())) protector_.VisibilityChanged(in_view);
 }
+
+void ControlPromptView::OnWidgetVisibilityChanged(views::Widget* widget, bool visible) { Look(); }
+
+void ControlPromptView::OnWidgetActivationChanged(views::Widget* widget, bool active) { Look(); }
+
+void ControlPromptView::OnWidgetDestroying(views::Widget* widget) { observation_.Reset(); }
 
 void ControlPromptView::Press(control::PromptChoice choice, const ui::Event& event) {
   if (choice != control::PromptChoice::kNotNow) {
-    if (shown_at_.is_null() || !control::ChoiceTakesInput(choice, (event.time_stamp() - shown_at_).InMilliseconds()) ||
+    Look();
+    if (!guard_.TakesInput(choice, (event.time_stamp() - base::TimeTicks()).InMilliseconds()) ||
         protector_.IsPossiblyUnintendedInteraction(event, /*allow_key_events=*/false)) {
       return;
     }
@@ -133,8 +154,9 @@ std::unique_ptr<ControlPrompt> ControlPrompt::Show(BrowserWindowInterface* windo
   auto prompt = base::WrapUnique(new ControlPrompt());
   prompt->widget_ = widget->GetWeakPtr();
   prompt->view_ = view->AsWeakPtr();
+  view->Watch(widget);
   widget->Show();
-  view->Shown();
+  view->Look();
   return prompt;
 }
 

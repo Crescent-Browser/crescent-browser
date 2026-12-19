@@ -24,6 +24,8 @@ struct LogContext {
   std::string client;  // "crescent 0.2.0", from the hello
   int64_t pid = 0;
   std::string exe;                  // the caller's program: only its file name is kept
+  std::string from;                 // the app or program that started the caller, as the system reports it
+  int64_t from_pid = 0;
   std::optional<std::string> chat;  // as the hello gave it, "<chat id>:<secret>": only the id is kept
   std::string profile;              // the Profile's directory
   std::string tab;                  // "t2" or a tab's id
@@ -49,16 +51,22 @@ struct LogRow {
   std::string code;
   std::string client;
   std::string cause;
+  std::string from;
   int64_t pid = 0;
+  int64_t from_pid = 0;
 };
-// The lines of one run of a script: those with one cause or, without a cause, of one process.
+// The lines of one run of a script: those with one cause or, without a cause, of one process. A cause is a word the caller chose, so a group may hold the lines
+// of several programs: who asked is said line by line (LogRowCaller), never for the group.
 struct LogGroup {
   std::string cause;
-  std::string client;
-  int64_t pid = 0;
+  int64_t pid = 0;  // of the newest line
   std::vector<LogRow> rows;  // the newest first
 };
 // Groups the lines of the log (the oldest first, as the files hold them): the group of the newest line first. A line that cannot be read is left out.
 std::vector<LogGroup> GroupLog(std::span<const std::string> lines);
+// The heading of a group: the cause, or the process when it gave none.
+std::string LogGroupTitle(const LogGroup& group);
+// Who sent one line: the client's name as its own claim, its process, and what started it.
+std::string LogRowCaller(const LogRow& row);
 
 }  // namespace crescent::control

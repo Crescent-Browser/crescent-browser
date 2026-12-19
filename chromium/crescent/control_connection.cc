@@ -2,6 +2,7 @@
 #include "crescent/control_connection.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -25,7 +26,9 @@
 #include "native/core/control/run_dir.h"
 
 #if BUILDFLAG(IS_MAC)
+#include <dlfcn.h>
 #include <libproc.h>
+#include <sys/proc_info.h>
 #endif
 
 namespace crescent {
@@ -56,6 +59,69 @@ std::string ProgramOf(int64_t pid) {
 #endif
 }
 
+struct Starter {
+  std::string name;
+  int64_t pid = 0;
+};
+
+#if BUILDFLAG(IS_MAC)
+// The app macOS holds responsible for `pid`, which is what a permission dialog of the system names: a terminal or an editor, rather than the shell or the
+// tool in between. Else its parent.
+int64_t StarterPid(int64_t pid) {
+  using Responsible = pid_t (*)(pid_t);
+  // Not in any header: looked up, so that a macOS without it gives the parent.
+  static const auto responsible = reinterpret_cast<Responsible>(dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid"));
+  if (responsible) {
+    const pid_t app = responsible(static_cast<pid_t>(pid));
+    if (app > 1 && app != static_cast<pid_t>(pid)) return app;
+  }
+  struct proc_bsdinfo info = {};
+  if (proc_pidinfo(static_cast<int>(pid), PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != static_cast<int>(sizeof(info))) return 0;
+  return info.pbi_ppid;
+}
+
+std::string NameOf(int64_t pid) {
+  const std::string program = ProgramOf(pid);
+  if (!program.empty()) return base::FilePath(program).BaseName().value();
+  // Another user's process, such as `login`, gives no path, and may give a name.
+  std::array<char, 2 * MAXCOMLEN + 1> name{};
+  const int length = proc_name(static_cast<int>(pid), name.data(), static_cast<uint32_t>(name.size()));
+  return length > 0 ? std::string(base::as_string_view(base::span(name).first(static_cast<size_t>(length)))) : std::string();
+}
+
+Starter StarterOf(int64_t pid) {
+  Starter starter;
+  if (pid <= 0) return starter;
+  const int64_t from = StarterPid(pid);
+  if (from <= 0) return starter;
+  starter.pid = from;
+  starter.name = NameOf(from);
+  return starter;
+}
+#else
+// Read with the system's own calls: this runs on the listener's thread, where //base refuses to block, and /proc does not.
+std::string ReadProc(int64_t pid, const char* file) {
+  const std::string path = "/proc/" + base::NumberToString(pid) + "/" + file;
+  const base::ScopedFD fd(HANDLE_EINTR(open(path.c_str(), O_RDONLY | O_CLOEXEC)));
+  if (!fd.is_valid()) return std::string();
+  std::array<char, 1024> bytes{};
+  const ssize_t length = HANDLE_EINTR(read(fd.get(), bytes.data(), bytes.size()));
+  return length > 0 ? std::string(base::as_string_view(base::span(bytes).first(static_cast<size_t>(length)))) : std::string();
+}
+
+// The parent process and its `comm`.
+Starter StarterOf(int64_t pid) {
+  Starter starter;
+  if (pid <= 0) return starter;
+  const std::optional<int64_t> parent = control::ParentInProcessStat(ReadProc(pid, "stat"));
+  if (!parent || *parent <= 0) return starter;
+  starter.pid = *parent;
+  starter.name = ReadProc(*parent, "comm");
+  if (starter.name.ends_with('\n')) starter.name.pop_back();
+  return starter;
+}
+#endif
+
 }  // namespace
 
 ControlCall::ControlCall() = default;
@@ -72,6 +138,10 @@ ControlConnection::ControlConnection(base::ScopedFD fd, std::string token, Contr
     : fd_(std::move(fd)), token_(std::move(token)), callbacks_(std::move(callbacks)), waits_(waits), owner_(owner), chunk_(kChunk) {
   if (const std::optional<control::Peer> peer = control::PeerOf(fd_.get())) about_.pid = peer->pid;
   about_.exe = ProgramOf(about_.pid);
+  // Now, while the caller is still there to have a parent.
+  Starter starter = StarterOf(about_.pid);
+  about_.starter = std::move(starter.name);
+  about_.starter_pid = starter.pid;
 }
 
 ControlConnection::~ControlConnection() = default;

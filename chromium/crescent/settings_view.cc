@@ -3886,15 +3886,15 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     constexpr size_t kLinesShown = 8;
     for (size_t i = 0; i < std::min(script_log_.size(), kRunsShown); ++i) {
       const control::LogGroup& run = script_log_[i];
-      // The client's name is the program's own word for itself.
-      auto* row = Row(recent, base::StrCat({run.client.empty() ? std::u16string(u"A program") : base::UTF8ToUTF16(run.client), u" (process ",
-                                            base::NumberToString16(run.pid), u")"}));
+      // Who asked is said on each line: a cause is the client's own word, so one group may hold two programs.
+      auto* row = Row(recent, base::UTF8ToUTF16(control::LogGroupTitle(run)));
       for (size_t j = 0; j < std::min(run.rows.size(), kLinesShown); ++j) {
         const control::LogRow& line = run.rows[j];
         std::u16string text = base::StrCat({ScriptTime(line.at), u"  ", base::UTF8ToUTF16(line.verb)});
         if (!line.command.empty()) text = base::StrCat({text, u" ", base::UTF8ToUTF16(line.command)});
         text = base::StrCat({text, u": ", base::UTF8ToUTF16(line.verdict)});
         if (!line.code.empty()) text = base::StrCat({text, u" (", base::UTF8ToUTF16(line.code), u")"});
+        text = base::StrCat({text, u" · ", base::UTF8ToUTF16(control::LogRowCaller(line))});
         row->AddSubtitle(text);
       }
       if (run.rows.size() > kLinesShown) row->AddSubtitle(base::StrCat({u"and ", base::NumberToString16(run.rows.size() - kLinesShown), u" more"}));

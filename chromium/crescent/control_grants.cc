@@ -1,42 +1,22 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/control_grants.h"
 
-#include <stdlib.h>
 #include <unistd.h>
 
-#include <array>
-#include <optional>
-#include <string_view>
 #include <utility>
 
-#include "base/compiler_specific.h"
-#include "base/containers/span.h"
-#include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
-#include "base/strings/string_view_util.h"
 #include "base/strings/stringprintf.h"
+#include "base/task/task_traits.h"
+#include "base/task/thread_pool.h"
 #include "base/time/time.h"
-#include "build/build_config.h"
-#include "components/os_crypt/async/common/encryptor.h"
-#include "crescent/sync_sealed_store.h"
-#include "crescent/sync_sqlite_store.h"
 #include "native/core/control/server_files.h"
-#include "native/core/fs/fs.h"
 #include <native/core/sync/providers/openssl_crypto.h>
 
 namespace crescent {
 
 namespace {
-
-// Where the table sits in the store.
-constexpr char kSpace[] = "grants";
-constexpr std::array<uint8_t, 5> kKey = {'t', 'a', 'b', 'l', 'e'};
-// Far over what the table may be (capabilities.cc).
-constexpr size_t kMaxPlainFile = size_t{2} << 20;
-constexpr std::string_view kDatabaseStart = "SQLite format 3";
-// SyncSealedStore's data key: AES-256 (sync_sealed_store.cc), stored as one version byte and what the system sealed.
-constexpr size_t kDataKeyBytes = 32;
 
 // "2026-12-13T09:20:11Z"
 std::string Now() {
@@ -45,114 +25,47 @@ std::string Now() {
   return base::StringPrintf("%04d-%02d-%02dT%02d:%02d:%02dZ", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
 }
 
-// Whether the file is kept unsealed: a Linux without a secret service, where Chromium seals with a key that is written in its source (its "v10"), which would
-// protect nothing from a program of the person's.
-bool KeptPlain(const os_crypt_async::Encryptor* encryptor, bool plain_for_testing) {
-  if (plain_for_testing) return true;
-#if BUILDFLAG(IS_LINUX)
-  if (!encryptor || !encryptor->IsEncryptionAvailable()) return true;
-  const std::optional<std::vector<uint8_t>> probe = encryptor->EncryptString("crescent");
-  return !probe || base::as_string_view(*probe).starts_with("v10");
-#else
-  return false;
-#endif
-}
-
-void DeleteLogsOf(const base::FilePath& file) {
-  for (const char* suffix : {"-wal", "-shm", "-journal"}) base::DeleteFile(base::FilePath(file.value() + suffix));
-}
-
-GrantsFileRead ReadGrants(const base::FilePath& path, ControlGrants::Encryptor encryptor, bool plain_for_testing) {
-  using State = GrantsFileRead::State;
-  GrantsFileRead read;
-  read.plain = KeptPlain(encryptor.get(), plain_for_testing);
-  if (!base::PathExists(path)) return read;
-  read.state = State::kBad;
-  if (read.plain) {
-    std::string text;
-    if (crescent::fs::ReadOwnRegularFile(path.value(), kMaxPlainFile, &text) != crescent::fs::ReadOutcome::kOk) return read;
-    if (text.starts_with(kDatabaseStart)) {
-      read.state = State::kLocked;  // a sealed file, and the secret service is away
-      return read;
-    }
-    read.text = std::move(text);
-    read.state = State::kRead;
-    return read;
-  }
-  // Without the key in both directions the file is left alone: a Keychain that refused the browser may give it later, and a new file would lose the old one.
-  if (!encryptor || !encryptor->IsEncryptionAvailable() || !encryptor->IsDecryptionAvailable()) {
-    read.state = State::kLocked;
-    return read;
-  }
-  SyncSqliteStore file;
-  if (!file.Open(path)) return read;
-  sync::providers::OpenSslCrypto crypto;
-  // A data key the system sealed is longer than the key. Chromium may hand back bytes it did not seal as they are, so a stored key of its own length could
-  // be one a program wrote in the clear: refused.
-  const crescent_store* inner = file.table();
-  crescent_buffer data_key = {};
-  if (inner->get(inner->user, SyncSealedStore::kKeySpace, base::as_byte_span(std::string_view(SyncSealedStore::kKeyName)).data(),
-                 std::string_view(SyncSealedStore::kKeyName).size(), &data_key) != 0 ||
-      !data_key.data) {
-    return read;
-  }
-  const bool sealed_key = data_key.size > kDataKeyBytes + 1;
-  free(data_key.data);
-  if (!sealed_key) return read;
-  SyncSealedStore sealed(inner, crypto.table(), std::move(encryptor), {kSpace});
-  const crescent_store* store = sealed.table();
-  crescent_buffer value = {};
-  // Every file the browser wrote holds the table, so one without it is not the browser's.
-  if (store->get(store->user, kSpace, kKey.data(), kKey.size(), &value) != 0 || !value.data) return read;
-  // SAFETY: the store hands out (pointer, length) of a buffer it allocated.
-  read.text = std::string(base::as_string_view(UNSAFE_BUFFERS(base::span<const uint8_t>(value.data, value.size))));
-  free(value.data);
-  read.state = State::kRead;
-  return read;
+// Refuses a link, a pipe, a second name and another user's file, and waits on none of them.
+std::pair<control::PrivateRead, std::string> ReadFile(const std::string& folder) {
+  std::pair<control::PrivateRead, std::string> file{control::PrivateRead::kAbsent, std::string()};
+  file.first = control::ReadPrivateFile(folder, kGrantsFileName, geteuid(), control::kMaxGrantsFile, &file.second);
+  return file;
 }
 
 // The whole file or nothing: a new one takes the old one's place.
-bool WriteGrants(const base::FilePath& path, ControlGrants::Encryptor encryptor, const std::string& text, bool plain_for_testing) {
+bool WriteFile(const std::string& folder, const std::string& bytes) {
   std::string why;
-  if (text.empty() || !control::MakePrivateFolder(path.DirName().value(), geteuid(), &why)) return false;
-  if (KeptPlain(encryptor.get(), plain_for_testing)) {
-    if (!control::WritePrivateFile(path.value(), text, &why)) return false;
-    DeleteLogsOf(path);
-    return true;
-  }
-  if (!encryptor || !encryptor->IsEncryptionAvailable()) return false;
-  const base::FilePath fresh = path.AddExtensionASCII("new");
-  base::DeleteFile(fresh);
-  DeleteLogsOf(fresh);
-  {
-    SyncSqliteStore file;
-    if (!file.Open(fresh)) return false;
-    sync::providers::OpenSslCrypto crypto;
-    SyncSealedStore sealed(file.table(), crypto.table(), std::move(encryptor), {kSpace});
-    const crescent_store* store = sealed.table();
-    if (store->begin(store->user) != 0) return false;
-    const base::span<const uint8_t> bytes = base::as_byte_span(text);
-    if (store->put(store->user, kSpace, kKey.data(), kKey.size(), bytes.data(), bytes.size()) != 0 || store->commit(store->user) != 0) {
-      store->rollback(store->user);
-      return false;
-    }
-    if (!file.TruncateLog()) return false;
-  }
-  DeleteLogsOf(fresh);
-  DeleteLogsOf(path);  // a log of the old file would be applied to the new one
-  return base::ReplaceFile(fresh, path, nullptr);
+  return !bytes.empty() && control::MakePrivateFolder(folder, geteuid(), &why) &&
+         control::WritePrivateFile(base::FilePath(folder).AppendASCII(kGrantsFileName).value(), bytes, &why);
+}
+
+std::optional<std::string> Seal(const control::GrantsKey& key, const std::string& data_folder, const std::string& table) {
+  sync::providers::OpenSslCrypto crypto;
+  return control::SealGrantsFile(*crypto.table(), key, data_folder, table);
+}
+
+std::optional<control::GrantsKey> NewKey() {
+  sync::providers::OpenSslCrypto crypto;
+  control::GrantsKey key;
+  const crescent_crypto* table = crypto.table();
+  if (table->random_bytes(table->user, key.key.data(), key.key.size()) != 0) return std::nullopt;
+  return key;
 }
 
 }  // namespace
 
-ControlGrants::ControlGrants(base::FilePath control_folder,
-                             GetEncryptor get_encryptor,
-                             scoped_refptr<base::SequencedTaskRunner> file_runner,
-                             bool plain_for_testing)
-    : path_(control_folder.AppendASCII(kGrantsFileName)),
-      get_encryptor_(std::move(get_encryptor)),
+GrantsKeyStore::GrantsKeyStore() = default;
+GrantsKeyStore::GrantsKeyStore(const GrantsKeyStore&) = default;
+GrantsKeyStore& GrantsKeyStore::operator=(const GrantsKeyStore&) = default;
+GrantsKeyStore::~GrantsKeyStore() = default;
+
+ControlGrants::ControlGrants(base::FilePath control_folder, GrantsKeyStore key_store, scoped_refptr<base::SequencedTaskRunner> file_runner)
+    : folder_(std::move(control_folder)),
+      data_folder_(folder_.DirName().value()),
+      key_store_(std::move(key_store)),
       file_runner_(std::move(file_runner)),
-      plain_for_testing_(plain_for_testing) {}
+      key_runner_(base::ThreadPool::CreateSequencedTaskRunner(
+          {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN})) {}
 
 ControlGrants::~ControlGrants() = default;
 
@@ -160,45 +73,82 @@ void ControlGrants::Load() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (loading_ || loaded_) return;
   loading_ = true;
-  file_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&base::PathExists, path_), base::BindOnce(&ControlGrants::Looked, weak_.GetWeakPtr()));
+  file_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadFile, folder_.value()),
+                                           base::BindOnce(&ControlGrants::OnFile, weak_.GetWeakPtr()));
 }
 
-void ControlGrants::Looked(bool exists) {
+void ControlGrants::OnFile(FileRead file) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  // No file, no key asked for. Linux asks anyway, so that Settings can say how a file would be kept.
-  if (!exists && !BUILDFLAG(IS_LINUX) && !plain_for_testing_) return Loaded();
-  WithEncryptor(/*person_waiting=*/false, base::BindOnce(&ControlGrants::Read, weak_.GetWeakPtr()));
-}
-
-void ControlGrants::WithEncryptor(bool person_waiting, base::OnceCallback<void(Encryptor)> task) {
-  if (!get_encryptor_) return std::move(task).Run(nullptr);
-  get_encryptor_.Run(person_waiting, std::move(task));
-}
-
-void ControlGrants::Read(Encryptor encryptor) {
-  file_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadGrants, path_, std::move(encryptor), plain_for_testing_),
-                                           base::BindOnce(&ControlGrants::OnRead, weak_.GetWeakPtr()));
-}
-
-void ControlGrants::OnRead(GrantsFileRead read) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  plain_ = read.plain;
-  if (read.state == GrantsFileRead::State::kRead) {
-    if (std::optional<control::GrantTable> table = control::GrantTable::Parse(read.text)) {
-      gate_.SetStored(std::move(*table));
-    } else {
-      file_state_ = FileState::kBad;
-    }
-  } else if (read.state == GrantsFileRead::State::kBad) {
+  auto& [state, bytes] = file;
+  // No file, no key asked for.
+  if (state == control::PrivateRead::kAbsent) return Loaded();
+  if (state == control::PrivateRead::kRefused) {
     file_state_ = FileState::kBad;
-  } else if (read.state == GrantsFileRead::State::kLocked) {
-    file_state_ = FileState::kLocked;
+    return Loaded();
   }
-  if (file_state_ == FileState::kBad) LOG(WARNING) << "Crescent control: the grants file does not open; nothing it holds is used";
+  if (!key_store_) {
+    Take(bytes);
+    return Loaded();
+  }
+  key_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(key_store_.read),
+                                          base::BindOnce(&ControlGrants::OnKeyForReading, weak_.GetWeakPtr(), std::move(bytes)));
+}
+
+void ControlGrants::OnKeyForReading(std::string bytes, GrantsKeyStore::Found found) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  switch (found.state) {
+    case GrantsKeyStore::Found::State::kFound:
+      key_ = found.key;
+      Use(bytes);
+      break;
+    case GrantsKeyStore::Found::State::kAbsent:
+      file_state_ = FileState::kBad;  // a file with no key kept for it is not one this browser wrote
+      break;
+    case GrantsKeyStore::Found::State::kLocked:
+      file_state_ = FileState::kLocked;
+      break;
+  }
   Loaded();
 }
 
+void ControlGrants::Use(const std::string& bytes) {
+  sync::providers::OpenSslCrypto crypto;
+  const control::OpenedGrantsFile opened = control::OpenGrantsFile(*crypto.table(), *key_, data_folder_, bytes);
+  switch (opened.state) {
+    case control::OpenedGrantsFile::State::kRead:
+      Take(opened.table);
+      // A write that stopped between the file and the number: the number catches up.
+      if (file_state_ != FileState::kBad && opened.generation > key_->generation) {
+        key_->generation = opened.generation;
+        KeepNumber(*key_);
+      }
+      break;
+    case control::OpenedGrantsFile::State::kBad:
+      file_state_ = FileState::kBad;
+      break;
+    case control::OpenedGrantsFile::State::kOld:
+      file_state_ = FileState::kOld;
+      break;
+  }
+}
+
+void ControlGrants::Take(const std::string& text) {
+  const std::optional<control::GrantTable> table = control::GrantTable::Parse(text);
+  if (!table) {
+    file_state_ = FileState::kBad;
+    return;
+  }
+  // Beside what the person allowed while the file could not be read.
+  control::GrantTable both = gate_.stored();
+  const command::Actor person{command::ActorType::kUser, "settings"};
+  for (const control::Grant& grant : table->grants()) both.Add(person, grant);
+  gate_.SetStored(std::move(both));
+}
+
 void ControlGrants::Loaded() {
+  if (file_state_ == FileState::kBad || file_state_ == FileState::kOld) {
+    LOG(WARNING) << "Crescent control: the grants file does not open; nothing it holds is used";
+  }
   loaded_ = true;
   loading_ = false;
   std::vector<base::OnceClosure> waiting = std::move(waiting_for_load_);
@@ -243,43 +193,94 @@ bool ControlGrants::AllowRefused(const command::Actor& by, const std::string& ac
   return true;
 }
 
+void ControlGrants::CloseAll() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  gate_.CloseAll();
+  Changed();
+}
+
 void ControlGrants::Save() {
   // Before the file has been read, writing would lose what it holds. Nothing can ask for a change that early: the prompt and Settings wait for the read.
   if (!loaded_) return;
-  WithEncryptor(/*person_waiting=*/true, base::BindOnce(&ControlGrants::Write, weak_.GetWeakPtr()));
-}
-
-void ControlGrants::Write(Encryptor encryptor) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  // A file that was never opened for want of the key is read first, so that what it holds is not written over.
-  if (file_state_ == FileState::kLocked) {
-    file_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadGrants, path_, encryptor, plain_for_testing_),
-                                             base::BindOnce(&ControlGrants::ReadBeforeWriting, weak_.GetWeakPtr(), encryptor));
+  if (!key_store_) {
+    file_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&WriteFile, folder_.value(), gate_.stored().Serialize()),
+                                             base::BindOnce(&ControlGrants::Written, weak_.GetWeakPtr()));
     return;
   }
-  WriteNow(std::move(encryptor));
+  if (key_) return WriteSealed();
+  // The write that follows the key takes the table as it is by then.
+  if (getting_key_) return;
+  getting_key_ = true;
+  key_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(key_store_.read),
+                                          base::BindOnce(&ControlGrants::OnKeyForWriting, weak_.GetWeakPtr()));
 }
 
-void ControlGrants::ReadBeforeWriting(Encryptor encryptor, GrantsFileRead read) {
+void ControlGrants::OnKeyForWriting(GrantsKeyStore::Found found) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (read.state == GrantsFileRead::State::kLocked) return Changed();  // still locked: the file is left as it is
-  if (read.state == GrantsFileRead::State::kRead) {
-    if (const std::optional<control::GrantTable> table = control::GrantTable::Parse(read.text)) {
-      control::GrantTable both = gate_.stored();
-      const command::Actor person{command::ActorType::kUser, "settings"};
-      for (const control::Grant& grant : table->grants()) both.Add(person, grant);
-      gate_.SetStored(std::move(both));
+  switch (found.state) {
+    case GrantsKeyStore::Found::State::kFound:
+      key_ = found.key;
+      // A file that was never opened for want of the key is read first, so that what it holds is not written over.
+      if (file_state_ == FileState::kLocked) {
+        file_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadFile, folder_.value()),
+                                                 base::BindOnce(&ControlGrants::OnFileBeforeWriting, weak_.GetWeakPtr()));
+        return;
+      }
+      getting_key_ = false;
+      return WriteSealed();
+    case GrantsKeyStore::Found::State::kAbsent: {
+      const std::optional<control::GrantsKey> made = NewKey();
+      if (!made) break;
+      // Kept by the system before anything is sealed with it.
+      key_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(key_store_.write, *made),
+                                              base::BindOnce(&ControlGrants::OnNewKey, weak_.GetWeakPtr(), *made));
+      return;
     }
+    case GrantsKeyStore::Found::State::kLocked:
+      getting_key_ = false;
+      file_state_ = FileState::kLocked;  // the file is left as it is
+      return Changed();
   }
-  file_state_ = FileState::kFine;
-  WriteNow(std::move(encryptor));
+  getting_key_ = false;
+  Written(false);
 }
 
-void ControlGrants::WriteNow(Encryptor encryptor) {
-  plain_ = KeptPlain(encryptor.get(), plain_for_testing_);
-  file_runner_->PostTaskAndReplyWithResult(FROM_HERE,
-                                           base::BindOnce(&WriteGrants, path_, std::move(encryptor), gate_.stored().Serialize(), plain_for_testing_),
-                                           base::BindOnce(&ControlGrants::Written, weak_.GetWeakPtr()));
+void ControlGrants::OnNewKey(const control::GrantsKey& key, bool kept) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  getting_key_ = false;
+  if (!kept) return Written(false);
+  key_ = key;
+  WriteSealed();
+}
+
+void ControlGrants::OnFileBeforeWriting(FileRead file) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  getting_key_ = false;
+  file_state_ = FileState::kFine;
+  if (file.first == control::PrivateRead::kOk) Use(file.second);
+  WriteSealed();
+}
+
+void ControlGrants::WriteSealed() {
+  ++key_->generation;
+  const std::optional<std::string> file = Seal(*key_, data_folder_, gate_.stored().Serialize());
+  if (!file) return Written(false);
+  file_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&WriteFile, folder_.value(), *file),
+                                           base::BindOnce(&ControlGrants::OnSealedWritten, weak_.GetWeakPtr(), *key_));
+}
+
+void ControlGrants::OnSealedWritten(const control::GrantsKey& key, bool ok) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!ok) return Written(false);
+  // The number after the file: a write that stops between the two leaves a file newer than the number, which is taken.
+  KeepNumber(key);
+  Written(true);
+}
+
+void ControlGrants::KeepNumber(const control::GrantsKey& key) {
+  key_runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(key_store_.write, key), base::BindOnce([](bool kept) {
+                                            if (!kept) LOG(ERROR) << "Crescent control: the grants file's number could not be kept";
+                                          }));
 }
 
 void ControlGrants::Written(bool ok) {
@@ -292,18 +293,21 @@ void ControlGrants::Written(bool ok) {
 std::string ControlGrants::FileNote() const {
   switch (file_state_) {
     case FileState::kBad:
-      return "The list of what is always allowed could not be read: it was changed, or another Crescent wrote it. Nothing in it is allowed. The next "
-             "Always allow writes a new list.";
+      return "The list of what is always allowed could not be read: it was changed, or it was not made by this Crescent for this data folder. Nothing in it "
+             "is allowed. The next Always allow writes a new list.";
+    case FileState::kOld:
+      return "An older copy of the list of what is always allowed was put back, so nothing in it is allowed. The next Always allow writes a new list.";
     case FileState::kLocked:
-      return "The list of what is always allowed is locked: the system did not give Crescent its key. Nothing in it is allowed until it does.";
+      return "The list of what is always allowed is locked: the system did not give Crescent its key. Nothing in it is allowed until it does, and a change "
+             "made meanwhile lasts until you quit. If macOS keeps refusing, delete “Crescent Control Grants” in Keychain Access.";
     case FileState::kNotSaved:
       return "The last change could not be saved: it lasts until you quit.";
     case FileState::kFine:
       break;
   }
-  if (!plain_) return std::string();
-  return "No secret service is running, so the list of what is always allowed is a file that only you can read, unsealed. Another program of yours could "
-         "edit it.";
+  if (key_store_) return std::string();
+  return "The list of what is always allowed is a file that only your account can open. It is not sealed here: any program you run could edit it and allow "
+         "itself.";
 }
 
 base::CallbackListSubscription ControlGrants::Subscribe(base::RepeatingClosure changed) { return changed_.Add(std::move(changed)); }

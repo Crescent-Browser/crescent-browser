@@ -71,6 +71,34 @@ bool WritePrivateFile(const std::string& path, const std::string& text, std::str
   return false;
 }
 
+PrivateRead ReadPrivateFile(const std::string& folder, const std::string& name, unsigned long uid, size_t max_bytes, std::string* text) {
+  text->clear();
+  fs::Folder opened;
+  std::string why;
+  switch (OpenPrivateFolder(folder, uid, &opened, &why)) {
+    case Safety::kAbsent:
+      return PrivateRead::kAbsent;
+    case Safety::kRefused:
+      return PrivateRead::kRefused;
+    case Safety::kSafe:
+      break;
+  }
+  int error = 0;
+  fs::Ownership ownership;
+  std::string read;
+  switch (opened.ReadOwnFile(name, max_bytes, &read, &error, &ownership)) {
+    case fs::ReadOutcome::kAbsent:
+      return PrivateRead::kAbsent;
+    case fs::ReadOutcome::kOk:
+      break;
+    default:
+      return PrivateRead::kRefused;
+  }
+  if (ownership.owner != uid) return PrivateRead::kRefused;
+  *text = std::move(read);
+  return PrivateRead::kOk;
+}
+
 std::string ControlPaths::SocketPath() const { return fs::Join(run_dir, std::to_string(pid) + ".sock"); }
 std::string ControlPaths::InstancePath() const { return fs::Join(run_dir, std::to_string(pid) + ".json"); }
 std::string ControlPaths::ControlFolder() const { return fs::Join(user_data_dir, kControlFolderName); }
