@@ -767,6 +767,10 @@ void CloudAccount::SignOut() {
     Notify();
     return;
   }
+#if BUILDFLAG(IS_MAC)
+  WithdrawHostedEnrollment();
+#endif
+  profile_->GetPrefs()->ClearPref(kHubDeniedPref);
   phase_ = Phase::kSigningOut;
   sign_out_failed_ = false;
   message_.clear();
@@ -1098,6 +1102,11 @@ void CloudAccount::ContinueSetup() {
       self->setup_timer_.Start(FROM_HERE, delay, self.get(), &CloudAccount::ContinueSetup);
     }
   }, weak_.GetWeakPtr()));
+}
+
+bool CloudAccount::HubDenied() const {
+  const std::string& denied = profile_->GetPrefs()->GetString(kHubDeniedPref);
+  return session_ && !denied.empty() && denied == confirmed_setup_relationship_;
 }
 
 void CloudAccount::AskHubAgain() {
@@ -1907,6 +1916,15 @@ void CloudAccount::LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int t
       }, weak_.GetWeakPtr(), request.id, std::move(waiting), std::move(done)));
 }
 
+// This Mac stops waiting to be let in: without this, a computer of the vault could still let it in for ten minutes, and the plan would count a device nobody uses. Best effort, on its own
+// request: what comes next does not wait for it.
+void CloudAccount::WithdrawHostedEnrollment() {
+  if (hosted_enrollment_.empty() || !session_) return;
+  SendTo(origin_.Resolve(std::string(kHostedEnrollPath) + "/" + hosted_enrollment_), "DELETE", std::nullopt, /*with_token=*/true, &withdraw_loader_,
+         base::BindOnce([](int, std::string) {}));
+  hosted_enrollment_.clear();
+}
+
 // Only for a Mac that never pinned a vault: its unused hosted state is set aside whole (never deleted), and `next` runs as on a Mac that never chose Crescent Cloud.
 void CloudAccount::AbandonHosted(std::string next, SetupReply done) {
   auto* client = DesktopSyncJoin::Get();
@@ -1919,6 +1937,7 @@ void CloudAccount::AbandonHosted(std::string next, SetupReply done) {
     return;
   }
   profile_->GetPrefs()->ClearPref(kCloudHostedPref);
+  WithdrawHostedEnrollment();
   auto go_on = base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string next, SetupReply done, bool retired) {
     if (!self) return;
     if (!retired) {
@@ -2177,7 +2196,8 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
       std::move(done).Run("connecting");
       return;
     }
-    if (client->view().phase == "idle" && client->view().error == "PAIRING_DENIED" && setup_request_.empty()) {
+    if (client->view().phase == "idle" && (client->view().error == "PAIRING_DENIED" || HubDenied()) && setup_request_.empty()) {
+      profile_->GetPrefs()->ClearPref(kHubDeniedPref);
       RequestDesktopLink(session_->token, std::move(done));  // a new request: DriveReplica goes on with it
       return;
     }
@@ -2570,7 +2590,11 @@ void CloudAccount::DriveReplica(const std::string& relationship, bool registry_o
     }
   } else if (replica.phase == "idle" && setup_ready_) {
     // Turned away on the Hub: nothing is asked again until the person here says so (AskHubAgain, Welcome's Ask again).
-    if (replica.error == "PAIRING_DENIED" && setup_request_.empty()) { std::move(done).Run("hubDenied"); return; }
+    if (setup_request_.empty() && (replica.error == "PAIRING_DENIED" || HubDenied())) {
+      profile_->GetPrefs()->SetString(kHubDeniedPref, relationship);
+      std::move(done).Run("hubDenied");
+      return;
+    }
     if (replica.error == "PAIRING_REQUEST_FAILED" || replica.error == "NO_PRIVATE_ROUTE") {
       RequestDesktopLink(session_->token, base::BindOnce(
           [](SetupReply done, std::string state) {
@@ -2700,8 +2724,6 @@ void CloudAccount::OnLinkRequests(int status, std::string body) {
     return;
   }
   std::vector<LinkRequest> requests = ParseLinkRequests(status, body);
-  // A device the person turned away does not bring the question back by asking again, and does not keep the others waiting.
-  std::erase_if(requests, [](const LinkRequest& request) { return phone_sync::PhoneSync::Get()->TurnedAway(request.name, request.platform); });
   if (requests.empty()) {
     LinkDone();
     return;
@@ -2767,7 +2789,7 @@ void CloudAccount::OnSignedInProfiles(LinkRequest request, std::vector<base::Fil
     if (!linking_ || !session_) return;
   }
   phone_sync::PhoneSync::Get()->MintLinkCode(
-      request.name, request.platform, base::BindOnce(&CloudAccount::OnLinkCode, weak_.GetWeakPtr(), request.id));
+      request.name, base::BindOnce(&CloudAccount::OnLinkCode, weak_.GetWeakPtr(), request.id));
 }
 
 void CloudAccount::OnLinkCode(std::string id, uint64_t attempt, std::optional<std::string> pairing_url) {

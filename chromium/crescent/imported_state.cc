@@ -32,6 +32,15 @@ bool BecomesTodayTab(const base::DictValue& n) {
   return kind && category && *kind == "tab" && *category == "today" && !n.FindBool("removed").value_or(false) &&
          n.FindBool("openable").value_or(false);
 }
+// A site's page that was open in the source and that Crescent must not open by itself (it was signed in inside a container): the one kind of open page that stays a greyed row, so that
+// its address is not lost. A browser's own page (its settings, an empty tab) is nothing without that browser.
+bool InertTodayPage(const base::DictValue& n) {
+  const auto* kind = n.FindString("kind");
+  const auto* category = n.FindString("category");
+  const auto* url = n.FindString("url");
+  return kind && category && url && *kind == "tab" && *category == "today" && !n.FindBool("openable").value_or(false) &&
+         (url->starts_with("https://") || url->starts_with("http://"));
+}
 // The split views the Imported pages list shows as one row (SplitRowOf), by id, and the pages in those rows.
 struct SplitRows {
   std::map<std::string, ImportedSplitPages> rows;
@@ -89,10 +98,14 @@ ImportedCatalogPage BuildImportedCatalogPage(
   for (size_t i = 0; i < nodes.size(); ++i) {
     const auto& n = nodes[i].GetDict();
     const auto& category = *n.FindString("category");
-    if (n.FindBool("removed").value_or(false) || category == "bookmark" || category == "today" ||
+    if (n.FindBool("removed").value_or(false) || category == "bookmark" || (category == "today" && !InertTodayPage(n)) ||
         materialized.contains(*n.FindString("id"))) continue;
     // A page that was another device's local file (an earlier import kept it, greyed) is not shown; the item stays in the data.
     if (const auto* url = n.FindString("url"); *n.FindString("kind") == "tab" && url && IsOtherDeviceLocalFile(*url)) continue;
+    if (category == "today") {  // a row of its own: the folder or split view it was open in is made of tabs
+      if (*n.FindString("space_id") == space) children[""].push_back(i);
+      continue;
+    }
     bool under_native = false;
     const std::string parent = listed_parent(*n.FindString("parent_id"), under_native);
     // A future pin inside a native folder waits in that folder (its pin is

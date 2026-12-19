@@ -82,8 +82,8 @@ struct AskToJoin {
   std::u16string title, text;
 };
 AskToJoin AskToJoinText(const Request& request);
-// How long a device the person turned away gets no new code, so that one that asks again by itself does not bring the question back at once: ten minutes, and from the second time on until
-// Crescent starts again. Settings lets it ask again at any time.
+// How long a device the person turned away is refused without the question. After the first time not at all: a device asks again only when its person says so ("Ask again"), and the window
+// they were told to look for must open. Turned away again, ten minutes; after that until Crescent starts again. Settings lets it ask again at any time.
 base::TimeDelta TurnedAwayFor(int times);
 // "iPhone or iPad", "Android phone", "Mac"; the platform string is the device's own and unknown ones are shown as "Phone".
 std::u16string PlatformName(std::string_view platform);

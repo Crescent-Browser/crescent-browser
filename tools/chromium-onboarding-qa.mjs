@@ -330,7 +330,8 @@ try {
   await shoot('step-4-import-progress-spectrum');
   // No second confirmation: each source's sheet starts with the page's choices, closes when saved, the next opens,
   // and the page moves on by itself once every chosen Profile is imported.
-  check('the chosen Profiles import with no second confirmation and the page moves on', await waitFor(`window.crescentWelcome.step === 5`, 180000),
+  // Arc's Spaces bring their own looks, and Arc its Favorites: Appearance (5) and Favorites (6) are not shown.
+  check('the chosen Profiles import with no second confirmation and the page moves on, past Appearance and Favorites', await waitFor(`window.crescentWelcome.step === 7`, 180000),
         await evaluate(`document.getElementById('progress').innerText`));
   const leftOutState = await evaluate(`window.crescentWelcome.importProgress(['${leftOutToken}']).then(p => p[0]?.state ?? 'none')`);
   check('the unticked Profile was not imported (the importer journal has no Profile for it)', leftOutState !== 'imported', leftOutState);
@@ -359,15 +360,19 @@ try {
           reused === 'run-taken' && await direct('importSheetOpen', []) === false, reused);
   }
 
+  check('importing from Arc applies Afterglow with no question (written to crescent.theme.id)',
+        await waitFor(`window.crescentWelcome.theme === 'afterglow' && window.crescentWelcome.server?.theme === 'afterglow'`));
+  await evaluate(`document.querySelector('.step[data-step="7"] [data-action="back"]').click()`);
+  check('Back from Privacy skips Favorites and Appearance too', await waitFor(`![5, 6, 7].includes(window.crescentWelcome.step)`), await step());
+
   // 5. Look: themes (Arc import preselects Afterglow), Arc-style customizing,
-  // Prism's Mono and the layout, all written to Profile prefs.
+  // Prism's Mono and the layout, all written to Profile prefs. Not on the way after an Arc import: opened here for its own checks.
+  await evaluate(`window.crescentWelcome.show(5)`);
   check('step 5 shown', await waitFor(`window.crescentWelcome.step === 5`));
   check('five themes offered', await evaluate(
     `[...document.querySelectorAll('#themes [data-theme]')].map(b => b.dataset.theme).join() === 'pixel,aurora,prism,afterglow,meridian'`));
   check('importing from Arc preselects Afterglow (written to crescent.theme.id)',
         await waitFor(`window.crescentWelcome.theme === 'afterglow' && window.crescentWelcome.server?.theme === 'afterglow'`));
-  check('preselection is explained', await evaluate(
-    `!document.getElementById('theme-note').hidden && /Arc/.test(document.getElementById('theme-note').textContent)`));
   check('Native color editor offered', await evaluate("!document.getElementById('edit-theme').disabled"));
   await click('#themes [data-theme="pixel"]');
   check('Pixel colorway saved', await waitFor("window.crescentWelcome.server.themeOptions.eclipse.preset === 'pixel'"));
@@ -394,11 +399,6 @@ try {
   check('Enter on a focused option continues, past Favorites after an Arc import (step 5 to 7)',
         await waitFor(`window.crescentWelcome.step === 7`));
   check('no Favorites staged when Arc brought its own', (await evaluate('window.crescentWelcome.favoritesSaved.length')) === 0);
-  await evaluate(`document.querySelector('.step[data-step="7"] [data-action="back"]').click()`);
-  check('Back from privacy skips Favorites too (step 7 to 5)', await waitFor(`window.crescentWelcome.step === 5`));
-  await evaluate(`document.querySelector('[data-layout="sidebar"]').focus()`);
-  await key('Enter', 'Enter');
-  await waitFor(`window.crescentWelcome.step === 7`);
 
   // Cookies and notifications use their native prefs. Avoid external dialogs.
   await evaluate(`document.getElementById('title-7').focus()`);

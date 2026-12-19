@@ -802,6 +802,12 @@
     "imported_state.h": {
       "provenance": "crescent"
     },
+    "join_prompt.h": {
+      "provenance": "crescent"
+    },
+    "join_prompt.mm": {
+      "provenance": "crescent"
+    },
     "keep_loaded.h": {
       "provenance": "crescent"
     },
@@ -821,12 +827,6 @@
       "provenance": "crescent"
     },
     "keychain_namespace.cc": {
-      "provenance": "crescent"
-    },
-    "join_prompt.h": {
-      "provenance": "crescent"
-    },
-    "join_prompt.mm": {
       "provenance": "crescent"
     },
     "keychain_namespace.h": {

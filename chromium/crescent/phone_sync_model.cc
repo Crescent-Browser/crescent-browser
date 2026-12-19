@@ -212,7 +212,7 @@ AskToJoin AskToJoinText(const Request& request) {
           kind + u" is signed in to your Crescent account. If you allow it, it gets your Spaces, folders, pins and open tabs.\n\nIts screen shows " + base::UTF8ToUTF16(request.check_number) + u"."};
 }
 
-base::TimeDelta TurnedAwayFor(int times) { return times <= 1 ? base::Minutes(10) : base::TimeDelta::Max(); }
+base::TimeDelta TurnedAwayFor(int times) { return times <= 1 ? base::TimeDelta() : times == 2 ? base::Minutes(10) : base::TimeDelta::Max(); }
 
 std::u16string PlatformName(std::string_view platform) {
   if (platform == "ios") {

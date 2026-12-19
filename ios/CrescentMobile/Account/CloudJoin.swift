@@ -260,10 +260,13 @@ final class CloudJoin {
 
     // MARK: The person
 
-    /// Stops waiting. The computer may still approve the request; this phone no longer takes it.
+    /// Stops waiting, and takes the request back (best effort), so that no computer lets in a phone that no longer wants to be: it would use a place of the plan.
     func cancel() {
-        guard request != nil, status != .joining else { return }
+        guard let asked = request, status != .joining else { return }
         stop(.cancelled)
+        guard let id = asked.id, account.hostedOwner == asked.owner else { return }
+        let account = account
+        Task { _ = await account.sendSignedIn(method: "DELETE", path: AccountRules.enrollmentPath + "/" + id) }
     }
 
     /// After a request that stopped (expired, cancelled, not verified, no room): make a new one. A request still waiting is left as it is.

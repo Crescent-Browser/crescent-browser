@@ -28,6 +28,9 @@ inline std::string SiteIconAddress(const GURL& page) {
   return "https://" + host + "/favicon.ico";
 }
 
+// A site may send the request on (to "www.", or to its picture host), never to an address SiteIconAddress would not ask.
+inline bool MayFollowIconRedirect(const GURL& to) { return !SiteIconAddress(to).empty(); }
+
 // The icon store keeps icons by their own address, which Arc's pictures come without: the page's site, with the picture's id after it so that two different pictures of one site
 // (a document and a spreadsheet) stay two. What the page itself says takes its place at the first visit.
 inline std::string PictureIconAddress(const GURL& page, std::string_view picture_id) {

@@ -194,6 +194,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   void CheckSetupNow() { ContinueSetup(); }
   // The Hub’s person didn’t allow this Mac (the state "hubDenied"): it asks again only when this Mac’s person says so.
   void AskHubAgain();
+  bool HubDenied() const;
   // A move of the Hub is under way on this computer (Local State crescent.hub_move is not empty): no answer of the account service is judged by the rules that host, join or forget a Hub.
   static bool HubMoveUnderWay();
   // ---- The move of the Hub to and from Crescent Cloud (hosted_move.h) ----
@@ -307,6 +308,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   void PollHostedEnrollment(SetupReply done);
   void LetDevicesIn(base::OnceClosure done);
   void LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int tries, base::OnceClosure done);
+  void WithdrawHostedEnrollment();
   void AbandonHosted(std::string next, SetupReply done);
   void HostedMoved(SetupReply done);
   void FailHosted(std::string problem, SetupReply done);
@@ -415,6 +417,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   std::string hosted_refusal_;  // why a computer of the vault turned this Mac away ("no room"), kept until it is let in or the person tries again
   int hosted_joined_ = 0;       // how many devices this Mac let in since the note about it was dismissed
   std::unique_ptr<network::SimpleURLLoader> hosted_loader_;
+  std::unique_ptr<network::SimpleURLLoader> withdraw_loader_;  // DELETE /api/hosted-hub/enroll/<id>
   std::unique_ptr<network::SimpleURLLoader> entitlement_loader_;
   std::unique_ptr<network::SimpleURLLoader> checkout_loader_;
   bool personal_hub_ = false;

@@ -352,7 +352,7 @@ test('a computer that finds the library made already goes to Import, and one tha
   await page.advance(100);
   assert.equal(page.step, 11);
   assert.equal(page.$('title-11').textContent, 'Waiting for your other computer.');
-  assert.match(page.$('client-message').textContent, /There is nothing to approve\./);
+  assert.match(page.$('client-message').textContent, /There is nothing to approve\. If that computer has an older version of Crescent, update it first\./);
 });
 
 // ---- Appearance after an import that brings its own look ----

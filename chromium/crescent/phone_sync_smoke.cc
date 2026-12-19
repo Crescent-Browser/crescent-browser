@@ -277,7 +277,8 @@ void Words() {
     Check(ask.title == u"“Ana's iPhone” wants to sync with this computer" && ask.text.find(u"482 913") != std::u16string::npos && ask.text.starts_with(u"This iPhone or iPad is signed in to your Crescent account."),
           "what a Hub computer asks");
     Check(crescent::phone_sync::AskToJoinText({"id", "", "", "1"}).title.starts_with(u"A device wants"), "a device with no name");
-    Check(crescent::phone_sync::TurnedAwayFor(1) == base::Minutes(10) && crescent::phone_sync::TurnedAwayFor(2).is_max(), "a device turned away twice waits for the person");
+    Check(crescent::phone_sync::TurnedAwayFor(1).is_zero() && crescent::phone_sync::TurnedAwayFor(2) == base::Minutes(10) && crescent::phone_sync::TurnedAwayFor(3).is_max(),
+          "a device turned away may ask once more; after that it waits");
   }
   Check(PlatformName("ios") == u"iPhone or iPad" && PlatformName("android") == u"Android phone" && PlatformName("") == u"Phone" && PlatformName("<b>x</b>") == u"Phone", "platform names");
   Check(ShortDeviceId("5tBPeSabcdefgh") == u"5tBPeS…" && ShortDeviceId("abc") == u"abc" && ShortDeviceId("") == u"", "device ids are shortened for a list");

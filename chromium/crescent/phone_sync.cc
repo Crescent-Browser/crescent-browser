@@ -2746,6 +2746,15 @@ void PhoneSync::OnEvent(const std::string& kind, const std::string& json) {
         Notify();
         return;
       }
+      link_device_ = {request->name, request->platform};
+      if (TurnedAway(request->name, request->platform)) {
+        // The person turned it away: asking again does not bring the question back. (Its own name is known only now: every Mac asks for its code under the same one.)
+        Qa(base::DictValue().Set("event", "link-denied-again"));
+        ClearLink();
+        Notify();
+        Call("deny", Json(base::DictValue().Set("pairingId", request->id)), base::BindOnce([](std::string) {}));
+        return;
+      }
       link_state_ = LinkState::kAsking;
       Qa(base::DictValue().Set("event", "link-asked"));
       view_.request = std::move(request);
@@ -2841,7 +2850,7 @@ void PhoneSync::CheckPairingExpiry() {
   }
 }
 
-void PhoneSync::MintLinkCode(const std::string& phone_name, const std::string& platform, base::OnceCallback<void(uint64_t, std::optional<std::string>)> done) {
+void PhoneSync::MintLinkCode(const std::string& phone_name, base::OnceCallback<void(uint64_t, std::optional<std::string>)> done) {
   if (view_.kind != View::Kind::kOn || !PersonCodeIdle() || link_state_ != LinkState::kNone || move_hold_) {
     std::move(done).Run(0, std::nullopt);
     return;
@@ -2853,7 +2862,6 @@ void PhoneSync::MintLinkCode(const std::string& phone_name, const std::string& p
     std::move(done).Run(0, std::nullopt);
     return;
   }
-  link_device_ = {phone_name, platform};
   const uint64_t attempt = ++last_link_attempt_;
   link_attempt_ = attempt;
   link_state_ = LinkState::kMinting;  // held from now, so a second look cannot make another
@@ -2918,6 +2926,18 @@ void PhoneSync::WithdrawLinkRequest() {
   if (PersonCodeIdle()) Call("cancelPairing", "{}", base::BindOnce([](std::string) {}));
 }
 
+namespace {
+// Tests with two browsers on one computer cannot press the window's buttons: --crescent-join-prompt-qa=allow (or deny) answers it a second after it opens. Like the other QA switches, never in an
+// official (release) build, and only with --use-mock-keychain, under which no vault made with the real Keychain opens.
+std::optional<bool> QaJoinAnswer() {
+#if !defined(OFFICIAL_BUILD)
+  const base::CommandLine& command = *base::CommandLine::ForCurrentProcess();
+  if (command.HasSwitch("use-mock-keychain") && command.HasSwitch("crescent-join-prompt-qa")) return command.GetSwitchValueASCII("crescent-join-prompt-qa") == "allow";
+#endif
+  return std::nullopt;
+}
+}  // namespace
+
 void PhoneSync::UpdateJoinPrompt() {
   const std::string wanted = link_state_ == LinkState::kAsking && view_.request && !shut_down_ ? view_.request->id : std::string();
   if (wanted == prompt_shown_) return;
@@ -2926,6 +2946,9 @@ void PhoneSync::UpdateJoinPrompt() {
   CloseJoinPrompt();
 #endif
   if (wanted.empty()) return;
+  if (const std::optional<bool> qa = QaJoinAnswer()) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted, *qa), base::Seconds(1));
+  }
   const AskToJoin ask = AskToJoinText(*view_.request);
   auto answer = base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted);
 #if BUILDFLAG(IS_MAC)

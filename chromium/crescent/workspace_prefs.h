@@ -33,6 +33,8 @@ inline constexpr char kHubInstallationPref[] = "crescent.hub_installation";
 inline constexpr char kPendingHubReleasePref[] = "crescent.pending_hub_release";  // Profile-scoped reservation UUID.
 // Profile-scoped: the account (the service's id) this Profile chose Crescent Cloud for. A setup state of its own: it keeps a Cloud setup going across restarts.
 inline constexpr char kCloudHostedPref[] = "crescent.cloud_hosted";
+// Profile-scoped: the Hub relationship whose person turned this Mac away. Nothing is asked of that Hub again, also after a restart, until the person here says so.
+inline constexpr char kHubDeniedPref[] = "crescent.hub_denied";
 inline constexpr char kAccountReplicaPref[] = "crescent.account_replica";
 // Local State: the account (the service's id for it, never the email address) that owns the saved client replica above. Empty for a replica saved before owners were recorded; a
 // later answer for the account whose Hub it is adopts it (cloud_account_policy.h: ReplicaOwner). Switching to another account never deletes the first account's replica.
@@ -121,6 +123,7 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
 inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kPendingHubReleasePref, "");
   registry->RegisterStringPref(kCloudHostedPref, "");
+  registry->RegisterStringPref(kHubDeniedPref, "");
   registry->RegisterBooleanPref(kJoinPausedPref, false);
   registry->RegisterBooleanPref(kSignedOutByHubPref, false);
   registry->RegisterBooleanPref(kObsoleteWebpageTopDragPref, false);

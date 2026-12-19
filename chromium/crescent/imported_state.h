@@ -120,8 +120,9 @@ struct ImportedCatalogPage {
 };
 // Page the visible tree, keeping source sibling order and collapsed subtrees:
 // the saved pages that are not pins here (they cannot open, or wait to be
-// made). Pages that were open in the source are never rows of it: they become
-// tabs of the Space's Today section (PendingImportedToday).
+// made). Pages that were open in the source become tabs of the Space's Today
+// section instead (PendingImportedToday); only one that must not open here (it
+// was signed in inside a container) is a greyed row.
 // Indices refer to this exact library snapshot; they are not persistent IDs.
 ImportedCatalogPage BuildImportedCatalogPage(
     const base::DictValue& library, const std::string& space, size_t requested_page);

@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The last resort for imported pages whose icon the source browser did not keep: the site's own /favicon.ico, asked for while the import shows "Adding page icons", so the
 // sidebar opens with icons before any of its tabs has loaded. Bounded in sites, in requests at once and in time; nothing about the person goes with it (no cookies, no
-// credentials, no referrer), and only a public site's https address is asked. The picture is decoded in the data decoder's sandbox.
+// credentials, no referrer), and only a public site's https address is asked: not one that a redirect or the network's DNS turns into this computer or the local network. The picture is decoded in the data decoder's sandbox.
 #ifndef CRESCENT_SITE_ICON_FETCH_H_
 #define CRESCENT_SITE_ICON_FETCH_H_
 
@@ -18,6 +18,8 @@
 #include "base/timer/timer.h"
 #include "services/data_decoder/public/cpp/data_decoder.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+
+class GURL;
 
 namespace network {
 class SharedURLLoaderFactory;
@@ -42,6 +44,7 @@ class SiteIconFetch {
 
  private:
   void Next();
+  void Redirected(const std::string& address, const GURL& to);
   void Loaded(const std::string& address, std::optional<std::string> body);
   void Decoded(const std::string& address, const SkBitmap& bitmap);
   void Over(const std::string& address);

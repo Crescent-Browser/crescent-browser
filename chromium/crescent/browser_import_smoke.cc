@@ -833,6 +833,9 @@ bool CheckSourcePageIcons() {
   check(icons.database.empty(),"no Favicons file here");
   check(crescent::ReadSourcePageIcons(root,"Chrome","Default",{{"abc","https://one.example/"}}).pictures.empty(),"only Arc keeps such pictures");
   const auto site=[](const char* url) { return crescent::SiteIconAddress(GURL(url)); };
+  check(crescent::MayFollowIconRedirect(GURL("https://www.site.com/static/icon.png?v=2")) && !crescent::MayFollowIconRedirect(GURL("http://www.site.com/favicon.ico")) &&
+        !crescent::MayFollowIconRedirect(GURL("https://127.0.0.1/favicon.ico")) && !crescent::MayFollowIconRedirect(GURL("https://router.lan/favicon.ico")) &&
+        !crescent::MayFollowIconRedirect(GURL("https://www.site.com:8443/favicon.ico")),"a site's redirect leads to a public https address or is not followed");
   check(site("https://www.example.com/a/b?c#d")=="https://www.example.com/favicon.ico","a public site");
   for(const char* refused:{"http://www.example.com/","https://user:secret@www.example.com/","https://www.example.com:8443/","https://192.168.1.4/","https://[::1]/","https://router/",
                            "https://nas.local/","https://box.home.arpa/","https://hub.tail1234.ts.net/","file:///etc/hosts","chrome://settings/",""})
@@ -914,7 +917,8 @@ bool CheckSplitRows() {
   // The pinned split view in the native folder waits there with its pages; it is not listed beside the folder.
   check(!listed.contains(id(3)) && !listed.contains(id(4)) && !listed.contains(id(5)),"a pinned split in a native folder is not listed");
   // What was open in the source is never a row of that list: it becomes tabs of Today (below), so a Space has no second place for pages.
-  check(!listed.contains(id(6)) && !listed.contains(id(7)) && !listed.contains(id(9)) && !listed.contains(id(13)) && !listed.contains(id(15)),"no page of Today is listed");
+  check(!listed.contains(id(6)) && !listed.contains(id(7)) && !listed.contains(id(9)) && !listed.contains(id(15)) && !listed.contains(id(21)),"no page of Today that opens is listed");
+  check(listed.contains(id(13)),"a site's page that must not open here (it was in a container) keeps a greyed row, also out of a split view");
   {
     const auto tabs=crescent::PendingImportedToday(library,{});
     std::vector<std::string> made;

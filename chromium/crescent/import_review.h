@@ -46,8 +46,8 @@ struct ImportReviewRow {
   size_t depth = 0;  // under the Space (or Favorites) top level
   ImportRowKind kind = ImportRowKind::kPage;
   std::string title, url, emoji;
-  // A page Crescent can't open (an internal page, a container tab) is kept
-  // in Imported Pages but doesn't become a pin.
+  // A page Crescent can't open (an internal page, a container tab) doesn't
+  // become a pin or a tab: a pinned one is a greyed row.
   bool openable = true;
   ImportRowState state = ImportRowState::kNew;
 };

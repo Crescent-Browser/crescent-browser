@@ -230,6 +230,8 @@ final class CloudJoinTests: XCTestCase {
         _ = await cloud.step()
         cloud.cancel()
         XCTAssertEqual(cloud.status, .cancelled)
+        for _ in 0..<200 where !service.requests.contains(where: { $0.method == "DELETE" }) { await Task.yield() }
+        XCTAssertEqual(service.requests.filter { $0.method == "DELETE" }.map(\.path), [pollPath], "the request is taken back, so that no computer lets this phone in later")
         _ = await cloud.step()
         XCTAssertTrue(engine.joined.isEmpty, "an approval that comes anyway is not taken")
         XCTAssertTrue(service.sent(pollPath).isEmpty)

@@ -4735,7 +4735,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       return;
     }
     if (state.phase.empty() || state.phase == "idle") {
-      if (!qa && state.error == "PAIRING_DENIED") {
+      const auto* denied_account = SyncAccount();
+      if (!qa && (state.error == "PAIRING_DENIED" || (denied_account && denied_account->HubDenied()))) {
         AskHubAgainRow(card, u"Your Hub didn’t allow this Mac. Nothing on this Mac changed.");
         return;
       }
@@ -4861,23 +4862,37 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
            base::BindRepeating([] { HostedFollow::Get()->Asked(); }));
     return true;
   }
+  // The account and the library a Recovery Kit belongs to, "" when there is none. A code that was shown is never shown, copied or saved for another.
+  std::string HostedKitOwner() const {
+    auto* account = SyncAccount();
+    const std::string vault = DesktopSyncJoin::Get()->view().vault;
+    return account && !account->AccountId().empty() && !vault.empty() ? account->AccountId() + "/" + vault : std::string();
+  }
+  bool HostedKitShown() const { return !hosted_kit_.empty() && hosted_kit_of_ == HostedKitOwner(); }
+  void ForgetHostedKit() {
+    hosted_kit_.clear();
+    hosted_kit_note_.clear();
+    hosted_kit_of_.clear();
+  }
   // The Recovery Kit made with the vault: offered, never asked for (nothing waits for it). Shown only after a click, with its code, a copy, a file and "I’ve Saved It".
   void HostedKitRows(views::View* card, cloud::CloudAccount* hosted) {
     if (!hosted->HostedKitWaiting()) {
-      hosted_kit_.clear();
+      ForgetHostedKit();
       return;
     }
+    if (hosted_kit_of_ != HostedKitOwner()) ForgetHostedKit();  // (another account's, or another library's)
     if (hosted_kit_.empty()) {
       Action(card, u"Save a Recovery Kit (optional)", u"Show",
              base::BindRepeating([](base::WeakPtr<SettingsView> self) {
                auto* account = self ? self->SyncAccount() : nullptr;
                if (!account) return;
-               account->ReadHostedKit(base::BindOnce([](base::WeakPtr<SettingsView> self, std::string code) {
-                 if (!self) return;
+               account->ReadHostedKit(base::BindOnce([](base::WeakPtr<SettingsView> self, std::string owner, std::string code) {
+                 if (!self || owner.empty() || self->HostedKitOwner() != owner) return;
+                 self->hosted_kit_of_ = owner;
                  self->hosted_kit_ = std::move(code);
                  self->hosted_kit_note_ = self->hosted_kit_.empty() ? u"The Recovery Kit isn’t available right now. Try again in a moment." : u"";
                  self->QueueSelect(kPageAccount);
-               }, self));
+               }, self, self->HostedKitOwner()));
              }, weak_.GetWeakPtr()));
       Label(card, hosted_kit_note_.empty() ? u"Only your devices can open your library. A Recovery Kit brings it back if you ever lose all of them." : hosted_kit_note_, true);
       return;
@@ -4893,7 +4908,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       button->GetViewAccessibility().SetName(text);
     };
     add(u"Copy", base::BindRepeating([](base::WeakPtr<SettingsView> self) {
-      if (!self || self->hosted_kit_.empty()) return;
+      if (!self || !self->HostedKitShown()) return;
       {
         ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
         writer.MarkAsConfidential();
@@ -4905,16 +4920,16 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     add(u"Save File…", base::BindRepeating([](base::WeakPtr<SettingsView> self) {
       if (!self || !self->browser_ || !self->GetWidget()) return;
       phone_sync::SaveRecoveryKitFile(self->browser_->GetTabStripModel()->GetActiveWebContents(), self->GetWidget()->GetNativeWindow(),
-          base::BindRepeating([](base::WeakPtr<SettingsView> self) { return self ? self->hosted_kit_ : std::string(); }, self),
-          base::BindOnce([](base::WeakPtr<SettingsView> self) { return self && self->section_ == kPageAccount; }, self),
+          base::BindRepeating([](base::WeakPtr<SettingsView> self) { return self && self->HostedKitShown() ? self->hosted_kit_ : std::string(); }, self),
+          base::BindOnce([](base::WeakPtr<SettingsView> self) { return self && self->section_ == kPageAccount && self->HostedKitShown(); }, self),
           base::BindOnce([](base::WeakPtr<SettingsView> self, phone_sync::KitFileResult result) {
-            if (!self || result == phone_sync::KitFileResult::kCancelled) return;
+            if (!self || !self->HostedKitShown() || result == phone_sync::KitFileResult::kCancelled) return;
             self->hosted_kit_note_ = result == phone_sync::KitFileResult::kSaved ? u"Recovery Kit file saved." : u"Couldn’t save the Recovery Kit file. Try again.";
             self->QueueSelect(kPageAccount);
           }, self));
     }, weak_.GetWeakPtr()));
     add(u"I’ve Saved It", base::BindRepeating([](base::WeakPtr<SettingsView> self) {
-      auto* account = self ? self->SyncAccount() : nullptr;
+      auto* account = self && self->HostedKitShown() ? self->SyncAccount() : nullptr;
       if (!account) return;
       account->ConfirmHostedKit(base::BindOnce([](base::WeakPtr<SettingsView> self, bool saved) {
         if (!self) return;
@@ -4925,8 +4940,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }, weak_.GetWeakPtr()));
     add(u"Hide", base::BindRepeating([](base::WeakPtr<SettingsView> self) {
       if (!self) return;
-      self->hosted_kit_.clear();
-      self->hosted_kit_note_.clear();
+      self->ForgetHostedKit();
       self->QueueSelect(kPageAccount);
     }, weak_.GetWeakPtr()));
   }
@@ -4943,7 +4957,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (!problem.empty()) Note(card, base::UTF8ToUTF16(cloud::HostedProblemText(problem)));
     const bool waiting = FollowWaitingRow(card);
     if (hosted->HostedJoinWaiting() && !hosted->ReplicaJoined()) {
-      if (problem.empty()) Note(card, u"Joining. Open Crescent Browser on a computer that is already on your plan, and it lets this Mac in by itself.");
+      if (problem.empty()) Note(card, u"Joining. Open Crescent Browser on a computer that is already on your plan, and it lets this Mac in by itself. If it has an older version of Crescent, update it first.");
     } else if (hosted->ReplicaJoined()) {
       if (problem.empty() && !waiting) {
         Note(card, replica.reach == DesktopSyncJoin::View::Reach::kSilent ||
@@ -5508,6 +5522,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
 #if BUILDFLAG(IS_MAC)
   std::u16string hosted_profile_status_;
   std::string hosted_kit_;  // the Recovery Kit while its code is shown (HostedKitRows), in memory only
+  std::string hosted_kit_of_;  // whose it is (HostedKitOwner)
   std::u16string hosted_kit_note_;  // how reading, copying or saving it went
 #endif
   base::DictValue vpn_state_;  // the last answer of crescent/hub_routes.h, of the SAVED route, shown by VpnCard

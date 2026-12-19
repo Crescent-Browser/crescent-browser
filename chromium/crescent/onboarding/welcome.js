@@ -1402,7 +1402,7 @@
     connecting: 'Crescent Browser is connecting to your existing Hub over Wi-Fi or your tailnet.',
     invitationEnded: 'The invitation expired before this Mac could connect. Check again to request a new invitation.',
     hubOffline: 'Crescent Browser couldn’t reach your Hub to connect this Mac.',
-    hubDenied: 'Your Hub didn’t allow this Mac. Nothing on this Mac changed. Choose Ask again, then Allow in the window that opens on the computer that is your Hub.',
+    hubDenied: 'Nothing on this Mac changed. Choose Ask again, then Allow in the window that opens on the computer that is your Hub.',
     connected: 'Connected to your existing Hub.',
     conflict: 'Crescent Browser couldn’t match this Mac with your account’s Hub. Check again, or sign out of this account.',
     oldHub: '',
@@ -2657,7 +2657,7 @@
         : silent ? 'Crescent Cloud isn\u2019t answering.' : setupState === 'hubOffline' ? 'Waiting for Crescent Cloud.' : 'Connecting to Crescent Cloud.';
       $('eyebrow-11').textContent = 'Crescent Cloud \u00b7 another Mac';
       $('client-message').textContent = setupState === 'cloudWaiting'
-        ? 'Open Crescent Browser on a computer that is already on your plan. It lets this Mac in by itself, and your library comes over. There is nothing to approve.'
+        ? 'Open Crescent Browser on a computer that is already on your plan. It lets this Mac in by itself, and your library comes over. There is nothing to approve. If that computer has an older version of Crescent, update it first.'
         : ['cloudError', 'cloudMoved'].includes(setupState) ? result.hostedProblem || 'Crescent Browser couldn\u2019t connect to Crescent Cloud.'
         : answering ? 'Connected to Crescent Cloud.' : silent || setupState === 'hubOffline' ? 'Changes on this Mac wait until Crescent Cloud answers.'
         : 'Crescent Browser is bringing your library to this Mac.';

@@ -166,9 +166,9 @@ def main():
     assert pins['t-fav1']['favorite'] and pins['t-fav1']['folder_id'] == ''
     assert org['pending_after_mark'] == 0
     # Once pins and folders are native, the imported list keeps what can
-    # never be a pin: the Today tab, and the inert page.
+    # never be a pin: the inert page. The Today page becomes a tab.
     listed = {key_of[r['id']] for rows in org['catalog'].values() for r in rows}
-    assert listed == {'t-today', 't-b2'}, listed
+    assert listed == {'t-b2'}, listed
     # Re-importing the same source adds nothing and recreates nothing.
     assert org['merge_added'] == 0 and org['pending_after_merge'] == 0, org
 
@@ -216,7 +216,7 @@ def main():
     assert edge_pins['t-n1']['folder_id'] == edge_research['id'] == edge_pins['t-n2']['folder_id'], edge_pins['t-n1']
     edge_key = {n['id']: n['source_key'] for n in edge_doc['nodes']}
     edge_listed = {edge_key[r['id']] for rows in edge_org['catalog'].values() for r in rows}
-    assert edge_listed == {'t-today', 't-b2', 'f-today', 't-today2', 't-inert'}, edge_listed
+    assert edge_listed == {'t-b2', 't-inert'}, edge_listed
     # (the three-page split: all three pages are pins, in the source's order, the first two its split view)
     three = [edge_key[p['id']] for p in edge_org['pins'] if edge_key[p['id']] in ('t-x1', 't-x2', 't-x3')]
     assert three == ['t-x1', 't-x2', 't-x3'], three

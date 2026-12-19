@@ -9,11 +9,15 @@
 #include "base/time/time.h"
 #include "crescent/import_icon_policy.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
+#include "net/url_request/redirect_info.h"
 #include "services/data_decoder/public/cpp/decode_image.h"
 #include "services/network/public/cpp/resource_request.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "services/network/public/cpp/simple_url_loader.h"
+#include "services/network/public/mojom/client_security_state.mojom.h"
 #include "services/network/public/mojom/fetch_api.mojom.h"
+#include "services/network/public/mojom/ip_address_space.mojom.h"
+#include "services/network/public/mojom/url_response_head.mojom.h"
 #include "ui/gfx/geometry/size.h"
 #include "url/gurl.h"
 
@@ -67,13 +71,28 @@ void SiteIconFetch::Next() {
     auto request = std::make_unique<network::ResourceRequest>();
     request->url = GURL(address);
     request->credentials_mode = network::mojom::CredentialsMode::kOmit;
+    // Asked as a public site would ask: a name that leads to this computer or the local network is refused by the network service once it knows the address.
+    request->trusted_params.emplace();
+    request->trusted_params->client_security_state = network::mojom::ClientSecurityState::New();
+    request->trusted_params->client_security_state->ip_address_space = network::mojom::IPAddressSpace::kPublic;
+    request->trusted_params->client_security_state->local_network_access_request_policy = network::mojom::LocalNetworkAccessRequestPolicy::kBlock;
     auto loader = network::SimpleURLLoader::Create(std::move(request), kSiteIconTrafficAnnotation);
     loader->SetTimeoutDuration(kOneSite);
+    loader->SetOnRedirectCallback(base::BindRepeating(
+        [](base::WeakPtr<SiteIconFetch> self, const std::string& address, const GURL& from, const net::RedirectInfo& redirect, const network::mojom::URLResponseHead& head,
+           std::vector<std::string>* removed_headers) {
+          if (self) self->Redirected(address, redirect.new_url);
+        },
+        weak_.GetWeakPtr(), address));
     auto* started = loader.get();
     running_[address] = std::move(loader);
     started->DownloadToString(factory_.get(), base::BindOnce(&SiteIconFetch::Loaded, weak_.GetWeakPtr(), address), kMaxBytes);
   }
   if (running_.empty()) Finish();
+}
+
+void SiteIconFetch::Redirected(const std::string& address, const GURL& to) {
+  if (!MayFollowIconRedirect(to)) Over(address);  // (its loader goes: the redirect is not followed)
 }
 
 void SiteIconFetch::Loaded(const std::string& address, std::optional<std::string> body) {

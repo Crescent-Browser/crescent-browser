@@ -155,7 +155,7 @@ class PhoneSync : private ProfileDeletionObserver {
   // in to the same account as a Profile here. The device that uses it is let in by the person, in the small window that opens here by itself (join_prompt.h; owner decision 2026-12-19, before
   // that it was let in without asking) or in Settings. The code ends after kLinkCodeLife when nothing used it. `done` gets the attempt's id and the code, or nullopt when none can be made now (phone sync off, a code the person is
   // showing or asked for, a link code already out, the Recovery Kit not saved yet).
-  void MintLinkCode(const std::string& phone_name, const std::string& platform, base::OnceCallback<void(uint64_t attempt, std::optional<std::string>)> done);
+  void MintLinkCode(const std::string& phone_name, base::OnceCallback<void(uint64_t attempt, std::optional<std::string>)> done);
   // Ends that attempt's code if it is still the one out and no phone has used it (the request ended, the Profile signed out). A later attempt,
   // or the person's own code, is never touched.
   void EndLinkCode(uint64_t attempt);
@@ -450,7 +450,7 @@ class PhoneSync : private ProfileDeletionObserver {
   uint64_t last_link_attempt_ = 0;
   base::Time link_expires_;
   base::Time link_asks_until_;      // the Hub's own deadline for the request on it
-  std::pair<std::string, std::string> link_device_;  // what the account service called the device the code was made for: name, platform
+  std::pair<std::string, std::string> link_device_;  // the device that asks on the link's code, as its own request names it: name, platform
   std::string prompt_shown_;        // the request the window on screen asks about
   struct AwayDevice {
     int times = 0;
