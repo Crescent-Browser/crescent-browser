@@ -145,3 +145,14 @@ launch, and two `deps +=` lines for `//crescent:onboarding_native`. The code is 
 `docs/plans/onboarding-cloud-checkout.md`. The exporter does not produce this file yet, so
 it needs adding to the exporter's areas (or the file keeping out of its removal) before the
 next export.
+
+## The control channel (0013, hand-written, not compiled)
+
+`0013-control-channel.patch` is written by hand, against the stack through `0012`. It
+starts `ControlService` after the config service in `chrome_browser_main.cc` and stops it
+before the config service stops, and it adds the sources and `deps` the browser needs for
+it: `control_browser.cc` with the views frame target, `change_origin.cc` there on Linux,
+and `//crescent:control_browser_public` for the caller. Nothing is added on Windows. The
+code is in `chromium/crescent/control_*`. The exporter does not produce this file yet, as
+for `0012`.
+

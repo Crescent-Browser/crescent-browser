@@ -1,0 +1,236 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/control_connection.h"
+
+#include <errno.h>
+#include <sys/socket.h>
+#include <unistd.h>
+
+#include <array>
+#include <string_view>
+#include <utility>
+
+#include "base/base64url.h"
+#include "base/containers/span.h"
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/functional/bind.h"
+#include "base/posix/eintr_wrapper.h"
+#include "base/rand_util.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/strings/string_view_util.h"
+#include "base/task/bind_post_task.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
+#include "build/build_config.h"
+#include "native/core/control/run_dir.h"
+
+#if BUILDFLAG(IS_MAC)
+#include <libproc.h>
+#endif
+
+namespace crescent {
+
+namespace {
+
+// How much is read at once.
+constexpr size_t kChunk = size_t{64} << 10;
+
+// 16 random bytes, so that no connection's id can be guessed.
+std::string NewConnectionId() {
+  std::string id;
+  base::Base64UrlEncode(base::RandBytesAsVector(16), base::Base64UrlEncodePolicy::OMIT_PADDING, &id);
+  return id;
+}
+
+// The program of a process, for the script log; empty when the system will not say.
+std::string ProgramOf(int64_t pid) {
+  if (pid <= 0) return std::string();
+#if BUILDFLAG(IS_MAC)
+  std::array<char, PROC_PIDPATHINFO_MAXSIZE> path{};
+  const int length = proc_pidpath(static_cast<int>(pid), path.data(), static_cast<uint32_t>(path.size()));
+  return length > 0 ? std::string(base::as_string_view(base::span(path).first(static_cast<size_t>(length)))) : std::string();
+#else
+  base::FilePath target;
+  const base::FilePath link = base::FilePath("/proc").Append(base::NumberToString(pid)).Append("exe");
+  return base::ReadSymbolicLink(link, &target) ? target.value() : std::string();
+#endif
+}
+
+}  // namespace
+
+ControlCall::ControlCall() = default;
+ControlCall::ControlCall(const ControlCall&) = default;
+ControlCall::ControlCall(ControlCall&&) = default;
+ControlCall& ControlCall::operator=(ControlCall&&) = default;
+ControlCall::~ControlCall() = default;
+
+ControlCallbacks::ControlCallbacks() = default;
+ControlCallbacks::ControlCallbacks(const ControlCallbacks&) = default;
+ControlCallbacks::~ControlCallbacks() = default;
+
+ControlConnection::ControlConnection(base::ScopedFD fd, std::string token, ControlCallbacks callbacks, ControlWaits waits, Owner* owner)
+    : fd_(std::move(fd)), token_(std::move(token)), callbacks_(std::move(callbacks)), waits_(waits), owner_(owner), chunk_(kChunk) {
+  if (const std::optional<control::Peer> peer = control::PeerOf(fd_.get())) about_.pid = peer->pid;
+  about_.exe = ProgramOf(about_.pid);
+}
+
+ControlConnection::~ControlConnection() = default;
+
+void ControlConnection::Start() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  hello_timer_.Start(FROM_HERE, waits_.hello, this, &ControlConnection::Close);
+  Watch();
+}
+
+void ControlConnection::Close() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (closed()) return;
+  hello_timer_.Stop();
+  stall_timer_.Stop();
+  read_watcher_.reset();  // before the descriptor goes
+  write_watcher_.reset();
+  fd_.reset();
+  owner_->Closed();
+}
+
+void ControlConnection::Watch() {
+  if (read_watcher_) return;
+  read_watcher_ = base::FileDescriptorWatcher::WatchReadable(fd_.get(), base::BindRepeating(&ControlConnection::Readable, weak_.GetWeakPtr()));
+}
+
+void ControlConnection::Readable() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (closed()) return;
+  const ssize_t length = HANDLE_EINTR(read(fd_.get(), chunk_.data(), chunk_.size()));
+  if (length < 0) {
+    if (errno != EAGAIN && errno != EWOULDBLOCK) Close();
+    return;
+  }
+  if (length == 0) {
+    end_of_input_ = true;
+    read_watcher_.reset();
+  } else {
+    in_.Append(base::as_string_view(base::span(chunk_).first(static_cast<size_t>(length))));
+  }
+  Next();
+}
+
+void ControlConnection::Next() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (closed() || busy_) return;
+  std::string line;
+  const control::LineBuffer::Take take = in_.Next(&line);
+  if (take == control::LineBuffer::Take::kNone) {
+    if (end_of_input_) Close();  // what came without its newline is never acted on
+    return;
+  }
+  busy_ = true;
+  read_watcher_.reset();  // one request at a time
+  const bool too_long = take == control::LineBuffer::Take::kTooLong;
+  control::RequestLine request;
+  if (too_long) {
+    request.error = control::MakeError(control::ErrorCode::kTooLarge, "The request is over 1 MiB.");
+    close_after_reply_ = true;  // where the next line starts is not known
+  }
+  if (!said_hello_) {
+    if (!too_long) return Hello(line);
+    control::Reply reply;
+    reply.error = std::move(request.error);
+    std::string code;
+    return Send(control::ReplyLine(reply, &code), /*then_close=*/true);
+  }
+  if (!too_long) request = control::ReadRequest(line);
+  ControlCall call(about_);
+  call.line = std::move(request);
+  callbacks_.request.Run(std::move(call), base::BindPostTaskToCurrentDefault(base::BindOnce(&ControlConnection::Answered, weak_.GetWeakPtr())));
+}
+
+void ControlConnection::Hello(const std::string& line) {
+  hello_timer_.Stop();
+  control::HelloVerdict verdict = control::ReadHello(line, token_);
+  if (verdict.kind == control::HelloVerdict::Kind::kWrongToken) {
+    // Closed without a word. The owner may close others, so this one closes first.
+    const int64_t pid = about_.pid;
+    Owner* const owner = owner_;
+    Close();
+    owner->WrongToken(pid);
+    return;
+  }
+  if (verdict.kind == control::HelloVerdict::Kind::kRefuse) {
+    control::Reply reply;
+    reply.error = std::move(verdict.error);
+    std::string code;
+    return Send(control::ReplyLine(reply, &code), /*then_close=*/true);
+  }
+  owner_->TokenAccepted(about_.pid);
+  said_hello_ = true;
+  about_.client = verdict.hello.client_name;
+  if (!verdict.hello.client_version.empty()) about_.client += " " + verdict.hello.client_version;
+  about_.chat = std::move(verdict.hello.chat);
+  about_.connection = NewConnectionId();
+  callbacks_.hello.Run(base::BindPostTaskToCurrentDefault(base::BindOnce(&ControlConnection::HelloAnswered, weak_.GetWeakPtr())));
+}
+
+void ControlConnection::HelloAnswered(control::HelloData data) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  data.connection = about_.connection;
+  control::Reply reply;
+  reply.ok = true;
+  reply.data = control::HelloDataJson(data);
+  std::string code;
+  Send(control::ReplyLine(reply, &code), /*then_close=*/false);
+}
+
+void ControlConnection::Answered(std::string line) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  Send(std::move(line), close_after_reply_);
+}
+
+void ControlConnection::Send(std::string line, bool then_close) {
+  if (closed()) return;
+  out_ = std::move(line);
+  out_.push_back('\n');
+  written_ = 0;
+  close_after_reply_ = then_close;
+  Flush();
+}
+
+void ControlConnection::Flush() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (closed()) return;
+  while (written_ < out_.size()) {
+    const std::string_view rest = std::string_view(out_).substr(written_);
+#if BUILDFLAG(IS_MAC)
+    constexpr int kSendFlags = 0;  // SO_NOSIGPIPE is set on the socket
+#else
+    constexpr int kSendFlags = MSG_NOSIGNAL;
+#endif
+    const ssize_t length = HANDLE_EINTR(send(fd_.get(), rest.data(), rest.size(), kSendFlags));
+    if (length < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+      if (!write_watcher_) {
+        write_watcher_ = base::FileDescriptorWatcher::WatchWritable(fd_.get(), base::BindRepeating(&ControlConnection::Flush, weak_.GetWeakPtr()));
+      }
+      stall_timer_.Start(FROM_HERE, waits_.reply_stall, this, &ControlConnection::Close);
+      return;
+    }
+    if (length <= 0) {
+      Close();
+      return;
+    }
+    written_ += static_cast<size_t>(length);
+  }
+  write_watcher_.reset();
+  stall_timer_.Stop();
+  std::string().swap(out_);
+  written_ = 0;
+  if (close_after_reply_) {
+    Close();
+    return;
+  }
+  busy_ = false;
+  if (!end_of_input_) Watch();
+  // A line that is already here is taken from a task of its own, so that many lines are not one deep stack.
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&ControlConnection::Next, weak_.GetWeakPtr()));
+}
+
+}  // namespace crescent

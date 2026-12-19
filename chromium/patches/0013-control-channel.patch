@@ -1,0 +1,72 @@
+diff --git a/chrome/browser/BUILD.gn b/chrome/browser/BUILD.gn
+--- a/chrome/browser/BUILD.gn
++++ b/chrome/browser/BUILD.gn
+@@ -1051,5 +1051,6 @@
+     ":bad_message",
+     "//crescent:config_service",
++    "//crescent:control_browser_public",
+     "//crescent:updater_public",
+     ":browser_about_handler",
+     ":browser_features",
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -132,6 +132,7 @@
+ #include "content/public/common/content_features.h"
+ #include "content/public/common/content_switches.h"
+ #include "crescent/config_service.h"
++#include "crescent/control_browser.h"
+ #include "crescent/updater/updater_service.h"
+ #include "media/audio/audio_manager.h"
+ #include "media/base/localized_strings.h"
+@@ -1849,6 +1850,12 @@
+ #if BUILDFLAG(IS_MAC)
+   // Crescent: the in-app updater (crescent/updater/updater_service.h): a check a little after launch and every day, in the release only.
+   crescent::updater::UpdaterService::Start(user_data_dir_);
++#endif
++
++#if !BUILDFLAG(IS_WIN)
++  // Crescent: the control channel of the `crescent` tool (crescent/control_browser.h): it listens while settings.toml's [scripts] control is on. After the
++  // config service, which holds that switch and answers `config reload`.
++  crescent::StartControlService(user_data_dir_);
+ #endif
+ 
+ #if BUILDFLAG(IS_WIN)
+@@ -2311,5 +2318,10 @@
+   web_usb_detector_.reset();
+ 
++#if !BUILDFLAG(IS_WIN)
++  // Crescent: the control channel closes and removes its files first, since it reads the config service.
++  crescent::StopControlService();
++#endif
++
+   // Crescent: stop watching the config folder (a write that already runs
+   // finishes whole).
+   crescent::ConfigService::StopBrowserService();
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -772,6 +772,13 @@
+   if (is_mac) {
+     sources += [ "//crescent/updater/updater_install_mac.mm", "//crescent/updater/updater_service.cc" ]
+   }
++  # Crescent: the control channel in the browser (crescent/control_browser.h). macOS and Linux, like its portable half.
++  if (!is_win) {
++    sources += [ "//crescent/control_browser.cc" ]
++  }
++  if (is_linux) {
++    sources += [ "//crescent/change_origin.cc" ]  # macOS has it above, with the Hub client
++  }
+   public_deps = [ ":browser_view_header" ]
+   deps = [
+     "//crescent:sidebar_reveal_policy",
+@@ -1087,6 +1094,9 @@
+     deps += [ "//chrome/browser/ui/startup/default_browser_prompt" ]
+   }
+   deps += [ "//crescent:onboarding_native" ]
++  if (!is_win) {
++    deps += [ "//crescent:control_service" ]
++  }
+   if (use_aura) {
+     deps += [
+       "//chrome/browser/ui/views:theme_profile_key",

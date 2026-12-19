@@ -437,6 +437,39 @@
     "content_blocking_smoke.cc": {
       "provenance": "crescent"
     },
+    "control_browser.cc": {
+      "provenance": "crescent"
+    },
+    "control_browser.h": {
+      "provenance": "crescent"
+    },
+    "control_connection.cc": {
+      "provenance": "crescent"
+    },
+    "control_connection.h": {
+      "provenance": "crescent"
+    },
+    "control_dispatcher.cc": {
+      "provenance": "crescent"
+    },
+    "control_dispatcher.h": {
+      "provenance": "crescent"
+    },
+    "control_service.cc": {
+      "provenance": "crescent"
+    },
+    "control_service.h": {
+      "provenance": "crescent"
+    },
+    "control_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "control_socket.h": {
+      "provenance": "crescent"
+    },
+    "control_socket_posix.cc": {
+      "provenance": "crescent"
+    },
     "crash_recovery.cc": {
       "provenance": "crescent"
     },
@@ -2356,7 +2389,8 @@
       "0009-engine-media-and-network.patch",
       "0010-desktop-hub-client.patch",
       "0011-in-app-updater.patch",
-      "0012-onboarding-native.patch"
+      "0012-onboarding-native.patch",
+      "0013-control-channel.patch"
     ]
   }
 }

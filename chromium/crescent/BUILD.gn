@@ -1360,14 +1360,35 @@ if (!is_win) {
       "native/core/control/run_dir.h",
       "native/core/control/script_log.cc",
       "native/core/control/script_log.h",
+      "native/core/control/server.cc",
+      "native/core/control/server.h",
+      "native/core/control/server_files.cc",
+      "native/core/control/server_files.h",
       "native/core/control/verbs.cc",
       "native/core/control/verbs.h",
       "native/core/control/verbs_table.h",
     ]
-    deps = [ ":config_core" ]  # (capabilities.h takes the command layer's actor types from its header alone)
-    public_deps = [ ":fs_core", ":sync_json" ]  # (run_dir.h names fs::Folder)
+    public_deps = [ ":config_core", ":fs_core", ":sync_json" ]  # (run_dir.h names fs::Folder, server.h the config loader's file states; capabilities.h takes the command layer's actor types from its header alone)
     public_configs = [ ":sync_include" ]
   }
+}
+# The browser's side of the control channel (control_service.h): the socket on the IO thread, the dispatcher and the service. POSIX only.
+if (!is_win) {
+  source_set("control_service") {
+    sources = [ "change_origin.h", "control_connection.cc", "control_connection.h", "control_dispatcher.cc", "control_dispatcher.h", "control_service.cc", "control_service.h", "control_socket.h", "control_socket_posix.cc" ]
+    public_deps = [ ":config_service", ":control_core", "//base", "//components/prefs", "//net" ]
+    deps = [ ":workspace_prefs" ]
+  }
+  # Real sockets and files in temporary folders, the tool's own client, and the switch. change_origin.cc is compiled into the browser by its own patch.
+  executable("control_smoke") {
+    testonly = true
+    sources = [ "change_origin.cc", "change_origin.h", "control_smoke.cc" ]
+    deps = [ ":cli_core", ":control_service", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support", "//net" ]
+  }
+}
+# Where the browser starts and stops it (crescent/control_browser.cc, compiled into chrome/browser/ui/views/frame by patch 0013).
+source_set("control_browser_public") {
+  public = [ "control_browser.h" ]
 }
 # ---- The command-line tool (issue #280): `crescent`, which checks the config folder and links the shipped agent skills into coding agents ----
 # The portable half (native/core/cli, tested by CMake) built as its own program. It is not linked into the browser. On macOS it ships as Contents/MacOS/crescent

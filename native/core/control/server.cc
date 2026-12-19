@@ -1,0 +1,327 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "native/core/control/server.h"
+
+#include <array>
+#include <exception>
+
+#include "native/core/config/command_registry.h"
+#include "native/core/control/capabilities.h"
+#include "native/core/control/command_classes.h"
+#include "native/core/fs/fs.h"
+
+namespace crescent::control {
+
+namespace {
+
+// Process ids remembered with a wrong token: far more than a person's programs that could get one wrong.
+constexpr size_t kMaxThrottledPids = 64;
+
+struct Arrives {
+  std::string_view verb;
+  std::string_view pr;
+};
+// The verbs of the table that have no handler yet, and the PR of the design's plan (section 6) that brings each. ctest fails when a verb is neither answered nor
+// here (`instances` is the tool's own and has its own words below).
+constexpr auto kArrives = std::to_array<Arrives>({
+    {"log", "4.3"},
+    {"tabs.list", "4.4"},      {"spaces.list", "4.4"},    {"pins.list", "4.4"},      {"folders.list", "4.4"},
+    {"tabs.open", "4.5"},      {"tabs.close", "4.5"},     {"tabs.archive", "4.5"},   {"tabs.mute", "4.5"},
+    {"spaces.new", "4.5"},     {"spaces.switch", "4.5"},  {"commands.run", "4.5"},
+    {"tabs.move", "4.6"},      {"pins.add", "4.6"},       {"pin", "4.6"},            {"pins.move", "4.6"},
+    {"folders.new", "4.6"},    {"folders.move", "4.6"},
+    {"open", "4.7"},           {"back", "4.7"},           {"forward", "4.7"},        {"reload", "4.7"},         {"close", "4.7"},
+    {"tab.list", "4.7"},       {"tab.new", "4.7"},        {"tab.select", "4.7"},     {"tab.close", "4.7"},      {"tab.adopt", "4.7"},
+    {"snapshot", "4.8"},       {"wait", "4.8"},           {"get.text", "4.8"},       {"get.value", "4.8"},      {"get.attr", "4.8"},
+    {"get.title", "4.8"},      {"get.url", "4.8"},        {"get.count", "4.8"},      {"get.html", "4.8"},       {"get.box", "4.8"},
+    {"get.styles", "4.8"},     {"is.visible", "4.8"},     {"is.enabled", "4.8"},     {"is.checked", "4.8"},
+    {"click", "4.9"},          {"dblclick", "4.9"},       {"fill", "4.9"},           {"type", "4.9"},           {"press", "4.9"},
+    {"hover", "4.9"},          {"focus", "4.9"},          {"select", "4.9"},         {"check", "4.9"},          {"uncheck", "4.9"},
+    {"scroll", "4.9"},         {"scrollintoview", "4.9"}, {"find.role", "4.9"},      {"find.text", "4.9"},      {"find.label", "4.9"},
+    {"find.placeholder", "4.9"},                          {"find.testid", "4.9"},
+    {"screenshot", "4.10"},    {"eval", "4.10"},
+});
+
+constexpr auto kAnswered = std::to_array<std::string_view>({"status", "config.reload", "commands.list"});
+
+std::string Words(const Verb& verb) { return std::string(verb.words); }
+
+}  // namespace
+
+// ---- Lines ----
+
+void LineBuffer::Append(std::string_view bytes) {
+  if (!too_long_) held_.append(bytes);
+}
+
+LineBuffer::Take LineBuffer::Next(std::string* line) {
+  if (too_long_) return Take::kTooLong;
+  const size_t end = held_.find('\n', searched_);
+  if (end == std::string::npos) {
+    searched_ = held_.size();
+    if (held_.size() <= limit_) return Take::kNone;
+  } else if (end <= limit_) {
+    line->assign(held_, 0, end);
+    held_.erase(0, end + 1);
+    searched_ = 0;
+    return Take::kLine;
+  }
+  too_long_ = true;
+  std::string().swap(held_);
+  return Take::kTooLong;
+}
+
+// ---- Wrong tokens ----
+
+TokenThrottle::TokenThrottle() = default;
+TokenThrottle::~TokenThrottle() = default;
+
+bool TokenThrottle::Wrong(int64_t pid, int64_t now_ms) {
+  if (wrong_.size() >= kMaxThrottledPids && !wrong_.contains(pid)) wrong_.erase(wrong_.begin());
+  if (++wrong_[pid] < kWrongTokenLimit) return false;
+  wrong_.erase(pid);
+  closed_until_ms_ = now_ms + kWrongTokenClosedMs;
+  return true;
+}
+
+void TokenThrottle::Right(int64_t pid) { wrong_.erase(pid); }
+
+int64_t TokenThrottle::ClosedFor(int64_t now_ms) const { return now_ms < closed_until_ms_ ? closed_until_ms_ - now_ms : 0; }
+
+// ---- The hello and a request ----
+
+HelloVerdict ReadHello(std::string_view line, std::string_view token) {
+  HelloVerdict verdict;
+  Parsed<Hello> hello = ParseHello(line);
+  if (!hello) {
+    verdict.error = MakeError(hello.code, "The hello cannot be read: " + hello.why + ".");
+    return verdict;
+  }
+  if (!TokenMatches(token, hello.value->token)) {
+    verdict.kind = HelloVerdict::Kind::kWrongToken;
+    return verdict;
+  }
+  verdict.kind = HelloVerdict::Kind::kAccept;
+  verdict.hello = std::move(*hello.value);
+  return verdict;
+}
+
+RequestLine ReadRequest(std::string_view line) {
+  RequestLine out;
+  Parsed<Request> parsed = ParseRequest(line);
+  if (parsed) {
+    out.id = parsed.value->id;
+    out.request = std::move(parsed.value);
+    return out;
+  }
+  out.error = MakeError(parsed.code, "The request cannot be read: " + parsed.why + ".");
+  // A refusal carries the request's id whenever the line has one that can be read, whatever else is wrong with it.
+  const std::string text(line);
+  if (text.size() <= kMaxRequestLine && crescent::sync::ValidUtf8(text)) {
+    try {
+      crescent::sync::ParseOptions options;
+      options.strict_keys = false;
+      const Json value = crescent::sync::ParseJson(text, options);
+      const Json* id = value.is_object() ? value.Get("id") : nullptr;
+      if (id && id->is_string() && id->as_string().size() <= 64) out.id = id->as_string();
+    } catch (const std::exception&) {
+      out.id.clear();
+    }
+  }
+  return out;
+}
+
+std::string ReplyLine(const Reply& reply, std::string* error_code) {
+  error_code->clear();
+  std::string line;
+  ErrorCode why = ErrorCode::kInternal;
+  if (Serialize(reply, &line, &why)) {
+    if (!reply.ok) *error_code = reply.error.code;
+    return line;
+  }
+  Reply refusal;
+  refusal.id = reply.id;
+  refusal.error = why == ErrorCode::kTooLarge ? MakeError(ErrorCode::kTooLarge, "The answer is over 32 MiB. Ask for less at a time.")
+                                              : MakeError(ErrorCode::kInternal, "Crescent could not write the answer.");
+  *error_code = refusal.error.code;
+  if (!Serialize(refusal, &line)) line.clear();
+  return line;
+}
+
+// ---- The target Profile ----
+
+ProfileChoice ChooseProfile(const std::optional<std::string>& wanted, std::span<const ProfileFacts> profiles) {
+  ProfileChoice choice;
+  if (!wanted) {
+    for (const ProfileFacts& profile : profiles) {
+      if (profile.active && profile.loaded) {
+        choice.dir = profile.dir;
+        break;
+      }
+    }
+    return choice;
+  }
+  const ProfileFacts* found = nullptr;
+  for (const ProfileFacts& profile : profiles) {
+    if (profile.dir == *wanted) found = &profile;
+  }
+  if (!found) {
+    Json named = Json::MakeArray();
+    for (const ProfileFacts& profile : profiles) {
+      if (profile.name != *wanted) continue;
+      found = &profile;
+      Json item = Json::MakeObject();
+      item.Set("dir", profile.dir);
+      item.Set("name", profile.name);
+      named.Push(std::move(item));
+    }
+    if (named.items().size() > 1) {
+      choice.error = MakeError(ErrorCode::kAmbiguous, "More than one Profile has that name. Give --profile its directory.");
+      choice.error->candidates = std::move(named);
+      return choice;
+    }
+  }
+  if (!found) {
+    choice.error = MakeError(ErrorCode::kNotFound, "No Profile has that name or directory. `crescent status` lists them.");
+  } else if (!found->loaded) {
+    choice.error = MakeError(ErrorCode::kProfileNotOpen, "That Profile is not open. Open a window of it in Crescent, then run this again.");
+  } else {
+    choice.dir = found->dir;
+  }
+  return choice;
+}
+
+std::string FrontProfile(std::span<const WindowFacts> by_activation) {
+  for (const WindowFacts& window : by_activation) {
+    if (window.normal && !window.private_or_guest) return window.profile_dir;
+  }
+  return std::string();
+}
+
+// ---- Capabilities and verbs ----
+
+std::optional<Error> CheckCapability(const Verb& verb) {
+  const CapabilityInfo* info = FindCapability(verb.capability);
+  if (info && info->fallback == CapabilityDefault::kGranted) return std::nullopt;
+  Error error = MakeError(ErrorCode::kGrantRequired, "\"" + Words(verb) + "\" needs the grant " + std::string(verb.capability) +
+                                                         ", and this Crescent cannot ask you for it yet.");
+  error.grant = verb.capability;
+  error.prompt = "blocked";
+  return error;
+}
+
+std::optional<std::string_view> ArrivesInPr(std::string_view verb) {
+  for (const Arrives& arrives : kArrives) {
+    if (arrives.verb == verb) return arrives.pr;
+  }
+  return std::nullopt;
+}
+
+bool BrowserAnswers(std::string_view verb) {
+  for (const std::string_view answered : kAnswered) {
+    if (answered == verb) return true;
+  }
+  return false;
+}
+
+Error NotBuiltYet(const Verb& verb) {
+  if (verb.name == "instances") {
+    return MakeError(ErrorCode::kUnsupported, "The crescent tool lists the running browsers itself: run `crescent instances`.");
+  }
+  const std::string cannot = "This Crescent cannot do \"" + Words(verb) + "\" yet";
+  const std::optional<std::string_view> pr = ArrivesInPr(verb.name);
+  return MakeError(ErrorCode::kUnsupported, pr ? cannot + ": it arrives in PR " + std::string(*pr) + " of the plan." : cannot + ".");
+}
+
+std::optional<Error> CheckRequest(const Request& request, std::span<const ProfileFacts> profiles, std::string* profile_dir) {
+  profile_dir->clear();
+  if (std::optional<Error> error = CheckArgs(request.verb, request.args)) return error;
+  const Verb* verb = FindVerb(request.verb);
+  if (!verb) return MakeError(ErrorCode::kUnknownVerb, "No such verb.");
+  ProfileChoice choice = ChooseProfile(request.profile, profiles);
+  if (choice.error) return choice.error;
+  *profile_dir = std::move(choice.dir);
+  if (std::optional<Error> error = CheckCapability(*verb)) return error;
+  if (!BrowserAnswers(verb->name)) return NotBuiltYet(*verb);
+  return std::nullopt;
+}
+
+std::string_view VerdictFor(std::string_view error_code) {
+  if (error_code.empty()) return "ok";
+  if (error_code == ErrorCodeName(ErrorCode::kGrantRequired) || error_code == ErrorCodeName(ErrorCode::kNeverAllowed)) return "denied";
+  return "error";
+}
+
+// ---- What the verbs answer ----
+
+Json CommandsListData() {
+  Json commands = Json::MakeArray();
+  for (const config::CommandInfo& command : config::Commands()) {
+    const std::optional<CommandClass> command_class = ClassOf(command.id);
+    Json item = Json::MakeObject();
+    item.Set("id", std::string(command.id));
+    item.Set("name", std::string(command.description));
+    item.Set("class", command_class == CommandClass::kSafe ? "safe" : command_class == CommandClass::kAsk ? "ask" : "never");
+    commands.Push(std::move(item));
+  }
+  Json out = Json::MakeObject();
+  out.Set("commands", std::move(commands));
+  return out;
+}
+
+Json ReloadData(const std::string& folder, const std::string& folder_error, std::span<const config::FileStatus> files, const config::StatusLine& summary) {
+  Json list = Json::MakeArray();
+  for (const config::FileStatus& file : files) {
+    Json item = Json::MakeObject();
+    item.Set("name", crescent::fs::DisplayName(file.name));
+    item.Set("state", std::string(config::FileStateName(file.state)));
+    item.Set("symlink", file.symlink);
+    std::string problem;
+    if (file.state == config::FileState::kError) {
+      problem = "line " + std::to_string(file.error.line) + ", column " + std::to_string(file.error.column) + ": " + file.error.message;
+    } else if (!file.defaults_error.empty()) {
+      problem = "Crescent's own default could not be read: " + file.defaults_error;
+    }
+    if (!problem.empty()) item.Set("problem", crescent::fs::DisplayName(problem));
+    Json warnings = Json::MakeArray();
+    for (const std::string& warning : file.warnings) warnings.Push(crescent::fs::DisplayName(warning));
+    item.Set("warnings", std::move(warnings));
+    if (file.more_warnings) item.Set("moreWarnings", static_cast<int64_t>(file.more_warnings));
+    list.Push(std::move(item));
+  }
+  Json out = Json::MakeObject();
+  out.Set("folder", crescent::fs::DisplayName(folder));
+  out.Set("ok", folder_error.empty() && (summary.kind == config::StatusLine::Kind::kAllLoaded || summary.kind == config::StatusLine::Kind::kNoFiles));
+  out.Set("summary", crescent::fs::DisplayName(folder_error.empty() ? summary.text : folder_error));
+  out.Set("files", std::move(list));
+  return out;
+}
+
+Json StatusData(const std::string& browser, std::span<const ProfileFacts> profiles) {
+  Json protocol = Json::MakeObject();
+  protocol.Set("min", kClientVersions.min);
+  protocol.Set("max", kClientVersions.max);
+  Json list = Json::MakeArray();
+  for (const ProfileFacts& profile : profiles) {
+    Json item = Json::MakeObject();
+    item.Set("dir", profile.dir);
+    item.Set("name", profile.name);
+    item.Set("active", profile.active);
+    item.Set("loaded", profile.loaded);
+    list.Push(std::move(item));
+  }
+  Json out = Json::MakeObject();
+  out.Set("browser", browser);
+  out.Set("protocol", std::move(protocol));
+  out.Set("profiles", std::move(list));
+  return out;
+}
+
+std::string ChannelFor(std::string_view bundle_id) {
+  constexpr std::string_view kQa = "com.crescentbrowser.macos.qa";
+  if (bundle_id == "com.crescentbrowser.macos") return "release";
+  if (bundle_id == "com.crescentbrowser.macos.dev") return "dev";
+  if (bundle_id == kQa || (bundle_id.starts_with(kQa) && bundle_id.substr(kQa.size()).starts_with("."))) return "qa";
+  return std::string();
+}
+
+}  // namespace crescent::control

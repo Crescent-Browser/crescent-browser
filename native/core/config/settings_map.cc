@@ -79,6 +79,8 @@ constexpr SettingSpec kSettings[] = {
     {"content_blocking", "cookie_banners", "crescent.content_blocking.cookie_banners", SettingKind::kBool, {}, {}, SettingScope::kLocalState},
     // Theme sync (Settings > Account): a choice of this computer, off unless the person turns it on.
     {"sync", "themes", "crescent.sync.themes", SettingKind::kBool, {}, {}, SettingScope::kLocalState},
+    // The control channel of the `crescent` tool (chromium/crescent/control_service.h): off unless this says true. Off by default until its live QA passes.
+    {"scripts", "control", "crescent.control.enabled", SettingKind::kBool, {}, {}, SettingScope::kLocalState},
 };
 
 // "a, b or c"; "a or b"; "a".

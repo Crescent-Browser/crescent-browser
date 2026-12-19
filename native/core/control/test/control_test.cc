@@ -28,6 +28,8 @@
 #include "native/core/control/protocol.h"
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
+#include "native/core/control/server.h"
+#include "native/core/control/server_files.h"
 #include "native/core/control/verbs.h"
 #include "native/core/fs/fs.h"
 
@@ -758,6 +760,12 @@ void EndpointFiles() {
   const int listener = Listen(socket_path);
   Check(listener >= 0, "listening at " + socket_path);
   const std::string path = control + "/endpoint.json";
+  // What a browser writes beside its socket.
+  const auto beside = [](const std::string& folder, long pid, const std::string& data) {
+    Write(folder + "/" + std::to_string(pid) + ".json", SerializeInstance({pid, data, "com.crescentbrowser.macos.dev", "dev"}));
+  };
+  const std::string instance_path = run + "/" + std::to_string(getpid()) + ".json";
+  beside(run, getpid(), root.path + "/data");
 
   Endpoint endpoint;
   endpoint.pid = getpid();
@@ -827,6 +835,7 @@ void EndpointFiles() {
   const std::string other_folder = root.path + "/other";
   MakeFolder(other_folder);
   const std::string other_socket = other_folder + "/" + name;
+  beside(other_folder, getpid(), root.path + "/data");
   const int other_listener = Listen(other_socket);
   Check(other_listener >= 0, "listening at " + other_socket);
   const auto naming = [&](const std::string& socket) {
@@ -870,6 +879,7 @@ void EndpointFiles() {
     const std::string decoy = root.path + "/decoy";
     MakeFolder(decoy);
     Write(decoy + "/" + name, "not a socket");
+    beside(decoy, getpid(), root.path + "/data");
     bool swapped = false;
     const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string& at) {
       if (op == "fstat" && at == other_folder && !swapped) {
@@ -895,6 +905,45 @@ void EndpointFiles() {
   Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "not a socket"), "a file where the socket should be");
   unlink(socket_path.c_str());
   rename((socket_path + ".away").c_str(), socket_path.c_str());
+
+  // A process id that went to another data folder's browser after a crash: its socket has the name the old file gives, and what it says about itself beside the
+  // socket is what tells them apart. The answer is "not running", so the tool sends nothing.
+  {
+    const auto with_beside = [&](const std::string& what) {
+      const EndpointResult result = read();
+      Check(result.outcome == EndpointOutcome::kNotRunning && result.endpoint.token.empty(), what + ": " + result.why);
+    };
+    beside(run, getpid(), root.path + "/another-data");
+    with_beside("<pid>.json names another data folder that is not there");
+    MakeFolder(root.path + "/another-data");
+    with_beside("<pid>.json names another data folder");
+    Write(instance_path, SerializeInstance({getpid() + 1, root.path + "/data", "", ""}));
+    with_beside("<pid>.json names another process");
+    Write(instance_path, SerializeInstance({getpid(), "data", "", ""}));
+    with_beside("<pid>.json names a folder that is no full path");
+    unlink(instance_path.c_str());
+    with_beside("no <pid>.json");
+    // One folder, however it is written.
+    Check(symlink((root.path + "/data").c_str(), (root.path + "/data-link").c_str()) == 0, "linked");
+    beside(run, getpid(), root.path + "/data-link");
+    Check(read().outcome == EndpointOutcome::kFound, "<pid>.json names the data folder through a link: " + read().why);
+    beside(run, getpid(), root.path + "/data/");
+    Check(read().outcome == EndpointOutcome::kFound, "and with a slash at its end: " + read().why);
+    {
+      const EndpointResult doubled = ReadEndpoint(control + "//endpoint.json", me);
+      Check(doubled.outcome == EndpointOutcome::kFound, "the endpoint named with a doubled slash: " + doubled.why);
+    }
+    Check(SameFolder("/no/such", "/no/such") && !SameFolder("/no/such", "/no/such-other") && !SameFolder("data", "data") &&
+              SameFolder(root.path + "/data", root.path + "/data-link"),
+          "one folder or two");
+    beside(run, getpid(), root.path + "/data");
+    chmod(instance_path.c_str(), 0644);
+    Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "0600"), "a <pid>.json others can read: " + read().why);
+    chmod(instance_path.c_str(), 0600);
+    Write(instance_path, "not json");
+    Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "cannot be read"), "a <pid>.json that cannot be read: " + read().why);
+    beside(run, getpid(), root.path + "/data");
+  }
 
   // The files are read from the folder that was checked: one swapped into its place after the check changes nothing.
   {
@@ -1157,6 +1206,548 @@ void Targets() {
   for (const char* bad : {"", "/abs", "..", "a/../b", "a//b", "."}) CheckEq(BundleDataDir("/h", bad), "", std::string("not a folder name: ") + bad);
 }
 
+// ---- The browser's side: its rules (server.h) ----
+
+void ServerLines() {
+  g_section = "server lines";
+  std::string line;
+  LineBuffer buffer;
+  Check(buffer.Next(&line) == LineBuffer::Take::kNone, "nothing yet");
+  buffer.Append("ab");
+  Check(buffer.Next(&line) == LineBuffer::Take::kNone, "a line without its newline is not handed out");
+  buffer.Append("c\nde\nf");
+  Check(buffer.Next(&line) == LineBuffer::Take::kLine && line == "abc", "the first line, joined");
+  Check(buffer.Next(&line) == LineBuffer::Take::kLine && line == "de", "the second");
+  Check(buffer.Next(&line) == LineBuffer::Take::kNone, "what follows the last newline waits");
+
+  LineBuffer small(8);
+  small.Append("12345678\n");
+  Check(small.Next(&line) == LineBuffer::Take::kLine && line == "12345678", "a line at the limit");
+  small.Append("123456789\n");
+  Check(small.Next(&line) == LineBuffer::Take::kTooLong, "a line over it, newline and all");
+  small.Append("x\n");
+  Check(small.Next(&line) == LineBuffer::Take::kTooLong, "and nothing is read after it");
+  LineBuffer unending(8);
+  unending.Append("123456789");
+  Check(unending.Next(&line) == LineBuffer::Take::kTooLong, "over the limit before any newline");
+
+  LineBuffer whole;
+  whole.Append(std::string(kMaxRequestLine, 'a') + "\n");
+  Check(whole.Next(&line) == LineBuffer::Take::kLine && line.size() == kMaxRequestLine, "1 MiB is a line");
+  LineBuffer over;
+  over.Append(std::string(kMaxRequestLine + 1, 'a'));
+  Check(over.Next(&line) == LineBuffer::Take::kTooLong, "one byte more is not");
+}
+
+void WrongTokens() {
+  g_section = "wrong tokens";
+  Check(kWrongTokenLimit == 5 && kWrongTokenClosedMs == 30000 && kMaxConnections == 8, "the design's numbers");
+  TokenThrottle throttle;
+  int64_t now = 1000;
+  for (int i = 0; i < 4; ++i) Check(!throttle.Wrong(7, now), "four wrong tokens close nothing");
+  Check(throttle.ClosedFor(now) == 0, "open");
+  Check(throttle.Wrong(7, now), "the fifth closes");
+  Check(throttle.ClosedFor(now) == 30000 && throttle.ClosedFor(now + 29999) == 1 && throttle.ClosedFor(now + 30000) == 0, "for 30 seconds");
+  now += 30000;
+  for (int i = 0; i < 4; ++i) Check(!throttle.Wrong(7, now), "the count starts again after it");
+
+  TokenThrottle right;
+  for (int i = 0; i < 4; ++i) right.Wrong(7, now);
+  right.Right(7);
+  Check(!right.Wrong(7, now), "the right token starts the count again");
+
+  TokenThrottle many;
+  for (int i = 0; i < 4; ++i) Check(!many.Wrong(1, now) && !many.Wrong(2, now), "two processes are counted apart");
+  Check(many.Wrong(2, now), "each on its own");
+}
+
+void Hellos() {
+  g_section = "server hello";
+  const std::string token = "Tok-en_0123456789";
+  const auto hello = [](const std::string& given) {
+    Hello out;
+    out.token = given;
+    out.client_name = "crescent";
+    out.client_version = "0.2.0";
+    std::string line;
+    Serialize(out, &line);
+    return line;
+  };
+  HelloVerdict good = ReadHello(hello(token), token);
+  Check(good.kind == HelloVerdict::Kind::kAccept && good.hello.client_name == "crescent", "the right token");
+  Check(ReadHello(hello(token + "x"), token).kind == HelloVerdict::Kind::kWrongToken, "a longer token");
+  Check(ReadHello(hello("tok-en_0123456789"), token).kind == HelloVerdict::Kind::kWrongToken, "one letter off");
+  Check(ReadHello(hello(""), token).kind == HelloVerdict::Kind::kWrongToken, "an empty token");
+  Check(ReadHello(hello(""), "").kind == HelloVerdict::Kind::kWrongToken, "no token at all matches nothing");
+  const auto refused = [&token](const std::string& line, const char* code) {
+    const HelloVerdict verdict = ReadHello(line, token);
+    Check(verdict.kind == HelloVerdict::Kind::kRefuse && verdict.error.code == code, "refused with " + std::string(code) + ": " + line);
+  };
+  refused("hello", "bad_request");
+  refused(R"({"v":1,"hello":{}})", "bad_request");
+  refused(R"({"v":1,"id":"1","verb":"status"})", "bad_request");
+  refused(R"({"v":2,"hello":{"token":"Tok-en_0123456789"}})", "version_mismatch");
+}
+
+void RequestLines() {
+  g_section = "server request";
+  const RequestLine good = ReadRequest(R"({"v":1,"id":"9","verb":"status"})");
+  Check(good.request && good.request->verb == "status" && good.id == "9", "a request");
+  const RequestLine bad = ReadRequest(R"({"v":1,"id":"9","verb":5})");
+  Check(!bad.request && bad.id == "9" && bad.error.code == "bad_request", "a refusal carries the id");
+  const RequestLine version = ReadRequest(R"({"v":2,"id":"9","verb":"status"})");
+  Check(!version.request && version.id == "9" && version.error.code == "version_mismatch", "another version too");
+  Check(ReadRequest("{").id.empty() && ReadRequest("{").error.code == "bad_request", "not JSON: there is no id");
+  Check(ReadRequest(R"({"v":1,"id":")" + std::string(65, 'a') + R"(","verb":"status"})").id.empty(), "an id that is too long is not echoed");
+
+  Reply reply;
+  reply.id = "3";
+  reply.ok = true;
+  reply.data = Object({{"a", 1}});
+  std::string code = "x";
+  CheckEq(ReplyLine(reply, &code), R"({"v":1,"id":"3","ok":true,"data":{"a":1}})", "a reply");
+  Check(code.empty(), "with no error code");
+  reply.data = Json(std::string(kMaxReplyLine, 'a'));
+  const std::string huge = ReplyLine(reply, &code);
+  Check(code == "too_large" && huge.size() < 200 && Has(huge, "\"id\":\"3\",\"ok\":false") && Has(huge, "too_large"), "over 32 MiB: a refusal with the id");
+}
+
+void Targeting() {
+  g_section = "server profile";
+  const std::vector<ProfileFacts> profiles = {
+      {"Default", "Personal", true, false}, {"Profile 1", "Work", true, true}, {"Profile 2", "Twin", false, false},
+      {"Profile 3", "Twin", true, false},   {"Profile 4", "Default", true, false}, {"Profile 5", "Shut", false, false},
+  };
+  Check(ChooseProfile(std::nullopt, profiles).dir == "Profile 1", "none named: the active one");
+  Check(ChooseProfile("Default", profiles).dir == "Default", "a directory wins over a name");
+  Check(ChooseProfile("Work", profiles).dir == "Profile 1", "by name");
+  Check(ChooseProfile("Profile 3", profiles).dir == "Profile 3", "by directory");
+  const ProfileChoice twin = ChooseProfile("Twin", profiles);
+  Check(twin.error && twin.error->code == "ambiguous" && twin.error->candidates.items().size() == 2 && twin.dir.empty(), "a name of two");
+  const ProfileChoice none = ChooseProfile("work", profiles);
+  Check(none.error && none.error->code == "not_found", "a name is matched as written");
+  Check(ChooseProfile("", profiles).error.has_value(), "an empty name is no Profile");
+  const ProfileChoice shut = ChooseProfile("Shut", profiles);
+  Check(shut.error && shut.error->code == "profile_not_open" && shut.dir.empty(), "a Profile that is not loaded");
+  const std::vector<ProfileFacts> idle = {{"Default", "Personal", true, false}, {"Profile 1", "Work", false, true}};
+  Check(ChooseProfile(std::nullopt, idle).dir.empty() && !ChooseProfile(std::nullopt, idle).error, "no window: no target and no error");
+
+  const std::vector<WindowFacts> windows = {{"Profile 9", true, true}, {"Profile 8", false, false}, {"Profile 1", true, false}, {"Default", true, false}};
+  CheckEq(FrontProfile(windows), "Profile 1", "the first normal window that is not private");
+  const std::vector<WindowFacts> hidden = {{"Default", true, true}};
+  Check(FrontProfile(hidden).empty(), "never a private window");
+}
+
+void Dispatch() {
+  g_section = "server dispatch";
+  const std::vector<ProfileFacts> profiles = {{"Default", "Personal", true, true}};
+  const auto check = [&profiles](const std::string& verb, const Json& args, std::optional<std::string> profile = std::nullopt) {
+    Request request;
+    request.id = "1";
+    request.verb = verb;
+    request.args = args;
+    request.profile = std::move(profile);
+    std::string dir = "x";
+    std::optional<Error> error = CheckRequest(request, profiles, &dir);
+    if (!error) Check(dir == "Default", "the target of " + verb);
+    return error;
+  };
+  Check(!check("status", Json::MakeObject()), "status runs");
+  Check(!check("commands.list", Json::MakeObject()), "commands list runs");
+  Check(!check("config.reload", Json::MakeObject()), "config reload runs");
+  Check(check("no.such", Json::MakeObject())->code == "unknown_verb", "a word that is no verb");
+  Check(check("status", Object({{"extra", true}}))->code == "bad_args", "an argument it does not take");
+  Check(check("tabs.close", Object({{"extra", true}}))->code == "bad_args", "the arguments before the grant");
+  Check(check("status", Json::MakeObject(), "Nobody")->code == "not_found", "a Profile that is not there");
+  const std::optional<Error> closes = check("tabs.close", Object({{"ids", List({"t1"})}}));
+  Check(closes && closes->code == "grant_required" && closes->grant == "tabs.close" && closes->prompt == "blocked", "a verb that needs a prompt");
+  const std::optional<Error> later = check("tabs.list", Json::MakeObject());
+  Check(later && later->code == "unsupported" && Has(later->message, "PR 4.4"), "a granted verb with no handler yet");
+
+  // Every verb of the table: the grant it needs, and either a handler or the PR that brings one.
+  for (const Verb& verb : Verbs()) {
+    const std::string name(verb.name);
+    const CapabilityInfo* info = FindCapability(verb.capability);
+    Check(info != nullptr, name + " has a capability");
+    const std::optional<Error> grant = CheckCapability(verb);
+    if (info && info->fallback == CapabilityDefault::kGranted) {
+      Check(!grant, name + " needs no prompt");
+    } else {
+      Check(grant && grant->code == "grant_required" && grant->grant == verb.capability && grant->prompt == "blocked", name + " is blocked");
+    }
+    const bool answered = BrowserAnswers(name);
+    Check(answered == (name == "status" || name == "config.reload" || name == "commands.list"), name + ": answered");
+    if (name == "instances") {
+      Check(NotBuiltYet(verb).code == "unsupported" && !ArrivesInPr(name), "instances is the tool's");
+    } else {
+      Check(answered != ArrivesInPr(name).has_value(), name + " is answered or has its PR");
+    }
+  }
+
+  Check(VerdictFor("") == "ok" && VerdictFor("grant_required") == "denied" && VerdictFor("never_allowed") == "denied" && VerdictFor("bad_args") == "error",
+        "the log's verdicts");
+}
+
+void Answers() {
+  g_section = "server answers";
+  const Json data = CommandsListData();
+  const Json* commands = data.Get("commands");
+  Check(commands && commands->items().size() == crescent::config::Commands().size(), "every command");
+  std::set<std::string> classes;
+  for (const Json& item : commands->items()) {
+    const std::string id = item.Get("id")->as_string();
+    const std::string command_class = item.Get("class")->as_string();
+    classes.insert(command_class);
+    const std::optional<CommandClass> want = ClassOf(id);
+    Check(command_class == (want == CommandClass::kSafe ? "safe" : want == CommandClass::kAsk ? "ask" : "never"), "the class of " + id);
+    Check(!item.Get("name")->as_string().empty(), "the name of " + id);
+  }
+  Check(classes.size() == 3, "all three classes are there");
+
+  const std::vector<ProfileFacts> profiles = {{"Default", "Personal", true, true}, {"Profile 1", "Work", false, false}};
+  std::string status;
+  Check(WriteJson(StatusData("0.2.0", profiles), &status), "status is written");
+  CheckEq(status,
+          R"({"browser":"0.2.0","protocol":{"min":1,"max":1},"profiles":[{"dir":"Default","name":"Personal","active":true,"loaded":true},)"
+          R"({"dir":"Profile 1","name":"Work","active":false,"loaded":false}]})",
+          "status");
+
+  crescent::config::FileStatus loaded;
+  loaded.name = "settings.toml";
+  loaded.state = crescent::config::FileState::kOk;
+  crescent::config::FileStatus broken;
+  broken.name = "links.toml";
+  broken.state = crescent::config::FileState::kError;
+  broken.error.line = 3;
+  broken.error.column = 4;
+  broken.error.message = "expected a value";
+  broken.warnings = {"a warning"};
+  broken.more_warnings = 2;
+  std::vector<crescent::config::FileStatus> files = {loaded};
+  std::string out;
+  Check(WriteJson(ReloadData("/tmp/x", "", files, crescent::config::SummarizeStatus(files)), &out), "a reload is written");
+  Check(Has(out, "\"folder\":\"/tmp/x\",\"ok\":true") && Has(out, "\"name\":\"settings.toml\",\"state\":\"ok\""), "all loaded: " + out);
+  Check(WriteJson(ReloadData("/tmp/x", "it cannot be read", files, crescent::config::SummarizeStatus(files)), &out), "a folder error");
+  Check(Has(out, "\"ok\":false") && Has(out, "it cannot be read"), "a folder error is not ok, whatever its files: " + out);
+  files.push_back(broken);
+  Check(WriteJson(ReloadData("/tmp/x", "", files, crescent::config::SummarizeStatus(files)), &out), "with a problem");
+  Check(Has(out, "\"ok\":false") && Has(out, "line 3, column 4: expected a value") && Has(out, "a warning") && Has(out, "\"moreWarnings\":2"), "it says what: " + out);
+  Check(WriteJson(ReloadData("", "there is no home folder", {}, {}), &out), "no folder");
+  Check(Has(out, "\"ok\":false") && Has(out, "there is no home folder"), "it says why: " + out);
+
+  CheckEq(ChannelFor("com.crescentbrowser.macos"), "release", "the release");
+  CheckEq(ChannelFor("com.crescentbrowser.macos.dev"), "dev", "a development build");
+  CheckEq(ChannelFor("com.crescentbrowser.macos.qa"), "qa", "QA");
+  CheckEq(ChannelFor("com.crescentbrowser.macos.qa.run7"), "qa", "a QA run");
+  CheckEq(ChannelFor("com.crescentbrowser.macos.qax"), "", "not QA");
+  CheckEq(ChannelFor("org.chromium.Chromium"), "", "another app");
+}
+
+// ---- The browser's side: its files (server_files.h) ----
+
+mode_t ModeOf(const std::string& path) {
+  struct stat info {};
+  return lstat(path.c_str(), &info) == 0 ? info.st_mode & 07777 : 0;
+}
+bool Exists(const std::string& path) {
+  struct stat info {};
+  return lstat(path.c_str(), &info) == 0;
+}
+
+void ServerFiles() {
+  g_section = "server files";
+  Folder root;
+  const unsigned long me = geteuid();
+  std::string why;
+  const std::string data = root.path + "/data";
+  MakeFolder(data);
+  ControlPaths paths;
+  paths.run_dir = root.path + "/run";
+  paths.user_data_dir = data;
+  paths.pid = getpid();
+  CheckEq(paths.SocketPath(), paths.run_dir + "/" + std::to_string(getpid()) + ".sock", "the socket");
+  CheckEq(paths.InstancePath(), paths.run_dir + "/" + std::to_string(getpid()) + ".json", "the instance file");
+  CheckEq(paths.EndpointPath(), data + "/Crescent Control/endpoint.json", "the endpoint");
+
+  // The folders are made 0700 whatever the umask, and a link or a wider mode is refused.
+  const mode_t before = umask(0277);
+  Check(PrepareControlFiles(paths, me, &why), "prepared: " + why);
+  umask(before);
+  Check(ModeOf(paths.run_dir) == 0700 && ModeOf(paths.ControlFolder()) == 0700, "both folders 0700");
+  Check(!PrepareControlFiles(paths, me + 1, &why) && Has(why, "another user"), "another user's folder: " + why);
+  chmod(paths.run_dir.c_str(), 0755);
+  Check(!PrepareControlFiles(paths, me, &why), "a run folder others can read");
+  chmod(paths.run_dir.c_str(), 0700);
+  chmod(paths.ControlFolder().c_str(), 0750);
+  Check(!PrepareControlFiles(paths, me, &why), "a control folder others can read");
+  chmod(paths.ControlFolder().c_str(), 0700);
+
+  const std::string elsewhere = root.path + "/elsewhere";
+  MakeFolder(elsewhere);
+  ControlPaths linked = paths;
+  linked.run_dir = root.path + "/run-link";
+  Check(symlink(elsewhere.c_str(), linked.run_dir.c_str()) == 0, "a link was made");
+  Check(!PrepareControlFiles(linked, me, &why) && Has(why, "link"), "a run folder that is a link: " + why);
+  linked = paths;
+  linked.user_data_dir = root.path + "/data2";
+  MakeFolder(linked.user_data_dir);
+  Check(symlink(elsewhere.c_str(), linked.ControlFolder().c_str()) == 0, "a link was made");
+  Check(!PrepareControlFiles(linked, me, &why) && Has(why, "link"), "a control folder that is a link: " + why);
+
+  ControlPaths deep = paths;
+  deep.run_dir = root.path + "/" + std::string(100, 'r');
+  Check(!PrepareControlFiles(deep, me, &why) && Has(why, "too long"), "a socket path no Unix socket can have: " + why);
+  ControlPaths deep_data = paths;
+  deep_data.user_data_dir = root.path + "/" + std::string(150, 'd');
+  MakeFolder(deep_data.user_data_dir);
+  Check(PrepareControlFiles(deep_data, me, &why), "a long data folder does not matter, the socket is not in it: " + why);
+
+  // Writing: whole, 0600, over a link and not through it.
+  const std::string target = root.path + "/target";
+  Write(target, "keep");
+  Check(symlink(target.c_str(), (root.path + "/over").c_str()) == 0, "a link was made");
+  const mode_t open_umask = umask(0277);
+  Check(WritePrivateFile(root.path + "/over", "new", &why), "written: " + why);
+  umask(open_umask);
+  Check(ReadFile(root.path + "/over") == "new" && ReadFile(target) == "keep" && ModeOf(root.path + "/over") == 0600, "the link was replaced, mode 0600");
+  Write(root.path + "/over.tmp-" + std::to_string(getpid()), "left");
+  Check(WritePrivateFile(root.path + "/over", "newer", &why) && ReadFile(root.path + "/over") == "newer", "a temporary file left behind is no obstacle: " + why);
+  Check(!Exists(root.path + "/over.tmp-" + std::to_string(getpid())), "and none stays");
+  MakeFolder(root.path + "/in-the-way");
+  Check(!WritePrivateFile(root.path + "/in-the-way", "x", &why) && !Exists(root.path + "/in-the-way.tmp-" + std::to_string(getpid())), "a write that fails leaves nothing");
+
+  // Publishing: what is written is what the tool reads.
+  const int listener = Listen(paths.SocketPath());
+  Check(listener >= 0, "listening");
+  const Instance instance{paths.pid, paths.user_data_dir, "com.crescentbrowser.macos.dev", "dev"};
+  const Endpoint endpoint{1, paths.pid, paths.SocketPath(), "the-token", {1, 1}, "0.2.0", "2026-12-13T09:14:02Z"};
+  Check(PublishControlFiles(paths, instance, endpoint, &why), "published: " + why);
+  Check(ModeOf(paths.InstancePath()) == 0600 && ModeOf(paths.EndpointPath()) == 0600, "both 0600");
+  const EndpointResult read = ReadEndpoint(paths.EndpointPath(), me);
+  Check(read.outcome == EndpointOutcome::kFound && read.endpoint.token == "the-token" && read.endpoint.pid == paths.pid, "the tool finds it: " + read.why);
+  const Instances found = ListInstances(paths.run_dir, me);
+  Check(found.alive.size() == 1 && found.alive[0].user_data_dir == data && found.alive[0].channel == "dev", "and lists it");
+  Check(!Has(ReadFile(paths.InstancePath()), "the-token"), "the instance file has no token");
+
+  // Removing takes what is this process's own and nothing else.
+  RemoveControlFiles(paths, me, "another-token");
+  Check(!Exists(paths.SocketPath()) && !Exists(paths.InstancePath()) && Exists(paths.EndpointPath()), "an endpoint with another token stays");
+  RemoveControlFiles(paths, me, "the-token");
+  Check(!Exists(paths.EndpointPath()), "its own goes");
+  close(listener);
+
+  const auto endpoint_of = [&](long pid) {
+    Endpoint other = endpoint;
+    other.pid = pid;
+    Write(paths.EndpointPath(), SerializeEndpoint(other));
+  };
+  const long dead = DeadPid();
+  endpoint_of(dead);
+  Check(PrepareControlFiles(paths, me, &why), "a dead process's endpoint.json is no obstacle: " + why);
+  RemoveControlFiles(paths, me, "");
+  Check(Exists(paths.EndpointPath()), "it is not this process's to remove");
+  Check(PublishControlFiles(paths, instance, endpoint, &why) && Has(ReadFile(paths.EndpointPath()), "\"pid\":" + std::to_string(paths.pid) + ","), "and is replaced");
+  RemoveControlFiles(paths, me, "");
+  Check(!Exists(paths.EndpointPath()), "without a token the pid is enough");
+
+  // A process id that was used again, as after a restart of the computer: the old file names a process that is there and listens nowhere.
+  const long parent = getppid();
+  endpoint_of(parent);
+  Check(PrepareControlFiles(paths, me, &why), "a live process's endpoint.json is no obstacle either: " + why);
+  RemoveControlFiles(paths, me, "the-token");
+  Check(Exists(paths.EndpointPath()), "it is not this process's to remove");
+  Check(PublishControlFiles(paths, instance, endpoint, &why) && Has(ReadFile(paths.EndpointPath()), "\"pid\":" + std::to_string(paths.pid) + ","), "and is replaced");
+  Write(paths.EndpointPath(), "garbage");
+  Check(PrepareControlFiles(paths, me, &why), "a file that names nobody is no obstacle: " + why);
+
+  // A file left under this process's id is removed before the socket is made.
+  Write(paths.SocketPath(), "stale");
+  Write(paths.InstancePath(), "stale");
+  Check(PrepareControlFiles(paths, me, &why) && !Exists(paths.SocketPath()) && !Exists(paths.InstancePath()), "stale files of this id go: " + why);
+}
+
+// What a browser that did not quit cleanly left behind, looked at by the next one of the same data folder.
+void StaleFiles() {
+  g_section = "stale files";
+  Folder root;
+  const unsigned long me = geteuid();
+  const std::string data = root.path + "/data";
+  const std::string other_data = root.path + "/other-data";
+  MakeFolder(data);
+  MakeFolder(other_data);
+  ControlPaths paths;
+  paths.run_dir = root.path + "/run";
+  paths.user_data_dir = data;
+  paths.pid = getpid();
+
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.run_dir) && !Exists(paths.ControlFolder()), "nothing there: nothing is made");
+  MakeFolder(paths.run_dir);
+  MakeFolder(paths.ControlFolder());
+
+  const long dead = DeadPid();
+  const long parent = getppid();  // there, and listening nowhere
+  const auto socket_of = [&paths](long pid) { return paths.run_dir + "/" + std::to_string(pid) + ".sock"; };
+  const auto json_of = [&paths](long pid) { return paths.run_dir + "/" + std::to_string(pid) + ".json"; };
+  // endpoint.json of `pid`, its socket that nothing listens on, and <pid>.json naming `owner` (none when empty).
+  const auto left = [&](long pid, const std::string& owner) {
+    Write(paths.EndpointPath(), SerializeEndpoint({1, pid, socket_of(pid), "old", {1, 1}, "0.1.0", "2026-01-01T00:00:00Z"}));
+    const int fd = Listen(socket_of(pid));
+    Check(fd >= 0, "a socket was made");
+    close(fd);
+    unlink(json_of(pid).c_str());
+    if (!owner.empty()) Write(json_of(pid), SerializeInstance({pid, owner, "", "dev"}));
+  };
+  const auto all_gone = [&](long pid) { return !Exists(paths.EndpointPath()) && !Exists(socket_of(pid)) && !Exists(json_of(pid)); };
+
+  left(dead, data);
+  RemoveStaleControlFiles(paths, me);
+  Check(all_gone(dead), "a dead process's three files go");
+  left(parent, data);
+  RemoveStaleControlFiles(paths, me);
+  Check(all_gone(parent), "and those of a live one that listens nowhere");
+  left(dead, "");
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && Exists(socket_of(dead)) && !Exists(json_of(dead)), "without <pid>.json only endpoint.json goes: the socket may be another's, just bound");
+  Check(symlink(data.c_str(), (root.path + "/data-link").c_str()) == 0, "linked");
+  left(dead, root.path + "/data-link");
+  RemoveStaleControlFiles(paths, me);
+  Check(all_gone(dead), "<pid>.json naming this data folder through a link");
+
+  // Another data folder's files stay, listening or not; this one's endpoint.json goes.
+  left(dead, other_data);
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && Exists(socket_of(dead)) && Exists(json_of(dead)), "another data folder's socket and <pid>.json stay");
+  left(parent, other_data);
+  int listener = Listen(socket_of(parent));
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && Exists(json_of(parent)) && SocketAccepts(socket_of(parent)), "another browser that has the id now is left alone");
+  close(listener);
+
+  // Something answers, and its <pid>.json names this data folder: all of it stays.
+  left(parent, data);
+  listener = Listen(socket_of(parent));
+  RemoveStaleControlFiles(paths, me);
+  Check(Exists(paths.EndpointPath()) && SocketAccepts(socket_of(parent)) && Exists(json_of(parent)), "a socket that answers");
+  close(listener);
+  // Something answers with no <pid>.json: a browser of another data folder between bind and publish. Its socket stays; this folder's endpoint.json goes.
+  left(parent, "");
+  listener = Listen(socket_of(parent));
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && SocketAccepts(socket_of(parent)), "a socket that answers with no <pid>.json is left alone");
+  close(listener);
+
+  // What cannot be told to be this folder's stays.
+  left(dead, data);
+  chmod(json_of(dead).c_str(), 0644);
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && Exists(socket_of(dead)) && Exists(json_of(dead)), "a <pid>.json that is not safe keeps the run folder's files");
+  left(dead, data);
+  Write(json_of(dead), "garbage");
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && Exists(socket_of(dead)) && Exists(json_of(dead)), "and one that cannot be read");
+  left(dead, data);
+  chmod(paths.run_dir.c_str(), 0755);
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && Exists(socket_of(dead)) && Exists(json_of(dead)), "nothing is removed from a run folder others can use");
+  chmod(paths.run_dir.c_str(), 0700);
+  left(dead, data);
+  RemoveStaleControlFiles(paths, me + 1);
+  Check(Exists(paths.EndpointPath()) && Exists(socket_of(dead)), "nor from another user's folders");
+
+  // Files that name this process are an earlier launch's that had the same id: they go, whoever's folder its <pid>.json names. A file that names nobody stays.
+  for (const std::string& owner : {data, other_data, std::string()}) {
+    left(paths.pid, owner);
+    RemoveStaleControlFiles(paths, me);
+    Check(all_gone(paths.pid), "an earlier launch with this process's id: " + owner);
+  }
+  Write(paths.EndpointPath(), "garbage");
+  RemoveStaleControlFiles(paths, me);
+  Check(Exists(paths.EndpointPath()), "a file that names no process stays");
+}
+
+void ScriptLog() {
+  g_section = "script log";
+  Folder root;
+  const unsigned long me = geteuid();
+  std::string why;
+  const std::string folder = root.path + "/Crescent Control";
+  const std::string current = folder + "/script-log.jsonl";
+  const std::string older = folder + "/script-log.1.jsonl";
+  const std::string oldest = folder + "/script-log.2.jsonl";
+  LogContext context;
+  context.at = "2026-12-13T09:20:14.118Z";
+  context.actor = "script:cli";
+  context.verdict = "ok";
+  Request request;
+  request.id = "1";
+  request.verb = "status";
+
+  const mode_t before = umask(0277);
+  ScriptLogFile log(folder, me);
+  Check(log.Append(context, request, &why), "the first line: " + why);
+  umask(before);
+  Check(ModeOf(folder) == 0700 && ModeOf(current) == 0600, "the folder 0700 and the file 0600");
+  Check(log.Append(context, request, &why), "the second: " + why);
+  std::string text = ReadFile(current);
+  Check(Has(text, "{\"seq\":1,") && Has(text, "\n{\"seq\":2,") && text.back() == '\n', "one line each, numbered: " + text);
+  chmod(current.c_str(), 0644);
+  ScriptLogFile again(folder, me);
+  Check(again.Append(context, request, &why) && ModeOf(current) == 0600, "the mode is put back: " + why);
+  Check(Has(ReadFile(current), "\n{\"seq\":3,"), "the numbers go on after a restart");
+
+  // A line a crash cut short gets its end and spoils nothing.
+  Write(current, "{\"seq\":7,\"verb\":\"status\"}\n{\"seq\":8,\"ve");
+  ScriptLogFile torn(folder, me);
+  Check(torn.Append(context, request, &why), "after a torn line: " + why);
+  text = ReadFile(current);
+  Check(Has(text, "\"ve\n{\"seq\":8,\"at\""), "its own line, numbered from the last whole one: " + text);
+
+  // Three files of 1 MiB at most.
+  Check(kMaxLogFile == size_t{1} << 20, "1 MiB");
+  const auto filled = [](int seq, size_t size) {
+    std::string out = "{\"seq\":" + std::to_string(seq) + ",\"pad\":\"";
+    out += std::string(size - out.size() - 3, 'x');
+    return out + "\"}\n";
+  };
+  std::filesystem::remove(current);
+  Write(current, filled(100, kMaxLogFile - 10));
+  ScriptLogFile full(folder, me);
+  Check(full.Append(context, request, &why), "a line that does not fit: " + why);
+  Check(ReadFile(older).size() == kMaxLogFile - 10 && ReadFile(current).size() < 1000 && !Exists(oldest), "the file moved aside");
+  Check(Has(ReadFile(current), "{\"seq\":101,"), "and the numbers go on");
+  Write(older, "one\n");
+  Write(current, filled(200, kMaxLogFile));
+  ScriptLogFile fuller(folder, me);
+  Check(fuller.Append(context, request, &why), "again: " + why);
+  Check(ReadFile(oldest) == "one\n" && ReadFile(older).size() == kMaxLogFile, "each moves one on");
+  Write(current, filled(300, kMaxLogFile));
+  Check(fuller.Append(context, request, &why), "and again: " + why);
+  Check(ReadFile(oldest).size() == kMaxLogFile && !Exists(folder + "/script-log.3.jsonl"), "the oldest is dropped: three files");
+
+  // Numbers go on from the older file when the current one is gone.
+  std::filesystem::remove(current);
+  ScriptLogFile rotated(folder, me);
+  Write(older, "{\"seq\":41}\n");
+  Check(rotated.Append(context, request, &why) && Has(ReadFile(current), "{\"seq\":42,"), "from script-log.1.jsonl: " + why);
+
+  // A link is not written through, and a file that cannot be written says why.
+  const std::string target = root.path + "/target";
+  Write(target, "keep");
+  std::filesystem::remove(current);
+  Check(symlink(target.c_str(), current.c_str()) == 0, "a link was made");
+  ScriptLogFile through(folder, me);
+  Check(!through.Append(context, request, &why) && !why.empty() && ReadFile(target) == "keep", "a link is refused");
+
+  // A file with a second name could be written for somebody else.
+  std::filesystem::remove(current);
+  Check(::link(target.c_str(), current.c_str()) == 0, "a hard link was made");
+  ScriptLogFile second_name(folder, me);
+  why.clear();
+  Check(!second_name.Append(context, request, &why) && !why.empty() && ReadFile(target) == "keep", "a file with two names is refused");
+}
+
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1179,6 +1770,16 @@ int main(int argc, char** argv) {
   EndpointFiles();
   Running();
   Targets();
+  ServerLines();
+  WrongTokens();
+  Hellos();
+  RequestLines();
+  Targeting();
+  Dispatch();
+  Answers();
+  ServerFiles();
+  StaleFiles();
+  ScriptLog();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

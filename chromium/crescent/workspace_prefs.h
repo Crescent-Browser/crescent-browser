@@ -99,6 +99,9 @@ inline constexpr char kThemeDefaultsVersionPref[] = "crescent.theme.defaults_ver
 inline constexpr char kDeadSpacesPref[] = "crescent.dead_spaces";
 // Local State: "Sync my themes" (issue #281), a choice of this computer. Its home is settings.toml ([sync] themes; native/core/config/settings_map.cc).
 inline constexpr char kSyncThemesPref[] = "crescent.sync.themes";
+// Local State: whether this browser listens for the `crescent` tool and other programs of the person's (control_service.h). Its home is settings.toml
+// ([scripts] control). Off unless the file turns it on.
+inline constexpr char kControlEnabledPref[] = "crescent.control.enabled";
 // Local State: which account's vault this computer's config folder syncs with, {"v":1,"owner":{"account":<the service's id, never the email; empty for a Hub with no account>,"vault":<vault id>}}
 // (config_link_prefs.h; docs/plans/v0.2/sync-phase-1.md 3.1). Empty: not linked. Written whole. Never removed by a sign-out, by turning the switch off or by a failed pass; only the person's
 // own "Sync with this account" changes its account.
@@ -109,6 +112,7 @@ inline constexpr char kConfigSyncPref[] = "crescent.config_sync";
 inline constexpr char kProgramsAllowedPref[] = "crescent.programs.allowed";
 inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kSyncThemesPref, false);
+  registry->RegisterBooleanPref(kControlEnabledPref, false);
   registry->RegisterBooleanPref(kProgramsAllowedPref, false);
   registry->RegisterDictionaryPref(kConfigSyncPref);
   registry->RegisterListPref(kPendingSpaceMovesPref);

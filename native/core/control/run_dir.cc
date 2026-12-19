@@ -22,8 +22,9 @@ namespace {
 namespace fs = crescent::fs;
 
 std::string ParentOf(const std::string& path) {
-  const size_t slash = path.find_last_of('/');
+  size_t slash = path.find_last_of('/');
   if (slash == std::string::npos) return ".";
+  while (slash > 0 && path[slash - 1] == '/') --slash;  // "a//b" is in "a"
   return slash == 0 ? "/" : path.substr(0, slash);
 }
 
@@ -287,6 +288,13 @@ bool ProcessAlive(long pid) {
   return pid > 0 && pid <= std::numeric_limits<int>::max() && kill(static_cast<pid_t>(pid), 0) == 0;
 }
 
+bool SameFolder(const std::string& a, const std::string& b) {
+  if (!FullPath(a) || !FullPath(b)) return false;
+  if (Trimmed(a) == Trimmed(b)) return true;
+  const std::string one = fs::FolderIdentity(a);
+  return !one.empty() && one == fs::FolderIdentity(b);
+}
+
 int ConnectUnix(const std::string& path, int* error) {
   if (error) *error = 0;
   sockaddr_un address{};
@@ -479,6 +487,20 @@ EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid)
     why += ". Quit Crescent and open it again";
     return refused("The socket " + fs::ShownName(endpoint->socket) + " is not safe");
   }
+  // After a crash the file stays, and its process id can go to a browser of another data folder, whose socket then has the same name. What that browser says
+  // about itself, beside the socket, tells them apart. Without it the token would go to the wrong browser, which counts it as a wrong one.
+  const std::string instance_path = fs::Join(socket_folder_path, std::to_string(endpoint->pid) + ".json");
+  std::string instance_text;
+  const Safety instance_safety =
+      ReadPrivateFile(socket_folder, std::to_string(endpoint->pid) + ".json", uid, kMaxEndpointFile, &instance_text, &why);
+  if (instance_safety == Safety::kAbsent) return result;
+  if (instance_safety == Safety::kRefused) {
+    why += ". Quit Crescent and open it again";
+    return refused("The file " + fs::ShownName(instance_path) + " is not safe");
+  }
+  const std::optional<Instance> instance = ParseInstance(instance_text, &why);
+  if (!instance) return refused("The file " + fs::ShownName(instance_path) + " cannot be read");
+  if (instance->pid != endpoint->pid || !SameFolder(instance->user_data_dir, ParentOf(folder_path))) return result;
   result.outcome = EndpointOutcome::kFound;
   result.endpoint = *endpoint;
   return result;

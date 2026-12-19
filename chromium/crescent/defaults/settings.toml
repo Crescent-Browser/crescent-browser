@@ -10,8 +10,8 @@
 # and shows the problem in Settings > Advanced.
 #
 # A setting you put in your file applies to every Profile and wins over the value that Profile has chosen in Settings. Take the line out of your file and each
-# Profile goes back to its own choice. (The settings in [content_blocking] and [sync] belong to the whole browser, not to a Profile, and have no choice of their own
-# to go back to: they live only in this file, Settings writes them here, and without the line you get the default shown below.) A setting that is not in your file
+# Profile goes back to its own choice. (The settings in [content_blocking], [sync] and [scripts] belong to the whole browser, not to a Profile, and have no choice of
+# their own to go back to: they live only in this file, and without the line you get the default shown below.) A setting that is not in your file
 # stays a choice of each Profile, as it always was. Changing a setting that is in your file, in Settings, changes that one line of the file and nothing else.
 #
 # Values are words (tab_size = "compact"), true or false, or a small whole number. A key that does not exist, or a value that is not allowed, is ignored on its
@@ -110,3 +110,10 @@
 # Keep the themes in your themes folder the same on your computers, through your personal Hub (Settings > Account > Sync my themes). One setting for this
 # computer, not for each Profile; Settings writes it here. Allowed: true or false.
 # themes = false
+
+# [scripts]
+
+# Let programs you run on this computer, such as the crescent command-line tool and your coding agents, talk to the running browser (the control channel). Only
+# your own user account can connect, with a token that changes at every start. One setting for the whole browser. It is still being tested, so it is off unless
+# you turn it on here. Allowed: true or false.
+# control = false

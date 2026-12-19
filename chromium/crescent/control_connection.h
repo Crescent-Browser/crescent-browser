@@ -1,0 +1,123 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// One connection of the control channel (docs/plans/v0.2/cli-and-agents.md, sections 2.3 and 2.4): lines in, one at a time, the hello and its token first, a
+// reply for each request. What a line gets is decided by native/core/control/server.h; what a request does, by the dispatcher on the UI thread. It lives on
+// the listener's thread. POSIX only.
+#ifndef CRESCENT_CONTROL_CONNECTION_H_
+#define CRESCENT_CONTROL_CONNECTION_H_
+
+#include <stddef.h>
+#include <stdint.h>
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "base/files/file_descriptor_watcher_posix.h"
+#include "base/files/scoped_file.h"
+#include "base/functional/callback.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/sequence_checker.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
+#include "native/core/control/server.h"
+
+namespace crescent {
+
+// One line of a connection that said hello, with what is known about who sent it.
+struct ControlCall {
+  ControlCall();
+  ControlCall(const ControlCall&);
+  ControlCall(ControlCall&&);
+  ControlCall& operator=(ControlCall&&);
+  ~ControlCall();
+
+  control::RequestLine line;        // the request, or why the line is none
+  std::string client;               // "crescent 0.2.0", as the hello said
+  int64_t pid = 0;                  // the process at the other end; 0 where the system gives none
+  std::string exe;                  // its program; empty when that cannot be told
+  std::optional<std::string> chat;  // as the hello gave it
+  std::string connection;           // this connection's id: what an "Allow this time" will belong to. Never logged.
+};
+
+// What a connection asks of the UI thread. Both are run on the connection's thread, and each answers, once, by running the callback it was given on that
+// thread again.
+struct ControlCallbacks {
+  ControlCallbacks();
+  ControlCallbacks(const ControlCallbacks&);
+  ~ControlCallbacks();
+
+  // The data of the reply to a hello, but for the connection's id.
+  base::RepeatingCallback<void(base::OnceCallback<void(control::HelloData)>)> hello;
+  // The reply's line for one request, or for a line that is none.
+  base::RepeatingCallback<void(ControlCall, base::OnceCallback<void(std::string)>)> request;
+};
+
+// How long a connection is waited for before it is closed: for its hello, and while it takes none of a reply. A test gives shorter ones.
+struct ControlWaits {
+  base::TimeDelta hello = base::Milliseconds(control::kHelloTimeoutMs);
+  base::TimeDelta reply_stall = base::Milliseconds(control::kReplyStallMs);
+};
+
+class ControlConnection {
+ public:
+  class Owner {
+   public:
+    virtual void TokenAccepted(int64_t pid) = 0;  // the hello had the right token
+    virtual void WrongToken(int64_t pid) = 0;
+    // A connection closed itself. It is taken away later, never during this call.
+    virtual void Closed() = 0;
+
+   protected:
+    virtual ~Owner() = default;
+  };
+
+  ControlConnection(base::ScopedFD fd, std::string token, ControlCallbacks callbacks, ControlWaits waits, Owner* owner);
+  ControlConnection(const ControlConnection&) = delete;
+  ControlConnection& operator=(const ControlConnection&) = delete;
+  ~ControlConnection();
+
+  void Start();
+  void Close();
+  bool closed() const { return !fd_.is_valid(); }
+  bool said_hello() const { return said_hello_; }
+
+ private:
+  void Watch();
+  void Readable();
+  // Acts on the next whole line, when nothing else is under way.
+  void Next();
+  void Hello(const std::string& line);
+  void HelloAnswered(control::HelloData data);
+  void Answered(std::string line);
+  void Send(std::string line, bool then_close);
+  void Flush();
+
+  base::ScopedFD fd_;
+  const std::string token_;
+  const ControlCallbacks callbacks_;
+  const ControlWaits waits_;
+  const raw_ptr<Owner> owner_;
+
+  ControlCall about_;  // who this is, filled at the hello; `line` is set for each request
+  control::LineBuffer in_;
+  std::string out_;
+  size_t written_ = 0;
+  bool said_hello_ = false;
+  bool busy_ = false;  // a line is being answered: nothing more is read until its reply has gone
+  bool end_of_input_ = false;
+  bool close_after_reply_ = false;
+  std::vector<char> chunk_;
+  std::unique_ptr<base::FileDescriptorWatcher::Controller> read_watcher_;
+  std::unique_ptr<base::FileDescriptorWatcher::Controller> write_watcher_;
+  base::OneShotTimer hello_timer_;
+  base::OneShotTimer stall_timer_;
+
+  SEQUENCE_CHECKER(sequence_checker_);
+  base::WeakPtrFactory<ControlConnection> weak_{this};
+};
+
+}  // namespace crescent
+
+#endif  // CRESCENT_CONTROL_CONNECTION_H_

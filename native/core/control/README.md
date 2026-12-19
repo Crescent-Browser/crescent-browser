@@ -2,7 +2,7 @@
 
 How a program on the same computer talks to a running Crescent. The design is Part A of [docs/plans/v0.2/cli-and-agents.md](../../../docs/plans/v0.2/cli-and-agents.md). This folder is C++20 with POSIX calls and no Chromium: the `crescent` tool uses it now and the browser will use the same code. CMake builds it on macOS and Linux (`crescent_control_core`), and `chromium/crescent/BUILD.gn` builds it as `control_core`. Windows is left out.
 
-The browser's half (the listener, the grant prompts, the verbs' handlers and the log file) is not written yet.
+The browser's half is in `chromium/crescent/control_*`: the service, the listener, one connection, the dispatcher and the smoke (`control_smoke`). The rules it follows that need no Chromium are in `server.h` and `server_files.h` here. The grant prompts and most verbs' handlers are not written yet.
 
 ## Files
 
@@ -13,6 +13,8 @@ The browser's half (the listener, the grant prompts, the verbs' handlers and the
 * `command_classes.h`, `command_classes.cc`: safe, ask or never for every command id.
 * `script_log.h`, `script_log.cc`: one line of the script log, redacted.
 * `run_dir.h`, `run_dir.cc`: the run folder, the endpoint and instance files, and which browser a call is for.
+* `server.h`, `server.cc`: the browser's rules: lines and their limit, the hello and the wrong-token lockout, which Profile a request is for, the capability check, and the answers of `status`, `config reload` and `commands list`.
+* `server_files.h`, `server_files.cc`: the files the browser writes: the private folders, `<pid>.json` and `endpoint.json`, their removal at quit and after a crash, and the script log with its rotation.
 
 ## Wire rules
 
@@ -34,7 +36,7 @@ Give it a class in `command_classes.cc`. The test fails while an id of `command_
 
 ## The script log
 
-`LogLine` records who asked, the verb, the Profile, the tab, the site and the verdict. It never records typed text, page text or a full address. `fill` and `type` record a length, `eval` a length and a SHA-256, and the verbs that open an address record its site. Words a caller chose (client name, cause, chat id) are kept only when short and plain. Writing and rotating the file is the browser's job.
+`LogLine` records who asked, the verb, the Profile, the tab, the site and the verdict. It never records typed text, page text or a full address. `fill` and `type` record a length, `eval` a length and a SHA-256, and the verbs that open an address record its site. Words a caller chose (client name, cause, chat id) are kept only when short and plain. `ScriptLogFile` (`server_files.h`) writes and rotates the file; the browser calls it on a background sequence.
 
 ## Grants
 
@@ -44,7 +46,7 @@ The verb table holds `tabs.close` for `tab close`, so a check of the row alone a
 
 ## Finding the browser
 
-A folder is opened without following a link, checked on that descriptor, and its files are opened from it. A socket cannot be opened that way, so the caller asks the system who is on the other end of the connection (`PeerOf`, `PeerAccepted`) before it sends the token. The endpoint's socket must be called `<its pid>.sock`, in a folder that passes the private-folder check, and pass the socket check there. It need not be the caller's run folder, which only `ListInstances` looks in. The peer's process is compared on macOS (`LOCAL_PEERPID`) and Linux (`SO_PEERCRED`).
+A folder is opened without following a link, checked on that descriptor, and its files are opened from it. A socket cannot be opened that way, so the caller asks the system who is on the other end of the connection (`PeerOf`, `PeerAccepted`) before it sends the token. The endpoint's socket must be called `<its pid>.sock`, in a folder that passes the private-folder check, and pass the socket check there. It need not be the caller's run folder, which only `ListInstances` looks in. `<pid>.json` beside that socket must name the data folder the endpoint file is in: after a crash the process id, and so the socket's name, can go to another data folder's browser. The peer's process is compared on macOS (`LOCAL_PEERPID`) and Linux (`SO_PEERCRED`).
 
 ## Tests
 

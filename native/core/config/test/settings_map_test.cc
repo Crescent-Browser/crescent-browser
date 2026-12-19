@@ -48,7 +48,7 @@ const ResolvedSetting* Find(const SettingsResolved& resolved, const char* pref) 
 
 void TheMapItself() {
   g_section = "the map";
-  Check(AllSettings().size() == 24, "24 covered settings");
+  Check(AllSettings().size() == 25, "25 covered settings");
   std::set<std::string> paths, prefs;
   for (const SettingSpec& spec : AllSettings()) {
     Check(paths.insert(SettingPath(spec)).second, "path unique: " + SettingPath(spec));
@@ -99,7 +99,8 @@ void TheMapItself() {
                       {"search.private_engine", "crescent.search.private_engine"},
                       {"content_blocking.ads_and_trackers", "crescent.content_blocking.ads_and_trackers"},
                       {"content_blocking.cookie_banners", "crescent.content_blocking.cookie_banners"},
-                      {"sync.themes", "crescent.sync.themes"}};
+                      {"sync.themes", "crescent.sync.themes"},
+                      {"scripts.control", "crescent.control.enabled"}};
   for (size_t i = 0; i < std::size(rows); ++i) {
     CheckEq(SettingPath(AllSettings()[i]), rows[i].path, "path " + std::to_string(i));
     CheckEq(AllSettings()[i].pref, rows[i].pref, "pref " + std::to_string(i));
@@ -117,12 +118,14 @@ void TheMapItself() {
   CheckEq(AllowedValues(*FindSetting("search", "private_engine")), "a search engine's keyword in quotes (\"\" for the default engine)", "text hint");
   // Scopes: only the two blocking switches and theme sync are browser-wide.
   const auto local = SettingsOfScope(SettingScope::kLocalState);
-  Check(local.size() == 3 && SettingPath(*local[0]) == "content_blocking.ads_and_trackers" && SettingPath(*local[1]) == "content_blocking.cookie_banners" &&
-            SettingPath(*local[2]) == "sync.themes",
+  Check(local.size() == 4 && SettingPath(*local[0]) == "content_blocking.ads_and_trackers" && SettingPath(*local[1]) == "content_blocking.cookie_banners" &&
+            SettingPath(*local[2]) == "sync.themes" && SettingPath(*local[3]) == "scripts.control",
         "three Local State settings");
   Check(SettingsOfScope(SettingScope::kProfile).size() == 21, "21 Profile settings");
   for (const SettingSpec& spec : AllSettings())
-    Check((spec.scope == SettingScope::kLocalState) == (std::string(spec.section) == "content_blocking" || std::string(spec.section) == "sync"), "scope of " + SettingPath(spec));
+    Check((spec.scope == SettingScope::kLocalState) == (std::string(spec.section) == "content_blocking" || std::string(spec.section) == "sync" ||
+                                                          std::string(spec.section) == "scripts"),
+          "scope of " + SettingPath(spec));
 }
 
 void WordsToPrefsAndBack() {
