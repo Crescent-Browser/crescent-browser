@@ -3860,8 +3860,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       auto* button = Action(allowed, title, u"Remove",
                             base::BindRepeating(&SettingsView::RemoveScriptGrant, weak_.GetWeakPtr(), held.actor, held.capability, held.profile),
                             base::StrCat({u"Remove: ", title}));
-      std::u16string lasts = base::StrCat({ScriptActor(held.actor), held.scope == control::GrantScope::kAlways ? u" · Always" : u" · Until you quit",
-                                           u", allowed ", ScriptTime(held.since)});
+      std::u16string lasts = base::StrCat(
+          {ScriptActor(held.actor), u" · ", base::UTF8ToUTF16(control::LastsLabel(held.scope, grants.saves())), u", allowed ", ScriptTime(held.since)});
       if (!held.profile.empty()) lasts = base::StrCat({lasts, u" · Profile ", base::UTF8ToUTF16(held.profile)});
       Label(button->parent(), lasts, true);
     }
@@ -3869,7 +3869,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Header(u"Asked and refused");
     auto* asked = Card();
     const std::vector<control::GrantGate::Refusal>& refused = grants.gate().refused();
-    Note(asked, refused.empty() ? u"Nothing since Crescent started." : u"Allow lets every script do it from now on, until you remove it.");
+    Note(asked, refused.empty()   ? u"Nothing since Crescent started."
+                : grants.saves() ? u"Allow lets every script do it from now on, until you remove it."
+                                 : u"Allow lets every script do it until you quit or remove it.");
     for (auto it = refused.rbegin(); it != refused.rend(); ++it) {
       const std::u16string title = base::UTF8ToUTF16(control::CapabilityTitle(it->capability));
       auto* button = Action(asked, title, u"Allow",
@@ -3892,9 +3894,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         const control::LogRow& line = run.rows[j];
         std::u16string text = base::StrCat({ScriptTime(line.at), u"  ", base::UTF8ToUTF16(line.verb)});
         if (!line.command.empty()) text = base::StrCat({text, u" ", base::UTF8ToUTF16(line.command)});
-        text = base::StrCat({text, u": ", base::UTF8ToUTF16(line.verdict)});
-        if (!line.code.empty()) text = base::StrCat({text, u" (", base::UTF8ToUTF16(line.code), u")"});
-        text = base::StrCat({text, u" · ", base::UTF8ToUTF16(control::LogRowCaller(line))});
+        text = base::StrCat({text, u": ", base::UTF8ToUTF16(control::LogRowOutcome(line)), u" · ", base::UTF8ToUTF16(control::LogRowCaller(line))});
         row->AddSubtitle(text);
       }
       if (run.rows.size() > kLinesShown) row->AddSubtitle(base::StrCat({u"and ", base::NumberToString16(run.rows.size() - kLinesShown), u" more"}));

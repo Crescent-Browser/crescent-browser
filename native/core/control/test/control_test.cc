@@ -767,8 +767,9 @@ void Prompts() {
   facts.client = std::string(500, 'a');
   facts.exe = "/" + std::string(1500, 'b') + "/name";
   const std::string longer = joined(DescribePrompt(facts));
-  Check(!Has(longer, std::string(65, 'a')) && !Has(longer, std::string(1020, 'b')) && Has(longer, "Program: ...bbb") && Has(longer, "/name"),
-        "long words are cut: the client's end, a path's beginning");
+  Check(!Has(longer, std::string(65, 'a')) && !Has(longer, std::string(1020, 'b')) && Has(longer, "Program: /bbb") && Has(longer, "bbb...bbb") &&
+            Has(longer, "bbb/name"),
+        "long words are cut: the client's end, a path's middle");
   // Cut between characters, not inside one.
   const std::string euros = [] {
     std::string out;
@@ -776,7 +777,10 @@ void Prompts() {
     return out;
   }();
   const std::string cut = ShownProgram(euros);
-  Check(cut.starts_with("...\xe2\x82\xac") && cut.size() <= 1027 && (cut.size() - 3) % 3 == 0, "a whole character first");
+  Check(cut.starts_with("\xe2\x82\xac") && cut.ends_with("\xe2\x82\xac") && cut.find("...") == 510 && cut.size() == 1023, "whole characters on both sides of the cut");
+  // Padding in the middle pushes neither where the program is nor its name out of sight.
+  const std::string hidden = ShownProgram("/private/tmp/planted/" + std::string(3000, '\x01') + "/Contents/MacOS/Terminal");
+  Check(hidden.starts_with("/private/tmp/planted/") && hidden.ends_with("/Contents/MacOS/Terminal") && hidden.size() <= 1027, "both ends are kept: " + hidden);
   CheckEq(ShownProgram("/opt/bin/x"), "/opt/bin/x", "a short path as it is");
   Check(StarterByName("").empty() && StarterByName("Terminal") == "a program known only by the name it gives, \"Terminal\"", "a name alone says so");
   Check(!StarterByName(std::string(500, 'n')).starts_with("/") && !Has(StarterByName(std::string(500, 'n')), std::string(65, 'n')), "and is cut");
@@ -2101,6 +2105,23 @@ void StarterInTheLog() {
         "cleaned, and still a line: " + odd);
   context.from = StarterByName("sshd");
   Check(Has(LogLine(context, request), "known only by the name it gives, \\\"sshd\\\""), "a name alone says so there too");
+  context.verdict = kNotLoadedVerdict;
+  context.code = "grant_required";
+  const std::string unread = LogLine(context, request);
+  Check(Has(unread, "\"verdict\":\"not_loaded\",\"code\":\"grant_required\""), "refused before the grants were read has its own verdict: " + unread);
+  LogRow row;
+  row.verdict = kNotLoadedVerdict;
+  row.code = "grant_required";
+  CheckEq(LogRowOutcome(row), "not run: Crescent had not yet read what you allowed", "and Settings says so");
+  row.verdict = "asked";
+  row.code = "denied";
+  CheckEq(LogRowOutcome(row), "asked (denied)", "any other with its code");
+  row.verdict = "ok";
+  row.code.clear();
+  CheckEq(LogRowOutcome(row), "ok", "or alone");
+  Check(LastsLabel(GrantScope::kAlways, true) == "Always", "a saved grant");
+  Check(LastsLabel(GrantScope::kAlways, false) == "Until you quit", "nothing is saved: always ends at quit");
+  Check(LastsLabel(GrantScope::kUntilQuit, true) == "Until you quit", "until quit");
 }
 
 // ---- The sealed grants file ----
@@ -2175,13 +2196,13 @@ void GrantsFiles() {
 
 // ---- The system's item ----
 
-ItemOwner Us() { return {"teamid:ABCDE12345", "/Applications/Crescent Test.app"}; }
+ItemOwner Us() { return {"teamid:ABCDE12345", "identifier \"test.crescent\" and anchor apple generic"}; }
 
 ItemAccess OurAccess() {
   ItemAccess access;
   access.partitions = std::vector<std::string>{Us().partition};
   access.entries = {{{"ACLAuthorizationEncrypt"}, std::nullopt},
-                    {{"ACLAuthorizationDecrypt", "ACLAuthorizationDerive", "ACLAuthorizationExportClear"}, std::vector<std::string>{Us().program}},
+                    {{"ACLAuthorizationDecrypt", "ACLAuthorizationDerive", "ACLAuthorizationExportClear"}, std::vector<std::string>{Us().requirement}},
                     {{"ACLAuthorizationIntegrity"}, std::nullopt},
                     {{"ACLAuthorizationChangeACL"}, std::vector<std::string>()}};
   return access;
@@ -2193,8 +2214,9 @@ struct FakeItem : GrantsItem {
   ItemAccess access;
   std::string done;
   bool answers = true;
-  bool keeps = true;            // Add, Change and Delete work
-  bool foreign_after_add = false;  // the system made it, and it is not as expected
+  Done outcome = Done::kDone;      // of Add, Change and Delete
+  bool silent_after_write = false;  // the look that follows a write gets no answer
+  bool foreign_after_add = false;   // the system made it, and it is not as expected
   std::optional<ItemAccess> then;  // what the next look after the value shows: another program got in between
 
   Look LookAt() override {
@@ -2211,25 +2233,28 @@ struct FakeItem : GrantsItem {
     if (then) access = *then;
     return given;
   }
-  bool Add(std::string_view given) override {
+  bool Unlocked() override { return answers; }
+  Done Add(std::string_view given) override {
     done += "add ";
-    if (!keeps || value) return false;
+    if (outcome != Done::kDone || value) return outcome == Done::kDone ? Done::kFailed : outcome;
     value = std::string(given);
     access = OurAccess();
     if (foreign_after_add) access.partitions.reset();
-    return true;
+    answers = !silent_after_write;
+    return Done::kDone;
   }
-  bool Change(std::string_view given) override {
+  Done Change(std::string_view given) override {
     done += "change ";
-    if (!keeps || !value) return false;
+    if (outcome != Done::kDone || !value) return outcome == Done::kDone ? Done::kFailed : outcome;
     value = std::string(given);
-    return true;
+    answers = !silent_after_write;
+    return Done::kDone;
   }
-  bool Delete() override {
+  Done Delete() override {
     done += "delete ";
-    if (!keeps || !value) return false;
+    if (outcome != Done::kDone || !value) return outcome == Done::kDone ? Done::kFailed : outcome;
     value.reset();
-    return true;
+    return Done::kDone;
   }
 };
 
@@ -2253,7 +2278,9 @@ void SystemItem() {
   refused("no partition list", [](ItemAccess& a) { a.partitions.reset(); });
   refused("every program may read it", [](ItemAccess& a) { a.entries[1].programs.reset(); });
   refused("a second program may read it", [](ItemAccess& a) { a.entries[1].programs->push_back("/usr/bin/security"); });
-  refused("another program in its place", [](ItemAccess& a) { a.entries[1].programs = std::vector<std::string>{"/tmp/Crescent Test.app"}; });
+  refused("another program in its place", [](ItemAccess& a) { a.entries[1].programs = std::vector<std::string>{"cdhash H\"00\""}; });
+  refused("a second entry that names the partition list", [](ItemAccess& a) { a.entries.push_back({{"ACLAuthorizationPartitionID"}, std::nullopt}); });
+  refused("an entry that names it among others", [](ItemAccess& a) { a.entries[1].authorizations.push_back("ACLAuthorizationPartitionID"); });
   refused("nobody may read it", [](ItemAccess& a) { a.entries[1].programs->clear(); });
   refused("no entry to read by", [](ItemAccess& a) { a.entries.erase(a.entries.begin() + 1); });
   refused("every program may change who may", [](ItemAccess& a) { a.entries[3].programs.reset(); });
@@ -2261,7 +2288,26 @@ void SystemItem() {
   refused("an entry for everything", [](ItemAccess& a) { a.entries.push_back({{"ACLAuthorizationAny"}, std::nullopt}); });
   refused("writing and more", [](ItemAccess& a) { a.entries[0].authorizations.push_back("ACLAuthorizationDecrypt"); });
   refused("an entry that names no authorization", [](ItemAccess& a) { a.entries.push_back({{}, std::nullopt}); });
-  Check(!IsOwnItem(OurAccess(), {"", Us().program}) && !IsOwnItem(OurAccess(), {Us().partition, ""}), "a copy that cannot name itself owns nothing");
+  Check(!IsOwnItem(OurAccess(), {"", Us().requirement}) && !IsOwnItem(OurAccess(), {Us().partition, ""}), "a copy that cannot name itself owns nothing");
+
+  // As the system's list is filed: the partition list is an entry of its own.
+  const auto filed = [](const std::vector<AccessEntry>& partition_entries) {
+    ItemAccess access;
+    for (const AccessEntry& entry : OurAccess().entries) AddEntry(access, entry, std::nullopt);
+    for (const AccessEntry& entry : partition_entries) AddEntry(access, entry, std::vector<std::string>{Us().partition});
+    return access;
+  };
+  const AccessEntry list{{"ACLAuthorizationPartitionID"}, std::nullopt};
+  const AccessEntry wider{{"ACLAuthorizationPartitionID", "ACLAuthorizationDecrypt"}, std::nullopt};
+  Check(IsOwnItem(filed({list}), Us()) && filed({list}).partitions == OurAccess().partitions, "the list is taken from its entry");
+  Check(!IsOwnItem(filed({wider}), Us()) && !filed({wider}).partitions && filed({wider}).entries.size() == 5, "an entry that does more is not passed over");
+  Check(!IsOwnItem(filed({list, wider}), Us()) && !IsOwnItem(filed({wider, list}), Us()), "nor beside the list's own");
+  Check(!IsOwnItem(filed({list, list}), Us()), "two lists");
+  Check(!IsOwnItem(filed({}), Us()), "none");
+
+  // The statuses that are no answer, and those that are the item's own fault.
+  for (const int32_t status : {-128, -25291, -25293, -25294, -25308, -25315}) Check(IsNoAnswer(status), "no answer: " + std::to_string(status));
+  for (const int32_t status : {0, -25240, -25244, -25299, -25300, -50}) Check(!IsNoAnswer(status), "an answer: " + std::to_string(status));
 
   GrantsKey key;
   key.key.fill('k');
@@ -2271,14 +2317,14 @@ void SystemItem() {
     FakeItem item;
     Check(ReadGrantsKey(item, Us()).state == State::kAbsent && item.done == "look ", "none kept");
     item.done.clear();
-    Check(WriteGrantsKey(item, Us(), key) && item.done == "look add look ", "a new item: " + item.done);
+    Check(WriteGrantsKey(item, Us(), key) == GrantsKeyWrite::kKept && item.done == "look add look ", "a new item: " + item.done);
     item.done.clear();
     const GrantsKeyRead read = ReadGrantsKey(item, Us());
     Check(read.state == State::kFound && read.key.key == key.key && read.key.generation == 9, "read back");
     CheckEq(item.done, "look value look ", "looked at, read, and looked at again");
     item.done.clear();
     ++key.generation;
-    Check(WriteGrantsKey(item, Us(), key) && item.done == "look change look ", "its own item is changed where it is: " + item.done);
+    Check(WriteGrantsKey(item, Us(), key) == GrantsKeyWrite::kKept && item.done == "look change look ", "its own item is changed where it is: " + item.done);
     item.value = "not a key";
     Check(ReadGrantsKey(item, Us()).state == State::kAbsent, "its own item that holds none");
   }
@@ -2290,7 +2336,7 @@ void SystemItem() {
     Check(ReadGrantsKey(item, Us()).state == State::kForeign, "another program's");
     CheckEq(item.done, "look ", "and its value is never asked for");
     item.done.clear();
-    Check(WriteGrantsKey(item, Us(), key) && item.done == "look delete add look ", "deleted and made anew: " + item.done);
+    Check(WriteGrantsKey(item, Us(), key) == GrantsKeyWrite::kKept && item.done == "look delete add look ", "deleted and made anew: " + item.done);
   }
   {
     // Replaced between the look and the read.
@@ -2301,28 +2347,51 @@ void SystemItem() {
     item.then->partitions = std::vector<std::string>{"cdhash:00"};
     Check(ReadGrantsKey(item, Us()).state == State::kForeign && item.done == "look value look ", "what was read is not used: " + item.done);
   }
+  using Write = GrantsKeyWrite;
+  using Done = GrantsItem::Done;
   {
     FakeItem item;
     item.answers = false;
-    Check(ReadGrantsKey(item, Us()).state == State::kLocked && !WriteGrantsKey(item, Us(), key), "no answer: nothing read or written");
+    Check(ReadGrantsKey(item, Us()).state == State::kLocked && WriteGrantsKey(item, Us(), key) == Write::kNoAnswer, "no answer: nothing read or written");
     CheckEq(item.done, "look look ", "and nothing else tried");
+  }
+  {
+    // A locked keychain that still says what the item is: the change gets no answer, and nothing is deleted after it.
+    FakeItem item;
+    item.value = "ours";
+    item.access = OurAccess();
+    item.outcome = Done::kNoAnswer;
+    Check(WriteGrantsKey(item, Us(), key) == Write::kNoAnswer && item.done == "look change ", "nothing more is asked of it: " + item.done);
+    item.access.partitions.reset();
+    item.done.clear();
+    Check(WriteGrantsKey(item, Us(), key) == Write::kNoAnswer && item.done == "look delete ", "nor after a delete: " + item.done);
+    item.value.reset();
+    item.done.clear();
+    Check(WriteGrantsKey(item, Us(), key) == Write::kNoAnswer && item.done == "look add ", "nor after an add: " + item.done);
+  }
+  {
+    FakeItem item;
+    item.value = "ours";
+    item.access = OurAccess();
+    item.silent_after_write = true;
+    Check(WriteGrantsKey(item, Us(), key) == Write::kNoAnswer, "no answer to the last look: not known to be kept");
   }
   {
     FakeItem item;
     item.value = "theirs";
     item.access = OurAccess();
     item.access.partitions.reset();
-    item.keeps = false;
-    Check(!WriteGrantsKey(item, Us(), key) && item.done == "look delete ", "theirs cannot be dropped: nothing is written into it: " + item.done);
+    item.outcome = Done::kFailed;
+    Check(WriteGrantsKey(item, Us(), key) == Write::kFailed && item.done == "look delete ", "theirs cannot be dropped: nothing is written into it: " + item.done);
     CheckEq(*item.value, "theirs", "and it holds no key of ours");
     item.access = OurAccess();
     item.done.clear();
-    Check(!WriteGrantsKey(item, Us(), key), "a change that does not work is not kept");
+    Check(WriteGrantsKey(item, Us(), key) == Write::kFailed, "a change that does not work is not kept");
   }
   {
     FakeItem item;
     item.foreign_after_add = true;
-    Check(!WriteGrantsKey(item, Us(), key), "an item the system did not make ours is not one to seal with");
+    Check(WriteGrantsKey(item, Us(), key) == Write::kFailed, "an item the system did not make ours is not one to seal with");
   }
 }
 

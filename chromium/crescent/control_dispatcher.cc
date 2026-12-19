@@ -353,8 +353,9 @@ void ControlDispatcher::Refuse(Pending pending, control::GrantRefusal why) {
   control::Reply answer;
   answer.id = pending.call.line.id;
   answer.error = control::GrantError(*control::FindVerb(pending.call.line.request->verb), pending.capability, why);
+  pending.not_loaded = why == control::GrantRefusal::kNotRead;
   if (why == control::GrantRefusal::kShown || why == control::GrantRefusal::kQueued || why == control::GrantRefusal::kTimedOut ||
-      why == control::GrantRefusal::kNotRead || why == control::GrantRefusal::kDenied) {
+      why == control::GrantRefusal::kDenied) {
     pending.asked = answer.error.prompt;
   }
   Finish(std::move(pending), std::move(answer));
@@ -387,7 +388,10 @@ void ControlDispatcher::Finish(Pending pending, control::Reply answer) {
   context.from_pid = pending.call.starter_pid;
   context.chat = pending.call.chat;
   context.profile = pending.profile_dir;
-  if (pending.asked.empty()) {
+  if (pending.not_loaded) {
+    context.verdict = control::kNotLoadedVerdict;
+    context.code = code;
+  } else if (pending.asked.empty()) {
     context.verdict = std::string(control::VerdictFor(code));
     context.code = code;
   } else {

@@ -37,6 +37,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/functional/function_ref.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
@@ -228,20 +229,59 @@ class FakeKeys : public base::RefCountedThreadSafe<FakeKeys> {
     base::AutoLock held(lock_);
     ++reads_;
     crescent::GrantsKeyStore::Found found;
-    if (locked_) return found;
+    if (locked_ || denies_) return found;
     found.state = kept_ ? crescent::GrantsKeyStore::Found::State::kFound : crescent::GrantsKeyStore::Found::State::kAbsent;
     if (kept_) found.key = *kept_;
     return found;
   }
-  bool Write(const control::GrantsKey& key) {
+  control::GrantsKeyWrite Write(const control::GrantsKey& key) {
     base::AutoLock held(lock_);
-    if (locked_ || refuses_writes_) return false;
+    if (locked_ || denies_) return control::GrantsKeyWrite::kNoAnswer;
+    if (refuses_writes_) return control::GrantsKeyWrite::kFailed;
     kept_ = key;
-    return true;
+    return control::GrantsKeyWrite::kKept;
   }
   void Forget() {
     base::AutoLock held(lock_);
+    ++forgets_;
     if (!locked_) kept_.reset();
+  }
+  bool Unlocked() {
+    base::AutoLock held(lock_);
+    ++looks_;
+    return !locked_;
+  }
+  base::ScopedClosureRunner Watch(base::RepeatingClosure unlocked) {
+    base::AutoLock held(lock_);
+    notice_ = std::move(unlocked);
+    return base::ScopedClosureRunner(base::BindOnce(&FakeKeys::Unwatch, base::WrapRefCounted(this)));
+  }
+  // The person unlocks the keychain, and the system says so.
+  void Unlock() {
+    base::RepeatingClosure notice;
+    {
+      base::AutoLock held(lock_);
+      locked_ = false;
+      notice = notice_;
+    }
+    if (notice) notice.Run();
+  }
+  // The keychain is unlocked, and the person says no to what the system asks.
+  void Deny(bool denies) {
+    base::AutoLock held(lock_);
+    denies_ = denies;
+  }
+  bool watching() {
+    base::AutoLock held(lock_);
+    return !notice_.is_null();
+  }
+  int forgets() {
+    base::AutoLock held(lock_);
+    return forgets_;
+  }
+  int looks() {
+    base::AutoLock held(lock_);
+    return looks_;
   }
   // The system gives nothing until Answer().
   void HoldUp() { answers_.Reset(); }
@@ -274,24 +314,32 @@ class FakeKeys : public base::RefCountedThreadSafe<FakeKeys> {
  private:
   friend class base::RefCountedThreadSafe<FakeKeys>;
   ~FakeKeys() = default;
+  void Unwatch() {
+    base::AutoLock held(lock_);
+    notice_.Reset();
+  }
 
   base::WaitableEvent answers_{base::WaitableEvent::ResetPolicy::MANUAL, base::WaitableEvent::InitialState::SIGNALED};
   base::Lock lock_;
   std::optional<control::GrantsKey> kept_;
   bool locked_ = false;
   bool refuses_writes_ = false;
+  bool denies_ = false;
+  base::RepeatingClosure notice_;
   int reads_ = 0;
+  int forgets_ = 0;
+  int looks_ = 0;
 };
 
 // This copy of Crescent, as the fake system names it.
-control::ItemOwner Us() { return {"cdhash:aa11", "/Applications/Crescent Test.app"}; }
+control::ItemOwner Us() { return {"cdhash:aa11", "cdhash H\"aa11\""}; }
 
 // What the system reports of an item that this copy made.
 control::ItemAccess OurAccess() {
   control::ItemAccess access;
   access.partitions = std::vector<std::string>{Us().partition};
   access.entries = {{{"ACLAuthorizationEncrypt"}, std::nullopt},
-                    {{"ACLAuthorizationDecrypt", "ACLAuthorizationExportClear"}, std::vector<std::string>{Us().program}},
+                    {{"ACLAuthorizationDecrypt", "ACLAuthorizationExportClear"}, std::vector<std::string>{Us().requirement}},
                     {{"ACLAuthorizationIntegrity"}, std::nullopt},
                     {{"ACLAuthorizationChangeACL"}, std::vector<std::string>()}};
   return access;
@@ -334,26 +382,27 @@ class SystemItem : public base::RefCountedThreadSafe<SystemItem> {
       ++of_->state_.values;
       return of_->state_.value;
     }
-    bool Add(std::string_view value) override {
+    bool Unlocked() override { return true; }
+    Done Add(std::string_view value) override {
       base::AutoLock held(of_->lock_);
-      if (of_->state_.value) return false;
+      if (of_->state_.value) return Done::kFailed;
       ++of_->state_.adds;
       of_->state_.value = std::string(value);
       of_->state_.access = OurAccess();
-      return true;
+      return Done::kDone;
     }
-    bool Change(std::string_view value) override {
+    Done Change(std::string_view value) override {
       base::AutoLock held(of_->lock_);
-      if (!of_->state_.value) return false;
+      if (!of_->state_.value) return Done::kFailed;
       of_->state_.value = std::string(value);
-      return true;
+      return Done::kDone;
     }
-    bool Delete() override {
+    Done Delete() override {
       base::AutoLock held(of_->lock_);
-      if (!of_->state_.value) return false;
+      if (!of_->state_.value) return Done::kFailed;
       ++of_->state_.deletes;
       of_->state_.value.reset();
-      return true;
+      return Done::kDone;
     }
 
    private:
@@ -426,6 +475,9 @@ struct World {
       options.grants_keys.read = base::BindRepeating(&FakeKeys::Read, keys);
       options.grants_keys.write = base::BindRepeating(&FakeKeys::Write, keys);
       options.grants_keys.forget = base::BindRepeating(&FakeKeys::Forget, keys);
+      options.grants_keys.unlocked = base::BindRepeating(&FakeKeys::Unlocked, keys);
+      options.grants_keys.watch_unlock = base::BindRepeating(&FakeKeys::Watch, keys);
+      options.grants_keys.retry_every = retry_every;
     }
     options.prompt_hold = hold;
     options.config = config_service->AsWeakPtr();
@@ -476,6 +528,7 @@ struct World {
   HostState host;
   const scoped_refptr<FakeKeys> keys = base::MakeRefCounted<FakeKeys>();
   base::TimeDelta hold = base::Seconds(30);
+  base::TimeDelta retry_every = base::Hours(1);  // so that only what a check does makes a save try again
   bool plain_grants = false;
   bool memory_only = false;
   scoped_refptr<SystemItem> item;  // the grants' store is then the browser's rules over this item
@@ -1659,7 +1712,8 @@ void TheGrantsFile() {
   granted("the file of this key again");
   const std::string before_removal = Read(world.GrantsFile());
   Check(world.service->grants().Remove(Person(), "script:cli", "commands.all", ""), "removed");
-  Check(Until([&] { return world.keys->generation() == 4 && Read(world.GrantsFile()) != before_removal; }), "the removal is numbered and written");
+  Check(Until([&] { return world.keys->generation() == 4 && Exists(world.GrantsFile()) && Read(world.GrantsFile()) != before_removal; }),
+        "the removal is numbered and written");
   Plant(world.GrantsFile(), before_removal);
   world.Restart();
   nothing_held("the copy from before the removal", "earlier copy");
@@ -1721,17 +1775,25 @@ void TheGrantsFile() {
       failing.keys->RefuseWrites();
     }
     Check(failing.service->grants().Remove(Person(), "script:cli", "commands.all", ""), what + ": removed");
-    Check(Until([&] { return !Exists(failing.GrantsFile()) && Has(failing.service->grants().FileNote(), "could not be saved"); }),
-          what + ": the file is gone and Settings says so: " + failing.service->grants().FileNote());
-    failing.keys->SetLocked(false);
-    failing.keys->RefuseWrites(false);
-    // The copy a program kept opens only if the system's key is still there.
-    Plant(failing.GrantsFile(), before);
-    failing.Restart();
     if (keychain_locked) {
-      // A locked keychain keeps its item, so only the file could be dropped.
-      Check(failing.keys->kept().has_value(), what + ": the item stays");
+      Check(Until([&] { return !Exists(failing.GrantsFile()) && failing.keys->watching(); }), what + ": the file is gone, and an unlock is waited for");
+      Check(Has(failing.service->grants().FileNote(), "not saved yet"), what + ": Settings says so: " + failing.service->grants().FileNote());
+      Settle();
+      Check(failing.keys->forgets() == 0 && failing.keys->kept().has_value(), what + ": nothing more is asked of the keychain");
+      failing.keys->Unlock();
+      Check(Until([&] { return Exists(failing.GrantsFile()) && failing.service->grants().FileNote().empty() && failing.keys->generation() == 4; }),
+            what + ": saved once it is unlocked: " + failing.service->grants().FileNote());
+      Check(!failing.keys->watching(), what + ": and nothing more is waited for");
+      Plant(failing.GrantsFile(), before);
+      failing.Restart();
+      Check(failing.service->grants().gate().Granted().empty() && Has(failing.service->grants().FileNote(), "earlier copy"),
+            what + ": the copy a program kept is refused: " + failing.service->grants().FileNote());
     } else {
+      Check(Until([&] { return !Exists(failing.GrantsFile()) && Has(failing.service->grants().FileNote(), "could not be saved"); }),
+            what + ": the file is gone and Settings says so: " + failing.service->grants().FileNote());
+      failing.keys->RefuseWrites(false);
+      Plant(failing.GrantsFile(), before);
+      failing.Restart();
       Check(!failing.keys->kept() && failing.service->grants().gate().Granted().empty(), what + ": the key is gone, and an old copy opens nowhere");
     }
   }
@@ -1748,6 +1810,88 @@ void TheGrantsFile() {
   Check(plain.service->grants().gate().Granted().size() == 1 && Has(plain.service->grants().FileNote(), "any program you run could edit it"), "read, and said");
 }
 
+// A save that the system does not answer is finished later, and until then what was removed is not in the saved file.
+void TheSaveThatWaits() {
+  const std::string table = R"({"v":1,"grants":[{"actor":"script:cli","cap":"commands.all","since":""}]})";
+  const control::GrantsKey ours = KeyOf('k', 3);
+  const auto with_the_grant = [&](World& world) {
+    Check(world.Listen(), "listening");
+    world.keys->Keep(ours);
+    Plant(world.GrantsFile(), SealedFile(ours, world.data, table));
+    world.Restart();
+    Check(world.service->grants().gate().Granted().size() == 1, "read");
+  };
+  const auto take_away = [](World& world) {
+    Check(world.service->grants().Remove(Person(), "script:cli", "commands.all", ""), "removed");
+  };
+  const auto saved = [](World& world) { return Exists(world.GrantsFile()) && world.service->grants().FileNote().empty(); };
+
+  {
+    // No notice of the unlock: found by looking.
+    World world;
+    world.retry_every = base::Milliseconds(50);
+    with_the_grant(world);
+    world.keys->SetLocked(true);
+    take_away(world);
+    Check(Until([&] { return world.keys->watching() && world.keys->looks() > 2; }), "it looks again and again whether the keychain is unlocked");
+    world.keys->SetLocked(false);
+    Check(Until([&] { return saved(world) && world.keys->generation() == 4; }), "found unlocked, it saves: " + world.service->grants().FileNote());
+  }
+  {
+    // A change that only adds leaves the saved file, which the number still fits.
+    World world;
+    with_the_grant(world);
+    const std::string before = Read(world.GrantsFile());
+    world.keys->SetLocked(true);
+    Check(world.service->grants().AllowRefused(Person(), "script:cli", "tabs.close", ""), "one more allowed");
+    Check(Until([&] { return world.keys->watching() && world.keys->looks() == 1; }), "waits, and looks at once whether the keychain is locked");
+    Check(Read(world.GrantsFile()) == before && Has(world.service->grants().FileNote(), "not saved yet"), "the saved file stays");
+    world.keys->Unlock();
+    Check(Until([&] { return saved(world) && world.keys->generation() == 4; }), "then both are saved");
+    world.Restart();
+    Check(world.service->grants().gate().Granted().size() == 2, "and read");
+  }
+  {
+    // Said no while the keychain is unlocked: not asked again each time it looks.
+    World world;
+    world.retry_every = base::Milliseconds(50);
+    with_the_grant(world);
+    world.keys->Deny(true);
+    const int reads = world.keys->reads();
+    take_away(world);
+    Check(Until([&] { return world.keys->looks() > 3; }), "it has looked a few times");
+    Check(world.keys->reads() == reads + 1 && !Exists(world.GrantsFile()), "and asked once: " + base::NumberToString(world.keys->reads() - reads));
+  }
+  {
+    // The system never answers, and the browser quits: what was removed does not come back.
+    World world;
+    with_the_grant(world);
+    world.keys->HoldUp();
+    take_away(world);
+    Check(Until([&] { return !Exists(world.GrantsFile()); }), "the saved file goes before the key is asked for");
+    Check(Has(world.service->grants().FileNote(), "not saved yet"), "and Settings says that it is not saved");
+    world.Restart();
+    Check(world.service->grants().gate().Granted().empty(), "nothing at the next start");
+    world.keys->Answer();
+  }
+  {
+    // Removed while another save waits for the person.
+    World world;
+    with_the_grant(world);
+    world.keys->HoldUp();
+    Check(world.service->grants().AllowRefused(Person(), "script:cli", "tabs.close", ""), "one allowed");
+    Settle();
+    Check(Exists(world.GrantsFile()), "an addition waits with the file in place");
+    take_away(world);
+    Check(Until([&] { return !Exists(world.GrantsFile()); }), "a removal does not wait for it");
+    world.keys->Answer();
+    Check(Until([&] { return saved(world); }), "then saved");
+    world.Restart();
+    const std::vector<control::GrantGate::Held> held = world.service->grants().gate().Granted();
+    Check(held.size() == 1 && held[0].capability == "tabs.close", "as the person left it");
+  }
+}
+
 // The system's item is looked at before its value is asked for, and only this copy's own is read.
 void TheSystemItem() {
   const std::string table = R"({"v":1,"grants":[{"actor":"script:cli","cap":"commands.all","since":""}]})";
@@ -1761,7 +1905,7 @@ void TheSystemItem() {
   control::ItemAccess open_to_all = OurAccess();
   open_to_all.entries[1].programs.reset();
   control::ItemAccess two_programs = OurAccess();
-  two_programs.entries[1].programs->push_back("/usr/bin/security");
+  two_programs.entries[1].programs->push_back("identifier \"com.apple.security\" and anchor apple");
   control::ItemAccess two_partitions = OurAccess();
   two_partitions.partitions->push_back("apple:");
   control::ItemAccess no_partition = OurAccess();
@@ -1812,6 +1956,7 @@ void MemoryOnly() {
   World world;
   world.memory_only = true;
   Check(world.Listen(), "listening");
+  Check(!world.service->grants().saves(), "Settings is told that nothing is saved");
   Plant(world.GrantsFile(), table);
   world.Restart();
   Check(world.service->grants().gate().Granted().empty() && Has(world.service->grants().FileNote(), "--use-mock-keychain"),
@@ -1853,6 +1998,8 @@ void KeyHeldUp() {
   const std::shared_ptr<Asking> waits = Ask(world, "window.close");
   Check(waits->Outcome() == "grant_required" && waits->Prompt() == "timed_out" && Has(waits->result->error->message, "could not read in time"),
         "timed out: " + waits->Prompt());
+  Check(Has(Read(world.LogFile()), "\"verdict\":\"not_loaded\",\"code\":\"grant_required\"") && !Has(Read(world.LogFile()), "\"verdict\":\"asked\""),
+        "logged as not read, not as asked: " + Read(world.LogFile()));
   Raw quick(world.SocketFile());
   Check(!quick.Greet(world.Token()).empty() && quick.Write(RunLine("w", "window.close", /*wait=*/false)), "one that will not wait");
   const std::optional<control::Reply> answered = quick.Reply();
@@ -1898,6 +2045,7 @@ int main(int argc, char** argv) {
   Lifetimes();
   TheQueue();
   TheGrantsFile();
+  TheSaveThatWaits();
   TheSystemItem();
   MemoryOnly();
   KeyHeldUp();

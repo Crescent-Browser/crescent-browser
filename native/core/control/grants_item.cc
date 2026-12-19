@@ -2,6 +2,8 @@
 #include "native/core/control/grants_item.h"
 
 #include <algorithm>
+#include <array>
+#include <utility>
 
 namespace crescent::control {
 
@@ -13,6 +15,14 @@ bool OnlyWrites(const AccessEntry& entry) {
     return authorization == "ACLAuthorizationEncrypt" || authorization == "ACLAuthorizationIntegrity";
   });
 }
+
+constexpr std::string_view kPartitionId = "ACLAuthorizationPartitionID";
+
+bool Names(const AccessEntry& entry, std::string_view authorization) {
+  return std::find(entry.authorizations.begin(), entry.authorizations.end(), authorization) != entry.authorizations.end();
+}
+
+GrantsKeyWrite Unwritten(GrantsItem::Done done) { return done == GrantsItem::Done::kNoAnswer ? GrantsKeyWrite::kNoAnswer : GrantsKeyWrite::kFailed; }
 
 bool IsOwn(const GrantsItem::Look& look, const ItemOwner& owner) { return look.seen == GrantsItem::Seen::kItem && IsOwnItem(look.access, owner); }
 
@@ -30,19 +40,33 @@ std::string PartitionOf(std::string_view team, std::span<const uint8_t> cdhash) 
   return partition;
 }
 
+void AddEntry(ItemAccess& access, AccessEntry entry, std::optional<std::vector<std::string>> partitions) {
+  if (!access.partition_entry && entry.authorizations.size() == 1 && entry.authorizations.front() == kPartitionId) {
+    access.partition_entry = true;
+    access.partitions = std::move(partitions);
+    return;
+  }
+  access.entries.push_back(std::move(entry));
+}
+
+bool IsNoAnswer(int32_t status) {
+  // errSecUserCanceled, errSecNotAvailable, errSecAuthFailed, errSecNoSuchKeychain, errSecInteractionNotAllowed, errSecInteractionRequired.
+  static constexpr std::array<int32_t, 6> kNoAnswer = {-128, -25291, -25293, -25294, -25308, -25315};
+  return std::find(kNoAnswer.begin(), kNoAnswer.end(), status) != kNoAnswer.end();
+}
+
 bool IsOwnItem(const ItemAccess& access, const ItemOwner& owner) {
-  if (owner.partition.empty() || owner.program.empty()) return false;
+  if (owner.partition.empty() || owner.requirement.empty()) return false;
   if (!access.partitions || access.partitions->size() != 1 || access.partitions->front() != owner.partition) return false;
   bool reads = false;
   for (const AccessEntry& entry : access.entries) {
+    if (Names(entry, kPartitionId)) return false;
     if (OnlyWrites(entry)) continue;
     if (!entry.programs) return false;
     for (const std::string& program : *entry.programs) {
-      if (program != owner.program) return false;
+      if (program != owner.requirement) return false;
     }
-    if (!entry.programs->empty() && std::find(entry.authorizations.begin(), entry.authorizations.end(), "ACLAuthorizationDecrypt") != entry.authorizations.end()) {
-      reads = true;
-    }
+    if (!entry.programs->empty() && Names(entry, "ACLAuthorizationDecrypt")) reads = true;
   }
   return reads;
 }
@@ -75,17 +99,24 @@ GrantsKeyRead ReadGrantsKey(GrantsItem& item, const ItemOwner& owner) {
   return read;
 }
 
-bool WriteGrantsKey(GrantsItem& item, const ItemOwner& owner, const GrantsKey& key) {
+GrantsKeyWrite WriteGrantsKey(GrantsItem& item, const ItemOwner& owner, const GrantsKey& key) {
   const std::string value = SerializeGrantsKey(key);
   const GrantsItem::Look look = item.LookAt();
-  if (look.seen == GrantsItem::Seen::kNoAnswer) return false;
+  if (look.seen == GrantsItem::Seen::kNoAnswer) return GrantsKeyWrite::kNoAnswer;
+  GrantsItem::Done done;
   if (IsOwn(look, owner)) {
-    if (!item.Change(value)) return false;
+    done = item.Change(value);
   } else {
-    if (look.seen == GrantsItem::Seen::kItem && !item.Delete()) return false;
-    if (!item.Add(value)) return false;
+    if (look.seen == GrantsItem::Seen::kItem) {
+      const GrantsItem::Done dropped = item.Delete();
+      if (dropped != GrantsItem::Done::kDone) return Unwritten(dropped);
+    }
+    done = item.Add(value);
   }
-  return IsOwn(item.LookAt(), owner);
+  if (done != GrantsItem::Done::kDone) return Unwritten(done);
+  const GrantsItem::Look after = item.LookAt();
+  if (after.seen == GrantsItem::Seen::kNoAnswer) return GrantsKeyWrite::kNoAnswer;
+  return IsOwn(after, owner) ? GrantsKeyWrite::kKept : GrantsKeyWrite::kFailed;
 }
 
 }  // namespace crescent::control

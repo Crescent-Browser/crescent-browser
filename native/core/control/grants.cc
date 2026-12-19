@@ -72,6 +72,8 @@ std::vector<PromptChoice> PromptChoices(const Capability& capability) {
   return choices;
 }
 
+std::string_view LastsLabel(GrantScope scope, bool saved) { return scope == GrantScope::kAlways && saved ? "Always" : "Until you quit"; }
+
 std::string_view ChoiceLabel(PromptChoice choice) {
   switch (choice) {
     case PromptChoice::kNotNow:
@@ -111,10 +113,13 @@ std::string StarterByName(std::string_view name) {
 std::string ShownProgram(std::string_view program) {
   std::string shown = Shown(program);
   if (shown.size() <= kMaxShownPath) return shown;
-  size_t from = shown.size() - kMaxShownPath;
-  // Not in the middle of a character.
-  while (from < shown.size() && (static_cast<unsigned char>(shown[from]) & 0xc0) == 0x80) ++from;
-  return "..." + shown.substr(from);
+  // Where it is and what it is called are at the two ends: the middle goes. Neither cut is in the middle of a character.
+  const auto inside_a_character = [&shown](size_t at) { return (static_cast<unsigned char>(shown[at]) & 0xc0) == 0x80; };
+  size_t head = kMaxShownPath / 2;
+  while (head > 0 && inside_a_character(head)) --head;
+  size_t tail = shown.size() - kMaxShownPath / 2;
+  while (tail < shown.size() && inside_a_character(tail)) ++tail;
+  return shown.substr(0, head) + "..." + shown.substr(tail);
 }
 
 PromptText DescribePrompt(const PromptFacts& facts) {

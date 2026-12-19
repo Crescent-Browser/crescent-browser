@@ -17,6 +17,9 @@
 namespace crescent::control {
 
 // What the browser knows about a request besides the request itself.
+// The verdict of a request refused because what the person allowed had not been read: nobody was asked, and nothing was decided.
+inline constexpr char kNotLoadedVerdict[] = "not_loaded";
+
 struct LogContext {
   int64_t seq = 0;
   std::string at;      // "2026-12-13T09:20:14.118Z"
@@ -30,7 +33,7 @@ struct LogContext {
   std::string profile;              // the Profile's directory
   std::string tab;                  // "t2" or a tab's id
   std::string page_address;         // the address of the page the verb acted on: only its site is kept
-  std::string verdict;              // "ok", "error", "denied" or "asked"
+  std::string verdict;              // "ok", "error", "denied", "asked" or kNotLoadedVerdict
   std::string code;                 // the error code, or how a prompt ended
   int64_t ms = 0;
 };
@@ -66,6 +69,8 @@ struct LogGroup {
 std::vector<LogGroup> GroupLog(std::span<const std::string> lines);
 // The heading of a group: the cause, or the process when it gave none.
 std::string LogGroupTitle(const LogGroup& group);
+// How one line's request ended, for Settings: the verdict and its code, in words where the two would mislead.
+std::string LogRowOutcome(const LogRow& row);
 // Who sent one line: the client's name as its own claim, its process, and what started it.
 std::string LogRowCaller(const LogRow& row);
 

@@ -75,12 +75,14 @@ struct PromptText {
 // begins with "/"; a name alone is one the program chose, so it is marked as that.
 std::string StarterByName(std::string_view name);
 // A program's path, or StarterByName, made safe to show: nothing that reorders or hides the words around it, and no longer than a path can be. A longer one
-// keeps its end.
+// keeps its beginning and its end, with "..." for the middle.
 std::string ShownProgram(std::string_view program);
 // The words of the dialog. A request's `cause` is not among the facts: the client chooses it, so the prompt never shows it.
 PromptText DescribePrompt(const PromptFacts& facts);
 // What a grant lets a script do, for Settings: "Close and archive your tabs".
 std::string CapabilityTitle(std::string_view capability);
+// How long a grant lasts, for Settings' row. `saved` is false where nothing is written down, so that even "always" ends at quit.
+std::string_view LastsLabel(GrantScope scope, bool saved);
 
 // ---- The gate ----
 

@@ -17,6 +17,7 @@
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/logging.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/strings/string_number_conversions.h"
@@ -25,6 +26,9 @@
 // The file keychain, its items' access lists and their partition lists have only the deprecated calls (as Chromium's crypto/apple_keychain*.mm use them).
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wdeprecated-declarations"
+
+// Exported by Security.framework and declared only in Apple's private SecTrustedApplicationPriv.h: the requirement an access list holds a program to.
+extern "C" OSStatus SecTrustedApplicationCopyRequirement(SecTrustedApplicationRef application, SecRequirementRef* requirement);
 
 namespace crescent {
 
@@ -50,14 +54,11 @@ std::vector<std::string> Strings(CFArrayRef array) {
   return strings;
 }
 
-// An access list names a program by its path, with the closing NUL.
-std::optional<std::string> ProgramOf(SecTrustedApplicationRef application) {
-  base::apple::ScopedCFTypeRef<CFDataRef> data;
-  if (SecTrustedApplicationCopyData(application, data.InitializeInto()) != errSecSuccess || !data) return std::nullopt;
-  const base::span<const uint8_t> bytes = BytesOf(data.get());
-  std::string path(bytes.begin(), bytes.end());
-  if (path.ends_with('\0')) path.pop_back();
-  return path;
+// A requirement as the system writes it; nothing when there is none.
+std::optional<std::string> TextOf(SecRequirementRef requirement) {
+  base::apple::ScopedCFTypeRef<CFStringRef> text;
+  if (!requirement || SecRequirementCopyString(requirement, kSecCSDefaultFlags, text.InitializeInto()) != errSecSuccess || !text) return std::nullopt;
+  return base::SysCFStringRefToUTF8(text.get());
 }
 
 // The partition list, as securityd keeps it: a property list in hex, {"Partitions": [...]}.
@@ -78,46 +79,46 @@ std::optional<std::vector<std::string>> PartitionsOf(CFStringRef description) {
   return strings;
 }
 
-// Who may use an item, from its access list. Nothing when the list does not read whole.
-std::optional<control::ItemAccess> AccessOf(SecKeychainItemRef item) {
+// Who may use an item, from its access list. The status of the first call that fails, and errSecACLNotSimple for a list that does not read.
+OSStatus AccessOf(SecKeychainItemRef item, control::ItemAccess& said) {
   base::apple::ScopedCFTypeRef<SecAccessRef> access;
-  if (SecKeychainItemCopyAccess(item, access.InitializeInto()) != errSecSuccess || !access) return std::nullopt;
+  OSStatus status = SecKeychainItemCopyAccess(item, access.InitializeInto());
+  if (status != errSecSuccess || !access) return status != errSecSuccess ? status : errSecACLNotSimple;
   base::apple::ScopedCFTypeRef<CFArrayRef> lists;
-  if (SecAccessCopyACLList(access.get(), lists.InitializeInto()) != errSecSuccess || !lists) return std::nullopt;
-  control::ItemAccess said;
-  int partition_entries = 0;
+  status = SecAccessCopyACLList(access.get(), lists.InitializeInto());
+  if (status != errSecSuccess || !lists) return status != errSecSuccess ? status : errSecACLNotSimple;
   for (CFIndex i = 0; i < CFArrayGetCount(lists.get()); ++i) {
     const SecACLRef entry = reinterpret_cast<SecACLRef>(const_cast<void*>(CFArrayGetValueAtIndex(lists.get(), i)));
     const base::apple::ScopedCFTypeRef<CFArrayRef> authorizations(SecACLCopyAuthorizations(entry));
     base::apple::ScopedCFTypeRef<CFArrayRef> applications;
     base::apple::ScopedCFTypeRef<CFStringRef> description;
     SecKeychainPromptSelector selector = 0;
-    if (!authorizations || SecACLCopyContents(entry, applications.InitializeInto(), description.InitializeInto(), &selector) != errSecSuccess) {
-      return std::nullopt;
-    }
+    if (!authorizations) return errSecACLNotSimple;
+    status = SecACLCopyContents(entry, applications.InitializeInto(), description.InitializeInto(), &selector);
+    if (status != errSecSuccess) return status;
     control::AccessEntry one;
     one.authorizations = Strings(authorizations.get());
-    bool partition_entry = false;
-    for (const std::string& authorization : one.authorizations) {
-      partition_entry = partition_entry || authorization == base::SysCFStringRefToUTF8(kSecACLAuthorizationPartitionID);
-    }
-    if (partition_entry) {
-      // One list, or none that can be trusted.
-      said.partitions = ++partition_entries == 1 ? PartitionsOf(description.get()) : std::nullopt;
-      continue;
-    }
     if (applications) {
       one.programs.emplace();
       for (CFIndex j = 0; j < CFArrayGetCount(applications.get()); ++j) {
-        const std::optional<std::string> program =
-            ProgramOf(reinterpret_cast<SecTrustedApplicationRef>(const_cast<void*>(CFArrayGetValueAtIndex(applications.get(), j))));
-        if (!program) return std::nullopt;
-        one.programs->push_back(*program);
+        base::apple::ScopedCFTypeRef<SecRequirementRef> requirement;
+        status = SecTrustedApplicationCopyRequirement(
+            reinterpret_cast<SecTrustedApplicationRef>(const_cast<void*>(CFArrayGetValueAtIndex(applications.get(), j))), requirement.InitializeInto());
+        if (status != errSecSuccess) return status;
+        std::optional<std::string> text = TextOf(requirement.get());
+        if (!text) return errSecACLNotSimple;
+        one.programs->push_back(std::move(*text));
       }
     }
-    said.entries.push_back(std::move(one));
+    // The description of the partition list's entry is the list; any other entry's is only a name.
+    control::AddEntry(said, std::move(one), PartitionsOf(description.get()));
   }
-  return said;
+  return errSecSuccess;
+}
+
+control::GrantsItem::Done DoneOf(OSStatus status) {
+  if (status == errSecSuccess) return control::GrantsItem::Done::kDone;
+  return control::IsNoAnswer(status) ? control::GrantsItem::Done::kNoAnswer : control::GrantsItem::Done::kFailed;
 }
 
 class KeychainItem : public control::GrantsItem {
@@ -136,11 +137,18 @@ class KeychainItem : public control::GrantsItem {
       return look;
     }
     if (status != errSecSuccess) return look;
-    std::optional<control::ItemAccess> access = AccessOf(item.get());
-    if (!access) return look;
+    control::ItemAccess access;
+    const OSStatus read = AccessOf(item.get(), access);
+    if (control::IsNoAnswer(read)) return look;
+    // An access list that does not read is not Crescent's: what was taken of it is left behind.
     look.seen = Seen::kItem;
-    look.access = std::move(*access);
+    if (read == errSecSuccess) look.access = std::move(access);
     return look;
+  }
+
+  bool Unlocked() override {
+    SecKeychainStatus status = 0;
+    return keychain_ && SecKeychainGetStatus(keychain_.get(), &status) == errSecSuccess && (status & kSecUnlockStateStatus) != 0;
   }
 
   std::optional<std::string> Value() override {
@@ -160,20 +168,22 @@ class KeychainItem : public control::GrantsItem {
     return value;
   }
 
-  bool Add(std::string_view value) override {
-    if (!keychain_) return false;
-    return SecKeychainAddGenericPassword(keychain_.get(), Length(kService), kService.data(), Length(account_), account_.data(), Length(value), value.data(),
-                                         nullptr) == errSecSuccess;
+  Done Add(std::string_view value) override {
+    if (!keychain_) return Done::kNoAnswer;
+    return DoneOf(SecKeychainAddGenericPassword(keychain_.get(), Length(kService), kService.data(), Length(account_), account_.data(), Length(value),
+                                                value.data(), nullptr));
   }
 
-  bool Change(std::string_view value) override {
+  Done Change(std::string_view value) override {
     base::apple::ScopedCFTypeRef<SecKeychainItemRef> item;
-    return Find(item) == errSecSuccess && SecKeychainItemModifyAttributesAndData(item.get(), nullptr, Length(value), value.data()) == errSecSuccess;
+    const OSStatus found = Find(item);
+    return DoneOf(found != errSecSuccess ? found : SecKeychainItemModifyAttributesAndData(item.get(), nullptr, Length(value), value.data()));
   }
 
-  bool Delete() override {
+  Done Delete() override {
     base::apple::ScopedCFTypeRef<SecKeychainItemRef> item;
-    return Find(item) == errSecSuccess && SecKeychainItemDelete(item.get()) == errSecSuccess;
+    const OSStatus found = Find(item);
+    return DoneOf(found != errSecSuccess ? found : SecKeychainItemDelete(item.get()));
   }
 
  private:
@@ -187,6 +197,19 @@ class KeychainItem : public control::GrantsItem {
   const std::string account_;
   base::apple::ScopedCFTypeRef<SecKeychainRef> keychain_;
 };
+
+OSStatus OnUnlock(SecKeychainEvent event, SecKeychainCallbackInfo* info, void* context) {
+  static_cast<base::RepeatingClosure*>(context)->Run();
+  return errSecSuccess;
+}
+
+// Told of unlocks until the returned closure runs. The system delivers them on the thread that asked, which has to run a CFRunLoop: the browser's UI thread.
+base::ScopedClosureRunner WatchUnlock(base::RepeatingClosure unlocked) {
+  auto held = std::make_unique<base::RepeatingClosure>(std::move(unlocked));
+  if (SecKeychainAddCallback(&OnUnlock, kSecUnlockEventMask, held.get()) != errSecSuccess) return base::ScopedClosureRunner();
+  return base::ScopedClosureRunner(
+      base::BindOnce([](std::unique_ptr<base::RepeatingClosure>) { SecKeychainRemoveCallback(&OnUnlock); }, std::move(held)));
+}
 
 // Never from HOME: the program that starts the browser chooses it.
 std::string LoginKeychainPath() {
@@ -205,10 +228,6 @@ std::unique_ptr<control::GrantsItem> KeychainGrantsItem(const std::string& keych
 
 control::ItemOwner OwnKeychainIdentity() {
   control::ItemOwner owner;
-  base::apple::ScopedCFTypeRef<SecTrustedApplicationRef> self;
-  if (SecTrustedApplicationCreateFromPath(nullptr, self.InitializeInto()) == errSecSuccess && self) {
-    owner.program = ProgramOf(self.get()).value_or(std::string());
-  }
   base::apple::ScopedCFTypeRef<SecCodeRef> code;
   base::apple::ScopedCFTypeRef<CFDictionaryRef> signing;
   if (SecCodeCopySelf(kSecCSDefaultFlags, code.InitializeInto()) != errSecSuccess || !code ||
@@ -222,6 +241,11 @@ control::ItemOwner OwnKeychainIdentity() {
   }
   CFDataRef hash = base::apple::CFCast<CFDataRef>(CFDictionaryGetValue(signing.get(), kSecCodeInfoUnique));
   owner.partition = control::PartitionOf(team, hash ? BytesOf(hash) : base::span<const uint8_t>());
+  // What this program says identifies it, wherever it is run from.
+  base::apple::ScopedCFTypeRef<SecRequirementRef> requirement;
+  if (SecCodeCopyDesignatedRequirement(code.get(), kSecCSDefaultFlags, requirement.InitializeInto()) == errSecSuccess) {
+    owner.requirement = TextOf(requirement.get()).value_or(std::string());
+  }
   return owner;
 }
 
@@ -231,9 +255,11 @@ GrantsKeyStore KeychainGrantsKeys(const std::string& data_folder) {
     store.memory_only = true;
     return store;
   }
-  return ItemGrantsKeys(
+  GrantsKeyStore store = ItemGrantsKeys(
       base::BindRepeating([](const std::string& account) { return KeychainGrantsItem(LoginKeychainPath(), account); }, data_folder),
       base::BindRepeating(&OwnKeychainIdentity));
+  store.watch_unlock = base::BindRepeating(&WatchUnlock);
+  return store;
 }
 
 }  // namespace crescent

@@ -21,7 +21,7 @@ GrantsKeyStore KeychainGrantsKeys(const std::string& data_folder);
 
 // The item of one account in the keychain file at `keychain_path`, and in no other. It asks the system on the calling sequence, which may block.
 std::unique_ptr<control::GrantsItem> KeychainGrantsItem(const std::string& keychain_path, const std::string& account);
-// This process as the system names it in an item: its signing identity and its path. Either is empty when the system does not say.
+// This process as the system names it in an item: its signing identity and its designated requirement. Either is empty when the system does not say.
 control::ItemOwner OwnKeychainIdentity();
 
 }  // namespace crescent

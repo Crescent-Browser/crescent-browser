@@ -76,7 +76,7 @@ std::string LogLine(const LogContext& context, const Request& request) {
       line.Set("sha256", crescent::config::Sha256Hex(*script));
     }
   }
-  line.Set("verdict", Plain(context.verdict, 16, ""));
+  line.Set("verdict", Plain(context.verdict, 16, "_"));
   line.Set("code", Plain(context.code, 64, "_"));
   line.Set("ms", context.ms);
 
@@ -132,6 +132,11 @@ std::vector<LogGroup> GroupLog(std::span<const std::string> lines) {
     group->rows.push_back(std::move(row));
   }
   return groups;
+}
+
+std::string LogRowOutcome(const LogRow& row) {
+  if (row.verdict == kNotLoadedVerdict) return "not run: Crescent had not yet read what you allowed";
+  return row.code.empty() ? row.verdict : row.verdict + " (" + row.code + ")";
 }
 
 std::string LogGroupTitle(const LogGroup& group) {

@@ -101,6 +101,7 @@ class ControlDispatcher {
     std::string capability;
     std::string window;  // of commands run
     std::string asked;   // how the prompt ended, for the log; empty when the request waited on none
+    bool not_loaded = false;  // refused because the stored grants were not read in time
     base::TimeTicks started;
     base::OnceCallback<void(std::string)> reply;
     // While it waits for the grants to be read, which the system may hold up: no longer than a waiting ask.

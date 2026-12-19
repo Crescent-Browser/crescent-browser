@@ -11,6 +11,9 @@
 // Only the person writes it: the prompt's answer and Settings › Advanced › Scripts, both through this class, which takes who is acting. No verb and no message
 // of the control channel reaches a change. UI thread; the file is read and written on the sequence it is given, and the key on a sequence of its own, since the
 // system may hold that call while it asks the person. A sealed file is written on the key's sequence, straight after its number.
+//
+// A change is saved only when its number is with the system. Until then a removal has at least dropped the saved file, and the save is tried again when the
+// keychain is unlocked: a copy of the old file that a program kept would otherwise be taken at the next start.
 #ifndef CRESCENT_CONTROL_GRANTS_H_
 #define CRESCENT_CONTROL_GRANTS_H_
 
@@ -24,10 +27,13 @@
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
 #include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/grants_file.h"
 #include "native/core/control/grants_item.h"
@@ -51,10 +57,16 @@ struct GrantsKeyStore {
   // No file is read or written, and what is allowed lasts until quit: with --use-mock-keychain, where there is no key that a program could not know.
   bool memory_only = false;
   base::RepeatingCallback<Found()> read;
-  // Keeps `key` in place of whatever is kept. False when it could not.
-  base::RepeatingCallback<bool(const control::GrantsKey& key)> write;
+  // Keeps `key` in place of whatever is kept.
+  base::RepeatingCallback<control::GrantsKeyWrite(const control::GrantsKey& key)> write;
   // Drops what is kept, so that no file opens with it.
   base::RepeatingCallback<void()> forget;
+  // Whether the key can be had without the system asking the person. Asks nothing itself.
+  base::RepeatingCallback<bool()> unlocked;
+  // Runs the closure, on the caller's sequence, each time a keychain is unlocked, until the returned one is destroyed. Null where there is no such notice.
+  base::RepeatingCallback<base::ScopedClosureRunner(base::RepeatingClosure unlocked)> watch_unlock;
+  // How often a save that waits for the keychain looks whether it has been unlocked.
+  base::TimeDelta retry_every = base::Seconds(30);
 };
 
 // The store over the system's item of one data folder (native/core/control/grants_item.h has its rules). `item` and `owner`, this copy of Crescent as the
@@ -90,6 +102,8 @@ class ControlGrants {
 
   // What Settings says about the file; empty when there is nothing to say.
   std::string FileNote() const;
+  // False where nothing is written down, so that what is "always" allowed lasts until quit.
+  bool saves() const { return !key_store_.memory_only; }
 
   void SetSettledCallback(base::RepeatingCallback<void(Settled)> callback) { settled_ = std::move(callback); }
   // Told after anything Settings shows has changed.
@@ -114,13 +128,26 @@ class ControlGrants {
   void Use(const control::GrantsKey& key, const std::string& bytes);
   void Take(const std::string& table);
   void Loaded();
-  // Writes the stored grants.
-  void Save();
+  // Writes the stored grants. `removed`: the change took something away.
+  void Save(bool removed);
+  // Saves the changes not yet saved, one save at a time.
+  void StartSave();
+  void AskKeyForWriting();
   void OnKeyForWriting(GrantsKeyStore::Found found);
   void OnFileBeforeWriting(control::GrantsKey key, FileRead file);
   // Has the system keep `key` with the next number, then writes the file sealed under it.
   void WriteSealed(control::GrantsKey key);
-  void Written(bool ok);
+  // How a save ended. `change` is the last one it holds.
+  enum class Saved { kWritten, kNoAnswer, kKeyNotKept, kFileNotWritten };
+  void OnSaved(uint64_t change, Saved saved);
+  // Drops the saved file and the key, so that nothing opens with them, and says that the change is not saved.
+  void GiveUp(uint64_t change);
+  // The system did not answer: tried again when the keychain is unlocked.
+  void Wait();
+  void Retry();
+  void OnUnlocked(bool unlocked);
+  void OnUnlockEvent();
+  void PlainWritten(bool ok);
   void Changed() { changed_.Notify(); }
 
   const base::FilePath folder_;
@@ -133,7 +160,16 @@ class ControlGrants {
   control::GrantGate gate_;
   // The number of the newest file written or opened. The key itself is asked for again before each write, so that a replaced item is found.
   uint64_t generation_ = 0;
-  bool getting_key_ = false;
+  // The person's changes to a sealed file, counted: all of them, the last that is saved, and the last that took something away.
+  uint64_t changes_ = 0;
+  uint64_t saved_ = 0;
+  uint64_t removal_ = 0;
+  bool saving_ = false;
+  // The keychain has been seen locked, or was just unlocked: one more try is owed. A save that fails while it is unlocked is not tried again and again, since
+  // the system may ask the person each time.
+  bool try_when_unlocked_ = false;
+  base::RepeatingTimer retry_;
+  base::ScopedClosureRunner watch_;
   bool loading_ = false;
   bool loaded_ = false;
   FileState file_state_ = FileState::kFine;
