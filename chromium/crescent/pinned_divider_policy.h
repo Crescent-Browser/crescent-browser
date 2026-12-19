@@ -43,27 +43,39 @@ constexpr int PinnedAreaHeight(int content_height, int row_height, int visible_p
   return row.present ? row.top + row.height : content_height;
 }
 
-// Where the strip's three parts sit, top to bottom: the pinned area, the line
-// (`divider_top`, with `gap` above and below it) and Today (`today_top`).
+// Today's first row, always there as in Arc: "New Tab", which opens the Command Bar as Cmd+T does. It is as tall as a
+// tab's row, with the gap between rows after it, also when Today has no tab. `height` 0: there is none.
+struct TodayNewTabRow {
+  int height = 0;
+  int gap = 0;
+};
+
+// Where the strip's parts sit, top to bottom: the pinned area, the line
+// (`divider_top`, with `gap` above and below it), the New Tab row
+// (`new_tab_top`) and Today's tabs (`today_top`).
 struct PinnedDividerStack {
   int pinned_height = 0;
   bool shown = false;
   int divider_top = 0;
+  int new_tab_top = 0;
   int today_top = 0;
-  // What the three leave of `available`, which Today and the pinned area share.
+  // What these take of `available`, whose rest Today and the pinned area share.
   int reserved = 0;
 };
-constexpr PinnedDividerStack StackPinnedAndToday(int pinned_height, int divider_height, int gap, bool shown) {
+constexpr PinnedDividerStack StackPinnedAndToday(int pinned_height, int divider_height, int gap, bool shown,
+                                                 TodayNewTabRow new_tab = {}) {
   PinnedDividerStack stack;
   stack.pinned_height = pinned_height;
   stack.shown = shown;
   if (!shown) {
-    stack.today_top = pinned_height;
+    stack.new_tab_top = stack.today_top = pinned_height;
     return stack;
   }
+  const int row = new_tab.height > 0 ? new_tab.height + std::max(new_tab.gap, 0) : 0;
   stack.divider_top = pinned_height + gap;
-  stack.today_top = stack.divider_top + divider_height + gap;
-  stack.reserved = 2 * gap + divider_height;
+  stack.new_tab_top = stack.divider_top + divider_height + gap;
+  stack.today_top = stack.new_tab_top + row;
+  stack.reserved = 2 * gap + divider_height + row;
   return stack;
 }
 
@@ -81,6 +93,16 @@ struct ClearLineBand {
 };
 constexpr ClearLineBand ClearLineBandFor(int divider_top, int divider_height) {
   return {divider_top + divider_height / 2 - kTodayClearBandHeight / 2, kTodayClearBandHeight};
+}
+// What the New Tab row shows: the plus, and the words where the sidebar is wide enough for them (collapsed to icons it is
+// the plus alone, in the middle). The words are a little quieter than a tab's title, until the pointer or the keyboard is
+// on the row; with Increase Contrast they are always as clear as a title.
+inline constexpr int kNewTabRowLabelMinWidth = 80;
+constexpr bool NewTabRowShowsLabel(int row_width) {
+  return row_width >= kNewTabRowLabelMinWidth;
+}
+constexpr int NewTabRowInkAlpha(bool lit, bool more_contrast) {
+  return lit || more_contrast ? 0xFF : 0xA6;
 }
 constexpr bool TodayClearShown(bool hovered, bool today_has_tabs, int band_width) {
   return hovered && today_has_tabs && band_width >= kTodayClearMinWidth;
