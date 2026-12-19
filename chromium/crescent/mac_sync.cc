@@ -2337,7 +2337,9 @@ void MacSync::DoLinkStep(uint64_t id) {
   else if (stand_in) MarkStarterSpaceStandIn(profile);
   if (starter) {
     // The starter Space is the Hub Profile's first Space: the same node, so that the pages open in it stay where they are and the Hub gets no extra Space.
-    const std::string first_hub_space = FirstHubSpace(remote, r.hub, [&](const std::string& space) { return HeldByAnother(r.ids, FolderOf(profile), space); });
+    // (never one the record has: see BindStandIns)
+    const sync::Published published = sync::Published::Parse(r.record);
+    const std::string first_hub_space = FirstHubSpace(remote, r.hub, [&](const std::string& space) { return published.entries.contains(space) || HeldByAnother(r.ids, FolderOf(profile), space); });
     if (!first_hub_space.empty()) {
       const sync::PublishSnapshot with_new_id = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
       for (const sync::PublishNode& node : with_new_id.nodes) {
@@ -2692,10 +2694,21 @@ bool MacSync::BindStandIns(Round& r) {
     if (!raw) continue;
     // Bound already: done, unless the record was not saved after the ids (a quit between the two), in which case it is seeded now, before anything of this Mac's could be sent for it.
     const std::string now_id = r.ids.IsBound(remote, *raw) ? r.ids.HubId(remote, *raw) : std::string();
-    if (!now_id.empty() && sync::Published::Parse(r.record).entries.contains(now_id)) continue;
+    const sync::Published published = sync::Published::Parse(r.record);
+    if (!now_id.empty() && published.entries.contains(now_id)) continue;
+    // Never a Space the record already has (one of another Profile here, deleted there but not yet sent, say): its entry would be taken as the record of the stand-in, and the stand-in's name and
+    // icon sent over it as an edit.
     const std::string space = !now_id.empty() && sync::IsHubSpaceOf(now_id, remote, r.hub) ? now_id
-        : FirstHubSpace(remote, r.hub, [&](const std::string& id) { return HeldByAnother(r.ids, folder, id); });
-    if (space.empty()) continue;
+        : FirstHubSpace(remote, r.hub, [&](const std::string& id) { return published.entries.contains(id) || HeldByAnother(r.ids, folder, id); });
+    if (space.empty()) {
+      // A binding whose record was not saved, to a Space the Hub no longer has (it went to the Trash meanwhile): let go, so the stand-in is a stand-in again and never sent as that Space, out of the Trash.
+      if (!now_id.empty()) {
+        r.ids.Keep(remote, *raw, remote + "_" + *raw);
+        bound = true;
+        Qa(base::DictValue().Set("event", "stand-in-released").Set("space", now_id));
+      }
+      continue;
+    }
     const std::set<std::string> only = {folder};
     const sync::PublishSnapshot before = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
     // Not one that cannot be read now, not one the person has put something in (it is theirs, and is sent), and never for a Space they deleted here.
