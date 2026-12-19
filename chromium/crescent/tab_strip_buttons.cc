@@ -9,10 +9,13 @@
 #include <string>
 #include <utility>
 
+#include "base/callback_list.h"
 #include "base/functional/bind.h"
+#include "base/i18n/rtl.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/task/single_thread_task_runner.h"
+#include "cc/paint/paint_flags.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -20,6 +23,7 @@
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/browser/ui/layout_constants.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "components/vector_icons/vector_icons.h"
 #include "crescent/command_bar.h"
@@ -28,23 +32,34 @@
 #include "crescent/page_bar_view.h"
 #include "crescent/shortcut_tooltip.h"
 #include "crescent/sidebar_commands.h"
+#include "crescent/split_row.h"
 #include "crescent/workspace_commands.h"
 #include "third_party/skia/include/core/SkPath.h"
 #include "third_party/skia/include/core/SkRect.h"
 #include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/color/color_provider.h"
 #include "ui/color/color_variant.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/events/event.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/paint_vector_icon.h"
+#include "ui/native_theme/native_theme.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/border.h"
+#include "ui/views/controls/button/button.h"
 #include "ui/views/controls/button/image_button.h"
 #include "ui/views/controls/button/image_button_factory.h"
 #include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/focus_ring.h"
+#include "ui/views/controls/highlight_path_generator.h"
 #include "ui/views/controls/separator.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/style/typography.h"
+#include "ui/views/style/typography_provider.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_utils.h"
+#include "ui/views/widget/widget.h"
 
 namespace crescent {
 namespace {
@@ -225,10 +240,102 @@ class TodayClearLine : public views::View, public TabStripModelObserver {
 BEGIN_METADATA(TodayClearLine)
 END_METADATA
 
+// Today's first row, "+ New Tab". It paints itself with the metrics of a tab's row (its icon, title, corners and the tint
+// under the pointer), so it lines up with the tabs under it at every tab size and needs no layout of its own.
+class TodayNewTabButton : public views::Button {
+  METADATA_HEADER(TodayNewTabButton, views::Button)
+
+ public:
+  explicit TodayNewTabButton(BrowserWindowInterface* browser)
+      : views::Button(base::BindRepeating(
+            [](base::WeakPtr<BrowserWindowInterface> window) {
+              if (window) chrome::ExecuteCommand(window.get(), kCommandBarCommand);
+            },
+            browser->GetWeakPtr())) {
+    SetID(kTodayNewTabRowViewId);
+    GetViewAccessibility().SetName(u"New Tab");
+    SetShortcutTooltip(this, browser, u"New Tab", kCommandBarCommand);
+    views::FocusRing::Install(this);
+    views::InstallRoundRectHighlightPathGenerator(this, gfx::Insets(), Radius());
+  }
+
+  // views::Button:
+  void StateChanged(ButtonState) override { SchedulePaint(); }
+  void OnFocus() override {
+    views::Button::OnFocus();
+    SchedulePaint();
+  }
+  void OnBlur() override {
+    views::Button::OnBlur();
+    SchedulePaint();
+  }
+  void OnThemeChanged() override {
+    views::Button::OnThemeChanged();
+    SchedulePaint();
+  }
+  void AddedToWidget() override {
+    views::Button::AddedToWidget();
+    frame_active_ = GetWidget()->RegisterPaintAsActiveChangedCallback(
+        base::BindRepeating(&views::View::SchedulePaint, base::Unretained(this)));
+  }
+  void RemovedFromWidget() override {
+    frame_active_ = {};
+    views::Button::RemovedFromWidget();
+  }
+
+ protected:
+  void PaintButtonContents(gfx::Canvas* canvas) override {
+    const bool frame_active = !GetWidget() || GetWidget()->ShouldPaintAsActive();
+    const SkColor ink = GetColorProvider()->GetColor(frame_active ? kColorTabForegroundInactiveFrameActive
+                                                                  : kColorTabForegroundInactiveFrameInactive);
+    const bool contrast =
+        GetNativeTheme()->preferred_contrast() == ui::NativeTheme::PreferredContrast::kMore;
+    const bool hovered = GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
+    if (SplitRowHoverShows(hovered, /*shown=*/false)) {
+      cc::PaintFlags flags;
+      flags.setAntiAlias(true);
+      flags.setColor(SkColorSetA(ink, GetState() == STATE_PRESSED ? SplitPartHighlightAlpha(contrast)
+                                                                  : SplitRowHoverAlpha(contrast)));
+      canvas->DrawRoundRect(GetLocalBounds(), Radius(), flags);
+    }
+    const SkColor text = SkColorSetA(
+        ink, SkColorGetA(ink) * NewTabRowInkAlpha(hovered || HasFocus(), contrast) / 0xFF);
+    // As a tab's row: the icon's 16 points after the row's inset, then 8 points, then the title.
+    constexpr int kIcon = 16, kIconGap = 8, kIconDrawn = 18;
+    const int inset = GetLayoutConstant(LayoutConstant::kTabHorizontalPadding);
+    const bool label = NewTabRowShowsLabel(width());
+    const int icon_centre = label ? inset + kIcon / 2 : width() / 2;
+    const gfx::Rect icon = GetMirroredRect(
+        gfx::Rect(icon_centre - kIconDrawn / 2, (height() - kIconDrawn) / 2, kIconDrawn, kIconDrawn));
+    canvas->Save();
+    canvas->Translate(icon.OffsetFromOrigin());
+    gfx::PaintVectorIcon(canvas, kAddIcon, kIconDrawn, text);
+    canvas->Restore();
+    if (!label) return;
+    const int x = inset + kIcon + kIconGap;
+    canvas->DrawStringRectWithFlags(
+        u"New Tab", views::TypographyProvider::Get().GetFont(views::style::CONTEXT_LABEL, views::style::STYLE_PRIMARY),
+        text, GetMirroredRect(gfx::Rect(x, 0, std::max(0, width() - x - inset), height())),
+        (base::i18n::IsRTL() ? gfx::Canvas::TEXT_ALIGN_RIGHT : gfx::Canvas::TEXT_ALIGN_LEFT) |
+            gfx::Canvas::NO_SUBPIXEL_RENDERING);
+  }
+
+ private:
+  static int Radius() { return GetLayoutConstant(LayoutConstant::kVerticalTabCornerRadius); }
+
+  base::CallbackListSubscription frame_active_;
+};
+BEGIN_METADATA(TodayNewTabButton)
+END_METADATA
+
 }  // namespace
 
 std::unique_ptr<views::View> CreateTodayClearLine(BrowserWindowInterface* browser) {
   return std::make_unique<TodayClearLine>(browser);
+}
+
+std::unique_ptr<views::View> CreateTodayNewTabRow(BrowserWindowInterface* browser) {
+  return std::make_unique<TodayNewTabButton>(browser);
 }
 
 std::unique_ptr<views::View> CreateTabStripButtons(BrowserWindowInterface* browser) {
