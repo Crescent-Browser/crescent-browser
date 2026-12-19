@@ -159,7 +159,7 @@ Exit codes: `0` done, `1` the verb failed, `2` wrong usage (prints help, runs no
 | `not_running`, `connect_failed`, `bad_token`, `version_mismatch` | channel |
 | `connection_lost` (exit 1) | channel: the connection closed after the request was sent, so the browser may have acted |
 | `bad_request`, `unknown_verb`, `bad_args`, `too_large` | shape |
-| `grant_required` (with `grant`, and `prompt`: `shown`, `timed_out`, `denied`, `blocked`), `never_allowed` | permission |
+| `grant_required` (with `grant`, and `prompt`: `shown`, `queued`, `timed_out`, `denied`, `blocked`), `never_allowed` | permission |
 | `profile_not_open`, `no_window`, `private_window` | target |
 | `not_found`, `ambiguous` (with `candidates`), `not_archivable`, `last_space`, `invalid_name`, `limit_reached` | Crescent's own things |
 | `unknown_command`, `command_not_runnable`, `command_disabled` | `commands run` |
@@ -212,12 +212,17 @@ The defaults are the ones issue #280 decided. Moves are behind a prompt because 
 
 ```
 A script wants to see your tabs' addresses and titles
-Asked by: crescent · started from Terminal (pid 4312)
+Asked by: "crescent", as it calls itself
+Started from: Terminal (pid 4302), as the system reports it
+Process ID: 4312
+Profile: Personal
 
      [ Not now ]   [ Allow once ]   [ Allow all scripts until I quit ]   [ Always allow ]
 ```
 
-- The default button is **Not now**. Allow buttons take no input for the first 500 ms (`views::InputEventActivationProtector`, **F** `ui/views/input_event_activation_protector.h`), so a key already on its way cannot approve.
+- The default button is **Not now**, the leftmost; **Always allow** is the rightmost. Allow buttons take no input for the first 500 ms (`views::InputEventActivationProtector`, **F** `ui/views/input_event_activation_protector.h`), so a key or a click already on its way cannot approve. The time runs from when the dialog is in view and has the keyboard, not from when it was asked for, and again each time it comes back into view. A window that has a dialog or a sheet of its own is waited for: a second sheet would wait unseen behind it and then appear where the pointer is.
+- "Started from" is what the system reports of the caller: on macOS the app it holds responsible for the process (`responsibility_get_pid_responsible_for_pid`), else the parent; on Linux the parent. It names what a person knows, since the program that connects is usually the `crescent` tool. It is in the script log too. It is not checked further and keys no grant.
+- The window is of the request's Profile first, then one on screen before a minimized one, then one without a dialog. For `commands run` it is the window the command runs in.
 - How long each button lasts (the owner's answer to question 18). The `cause` is never the key of a grant: the client chooses it and `log` shows it, so another script could copy it.
   - **Allow once** lasts for one connection (the `connection` id of the hello, so one CLI run). This is the rule for `tabs.read`, `tabs.close`, `organize` and `commands.all`.
   - **Allow all scripts until I quit** lasts for this launch. The button says "all scripts" because the grant goes to the actor `script:cli`, which is every script.
@@ -228,10 +233,17 @@ Asked by: crescent · started from Terminal (pid 4312)
   - It covers that session, that site and that Profile. It ends when the session closes, on **Stop** or **Stop all scripts**, at quit, after 15 minutes without use, or after 4 hours at most.
   - A caller without the secret gets a grant for its one connection.
   - The browser makes no hard check of the caller's terminal session. The log records the pid and the session.
-- One prompt at a time, at most three waiting; the rest get `grant_required` with `prompt: "blocked"`. After **Not now**, the same grant is not asked again for ten minutes of this launch; Settings shows it under "Asked and refused" with an Allow button. Closing the prompt or its window counts as **Not now**. A prompt that nobody answers for 60 seconds goes away, and that is not a refusal. When there is no normal window to ask in, the request is refused and no window is opened.
+- One prompt at a time, at most three waiting; the rest get `grant_required` with `prompt: "blocked"`. After **Not now**, the same grant is not asked again for ten minutes of this launch; Settings shows it under "Asked and refused" with an Allow button. Closing the prompt or its window counts as **Not now**. A prompt that nobody answers for 60 seconds goes away, and that is not a refusal. This holds for a request sent with `wait: false` too, which is answered at once with `prompt: "shown"`, or `"queued"` when its question is not on screen yet. When there is no normal window to ask in, the request is refused and no window is opened.
 - The prompt has no verb, is not a web page, and is not in any tab a page session can attach to. It is not reachable through the socket.
 
-**Storage.** `<user data dir>/Crescent Control/grants`, in the sealed store with a keychain key (**F** `SyncSealedStore`), because a plain file could be edited by the very script it limits. A file that does not open is treated as empty and reported in Settings. On Linux without a secret service the file is 0600 and unsealed; Settings says so.
+**Storage.** `<user data dir>/Crescent Control/grants`. A plain file could be edited by the very script it limits, so forging or editing it must need a secret that a program of the person's cannot get without the person's approval. What gives that differs by system.
+
+- **macOS.** The whole table is sealed with AES-256-GCM. The key is 32 random bytes that Crescent keeps in a Keychain item of its own (service `Crescent Control Grants`, one for each data folder, the folder's path as the account), never in the file. It is apart from Chromium's "Safe Storage", and nothing in the file is taken as the key or as proof of it. A fixed label, the data folder and the file's number are authenticated with the table. macOS asks the person before another program reads the item. That it also asks before another program changes the item, and before Crescent reads an item another program put in its place, rests on the Keychain's access rules and partition list, which live checks have to confirm.
+- **Linux.** A plain file, mode 0600. The secret service hands its secrets to any program of the person's, so sealing would not protect the file. Any program the person runs can edit it, and the manual and Settings say so.
+
+With `--use-mock-keychain` (tests) the Keychain is not touched: a test copy gets a fixed key, and a copy with the release's bundle identifier gets none. The key is asked for only when there is a file to read or a grant to write.
+
+A file that does not open (forged, changed, another key, another data folder, an older copy, not a regular file of the person's own with one name) is treated as empty and reported in Settings. A locked Keychain leaves the file as it is.
 
 ```json
 {"v":1,"grants":[
@@ -566,6 +578,8 @@ Rules for all of them, from `docs/plans/customization-v0.2.md`: the reviewer com
 | Risk | What is done about it |
 | --- | --- |
 | Any program of the person's can connect | By design. Reads of browsing, closes, moves and pages need a click; the three secrets are closed whatever is granted; the log shows everything |
+| A program keeps a copy of the grants file from before the person removed a grant, and puts it back | macOS: each file carries a number, and the Keychain item holds that of the newest, so an older copy is refused. A write that stops between the file and the item leaves the copy before it acceptable until the next start. Linux: nothing, since any program of the person's can edit the file |
+| A script places the prompt where the person is about to click | It waits for other dialogs to close, and its allow buttons take no input until it has been in view for 500 ms |
 | A program with macOS Accessibility rights could click the prompt | Outside what a browser can stop. The prompt's default is Not now, with a delay; the manual says who can do this |
 | Prompt fatigue | Three scopes, one prompt at a time, a ten-minute rest after a refusal. While "this time" lasts for one connection, each page verb asks again (open question 18) |
 | A click by a script counts as the person's gesture for the page (pop-ups, fullscreen, clipboard, autofill) | Autofill is off in controlled tabs; pop-ups open as session tabs; the rest is noted in the manual |

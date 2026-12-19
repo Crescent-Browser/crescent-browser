@@ -1,17 +1,28 @@
 # Implementation status — 2026-11-13
 
-## Grants, the prompt and Settings › Advanced › Scripts (2026-12-19, v0.2 step 4, branch `v0.2/control-grants`)
+## Grants, the prompt and Settings › Advanced › Scripts (2026-12-19, v0.2 step 4, branch `v0.2/control-grants-r2`)
 
 PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for something that needs permission now waits while Crescent asks the person ([manual](manual/agents.md#when-crescent-asks-you)). `crescent commands run`, moved here from PR 4.5, is the first request that does.
 
 **What is in it.**
-- `native/core/control/grants.{h,cc}`: the three lifetimes (one connection, this launch, always), the queue (one prompt and three waiting), ten minutes of rest after "Not now", what Settings lists, and the words and buttons of the prompt. Only a `user` actor changes anything.
-- `chromium/crescent/control_grants.{h,cc}`: the file `Crescent Control/grants`, sealed with a key the system keeps. One that does not open holds nothing and Settings says so. One that is locked is read again before it is written over. On Linux without a secret service it is plain text, 0600.
-- `chromium/crescent/control_prompt.{h,cc}`: the dialog. **Not now** has the focus. The allow buttons take no input for 500 ms, and Chromium's own input guard stays on after that.
-- The dispatcher holds a request for up to 60 seconds, sends a `prompt_shown` line, and is now told when a connection closes: its prompt and its "once" grant go with it.
+- `native/core/control/grants.{h,cc}`: the three lifetimes (one connection, this launch, always), the queue (one prompt and three waiting), ten minutes of rest after "Not now", what Settings lists, the words and buttons of the prompt, and when the 500 ms of its guard runs. Only a `user` actor changes anything.
+- `native/core/control/grants_file.{h,cc}`: the sealed file of the "always" grants: AES-256-GCM over the whole table, with a label, the data folder and the file's number.
+- `chromium/crescent/control_grants.{h,cc}` and `control_grants_keychain*`: the file `Crescent Control/grants`. On macOS its key is in a Keychain item of Crescent's own (`Crescent Control Grants`), never in the file. On Linux it is plain text, 0600, and any program of the person's can edit it. A file that does not open holds nothing and Settings says so. One that is locked is read again before it is written over.
+- `chromium/crescent/control_prompt.{h,cc}`: the dialog. **Not now** has the focus. The allow buttons take no input for 500 ms of being in view, and Chromium's own input guard runs from the same moments.
+- The dispatcher holds a request for up to 60 seconds, sends a `prompt_shown` line, and is told when a connection closes: its prompt and its "once" grant go with it. It waits for another dialog of the window to close.
+- The connection records what started the caller. The prompt, the log and Settings show it.
 - `commands run <id> [--window W]`, in the browser and in the tool. A `safe` id runs, an `ask` id needs `commands.all`, a `never` id is `never_allowed`.
-- Settings › Advanced › Scripts: the switch, what is allowed (Remove), what was refused (Allow) and the recent lines of the script log.
+- Settings › Advanced › Scripts: the switch, what is allowed (Remove), what was refused (Allow) and the recent lines of the script log, each with who asked.
 - The tool's `not_running` message names the switch.
+
+**Hardened before the first Chromium build.**
+- The grants file no longer holds its own key. It was a sealed store whose data key sat in the file, sealed by the system, so a program could put there a key it knew.
+- The 500 ms run from when the dialog is in view and has the keyboard, and again after it was out of view. A window with another dialog or sheet is waited for.
+- The prompt and the log say what started the caller, and the prompt says the Profile and, for a command, the window.
+- The prompt's window is of the request's Profile first. A command is asked about in the window it will run in.
+- A request with `wait: false` keeps its question for a minute at most, and answers `queued` when it is not on screen.
+- Turning the channel off drops the "until quit" grants too.
+- Recent activity shows the caller on each line, with the name marked as the program's own claim.
 
 **The owner's answer to question 18** is in section 2.6 of the plan: "Allow once" lasts for one connection. A site's grant will belong to a page session, keyed by a secret the browser makes (PR 4.7).
 
@@ -21,17 +32,35 @@ PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for somet
 - "Stop this script" and `crescent log` (plan, section 2.7) are not built.
 - After "Not now", a request in the ten minutes answers `grant_required` with `prompt: "denied"`. With no window to ask in it answers `blocked`.
 - Closing the dialog, or the window it is on, counts as "Not now".
-- A request sent with `wait: false` is answered at once, and its prompt stays while the connection does.
+- The ten-minute rest after "Not now" survives turning the channel off: the switch is a line in a file that a script can edit.
 - A client that ends its side while its request is held has given up: the connection closes.
 - `--window` takes the number that an earlier `commands run` reported. No request lists windows yet.
 - A chat that a caller names is shown in the prompt as its own claim. No chat is verified.
 - The script log's line for `commands run` has the command's id.
+- The Keychain item is read and written with Security.framework directly. `--use-mock-keychain` is handled by Crescent: a test copy gets a fixed key, the release gets none.
+- Linux has no secret-service item: the service hands its secrets to any program of the person's.
 
-**Known limits.** A program that runs as the person could put an older copy of the grants file back. The check that refuses a data key written in the clear, and the Linux test for a missing secret service, have no test.
+**Known limits.**
+- Linux: any program the person runs can edit the grants file and allow itself.
+- macOS: two things rest on the Keychain's access rules and neither has been tried. A program must not be able to write its own key into Crescent's item without the person's approval, and Crescent must get a question, or a refusal, when it reads an item another program put in place of its own. If either fails, a program of the person's can forge the grants file.
+- A write that stops between the grants file and the Keychain item leaves the copy before it acceptable until the next start.
+- **Not now** is the leftmost button, so **Always allow** is at the right end, where many dialogs have their main button. What protects against a click meant for another dialog is that the prompt waits for it and the 500 ms, not the order.
+- `window.close` closes after the command has returned, so nothing about it says that a script did it. An Archive record has no actor at all yet, for any change.
+- The check that the grants file belongs to the person has no test of its own: a test cannot make another user's file, and the folder's check refuses first.
 
 **Checked.** ctest passes (61 tests). `crescent_control` and `crescent_cli` also pass under AddressSanitizer. The Python suite has the one failure it had before (`build_release_test`'s ad-hoc pipeline). `npm test` and the provenance check pass.
 
-**Not verified.** Nothing on the Chromium side has been built or run here: the new files, the changes to the listener, the dispatcher, the service and Settings, patch 0013 and the new cases of `control_smoke`. No button has been clicked. The 500 ms guard in the dialog is not covered by a smoke; its rule is covered by ctest.
+**Not verified.** Nothing on the Chromium side has been built or run here: the new files, the changes to the listener, the dispatcher, the service and Settings, patch 0013 and `control_smoke`. The Keychain file was only checked for syntax against stand-ins for Chromium's headers, and it has never touched a Keychain. No button has been clicked. No test covers the dialog following its visibility, or the browser finding another dialog on a window: the smoke answers both for the browser. The rule of the 500 ms is covered by ctest.
+
+**Live checks.** A `.dev` copy with its own `--user-data-dir`, the switch on.
+- Ask while another dialog or a sheet is open on the window (a file picker, the quit confirmation): the prompt comes only after it closes.
+- With the target Profile's window minimized and another Profile's window on screen: the prompt goes to the minimized one, asks for attention, and its allow buttons take nothing until 500 ms after it is in view.
+- Click **Always allow** quickly after bringing the window back from behind another app: nothing happens the first half second.
+- **Always allow**, quit, start: still allowed, with no question from the Keychain.
+- After an **Always allow**, try to change the value of `Crescent Control Grants` for that data folder from another program without deleting it (`security add-generic-password -U`): macOS must ask.
+- Delete that item and add one of another program's in its place (`security add-generic-password -A`), then start the copy: Crescent must get a question from macOS or a refusal, and allow nothing without it.
+- "Started from" for a run from Terminal, from an editor and from `launchd`.
+- A Linux build.
 
 **For PR 4.4 onwards.**
 - A new verb gets its handler in `ControlDispatcher::Run` and its name in `kAnswered` (`server.cc`). Until it is there nobody is asked for it.
@@ -41,6 +70,8 @@ PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for somet
 - `crescent log` moved to 4.4 in the "arrives in" message.
 - A handler that writes after a task hop must set the change origin again.
 - Turn the default on when step 4's QA passes: the pref (`workspace_prefs.h`), the example `settings.toml`, the skill's `settings.md` and the manual.
+
+**For PR 4.5.** An Archive record needs an actor, and a change that finishes later, such as `window.close`, must carry the script origin with the closing window and its tabs to where the records are made.
 
 ## The control channel, the browser's side (2026-12-19, v0.2 step 4, branch `v0.2/control-listener`)
 

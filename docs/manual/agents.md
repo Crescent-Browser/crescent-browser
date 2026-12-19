@@ -88,7 +88,14 @@ It runs in the front window of the Profile. `--window <number>` names a window b
 
 ### When Crescent asks you
 
-When a script asks for something that needs your permission, Crescent asks you in its window. The dialog says what is asked, and the program that asked, with its process id. The program's name is what the program says about itself. The tool prints `Waiting for you to allow this in Crescent…` and waits up to a minute.
+When a script asks for something that needs your permission, Crescent asks you in its window. The dialog says:
+
+* what is asked, and for `commands run` which command;
+* the program that asked, with its process id. Its name is what the program says about itself. For the tool this is `crescent`;
+* what started that program, as your system reports it: on macOS the app the system holds responsible, such as your terminal or editor, else the program's parent; on Linux its parent;
+* the Profile, and for a command with several windows open, the window.
+
+It opens in a window of the Profile the request is for, one that is on screen before a minimized one. A command is asked about in the window it will run in. A window that already has a dialog or a sheet open is not covered with another: the question waits until that one closes. The tool prints `Waiting for you to allow this in Crescent…` and waits up to a minute.
 
 | Button | What it allows |
 | --- | --- |
@@ -97,9 +104,11 @@ When a script asks for something that needs your permission, Crescent asks you i
 | **Allow all scripts until I quit** | Every script, not only this one, until you quit Crescent. |
 | **Always allow** | Every script, from now on, until you remove it in Settings. A website can never be allowed this way. |
 
-The allow buttons ignore clicks and keys for the first half second, so that something you were already typing cannot allow anything.
+**Not now** is the leftmost button and has the focus. **Always allow** is the rightmost.
 
-One dialog shows at a time and three more requests may wait. One more is refused. If there is no normal window to ask in, the request is refused and Crescent opens none. A request that waits and gets no answer is refused after a minute, and that is not a "Not now". Every one of these refusals is `grant_required`, with `prompt` saying what happened: `shown`, `timed_out`, `denied` or `blocked`.
+The allow buttons ignore clicks and keys for the first half second that you can see the dialog and type into it, so that something you were already doing cannot allow anything. The half second starts again each time the dialog comes back: from behind another app, from a minimized window or from another desktop.
+
+One dialog shows at a time and three more requests may wait. One more is refused. If there is no normal window to ask in, the request is refused and Crescent opens none. A request that waits and gets no answer is refused after a minute, and that is not a "Not now". A request that will not wait (`wait: false`) is answered at once, and its question goes away after the same minute, or when its connection closes. Every one of these refusals is `grant_required`, with `prompt` saying what happened: `shown`, `queued` (it waits behind another question or dialog), `timed_out`, `denied` or `blocked`.
 
 ### Settings › Advanced › Scripts
 
@@ -108,9 +117,16 @@ The page has:
 * the switch for the channel;
 * what you allowed scripts, with a **Remove** button for each;
 * what you refused since Crescent started, with an **Allow** button, which allows it for every script until you remove it;
-* the recent activity, from the script log.
+* the recent activity, from the script log: one group for each run, and on each line who asked. The program's name is its own claim.
 
-Your **Always allow** choices are kept in `Crescent Control/grants` in the browser's data folder. The file is sealed with a key that your system's keychain keeps, so a script cannot edit it. If it does not open (damaged, changed, or sealed with another key), Crescent treats it as empty and Settings says so. On Linux without a secret service there is no key: the file is plain text that only your user can read, and Settings says so. A program that runs as you could still put back an older copy of the file.
+Turning the switch off ends every **Allow once** and **Allow all scripts until I quit**, and takes away any question on screen.
+
+Your **Always allow** choices are kept in `Crescent Control/grants` in the browser's data folder. What protects that file depends on your system.
+
+* **macOS.** The file is sealed with a key of its own, which Crescent keeps in your Keychain as "Crescent Control Grants", one item for each data folder. The key is not in the file, so a program without the key can neither write a file that Crescent accepts nor change one. macOS asks you before another program may read the item. A file that was changed, sealed with another key, made for another data folder, or is an older copy that was put back counts as empty, and Settings says so. If you move the data folder, allow things again. Crescent reads its own item without a question: if macOS asks you about "Crescent Control Grants", something else made or changed it, so choose **Deny**, delete the item in Keychain Access and allow things again.
+* **Linux.** The file is not sealed. It is plain text that only your account can open, and **any program you run can edit it and allow itself**. The system's secret service gives its secrets to any program of yours, so sealing the file with it would protect nothing. Settings says this too.
+
+A program that runs as you can still delete the file or the Keychain item. That takes your choices away and allows nothing.
 
 A request may name a Profile (`--profile`), by folder name or by name. Without one, it is for the Profile of the normal window you used last. A private window is never the target. A Profile that is not open is refused (`profile_not_open`): the browser does not open one for a script.
 
