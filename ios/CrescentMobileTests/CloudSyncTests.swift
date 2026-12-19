@@ -114,7 +114,7 @@ final class CloudJoinTests: XCTestCase {
         XCTAssertNil(AccountRules.hostedRealm(for: URL(string: "http://localhost:8790")!))
     }
 
-    func testAPhoneAsksToJoinShowsTheCodeAndJoinsOnceApproved() async throws {
+    func testAPhoneAsksToJoinAndJoinsOnceAComputerLetsItIn() async throws {
         let service = ScriptedAccounts()
         service.on(lookupPath, onCrescentCloud)
         service.on(enrollPath, asked)
@@ -124,7 +124,7 @@ final class CloudJoinTests: XCTestCase {
 
         var theirs = await cloud.step()
         XCTAssertTrue(theirs)
-        XCTAssertEqual(cloud.status, .waiting(code: "BA78-16BF-8F01"), "the code a computer shows for this key")
+        XCTAssertEqual(cloud.status, .waiting)
         let request = try XCTUnwrap(service.sent(enrollPath).first)
         XCTAssertEqual(request.method, "POST")
         XCTAssertEqual(request.token, "phone-token")
@@ -135,7 +135,7 @@ final class CloudJoinTests: XCTestCase {
 
         theirs = await cloud.step()
         XCTAssertTrue(theirs)
-        XCTAssertEqual(cloud.status, .waiting(code: "BA78-16BF-8F01"))
+        XCTAssertEqual(cloud.status, .waiting)
         XCTAssertTrue(engine.joined.isEmpty)
 
         _ = await cloud.step()
@@ -147,6 +147,25 @@ final class CloudJoinTests: XCTestCase {
         XCTAssertEqual(joined.owner, ana)
         XCTAssertEqual(cloud.status, .idle)
         XCTAssertEqual(service.sent(enrollPath).count, 1, "one request, asked about twice")
+    }
+
+    func testAPhoneThePlanHasNoRoomForIsToldAndAsksAgainOnlyWhenThePersonSaysSo() async throws {
+        let service = ScriptedAccounts()
+        service.on(lookupPath, onCrescentCloud)
+        service.on(enrollPath, asked)
+        service.on(pollPath, answer(200, #"{"state":"refused","error":"device_limit"}"#))
+        let engine = Engine()
+        let cloud = join(signedInAccount(service, stores: &stores), engine)
+        _ = await cloud.step()
+        _ = await cloud.step()
+        XCTAssertEqual(cloud.status, .deviceLimit)
+        _ = await cloud.step()
+        XCTAssertEqual(service.sent(enrollPath).count, 1, "a full plan is not asked again by itself")
+        cloud.tryAgain()
+        _ = await cloud.step()
+        XCTAssertEqual(service.sent(enrollPath).count, 2)
+        XCTAssertNotEqual(body(service.sent(enrollPath)[0])["nonce"], body(service.sent(enrollPath)[1])["nonce"], "a new request")
+        XCTAssertTrue(engine.joined.isEmpty)
     }
 
     func testARelaunchAsksAboutTheSameRequestAndALostAnswerIsAskedAgainTheSameWay() async throws {
@@ -163,7 +182,7 @@ final class CloudJoinTests: XCTestCase {
 
         cloud = join(account, engine, defaults: defaults)
         _ = await cloud.step()
-        XCTAssertEqual(cloud.status, .waiting(code: "BA78-16BF-8F01"))
+        XCTAssertEqual(cloud.status, .waiting)
         let requests = service.sent(enrollPath)
         XCTAssertEqual(requests.count, 2)
         XCTAssertEqual(body(requests[0])["nonce"], body(requests[1])["nonce"], "the service makes one request of it")
@@ -983,12 +1002,11 @@ final class CloudStatusTests: XCTestCase {
 
     func testAskingToJoinSaysWhereThingsStand() {
         var shown = input()
-        shown.cloud = .waiting(code: "BA78-16BF-8F01")
+        shown.cloud = .waiting
         var status = SyncStatus.make(shown)
         XCTAssertEqual(status.id, "cloudWaiting")
-        XCTAssertEqual(status.title, "Approve this iPhone on your Mac")
-        XCTAssertEqual(status.code, "BA78-16BF-8F01")
-        XCTAssertTrue(status.detail?.hasPrefix("On your Mac, open Crescent Browser > Settings > Account and approve this iPhone.") ?? false, status.detail ?? "")
+        XCTAssertEqual(status.title, "Waiting for your Mac")
+        XCTAssertTrue(status.detail?.contains("lets this iPhone in by itself, with nothing to approve") ?? false, status.detail ?? "")
         XCTAssertEqual(status.actions, [.cancelJoin])
 
         let cases: [(CloudJoin.Status, String, [SyncStatus.Action])] = [
@@ -1001,7 +1019,6 @@ final class CloudStatusTests: XCTestCase {
             status = SyncStatus.make(shown)
             XCTAssertEqual(status.id, id)
             XCTAssertEqual(status.actions, actions, id)
-            XCTAssertNil(status.code, id)
         }
         shown.cloud = .idle
         XCTAssertEqual(SyncStatus.make(shown).id, "linkWaiting", "not on Crescent Cloud: the computer's words")
@@ -1055,7 +1072,7 @@ final class CloudStatusTests: XCTestCase {
     /// App Store rule 3.1.1: what has ended or run out is said; nothing is sold.
     func testNoCloudTextSellsAnything() {
         var texts: [String] = []
-        let joins: [CloudJoin.Status] = [.idle, .waiting(code: "AAAA-BBBB-CCCC"), .joining, .expired, .cancelled, .unverified, .planEnded, .deviceLimit,
+        let joins: [CloudJoin.Status] = [.idle, .waiting, .joining, .expired, .cancelled, .unverified, .planEnded, .deviceLimit,
                                          .busy, .unreachable]
         for cloud in joins {
             var shown = input()

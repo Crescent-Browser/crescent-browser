@@ -272,6 +272,13 @@ void Words() {
   Check(base::UTF16ToUTF8(BonjourNote(-65555)).find("Local Network") != std::string::npos && base::UTF16ToUTF8(BonjourNote(-65555)).find("Pairing with the code works") != std::string::npos,
         "a refused local network is explained, with where to allow it, and that pairing still works");
   Check(base::UTF16ToUTF8(BonjourNote(-65548)).find("-65548") != std::string::npos && base::UTF16ToUTF8(BonjourNote(-65548)).find("Pairing with the code works") != std::string::npos, "another code is said with its number");
+  {
+    const crescent::phone_sync::AskToJoin ask = crescent::phone_sync::AskToJoinText({"id", "Ana's iPhone", "ios", "482 913"});
+    Check(ask.title == u"“Ana's iPhone” wants to sync with this computer" && ask.text.find(u"482 913") != std::u16string::npos && ask.text.starts_with(u"This iPhone or iPad is signed in to your Crescent account."),
+          "what a Hub computer asks");
+    Check(crescent::phone_sync::AskToJoinText({"id", "", "", "1"}).title.starts_with(u"A device wants"), "a device with no name");
+    Check(crescent::phone_sync::TurnedAwayFor(1) == base::Minutes(10) && crescent::phone_sync::TurnedAwayFor(2).is_max(), "a device turned away twice waits for the person");
+  }
   Check(PlatformName("ios") == u"iPhone or iPad" && PlatformName("android") == u"Android phone" && PlatformName("") == u"Phone" && PlatformName("<b>x</b>") == u"Phone", "platform names");
   Check(ShortDeviceId("5tBPeSabcdefgh") == u"5tBPeS…" && ShortDeviceId("abc") == u"abc" && ShortDeviceId("") == u"", "device ids are shortened for a list");
   // B4: the Hub Mac's device list names a Mac with its platform.

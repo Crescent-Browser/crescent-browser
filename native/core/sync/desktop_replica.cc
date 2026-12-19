@@ -334,6 +334,7 @@ Json DesktopReplica::Status() const {
   result.Set("hosted", True(state_, "hosted"));
   result.Set("hostedFounder", True(state_, "founder"));
   result.Set("hostedRecoverySaved", True(state_, "recoverySaved"));
+  result.Set("hostedKitWaiting", KitWaiting());
   result.Set("routeVerified", True(state_, "routeVerified"));
   if (!stopped_.empty()) result.Set("stopped", stopped_);
   if (vpn_route_) {
@@ -503,14 +504,19 @@ Json DesktopReplica::HostedSetup(const Json& profile) {
   if (!True(result, "ok") || !True(result, "complete") || core_->cursor() < 1)
     return Fail(SyncRefusal(result));
 
-  if (!True(state_, "recoverySaved")) {
+  if (True(state_, "recoverySaved")) {
+    // Clear the locally sealed copy only after the acknowledgement is durable.
+    result = core_->ConfirmKitSaved();
+    if (!True(result, "ok")) return result;
+  } else {
+    // The vault always gets a Recovery Kit, and the person is not stopped for it: its code stays sealed on this computer until they save it from Settings
+    // (`recoveryKit`, then `confirmKit`), if they want to.
     Json pending = core_->PendingMembership();
     const Json* kit = pending.Get("kit");
     if (!kit || kit->is_null()) {
       const Json created = core_->CreateRecoveryKit();
       if (!True(created, "ok")) return created;
       pending = core_->PendingMembership();
-      kit = pending.Get("kit");
     }
     const Json* record = pending.Get("record");
     if (record && !record->is_null()) {
@@ -520,13 +526,7 @@ Json DesktopReplica::HostedSetup(const Json& profile) {
       if (!True(result, "ok") || !True(result, "complete") ||
           !core_->PendingMembership().Get("record")->is_null()) return Fail(SyncRefusal(result));
     }
-    result = Ok();
-    result.Set("kit", *kit);
-    return result;
   }
-  // Clear the locally sealed copy only after the acknowledgement is durable.
-  result = core_->ConfirmKitSaved();
-  if (!True(result, "ok")) return result;
 
   if (!LinkedProfiles().empty()) return Ok();
   const std::string local = Str(profile, "local");
@@ -617,19 +617,37 @@ Json DesktopReplica::HostedAddProfile(const Json& profile) {
   return LinkProfile(local, remote);
 }
 
+// The code of the Recovery Kit made with the vault is still here, and the kit is a way back in (the journal holds its record).
+bool DesktopReplica::KitWaiting() const {
+  if (!core_ || core_->vault().empty() || !True(state_, "hosted") || !True(state_, "founder") || True(state_, "recoverySaved")) return false;
+  const Json pending = core_->PendingMembership();
+  return pending.Get("kit")->is_object() && pending.Get("record")->is_null();
+}
+
+// Any computer that is in the vault lets another one in: the accounts service tells it only of computers signed in to this account.
 Json DesktopReplica::HostedApprove(const Json& request) {
-  if (!Ready() || !client_ || !True(state_, "founder") ||
-      !True(state_, "recoverySaved") || LinkedProfiles().empty()) return Fail("NOT_READY");
+  if (!Ready() || !client_ || !True(state_, "hosted") || !True(state_, "enrolled") || LinkedProfiles().empty()) return Fail("NOT_READY");
   const std::string device = Str(request, "device");
   const Bytes key = DecodeBase64(Str(request, "publicKey"), 65, 65);
   if (!crypto_->ValidPublicKey(key) || device != DeviceIdOf(*crypto_, key) ||
       device == core_->device_id()) return Fail("BAD_BINDING");
+  const Json answer = LetIn(device, key);
+  // Two computers let the same one in, or two different ones, at the same moment: the journal took the other's record first, so this one no longer fits. Once more, on top of it.
+  const std::string refused = Str(answer, "error");
+  return refused == "BAD_CHAIN" || refused == "BAD_MEMBERSHIP" ? LetIn(device, key) : answer;
+}
+
+Json DesktopReplica::LetIn(const std::string& device, const Bytes& key) {
   const Json pulled = client_->Sync(false);
   if (!True(pulled, "ok") || !True(pulled, "complete")) return Fail(SyncRefusal(pulled));
   const Chain chain = core_->KnownChain();
   const auto existing = chain.members.find(device);
   Json record;
   if (existing != chain.members.end()) {
+    // Another computer let it in first: this one's own record for it, if it still waits, can never be taken (the pull above clears a record that was).
+    const Json pending = core_->PendingMembership();
+    const Json* inflight = pending.Get("record");
+    if (inflight && !inflight->is_null() && Str(*inflight, "type") == "member.add" && Str(*inflight, "device") == device) core_->CancelMembership();
     if (!existing->second.active || existing->second.role != "member" ||
         existing->second.public_key != key) return Fail("BAD_MEMBERSHIP");
     for (const Json& entry : core_->chain_records())
@@ -925,11 +943,16 @@ Json DesktopReplica::Hosted(const std::string& action, const Json& arguments) {
     if (action == "setup") return HostedSetup(arguments);
     if (action == "approve") return HostedApprove(arguments);
     if (action == "addProfile") return HostedAddProfile(arguments);
+    if (action == "recoveryKit") {
+      if (!KitWaiting()) return Fail("NOT_READY");
+      Json result = Ok();
+      result.Set("kit", *core_->PendingMembership().Get("kit"));
+      return result;
+    }
     if (action == "confirmKit") {
       if (!LocalNameOk(Str(arguments, "local")) || !Id(Str(arguments, "profile")))
         return Fail("BAD_PROFILE_BINDING");
-      if (!core_ || !True(state_, "founder") || !core_->PendingMembership().Get("kit")->is_object() ||
-          !core_->PendingMembership().Get("record")->is_null()) return Fail("NOT_READY");
+      if (!KitWaiting()) return Fail("NOT_READY");
       Json state = state_;
       state.Set("recoverySaved", true);
       SaveRelationship(std::move(state));

@@ -261,7 +261,7 @@ try {
   // left at Chromium's own default and not asked about in Welcome).
   await click('#use-local');
   check('Just this Mac reaches Import in one click', await waitFor(`window.crescentWelcome.step === 2`));
-  check('no default-browser, notifications or Local Network row is left in Welcome', await evaluate(`!document.querySelector('#checklist [data-row="defaultBrowser"], #checklist [data-row="notifications"], #checklist [data-row="localNetwork"], [data-check="toggleNotifications"]')`));
+  check('no default-browser, notifications or Local Network row is left in Welcome', await evaluate(`!document.querySelector('#checklist, [data-step="16"], [data-row="defaultBrowser"], [data-row="notifications"], [data-row="localNetwork"], [data-check="toggleNotifications"]')`));
   check('sources rendered (the five main ones plus detected Brave)', await waitFor(`document.querySelectorAll('#sources [data-source]').length === 6`));
   check('Import follows the sync choice and is titled “Bring your browser with you.”', await evaluate(`document.getElementById('title-2').textContent === 'Bring your browser with you.'`));
   const sources = await evaluate(`[...document.querySelectorAll('#sources [data-source]')].map(b => ({id: b.dataset.source, checked: b.getAttribute('aria-checked') === 'true', found: b.dataset.found === 'true',

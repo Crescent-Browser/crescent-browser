@@ -312,21 +312,14 @@ try {
     };
     window.crescentWelcome.show(1);
   })()`);
-  // The Cloud step (16) is the only page that can stand between a Hub choice and what follows it now: Just this Mac and the Hub's Continue go straight to Import. Waiting for any other step presses
-  // its Continue (a second time when the first only warned that a needed row is off), so a walk through the Cloud route goes on.
-  const pressChecklistContinue = `(() => { const go = document.getElementById('check-continue'); go.click();
-    if (window.crescentWelcome.step === 16 && !document.getElementById('check-warning').hidden) go.click(); })()`;
-  const accountStep = n => until(async () => {
-    if (n !== 16 && await account('window.crescentWelcome.step === 16')) await account(pressChecklistContinue);
-    return account('window.crescentWelcome.step === ' + n);
-  }, 'Missing account route step ' + n);
+  const accountStep = n => until(() => account('window.crescentWelcome.step === ' + n), 'Missing account route step ' + n);
   const accountClick = selector => account(`document.querySelector(${JSON.stringify(selector)}).click()`);
   // Just this Mac, the Hub start page's "Use just this Mac" and the Recovery Kit's Continue all go straight to Import: no default-browser or notifications page between (the default browser is
   // Privacy's first switch; notifications are left at Chromium's own default).
   const assertImportNext = async () => {
     await accountStep(2);
     assert.equal(await account('window.crescentWelcome.step'), 2, 'Import did not follow the choice');
-    assert.equal(await account("document.querySelectorAll('#checklist [data-row]').length"), 0, 'A checklist was built on the way to Import');
+    assert.equal(await account("document.querySelectorAll('#checklist, [data-step=\"16\"]').length"), 0, 'A checklist is back in Welcome');
   };
   const accountMessage = value => until(
     () => account(`document.getElementById('setup-email-status').textContent.includes(${JSON.stringify(value)})`),

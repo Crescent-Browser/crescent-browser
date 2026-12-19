@@ -140,7 +140,13 @@ action("start_page_resources") {
 }
 source_set("onboarding_public") {
   public = [ "onboarding.h", "mac_notifications.h", "prism_views.h", "floating_sidebar.h" ]
-  public_deps = [ "//base" ]
+  public_deps = [ ":site_icon_fetch", "//base" ]
+}
+# The icons of imported pages whose browser kept none (used by browser_import_view.cc, which is built with the browser view).
+source_set("site_icon_fetch") {
+  sources = [ "import_icon_policy.h", "site_icon_fetch.cc", "site_icon_fetch.h" ]
+  public_deps = [ "//base", "//services/data_decoder/public/cpp", "//skia" ]
+  deps = [ "//net", "//services/network/public/cpp", "//services/network/public/mojom", "//ui/gfx/geometry", "//url" ]
 }
 # The one place the browser process listens for memory pressure (docs/plans/memory.md, stage 1b); the owners of caches
 # register hooks with it. Base only: it knows nothing of views or Profiles. Its users are the browser view's sources (site
@@ -863,7 +869,7 @@ executable("command_bar_smoke") {
 
 executable("browser_import_smoke") {
   testonly = true
-  sources = [ "browser_import_smoke.cc", "import_default_policy.h", "other_device_file_policy.h" ]
+  sources = [ "browser_import_smoke.cc", "import_default_policy.h", "import_icon_policy.h", "other_device_file_policy.h" ]
   deps = [ ":theme_test_support", ":core", ":login_database", ":themes", "//components/tab_groups", "//sql", "//third_party/boringssl", "//third_party/sqlite", "//ui/base" ]
 }
 
@@ -1399,10 +1405,22 @@ portable_cpp("sync_blob_store") {
   sources = [ "sync_blob_store.cc", "sync_blob_store.h" ]
   public_deps = [ ":sync_core", "//base" ]
 }
+if (is_mac) {
+  # The window a Hub Mac shows when a device of the account asks to join it.
+  source_set("join_prompt") {
+    sources = [ "join_prompt.h", "join_prompt.mm" ]
+    frameworks = [ "AppKit.framework" ]
+    public_deps = [ "//base" ]
+  }
+}
 source_set("sync_hub_service") {
   sources = [ "hub_move_policy.h", "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
   public_deps = [ ":sync_bonjour", ":sync_core", ":sync_http_host", ":sync_network", "//base" ]
   deps = [ ":sync_blob_store", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
+  if (is_mac) {
+    # (shown by phone_sync.cc, which is built with the browser view)
+    public_deps += [ ":join_prompt" ]
+  }
 }
 if (is_mac) {
   portable_cpp("sync_replica_service") {

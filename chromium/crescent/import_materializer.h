@@ -8,12 +8,13 @@ class Profile;
 
 namespace crescent {
 
-// Creates the imported pins of this window's Profile that are not native
-// tabs yet — Favorites and the pins of the active Space — as unloaded pinned
-// tabs (each loads when first opened), in source order with its Space,
-// folder, custom name and Favorite flag, then marks them materialized in the
-// import record. Other Spaces' pins are created when the Space is first
-// opened. Runs in batches; no-op when nothing is pending.
+// Creates the imported pages of this window's Profile that are not native
+// tabs yet — Favorites, and the pins and Today tabs of the active Space — as
+// unloaded tabs (each loads when first opened), in source order: a pin with
+// its Space, folder, custom name and Favorite flag, a page that was open in
+// the source browser as an ordinary tab of Today. Then marks them
+// materialized in the import record. Other Spaces' pages are created when
+// the Space is first opened. Runs in batches; no-op when nothing is pending.
 void MaterializeImportedPins(BrowserWindowInterface* browser);
 
 // While pins are being created for the window's Profile: how many exist so

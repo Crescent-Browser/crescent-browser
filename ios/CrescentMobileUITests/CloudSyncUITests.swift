@@ -83,29 +83,25 @@ final class CloudSyncUITests: XCTestCase {
         }
     }
 
-    func testTheCodeCanBeCancelledAndAskedForAgain() {
+    func testTheWaitCanBeCancelledAndStartedAgain() {
         launch("cloud-waiting")
         open("row-sync")
         XCTAssertTrue(element("cloudWaiting").waitForExistence(timeout: 30))
-        let code = element("cloudCode").label
-        XCTAssertNotNil(code.range(of: "^[0-9A-F]{4}-[0-9A-F]{4}-[0-9A-F]{4}$", options: .regularExpression), code)
         app.buttons["syncCancelJoin"].tap()
         XCTAssertTrue(element("cloudCancelled").waitForExistence(timeout: 5))
-        XCTAssertFalse(element("cloudCode").exists)
         bothAppearances("cloud-cancelled")
         app.buttons["syncTryAgain"].tap()
         XCTAssertTrue(element("cloudWaiting").waitForExistence(timeout: 30))
-        XCTAssertEqual(element("cloudCode").label, code, "the code is this iPhone's key's")
     }
 
-    func testTheCodeFitsAtTheLargestTextSizes() {
+    func testTheWaitFitsAtTheLargestTextSizes() {
         launch("cloud-waiting", extra: ["-UIPreferredContentSizeCategoryName", "UICTContentSizeCategoryAccessibilityXL"])
         open("row-sync")
-        let code = element("cloudCode")
         XCTAssertTrue(element("cloudWaiting").waitForExistence(timeout: 30))
-        for _ in 0..<3 where !code.exists || !code.isHittable { app.swipeUp() }
-        XCTAssertTrue(code.exists)
-        XCTAssertLessThanOrEqual(code.frame.maxX, app.frame.maxX)
+        let cancel = app.buttons["syncCancelJoin"]
+        for _ in 0..<3 where !cancel.exists || !cancel.isHittable { app.swipeUp() }
+        XCTAssertTrue(cancel.exists)
+        XCTAssertLessThanOrEqual(cancel.frame.maxX, app.frame.maxX)
         shot("cloud-waiting-large-text")
     }
 
@@ -132,7 +128,7 @@ final class CloudSyncUITests: XCTestCase {
         }
     }
 
-    func testOnboardingShowsTheCodeInLightAndDark() {
+    func testOnboardingShowsTheWaitInLightAndDark() {
         app.terminate()
         app.launchArguments = ["-uitest-reset", "-uitest-onboarding", "-uitest-sync-scenario", "cloud-waiting"]
         app.launch()
@@ -140,7 +136,6 @@ final class CloudSyncUITests: XCTestCase {
         XCTAssertTrue(next.waitForExistence(timeout: 30))
         for _ in 0..<8 where !element("onboardingEmail").exists && next.exists { next.tap() }
         XCTAssertTrue(element("cloudWaiting").waitForExistence(timeout: 30))
-        XCTAssertTrue(element("cloudCode").exists)
         bothAppearances("cloud-onboarding")
     }
 

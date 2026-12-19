@@ -38,6 +38,7 @@
 #include "components/tab_groups/tab_group_visual_data.h"
 #include "crescent/moz_lz4.h"
 #include "crescent/browser_import_files.h"
+#include "crescent/import_icon_policy.h"
 #include "crescent/import_sources.h"
 #include "crescent/source_safe_storage.h"
 #include "crescent/login_import.h"
@@ -809,6 +810,37 @@ bool CheckLoginImport() {
   check(busy.busy && busy.databases.size()==1,"Read a Login Data file while it was being written");
   return pass;
 }
+// Page icons as the source keeps them (ReadSourcePageIcons): Arc's picture for each sidebar item, by the item's id; and the addresses icons are asked from and stored under.
+bool CheckSourcePageIcons() {
+  bool pass=true;
+  auto check=[&](bool ok,const char* what){ if(!ok){std::cerr<<"IMPORT_PAGE_ICONS_FAIL "<<what<<'\n';pass=false;} return ok; };
+  base::ScopedTempDir temp;
+  CHECK(temp.CreateUniqueTempDir());
+  const auto root=base::MakeAbsoluteFilePath(temp.GetPath()).AppendASCII("Arc");
+  const auto cache=root.AppendASCII("SidebarItemsFaviconCache");
+  CHECK(base::CreateDirectory(cache));
+  // The MD5 of "abc" and of "" (RFC 1321), and of "item-2".
+  CHECK(base::WriteFile(cache.AppendASCII("900150983cd24fb0d6963f7d28e17f72"),"first picture"));
+  CHECK(base::WriteFile(cache.AppendASCII("d41d8cd98f00b204e9800998ecf8427e"),"nobody's"));
+  CHECK(base::WriteFile(root.AppendASCII("elsewhere"),"outside"));
+  CHECK(base::CreateSymbolicLink(root.AppendASCII("elsewhere"),cache.AppendASCII("f96b697d7cb7938d525a2f31aaf161d0")));  // md5("message digest")
+  CHECK(base::WriteFile(cache.AppendASCII("c3fcd3d76192e4007dfb496cca67e13b"),std::string(300*1024,'x')));                 // md5("abcdefghijklmnopqrstuvwxyz")
+  const auto icons=crescent::ReadSourcePageIcons(root,"Arc","Default",{{"abc","https://one.example/"},{"","https://two.example/"},
+      {"message digest","https://three.example/"},{"abcdefghijklmnopqrstuvwxyz","https://four.example/"},{"missing","https://five.example/"},{"abc","https://six.example/"}});
+  check(icons.pictures.size()==1 && icons.pictures.begin()->second=="first picture","one picture, read once, for two pages");
+  check(icons.picture_of.size()==2 && icons.picture_of.contains("https://one.example/") && icons.picture_of.contains("https://six.example/"),
+        "only the items with a picture: not a linked file, one too large or an item with no id");
+  check(icons.database.empty(),"no Favicons file here");
+  check(crescent::ReadSourcePageIcons(root,"Chrome","Default",{{"abc","https://one.example/"}}).pictures.empty(),"only Arc keeps such pictures");
+  const auto site=[](const char* url) { return crescent::SiteIconAddress(GURL(url)); };
+  check(site("https://www.example.com/a/b?c#d")=="https://www.example.com/favicon.ico","a public site");
+  for(const char* refused:{"http://www.example.com/","https://user:secret@www.example.com/","https://www.example.com:8443/","https://192.168.1.4/","https://[::1]/","https://router/",
+                           "https://nas.local/","https://box.home.arpa/","https://hub.tail1234.ts.net/","file:///etc/hosts","chrome://settings/",""})
+    check(site(refused).empty(),refused);
+  check(crescent::PictureIconAddress(GURL("https://docs.example.com/d/1"),"0123456789abcdef0123")=="https://docs.example.com/favicon.ico#0123456789abcdef","a picture's address");
+  if(pass) std::cout<<"IMPORT_PAGE_ICONS_PASS\n";
+  return pass;
+}
 // An imported split view is one row, in the folder it came from (owner decision 2026-12-12): not a group of pages in the Imported pages list
 // while its folder waits to be opened, and one row (every page, whatever the layout) where it does show there.
 bool CheckSplitRows() {
@@ -878,22 +910,27 @@ bool CheckSplitRows() {
     for(const auto& row:page.rows) out.insert(*(*native.FindList("nodes"))[row.node_index].GetDict().FindString("id"));
     return out;
   };
-  const auto listed=ids(crescent::BuildImportedCatalogPage(native,space,{},0));
+  const auto listed=ids(crescent::BuildImportedCatalogPage(native,space,0));
   // The pinned split view in the native folder waits there with its pages; it is not listed beside the folder.
   check(!listed.contains(id(3)) && !listed.contains(id(4)) && !listed.contains(id(5)),"a pinned split in a native folder is not listed");
-  // A Today split view is listed as one row: its pages are in the row, not rows of their own (so no page of one list page shows alone on the next).
-  check(listed.contains(id(6)) && !listed.contains(id(7)) && !listed.contains(id(8)),"a Today split view is one listed row");
-  check(listed.contains(id(9)) && !listed.contains(id(10)) && !listed.contains(id(13)),"a split of four pages is one listed row");
+  // What was open in the source is never a row of that list: it becomes tabs of Today (below), so a Space has no second place for pages.
+  check(!listed.contains(id(6)) && !listed.contains(id(7)) && !listed.contains(id(9)) && !listed.contains(id(13)) && !listed.contains(id(15)),"no page of Today is listed");
   {
-    // A page that follows a split row (a page of a split of more than two that stays a pin) is listed level with it, and the pages in the row are not.
-    const auto catalog=crescent::BuildImportedCatalogPage(native,space,{},0);
-    for(const auto& row:catalog.rows) {
-      const auto& n=(*native.FindList("nodes"))[row.node_index].GetDict();
-      if(*n.FindString("id")==id(6) || *n.FindString("id")==id(9)) check(row.depth==0,"a split row is at the top");
-    }
+    const auto tabs=crescent::PendingImportedToday(library,{});
+    std::vector<std::string> made;
+    for(const auto& tab:tabs) {made.push_back(tab.id);check(tab.today && !tab.favorite && tab.folder_id.empty() && tab.space_id==space && !tab.url.empty(),"a Today tab");}
+    check(made==std::vector<std::string>({id(7),id(8),id(10),id(11),id(12),id(15),id(22),id(23),id(26),id(42),id(43),id(45),id(47)}),"every page that opens, in the source's order");
+    check(crescent::PendingImportedToday(library,{id(7)}).size()==tabs.size()-1,"one that is a tab already is not made again");
+    check(crescent::ImportedTodayWaiting(library,space) && !crescent::ImportedTodayWaiting(library,id(99)),"they wait for their Space");
+    auto made_now=library.Clone();
+    crescent::MarkImportedMaterialized(made_now,std::set<std::string>(made.begin(),made.end()));
+    check(!crescent::ImportedTodayWaiting(made_now,space) && crescent::PendingImportedToday(made_now,{}).empty(),"made once: closing the tab does not bring it back");
+    const auto splits=crescent::ImportedTodaySplits(library);
+    check(splits.contains(id(6)) && splits.contains(id(9)) && splits.contains(id(20)) && splits.contains(id(40)) && !splits.contains(id(3)) && !splits.contains(id(14)) && !splits.contains(id(24)),
+          "the Today split views, not the pinned one or one with a single page");
   }
   // The same split view when its folder is not native: it is not hidden.
-  const auto unopened=ids(crescent::BuildImportedCatalogPage(library,space,{},0));
+  const auto unopened=ids(crescent::BuildImportedCatalogPage(library,space,0));
   check(unopened.contains(id(2)),"the folder is listed while it is not native");
   // What the row shows and opens: every page, with its layout.
   const auto pair=crescent::ImportedSplitPagesOf(library,id(3));
@@ -918,11 +955,10 @@ bool CheckSplitRows() {
     // The list: the iPhone files are not rows, the split of two good pages is one row, an all-filtered split shows nothing.
     std::set<std::string> shown;
     {
-      const auto page=crescent::BuildImportedCatalogPage(library,space,{},0);
+      const auto page=crescent::BuildImportedCatalogPage(library,space,0);
       for(const auto& row:page.rows) shown.insert(*(*library.FindList("nodes"))[row.node_index].GetDict().FindString("id"));
     }
-    check(shown.contains(id(20)) && !shown.contains(id(21)) && !shown.contains(id(22)) && !shown.contains(id(25)) && shown.contains(id(26)) &&
-          !shown.contains(id(27)) && !shown.contains(id(28)) && !shown.contains(id(29)),"the list hides the iPhone files and a split left empty");
+    check(!shown.contains(id(20)) && !shown.contains(id(21)) && !shown.contains(id(25)) && !shown.contains(id(28)),"the list hides the iPhone files and what is Today's");
   }
   if(pass) std::cout<<"IMPORT_SPLIT_ROWS_PASS\n";
   return pass;
@@ -984,7 +1020,7 @@ bool CheckSplitFirstTwo() {
     auto native=library.Clone();
     crescent::MarkImportedMaterialized(native,{id(10)});
     std::set<std::string> listed;
-    for(const auto& row:crescent::BuildImportedCatalogPage(native,s1,{},0).rows)
+    for(const auto& row:crescent::BuildImportedCatalogPage(native,s1,0).rows)
       listed.insert(*(*native.FindList("nodes"))[row.node_index].GetDict().FindString("id"));
     check(!listed.contains(id(14)) && !listed.contains(id(15)) && !listed.contains(id(17)),"the three-page split waits in its native folder, with its pin");
     check(listed.contains(id(18)) && !listed.contains(id(19)) && !listed.contains(id(20)),"the pair with a closed page is one row");
@@ -994,7 +1030,7 @@ bool CheckSplitFirstTwo() {
     // Not in a native folder (a Space never opened): the split row, then its third page level with it.
     auto top=library.Clone();
     for(auto& value:*top.FindList("nodes")) if(*value.GetDict().FindString("id")==id(14)) value.GetDict().Set("parent_id","");
-    const auto page=crescent::BuildImportedCatalogPage(top,s1,{},0);
+    const auto page=crescent::BuildImportedCatalogPage(top,s1,0);
     std::vector<std::string> order;
     for(const auto& row:page.rows) {
       const auto& n=(*top.FindList("nodes"))[row.node_index].GetDict();
@@ -1024,7 +1060,10 @@ bool CheckSplitFirstTwo() {
     check(!crescent::ImportedPinsStillWanted(library,only_s1,{}).contains(id(40)) && crescent::ImportedPinsStillWanted(library,only_s1,{}).contains(id(12)),"a Space the registry no longer holds wants nothing");
     check(crescent::ImportedPinsWaiting(library) && crescent::ImportedPinsWaiting(moved),"pins still wait");
     crescent::MarkImportedMaterialized(moved,{id(15),id(16),id(17),id(19),id(40)});
-    check(!crescent::ImportedPinsWaiting(moved) && crescent::ImportedPinsStillWanted(moved,registry,{}).empty(),"nothing waits once every pin is made");
+    check(!crescent::ImportedPinsWaiting(moved),"no pin waits once every pin is made");
+    // What is left is what was open in the source: tabs of Today, wanted by the same rule.
+    const auto open=crescent::ImportedPinsStillWanted(moved,registry,{id(33)});
+    check(open.size()==4 && open.contains(id(31)) && open.contains(id(32)) && open.contains(id(35)) && open.contains(id(36)) && open.at(id(31))==s1,"the Today tabs not made yet");
   }
   // Delete Space with Move: the pins and folders made native retire; the Today split view follows the Space, whole, with its parents.
   {
@@ -1315,13 +1354,14 @@ bool CheckImportReview() {
     check(!removed(31) && space_of(31)==s2 && !removed(82) && space_of(82)==s2,"an inert page and another unopened page too");
     check(removed(10) && removed(21) && removed(22) && removed(30) && removed(20) && removed(60) && removed(61) && removed(62),"the pins made, the folders and the bookmarks are retired");
     check(!removed(50) && space_of(50)==s2,"another Space's page is untouched");
-    const auto listed=crescent::BuildImportedCatalogPage(draft,s2,{},0);
-    bool news_listed=false,inert_listed=false;
+    const auto listed=crescent::BuildImportedCatalogPage(draft,s2,0);
+    bool news_waits=false,inert_listed=false;
+    for(const auto& tab:crescent::PendingImportedToday(draft,{})) news_waits|=tab.title=="News" && tab.space_id==s2;
     for(const auto& row:listed.rows) {
       const auto title=*(*draft.FindList("nodes"))[row.node_index].GetDict().FindString("title");
-      news_listed|=title=="News";inert_listed|=title=="Settings";
+      inert_listed|=title=="Settings";
     }
-    check(news_listed && inert_listed,"the destination's Imported Pages lists them");
+    check(news_waits && inert_listed,"the destination gets them: a tab of its Today, and the inert page in its list");
     check(!crescent::RetireExportedSpaceNodes(draft,s1,s2,organization.registry),"asked again, nothing changes");
     // A re-import with the same source identity keeps the Space they are in now.
     size_t added=0;
@@ -2126,7 +2166,7 @@ int main(int argc,char** argv) {
       for(const auto& space:*library.FindList("spaces")) {
         const auto& sid=*space.GetDict().FindString("id");
         base::ListValue rows;
-        const auto page=crescent::BuildImportedCatalogPage(native,sid,{},0);
+        const auto page=crescent::BuildImportedCatalogPage(native,sid,0);
         for(const auto& row:page.rows) {
           base::DictValue r;
           r.Set("id",*(*native.FindList("nodes"))[row.node_index].GetDict().FindString("id"));
@@ -2341,7 +2381,7 @@ int main(int argc,char** argv) {
     std::set<std::string> seen;
     size_t projected=0;
     for(size_t page=0;page<13;++page) {
-      const auto output=crescent::BuildImportedCatalogPage(catalog,space,{},page);
+      const auto output=crescent::BuildImportedCatalogPage(catalog,space,page);
       pass &= check(output.page==page && output.total==604 && output.rows.size()<=50,"Wrong catalog page bounds");
       for(const auto& row:output.rows) {
         ++projected;
@@ -2350,20 +2390,19 @@ int main(int argc,char** argv) {
       if(page==0) pass &= check(output.rows.size()>1 && output.rows[1].depth==1,"Catalog flattened folder depth");
     }
     pass &= check(projected==604 && seen.size()==604,"Catalog hid items beyond 500");
-    const auto last=crescent::BuildImportedCatalogPage(catalog,space,{},std::numeric_limits<size_t>::max());
+    const auto last=crescent::BuildImportedCatalogPage(catalog,space,std::numeric_limits<size_t>::max());
     pass &= check(last.page==12 && last.rows.size()==4,"Out-of-range page did not clamp to last items");
     auto* list=catalog.FindList("nodes");
     (*list)[0].GetDict().Set("collapsed",true);
     (*list)[2].GetDict().Set("removed",true);
     (*list)[3].GetDict().Set("category","today");
     (*list)[4].GetDict().Set("category","bookmark");
-    const auto live_id=*(*list)[3].GetDict().FindString("id");
-    const auto filtered=crescent::BuildImportedCatalogPage(catalog,space,{live_id},12);
-    pass &= check(filtered.total==600 && filtered.page==11 && filtered.rows.size()==50,"Collapse/live Today/bookmark/removal filtering broke pagination");
-    const auto other=crescent::BuildImportedCatalogPage(catalog,"another-space",{},100);
+    const auto filtered=crescent::BuildImportedCatalogPage(catalog,space,12);
+    pass &= check(filtered.total==600 && filtered.page==11 && filtered.rows.size()==50,"Collapse/Today/bookmark/removal filtering broke pagination");
+    const auto other=crescent::BuildImportedCatalogPage(catalog,"another-space",100);
     pass &= check(other.rows.empty() && other.total==0 && other.page==0,"Catalog crossed Spaces");
     (*list)[0].GetDict().Set("parent_id",folder_id);
-    pass &= check(crescent::BuildImportedCatalogPage(catalog,space,{},0).rows.empty(),"Catalog accepted a cyclic graph");
+    pass &= check(crescent::BuildImportedCatalogPage(catalog,space,0).rows.empty(),"Catalog accepted a cyclic graph");
   }
   // Use the actual Chromium serializer/replayer, and ensure only the intended
   // organization fields cross the source-session boundary.
@@ -2445,6 +2484,7 @@ int main(int argc,char** argv) {
   pass &= CheckSplitRows();
   pass &= CheckSplitFirstTwo();
   pass &= CheckLoginImport();
+  pass &= CheckSourcePageIcons();
   auto truncated=snss.substr(0,snss.size()-1);
   pass &= check(crescent::DecodeChromiumSession(truncated).FindString("error")!=nullptr,"Truncated session accepted as complete");
   // A restored extension must be disabled before initial registration, but

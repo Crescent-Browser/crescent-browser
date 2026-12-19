@@ -79,6 +79,9 @@ class DesktopReplica {
   //   `repairKit` -> {ok, needed, kit?:{code,file}}: a move home needs an active Recovery Kit, and a vault without one (the plan may have ended) gets it here, from
   //   the member the accounts service booked: the checkpoint first, then the Kit's record. Safe to repeat: the same Kit is shown until `confirmRepairKit`.
   //   `confirmRepairKit` -> {ok}: the person saved the Kit.
+  // `setup {local, profile, name}` -> {ok}: the founder's vault gets its Recovery Kit and the Profile is linked. The Kit does not stop it: its code stays sealed here
+  //   (status `hostedKitWaiting`) until the person asks for it, `recoveryKit` -> {ok, kit:{code,file}}, and says they saved it, `confirmKit`. They may never do either.
+  // `approve {device, publicKey}` -> {ok, record, membership}: lets another computer of the account in. Any computer of the vault may.
   Json Hosted(const std::string& action, const Json& arguments);
   // For a computer that follows the Hub, after the whole Hub moved (README, "Moving the whole Hub to Crescent Cloud and back"): `receipts` are the vault's, oldest first,
   // and `membership` the chain under them, both arrays; an empty `membership` stands for the chain this computer knows. `realm` names the hosted service, used when the vault went there; `host` and `port` are where the computer that took it was found on the
@@ -208,6 +211,8 @@ class DesktopReplica {
   Json HostedRepairKit();
   Json HostedSweep();
   Json HostedApprove(const Json& request);
+  Json LetIn(const std::string& device, const Bytes& key);
+  bool KitWaiting() const;
   Json MembershipRefused(const Json& answer);
   std::string stopped_;  // what the service refused the outbox with, for Status
   Json HostedAddProfile(const Json& profile);

@@ -147,9 +147,11 @@ test('the native hosted replica sets up a vault, takes a second computer and kee
   const bound = { vault: grant.vault, hubPublicKey: grant.hubPublicKey };
   ok(await hosted('founder', 'bind', bound), 'bind');
   const profile = { local: 'Default', profile: 'profile1', name: 'Default' };
-  const pending = ok(await hosted('founder', 'setup', profile), 'setup');
+  ok(await hosted('founder', 'setup', profile), 'setup');
+  const pending = ok(await hosted('founder', 'recoveryKit'), 'the Recovery Kit, when it is asked for');
   assert.match(pending.kit.code, /\S/);
-  assert.equal(ok(await hosted('founder', 'setup', profile), 'setup again').kit.code, pending.kit.code);
+  ok(await hosted('founder', 'setup', profile), 'setup again');
+  assert.equal(ok(await hosted('founder', 'recoveryKit'), 'the same Kit').kit.code, pending.kit.code);
   ok(await hosted('founder', 'confirmKit', profile), 'confirmKit');
   assert.equal((await status('founder')).hostedRecoverySaved, true);
 

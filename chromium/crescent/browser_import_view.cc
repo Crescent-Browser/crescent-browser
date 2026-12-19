@@ -62,7 +62,11 @@
 #include "ui/gfx/codec/png_codec.h"
 #include "crescent/workspace_prefs.h"
 #include "crescent/crescent_export.h"
+#include "crescent/import_icon_policy.h"
+#include "crescent/site_icon_fetch.h"
+#include "content/public/browser/storage_partition.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/callback_list.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
@@ -120,6 +124,7 @@
 #include <map>
 #include <set>
 #include <tuple>
+#include <utility>
 #include <string_view>
 
 namespace crescent {
@@ -1659,26 +1664,34 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
   void AddPageIconsAndPasswords(base::WeakPtr<Profile> profile,base::OnceClosure done) {
     AddPageIcons(profile,base::BindOnce(&ImportView::AddPasswords,weak_.GetWeakPtr(),profile,std::move(done)));
   }
-  // The source's page icons, so pins show their site's icon before they are
-  // opened: the source Profile's Favicons file is read without parsing and
-  // decoded in the sandboxed parser; the Profile stores the results. Best
-  // effort: any failure just leaves those pages without an icon.
+  // Page icons, so a tab shows its site's icon before it is ever opened. From the source first: the picture Arc keeps for the item itself, then the source Profile's Favicons
+  // database (the page's own icon, else one of the same site); then a picture of another imported page of the same site; and for the pages of the sidebar that still have none,
+  // the site's own /favicon.ico (site_icon_fetch.h). Files are read without parsing and decoded in the sandboxed parser; the Profile stores the results. Best effort: a step that
+  // fails leaves its pages to the next one.
   void AddPageIcons(base::WeakPtr<Profile> profile,base::OnceClosure done) {
     // Icons only for what comes: pages left out of the import aren't stored.
     const auto& library=applied_;
     const auto* key=library.FindString("source_profile");
     if(!profile || !key || source_root_.empty()) {std::move(done).Run();return;}
     Step(6,u"Adding page icons");
-    std::vector<std::string> urls;
+    icons_wanted_.clear();icons_in_sidebar_.clear();icons_found_.clear();
+    std::vector<std::pair<std::string,std::string>> pages;
     if(const auto* nodes=library.FindList("nodes")) for(const auto& value:*nodes) {
       const auto& node=value.GetDict();
       const auto* kind=node.FindString("kind");const auto* url=node.FindString("url");
-      if(kind && url && *kind=="tab") urls.push_back(*url);
+      if(!kind || !url || *kind!="tab") continue;
+      const GURL page(*url);
+      if(!page.is_valid() || !page.SchemeIsHTTPOrHTTPS()) continue;
+      icons_wanted_.insert(page.spec());
+      const auto* category=node.FindString("category");const auto* item=node.FindString("source_key");
+      if(category && *category!="bookmark") icons_in_sidebar_.insert(page.spec());
+      if(item) pages.emplace_back(*item,page.spec());
     }
     icons_done_=std::move(done);
+    if(icons_wanted_.empty()) {IconsFinished();return;}
     base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE,{base::MayBlock(),base::TaskPriority::USER_VISIBLE},
-        base::BindOnce(&ReadSourceFavicons,source_root_,source_browser_,*key),
-        base::BindOnce(&ImportView::IconsRead,weak_.GetWeakPtr(),profile,std::move(urls)));
+        base::BindOnce(&ReadSourcePageIcons,source_root_,source_browser_,*key,std::move(pages)),
+        base::BindOnce(&ImportView::IconsRead,weak_.GetWeakPtr(),profile));
   }
   // One sandboxed parser for a Profile's page icons and then its passwords.
   mojom::BrowserImportParser* ProfileParser() {
@@ -1687,20 +1700,88 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
           content::ServiceProcessHost::Options().WithDisplayName("Crescent import parser").Pass());
     return profile_parser_.get();
   }
-  void IconsRead(base::WeakPtr<Profile> profile,std::vector<std::string> urls,std::string bytes) {
-    if(!profile || bytes.empty() || urls.empty()) {IconsFinished(true);return;}
+  // One step of the decoding that stopped (the parser went, or ran out of time): what was found so far is kept, the parser is not used again, and `next` goes on.
+  void WatchIconParser(base::TimeDelta time,base::OnceClosure next) {
+    auto [gone,late]=base::SplitOnceCallback(base::BindOnce([](base::WeakPtr<ImportView> self,base::OnceClosure next) {
+      if(!self) return;
+      self->icon_timeout_.Stop();self->profile_parser_.reset();  // (its answer, if it was still to come, goes with it)
+      std::move(next).Run();
+    },weak_.GetWeakPtr(),std::move(next)));
+    profile_parser_.set_disconnect_handler(std::move(gone));
+    icon_timeout_.Start(FROM_HERE,time,std::move(late));
+  }
+  void IconFound(const std::string& page,const std::string& icon,const SkBitmap& bitmap) {
+    if(bitmap.isNull() || !GURL(icon).is_valid() || !icons_wanted_.erase(page)) return;
+    icons_found_.push_back(mojom::ImportedFavicon::New(page,icon,bitmap));
+  }
+  void IconsRead(base::WeakPtr<Profile> profile,SourcePageIcons icons) {
+    if(!profile) {IconsFinished();return;}
+    icon_database_=std::move(icons.database);
+    if(icons.pictures.empty()) {DecodeIconDatabase(profile);return;}
+    std::vector<mojom::PageIconImagePtr> images;
+    for(const auto& [id,bytes]:icons.pictures) {
+      const auto span=base::as_byte_span(bytes);
+      images.push_back(mojom::PageIconImage::New(id,std::vector<uint8_t>(span.begin(),span.end())));
+    }
     auto* parser=ProfileParser();
-    // A parser that stopped or ran out of time is not used again.
-    profile_parser_.set_disconnect_handler(base::BindOnce(&ImportView::IconsFinished,weak_.GetWeakPtr(),false));
-    icon_timeout_.Start(FROM_HERE,base::Seconds(30)+base::Seconds(static_cast<int64_t>(bytes.size()/(4*1024*1024))),
-        base::BindOnce(&ImportView::IconsFinished,weak_.GetWeakPtr(),false));
-    mojo_base::BigBuffer buffer(base::as_byte_span(bytes));
-    bytes.clear();bytes.shrink_to_fit();
-    parser->DecodeFavicons(std::move(buffer),urls,base::BindOnce(&ImportView::IconsDecoded,weak_.GetWeakPtr(),profile));
+    WatchIconParser(base::Seconds(30),base::BindOnce(&ImportView::DecodeIconDatabase,weak_.GetWeakPtr(),profile));
+    parser->DecodePageIconImages(std::move(images),base::BindOnce(&ImportView::PicturesDecoded,weak_.GetWeakPtr(),profile,std::move(icons.picture_of)));
+  }
+  void PicturesDecoded(base::WeakPtr<Profile> profile,const std::map<std::string,std::string>& picture_of,std::vector<mojom::PageIconBitmapPtr> decoded) {
+    icon_timeout_.Stop();
+    std::map<std::string,SkBitmap> pictures;
+    for(auto& picture:decoded) pictures.emplace(std::move(picture->id),std::move(picture->bitmap));
+    for(const auto& [page,id]:picture_of)
+      if(const auto picture=pictures.find(id);picture!=pictures.end()) IconFound(page,PictureIconAddress(GURL(page),id),picture->second);
+    DecodeIconDatabase(profile);
+  }
+  void DecodeIconDatabase(base::WeakPtr<Profile> profile) {
+    std::string database=std::exchange(icon_database_,{});
+    if(!profile) {IconsFinished();return;}
+    if(database.empty() || icons_wanted_.empty()) {FetchSiteIcons(profile);return;}
+    auto* parser=ProfileParser();
+    WatchIconParser(base::Seconds(30)+base::Seconds(static_cast<int64_t>(database.size()/(4*1024*1024))),
+        base::BindOnce(&ImportView::FetchSiteIcons,weak_.GetWeakPtr(),profile));
+    mojo_base::BigBuffer buffer(base::as_byte_span(database));
+    database.clear();database.shrink_to_fit();
+    parser->DecodeFavicons(std::move(buffer),std::vector<std::string>(icons_wanted_.begin(),icons_wanted_.end()),
+        base::BindOnce(&ImportView::DatabaseDecoded,weak_.GetWeakPtr(),profile));
+  }
+  void DatabaseDecoded(base::WeakPtr<Profile> profile,std::vector<mojom::ImportedFaviconPtr> icons) {
+    icon_timeout_.Stop();
+    for(const auto& icon:icons) if(icon) IconFound(icon->page_url,icon->icon_url,icon->bitmap);
+    FetchSiteIcons(profile);
+  }
+  // The pages of the sidebar that still have no icon: another page of the same site lends its own, then the site is asked.
+  void FetchSiteIcons(base::WeakPtr<Profile> profile) {
+    if(!profile) {IconsFinished();return;}
+    if(profile_parser_.is_bound())  // (the passwords use it next; one that went meanwhile is started again)
+      profile_parser_.set_disconnect_handler(base::BindOnce([](base::WeakPtr<ImportView> self) {if(self) self->profile_parser_.reset();},weak_.GetWeakPtr()));
+    std::map<std::string,size_t> by_host;
+    for(size_t i=0;i<icons_found_.size();++i) by_host.emplace(std::string(GURL(icons_found_[i]->page_url).host()),i);
+    for(const auto& page:std::set<std::string>(icons_wanted_))
+      if(const auto same=by_host.find(std::string(GURL(page).host()));same!=by_host.end())
+        IconFound(page,std::string(icons_found_[same->second]->icon_url),SkBitmap(icons_found_[same->second]->bitmap));
+    std::map<std::string,std::vector<std::string>> pages_of;  // by the address their icon is asked from
+    std::set<std::string> addresses;
+    for(const auto& page:icons_wanted_) {
+      if(!icons_in_sidebar_.contains(page)) continue;
+      if(auto address=SiteIconAddress(GURL(page));!address.empty()) {pages_of[address].push_back(page);addresses.insert(address);}
+    }
+    if(addresses.empty()) {IconsDecoded(profile,std::move(icons_found_));return;}
+    site_icons_=std::make_unique<SiteIconFetch>(
+        profile->GetDefaultStoragePartition()->GetURLLoaderFactoryForBrowserProcess(),addresses,
+        base::BindOnce([](base::WeakPtr<ImportView> self,base::WeakPtr<Profile> profile,std::map<std::string,std::vector<std::string>> pages_of,
+                          std::map<std::string,SkBitmap> icons) {
+          if(!self) return;
+          for(const auto& [address,bitmap]:icons) for(const auto& page:pages_of[address]) self->IconFound(page,address,bitmap);
+          self->IconsDecoded(profile,std::move(self->icons_found_));
+        },weak_.GetWeakPtr(),profile,std::move(pages_of)));
+    site_icons_->Start();
   }
   void IconsDecoded(base::WeakPtr<Profile> profile,std::vector<mojom::ImportedFaviconPtr> icons) {
     auto* service=profile?FaviconServiceFactory::GetForProfile(profile.get(),ServiceAccessType::EXPLICIT_ACCESS):nullptr;
-    if(!service) {IconsFinished(true);return;}
+    if(!service) {IconsFinished();return;}
     if(ReadInPlaceState(profile->GetPrefs()).phase==import_default::Phase::kNone) {StoreIcons(profile,std::move(icons),{});return;}  // not an import into Default: stored as it always was
     // An import into Default stores an icon only for a page that has none: the previous value is then none, so Undo can tell what is the import's (the page's icon, if it is still the one written) from what
     // came later (a refresh, a visit), and never takes away an icon the Profile had before.
@@ -1764,11 +1845,10 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
         RefreshSpaces(browser,false);
       }
     }
-    IconsFinished(true);
+    IconsFinished();
   }
-  void IconsFinished(bool parser_usable) {
+  void IconsFinished() {
     icon_timeout_.Stop();
-    if(!parser_usable) profile_parser_.reset();
     if(icons_done_) std::move(icons_done_).Run();
   }
   // Saved passwords, only when the person ticked the box. The source's Login
@@ -1932,6 +2012,11 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
   mojo::Remote<mojom::BrowserImportParser> profile_parser_;
   base::OneShotTimer icon_timeout_;
   base::OnceClosure icons_done_;
+  // Addresses of the pages that still have no icon; those of them that show in the sidebar (bookmarks do not); and the icons found so far.
+  std::set<std::string> icons_wanted_,icons_in_sidebar_;
+  std::vector<mojom::ImportedFaviconPtr> icons_found_;
+  std::string icon_database_;
+  std::unique_ptr<SiteIconFetch> site_icons_;
   // The decoded icons of an import into Default while each page is asked whether it has an icon already.
   std::vector<mojom::ImportedFaviconPtr> checking_icons_;
   std::set<std::string> icons_taken_;

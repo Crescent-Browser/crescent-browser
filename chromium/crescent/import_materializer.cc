@@ -40,6 +40,7 @@
 #include "crescent/folder_registry.h"
 #include "crescent/imported_state.h"
 #include "crescent/profile_handoff.h"
+#include "crescent/split_row_policy.h"
 #include "crescent/page_icon.h"
 #include "crescent/workspace_commands.h"
 #include "ui/base/page_transition_types.h"
@@ -125,12 +126,39 @@ std::set<std::string> JoinPinnedSplits(BrowserWindowInterface* window, const bas
   return joined;
 }
 
+// The source's Today split views: the first two pages that open, once both are tabs here that are in no split view, joined natively with the source's layout (Chromium makes only
+// two-pane split views; the other pages of a larger one stay tabs beside it, crescent/split_row_policy.h). Returns the splits made.
+std::set<std::string> JoinTodaySplits(BrowserWindowInterface* window, const base::DictValue& library, const std::set<std::string>& created) {
+  std::set<std::string> joined;
+  auto* model = window->GetTabStripModel();
+  for (const auto& [id, pages] : ImportedTodaySplits(library)) {
+    const SplitOpenPlan plan = PlanSplitOpen(pages.openable, /*max_panes=*/2);
+    if (plan.split.size() != 2) continue;
+    std::vector<int> indices;
+    for (const size_t page : plan.split) {
+      if (!created.contains(pages.tabs[page])) continue;  // (only with the tabs made now: a page the person has had a while is where they left it)
+      for (auto* tab : *model)
+        if (!tab->IsPinned() && !tab->IsSplit() && TabArchiveIdentity(tab->GetContents()) == pages.tabs[page]) {
+          indices.push_back(model->GetIndexOfTab(tab));
+          break;
+        }
+    }
+    if (indices.size() != 2) continue;
+    model->AddToNewSplit(indices,
+                         split_tabs::SplitTabVisualData(pages.stacked ? split_tabs::SplitTabLayout::kStacked : split_tabs::SplitTabLayout::kSideBySide, pages.ratio),
+                         split_tabs::SplitTabCreatedSource::kToolbarButton);
+    joined.insert(id);
+  }
+  return joined;
+}
+
 void Finish(Window window, base::FilePath session, std::set<std::string> created) {
   Running().erase(session);
   if (!window) return;
   auto* prefs = window->GetProfile()->GetPrefs();
   auto library = prefs->GetDict(kImportedLibraryPref).Clone();
   created.merge(JoinPinnedSplits(window.get(), library));
+  created.merge(JoinTodaySplits(window.get(), library, created));
   const bool marked = MarkImportedMaterialized(library, created);
   if (marked) prefs->SetDict(kImportedLibraryPref, std::move(library));
   RefreshSpaces(window.get(), false);
@@ -169,12 +197,14 @@ void CreateBatch(Window window, base::FilePath session, std::vector<ImportedPin>
         {kPinEmojiKey, pin.emoji},
         {kStashedKey, "1"},
         {kFavoriteKey, pin.favorite ? "1" : "0"}};
+    // A tab of Today has no saved page to go back to, no folder and no emoji; like every restored tab it stays unloaded until it is opened.
+    const std::map<std::string, std::string> today_stash = {{kArchiveTabIdentityKey, pin.id}, {kSpaceIDKey, pin.space_id}, {kPinNameKey, pin.custom_name}};
     const sessions::SerializedNavigationEntry navigation = PinNavigation(profile, pin);
     auto* contents = chrome::AddRestoredTab(window.get(), base::span_from_ref(navigation),
-                           window->GetTabStripModel()->IndexOfFirstNonPinnedTab(),
+                           pin.today ? window->GetTabStripModel()->count() : window->GetTabStripModel()->IndexOfFirstNonPinnedTab(),
                            /*selected_navigation=*/0, std::string(), std::nullopt,
-                           /*select=*/false, /*pin=*/true, base::TimeTicks(), base::Time(),
-                           nullptr, sessions::SerializedUserAgentOverride(), stash,
+                           /*select=*/false, /*pin=*/!pin.today, base::TimeTicks(), base::Time(),
+                           nullptr, sessions::SerializedUserAgentOverride(), pin.today ? today_stash : stash,
                            /*from_session_restore=*/true, std::nullopt);
     // The page's icon (imported from the source browser) without loading it.
     FetchStoredIcon(contents, GURL(pin.url));
@@ -245,7 +275,9 @@ void MaterializeImportedPins(BrowserWindowInterface* browser) {
   const base::TimeTicks setup_start = base::TimeTicks::Now();
   // Most pref notifications arrive after every pin exists; return before building anything then. (It validates the library
   // itself, so the library is validated once here.)
-  if (!ImportedPinsWaiting(library)) return;
+  const std::string active = ActiveSpace(browser);
+  const bool today_waits = !active.empty() && ImportedTodayWaiting(library, active);
+  if (!today_waits && !ImportedPinsWaiting(library)) return;
 
   auto organization = BuildImportedOrganization(library);
   // Only reference folders that exist in this Profile's sidebar.
@@ -258,7 +290,6 @@ void MaterializeImportedPins(BrowserWindowInterface* browser) {
   // Create Favorites and the pins of the Space on screen; another Space's
   // pins are created the first time it is opened (SwitchSpace calls this
   // again). Keeps a large library quick to open.
-  const std::string active = ActiveSpace(browser);
   if (!active.empty())
     std::erase_if(pins, [&](const ImportedPin& pin) { return !pin.favorite && pin.space_id != active; });
   // Pins inside a collapsed folder (imported folders start collapsed) are
@@ -274,6 +305,10 @@ void MaterializeImportedPins(BrowserWindowInterface* browser) {
     return false;
   };
   std::erase_if(pins, [&](const ImportedPin& pin) { return hidden_by_folder(pin.folder_id); });
+  // The Space's Today tabs, after its pins: what was open in the source browser goes on where it was.
+  if (today_waits)
+    for (ImportedPin& tab : PendingImportedToday(library, live))
+      if (tab.space_id == active) pins.push_back(std::move(tab));
 
   // Imported folders that exist natively, and pins that are already live,
   // count as materialized too, so the imported list does not repeat them.

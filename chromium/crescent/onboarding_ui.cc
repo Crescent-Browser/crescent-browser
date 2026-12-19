@@ -124,12 +124,6 @@
 #include "url/url_constants.h"
 
 namespace crescent {
-#if BUILDFLAG(IS_MAC)
-std::string_view OnboardingLoginItemState();
-std::string_view SetOnboardingLoginItem(bool enabled);
-bool OpenOnboardingLoginItemSettings();
-#endif
-
 namespace {
 
 // --- Resources ---------------------------------------------------------------
@@ -387,8 +381,6 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     add("localNetworkStatus", &WelcomeHandler::LocalNetworkStatusMessage);
     add("openLocalNetworkSettings", &WelcomeHandler::OpenLocalNetworkSettingsMessage);
     add("defaultBrowserReturned", &WelcomeHandler::DefaultBrowserReturned);
-    add("setOpenAtLogin", &WelcomeHandler::SetOpenAtLogin);
-    add("openLoginSettings", &WelcomeHandler::OpenLoginSettings);
     add("finish", &WelcomeHandler::Finish);
   }
   void OnJavascriptAllowed() override {
@@ -486,11 +478,6 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     if (const std::string problem = account->HostedProblem(); !problem.empty())
       result.Set("hostedProblem", std::string(cloud::HostedProblemText(problem)));
     result.Set("hostedAvailable", account->MayChooseHostedSync());
-    if (account->UsesHostedSync()) {
-      result.Set("recoveryKitAvailable", !account->HostedKit().empty());
-      result.Set("recoveryKitSaved", account->HostedKitSaved());
-      result.Set("hostedRequestCode", account->HostedRequestCode());
-    }
     result.Set("canRelease", account->CanReleasePendingHost());
     result.Set("canReleaseStart", account->CanReleasePendingHost(/*starting_ok=*/true));
     const auto account_view = account->View();
@@ -527,6 +514,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       result.Set("macSync", crescent::mac_sync::MacSync::Get()->WelcomeFacts());
       result.Set("routeAvailable", !replica.hosted && !replica.vault.empty() && replica.phase != "pairing" &&
                                       replica.phase != "paused" && replica.phase != "revoked");
+      // What the Hub's window shows beside Allow, while it asks about this Mac.
+      if (!replica.hosted && replica.phase == "pairing" && !replica.check_number.empty()) result.Set("checkNumber", replica.check_number);
       result.Set("routeVerified", replica.route_verified);
       result.Set("routeError", replica.route_error);
       result.Set("routeBusy", replica.busy);
@@ -812,19 +801,14 @@ class WelcomeHandler : public content::WebUIMessageHandler {
 #endif
 
   // "Download Recovery Kit" on the Recovery Kit step: the kit goes into the download folder with no panel (phone_sync::DownloadRecoveryKitFile). It confirms nothing: only Continue does, with
-  // 'confirmKit'. `read_kit` is empty for this Mac's own Hub (its own kit); the hosted kit passes its reader.
-  void DownloadKit(content::WebContents* contents, base::RepeatingCallback<std::string()> read_kit,
-                   base::OnceCallback<bool()> still_authorized, cloud::CloudAccount::SetupReply reply) {
+  // 'confirmKit'.
+  void DownloadKit(content::WebContents* contents, base::OnceCallback<bool()> still_authorized, cloud::CloudAccount::SetupReply reply) {
     auto done = base::BindOnce([](base::WeakPtr<WelcomeHandler> self, cloud::CloudAccount::SetupReply reply,
                                   phone_sync::KitFileResult result, base::FilePath path) {
       if (self && result == phone_sync::KitFileResult::kSaved) self->kit_download_path_ = path;
       std::move(reply).Run(result == phone_sync::KitFileResult::kSaved ? "kitDownloaded" : "kitFileError");
     }, weak_.GetWeakPtr(), std::move(reply));
-    if (read_kit) {
-      phone_sync::DownloadRecoveryKitFile(contents, std::move(read_kit), std::move(still_authorized), std::move(done));
-    } else {
-      phone_sync::DownloadRecoveryKitFile(contents, std::move(still_authorized), std::move(done));
-    }
+    phone_sync::DownloadRecoveryKitFile(contents, std::move(still_authorized), std::move(done));
   }
 
   void AccountSetup(const base::ListValue& args) {
@@ -849,48 +833,10 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       std::move(reply).Run("kitDownloaded");
       return;
     }
-    const bool kit_action = action == "copyKit" || action == "confirmKit" || action == "saveKit" || action == "downloadKit";
-    if (action == "cloud" || (kit_action && account->UsesHostedSync())) {
-      auto* contents = web_ui()->GetWebContents();
-      if (!IsWelcomeURL(contents->GetLastCommittedURL())) {
-        std::move(reply).Run("unavailable");
-        return;
-      }
-      if (action == "cloud" || action == "confirmKit") {
-        account->OnboardingSetup(action == "cloud" ? "cloud" : "confirmHostedKit", std::move(reply));
-      } else if (action == "copyKit" && !account->HostedKit().empty()) {
-        ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
-        writer.MarkAsConfidential();
-        writer.WriteText(base::UTF8ToUTF16(account->HostedKit()));
-        std::move(reply).Run("kitCopied");
-      } else if (action == "downloadKit" && !account->HostedKit().empty()) {
-        DownloadKit(contents,
-            base::BindRepeating([](base::WeakPtr<WelcomeHandler> self) -> std::string {
-              if (!self) return {};
-              auto* account = self->SyncAccount();
-              return account ? account->HostedKit() : std::string();
-            }, weak_.GetWeakPtr()),
-            base::BindOnce([](base::WeakPtr<WelcomeHandler> self) {
-              return self && IsWelcomeURL(self->web_ui()->GetWebContents()->GetLastCommittedURL());
-            }, weak_.GetWeakPtr()),
-            std::move(reply));
-      } else if (action == "saveKit") {
-        phone_sync::SaveRecoveryKitFile(contents, contents->GetTopLevelNativeWindow(),
-            base::BindRepeating([](base::WeakPtr<WelcomeHandler> self) -> std::string {
-              if (!self) return {};
-              auto* account = self->SyncAccount();
-              return account ? account->HostedKit() : std::string();
-            }, weak_.GetWeakPtr()),
-            base::BindOnce([](base::WeakPtr<WelcomeHandler> self) {
-              return self && IsWelcomeURL(self->web_ui()->GetWebContents()->GetLastCommittedURL());
-            }, weak_.GetWeakPtr()),
-            base::BindOnce([](cloud::CloudAccount::SetupReply reply, phone_sync::KitFileResult result) {
-              std::move(reply).Run(result == phone_sync::KitFileResult::kSaved ? "kitFileSaved"
-                                  : result == phone_sync::KitFileResult::kCancelled ? "recoveryKit" : "kitFileError");
-            }, std::move(reply)));
-      } else {
-        std::move(reply).Run("unavailable");
-      }
+    // The account's library on Crescent Cloud. (Its Recovery Kit is never part of Welcome: Settings offers it.)
+    if (action == "cloud") {
+      if (!IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) std::move(reply).Run("unavailable");
+      else account->OnboardingSetup("cloud", std::move(reply));
       return;
     }
     if (action == "copyKit" || action == "confirmKit" || action == "saveKit" || action == "downloadKit") {
@@ -906,7 +852,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
           return;
         }
         // The same authority as the Save panel's: this account's Hub on this Mac is still the one starting up, and the page is still Welcome.
-        DownloadKit(contents, base::RepeatingCallback<std::string()>(),
+        DownloadKit(contents,
             base::BindOnce([](base::WeakPtr<WelcomeHandler> self) {
               if (!self) return false;
               auto* account = cloud::CloudAccount::ForProfile(self->profile());
@@ -1043,14 +989,6 @@ class WelcomeHandler : public content::WebUIMessageHandler {
                                 PrefWritable(prefs(), prefs::kCookieControlsMode));
   }
 
-  base::DictValue MacSettings() {
-    std::string_view login = "unavailable";
-#if BUILDFLAG(IS_MAC)
-    if (profile()->IsRegularProfile()) login = OnboardingLoginItemState();
-#endif
-    return base::DictValue().Set("login", login).Set("dockAvailable", false);
-  }
-
   bool MaySeedLibrary() {
     return profile()->IsRegularProfile() && !prefs()->GetBoolean(kOnboardingCompletedPref) &&
            !prefs()->GetBoolean(prefs::kForceEphemeralProfiles) &&
@@ -1178,7 +1116,6 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         .Set("favoritesAvailable", MaySeedLibrary())
         .Set("favoriteIds", FavoriteIds())
         .Set("privacy", Privacy())
-        .Set("macSettings", MacSettings())
         .Set("notifications", base::DictValue()
                                   .Set("optedIn", prefs()->GetBoolean(kOnboardingNotificationsPref))
                                   .Set("system", SystemNotificationsAvailable())
@@ -1685,28 +1622,6 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       }
     }
     Resolve(args[0], base::Value(State()));
-  }
-
-  void SetOpenAtLogin(const base::ListValue& args) {
-    AllowJavascript();
-    std::string_view result = "unavailable";
-#if BUILDFLAG(IS_MAC)
-    if (profile()->IsRegularProfile() && args.size() == 2 && args[1].is_bool()) {
-      result = SetOnboardingLoginItem(args[1].GetBool());
-    }
-#endif
-    Resolve(args[0], base::Value(base::DictValue()
-        .Set("state", State())
-        .Set("loginResult", result)));
-  }
-
-  void OpenLoginSettings(const base::ListValue& args) {
-    AllowJavascript();
-    bool opened = false;
-#if BUILDFLAG(IS_MAC)
-    if (profile()->IsRegularProfile()) opened = OpenOnboardingLoginItemSettings();
-#endif
-    Resolve(args[0], base::Value(opened));
   }
 
   // The default-browser switch (crescent/default_browser.h). Results after the

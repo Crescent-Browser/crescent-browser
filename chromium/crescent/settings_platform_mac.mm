@@ -1,6 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #import <Cocoa/Cocoa.h>
-#import <ServiceManagement/ServiceManagement.h>
 #include <string_view>
 #include "crescent/mac_fn_key.h"
 #include "crescent/native_menu_shortcuts_mac.h"
@@ -62,45 +61,6 @@ static ui::Accelerator RecordedAccelerator(NSEvent* event) {
 }
 @end
 namespace crescent {
-std::string_view OnboardingLoginItemState() {
-  if (@available(macOS 13.0, *)) {
-    switch (SMAppService.mainAppService.status) {
-      case SMAppServiceStatusEnabled:
-        return "enabled";
-      case SMAppServiceStatusNotRegistered:
-        return "disabled";
-      case SMAppServiceStatusRequiresApproval:
-        return "approval";
-      case SMAppServiceStatusNotFound:
-        break;
-    }
-  }
-  return "unavailable";
-}
-
-std::string_view SetOnboardingLoginItem(bool enabled) {
-  if (@available(macOS 13.0, *)) {
-    SMAppService* service = SMAppService.mainAppService;
-    const std::string_view state = OnboardingLoginItemState();
-    if (state == "unavailable") return "unavailable";
-    if (enabled && state == "approval") return "approval";
-    if ((enabled && state == "enabled") || (!enabled && state == "disabled")) return "applied";
-    const BOOL changed = enabled ? [service registerAndReturnError:nullptr]
-                                 : [service unregisterAndReturnError:nullptr];
-    if (enabled && OnboardingLoginItemState() == "approval") return "approval";
-    return changed ? "applied" : "failed";
-  }
-  return "unavailable";
-}
-
-bool OpenOnboardingLoginItemSettings() {
-  if (@available(macOS 13.0, *)) {
-    [SMAppService openSystemSettingsLoginItems];
-    return true;
-  }
-  return false;
-}
-
 namespace {
 ui::Accelerator EventAccelerator(NSEvent* event) { return RecordedAccelerator(event); }
 // A key of the hidden table (shortcuts with no menu item).

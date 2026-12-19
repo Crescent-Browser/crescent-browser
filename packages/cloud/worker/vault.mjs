@@ -202,6 +202,14 @@ export class HostedVault extends DurableObject {
     }
   }
 
+  // A device of the account asks to join: the members that are connected look at the accounts service's requests now. It
+  // says nothing about the device, and letting it in is still a member's signed record.
+  announceJoin(accountId, vault, generation = 1) {
+    if (!this.#hosting(accountId, vault, generation)) return fail('NOT_FOUND');
+    this.#tell('joining');
+    return { ok: true };
+  }
+
   updateEntitlement(accountId, vault, entitlement, generation = 1) {
     const current = this.#hosting(accountId, vault, generation);
     if (!current) return fail('NOT_FOUND');
@@ -511,15 +519,19 @@ export class HostedVault extends DurableObject {
         }
       }
     }
+    this.#tell('changed', revoked);
+    for (const wake of this.#waiters) wake();
+  }
+
+  #tell(hint, except) {
     for (const socket of this.ctx.getWebSockets()) {
-      if (socket.readyState !== WebSocket.READY_STATE_OPEN || (revoked && this.ctx.getTags(socket).includes(revoked))) continue;
+      if (socket.readyState !== WebSocket.READY_STATE_OPEN || (except && this.ctx.getTags(socket).includes(except))) continue;
       try {
-        socket.send('changed');
+        socket.send(hint);
       } catch {
         // Hints can be missed. The next authoritative pull supplies the journal.
       }
     }
-    for (const wake of this.#waiters) wake();
   }
 
   #wait(seconds) {

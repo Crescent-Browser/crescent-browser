@@ -147,7 +147,8 @@ try {
   await titled('Confirming your payment…');
   assert.equal(await evaluate('crescentWelcome.step'), 15, 'Welcome went on before the account had the plan');
   active = true;
-  await waitFor(() => evaluate('crescentWelcome.step === 16'), 'the Crescent Cloud step', 15_000);
+  // (The stand-in accounts server has no sync service, so the library itself may end in its own error. Nothing is asked of the person either way.)
+  await waitFor(() => evaluate("['Setting up your library.', 'Your library isn’t set up yet.'].includes(document.getElementById('title-15').textContent)"), 'the library being set up', 15_000);
   console.log('PASS a paid window closes, and Welcome goes on once the account has the plan');
 } finally {
   if (cdp) {
