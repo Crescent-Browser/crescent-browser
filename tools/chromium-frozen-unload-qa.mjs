@@ -25,7 +25,8 @@ const reportPath = process.argv[3];
 const GOES = {idle: true, asks: false, peek: false};
 let peekLoaded = false;
 const server = createServer((req, res) => {
-  const name = req.url.slice(1);
+  const name = ['', 'grow', ...Object.keys(GOES)].find(known => req.url === `/${known}`);
+  if (name === undefined) { res.writeHead(404); return res.end(); }
   if (String(req.headers.host).startsWith('elsewhere')) peekLoaded ||= name === '';
   res.writeHead(200, {'content-type': 'text/html', 'cache-control': 'no-store'});
   res.end(`<!doctype html><title>${name}</title><a href="http://elsewhere.test:${server.address().port}/" style="position:absolute;left:40px;top:140px;width:200px;height:60px;background:#ddd">Elsewhere</a>`
