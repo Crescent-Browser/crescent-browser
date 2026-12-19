@@ -112,18 +112,31 @@ void RemoveStaleControlFiles(const ControlPaths& paths, unsigned long uid) {
   std::string why;
   if (OpenPrivateFolder(paths.ControlFolder(), uid, &control, &why) != Safety::kSafe) return;
   const std::optional<Endpoint> left = ReadOwnEndpoint(control);
-  if (!left || left->pid == paths.pid) return;
+  if (!left) return;
   const std::string name = std::to_string(left->pid);
-  // Whose <pid>.json is: a browser that did not finish starting has none.
   fs::Folder run;
+  const bool run_safe = OpenPrivateFolder(paths.run_dir, uid, &run, &why) == Safety::kSafe;
+  // This runs once, before this launch writes anything: files that name this process are an earlier launch's that had the same id.
+  if (left->pid == paths.pid) {
+    if (run_safe) {
+      run.Unlink(name + ".sock");
+      run.Unlink(name + ".json");
+    }
+    control.Unlink(kEndpointFileName);
+    return;
+  }
+  // Whose <pid>.json is. With none, only endpoint.json goes: the tool never uses a socket that has no <pid>.json, the process that has the id now may be
+  // binding it this moment, and whoever has the id next clears it.
   bool ours_to_remove = false;
   bool anothers = false;
-  if (OpenPrivateFolder(paths.run_dir, uid, &run, &why) == Safety::kSafe) {
+  if (run_safe) {
     std::string text;
     const Safety safety = ReadPrivateFile(run, name + ".json", uid, kMaxEndpointFile, &text, &why);
     if (safety == Safety::kAbsent) {
-      ours_to_remove = true;
-    } else if (safety == Safety::kSafe) {
+      control.Unlink(kEndpointFileName);
+      return;
+    }
+    if (safety == Safety::kSafe) {
       if (const std::optional<Instance> instance = ParseInstance(text, &why)) {
         ours_to_remove = SameFolder(instance->user_data_dir, paths.user_data_dir);
         anothers = !ours_to_remove;

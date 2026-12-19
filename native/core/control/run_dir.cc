@@ -22,8 +22,9 @@ namespace {
 namespace fs = crescent::fs;
 
 std::string ParentOf(const std::string& path) {
-  const size_t slash = path.find_last_of('/');
+  size_t slash = path.find_last_of('/');
   if (slash == std::string::npos) return ".";
+  while (slash > 0 && path[slash - 1] == '/') --slash;  // "a//b" is in "a"
   return slash == 0 ? "/" : path.substr(0, slash);
 }
 

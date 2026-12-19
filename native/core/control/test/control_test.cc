@@ -929,6 +929,10 @@ void EndpointFiles() {
     Check(read().outcome == EndpointOutcome::kFound, "<pid>.json names the data folder through a link: " + read().why);
     beside(run, getpid(), root.path + "/data/");
     Check(read().outcome == EndpointOutcome::kFound, "and with a slash at its end: " + read().why);
+    {
+      const EndpointResult doubled = ReadEndpoint(control + "//endpoint.json", me);
+      Check(doubled.outcome == EndpointOutcome::kFound, "the endpoint named with a doubled slash: " + doubled.why);
+    }
     Check(SameFolder("/no/such", "/no/such") && !SameFolder("/no/such", "/no/such-other") && !SameFolder("data", "data") &&
               SameFolder(root.path + "/data", root.path + "/data-link"),
           "one folder or two");
@@ -1604,7 +1608,7 @@ void StaleFiles() {
   Check(all_gone(parent), "and those of a live one that listens nowhere");
   left(dead, "");
   RemoveStaleControlFiles(paths, me);
-  Check(all_gone(dead), "without <pid>.json too");
+  Check(!Exists(paths.EndpointPath()) && Exists(socket_of(dead)) && !Exists(json_of(dead)), "without <pid>.json only endpoint.json goes: the socket may be another's, just bound");
   Check(symlink(data.c_str(), (root.path + "/data-link").c_str()) == 0, "linked");
   left(dead, root.path + "/data-link");
   RemoveStaleControlFiles(paths, me);
@@ -1620,14 +1624,18 @@ void StaleFiles() {
   Check(!Exists(paths.EndpointPath()) && Exists(json_of(parent)) && SocketAccepts(socket_of(parent)), "another browser that has the id now is left alone");
   close(listener);
 
-  // Something answers, and it is not another data folder's: all of it stays.
-  for (const std::string& owner : {data, std::string()}) {
-    left(parent, owner);
-    listener = Listen(socket_of(parent));
-    RemoveStaleControlFiles(paths, me);
-    Check(Exists(paths.EndpointPath()) && SocketAccepts(socket_of(parent)) && Exists(json_of(parent)) == !owner.empty(), "a socket that answers: " + owner);
-    close(listener);
-  }
+  // Something answers, and its <pid>.json names this data folder: all of it stays.
+  left(parent, data);
+  listener = Listen(socket_of(parent));
+  RemoveStaleControlFiles(paths, me);
+  Check(Exists(paths.EndpointPath()) && SocketAccepts(socket_of(parent)) && Exists(json_of(parent)), "a socket that answers");
+  close(listener);
+  // Something answers with no <pid>.json: a browser of another data folder between bind and publish. Its socket stays; this folder's endpoint.json goes.
+  left(parent, "");
+  listener = Listen(socket_of(parent));
+  RemoveStaleControlFiles(paths, me);
+  Check(!Exists(paths.EndpointPath()) && SocketAccepts(socket_of(parent)), "a socket that answers with no <pid>.json is left alone");
+  close(listener);
 
   // What cannot be told to be this folder's stays.
   left(dead, data);
@@ -1647,10 +1655,12 @@ void StaleFiles() {
   RemoveStaleControlFiles(paths, me + 1);
   Check(Exists(paths.EndpointPath()) && Exists(socket_of(dead)), "nor from another user's folders");
 
-  // This process's own, and a file that names nobody, are not this call's.
-  left(paths.pid, data);
-  RemoveStaleControlFiles(paths, me);
-  Check(Exists(paths.EndpointPath()) && Exists(socket_of(paths.pid)) && Exists(json_of(paths.pid)), "this process's own stay");
+  // Files that name this process are an earlier launch's that had the same id: they go, whoever's folder its <pid>.json names. A file that names nobody stays.
+  for (const std::string& owner : {data, other_data, std::string()}) {
+    left(paths.pid, owner);
+    RemoveStaleControlFiles(paths, me);
+    Check(all_gone(paths.pid), "an earlier launch with this process's id: " + owner);
+  }
   Write(paths.EndpointPath(), "garbage");
   RemoveStaleControlFiles(paths, me);
   Check(Exists(paths.EndpointPath()), "a file that names no process stays");

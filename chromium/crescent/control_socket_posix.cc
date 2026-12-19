@@ -33,7 +33,11 @@ base::ScopedFD NewSocket() {
 #if BUILDFLAG(IS_MAC)
   base::ScopedFD fd(socket(AF_UNIX, SOCK_STREAM, 0));
   // macOS cannot make it so at once: the flag is set by the very next call.
-  if (fd.is_valid() && (fcntl(fd.get(), F_SETFD, FD_CLOEXEC) != 0 || !base::SetNonBlocking(fd.get()))) fd.reset();
+  if (fd.is_valid() && (fcntl(fd.get(), F_SETFD, FD_CLOEXEC) != 0 || !base::SetNonBlocking(fd.get()))) {
+    const int error = errno;  // closing may change it, and the caller says why
+    fd.reset();
+    errno = error;
+  }
   return fd;
 #else
   return base::ScopedFD(socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0));
@@ -86,12 +90,16 @@ std::string ControlListener::Open() {
   base::ScopedFD server = NewSocket();
   if (!server.is_valid()) return "cannot make a socket: " + base::safe_strerror(errno);
   if (bind(server.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) {
-    return "cannot listen at " + path + ": " + base::safe_strerror(errno);
+    const int error = errno;  // before building the message, which may change it
+    return "cannot listen at " + path + ": " + base::safe_strerror(error);
   }
   bound_ = true;
   // bind() takes the umask off 0777. The folder lets nobody else in, and the tool wants the socket itself closed to others too: before anything can connect.
   if (chmod(path.c_str(), 0600) != 0) return "cannot set the mode of " + path;
-  if (listen(server.get(), kBacklog) != 0) return "cannot listen at " + path + ": " + base::safe_strerror(errno);
+  if (listen(server.get(), kBacklog) != 0) {
+    const int error = errno;
+    return "cannot listen at " + path + ": " + base::safe_strerror(error);
+  }
   server_ = std::move(server);
   WatchForConnections();
   return std::string();
