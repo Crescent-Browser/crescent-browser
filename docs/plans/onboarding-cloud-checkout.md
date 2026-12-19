@@ -22,11 +22,17 @@ Built:
   development service only) and `GET /api/billing` (plan, and `pending` while a subscription is incomplete), both with the app's
   session. Device and storage limits are `packages/cloud/plans.mjs`'s. A failure is `{error: 'offline' | 'failed'}`. No event is
   pushed; the page polls.
-- `openCloudCheckout` checks the plan and interval against fixed lists and opens `<accounts origin>/?subscribe=<plan>&interval=<interval>`
-  in the default browser (which may be Crescent itself). The app never calls the checkout endpoint. **First** it asks whether this
-  sign-in could set up the vault at all (`hub-setup` "ready" for a Hub that does not exist: only a computer's own session gets as far
-  as `not_owner`). An email-and-password sign-in cannot, so it is answered `{error: 'computerSession'}`, no page opens, and Welcome
-  offers to sign out.
+- `openCloudCheckout` checks the plan and interval against fixed lists and asks the accounts service for the signed-in account's payment
+  page (`POST /api/computers/checkout`, with the app's session and installation key). It opens only an address on
+  `https://checkout.stripe.com`, in a small Crescent window (a Quick Window of the Welcome Profile), so nobody signs in a second time to
+  pay and the default browser is not involved. The service answers a page only to a computer's own session; an email-and-password sign-in
+  could not set up the vault, so it is answered `{error: 'computerSession'}`, nothing opens, and Welcome offers to sign out.
+- Stripe returns to `<accounts origin>/checkout-complete` or `/checkout-cancelled`. The window then closes, Welcome comes to the front, and
+  the page hears `cloudCheckoutEnded` ('paid', 'cancelled', or 'closed' when the person closed the window). That event only changes what
+  the page says: `cloudEntitlement` alone decides that a plan is active. If the person moved the page into a main window ("Open in
+  <Space>"), that window is not closed. Pressing the same plan again brings an open payment window forward; another plan replaces it.
+- An account that already has a plan which is not active (its payment failed, or it has just started) is answered `{error: 'subscribed'}`.
+  Welcome then offers "Open account page", which sends `{manage: true}` and opens the accounts site in the default browser.
 - The Cloud choice is its own setup state: the Profile pref `crescent.cloud_hosted` holds the account id that chose it, written
   before anything else, so a relaunch or a reopened Welcome goes on with it. `MayImportHere` allows import for that account.
   `accountSetup` takes `cloud`, `confirmHostedKit`, `copyKit`, `saveKit`, `downloadKit` and `showKit`, and answers `cloudKit`, `cloudReady`,
@@ -84,9 +90,9 @@ library never sees it: the lookup answers a client state and the Mac goes on to 
 - **Just this Mac**: "Everything stays on this computer. You can add devices later in Settings." One click continues (the `local` action,
   then Import: there is no checklist step any more).
 - **On several devices — sync pages and pins**: "Keep your Spaces, pins and Today tabs the same on your Mac, iPhone and other computers." Choosing it opens,
-  under it, a native `<input type="range">` labelled "How many devices? (computers, tablets and phones)" from 2 to 10 (10 reads "10 or more devices"; the value is
+  under it, a native `<input type="range">` labelled "How many devices? (computers, tablets and phones)" from 2 to 7 (7 reads "7 or more devices", and the picture on the right says the same: no plan changes past it; the value is
   also the `<output>` text and the range's `aria-valuetext`; the default is 2). Under the slider are the plan cards that fit that
-  number, **one under the other, each the full width of the option**, each with one button that continues at once. Opening the option
+  number, **side by side, tall, in three columns**, each with one button that continues at once; pressing anywhere on a card presses its button. Opening the option
   scrolls it to the top of the page's scroll area (`scrollIntoView({block: 'start'})`, smooth unless the person prefers reduced motion; never
   past it), so the slider and the cards are in view without scrolling.
 
@@ -105,7 +111,7 @@ library never sees it: the lookup answers a client state and the Mac goes on to 
     still on this Mac the card says that continuing reconnects that same Hub to the account (paired phones stay; a saved kit is not
     asked for again). When this Mac holds the Hub setup already (see below) the card goes back to its Recovery Kit step: no new claim.
   - **Cloud** and **Cloud Plus**: "Up to 2 devices · 1 GB" and "Up to 6 devices · 25 GB", the monthly price (Cloud Plus
-    shows the regular price struck through and "Launch offer · 30% off"). Button "Continue to payment →" signs in if needed, opens
+    shows the regular price struck through and "Launch offer · 30% off"). Button "See plan →" signs in if needed, opens
     checkout for that plan and goes on by itself (step 15). The same states as before: "<plan> is active on your account" with
     "Continue with Cloud →" and, for an account that has a Personal Hub, "To move your Personal Hub here, open Settings ›
     Account on your Hub" with no button. **There is no "Coming soon" anywhere.** While `cloudCheckoutAvailable` is false (the accounts
@@ -121,8 +127,8 @@ library never sees it: the lookup answers a client state and the Mac goes on to 
   change it) and Sign out. "Just this Mac" after such a refusal goes through Import like any other.
 - An email-and-password sign-in cannot make a Hub: only a computer's own session (the Apple, Google or Microsoft device sign-in) can, and the
   accounts service refuses `POST /api/hub-setup` with 403 `computer_session_required` (or `installation_required`) otherwise.
-  `CloudAccount::OnSetupResponse` answers that as its own setup state, `computerSession` (decided by `ComputerSessionAnswer`, the same
-  function that gates the Cloud checkout), and not as `unavailable`: it changes nothing it learned about the account, so Just this Mac
+  `CloudAccount::OnSetupResponse` answers that as its own setup state, `computerSession` (decided by `ComputerSessionAnswer`, which
+  also reads the checkout route's refusal), and not as `unavailable`: it changes nothing it learned about the account, so Just this Mac
   still works, and it is never retried by itself. Continue free (or a lookup) is then answered on this page, in place of the plan cards:
   "This sign-in can’t set up sync on this Mac yet. Sign out, then sign in with Apple, Google or Microsoft — or choose Just this Mac." with
   "Just this Mac" and "Sign out of this account", one click each, and no Check again, slider or plan cards. The Cloud checkout (step 15)
@@ -172,9 +178,10 @@ first row is "Save your Recovery Kit". There is no "Payment received" page (owne
 | signIn | "Crescent Cloud needs an account." (only when the page was not started from the card) | "Sign in or create an account" goes to step 1; after sign-in the page returns here with the plan kept and checkout opens |
 | ready, gate on | plan summary (only when checkout was opened before and is offered again) | "Continue to payment" |
 | ready, gate off | the same, with "This accounts server doesn’t offer Crescent Cloud." | the button is disabled |
-| opening, waiting | "Finish paying in your browser." and a spinner | "Open checkout again" and "I prefer free self-hosting" side by side, "Choose another option" below; Escape does nothing |
+| opening, waiting | "Finish paying in the checkout window." and a spinner; "Confirming your payment…" once that window says paid; "Checkout isn’t finished." with no spinner when it was closed or cancelled | "Open checkout again" and "I prefer free self-hosting" side by side, "Choose another option" below; Escape does nothing |
 | active | nothing: the Cloud step shows at once | none |
 | error: offline, openFailed | what went wrong | "Try again", "Choose another option" |
+| error: subscribed | "This account already has a plan." | "Open account page", "Choose another option" |
 | error: account | "This account needs attention first." (signed in, but `changed`, `conflict` or `rejoinFailed`) | "Try again", "Choose another option" |
 
 Rules that came out of review:
@@ -248,7 +255,8 @@ All use the page's usual `chrome.send(name, [callbackId, ...args])` and answer t
 | `getState` (existing) | none | adds `cloudCheckoutAvailable` (read by Welcome), `localNetworkStatusAvailable` and `defaultBrowserTrialAvailable` (all bool; the last two are no longer read) |
 | `cloudEntitlement` | none | `{state: 'none' \| 'pending' \| 'active', plan: 'cloud' \| 'cloud-plus', devices: number, storageBytes: number}` or `{error: string}`. `plan`, `devices` and `storageBytes` are read only when `state` is `active`. `pending` means a checkout is being processed. A `lapsed` account billing state (`packages/cloud/plans.mjs`) is `none` here. |
 | `cloudEntitlement` (event) | pushed with `webUIListenerCallback('cloudEntitlement', reply)` | the same shape; optional, the page polls anyway |
-| `openCloudCheckout` | `{plan: 'cloud' \| 'cloud-plus', interval: 'month' \| 'year'}` | `{opened: true}` after the accounts site's checkout for that plan is opened in the default browser, or `{error: 'offline' \| 'failed' \| 'computerSession'}` |
+| `openCloudCheckout` | `{plan: 'cloud' \| 'cloud-plus', interval: 'month' \| 'year'}`, or `{manage: true}` | `{opened: true}` once Stripe's page for that plan shows in its own window (`manage`: once the account page was opened in the default browser), or `{error: 'offline' \| 'failed' \| 'computerSession' \| 'subscribed'}` |
+| `cloudCheckoutEnded` (event) | pushed with `webUIListenerCallback('cloudCheckoutEnded', how)` | `'paid'`, `'cancelled'` or `'closed'`: the payment window is gone. It never says that a plan is active |
 | `localNetworkStatus` | none | **Not sent by Welcome any more.** `{state: 'allowed' \| 'denied' \| 'unknown'}`. `unknown` means macOS has not asked yet. Probing is what makes macOS show its prompt the first time. |
 | `openLocalNetworkSettings` | none | **Not sent by Welcome any more.** Nothing; opens System Settings, Privacy & Security, Local Network |
 | `setDefaultBrowser` | none (Welcome's Finish sends this only), or `{mode: 'always'}`, or `{mode: 'trial', days: 7}` (not sent by Welcome any more) | the existing default-browser info; `{state: 'trial', daysLeft}` while a trial runs. With nothing to change (Crescent is already the default) native does not ask macOS again. |
@@ -273,9 +281,9 @@ All prices and limits live in one object, `CLOUD_PRICING`, in `welcome.js`. Plan
 counts and storage agree with `packages/cloud/plans.mjs`; `tests/onboarding_cloud_checkout.test.mjs` fails if they stop agreeing.
 The launch prices ($4.89 and $48.99 for Cloud Plus) are the website's and Stripe's alone; they are not in `plans.mjs`.
 
-`packages/cloud/README.md` says apps contain no checkout or pricing logic. This page does carry the prices, to draw the plan
-cards before checkout opens. The owner is to settle which way that goes (move the numbers to a service the page reads, or amend
-the README); until then the object has one place to change.
+The page carries the prices only to draw the plan cards before checkout opens; what is charged is on Stripe's page. On macOS the app may
+open that page for a new plan (owner decision, 2026-12-19). Changing, cancelling and paying a failed renewal stay on the accounts site,
+and the iPhone app shows no prices and opens no checkout (`packages/cloud/README.md`).
 
 ## Previewing without a build
 

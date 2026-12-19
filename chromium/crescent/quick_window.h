@@ -37,8 +37,9 @@ bool MaybeOpenExternalLink(Profile* profile, const GURL& url, bool untrusted_lau
 void PublishProfileNamesForLinkRoutes();
 
 #if BUILDFLAG(IS_MAC)
-// Welcome can open the sign-in page before any main window exists. Use the
-// initiating Profile and keep this window out of automatic Archive.
+// Welcome can open the sign-in page, and Stripe's page for a Crescent Cloud
+// plan, before any main window exists. Use the initiating Profile and keep
+// this window out of automatic Archive.
 BrowserWindowInterface* OpenQuickWindowForSignIn(Profile* profile, const GURL& url);
 #endif
 

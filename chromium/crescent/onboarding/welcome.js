@@ -199,7 +199,7 @@
     if (count) {
       // This Mac in the middle has the other devices around it; a cloud in the middle has all of them (this Mac too).
       const others = Math.max(1, cloudHub ? count : count - 1);
-      const more = others > DRAWN_DEVICES;
+      const more = others > DRAWN_DEVICES || count >= DEVICES_MAX;  // "7 or more" always shows the "+"
       const shown = more ? DRAWN_DEVICES - 1 : others;
       const total = more ? DRAWN_DEVICES : shown;
       const icons = cloudHub ? ['notebook', 'phone', 'tablet', 'desktop', 'phone', 'tablet'] : ['phone', 'notebook', 'tablet', 'phone', 'desktop', 'tablet'];
@@ -242,8 +242,9 @@
     return state.step === 11 || (state.step === 9 && joiningChoice()) ? 'other' : undefined;
   }
 
-  // "How will you use Crescent?": 2 devices up to 10 or more, and what the two plans say about them.
-  const DEVICES_MIN = 2, DEVICES_MAX = 10;
+  // "How will you use Crescent?": 2 devices up to 7 or more (one more than the widest Crescent Cloud plan covers: past that nothing on the page changes), and what the two plans say
+  // about them.
+  const DEVICES_MIN = 2, DEVICES_MAX = 7;
   const deviceText = count => count >= DEVICES_MAX ? `${DEVICES_MAX} or more devices` : `${count} devices`;
   function countCaption(key, count) {
     const text = deviceText(count);
@@ -1819,7 +1820,7 @@
 
   // --- step 9: How will you use Crescent? ---
   // Two ways. "Just this Mac" goes on at once. "On several devices" opens a slider for how many devices and the plans that fit that many (Free: this Mac keeps them in sync; Crescent
-  // Cloud and Cloud Plus: we do, up to what each plan says). Every plan card has its own button, and pressing it goes on.
+  // Cloud and Cloud Plus: we do, up to what each plan says). Every plan card has its own button; pressing it, or anywhere on its card, goes on.
   const several = {open: false, count: DEVICES_MIN};
   // What page 2 calls each choice. (Crescent Cloud and Crescent Cloud Plus are the products' own names: checkout, the accounts site and Settings keep them.)
   const CHOICE_NAMES = {free: 'Self-host (free)', cloud: 'Cloud', 'cloud-plus': 'Cloud Plus'};
@@ -1886,7 +1887,7 @@
         else if (personal) noteText = 'To move your Personal Hub here, open Settings › Account on your Hub';
         else if (!open) noteText = NOT_OFFERED;
         // Without hosted sync on this accounts server the card stays, its button off.
-        go = personal ? '' : entitled ? 'Continue with Cloud →' : 'Continue to payment →';
+        go = personal ? '' : entitled ? 'Continue with Cloud →' : 'See plan →';
         goDisabled = !ready || !open;
         const price = card.querySelector('[data-price]');
         price.querySelector('.plan-card-was').textContent = plan.regularPrice ? money(plan.regularPrice.month) : '';
@@ -1957,8 +1958,9 @@
   previewOn($('use-local'), 'local');
   previewOn($('use-devices'), 'free');
   $('plan-cards').addEventListener('click', event => {
-    const button = event.target.closest('[data-plan-go]');
-    if (!button || button.disabled || state.step !== 9) return;
+    // Anywhere on a card is its button (which stays the one thing the keyboard and screen readers meet); a card whose button is off or gone does nothing.
+    const button = event.target.closest('[data-plan-card]')?.querySelector('[data-plan-go]');
+    if (!button || button.disabled || button.hidden || state.step !== 9) return;
     const id = button.dataset.planGo;
     if (id === 'free') return recoveryStates.has(setupState) ? show(10) : requestSetup(button, 'claim');
     // A Crescent Cloud plan: sign in if needed, open checkout, and go on by themselves (checkCloudAccount).
@@ -2825,7 +2827,9 @@
   // WHAT THIS PAGE NEEDS FROM THE BROWSER (the design note docs/plans/onboarding-cloud-checkout.md has the contract):
   //   getState             -> cloudCheckoutAvailable: false only when the accounts server has no hosted sync (a local test server): then the Cloud cards stay, their buttons off, with a plain note.
   //   cloudEntitlement     -> {state: 'none' | 'pending' | 'active', plan: 'cloud' | 'cloud-plus', devices, storageBytes}; may also arrive as a pushed event of the same name.
-  //   openCloudCheckout    {plan, interval} -> {opened: true} or {error: 'offline' | 'failed' | 'computerSession' (this sign-in cannot set up Cloud: nothing to pay)}
+  //   openCloudCheckout    {plan, interval} -> {opened: true} once Stripe's page shows in a window of its own, or {error: 'offline' | 'failed' | 'computerSession' (this
+  //                        sign-in cannot set up Cloud: nothing to pay) | 'subscribed' (there is a plan already)}; {manage: true} opens the account page in the default browser
+  //   cloudCheckoutEnded   (event) 'paid' | 'cancelled' | 'closed': that window is gone. Only cloudEntitlement says a plan is active.
   // None of these is sent while its flag is off, so a browser without them never receives a message it does not know.
 
   // Every price and limit on this page lives here. IT MIRRORS the website's pricing page and the Stripe prices of the accounts
@@ -2854,7 +2858,8 @@
     entitled: null,       // the active subscription, once seen
   };
   const cloudFlow = {phase: 'checking', error: '', token: 0, poll: 0, entitlement: null, loadingTries: 0,
-                     retryCheckout: false, errors: 0, inflight: false, waitStart: 0, announced: ''};
+                     retryCheckout: false, errors: 0, inflight: false, waitStart: 0, announced: '',
+                     ended: ''};  // ended: how the checkout window went: 'paid', 'cancelled', 'closed'; 'manage' while the account page is open instead
   const cloudPlan = () => CLOUD_PRICING.plans[cloud.plan];
   const planLine = plan => `${plan.card ? plan.card + ' · ' : ''}${money(plan.price[cloud.interval])} / ${perInterval(cloud.interval)}`;
 
@@ -3022,12 +3027,21 @@
   listeners.set('cloudEntitlement', reply => {
     if (state.step === 15 && cloudCheckoutAvailable() && !['signIn', 'error', 'checking'].includes(cloudFlow.phase)) applyEntitlement(reply);
   });
+  // The checkout window is gone. Paid: look at once, and often again. Otherwise the checks go on quietly (a window closed just after paying), and checkout can be opened again.
+  listeners.set('cloudCheckoutEnded', result => {
+    if (state.step === 9) return void recheckCloud();  // paid after all, with the plan cards showing
+    if (state.step !== 15 || cloudFlow.phase !== 'waiting') return;
+    cloudFlow.ended = ['paid', 'cancelled'].includes(result) ? result : 'closed';
+    cloudFlow.waitStart = Date.now();
+    renderCloudCheckout();
+    pollCloud(0);
+  });
   // One request at a time. A few failures in a row say offline; after a couple of minutes the checks come less often.
-  function pollCloud() {
+  function pollCloud(soon) {
     clearTimeout(cloudFlow.poll);
     if (state.step !== 15 || cloudFlow.phase !== 'waiting' || document.hidden) return;
     const token = cloudFlow.token;
-    const delay = Date.now() - cloudFlow.waitStart > 90000 ? 10000 : 3000;
+    const delay = soon ?? (Date.now() - cloudFlow.waitStart > 90000 ? 10000 : cloudFlow.ended === 'paid' ? 1000 : 3000);
     cloudFlow.poll = setTimeout(async () => {
       if (staleCloud(token) || cloudFlow.phase !== 'waiting') return;
       if (cloudFlow.inflight) return pollCloud();
@@ -3050,12 +3064,13 @@
   async function startCheckout() {
     if (!cloudCheckoutAvailable() || !cloudPlan()) return;
     const token = cloudFlow.token;
+    cloudFlow.ended = '';
     setCloudPhase('opening');
     const reply = await send('openCloudCheckout', {plan: cloud.plan, interval: cloud.interval}).catch(() => ({error: 'failed'}));
     if (staleCloud(token)) return;
     cloudFlow.retryCheckout = true;
     if (reply?.opened === true) { cloud.opened = true; setCloudPhase('waiting'); }
-    else setCloudPhase('error', ['offline', 'computerSession'].includes(reply?.error) ? reply.error : 'openFailed');
+    else setCloudPhase('error', ['offline', 'computerSession', 'subscribed'].includes(reply?.error) ? reply.error : 'openFailed');
   }
   // "I prefer free self-hosting": back to page 2 with the several-devices choice open and the Free plan in focus. A payment that went
   // through meanwhile is not lost: page 2 reads the subscription again (recheckCloud) and its Crescent Cloud cards then say so.
@@ -3079,6 +3094,14 @@
     if (reply.state === 'active' || reply.state === 'pending') return applyEntitlement(reply);
     startCheckout();
   }
+  // There is a plan already, but it is not active: its payment needs the account page. This page goes on by itself once it is.
+  async function manageCloudPlan() {
+    const token = cloudFlow.token;
+    await send('openCloudCheckout', {manage: true}).catch(() => null);
+    if (staleCloud(token)) return;
+    cloudFlow.ended = 'manage';
+    setCloudPhase('waiting');
+  }
   // Signs out and returns to the account step with the plan kept: after signing in there, checkout is offered again.
   async function signInAgainForCloud() {
     const token = cloudFlow.token;
@@ -3093,6 +3116,7 @@
     const phase = cloudFlow.phase;
     if (phase === 'error' && cloudFlow.error === 'personalHub') return preferSelfHosting();
     if (phase === 'error' && cloudFlow.error === 'computerSession') return signInAgainForCloud();
+    if (phase === 'error' && cloudFlow.error === 'subscribed') return manageCloudPlan();
     if (phase === 'signIn') { cloud.resume = true; cloud.auto = true; show(1); }
     else if (phase === 'ready') startCheckout();
     else if (phase === 'error') cloudFlow.retryCheckout && cloudFlow.error !== 'account' ? retryCloud() : checkCloudAccount();
@@ -3108,10 +3132,16 @@
       ready: open ? ['Ready for checkout.', 'Check your plan, then pay securely. You choose how to pay on the next page.']
                   : ['Crescent Cloud isn’t available here.', 'This accounts server doesn’t offer Crescent Cloud, so checkout is not open.'],
       opening: ['Opening checkout…', ''],
-      waiting: ['Finish paying in your browser.', 'Checkout is open in your web browser. This page notices as soon as your payment goes through.'],
+      waiting: {
+        paid: ['Confirming your payment…', 'This takes a few seconds.'],
+        cancelled: ['Checkout isn’t finished.', 'You weren’t charged. Open checkout again, or choose another option.'],
+        closed: ['Checkout isn’t finished.', 'The checkout window was closed. Open it again, or choose another option. If you did pay, this page goes on by itself.'],
+        manage: ['Check your plan.', 'Your account page is open in your web browser. This page goes on as soon as your plan is active.'],
+      }[cloudFlow.ended] || ['Finish paying in the checkout window.', 'You’re already signed in there. This page goes on as soon as your payment goes through.'],
       error: {
         offline: ['You’re offline.', 'Crescent Browser couldn’t reach Crescent Cloud. Check your connection and try again.'],
-        openFailed: ['Checkout couldn’t open.', 'Crescent Browser couldn’t open your web browser. Try again, or choose another option.'],
+        openFailed: ['Checkout couldn’t open.', 'Crescent Browser couldn’t open the payment page. Try again, or choose another option.'],
+        subscribed: ['This account already has a plan.', 'It isn’t active yet, or its payment needs attention. Check it on your account page. You won’t be charged twice.'],
         account: ['This account needs attention first.', 'Crescent Browser can’t use Crescent Cloud with this account as it is. Choose another option, or go back to the account step.'],
         computerSession: ['Sign in another way for Crescent Cloud.', 'This sign-in can’t set up Crescent Cloud, so checkout wasn’t opened. Sign out, then sign in with Apple, Google or Microsoft. Email and password can’t set up Cloud yet.'],
         personalHub: ['You already have a Personal Hub.', 'There is nothing to pay here. To move your Hub to Crescent Cloud, open Settings › Account on the computer that hosts it. You can also keep using it, free.'],
@@ -3129,11 +3159,11 @@
       $('cloud-summary-name').textContent = `${choiceName(cloud.plan)} · ${money(plan.price[cloud.interval])} / ${perInterval(cloud.interval)}`;
       $('cloud-summary-detail').textContent = [`${plan.devices} devices`, `${plan.storageGb} GB storage`, ...CLOUD_PRICING.features.map(text => text.toLowerCase())].join(' · ');
     }
-    const waiting = ['checking', 'opening', 'waiting'].includes(phase);
+    const waiting = ['checking', 'opening', 'waiting'].includes(phase) && !(phase === 'waiting' && ['cancelled', 'closed'].includes(cloudFlow.ended));
     $('cloud-wait').hidden = !waiting;
-    $('cloud-wait-text').textContent = {checking: 'Checking your account…', opening: 'Opening your browser…', waiting: 'Waiting for your payment…'}[phase] || '';
+    $('cloud-wait-text').textContent = {checking: 'Checking your account…', opening: 'Opening checkout…', waiting: cloudFlow.ended === 'manage' ? 'Waiting for your plan…' : 'Waiting for your payment…'}[phase] || '';
     const notes = {
-      ready: open ? 'Checkout opens in your web browser. Payments are handled by Stripe.'
+      ready: open ? 'Checkout opens in its own window. Payments are handled by Stripe.'
         : NOT_OFFERED,
     };
     $('cloud-note').textContent = notes[phase] || '';
@@ -3143,7 +3173,7 @@
     const primary = $('cloud-primary');
     const label = {
       signIn: 'Sign in or create an account', ready: 'Continue to payment',
-      error: personal ? 'Keep my Personal Hub' : cloudFlow.error === 'computerSession' ? 'Sign out' : 'Try again',
+      error: personal ? 'Keep my Personal Hub' : cloudFlow.error === 'computerSession' ? 'Sign out' : cloudFlow.error === 'subscribed' ? 'Open account page' : 'Try again',
     }[phase];
     primary.hidden = !label;
     primary.textContent = label || '';
@@ -3152,8 +3182,8 @@
     $('cloud-foot').dataset.phase = phase;
     $('cloud-back').hidden = ['waiting', 'opening'].includes(phase);
     $('cloud-other').hidden = personal || !['waiting', 'error'].includes(phase);
-    $('cloud-reopen').hidden = phase !== 'waiting';
-    $('cloud-self-host').hidden = phase !== 'waiting';
+    $('cloud-reopen').hidden = phase !== 'waiting' || ['paid', 'manage'].includes(cloudFlow.ended);
+    $('cloud-self-host').hidden = phase !== 'waiting' || cloudFlow.ended === 'paid';
     if (cloudFlow.announced !== title) { cloudFlow.announced = title; $('announce').textContent = title; }
     displaySlide('cloud');
     renderPricing();

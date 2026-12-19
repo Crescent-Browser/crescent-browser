@@ -88,7 +88,9 @@
 #include "crescent/content_blocking_prefs.h"
 #include "crescent/desktop_sync_join.h"
 #if BUILDFLAG(IS_MAC)
+#include "crescent/cloud_social_auth_mac.h"
 #include "crescent/mac_sync.h"
+#include "crescent/quick_window.h"
 #endif
 #include "crescent/hub_routes.h"
 #include "crescent/themes.h"
@@ -277,6 +279,62 @@ struct WelcomeCompletion : base::SupportsUserData::Data {
   base::OnceClosure finish;
 };
 const char kWelcomeCompletionKey = 0;
+
+#if BUILDFLAG(IS_MAC)
+// Stripe's page for a Crescent Cloud plan, in a small window of its own beside Welcome. When Stripe sends the person back to the accounts service
+// (HostedCheckoutResult) the window closes. `ended` runs once: "paid", "cancelled", or "closed" when the person closed the window. "paid" is only what Stripe's
+// return page says; Welcome goes on when the accounts service reports the plan. Destroying this leaves the window open: a payment may be under way in it.
+class CheckoutWindow : public content::WebContentsObserver {
+ public:
+  CheckoutWindow(BrowserWindowInterface* window, content::WebContents* page, std::string choice, base::OnceCallback<void(std::string)> ended)
+      : content::WebContentsObserver(page), window_(window->GetWeakPtr()), choice_(std::move(choice)), ended_(std::move(ended)) {}
+
+  // The same account's page for the same plan is still open: brought forward rather than opened twice.
+  bool Show(std::string_view choice) {
+    if (!web_contents() || choice != choice_ || !InOwnWindow()) return false;
+    window_->GetWindow()->Activate();
+    return true;
+  }
+  // Another page takes its place. For another plan the accounts service has ended this one already; for another account it must not stay open to be paid by mistake.
+  void Discard() {
+    ended_.Reset();
+    CloseWindow();
+  }
+
+ private:
+  void DidFinishNavigation(content::NavigationHandle* navigation) override {
+    if (!navigation->IsInPrimaryMainFrame() || !navigation->HasCommitted() || navigation->IsErrorPage()) return;
+    const std::string_view result = cloud::HostedCheckoutResult(navigation->GetURL(), cloud::CloudAccount::ServiceOrigin());
+    if (result.empty()) return;
+    // Posted: the page cannot go while its navigation is finishing.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&CheckoutWindow::End, weak_.GetWeakPtr(), std::string(result), /*close=*/true));
+  }
+  void WebContentsDestroyed() override {
+    // Posted for the same reason; the window may still be closing.
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&CheckoutWindow::End, weak_.GetWeakPtr(), "closed", /*close=*/false));
+  }
+  void End(std::string result, bool close) {
+    if (!ended_) return;
+    auto ended = std::move(ended_);
+    if (close) CloseWindow();
+    std::move(ended).Run(std::move(result));  // may destroy this
+  }
+  // "Open in <Space>" moves the page into a main window, which is the person's and is never closed here.
+  bool InOwnWindow() const {
+    return window_ && IsQuickWindow(window_.get()) && window_->GetTabStripModel()->GetIndexOfWebContents(web_contents()) != TabStripModel::kNoTab;
+  }
+  void CloseWindow() {
+    if (web_contents() && InOwnWindow()) window_->GetWindow()->Close();
+  }
+
+  base::WeakPtr<BrowserWindowInterface> window_;
+  const std::string choice_;
+  base::OnceCallback<void(std::string)> ended_;
+  base::WeakPtrFactory<CheckoutWindow> weak_{this};
+};
+#endif
 
 class WelcomeHandler : public content::WebUIMessageHandler {
  public:
@@ -695,36 +753,63 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     Resolve(args[0], base::Value(base::DictValue().Set("error", "failed")));
   }
 
+  // {plan, interval}: Stripe's page for the signed-in account, in a window of this browser. {manage: true}: the account page in the default browser, for a plan that
+  // is already there and needs attention.
   void OpenCloudCheckout(const base::ListValue& args) {
     AllowJavascript();
-    base::DictValue reply;
 #if BUILDFLAG(IS_MAC)
     auto* account = SyncAccount();
     const auto* choice = args.size() == 2 ? args[1].GetIfDict() : nullptr;
     const auto* plan = choice ? choice->FindString("plan") : nullptr;
     const auto* interval = choice ? choice->FindString("interval") : nullptr;
-    if (account && plan && interval && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
-      // The person's default browser (which may be this one): the app never calls the checkout endpoint itself.
-      if (const GURL page = account->HostedCheckoutPage(*plan, *interval); page.is_valid()) {
-        // First: nobody pays for a vault this sign-in could not make.
-        account->CheckComputerSession(base::BindOnce([](base::WeakPtr<WelcomeHandler> self, base::Value id, GURL page, std::string problem) {
-          if (!self) return;
-          base::DictValue answer;
-          if (problem.empty()) {
-            platform_util::OpenExternal(page);
-            answer.Set("opened", true);
-          } else {
-            answer.Set("error", problem);
-          }
-          self->Resolve(id, base::Value(std::move(answer)));
-        }, weak_.GetWeakPtr(), args[0].Clone(), page));
+    if (account && choice && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
+      if (choice->FindBool("manage").value_or(false)) {
+        platform_util::OpenExternal(cloud::CloudAccount::ServiceOrigin());
+        Resolve(args[0], base::Value(base::DictValue().Set("opened", true)));
+        return;
+      }
+      if (plan && interval) {
+        // A page is one account's: after signing in to another, the same plan needs a page of its own.
+        std::string chosen = account->AccountId() + "/" + *plan + "/" + *interval;
+        if (checkout_window_ && checkout_window_->Show(chosen)) {
+          Resolve(args[0], base::Value(base::DictValue().Set("opened", true)));
+          return;
+        }
+        account->HostedCheckout(*plan, *interval, base::BindOnce([](base::WeakPtr<WelcomeHandler> self, base::Value id, std::string chosen, GURL page, std::string problem) {
+          if (self) self->ShowCheckout(std::move(id), std::move(chosen), page, std::move(problem));
+        }, weak_.GetWeakPtr(), args[0].Clone(), std::move(chosen)));
         return;
       }
     }
 #endif
-    if (reply.empty()) reply.Set("error", "failed");
-    Resolve(args[0], base::Value(std::move(reply)));
+    Resolve(args[0], base::Value(base::DictValue().Set("error", "failed")));
   }
+
+#if BUILDFLAG(IS_MAC)
+  void ShowCheckout(base::Value id, std::string chosen, const GURL& page, std::string problem) {
+    if (problem.empty()) {
+      if (checkout_window_) checkout_window_->Discard();
+      checkout_window_.reset();
+      BrowserWindowInterface* window = OpenQuickWindowForSignIn(profile(), page);
+      content::WebContents* contents = window ? window->GetTabStripModel()->GetActiveWebContents() : nullptr;
+      if (contents) {
+        checkout_window_ = std::make_unique<CheckoutWindow>(window, contents, std::move(chosen),
+                                                            base::BindOnce(&WelcomeHandler::CheckoutEnded, weak_.GetWeakPtr()));
+      } else {
+        problem = "failed";
+      }
+    }
+    base::DictValue answer;
+    if (problem.empty()) answer.Set("opened", true);
+    else answer.Set("error", problem);
+    Resolve(id, base::Value(std::move(answer)));
+  }
+  void CheckoutEnded(std::string result) {
+    checkout_window_.reset();
+    cloud::SocialAuthLoopback::ReturnToWindow(web_ui()->GetWebContents()->GetTopLevelNativeWindow());
+    if (IsJavascriptAllowed()) FireWebUIListener("cloudCheckoutEnded", result);
+  }
+#endif
 
   // "Download Recovery Kit" on the Recovery Kit step: the kit goes into the download folder with no panel (phone_sync::DownloadRecoveryKitFile). It confirms nothing: only Continue does, with
   // 'confirmKit'. `read_kit` is empty for this Mac's own Hub (its own kit); the hosted kit passes its reader.
@@ -1903,6 +1988,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   base::FilePath kit_download_path_;
 #if BUILDFLAG(IS_MAC)
   bool social_auth_active_ = false;
+  std::unique_ptr<CheckoutWindow> checkout_window_;
   std::vector<std::string> social_providers_;
   base::CallbackListSubscription social_provider_subscription_;
 #endif

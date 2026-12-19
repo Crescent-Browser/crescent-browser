@@ -84,13 +84,13 @@ test('a signed-in account with no Hub lands on page 2 with the two ways and no H
   assert.equal(page.$('use-devices').getAttribute('aria-expanded'), 'false');
 });
 
-test('the slider is a native range from 2 to 10 with its label and value text', async () => {
+test('the slider is a native range from 2 to 7 or more with its label and value text', async () => {
   const page = await load({accountSetup: account({lookup: {state: 'choose'}})});
   await openDevices(page);
   const range = page.$('device-count');
   assert.equal(range.getAttribute('type'), 'range');
   assert.equal(range.getAttribute('min'), '2');
-  assert.equal(range.getAttribute('max'), '10');
+  assert.equal(range.getAttribute('max'), '7');
   assert.equal(range.value, '2');
   assert.equal(page.$('device-count-label').textContent, 'How many devices? (computers, tablets and phones)');
   assert.equal(page.$('device-count-label').getAttribute('for'), 'device-count');
@@ -99,15 +99,16 @@ test('the slider is a native range from 2 to 10 with its label and value text', 
   await slide(page, 5);
   assert.equal(page.$('device-count-text').textContent, '5 devices');
   assert.equal(range.getAttribute('aria-valuetext'), '5 devices');
-  await slide(page, 10);
-  assert.equal(page.$('device-count-text').textContent, '10 or more devices');
-  assert.equal(range.getAttribute('aria-valuetext'), '10 or more devices');
+  assert.match(html, /<span>2<\/span><span>7\+<\/span>/, 'the scale under the slider');
+  await slide(page, 7);
+  assert.equal(page.$('device-count-text').textContent, '7 or more devices');
+  assert.equal(range.getAttribute('aria-valuetext'), '7 or more devices');
 });
 
 test('the plan cards that fit: 2 devices all three, 3 to 6 Free and Cloud Plus, 7 and more only Free with the limit said', async () => {
   const page = await load({accountSetup: account({lookup: {state: 'choose'}})});
   await openDevices(page);
-  const expected = {2: ['free', 'cloud', 'cloud-plus'], 3: ['free', 'cloud-plus'], 4: ['free', 'cloud-plus'], 6: ['free', 'cloud-plus'], 7: ['free'], 8: ['free'], 10: ['free']};
+  const expected = {2: ['free', 'cloud', 'cloud-plus'], 3: ['free', 'cloud-plus'], 4: ['free', 'cloud-plus'], 6: ['free', 'cloud-plus'], 7: ['free']};
   for (const [count, cards] of Object.entries(expected)) {
     await slide(page, Number(count));
     assert.deepEqual(shownCards(page), cards, `${count} devices`);
@@ -133,7 +134,7 @@ test('each plan card says what it is, from the plans’ own data, with one butto
   assert.equal(text('cloud', '.plan-card-line'), 'Up to 2 devices · 1 GB');
   assert.equal(text('cloud', '.plan-card-now'), '$1.99');
   assert.equal(text('cloud', '.plan-card-per'), '/ month');
-  assert.equal(card('cloud').querySelector('[data-plan-go]').textContent, 'Continue to payment →');
+  assert.equal(card('cloud').querySelector('[data-plan-go]').textContent, 'See plan →');
   // Cloud Plus: up to 6 devices · 25 GB, the launch offer with the regular price struck
   assert.equal(text('cloud-plus', '.plan-card-name'), 'Cloud Plus');
   assert.equal(text('cloud-plus', '.plan-card-line'), 'Up to 6 devices · 25 GB');
@@ -150,7 +151,7 @@ test('Cloud cards say when the plan is already active, when this accounts server
   const card = (p, id) => p.$('plan-cards').children.find(c => c.dataset.planCard === id);
   for (const id of ['cloud', 'cloud-plus']) {
     assert.ok(!card(page, id).hidden, `${id} stays visible`);
-    assert.equal(card(page, id).querySelector('[data-plan-go]').textContent, 'Continue to payment →', `${id} keeps its button`);
+    assert.equal(card(page, id).querySelector('[data-plan-go]').textContent, 'See plan →', `${id} keeps its button`);
     assert.ok(card(page, id).querySelector('[data-plan-go]').disabled, `${id} cannot be pressed`);
     assert.equal(card(page, id).querySelector('.plan-card-note').textContent, 'This accounts server doesn’t offer Crescent Cloud.', `${id} says why`);
   }
@@ -258,6 +259,103 @@ test('a Crescent Cloud plan’s button goes on to payment with that plan', async
   await page.settle();
   assert.equal(page.window.crescentWelcome.cloud.plan, 'cloud-plus');
   assert.ok([15].includes(page.step) || page.window.crescentWelcome.cloud.auto || page.messages('openCloudCheckout').length > 0, 'checkout is entered');
+});
+
+test('a press anywhere on a plan card is a press on its button, and does nothing where the button cannot be pressed', async () => {
+  const answers = {accountSetup: account({lookup: {state: 'choose'}}), cloudEntitlement: {state: 'none'}, openCloudCheckout: {opened: true}};
+  let page = await load(answers);
+  await openDevices(page);
+  cardOf(page, 'cloud-plus').querySelector('.plan-card-price').click();
+  await page.settle();
+  assert.equal(page.step, 15);
+  assert.equal(page.window.crescentWelcome.cloud.plan, 'cloud-plus');
+  assert.equal(page.messages('openCloudCheckout').length, 1, 'one press opens checkout once');
+
+  page = await load(answers);
+  await openDevices(page);
+  cardOf(page, 'free').querySelector('.plan-card-name').click();
+  await page.settle();
+  assert.equal(page.messages('accountSetup').filter(m => JSON.stringify(m).includes('claim')).length, 1, 'the Self-host card claims once');
+
+  page = await load(answers, {server: {cloudCheckoutAvailable: false}});
+  await openDevices(page);
+  cardOf(page, 'cloud').click();
+  await page.settle();
+  assert.equal(page.step, 9, 'a card whose button is off goes nowhere');
+  assert.equal(page.messages('openCloudCheckout').length, 0);
+});
+
+// ---- the checkout window ----
+async function atCheckout(answers = {}) {
+  const page = await load({accountSetup: account({lookup: {state: 'choose'}}), cloudEntitlement: {state: 'none'}, openCloudCheckout: {opened: true}, ...answers});
+  await openDevices(page);
+  await slide(page, 5);
+  page.$('plan-cards').children.find(c => c.dataset.planCard === 'cloud-plus').querySelector('[data-plan-go]').click();
+  await page.settle();
+  assert.equal(page.step, 15);
+  return page;
+}
+const checkoutEnded = async (page, how) => { page.window.cr.webUIListenerCallback('cloudCheckoutEnded', how); await page.settle(); };
+const phase = page => page.window.crescentWelcome.cloud.phase;
+
+test('checkout waits beside its own window, and a paid one is confirmed by the account, not by the window', async () => {
+  let entitlement = {state: 'none'};
+  const page = await atCheckout({cloudEntitlement: () => entitlement});
+  assert.equal(phase(page), 'waiting');
+  assert.equal(page.$('title-15').textContent, 'Finish paying in the checkout window.');
+  assert.ok(page.visible('cloud-reopen') && page.visible('cloud-wait'));
+  await checkoutEnded(page, 'paid');
+  assert.equal(page.step, 15, 'the window says paid, but the plan is not active yet');
+  assert.equal(page.$('title-15').textContent, 'Confirming your payment…');
+  assert.ok(!page.visible('cloud-reopen') && !page.visible('cloud-self-host') && page.visible('cloud-wait'), 'nothing offers to pay again');
+  entitlement = {state: 'active', plan: 'cloud-plus', devices: 6, storageBytes: 25e9};
+  await page.advance(1100);
+  await page.settle();
+  assert.equal(page.step, 16);
+});
+
+test('a checkout window closed without paying says so, keeps looking, and can be opened again', async () => {
+  for (const [how, words] of [['closed', /window was closed/], ['cancelled', /weren’t charged/]]) {
+    const page = await atCheckout();
+    await checkoutEnded(page, how);
+    assert.equal(page.$('title-15').textContent, 'Checkout isn’t finished.', how);
+    assert.match(page.$('cloud-lede').textContent, words);
+    assert.ok(!page.visible('cloud-wait') && page.visible('cloud-reopen') && page.visible('cloud-other'), how);
+    const asked = page.messages('cloudEntitlement').length;
+    await page.advance(3100);
+    await page.settle();
+    assert.ok(page.messages('cloudEntitlement').length > asked, 'a payment made just before closing is still found');
+    page.click('cloud-reopen');
+    await page.settle();
+    assert.equal(page.messages('openCloudCheckout').length, 2);
+    assert.equal(page.$('title-15').textContent, 'Finish paying in the checkout window.');
+  }
+});
+
+test('paying after going back to the plan cards still shows the plan there', async () => {
+  let entitlement = {state: 'none'};
+  const page = await atCheckout({cloudEntitlement: () => entitlement});
+  page.click('cloud-other');
+  await page.settle();
+  assert.equal(page.step, 9);
+  entitlement = {state: 'active', plan: 'cloud-plus', devices: 6, storageBytes: 25e9};
+  await checkoutEnded(page, 'paid');
+  assert.equal(page.step, 9);
+  const card = page.$('plan-cards').children.find(c => c.dataset.planCard === 'cloud-plus');
+  assert.equal(card.querySelector('.plan-card-note').textContent, 'Cloud Plus is active on your account');
+});
+
+test('an account that already has a plan is not sold another: its account page opens instead', async () => {
+  const page = await atCheckout({openCloudCheckout: ([choice]) => choice.manage ? {opened: true} : {error: 'subscribed'}});
+  assert.equal(phase(page), 'error');
+  assert.equal(page.$('title-15').textContent, 'This account already has a plan.');
+  assert.equal(page.$('cloud-primary').textContent, 'Open account page');
+  page.click('cloud-primary');
+  await page.settle();
+  assert.deepEqual(page.messages('openCloudCheckout').map(m => ({...m.args[0]})), [{plan: 'cloud-plus', interval: 'month'}, {manage: true}]);
+  assert.equal(phase(page), 'waiting');
+  assert.equal(page.$('title-15').textContent, 'Check your plan.');
+  assert.ok(!page.visible('cloud-reopen'));
 });
 
 // ---- an account that has a library skips page 2 ----
