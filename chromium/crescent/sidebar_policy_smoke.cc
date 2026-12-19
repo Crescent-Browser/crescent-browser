@@ -4037,6 +4037,32 @@ void WindowPins() {
     empty.dragged_out = true;
     empty.tabs_held = false;
     CHECK(PlanNewWindowFill(empty).fill == NewWindowFill::kNone);
+    // A window brought back with its Today tabs, because the person asked for a window when there was none, carries a restore's marks and is
+    // filled like the one they asked for, also when the menu command left no request. It takes a request that was left, and is never watched:
+    // it holds their own pages. Pins it came back with (the whole session) are no bar: only the missing ones are added (FillAddsPin).
+    NewWindowFacts reopened;
+    reopened.reopening = true;
+    reopened.restoring = true;
+    plan = PlanNewWindowFill(reopened);
+    CHECK(plan.fill == NewWindowFill::kFill && !plan.takes_request && !plan.watch_copies);
+    reopened.requested = true;
+    reopened.own_pins = true;
+    plan = PlanNewWindowFill(reopened);
+    CHECK(plan.fill == NewWindowFill::kFill && plan.takes_request && !plan.watch_copies);
+    reopened.spaces = false;
+    CHECK(PlanNewWindowFill(reopened).fill == NewWindowFill::kNone);
+    reopened.spaces = true;
+    reopened.private_window = true;
+    CHECK(PlanNewWindowFill(reopened).fill == NewWindowFill::kNone);
+    // Where a closing window's Today tabs go (the others, most recently used first): the first shown one, else one a Profile switch hid,
+    // never one that is closing; with no window to take them they stay, and come back with the next window.
+    using crescent::TodayTabsTarget;
+    const crescent::TodayTargetFacts shown{false, false}, hidden{false, true}, closing{true, false}, closing_hidden{true, true};
+    CHECK_EQ(TodayTabsTarget({}), -1);
+    CHECK_EQ(TodayTabsTarget({shown, shown}), 0);
+    CHECK_EQ(TodayTabsTarget({hidden, shown}), 1);
+    CHECK_EQ(TodayTabsTarget({closing, hidden, hidden}), 1);
+    CHECK_EQ(TodayTabsTarget({closing, closing_hidden}), -1);
     // A tab dragged into a window that exists makes no new window: nothing asks (no facts are ever planned for it).
     // Where the pins a window lacks go among those it holds (the template has A B C D E, in that order).
     using crescent::PinInsertionIndices;
