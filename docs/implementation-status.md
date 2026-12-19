@@ -127,6 +127,10 @@ The items of a folder with `live_script` are **live rows**: an identity in the f
 
 **Checked.** `live_script_smoke` (live rows and their order; Keep as Pin with its new identity, the closed old one, two answers with the pin there and two after it is removed, with the page open elsewhere and with a late report of the old identity; Remove in two windows, with folders that cannot be written and with a window that has only the row; both in a moved folder; the status count), `sidebar_policy_smoke` (`LiveRows`: order, menu, commands, drops, bulk moves, the pin command on a selection; the report queue), `phone_sync_collect_smoke` (a kept pin is published), `tests/live_folder_wiring.test.mjs` (the browser-side calls). **Needs the Chromium build and a live test:** the dot and row look in both themes and right to left; the menu opening and each item; Cmd+D (also with a selection), Cmd+W, "−" and "×"; the menu bar's item on a live row and on another tab after it; drags inside, out of and onto a live folder; Keep as Pin and Remove with two windows, also with the page open in the other; the Spaces page.
 
+## Safe Browsing is on: releases use the production proxy, other builds the dev one (2026-12-19, branch `safe-browsing/go-live`)
+
+Both proxies are deployed. `kSafeBrowsingProxyLive` is gone: `DefaultSafeBrowsingProxy` picks production for an official build and dev for any other, so each proxy's daily count of billed lookups is about its own builds only. The counts are kept for 35 days (it was 7) and read with `packages/safe-browsing/usage.mjs` and the Worker's `USAGE_KEY`. Test browsers started through `tools/chromium-test-process.mjs` have Safe Browsing off unless a test chooses a proxy. The section below is how it was built; its "off until deployed" is over.
+
 ## Safe Browsing through Crescent's proxy (2026-12-18, branch `safe-browsing/web-risk-proxy`, off until deployed)
 
 Crescent builds have no Google key, so Safe Browsing is off. This adds the way to turn it on without one: a proxy that answers Chromium's own Safe Browsing protocol from Google Cloud Web Risk, and the browser changes to use it. Builds behave as before until the proxy is deployed and `kSafeBrowsingProxyLive` is set ([plan](plans/safe-browsing.md)).
@@ -1176,7 +1180,6 @@ A MacBook Pro (Hub Mac) and the Mac mini (joined Mac) ran build `265976bf`. Pass
 
 **Not covered by a test that fails without the fix, and why:** the Hub Mac's *Bring them back here* (the pure rule `mass_removal::AfterSend` is checked, but no harness drives a Hub Mac's loop in a real browser, so that both send paths call it is verified by reading only); the Settings card choice and the Hub Mac's notice row (pure rule checked; the layout was not looked at); the cause of the Hub's Space not arriving on the real Macs was **not reproduced** on the old build (the new real-browser case passes on the new build; the old build has no way to press Add with a window), so whether the Profile-order fault alone explains it is not shown. **Not run:** signing, two real Macs, the Hub Mac's loop in a real browser.
 
-
 ## Mac to Mac sync, Phase B: deleted Spaces and Profiles, mass removals, Add rows, the long poll (2026-12-06)
 
 A Space another device deletes goes from a Mac too (through Delete Space: its pages are in the Archive, nothing is purged), unless the Mac renamed or moved it, it holds something the Hub was never told of, or it is the Profile's last Space. A Profile deleted on a joined Mac affects that Mac only; one the Hub deletes stays on the joined Mac, with a notice, and no longer syncs. A Hub Profile this Mac has no Profile for is an **Add** row in Settings > Account (and the Hub's other Profiles, at most 8, are made once at the first join). More than 25 nodes that are also more than a quarter of a Profile are **held** for the person on both Macs and in both directions (what the Hub brings in, and what this Mac would send), with two answers each. A Profile with a library of its own is saved to a file before it is merged. **Stop syncing this Mac**, devices named with their platform, and a long poll with network-change and wake-from-sleep wake sources are in. Design and what each rule does: [docs/design/mac-to-mac-sync.md](design/mac-to-mac-sync.md) section 12.
@@ -1196,7 +1199,6 @@ A Mac that joins a Hub now brings the Hub's Spaces, folders, pins, Favorites and
 **What was run, on one computer:** the core's tests (`npm run test:sync`, 12 tests: the two-desktop oracle, the link tests, the replica tests among them); the 28 Chromium smoke suites; the Welcome page's QA; the real browser as a joined Mac against a headless Hub (a starter Profile with and without a Space, and a Profile with a library of its own); the Hub Mac QA (`hub.mac` written). Every new group of checks was broken on purpose and seen to fail: 15 of 15 in the core and 15 of 15 in the Chromium rules; of four breaks in the browser's loop, three were caught and one (the record not being updated after an apply) was not, so the oracle, not the real-browser test, covers that.
 
 **What was not run:** two real Macs (the network, sleep and wake, the real Keychain, a large first pull), the Hub Mac's browser in the loop of a real-browser test, the choice's **Keep them on this Mac only** answer (the new Profile and its hand-off window), a Private window in a real browser. **Not built:** Delete Space on either Mac, Profile deletion and the Add rows, other Hub Profiles at first join, the mass-removal hold, Today tabs, the export before a merge, the Hub Mac naming Macs in its device list, long poll and wake sources. Section 11 of the design says exactly where each is.
-
 
 ## Little Crescent opens a page in Today (2026-12-04)
 
@@ -4437,7 +4439,6 @@ shutdown. The final preview is installed at `~/Applications/Crescent QA/` with
 the same QA bundle identity, avoiding per-build notification identities.
 See [the QA ledger](../research/design/sidebar-create-parity/qa.json).
 
-
 Arc-style header checkpoint (2026-11-13): every normal expanded vertical sidebar
 uses one compact toggle/back/forward/reload row beside the traffic lights, then a
 wide address field above Favorites. The Chromium tab-group/search/collapse
@@ -4639,7 +4640,6 @@ Mode, the recent-tabs switcher overlay, reveal current tab and Join Meeting
 remain unimplemented. Design system v0.2 "Prism" (`design/`) was then awaiting
 owner approval; it was approved and applied on 2026-11-13 (see above).
 
-
 Import implementation checkpoint: [the import plan](../import-plan.html) now
 records the native preview and its remaining requirements. The preview is
 hidden by default and requires `--enable-features=CrescentBrowserImportPreview`.
@@ -4708,7 +4708,6 @@ three download tests and the complete browser build pass. The latest editable
 catalog has 42 commands. See interaction cases (not distributed)
 and quote cases (not distributed).
 
-
 The observed Arc More menu contains Extension Shortcuts. Crescent now exposes
 that route in its native Shortcuts panel. Five headless checks cover the empty
 message, actual MV3 command display/update, binding restart with explicit CLI
@@ -4744,7 +4743,6 @@ survivor and deferred cleanup checks. At that checkpoint, remapping, recording, 
 reset/overflow and complete Arc command inventory remained unfinished. See
 shortcut evidence (not distributed).
 
-
 Earlier additional local settings: that QA package was
 `build/qa-settings-next-05/Crescent Browser.app`, installed as
 `org.crescent.browser.qa.settingsnext05`. Document-provider routing, direct
@@ -4757,7 +4755,6 @@ names immediately. See cases and limits (not distributed).
 This is still partial settings parity: provider authentication, complete export
 restore, full shortcut editing/search, ordinary previews, Little Crescent/Peek,
 Account continuity, signed updates and additional Advanced behavior remain.
-
 
 Earlier settings review fixes: that QA package was `build/qa-settings-fixes-01/Crescent Browser.app`,
 installed as `org.crescent.browser.qa.settingsfixes01`. The four findings from
@@ -5233,7 +5230,6 @@ exception or sandbox-disabling flag was used.
 Temporary relocated runtimes and the intermediate package were removed after
 their test processes exited. The original QA app was in `build/qa`; the current generated bundle is listed
 above. Superseded bundles were retired, with their evidence retained.
-
 
 ## Import checkpoint · 2026-11-12
 

@@ -47,11 +47,14 @@ export const ONLY_LOCAL_HOSTS = onlyLocalHosts();
 // The config folder (settings.toml and the other files of ~/.config/crescent) belongs to the person, not to a data directory, and a test with its own
 // --user-data-dir would otherwise read and write the real one. So a test browser gets a folder of its own, made new and removed when the browser is stopped,
 // unless the caller names one (--crescent-config-dir, or CRESCENT_CONFIG_DIR in the environment it passes).
+// Safe Browsing is off (--crescent-safe-browsing-proxy=off) unless the caller chooses a proxy, so automated runs never ask Crescent's dev proxy,
+// whose count measures what one person's browsing costs (docs/plans/safe-browsing.md).
 // `options.backgroundNetworking`: leave out --disable-background-networking, which also stops Safe Browsing's list updates (for a test of them;
 // its host rules must still keep the browser on this computer).
 export function launchTestBrowser(app, dataDirectory, extension, profile = 'Default', extraArguments = [],
     addresses = ['about:blank'], childEnvironment = process.env, options = {}) {
   extraArguments = withoutSystemNotifications(extraArguments);
+  if (!extraArguments.some(a => a.startsWith('--crescent-safe-browsing-proxy='))) extraArguments.push('--crescent-safe-browsing-proxy=off');
   let ownConfigDirectory = null;
   if (!extraArguments.some(a => a.startsWith('--crescent-config-dir=')) && childEnvironment.CRESCENT_CONFIG_DIR === undefined) {
     ownConfigDirectory = mkdtempSync(join(tmpdir(), 'crescent-test-config-'));

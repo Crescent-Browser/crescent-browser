@@ -2,10 +2,12 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { locationCache } from '../src/cache.mjs';
 import { LedgerCore } from '../src/ledger.mjs';
 import { Writer, all, decode, first, varints } from '../src/proto.mjs';
 import { EMPTY_LIST_STATE, createProxy } from '../src/proxy.mjs';
 import { ResponseType, ThreatType } from '../src/v4.mjs';
+import { answerUsage } from '../src/usage.mjs';
 import { WebRiskError, createWebRisk, parseDiff } from '../src/webrisk.mjs';
 
 const ORIGIN = 'https://safebrowsing.test';
@@ -430,9 +432,57 @@ test('the ledger reserves all or nothing and sweeps what expired', async () => {
   now += 60_000;
   assert.equal(await ledger.lookup('a'), undefined);
   assert.equal(await ledger.reserve(3), true);
-  now += 8 * 24 * 3600 * 1000;
+  assert.deepEqual(await ledger.usage(), { budget: 3, days: { '2026-12-18': 3, '2026-12-19': 3 } });
+  now += 30 * 24 * 3600 * 1000;
+  await ledger.sweep();
+  assert.deepEqual([...storage.map.keys()].sort(), ['b:2026-12-18', 'b:2026-12-19']);
+  now += 6 * 24 * 3600 * 1000;
   await ledger.sweep();
   assert.deepEqual([...storage.map.keys()], []);
   await assert.rejects(ledger.reserve(0));
   assert.throws(() => new LedgerCore({ storage, budget: -1 }));
+});
+
+test('the daily counts are only for whoever holds the usage key', async () => {
+  const key = 'k'.repeat(40);
+  const counts = { budget: 100, days: { '2026-12-19': 6 } };
+  const ask = (headers, options = {}) => answerUsage(
+    new Request(`${ORIGIN}/usage`, { method: options.method ?? 'GET', headers }),
+    { key: 'key' in options ? options.key : key, usage: async () => counts },
+  );
+  const right = await ask({ authorization: `Bearer ${key}` });
+  assert.equal(right.status, 200);
+  assert.equal(right.headers.get('cache-control'), 'no-store');
+  assert.deepEqual(await right.json(), counts);
+  for (const refused of [
+    ask({}),
+    ask({ authorization: 'Bearer wrong' }),
+    ask({ authorization: key }),
+    ask({ authorization: `Bearer ${key}` }, { method: 'POST' }),
+    ask({}, { key: undefined }),
+    ask({ authorization: 'Bearer undefined' }, { key: undefined }),
+    ask({ authorization: 'Bearer short' }, { key: 'short' }),
+  ]) {
+    const response = await refused;
+    assert.equal(response.status, 404);
+    assert.equal(await response.text(), '');
+  }
+});
+
+test('proxies on one domain do not share cached answers', async () => {
+  // As Cloudflare's: one cache for every Worker on the domain, keyed by address.
+  const entries = new Map();
+  const shared = {
+    async match(request) { return entries.get(request.url)?.clone(); },
+    async put(request, response) { entries.set(request.url, response); },
+  };
+  const production = locationCache(shared, 'safebrowsing.crescentbrowser.com', 'hash');
+  const dev = locationCache(shared, 'safebrowsing-dev.crescentbrowser.com', 'hash');
+  await production.put('hash/MALWARE/AAAAAA', 'answer', 300.9);
+  assert.equal(await production.get('hash/MALWARE/AAAAAA'), 'answer');
+  assert.equal([...entries.values()][0].headers.get('cache-control'), 'max-age=300');
+  assert.equal(await dev.get('hash/MALWARE/AAAAAA'), undefined);
+  assert.equal(await locationCache(shared, 'safebrowsing.crescentbrowser.com', 'diff').get('hash/MALWARE/AAAAAA'), undefined);
+  await dev.put('hash/MALWARE/AAAAAA', 'late', 0);
+  assert.equal(entries.size, 1);
 });

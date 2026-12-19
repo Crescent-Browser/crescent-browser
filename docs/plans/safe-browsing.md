@@ -1,7 +1,7 @@
 # Safe Browsing through Crescent's proxy
 
-Crescent builds have no Google key, so Safe Browsing is off: no warning for
-phishing or malware pages, and no check of download addresses. Google's free
+Crescent builds have no Google key, so on their own they have no Safe Browsing:
+no warning for phishing or malware pages, and no check of download addresses. Google's free
 Safe Browsing API may not be used commercially without an agreement, and its
 download checks (the ones that clear a disk image from a new site without a
 warning) are not offered to other browsers at all. Google Cloud Web Risk is the
@@ -36,8 +36,11 @@ protocol from Web Risk, and Crescent points Safe Browsing there
 
 ## Steps to go live
 
-The code is merged with the proxy off (`kSafeBrowsingProxyLive = false`), so
-builds behave as before until these are done. Owner steps are marked.
+Both proxies are deployed (2026-12-19). Which one a build uses follows from the
+build (`DefaultSafeBrowsingProxy`): releases, which are official builds, use
+production; every other build uses dev. Each proxy has its own count and daily
+budget, so development never shows up in production's numbers. Owner steps are
+marked.
 
 1. **(Owner)** In the Google Cloud project that holds the startup credits:
    enable the Web Risk API; check in Billing > Credits that Web Risk is covered
@@ -50,13 +53,16 @@ builds behave as before until these are done. Owner steps are marked.
 3. Set the secret and deploy the dev Worker
    (`npx wrangler secret put WEB_RISK_API_KEY --env dev`,
    `npx wrangler deploy --env dev` in `packages/safe-browsing`). Its domain is
-   `safebrowsing-dev.crescentbrowser.com`.
-4. Run a QA copy with
-   `--crescent-safe-browsing-proxy=https://safebrowsing-dev.crescentbrowser.com/v4`
-   against Google's test pages, and use it daily for one to two weeks to
-   measure billed calls per active person (the ledger's daily count).
-5. Deploy production, then set `kSafeBrowsingProxyLive = true` in a pull
-   request with the measured numbers.
+   `safebrowsing-dev.crescentbrowser.com`. Done, 2026-12-19.
+4. Deploy production the same way, without `--env dev`. Done, 2026-12-19.
+5. Use a development build daily for one to two weeks (from 2026-12-19) to
+   measure billed calls per active person: `node usage.mjs dev` in
+   `packages/safe-browsing` reads the ledger's daily counts. Automated runs keep
+   Safe Browsing off (`tools/chromium-test-process.mjs`), so they don't count.
+6. Releases use production from the first one built with this (owner decision,
+   2026-12-19: without waiting for step 5). Until step 5 gives a number, its
+   budget of 1,000 billed calls a day is the limit on the cost; put the number
+   in the table below and set the budget from it.
 
 ## Cost
 
@@ -68,7 +74,7 @@ Risk's expiry (see the package README), so a popular page costs about one call
 an hour whoever visits it. What is not shared is the long tail: addresses only
 one person visits, whose prefix happens to be on a list.
 
-Rough model, to be replaced by step 4's measurement: a person checks about 300
+Rough model, to be replaced by step 5's measurement: a person checks about 300
 addresses a day (pages, frames, redirects, downloads), each about 6 hash
 expressions; a list of N prefixes matches an expression with chance N / 2³².
 
@@ -82,7 +88,7 @@ earlier model's upper row.
 | 4,230,000 (measured) | 1.8 | $2.66 | about $0.45 to $0.90 |
 
 The cached range assumes the browser's own cache removes about two thirds of
-the repeats and the proxy's shared answers about half of the rest; only step 4
+the repeats and the proxy's shared answers about half of the rest; only step 5
 can say.
 
 | Active people | At $0.45 | At $0.90 | At $2.66 (ceiling of the model) |
@@ -102,7 +108,7 @@ the others at risk, and the credits pay for the first period. But at list price
 the cost grows with people, not with revenue: at $0.45 to $0.90 per active
 person a month it is a large share of a $1.99 plan, and it is paid for people
 who pay nothing. So list price does not scale: before more than a few thousand
-people use it, measure the real number (step 4) and either ask Google for a
+people use it, measure the real number (step 5) and either ask Google for a
 Safe Browsing agreement (free; the startup program's contact is the way in) or
 negotiate Web Risk volume pricing. The credits cover the test period.
 
