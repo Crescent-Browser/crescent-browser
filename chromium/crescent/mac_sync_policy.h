@@ -604,7 +604,7 @@ struct LibraryMoment {
   bool up_to_date = false;
   bool round = false;          // a round is under way, or one is owed
   bool paused = false;
-  bool pull_running = false;   // the first pull makes its own Profiles
+  bool pull_running = false;   // the first pull has its screen up: it makes its own Profiles and their windows
   bool welcome_open = false;   // an import in Welcome may still be writing
   bool working = false;        // a step of this is under way
 };

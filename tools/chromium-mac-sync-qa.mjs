@@ -165,6 +165,9 @@ try {
     const {sessionId} = await cdp.send('Target.attachToTarget', {targetId, flatten: true});
     await until(async () => (await cdp.send('Runtime.evaluate', {expression: "document.body?.dataset.ready === 'true'", returnByValue: true}, sessionId)).result.value, 'Welcome opened', 30000);
     await cdp.send('Runtime.evaluate', {expression: "chrome.send('macSyncChoice', [4242, 'merge'])", userGesture: true}, sessionId);
+    // The page is closed once it has answered: it opened in this Profile's first Space, and a Space with a page the Archive cannot hold is kept when another computer deletes it.
+    await until(async () => (await trace()).some(e => e.event === 'choice'), 'the choice was taken', 30000);
+    await cdp.send('Target.closeTarget', {targetId});
     cdp.close();
   }
   const wanted = [S1, S2, F1, A, B, C, FAV, R1];
@@ -312,23 +315,45 @@ try {
   assert.equal(nodes.get(fromHub).parent, S2);
   assert.ok(nodes.has(made) && nodes.has(madeFolder) && nodes.get(S2).name === 'Reading (renamed here)', 'the browser kept its own changes');
   await pauseFor('hub-changes-arrived');
+  const inState = async pred => { const st = await lastState(); return st && pred(byId(st), st) && st; };
+  await until(() => inState((n, state) => state.nodes.filter(node => node.type === 'profile' && node.id === Q).length === 1), 'a Profile was made for the Hub\'s other Profile at the first join, and linked', 60000);
+  // A Profile's LAST Space deleted on another computer goes here too and is not sent back (implementation-status.md, 2026-12-14). Nobody ever opened this Profile here, so no window may come forward for it:
+  // the Profile in front stays the one in front.
+  {
+    const QS = `${Q}_${randomUUID()}`, QP = `${Q}_${randomUUID()}`;
+    command([create(QS, 'space', Q, 'i', {name: 'Side'}), create(QP, 'pin', QS, 'i', {url: 'https://example.com/side', title: 'Side page'})]);
+    await until(() => inState(n => n.has(QS) && n.has(QP)), 'a Space and its page reached a Profile nobody opened here', 60000);
+    const front = () => readFile(join(profile, 'Crescent Front Profile'), 'utf8');
+    const inFront = await front();
+    const hubSpaces = async () => live(await hubTree()).filter(n => n.type === 'space').map(n => n.id).sort();
+    command([{op: 'node.trash', id: QS}]);
+    await until(() => inState(n => !n.has(QS) && !n.has(QP)), 'the last Space of that Profile went too', 60000);
+    const left = await hubSpaces();
+    await pause(15000);
+    assert.equal((await hubTree()).get(QS).parent, 'trash', 'it was not sent back to the Hub');
+    assert.deepEqual(await hubSpaces(), left, 'and no Space was made in its place');
+    assert.equal(await front(), inFront, 'the Profile in front is still the one in front');
+    assert.ok(await inState(n => n.has(S1) && n.has(fromHub)), 'the other Profile is untouched');
+  }
   await pause(12000);
   const settled = await hubTree();
   const sentBack = [...settled.values()].filter(n => n.id === B ? n.parent !== 'trash' : false);
   assert.equal(sentBack.length, 0, 'the pin the Hub deleted was not sent back');
 
   // Quit and reopen: the same nodes, none doubled, nothing made again.
-  const before = JSON.stringify(after.nodes.map(n => [n.id, n.type, n.parent, n.name, n.url]).sort());
+  // (The test starts this one Profile by name, so the Hub's other Profile has no window this time and is not read; a person's start brings every Profile back.)
+  const ofThisProfile = state => state.nodes.filter(n => n.id !== Q && !n.id.startsWith(Q + '_'));
+  const before = JSON.stringify(ofThisProfile(after).map(n => [n.id, n.type, n.parent, n.name, n.url]).sort());
   const hubBefore = settled.size;
   await browser.stop();
   await startBrowser();
   const reopened = await until(async () => {
     const state = await lastState();
-    return state && state.nodes.length >= after.nodes.length && (await trace()).filter(e => e.event === 'state').length > 0 && state;
+    return state && ofThisProfile(state).length >= ofThisProfile(after).length && (await trace()).filter(e => e.event === 'state').length > 0 && state;
   }, 'the reopened browser did not report its state');
   await pause(15000);
   const again = await lastState();
-  assert.equal(JSON.stringify(again.nodes.map(n => [n.id, n.type, n.parent, n.name, n.url]).sort()), before, 'quitting and reopening changed what the browser has');
+  assert.equal(JSON.stringify(ofThisProfile(again).map(n => [n.id, n.type, n.parent, n.name, n.url]).sort()), before, 'quitting and reopening changed what the browser has');
   const settledAgain = await hubTree();
   assert.equal(settledAgain.size, hubBefore, 'quitting and reopening sent something to the Hub');
   void reopened;
@@ -336,15 +361,13 @@ try {
   // ================= Phase B (docs/design/mac-to-mac-sync.md): Spaces follow the Trash, mass removals wait, a Profile that is gone is let go of, Add rows, wake sources, the look's cost =================
   const clientDir = join(profile, 'Crescent Sync Client');
   const readJson = async file => JSON.parse(await readFile(file, 'utf8'));
-  const inState = async pred => { const st = await lastState(); return st && pred(byId(st), st) && st; };
   const edit = async list => { await writeFile(files.edits, JSON.stringify(list)); await until(async () => !(await readFile(files.edits, 'utf8').catch(() => '')), 'the browser read the edits', 20000); };
   const bulkPins = (parent, count, tag) => Array.from({length: count}, (_, i) => ({id: id(), op: create(null, 'pin', parent, 'q' + String.fromCharCode(97 + Math.floor(i / 26)) + String.fromCharCode(97 + i % 26), {url: `https://bulk.example.com/${tag}/${i}`, title: `Bulk ${tag} ${i}`})}));
 
-  // B2, at the first join: the Hub's other Profile was made here as a new Profile of its own (it has no window yet, so it waits), once.
+  // B2, at the first join: the Hub's other Profile was made here as a new Profile of its own, once, and linked by itself (through a window that is never shown), so nothing waits.
   await until(async () => readFile(join(clientDir, 'first-join.json'), 'utf8').catch(() => ''), 'the Hub\'s other Profiles were made at the first join', 20000);
   const pendingLinks = await readJson(join(clientDir, 'pending-links.json'));
-  assert.ok(pendingLinks.links.some(l => l.remote === Q), 'a Profile was made for the Hub\'s other Profile at the first join');
-  assert.equal(pendingLinks.links.length, 1, 'only the Hub\'s other Profile, not the one that is linked');
+  assert.equal(pendingLinks.links.length, 0, 'nothing waits to be linked: ' + JSON.stringify(pendingLinks.links));
   if (ownLibrary) {
     // B5: a Profile with a library of its own was saved to a file before it was merged.
     const {readdir} = await import('node:fs/promises');
@@ -493,17 +516,15 @@ try {
   await pause(12000);
   assert.equal((await hubTree()).get(S3).parent, 'trash', 'and did not come back');
   assert.ok(await inState(n => !n.has(S3) && !n.has(pin3)), 'it is gone from the browser too');
-  // A Profile keeps its last Space: the Hub deletes the only one left, the browser keeps it, and the Hub gets it back.
-  let home = S1;  // the Space the rest of the run puts pages in
-  if (ownLibrary) {
-    // This Mac has a Space of its own as well, so the Hub's first is not the last one here: it goes, with its pages.
-    command([{op: 'node.trash', id: S1}]);
-    await until(() => inState(n => !n.has(S1) && !n.has(A) && !n.has(C) && n.has(ONLY)), 'a Space the Hub deleted went while this Mac has another', 60000);
-    home = ONLY;
+  // The Profile's first Space goes while it has another (this Mac's own, or one the Hub just made): with its pages, and it stays in the Trash.
+  let home = ONLY;  // the Space the rest of the run puts pages in
+  if (!ownLibrary) {
+    home = id();
+    command([create(home, 'space', P, 'v', {name: 'Second home'})]);
+    await until(() => inState(n => n.has(home)), 'the Hub\'s new Space reached the browser', 45000);
   }
-  command([{op: 'node.trash', id: home}]);
-  await until(async () => (await hubTree()).get(home)?.parent === P, 'the last Space came back out of the Hub\'s Trash', 60000);
-  assert.ok(await inState(n => n.has(home) && (ownLibrary || (n.has(A) && n.has(C)))), 'the browser kept its last Space with its pages');
+  command([{op: 'node.trash', id: S1}]);
+  await until(() => inState(n => !n.has(S1) && !n.has(A) && !n.has(C) && n.has(home)), 'a Space the Hub deleted went while the Profile has another', 60000);
 
   // B3, what the Hub brings in: a Hub that removes most of a Profile waits for the person.
   const wave1 = bulkPins(home, 70, 'one');
@@ -582,7 +603,7 @@ try {
   await startBrowser();
   await pause(15000);
   assert.equal((await hubTree()).size, hubSizeBefore, 'reopening sent nothing');
-  console.error('MAC_SYNC_QA_PHASE_B_PASS: Spaces follow the Trash both ways and the last one stays, mass removals wait (both directions, both answers), the Hub\'s other Profiles were made at the first join, Add, a Profile that is gone was let go of, long poll latency ' + latency + ' ms');
+  console.error('MAC_SYNC_QA_PHASE_B_PASS: Spaces follow the Trash both ways, a Profile\'s last one too and with no window brought forward, mass removals wait (both directions, both answers), the Hub\'s other Profiles were made at the first join, Add, a Profile that is gone was let go of, long poll latency ' + latency + ' ms');
   console.log('MAC_SYNC_QA_PASS' + (ownLibrary ? ' (own library, merge)' : emptyRegistry ? ' (empty registry)' : '') + ': paired, a Profile linked to the Hub Mac\'s Profile (a starter Profile with no question), the Hub\'s library arrived (the starter Space is the Hub\'s first), the browser\'s own pin, folder and rename arrived in the Hub, the Hub\'s pin, rename and deletion arrived in the browser, reopened with nothing doubled or sent again');
 } catch (error) {
   console.error(hubLog.join('').slice(-3000));

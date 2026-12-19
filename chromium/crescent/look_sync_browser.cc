@@ -149,7 +149,7 @@ bool UseProfileLook(Profile* profile, const base::DictValue& value) {
   const auto* options = value.FindDict("options");
   const auto* mode = value.FindString("mode");
   if (!id) {
-    if (value.size() != 1) return false;  // ({"v":1} alone takes a look off; a record with something else and no theme is one nobody here can read)
+    if (value.size() > (value.contains("v") ? 1u : 0u)) return false;  // (nothing but "v" takes a look off; a record with something else and no theme is one nobody here can read)
     prefs->ClearPref(kThemePref);
     prefs->ClearPref(kAppearanceModePref);
   } else {

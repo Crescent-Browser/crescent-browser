@@ -951,19 +951,20 @@ void PhoneSync::PublishTick() {
 void PhoneSync::PrepareLibraryWindow([[maybe_unused]] const std::set<std::string>& excluded) {
 #if BUILDFLAG(IS_MAC)
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
-  if (!manager || window_step_ || base::TimeTicks::Now() < window_retry_at_ || ProfilePicker::IsFirstRunOpen() || BrowserIsQuitting()) return;
+  if (!manager || window_step_ || ProfilePicker::IsFirstRunOpen() || BrowserIsQuitting()) return;
   for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
     const base::FilePath path = entry->GetPath();
     const std::string folder = path.BaseName().AsUTF8Unsafe();
     // (An import's unfinished Profile is omitted and ephemeral. An organization's Profile is read only once the person opens it.)
     if (window_settled_.contains(folder) || excluded.contains(folder) || entry->IsOmitted() || entry->IsEphemeral() || IsProfileDirectoryMarkedForDeletion(path) ||
         entry->UserAcceptedAccountManagement() || entry->GetIsManaged() == signin::Tribool::kTrue) continue;
-    if (window_seen_.insert(folder).second) continue;  // (one that was just made may be about to get its window: at the next look)
+    // (One that was just made may be about to get its window: at the next look.)
+    if (base::TimeTicks::Now() < window_after_.try_emplace(folder, base::TimeTicks::Now() + base::Seconds(4)).first->second) continue;
     window_step_ = true;
     crescent::GiveNeverShownWindow(path, base::BindOnce([](base::WeakPtr<PhoneSync> self, std::string folder, crescent::NeverShown result) {
       if (!self) return;
       self->window_step_ = false;
-      if (result == crescent::NeverShown::kFailed) self->window_retry_at_ = base::TimeTicks::Now() + base::Seconds(30);
+      if (result == crescent::NeverShown::kFailed) self->window_after_[folder] = base::TimeTicks::Now() + base::Seconds(30);
       else self->window_settled_.insert(folder);
       if (result == crescent::NeverShown::kMade) self->Qa(base::DictValue().Set("event", "library-window").Set("folder", folder));
     }, weak_factory_.GetWeakPtr(), folder));

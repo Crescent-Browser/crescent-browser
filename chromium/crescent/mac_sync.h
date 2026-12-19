@@ -232,9 +232,10 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void CutLinkShort();
   void OnLinkTaskDone(uint64_t round, bool made);
   void MakeProfileFor(const std::string& remote, const std::u16string& name, base::WeakPtr<BrowserWindowInterface> window);
-  void OnFolderForNew(std::string remote, std::u16string name, base::WeakPtr<BrowserWindowInterface> window, base::FilePath path);
+  void OnFolderHolding(uint64_t pairing, std::string remote, std::u16string name, base::OnceCallback<void(Profile*)> made, std::string folder);
   void CreateInFolder(const base::FilePath& path, const std::u16string& name, base::OnceCallback<void(Profile*)> done);
   void NotMade(const std::string& remote);
+  void Dropped(const std::string& remote);
   // The whole library on every Mac (mac_sync_policy.h): one step of it, when there is one to make and nothing else is under way.
   struct LibraryWork {
     std::vector<std::string> bring, sync, window;  // Profiles of the library to make here; folders to put in the library; folders to make a never-shown window for
@@ -242,11 +243,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   };
   LibraryWork LibraryWorkNow();
   void KeepLibraryWhole();
-  struct LibraryLook {                        // what the folders' own files say
-    std::map<std::string, std::string> holds;  // a Profile of the library -> the folder that has its id, or was made for it
-    std::set<std::string> opened;              // folders that had a window before
-  };
-  void OnLibraryLook(uint64_t pairing, LibraryLook look);
+  void OnLibraryLook(uint64_t pairing, std::set<std::string> opened);
   bool PrepareLibraryWindow(Profile* profile);
   void LoadForLibrary(const std::string& folder, base::OnceCallback<void(Profile*)> then);
   void LibraryStepDone(const std::string& key, bool ok);
@@ -313,6 +310,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void OnRead(uint64_t round, ReadResult read);
   void DoLinkStep(uint64_t round);
   void FinishLink(uint64_t round, bool ok);
+  bool BindStandIns(Round& round);
   void ApplyStep(uint64_t round);
   void NoteUnplaced(const sync::ApplyPlan& plan, const sync::PublishSnapshot& snapshot, const std::map<std::string, sync::HubNode>& hub);
   void AfterApplyWrites(uint64_t round, bool wrote_ids, bool changed_browser);

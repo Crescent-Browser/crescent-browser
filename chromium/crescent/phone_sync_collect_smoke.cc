@@ -316,6 +316,14 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
   PublishSnapshot unclaimed;
   AppendProfile(p, &unclaimed);
   Check(Find(unclaimed, p.id) && unclaimed.nodes.size() == 1, "a stand-in with nothing in it is not published: the Profile is the Profile alone");
+  // The Hub's Profile got its first Space: the stand-in is bound to it (mac_sync.cc: BindStandIns) and is that Space from then on, so that what the Hub has there can be brought in.
+  {
+    NodeIds ids;
+    ids.Keep(p.id, space, "hub-space");
+    PublishSnapshot bound;
+    AppendProfile(p, &bound, &ids);
+    Check(Find(bound, "hub-space") && Find(bound, "hub-space")->type == "space" && bound.nodes.size() == 2, "a stand-in bound to a Space of the Hub is that Space");
+  }
   // A pin of the person's in it makes it theirs, and it is published with the pin.
   auto pinned_profile = [](CollectedProfile copy) { return copy; };
   p.pins = {{"p1", "https://example.com/1", "One", "", space, "", false}};

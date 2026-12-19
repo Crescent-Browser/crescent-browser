@@ -26,6 +26,7 @@
 #include "base/no_destructor.h"
 #include "base/task/single_thread_task_runner.h"
 #include "crescent/memory_relief.h"
+#include "crescent/profile_delete.h"
 #include "crescent/profile_restoring.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
@@ -1761,7 +1762,7 @@ void ShowHandedOffWindow(BrowserWindowInterface* window) {
 bool NeverShownWindowAllowed(Profile* profile) {
   // The factory below ends the process (a CHECK) when the browser may not make a window for the Profile now: during shutdown, with forced private browsing, under a policy that forbids browser windows, or
   // for a Profile that is being deleted. Ask first.
-  return profile && profile->IsRegularProfile() && GetBrowserWindowCreationStatusForProfile(*profile) == BrowserWindowInterface::CreationStatus::kOk;
+  return profile && profile->IsRegularProfile() && !IsProfileBeingDeleted(profile->GetPath()) && !browser_shutdown::IsTryingToQuit() && GetBrowserWindowCreationStatusForProfile(*profile) == BrowserWindowInterface::CreationStatus::kOk;
 }
 
 BrowserWindowInterface* CreateNeverShownWindow(Profile* profile) {
