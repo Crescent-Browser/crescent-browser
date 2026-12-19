@@ -37,6 +37,12 @@ PR 4.1 of [the plan](plans/v0.2/cli-and-agents.md). There is no browser code yet
 - Every reply to a request carries its `id`, a refusal too.
 - Do not act on a line that has no newline: a client that could not send all of its request reports `connect_failed`, and a script may run it again.
 - `endpoint.json` must name `<pid>.sock`, where `<pid>` is the process that calls `listen()`, by a full path with no `.` or `..` part whose folder is the person's own, mode 0700 and no link (links higher up are followed). Make it in `RunDirPath(…)`, built from the same `confstr` text the tool uses, so that `instances` finds it.
+- No other process may ever hold the listening descriptor. On macOS the tool compares the endpoint's pid with what `LOCAL_PEERPID` reports, which is the last process that used the listening socket, not only the one that called `listen()`. A child that inherits the descriptor and touches it would get every call refused.
+- When the browser's process is alive but its socket folder is gone (on Linux, `XDG_RUNTIME_DIR` is removed at the last logout), the tool says so and asks for a restart of Crescent, rather than "not running".
+
+**For PR 4.7 (page sessions).**
+- `pin` and `tab close` hold the strict capability in the verb table (`organize`, `tabs.close`). Lower them only for a tab the session opened, through `CapabilityToPinTab` and `CapabilityToCloseSessionTab`.
+- After `tab adopt`, `tab tN` makes the person's tab the active one, and `open <url>` would then take it to another address with only `open`, while `reload` and `back` on the same tab need `page.act:<site>`. `open` on an adopted tab must need `page.act` for its site.
 
 **For PR 4.3 (grants and prompts).**
 - Ask the owner what "Allow this time" lasts for before building it (open question 18 of [the plan](plans/v0.2/cli-and-agents.md#open-questions-for-the-owner)). The code ties it to the connection, the strictest choice, which means one prompt for every `crescent` call.

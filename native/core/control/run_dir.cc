@@ -178,10 +178,10 @@ std::optional<Peer> PeerOf(int fd) {
   uid_t uid = 0;
   gid_t gid = 0;
   if (getpeereid(fd, &uid, &gid) != 0) return std::nullopt;
-  // For a connection to a listening socket, the listening process. Without an answer there is no process to compare.
+  // For a connection to a listening socket, the listening process. A connected socket always answers; one that does not is not trusted with the token.
   pid_t pid = 0;
   socklen_t length = sizeof(pid);
-  if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) != 0 || length != sizeof(pid)) pid = 0;
+  if (getsockopt(fd, SOL_LOCAL, LOCAL_PEERPID, &pid, &length) != 0 || length != sizeof(pid) || pid <= 0) return std::nullopt;
   return Peer{static_cast<unsigned long>(uid), static_cast<long>(pid)};
 #elif defined(__linux__)
   ucred credentials{};
@@ -432,6 +432,10 @@ EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid)
     result.why = what + ": " + why + ".";
     return result;
   };
+  if (HasDotPart(endpoint_path)) {
+    why = "its path has a \".\" or \"..\" part, which could pass through a link; give the path without them";
+    return refused("The file " + fs::ShownName(endpoint_path) + " is not used");
+  }
   const std::string folder_path = ParentOf(endpoint_path);
   fs::Folder folder;
   const Safety folder_safety = OpenPrivateFolder(folder_path, uid, &folder, &why);
@@ -459,7 +463,12 @@ EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid)
   const std::string socket_folder_path = ParentOf(endpoint->socket);
   fs::Folder socket_folder;
   const Safety socket_folder_safety = OpenPrivateFolder(socket_folder_path, uid, &socket_folder, &why);
-  if (socket_folder_safety == Safety::kAbsent) return result;
+  if (socket_folder_safety == Safety::kAbsent) {
+    // The browser is running (its process is alive) but the folder of its socket is gone: on Linux the system removes XDG_RUNTIME_DIR when the person's last
+    // login session ends, while the browser can keep running. Telling the caller to open Crescent would be wrong.
+    why = "it is gone, though Crescent (process " + std::to_string(endpoint->pid) + ") is still running. Quit Crescent and open it again";
+    return refused("The folder " + fs::ShownName(socket_folder_path) + " of Crescent's socket");
+  }
   if (socket_folder_safety == Safety::kRefused) {
     why += ". It must be a folder of yours with mode 0700, and no link: put that right, then quit Crescent and open it again";
     return refused("The folder " + fs::ShownName(socket_folder_path) + " of Crescent's socket is not safe");

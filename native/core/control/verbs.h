@@ -49,6 +49,8 @@ std::vector<std::string_view> VerbOps(const Verb& verb);
 // What `tab close` needs for one tab. The verb's row holds the strict value, "tabs.close". This is the only place that lowers it, to "open", and only for a tab
 // the session itself opened; one the person had open, which a session gets by `tab adopt`, keeps the row's value. Session code passes true for nothing else.
 std::string_view CapabilityToCloseSessionTab(bool opened_by_session);
+// What `pin` needs for one tab: pins.add for a tab the session opened, the row's organize for one the person had open.
+std::string_view CapabilityToPinTab(bool opened_by_session);
 
 // nullopt when `args` (an object, or null for none) is good for the verb; else unknown_verb or bad_args with a sentence. An unknown key is bad_args, never ignored.
 std::optional<Error> CheckArgs(std::string_view verb, const Json& args);

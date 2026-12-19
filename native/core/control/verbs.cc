@@ -77,6 +77,10 @@ std::string_view CapabilityToCloseSessionTab(bool opened_by_session) {
   return opened_by_session ? std::string_view("open") : FindVerb("tab.close")->capability;
 }
 
+std::string_view CapabilityToPinTab(bool opened_by_session) {
+  return opened_by_session ? std::string_view("pins.add") : FindVerb("pin")->capability;
+}
+
 std::optional<Error> CheckArgs(std::string_view name, const Json& args) {
   const Verb* verb = FindVerb(name);
   if (!verb) return MakeError(ErrorCode::kUnknownVerb, "Crescent has no verb \"" + std::string(name) + "\".");

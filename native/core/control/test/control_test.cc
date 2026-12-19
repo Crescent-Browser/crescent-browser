@@ -350,7 +350,7 @@ void VerbTable(const std::string& lock_path) {
       {"status", "status"},          {"instances", "status"},     {"log", "status"},              {"commands.list", "status"},     {"config.reload", "config.reload"},
       {"commands.run", "commands.safe"}, {"tabs.list", "structure.read"}, {"tabs.open", "open"},   {"tabs.close", "tabs.close"},    {"tabs.archive", "tabs.close"},
       {"tabs.move", "organize"},     {"tabs.mute", "organize"},   {"spaces.list", "structure.read"}, {"spaces.new", "spaces.write"}, {"spaces.switch", "spaces.write"},
-      {"pins.list", "structure.read"}, {"pins.add", "pins.add"},  {"pin", "pins.add"},            {"pins.move", "organize"},       {"folders.list", "structure.read"},
+      {"pins.list", "structure.read"}, {"pins.add", "pins.add"},  {"pin", "organize"},            {"pins.move", "organize"},       {"folders.list", "structure.read"},
       {"folders.new", "pins.add"},   {"folders.move", "organize"}, {"snapshot", "page.read"},     {"get.value", "page.read"},      {"is.checked", "page.read"},
       {"wait", "page.read"},         {"screenshot", "page.read"}, {"click", "page.act"},          {"fill", "page.act"},            {"type", "page.act"},
       {"press", "page.act"},         {"open", "open"},            {"tab.new", "open"},            {"eval", "page.isolated"},
@@ -518,6 +518,9 @@ void Classes(const std::string& lock_path) {
   Check(FindVerb("tab.close")->capability == "tabs.close" && by_row && by_row->fallback == CapabilityDefault::kPrompt, "`tab close` is asked for by its row");
   Check(CapabilityToCloseSessionTab(true) == "open", "lowered for a tab the session opened");
   Check(CapabilityToCloseSessionTab(false) == "tabs.close", "not for one the person had open");
+  Check(FindVerb("pin")->capability == "organize", "the pin row holds the strict value: pinning a tab the person had open moves it");
+  Check(CapabilityToPinTab(true) == "pins.add", "lowered for a tab the session opened");
+  Check(CapabilityToPinTab(false) == "organize", "not for one the person had open");
   g_section = "command classes";
   Check(ClassOf("downloads.open") == CommandClass::kAsk && ClassOf("history.open") == CommandClass::kNever, "what was fetched from where is asked for");
   Check(CapabilityForCommand("downloads.open") == "commands.all", "and needs commands.all");
@@ -788,6 +791,11 @@ void EndpointFiles() {
   EndpointResult found = read();
   Check(found.outcome == EndpointOutcome::kFound && found.endpoint.token == endpoint.token, "a live endpoint: " + found.why);
   Check(ReadEndpoint(path, me + 1).outcome == EndpointOutcome::kRefused, "another owner");
+  {
+    const std::string dotted = path.substr(0, path.size() - std::string("/endpoint.json").size()) + "/./endpoint.json";
+    const EndpointResult result = ReadEndpoint(dotted, me);
+    Check(result.outcome == EndpointOutcome::kRefused && Has(result.why, "part"), "an endpoint path with a \".\" part: " + result.why);
+  }
   chmod(path.c_str(), 0644);
   Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "0600"), "a file others can read");
   chmod(path.c_str(), 0600);
@@ -833,7 +841,11 @@ void EndpointFiles() {
   };
   found = naming(other_socket);
   Check(found.outcome == EndpointOutcome::kFound && found.endpoint.socket == other_socket, "a socket in another private folder: " + found.why);
-  Check(naming(root.path + "/gone/" + name).outcome == EndpointOutcome::kNotRunning, "no socket folder: not running");
+  {
+    const EndpointResult gone = naming(root.path + "/gone/" + name);
+    Check(gone.outcome == EndpointOutcome::kRefused && Has(gone.why, "still running"),
+          "no socket folder while the process lives: said so, not \"not running\": " + gone.why);
+  }
   // Only the process's own name.
   for (const std::string& socket : {run + "/else.sock", run + "/" + std::to_string(getpid() + 1) + ".sock", other_folder + "/" + std::to_string(getpid()),
                                     other_folder + "/x" + name}) {
@@ -943,11 +955,15 @@ void EndpointFiles() {
     const pid_t child = fork();
     if (child == 0) {
       close(done[1]);
+      close(ready[0]);
       const char said = Listen(theirs) >= 0 ? 'y' : 'n';
       char byte = 0;
       if (write(ready[1], &said, 1) == 1) static_cast<void>(ReadByte(done[0], &byte));
       _exit(0);
     }
+    // The parent's copy of the write end is closed first, so a child that dies before it answers ends the read instead of hanging the test.
+    close(ready[1]);
+    ready[1] = -1;
     char said = 0;
     Check(child > 0 && ReadByte(ready[0], &said) == 1 && said == 'y', "another process listens");
     int error = 0;
@@ -959,10 +975,9 @@ void EndpointFiles() {
     if (fd >= 0) close(fd);
     close(done[1]);
     int status = 0;
-    waitpid(child, &status, 0);
+    if (child > 0) waitpid(child, &status, 0);  // never waitpid(-1): a failed fork has no child to wait for
     close(done[0]);
     close(ready[0]);
-    close(ready[1]);
   }
 #endif
   Check(!PeerAccepted(std::nullopt, me, 7, &why) && Has(why, "does not say"), "an unknown peer");

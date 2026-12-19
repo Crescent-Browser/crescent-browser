@@ -9,7 +9,7 @@
 //   kind        kRead or kWrite
 //   capability  what the caller must hold (capabilities.h). For page.read and page.act the site of the tab completes it; `commands run` needs commands.all
 //               instead of commands.safe for an id of class "ask" (command_classes.h). `close --tabs` closes only tabs the session opened, so `close` needs
-//               open. `tab close` can reach a tab the person had open, so its row holds the strict value (see there). In a throwaway session every page verb
+//               open. `tab close` and `pin` can reach a tab the person had open, so their rows hold the strict value (see there). In a throwaway session every page verb
 //               needs only page.isolated.
 //   command_id  the command of command_ids.lock the verb matches, or ""
 //   ops         the command layer's ops the verb stands for (native/core/command/policy.h), separated by spaces, or "": what the executors will apply
@@ -40,7 +40,9 @@ CRESCENT_VERB("spaces.switch", "spaces switch", kWrite, "spaces.write", "", "", 
 CRESCENT_VERB("pins.list", "pins list", kRead, "structure.read", "", "", "List pins and Favorites", Args(May("space", kString), May("folder", kString)))
 CRESCENT_VERB("pins.add", "pins add", kWrite, "pins.add", "", "node.create", "Add a pin that is not loaded",
               Args(Need("url", kString), May("space", kString), May("folder", kString), May("name", kString), May("favorite", kBool)))
-CRESCENT_VERB("pin", "pin", kWrite, "pins.add", "tab.toggle_pin", "node.move", "Pin an open tab", Args(May("tab", kString), May("folder", kString)))
+// The strict value: pinning a tab the person had open moves it into the pins (and a folder), which nothing can undo yet, so it asks like `tabs move`. The
+// session code lowers it to pins.add only for a tab the session itself opened (CapabilityToPinTab, verbs.h).
+CRESCENT_VERB("pin", "pin", kWrite, "organize", "tab.toggle_pin", "node.move", "Pin an open tab", Args(May("tab", kString), May("folder", kString)))
 CRESCENT_VERB("pins.move", "pins move", kWrite, "organize", "", "node.move", "Move a pin", Args(Need("id", kString), May("space", kString), May("folder", kString)))
 CRESCENT_VERB("folders.list", "folders list", kRead, "structure.read", "", "", "List the folders", Args(May("space", kString)))
 CRESCENT_VERB("folders.new", "folders new", kWrite, "pins.add", "", "node.create", "Create a folder", Args(Need("name", kString), May("space", kString), May("parent", kString)))
