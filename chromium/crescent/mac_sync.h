@@ -235,7 +235,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void OnFolderHolding(uint64_t pairing, std::string remote, std::u16string name, base::OnceCallback<void(Profile*)> made, std::string folder);
   void CreateInFolder(const base::FilePath& path, const std::u16string& name, base::OnceCallback<void(Profile*)> done);
   void NotMade(const std::string& remote);
-  void Dropped(const std::string& remote);
+  void Dropped(const std::string& remote, uint64_t pairing);
   // The whole library on every Mac (mac_sync_policy.h): one step of it, when there is one to make and nothing else is under way.
   struct LibraryWork {
     std::vector<std::string> bring, sync, window;  // Profiles of the library to make here; folders to put in the library; folders to make a never-shown window for
@@ -311,6 +311,9 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void DoLinkStep(uint64_t round);
   void FinishLink(uint64_t round, bool ok);
   bool BindStandIns(Round& round);
+  void SaveStandIns(uint64_t round);
+  bool HeldByAnother(const phone_sync::NodeIds& ids, const std::string& folder, const std::string& space) const;
+  first_pull::TargetFacts PullTarget(const std::string& remote) const;
   void ApplyStep(uint64_t round);
   void NoteUnplaced(const sync::ApplyPlan& plan, const sync::PublishSnapshot& snapshot, const std::map<std::string, sync::HubNode>& hub);
   void AfterApplyWrites(uint64_t round, bool wrote_ids, bool changed_browser);
@@ -393,6 +396,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   mass_removal::Answers answers_;
   std::map<std::string, int64_t> refused_until_;          // Hub Profile id -> when it is sent again: a Profile whose send was refused rests, the others go on
   std::map<std::string, std::string> refused_name_;       // and what it is called, for Settings
+  std::map<std::string, uint64_t> adding_;     // Hub Profile id -> the pairing that asked for its Profile (MakeProfileFor)
   std::vector<std::string> pending_remotes_;  // Hub Profiles a local Profile was made for that is not linked yet
   bool library_decided_ = false;          // what this Mac keeps to itself was decided (or read) for this pairing
   bool library_working_ = false;          // a step of KeepLibraryWhole is under way,

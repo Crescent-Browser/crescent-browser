@@ -1795,13 +1795,15 @@ void GiveNeverShownWindow(const base::FilePath& path, base::OnceCallback<void(Ne
             }
             manager->LoadProfileByPath(path, /*incognito=*/false, base::BindOnce([](base::OnceCallback<void(NeverShown)> done, Profile* profile) {
               bool has = false;
+              // (One whose last Space was deleted has none on purpose: a window would give it a new one.)
+              const bool emptied = profile && profile->GetPrefs()->GetBoolean(kProfileSpacesRemovedPref) && profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).empty();
               if (profile) {
                 ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
                   has = window->GetProfile() == profile && window->GetType() == BrowserWindowInterface::TYPE_NORMAL && !window->IsDeleteScheduled();
                   return !has;
                 });
               }
-              std::move(done).Run(has ? NeverShown::kNotNeeded : profile && !ProfileIsRestoring(profile) && CreateNeverShownWindow(profile) ? NeverShown::kMade : NeverShown::kFailed);
+              std::move(done).Run(has || emptied ? NeverShown::kNotNeeded : profile && !ProfileIsRestoring(profile) && CreateNeverShownWindow(profile) ? NeverShown::kMade : NeverShown::kFailed);
             }, std::move(done)));
           },
           path, std::move(done)));

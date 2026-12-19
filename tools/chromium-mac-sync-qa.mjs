@@ -61,14 +61,14 @@ async function until(check, why, ms = 90000) {
     await pause(250);
   }
 }
-const trace = async () => (await readFile(files.trace, 'utf8').catch(() => '')).split('\n').filter(Boolean).map(line => JSON.parse(line));
+const trace = async () => (await readFile(files.trace, 'utf8').catch(() => '')).split('\n').slice(0, -1).filter(Boolean).map(line => JSON.parse(line));  // (the last line may be half written)
 const lastState = async () => (await trace()).filter(e => e.event === 'state').at(-1);
 const hubSay = line => hub.stdin.write(line + '\n');
 async function hubTree() {
   await rm(files.tree, {force: true});
   hubSay('dump ' + files.tree);
-  const text = await until(() => readFile(files.tree, 'utf8').catch(() => ''), 'the Hub dumped its tree', 10000);
-  const nodes = JSON.parse(text).state.nodes;
+  // (Read until it is whole: the Hub may still be writing it.)
+  const {state: {nodes}} = await until(async () => { try { return JSON.parse(await readFile(files.tree, 'utf8')); } catch { return null; } }, 'the Hub dumped its tree', 10000);
   return new Map(nodes.map(n => [n.id, n]));
 }
 const live = tree => [...tree.values()].filter(n => {
@@ -599,7 +599,7 @@ try {
   const prefsAfter = await readJson(join(profile, 'Default', 'Preferences'));
   assert.ok(prefsAfter.crescent?.workspace_registry?.spaces?.length >= 1, 'the Profile still has its Spaces');
   assert.notEqual(prefsAfter.crescent?.profile_id, P, 'and an id of its own, never the Hub\'s again');
-  assert.deepEqual((await readJson(join(clientDir, 'pending-links.json'))).links.map(l => l.remote).sort(), [Q, Z].sort(), 'the Profiles made for the Hub\'s Profiles wait for a window');
+  assert.deepEqual((await readJson(join(clientDir, 'pending-links.json'))).links, [], 'no Profile made for the Hub\'s Profiles waits to be linked');
   await startBrowser();
   await pause(15000);
   assert.equal((await hubTree()).size, hubSizeBefore, 'reopening sent nothing');

@@ -1035,9 +1035,12 @@
   // Appearance is not asked of someone whose import brought Spaces that look the way they did (Arc's, a Crescent export's) or who came from Dia: they have their look already, and Settings keeps
   // the choice. Asked of the import itself, like Favorites below, so an import that was only ticked and never run skips nothing. Nor is it asked of a Mac that joined a library: its themes, its
   // Spaces' looks and where the tabs are come with the library (crescent/look_sync_browser.h).
-  const lookSkipped = () => !state.lookOnly && (state.route === 'client' || importedSources.some(source =>
+  // An import that is still running counts too: Continue on its progress step goes on while it works. (Only one that started at once with the page's choices, and whose sheet has not closed with nothing saved.)
+  const broughtSources = () => [...importedSources, ...state.sources.filter(source =>
+    state.runs.has(source.id) && chosenTokens(source.id).length && !runStopped(source.id) && !importedSources.some(done => done.id === source.id))];
+  const lookSkipped = () => !state.lookOnly && (state.route === 'client' || broughtSources().some(source =>
     ['arc', 'dia'].includes(source.id) || (source.tags || []).includes('Spaces & looks')));
-  const importBroughtFavorites = () => importedSources.some(source => (source.tags || []).includes('Favorites'));
+  const importBroughtFavorites = () => broughtSources().some(source => (source.tags || []).includes('Favorites'));
   const favoritesSkipped = () => state.server?.layout === 'top' || importBroughtFavorites();
   const showsFavorites = () => usesFavorites() && !favoritesSkipped();
   async function refreshImported() {

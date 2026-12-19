@@ -1290,6 +1290,11 @@ void FirstPullDoneRule() {
   missing("a target that is not linked is not done", [](fp::TargetFacts& t) { t.linked = false; });
   missing("a target with no readable window is not done", [](fp::TargetFacts& t) { t.covered = false; });
   missing("a target with applicable actions left (a batch still to drain) is not done", [](fp::TargetFacts& t) { t.actions_left = 1; });
+  {
+    auto copy = targets;
+    for (auto& [remote, target] : copy) target = remote == record.hub_profile ? target : fp::TargetFacts{.gone = true};
+    Check(fp::IsDone(record, copy), "a target deleted on the Hub before it was linked here holds nothing back");
+  }
   std::map<std::string, fp::TargetFacts> listed = targets;
   listed["b"].listed = 3;
   Check(fp::IsDone(record, listed), "refused, unplaceable and held items are listed on the screen, never waited on");

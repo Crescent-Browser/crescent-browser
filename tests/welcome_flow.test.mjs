@@ -377,6 +377,29 @@ test('an import from Arc or Dia, or of a Crescent export, skips Appearance both 
   }
 });
 
+test('Continue while the import still runs skips Appearance too; one whose sheet closed with nothing saved does not', async () => {
+  for (const [id, tags, closed, step] of [['arc', ['Spaces', 'Favorites'], false, 7], ['arc', ['Spaces', 'Favorites'], true, 5], ['chrome', ['Bookmarks'], false, 5]]) {
+    const page = await load({
+      accountSetup: account({lookup: {state: 'choose'}, local: {state: 'local'}}), getImportedSources: [],
+      detectSources: [{id, name: id, found: true, tags}], previewSources: [{id, profiles: [{token: 'one', name: 'One'}]}],
+      openImport: 'opened', importSheetOpen: !closed, getImportProgress: [],
+      importRuns: ([runs]) => runs.map(run => ({run, known: true, saved: false, closed, source: id})),
+    }, {server: {favoritesAvailable: true, importAvailable: true}});
+    page.click('use-local');
+    await page.settle();
+    await page.advance(50);
+    page.click('sources-continue');
+    await page.settle();
+    page.click('start-import');
+    await page.settle();
+    await page.advance(1000);
+    assert.equal(page.step, 4, 'the import runs');
+    page.document.querySelector('.step[data-step="4"] [data-primary]').click();
+    await page.settle();
+    assert.equal(page.step, step, `${id}${closed ? ', stopped' : ''}`);
+  }
+});
+
 test('a Mac that joined the account’s library skips Appearance and Favorites both ways: its looks come with the library', async () => {
   const page = await load({accountSetup: {state: 'connected', joined: true}}, {server: {favoritesAvailable: true}});
   for (let i = 0; i < 4 && page.step !== 11; i++) await page.advance(1000);
