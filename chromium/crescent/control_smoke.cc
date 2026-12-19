@@ -738,7 +738,7 @@ void TheSocketFile() {
     World world;
     world.Start();
     base::WaitableEvent held;
-    g_io->task_runner()->PostTask(FROM_HERE, base::BindOnce(&base::WaitableEvent::Wait, base::Unretained(&held)));
+    g_io->task_runner()->PostTask(FROM_HERE, base::BindOnce([](base::WaitableEvent* event) { event->Wait(); }, base::Unretained(&held)));
     world.Switch(true);
     Check(Until([&] { return Exists(world.Folder()); }), "the files are prepared");
     Settle(base::Milliseconds(500));  // the listener is made and told to listen, on the thread that is held
