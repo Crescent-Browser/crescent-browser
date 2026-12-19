@@ -2,6 +2,7 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { test } from 'node:test';
+import { locationCache } from '../src/cache.mjs';
 import { LedgerCore } from '../src/ledger.mjs';
 import { Writer, all, decode, first, varints } from '../src/proto.mjs';
 import { EMPTY_LIST_STATE, createProxy } from '../src/proxy.mjs';
@@ -466,4 +467,22 @@ test('the daily counts are only for whoever holds the usage key', async () => {
     assert.equal(response.status, 404);
     assert.equal(await response.text(), '');
   }
+});
+
+test('proxies on one domain do not share cached answers', async () => {
+  // As Cloudflare's: one cache for every Worker on the domain, keyed by address.
+  const entries = new Map();
+  const shared = {
+    async match(request) { return entries.get(request.url)?.clone(); },
+    async put(request, response) { entries.set(request.url, response); },
+  };
+  const production = locationCache(shared, 'safebrowsing.crescentbrowser.com', 'hash');
+  const dev = locationCache(shared, 'safebrowsing-dev.crescentbrowser.com', 'hash');
+  await production.put('hash/MALWARE/AAAAAA', 'answer', 300.9);
+  assert.equal(await production.get('hash/MALWARE/AAAAAA'), 'answer');
+  assert.equal([...entries.values()][0].headers.get('cache-control'), 'max-age=300');
+  assert.equal(await dev.get('hash/MALWARE/AAAAAA'), undefined);
+  assert.equal(await locationCache(shared, 'safebrowsing.crescentbrowser.com', 'diff').get('hash/MALWARE/AAAAAA'), undefined);
+  await dev.put('hash/MALWARE/AAAAAA', 'late', 0);
+  assert.equal(entries.size, 1);
 });

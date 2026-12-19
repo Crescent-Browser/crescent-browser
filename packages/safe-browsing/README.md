@@ -37,7 +37,8 @@ when a page's address matches a 4-byte prefix in the browser's local list and
 no cache has a current answer:
 
 1. the browser's own cache (Chromium, by the durations the proxy passes on);
-2. this location's cache (Cloudflare Cache API);
+2. this location's cache (Cloudflare Cache API), kept apart for dev and
+   production, which share a domain;
 3. the global ledger (`SafeBrowsingLedger`, one Durable Object).
 
 An answer is shared by every browser until Web Risk's expiry for it: the found
