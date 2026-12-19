@@ -169,6 +169,7 @@ test('the screen shows how the Hub is reached and each Profile\'s first Space ic
   assert.equal(pull.describe(facts({route: 'vpn'})).route, 'Through your VPN');
   assert.equal(pull.describe(facts({route: 'network'})).route, 'On the same network');
   assert.equal(pull.describe(facts({route: ''})).route, '');
+  assert.equal(pull.describe(facts({route: 'network', cloud: true})).route, '', 'Crescent Cloud is not on this network');
   assert.deepEqual(plain(view.rows.map(row => row.icon)), ['🏠', '']);
   const js = read('onboarding/welcome.js');
   assert.ok(js.includes("$('pull-route')") && js.includes('pull-row-icon'), 'the page draws the route and the icon');

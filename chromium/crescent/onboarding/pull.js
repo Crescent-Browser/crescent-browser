@@ -99,6 +99,7 @@
   }
 
   function routeLine(facts) {
+    if (facts.cloud) return '';  // (Crescent Cloud is on the internet: there is no network or VPN to name)
     if (facts.route === 'vpn') return `Through ${facts.routeName || 'your VPN'}`;
     if (facts.route === 'network') return 'On the same network';
     return '';
