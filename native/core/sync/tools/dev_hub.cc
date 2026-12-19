@@ -770,12 +770,23 @@ int main(int argc, char** argv) {
   hub.PutHubMac();
   hub.ShowCode();
   Log("Commands: y / n (pairing request), pair (new code), pin <url> [title], savepin <url> [title], unsave <pin id prefix>, sweep, files, run <days>, clock <days>, snooze <pin id prefix> <minutes>, wake <pin id prefix>, tree, status, revoke <device id prefix>, quit");
+  std::string typed;
   while (!quit.load()) {
     if (options.auto_approve && hub.HasPending()) hub.Decide(true);
-    pollfd p{0, POLLIN, 0};
-    if (poll(&p, 1, 200) <= 0) continue;
-    std::string line;
-    if (!std::getline(std::cin, line)) break;  // end of input: stay up only while there is a terminal
+    // Read by hand: a line std::cin had already buffered would wait for the next input, because poll() does not see it.
+    const size_t end = typed.find('\n');
+    if (end == std::string::npos) {
+      pollfd p{0, POLLIN, 0};
+      if (poll(&p, 1, 200) <= 0) continue;
+      char buffer[65536];
+      const ssize_t n = read(0, buffer, sizeof buffer);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) break;  // end of input: stay up only while there is a terminal
+      typed.append(buffer, static_cast<size_t>(n));
+      continue;
+    }
+    const std::string line = typed.substr(0, end);
+    typed.erase(0, end + 1);
     if (line == "y" || line == "approve") { if (!hub.Decide(true)) Log("no pairing request is waiting"); }
     else if (line == "n" || line == "deny") { if (!hub.Decide(false)) Log("no pairing request is waiting"); }
     else if (line == "pair") hub.ShowCode();
