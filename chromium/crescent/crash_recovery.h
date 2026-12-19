@@ -49,6 +49,9 @@ enum class RecoveryMode {
   kAll,
   // Only the pins (the start after an unclean exit).
   kPinsOnly,
+  // Only the Today tabs (a window asked for after the last one was closed: it
+  // gets the pins the Profile keeps, which the file's may be older than).
+  kTodayOnly,
 };
 
 // Whether a start restores the pins by itself: one after an unclean exit, for a
@@ -82,8 +85,9 @@ class PresentPins {
 
 // Which tabs of a saved window to restore, in order. The panes of a split view
 // are kept or skipped together: the split is skipped when any pane of it is
-// already there (it was put there as a whole), and in pins-only mode it is kept
-// when any pane is pinned (a split view is pinned as a whole).
+// already there (it was put there as a whole), and a split view with any pane
+// pinned is a pinned one (it is pinned as a whole): kept in pins-only mode, left
+// out in Today-only mode.
 inline std::vector<bool> TabsToRestore(const std::vector<RecoveryTab>& tabs,
                                        RecoveryMode mode,
                                        const PresentPins& present) {
@@ -103,7 +107,8 @@ inline std::vector<bool> TabsToRestore(const std::vector<RecoveryTab>& tabs,
       pinned = splits[tab.split].first;
       held = splits[tab.split].second;
     }
-    keep.push_back((mode == RecoveryMode::kAll || pinned) && !held);
+    const bool wanted = mode == RecoveryMode::kAll || pinned == (mode == RecoveryMode::kPinsOnly);
+    keep.push_back(wanted && !held);
   }
   return keep;
 }

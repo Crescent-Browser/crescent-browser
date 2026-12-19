@@ -677,7 +677,7 @@ void IconVectors(const Crypto& crypto) {
   }
 }
 
-// ---- computer records (SPEC 6.13) ----
+// ---- computer records (SPEC 6.14) ----
 DevRecord DevRecordOf(const Json& record) {
   DevRecord out;
   out.os = Str(record, "os");

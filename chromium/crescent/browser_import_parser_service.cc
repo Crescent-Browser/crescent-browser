@@ -22,6 +22,17 @@ void BrowserImportParserService::DecodeFavicons(mojo_base::BigBuffer database,
     out.push_back(mojom::ImportedFavicon::New(std::move(icon.page_url),std::move(icon.icon_url),std::move(icon.bitmap)));
   std::move(callback).Run(std::move(out));
 }
+void BrowserImportParserService::DecodePageIconImages(std::vector<mojom::PageIconImagePtr> images,DecodePageIconImagesCallback callback) {
+  std::vector<mojom::PageIconBitmapPtr> out;
+  size_t bytes=0;
+  for(const auto& image:images) {
+    bytes+=image->png.size();
+    if(out.size()>=kMaxImportedFavicons || bytes>kMaxPageIconImagesBytes) break;
+    auto bitmap=DecodePageIconImage(image->png);
+    if(!bitmap.isNull()) out.push_back(mojom::PageIconBitmap::New(image->id,std::move(bitmap)));
+  }
+  std::move(callback).Run(std::move(out));
+}
 void BrowserImportParserService::DecodeSyncIcons(std::vector<mojom::SyncIconPngPtr> icons,DecodeSyncIconsCallback callback) {
   std::vector<SyncIconPng> input;
   for(auto& icon:icons) {

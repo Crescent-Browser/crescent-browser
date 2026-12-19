@@ -410,7 +410,8 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
       continue;
     }
     // A stand-in (a Space only for opening pages in, while the Hub's Profile has none) is not published until something of the person's is in it (StandInIsClaimed); a rename or an icon takes the flag off.
-    if (space.stand_in && !StandInIsClaimed(profile, space)) {
+    // One that stands for a Space of the Hub (mac_sync.cc: BindStandIns, once the Hub's Profile got its first) is that Space.
+    if (space.stand_in && !(ids && ids->IsBound(profile.id, space.id)) && !StandInIsClaimed(profile, space)) {
       unclaimed_stand_ins.insert(space.id);
       continue;
     }

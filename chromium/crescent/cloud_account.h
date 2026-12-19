@@ -83,11 +83,6 @@ class CloudAccount : public base::SupportsUserData::Data {
   bool IsOnboardingClient() const;
 #if BUILDFLAG(IS_MAC)
   // ---- Crescent Cloud (hosted sync) ----
-  // A computer asking to join this account's vault: the service's request id and the code both computers show (cloud_account_policy.h: HostedDeviceCode).
-  struct HostedApproval {
-    std::string id;
-    std::string code;
-  };
   bool UsesHostedSync() const { return hosted_sync_; }
   // This browser can use hosted sync with the accounts service it talks to.
   bool HostedAvailable() const;
@@ -97,25 +92,30 @@ class CloudAccount : public base::SupportsUserData::Data {
   // Welcome's cloudEntitlement: {state, plan, devices, storageBytes} (cloud_account_policy.h: HostedEntitlementAnswer), or {error}.
   using EntitlementReply = base::OnceCallback<void(base::DictValue)>;
   void HostedEntitlement(EntitlementReply done);
-  // The accounts page for this plan, to open in the default browser; empty when nothing may be sold here: an account that has a Personal Hub
-  // is never sent to pay from Welcome (the Hub computer's Settings > Account moves it: hosted_move.h), and neither is one whose answer is not known yet.
-  GURL HostedCheckoutPage(std::string_view plan, std::string_view interval) const;
-  // Asked before that page is opened: can this sign-in make the vault it would pay for? "" when it can, else "computerSession", "offline" or "failed"
-  // (cloud_account_policy.h: ComputerSessionAnswer). Changes nothing on the service.
-  void CheckComputerSession(base::OnceCallback<void(std::string)> done);
+  // The Stripe page where the signed-in account buys this plan, or why there is none (cloud_account_policy.h: HostedCheckoutRefusal). Nothing is sold here to an account
+  // that has a Personal Hub (the Hub computer's Settings > Account moves it: hosted_move.h), nor to one whose answer is not known yet, and the accounts service
+  // answers a page only to a sign-in that can make the vault it would pay for.
+  using CheckoutReply = base::OnceCallback<void(GURL page, std::string problem)>;
+  void HostedCheckout(std::string_view plan, std::string_view interval, CheckoutReply done);
   // The account service's last answer named a Personal Hub for this account.
   bool AccountHasPersonalHub() const;
   // This Mac made the account's vault (or is making it).
   bool IsHostedFounder() const;
-  bool HostedKitSaved() const;
-  // The Recovery Kit to save, only while it is not saved yet.
-  const std::string& HostedKit() const { return hosted_kit_; }
+  // The Recovery Kit made with the vault can still be saved here (Settings > Account offers it; nothing waits for it). ReadHostedKit gives its code, "" when there is none or the core is busy;
+  // ConfirmHostedKit: the person has it, and this Mac forgets the code.
+  bool HostedKitWaiting() const;
+  void ReadHostedKit(base::OnceCallback<void(std::string code)> done);
+  void ConfirmHostedKit(base::OnceCallback<void(bool saved)> done);
   // The service's or the sync core's code for why Crescent Cloud is not working, "" when nothing is wrong (HostedProblemText).
   std::string HostedProblem() const;
-  // The code this Mac shows while it waits to be approved.
-  const std::string& HostedRequestCode() const { return hosted_request_code_; }
-  std::vector<HostedApproval> HostedApprovals() const;
-  void ApproveHostedDevice(std::string id);
+  // This Mac asked to join the account's vault, and no computer of the vault has answered yet.
+  bool HostedJoinWaiting() const { return !hosted_enrollment_.empty(); }
+  // A device asks to join the vault (the sync service's hint, hosted_watch_socket.h): the computers of the vault look now instead of at their next minute. Any of them lets it in, with nobody
+  // asked, as long as the plan has room (owner decision 2026-12-19): the key stays with the person's devices, so one of them has to do it.
+  static void LookForJoiningDevices();
+  // Said in Settings on the Mac that let a device in, until it is dismissed. "" when there is nothing to say.
+  std::u16string HostedJoinedNote() const;
+  void DismissHostedJoinedNote();
   bool MayAddHostedProfile(Profile* profile) const;
   void AddHostedProfile(Profile* profile, SetupReply done);
 #endif
@@ -192,6 +192,10 @@ class CloudAccount : public base::SupportsUserData::Data {
   void HubMoveCall(std::string body, base::OnceCallback<void(int status, std::string body)> done);
   // Looks at the account service's answer about the Hub at once (the same step that runs once a minute), so that a computer that has just become the Hub, or stopped being it, says so now.
   void CheckSetupNow() { ContinueSetup(); }
+  // The Hub’s person didn’t allow this Mac (the state "hubDenied"): it asks again only when this Mac’s person says so.
+  void AskHubAgain();
+  bool HubDenied() const;
+  void NoteHubDenied();
   // A move of the Hub is under way on this computer (Local State crescent.hub_move is not empty): no answer of the account service is judged by the rules that host, join or forget a Hub.
   static bool HubMoveUnderWay();
   // ---- The move of the Hub to and from Crescent Cloud (hosted_move.h) ----
@@ -306,7 +310,10 @@ class CloudAccount : public base::SupportsUserData::Data {
   void SetupHostedFounder(std::string action, SetupReply done);
   void StartHostedEnrollment(base::DictValue identity, SetupReply done);
   void PollHostedEnrollment(SetupReply done);
-  void WatchHostedEnrollments(SetupReply done);
+  void LetDevicesIn(base::OnceClosure done);
+  void LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int tries, base::OnceClosure done);
+  void LetDeviceIn(HostedJoinRequest request, std::vector<HostedJoinRequest> waiting, base::OnceClosure done);
+  void WithdrawHostedEnrollment();
   void AbandonHosted(std::string next, SetupReply done);
   void HostedMoved(SetupReply done);
   void FailHosted(std::string problem, SetupReply done);
@@ -410,14 +417,14 @@ class CloudAccount : public base::SupportsUserData::Data {
 #if BUILDFLAG(IS_MAC)
   bool hosted_sync_ = false;
   bool hosted_flow_ = false;
-  std::string hosted_kit_;
   std::string hosted_problem_;
   std::string hosted_enrollment_;
-  std::string hosted_request_code_;
-  base::DictValue hosted_requests_;
+  std::string hosted_refusal_;  // why a computer of the vault turned this Mac away ("no room"), kept until it is let in or the person tries again
+  int hosted_joined_ = 0;       // how many devices this Mac let in since the note about it was dismissed
   std::unique_ptr<network::SimpleURLLoader> hosted_loader_;
+  std::unique_ptr<network::SimpleURLLoader> withdraw_loader_;  // DELETE /api/hosted-hub/enroll/<id>
   std::unique_ptr<network::SimpleURLLoader> entitlement_loader_;
-  std::unique_ptr<network::SimpleURLLoader> probe_loader_;
+  std::unique_ptr<network::SimpleURLLoader> checkout_loader_;
   bool personal_hub_ = false;
 #endif
   base::WeakPtrFactory<CloudAccount> social_weak_{this};

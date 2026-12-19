@@ -198,6 +198,7 @@ async function start(directory, workerOrigin = origin, script = bundle) {
           const input = await request.json();
           const path = new URL(request.url).pathname;
           if (path === '/provision') return Response.json(await env.SYNC.provision(input));
+          if (path === '/announce-join') return Response.json(await env.SYNC.announceJoin(input));
           if (path === '/retire') return Response.json(await env.SYNC.retire(input));
           if (path === '/prepare-transfer') return Response.json(await env.SYNC.prepareTransfer(input));
           if (path === '/stop') return Response.json(await env.SYNC.stop(input));
@@ -232,6 +233,7 @@ async function start(directory, workerOrigin = origin, script = bundle) {
     mf,
     provision: (overrides = {}) => rpc('/provision', { accountId, vault, founder: w.create.device, entitlement, ...overrides }),
     update: (update, overrides = {}) => rpc('/update', { accountId, vault, entitlement: update, ...overrides }),
+    announceJoin: (overrides = {}) => rpc('/announce-join', { accountId, vault, ...overrides }),
     // The accounts service retires a copy the vault left (reason moved, with the move) or deletes it at day 90 (purge).
     retire: (overrides = {}) => rpc('/retire', { accountId, vault, reason: 'purge', ...overrides }),
     prepareTransfer: (input) => rpc('/prepare-transfer', { accountId, vault, founder: w.create.device, entitlement, ...input }),
@@ -364,6 +366,12 @@ test('sealed file lifecycle, snapshot quota accounting, paged pull and notificat
   assert.deepEqual(await call(desktop, 'POST', '/v2/ops/batch', { envelopes: [envelope, seal(w, 'desktop', 1, 3, commands().d[2])] }),
     { receipts: [{ seq: 4, duplicate: false }], error: 'DEVICE_SEQ_GAP', expected: 2 });
   assert.equal(await changed, 'changed');
+  // A device asks to join: the connected members are told, and only for the vault, account and hosting it is about.
+  const joining = message();
+  assert.deepEqual(await instance.announceJoin({ accountId: 'someone-else' }), { ok: false, error: 'NOT_FOUND' });
+  assert.deepEqual(await instance.announceJoin({ generation: 2 }), { ok: false, error: 'NOT_FOUND' });
+  assert.deepEqual(await instance.announceJoin(), { ok: true });
+  assert.equal(await joining, 'joining');
   assert.equal((await call(phone, 'GET', '/v2/ops?after=3&limit=1')).entries[0].envelope.device, desktop.device);
   const snapshot = snapshotOf(w, 'desktop', 4, 1, 3, { [desktop.device]: 1 },
     [{ seq: 4, device: desktop.device, command }], 'worker-snapshot');

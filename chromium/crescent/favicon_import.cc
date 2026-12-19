@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/favicon_import.h"
 
+#include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <map>
@@ -11,6 +12,7 @@
 #include "base/numerics/byte_conversions.h"
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
+#include "skia/ext/image_operations.h"
 #include "sql/initialization.h"
 #include "third_party/sqlite/sqlite3.h"
 #include "ui/gfx/codec/png_codec.h"
@@ -132,15 +134,32 @@ namespace {
 uint32_t BigEndian32(base::span<const uint8_t> bytes, size_t at) {
   return base::U32FromBigEndian(bytes.subspan(at).first<4u>());
 }
-}  // namespace
-
-bool SyncIconHeaderOk(base::span<const uint8_t> png) {
+// A PNG's signature, then a whole IHDR chunk.
+bool StartsAsPng(base::span<const uint8_t> png) {
   static constexpr std::array<uint8_t, 8> kSignature = {0x89, 'P', 'N', 'G', 0x0d, 0x0a, 0x1a, 0x0a};
-  if (png.size() < 33 || png.size() > kMaxSyncIconPngBytes) return false;
+  if (png.size() < 33) return false;
   for (size_t i = 0; i < 8; ++i) {
     if (png[i] != kSignature[i]) return false;
   }
-  if (BigEndian32(png, 8) != 13 || png[12] != 'I' || png[13] != 'H' || png[14] != 'D' || png[15] != 'R') return false;
+  return BigEndian32(png, 8) == 13 && png[12] == 'I' && png[13] == 'H' && png[14] == 'D' && png[15] == 'R';
+}
+}  // namespace
+
+SkBitmap DecodePageIconImage(base::span<const uint8_t> png) {
+  constexpr uint32_t kLargestSide = 256;
+  if (png.size() > kMaxPageIconImageBytes || !StartsAsPng(png)) return SkBitmap();
+  const uint32_t width = BigEndian32(png, 16), height = BigEndian32(png, 20);
+  if (width == 0 || height == 0 || width > kLargestSide || height > kLargestSide) return SkBitmap();
+  SkBitmap decoded = gfx::PNGCodec::Decode(png);
+  if (decoded.isNull() || decoded.width() != static_cast<int>(width) || decoded.height() != static_cast<int>(height)) return SkBitmap();
+  const int side = std::max(decoded.width(), decoded.height());
+  if (side <= kPageIconSide) return decoded;
+  return skia::ImageOperations::Resize(decoded, skia::ImageOperations::RESIZE_BEST, std::max(1, decoded.width() * kPageIconSide / side),
+                                       std::max(1, decoded.height() * kPageIconSide / side));
+}
+
+bool SyncIconHeaderOk(base::span<const uint8_t> png) {
+  if (png.size() > kMaxSyncIconPngBytes || !StartsAsPng(png)) return false;
   if (BigEndian32(png, 16) != static_cast<uint32_t>(kSyncIconSide) || BigEndian32(png, 20) != static_cast<uint32_t>(kSyncIconSide)) return false;
   const uint8_t depth = png[24], color = png[25];
   const bool pair_ok = (color == 0 && (depth == 1 || depth == 2 || depth == 4 || depth == 8 || depth == 16)) || ((color == 2 || color == 4 || color == 6) && (depth == 8 || depth == 16)) ||

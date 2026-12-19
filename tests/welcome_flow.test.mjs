@@ -84,13 +84,13 @@ test('a signed-in account with no Hub lands on page 2 with the two ways and no H
   assert.equal(page.$('use-devices').getAttribute('aria-expanded'), 'false');
 });
 
-test('the slider is a native range from 2 to 10 with its label and value text', async () => {
+test('the slider is a native range from 2 to 7 or more with its label and value text', async () => {
   const page = await load({accountSetup: account({lookup: {state: 'choose'}})});
   await openDevices(page);
   const range = page.$('device-count');
   assert.equal(range.getAttribute('type'), 'range');
   assert.equal(range.getAttribute('min'), '2');
-  assert.equal(range.getAttribute('max'), '10');
+  assert.equal(range.getAttribute('max'), '7');
   assert.equal(range.value, '2');
   assert.equal(page.$('device-count-label').textContent, 'How many devices? (computers, tablets and phones)');
   assert.equal(page.$('device-count-label').getAttribute('for'), 'device-count');
@@ -99,15 +99,16 @@ test('the slider is a native range from 2 to 10 with its label and value text', 
   await slide(page, 5);
   assert.equal(page.$('device-count-text').textContent, '5 devices');
   assert.equal(range.getAttribute('aria-valuetext'), '5 devices');
-  await slide(page, 10);
-  assert.equal(page.$('device-count-text').textContent, '10 or more devices');
-  assert.equal(range.getAttribute('aria-valuetext'), '10 or more devices');
+  assert.match(html, /<span>2<\/span><span>7\+<\/span>/, 'the scale under the slider');
+  await slide(page, 7);
+  assert.equal(page.$('device-count-text').textContent, '7 or more devices');
+  assert.equal(range.getAttribute('aria-valuetext'), '7 or more devices');
 });
 
 test('the plan cards that fit: 2 devices all three, 3 to 6 Free and Cloud Plus, 7 and more only Free with the limit said', async () => {
   const page = await load({accountSetup: account({lookup: {state: 'choose'}})});
   await openDevices(page);
-  const expected = {2: ['free', 'cloud', 'cloud-plus'], 3: ['free', 'cloud-plus'], 4: ['free', 'cloud-plus'], 6: ['free', 'cloud-plus'], 7: ['free'], 8: ['free'], 10: ['free']};
+  const expected = {2: ['free', 'cloud', 'cloud-plus'], 3: ['free', 'cloud-plus'], 4: ['free', 'cloud-plus'], 6: ['free', 'cloud-plus'], 7: ['free']};
   for (const [count, cards] of Object.entries(expected)) {
     await slide(page, Number(count));
     assert.deepEqual(shownCards(page), cards, `${count} devices`);
@@ -133,7 +134,7 @@ test('each plan card says what it is, from the plans’ own data, with one butto
   assert.equal(text('cloud', '.plan-card-line'), 'Up to 2 devices · 1 GB');
   assert.equal(text('cloud', '.plan-card-now'), '$1.99');
   assert.equal(text('cloud', '.plan-card-per'), '/ month');
-  assert.equal(card('cloud').querySelector('[data-plan-go]').textContent, 'Continue to payment →');
+  assert.equal(card('cloud').querySelector('[data-plan-go]').textContent, 'See plan →');
   // Cloud Plus: up to 6 devices · 25 GB, the launch offer with the regular price struck
   assert.equal(text('cloud-plus', '.plan-card-name'), 'Cloud Plus');
   assert.equal(text('cloud-plus', '.plan-card-line'), 'Up to 6 devices · 25 GB');
@@ -150,7 +151,7 @@ test('Cloud cards say when the plan is already active, when this accounts server
   const card = (p, id) => p.$('plan-cards').children.find(c => c.dataset.planCard === id);
   for (const id of ['cloud', 'cloud-plus']) {
     assert.ok(!card(page, id).hidden, `${id} stays visible`);
-    assert.equal(card(page, id).querySelector('[data-plan-go]').textContent, 'Continue to payment →', `${id} keeps its button`);
+    assert.equal(card(page, id).querySelector('[data-plan-go]').textContent, 'See plan →', `${id} keeps its button`);
     assert.ok(card(page, id).querySelector('[data-plan-go]').disabled, `${id} cannot be pressed`);
     assert.equal(card(page, id).querySelector('.plan-card-note').textContent, 'This accounts server doesn’t offer Crescent Cloud.', `${id} says why`);
   }
@@ -161,8 +162,9 @@ test('Cloud cards say when the plan is already active, when this accounts server
   await openDevices(page);
   page.$('plan-cards').children.find(c => c.dataset.planCard === 'cloud-plus').querySelector('[data-plan-go]').click();
   await page.advance(100);
-  assert.equal(page.step, 16, 'an active plan goes straight on to the Cloud step');
-  page.document.querySelector('.step[data-step="16"] [data-action="back"]').click();
+  assert.equal(page.step, 15, 'an active plan sets the library up at once');
+  assert.equal(page.$('title-15').textContent, 'Your library isn’t set up yet.');
+  page.click('cloud-other');
   await page.advance(100);
   assert.equal(page.step, 9);
   await openDevices(page);
@@ -260,6 +262,202 @@ test('a Crescent Cloud plan’s button goes on to payment with that plan', async
   assert.ok([15].includes(page.step) || page.window.crescentWelcome.cloud.auto || page.messages('openCloudCheckout').length > 0, 'checkout is entered');
 });
 
+test('a press anywhere on a plan card is a press on its button, and does nothing where the button cannot be pressed', async () => {
+  const answers = {accountSetup: account({lookup: {state: 'choose'}}), cloudEntitlement: {state: 'none'}, openCloudCheckout: {opened: true}};
+  let page = await load(answers);
+  await openDevices(page);
+  cardOf(page, 'cloud-plus').querySelector('.plan-card-price').click();
+  await page.settle();
+  assert.equal(page.step, 15);
+  assert.equal(page.window.crescentWelcome.cloud.plan, 'cloud-plus');
+  assert.equal(page.messages('openCloudCheckout').length, 1, 'one press opens checkout once');
+
+  page = await load(answers);
+  await openDevices(page);
+  cardOf(page, 'free').querySelector('.plan-card-name').click();
+  await page.settle();
+  assert.equal(page.messages('accountSetup').filter(m => JSON.stringify(m).includes('claim')).length, 1, 'the Self-host card claims once');
+
+  page = await load(answers, {server: {cloudCheckoutAvailable: false}});
+  await openDevices(page);
+  cardOf(page, 'cloud').click();
+  await page.settle();
+  assert.equal(page.step, 9, 'a card whose button is off goes nowhere');
+  assert.equal(page.messages('openCloudCheckout').length, 0);
+});
+
+// ---- the checkout window ----
+async function atCheckout(answers = {}) {
+  const page = await load({accountSetup: account({lookup: {state: 'choose'}}), cloudEntitlement: {state: 'none'}, openCloudCheckout: {opened: true}, ...answers});
+  await openDevices(page);
+  await slide(page, 5);
+  page.$('plan-cards').children.find(c => c.dataset.planCard === 'cloud-plus').querySelector('[data-plan-go]').click();
+  await page.settle();
+  assert.equal(page.step, 15);
+  return page;
+}
+const checkoutEnded = async (page, how) => { page.window.cr.webUIListenerCallback('cloudCheckoutEnded', how); await page.settle(); };
+const phase = page => page.window.crescentWelcome.cloud.phase;
+
+test('checkout waits beside its own window, and a paid one is confirmed by the account, not by the window', async () => {
+  let entitlement = {state: 'none'};
+  let made = {state: 'busy'};
+  const page = await atCheckout({cloudEntitlement: () => entitlement, accountSetup: account({lookup: {state: 'choose'}, get cloud() { return made; }})});
+  assert.equal(phase(page), 'waiting');
+  assert.equal(page.$('title-15').textContent, 'Finish paying in the checkout window.');
+  assert.ok(page.visible('cloud-reopen') && page.visible('cloud-wait'));
+  await checkoutEnded(page, 'paid');
+  assert.equal(page.step, 15, 'the window says paid, but the plan is not active yet');
+  assert.equal(page.$('title-15').textContent, 'Confirming your payment…');
+  assert.ok(!page.visible('cloud-reopen') && !page.visible('cloud-self-host') && page.visible('cloud-wait'), 'nothing offers to pay again');
+  entitlement = {state: 'active', plan: 'cloud-plus', devices: 6, storageBytes: 25e9};
+  await page.advance(1100);
+  await page.settle();
+  // The library is made on the same page, with nothing to press; Import opens by itself once it is there.
+  assert.equal(page.step, 15);
+  assert.equal(page.$('title-15').textContent, 'Setting up your library.');
+  for (const id of ['cloud-primary', 'cloud-back', 'cloud-other', 'cloud-reopen', 'cloud-self-host', 'cloud-pricing']) assert.ok(!page.visible(id), id);
+  await page.advance(13000);
+  assert.ok(page.visible('cloud-other'), 'a setup that takes long is not a dead end');
+  made = {state: 'cloudReady', hosted: true, hostedFounder: true};
+  await page.advance(800);
+  await page.settle();
+  assert.equal(page.step, 2);
+  assert.ok(!page.visible('import-back'), 'the library exists: there is no other choice to go back to');
+  assert.deepEqual(page.messages('accountSetup').map(call => call[0]).filter(action => /kit/i.test(action)), [], 'no Recovery Kit is asked for');
+});
+
+test('a library that could not be made says why on the checkout page, with Try again and a way back', async () => {
+  let made = {state: 'cloudError', hosted: true, hostedFounder: true, hostedProblem: 'Your Crescent Cloud plan is not active.'};
+  const page = await atCheckout({cloudEntitlement: () => ({state: 'active', plan: 'cloud', devices: 2, storageBytes: 1e9}),
+                                 accountSetup: account({lookup: {state: 'choose'}, get cloud() { return made; }})});
+  await page.advance(3100);
+  await page.settle();
+  assert.equal(page.step, 15);
+  assert.equal(page.$('cloud-lede').textContent, 'Your Crescent Cloud plan is not active.');
+  assert.ok(page.visible('cloud-other') && page.visible('cloud-back') && !page.visible('cloud-pricing'));
+  assert.equal(page.$('cloud-primary').textContent, 'Try again');
+  made = {state: 'cloudReady', hosted: true, hostedFounder: true};
+  page.click('cloud-primary');
+  await page.settle();
+  await page.advance(100);
+  assert.equal(page.step, 2);
+});
+
+test('a computer that finds the library made already goes to Import, and one that comes second waits to be let in', async () => {
+  let page = await load({accountSetup: account({lookup: {state: 'cloudReady', hosted: true, hostedFounder: true}})});
+  await page.advance(100);
+  assert.equal(page.step, 2);
+  page = await load({accountSetup: account({lookup: {state: 'cloudWaiting', hosted: true}})});
+  await page.advance(100);
+  assert.equal(page.step, 11);
+  assert.equal(page.$('title-11').textContent, 'Waiting for your other computer.');
+  assert.match(page.$('client-message').textContent, /There is nothing to approve\. If that computer has an older version of Crescent, update it first\./);
+});
+
+// ---- Appearance after an import that brings its own look ----
+test('an import from Arc or Dia, or of a Crescent export, skips Appearance both ways; any other import keeps it', async () => {
+  for (const [id, tags, look, after] of [
+    ['arc', ['Spaces', 'Pinned & folders', 'Favorites'], false, 7], ['dia', ['Bookmarks', 'Open tabs'], false, 6],
+    ['crescent', ['Spaces & looks', 'Favorites'], false, 7], ['chrome', ['Bookmarks', 'Open tabs'], true, 6]]) {
+    const page = await load({accountSetup: account({lookup: {state: 'choose'}, local: {state: 'local'}}), getImportedSources: [{id, tags}]},
+                            {server: {favoritesAvailable: true}});
+    page.click('use-local');
+    await page.settle();
+    await page.advance(50);
+    page.click('skip-import');  // (the import itself ran earlier: what it brought is the browser's answer)
+    await page.settle();
+    assert.equal(page.step, look ? 5 : after, id);
+    if (look) continue;
+    // Arc's and Dia's companion themes are still chosen, for a Space whose own look did not come across.
+    assert.deepEqual(page.messages('setTheme').length, id === 'crescent' ? 0 : 1, id);
+    page.document.querySelector(`.step[data-step="${after}"] [data-action="back"]`).click();
+    await page.settle();
+    assert.equal(page.step, 2, `Back from step ${after} skips it too (${id})`);
+  }
+});
+
+test('Continue while the import still runs skips Appearance too; one whose sheet closed with nothing saved does not', async () => {
+  for (const [id, tags, closed, step] of [['arc', ['Spaces', 'Favorites'], false, 7], ['arc', ['Spaces', 'Favorites'], true, 5], ['chrome', ['Bookmarks'], false, 5]]) {
+    const page = await load({
+      accountSetup: account({lookup: {state: 'choose'}, local: {state: 'local'}}), getImportedSources: [],
+      detectSources: [{id, name: id, found: true, tags}], previewSources: [{id, profiles: [{token: 'one', name: 'One'}]}],
+      openImport: 'opened', importSheetOpen: !closed, getImportProgress: [],
+      importRuns: ([runs]) => runs.map(run => ({run, known: true, saved: false, closed, source: id})),
+    }, {server: {favoritesAvailable: true, importAvailable: true}});
+    page.click('use-local');
+    await page.settle();
+    await page.advance(50);
+    page.click('sources-continue');
+    await page.settle();
+    page.click('start-import');
+    await page.settle();
+    await page.advance(1000);
+    assert.equal(page.step, 4, 'the import runs');
+    page.document.querySelector('.step[data-step="4"] [data-primary]').click();
+    await page.settle();
+    assert.equal(page.step, step, `${id}${closed ? ', stopped' : ''}`);
+  }
+});
+
+test('a Mac that joined the account’s library skips Appearance and Favorites both ways: its looks come with the library', async () => {
+  const page = await load({accountSetup: {state: 'connected', joined: true}}, {server: {favoritesAvailable: true}});
+  for (let i = 0; i < 4 && page.step !== 11; i++) await page.advance(1000);
+  assert.equal(page.step, 11);
+  assert.match(page.$('client-per-mac-note').textContent, /tabs and looks come from/);
+  page.click('client-continue');
+  await page.settle();
+  assert.equal(page.step, 7);
+  assert.equal(page.messages('setTheme').length, 0);
+  page.document.querySelector('.step[data-step="7"] [data-action="back"]').click();
+  await page.settle();
+  assert.equal(page.step, 11);
+});
+
+test('a checkout window closed without paying says so, keeps looking, and can be opened again', async () => {
+  for (const [how, words] of [['closed', /window was closed/], ['cancelled', /weren’t charged/]]) {
+    const page = await atCheckout();
+    await checkoutEnded(page, how);
+    assert.equal(page.$('title-15').textContent, 'Checkout isn’t finished.', how);
+    assert.match(page.$('cloud-lede').textContent, words);
+    assert.ok(!page.visible('cloud-wait') && page.visible('cloud-reopen') && page.visible('cloud-other'), how);
+    const asked = page.messages('cloudEntitlement').length;
+    await page.advance(3100);
+    await page.settle();
+    assert.ok(page.messages('cloudEntitlement').length > asked, 'a payment made just before closing is still found');
+    page.click('cloud-reopen');
+    await page.settle();
+    assert.equal(page.messages('openCloudCheckout').length, 2);
+    assert.equal(page.$('title-15').textContent, 'Finish paying in the checkout window.');
+  }
+});
+
+test('paying after going back to the plan cards still shows the plan there', async () => {
+  let entitlement = {state: 'none'};
+  const page = await atCheckout({cloudEntitlement: () => entitlement});
+  page.click('cloud-other');
+  await page.settle();
+  assert.equal(page.step, 9);
+  entitlement = {state: 'active', plan: 'cloud-plus', devices: 6, storageBytes: 25e9};
+  await checkoutEnded(page, 'paid');
+  assert.equal(page.step, 9);
+  const card = page.$('plan-cards').children.find(c => c.dataset.planCard === 'cloud-plus');
+  assert.equal(card.querySelector('.plan-card-note').textContent, 'Cloud Plus is active on your account');
+});
+
+test('an account that already has a plan is not sold another: its account page opens instead', async () => {
+  const page = await atCheckout({openCloudCheckout: ([choice]) => choice.manage ? {opened: true} : {error: 'subscribed'}});
+  assert.equal(phase(page), 'error');
+  assert.equal(page.$('title-15').textContent, 'This account already has a plan.');
+  assert.equal(page.$('cloud-primary').textContent, 'Open account page');
+  page.click('cloud-primary');
+  await page.settle();
+  assert.deepEqual(page.messages('openCloudCheckout').map(m => ({...m.args[0]})), [{plan: 'cloud-plus', interval: 'month'}, {manage: true}]);
+  assert.equal(phase(page), 'waiting');
+  assert.equal(page.$('title-15').textContent, 'Check your plan.');
+  assert.ok(!page.visible('cloud-reopen'));
+});
+
 // ---- an account that has a library skips page 2 ----
 test('a signed-in account that already has a Hub never sees page 2: this Mac goes to join it', async () => {
   for (const state of ['waiting', 'connecting', 'connected', 'hubOffline']) {
@@ -270,6 +468,35 @@ test('a signed-in account that already has a Hub never sees page 2: this Mac goe
   // A Hub on this very Mac, finished: also not asked how to use Crescent.
   const own = await load({accountSetup: account({lookup: {state: 'initialized'}})});
   assert.equal(own.step, 11);
+});
+
+// ---- the Hub asks its person about this Mac ----
+test('while the Hub asks, Welcome says where to allow this Mac and shows the number to compare', async () => {
+  const page = await load({accountSetup: account({lookup: {state: 'connecting', joined: false, checkNumber: '123 456'}})});
+  assert.equal(page.step, 11);
+  assert.equal(page.$('title-11').textContent, 'Allow this Mac on your Hub.');
+  assert.equal(page.$('client-message').textContent, 'A window opened on the computer that is your Hub. Check that it shows 123 456, then choose Allow there.');
+  // No number yet (the Hub has not answered): the plain words.
+  page.answer('accountSetup', account({lookup: {state: 'connecting', joined: false}}));
+  await page.advance(5100);
+  assert.equal(page.$('title-11').textContent, 'Connecting to your Hub.');
+});
+
+test('a Mac the Hub did not allow says so, asks again only when told to, and can be left', async () => {
+  const page = await load({accountSetup: account({lookup: {state: 'hubDenied', joined: false}, retryEnrollment: {state: 'connecting', joined: false}})});
+  assert.equal(page.step, 11);
+  assert.equal(page.$('title-11').textContent, 'Your Hub didn’t allow this Mac.');
+  assert.match(page.$('client-message').textContent, /Nothing on this Mac changed/);
+  assert.ok(page.visible('client-signout'));
+  assert.equal(page.$('client-retry').textContent, 'Ask again');
+  const looks = page.messages('accountSetup').length;
+  await page.advance(20000);
+  assert.equal(page.messages('accountSetup').length, looks, 'it asked again by itself');
+  page.click('client-retry');
+  await page.settle();
+  assert.equal(page.messages('accountSetup').at(-1).args[0], 'retryEnrollment');
+  assert.equal(page.$('title-11').textContent, 'Connecting to your Hub.');
+  assert.equal(page.$('client-retry').textContent, 'Check again');
 });
 
 // ---- the Hub start page ----
@@ -531,8 +758,8 @@ test('the steps in order: Account, How will you use Crescent?, Import, Appearanc
   const titles = js.match(/const TITLES = (\[[\s\S]*?\]);/)[1];
   assert.ok(!/Settle in/.test(titles) && !/Set up your other Mac/.test(titles));
   const progress = JSON.parse(js.match(/const PROGRESS = (\[[^\]]*\]);/)[1]);
-  const main = [1, 9, 16, 2, 3, 4, 5, 6, 7].map(step => progress[step]);
-  for (let i = 1; i < main.length; i++) assert.ok(main[i] >= main[i - 1], `progress goes back at step ${[1, 9, 16, 2, 3, 4, 5, 6, 7][i]}`);
+  const main = [1, 9, 15, 2, 3, 4, 5, 6, 7].map(step => progress[step]);
+  for (let i = 1; i < main.length; i++) assert.ok(main[i] >= main[i - 1], `progress goes back at step ${[1, 9, 15, 2, 3, 4, 5, 6, 7][i]}`);
   assert.equal(progress[8], 0);
   assert.equal(progress[12], 0);
 });
@@ -931,7 +1158,7 @@ test('where the browser cannot offer it (unknown, or no offer) the row is not sh
   assert.equal(silent.messages('finish').length, 1);
 });
 
-test('the checklist page is Cloud’s alone: no default-browser, Local Network or notification rows or pictures are left in Welcome', () => {
+test('no default-browser, Local Network or notification rows or pictures are left in Welcome', () => {
   for (const gone of ['data-scene="defaultBrowser"', 'data-scene="localNetwork"', 'data-scene="notifications"', 'ck-bell', 'ck-globe', 'localNetworkStatus', 'openLocalNetworkSettings', 'Allow notifications', 'default-browser-changed']) {
     assert.ok(!html.includes(gone) && !js.includes(gone), `${gone} is still in Welcome`);
   }

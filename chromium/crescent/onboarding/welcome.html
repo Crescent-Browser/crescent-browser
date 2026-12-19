@@ -28,13 +28,6 @@
       <symbol id="lu-network" viewBox="0 0 24 24"><rect x="16" y="16" width="6" height="6" rx="1" /><rect x="2" y="16" width="6" height="6" rx="1" /><rect x="9" y="2" width="6" height="6" rx="1" /><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3" /><path d="M12 12V8" /></symbol>
     </defs>
   </svg>
-  <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
-    <!-- Simple outline icons drawn for Crescent's sync checklist. -->
-    <defs>
-      <symbol id="ck-power" viewBox="0 0 24 24"><path d="M12 3v8"/><path d="M17.7 6.6a8 8 0 1 1-11.4 0"/></symbol>
-      <symbol id="ck-cloud" viewBox="0 0 24 24"><path d="M6 19a4.5 4.5 0 0 1-.7-8.9 6.5 6.5 0 0 1 12.4-1.6A5 5 0 0 1 17.5 19Z"/></symbol>
-    </defs>
-  </svg>
 <p class="sr-only" id="announce" role="status" aria-live="polite"></p>
 <main class="ob" id="frame" aria-labelledby="title-1">
   <div id="steps" class="steps" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="6" aria-label="Setup progress"><i></i></div>
@@ -107,7 +100,7 @@
       <div class="sources" id="sources" role="group" aria-labelledby="title-2"></div>
       <p class="note" id="import-unavailable" hidden>Import is a preview that is turned off in this build. You can start it later from Settings → General once it is enabled.</p>
       <div class="foot">
-        <button class="btn btn-quiet" data-action="back">Back</button>
+        <button class="btn btn-quiet" id="import-back" data-action="back">Back</button>
         <button class="btn btn-ghost cut" data-action="skip-import" id="skip-import">Start fresh</button>
         <button class="btn btn-primary cut grow" data-action="sources-continue" data-primary id="sources-continue">Review import</button>
       </div>
@@ -227,11 +220,11 @@
         <div class="devices-panel" id="devices-panel" hidden>
           <div class="devices-slider">
             <div class="devices-head">
-              <label for="device-count" id="device-count-label">How many devices? (computers, tablets and phones)</label>
+              <label for="device-count" id="device-count-label">How many devices? <span class="devices-kinds">(computers, tablets and phones)</span></label>
               <output id="device-count-text" for="device-count">2 devices</output>
             </div>
-            <input type="range" id="device-count" min="2" max="10" step="1" value="2" aria-valuetext="2 devices">
-            <div class="devices-scale" aria-hidden="true"><span>2</span><span>10+</span></div>
+            <input type="range" id="device-count" min="2" max="7" step="1" value="2" aria-valuetext="2 devices">
+            <div class="devices-scale" aria-hidden="true"><span>2</span><span>7+</span></div>
           </div>
           <div class="plan-area" id="plan-area">
             <div class="plan-cards" id="plan-cards" role="group" aria-label="Plans for this many devices"></div>
@@ -289,7 +282,7 @@
       <div class="eyebrow" id="eyebrow-11">Sync · another Mac</div>
       <h2 id="title-11" tabindex="-1">Connecting to your Hub.</h2>
       <p class="lede" id="client-message" role="status"></p>
-      <p class="small muted" id="client-per-mac-note" hidden>Your Spaces, pins, Favorites and Today tabs come from your Hub. Appearance, privacy and Mac settings are saved on each Mac, not synced, so you choose them for this Mac next.</p>
+      <p class="small muted" id="client-per-mac-note" hidden>Your Spaces, pins, Favorites, tabs and looks come from your Hub. Privacy and Mac settings are saved on each Mac, not synced, so you choose them for this Mac next.</p>
       <p class="small muted" id="mac-sync-progress" role="status" hidden></p>
       <fieldset class="notice mac-sync-choice" id="mac-sync-choice" hidden>
         <legend>This Mac already has Spaces and pins.</legend>
@@ -322,7 +315,7 @@
         <p class="local-hint small muted" id="client-signout-hint">Signing out keeps your Spaces, pins and Today tabs on this Mac, on their own. Sign in again to connect to your Hub.</p>
         <button class="btn btn-quiet" id="client-signout" aria-describedby="client-signout-hint" data-action="sign-out" hidden>Sign out of this account</button>
         <button class="btn btn-ghost" id="client-retry" data-action="retry">Check again</button>
-        <button class="btn btn-primary grow" id="client-continue" data-action="client-continue" data-primary hidden>Continue to appearance</button>
+        <button class="btn btn-primary grow" id="client-continue" data-action="client-continue" data-primary hidden>Continue</button>
       </div>
     </section>
 
@@ -343,18 +336,6 @@
         <button type="button" class="btn btn-ghost" id="cloud-reopen" data-action="cloud-reopen" hidden>Open checkout again</button>
         <button type="button" class="btn btn-ghost" id="cloud-self-host" data-action="cloud-self-host" hidden>I prefer free self-hosting</button>
         <button type="button" class="btn btn-primary grow" id="cloud-primary" data-action="cloud-primary" data-primary disabled></button>
-      </div>
-    </section>
-
-    <section class="step" data-step="16" aria-labelledby="title-16" hidden>
-      <div class="eyebrow">Before you go on</div>
-      <h2 id="title-16" tabindex="-1">Set up Crescent to work best.</h2>
-      <p class="lede" id="check-lede"></p>
-      <p class="small check-warning" id="check-warning" role="status" hidden></p>
-      <ul class="checklist" id="checklist"></ul>
-      <div class="foot">
-        <button type="button" class="btn btn-quiet" id="check-back" data-action="back"><span aria-hidden="true">←</span> Back</button>
-        <button type="button" class="btn btn-primary grow" id="check-continue" data-action="check-continue" data-primary>Continue</button>
       </div>
     </section>
 
@@ -417,31 +398,6 @@
         </div>
         <figcaption aria-live="off"><h3 id="tour-title"></h3><p id="tour-copy"></p></figcaption>
       </figure>
-    </section>
-    <!-- Step 16 only: what each setting gives in daily use; follows the row that is hovered or focused (built from CSS and SVG, no scripts of its own). -->
-    <section class="showcase" id="showcase" aria-label="What these settings give you" hidden>
-      <div class="scene-stage" aria-hidden="true">
-        <svg class="scene" data-scene="login" viewBox="0 0 340 220">
-          <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#6a4a86"/><stop offset=".55" stop-color="#c98a9a"/><stop offset="1" stop-color="#efc5a1"/></linearGradient></defs>
-          <rect x="2" y="6" width="336" height="190" rx="16" fill="url(#sky)"/>
-          <circle class="sun" cx="86" cy="150" r="30"/>
-          <path class="s-ground" d="M2 158h336v22a16 16 0 0 1-16 16H18A16 16 0 0 1 2 180z"/>
-          <rect class="s-card" x="126" y="86" width="176" height="104" rx="10"/>
-          <rect class="s-row-on" x="140" y="102" width="148" height="18" rx="6"/><circle class="s-dot s-teal" cx="152" cy="111" r="4"/><rect class="s-ink-bar" x="162" y="108" width="70" height="6" rx="3"/>
-          <rect class="s-row-on" x="140" y="126" width="148" height="18" rx="6"/><circle class="s-dot s-violet" cx="152" cy="135" r="4"/><rect class="s-ink-bar" x="162" y="132" width="50" height="6" rx="3"/>
-          <rect class="s-row-on" x="140" y="150" width="148" height="18" rx="6"/><circle class="s-dot s-peach" cx="152" cy="159" r="4"/><rect class="s-ink-bar" x="162" y="156" width="84" height="6" rx="3"/>
-          <rect class="s-pill" x="212" y="62" width="104" height="26" rx="13"/><circle class="awake" cx="228" cy="75" r="5"/><text class="s-text" x="240" y="79">Hub · awake</text>
-        </svg>
-        <svg class="scene" data-scene="cloudHub" viewBox="0 0 340 220">
-          <path class="s-wire dim" d="M62 170L170 62"/><path class="s-wire" d="M170 62L214 170"/><path class="s-wire" d="M170 62L292 170"/>
-          <circle class="fly" cx="170" cy="62" r="4" style="--dx:44px;--dy:108px;--d:0s"/><circle class="fly" cx="170" cy="62" r="4" style="--dx:122px;--dy:108px;--d:1.1s"/>
-          <rect class="s-tile hub" x="140" y="32" width="60" height="60" rx="18"/><use href="#tour-cloud" x="155" y="47" width="30" height="30"/>
-          <g class="mac-off"><rect class="s-tile" x="36" y="144" width="52" height="52" rx="14"/><use href="#tour-notebook" x="47" y="155" width="30" height="30"/><text class="s-text s-soft" x="62" y="212" text-anchor="middle">Mac is off</text></g>
-          <rect class="s-tile" x="188" y="144" width="52" height="52" rx="14"/><use href="#tour-phone" x="199" y="155" width="30" height="30"/><text class="s-text" x="214" y="212" text-anchor="middle">Phone</text>
-          <rect class="s-tile" x="266" y="144" width="52" height="52" rx="14"/><use href="#tour-tablet" x="277" y="155" width="30" height="30"/><text class="s-text" x="292" y="212" text-anchor="middle">Tablet</text>
-        </svg>
-      </div>
-      <div class="scene-copy"><h3 id="showcase-title"></h3><p id="showcase-line"></p></div>
     </section>
     <!-- Step 15 only: the Crescent Cloud plans (and the Monthly/Yearly switch), over the cloud picture. Built by welcome.js from CLOUD_PRICING. -->
     <section class="cloud-pricing" id="cloud-pricing" aria-labelledby="pricing-title" hidden>

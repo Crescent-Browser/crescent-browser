@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Computer records (dev_record.h, SPEC 6.13; docs/plans/v0.2/sync-phase-1.md section 3.4): the exact shape, every way a row can be wrong, what a reader makes of rows, which commands a
+// Computer records (dev_record.h, SPEC 6.14; docs/plans/v0.2/sync-phase-1.md section 3.4): the exact shape, every way a row can be wrong, what a reader makes of rows, which commands a
 // joined computer may send for them, the rule that decides when a computer writes, and the answer of the `configRecords` action. Pure: no crypto, no files.
 #include <cstdio>
 #include <set>

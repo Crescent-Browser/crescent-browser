@@ -15,7 +15,7 @@ The contract between the desktop Hub, the shared C++ sync core (`native/core/syn
   ECDSA signatures are random per signing, so regenerate only when the contract changes.
 - Theme records (SPEC 6.11) are `src/themes.mjs`, `scripts/vectors/themes.mjs` and `vectors/theme-records.json`; only the desktops read and write them. That file has no signatures, so it is the same
   every time it is generated, and `test/themes.test.mjs` checks that.
-- Computer records (SPEC 6.13) are `src/devrecords.mjs`, `scripts/vectors/devrecords.mjs`, `schema/dev-records.json` and `vectors/dev-records.json` (`scripts/generate-dev-vectors.mjs` writes that file and the manifest alone); `test/devrecords.test.mjs` checks them.
+- Computer records (SPEC 6.14) are `src/devrecords.mjs`, `scripts/vectors/devrecords.mjs`, `schema/dev-records.json` and `vectors/dev-records.json` (`scripts/generate-dev-vectors.mjs` writes that file and the manifest alone); `test/devrecords.test.mjs` checks them.
   They never raise `minReaderVersion` (it stays 2) and never add a scope, so a reader of version 2 reaches the same state as one of version 4; the file has no signatures and is the same every time it is generated.
 - Site icon records (SPEC 6.12) are `src/icons.mjs`, `scripts/vectors/icons.mjs`, `schema/icon-records.json` and `vectors/icon-records.json` (`scripts/generate-icon-vectors.mjs` writes that file and the manifest alone); `test/icons.test.mjs` checks them.
 - Hosting transfer records (a move of the Hub to Crescent Cloud and back) are `src/hosting-transfer.mjs`, `scripts/vectors/hostingtransfer.mjs` and `vectors/hosting-transfer.json`

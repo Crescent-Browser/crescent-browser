@@ -904,6 +904,9 @@
     "import_default_policy.h": {
       "provenance": "crescent"
     },
+    "import_icon_policy.h": {
+      "provenance": "crescent"
+    },
     "import_in_place_gate.h": {
       "provenance": "crescent"
     },
@@ -950,6 +953,12 @@
       "provenance": "crescent"
     },
     "imported_state.h": {
+      "provenance": "crescent"
+    },
+    "join_prompt.h": {
+      "provenance": "crescent"
+    },
+    "join_prompt.mm": {
       "provenance": "crescent"
     },
     "keep_loaded.h": {
@@ -1092,6 +1101,12 @@
       "provenance": "crescent"
     },
     "look_history.h": {
+      "provenance": "crescent"
+    },
+    "look_sync_browser.cc": {
+      "provenance": "crescent"
+    },
+    "look_sync_browser.h": {
       "provenance": "crescent"
     },
     "mac_fn_key.h": {
@@ -1863,6 +1878,12 @@
       "provenance": "crescent"
     },
     "sidebar_visible_band.h": {
+      "provenance": "crescent"
+    },
+    "site_icon_fetch.cc": {
+      "provenance": "crescent"
+    },
+    "site_icon_fetch.h": {
       "provenance": "crescent"
     },
     "site_icon_store_smoke.cc": {

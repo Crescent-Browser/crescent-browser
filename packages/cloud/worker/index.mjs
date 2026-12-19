@@ -60,6 +60,11 @@ export class AccountProvisioning extends WorkerEntrypoint {
     return this.env.VAULTS.getByName(vault).updateEntitlement(accountId, vault, verified, generationOf(generation));
   }
 
+  async announceJoin({ accountId, vault, generation }) {
+    if (!validAccount(accountId) || !validId(vault)) throw new TypeError('invalid hosted identity');
+    return this.env.VAULTS.getByName(vault).announceJoin(accountId, vault, generationOf(generation));
+  }
+
   // reason 'moved' (with the move home's moveId): the vault left this generation with that move. reason 'purge': the
   // day-90 deletion of an unmoved vault, or the account's erasure (vault.mjs, retire).
   async retire({ accountId, vault, generation, reason, moveId }) {

@@ -19,7 +19,8 @@ namespace crescent {
 // caller's sequence. A hint always requires an ordinary signed journal pull.
 class HostedWatchSocket {
  public:
-  enum class Event { kOpened, kChanged, kRevoked, kClosed };
+  // kJoining: a device of the account asks to join the vault (the service's `joining`).
+  enum class Event { kOpened, kChanged, kJoining, kRevoked, kClosed };
 
   // `origin` is the https sync origin the replica was bound at.
   HostedWatchSocket(const GURL& origin,

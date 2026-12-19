@@ -9,13 +9,12 @@
       completed: false, mode: 'spectrum', theme: 'prism', themeOptions: {}, layout: 'sidebar', standalone: false,
       socialProviders: [], thirdPartyCookiesBlocked: true,
       privacy: {adsAvailable: true, adsBlocked: false, adsWritable: true, cookiesWritable: true},
-      macSettings: {login: 'disabled', dockAvailable: false},
       cloudCheckoutAvailable: false,
     },
     account: 'choose',                       // accountSetup's state: 'guest' is signed out, 'choose' signed in with no Hub yet
-    accountExtra: {},                        // more of accountSetup's answer: hosted, hostedFounder, personalHub, hostedRequestCode, hostedProblem
-    // Crescent Cloud on the Mac that makes the library: what each action answers (the browser makes the vault, saves or copies the kit).
-    cloudSetup: {cloud: 'cloudKit', saveKit: 'kitFileSaved', copyKit: 'kitCopied', confirmKit: 'cloudReady'},
+    accountExtra: {},                        // more of accountSetup's answer: hosted, hostedFounder, personalHub, hostedProblem
+    // Crescent Cloud on the Mac that makes the library: what the browser answers when it makes the vault ('busy' while it does, 'cloudReady', or what stopped it).
+    cloudSetup: {cloud: 'cloudReady'},
     // A Mac that made the Hub and shows its Recovery Kit step (set hostKit to true): Download Recovery Kit answers kitDownloaded (or kitFileError when kit.fail is set), Show in Finder the same,
     // Continue's confirmKit makes the Hub (host), "I changed my mind" releases it (release, then local). Nothing is written anywhere.
     hostKit: false,
@@ -24,6 +23,7 @@
     checkout: {opened: true},                // openCloudCheckout's reply
     defaultBrowser: {state: 'not-default', daysLeft: 0, detail: '', offer: true, waiting: false},
     sources: [],                             // detectSources' answer: [{id, name, found, letter, color, ...}]; set server.importAvailable too
+    imported: [],                            // getImportedSources' answer: [{id, tags}], what an import brought in this session
     finish: true,                            // finish's reply (the real browser closes the window right after answering true; 'pull' is a joined Mac)
     calls: [],                               // [message, ...args], in order
   };
@@ -53,11 +53,7 @@
     getDefaultBrowser: () => scenario.defaultBrowser,
     // Finish sends this once, when Privacy's first switch is on and Crescent is not the default already; macOS shows its own confirmation in the real browser.
     setDefaultBrowser: () => (scenario.defaultBrowser = {state: 'default', daysLeft: 0, detail: '', offer: false, waiting: false}),
-    setOpenAtLogin: (enabled) => {
-      scenario.server.macSettings.login = enabled ? 'enabled' : 'disabled';
-      return {state: scenario.server, loginResult: 'applied'};
-    },
-    openLoginSettings: () => null,
+    getImportedSources: () => scenario.imported,
   };
   window.chrome = window.chrome || {};
   window.chrome.send = (message, args) => {

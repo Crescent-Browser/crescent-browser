@@ -12,7 +12,7 @@ import {findTestBrowser, launchTestBrowser} from './chromium-test-process.mjs';
 const browser = await findTestBrowser(process.argv[2]);
 const reportPath = process.argv[3] || 'build/chromium-onboarding-messages-result.json';
 const pause = ms => new Promise(r => setTimeout(r, ms));
-const messages = ['accountSetup', 'hubRoutes', 'emailAuth', 'socialAuth', 'cancelSocialAuth', 'refreshSocialProviders', 'seedFavorites', 'setAdsAndTrackers', 'setOpenAtLogin', 'openLoginSettings', 'getState', 'getAppearance', 'getGuide', 'getLiveFacts', 'addSpaces', 'setMode', 'setLayout', 'setTheme', 'editTheme', 'detectSources',
+const messages = ['accountSetup', 'hubRoutes', 'emailAuth', 'socialAuth', 'cancelSocialAuth', 'refreshSocialProviders', 'seedFavorites', 'setAdsAndTrackers', 'getState', 'getAppearance', 'getGuide', 'getLiveFacts', 'addSpaces', 'setMode', 'setLayout', 'setTheme', 'editTheme', 'detectSources',
   'previewSources', 'openImport', 'getImportProgress', 'getImportedSources', 'importSheetOpen', 'importRuns', 'setNotifications', 'setThirdPartyCookies', 'getDefaultBrowser',
   'defaultBrowserReturned', 'localNetworkStatus', 'openLocalNetworkSettings', 'finish',
   // The messages of the Crescent Cloud and first-pull steps (cloudEntitlement and pullFacts only read; the pull ones answer only to a callback id). openCloudCheckout is left out as well as

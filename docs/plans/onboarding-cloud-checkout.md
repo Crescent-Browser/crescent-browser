@@ -22,18 +22,24 @@ Built:
   development service only) and `GET /api/billing` (plan, and `pending` while a subscription is incomplete), both with the app's
   session. Device and storage limits are `packages/cloud/plans.mjs`'s. A failure is `{error: 'offline' | 'failed'}`. No event is
   pushed; the page polls.
-- `openCloudCheckout` checks the plan and interval against fixed lists and opens `<accounts origin>/?subscribe=<plan>&interval=<interval>`
-  in the default browser (which may be Crescent itself). The app never calls the checkout endpoint. **First** it asks whether this
-  sign-in could set up the vault at all (`hub-setup` "ready" for a Hub that does not exist: only a computer's own session gets as far
-  as `not_owner`). An email-and-password sign-in cannot, so it is answered `{error: 'computerSession'}`, no page opens, and Welcome
-  offers to sign out.
+- `openCloudCheckout` checks the plan and interval against fixed lists and asks the accounts service for the signed-in account's payment
+  page (`POST /api/computers/checkout`, with the app's session and installation key). It opens only an address on
+  `https://checkout.stripe.com`, in a small Crescent window (a Quick Window of the Welcome Profile), so nobody signs in a second time to
+  pay and the default browser is not involved. The service answers a page only to a computer's own session; an email-and-password sign-in
+  could not set up the vault, so it is answered `{error: 'computerSession'}`, nothing opens, and Welcome offers to sign out.
+- Stripe returns to `<accounts origin>/checkout-complete` or `/checkout-cancelled`. The window then closes, Welcome comes to the front, and
+  the page hears `cloudCheckoutEnded` ('paid', 'cancelled', or 'closed' when the person closed the window). That event only changes what
+  the page says: `cloudEntitlement` alone decides that a plan is active. If the person moved the page into a main window ("Open in
+  <Space>"), that window is not closed. Pressing the same plan again brings an open payment window forward; another plan replaces it.
+- An account that already has a plan which is not active (its payment failed, or it has just started) is answered `{error: 'subscribed'}`.
+  Welcome then offers "Open account page", which sends `{manage: true}` and opens the accounts site in the default browser.
 - The Cloud choice is its own setup state: the Profile pref `crescent.cloud_hosted` holds the account id that chose it, written
   before anything else, so a relaunch or a reopened Welcome goes on with it. `MayImportHere` allows import for that account.
-  `accountSetup` takes `cloud`, `confirmHostedKit`, `copyKit`, `saveKit`, `downloadKit` and `showKit`, and answers `cloudKit`, `cloudReady`,
-  `cloudWaiting`, `cloudError`, `cloudMoved`, `connected` or `hubOffline`, with `hosted`, `hostedFounder`, `hostedRequestCode`,
-  `hostedProblem` and `personalHub`.
-- The first computer makes the vault and must save its Recovery Kit before sync counts as set up. Another computer of the account
-  shows its code and waits for approval in Settings > Account on a computer already syncing.
+  `accountSetup` takes `cloud`, `downloadKit` and `showKit`, and answers `cloudReady`, `cloudWaiting`, `cloudError`, `cloudMoved`,
+  `connected` or `hubOffline`, with `hosted`, `hostedFounder`, `hostedProblem` and `personalHub`.
+- The first computer makes the vault and syncs at once. Its Recovery Kit is never asked for: Settings > Account offers it ("Save a Recovery
+  Kit (optional)"). Another computer of the account is let in by any computer already on the plan, by itself, while the plan has room
+  (owner decision, 2026-12-19; the library stays end-to-end encrypted, so one of those computers has to be on with Crescent open).
 - An account with a Personal Hub is not sent to pay: the Cloud cards say "To move your Personal Hub here, open Settings › Account on your Hub" and have no button.
 - `localNetworkStatus` probes with Network.framework: it browses for Crescent's own Bonjour service (`_crescent-hub._tcp`, already
   in the app's `NSBonjourServices`) off the main thread. A browser that becomes ready is `allowed`; DNS service error
@@ -84,9 +90,9 @@ library never sees it: the lookup answers a client state and the Mac goes on to 
 - **Just this Mac**: "Everything stays on this computer. You can add devices later in Settings." One click continues (the `local` action,
   then Import: there is no checklist step any more).
 - **On several devices — sync pages and pins**: "Keep your Spaces, pins and Today tabs the same on your Mac, iPhone and other computers." Choosing it opens,
-  under it, a native `<input type="range">` labelled "How many devices? (computers, tablets and phones)" from 2 to 10 (10 reads "10 or more devices"; the value is
+  under it, a native `<input type="range">` labelled "How many devices? (computers, tablets and phones)" from 2 to 7 (7 reads "7 or more devices", and the picture on the right says the same: no plan changes past it; the value is
   also the `<output>` text and the range's `aria-valuetext`; the default is 2). Under the slider are the plan cards that fit that
-  number, **one under the other, each the full width of the option**, each with one button that continues at once. Opening the option
+  number, **side by side, tall, in three columns**, each with one button that continues at once; pressing anywhere on a card presses its button. Opening the option
   scrolls it to the top of the page's scroll area (`scrollIntoView({block: 'start'})`, smooth unless the person prefers reduced motion; never
   past it), so the slider and the cards are in view without scrolling.
 
@@ -105,7 +111,7 @@ library never sees it: the lookup answers a client state and the Mac goes on to 
     still on this Mac the card says that continuing reconnects that same Hub to the account (paired phones stay; a saved kit is not
     asked for again). When this Mac holds the Hub setup already (see below) the card goes back to its Recovery Kit step: no new claim.
   - **Cloud** and **Cloud Plus**: "Up to 2 devices · 1 GB" and "Up to 6 devices · 25 GB", the monthly price (Cloud Plus
-    shows the regular price struck through and "Launch offer · 30% off"). Button "Continue to payment →" signs in if needed, opens
+    shows the regular price struck through and "Launch offer · 30% off"). Button "See plan →" signs in if needed, opens
     checkout for that plan and goes on by itself (step 15). The same states as before: "<plan> is active on your account" with
     "Continue with Cloud →" and, for an account that has a Personal Hub, "To move your Personal Hub here, open Settings ›
     Account on your Hub" with no button. **There is no "Coming soon" anywhere.** While `cloudCheckoutAvailable` is false (the accounts
@@ -121,8 +127,8 @@ library never sees it: the lookup answers a client state and the Mac goes on to 
   change it) and Sign out. "Just this Mac" after such a refusal goes through Import like any other.
 - An email-and-password sign-in cannot make a Hub: only a computer's own session (the Apple, Google or Microsoft device sign-in) can, and the
   accounts service refuses `POST /api/hub-setup` with 403 `computer_session_required` (or `installation_required`) otherwise.
-  `CloudAccount::OnSetupResponse` answers that as its own setup state, `computerSession` (decided by `ComputerSessionAnswer`, the same
-  function that gates the Cloud checkout), and not as `unavailable`: it changes nothing it learned about the account, so Just this Mac
+  `CloudAccount::OnSetupResponse` answers that as its own setup state, `computerSession` (decided by `ComputerSessionAnswer`, which
+  also reads the checkout route's refusal), and not as `unavailable`: it changes nothing it learned about the account, so Just this Mac
   still works, and it is never retried by itself. Continue free (or a lookup) is then answered on this page, in place of the plan cards:
   "This sign-in can’t set up sync on this Mac yet. Sign out, then sign in with Apple, Google or Microsoft — or choose Just this Mac." with
   "Just this Mac" and "Sign out of this account", one click each, and no Check again, slider or plan cards. The Cloud checkout (step 15)
@@ -135,8 +141,8 @@ library never sees it: the lookup answers a client state and the Mac goes on to 
 - Page 2 has no Back: a signed-in person has nothing to go back to on the account step.
 
 Import comes right after the sync choice is settled: after "Just this Mac", after the Hub's Recovery Kit, after the Cloud step. A Mac that
-joined an account's existing library is the exception and goes from "Your Hub is here." to Appearance (native refuses importing there,
-`MayImportHere`).
+joined an account's existing library is the exception and goes from "Your Hub is here." to Privacy: native refuses importing there
+(`MayImportHere`), and its themes, its Spaces' looks and where the tabs are come with the library (SPEC 6.13).
 
 ### Step 10, the Recovery Kit
 
@@ -163,8 +169,9 @@ none to copy the kit:
 ### Step 15, Crescent Cloud checkout
 
 One press of a Cloud card's button does all of this: if the person is signed out, go to the account step and come back; read the
-subscription; if there is none, open checkout; wait; when the subscription turns active, go straight on to the Cloud step (16), whose
-first row is "Save your Recovery Kit". There is no "Payment received" page (owner decision, 2026-12-16).
+subscription; if there is none, open checkout; wait; when the subscription turns active, set the library up on the same page (a progress
+line, nothing to press) and go on to Import by itself. There is no "Payment received" page (owner decision, 2026-12-16), no Recovery Kit
+and no checklist (owner decision, 2026-12-19).
 
 | State | Shows | Way out |
 | --- | --- | --- |
@@ -172,9 +179,10 @@ first row is "Save your Recovery Kit". There is no "Payment received" page (owne
 | signIn | "Crescent Cloud needs an account." (only when the page was not started from the card) | "Sign in or create an account" goes to step 1; after sign-in the page returns here with the plan kept and checkout opens |
 | ready, gate on | plan summary (only when checkout was opened before and is offered again) | "Continue to payment" |
 | ready, gate off | the same, with "This accounts server doesn’t offer Crescent Cloud." | the button is disabled |
-| opening, waiting | "Finish paying in your browser." and a spinner | "Open checkout again" and "I prefer free self-hosting" side by side, "Choose another option" below; Escape does nothing |
-| active | nothing: the Cloud step shows at once | none |
+| opening, waiting | "Finish paying in the checkout window." and a spinner; "Confirming your payment…" once that window says paid; "Checkout isn’t finished." with no spinner when it was closed or cancelled | "Open checkout again" and "I prefer free self-hosting" side by side, "Choose another option" below; Escape does nothing |
+| setup | "Setting up your library." with a progress line, then Import by itself | after a failure: what went wrong, "Try again" and "Choose another option" |
 | error: offline, openFailed | what went wrong | "Try again", "Choose another option" |
+| error: subscribed | "This account already has a plan." | "Open account page", "Choose another option" |
 | error: account | "This account needs attention first." (signed in, but `changed`, `conflict` or `rejoinFailed`) | "Try again", "Choose another option" |
 
 Rules that came out of review:
@@ -191,30 +199,16 @@ Rules that came out of review:
 - After paying, the right side no longer says "Paid, from ...". The caption is built from `CLOUD_PRICING`, and the summary's
   features come from `CLOUD_PRICING.features`. The summary names the plan as "Cloud" or "Cloud Plus".
 
-### Step 16, the Cloud step
+### Step 16 is gone
 
-Step 16 used to be a checklist ("Set up Crescent to work best") for the default browser, notifications, Local Network and open at login on
-every route. It is now **only the Crescent Cloud route's**: "Just this Mac" and the Personal Hub go from their choice straight to Import,
-and a Mac that joins an account's existing library still goes to Appearance. It keeps its title and its footer (Back, Continue; the
-sticky footer keeps "Continue anyway" off the bottom edge at 950 x 560). Its rows, in this order:
+Step 16 was "Set up Crescent to work best": a checklist on every route, later only the Cloud route's (Save your Recovery Kit, Included, Open at
+login). It was removed on 2026-12-19 (owner): nothing on it has to be done during Welcome. The kit is in Settings > Account;
+macOS's own Login Items settings open any app at login.
 
-| Row | Shown | Needed |
-| --- | --- | --- |
-| Save your Recovery Kit | while the library is being made or its kit is not saved (and `cloudCheckoutAvailable`) | yes: sync is not set up until it is saved |
-| Your Hub in the cloud ("Included") | once the kit is saved | no |
-| Open at login | always | no |
+### The theme step
 
-- The kit row shows its progress while the vault is made ("Try again" after a failure, with a short reason), then "Save…" (the native Save
-  panel, `saveKit`) and "Copy", then "I've saved it", which sends `confirmHostedKit`. (The Cloud route's kit row was not part of the Hub
-  Recovery Kit step's change to one Download button.) Losing every device without the kit loses the library.
-- Open at login is a switch (`role="switch"`), on and off. It shows a status and "Open Login Items settings" instead while macOS still has to
-  approve it, and "Not available" where it cannot be offered.
-- The lede lists the Needed rows that are shown, or says nothing is needed. Continuing with a Needed row off is allowed: the first press shows
-  "Without these, ..." in place of the lede and the button becomes "Continue anyway".
-- The right half is a showcase that follows the hovered or focused row: the Hub in the cloud that keeps syncing while the Mac is off; why only
-  the person's devices can read the library; the Hub awake and tabs waiting at login. Each is SVG with gentle CSS motion and stands still
-  under `prefers-reduced-motion`.
-- There are no default-browser, notifications or Local Network rows, and no trial. (Their natives still exist; see the top.)
+Appearance (step 3) is left out when the import brought Space themes: a source with styled Spaces (Arc, Dia) was imported in this Welcome,
+so the Spaces already have their colours. It is also left out on a Mac that joined a library. Themes are in Settings > Appearance as always.
 
 #### The default browser, on the Privacy step
 
@@ -248,7 +242,8 @@ All use the page's usual `chrome.send(name, [callbackId, ...args])` and answer t
 | `getState` (existing) | none | adds `cloudCheckoutAvailable` (read by Welcome), `localNetworkStatusAvailable` and `defaultBrowserTrialAvailable` (all bool; the last two are no longer read) |
 | `cloudEntitlement` | none | `{state: 'none' \| 'pending' \| 'active', plan: 'cloud' \| 'cloud-plus', devices: number, storageBytes: number}` or `{error: string}`. `plan`, `devices` and `storageBytes` are read only when `state` is `active`. `pending` means a checkout is being processed. A `lapsed` account billing state (`packages/cloud/plans.mjs`) is `none` here. |
 | `cloudEntitlement` (event) | pushed with `webUIListenerCallback('cloudEntitlement', reply)` | the same shape; optional, the page polls anyway |
-| `openCloudCheckout` | `{plan: 'cloud' \| 'cloud-plus', interval: 'month' \| 'year'}` | `{opened: true}` after the accounts site's checkout for that plan is opened in the default browser, or `{error: 'offline' \| 'failed' \| 'computerSession'}` |
+| `openCloudCheckout` | `{plan: 'cloud' \| 'cloud-plus', interval: 'month' \| 'year'}`, or `{manage: true}` | `{opened: true}` once Stripe's page for that plan shows in its own window (`manage`: once the account page was opened in the default browser), or `{error: 'offline' \| 'failed' \| 'computerSession' \| 'subscribed'}` |
+| `cloudCheckoutEnded` (event) | pushed with `webUIListenerCallback('cloudCheckoutEnded', how)` | `'paid'`, `'cancelled'` or `'closed'`: the payment window is gone. It never says that a plan is active |
 | `localNetworkStatus` | none | **Not sent by Welcome any more.** `{state: 'allowed' \| 'denied' \| 'unknown'}`. `unknown` means macOS has not asked yet. Probing is what makes macOS show its prompt the first time. |
 | `openLocalNetworkSettings` | none | **Not sent by Welcome any more.** Nothing; opens System Settings, Privacy & Security, Local Network |
 | `setDefaultBrowser` | none (Welcome's Finish sends this only), or `{mode: 'always'}`, or `{mode: 'trial', days: 7}` (not sent by Welcome any more) | the existing default-browser info; `{state: 'trial', daysLeft}` while a trial runs. With nothing to change (Crescent is already the default) native does not ask macOS again. |
@@ -256,16 +251,14 @@ All use the page's usual `chrome.send(name, [callbackId, ...args])` and answer t
 | `accountSetup` `showKit` | none | `{state: 'kitDownloaded', ...}`; reveals the file this window wrote in Finder, never a path the page names |
 
 The page also reuses `accountSetup` with `lookup` to learn whether the person is signed in, `release` (the Hub setup given back),
-`local` (Just this Mac), `confirmKit`, and `setOpenAtLogin`, `openLoginSettings`, `getDefaultBrowser` and `defaultBrowserReturned` as
-they are. `setNotifications` is no longer sent. `copyKit` and `saveKit` remain for the Cloud step's kit row; the Hub's Recovery Kit
-step uses `downloadKit` only.
+`local` (Just this Mac), `confirmKit`, and `getDefaultBrowser` and `defaultBrowserReturned` as
+they are. `setNotifications`, `setOpenAtLogin`, `copyKit` and `saveKit` are no longer sent; the Hub's Recovery Kit step uses `downloadKit`.
 
 ## After checkout
 
-The page goes straight to the Cloud step (16) and sends `accountSetup('cloud')`. Its first row, "Save your Recovery Kit", shows the
-progress while the vault is made ("Try again" after a failure, with a short reason), then "Save…" and "Copy", then "I've saved
-it", which sends `confirmHostedKit`. Losing every device without the kit loses the library. When the account turns out to have a
-vault already, this Mac is a second computer and goes to step 11, which shows its code and where to approve it.
+The page stays on step 15, sends `accountSetup('cloud')` and shows the progress while the vault is made; after a failure it says why and
+offers "Try again". `cloudReady` moves on to Import. When the account turns out to have a vault already, this Mac is a second computer
+and goes to step 11, which says that a computer already on the plan lets it in by itself.
 
 ## Prices and plans
 
@@ -273,14 +266,14 @@ All prices and limits live in one object, `CLOUD_PRICING`, in `welcome.js`. Plan
 counts and storage agree with `packages/cloud/plans.mjs`; `tests/onboarding_cloud_checkout.test.mjs` fails if they stop agreeing.
 The launch prices ($4.89 and $48.99 for Cloud Plus) are the website's and Stripe's alone; they are not in `plans.mjs`.
 
-`packages/cloud/README.md` says apps contain no checkout or pricing logic. This page does carry the prices, to draw the plan
-cards before checkout opens. The owner is to settle which way that goes (move the numbers to a service the page reads, or amend
-the README); until then the object has one place to change.
+The page carries the prices only to draw the plan cards before checkout opens; what is charged is on Stripe's page. On macOS the app may
+open that page for a new plan (owner decision, 2026-12-19). Changing, cancelling and paying a failed renewal stay on the accounts site,
+and the iPhone app shows no prices and opens no checkout (`packages/cloud/README.md`).
 
 ## Previewing without a build
 
 `node tools/onboarding-preview/preview.mjs [output-directory]` opens the real page from disk in Chrome for Testing with the browser
 side stubbed (`tools/onboarding-preview/native-stub.js`), walks every state above (page 2 with the Cloud cards off and on, the vertical cards and the scroll, the Recovery Kit step through Download,
-Show in Finder, Continue, Back and "I changed my mind", the Cloud step, the Privacy default-browser switch), checks what each screen shows and writes
+Show in Finder, Continue, Back and "I changed my mind", the set-up after paying, the Privacy default-browser switch), checks what each screen shows and writes
 numbered screenshots in flow order at 950 x 560 CSS pixels, two times density. It deletes the old PNGs in that directory first.
 Chrome for Testing is found through `CRESCENT_PREVIEW_CHROME`, else under `~/.cache/puppeteer/chrome`.

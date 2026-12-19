@@ -66,8 +66,6 @@ struct SyncStatus: Equatable {
     var detail: String?
     /// The six digits to compare with the computer, for a pairing from a code (an older version of the app left it waiting).
     var checkNumber: String?
-    /// The code a computer shows when it approves this phone for Crescent Cloud.
-    var code: String?
     var tone: Tone
     var actions: [Action] = []
 
@@ -99,7 +97,7 @@ struct SyncStatus: Equatable {
         }
         if input.engine == .revoked {
             return SyncStatus(id: "cloudRemoved", title: "A computer removed this iPhone",
-                              detail: "Everything on this iPhone stays here. Sign in again to ask to rejoin; a computer approves it.",
+                              detail: "Everything on this iPhone stays here. Sign in again to rejoin.",
                               tone: .problem, actions: [input.signedIn ? .reconnectAsNewPhone : .signIn])
         }
         if !input.signedIn {
@@ -158,16 +156,16 @@ struct SyncStatus: Equatable {
             // (a plan with Crescent Cloud and no computer asked: the account has not said yet where the library is)
             guard input.plan == .cloud, input.link == .idle else { return nil }
             return SyncStatus(id: "cloudLooking", title: "Looking for your library…", tone: .working)
-        case .waiting(let code):
-            return SyncStatus(id: "cloudWaiting", title: "Approve this iPhone on your Mac",
-                              detail: "On your Mac, open Crescent Browser > Settings > Account and approve this iPhone. It shows the same code. "
-                                + "If your Mac says the device limit is reached, remove a device there first.",
-                              code: code, tone: .working, actions: [.cancelJoin])
+        case .waiting:
+            return SyncStatus(id: "cloudWaiting", title: "Waiting for your Mac",
+                              detail: "Open Crescent Browser on a Mac that is already on your plan. It lets this iPhone in by itself, with nothing to approve, "
+                                + "and your library comes over. If that Mac has an older version of Crescent, update it first.",
+                              tone: .working, actions: [.cancelJoin])
         case .joining:
             return SyncStatus(id: "cloudJoining", title: "Setting up sync…", tone: .working)
         case .expired:
             return SyncStatus(id: "cloudExpired", title: "The request ran out",
-                              detail: "A request lasts ten minutes. Try again, then approve this iPhone on your Mac.", tone: .problem, actions: [.tryAgain])
+                              detail: "A request lasts ten minutes. Open Crescent Browser on a Mac that is already on your plan, then try again.", tone: .problem, actions: [.tryAgain])
         case .cancelled:
             return SyncStatus(id: "cloudCancelled", title: "Sync isn’t set up",
                               detail: "You cancelled the request. Try again when you’re ready. This iPhone keeps its own Spaces and tabs.",
@@ -235,7 +233,10 @@ struct SyncStatus: Equatable {
         case .pairing(let number):
             if input.cleanupFailed { break }
             if input.linkOwnsPairing {
-                return SyncStatus(id: "linkPairing", title: "Connecting to your computer…", tone: .working)
+                // The computer asks its person in a window that shows this number (an older version lets the phone in by itself).
+                return SyncStatus(id: "linkPairing", title: "Connecting to your computer…",
+                                  detail: "If a window opens on your computer, check that it shows this number, then choose Allow.",
+                                  checkNumber: number.isEmpty ? "…" : number, tone: .working)
             }
             return SyncStatus(id: "syncCheckNumber", title: "Approve this phone on your computer",
                               detail: "Your computer shows the same number. If it does, approve this phone there.",
@@ -322,13 +323,6 @@ struct SyncStatusView: View {
                 Text(number).font(.system(size: 40, weight: .semibold, design: .rounded).monospacedDigit()).accessibilityIdentifier("checkNumber")
                     .frame(maxWidth: .infinity, alignment: centred ? .center : .leading)
             }
-            if let code = status.code {
-                // (one line at any text size, and read out letter by letter: it is compared with what the computer shows)
-                Text(code).font(.system(.title, design: .monospaced).weight(.semibold)).lineLimit(1).minimumScaleFactor(0.5)
-                    .speechSpellsOutCharacters()
-                    .accessibilityIdentifier("cloudCode")
-                    .frame(maxWidth: .infinity, alignment: centred ? .center : .leading)
-            }
             if let detail = status.detail {
                 Text(detail).font(.footnote).foregroundStyle(.secondary).multilineTextAlignment(centred ? .center : .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -346,7 +340,7 @@ struct SyncStatusView: View {
             Button("Reconnect") { Task { await environment.reconnectAsNewPhone() } }.accessibilityIdentifier("syncReconnectConfirm")
         } message: {
             Text(environment.sync.isHosted
-                 ? "This iPhone forgets its old connection and asks to join your library again; a computer approves it. Your tabs on this iPhone stay."
+                 ? "This iPhone forgets its old connection and joins your library again as a new phone. Your tabs on this iPhone stay."
                  : "This phone forgets its old connection and joins your computer again as a new phone. Your tabs on this phone stay.")
         }
     }

@@ -1,6 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #pragma once
+#include <map>
 #include <string>
+#include <utility>
 #include <vector>
 #include "base/files/file_path.h"
 #include "base/memory/scoped_refptr.h"
@@ -30,6 +32,20 @@ bool SourceNeedsKey(const base::FilePath& selected, const std::string& browser);
 // isn't writing it; the sandboxed parser decodes it (see favicon_import.h).
 std::string ReadSourceFavicons(const base::FilePath& selected, const std::string& browser,
                                const std::string& profile_key);
+// Page icons as the source keeps them, read off the UI thread for the sandboxed parser; nothing is decoded here. `pages` are the import's pages: (the source's own id of the
+// item, the page's address). Arc keeps a small PNG for each sidebar item in "SidebarItemsFaviconCache", named by the MD5 of the item's id (its Favicons database knows only the
+// few pages that were visited lately); `pictures` holds each different picture once, and `picture_of` says which picture a page has. `database` is ReadSourceFavicons' answer.
+struct SourcePageIcons {
+  SourcePageIcons();
+  SourcePageIcons(SourcePageIcons&&);
+  SourcePageIcons& operator=(SourcePageIcons&&);
+  ~SourcePageIcons();
+  std::map<std::string, std::string> pictures;    // id → PNG bytes
+  std::map<std::string, std::string> picture_of;  // page address → picture id
+  std::string database;
+};
+SourcePageIcons ReadSourcePageIcons(const base::FilePath& selected, const std::string& browser, const std::string& profile_key,
+                                    const std::vector<std::pair<std::string, std::string>>& pages);
 // The bytes of source Profile `profile_key`'s saved-password databases ("Login
 // Data", and "Login Data For Account" where Chrome keeps passwords saved to
 // the person's Google Account), read like the Favicons file: never opened as a

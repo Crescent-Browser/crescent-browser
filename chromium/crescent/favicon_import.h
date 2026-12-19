@@ -31,6 +31,13 @@ struct ImportedFavicon {
 std::vector<ImportedFavicon> ReadFaviconDatabase(base::span<const uint8_t> database,
                                                  const std::vector<std::string>& page_urls);
 
+// One page icon that came as a picture of its own (Arc's sidebar icons). A PNG of 1 to 256 pixels a side (its header is read before anything is decoded), given back at most
+// kPageIconSide pixels a side: an icon is drawn at 16 points. A null bitmap for anything else.
+inline constexpr size_t kMaxPageIconImageBytes = 256u * 1024;
+inline constexpr size_t kMaxPageIconImagesBytes = 32u * 1024 * 1024;
+inline constexpr int kPageIconSide = 64;
+SkBitmap DecodePageIconImage(base::span<const uint8_t> png);
+
 // A synced site icon (SPEC 6.12): the PNG of an `icon.<img>` record, decoded here, in the sandboxed parser. The record's own rules were checked before it came (shape, canonical base64,
 // hash), so what is checked here is the picture: its size before anything is decoded (kMaxSyncIconPngBytes), the signature and an IHDR that says exactly 32 x 32 (so the output is
 // at most 32 x 32 x 4 bytes whatever the stream inside claims, and nothing is allocated for more), a bit depth and colour type PNG allows, and that the decoder gives back exactly

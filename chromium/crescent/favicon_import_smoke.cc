@@ -101,6 +101,24 @@ int main() {
   CHECK(crescent::ReadFaviconDatabase(database, {}).empty());
   std::cout << "FAVICON_IMPORT_INVALID_INPUT_PASS\n";
 
+  // One picture of its own (Arc's sidebar icons): kept as it is up to 64 pixels, made smaller above that, refused when it is not a PNG of at most 256 pixels a side.
+  CHECK_EQ(crescent::DecodePageIconImage(Png(16, SK_ColorRED)).width(), 16);
+  CHECK_EQ(crescent::DecodePageIconImage(Png(64, SK_ColorRED)).getColor(5, 5), SK_ColorRED);
+  const SkBitmap smaller = crescent::DecodePageIconImage(Png(192, SK_ColorGREEN));
+  CHECK_EQ(smaller.width(), crescent::kPageIconSide);
+  CHECK_EQ(smaller.height(), crescent::kPageIconSide);
+  CHECK_EQ(smaller.getColor(30, 30), SK_ColorGREEN);
+  CHECK(crescent::DecodePageIconImage(Png(257, SK_ColorRED)).isNull());
+  CHECK(crescent::DecodePageIconImage({}).isNull());
+  CHECK(crescent::DecodePageIconImage(garbage).isNull());
+  std::vector<uint8_t> half_picture = Png(64, SK_ColorRED);
+  half_picture.resize(half_picture.size() / 2);
+  CHECK(crescent::DecodePageIconImage(half_picture).isNull());
+  std::vector<uint8_t> false_size = Png(64, SK_ColorRED);  // says 65535 pixels: refused before anything is decoded
+  false_size[18] = 0xff, false_size[19] = 0xff;
+  CHECK(crescent::DecodePageIconImage(false_size).isNull());
+  std::cout << "FAVICON_IMPORT_PICTURES_PASS\n";
+
   // Synced site icons (SPEC 6.12) are decoded here, in the sandbox: exactly 32 x 32, limits checked before anything is decoded, and whatever else comes back as nothing.
   const std::vector<uint8_t> good = Png(32, SK_ColorGREEN);
   CHECK(good.size() <= crescent::kMaxSyncIconPngBytes) << good.size();

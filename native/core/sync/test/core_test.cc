@@ -140,6 +140,7 @@ void Pair(World& w, Device& phone, const char* name, bool catch_up = true) {
   Expect(pending, "the desktop takes the request");
   Check(S(pending, "checkNumber") == S(request, "checkNumber") && !S(pending, "checkNumber").empty(), "both screens show the same check number");
   Expect(phone.core->PairingAccept(*pending.Get("response")), "the phone accepts the pending answer");
+  Check(!S(pending, "device").empty(), "the prompt says which device asks, not only what it calls itself");
   const Json decided = w.desktop.core->PairingDecide(S(pending, "pairingId"), true, 2100);
   Expect(decided, "the person approves");
   // the approved record must be journaled before the phone is served: after a rotation the Hub needs a snapshot of the current epoch first

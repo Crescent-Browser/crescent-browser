@@ -488,7 +488,7 @@ void TestStatus() {
     const std::string both = BuildStatusJson(doc);
     Check(both.find("\"themeSync\"") < both.find("\"configSync\""), "listed after theme sync");
   }
-  {  // config sync: the computers of the vault (SPEC 6.13), listed only when there are some
+  {  // config sync: the computers of the vault (SPEC 6.14), listed only when there are some
     StatusDocument doc;
     doc.config_sync = ConfigSyncReport();
     doc.config_sync->link = "same";

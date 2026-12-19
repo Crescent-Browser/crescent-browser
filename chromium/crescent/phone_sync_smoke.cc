@@ -31,8 +31,8 @@ void Check(bool ok, const std::string& what) {
 using namespace crescent::phone_sync;
 
 void Requests() {
-  const auto ok = ParseRequest(R"({"pairingId":"abc123","name":"Ana's iPhone","platform":"ios","checkNumber":"482 913"})");
-  Check(ok && ok->id == "abc123" && ok->name == "Ana's iPhone" && ok->platform == "ios" && ok->check_number == "482 913", "a request is read");
+  const auto ok = ParseRequest(R"({"pairingId":"abc123","name":"Ana's iPhone","platform":"ios","checkNumber":"482 913","device":"d-1"})");
+  Check(ok && ok->id == "abc123" && ok->name == "Ana's iPhone" && ok->platform == "ios" && ok->check_number == "482 913" && ok->device == "d-1", "a request is read");
   Check(!ParseRequest(R"({"name":"x","checkNumber":"482 913"})"), "a request without an id is refused");
   Check(!ParseRequest(R"({"pairingId":"abc","name":"x"})"), "a request without a check number is refused");
   Check(!ParseRequest("not json") && !ParseRequest("") && !ParseRequest("[1]"), "what is not an object is refused");
@@ -272,6 +272,14 @@ void Words() {
   Check(base::UTF16ToUTF8(BonjourNote(-65555)).find("Local Network") != std::string::npos && base::UTF16ToUTF8(BonjourNote(-65555)).find("Pairing with the code works") != std::string::npos,
         "a refused local network is explained, with where to allow it, and that pairing still works");
   Check(base::UTF16ToUTF8(BonjourNote(-65548)).find("-65548") != std::string::npos && base::UTF16ToUTF8(BonjourNote(-65548)).find("Pairing with the code works") != std::string::npos, "another code is said with its number");
+  {
+    const crescent::phone_sync::AskToJoin ask = crescent::phone_sync::AskToJoinText({"id", "Ana's iPhone", "ios", "482 913"});
+    Check(ask.title == u"“Ana's iPhone” wants to sync with this computer" && ask.text.find(u"482 913") != std::u16string::npos && ask.text.starts_with(u"This iPhone or iPad is signed in to your Crescent account."),
+          "what a Hub computer asks");
+    Check(crescent::phone_sync::AskToJoinText({"id", "", "", "1"}).title.starts_with(u"A device wants"), "a device with no name");
+    Check(crescent::phone_sync::TurnedAwayFor(1).is_zero() && crescent::phone_sync::TurnedAwayFor(2) == base::Minutes(10) && crescent::phone_sync::TurnedAwayFor(3).is_max(),
+          "a device turned away may ask once more; after that it waits");
+  }
   Check(PlatformName("ios") == u"iPhone or iPad" && PlatformName("android") == u"Android phone" && PlatformName("") == u"Phone" && PlatformName("<b>x</b>") == u"Phone", "platform names");
   Check(ShortDeviceId("5tBPeSabcdefgh") == u"5tBPeS…" && ShortDeviceId("abc") == u"abc" && ShortDeviceId("") == u"", "device ids are shortened for a list");
   // B4: the Hub Mac's device list names a Mac with its platform.

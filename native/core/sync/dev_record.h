@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Computer records (SPEC 6.13): one `dev.<device id>` row of the `settings` collection for each desktop that has turned a config sync switch on, so a later Settings can say which of
+// Computer records (SPEC 6.14): one `dev.<device id>` row of the `settings` collection for each desktop that has turned a config sync switch on, so a later Settings can say which of
 // a person's computers has turned a switch on and which needs a newer Crescent (docs/plans/v0.2/sync-phase-1.md section 3.4). This file holds the pure parts: the shape of the record
 // and how it is read, the command a computer sends for its own, which commands a joined computer may send, and the rule that decides when a computer writes. No file I/O, no clock.
 //

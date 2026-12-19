@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Config sync's link in the browser (docs/plans/v0.2/sync-phase-1.md 3.4, PR 6): keeps this computer's own `dev.<device id>` record right (SPEC 6.13) and reads the records of the
+// Config sync's link in the browser (docs/plans/v0.2/sync-phase-1.md 3.4, PR 6): keeps this computer's own `dev.<device id>` record right (SPEC 6.14) and reads the records of the
 // other computers of the vault. It knows nothing of how this computer reaches the vault, which link is stored or which switches are on: the browser says that (config_sync_glue.h) and
 // theme_sync_smoke.cc says it for a test. Lives on the UI sequence. It writes nothing but that one record; theme sync (theme_sync_host.h) does the rest.
 //

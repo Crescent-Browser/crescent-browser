@@ -284,7 +284,7 @@ design, what each client does, and the rejected options.
 
 **6.11 Theme records.** A desktop may keep a person's own themes the same on their computers. A theme is a folder with at most two text files, `colors.toml` and `crescent.toml`, and an
 optional empty file `light.mode`; it travels as records of the `settings` collection, written with `collection.put` and `collection.delete` (no new op, collection or reader version: `minReaderVersion` stays 2, and a client that
-does not do themes keeps the records and ignores them). Sync is opt-in per computer. Nothing else of a theme folder travels, and which theme a Profile or Space uses does not travel.
+does not do themes keeps the records and ignores them). Sync is opt-in per computer. Nothing else of a theme folder travels. Which theme a Profile or Space uses travels as a look record (6.13).
 - **Id.** The folder's name: `^[a-z0-9][a-z0-9-]{0,31}$`, and not reserved (`prism`, `afterglow`, `lumen`, `eclipse`, `meridian`, `omarchy`). A record whose id fails either test is ignored.
 - **Payload.** The CJSON of `{"colors": <text of colors.toml>, "light": true, "toml": <text of crescent.toml>}`, each member present only if the folder has that file; at least one of `colors` and `toml`. Texts are UTF-8 without NUL.
   At most **24 KiB** (24576 bytes). No file name comes from the data.
@@ -322,7 +322,7 @@ does not do themes keeps the records and ignores them). Sync is opt-in per compu
 - **What never deletes.** The first pass after sync is turned on deletes nothing: what is remembered from before may not delete until it is in step again. When the themes folder is not the one remembered, nothing remembered counts
   and the client forgets it. When every remembered theme the vault still has (two or more) has gone from a computer at once, none of their deletions is sent until the person confirms them; one the person has not confirmed stays held
   even when others return. Before a client replaces or removes a theme's files it keeps a copy. The reference of these rules is `native/core/sync/theme_sync.h`.
-- **A joined desktop** (not the Hub) sends of the collections only this (and the icon puts of 6.12 and its own computer record of 6.13, each in commands of their own): commands made entirely of `collection.put` (with the shapes above, `scope: "all"`) and `collection.delete` on `settings` keys
+- **A joined desktop** (not the Hub) sends of the collections only this (and the icon puts of 6.12 and its own computer record of 6.14, each in commands of their own): commands made entirely of `collection.put` (with the shapes above, `scope: "all"`) and `collection.delete` on `settings` keys
   `^theme\.[a-z0-9][a-z0-9-]{0,31}(:[0-9])?$` with an id that is not reserved. It checks this when it queues a command and again before it sends it.
 - `vectors/theme-records.json` has the payload, hash, records and commands of sample themes, a deletion, what a reader makes of bad records, and the ops a joined desktop may and may not send.
 
@@ -362,7 +362,27 @@ ignores them. The pages are the pins in Spaces and folders, the pins of splits u
   remembers when it first saw each record unreferenced only while its passes are less than 2 days apart: after a longer gap (the Hub was elsewhere and came back, or the browser was not run) it forgets them all and the 7 days start again.
 - `vectors/icon-records.json` has canonical addresses, page and image keys, values, commands, what a reader makes of records, the ops a joined desktop may and may not send, and a snapshot and its tail: the state after any prefix of the commands, saved and loaded, and the rest applied, is the state of a full replay.
 
-**6.13 Computer records.** A desktop that has turned a config sync switch on says so in the vault, so that a computer's Settings can say which of a person's computers has turned a switch on and which needs a newer Crescent. The record is one row of the
+**6.13 Look records.** How a Profile and its Spaces look is kept the same on a person's desktops, so that a computer that joins a vault looks like the one the library came from. Looks travel as records of the `settings` collection
+written with `collection.put`, as theme records do (6.11): no new op, collection or reader version, and a client that does not do looks keeps the records and ignores them.
+- **Keys** (all with `scope: "all"`): `look.<node>` for a Profile or a Space, `layout.<node>` for a Profile. `<node>` is the first 32 lower-case hex digits of SHA-256 of the UTF-8 bytes of the node's id in the vault (an id can be longer than a key).
+- **Values** are objects of at most 4096 bytes of canonical JSON (6.4) with `"v":1` and only integers, strings, booleans, arrays and objects:
+
+  | Key | Members beside `v` |
+  | --- | --- |
+  | `look.<Profile>` | `theme` (the theme's id), `options` (what was set for it), `mode` (`"spectrum"` or `"mono"`, for the theme that has it) |
+  | `look.<Space>` | `look` (the theme's id and options, for a Space with a look of its own), `color`, `color2` (`#RRGGBB`) |
+  | `layout.<Profile>` | `tabs`: `"side"` or `"top"` |
+
+  `{"v":1}` alone says the node has no look of its own (one that was taken off). A record whose `v` is another integer is a later format: ignored, and **never overwritten** by this version. Records are not deleted.
+- **Reading.** Records are untrusted input: a client uses a theme id only if it names a theme it has or the options say what it was, colours only of the shape above, and leaves out what it cannot read. A theme that is not on the computer is kept by its id, as a choice of
+  a removed theme is.
+- **Client rules.** A client remembers, per vault and key, what its own look and the record were when they last agreed. It does nothing about a key while a command of its own for it waits for the Hub, and it sends a look only once the person has stopped changing it.
+  - **Nothing remembered.** The record is used. The exception is the Hub desktop, or on a hosted vault the desktop that made it: where it has a look of its own, that one is sent. Where there is no record, a look the person chose is sent; a default never is.
+  - **Changed here** since: it is sent, also over a newer record (the last one to reach the Hub wins). **Only the record changed:** it is used.
+  - **A layout** is sent only by the desktop named in the exception above, and used by another only where nothing was chosen there, once: where a computer has its tabs is its own afterwards.
+- The actor is `{"type":"user","name":"look-sync"}`, a command holds at most **64** ops, all of them such puts, and a vault holds at most **1024** look records. A joined desktop may send exactly that, and its guard checks it when the command is queued and again before it is sent.
+
+**6.14 Computer records.** A desktop that has turned a config sync switch on says so in the vault, so that a computer's Settings can say which of a person's computers has turned a switch on and which needs a newer Crescent. The record is one row of the
 `settings` collection written with `collection.put`, as the records of 6.11 and 6.12 are: no new op, collection, scope or reader version, **`minReaderVersion` stays 2 and MUST NOT be raised for it**, and a client that does not know it (the phones, an older desktop)
 keeps the row, counts it in the state budget (6.8) and ignores it. It grants nothing: no computer does anything because of another's row.
 - **Record** (`scope: "all"`):

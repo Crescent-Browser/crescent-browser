@@ -275,7 +275,7 @@ struct ThemeSyncReport {
 // Which account's computers this config folder syncs with (docs/plans/v0.2/sync-phase-1.md 5.4). Listed while a link is stored or a sync switch is on. It never holds an account id or
 // an email: only whether the link is in force.
 struct ConfigSyncReport {
-  // One computer of the vault that has a valid computer record (SPEC 6.13) and is an active member, this computer's own included (docs/plans/v0.2/sync-phase-1.md 5.4). The id is a
+  // One computer of the vault that has a valid computer record (SPEC 6.14) and is an active member, this computer's own included (docs/plans/v0.2/sync-phase-1.md 5.4). The id is a
   // device id, which is public to the person's own computers; the name is what that computer calls itself and may be any text of 1 to 64 bytes. Never an account id or an email.
   struct Device {
     std::string device;

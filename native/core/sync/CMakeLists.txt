@@ -64,7 +64,7 @@ target_link_libraries(crescent_sync_config_link_test PRIVATE crescent_sync_core)
 target_compile_options(crescent_sync_config_link_test PRIVATE ${CRESCENT_STRICT})
 add_test(NAME crescent_sync_config_link COMMAND crescent_sync_config_link_test)
 
-# Computer records (dev_record.h, SPEC 6.13): the shape, the guard's rule and when a computer writes: pure rules, no crypto.
+# Computer records (dev_record.h, SPEC 6.14): the shape, the guard's rule and when a computer writes: pure rules, no crypto.
 add_executable(crescent_sync_dev_record_test test/dev_record_test.cc)
 target_link_libraries(crescent_sync_dev_record_test PRIVATE crescent_sync_core)
 target_compile_options(crescent_sync_dev_record_test PRIVATE ${CRESCENT_STRICT})
@@ -137,6 +137,11 @@ if(OpenSSL_FOUND AND NOT WIN32)
   target_link_libraries(crescent_sync_icon_test PRIVATE crescent_sync_test_crypto)
   target_compile_options(crescent_sync_icon_test PRIVATE ${CRESCENT_STRICT})
   add_test(NAME crescent_sync_icon COMMAND crescent_sync_icon_test)
+  # Look records and the look sync plan (SPEC 6.13, look_sync.h).
+  add_executable(crescent_sync_look_test test/look_sync_test.cc)
+  target_link_libraries(crescent_sync_look_test PRIVATE crescent_sync_test_crypto)
+  target_compile_options(crescent_sync_look_test PRIVATE ${CRESCENT_STRICT})
+  add_test(NAME crescent_sync_look COMMAND crescent_sync_look_test)
 
   # The reporter of the hosted vault's sweep (SPEC 8.8, sweep_report.h): hosted replicas and a phone against a played Crescent Cloud, every duty and random runs.
   add_executable(crescent_sync_sweep_test test/sweep_report_test.cc)

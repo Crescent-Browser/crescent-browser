@@ -4,7 +4,7 @@ import Observation
 import Security
 
 /// Where the signed-in account's library is and, when it is on Crescent Cloud, getting this phone into it. The phone sends its public key to the account,
-/// shows the short code made from that key, waits until a computer of the account approves it, and hands the approval to the sync engine, which checks
+/// waits until a computer of the account lets it in (which it does by itself while the plan has room), and hands the approval to the sync engine, which checks
 /// it against the service before anything is installed (`HubClient.joinHosted`). The account's token goes to the accounts service only.
 ///
 /// It runs no loop of its own: `AccountLink` asks it (`step`) while the phone has no Hub, and the app asks `look` for a phone that has one. Every answer is
@@ -24,8 +24,8 @@ final class CloudJoin {
     enum Status: Equatable {
         /// Nothing to do with Crescent Cloud.
         case idle
-        /// Waiting for a computer to approve this phone; both show `code`.
-        case waiting(code: String)
+        /// Waiting for a computer of the account to let this phone in.
+        case waiting
         /// Approved: the approval is being checked.
         case joining
         /// Ten minutes passed, or the request is gone.
@@ -50,7 +50,7 @@ final class CloudJoin {
         var join: (_ hub: HostedHub, _ record: JSON, _ membership: [JSON], _ expiresAt: Int64, _ owner: HostedOwner) async -> HostedJoin
     }
 
-    /// A request this phone made and has not finished with, kept across launches so that a relaunch shows the same code and asks again for the same one.
+    /// A request this phone made and has not finished with, kept across launches so that a relaunch asks again for the same one.
     private struct Request: Codable, Equatable {
         enum Stop: String, Codable { case expired, cancelled, unverified, deviceLimit }
         var owner: HostedOwner
@@ -58,7 +58,6 @@ final class CloudJoin {
         var device: String
         /// The service makes one request of one (device, nonce), however often it is asked.
         var nonce: String
-        var code: String
         var id: String?
         /// Waiting for the person: nothing is asked until they try again.
         var stop: Stop?
@@ -89,7 +88,7 @@ final class CloudJoin {
         if let request, let stop = request.stop, request.owner == account.hostedOwner { status = Self.status(for: stop) }
     }
 
-    var isWaiting: Bool { if case .waiting = status { true } else { false } }
+    var isWaiting: Bool { status == .waiting }
 
     private static func status(for stop: Request.Stop) -> Status {
         switch stop {
@@ -166,7 +165,7 @@ final class CloudJoin {
     private func noAnswer(onCloud: Bool) -> Bool {
         guard onCloud || account.plan == .cloud || request != nil else { status = .idle; return false }
         if let stop = request?.stop { status = Self.status(for: stop) }
-        else if !isWaiting { status = .unreachable }          // (the code stays on screen through a lost connection: the computer can still approve it)
+        else if !isWaiting { status = .unreachable }          // (it goes on waiting through a lost connection: the computer can still let it in)
         return true
     }
 
@@ -178,8 +177,7 @@ final class CloudJoin {
         guard let identity else { status = .unreachable; return }
         if request?.device != identity.device {
             guard let nonce = Self.newNonce() else { status = .unreachable; return }
-            request = Request(owner: owner, vault: hub.vault, device: identity.device, nonce: nonce,
-                              code: HostedDeviceCode.code(publicKey: identity.publicKey))
+            request = Request(owner: owner, vault: hub.vault, device: identity.device, nonce: nonce)
         }
         guard let asked = request else { return }
         if let id = asked.id { await poll(id, hub, asked) } else { await open(asked, publicKey: identity.publicKey) }
@@ -197,7 +195,7 @@ final class CloudJoin {
         case 200:
             guard let id = object?["id"] as? String, AccountRules.isEnrollmentID(id) else { status = .unreachable; return }
             request?.id = id
-            status = .waiting(code: asked.code)
+            status = .waiting
         case 403:
             status = object?["error"] as? String == "enrollment_closed" ? .planEnded : .unreachable
         case 429:
@@ -217,8 +215,10 @@ final class CloudJoin {
         guard still(asked) else { return }
         switch answer?.status {
         case 200:
-            guard let answer, let body = try? JSON(parsing: answer.body) else { status = .waiting(code: asked.code); return }
-            guard body["state"]?.string == "ready" else { status = .waiting(code: asked.code); return }
+            guard let answer, let body = try? JSON(parsing: answer.body) else { status = .waiting; return }
+            // The computer found no room for this phone on the plan. (The first refusal is this request's own; trying again makes a new one.)
+            if body["state"]?.string == "refused" { stop(body["error"]?.string == "device_limit" ? .deviceLimit : .unverified); return }
+            guard body["state"]?.string == "ready" else { status = .waiting; return }
             guard let record = body["record"], let membership = body["membership"]?.array, let expires = body["expiresAt"]?.int else {
                 stop(.unverified)
                 return
@@ -232,9 +232,9 @@ final class CloudJoin {
         case 403:
             status = .planEnded
         case nil:
-            status = .waiting(code: asked.code)
+            status = .waiting
         default:
-            status = .waiting(code: asked.code)
+            status = .waiting
         }
     }
 
@@ -260,16 +260,20 @@ final class CloudJoin {
 
     // MARK: The person
 
-    /// Stops waiting. The computer may still approve the request; this phone no longer takes it.
+    /// Stops waiting, and takes the request back (best effort), so that no computer lets in a phone that no longer wants to be: it would use a place of the plan.
     func cancel() {
-        guard request != nil, status != .joining else { return }
+        guard let asked = request, status != .joining else { return }
         stop(.cancelled)
+        guard let id = asked.id, account.hostedOwner == asked.owner else { return }
+        let account = account
+        Task { _ = await account.sendSignedIn(method: "DELETE", path: AccountRules.enrollmentPath + "/" + id) }
     }
 
-    /// After a request that stopped (expired, cancelled, not verified, no room): make a new one. A request still waiting is left as it is.
+    /// After a request that stopped (expired, cancelled, not verified): make a new one. One that found no room is asked again as it was, which the service takes also
+    /// when the account has as many requests as it keeps. A request still waiting is left as it is.
     func tryAgain() {
-        guard request?.stop != nil else { return }
-        request = nil
+        guard let stop = request?.stop else { return }
+        if stop == .deviceLimit { request?.stop = nil } else { request = nil }
         status = .idle
     }
 

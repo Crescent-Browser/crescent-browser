@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The reference form of computer records (SPEC 6.13): one `dev.<device id>` row of the `settings` collection for each desktop that has turned a config sync switch on. This module says
+// The reference form of computer records (SPEC 6.14): one `dev.<device id>` row of the `settings` collection for each desktop that has turned a config sync switch on. This module says
 // what a row is, how rows are read back, which op a joined desktop may send for its own row, and when a computer writes. The C++ core (native/core/sync/dev_record.*) must give the same
 // answers for vectors/dev-records.json. A record never raises `minReaderVersion` (it stays 2) and never adds a scope (`all`).
 import { encode } from './cjson.mjs';
