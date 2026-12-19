@@ -1357,10 +1357,13 @@ void Answers() {
   }
   Check(classes.size() == 3, "all three classes are there");
 
-  const std::vector<ProfileFacts> profiles = {{"Default", "Personal", true, true}};
+  const std::vector<ProfileFacts> profiles = {{"Default", "Personal", true, true}, {"Profile 1", "Work", false, false}};
   std::string status;
   Check(WriteJson(StatusData("0.2.0", profiles), &status), "status is written");
-  CheckEq(status, R"({"browser":"0.2.0","protocol":{"min":1,"max":1},"profiles":[{"dir":"Default","name":"Personal","active":true,"loaded":true}]})", "status");
+  CheckEq(status,
+          R"({"browser":"0.2.0","protocol":{"min":1,"max":1},"profiles":[{"dir":"Default","name":"Personal","active":true,"loaded":true},)"
+          R"({"dir":"Profile 1","name":"Work","active":false,"loaded":false}]})",
+          "status");
 
   crescent::config::FileStatus loaded;
   loaded.name = "settings.toml";
@@ -1377,6 +1380,8 @@ void Answers() {
   std::string out;
   Check(WriteJson(ReloadData("/tmp/x", "", files, crescent::config::SummarizeStatus(files)), &out), "a reload is written");
   Check(Has(out, "\"folder\":\"/tmp/x\",\"ok\":true") && Has(out, "\"name\":\"settings.toml\",\"state\":\"ok\""), "all loaded: " + out);
+  Check(WriteJson(ReloadData("/tmp/x", "it cannot be read", files, crescent::config::SummarizeStatus(files)), &out), "a folder error");
+  Check(Has(out, "\"ok\":false") && Has(out, "it cannot be read"), "a folder error is not ok, whatever its files: " + out);
   files.push_back(broken);
   Check(WriteJson(ReloadData("/tmp/x", "", files, crescent::config::SummarizeStatus(files)), &out), "with a problem");
   Check(Has(out, "\"ok\":false") && Has(out, "line 3, column 4: expected a value") && Has(out, "a warning") && Has(out, "\"moreWarnings\":2"), "it says what: " + out);
@@ -1585,6 +1590,13 @@ void ScriptLog() {
   Check(symlink(target.c_str(), current.c_str()) == 0, "a link was made");
   ScriptLogFile through(folder, me);
   Check(!through.Append(context, request, &why) && !why.empty() && ReadFile(target) == "keep", "a link is refused");
+
+  // A file with a second name could be written for somebody else.
+  std::filesystem::remove(current);
+  Check(::link(target.c_str(), current.c_str()) == 0, "a hard link was made");
+  ScriptLogFile second_name(folder, me);
+  why.clear();
+  Check(!second_name.Append(context, request, &why) && !why.empty() && ReadFile(target) == "keep", "a file with two names is refused");
 }
 
 
