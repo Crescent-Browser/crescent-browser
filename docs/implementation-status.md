@@ -1,5 +1,25 @@
 # Implementation status — 2026-11-13
 
+## The control channel, portable half: `crescent status` and `instances` (2026-12-19, branch `v0.2/control-protocol`)
+
+PR 4.1 of [the plan](plans/v0.2/cli-and-agents.md). There is no browser code yet, so nothing listens: `status` reports `not_running`.
+
+**What is in it.** `native/core/control/` ([README](../native/core/control/README.md)): the wire format, the verb table with `verbs.lock`, capabilities and the shape of grants, a class for every command id, the script log's redacted line, and how a running browser is found. The `crescent` tool gains `status` and `instances` ([manual](manual/agents.md#the-running-browser)).
+
+**Two JSON shapes.** `status` and `instances` print agent-browser's envelope. `commands`, `config check` and `skills` keep their own shape until PR 4.7 compares the envelope with a real agent-browser.
+
+**The default data folder.** A development copy and a release copy keep their data in different folders under `~/Library/Application Support`. The folder is the `CrProductDirName` of the app's `Info.plist`: `Crescent` for a release (set by `tools/release/ci_build.py`), `Crescent Dev` for a development build (patch 0002 and `tools/package-macos-dev.py`), `Crescent QA…` for QA copies. The bundle ids are `com.crescentbrowser.macos`, `….dev` and `….qa`; all QA copies share the last one, so the tool reads the property list, not the id. Linux builds set no folder of their own and the tool is in no app there, so it has no default folder on Linux.
+
+**Not verified.** That Chromium takes `CrProductDirName` from the outer app's `Info.plist` for the running browser: it is what the patch and the packaging scripts rely on, and Chromium's path code was not read for this. PR 4.2 should check it against a built app, together with the folder the listener writes its endpoint in. The Chromium build of `control_core` and the changed `cli_core` has not been run. Nothing was run on Linux.
+
+**Choices the design left open.**
+- A per-site capability is named by scheme and host (and port when not the usual one), not by registrable domain (design section 4.3).
+- `find.*`, `back`, `forward` and `reload` need `page.act`; `open`, `close` and `tab.list`, `tab.new` and `tab.select` need `open`; `tab.adopt` needs `page.read`; `eval` needs `page.isolated`.
+- A command of the class "ask" needs `commands.all`; the `commands.run` verb itself needs `commands.safe`.
+- The verb table holds no examples yet.
+- `not_running`, `connect_failed` and `bad_token` end with 3, `version_mismatch` with 5, `bad_args` and `unknown_verb` with 2, `grant_required`, `never_allowed` and `site_not_allowed` with 4, the rest with 1.
+- The `crescent` skill does not mention `status` yet: it has nothing to reach until the browser side exists.
+
 ## An edit to a config file is seen even when macOS is late to say so (2026-12-19, branch `v0.2/config-look`)
 
 **What was wrong.** On macOS the config service learned of an edit only from the folder watcher, which is FSEvents. On a Mac whose `fseventsd` is slow (busy with builds or syncing), an edit arrived 4 to 11 seconds late, and under heavy file changes nothing arrived for about three minutes. kqueue saw each of the same writes within about a millisecond. The service did look every second at first, but stopped for good at the watcher's first call. That call only says the replay of past events is over, not that later events come quickly.

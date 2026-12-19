@@ -77,7 +77,7 @@ std::string ErrnoText(int code) { return std::strerror(code); }
 namespace {
 
 // `own`: the file itself, never what a link leads to (O_NOFOLLOW), and with one name only (a hard link is another path to bytes that may be someone else's).
-ReadOutcome ReadFile(const std::string& path, size_t max_bytes, std::string* out, int* error, bool own) {
+ReadOutcome ReadFile(const std::string& path, size_t max_bytes, std::string* out, int* error, bool own, Ownership* ownership = nullptr) {
   out->clear();
   SetError(error, 0);
   int fd = -1;
@@ -104,6 +104,7 @@ ReadOutcome ReadFile(const std::string& path, size_t max_bytes, std::string* out
     close(fd);
     return ReadOutcome::kFailed;
   }
+  if (ownership) *ownership = {static_cast<unsigned>(info.st_mode & 07777), static_cast<unsigned long>(info.st_uid), false};
   if (!S_ISREG(info.st_mode) || (own && info.st_nlink != 1)) {
     close(fd);
     return ReadOutcome::kNotRegular;
@@ -149,6 +150,10 @@ ReadOutcome ReadRegularFile(const std::string& path, size_t max_bytes, std::stri
 
 ReadOutcome ReadOwnRegularFile(const std::string& path, size_t max_bytes, std::string* out, int* error) {
   return ReadFile(path, max_bytes, out, error, /*own=*/true);
+}
+
+ReadOutcome ReadOwnRegularFile(const std::string& path, size_t max_bytes, std::string* out, int* error, Ownership* ownership) {
+  return ReadFile(path, max_bytes, out, error, /*own=*/true, ownership);
 }
 
 namespace {
@@ -303,6 +308,21 @@ PathKind KindOf(const std::string& path, int* error, unsigned long* hard_links) 
     return KindFromMode(info.st_mode);
   }
   // Not there is "absent"; a parent that cannot be searched, or any other error, is not: nothing says that the path is free.
+  if (IsAbsentErrno(why)) return PathKind::kAbsent;
+  SetError(error, why);
+  return PathKind::kInaccessible;
+}
+
+PathKind OwnershipOf(const std::string& path, Ownership* ownership, int* error) {
+  SetError(error, 0);
+  *ownership = Ownership();
+  struct stat info;
+  int why = Injected("lstat", path);
+  if (why == 0 && lstat(path.c_str(), &info) != 0) why = errno;
+  if (why == 0) {
+    *ownership = {static_cast<unsigned>(info.st_mode & 07777), static_cast<unsigned long>(info.st_uid), S_ISSOCK(info.st_mode)};
+    return KindFromMode(info.st_mode);
+  }
   if (IsAbsentErrno(why)) return PathKind::kAbsent;
   SetError(error, why);
   return PathKind::kInaccessible;

@@ -7,7 +7,8 @@
 // against a temporary HOME.
 //
 // Exit codes, for every command: 0 it did what was asked; 1 a problem with what it looked at, or it could not finish; 2 a mistake in how it was called (a missing
-// argument, an unknown flag), after which its help is printed; 3 no config folder (`config check`); 127 no such command.
+// argument, an unknown flag), after which its help is printed; 3 no config folder (`config check`) or no browser reached; 4 the browser refused; 5 the tool and the
+// browser speak different protocol versions; 127 no such command.
 //
 // C++20, standard library only, no exceptions.
 #pragma once
@@ -65,8 +66,8 @@ struct Invocation {
   }
 };
 
-// What the tool knows of the computer it runs on. `vars` holds the environment variables the tool reads (HOME, XDG_CONFIG_HOME, CRESCENT_CONFIG_DIR, APPDATA); a
-// variable that is set to the empty text is present in it with an empty value.
+// What the tool knows of the computer it runs on. `vars` holds the environment variables the tool reads (HOME, XDG_CONFIG_HOME, CRESCENT_CONFIG_DIR, APPDATA,
+// XDG_RUNTIME_DIR and the CRESCENT_* ones of main.cc); a variable that is set to the empty text is present in it with an empty value.
 struct Environment {
   config::Os os = config::Os::kMac;
   std::map<std::string, std::string> vars;
@@ -76,6 +77,9 @@ struct Environment {
   // The path of the running program as the system gives it (unresolved). When `defaults_folder` is empty, Run resolves this through the file system layer to find
   // the app (FindDefaults), so that a failure to do so is an error of the command, not a silent "no app".
   std::string executable;
+  // The user's own temporary folder as macOS gives it (confstr, _CS_DARWIN_USER_TEMP_DIR): the run folder of the control channel is inside it. Tests put a
+  // folder of their own here.
+  std::string darwin_temp_dir;
   std::optional<std::string> Var(const std::string& name) const {
     const auto found = vars.find(name);
     return found == vars.end() ? std::nullopt : std::optional<std::string>(found->second);
@@ -83,6 +87,12 @@ struct Environment {
 };
 
 class CommandTable;
+
+// How long a call to the browser waits. A reply may wait up to a minute for the person to answer a prompt; tests make both short.
+struct ControlTimeouts {
+  int hello_ms = 10000;
+  int reply_ms = 75000;
+};
 
 struct Context {
   Environment env;
@@ -97,6 +107,7 @@ struct Context {
   fs::FaultHook fs_fault;
   // Set by Run: `--json` was among the arguments, so a mistake in the command line is answered as JSON ({"ok": false, "exitCode", "error"}) on the normal output.
   bool json_errors = false;
+  ControlTimeouts control_timeouts;
 };
 
 using Handler = std::function<int(const Invocation&, Context&)>;
@@ -108,6 +119,8 @@ struct Command {
   std::vector<Example> examples;
   std::vector<ExitMeaning> exit_codes;
   Handler run;
+  // With --json this command prints agent-browser's shape ({"success", "data" or "error" and "code"}), usage mistakes included.
+  bool envelope = false;
 };
 
 class CommandTable {

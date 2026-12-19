@@ -1,0 +1,392 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "native/core/control/run_dir.h"
+
+#include <errno.h>
+#include <fcntl.h>
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/un.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <cstring>
+#include <exception>
+#include <limits>
+
+#include "native/core/fs/fs.h"
+
+namespace crescent::control {
+
+namespace {
+
+namespace fs = crescent::fs;
+
+std::string ParentOf(const std::string& path) {
+  const size_t slash = path.find_last_of('/');
+  if (slash == std::string::npos) return ".";
+  return slash == 0 ? "/" : path.substr(0, slash);
+}
+
+std::string Octal(unsigned mode) {
+  std::string digits;
+  do {
+    digits.insert(digits.begin(), static_cast<char>('0' + (mode & 7)));
+    mode >>= 3;
+  } while (mode);
+  return "0" + digits;
+}
+
+bool FullPath(const std::string& path) { return !path.empty() && path.front() == '/'; }
+
+std::string Trimmed(std::string path) {
+  while (path.size() > 1 && path.back() == '/') path.pop_back();
+  return path;
+}
+
+std::optional<Json> ReadObject(const std::string& text, std::string* why) {
+  try {
+    crescent::sync::ParseOptions options;
+    options.strict_keys = false;  // fields are only ever added
+    Json value = crescent::sync::ParseJson(text, options);
+    if (value.is_object()) return value;
+    *why = "it is not a JSON object";
+  } catch (const std::exception& error) {
+    *why = std::string("it is not JSON: ") + error.what();
+  }
+  return std::nullopt;
+}
+
+bool ReadText(const Json& object, const char* key, std::string* out) {
+  const Json* value = object.Get(key);
+  if (!value || !value->is_string()) return false;
+  *out = value->as_string();
+  return true;
+}
+
+bool ReadPid(const Json& object, long* out) {
+  const Json* value = object.Get("pid");
+  if (!value || !value->is_int() || value->as_int() < 1 || value->as_int() > std::numeric_limits<int>::max()) return false;
+  *out = static_cast<long>(value->as_int());
+  return true;
+}
+
+}  // namespace
+
+std::string RunDirPath(const RunDirInputs& inputs) {
+  if (inputs.mac && FullPath(inputs.darwin_temp_dir)) return Trimmed(inputs.darwin_temp_dir) + "/crescent-control";
+  if (!inputs.mac && FullPath(inputs.xdg_runtime_dir)) return Trimmed(inputs.xdg_runtime_dir) + "/crescent";
+  return "/tmp/crescent-" + std::to_string(inputs.uid);
+}
+
+Safety CheckPrivateFolder(const std::string& path, unsigned long uid, std::string* why) {
+  fs::Ownership owned;
+  int error = 0;
+  const fs::PathKind kind = fs::OwnershipOf(path, &owned, &error);
+  if (kind == fs::PathKind::kAbsent) return Safety::kAbsent;
+  if (kind == fs::PathKind::kInaccessible) {
+    *why = "it cannot be looked at (" + fs::ErrnoText(error) + ")";
+  } else if (kind == fs::PathKind::kLink) {
+    *why = "it is a link";
+  } else if (kind != fs::PathKind::kFolder) {
+    *why = "it is not a folder";
+  } else if (owned.owner != uid) {
+    *why = "it belongs to another user";
+  } else if (owned.mode != 0700) {
+    *why = "its mode is " + Octal(owned.mode) + ", not 0700";
+  } else {
+    return Safety::kSafe;
+  }
+  return Safety::kRefused;
+}
+
+Safety CheckSocket(const std::string& path, unsigned long uid, std::string* why) {
+  const Safety folder = CheckPrivateFolder(ParentOf(path), uid, why);
+  if (folder != Safety::kSafe) {
+    if (folder == Safety::kRefused) *why = "the socket's folder is not private: " + *why;
+    return folder;
+  }
+  fs::Ownership owned;
+  int error = 0;
+  const fs::PathKind kind = fs::OwnershipOf(path, &owned, &error);
+  if (kind == fs::PathKind::kAbsent) return Safety::kAbsent;
+  if (kind == fs::PathKind::kInaccessible) {
+    *why = "it cannot be looked at (" + fs::ErrnoText(error) + ")";
+  } else if (!owned.socket) {
+    *why = "it is not a socket";
+  } else if (owned.owner != uid) {
+    *why = "it belongs to another user";
+  } else if ((owned.mode & 077) != 0) {
+    *why = "its mode is " + Octal(owned.mode) + ", which lets others connect";
+  } else {
+    return Safety::kSafe;
+  }
+  return Safety::kRefused;
+}
+
+Safety ReadPrivateFile(const std::string& path, unsigned long uid, size_t max_bytes, std::string* out, std::string* why) {
+  out->clear();
+  fs::Ownership owned;
+  int error = 0;
+  switch (fs::ReadOwnRegularFile(path, max_bytes, out, &error, &owned)) {
+    case fs::ReadOutcome::kOk:
+      break;
+    case fs::ReadOutcome::kAbsent:
+      return Safety::kAbsent;
+    case fs::ReadOutcome::kNotRegular:
+      *why = "it is not a file with one name";
+      return Safety::kRefused;
+    case fs::ReadOutcome::kTooLarge:
+      *why = "it is too large";
+      return Safety::kRefused;
+    case fs::ReadOutcome::kFailed:
+      // O_NOFOLLOW refuses a link with ELOOP.
+      *why = error == ELOOP ? std::string("it is a link") : "it cannot be read (" + fs::ErrnoText(error) + ")";
+      return Safety::kRefused;
+  }
+  if (owned.owner != uid) {
+    *why = "it belongs to another user";
+  } else if (owned.mode != 0600) {
+    *why = "its mode is " + Octal(owned.mode) + ", not 0600";
+  } else {
+    return Safety::kSafe;
+  }
+  out->clear();
+  return Safety::kRefused;
+}
+
+std::optional<Endpoint> ParseEndpoint(const std::string& text, std::string* why) {
+  const std::optional<Json> object = ReadObject(text, why);
+  if (!object) return std::nullopt;
+  Endpoint endpoint;
+  const Json* v = object->Get("v");
+  const Json* protocol = object->Get("protocol");
+  const Json* min = protocol && protocol->is_object() ? protocol->Get("min") : nullptr;
+  const Json* max = protocol && protocol->is_object() ? protocol->Get("max") : nullptr;
+  if (!v || !v->is_int() || v->as_int() < 1 || v->as_int() > 1000 || !min || !min->is_int() || !max || !max->is_int() || min->as_int() < 1 ||
+      max->as_int() < min->as_int() || max->as_int() > 1000) {
+    *why = "its version or protocol range is missing or wrong";
+    return std::nullopt;
+  }
+  endpoint.v = static_cast<int>(v->as_int());
+  endpoint.protocol = {static_cast<int>(min->as_int()), static_cast<int>(max->as_int())};
+  if (!ReadPid(*object, &endpoint.pid) || !ReadText(*object, "socket", &endpoint.socket) || !ReadText(*object, "token", &endpoint.token)) {
+    *why = "\"pid\", \"socket\" or \"token\" is missing or wrong";
+    return std::nullopt;
+  }
+  if (!FullPath(endpoint.socket) || endpoint.socket.size() > kMaxSocketPath || endpoint.socket.find('\0') != std::string::npos) {
+    *why = "its socket is not a full path that a Unix socket can have";
+    return std::nullopt;
+  }
+  if (endpoint.token.empty() || endpoint.token.size() > 256) {
+    *why = "its token is empty or too long";
+    return std::nullopt;
+  }
+  ReadText(*object, "browser", &endpoint.browser);
+  ReadText(*object, "startedAt", &endpoint.started_at);
+  return endpoint;
+}
+
+std::string SerializeEndpoint(const Endpoint& endpoint) {
+  Json protocol = Json::MakeObject();
+  protocol.Set("min", endpoint.protocol.min);
+  protocol.Set("max", endpoint.protocol.max);
+  Json object = Json::MakeObject();
+  object.Set("v", endpoint.v);
+  object.Set("pid", static_cast<int64_t>(endpoint.pid));
+  object.Set("socket", endpoint.socket);
+  object.Set("token", endpoint.token);
+  object.Set("protocol", std::move(protocol));
+  object.Set("browser", endpoint.browser);
+  object.Set("startedAt", endpoint.started_at);
+  std::string out;
+  if (!WriteJson(object, &out)) out.clear();
+  return out;
+}
+
+std::optional<Instance> ParseInstance(const std::string& text, std::string* why) {
+  const std::optional<Json> object = ReadObject(text, why);
+  if (!object) return std::nullopt;
+  Instance instance;
+  if (!ReadPid(*object, &instance.pid) || !ReadText(*object, "userDataDir", &instance.user_data_dir)) {
+    *why = "\"pid\" or \"userDataDir\" is missing or wrong";
+    return std::nullopt;
+  }
+  ReadText(*object, "bundleId", &instance.bundle_id);
+  ReadText(*object, "channel", &instance.channel);
+  return instance;
+}
+
+std::string SerializeInstance(const Instance& instance) {
+  Json object = Json::MakeObject();
+  object.Set("pid", static_cast<int64_t>(instance.pid));
+  object.Set("userDataDir", instance.user_data_dir);
+  object.Set("bundleId", instance.bundle_id);
+  object.Set("channel", instance.channel);
+  std::string out;
+  if (!WriteJson(object, &out)) out.clear();
+  return out;
+}
+
+bool ProcessAlive(long pid) {
+  // Signal 0 only asks. EPERM is a process of another user, which is not the browser that wrote the person's file.
+  return pid > 0 && pid <= std::numeric_limits<int>::max() && kill(static_cast<pid_t>(pid), 0) == 0;
+}
+
+int ConnectUnix(const std::string& path, int* error) {
+  if (error) *error = 0;
+  sockaddr_un address{};
+  address.sun_family = AF_UNIX;
+  if (path.empty() || path.size() >= sizeof(address.sun_path)) {
+    if (error) *error = ENAMETOOLONG;
+    return -1;
+  }
+  std::memcpy(&address.sun_path, path.data(), path.size());
+  const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0) {
+    if (error) *error = errno;
+    return -1;
+  }
+  int why = 0;
+  if (fcntl(fd, F_SETFD, FD_CLOEXEC) != 0 || fcntl(fd, F_SETFL, O_NONBLOCK) != 0) why = errno;
+#if defined(SO_NOSIGPIPE)
+  const int on = 1;
+  if (!why && setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on)) != 0) why = errno;
+#endif
+  // A Unix socket connects at once or not at all: there is nothing to wait for.
+  if (!why && connect(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0) why = errno;
+  if (why) {
+    close(fd);
+    if (error) *error = why;
+    return -1;
+  }
+  return fd;
+}
+
+bool SocketAccepts(const std::string& path) {
+  int error = 0;
+  const int fd = ConnectUnix(path, &error);
+  if (fd >= 0) {
+    close(fd);
+    return true;
+  }
+  return error == EAGAIN || error == EINPROGRESS;  // there, and busy
+}
+
+Instances ListInstances(const std::string& run_dir, unsigned long uid) {
+  Instances result;
+  std::string why;
+  const Safety folder = CheckPrivateFolder(run_dir, uid, &why);
+  if (folder == Safety::kAbsent) return result;  // no browser has made it
+  if (folder == Safety::kRefused) {
+    result.error = "The run folder " + fs::ShownName(run_dir) + " is not safe: " + why + ".";
+    return result;
+  }
+  const fs::Listing listing = fs::ListEntries(run_dir);
+  if (listing.error) {
+    result.error = "The run folder " + fs::ShownName(run_dir) + " cannot be listed (" + fs::ErrnoText(listing.error) + ").";
+    return result;
+  }
+  for (const std::string& name : listing.names) {
+    if (!name.ends_with(".json")) continue;
+    const std::string stem = name.substr(0, name.size() - 5);
+    if (stem.empty() || !std::all_of(stem.begin(), stem.end(), [](char c) { return c >= '0' && c <= '9'; })) continue;
+    const std::string path = fs::Join(run_dir, name);
+    std::string text;
+    const Safety safety = ReadPrivateFile(path, uid, kMaxEndpointFile, &text, &why);
+    if (safety == Safety::kAbsent) continue;  // its browser quit while the folder was listed
+    if (safety == Safety::kRefused) {
+      result.skipped.push_back({path, why});
+      continue;
+    }
+    const std::optional<Instance> instance = ParseInstance(text, &why);
+    if (!instance) {
+      result.skipped.push_back({path, why});
+      continue;
+    }
+    if (std::to_string(instance->pid) != stem) {
+      result.skipped.push_back({path, "it names another process than its file name"});
+      continue;
+    }
+    if (!ProcessAlive(instance->pid)) continue;
+    const std::string socket_path = fs::Join(run_dir, stem + ".sock");
+    const Safety socket_safety = CheckSocket(socket_path, uid, &why);
+    if (socket_safety == Safety::kRefused) {
+      result.skipped.push_back({socket_path, why});
+      continue;
+    }
+    if (socket_safety == Safety::kAbsent || !SocketAccepts(socket_path)) continue;
+    result.alive.push_back(*instance);
+  }
+  return result;
+}
+
+std::string BundleDataDir(const std::string& home, const std::string& product_dir) {
+  if (!FullPath(home) || product_dir.empty() || product_dir.front() == '/') return std::string();
+  // A name may have a "/" inside (a company and a product), and no part of it may lead upwards or nowhere.
+  size_t start = 0;
+  while (start <= product_dir.size()) {
+    size_t slash = product_dir.find('/', start);
+    if (slash == std::string::npos) slash = product_dir.size();
+    const std::string part = product_dir.substr(start, slash - start);
+    if (part.empty() || part == "." || part == "..") return std::string();
+    start = slash + 1;
+  }
+  return Trimmed(home) + "/Library/Application Support/" + product_dir;
+}
+
+Target ChooseTarget(const TargetInputs& inputs) {
+  Target target;
+  const auto from_data_dir = [&target](TargetSource source, const std::string& value, const char* name) {
+    target.source = source;
+    if (!FullPath(value)) {
+      target.error = std::string(name) + " must be a full path of a data folder; it is \"" + fs::ShownName(value) + "\".";
+      return;
+    }
+    target.user_data_dir = Trimmed(value);
+    target.endpoint_path = fs::Join(fs::Join(target.user_data_dir, kControlFolderName), kEndpointFileName);
+  };
+  if (inputs.option_user_data_dir) {
+    from_data_dir(TargetSource::kOption, *inputs.option_user_data_dir, "--user-data-dir");
+  } else if (inputs.env_user_data_dir) {
+    from_data_dir(TargetSource::kEnvDataDir, *inputs.env_user_data_dir, "CRESCENT_USER_DATA_DIR");
+  } else if (inputs.env_endpoint) {
+    target.source = TargetSource::kEnvEndpoint;
+    if (!FullPath(*inputs.env_endpoint)) {
+      target.error = "CRESCENT_CONTROL_ENDPOINT must be the full path of an endpoint.json; it is \"" + fs::ShownName(*inputs.env_endpoint) + "\".";
+    } else {
+      target.endpoint_path = *inputs.env_endpoint;
+    }
+  } else if (const std::string folder = BundleDataDir(inputs.home, inputs.bundle_product_dir); !folder.empty()) {
+    from_data_dir(TargetSource::kBundle, folder, "the app's data folder");
+  }
+  return target;
+}
+
+EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid) {
+  EndpointResult result;
+  std::string why;
+  const auto refused = [&result, &why](const std::string& what) {
+    result.outcome = EndpointOutcome::kRefused;
+    result.why = what + ": " + why + ".";
+    return result;
+  };
+  const std::string folder = ParentOf(endpoint_path);
+  const Safety folder_safety = CheckPrivateFolder(folder, uid, &why);
+  if (folder_safety == Safety::kAbsent) return result;
+  if (folder_safety == Safety::kRefused) return refused("The folder " + fs::ShownName(folder) + " is not safe");
+  std::string text;
+  const Safety file_safety = ReadPrivateFile(endpoint_path, uid, kMaxEndpointFile, &text, &why);
+  if (file_safety == Safety::kAbsent) return result;
+  if (file_safety == Safety::kRefused) return refused("The file " + fs::ShownName(endpoint_path) + " is not safe");
+  const std::optional<Endpoint> endpoint = ParseEndpoint(text, &why);
+  if (!endpoint) return refused("The file " + fs::ShownName(endpoint_path) + " cannot be read");
+  if (!ProcessAlive(endpoint->pid)) return result;  // left behind by a browser that did not quit cleanly
+  const Safety socket_safety = CheckSocket(endpoint->socket, uid, &why);
+  if (socket_safety == Safety::kAbsent) return result;
+  if (socket_safety == Safety::kRefused) return refused("The socket " + fs::ShownName(endpoint->socket) + " is not safe");
+  result.outcome = EndpointOutcome::kFound;
+  result.endpoint = *endpoint;
+  return result;
+}
+
+}  // namespace crescent::control

@@ -16,7 +16,7 @@ class OverlayFilesTests(unittest.TestCase):
         cls.gn = (root / 'chromium/crescent/BUILD.gn').read_text()
 
     def test_every_source_the_gn_names_under_native_core_is_staged(self):
-        named = set(re.findall(r'"(native/core/(?:sync|command|snapshot|config|cli|update)/[^"$]+)"', self.gn))
+        named = set(re.findall(r'"(native/core/(?:sync|command|snapshot|config|cli|control|update)/[^"$]+)"', self.gn))
         named = {n for n in named if not (root / n).is_dir()}  # a folder named for a test define, such as CRESCENT_UPDATE_TEST_DIR
         self.assertGreater(len(named), 30)
         self.assertEqual([], sorted(n for n in named if n not in self.files))
@@ -38,7 +38,7 @@ class OverlayFilesTests(unittest.TestCase):
             self.assertNotIn(Path(name).name, ('CMakeLists.txt', 'dev_hub.cc', 'fake_phone.cc', 'README.md'), name)
 
     def test_every_sync_and_command_header_and_test_is_staged(self):
-        for sub in ('sync', 'command', 'snapshot', 'cli', 'fs'):
+        for sub in ('sync', 'command', 'snapshot', 'cli', 'control', 'fs'):
             for path in (root / 'native/core' / sub).rglob('*'):
                 if path.suffix in ('.h', '.cc', '.c') and path.name not in ('dev_hub.cc', 'fake_phone.cc'):
                     self.assertIn(f'native/core/{sub}/{path.relative_to(root / "native/core" / sub)}', self.files)

@@ -14,6 +14,10 @@ add_subdirectory(native/core/config)
 if(NOT WIN32)
   add_subdirectory(native/core/fs)
 endif()
+# The control channel's portable half (the wire format, the verbs, where the running browser is found) is the tool's and, later, the browser's: POSIX only too.
+if(NOT WIN32)
+  add_subdirectory(native/core/control)
+endif()
 # The command-line tool uses POSIX calls (openat, renameat and the like) and ships on macOS and Linux; the Windows build of the cores leaves it out.
 if(NOT WIN32)
   add_subdirectory(native/core/cli)

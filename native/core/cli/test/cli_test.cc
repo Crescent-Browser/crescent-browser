@@ -4,12 +4,17 @@
 //
 // Everything happens under one temporary folder; nothing outside it is read or written. The argument is the shipped defaults folder (chromium/crescent/defaults).
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <filesystem>
 #include <fstream>
 #include <functional>
@@ -20,10 +25,16 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <thread>
 #include <vector>
+
+#if defined(__APPLE__)
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 
 #include "native/core/cli/cli.h"
 #include "native/core/cli/commands.h"
+#include "native/core/cli/control_client.h"
 #include "native/core/fs/fs.h"
 #include "native/core/config/commands_map.h"
 #include "native/core/config/hooks.h"
@@ -36,6 +47,8 @@
 #include "native/core/config/places.h"
 #include "native/core/config/settings_map.h"
 #include "native/core/config/theme_files.h"
+#include "native/core/control/protocol.h"
+#include "native/core/control/run_dir.h"
 
 using namespace crescent;
 
@@ -223,7 +236,7 @@ void Routing(const Sandbox& box) {
   g_section = "routing";
   Result top = RunCli(box, {"--help"});
   CheckCode(top.code, 0, "--help");
-  for (const char* route : {"commands", "config check", "skills install", "skills status", "skills remove"}) CheckHas(top.out, route, "the top help lists " + std::string(route));
+  for (const char* route : {"commands", "config check", "skills install", "skills status", "skills remove", "status", "instances"}) CheckHas(top.out, route, "the top help lists " + std::string(route));
 
   Result bare = RunCli(box, {});
   CheckCode(bare.code, 2, "no command");
@@ -2818,6 +2831,529 @@ void LocalFiles(const Sandbox& box) {
   Check(absent_paths && absent_paths->GetString({"state"}) == "missing", "local/paths.toml is missing when local/ was never made");
 }
 
+// ---- The running browser: `status` and `instances` against a fake one ----
+
+// A folder of its own with a short name, since a Unix socket's path has to stay under 104 bytes. It holds the run folder, data folders and a HOME; the real
+// temporary folder's run folder and the person's data folders are never looked at.
+struct ShortFolder {
+  std::string path;
+  ShortFolder() {
+    std::error_code ec;
+    std::string pattern = fs::temp_directory_path(ec).string();
+    while (pattern.size() > 1 && pattern.back() == '/') pattern.pop_back();
+    if (pattern.size() > 60) pattern = "/tmp";
+    pattern += "/cl.XXXXXX";
+    path = mkdtemp(pattern.data()) ? pattern : std::string();
+  }
+  ~ShortFolder() {
+    std::error_code ec;
+    if (!path.empty()) fs::remove_all(path, ec);
+  }
+};
+
+void Private(const std::string& path, const std::string& text) {
+  Write(path, text);
+  chmod(path.c_str(), 0600);
+}
+void PrivateFolder(const std::string& path) {
+  std::error_code ec;
+  fs::create_directories(path, ec);
+  chmod(path.c_str(), 0700);
+}
+
+// The browser's end of the channel: one Unix socket, and a thread that serves each connection with `serve`.
+class FakeBrowser {
+ public:
+  struct Connection {
+    int fd;
+    std::vector<std::string>* seen;
+    std::string buffer;
+
+    // The next line the client sent; false when it went away (or said nothing for ten seconds).
+    bool Read(std::string* line) {
+      while (true) {
+        const size_t end = buffer.find('\n');
+        if (end != std::string::npos) {
+          *line = buffer.substr(0, end);
+          buffer.erase(0, end + 1);
+          seen->push_back(*line);
+          return true;
+        }
+        pollfd wait{fd, POLLIN, 0};
+        if (poll(&wait, 1, 10000) <= 0) return false;
+        char chunk[4096];
+        const ssize_t got = recv(fd, chunk, sizeof(chunk), 0);
+        if (got <= 0) return false;
+        buffer.append(chunk, static_cast<size_t>(got));
+      }
+    }
+    void Send(const std::string& line) { SendBytes(line + "\n"); }
+    void SendBytes(const std::string& text) {
+      size_t sent = 0;
+      while (sent < text.size()) {
+#if defined(MSG_NOSIGNAL)
+        const ssize_t wrote = send(fd, text.data() + sent, text.size() - sent, MSG_NOSIGNAL);
+#else
+        const ssize_t wrote = send(fd, text.data() + sent, text.size() - sent, 0);
+#endif
+        if (wrote <= 0) return;  // the client gave up, as it does at its limits
+        sent += static_cast<size_t>(wrote);
+      }
+    }
+    void WaitForTheClientToLeave() {
+      std::string line;
+      while (Read(&line)) {
+      }
+    }
+  };
+
+  FakeBrowser(const std::string& socket_path, std::function<void(Connection&)> serve) : serve_(std::move(serve)) {
+    sockaddr_un address{};
+    address.sun_family = AF_UNIX;
+    Check(socket_path.size() < sizeof(address.sun_path), "the socket's path is short enough: " + socket_path);
+    std::snprintf(address.sun_path, sizeof(address.sun_path), "%s", socket_path.c_str());
+    unlink(socket_path.c_str());
+    listener_ = socket(AF_UNIX, SOCK_STREAM, 0);
+    Check(listener_ >= 0 && bind(listener_, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0 && listen(listener_, 8) == 0,
+          "the fake browser listens at " + socket_path);
+    chmod(socket_path.c_str(), 0600);
+    thread_ = std::thread([this] { Serve(); });
+  }
+  ~FakeBrowser() {
+    Stop();
+    close(listener_);
+  }
+  FakeBrowser(const FakeBrowser&) = delete;
+  FakeBrowser& operator=(const FakeBrowser&) = delete;
+
+  // Ends the thread; then what the clients sent can be read.
+  const std::vector<std::string>& Stop() {
+    stop_ = true;
+    if (thread_.joinable()) thread_.join();
+    return seen_;
+  }
+
+ private:
+  void Serve() {
+    while (!stop_) {
+      pollfd wait{listener_, POLLIN, 0};
+      if (poll(&wait, 1, 20) <= 0) continue;
+      const int fd = accept(listener_, nullptr, nullptr);
+      if (fd < 0) continue;
+#if defined(SO_NOSIGPIPE)
+      const int on = 1;
+      setsockopt(fd, SOL_SOCKET, SO_NOSIGPIPE, &on, sizeof(on));
+#endif
+      Connection connection{fd, &seen_, std::string()};
+      serve_(connection);  // a connection that only looks whether the socket accepts ends at once
+      close(fd);
+    }
+  }
+
+  std::function<void(Connection&)> serve_;
+  int listener_ = -1;
+  std::atomic<bool> stop_{false};
+  std::vector<std::string> seen_;
+  std::thread thread_;
+};
+
+const char* const kToken = "dGhlLXRva2VuLW9mLXRoaXMtbGF1bmNo";
+const char* const kHelloReply =
+    R"({"v":1,"ok":true,"data":{"browser":"0.2.0","protocol":{"min":1,"max":1},"profiles":[{"dir":"Default","name":"Personal","active":true},{"dir":"Profile 1","name":"Work","active":false}]}})";
+const char* const kStatusReply = R"({"v":1,"id":"1","ok":true,"data":{"windows":2,"grants":["status"]}})";
+
+// The hello as the browser takes it (the connection is closed for any other token), then the request, then `answers`, one line each.
+std::function<void(FakeBrowser::Connection&)> Answering(std::vector<std::string> answers, std::string hello_reply = kHelloReply) {
+  return [answers = std::move(answers), hello_reply = std::move(hello_reply)](FakeBrowser::Connection& connection) {
+    std::string line;
+    if (!connection.Read(&line)) return;
+    const control::Parsed<control::Hello> hello = control::ParseHello(line);
+    if (!hello || !control::TokenMatches(kToken, hello.value->token)) return;
+    connection.Send(hello_reply);
+    if (!connection.Read(&line)) return;
+    for (const std::string& answer : answers) connection.Send(answer);
+  };
+}
+
+// One browser's files: the data folder with its endpoint, and its entry in the run folder.
+struct Launch {
+  std::string data, run, socket;
+  long pid = 0;
+};
+
+std::string EndpointText(const Launch& launch, const std::string& token = kToken, control::VersionRange protocol = {1, 1}) {
+  control::Endpoint endpoint;
+  endpoint.pid = launch.pid;
+  endpoint.socket = launch.socket;
+  endpoint.token = token;
+  endpoint.protocol = protocol;
+  endpoint.browser = "0.2.0";
+  endpoint.started_at = "2026-12-13T09:14:02Z";
+  return control::SerializeEndpoint(endpoint);
+}
+
+// `name` is the data folder, under `root`; the run folder is the one this root's environment names.
+Launch Launched(const std::string& root, const std::string& data) {
+  Launch launch;
+  launch.pid = getpid();
+  launch.data = data;
+  launch.run = root + "/crescent-control";
+  launch.socket = launch.run + "/" + std::to_string(launch.pid) + ".sock";
+  PrivateFolder(launch.run);
+  PrivateFolder(data);
+  PrivateFolder(data + "/Crescent Control");
+  Private(data + "/Crescent Control/endpoint.json", EndpointText(launch));
+  Private(launch.run + "/" + std::to_string(launch.pid) + ".json", control::SerializeInstance({launch.pid, data, "com.crescentbrowser.macos.dev", "dev"}));
+  return launch;
+}
+
+Result RunControl(const std::string& root, const std::vector<std::string>& args, std::map<std::string, std::string> vars = {},
+                  cli::ControlTimeouts timeouts = {10000, 30000}, const std::string& executable = std::string()) {
+  cli::Environment env;
+  env.os = config::Os::kMac;
+  env.vars = std::move(vars);
+  env.vars.emplace("HOME", root + "/home");
+  env.darwin_temp_dir = root;
+  env.executable = executable;
+  std::ostringstream out, err;
+  cli::Context context{env, out, err};
+  context.control_timeouts = timeouts;
+  Result result;
+  result.code = cli::Run(args, cli::DefaultCommands(), context);
+  result.out = out.str();
+  result.err = err.str();
+  return result;
+}
+
+bool OneLine(const std::string& text) { return !text.empty() && text.find('\n') == text.size() - 1; }
+
+void ControlStatus() {
+  g_section = "status";
+  ShortFolder root;
+  Check(!root.path.empty(), "a temporary folder");
+  const std::string data = root.path + "/data";
+  const std::vector<std::string> json = {"status", "--json", "--user-data-dir", data};
+  const std::vector<std::string> plain = {"status", "--user-data-dir", data};
+
+  // No browser.
+  Result none = RunControl(root.path, json);
+  CheckCode(none.code, 3, "nothing is running");
+  Check(OneLine(none.out) && none.err.empty(), "one line, and nothing beside it: " + none.out + none.err);
+  CheckHas(none.out, R"({"success":false,"error":"Crescent is not running for )", "the envelope");
+  CheckHas(none.out, R"("code":"not_running","instances":[]})", "the code, and what instances finds");
+  Result said = RunControl(root.path, plain);
+  CheckCode(said.code, 3, "not running, as text");
+  CheckHas(said.err, "(not_running)", "names the code");
+  CheckHas(said.err, "No running Crescent was found.", "says what else is running");
+  CheckEq(said.out, "", "nothing on the output");
+
+  const Launch launch = Launched(root.path, data);
+  {
+    FakeBrowser browser(launch.socket, Answering({kStatusReply}));
+    Result status = RunControl(root.path, json);
+    CheckCode(status.code, 0, "status --json: " + status.out + status.err);
+    Check(OneLine(status.out) && status.err.empty(), "one line: " + status.out + status.err);
+    CheckEq(status.out,
+            "{\"success\":true,\"data\":{\"pid\":" + std::to_string(launch.pid) + ",\"userDataDir\":\"" + data +
+                "\",\"browser\":\"0.2.0\",\"protocol\":{\"min\":1,\"max\":1},\"profiles\":[{\"dir\":\"Default\",\"name\":\"Personal\",\"active\":true},"
+                "{\"dir\":\"Profile 1\",\"name\":\"Work\",\"active\":false}],\"status\":{\"windows\":2,\"grants\":[\"status\"]}}}\n",
+            "the envelope");
+    const std::vector<std::string> seen = browser.Stop();
+    Check(seen.size() == 2, "one hello and one request: " + std::to_string(seen.size()));
+    if (seen.size() == 2) {
+      CheckEq(seen[0], std::string(R"({"v":1,"hello":{"token":")") + kToken + R"(","client":{"name":"crescent","version":"0.2.0"},"chat":null}})", "the hello");
+      const control::Parsed<control::Request> request = control::ParseRequest(seen[1]);
+      Check(request && request.value->verb == "status" && request.value->id == "1" && request.value->args.members().empty() && !request.value->profile &&
+                request.value->session == "default" && request.value->wait,
+            "the request: " + seen[1]);
+      Check(request && request.value->cause.size() == 10 && request.value->cause.starts_with("r-"), "a cause of this run: " + seen[1]);
+    }
+  }
+  {
+    FakeBrowser browser(launch.socket, Answering({kStatusReply}));
+    CheckCode(RunControl(root.path, {"status", "--user-data-dir", data, "--profile", "Work"}, {{"CRESCENT_CAUSE", "wrap:1.a-b_c"}}).code, 0, "with a Profile and a cause");
+    Result text = RunControl(root.path, plain);
+    CheckCode(text.code, 0, "as text");
+    CheckHas(text.out, "Crescent 0.2.0 is running (process " + std::to_string(launch.pid) + ")", "the browser");
+    CheckHas(text.out, "data folder: " + data, "the folder");
+    CheckHas(text.out, "Profile: Personal (Default, active)", "the active Profile");
+    CheckHas(text.out, "Profile: Work (Profile 1)", "the other");
+    const std::vector<std::string> seen = browser.Stop();
+    Check(seen.size() == 4, "two calls");
+    if (seen.size() == 4) {
+      const control::Parsed<control::Request> first = control::ParseRequest(seen[1]), second = control::ParseRequest(seen[3]);
+      Check(first && first.value->profile == "Work" && first.value->cause == "wrap:1.a-b_c", "--profile and CRESCENT_CAUSE: " + seen[1]);
+      Check(second && second.value->cause != first.value->cause && !second.value->profile, "each run has its own cause");
+    }
+  }
+
+  // The token: a browser that does not take it closes the connection.
+  {
+    Private(data + "/Crescent Control/endpoint.json", EndpointText(launch, "another-token"));
+    FakeBrowser browser(launch.socket, Answering({kStatusReply}));
+    Result wrong = RunControl(root.path, json);
+    CheckCode(wrong.code, 3, "a wrong token");
+    CheckHas(wrong.out, R"("code":"bad_token")", "bad_token");
+    CheckNo(wrong.out + wrong.err, "another-token", "the token is never printed");
+    CheckNo(wrong.out, "instances", "the list is only for not_running");
+    Private(data + "/Crescent Control/endpoint.json", EndpointText(launch));
+  }
+
+  // Progress before the reply.
+  {
+    const std::string shown = R"({"v":1,"id":"1","event":"prompt_shown","data":{"grant":"tabs.read"}})";
+    FakeBrowser browser(launch.socket, Answering({R"({"v":1,"id":"1","event":"later_event","data":{}})", shown, shown, kStatusReply}));
+    Result waited = RunControl(root.path, json);
+    CheckCode(waited.code, 0, "progress, then the reply");
+    Check(OneLine(waited.out), "the output is the reply alone: " + waited.out);
+    CheckEq(waited.err, "Waiting for you to allow this in Crescent…\n", "said once, on the error output");
+  }
+
+  // What the browser refuses, and what it cannot be understood saying.
+  const auto answered = [&](const std::string& answer, const std::string& hello_reply = kHelloReply) {
+    FakeBrowser browser(launch.socket, Answering({answer}, hello_reply));
+    return RunControl(root.path, json);
+  };
+  Result refused = answered(R"({"v":1,"id":"1","ok":false,"error":{"code":"grant_required","message":"It needs your OK.","grant":"tabs.read","prompt":"timed_out"}})");
+  CheckCode(refused.code, 4, "a refusal");
+  CheckEq(refused.out, "{\"success\":false,\"error\":\"It needs your OK.\",\"code\":\"grant_required\",\"grant\":\"tabs.read\",\"prompt\":\"timed_out\"}\n", "with the grant");
+  Result several = answered(R"({"v":1,"id":"1","ok":false,"error":{"code":"ambiguous","message":"Two match.","candidates":["a","b"]}})");
+  CheckCode(several.code, 1, "ambiguous");
+  CheckHas(several.out, R"("candidates":["a","b"])", "with the candidates");
+  CheckCode(answered(R"({"v":1,"id":"1","ok":false,"error":{"code":"some_later_code","message":"New."}})").code, 1, "a code of a later browser");
+  Result hostile = answered(R"({"v":1,"id":"1","ok":false,"error":{"code":"internal","message":"a\u001b[2Jb\nc"}})");
+  CheckCode(hostile.code, 1, "a message with control characters");
+  CheckNo(hostile.out, "\x1b", "none of them reaches the terminal");
+  // JSON itself lets these through as they are: the one-byte terminal commands of C1 and the marks that reorder a line.
+  Result reordering = answered(R"({"v":1,"id":"1","ok":false,"error":{"code":"internal","message":"a\u009bb\u202ec"}})");
+  CheckHas(reordering.out, "a\\u009bb\\u202ec", "they are written as escapes");
+  CheckNo(reordering.out, "\xc2\x9b", "not as the C1 byte pair");
+  CheckNo(reordering.out, "\xe2\x80\xae", "nor as the override");
+  {
+    FakeBrowser browser(launch.socket, Answering({R"({"v":1,"id":"1","ok":false,"error":{"code":"internal","message":"a\u001b[2Jb\nc"}})"}));
+    Result shown = RunControl(root.path, plain);
+    CheckNo(shown.err, "\x1b", "nor as text");
+    Check(OneLine(shown.err), "and it stays one line: " + shown.err);
+  }
+  Result other_id = answered(R"({"v":1,"id":"9","ok":true,"data":{}})");
+  CheckCode(other_id.code, 1, "the reply to another request");
+  CheckHas(other_id.out, R"("code":"internal")", "is not taken");
+  CheckCode(answered("this is not JSON").code, 1, "not a reply");
+
+  Result over = answered("{\"v\":1,\"id\":\"1\",\"ok\":true,\"data\":\"" + std::string(control::kMaxReplyLine, 'a') + "\"}");
+  CheckCode(over.code, 1, "a reply over the limit");
+  CheckHas(over.out, R"("code":"too_large")", "too_large");
+  // A line that never ends is given up on at the same limit.
+  {
+    FakeBrowser browser(launch.socket, [](FakeBrowser::Connection& connection) {
+      std::string line;
+      if (!connection.Read(&line)) return;
+      connection.Send(kHelloReply);
+      if (!connection.Read(&line)) return;
+      connection.SendBytes(std::string(control::kMaxReplyLine + 2, 'a'));  // and no newline
+      connection.WaitForTheClientToLeave();
+    });
+    Result endless = RunControl(root.path, json);
+    CheckCode(endless.code, 1, "an endless reply");
+    CheckHas(endless.out, R"("code":"too_large")", "too_large before its end");
+  }
+  {
+    FakeBrowser browser(launch.socket, Answering({kStatusReply}));
+    Result long_name = RunControl(root.path, {"status", "--json", "--user-data-dir", data, "--profile", std::string(control::kMaxRequestLine, 'a')});
+    CheckCode(long_name.code, 1, "a request over the limit");
+    CheckHas(long_name.out, R"("code":"too_large")", "too_large");
+    Check(browser.Stop().size() == 1, "it was not sent");
+  }
+
+  // A browser that never answers.
+  {
+    FakeBrowser browser(launch.socket, [](FakeBrowser::Connection& connection) { connection.WaitForTheClientToLeave(); });
+    Result silent = RunControl(root.path, json, {}, {300, 300});
+    CheckCode(silent.code, 3, "no answer to the hello");
+    CheckHas(silent.out, R"("code":"connect_failed")", "connect_failed");
+  }
+  {
+    FakeBrowser browser(launch.socket, [](FakeBrowser::Connection& connection) {
+      std::string line;
+      if (!connection.Read(&line)) return;
+      connection.Send(kHelloReply);
+      connection.WaitForTheClientToLeave();
+    });
+    Result silent = RunControl(root.path, json, {}, {10000, 300});
+    CheckCode(silent.code, 1, "no answer to the request");
+    CheckHas(silent.out, R"("code":"timeout")", "timeout");
+  }
+  {
+    FakeBrowser browser(launch.socket, [](FakeBrowser::Connection& connection) {
+      std::string line;
+      if (!connection.Read(&line)) return;
+      connection.Send(kHelloReply);
+      connection.Read(&line);
+    });
+    Result closed = RunControl(root.path, json);
+    CheckCode(closed.code, 3, "closed before the reply");
+    CheckHas(closed.out, R"("code":"connect_failed")", "connect_failed, not bad_token");
+  }
+
+  // Versions.
+  Result newer = answered(kStatusReply, R"({"v":2,"ok":true,"data":{}})");
+  CheckCode(newer.code, 5, "a hello answered in another major version");
+  CheckHas(newer.out, R"("code":"version_mismatch")", "version_mismatch");
+  CheckHas(newer.out, "use the crescent inside the app that is running", "says which tool to use");
+  Result says_newer = answered(kStatusReply, R"({"v":1,"ok":true,"data":{"browser":"9","protocol":{"min":2,"max":3},"profiles":[]}})");
+  CheckCode(says_newer.code, 5, "a browser that says it speaks only newer versions");
+  Result higher = answered(kStatusReply, R"({"v":1,"ok":true,"data":{"browser":"9","protocol":{"min":1,"max":7},"profiles":[]}})");
+  CheckCode(higher.code, 0, "a browser that speaks more: " + higher.out);
+  {
+    Private(data + "/Crescent Control/endpoint.json", EndpointText(launch, kToken, {2, 3}));
+    FakeBrowser browser(launch.socket, Answering({kStatusReply}));
+    Result later = RunControl(root.path, json);
+    CheckCode(later.code, 5, "an endpoint of a later browser");
+    Check(browser.Stop().empty(), "nothing is sent to it, so not the token");
+    Private(data + "/Crescent Control/endpoint.json", EndpointText(launch));
+  }
+
+  // Which browser: the option, then each variable; and a value that cannot be used stops there.
+  {
+    FakeBrowser browser(launch.socket, Answering({kStatusReply}));
+    CheckCode(RunControl(root.path, {"status"}, {{"CRESCENT_USER_DATA_DIR", data}}).code, 0, "CRESCENT_USER_DATA_DIR");
+    CheckCode(RunControl(root.path, {"status"}, {{"CRESCENT_CONTROL_ENDPOINT", data + "/Crescent Control/endpoint.json"}}).code, 0, "CRESCENT_CONTROL_ENDPOINT");
+    CheckCode(RunControl(root.path, plain, {{"CRESCENT_USER_DATA_DIR", root.path + "/other"}}).code, 0, "--user-data-dir comes first");
+    CheckCode(RunControl(root.path, {"status"}, {{"CRESCENT_USER_DATA_DIR", root.path + "/other"}, {"CRESCENT_CONTROL_ENDPOINT", data + "/Crescent Control/endpoint.json"}}).code, 3,
+              "CRESCENT_USER_DATA_DIR before CRESCENT_CONTROL_ENDPOINT");
+    browser.Stop();
+    Result relative = RunControl(root.path, {"status", "--json"}, {{"CRESCENT_USER_DATA_DIR", "relative"}});
+    CheckCode(relative.code, 2, "a relative folder");
+    CheckHas(relative.out, R"("code":"bad_args")", "bad_args");
+    CheckCode(RunControl(root.path, {"status", "--user-data-dir", ""}, {{"CRESCENT_USER_DATA_DIR", data}}).code, 2, "an empty option does not fall through");
+    Result unnamed = RunControl(root.path, {"status"});
+    CheckCode(unnamed.code, 3, "no folder named, and the tool is in no app");
+    CheckHas(unnamed.err, "give --user-data-dir", "says how to name one");
+  }
+
+  // Files that are not safe, and a browser that has gone.
+  {
+    FakeBrowser browser(launch.socket, Answering({kStatusReply}));
+    const std::string endpoint = data + "/Crescent Control/endpoint.json";
+    chmod(endpoint.c_str(), 0644);
+    Result open_file = RunControl(root.path, json);
+    CheckCode(open_file.code, 3, "an endpoint others can read");
+    CheckHas(open_file.out, R"("code":"connect_failed")", "is not used");
+    Check(browser.Stop().empty(), "and nothing was sent");
+    chmod(endpoint.c_str(), 0600);
+  }
+  Result gone = RunControl(root.path, json);  // the fake browser has ended: the socket file is there and nothing listens
+  CheckCode(gone.code, 3, "a stale endpoint");
+  CheckHas(gone.out, R"("code":"not_running")", "not_running");
+
+  // Usage errors keep the envelope.
+  Result bogus = RunControl(root.path, {"status", "--json", "--bogus"});
+  CheckCode(bogus.code, 2, "an unknown option");
+  CheckHas(bogus.out, R"({"success":false,"error":")", "the envelope");
+  CheckHas(bogus.out, R"("code":"bad_args"})", "bad_args");
+  CheckCode(RunControl(root.path, {"status", "--json", "--profile", "", "--user-data-dir", data}).code, 2, "an empty Profile");
+  Result bad_cause = RunControl(root.path, {"status", "--json", "--user-data-dir", data}, {{"CRESCENT_CAUSE", "has spaces"}});
+  CheckCode(bad_cause.code, 2, "a cause that is not plain");
+  CheckHas(bad_cause.out, "CRESCENT_CAUSE", "names it");
+  CheckCode(RunControl(root.path, {"status", "--user-data-dir", data}, {{"CRESCENT_CAUSE", std::string(65, 'a')}}).code, 2, "or too long");
+}
+
+void ControlInstances() {
+  g_section = "instances";
+  ShortFolder root;
+  const std::vector<std::string> json = {"instances", "--json"};
+
+  Result none = RunControl(root.path, json);
+  CheckCode(none.code, 0, "no run folder");
+  CheckEq(none.out, "{\"success\":true,\"data\":{\"instances\":[]}}\n", "an empty list");
+  CheckEq(RunControl(root.path, {"instances"}).out, "No running Crescent.\n", "as text");
+
+  const Launch launch = Launched(root.path, root.path + "/data");
+  const pid_t child = fork();
+  if (child == 0) _exit(0);
+  int status = 0;
+  waitpid(child, &status, 0);
+  Private(launch.run + "/" + std::to_string(child) + ".json", control::SerializeInstance({child, root.path + "/dead-data", "", "dev"}));
+  FakeBrowser browser(launch.socket, [](FakeBrowser::Connection&) {});
+  FakeBrowser stale(launch.run + "/" + std::to_string(child) + ".sock", [](FakeBrowser::Connection&) {});
+
+  Result listed = RunControl(root.path, json);
+  CheckCode(listed.code, 0, "instances --json");
+  CheckEq(listed.out,
+          "{\"success\":true,\"data\":{\"instances\":[{\"pid\":" + std::to_string(launch.pid) + ",\"userDataDir\":\"" + launch.data +
+              "\",\"bundleId\":\"com.crescentbrowser.macos.dev\",\"channel\":\"dev\"}]}}\n",
+          "only the live one");
+  CheckNo(listed.out, kToken, "and no token");
+  Result text = RunControl(root.path, {"instances"});
+  CheckHas(text.out, std::to_string(launch.pid) + "  dev  " + launch.data, "as text");
+  CheckNo(text.out, "dead-data", "only the live one");
+  Result other = RunControl(root.path, {"status", "--json", "--user-data-dir", root.path + "/nowhere"});
+  CheckCode(other.code, 3, "another folder has no browser");
+  CheckHas(other.out, "\"instances\":[{\"pid\":" + std::to_string(launch.pid), "and the running one is listed");
+  CheckHas(RunControl(root.path, {"status", "--user-data-dir", root.path + "/nowhere"}).err, "Running:\n  " + std::to_string(launch.pid), "as text too");
+
+  chmod((launch.run + "/" + std::to_string(launch.pid) + ".json").c_str(), 0644);
+  Result unbelieved = RunControl(root.path, json);
+  CheckCode(unbelieved.code, 0, "a file that is not safe");
+  CheckHas(unbelieved.out, "\"instances\":[],\"skipped\":[{\"path\":\"", "is named, not listed");
+  chmod(launch.run.c_str(), 0755);
+  Result open_folder = RunControl(root.path, json);
+  CheckCode(open_folder.code, 3, "a run folder others can use");
+  CheckHas(open_folder.out, R"("code":"connect_failed")", "is not listed");
+  chmod(launch.run.c_str(), 0700);
+}
+
+// The data folder of the app the tool is in, which is how a copy of the app finds its own browser.
+void ControlBundle() {
+  g_section = "the app's data folder";
+  CheckEq(cli::ToolBesideExecutable("/Applications/X.app/Contents/MacOS/X"), "/Applications/X.app/Contents/MacOS/crescent", "the tool of a running app");
+  CheckEq(cli::ToolBesideExecutable("/a/X.app/Contents/Frameworks/H.app/Contents/MacOS/H"), "/a/X.app/Contents/MacOS/crescent", "the outer app, for a helper");
+  CheckEq(cli::ToolBesideExecutable("/usr/bin/something"), "", "no app");
+#if defined(__APPLE__)
+  const auto plist = [](const std::string& body) {
+    return "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+           "<plist version=\"1.0\">" +
+           body + "</plist>\n";
+  };
+  const std::string named = plist("<dict><key>CFBundleIdentifier</key><string>a.b</string><key>CrProductDirName</key><string>Crescent Dev</string></dict>");
+  CheckEq(cli::ProductDirName(named), "Crescent Dev", "an XML property list");
+  const CFDataRef xml = CFDataCreate(kCFAllocatorDefault, reinterpret_cast<const UInt8*>(named.data()), static_cast<CFIndex>(named.size()));
+  const CFPropertyListRef parsed = CFPropertyListCreateWithData(kCFAllocatorDefault, xml, kCFPropertyListImmutable, nullptr, nullptr);
+  const CFDataRef binary = parsed ? CFPropertyListCreateData(kCFAllocatorDefault, parsed, kCFPropertyListBinaryFormat_v1_0, 0, nullptr) : nullptr;
+  Check(binary != nullptr, "a binary property list was made");
+  if (binary) {
+    const std::string bytes(reinterpret_cast<const char*>(CFDataGetBytePtr(binary)), static_cast<size_t>(CFDataGetLength(binary)));
+    Check(bytes.starts_with("bplist00"), "it is binary");
+    CheckEq(cli::ProductDirName(bytes), "Crescent Dev", "a binary property list");
+    CFRelease(binary);
+  }
+  if (parsed) CFRelease(parsed);
+  CFRelease(xml);
+  for (const std::string& body : {std::string("<dict></dict>"), std::string("<dict><key>CrProductDirName</key><integer>1</integer></dict>"),
+                                  std::string("<array><string>CrProductDirName</string></array>")}) {
+    CheckEq(cli::ProductDirName(plist(body)), "", "no name in " + body);
+  }
+  CheckEq(cli::ProductDirName("not a property list {"), "", "not a property list");
+  CheckEq(cli::ProductDirName(""), "", "nothing");
+
+  ShortFolder root;
+  const std::string tool = root.path + "/Copy.app/Contents/MacOS/crescent";
+  Write(tool, "");
+  Write(root.path + "/Copy.app/Contents/Info.plist", named);
+  const std::string data = root.path + "/home/Library/Application Support/Crescent Dev";
+  const Launch launch = Launched(root.path, data);
+  FakeBrowser browser(launch.socket, Answering({kStatusReply}));
+  Result found = RunControl(root.path, {"status", "--json"}, {}, {10000, 30000}, tool);
+  CheckCode(found.code, 0, "the tool inside an app finds that app's browser: " + found.out);
+  CheckHas(found.out, "Application Support/Crescent Dev\"", "in its data folder");
+  // By a link from outside the app, as a tool on the PATH is.
+  Check(symlink(tool.c_str(), (root.path + "/crescent-link").c_str()) == 0, "linked");
+  CheckCode(RunControl(root.path, {"status"}, {}, {10000, 30000}, root.path + "/crescent-link").code, 0, "through a link");
+  Write(root.path + "/Copy.app/Contents/Info.plist", plist("<dict><key>CrProductDirName</key><string>../../elsewhere</string></dict>"));
+  CheckCode(RunControl(root.path, {"status"}, {}, {10000, 30000}, tool).code, 3, "a name that is not a folder name is not used");
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2852,6 +3388,9 @@ int main(int argc, char** argv) {
   Round7(box);
   Issue374(box);
   SyncNames(box);
+  ControlStatus();
+  ControlInstances();
+  ControlBundle();
   std::error_code ec;
   std::filesystem::remove_all(box.root, ec);
   if (build_gn.empty()) std::fprintf(stderr, "note: no BUILD.gn was given; its list of the skills was not checked\n");

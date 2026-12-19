@@ -1,0 +1,37 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// One line of the script log (docs/plans/v0.2/cli-and-agents.md, section 2.7) and what is left out of it. The line is made from the request here, so no caller
+// decides what is redacted. The file and its rotation are the browser's.
+//
+// No content is ever logged: not typed text, not page text, not a full address, not a script's source or a result. `fill` and `type` record a length, `eval`
+// a length and a SHA-256, and a verb that opens an address records its site only.
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+
+#include "native/core/control/protocol.h"
+
+namespace crescent::control {
+
+// What the browser knows about a request besides the request itself.
+struct LogContext {
+  int64_t seq = 0;
+  std::string at;      // "2026-12-13T09:20:14.118Z"
+  std::string actor;   // "script:cli"
+  std::string client;  // "crescent 0.2.0", from the hello
+  int64_t pid = 0;
+  std::string exe;                  // the caller's program: only its file name is kept
+  std::optional<std::string> chat;  // as the hello gave it, "<chat id>:<secret>": only the id is kept
+  std::string profile;              // the Profile's directory
+  std::string tab;                  // "t2" or a tab's id
+  std::string page_address;         // the address of the page the verb acted on: only its site is kept
+  std::string verdict;              // "ok", "error", "denied" or "asked"
+  std::string code;                 // the error code, or how a prompt ended
+  int64_t ms = 0;
+};
+
+// The line, without its newline. Text a caller chose (the verb, the cause, the client's name) is kept only when it is short and plain.
+std::string LogLine(const LogContext& context, const Request& request);
+
+}  // namespace crescent::control

@@ -95,6 +95,10 @@ int ShowHelp(const std::string& text, bool asked, Context& context) {
 }
 
 int UsageError(const Command& command, const std::string& message, Context& context) {
+  if (context.json_errors && command.envelope) {
+    context.out << "{\"success\":false,\"error\":" << Quote(message) << ",\"code\":\"bad_args\"}\n";
+    return kExitUsage;
+  }
   if (context.json_errors) return JsonError(command.route, kExitUsage, message, context);
   context.err << kProgram << " " << command.route << ": " << message << "\n\n" << CommandHelp(command);
   return kExitUsage;
@@ -197,7 +201,8 @@ std::string TopHelp(const CommandTable& table) {
   for (const Command& command : table.commands()) text += "  " + Pad(command.route, width) + "  " + command.summary + "\n";
   text += "\nRun \"" + std::string(kProgram) + " <command> --help\" to see one command without running it, and \"" + kProgram +
           " commands --json\" for all of them as JSON.\n";
-  text += "\nExit codes: 0 done, 1 a problem was found or the command could not finish, 2 the command was used wrongly, 3 no config folder, 127 no such command.\n";
+  text += "\nExit codes: 0 done, 1 a problem was found or the command could not finish, 2 the command was used wrongly, 3 no config folder or no browser reached, "
+          "4 refused by the browser, 5 protocol version mismatch, 127 no such command.\n";
   return text;
 }
 
@@ -457,6 +462,28 @@ CommandTable DefaultCommands() {
               {1, "Something was not done: a link could not be removed or read, an old Crescent link is still there (it is listed with a line to remove it by hand), an agent's folder or an entry in it could not be used or read, or this program's own place could not be found out, or Crescent's skills were not found or could not all be read."},
               {2, "The command was used wrongly."}},
              RunSkillsRemove});
+  table.Add({"status",
+             "Say whether Crescent is running and what it answers",
+             {{"json", Arg::Kind::kFlag, "", "Print one line of JSON: success, then data or error and code."},
+              {"user-data-dir", Arg::Kind::kOption, "path", "Ask the browser of this data folder (a full path)."},
+              {"profile", Arg::Kind::kOption, "name", "Ask about this Profile, by name or directory."}},
+             {{"crescent status", "The browser of the app this tool is in."},
+              {"crescent status --json --user-data-dir /tmp/crescent-test", "The browser of a test data folder, as JSON."}},
+             {{0, "The browser answered."},
+              {1, "The browser answered with an error, its reply could not be used, or it did not answer in time."},
+              {2, "The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used."},
+              {3, "No browser was reached: none is running for that data folder, its files are not safe to use, or it refused the connection."},
+              {4, "The browser refused: a grant is missing or was denied."},
+              {5, "The tool and the running browser speak different versions of the protocol."}},
+             RunStatus,
+             /*envelope=*/true});
+  table.Add({"instances",
+             "List the running copies of Crescent",
+             {{"json", Arg::Kind::kFlag, "", "Print one line of JSON: success, then data or error and code."}},
+             {{"crescent instances --json", "Every running copy with its process id and data folder."}},
+             {{0, "The list was printed; it may be empty."}, {2, "The command was used wrongly."}, {3, "The run folder is not safe to use or cannot be listed."}},
+             RunInstances,
+             /*envelope=*/true});
   return table;
 }
 

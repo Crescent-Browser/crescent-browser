@@ -40,6 +40,32 @@ With `--json` the output has these top-level members: `version`, `command`, `ok`
 
 Two things the tool cannot check, because only the running browser knows them: whether a link rule's site pattern is one the browser accepts, and whether a shortcut clashes with one you set in Settings. The browser still reports those in `config-status.json`. Hooks are not checked by the tool either.
 
+## The running browser
+
+Two commands are about a Crescent that is running:
+
+```sh
+crescent status       # is it running, its version and protocol, and its Profiles
+crescent instances    # every running Crescent: process id, channel and data folder
+```
+
+The browser's side of these comes in a later step. Until then no Crescent listens, so `status` reports `not_running` and ends with exit code 3, and `instances` lists nothing.
+
+`status` asks one browser. It is chosen by the first of these that is there:
+
+1. `--user-data-dir <folder>`
+2. the `CRESCENT_USER_DATA_DIR` variable
+3. the `CRESCENT_CONTROL_ENDPOINT` variable, the path of a browser's `endpoint.json`
+4. the data folder of the app the tool is inside (macOS only)
+
+A folder or path must be written in full. One of these that is set and cannot be used is an error: the tool does not go on to the next and reach a browser you did not mean. On Linux the tool is in no app, so name the folder with one of the first three. The tool never starts Crescent.
+
+`--profile <name>` names the Profile the request is for. `--json` prints one line: `{"success":true,"data":{…}}`, or `{"success":false,"error":"…","code":"…"}`. A refusal for a missing grant also has `grant`. When nothing is running, `status` adds `instances`, what `crescent instances` would list. The other commands on this page keep their own JSON shape for now.
+
+The tool finds a browser through small private files: the folder `Crescent Control` in the browser's data folder, and a run folder in your temporary folder (`$XDG_RUNTIME_DIR/crescent` on Linux). Those folders must be yours with mode 0700 and the files 0600. The tool does not use a file that is open to others, that belongs to another user or that is a link.
+
+Set `CRESCENT_CAUSE` to give several runs one id in the browser's script log (at most 64 letters, digits, `.`, `:`, `-` or `_`). Without it each run has its own.
+
 ## Skills for agents
 
 A skill is a folder with a `SKILL.md` that an agent reads when your request matches it. Crescent ships two:
@@ -92,6 +118,15 @@ Every command ends with one of these codes. A command that does not exist ends w
 | --- | --- | --- |
 | `commands` | 0 | The list was printed. |
 | `commands` | 2 | The command was used wrongly. |
+| `status` | 0 | The browser answered. |
+| `status` | 1 | The browser answered with an error, its reply could not be used, or it did not answer in time. |
+| `status` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `status` | 3 | No browser was reached: none is running for that data folder, its files are not safe to use, or it refused the connection. |
+| `status` | 4 | The browser refused: a grant is missing or was denied. |
+| `status` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `instances` | 0 | The list was printed; it may be empty. |
+| `instances` | 2 | The command was used wrongly. |
+| `instances` | 3 | The run folder is not safe to use or cannot be listed. |
 | `config check` | 0 | Every file loaded. Warnings are listed but do not change the code. |
 | `config check` | 1 | A file or a theme (your own, or the one Follow Omarchy offers) has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at. |
 | `config check` | 2 | The command was used wrongly. |

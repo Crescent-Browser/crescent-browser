@@ -75,6 +75,17 @@ int WriteNewFile(const std::string& path, unsigned mode, const std::string& text
 // kInaccessible is the error answer: something stopped the path from being looked at (a parent folder that cannot be searched, say); the errno is in *error.
 // It is not "absent".
 enum class PathKind { kAbsent, kFile, kFolder, kLink, kOther, kInaccessible };
+// Who owns what is at a path, its permission bits (07777), and whether it is a socket (PathKind has no kind of its own for one: it is kOther).
+struct Ownership {
+  unsigned mode = 0;
+  unsigned long owner = 0;
+  bool socket = false;
+};
+// KindOf (lstat: a link at the end is not followed) with the owner and the bits, which are filled only when the path could be looked at.
+PathKind OwnershipOf(const std::string& path, Ownership* ownership, int* error = nullptr);
+// ReadOwnRegularFile that also says who owns the file and its bits, taken with fstat from the descriptor that was read, so they are of those very bytes. For a
+// file whose content is only to be believed when nobody else could have written or read it. The caller decides; the text is returned either way.
+ReadOutcome ReadOwnRegularFile(const std::string& path, size_t max_bytes, std::string* out, int* error, Ownership* ownership);
 // Without following a link at the end (lstat). *hard_links (when given) is the number of names the file has (st_nlink), 0 when the answer is not kFile or
 // another kind that was looked at.
 PathKind KindOf(const std::string& path, int* error = nullptr, unsigned long* hard_links = nullptr);

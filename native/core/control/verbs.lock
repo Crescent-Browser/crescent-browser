@@ -1,0 +1,67 @@
+# Every verb of the control channel that Crescent has released, with the words typed for it.
+# APPEND ONLY. Scripts send these names and people type these words: never edit, reorder or delete a line. Add a new verb's line at the end.
+# crescent_control (ctest) fails when a line here no longer matches verbs_table.h, or a verb of the table is not listed.
+status status
+instances instances
+log log
+config.reload config reload
+commands.list commands list
+commands.run commands run
+tabs.list tabs list
+tabs.open tabs open
+tabs.close tabs close
+tabs.archive tabs archive
+tabs.move tabs move
+tabs.mute tabs mute
+spaces.list spaces list
+spaces.new spaces new
+spaces.switch spaces switch
+pins.list pins list
+pins.add pins add
+pin pin
+pins.move pins move
+folders.list folders list
+folders.new folders new
+folders.move folders move
+open open
+back back
+forward forward
+reload reload
+close close
+snapshot snapshot
+click click
+dblclick dblclick
+fill fill
+type type
+press press
+hover hover
+focus focus
+select select
+check check
+uncheck uncheck
+scroll scroll
+scrollintoview scrollintoview
+wait wait
+get.text get text
+get.html get html
+get.value get value
+get.attr get attr
+get.title get title
+get.url get url
+get.count get count
+get.box get box
+is.visible is visible
+is.enabled is enabled
+is.checked is checked
+find.role find role
+find.text find text
+find.label find label
+find.placeholder find placeholder
+find.testid find testid
+screenshot screenshot
+tab.list tab
+tab.new tab new
+tab.select tab
+tab.close tab close
+tab.adopt tab adopt
+eval eval

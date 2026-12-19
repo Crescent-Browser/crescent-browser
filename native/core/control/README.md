@@ -1,0 +1,43 @@
+# The control channel, portable half
+
+How a program on the same computer talks to a running Crescent. The design is Part A of [docs/plans/v0.2/cli-and-agents.md](../../../docs/plans/v0.2/cli-and-agents.md). This folder is C++20 with POSIX calls and no Chromium: the `crescent` tool uses it now and the browser will use the same code. CMake builds it on macOS and Linux (`crescent_control_core`), and `chromium/crescent/BUILD.gn` builds it as `control_core`. Windows is left out.
+
+The browser's half (the listener, the grant prompts, the verbs' handlers and the log file) is not written yet.
+
+## Files
+
+* `protocol.h`, `protocol.cc`: the wire format. One JSON object per line over a Unix socket: a hello with the launch's token, then requests, replies and progress lines. Error codes, exit codes, limits, versions.
+* `verbs_table.h`, `verbs.h`, `verbs.cc`: every verb, with its words on the command line, its arguments, its capability and the ops of the command layer it stands for. Most have no handler yet.
+* `verbs.lock`: the released verbs.
+* `capabilities.h`, `capabilities.cc`: what a script may ask for, the defaults, what is never allowed, sites, and the shape of the grant table.
+* `command_classes.h`, `command_classes.cc`: safe, ask or never for every command id.
+* `script_log.h`, `script_log.cc`: one line of the script log, redacted.
+* `run_dir.h`, `run_dir.cc`: the run folder, the endpoint and instance files, and which browser a call is for.
+
+## Wire rules
+
+* `v` is the major version. Fields are only added; a reader ignores one it does not know. Two sides use the highest version both have.
+* An argument a verb does not take is `bad_args`. It is never ignored.
+* A request line is at most 1 MiB and a reply line at most 32 MiB, without the newline.
+* The JSON is `native/core/sync/json.h`, which has no fractions or exponents. A verb that returns sizes or a script's result must send whole numbers or strings.
+* The token is compared in constant time (`TokenMatches`).
+
+## Adding a verb
+
+Add it to `verbs_table.h` and append its line to `verbs.lock`. A line in the lock is never removed or changed. The test fails when the two differ. A verb whose capability is new also needs a row in `capabilities.cc`.
+
+## Adding a command id
+
+Give it a class in `command_classes.cc`. The test fails while an id of `command_ids.lock` has none. A command that reveals data, or acts on accounts, sync or Profiles, is `never`; write the reason beside the table.
+
+## The script log
+
+`LogLine` records who asked, the verb, the Profile, the tab, the site and the verdict. It never records typed text, page text or a full address. `fill` and `type` record a length, `eval` a length and a SHA-256, and the verbs that open an address record its site. Words a caller chose (client name, cause, chat id) are kept only when short and plain. Writing and rotating the file is the browser's job.
+
+## Grants
+
+`GrantTable` is only the shape of what the browser will store sealed. Only the `user` actor changes it. A per-site grant cannot be held "always".
+
+## Tests
+
+`test/control_test.cc` (`ctest -R crescent_control`). It works in temporary folders only.

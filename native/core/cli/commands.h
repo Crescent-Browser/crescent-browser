@@ -17,6 +17,10 @@ int RunSkillsInstall(const Invocation& invocation, Context& context);
 int RunSkillsStatus(const Invocation& invocation, Context& context);
 int RunSkillsRemove(const Invocation& invocation, Context& context);
 
+// `crescent status [--json] [--user-data-dir <path>] [--profile <name>]` and `crescent instances [--json]` (verbs_browser.cc).
+int RunStatus(const Invocation& invocation, Context& context);
+int RunInstances(const Invocation& invocation, Context& context);
+
 // A link that looks like one of Crescent's but is not this app's: a retired skill, an older or moved app. Only ever reported.
 struct OldLink {
   std::string name;

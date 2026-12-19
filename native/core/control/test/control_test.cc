@@ -1,0 +1,927 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// Tests for native/core/control: the wire format, the verb table and its lock, capabilities and grants, command classes, the script log's line, and finding the
+// running browser. Everything on disk happens under one temporary folder of its own; no run folder, data folder or home of the person's is looked at.
+//
+// The arguments are command_ids.lock and verbs.lock.
+#include <signal.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/un.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "native/core/command/policy.h"
+#include "native/core/config/command_registry.h"
+#include "native/core/control/capabilities.h"
+#include "native/core/control/command_classes.h"
+#include "native/core/control/protocol.h"
+#include "native/core/control/run_dir.h"
+#include "native/core/control/script_log.h"
+#include "native/core/control/verbs.h"
+
+using namespace crescent::control;
+namespace command = crescent::command;
+
+namespace {
+
+namespace fs = std::filesystem;
+
+int g_checks = 0, g_failures = 0;
+const char* g_section = "";
+
+void Check(bool ok, const std::string& what) {
+  ++g_checks;
+  if (!ok) {
+    ++g_failures;
+    std::fprintf(stderr, "FAIL [%s] %s\n", g_section, what.c_str());
+  }
+}
+void CheckEq(const std::string& got, const std::string& want, const std::string& what) { Check(got == want, what + ": got \"" + got + "\", want \"" + want + "\""); }
+bool Has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+
+std::string ReadFile(const std::string& path) {
+  std::ifstream file(path, std::ios::binary);
+  Check(file.good(), "can be read: " + path);
+  std::string text((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+  std::erase(text, '\r');  // a checkout that rewrites line ends
+  return text;
+}
+
+// The lines of a lock file: not empty, not a comment.
+std::vector<std::string> LockLines(const std::string& path) {
+  std::vector<std::string> lines;
+  const std::string text = ReadFile(path);
+  size_t start = 0;
+  while (start < text.size()) {
+    size_t end = text.find('\n', start);
+    if (end == std::string::npos) end = text.size();
+    const std::string line = text.substr(start, end - start);
+    if (!line.empty() && line[0] != '#') lines.push_back(line);
+    start = end + 1;
+  }
+  return lines;
+}
+
+Json Object(std::initializer_list<std::pair<const char*, Json>> members) {
+  Json out = Json::MakeObject();
+  for (const auto& member : members) out.Set(member.first, member.second);
+  return out;
+}
+Json List(std::initializer_list<Json> items) {
+  Json out = Json::MakeArray();
+  for (const Json& item : items) out.Push(item);
+  return out;
+}
+
+// ---- The wire format ----
+
+void Shapes() {
+  g_section = "shapes";
+  std::string line, again;
+
+  Hello hello;
+  hello.token = "tok-EN_1";
+  hello.client_name = "crescent";
+  hello.client_version = "0.2.0";
+  Check(Serialize(hello, &line), "a hello is written");
+  CheckEq(line, R"({"v":1,"hello":{"token":"tok-EN_1","client":{"name":"crescent","version":"0.2.0"},"chat":null}})", "the hello's line");
+  Parsed<Hello> read_hello = ParseHello(line);
+  Check(read_hello && read_hello.value->token == "tok-EN_1" && read_hello.value->client_name == "crescent" && read_hello.value->client_version == "0.2.0" &&
+            !read_hello.value->chat,
+        "the hello reads back");
+  Check(Serialize(*read_hello.value, &again) && again == line, "and writes the same line");
+  hello.chat = "c-9f2e:secret";
+  Check(Serialize(hello, &line) && ParseHello(line).value->chat == "c-9f2e:secret", "a chat is carried");
+
+  Request request;
+  request.id = "7";
+  request.verb = "tabs.list";
+  request.args = Object({{"space", "Work \"quoted\" \n two"}, {"today", true}});
+  request.profile = "Default";
+  request.session = "s2";
+  request.cause = "r-7f3a";
+  request.wait = false;
+  Check(Serialize(request, &line), "a request is written");
+  Check(!Has(line, "\n"), "a newline inside a string is escaped, not written");
+  Parsed<Request> read = ParseRequest(line);
+  Check(read && read.value->id == "7" && read.value->verb == "tabs.list" && read.value->args == request.args && read.value->profile == "Default" &&
+            read.value->session == "s2" && read.value->cause == "r-7f3a" && !read.value->wait,
+        "the request reads back");
+  Check(Serialize(*read.value, &again) && again == line, "and writes the same line");
+
+  // Section 2.4's own example, and the defaults of what it leaves out.
+  Parsed<Request> example = ParseRequest(R"({"v":1,"id":"1","verb":"tabs.list","args":{"space":"Work"},"target":{"profile":"Default"},"session":"default","cause":"r-7f3a","wait":true})");
+  Check(example && example.value->profile == "Default" && example.value->wait, "the design's request reads");
+  Parsed<Request> bare = ParseRequest(R"({"v":1,"id":"1","verb":"status","later":{"field":1}})");
+  Check(bare && bare.value->args.is_object() && bare.value->args.members().empty() && !bare.value->profile && bare.value->session == "default" && bare.value->wait,
+        "what is left out has its default, and a field of a later version is ignored");
+
+  Reply reply;
+  reply.id = "1";
+  reply.ok = true;
+  reply.data = Object({{"tabs", List({Object({{"id", "a"}, {"any key at all!", 1}})})}});
+  Check(Serialize(reply, &line), "a reply is written");
+  Parsed<ServerLine> read_reply = ParseServerLine(line);
+  Check(read_reply && !read_reply.value->is_event && read_reply.value->reply.ok && read_reply.value->reply.id == "1" && read_reply.value->reply.data == reply.data,
+        "the reply reads back");
+  Check(Serialize(read_reply.value->reply, &again) && again == line, "and writes the same line");
+
+  Reply refused;
+  refused.id = "1";
+  refused.error = MakeError(ErrorCode::kGrantRequired, "Reading tab addresses needs your OK in Crescent.");
+  refused.error.grant = "tabs.read";
+  refused.error.prompt = "timed_out";
+  refused.error.site = "https://github.com";
+  refused.error.candidates = List({"one", "two"});
+  Check(Serialize(refused, &line), "a refusal is written");
+  read_reply = ParseServerLine(line);
+  Check(read_reply && !read_reply.value->reply.ok, "a refusal reads back");
+  if (read_reply) {
+    const Error& error = read_reply.value->reply.error;
+    Check(error.code == "grant_required" && error.message == refused.error.message && error.grant == "tabs.read" && error.prompt == "timed_out" &&
+              error.site == "https://github.com" && error.candidates == refused.error.candidates,
+          "every field of the error");
+    Check(Serialize(read_reply.value->reply, &again) && again == line, "and writes the same line");
+  }
+
+  Event event;
+  event.id = "1";
+  event.event = "prompt_shown";
+  event.data = Object({{"grant", "tabs.read"}});
+  Check(Serialize(event, &line), "a progress line is written");
+  CheckEq(line, R"({"v":1,"id":"1","event":"prompt_shown","data":{"grant":"tabs.read"}})", "the design's progress line");
+  Parsed<ServerLine> read_event = ParseServerLine(line);
+  Check(read_event && read_event.value->is_event && read_event.value->event.event == "prompt_shown" && read_event.value->event.data == event.data, "it reads back");
+
+  HelloData data;
+  data.browser = "0.2.0";
+  data.protocol = {1, 3};
+  data.profiles = {{"Default", "Personal", true}, {"Profile 1", "Work", false}};
+  Parsed<HelloData> read_data = ParseHelloData(HelloDataJson(data));
+  Check(read_data && read_data.value->browser == "0.2.0" && read_data.value->protocol.min == 1 && read_data.value->protocol.max == 3 &&
+            read_data.value->profiles.size() == 2 && read_data.value->profiles[0].active && read_data.value->profiles[1].dir == "Profile 1" &&
+            !read_data.value->profiles[1].active,
+        "the hello's data reads back");
+}
+
+void BadInputs() {
+  g_section = "bad inputs";
+  const auto refused = [](const std::string& line, ErrorCode code, const std::string& what) {
+    const Parsed<Request> parsed = ParseRequest(line);
+    Check(!parsed && parsed.code == code && !parsed.why.empty(), what + ": want " + std::string(ErrorCodeName(code)) +
+                                                                     (parsed ? std::string(", it was read") : std::string(", got ") + std::string(ErrorCodeName(parsed.code))));
+  };
+  refused(R"({"id":"1","verb":"status"})", ErrorCode::kBadRequest, "a missing v");
+  refused(R"({"v":"1","id":"1","verb":"status"})", ErrorCode::kBadRequest, "v as a string");
+  refused(R"({"v":1,"verb":"status"})", ErrorCode::kBadRequest, "no id");
+  refused(R"({"v":1,"id":1,"verb":"status"})", ErrorCode::kBadRequest, "id as a number");
+  refused(R"({"v":1,"id":"","verb":"status"})", ErrorCode::kBadRequest, "an empty id");
+  refused(R"({"v":1,"id":"1"})", ErrorCode::kBadRequest, "no verb");
+  refused(R"({"v":1,"id":"1","verb":"status","args":[]})", ErrorCode::kBadRequest, "args as a list");
+  refused(R"({"v":1,"id":"1","verb":"status","target":{"profile":3}})", ErrorCode::kBadRequest, "a Profile as a number");
+  refused(R"({"v":1,"id":"1","verb":"status","wait":"no"})", ErrorCode::kBadRequest, "wait as a string");
+  refused(R"({"v":1,"id":"1","verb":"status","session":7})", ErrorCode::kBadRequest, "a session as a number");
+  refused(R"({"v":1,"id":"1","verb":"status"} trailing)", ErrorCode::kBadRequest, "text after the object");
+  refused(R"({"v":1,"v":1,"id":"1","verb":"status"})", ErrorCode::kBadRequest, "a key twice");
+  refused(R"([1])", ErrorCode::kBadRequest, "not an object");
+  refused("", ErrorCode::kBadRequest, "an empty line");
+  refused("{\"v\":1,\"id\":\"1\",\n\"verb\":\"status\"}", ErrorCode::kBadRequest, "an embedded newline");
+  refused("{\"v\":1,\"id\":\"1\",\r\"verb\":\"status\"}", ErrorCode::kBadRequest, "an embedded carriage return");
+  refused("{\"v\":1,\"id\":\"1\",\"verb\":\"st\xff\"}", ErrorCode::kBadRequest, "invalid UTF-8");
+  Check(!ParseHello(R"({"v":1,"hello":{}})"), "a hello without a token");
+  Check(!ParseHello(R"({"v":1,"hello":{"token":5}})"), "a token as a number");
+  Check(!ParseHello(R"({"v":1})"), "no hello");
+  Check(!ParseServerLine(R"({"v":1,"id":"1"})"), "a reply without ok");
+  Check(!ParseServerLine(R"({"v":1,"id":"1","ok":"yes"})"), "ok as a string");
+  Check(!ParseServerLine(R"({"v":1,"id":"1","ok":false})"), "a refusal without an error");
+  Check(!ParseServerLine(R"({"v":1,"id":"1","ok":false,"error":{"code":"x"}})"), "an error without a message");
+  Check(!ParseHelloData(Object({{"browser", "1"}})), "hello data without protocol and profiles");
+
+  // The limits, to the byte.
+  const std::string head = R"({"v":1,"id":"1","verb":"fill","args":{"text":")";
+  const std::string tail = R"("}})";
+  const std::string full = head + std::string(kMaxRequestLine - head.size() - tail.size(), 'a') + tail;
+  Check(full.size() == (size_t{1} << 20), "the line is 1 MiB");
+  Check(static_cast<bool>(ParseRequest(full)), "a request of exactly 1 MiB is read");
+  refused(head + std::string(kMaxRequestLine - head.size() - tail.size() + 1, 'a') + tail, ErrorCode::kTooLarge, "a request over 1 MiB");
+  Request large;
+  large.id = "1";
+  large.verb = "fill";
+  large.args = Object({{"text", std::string(kMaxRequestLine, 'a')}});
+  std::string line = "x";
+  ErrorCode why = ErrorCode::kInternal;
+  Check(!Serialize(large, &line, &why) && why == ErrorCode::kTooLarge && line.empty(), "a request over 1 MiB is not written");
+  large.args = Object({{"text", std::string("\xff")}});
+  Check(!Serialize(large, &line, &why) && why == ErrorCode::kBadRequest, "text that is not UTF-8 is not written");
+
+  const std::string reply_head = R"({"v":1,"id":"1","ok":true,"data":")";
+  const std::string reply = reply_head + std::string(kMaxReplyLine - reply_head.size() - 2, 'a') + "\"}";
+  Check(reply.size() == (size_t{32} << 20) && static_cast<bool>(ParseServerLine(reply)), "a reply of exactly 32 MiB is read");
+  const Parsed<ServerLine> over = ParseServerLine(reply_head + std::string(kMaxReplyLine - reply_head.size() - 1, 'a') + "\"}");
+  Check(!over && over.code == ErrorCode::kTooLarge, "a reply over 32 MiB is too_large");
+  Reply big;
+  big.ok = true;
+  big.data = Json(std::string(kMaxReplyLine, 'a'));
+  Check(!Serialize(big, &line, &why) && why == ErrorCode::kTooLarge, "a reply over 32 MiB is not written");
+}
+
+void Versions() {
+  g_section = "versions";
+  const auto both = [](VersionRange a, VersionRange b) { return NegotiateVersion(a, b).value_or(0); };
+  Check(both({1, 1}, {1, 1}) == 1, "the same");
+  Check(both({1, 2}, {1, 1}) == 1, "a browser with a lower protocol.max is accepted");
+  Check(both({1, 1}, {1, 5}) == 1, "a browser with a higher protocol.max");
+  Check(both({1, 3}, {2, 5}) == 3, "the highest both have");
+  Check(!NegotiateVersion({1, 1}, {2, 3}), "a newer major only");
+  Check(!NegotiateVersion({3, 4}, {1, 2}), "an older major only");
+
+  const Parsed<Request> newer = ParseRequest(R"({"v":2,"id":"1","verb":"status"})");
+  Check(!newer && newer.code == ErrorCode::kVersionMismatch, "a request of another major is version_mismatch");
+  const Parsed<ServerLine> reply = ParseServerLine(R"({"v":2,"ok":true,"data":{}})");
+  Check(!reply && reply.code == ErrorCode::kVersionMismatch, "a reply of another major is version_mismatch");
+  const Parsed<Request> zero = ParseRequest(R"({"v":0,"id":"1","verb":"status"})");
+  Check(!zero && zero.code == ErrorCode::kVersionMismatch, "version 0 too");
+  Check(static_cast<bool>(ParseServerLine(R"({"v":2,"ok":true})", {1, 2})), "a reader of two versions reads the second");
+  Check(ExitCodeFor(ErrorCode::kVersionMismatch) == 5 && ExitCodeForName("version_mismatch") == 5, "version_mismatch ends with 5");
+}
+
+void Errors() {
+  g_section = "errors";
+  // Section 2.5, every code with its exit code.
+  const std::map<std::string, int> expected = {
+      {"not_running", 3},       {"connect_failed", 3},  {"bad_token", 3},           {"version_mismatch", 5}, {"bad_request", 1},      {"unknown_verb", 2},
+      {"bad_args", 2},          {"too_large", 1},       {"grant_required", 4},      {"never_allowed", 4},    {"profile_not_open", 1}, {"no_window", 1},
+      {"private_window", 1},    {"not_found", 1},       {"ambiguous", 1},           {"not_archivable", 1},   {"last_space", 1},       {"invalid_name", 1},
+      {"limit_reached", 1},     {"unknown_command", 1}, {"command_not_runnable", 1}, {"command_disabled", 1}, {"unknown_ref", 1},     {"tab_gone", 1},
+      {"tab_locked", 1},        {"site_not_allowed", 4}, {"not_editable", 1},       {"read_only", 1},        {"disabled", 1},         {"not_checkable", 1},
+      {"option_not_found", 1},  {"not_multiple", 1},    {"malformed_value", 1},     {"timeout", 1},          {"navigation_failed", 1}, {"secret_field", 1},
+      {"eval_not_allowed", 1},  {"unsupported", 1},     {"internal", 1},
+  };
+  Check(AllErrorCodes().size() == expected.size(), "the codes are section 2.5's: " + std::to_string(AllErrorCodes().size()));
+  std::set<std::string> seen;
+  for (const ErrorCode code : AllErrorCodes()) {
+    const std::string name(ErrorCodeName(code));
+    seen.insert(name);
+    Check(ParseErrorCode(name) == code, name + " reads back");
+    const auto found = expected.find(name);
+    Check(found != expected.end() && ExitCodeFor(code) == found->second && ExitCodeForName(name) == found->second, name + " has its exit code");
+  }
+  Check(seen.size() == expected.size(), "no code twice");
+  Check(!ParseErrorCode("some_later_code") && ExitCodeForName("some_later_code") == 1, "a code of a later browser is exit 1");
+}
+
+void Token() {
+  g_section = "token";
+  Check(TokenMatches("abcdef", "abcdef"), "the token");
+  Check(!TokenMatches("abcdef", "abcdeg"), "one byte off");
+  Check(!TokenMatches("abcdef", "abc"), "a prefix");
+  Check(!TokenMatches("abc", "abcabc"), "twice over");
+  Check(!TokenMatches("abcdef", ""), "nothing");
+  Check(!TokenMatches("", ""), "an empty token matches nothing");
+  Check(!TokenMatches("", "a"), "nor something");
+}
+
+// ---- Verbs ----
+
+void VerbTable(const std::string& lock_path) {
+  g_section = "verbs";
+  std::map<std::string, std::string> table;
+  for (const Verb& verb : Verbs()) {
+    const std::string name(verb.name);
+    Check(table.emplace(name, std::string(verb.words)).second, name + ": once in the table");
+    Check(!name.empty() && name.find_first_not_of("abcdefghijklmnopqrstuvwxyz.") == std::string::npos, name + ": a dotted name");
+    Check(!verb.words.empty() && !verb.summary.empty() && verb.summary.back() != '.', name + ": words and a summary without a full stop");
+    const CapabilityInfo* capability = FindCapability(verb.capability);
+    Check(capability != nullptr, name + ": a known capability, not " + std::string(verb.capability));
+    Check(!IsNeverAllowed(verb.capability) && !IsNeverAllowed(verb.name), name + ": nothing on the never list");
+    for (const std::string_view word : UnsupportedPageWords()) {
+      Check(verb.words != word && !verb.words.starts_with(std::string(word) + " "), name + ": not one of agent-browser's unsupported words");
+    }
+    if (!verb.command_id.empty()) {
+      Check(crescent::config::FindCommand(verb.command_id) != nullptr, name + ": the command " + std::string(verb.command_id) + " exists");
+    }
+    for (const std::string_view op : VerbOps(verb)) {
+      Check(command::KnownVerb(std::string(op)), name + ": the command layer knows the op " + std::string(op));
+    }
+    Check(verb.kind == VerbKind::kWrite || verb.ops.empty(), name + ": a read verb changes nothing");
+    std::set<std::string_view> keys;
+    for (const VerbArg& arg : verb.args()) {
+      Check(!arg.key.empty() && keys.insert(arg.key).second, name + ": each argument once");
+    }
+  }
+
+  // verbs.lock and the table are the same list: a released name is never removed, renamed or typed otherwise, and a new verb is added to the lock.
+  std::set<std::string> locked;
+  for (const std::string& line : LockLines(lock_path)) {
+    const size_t space = line.find(' ');
+    const std::string name = line.substr(0, space);
+    const std::string words = space == std::string::npos ? std::string() : line.substr(space + 1);
+    Check(locked.insert(name).second, name + ": once in verbs.lock");
+    const auto found = table.find(name);
+    Check(found != table.end(), name + ": a released verb is gone from the table");
+    if (found != table.end()) Check(found->second == words, name + ": released as \"" + words + "\", now \"" + found->second + "\"");
+  }
+  for (const auto& [name, words] : table) Check(locked.contains(name), name + ": append \"" + name + " " + words + "\" to verbs.lock");
+
+  // What each verb needs, for the ones section 3.3 names a capability for.
+  const std::map<std::string, std::string> capabilities = {
+      {"status", "status"},          {"instances", "status"},     {"log", "status"},              {"commands.list", "status"},     {"config.reload", "config.reload"},
+      {"commands.run", "commands.safe"}, {"tabs.list", "structure.read"}, {"tabs.open", "open"},   {"tabs.close", "tabs.close"},    {"tabs.archive", "tabs.close"},
+      {"tabs.move", "organize"},     {"tabs.mute", "organize"},   {"spaces.list", "structure.read"}, {"spaces.new", "spaces.write"}, {"spaces.switch", "spaces.write"},
+      {"pins.list", "structure.read"}, {"pins.add", "pins.add"},  {"pin", "pins.add"},            {"pins.move", "organize"},       {"folders.list", "structure.read"},
+      {"folders.new", "pins.add"},   {"folders.move", "organize"}, {"snapshot", "page.read"},     {"get.value", "page.read"},      {"is.checked", "page.read"},
+      {"wait", "page.read"},         {"screenshot", "page.read"}, {"click", "page.act"},          {"fill", "page.act"},            {"type", "page.act"},
+      {"press", "page.act"},         {"open", "open"},            {"tab.new", "open"},            {"eval", "page.isolated"},
+  };
+  for (const auto& [name, capability] : capabilities) {
+    const Verb* verb = FindVerb(name);
+    Check(verb && verb->capability == capability, name + " needs " + capability);
+  }
+}
+
+void Arguments() {
+  g_section = "arguments";
+  const auto code = [](std::string_view verb, const Json& args) {
+    const std::optional<Error> error = CheckArgs(verb, args);
+    Check(!error || !error->message.empty(), "a refusal says why");
+    return error ? error->code : std::string();
+  };
+  CheckEq(code("status", Json()), "", "no arguments");
+  CheckEq(code("status", Object({})), "", "an empty object");
+  CheckEq(code("tabs.list", Object({{"space", "Work"}, {"today", true}, {"older-than", "7d"}})), "", "good arguments");
+  CheckEq(code("tabs.list", Object({{"spaec", "Work"}})), "bad_args", "an unknown key is never ignored");
+  CheckEq(code("status", Object({{"verbose", true}})), "bad_args", "not even by a verb without arguments");
+  CheckEq(code("tabs.list", Object({{"today", "yes"}})), "bad_args", "a string where a bool goes");
+  CheckEq(code("scroll", Object({{"direction", "down"}, {"px", "100"}})), "bad_args", "a string where a number goes");
+  CheckEq(code("scroll", Object({{"direction", "down"}, {"px", 100}})), "", "a number");
+  CheckEq(code("tabs.open", Object({})), "bad_args", "a required argument left out");
+  CheckEq(code("tabs.open", Json()), "bad_args", "with no arguments at all");
+  CheckEq(code("tabs.open", Object({{"url", 5}})), "bad_args", "an address as a number");
+  CheckEq(code("tabs.close", Object({{"ids", List({"a", "b"})}})), "", "a list of ids");
+  CheckEq(code("tabs.close", Object({{"ids", List({})}})), "bad_args", "an empty list");
+  CheckEq(code("tabs.close", Object({{"ids", List({"a", 2})}})), "bad_args", "a number in the list");
+  CheckEq(code("tabs.close", Object({{"ids", "a"}})), "bad_args", "one id that is not a list");
+  CheckEq(code("folders.move", Object({{"folder", "a"}, {"parent", ""}})), "", "an empty string is a value");
+  CheckEq(code("status", List({})), "bad_args", "arguments that are a list");
+  CheckEq(code("tabs.lsit", Object({})), "unknown_verb", "an unknown verb");
+}
+
+// ---- Capabilities ----
+
+void CapabilityRules() {
+  g_section = "capabilities";
+  using enum CapabilityDefault;
+  // Section 2.6's table.
+  const std::map<std::string, std::pair<CapabilityDefault, bool>> expected = {
+      {"status", {kGranted, false}},       {"config.reload", {kGranted, false}}, {"structure.read", {kGranted, false}}, {"open", {kGranted, false}},
+      {"spaces.write", {kGranted, false}}, {"pins.add", {kGranted, false}},      {"commands.safe", {kGranted, false}},  {"tabs.read", {kPrompt, false}},
+      {"tabs.close", {kPrompt, false}},    {"organize", {kPrompt, false}},       {"commands.all", {kPrompt, false}},    {"page.read", {kPrompt, true}},
+      {"page.act", {kPrompt, true}},       {"page.isolated", {kGranted, false}},
+  };
+  Check(Capabilities().size() == expected.size(), "the capabilities are the design's");
+  for (const CapabilityInfo& capability : Capabilities()) {
+    const auto found = expected.find(std::string(capability.name));
+    Check(found != expected.end() && found->second.first == capability.fallback && found->second.second == capability.per_site,
+          std::string(capability.name) + ": its default and whether it is per site");
+  }
+
+  for (const char* never : {"cookies", "passwords", "autofill", "sync_keys", "recovery_kit", "account", "sync", "profile.create", "profile.delete",
+                            "extensions.install", "history", "grants", "approve_code", "chrome_pages", "raw_protocol"}) {
+    Check(IsNeverAllowed(never), std::string(never) + " is never allowed");
+    Check(!FindCapability(never) && !ParseCapability(never), std::string(never) + " cannot be granted");
+  }
+  for (const NeverItem& item : NeverList()) Check(!item.reason.empty(), "each never item says why");
+  Check(!IsNeverAllowed("tabs.read"), "a capability is not on the never list");
+
+  const auto site = [](std::string_view address) { return NormalizeSite(address).value_or("-"); };
+  CheckEq(site("https://github.com"), "https://github.com", "an origin");
+  CheckEq(site("HTTPS://GitHub.COM/a/b?c=d#e"), "https://github.com", "path, query and fragment go, letters are lowered");
+  CheckEq(site("https://github.com:443/x"), "https://github.com", "the usual port");
+  CheckEq(site("http://github.com:80"), "http://github.com", "the usual port of http");
+  CheckEq(site("https://github.com:80"), "https://github.com:80", "another port stays");
+  CheckEq(site("http://localhost:8080/admin"), "http://localhost:8080", "a port");
+  CheckEq(site("https://github.com:0443"), "https://github.com", "leading zeros");
+  CheckEq(site("https://github.com:"), "https://github.com", "an empty port");
+  CheckEq(site("https://me:secret@github.com/x"), "https://github.com", "a user name is dropped");
+  CheckEq(site("https://github.com@evil.example/x"), "https://evil.example", "the host is after the last @");
+  CheckEq(site("https://github.com\\@evil.example/"), "https://github.com", "a backslash ends the host, as in a browser");
+  CheckEq(site("https://evil.example?https://github.com"), "https://evil.example", "a query is not the host");
+  CheckEq(site("https://sub.github.com"), "https://sub.github.com", "a subdomain is its own site");
+  CheckEq(site("http://[::1]:8000/"), "http://[::1]:8000", "an IPv6 address");
+  for (const char* none : {"chrome://settings", "chrome-extension://abc/popup.html", "file:///etc/hosts", "about:blank", "data:text/html,x", "javascript:alert(1)",
+                           "ftp://example.com", "github.com", "https://", "https:///path", "https://exa mple.com", "https://ex%61mple.com", "https://ex\xc3\xa4mple.com",
+                           "https://example.com:65536", "https://example.com:8a", "https://[::1", "https://[example]", "https://.example.com", "https://a..b",
+                           "https://*.example.com", ""}) {
+    Check(!NormalizeSite(none), std::string("no site: ") + none);
+  }
+
+  const std::optional<Capability> read = ParseCapability("page.read:https://github.com");
+  Check(read && read->name == "page.read" && read->site == "https://github.com", "a site capability");
+  Check(ParseCapability("page.act:http://localhost:8080").has_value(), "with a port");
+  Check(ParseCapability("tabs.read").has_value(), "a plain capability");
+  for (const char* bad : {"page.read", "page.read:", "page.read:GitHub.com", "page.read:https://GitHub.com", "page.read:https://github.com/", "page.read:https://github.com:443",
+                          "page.read:chrome://settings", "tabs.read:https://github.com", "tabs.write", "", "page"}) {
+    Check(!ParseCapability(bad), std::string("not a capability: ") + bad);
+  }
+}
+
+void Grants() {
+  g_section = "grants";
+  // Section 2.6's example of the stored table.
+  const std::string stored =
+      R"({"v":1,"grants":[{"actor":"script:cli","cap":"tabs.read","since":"2026-12-13T09:20:11Z"},{"actor":"script:chat","cap":"page.read:https://github.com","profile":"p1","since":"2026-12-13T09:21:00Z"}]})";
+  const std::optional<GrantTable> read = GrantTable::Parse(stored);
+  Check(read && read->grants().size() == 2 && read->grants()[0].actor == "script:cli" && read->grants()[0].cap == "tabs.read" && read->grants()[0].profile.empty() &&
+            read->grants()[1].profile == "p1",
+        "the design's table reads");
+  if (read) CheckEq(read->Serialize(), stored, "and writes back the same");
+  Check(GrantTable::Parse(R"({"v":1,"grants":[]})").has_value(), "an empty table");
+  for (const char* bad : {
+           R"({"v":2,"grants":[]})", R"({"grants":[]})", R"({"v":1})", R"([])", "not json", "",
+           R"({"v":1,"grants":[{"actor":"script:cli","cap":"cookies","since":""}]})",
+           R"({"v":1,"grants":[{"actor":"script:cli","cap":"tabs.write","since":""}]})",
+           R"({"v":1,"grants":[{"actor":"agent:x","cap":"tabs.read","since":""}]})",
+           R"({"v":1,"grants":[{"actor":"user:","cap":"tabs.read","since":""}]})",
+           R"({"v":1,"grants":[{"actor":"script:","cap":"tabs.read","since":""}]})",
+           R"({"v":1,"grants":[{"actor":"script:cli","cap":"tabs.read"}]})",
+           R"({"v":1,"grants":[{"actor":"script:cli","cap":"page.act:https://github.com","since":""}]})",
+           R"({"v":1,"grants":[{"actor":"script:cli","cap":"page.act:https://GitHub.com","profile":"p","since":""}]})",
+           R"({"v":1,"grants":[{"actor":"script:cli","cap":"tabs.read","since":""},7]})",
+       }) {
+    Check(!GrantTable::Parse(bad), std::string("the whole table is refused: ") + bad);
+  }
+
+  const command::Actor person{command::ActorType::kUser, "settings"};
+  GrantTable table;
+  const Grant tabs{"script:cli", "tabs.read", "", "2026-12-13T09:20:11Z"};
+  for (const command::Actor& other : {command::Actor{command::ActorType::kScript, "cli"}, command::Actor{command::ActorType::kScript, "chat"},
+                                      command::Actor{command::ActorType::kScript, "applescript"}, command::Actor{command::ActorType::kScript, ""},
+                                      command::Actor{command::ActorType::kAgent, ""}, command::Actor{command::ActorType::kImport, ""},
+                                      command::Actor{command::ActorType::kSync, ""}}) {
+    Check(!MayEditGrants(other), "only the person may edit");
+    Check(!table.Add(other, tabs) && table.grants().empty(), "nothing was added by another actor");
+    GrantTable held = *read;
+    Check(!held.Remove(other, "script:cli", "tabs.read", "") && held.grants().size() == 2, "nothing was removed by another actor");
+  }
+  Check(MayEditGrants(person), "the person may");
+  Check(table.Add(person, tabs) && table.grants().size() == 1, "the person adds a grant");
+  Check(table.Add(person, tabs) && table.grants().size() == 1, "once");
+  Check(!table.Add(person, {"script:cli", "cookies", "", ""}), "not even the person grants cookies");
+  Check(!table.Add(person, {"script:cli", "page.read:https://github.com", "p1", ""}), "a site is never allowed always");
+  Check(!table.Add(person, {"user:x", "tabs.read", "", ""}), "only a script holds a grant");
+  Check(!table.Remove(person, "script:chat", "tabs.read", ""), "there is no such grant");
+  Check(table.Remove(person, "script:cli", "tabs.read", "") && table.grants().empty(), "the person removes it");
+
+  const Capability plain{"tabs.read", ""};
+  const Capability site{"page.act", "https://github.com"};
+  for (const GrantScope scope : {GrantScope::kThisTime, GrantScope::kUntilQuit}) {
+    Check(ScopeOffered(plain, scope) && ScopeOffered(site, scope), "this time and until quit are offered for both");
+  }
+  Check(ScopeOffered(plain, GrantScope::kAlways) && !ScopeOffered(site, GrantScope::kAlways), "always is not offered for a site");
+}
+
+// ---- Command classes ----
+
+void Classes(const std::string& lock_path) {
+  g_section = "command classes";
+  std::set<std::string> classed;
+  for (const CommandClassEntry& entry : CommandClasses()) {
+    Check(classed.insert(std::string(entry.id)).second, std::string(entry.id) + ": classed once");
+    Check(crescent::config::FindCommand(entry.id) != nullptr, std::string(entry.id) + ": classed, but no such command");
+  }
+  size_t released = 0;
+  for (const std::string& line : LockLines(lock_path)) {
+    const std::string id = line.substr(0, line.find(' '));
+    ++released;
+    Check(ClassOf(id).has_value(), id + ": give it a class in native/core/control/command_classes.cc");
+  }
+  Check(released > 100, "command_ids.lock was read: " + std::to_string(released));
+  for (const crescent::config::CommandInfo& info : crescent::config::Commands()) Check(ClassOf(info.id).has_value(), std::string(info.id) + ": has a class");
+
+  for (const char* never : {"app.quit", "browsing_data.clear", "profile.show_menu", "devtools.open", "devtools.toggle", "devtools.open_console", "devtools.inspect",
+                            "page.view_source", "page.save_as", "page.print", "page.print_system_dialog", "file.open", "window.new_private", "history.open",
+                            "site.toggle_blocking", "welcome.open", "app.show_menu"}) {
+    Check(ClassOf(never) == CommandClass::kNever && !CapabilityForCommand(never), std::string(never) + " is never run");
+  }
+  for (const char* ask : {"tab.archive", "today.clear", "window.close", "tab_group.close", "tab.toggle_pin", "url.copy_clean", "url.copy_markdown", "url.copy_quote"}) {
+    Check(ClassOf(ask) == CommandClass::kAsk && CapabilityForCommand(ask) == "commands.all", std::string(ask) + " asks");
+  }
+  for (const char* safe : {"sidebar.toggle", "space.next", "split.create", "zoom.in", "page.reload", "settings.open", "archive.show"}) {
+    Check(ClassOf(safe) == CommandClass::kSafe && CapabilityForCommand(safe) == "commands.safe", std::string(safe) + " is safe");
+  }
+  Check(!ClassOf("app.explode") && !CapabilityForCommand("app.explode"), "an id that is not there is not run");
+}
+
+// ---- The script log ----
+
+void LogLines() {
+  g_section = "script log";
+  const std::string secret = "hunter2-SECRET";
+  LogContext context;
+  context.seq = 812;
+  context.at = "2026-12-13T09:20:14.118Z";
+  context.actor = "script:cli";
+  context.client = "crescent 0.2.0";
+  context.pid = 4312;
+  context.exe = "/opt/tools/bin/crescent";
+  context.profile = "Default";
+  context.tab = "t2";
+  context.page_address = "https://github.com/me/private-repository?token=" + secret;
+  context.verdict = "ok";
+  context.ms = 41;
+
+  Request request;
+  request.id = "1";
+  request.verb = "fill";
+  request.cause = "r-7f3a";
+  request.args = Object({{"selector", "#password"}, {"text", secret}});
+  CheckEq(LogLine(context, request),
+          R"({"seq":812,"at":"2026-12-13T09:20:14.118Z","actor":"script:cli","client":"crescent 0.2.0","pid":4312,"exe":"crescent","chat":null,"cause":"r-7f3a","verb":"fill","profile":"Default","tab":"t2","site":"https://github.com","length":14,"verdict":"ok","code":"","ms":41})",
+          "fill records a length, the site, and no more");
+  request.verb = "type";
+  Check(Has(LogLine(context, request), "\"length\":14") && !Has(LogLine(context, request), secret), "type records a length");
+
+  request.verb = "eval";
+  request.args = Object({{"script", "abc"}});
+  Check(Has(LogLine(context, request), R"("length":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")"), "eval records a length and its SHA-256");
+  Check(!Has(LogLine(context, request), "\"abc\""), "and not the script");
+
+  for (const char* opens : {"open", "tabs.open", "tab.new", "pins.add"}) {
+    request.verb = opens;
+    request.args = Object({{"url", "https://bank.example.com:8443/accounts/" + secret + "?q=" + secret}});
+    const std::string line = LogLine(context, request);
+    Check(Has(line, "\"site\":\"https://bank.example.com:8443\"") && !Has(line, secret) && !Has(line, "accounts"), std::string(opens) + " records the site it opens, only");
+  }
+  request.verb = "open";
+  request.args = Object({{"url", "data:text/html," + secret}});
+  Check(Has(LogLine(context, request), "\"site\":\"\"") && !Has(LogLine(context, request), secret), "an address without a site leaves none");
+  request.verb = "wait";
+  request.args = Object({{"url", "https://other.example/**"}});
+  Check(Has(LogLine(context, request), "\"site\":\"https://github.com\""), "a pattern to wait for is not where the verb was");
+
+  // No argument of any verb reaches the line, whatever it holds.
+  for (const Verb& verb : Verbs()) {
+    Request every;
+    every.id = "1";
+    every.verb = verb.name;
+    every.args = Json::MakeObject();
+    for (const VerbArg& arg : verb.args()) {
+      const std::string key(arg.key);
+      if (arg.type == ArgType::kStringList) {
+        every.args.Set(key, List({secret}));
+      } else {
+        every.args.Set(key, secret);
+      }
+    }
+    Check(!Has(LogLine(context, every), "SECRET"), std::string(verb.name) + ": no argument is logged");
+  }
+
+  // Words a caller chose are kept only when short and plain.
+  request.verb = secret + " is not a verb";
+  request.cause = "what I typed: " + secret;
+  request.args = Object({{"text", secret}});
+  context.client = secret + "\n{\"verdict\":\"ok\"}";
+  context.chat = "c-9f2e:" + secret;
+  context.exe = "/opt/" + secret + "/tool";
+  context.tab = secret + " / page title";
+  context.verdict = "denied";
+  context.code = "grant_required";
+  const std::string line = LogLine(context, request);
+  Check(!Has(line, "SECRET") && !Has(line, "typed") && !Has(line, "\n"), "nothing a caller wrote freely is in the line: " + line);
+  Check(Has(line, "\"verb\":\"unknown\"") && Has(line, "\"cause\":\"\"") && Has(line, "\"chat\":\"c-9f2e\"") && Has(line, "\"exe\":\"tool\"") &&
+            Has(line, "\"client\":\"\"") && Has(line, "\"verdict\":\"denied\",\"code\":\"grant_required\""),
+        "the chat's id is kept without its secret: " + line);
+}
+
+// ---- Finding the browser ----
+
+struct Folder {
+  std::string path;
+  Folder() {
+    std::error_code ec;
+    std::string pattern = fs::temp_directory_path(ec).string();
+    while (pattern.size() > 1 && pattern.back() == '/') pattern.pop_back();
+    if (pattern.size() > 60) pattern = "/tmp";  // a Unix socket's path has to stay under 104 bytes
+    pattern += "/cc.XXXXXX";
+    path = mkdtemp(pattern.data()) ? pattern : std::string();
+  }
+  ~Folder() {
+    std::error_code ec;
+    if (!path.empty()) fs::remove_all(path, ec);
+  }
+};
+
+void Write(const std::string& path, const std::string& text, mode_t mode = 0600) {
+  std::ofstream file(path, std::ios::binary | std::ios::trunc);
+  file << text;
+  file.close();
+  chmod(path.c_str(), mode);
+}
+
+void MakeFolder(const std::string& path, mode_t mode = 0700) {
+  mkdir(path.c_str(), mode);
+  chmod(path.c_str(), mode);
+}
+
+// A listening socket at `path`; -1 when it cannot be made.
+int Listen(const std::string& path) {
+  sockaddr_un address{};
+  address.sun_family = AF_UNIX;
+  if (path.size() >= sizeof(address.sun_path)) return -1;
+  std::memcpy(&address.sun_path, path.data(), path.size());
+  unlink(path.c_str());
+  const int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+  if (fd < 0 || bind(fd, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0 || listen(fd, 16) != 0) {
+    if (fd >= 0) close(fd);
+    return -1;
+  }
+  chmod(path.c_str(), 0600);
+  return fd;
+}
+
+// The id of a process that has ended.
+long DeadPid() {
+  const pid_t child = fork();
+  if (child == 0) _exit(0);
+  int status = 0;
+  waitpid(child, &status, 0);
+  return child;
+}
+
+void RunFolder() {
+  g_section = "run folder";
+  CheckEq(RunDirPath({true, "/var/folders/ab/T/", "", 501}), "/var/folders/ab/T/crescent-control", "macOS");
+  CheckEq(RunDirPath({true, "", "/run/user/501", 501}), "/tmp/crescent-501", "macOS without its temporary folder; XDG is not its rule");
+  CheckEq(RunDirPath({false, "", "/run/user/1000", 1000}), "/run/user/1000/crescent", "Linux");
+  CheckEq(RunDirPath({false, "/var/T", "", 1000}), "/tmp/crescent-1000", "Linux without XDG_RUNTIME_DIR");
+  CheckEq(RunDirPath({false, "", "relative", 1000}), "/tmp/crescent-1000", "a relative XDG_RUNTIME_DIR is not used");
+
+  Folder root;
+  Check(!root.path.empty(), "a temporary folder");
+  const unsigned long me = geteuid();
+  std::string why;
+
+  const std::string good = root.path + "/good";
+  MakeFolder(good);
+  Check(CheckPrivateFolder(good, me, &why) == Safety::kSafe, "0700 and mine: " + why);
+  Check(CheckPrivateFolder(good, me + 1, &why) == Safety::kRefused && Has(why, "another user"), "another owner");
+  Check(CheckPrivateFolder(root.path + "/none", me, &why) == Safety::kAbsent, "not there");
+  for (const mode_t mode : {0755, 0750, 0701, 0600}) {
+    chmod(good.c_str(), mode);
+    Check(CheckPrivateFolder(good, me, &why) == Safety::kRefused && Has(why, "0700"), "a folder of mode " + std::to_string(mode) + " is refused");
+  }
+  chmod(good.c_str(), 0700);
+  const std::string link = root.path + "/link";
+  Check(symlink(good.c_str(), link.c_str()) == 0, "a link was made");
+  Check(CheckPrivateFolder(link, me, &why) == Safety::kRefused && Has(why, "link"), "a link to a good folder");
+  Write(root.path + "/plain", "x");
+  Check(CheckPrivateFolder(root.path + "/plain", me, &why) == Safety::kRefused, "a file is not a folder");
+
+  std::string text;
+  const std::string file = good + "/file";
+  Write(file, "hello");
+  Check(ReadPrivateFile(file, me, 100, &text, &why) == Safety::kSafe && text == "hello", "0600 and mine: " + why);
+  Check(ReadPrivateFile(file, me + 1, 100, &text, &why) == Safety::kRefused && text.empty(), "another owner's file");
+  Check(ReadPrivateFile(file, me, 3, &text, &why) == Safety::kRefused, "too large");
+  Check(ReadPrivateFile(good + "/none", me, 100, &text, &why) == Safety::kAbsent, "a missing file");
+  for (const mode_t mode : {0644, 0640, 0604, 0400, 0700}) {
+    chmod(file.c_str(), mode);
+    Check(ReadPrivateFile(file, me, 100, &text, &why) == Safety::kRefused && text.empty(), "a file of mode " + std::to_string(mode) + " is refused");
+  }
+  chmod(file.c_str(), 0600);
+  Check(symlink(file.c_str(), (good + "/linked").c_str()) == 0, "a file link was made");
+  Check(ReadPrivateFile(good + "/linked", me, 100, &text, &why) == Safety::kRefused && Has(why, "link"), "a link is not followed: " + why);
+  Check(::link(file.c_str(), (good + "/second-name").c_str()) == 0, "a hard link was made");
+  Check(ReadPrivateFile(file, me, 100, &text, &why) == Safety::kRefused, "a file with two names");
+}
+
+void EndpointFiles() {
+  g_section = "endpoint";
+  Folder root;
+  const unsigned long me = geteuid();
+  const std::string run = root.path + "/run";
+  const std::string control = root.path + "/data/Crescent Control";
+  MakeFolder(run);
+  MakeFolder(root.path + "/data");
+  MakeFolder(control);
+  const std::string socket_path = run + "/" + std::to_string(getpid()) + ".sock";
+  const int listener = Listen(socket_path);
+  Check(listener >= 0, "listening at " + socket_path);
+  const std::string path = control + "/endpoint.json";
+
+  Endpoint endpoint;
+  endpoint.pid = getpid();
+  endpoint.socket = socket_path;
+  endpoint.token = "c2VjcmV0LXRva2Vu";
+  endpoint.browser = "0.2.0";
+  endpoint.started_at = "2026-12-13T09:14:02Z";
+  std::string why;
+  const std::optional<Endpoint> again = ParseEndpoint(SerializeEndpoint(endpoint), &why);
+  Check(again && again->pid == endpoint.pid && again->socket == socket_path && again->token == endpoint.token && again->browser == "0.2.0" &&
+            again->started_at == endpoint.started_at && again->protocol.min == 1 && again->protocol.max == 1,
+        "an endpoint reads back: " + why);
+  // Section 2.2's own example.
+  Check(ParseEndpoint(R"({"v":1,"pid":4312,"socket":"/var/folders/x/T/crescent-control/4312.sock","token":"abc","protocol":{"min":1,"max":1},"browser":"0.2.0","startedAt":"2026-12-13T09:14:02Z"})", &why)
+            .has_value(),
+        "the design's endpoint reads: " + why);
+  for (const std::string& bad : {std::string("{}"), std::string("x"), std::string(R"({"v":1,"pid":1,"socket":"rel.sock","token":"a","protocol":{"min":1,"max":1}})"),
+                                std::string(R"({"v":1,"pid":0,"socket":"/a","token":"a","protocol":{"min":1,"max":1}})"),
+                                std::string(R"({"v":1,"pid":-1,"socket":"/a","token":"a","protocol":{"min":1,"max":1}})"),
+                                std::string(R"({"v":1,"pid":1,"socket":"/a","token":"","protocol":{"min":1,"max":1}})"),
+                                std::string(R"({"v":1,"pid":1,"socket":"/a","token":"a","protocol":{"min":2,"max":1}})"),
+                                std::string(R"({"v":1,"pid":1,"socket":"/a","token":"a"})"),
+                                R"({"v":1,"pid":1,"socket":"/)" + std::string(103, 'a') + R"(","token":"a","protocol":{"min":1,"max":1}})"}) {
+    Check(!ParseEndpoint(bad, &why), "not an endpoint: " + bad);
+  }
+
+  const auto read = [&path, me] { return ReadEndpoint(path, me); };
+  Check(read().outcome == EndpointOutcome::kNotRunning, "no file: not running");
+  Check(ReadEndpoint(root.path + "/nothing/Crescent Control/endpoint.json", me).outcome == EndpointOutcome::kNotRunning, "no folder: not running");
+  Write(path, SerializeEndpoint(endpoint));
+  EndpointResult found = read();
+  Check(found.outcome == EndpointOutcome::kFound && found.endpoint.token == endpoint.token, "a live endpoint: " + found.why);
+  Check(ReadEndpoint(path, me + 1).outcome == EndpointOutcome::kRefused, "another owner");
+  chmod(path.c_str(), 0644);
+  Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "0600"), "a file others can read");
+  chmod(path.c_str(), 0600);
+  chmod(control.c_str(), 0755);
+  Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "0700"), "a folder others can read");
+  chmod(control.c_str(), 0700);
+  rename(path.c_str(), (path + ".real").c_str());
+  Check(symlink((path + ".real").c_str(), path.c_str()) == 0, "linked");
+  Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "link"), "a link in the endpoint's place");
+  unlink(path.c_str());
+  Write(path, "not json");
+  Check(read().outcome == EndpointOutcome::kRefused, "a file that cannot be read as an endpoint");
+
+  Endpoint stale = endpoint;
+  stale.pid = DeadPid();
+  Write(path, SerializeEndpoint(stale));
+  Check(!ProcessAlive(stale.pid) && ProcessAlive(getpid()) && !ProcessAlive(0) && !ProcessAlive(-1), "which processes are alive");
+  Check(read().outcome == EndpointOutcome::kNotRunning, "a stale endpoint: its process is gone");
+
+  Write(path, SerializeEndpoint(endpoint));
+  chmod(socket_path.c_str(), 0666);
+  Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "connect"), "a socket others can connect to");
+  chmod(socket_path.c_str(), 0600);
+  chmod(run.c_str(), 0755);
+  Check(read().outcome == EndpointOutcome::kRefused, "a socket in a folder others can use");
+  chmod(run.c_str(), 0700);
+  Endpoint elsewhere = endpoint;
+  elsewhere.socket = run + "/file";
+  Write(elsewhere.socket, "x");
+  Write(path, SerializeEndpoint(elsewhere));
+  Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "not a socket"), "a file where the socket should be");
+  elsewhere.socket = run + "/gone.sock";
+  Write(path, SerializeEndpoint(elsewhere));
+  Check(read().outcome == EndpointOutcome::kNotRunning, "no socket: not running");
+
+  Check(SocketAccepts(socket_path), "a listening socket accepts");
+  close(listener);
+  Check(!SocketAccepts(socket_path), "a socket nothing listens on refuses");
+  Check(!SocketAccepts(run + "/gone.sock"), "a socket that is not there");
+  int error = 0;
+  Check(ConnectUnix("/" + std::string(200, 'a'), &error) < 0 && error != 0, "a path too long for a socket");
+}
+
+void Running() {
+  g_section = "instances";
+  Folder root;
+  const unsigned long me = geteuid();
+  const std::string run = root.path + "/run";
+  Instances none = ListInstances(run, me);
+  Check(none.alive.empty() && none.skipped.empty() && none.error.empty(), "no run folder: nothing, and no error");
+  MakeFolder(run);
+
+  const long mine = getpid();
+  const long parent = getppid();
+  const long dead = DeadPid();
+  const auto entry = [&run](long pid, const std::string& data, mode_t mode = 0600) {
+    Instance instance{pid, data, "com.crescentbrowser.macos.dev", "dev"};
+    Write(run + "/" + std::to_string(pid) + ".json", SerializeInstance(instance), mode);
+  };
+  entry(mine, "/tmp/live");
+  const int listener = Listen(run + "/" + std::to_string(mine) + ".sock");
+  Check(listener >= 0, "listening");
+  entry(dead, "/tmp/dead");
+  const int dead_listener = Listen(run + "/" + std::to_string(dead) + ".sock");
+  entry(parent, "/tmp/refusing");  // its process is there, its socket is not listening
+  close(Listen(run + "/" + std::to_string(parent) + ".sock"));
+  Write(run + "/notes.json", "{}");
+  Write(run + "/12x.json", "{}");
+
+  Instances found = ListInstances(run, me);
+  Check(found.error.empty() && found.alive.size() == 1 && found.alive[0].pid == mine && found.alive[0].user_data_dir == "/tmp/live" &&
+            found.alive[0].bundle_id == "com.crescentbrowser.macos.dev" && found.alive[0].channel == "dev",
+        "only the live one is listed: " + std::to_string(found.alive.size()));
+  Check(found.skipped.empty(), "a stale entry is not a complaint");
+
+  entry(mine, "/tmp/live", 0644);
+  found = ListInstances(run, me);
+  Check(found.alive.empty() && found.skipped.size() == 1, "a file others can read is not believed");
+  chmod((run + "/" + std::to_string(mine) + ".json").c_str(), 0600);
+  Write(run + "/" + std::to_string(mine) + ".json", SerializeInstance({parent, "/tmp/other", "", ""}));
+  found = ListInstances(run, me);
+  Check(found.alive.empty() && found.skipped.size() == 1, "a file that names another process is not believed");
+  entry(mine, "/tmp/live");
+  chmod((run + "/" + std::to_string(mine) + ".sock").c_str(), 0666);
+  found = ListInstances(run, me);
+  Check(found.alive.empty() && found.skipped.size() == 1, "a socket others can use is not believed");
+  chmod((run + "/" + std::to_string(mine) + ".sock").c_str(), 0600);
+
+  Check(!ListInstances(run, me + 1).error.empty() && ListInstances(run, me + 1).alive.empty(), "another owner's run folder");
+  chmod(run.c_str(), 0755);
+  found = ListInstances(run, me);
+  Check(!found.error.empty() && found.alive.empty(), "a run folder others can use");
+  chmod(run.c_str(), 0700);
+  Check(symlink(run.c_str(), (root.path + "/run-link").c_str()) == 0, "linked");
+  Check(!ListInstances(root.path + "/run-link", me).error.empty(), "a link to a run folder");
+  close(listener);
+  close(dead_listener);
+}
+
+void Targets() {
+  g_section = "targets";
+  TargetInputs all;
+  all.option_user_data_dir = "/data/option";
+  all.env_user_data_dir = "/data/env";
+  all.env_endpoint = "/data/named/Crescent Control/endpoint.json";
+  all.home = "/h";
+  all.bundle_product_dir = "Crescent Dev";
+
+  Target target = ChooseTarget(all);
+  Check(target.source == TargetSource::kOption && target.endpoint_path == "/data/option/Crescent Control/endpoint.json", "--user-data-dir comes first");
+  all.option_user_data_dir.reset();
+  target = ChooseTarget(all);
+  Check(target.source == TargetSource::kEnvDataDir && target.user_data_dir == "/data/env", "then CRESCENT_USER_DATA_DIR");
+  all.env_user_data_dir.reset();
+  target = ChooseTarget(all);
+  Check(target.source == TargetSource::kEnvEndpoint && target.endpoint_path == "/data/named/Crescent Control/endpoint.json", "then CRESCENT_CONTROL_ENDPOINT");
+  all.env_endpoint.reset();
+  target = ChooseTarget(all);
+  Check(target.source == TargetSource::kBundle && target.user_data_dir == "/h/Library/Application Support/Crescent Dev", "then the app's data folder");
+  all.bundle_product_dir.clear();
+  target = ChooseTarget(all);
+  Check(target.source == TargetSource::kNone && target.endpoint_path.empty() && target.error.empty(), "and no guess after that");
+
+  // A value that is set and cannot be used stops there: the next rule would reach a browser the caller did not mean.
+  for (const char* value : {"", "relative/folder", "~/data"}) {
+    const std::string bad = value;
+    TargetInputs inputs;
+    inputs.home = "/h";
+    inputs.bundle_product_dir = "Crescent";
+    inputs.option_user_data_dir = bad;
+    Target stopped = ChooseTarget(inputs);
+    Check(!stopped.error.empty() && stopped.endpoint_path.empty(), "--user-data-dir \"" + bad + "\" is an error");
+    inputs.option_user_data_dir.reset();
+    inputs.env_user_data_dir = bad;
+    stopped = ChooseTarget(inputs);
+    Check(!stopped.error.empty() && stopped.endpoint_path.empty(), "CRESCENT_USER_DATA_DIR \"" + bad + "\" is an error");
+    inputs.env_user_data_dir.reset();
+    inputs.env_endpoint = bad;
+    stopped = ChooseTarget(inputs);
+    Check(!stopped.error.empty() && stopped.endpoint_path.empty(), "CRESCENT_CONTROL_ENDPOINT \"" + bad + "\" is an error");
+  }
+
+  CheckEq(BundleDataDir("/h/", "Crescent QA two"), "/h/Library/Application Support/Crescent QA two", "a QA copy");
+  CheckEq(BundleDataDir("", "Crescent"), "", "no home");
+  CheckEq(BundleDataDir("relative", "Crescent"), "", "a relative home");
+  for (const char* bad : {"", "/abs", "..", "a/../b", "a//b", "."}) CheckEq(BundleDataDir("/h", bad), "", std::string("not a folder name: ") + bad);
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+  if (argc != 3) {
+    std::fprintf(stderr, "usage: control_test <command_ids.lock> <verbs.lock>\n");
+    return 2;
+  }
+  Shapes();
+  BadInputs();
+  Versions();
+  Errors();
+  Token();
+  VerbTable(argv[2]);
+  Arguments();
+  CapabilityRules();
+  Grants();
+  Classes(argv[1]);
+  LogLines();
+  RunFolder();
+  EndpointFiles();
+  Running();
+  Targets();
+  std::printf("%d checks, %d failures\n", g_checks, g_failures);
+  return g_failures == 0 ? 0 : 1;
+}
