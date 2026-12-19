@@ -2,8 +2,9 @@
 
 They pin the rule the owner set on 2026-12-01: a push to a branch starts nothing, and a pull request starts CI only once it
 is ready for review. A workflow may start from a pull request (ready ones only), from the merge to main, from a tag, or by
-hand. Anything else (a schedule, a push to any other branch, pull_request_target) fails here until this rule is changed on
-purpose."""
+hand. One more since 2026-12-19, also the owner's: website.yml starts when a release is published or taken back, so that the
+website's download follows by itself. Anything else (a schedule, a push to any other branch, pull_request_target) fails here
+until this rule is changed on purpose."""
 from pathlib import Path
 import re
 import sys
@@ -76,7 +77,24 @@ class WhenWorkflowsStart(unittest.TestCase):
     def test_only_known_events(self):
         for path in WORKFLOWS:
             with self.subTest(workflow=path.name):
-                self.assertLessEqual(set(events(text(path))), EVENTS)
+                allowed = EVENTS | ({'release'} if path.name == 'website.yml' else set())
+                self.assertLessEqual(set(events(text(path))), allowed)
+
+    def test_a_published_desktop_release_refreshes_the_website(self):
+        source = text(ROOT / '.github/workflows/website.yml')
+        found = events(source)
+        self.assertEqual(set(found), {'release', 'workflow_dispatch'})
+        self.assertIn('types: [published, unpublished, deleted]', found['release'])
+        self.assertIn('\npermissions:\n  contents: read\n', source)
+        job = jobs(source)['refresh']
+        self.assertIn("startsWith(github.event.release.tag_name, 'desktop-v')", job)  # a phone release changes nothing there
+        # The token is the website environment's, and only the step that starts the website's workflow sees it.
+        self.assertIn('\n    environment: website\n', job)
+        self.assertEqual(set(re.findall(r'secrets\.(\w+)', source)), {'WEBSITE_DISPATCH_TOKEN'})
+        self.assertEqual(source.count('secrets.'), 1)
+        self.assertIn('gh workflow run pages.yml --repo Crescent-Browser/crescent-landing --ref main', job)
+        # The live site is held to the one rule for "the newest desktop release".
+        self.assertIn('node tools/release/select-desktop-release.mjs', job)
 
     def test_a_push_starts_a_run_only_on_main_or_for_a_tag(self):
         for path in WORKFLOWS:
