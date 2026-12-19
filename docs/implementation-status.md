@@ -16,7 +16,7 @@ PR 4.2 of [the plan](plans/v0.2/cli-and-agents.md). The running browser now list
 **The listening socket stays in the browser.** Chromium's `UnixDomainServerSocket` keeps its descriptor to itself and does not set close-on-exec. After `BindAndListen`, the listener finds it in `/dev/fd` by the socket's path and sets the flag, and it does not listen if it finds none. Chromium's own process launchers also close descriptors they were not told to pass on. A `fork` and `exec` from another thread in the instant between the two calls would still inherit it; on macOS and Linux the tool would then be refused if that process used the socket.
 
 **Choices beyond the design.**
-- A connection that says nothing for 10 seconds, or does not read its reply for 60, is closed, so that idle programs cannot hold the 8 places.
+- A connection that sends no hello within 10 seconds, or stops reading a reply for 60, is closed, so that such programs cannot hold the 8 places. One that has said hello and then waits is kept.
 - "Five wrong tokens" counts wrong tokens in a row from one process id; a right one starts over.
 - After a line over 1 MiB the reply has no `id`, because the line is never read, and the connection closes.
 - A running process named in `endpoint.json` keeps the listener from starting, even if the id was reused after a crash. It listens again after that process ends and the switch is turned or Crescent restarts.

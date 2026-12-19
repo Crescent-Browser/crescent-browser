@@ -151,7 +151,7 @@ struct World {
     env.vars["XDG_RUNTIME_DIR"] = root.value();
     env.vars["HOME"] = root.value();
     run_dir = base::FilePath(cli::RunDirFor(env));
-    prefs.registry()->RegisterBooleanPref(crescent::kControlEnabledPref, false);
+    crescent::RegisterSetupAndMovePrefs(prefs.registry());  // the browser's own registration, the switch with it
 
     base::CreateDirectory(root.Append("config"));
     base::CreateDirectory(root.Append("defaults"));
@@ -373,6 +373,7 @@ void Listeners(const std::string& path, int* found, int* closed_on_exec) {
 
 void TheSwitchAndTheFiles() {
   World world;
+  Check(!world.prefs.GetBoolean(crescent::kControlEnabledPref), "the switch is off by default");
   world.Start();
   Settle();
   Check(!world.service->listening() && !Exists(world.run_dir) && !Exists(world.Folder()), "the switch is off: no socket and no files");
