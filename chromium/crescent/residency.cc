@@ -30,14 +30,22 @@ bool PageMayAskBeforeLeaving(content::WebContents* contents) {
   // handler and has had a user gesture since it loaded (Blink blocks the
   // prompt otherwise). Many sites register a handler that can never ask, and
   // unload handlers never ask at all.
+  //
+  // A gesture counts for the frame it was in, the frames around it and every
+  // frame of the same origin, but only the first two are recorded here. A
+  // gesture anywhere in the page is always recorded for its main frame, so
+  // that record stands for the frames that were missed.
+  const auto had_gesture = [](content::RenderFrameHost* frame) {
+    const auto node = performance_manager::PerformanceManager::GetFrameNodeForRenderFrameHost(frame);
+    // Without the frame's record, assume it had one.
+    return !node || node->HadUserActivation();
+  };
+  const bool page_had_gesture = had_gesture(contents->GetPrimaryMainFrame());
   bool may_ask = false;
   contents->GetPrimaryMainFrame()->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
-    if (may_ask || !frame->GetSuddenTerminationDisablerState(
-                       blink::mojom::SuddenTerminationDisablerType::kBeforeUnloadHandler))
-      return;
-    const auto node = performance_manager::PerformanceManager::GetFrameNodeForRenderFrameHost(frame);
-    // Without the frame's record, assume it could ask.
-    may_ask = !node || node->HadUserActivation();
+    may_ask = may_ask || (frame->GetSuddenTerminationDisablerState(
+                              blink::mojom::SuddenTerminationDisablerType::kBeforeUnloadHandler) &&
+                          (page_had_gesture || had_gesture(frame)));
   });
   return may_ask;
 }

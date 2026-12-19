@@ -1,5 +1,14 @@
 # Implementation status — 2026-11-13
 
+## Three gaps closed in idle-tab unloading and download warnings (2026-12-19, branch `memory/unload-protections`)
+
+Found by a review of #21 and #24 after they were merged; the two about tabs could lose unsaved work.
+
+- **Frozen pages that keep growing.** Chromium discards them for `FROZEN_WITH_GROWING_MEMORY` before any of the usual checks, so only Keep Loaded held. `DiscardEligibilityPolicy` (patch 0008) now asks `crescent::MayUnloadOnItsOwn` there too.
+- **A frame that asks before leaving.** Clicking a page also lets its same-origin frames ask, but Chromium records the gesture only for the clicked frame and those around it. `PageMayAskBeforeLeaving` (`residency.cc`) now counts a gesture anywhere in the page, which its main frame always records.
+- **Dangerous file types.** Without Google's download checks, a warning for the file type alone is skipped. That now covers only types that are often legitimate (`ALLOW_ON_USER_GESTURE`); a type the file type policies call `DANGEROUS` keeps its warning. No type has that level on a Mac today, but the list is updated without a new browser.
+- **Tests:** `tools/chromium-frozen-unload-qa.mjs` (new), two pins with a frame in `tools/chromium-idle-unload-qa.mjs`, and `OnlyOftenLegitimateTypesAreSavedWithoutGooglesChecks` in `download_choices_smoke`. Each fails on the code before this change.
+
 ## Safe Browsing is on: releases use the production proxy, other builds the dev one (2026-12-19, branch `safe-browsing/go-live`)
 
 Both proxies are deployed. `kSafeBrowsingProxyLive` is gone: `DefaultSafeBrowsingProxy` picks production for an official build and dev for any other, so each proxy's daily count of billed lookups is about its own builds only. The counts are kept for 35 days (it was 7) and read with `packages/safe-browsing/usage.mjs` and the Worker's `USAGE_KEY`. Test browsers started through `tools/chromium-test-process.mjs` have Safe Browsing off unless a test chooses a proxy. The section below is how it was built; its "off until deployed" is over.
