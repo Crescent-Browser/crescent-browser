@@ -569,13 +569,20 @@ def run_until(command, stop_at, cwd=None, env=None, grace=600, poll=5.0, free_pa
     raise BuildError(f'Ninja failed with exit status {code}.')
 
 
+# A pre-release Xcode, by the name the runner images give it (Xcode_27.3_Release_Candidate.app, Xcode_28.0_beta_2.app).
+# Releases are built with a released Xcode: the image of 2026-12-16 added Xcode 27.3 Release Candidate, which has no
+# Metal toolchain, and the newest-first choice took it over the released 27.2.
+PRERELEASE_XCODE = re.compile(r'beta|release[_ ]candidate|(^|[_ ])rc\d*($|[_ .])', re.IGNORECASE)
+
+
 def select_xcode(applications=Path('/Applications'), minimum=MIN_XCODE):
-    """The newest installed Xcode (as /Applications/Xcode*.app/Contents/Developer) whose major version is `minimum` or more."""
+    """The newest installed released Xcode (as /Applications/Xcode*.app/Contents/Developer) whose major version is
+    `minimum` or more. Betas and release candidates are never chosen."""
     if os.environ.get('DEVELOPER_DIR'):
         return Path(os.environ['DEVELOPER_DIR'])
     found = []
     for app in Path(applications).glob('Xcode*.app'):
-        if app.is_symlink():
+        if app.is_symlink() or PRERELEASE_XCODE.search(app.stem):
             continue
         try:
             version = plistlib.loads((app / 'Contents/version.plist').read_bytes())['CFBundleShortVersionString']
@@ -585,7 +592,7 @@ def select_xcode(applications=Path('/Applications'), minimum=MIN_XCODE):
         if parts and parts[0] >= minimum:
             found.append((parts, app))
     if not found:
-        raise BuildError(f'No Xcode {minimum} or later under {applications}. Pick a newer runner image (RELEASE_RUNNER_MACOS).')
+        raise BuildError(f'No released Xcode {minimum} or later under {applications}. Pick a newer runner image (RELEASE_RUNNER_MACOS).')
     return max(found)[1] / 'Contents/Developer'
 
 
