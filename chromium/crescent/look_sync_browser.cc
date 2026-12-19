@@ -31,6 +31,7 @@
 #include "crescent/appearance.h"
 #include "crescent/phone_sync.h"
 #include "crescent/phone_sync_collect.h"
+#include "crescent/phone_sync_collector.h"
 #include "crescent/prism_views.h"
 #include "crescent/profile_restoring.h"
 #include "crescent/settings_icons.h"
@@ -255,7 +256,7 @@ class LookSync {
       if (place.joined ? !linked.contains(folder) : left_out.contains(folder)) continue;
       const auto* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath());
       if (!entry || !phone_sync::ProfileMayBePublished(profile->IsRegularProfile(), ProfileIsRestoring(profile), IsProfileDirectoryMarkedForDeletion(profile->GetPath()), entry->IsEphemeral())) continue;
-      const PrefService* prefs = profile->GetPrefs();
+      PrefService* prefs = profile->GetPrefs();
       const std::string id = phone_sync::ProfileSyncIdIfAny(prefs);
       if (id.empty()) continue;
       const auto add = [&](std::string key, std::string text, std::string space, bool once) {

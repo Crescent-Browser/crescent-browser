@@ -276,7 +276,6 @@ void Origin() {
 
 // The whole library on every Mac: which Profiles go into the library by themselves, which are made here, and which get a window that is never shown.
 void WholeLibrary() {
-  using S = std::set<std::string>;
   using V = std::vector<std::string>;
   LibraryMoment m;
   m.linked = m.lists_known = m.up_to_date = true;
