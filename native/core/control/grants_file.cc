@@ -82,7 +82,8 @@ OpenedGrantsFile OpenGrantsFile(const crescent_crypto& crypto, const GrantsKey& 
     return opened;
   }
   opened.generation = ReadNumber(bytes.substr(kMagic.size()));
-  // A number above the system's is a write whose second half never happened; below it, an older file.
+  // The system has each number before the file does, so a number above its own is no file of Crescent's.
+  if (opened.generation > key.generation) return opened;
   if (opened.generation < key.generation) {
     opened.state = OpenedGrantsFile::State::kOld;
     return opened;
@@ -91,11 +92,6 @@ OpenedGrantsFile OpenGrantsFile(const crescent_crypto& crypto, const GrantsKey& 
   opened.table.assign(table.begin(), table.end());
   opened.state = OpenedGrantsFile::State::kRead;
   return opened;
-}
-
-GrantsKeeper ChooseGrantsKeeper(bool mock_keychain, std::string_view bundle_id) {
-  if (!mock_keychain) return GrantsKeeper::kKeychain;
-  return bundle_id == "com.crescentbrowser.macos" ? GrantsKeeper::kNone : GrantsKeeper::kMock;
 }
 
 }  // namespace crescent::control

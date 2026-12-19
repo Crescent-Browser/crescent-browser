@@ -3,19 +3,20 @@
 // the "always" grants are kept in, "<user data dir>/Crescent Control/grants".
 //
 // On macOS the file is sealed under a key of its own (native/core/control/grants_file.h), which is never in the file: the browser keeps it in its own item of
-// the person's Keychain (control_grants_keychain.h), since a plain file could be edited by the very script it limits. A file that does not open is treated as
-// empty, and Settings says so. On Linux there is no store that keeps a secret from another program of the same person, so the file is plain text that only
+// the person's login keychain (control_grants_keychain.h), since a plain file could be edited by the very script it limits. The item is used only while it is
+// this Crescent's own (native/core/control/grants_item.h). A file that does not open is treated as empty, and Settings says so. With --use-mock-keychain
+// nothing is kept on disk at all. On Linux there is no store that keeps a secret from another program of the same person, so the file is plain text that only
 // their account can open, and Settings says that a program they run could edit it.
 //
 // Only the person writes it: the prompt's answer and Settings › Advanced › Scripts, both through this class, which takes who is acting. No verb and no message
 // of the control channel reaches a change. UI thread; the file is read and written on the sequence it is given, and the key on a sequence of its own, since the
-// system may hold that call while it asks the person.
+// system may hold that call while it asks the person. A sealed file is written on the key's sequence, straight after its number.
 #ifndef CRESCENT_CONTROL_GRANTS_H_
 #define CRESCENT_CONTROL_GRANTS_H_
 
 #include <stdint.h>
 
-#include <optional>
+#include <memory>
 #include <string>
 #include <utility>
 #include <vector>
@@ -29,24 +30,17 @@
 #include "base/task/sequenced_task_runner.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/grants_file.h"
+#include "native/core/control/grants_item.h"
 #include "native/core/control/server_files.h"
 
 namespace crescent {
 
 inline constexpr char kGrantsFileName[] = "grants";
 
-// Where the system keeps the key of one data folder's grants file. Both calls run on a sequence that may block. Empty where the system keeps none for Crescent
+// Where the system keeps the key of one data folder's grants file. The calls run on a sequence that may block. Empty where the system keeps none for Crescent
 // (Linux): the file is then plain text.
 struct GrantsKeyStore {
-  struct Found {
-    enum class State {
-      kFound,
-      kAbsent,  // there is none, or what is there is not one
-      kLocked,  // the system did not give it
-    };
-    State state = State::kLocked;
-    control::GrantsKey key;
-  };
+  using Found = control::GrantsKeyRead;
 
   GrantsKeyStore();
   GrantsKeyStore(const GrantsKeyStore&);
@@ -54,10 +48,18 @@ struct GrantsKeyStore {
   ~GrantsKeyStore();
   explicit operator bool() const { return !read.is_null(); }
 
+  // No file is read or written, and what is allowed lasts until quit: with --use-mock-keychain, where there is no key that a program could not know.
+  bool memory_only = false;
   base::RepeatingCallback<Found()> read;
   // Keeps `key` in place of whatever is kept. False when it could not.
   base::RepeatingCallback<bool(const control::GrantsKey& key)> write;
+  // Drops what is kept, so that no file opens with it.
+  base::RepeatingCallback<void()> forget;
 };
+
+// The store over the system's item of one data folder (native/core/control/grants_item.h has its rules). `item` and `owner`, this copy of Crescent as the
+// system names it, are asked for on the sequence that uses them.
+GrantsKeyStore ItemGrantsKeys(base::RepeatingCallback<std::unique_ptr<control::GrantsItem>()> item, base::RepeatingCallback<control::ItemOwner()> owner);
 
 class ControlGrants {
  public:
@@ -94,7 +96,14 @@ class ControlGrants {
   base::CallbackListSubscription Subscribe(base::RepeatingClosure changed);
 
  private:
-  enum class FileState { kFine, kBad, kOld, kLocked, kNotSaved };
+  enum class FileState {
+    kFine,
+    kBad,      // it does not open
+    kForeign,  // the system's item is not this Crescent's
+    kOld,      // it is older than the number
+    kLocked,   // the system did not give the key when it was read
+    kNotSaved,
+  };
 
   // What reading the file gave, and its bytes.
   using FileRead = std::pair<control::PrivateRead, std::string>;
@@ -102,18 +111,15 @@ class ControlGrants {
   void OnFile(FileRead file);
   void OnKeyForReading(std::string bytes, GrantsKeyStore::Found found);
   // Takes what a sealed file holds into the gate, beside what is there.
-  void Use(const std::string& bytes);
+  void Use(const control::GrantsKey& key, const std::string& bytes);
   void Take(const std::string& table);
   void Loaded();
   // Writes the stored grants.
   void Save();
   void OnKeyForWriting(GrantsKeyStore::Found found);
-  void OnNewKey(const control::GrantsKey& key, bool kept);
-  void OnFileBeforeWriting(FileRead file);
-  void WriteSealed();
-  // Has the system keep the key with its new number.
-  void KeepNumber(const control::GrantsKey& key);
-  void OnSealedWritten(const control::GrantsKey& key, bool ok);
+  void OnFileBeforeWriting(control::GrantsKey key, FileRead file);
+  // Has the system keep `key` with the next number, then writes the file sealed under it.
+  void WriteSealed(control::GrantsKey key);
   void Written(bool ok);
   void Changed() { changed_.Notify(); }
 
@@ -125,8 +131,8 @@ class ControlGrants {
   const scoped_refptr<base::SequencedTaskRunner> key_runner_;
 
   control::GrantGate gate_;
-  // Once the system has given it, or taken the one made here. Its number is that of the newest file written or opened.
-  std::optional<control::GrantsKey> key_;
+  // The number of the newest file written or opened. The key itself is asked for again before each write, so that a replaced item is found.
+  uint64_t generation_ = 0;
   bool getting_key_ = false;
   bool loading_ = false;
   bool loaded_ = false;

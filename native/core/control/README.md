@@ -11,6 +11,7 @@ The browser's half is in `chromium/crescent/control_*`: the service, the listene
 * `verbs.lock`: the released verbs.
 * `grants.h`, `grants.cc`: the three lifetimes of a grant, the queue of prompts, the rest after "Not now", what Settings lists, the words and buttons of the prompt, and when the half second of its guard runs.
 * `grants_file.h`, `grants_file.cc`: the sealed file of the "always" grants where the system keeps a key for Crescent (macOS): its format, and when a file is refused.
+* `grants_item.h`, `grants_item.cc`: the system's item that holds that key: when it is Crescent's own, and how it is read and written. The browser gives the item.
 * `capabilities.h`, `capabilities.cc`: what a script may ask for, the defaults, what is never allowed, sites, and the shape of the grant table.
 * `command_classes.h`, `command_classes.cc`: safe, ask or never for every command id.
 * `script_log.h`, `script_log.cc`: one line of the script log, redacted.
@@ -39,7 +40,7 @@ Give it a class in `command_classes.cc`. The test fails while an id of `command_
 
 ## The script log
 
-`LogLine` records who asked, the verb, the Profile, the tab, the site and the verdict. It never records typed text, page text or a full address. `fill` and `type` record a length, `eval` a length and a SHA-256, and the verbs that open an address record its site. Words a caller chose (client name, cause, chat id) are kept only when short and plain. `ScriptLogFile` (`server_files.h`) writes and rotates the file; the browser calls it on a background sequence.
+`LogLine` records who asked, the verb, the Profile, the tab, the site and the verdict. It never records typed text, page text or a full address. `fill` and `type` record a length, `eval` a length and a SHA-256, and the verbs that open an address record its site. Words a caller chose (client name, cause, chat id) are kept only when short and plain. What started the caller is kept as the whole path the system gives, cleaned (`ShownProgram`). `ScriptLogFile` (`server_files.h`) writes and rotates the file; the browser calls it on a background sequence.
 
 ## Grants
 

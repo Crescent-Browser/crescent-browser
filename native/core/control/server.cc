@@ -295,6 +295,10 @@ Error GrantError(const Verb& verb, std::string_view capability, GrantRefusal why
       prompt = "timed_out";
       said = "nobody answered Crescent's prompt in time. Run it again and answer in Crescent.";
       break;
+    case GrantRefusal::kNotRead:
+      prompt = "timed_out";
+      said = "Crescent could not read in time what you have allowed: macOS may be asking you for your keychain password. Run it again.";
+      break;
     case GrantRefusal::kDenied:
       prompt = "denied";
       said = "you chose Not now.";

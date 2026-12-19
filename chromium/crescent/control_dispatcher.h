@@ -103,6 +103,8 @@ class ControlDispatcher {
     std::string asked;   // how the prompt ended, for the log; empty when the request waited on none
     base::TimeTicks started;
     base::OnceCallback<void(std::string)> reply;
+    // While it waits for the grants to be read, which the system may hold up: no longer than a waiting ask.
+    std::unique_ptr<base::OneShotTimer> load_timer;
   };
   // What the prompt says of one ask, kept while the ask waits (a client that would not wait has no request left to take it from).
   struct Words {
@@ -118,6 +120,8 @@ class ControlDispatcher {
 
   // Looks at the grant of the request that waits under `ticket` for the grants to be read.
   void Authorize(uint64_t ticket);
+  // The grants were not read in time: the request is refused, whether it would wait or not.
+  void NotRead(uint64_t ticket);
   void Run(Pending pending);
   void Refuse(Pending pending, control::GrantRefusal why);
   // A held request whose connection is gone: logged, never answered.

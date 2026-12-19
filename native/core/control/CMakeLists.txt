@@ -4,7 +4,7 @@
 # build with the command-line tool. chromium/crescent/BUILD.gn builds the same sources (control_core). Compiled with exceptions on: the sync core's JSON parser
 # throws, and every throw is caught here.
 set(CRESCENT_STRICT $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall$<SEMICOLON>-Wextra$<SEMICOLON>-Werror>$<$<CXX_COMPILER_ID:MSVC>:/W3>)
-set(CRESCENT_CONTROL_SOURCES protocol.cc verbs.cc capabilities.cc command_classes.cc grants.cc grants_file.cc script_log.cc run_dir.cc server.cc server_files.cc)
+set(CRESCENT_CONTROL_SOURCES protocol.cc verbs.cc capabilities.cc command_classes.cc grants.cc grants_file.cc grants_item.cc script_log.cc run_dir.cc server.cc server_files.cc)
 list(TRANSFORM CRESCENT_CONTROL_SOURCES PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
 add_library(crescent_control_core STATIC ${CRESCENT_CONTROL_SOURCES})
 target_link_libraries(crescent_control_core PUBLIC crescent_sync_core crescent_config_core crescent_fs_core)

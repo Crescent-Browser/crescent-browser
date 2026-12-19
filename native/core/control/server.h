@@ -160,6 +160,7 @@ enum class GrantRefusal {
   kShown,     // the client would not wait: the prompt is open
   kQueued,    // the client would not wait: the prompt is not up yet (another question, or a dialog in the way)
   kTimedOut,  // nobody answered in time
+  kNotRead,   // what is allowed was not read in time: the system has not given the key
   kDenied,    // "Not now", just now
   kResting,   // "Not now" less than ten minutes ago: not asked again
   kFull,      // a prompt is open and three more wait

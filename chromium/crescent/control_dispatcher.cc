@@ -99,6 +99,10 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
   const control::CapabilityInfo* info = control::FindCapability(pending.capability);
   if (info && info->fallback == control::CapabilityDefault::kGranted) return Run(std::move(pending));
   const uint64_t ticket = ++last_ticket_;
+  if (!grants_->loaded()) {
+    pending.load_timer = std::make_unique<base::OneShotTimer>();
+    pending.load_timer->Start(FROM_HERE, hold_, base::BindOnce(&ControlDispatcher::NotRead, weak_.GetWeakPtr(), ticket));
+  }
   loading_.emplace(ticket, std::move(pending));
   grants_->WhenLoaded(base::BindOnce(&ControlDispatcher::Authorize, weak_.GetWeakPtr(), ticket));
 }
@@ -106,9 +110,10 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
 void ControlDispatcher::Authorize(uint64_t ticket) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const auto found = loading_.find(ticket);
-  if (found == loading_.end()) return;  // its connection closed
+  if (found == loading_.end()) return;  // its connection closed, or its time ran out
   Pending pending = std::move(found->second);
   loading_.erase(found);
+  pending.load_timer.reset();
   // Every caller of this channel is the person's own scripts: a chat's secret is not verified yet.
   const control::Ask ask{"script:cli", pending.call.connection, pending.capability, pending.profile_dir};
   switch (grants_->gate().Enter(ticket, ask, NowMs())) {
@@ -168,6 +173,15 @@ void ControlDispatcher::Authorize(uint64_t ticket) {
   event.data.Set("grant", held->second.capability);
   std::string line;
   if (held->second.call.hold && control::Serialize(event, &line)) held->second.call.hold.Run(std::move(line));
+}
+
+void ControlDispatcher::NotRead(uint64_t ticket) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const auto found = loading_.find(ticket);
+  if (found == loading_.end()) return;
+  Pending pending = std::move(found->second);
+  loading_.erase(found);
+  Refuse(std::move(pending), control::GrantRefusal::kNotRead);
 }
 
 std::string ControlDispatcher::ProfileName(const std::string& dir) {
@@ -340,7 +354,7 @@ void ControlDispatcher::Refuse(Pending pending, control::GrantRefusal why) {
   answer.id = pending.call.line.id;
   answer.error = control::GrantError(*control::FindVerb(pending.call.line.request->verb), pending.capability, why);
   if (why == control::GrantRefusal::kShown || why == control::GrantRefusal::kQueued || why == control::GrantRefusal::kTimedOut ||
-      why == control::GrantRefusal::kDenied) {
+      why == control::GrantRefusal::kNotRead || why == control::GrantRefusal::kDenied) {
     pending.asked = answer.error.prompt;
   }
   Finish(std::move(pending), std::move(answer));

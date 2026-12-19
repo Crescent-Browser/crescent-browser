@@ -33,7 +33,8 @@ inline constexpr int64_t kPromptGuardMs = 500;
 // ---- The prompt ----
 
 enum class PromptChoice { kNotNow, kOnce, kUntilQuit, kAlways };
-// The buttons for `capability`, in order. The first is the default. A capability that cannot be allowed "always" has no such button.
+// The buttons for `capability`, left to right. The last is the default: "Not now", at the right end, where a click that was meant for the main button of a
+// dialog lands. Before it come the allows, the broadest first. A capability that cannot be allowed "always" has no such button.
 std::vector<PromptChoice> PromptChoices(const Capability& capability);
 std::string_view ChoiceLabel(PromptChoice choice);
 // Whether a button takes a click or a key `ms_since_shown` after the prompt appeared: "Not now" always, an allow only from kPromptGuardMs on.
@@ -61,7 +62,7 @@ struct PromptFacts {
   int64_t pid = 0;
   std::optional<std::string> chat;  // "<chat id>:<secret>": only the id is shown
   std::string command;              // of `commands run`: the command's id
-  std::string starter;              // the app or program that started the caller, as the system reports it; may be empty
+  std::string starter;              // the file of the app or program that started the caller, or StarterByName; may be empty
   int64_t starter_pid = 0;
   std::string profile;              // the name of the Profile the request is for; may be empty
   std::string window;               // the number of the window a command will run in, set when there are several
@@ -70,6 +71,12 @@ struct PromptText {
   std::string title;
   std::vector<std::string> lines;
 };
+// What the prompt, the script log and Settings show of what started a caller, when the system gives no file for it. A file is named by its full path, which
+// begins with "/"; a name alone is one the program chose, so it is marked as that.
+std::string StarterByName(std::string_view name);
+// A program's path, or StarterByName, made safe to show: nothing that reorders or hides the words around it, and no longer than a path can be. A longer one
+// keeps its end.
+std::string ShownProgram(std::string_view program);
 // The words of the dialog. A request's `cause` is not among the facts: the client chooses it, so the prompt never shows it.
 PromptText DescribePrompt(const PromptFacts& facts);
 // What a grant lets a script do, for Settings: "Close and archive your tabs".

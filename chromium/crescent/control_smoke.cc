@@ -55,6 +55,7 @@
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
 #include "base/threading/thread.h"
+#include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "components/os_crypt/async/browser/test_utils.h"
@@ -71,10 +72,15 @@
 #include "native/core/config/command_registry.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/grants_file.h"
+#include "native/core/control/grants_item.h"
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
 #include "native/core/control/server_files.h"
 #include <native/core/sync/providers/openssl_crypto.h>
+
+#if BUILDFLAG(IS_MAC)
+#include "crescent/control_grants_keychain.h"
+#endif
 
 namespace {
 
@@ -214,6 +220,11 @@ class FakeHost : public crescent::ControlHost {
 class FakeKeys : public base::RefCountedThreadSafe<FakeKeys> {
  public:
   crescent::GrantsKeyStore::Found Read() {
+    {
+      // As while macOS asks for the keychain's password.
+      base::ScopedAllowBaseSyncPrimitivesForTesting allow;
+      answers_.Wait();
+    }
     base::AutoLock held(lock_);
     ++reads_;
     crescent::GrantsKeyStore::Found found;
@@ -228,6 +239,13 @@ class FakeKeys : public base::RefCountedThreadSafe<FakeKeys> {
     kept_ = key;
     return true;
   }
+  void Forget() {
+    base::AutoLock held(lock_);
+    if (!locked_) kept_.reset();
+  }
+  // The system gives nothing until Answer().
+  void HoldUp() { answers_.Reset(); }
+  void Answer() { answers_.Signal(); }
   void Keep(std::optional<control::GrantsKey> key) {
     base::AutoLock held(lock_);
     kept_ = key;
@@ -244,9 +262,9 @@ class FakeKeys : public base::RefCountedThreadSafe<FakeKeys> {
     base::AutoLock held(lock_);
     locked_ = locked;
   }
-  void RefuseWrites() {
+  void RefuseWrites(bool refuses = true) {
     base::AutoLock held(lock_);
-    refuses_writes_ = true;
+    refuses_writes_ = refuses;
   }
   int reads() {
     base::AutoLock held(lock_);
@@ -257,11 +275,104 @@ class FakeKeys : public base::RefCountedThreadSafe<FakeKeys> {
   friend class base::RefCountedThreadSafe<FakeKeys>;
   ~FakeKeys() = default;
 
+  base::WaitableEvent answers_{base::WaitableEvent::ResetPolicy::MANUAL, base::WaitableEvent::InitialState::SIGNALED};
   base::Lock lock_;
   std::optional<control::GrantsKey> kept_;
   bool locked_ = false;
   bool refuses_writes_ = false;
   int reads_ = 0;
+};
+
+// This copy of Crescent, as the fake system names it.
+control::ItemOwner Us() { return {"cdhash:aa11", "/Applications/Crescent Test.app"}; }
+
+// What the system reports of an item that this copy made.
+control::ItemAccess OurAccess() {
+  control::ItemAccess access;
+  access.partitions = std::vector<std::string>{Us().partition};
+  access.entries = {{{"ACLAuthorizationEncrypt"}, std::nullopt},
+                    {{"ACLAuthorizationDecrypt", "ACLAuthorizationExportClear"}, std::vector<std::string>{Us().program}},
+                    {{"ACLAuthorizationIntegrity"}, std::nullopt},
+                    {{"ACLAuthorizationChangeACL"}, std::vector<std::string>()}};
+  return access;
+}
+
+// The system's item of one data folder, in memory, under the browser's own rules (ReadGrantsKey, WriteGrantsKey). What it was asked for is counted.
+class SystemItem : public base::RefCountedThreadSafe<SystemItem> {
+ public:
+  struct State {
+    std::optional<std::string> value;
+    control::ItemAccess access;
+    int values = 0;  // how often the value was asked for
+    int adds = 0;
+    int deletes = 0;
+  };
+  State Now() {
+    base::AutoLock held(lock_);
+    return state_;
+  }
+  // What another program left there.
+  void Plant(const std::string& value, control::ItemAccess access) {
+    base::AutoLock held(lock_);
+    state_ = State();
+    state_.value = value;
+    state_.access = std::move(access);
+  }
+
+  class Item : public control::GrantsItem {
+   public:
+    explicit Item(scoped_refptr<SystemItem> of) : of_(std::move(of)) {}
+    Look LookAt() override {
+      base::AutoLock held(of_->lock_);
+      Look look;
+      look.seen = of_->state_.value ? Seen::kItem : Seen::kNothing;
+      if (of_->state_.value) look.access = of_->state_.access;
+      return look;
+    }
+    std::optional<std::string> Value() override {
+      base::AutoLock held(of_->lock_);
+      ++of_->state_.values;
+      return of_->state_.value;
+    }
+    bool Add(std::string_view value) override {
+      base::AutoLock held(of_->lock_);
+      if (of_->state_.value) return false;
+      ++of_->state_.adds;
+      of_->state_.value = std::string(value);
+      of_->state_.access = OurAccess();
+      return true;
+    }
+    bool Change(std::string_view value) override {
+      base::AutoLock held(of_->lock_);
+      if (!of_->state_.value) return false;
+      of_->state_.value = std::string(value);
+      return true;
+    }
+    bool Delete() override {
+      base::AutoLock held(of_->lock_);
+      if (!of_->state_.value) return false;
+      ++of_->state_.deletes;
+      of_->state_.value.reset();
+      return true;
+    }
+
+   private:
+    const scoped_refptr<SystemItem> of_;
+  };
+
+  crescent::GrantsKeyStore Store() {
+    return crescent::ItemGrantsKeys(
+        base::BindRepeating([](scoped_refptr<SystemItem> of) -> std::unique_ptr<control::GrantsItem> { return std::make_unique<Item>(std::move(of)); },
+                            base::WrapRefCounted(this)),
+        base::BindRepeating(&Us));
+  }
+
+ private:
+  friend class base::RefCountedThreadSafe<SystemItem>;
+  ~SystemItem() = default;
+
+  base::Lock lock_;
+  State state_;
 };
 
 // One data folder, run folder, config folder and switch, as one browser would have them.
@@ -307,9 +418,14 @@ struct World {
     options.local_state = &prefs;
     options.host = std::make_unique<FakeHost>(&host);
     // With no store the file is plain, as on Linux.
-    if (!plain_grants) {
+    if (item) {
+      options.grants_keys = item->Store();
+    } else if (memory_only) {
+      options.grants_keys.memory_only = true;
+    } else if (!plain_grants) {
       options.grants_keys.read = base::BindRepeating(&FakeKeys::Read, keys);
       options.grants_keys.write = base::BindRepeating(&FakeKeys::Write, keys);
+      options.grants_keys.forget = base::BindRepeating(&FakeKeys::Forget, keys);
     }
     options.prompt_hold = hold;
     options.config = config_service->AsWeakPtr();
@@ -361,6 +477,8 @@ struct World {
   const scoped_refptr<FakeKeys> keys = base::MakeRefCounted<FakeKeys>();
   base::TimeDelta hold = base::Seconds(30);
   bool plain_grants = false;
+  bool memory_only = false;
+  scoped_refptr<SystemItem> item;  // the grants' store is then the browser's rules over this item
   std::unique_ptr<crescent::ConfigService> config_service;
   std::unique_ptr<crescent::ControlService> service;
 };
@@ -1176,14 +1294,15 @@ void CommandsRun() {
   const std::shared_ptr<Asking> asked = AskAndWait(world);
   if (!world.host.prompt) return;
   Check(world.host.prompt->profile_dir == "Default" && world.host.prompt->choices.size() == 4 &&
-            world.host.prompt->choices[0] == control::PromptChoice::kNotNow,
+            world.host.prompt->choices.front() == control::PromptChoice::kAlways && world.host.prompt->choices.back() == control::PromptChoice::kNotNow,
         "the prompt's window and buttons");
   std::string words = world.host.prompt->text.title;
   for (const std::string& line : world.host.prompt->text.lines) words += "\n" + line;
   Check(Has(words, "commands that ask first") && Has(words, "window.close") && Has(words, "crescent ") &&
             Has(words, base::NumberToString(getpid())) && !Has(words, "r-cause-of-the-client"),
         "what it says, and never the client's cause: " + words);
-  Check(Has(words, "Started from: ") && !Has(words, "Started from: unknown"), "what started the caller: " + words);
+  // The whole path of its file, or a name marked as the program's own.
+  Check(Has(words, "Started from: /") || Has(words, "Started from: a program known only by the name"), "what started the caller: " + words);
   Check(Has(words, "Profile: Personal") && Has(words, "(window 7)") && world.host.prompt->window == "7",
         "which Profile and window, and it is asked there: " + words);
   Check(Until([&] { return asked->held->load(); }) && !asked->result && world.host.ran.empty(), "the tool is told, and nothing ran yet");
@@ -1192,7 +1311,8 @@ void CommandsRun() {
   Check(world.host.ran.empty(), "and nothing ran");
   Check(Has(Read(world.LogFile()), "\"command\":\"window.close\"") && Has(Read(world.LogFile()), "\"verdict\":\"asked\",\"code\":\"denied\""),
         "the log says what was asked and how it ended");
-  Check(Has(Read(world.LogFile()), "\"from_pid\":"), "and what started the caller: " + Read(world.LogFile()));
+  Check(Has(Read(world.LogFile()), "\"from\":\"/") || Has(Read(world.LogFile()), "\"from\":\"a program known only"),
+        "and what started the caller: " + Read(world.LogFile()));
 
   // For ten minutes the same grant is not asked for again.
   const cli::CallResult again = Call(world, "commands.run", RunArgs("window.close"));
@@ -1504,7 +1624,7 @@ void TheGrantsFile() {
   nothing_held("a table that holds a site");
   Plant(world.GrantsFile(), SealedFile(KeyOf('k', 2), world.data, table));
   world.Restart();
-  nothing_held("an older copy", "older copy");
+  nothing_held("an older copy", "earlier copy");
   world.keys->Keep(std::nullopt);
   Plant(world.GrantsFile(), SealedFile(KeyOf('p', 0), world.data, table));
   world.Restart();
@@ -1528,25 +1648,27 @@ void TheGrantsFile() {
   nothing_held("a pipe");
   base::DeleteFile(world.GrantsFile());
 
-  // A file newer than the number, as a write that stopped half way leaves it, is read, and the number catches up.
+  // The system has each number before the file does, so a file numbered beyond it is none of Crescent's.
   Plant(world.GrantsFile(), SealedFile(KeyOf('k', 7), world.data, table));
   world.Restart();
-  granted("a newer file");
-  Check(Until([&] { return world.keys->generation() == 7; }), "the number catches up");
+  nothing_held("a file numbered beyond the system's");
 
   // A copy taken before the person removed a grant does not bring it back.
+  Plant(world.GrantsFile(), good);
+  world.Restart();
+  granted("the file of this key again");
   const std::string before_removal = Read(world.GrantsFile());
   Check(world.service->grants().Remove(Person(), "script:cli", "commands.all", ""), "removed");
-  Check(Until([&] { return world.keys->generation() == 8; }), "the removal is written and numbered");
+  Check(Until([&] { return world.keys->generation() == 4 && Read(world.GrantsFile()) != before_removal; }), "the removal is numbered and written");
   Plant(world.GrantsFile(), before_removal);
   world.Restart();
-  nothing_held("the copy from before the removal", "older copy");
+  nothing_held("the copy from before the removal", "earlier copy");
 
   // Asked again, and "Always allow" writes a new file that reads.
   const std::shared_ptr<Asking> asked = AskAndWait(world);
   world.host.Press(control::PromptChoice::kAlways);
   Check(asked->Outcome().empty(), "allowed");
-  Check(Until([&] { return world.service->grants().FileNote().empty() && world.keys->generation() == 9; }), "the new file is written");
+  Check(Until([&] { return world.service->grants().FileNote().empty() && world.keys->generation() == 5; }), "the new file is written");
   world.Restart();
   granted("the new file");
 
@@ -1572,7 +1694,7 @@ void TheGrantsFile() {
   Check(world.service->grants().AllowRefused(Person(), "script:cli", "tabs.close", ""), "the person allows another");
   Check(Until([&] { return world.service->grants().FileNote().empty() && world.service->grants().gate().stored().grants().size() == 2; }),
         "both are held: " + world.service->grants().FileNote());
-  Check(Until([&] { return world.keys->generation() == 10; }), "and written");
+  Check(Until([&] { return world.keys->generation() == 6; }), "and written");
 
   // A system that will not keep a new key: nothing is sealed with one it does not have.
   World refusing;
@@ -1582,6 +1704,37 @@ void TheGrantsFile() {
   refusing.host.Press(control::PromptChoice::kAlways);
   Check(unsaved->Outcome().empty(), "allowed for this launch");
   Check(Until([&] { return Has(refusing.service->grants().FileNote(), "could not be saved"); }) && !Exists(refusing.GrantsFile()), "said, and no file");
+
+  // The number cannot be kept: the file that the system's number still fits goes, so that what was removed cannot come back.
+  for (const bool keychain_locked : {false, true}) {
+    const std::string what = keychain_locked ? "locked at a write" : "a number that is not kept";
+    World failing;
+    Check(failing.Listen(), "listening");
+    failing.keys->Keep(ours);
+    Plant(failing.GrantsFile(), SealedFile(ours, failing.data, table));
+    failing.Restart();
+    const std::string before = Read(failing.GrantsFile());
+    Check(failing.service->grants().gate().Granted().size() == 1, what + ": read");
+    if (keychain_locked) {
+      failing.keys->SetLocked(true);
+    } else {
+      failing.keys->RefuseWrites();
+    }
+    Check(failing.service->grants().Remove(Person(), "script:cli", "commands.all", ""), what + ": removed");
+    Check(Until([&] { return !Exists(failing.GrantsFile()) && Has(failing.service->grants().FileNote(), "could not be saved"); }),
+          what + ": the file is gone and Settings says so: " + failing.service->grants().FileNote());
+    failing.keys->SetLocked(false);
+    failing.keys->RefuseWrites(false);
+    // The copy a program kept opens only if the system's key is still there.
+    Plant(failing.GrantsFile(), before);
+    failing.Restart();
+    if (keychain_locked) {
+      // A locked keychain keeps its item, so only the file could be dropped.
+      Check(failing.keys->kept().has_value(), what + ": the item stays");
+    } else {
+      Check(!failing.keys->kept() && failing.service->grants().gate().Granted().empty(), what + ": the key is gone, and an old copy opens nowhere");
+    }
+  }
 
   // Linux, where the system keeps no key: plain, 0600, and Settings says that a program could edit it.
   World plain;
@@ -1593,6 +1746,122 @@ void TheGrantsFile() {
   Check(Until([&] { return Has(Read(plain.GrantsFile()), "commands.all"); }) && ModeOf(plain.GrantsFile()) == 0600, "a plain file, 0600");
   plain.Restart();
   Check(plain.service->grants().gate().Granted().size() == 1 && Has(plain.service->grants().FileNote(), "any program you run could edit it"), "read, and said");
+}
+
+// The system's item is looked at before its value is asked for, and only this copy's own is read.
+void TheSystemItem() {
+  const std::string table = R"({"v":1,"grants":[{"actor":"script:cli","cap":"commands.all","since":""}]})";
+  const control::GrantsKey theirs = KeyOf('p', 3);
+  // What another program can leave under the name Crescent looks for.
+  control::ItemAccess replaced = OurAccess();  // its value replaced: Crescent's access list, the other program's partition
+  replaced.partitions = std::vector<std::string>{"cdhash:bb22"};
+  control::ItemAccess planted = OurAccess();  // its own item, readable by every program
+  planted.partitions = std::vector<std::string>{"apple-tool:"};
+  planted.entries[1].programs.reset();
+  control::ItemAccess open_to_all = OurAccess();
+  open_to_all.entries[1].programs.reset();
+  control::ItemAccess two_programs = OurAccess();
+  two_programs.entries[1].programs->push_back("/usr/bin/security");
+  control::ItemAccess two_partitions = OurAccess();
+  two_partitions.partitions->push_back("apple:");
+  control::ItemAccess no_partition = OurAccess();
+  no_partition.partitions.reset();
+
+  World world;
+  world.item = base::MakeRefCounted<SystemItem>();
+  Check(world.Listen(), "listening");
+  Check(Until([&] { return world.service->grants().loaded(); }), "loaded");
+  for (const auto& [what, access] : std::initializer_list<std::pair<const char*, control::ItemAccess>>{{"a replaced value", replaced},
+                                                                                                     {"a planted item", planted},
+                                                                                                     {"an item every program reads", open_to_all},
+                                                                                                     {"a second trusted program", two_programs},
+                                                                                                     {"a second partition", two_partitions},
+                                                                                                     {"no partition list", no_partition}}) {
+    world.item->Plant(control::SerializeGrantsKey(theirs), access);
+    Plant(world.GrantsFile(), SealedFile(theirs, world.data, table));
+    world.Restart();
+    Check(world.service->grants().gate().Granted().empty(), std::string(what) + ": nothing is granted");
+    Check(Has(world.service->grants().FileNote(), "not one this Crescent made"), std::string(what) + ": Settings is told: " + world.service->grants().FileNote());
+    Check(world.item->Now().values == 0 && world.item->Now().deletes == 0, std::string(what) + ": its value was not asked for, and it stays for now");
+  }
+
+  // The next change the person makes drops it and keeps a new key in an item of this copy's.
+  const std::shared_ptr<Asking> asked = AskAndWait(world);
+  world.host.Press(control::PromptChoice::kAlways);
+  Check(asked->Outcome().empty(), "allowed");
+  Check(Until([&] { return world.service->grants().FileNote().empty() && Exists(world.GrantsFile()) && world.item->Now().adds == 1; }), "written anew");
+  const SystemItem::State made = world.item->Now();
+  const std::optional<control::GrantsKey> key = control::ParseGrantsKey(made.value.value_or(std::string()));
+  Check(made.deletes == 1 && key && key->key != theirs.key, "their item is gone, and the key is a new one");
+  world.Restart();
+  Check(world.service->grants().gate().Granted().size() == 1 && world.service->grants().FileNote().empty(), "and it reads: " + world.service->grants().FileNote());
+
+  // Replaced while the browser runs: the next write finds it, and takes another new key.
+  const std::optional<std::string> ours_before = world.item->Now().value;
+  world.item->Plant(control::SerializeGrantsKey(theirs), replaced);
+  Check(world.service->grants().Remove(Person(), "script:cli", "commands.all", ""), "removed");
+  Check(Until([&] { return world.item->Now().adds == 1; }), "their item is replaced again");
+  const SystemItem::State again = world.item->Now();
+  const std::optional<control::GrantsKey> next = control::ParseGrantsKey(again.value.value_or(std::string()));
+  Check(again.deletes == 1 && again.values == 0 && next && next->key != theirs.key && again.value != ours_before, "with a new key, and theirs was never read");
+}
+
+// With --use-mock-keychain there is no key that a program could not know, so nothing is kept on disk.
+void MemoryOnly() {
+  const std::string table = R"({"v":1,"grants":[{"actor":"script:cli","cap":"commands.all","since":""}]})";
+  World world;
+  world.memory_only = true;
+  Check(world.Listen(), "listening");
+  Plant(world.GrantsFile(), table);
+  world.Restart();
+  Check(world.service->grants().gate().Granted().empty() && Has(world.service->grants().FileNote(), "--use-mock-keychain"),
+        "no file is read, and Settings says why: " + world.service->grants().FileNote());
+  const std::shared_ptr<Asking> asked = AskAndWait(world);
+  world.host.Press(control::PromptChoice::kAlways);
+  Check(asked->Outcome().empty(), "allowed");
+  Check(!Call(world, "commands.run", RunArgs("window.close")).error && world.host.shown == 1, "for this launch");
+  Settle();
+  Check(Read(world.GrantsFile()) == table, "and no file is written");
+  world.Restart();
+  Check(world.service->grants().gate().Granted().empty(), "gone at quit");
+
+#if BUILDFLAG(IS_MAC)
+  // The browser's own choice of store under the switch: no call reaches the Keychain.
+  base::CommandLine::ForCurrentProcess()->AppendSwitch("use-mock-keychain");
+  const crescent::GrantsKeyStore store = crescent::KeychainGrantsKeys(world.data.value());
+  Check(store.memory_only && !store, "nothing of the Keychain under the mock keychain");
+  base::CommandLine::ForCurrentProcess()->RemoveSwitch("use-mock-keychain");
+#endif
+}
+
+// A request that waits for the key is kept no longer than one that waits for the person.
+void KeyHeldUp() {
+  const std::string table = R"({"v":1,"grants":[{"actor":"script:cli","cap":"commands.all","since":""}]})";
+  World world;
+  world.hold = base::Milliseconds(300);
+  Check(world.Listen(), "listening");
+  Check(Until([&] { return world.service->grants().loaded(); }), "loaded");
+  const control::GrantsKey ours = KeyOf('k', 1);
+  world.keys->Keep(ours);
+  Plant(world.GrantsFile(), SealedFile(ours, world.data, table));
+  world.keys->HoldUp();
+  world.service.reset();
+  Settle();
+  Check(world.Listen() && !world.service->grants().loaded(), "started, and the system has not answered");
+
+  Check(!Call(world, "commands.run", RunArgs("tab.new")).error, "what needs no grant runs");
+  const std::shared_ptr<Asking> waits = Ask(world, "window.close");
+  Check(waits->Outcome() == "grant_required" && waits->Prompt() == "timed_out" && Has(waits->result->error->message, "could not read in time"),
+        "timed out: " + waits->Prompt());
+  Raw quick(world.SocketFile());
+  Check(!quick.Greet(world.Token()).empty() && quick.Write(RunLine("w", "window.close", /*wait=*/false)), "one that will not wait");
+  const std::optional<control::Reply> answered = quick.Reply();
+  Check(ReplyCode(answered) == "grant_required" && ReplyPrompt(answered) == "timed_out", "is kept no longer: " + ReplyPrompt(answered));
+  Check(world.host.shown == 0 && !world.service->grants().loaded(), "nobody was asked");
+
+  world.keys->Answer();
+  Check(Until([&] { return world.service->grants().loaded(); }), "the system answers");
+  Check(!Call(world, "commands.run", RunArgs("window.close")).error && world.host.shown == 0, "and what is stored is used");
 }
 
 }  // namespace
@@ -1629,6 +1898,9 @@ int main(int argc, char** argv) {
   Lifetimes();
   TheQueue();
   TheGrantsFile();
+  TheSystemItem();
+  MemoryOnly();
+  KeyHeldUp();
 
   io.Stop();
   printf("%d checks, %d failures\n", g_checks, g_failures);

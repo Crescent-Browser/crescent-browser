@@ -12,9 +12,10 @@ namespace {
 
 // Refusals kept for Settings: far more than a person makes, and a bound for sites.
 constexpr size_t kMaxRefusals = 100;
-// A program's own words and its path, as long as the dialog shows them.
+// A program's own words, as long as the dialog shows them.
 constexpr size_t kMaxShownClient = 64;
-constexpr size_t kMaxShownPath = 160;
+// A program's path, as long as macOS lets one be: a shorter limit would let a program hide where it is behind a long path that ends as another's does.
+constexpr size_t kMaxShownPath = 1024;
 
 // The profile is part of a grant only for a site.
 std::string ProfileOf(const Capability& capability, std::string_view profile) { return capability.site.empty() ? std::string() : std::string(profile); }
@@ -63,10 +64,11 @@ Words WordsFor(const Capability& capability) {
 // ---- The prompt ----
 
 std::vector<PromptChoice> PromptChoices(const Capability& capability) {
-  std::vector<PromptChoice> choices = {PromptChoice::kNotNow};
-  if (ScopeOffered(capability, GrantScope::kThisTime)) choices.push_back(PromptChoice::kOnce);
-  if (ScopeOffered(capability, GrantScope::kUntilQuit)) choices.push_back(PromptChoice::kUntilQuit);
+  std::vector<PromptChoice> choices;
   if (ScopeOffered(capability, GrantScope::kAlways)) choices.push_back(PromptChoice::kAlways);
+  if (ScopeOffered(capability, GrantScope::kUntilQuit)) choices.push_back(PromptChoice::kUntilQuit);
+  if (ScopeOffered(capability, GrantScope::kThisTime)) choices.push_back(PromptChoice::kOnce);
+  choices.push_back(PromptChoice::kNotNow);
   return choices;
 }
 
@@ -101,6 +103,20 @@ bool PromptGuard::TakesInput(PromptChoice choice, int64_t at_ms) const {
   return since_ms_ && ChoiceTakesInput(choice, at_ms - *since_ms_);
 }
 
+std::string StarterByName(std::string_view name) {
+  if (name.empty()) return std::string();
+  return "a program known only by the name it gives, \"" + std::string(name.substr(0, kMaxShownClient)) + "\"";
+}
+
+std::string ShownProgram(std::string_view program) {
+  std::string shown = Shown(program);
+  if (shown.size() <= kMaxShownPath) return shown;
+  size_t from = shown.size() - kMaxShownPath;
+  // Not in the middle of a character.
+  while (from < shown.size() && (static_cast<unsigned char>(shown[from]) & 0xc0) == 0x80) ++from;
+  return "..." + shown.substr(from);
+}
+
 PromptText DescribePrompt(const PromptFacts& facts) {
   PromptText text;
   const std::optional<Capability> capability = ParseCapability(facts.capability);
@@ -116,14 +132,11 @@ PromptText DescribePrompt(const PromptFacts& facts) {
   }
   const std::string client = Shown(std::string_view(facts.client).substr(0, kMaxShownClient));
   text.lines.push_back("Asked by: " + (client.empty() ? std::string("a program with no name") : "\"" + client + "\", as it calls itself"));
-  const std::string starter = Shown(std::string_view(facts.starter).substr(0, kMaxShownClient));
+  const std::string starter = ShownProgram(facts.starter);
   text.lines.push_back("Started from: " + (starter.empty() || facts.starter_pid <= 0
                                                ? std::string("unknown")
                                                : starter + " (pid " + std::to_string(facts.starter_pid) + "), as the system reports it"));
-  std::string_view path = facts.exe;
-  const bool cut = path.size() > kMaxShownPath;
-  if (cut) path = path.substr(path.size() - kMaxShownPath);  // the end names the program
-  text.lines.push_back("Program: " + (path.empty() ? std::string("unknown") : (cut ? "..." : "") + Shown(path)));
+  text.lines.push_back("Program: " + (facts.exe.empty() ? std::string("unknown") : ShownProgram(facts.exe)));
   text.lines.push_back("Process ID: " + (facts.pid > 0 ? std::to_string(facts.pid) : std::string("unknown")));
   if (!facts.profile.empty()) {
     const std::string profile = Shown(std::string_view(facts.profile).substr(0, kMaxShownClient));

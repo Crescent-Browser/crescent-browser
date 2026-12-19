@@ -24,7 +24,7 @@ struct LogContext {
   std::string client;  // "crescent 0.2.0", from the hello
   int64_t pid = 0;
   std::string exe;                  // the caller's program: only its file name is kept
-  std::string from;                 // the app or program that started the caller, as the system reports it
+  std::string from;                 // the file of the app or program that started the caller, or StarterByName (grants.h)
   int64_t from_pid = 0;
   std::optional<std::string> chat;  // as the hello gave it, "<chat id>:<secret>": only the id is kept
   std::string profile;              // the Profile's directory

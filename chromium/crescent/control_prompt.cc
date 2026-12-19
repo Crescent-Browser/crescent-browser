@@ -104,6 +104,9 @@ ControlPromptView::~ControlPromptView() {
 
 void ControlPromptView::Watch(views::Widget* widget) { observation_.Observe(widget); }
 
+// On macOS a window-modal dialog is a sheet, a window of its own: IsActive() is that window's key status (NativeWidgetMac::IsActive, which AppKit's
+// windowDidBecomeKey on the sheet sets), so it says that the sheet has the keyboard. IsVisible() is true from before the sheet slides down
+// (NativeWidgetNSWindowBridge::ShowAsModalSheet), so it does not do alone.
 void ControlPromptView::Look() {
   // A sheet behind another, in a minimized window or on another Space is not the one that has the keyboard.
   const views::Widget* const widget = observation_.GetSource();

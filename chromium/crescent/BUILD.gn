@@ -1358,6 +1358,8 @@ if (!is_win) {
       "native/core/control/grants.h",
       "native/core/control/grants_file.cc",
       "native/core/control/grants_file.h",
+      "native/core/control/grants_item.cc",
+      "native/core/control/grants_item.h",
       "native/core/control/protocol.cc",
       "native/core/control/protocol.h",
       "native/core/control/run_dir.cc",

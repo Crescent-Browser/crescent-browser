@@ -37,7 +37,8 @@ struct ControlCall {
   std::string client;               // "crescent 0.2.0", as the hello said
   int64_t pid = 0;                  // the process at the other end; 0 where the system gives none
   std::string exe;                  // its program; empty when that cannot be told
-  // What started it, as the system reports it: the app macOS holds responsible for it, else its parent process. Empty when that cannot be told.
+  // What started it, as the system reports it: the app macOS holds responsible for it, else its parent process. The whole path of its file, or
+  // control::StarterByName when the system gives none. Empty when nothing can be told.
   std::string starter;
   int64_t starter_pid = 0;
   std::optional<std::string> chat;  // as the hello gave it

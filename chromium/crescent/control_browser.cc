@@ -200,7 +200,7 @@ void StartControlService(const base::FilePath& user_data_dir) {
   options.read_version = base::BindRepeating(&ConfigService::AppVersion);
 #if BUILDFLAG(IS_MAC)
   // On Linux there is no store that keeps a secret from another program of the person, so the file is plain there.
-  options.grants_keys = KeychainGrantsKeys(user_data_dir.StripTrailingSeparators().value(), options.bundle_id);
+  options.grants_keys = KeychainGrantsKeys(user_data_dir.StripTrailingSeparators().value());
 #endif
   BrowserControlService() = std::make_unique<ControlService>(std::move(options));
   ControlService::SetOfBrowser(BrowserControlService().get());

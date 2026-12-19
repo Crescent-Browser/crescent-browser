@@ -23,6 +23,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "native/core/control/grants.h"
 #include "native/core/control/run_dir.h"
 
 #if BUILDFLAG(IS_MAC)
@@ -59,8 +60,10 @@ std::string ProgramOf(int64_t pid) {
 #endif
 }
 
+// The app or program that started a caller. `program` is the whole path of its file, as the system knows it, since any program can be given another's name.
+// With no file (another user's process, or one whose file was deleted) it is the name alone, marked as that (control::StarterByName).
 struct Starter {
-  std::string name;
+  std::string program;
   int64_t pid = 0;
 };
 
@@ -80,13 +83,12 @@ int64_t StarterPid(int64_t pid) {
   return info.pbi_ppid;
 }
 
-std::string NameOf(int64_t pid) {
-  const std::string program = ProgramOf(pid);
-  if (!program.empty()) return base::FilePath(program).BaseName().value();
-  // Another user's process, such as `login`, gives no path, and may give a name.
+std::string ProgramOrNameOf(int64_t pid) {
+  std::string program = ProgramOf(pid);
+  if (!program.empty()) return program;
   std::array<char, 2 * MAXCOMLEN + 1> name{};
   const int length = proc_name(static_cast<int>(pid), name.data(), static_cast<uint32_t>(name.size()));
-  return length > 0 ? std::string(base::as_string_view(base::span(name).first(static_cast<size_t>(length)))) : std::string();
+  return length > 0 ? control::StarterByName(base::as_string_view(base::span(name).first(static_cast<size_t>(length)))) : std::string();
 }
 
 Starter StarterOf(int64_t pid) {
@@ -95,7 +97,7 @@ Starter StarterOf(int64_t pid) {
   const int64_t from = StarterPid(pid);
   if (from <= 0) return starter;
   starter.pid = from;
-  starter.name = NameOf(from);
+  starter.program = ProgramOrNameOf(from);
   return starter;
 }
 #else
@@ -109,15 +111,19 @@ std::string ReadProc(int64_t pid, const char* file) {
   return length > 0 ? std::string(base::as_string_view(base::span(bytes).first(static_cast<size_t>(length)))) : std::string();
 }
 
-// The parent process and its `comm`.
+// The parent process: what /proc/<pid>/exe names, else its `comm`.
 Starter StarterOf(int64_t pid) {
   Starter starter;
   if (pid <= 0) return starter;
   const std::optional<int64_t> parent = control::ParentInProcessStat(ReadProc(pid, "stat"));
   if (!parent || *parent <= 0) return starter;
   starter.pid = *parent;
-  starter.name = ReadProc(*parent, "comm");
-  if (starter.name.ends_with('\n')) starter.name.pop_back();
+  starter.program = ProgramOf(*parent);
+  if (starter.program.empty()) {
+    std::string name = ReadProc(*parent, "comm");
+    if (name.ends_with('\n')) name.pop_back();
+    starter.program = control::StarterByName(name);
+  }
   return starter;
 }
 #endif
@@ -140,7 +146,7 @@ ControlConnection::ControlConnection(base::ScopedFD fd, std::string token, Contr
   about_.exe = ProgramOf(about_.pid);
   // Now, while the caller is still there to have a parent.
   Starter starter = StarterOf(about_.pid);
-  about_.starter = std::move(starter.name);
+  about_.starter = std::move(starter.program);
   about_.starter_pid = starter.pid;
 }
 

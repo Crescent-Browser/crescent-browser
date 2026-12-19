@@ -10,11 +10,13 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <array>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <set>
@@ -27,6 +29,7 @@
 #include "native/core/control/command_classes.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/grants_file.h"
+#include "native/core/control/grants_item.h"
 #include "native/core/control/protocol.h"
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
@@ -689,8 +692,8 @@ void Prompts() {
     for (const PromptChoice choice : PromptChoices(capability)) out += std::string(ChoiceLabel(choice)) + ";";
     return out;
   };
-  CheckEq(labels({"tabs.close", ""}), "Not now;Allow once;Allow all scripts until I quit;Always allow;", "the buttons, the default first");
-  CheckEq(labels({"page.act", "https://github.com"}), "Not now;Allow once;Allow all scripts until I quit;", "a site has no Always");
+  CheckEq(labels({"tabs.close", ""}), "Always allow;Allow all scripts until I quit;Allow once;Not now;", "the buttons left to right, the default last");
+  CheckEq(labels({"page.act", "https://github.com"}), "Allow all scripts until I quit;Allow once;Not now;", "a site has no Always");
   Check(ChoiceTakesInput(PromptChoice::kNotNow, 0), "Not now at once");
   for (const PromptChoice allow : {PromptChoice::kOnce, PromptChoice::kUntilQuit, PromptChoice::kAlways}) {
     Check(!ChoiceTakesInput(allow, 0) && !ChoiceTakesInput(allow, kPromptGuardMs - 1) && ChoiceTakesInput(allow, kPromptGuardMs), "an allow waits half a second");
@@ -743,10 +746,15 @@ void Prompts() {
   Check(Has(more, "Profile: Work") && !Has(more, "window (window") && !Has(more, "(window "), "the Profile, and no window when there is one");
   facts.window = "7";
   Check(Has(joined(DescribePrompt(facts)), "Profile: Work. It runs in this window (window 7)."), "and the window when there are several");
-  facts.starter = "a\n\xe2\x80\xae" + std::string(500, 'z');
+  facts.starter = "/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+  Check(Has(joined(DescribePrompt(facts)), "Started from: /Applications/Utilities/Terminal.app/Contents/MacOS/Terminal (pid 4000)"), "the whole path");
+  // A long path that ends as a real program's does still shows where it is.
+  facts.starter = "/private/tmp/x/" + std::string(300, 'z') + "/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal";
+  Check(Has(joined(DescribePrompt(facts)), "Started from: " + facts.starter + " (pid"), "and no cut within what a path can be");
+  facts.starter = "/a\n\xe2\x80\xae" + std::string(500, 'z');
   facts.profile = "w\n\xe2\x80\xae";
   const std::string unclean = joined(DescribePrompt(facts));
-  Check(!Has(unclean, "\xe2\x80\xae") && !Has(unclean, std::string(65, 'z')) && !Has(unclean, "a\nz"), "cleaned and cut as the other words");
+  Check(!Has(unclean, "\xe2\x80\xae") && !Has(unclean, "/a\nz"), "cleaned as the other words");
   facts.chat = "c-12:topsecret";
   const std::string chat = joined(DescribePrompt(facts));
   Check(Has(chat, "Chat it names: c-12") && !Has(chat, "topsecret"), "the chat's id and never its secret");
@@ -757,9 +765,21 @@ void Prompts() {
   Check(!Has(odd, "\xe2\x80\xae") && !Has(odd, "x\nyes") && !Has(odd, "x\n\\x"), "a name cannot reorder or break the words");
   Check(Has(odd, "Program: unknown") && Has(odd, "Process ID: unknown"), "what is not known says so");
   facts.client = std::string(500, 'a');
-  facts.exe = "/" + std::string(500, 'b') + "/name";
+  facts.exe = "/" + std::string(1500, 'b') + "/name";
   const std::string longer = joined(DescribePrompt(facts));
-  Check(!Has(longer, std::string(65, 'a')) && !Has(longer, std::string(161, 'b')) && Has(longer, "/name"), "long words are cut, the program's name kept");
+  Check(!Has(longer, std::string(65, 'a')) && !Has(longer, std::string(1020, 'b')) && Has(longer, "Program: ...bbb") && Has(longer, "/name"),
+        "long words are cut: the client's end, a path's beginning");
+  // Cut between characters, not inside one.
+  const std::string euros = [] {
+    std::string out;
+    for (int i = 0; i < 400; ++i) out += "\xe2\x82\xac";
+    return out;
+  }();
+  const std::string cut = ShownProgram(euros);
+  Check(cut.starts_with("...\xe2\x82\xac") && cut.size() <= 1027 && (cut.size() - 3) % 3 == 0, "a whole character first");
+  CheckEq(ShownProgram("/opt/bin/x"), "/opt/bin/x", "a short path as it is");
+  Check(StarterByName("").empty() && StarterByName("Terminal") == "a program known only by the name it gives, \"Terminal\"", "a name alone says so");
+  Check(!StarterByName(std::string(500, 'n')).starts_with("/") && !Has(StarterByName(std::string(500, 'n')), std::string(65, 'n')), "and is cut");
   Check(Has(joined(DescribePrompt(PromptFacts{.capability = "page.read:https://github.com"})), "on this site, in this Profile"), "a site's last line");
   CheckEq(DescribePrompt(PromptFacts{.capability = "page.read:https://github.com"}).title, "Allow a script to read pages on https://github.com?", "a site's title");
   for (const CapabilityInfo& info : Capabilities()) {
@@ -1685,6 +1705,7 @@ void Dispatch() {
   refusal(GrantRefusal::kShown, "shown", "asking you now");
   refusal(GrantRefusal::kQueued, "queued", "waits behind");
   refusal(GrantRefusal::kTimedOut, "timed_out", "nobody answered");
+  refusal(GrantRefusal::kNotRead, "timed_out", "could not read in time");
   refusal(GrantRefusal::kDenied, "denied", "Not now");
   refusal(GrantRefusal::kResting, "denied", "ten minutes");
   refusal(GrantRefusal::kFull, "blocked", "three more");
@@ -2067,14 +2088,19 @@ void ScriptLog() {
 void StarterInTheLog() {
   g_section = "starter in the log";
   LogContext context;
-  context.from = "/Applications/x\n";
   Request request;
   request.verb = "status";
-  Check(!Has(LogLine(context, request), "\"from"), "a name that is not plain is left out");
-  context.from = "Code Helper (Plugin)";
+  Check(!Has(LogLine(context, request), "\"from"), "nothing told, nothing logged");
+  context.from = "/Applications/Cursor.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)";
   context.from_pid = 12;
   const std::string line = LogLine(context, request);
-  Check(Has(line, "\"from\":\"Code Helper (Plugin)\"") && Has(line, "\"from_pid\":12"), "what started it: " + line);
+  Check(Has(line, "\"from\":\"" + context.from + "\"") && Has(line, "\"from_pid\":12"), "the whole path of what started it: " + line);
+  context.from = "/opt/\n\xe2\x80\xae\xff/tool";
+  const std::string odd = LogLine(context, request);
+  Check(Has(odd, "\"from\":\"/opt/") && Has(odd, "tool\"") && !Has(odd, "\xe2\x80\xae") && !Has(odd, "\n") && !Has(odd, "\xff"),
+        "cleaned, and still a line: " + odd);
+  context.from = StarterByName("sshd");
+  Check(Has(LogLine(context, request), "known only by the name it gives, \\\"sshd\\\""), "a name alone says so there too");
 }
 
 // ---- The sealed grants file ----
@@ -2092,12 +2118,6 @@ void GrantsFiles() {
   std::string other_version = SerializeGrantsKey(key);
   other_version[0] = 2;
   Check(!ParseGrantsKey(other_version), "another version of it");
-
-  Check(ChooseGrantsKeeper(false, "com.crescentbrowser.macos") == GrantsKeeper::kKeychain && ChooseGrantsKeeper(false, "") == GrantsKeeper::kKeychain,
-        "the system keeps the key");
-  Check(ChooseGrantsKeeper(true, "com.crescentbrowser.macos.dev") == GrantsKeeper::kMock && ChooseGrantsKeeper(true, "com.crescentbrowser.macos.qa") == GrantsKeeper::kMock,
-        "a test copy with the mock keychain");
-  Check(ChooseGrantsKeeper(true, "com.crescentbrowser.macos") == GrantsKeeper::kNone, "the release never takes the key that is written in the source");
 
 #ifdef CRESCENT_CONTROL_TEST_CRYPTO
   crescent::sync::providers::OpenSslCrypto provider;
@@ -2142,7 +2162,8 @@ void GrantsFiles() {
   opened = opens(newer, folder, *file);
   Check(opened.state == State::kOld && opened.table.empty() && opened.generation == 5, "an earlier copy that was put back");
   newer.generation = 4;
-  Check(opens(newer, folder, *file).state == State::kRead, "a number above the system's: its own write did not finish");
+  opened = opens(newer, folder, *file);
+  Check(opened.state == State::kBad && opened.table.empty(), "a number above the system's: the system has each number before the file does");
 
   const std::optional<std::string> empty = SealGrantsFile(crypto, key, folder, "");
   Check(empty && opens(key, folder, *empty).state == State::kRead && opens(key, folder, *empty).table.empty(), "an empty table");
@@ -2150,6 +2171,159 @@ void GrantsFiles() {
 #else
   std::printf("the sealed grants file is not tested here: OpenSSL 3 was not found\n");
 #endif
+}
+
+// ---- The system's item ----
+
+ItemOwner Us() { return {"teamid:ABCDE12345", "/Applications/Crescent Test.app"}; }
+
+ItemAccess OurAccess() {
+  ItemAccess access;
+  access.partitions = std::vector<std::string>{Us().partition};
+  access.entries = {{{"ACLAuthorizationEncrypt"}, std::nullopt},
+                    {{"ACLAuthorizationDecrypt", "ACLAuthorizationDerive", "ACLAuthorizationExportClear"}, std::vector<std::string>{Us().program}},
+                    {{"ACLAuthorizationIntegrity"}, std::nullopt},
+                    {{"ACLAuthorizationChangeACL"}, std::vector<std::string>()}};
+  return access;
+}
+
+// What a system that keeps one item would do, with what is done to it written down.
+struct FakeItem : GrantsItem {
+  std::optional<std::string> value;
+  ItemAccess access;
+  std::string done;
+  bool answers = true;
+  bool keeps = true;            // Add, Change and Delete work
+  bool foreign_after_add = false;  // the system made it, and it is not as expected
+  std::optional<ItemAccess> then;  // what the next look after the value shows: another program got in between
+
+  Look LookAt() override {
+    done += "look ";
+    Look look;
+    if (!answers) return look;
+    look.seen = value ? Seen::kItem : Seen::kNothing;
+    if (value) look.access = access;
+    return look;
+  }
+  std::optional<std::string> Value() override {
+    done += "value ";
+    const std::optional<std::string> given = value;
+    if (then) access = *then;
+    return given;
+  }
+  bool Add(std::string_view given) override {
+    done += "add ";
+    if (!keeps || value) return false;
+    value = std::string(given);
+    access = OurAccess();
+    if (foreign_after_add) access.partitions.reset();
+    return true;
+  }
+  bool Change(std::string_view given) override {
+    done += "change ";
+    if (!keeps || !value) return false;
+    value = std::string(given);
+    return true;
+  }
+  bool Delete() override {
+    done += "delete ";
+    if (!keeps || !value) return false;
+    value.reset();
+    return true;
+  }
+};
+
+void SystemItem() {
+  g_section = "system item";
+  const std::array<uint8_t, 4> hash = {0x00, 0x9a, 0xf1, 0x0f};
+  CheckEq(PartitionOf("RKS6P2346W", hash), "teamid:RKS6P2346W", "a signed copy by its team");
+  CheckEq(PartitionOf("", hash), "cdhash:009af10f", "any other by its code hash");
+  CheckEq(PartitionOf("", {}), "", "nothing known");
+
+  Check(IsOwnItem(OurAccess(), Us()), "an item of this copy's");
+  const auto refused = [](const std::string& what, const std::function<void(ItemAccess&)>& change) {
+    ItemAccess access = OurAccess();
+    change(access);
+    Check(!IsOwnItem(access, Us()), what);
+  };
+  refused("another program's partition: its value was replaced", [](ItemAccess& a) { a.partitions = std::vector<std::string>{"cdhash:00"}; });
+  refused("a tool of Apple's made it", [](ItemAccess& a) { a.partitions = std::vector<std::string>{"apple-tool:"}; });
+  refused("a second partition", [](ItemAccess& a) { a.partitions->push_back("apple:"); });
+  refused("an empty partition list", [](ItemAccess& a) { a.partitions->clear(); });
+  refused("no partition list", [](ItemAccess& a) { a.partitions.reset(); });
+  refused("every program may read it", [](ItemAccess& a) { a.entries[1].programs.reset(); });
+  refused("a second program may read it", [](ItemAccess& a) { a.entries[1].programs->push_back("/usr/bin/security"); });
+  refused("another program in its place", [](ItemAccess& a) { a.entries[1].programs = std::vector<std::string>{"/tmp/Crescent Test.app"}; });
+  refused("nobody may read it", [](ItemAccess& a) { a.entries[1].programs->clear(); });
+  refused("no entry to read by", [](ItemAccess& a) { a.entries.erase(a.entries.begin() + 1); });
+  refused("every program may change who may", [](ItemAccess& a) { a.entries[3].programs.reset(); });
+  refused("another program may change who may", [](ItemAccess& a) { a.entries[3].programs->push_back("/tmp/x"); });
+  refused("an entry for everything", [](ItemAccess& a) { a.entries.push_back({{"ACLAuthorizationAny"}, std::nullopt}); });
+  refused("writing and more", [](ItemAccess& a) { a.entries[0].authorizations.push_back("ACLAuthorizationDecrypt"); });
+  refused("an entry that names no authorization", [](ItemAccess& a) { a.entries.push_back({{}, std::nullopt}); });
+  Check(!IsOwnItem(OurAccess(), {"", Us().program}) && !IsOwnItem(OurAccess(), {Us().partition, ""}), "a copy that cannot name itself owns nothing");
+
+  GrantsKey key;
+  key.key.fill('k');
+  key.generation = 9;
+  using State = GrantsKeyRead::State;
+  {
+    FakeItem item;
+    Check(ReadGrantsKey(item, Us()).state == State::kAbsent && item.done == "look ", "none kept");
+    item.done.clear();
+    Check(WriteGrantsKey(item, Us(), key) && item.done == "look add look ", "a new item: " + item.done);
+    item.done.clear();
+    const GrantsKeyRead read = ReadGrantsKey(item, Us());
+    Check(read.state == State::kFound && read.key.key == key.key && read.key.generation == 9, "read back");
+    CheckEq(item.done, "look value look ", "looked at, read, and looked at again");
+    item.done.clear();
+    ++key.generation;
+    Check(WriteGrantsKey(item, Us(), key) && item.done == "look change look ", "its own item is changed where it is: " + item.done);
+    item.value = "not a key";
+    Check(ReadGrantsKey(item, Us()).state == State::kAbsent, "its own item that holds none");
+  }
+  {
+    FakeItem item;
+    item.value = SerializeGrantsKey(key);
+    item.access = OurAccess();
+    item.access.partitions = std::vector<std::string>{"cdhash:00"};
+    Check(ReadGrantsKey(item, Us()).state == State::kForeign, "another program's");
+    CheckEq(item.done, "look ", "and its value is never asked for");
+    item.done.clear();
+    Check(WriteGrantsKey(item, Us(), key) && item.done == "look delete add look ", "deleted and made anew: " + item.done);
+  }
+  {
+    // Replaced between the look and the read.
+    FakeItem item;
+    item.value = SerializeGrantsKey(key);
+    item.access = OurAccess();
+    item.then = OurAccess();
+    item.then->partitions = std::vector<std::string>{"cdhash:00"};
+    Check(ReadGrantsKey(item, Us()).state == State::kForeign && item.done == "look value look ", "what was read is not used: " + item.done);
+  }
+  {
+    FakeItem item;
+    item.answers = false;
+    Check(ReadGrantsKey(item, Us()).state == State::kLocked && !WriteGrantsKey(item, Us(), key), "no answer: nothing read or written");
+    CheckEq(item.done, "look look ", "and nothing else tried");
+  }
+  {
+    FakeItem item;
+    item.value = "theirs";
+    item.access = OurAccess();
+    item.access.partitions.reset();
+    item.keeps = false;
+    Check(!WriteGrantsKey(item, Us(), key) && item.done == "look delete ", "theirs cannot be dropped: nothing is written into it: " + item.done);
+    CheckEq(*item.value, "theirs", "and it holds no key of ours");
+    item.access = OurAccess();
+    item.done.clear();
+    Check(!WriteGrantsKey(item, Us(), key), "a change that does not work is not kept");
+  }
+  {
+    FakeItem item;
+    item.foreign_after_add = true;
+    Check(!WriteGrantsKey(item, Us(), key), "an item the system did not make ours is not one to seal with");
+  }
 }
 
 void PromptWindows() {
@@ -2308,6 +2482,7 @@ int main(int argc, char** argv) {
   ScriptLog();
   RecentLog();
   StarterInTheLog();
+  SystemItem();
   GrantsFiles();
   PromptWindows();
   PrivateReads();

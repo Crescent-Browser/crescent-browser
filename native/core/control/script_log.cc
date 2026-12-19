@@ -7,6 +7,7 @@
 #include "native/core/config/command_registry.h"
 #include "native/core/config/migrations.h"  // Sha256Hex
 #include "native/core/control/capabilities.h"
+#include "native/core/control/grants.h"  // ShownProgram
 #include "native/core/control/verbs.h"
 #include "native/core/fs/fs.h"
 
@@ -53,8 +54,8 @@ std::string LogLine(const LogContext& context, const Request& request) {
   line.Set("pid", context.pid);
   const size_t slash = context.exe.find_last_of("/\\");
   line.Set("exe", Plain(slash == std::string::npos ? context.exe : context.exe.substr(slash + 1), 64, " .-_"));
-  // What started the caller, when the system told: "Code Helper (Plugin)".
-  if (const std::string from = Plain(context.from, 64, " .-_+()"); !from.empty()) {
+  // What started the caller, when the system told: the whole path of its file, since two programs can have one name.
+  if (const std::string from = ShownProgram(context.from); !from.empty()) {
     line.Set("from", from);
     line.Set("from_pid", context.from_pid);
   }
@@ -80,7 +81,7 @@ std::string LogLine(const LogContext& context, const Request& request) {
   line.Set("ms", context.ms);
 
   std::string out;
-  if (!WriteJson(line, &out)) out.clear();  // every string above is ASCII
+  if (!WriteJson(line, &out)) out.clear();  // every string above is ASCII, but `from`, which ShownProgram made UTF-8
   return out;
 }
 
