@@ -1362,8 +1362,8 @@ if (!is_win) {
       "native/core/control/verbs.h",
       "native/core/control/verbs_table.h",
     ]
-    deps = [ ":config_core", ":fs_core" ]  # (capabilities.h takes the command layer's actor types from its header alone)
-    public_deps = [ ":sync_json" ]
+    deps = [ ":config_core" ]  # (capabilities.h takes the command layer's actor types from its header alone)
+    public_deps = [ ":fs_core", ":sync_json" ]  # (run_dir.h names fs::Folder)
     public_configs = [ ":sync_include" ]
   }
 }

@@ -2887,8 +2887,9 @@ class FakeBrowser {
         buffer.append(chunk, static_cast<size_t>(got));
       }
     }
-    void Send(const std::string& line) { SendBytes(line + "\n"); }
-    void SendBytes(const std::string& text) {
+    bool Send(const std::string& line) { return SendBytes(line + "\n"); }
+    // False when the client has gone.
+    bool SendBytes(const std::string& text) {
       size_t sent = 0;
       while (sent < text.size()) {
 #if defined(MSG_NOSIGNAL)
@@ -2896,9 +2897,10 @@ class FakeBrowser {
 #else
         const ssize_t wrote = send(fd, text.data() + sent, text.size() - sent, 0);
 #endif
-        if (wrote <= 0) return;  // the client gave up, as it does at its limits
+        if (wrote <= 0) return false;  // the client gave up, as it does at its limits
         sent += static_cast<size_t>(wrote);
       }
+      return true;
     }
     void WaitForTheClientToLeave() {
       std::string line;
@@ -2926,6 +2928,13 @@ class FakeBrowser {
   FakeBrowser(const FakeBrowser&) = delete;
   FakeBrowser& operator=(const FakeBrowser&) = delete;
 
+  // Waits until `count` connections have been served to their end; false after ten seconds. A client that connects and leaves at once is gone before the
+  // thread may have looked, so a test of what it sent waits for this first.
+  bool Served(int count) const {
+    for (int i = 0; i < 1000 && served_ < count; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return served_ >= count;
+  }
+
   // Ends the thread; then what the clients sent can be read.
   const std::vector<std::string>& Stop() {
     stop_ = true;
@@ -2947,19 +2956,22 @@ class FakeBrowser {
       Connection connection{fd, &seen_, std::string()};
       serve_(connection);  // a connection that only looks whether the socket accepts ends at once
       close(fd);
+      ++served_;
     }
   }
 
   std::function<void(Connection&)> serve_;
   int listener_ = -1;
   std::atomic<bool> stop_{false};
+  std::atomic<int> served_{0};
   std::vector<std::string> seen_;
   std::thread thread_;
 };
 
 const char* const kToken = "dGhlLXRva2VuLW9mLXRoaXMtbGF1bmNo";
+const char* const kConnection = "Y29ubmVjdGlvbi1pZC1vZi10aGlz";
 const char* const kHelloReply =
-    R"({"v":1,"ok":true,"data":{"browser":"0.2.0","protocol":{"min":1,"max":1},"profiles":[{"dir":"Default","name":"Personal","active":true},{"dir":"Profile 1","name":"Work","active":false}]}})";
+    R"({"v":1,"ok":true,"data":{"connection":"Y29ubmVjdGlvbi1pZC1vZi10aGlz","browser":"0.2.0","protocol":{"min":1,"max":1},"profiles":[{"dir":"Default","name":"Personal","active":true},{"dir":"Profile 1","name":"Work","active":false}]}})";
 const char* const kStatusReply = R"({"v":1,"id":"1","ok":true,"data":{"windows":2,"grants":["status"]}})";
 
 // The hello as the browser takes it (the connection is closed for any other token), then the request, then `answers`, one line each.
@@ -3008,7 +3020,7 @@ Launch Launched(const std::string& root, const std::string& data) {
 }
 
 Result RunControl(const std::string& root, const std::vector<std::string>& args, std::map<std::string, std::string> vars = {},
-                  cli::ControlTimeouts timeouts = {10000, 30000}, const std::string& executable = std::string()) {
+                  cli::ControlTimeouts timeouts = {10000, 30000}, const std::string& executable = std::string(), cli::PeerReader peer = {}) {
   cli::Environment env;
   env.os = config::Os::kMac;
   env.vars = std::move(vars);
@@ -3018,6 +3030,7 @@ Result RunControl(const std::string& root, const std::vector<std::string>& args,
   std::ostringstream out, err;
   cli::Context context{env, out, err};
   context.control_timeouts = timeouts;
+  context.control_peer = std::move(peer);
   Result result;
   result.code = cli::Run(args, cli::DefaultCommands(), context);
   result.out = out.str();
@@ -3053,6 +3066,7 @@ void ControlStatus() {
     Result status = RunControl(root.path, json);
     CheckCode(status.code, 0, "status --json: " + status.out + status.err);
     Check(OneLine(status.out) && status.err.empty(), "one line: " + status.out + status.err);
+    CheckNo(status.out + status.err, kConnection, "the connection id is never printed");
     CheckEq(status.out,
             "{\"success\":true,\"data\":{\"pid\":" + std::to_string(launch.pid) + ",\"userDataDir\":\"" + data +
                 "\",\"browser\":\"0.2.0\",\"protocol\":{\"min\":1,\"max\":1},\"profiles\":[{\"dir\":\"Default\",\"name\":\"Personal\",\"active\":true},"
@@ -3078,6 +3092,7 @@ void ControlStatus() {
     CheckHas(text.out, "data folder: " + data, "the folder");
     CheckHas(text.out, "Profile: Personal (Default, active)", "the active Profile");
     CheckHas(text.out, "Profile: Work (Profile 1)", "the other");
+    CheckNo(text.out + text.err, kConnection, "nor as text");
     const std::vector<std::string> seen = browser.Stop();
     Check(seen.size() == 4, "two calls");
     if (seen.size() == 4) {
@@ -3135,9 +3150,20 @@ void ControlStatus() {
     CheckNo(shown.err, "\x1b", "nor as text");
     Check(OneLine(shown.err), "and it stays one line: " + shown.err);
   }
-  Result other_id = answered(R"({"v":1,"id":"9","ok":true,"data":{}})");
-  CheckCode(other_id.code, 1, "the reply to another request");
-  CheckHas(other_id.out, R"("code":"internal")", "is not taken");
+  // A reply that is not to this request is not taken, whether it says yes or no.
+  for (const char* answer : {R"({"v":1,"id":"9","ok":true,"data":{}})", R"({"v":1,"ok":true,"data":{}})",
+                             R"({"v":1,"id":"9","ok":false,"error":{"code":"grant_required","message":"Theirs.","grant":"tabs.read"}})",
+                             R"({"v":1,"ok":false,"error":{"code":"not_running","message":"Theirs."}})"}) {
+    Result other_id = answered(answer);
+    CheckCode(other_id.code, 1, std::string("the reply to another request: ") + answer);
+    CheckHas(other_id.out, R"("code":"internal")", "is not taken");
+    CheckNo(other_id.out, "Theirs.", "nor its words");
+  }
+  // Nested deeper than the JSON reader goes.
+  Result deep = answered(R"({"v":1,"id":"1","ok":true,"data":)" + std::string(100000, '[') + std::string(100000, ']') + "}");
+  CheckCode(deep.code, 1, "a reply nested too deep");
+  CheckHas(deep.out, R"("code":"internal")", "is not read");
+  CheckHas(deep.out, "nesting too deep", "and says so");
   CheckCode(answered("this is not JSON").code, 1, "not a reply");
 
   Result over = answered("{\"v\":1,\"id\":\"1\",\"ok\":true,\"data\":\"" + std::string(control::kMaxReplyLine, 'a') + "\"}");
@@ -3191,8 +3217,76 @@ void ControlStatus() {
       connection.Read(&line);
     });
     Result closed = RunControl(root.path, json);
-    CheckCode(closed.code, 3, "closed before the reply");
-    CheckHas(closed.out, R"("code":"connect_failed")", "connect_failed, not bad_token");
+    CheckCode(closed.code, 1, "closed after the request, before the reply");
+    CheckHas(closed.out, R"("code":"connection_lost")", "connection_lost, not a code that says no browser was reached");
+    CheckHas(closed.out, "may have acted", "says so");
+  }
+  // Closed before the request was taken whole: nothing can have been done, so it may be run again. The request is larger than a socket holds.
+  {
+    FakeBrowser browser(launch.socket, [](FakeBrowser::Connection& connection) {
+      std::string line;
+      if (!connection.Read(&line)) return;
+      connection.Send(kHelloReply);
+    });
+    Result closed = RunControl(root.path, {"status", "--json", "--user-data-dir", data, "--profile", std::string(900000, 'a')});
+    CheckCode(closed.code, 3, "closed before the request was taken");
+    CheckHas(closed.out, R"("code":"connect_failed")", "connect_failed");
+  }
+  // Progress lines without end: the deadline still holds. The browser answers after five seconds, which a client that waits past its deadline would take.
+  {
+    FakeBrowser browser(launch.socket, [](FakeBrowser::Connection& connection) {
+      std::string line;
+      if (!connection.Read(&line)) return;
+      connection.Send(kHelloReply);
+      if (!connection.Read(&line)) return;
+      std::string events;
+      for (int i = 0; i < 1000; ++i) events += R"({"v":1,"id":"1","event":"prompt_shown","data":{}})" "\n";
+      const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      while (std::chrono::steady_clock::now() < until) {
+        if (!connection.SendBytes(events)) return;
+      }
+      connection.Send(kStatusReply);
+    });
+    Result flooded = RunControl(root.path, json, {}, {10000, 300});
+    CheckCode(flooded.code, 1, "progress until the deadline: " + flooded.out);
+    CheckHas(flooded.out, R"("code":"timeout")", "gives up at the deadline");
+  }
+
+  // Whoever is not the person's own browser on the socket is told nothing.
+  {
+    const auto told = [](bool known, unsigned long uid, long pid) {
+      return cli::PeerReader([known, uid, pid](int, unsigned long* out_uid, long* out_pid) {
+        *out_uid = uid;
+        *out_pid = pid;
+        return known;
+      });
+    };
+    const unsigned long me = geteuid();
+    for (const cli::PeerReader& peer : {told(true, me + 1, 0), told(true, me, launch.pid + 1), told(false, me, launch.pid)}) {
+      FakeBrowser browser(launch.socket, Answering({kStatusReply}));
+      Result stranger = RunControl(root.path, json, {}, {10000, 30000}, std::string(), peer);
+      CheckCode(stranger.code, 3, "not the person's browser: " + stranger.out);
+      CheckHas(stranger.out, R"("code":"connect_failed")", "connect_failed");
+      CheckNo(stranger.out + stranger.err, kToken, "the token is not printed");
+      Check(browser.Served(1), "it was connected to");
+      Check(browser.Stop().empty(), "and nothing was sent");
+    }
+    FakeBrowser browser(launch.socket, Answering({kStatusReply}));
+    CheckCode(RunControl(root.path, {"status"}, {{"CRESCENT_USER_DATA_DIR", data}}, {10000, 30000}, std::string(), told(true, me, launch.pid)).code, 0, "the person's own");
+  }
+  // An endpoint that names a socket elsewhere is not connected to.
+  {
+    const std::string other = root.path + "/elsewhere";
+    PrivateFolder(other);
+    Launch moved = launch;
+    moved.socket = other + "/" + std::to_string(launch.pid) + ".sock";
+    FakeBrowser browser(moved.socket, Answering({kStatusReply}));
+    Private(data + "/Crescent Control/endpoint.json", EndpointText(moved));
+    Result away = RunControl(root.path, json);
+    CheckCode(away.code, 3, "a socket outside the run folder");
+    CheckHas(away.out, R"("code":"connect_failed")", "is refused");
+    Check(browser.Stop().empty(), "and nothing was sent");
+    Private(data + "/Crescent Control/endpoint.json", EndpointText(launch));
   }
 
   // Versions.
@@ -3200,9 +3294,9 @@ void ControlStatus() {
   CheckCode(newer.code, 5, "a hello answered in another major version");
   CheckHas(newer.out, R"("code":"version_mismatch")", "version_mismatch");
   CheckHas(newer.out, "use the crescent inside the app that is running", "says which tool to use");
-  Result says_newer = answered(kStatusReply, R"({"v":1,"ok":true,"data":{"browser":"9","protocol":{"min":2,"max":3},"profiles":[]}})");
+  Result says_newer = answered(kStatusReply, R"({"v":1,"ok":true,"data":{"connection":"c","browser":"9","protocol":{"min":2,"max":3},"profiles":[]}})");
   CheckCode(says_newer.code, 5, "a browser that says it speaks only newer versions");
-  Result higher = answered(kStatusReply, R"({"v":1,"ok":true,"data":{"browser":"9","protocol":{"min":1,"max":7},"profiles":[]}})");
+  Result higher = answered(kStatusReply, R"({"v":1,"ok":true,"data":{"connection":"c","browser":"9","protocol":{"min":1,"max":7},"profiles":[]}})");
   CheckCode(higher.code, 0, "a browser that speaks more: " + higher.out);
   {
     Private(data + "/Crescent Control/endpoint.json", EndpointText(launch, kToken, {2, 3}));
@@ -3274,7 +3368,11 @@ void ControlInstances() {
   int status = 0;
   waitpid(child, &status, 0);
   Private(launch.run + "/" + std::to_string(child) + ".json", control::SerializeInstance({child, root.path + "/dead-data", "", "dev"}));
-  FakeBrowser browser(launch.socket, [](FakeBrowser::Connection&) {});
+  // Everything a connection sends, whole lines or not, is kept in what Stop() gives.
+  FakeBrowser browser(launch.socket, [](FakeBrowser::Connection& connection) {
+    connection.WaitForTheClientToLeave();
+    if (!connection.buffer.empty()) connection.seen->push_back(connection.buffer);
+  });
   FakeBrowser stale(launch.run + "/" + std::to_string(child) + ".sock", [](FakeBrowser::Connection&) {});
 
   Result listed = RunControl(root.path, json);
@@ -3301,6 +3399,9 @@ void ControlInstances() {
   CheckCode(open_folder.code, 3, "a run folder others can use");
   CheckHas(open_folder.out, R"("code":"connect_failed")", "is not listed");
   chmod(launch.run.c_str(), 0700);
+  // Each `instances` and each `status` that found nothing looked whether the socket accepts, and said nothing to it.
+  Check(browser.Served(4), "the socket was probed");
+  Check(browser.Stop().empty(), "and nothing was sent to it");
 }
 
 // The data folder of the app the tool is in, which is how a copy of the app finds its own browser.
@@ -3316,7 +3417,8 @@ void ControlBundle() {
            body + "</plist>\n";
   };
   const std::string named = plist("<dict><key>CFBundleIdentifier</key><string>a.b</string><key>CrProductDirName</key><string>Crescent Dev</string></dict>");
-  CheckEq(cli::ProductDirName(named), "Crescent Dev", "an XML property list");
+  CheckEq(cli::ReadBundleNames(named).product_dir, "Crescent Dev", "an XML property list");
+  CheckEq(cli::ReadBundleNames(named).bundle_id, "a.b", "and the identifier");
   const CFDataRef xml = CFDataCreate(kCFAllocatorDefault, reinterpret_cast<const UInt8*>(named.data()), static_cast<CFIndex>(named.size()));
   const CFPropertyListRef parsed = CFPropertyListCreateWithData(kCFAllocatorDefault, xml, kCFPropertyListImmutable, nullptr, nullptr);
   const CFDataRef binary = parsed ? CFPropertyListCreateData(kCFAllocatorDefault, parsed, kCFPropertyListBinaryFormat_v1_0, 0, nullptr) : nullptr;
@@ -3324,17 +3426,17 @@ void ControlBundle() {
   if (binary) {
     const std::string bytes(reinterpret_cast<const char*>(CFDataGetBytePtr(binary)), static_cast<size_t>(CFDataGetLength(binary)));
     Check(bytes.starts_with("bplist00"), "it is binary");
-    CheckEq(cli::ProductDirName(bytes), "Crescent Dev", "a binary property list");
+    CheckEq(cli::ReadBundleNames(bytes).product_dir, "Crescent Dev", "a binary property list");
     CFRelease(binary);
   }
   if (parsed) CFRelease(parsed);
   CFRelease(xml);
   for (const std::string& body : {std::string("<dict></dict>"), std::string("<dict><key>CrProductDirName</key><integer>1</integer></dict>"),
                                   std::string("<array><string>CrProductDirName</string></array>")}) {
-    CheckEq(cli::ProductDirName(plist(body)), "", "no name in " + body);
+    CheckEq(cli::ReadBundleNames(plist(body)).product_dir, "", "no name in " + body);
   }
-  CheckEq(cli::ProductDirName("not a property list {"), "", "not a property list");
-  CheckEq(cli::ProductDirName(""), "", "nothing");
+  CheckEq(cli::ReadBundleNames("not a property list {").product_dir, "", "not a property list");
+  CheckEq(cli::ReadBundleNames("").product_dir, "", "nothing");
 
   ShortFolder root;
   const std::string tool = root.path + "/Copy.app/Contents/MacOS/crescent";
@@ -3351,6 +3453,20 @@ void ControlBundle() {
   CheckCode(RunControl(root.path, {"status"}, {}, {10000, 30000}, root.path + "/crescent-link").code, 0, "through a link");
   Write(root.path + "/Copy.app/Contents/Info.plist", plist("<dict><key>CrProductDirName</key><string>../../elsewhere</string></dict>"));
   CheckCode(RunControl(root.path, {"status"}, {}, {10000, 30000}, tool).code, 3, "a name that is not a folder name is not used");
+
+  // The release's folder name under another identifier: a browser there is not reached.
+  const auto release = [&plist](const std::string& id) {
+    return plist("<dict><key>CFBundleIdentifier</key><string>" + id + "</string><key>CrProductDirName</key><string>Crescent</string></dict>");
+  };
+  const Launch released = Launched(root.path, root.path + "/home/Library/Application Support/Crescent");
+  FakeBrowser theirs(released.socket, Answering({kStatusReply}));
+  Write(root.path + "/Copy.app/Contents/Info.plist", release("com.crescentbrowser.macos.dev"));
+  Result wrong = RunControl(root.path, {"status", "--json"}, {}, {10000, 30000}, tool);
+  CheckCode(wrong.code, 3, "not a release: " + wrong.out);
+  CheckHas(wrong.out, R"("code":"not_running")", "not_running");
+  CheckHas(wrong.out, "not a Crescent release", "says why");
+  Write(root.path + "/Copy.app/Contents/Info.plist", release("com.crescentbrowser.macos"));
+  CheckCode(RunControl(root.path, {"status"}, {}, {10000, 30000}, tool).code, 0, "the release");
 #endif
 }
 

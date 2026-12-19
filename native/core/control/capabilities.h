@@ -60,7 +60,9 @@ std::span<const std::string_view> UnsupportedPageWords();
 
 // How long an Allow lasts.
 enum class GrantScope {
-  kThisTime,   // one run of a script (its cause), or one chat
+  // One connection (the id the browser gave it in the hello, protocol.h), which is one run of the tool; or one chat, the one whose secret the hello proved.
+  // Never a request's `cause`: the client chooses that and the script log shows it, so another script could copy it.
+  kThisTime,
   kUntilQuit,  // until this launch of the browser ends
   kAlways,     // stored in the table
 };
@@ -70,14 +72,15 @@ bool ScopeOffered(const Capability& capability, GrantScope scope);
 struct Grant {
   std::string actor;    // "script:cli", "script:chat", "script:applescript"
   std::string cap;      // as ParseCapability reads it
-  std::string profile;  // a Profile's id: needed for a per-site capability
+  std::string profile;  // a Profile's id: part of the format for per-site grants, none of which is stored (ScopeOffered)
   std::string since;    // ISO 8601, for the person to read
 };
 
 // Only the person edits the table: a script, an agent, an import and sync are refused.
 bool MayEditGrants(const command::Actor& by);
 
-// The stored table: {"v":1,"grants":[{"actor","cap","profile"?,"since"}]}. It holds the "always" grants; "this time" and "until I quit" are never written.
+// The stored table: {"v":1,"grants":[{"actor","cap","profile"?,"since"}]}. It holds the "always" grants alone: "this time" and "until I quit" are never written,
+// and a capability that cannot be allowed "always" (a site's) is refused when the table is read as when it is added to.
 class GrantTable {
  public:
   // nullopt when anything in it is not as above: a table that cannot be read whole is treated as empty by the caller, not read in part.

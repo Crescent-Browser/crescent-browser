@@ -73,6 +73,8 @@ std::vector<std::string_view> VerbOps(const Verb& verb) {
   return ops;
 }
 
+std::string_view CapabilityToCloseSessionTab(bool opened_by_session) { return opened_by_session ? "open" : "tabs.close"; }
+
 std::optional<Error> CheckArgs(std::string_view name, const Json& args) {
   const Verb* verb = FindVerb(name);
   if (!verb) return MakeError(ErrorCode::kUnknownVerb, "Crescent has no verb \"" + std::string(name) + "\".");

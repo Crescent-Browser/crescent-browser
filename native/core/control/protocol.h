@@ -42,7 +42,7 @@ std::optional<int> NegotiateVersion(VersionRange client, VersionRange server);
 
 // The codes of section 2.5. A code is its name on the wire; a newer browser may send one that is not here, which a client passes through (exit 1).
 enum class ErrorCode {
-  kNotRunning, kConnectFailed, kBadToken, kVersionMismatch,                                                 // channel
+  kNotRunning, kConnectFailed, kBadToken, kConnectionLost, kVersionMismatch,                                // channel
   kBadRequest, kUnknownVerb, kBadArgs, kTooLarge,                                                           // shape
   kGrantRequired, kNeverAllowed,                                                                            // permission
   kProfileNotOpen, kNoWindow, kPrivateWindow,                                                               // target
@@ -56,7 +56,9 @@ std::string_view ErrorCodeName(ErrorCode code);
 std::optional<ErrorCode> ParseErrorCode(std::string_view name);
 std::span<const ErrorCode> AllErrorCodes();
 
-// The exit codes of the tool: 0 done, 1 the verb failed, 2 wrong usage, 3 no browser reached, 4 refused (grant missing or denied), 5 version mismatch.
+// The exit codes of the tool: 0 done, 1 the verb failed, 2 wrong usage, 3 no browser reached, 4 refused (grant missing or denied, or a thing no script may
+// do), 5 version mismatch. 3 means the request never reached a browser, so a script may run it again; connection_lost (1) is a browser that got the request
+// and may have acted.
 inline constexpr int kExitDone = 0;
 inline constexpr int kExitFailed = 1;
 inline constexpr int kExitWrongUsage = 2;
@@ -122,6 +124,9 @@ struct Profile {
   bool active = false;
 };
 struct HelloData {
+  // An id the browser makes for this connection and keeps in its own record of the socket: what an "Allow this time" belongs to (capabilities.h). Random, never
+  // logged, never printed by the tool, gone when the connection closes. No message of a client carries it: the browser takes it from the socket a request came on.
+  std::string connection;
   std::string browser;
   VersionRange protocol;
   std::vector<Profile> profiles;
@@ -159,7 +164,7 @@ bool Serialize(const Hello& hello, std::string* line, ErrorCode* why = nullptr);
 bool Serialize(const Request& request, std::string* line, ErrorCode* why = nullptr);
 bool Serialize(const Reply& reply, std::string* line, ErrorCode* why = nullptr);
 bool Serialize(const Event& event, std::string* line, ErrorCode* why = nullptr);
-Json HelloDataJson(const HelloData& data);
+Json HelloDataJson(const HelloData& data);  // for the wire: it holds the connection id, so nothing prints it whole
 // The error as the wire and the tool's own output write it: {"code","message", and "grant", "prompt", "site", "candidates" where there are}.
 Json ErrorJson(const Error& error);
 // A value on one line, members in the order they are held (the wire has no canonical order) and any key allowed. False when a string is not UTF-8.

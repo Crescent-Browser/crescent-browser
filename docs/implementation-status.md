@@ -10,14 +10,36 @@ PR 4.1 of [the plan](plans/v0.2/cli-and-agents.md). There is no browser code yet
 
 **The default data folder.** A development copy and a release copy keep their data in different folders under `~/Library/Application Support`. The folder is the `CrProductDirName` of the app's `Info.plist`: `Crescent` for a release (set by `tools/release/ci_build.py`), `Crescent Dev` for a development build (patch 0002 and `tools/package-macos-dev.py`), `Crescent QA…` for QA copies. The bundle ids are `com.crescentbrowser.macos`, `….dev` and `….qa`; all QA copies share the last one, so the tool reads the property list, not the id. Linux builds set no folder of their own and the tool is in no app there, so it has no default folder on Linux.
 
-**Not verified.** That Chromium takes `CrProductDirName` from the outer app's `Info.plist` for the running browser: it is what the patch and the packaging scripts rely on, and Chromium's path code was not read for this. PR 4.2 should check it against a built app, together with the folder the listener writes its endpoint in. The Chromium build of `control_core` and the changed `cli_core` has not been run. Nothing was run on Linux.
+**The browser agrees on the folder.** `chrome/common/chrome_paths_mac.mm` reads `CrProductDirName` from the outer app's `Info.plist`, which is the file the tool reads. Without the key the browser uses `Chromium`; the tool then has no default folder.
+
+**Checked in Chromium (the first round's code).** `control_core`, `cli_core`, `crescent_cli`, `sync_core_smokes` (53 suites) and `chrome` compile in the strict build, and the smokes that link the sync core pass. In the packaged development app, `crescent status` says not running for `…/Library/Application Support/Crescent Dev` and exits 3, as text and as JSON, and `instances --json` lists nothing.
+
+**Not verified.** The review's changes below have not been built in Chromium. Nothing was run on Linux, where `SO_PEERCRED` and the process-id comparison are compiled but untested.
+
+**Changes after review.**
+- "Allow this time" belongs to a connection, not to `cause`: the client chooses `cause` and the script log shows it, so another script could copy it. The reply to the hello carries `connection`; the tool reads it and never prints it. A wrapper that groups runs with `CRESCENT_CAUSE` still groups log lines, but each run is asked about again.
+- A connection that closes after the whole request was sent is `connection_lost` (exit 1), not `connect_failed` (exit 3): a script that retries on 3 would have run a write twice.
+- The request's `id` is checked before `ok`, so another request's refusal is not taken either.
+- The tool opens each private folder, checks it on that descriptor and opens the files from it. The endpoint's socket must be `<run folder>/<pid>.sock`, and the token is sent only when the peer is the person's own user (on Linux, the endpoint's process).
+- The stored grant table is refused whole when it holds a per-site grant.
+- `downloads.open` is `ask`. `command_not_runnable` and `eval_not_allowed` end with 4.
+- `tab close` needs `open` for a tab the session opened; closing a tab the person had open needs `tabs.close` (`CapabilityToCloseSessionTab`).
+- An app that names the release's folder without being `com.crescentbrowser.macos` is not used (`not_running`).
+- The deadline holds while progress lines keep arriving; before, they could keep the tool waiting for ever.
+
+**For PR 4.2 (the listener).**
+- `instances`, and `status` when nothing answers, connect and close without a hello. The "five wrong tokens, closed for 30 seconds" rule must not count a connection that never sent a hello.
+- The reply to the hello must carry `connection`: a random id of at most 128 bytes, one per connection, never logged. Key "this time" on the listener's own record of the socket, never on anything a request says.
+- Every reply to a request carries its `id`, a refusal too.
+- Do not act on a line that has no newline: a client that could not send all of its request reports `connect_failed`, and a script may run it again.
+- `endpoint.json` must name exactly `RunDirPath(…)/<pid>.sock`, built from the same `confstr` text the tool uses (not the resolved `/private/var` path), and `<pid>` must be the process that calls `listen()`.
 
 **Choices the design left open.**
 - A per-site capability is named by scheme and host (and port when not the usual one), not by registrable domain (design section 4.3).
 - `find.*`, `back`, `forward` and `reload` need `page.act`; `open`, `close` and `tab.list`, `tab.new` and `tab.select` need `open`; `tab.adopt` needs `page.read`; `eval` needs `page.isolated`.
 - A command of the class "ask" needs `commands.all`; the `commands.run` verb itself needs `commands.safe`.
 - The verb table holds no examples yet.
-- `not_running`, `connect_failed` and `bad_token` end with 3, `version_mismatch` with 5, `bad_args` and `unknown_verb` with 2, `grant_required`, `never_allowed` and `site_not_allowed` with 4, the rest with 1.
+- `not_running`, `connect_failed` and `bad_token` end with 3, `version_mismatch` with 5, `bad_args` and `unknown_verb` with 2, `grant_required`, `never_allowed`, `site_not_allowed`, `command_not_runnable` and `eval_not_allowed` with 4, the rest (`connection_lost` too) with 1.
 - The `crescent` skill does not mention `status` yet: it has nothing to reach until the browser side exists.
 
 ## An edit to a config file is seen even when macOS is late to say so (2026-12-19, branch `v0.2/config-look`)

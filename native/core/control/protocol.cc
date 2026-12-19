@@ -18,6 +18,7 @@ constexpr auto kCodeNames = std::to_array<CodeName>({
     {ErrorCode::kNotRunning, "not_running"},
     {ErrorCode::kConnectFailed, "connect_failed"},
     {ErrorCode::kBadToken, "bad_token"},
+    {ErrorCode::kConnectionLost, "connection_lost"},
     {ErrorCode::kVersionMismatch, "version_mismatch"},
     {ErrorCode::kBadRequest, "bad_request"},
     {ErrorCode::kUnknownVerb, "unknown_verb"},
@@ -271,6 +272,8 @@ int ExitCodeFor(ErrorCode code) {
     case ErrorCode::kGrantRequired:
     case ErrorCode::kNeverAllowed:
     case ErrorCode::kSiteNotAllowed:
+    case ErrorCode::kCommandNotRunnable:
+    case ErrorCode::kEvalNotAllowed:
       return kExitRefused;
     default:
       return kExitFailed;
@@ -366,6 +369,8 @@ Parsed<HelloData> ParseHelloData(const Json& data) {
   if (!data.is_object()) return Refuse<HelloData>(ErrorCode::kBadRequest, "the reply to the hello has no data");
   HelloData out;
   Fields fields(data);
+  fields.String("connection", &out.connection, true);
+  if (fields.ok() && (out.connection.empty() || out.connection.size() > 128)) return Refuse<HelloData>(ErrorCode::kBadRequest, "\"connection\" is empty or over 128 bytes");
   fields.String("browser", &out.browser, true);
   if (const Json* protocol = fields.Object("protocol", true)) {
     Fields range(*protocol);
@@ -455,6 +460,7 @@ Json HelloDataJson(const HelloData& data) {
     profiles.Push(std::move(item));
   }
   Json out = Json::MakeObject();
+  out.Set("connection", data.connection);
   out.Set("browser", data.browser);
   out.Set("protocol", std::move(protocol));
   out.Set("profiles", std::move(profiles));

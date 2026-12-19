@@ -124,7 +124,7 @@ int RunStatus(const Invocation& invocation, Context& context) {
     call = CallBrowser(*browser.endpoint, request, context.control_timeouts, [&context, &said](const control::Event& event) {
       if (event.event == "prompt_shown" && !said) context.err << "Waiting for you to allow this in Crescent…\n";
       said = said || event.event == "prompt_shown";
-    });
+    }, context.control_peer);
   }
   if (call.error) {
     if (call.error->code != control::ErrorCodeName(ErrorCode::kNotRunning)) return Fail("status", *call.error, nullptr, invocation, context);
@@ -136,8 +136,11 @@ int RunStatus(const Invocation& invocation, Context& context) {
     Json data = Json::MakeObject();
     data.Set("pid", static_cast<int64_t>(browser.endpoint->pid));
     if (!browser.user_data_dir.empty()) data.Set("userDataDir", fs::DisplayName(browser.user_data_dir));
+    // Named one by one: the hello also holds the connection id, which is never printed.
     const Json hello = control::HelloDataJson(call.hello);
-    for (const Json::Member& member : hello.members()) data.Set(member.first, member.second);
+    for (const char* key : {"browser", "protocol", "profiles"}) {
+      if (const Json* value = hello.Get(key)) data.Set(key, *value);
+    }
     data.Set("status", std::move(call.data));
     return Succeed(std::move(data), context);
   }

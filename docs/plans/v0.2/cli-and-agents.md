@@ -89,6 +89,8 @@ A Unix socket path is limited to 104 bytes on macOS, and a `--user-data-dir` can
 3. `CRESCENT_CONTROL_ENDPOINT` (the path of an `endpoint.json`; Crescent sets it for agents it starts)
 4. the default data folder of the app bundle the tool sits in. A `.dev` copy has its own, so a test copy's tool never reaches the person's own browser, and the reverse (**F** the hazard in the memory note "Test copy identity hazard").
 
+The fourth rule is not used when the app names the release's data folder, `Crescent`, and is not `com.crescentbrowser.macos`, as a build of an older source tree can.
+
 There is no guessing. If the chosen data folder has no live browser, the call fails with `not_running` and lists what `crescent instances` finds in `<run dir>`. The tool never starts the browser on its own; `crescent launch` (later) does that on request.
 
 **Which Profile:** `--profile <name or directory>`; otherwise the Profile of the normal window used most recently. A private window is never a target, and a Profile that is not loaded is not loaded for a script (`profile_not_open`).
@@ -99,7 +101,9 @@ Three checks, all required:
 
 1. **File modes.** The run dir is 0700, the socket and `endpoint.json` 0600. The browser refuses to start the listener if any of them is a symlink or has another owner.
 2. **Peer user.** The `AuthCallback` accepts a connection only when `Credentials.user_id == geteuid()`.
-3. **Token.** The first line a client sends must carry the token from `endpoint.json`. It is compared in constant time. A wrong token closes the connection, and five wrong tokens from one process id close the listener for 30 seconds.
+3. **Token.** The first line a client sends must carry the token from `endpoint.json`. It is compared in constant time. A wrong token closes the connection, and five wrong tokens from one process id close the listener for 30 seconds. A connection that closes without a hello (`instances`, and `status` when it looks for running browsers) does not count.
+
+The tool checks the same things from its side. It opens each folder, checks it on that descriptor and opens the files from it, takes only the socket `<run dir>/<pid>.sock` of the process the endpoint names, and sends the token only when the system says the person's own user (on Linux, that process) is listening.
 
 The token is what stops a same-user process that can reach the socket but cannot read the data folder, such as a sandboxed app or one of Chromium's own renderers. It also ties a connection to this launch.
 
@@ -113,9 +117,11 @@ UTF-8, one JSON object per line, no embedded newlines. A request line is at most
 
 ```json
 → {"v":1,"hello":{"token":"…","client":{"name":"crescent","version":"0.2.0"},"chat":null}}
-← {"v":1,"ok":true,"data":{"browser":"0.2.0","protocol":{"min":1,"max":1},
+← {"v":1,"ok":true,"data":{"connection":"<random id>","browser":"0.2.0","protocol":{"min":1,"max":1},
                            "profiles":[{"dir":"Default","name":"Personal","active":true}]}}
 ```
+
+`connection` is a random id the browser makes for this connection. The browser never logs it, the CLI never prints it, no request carries it, and it ends with the connection.
 
 **Request and reply:**
 
@@ -128,7 +134,8 @@ UTF-8, one JSON object per line, no embedded newlines. A request line is at most
 ```
 
 - `verb` is the dotted name from the verb table (section 3.1). `args` is an object checked against that verb's schema; an unknown key is `bad_args`, never ignored.
-- `cause` is one id per CLI run, so the log groups a script's calls. The CLI makes it; a wrapper can pass `CRESCENT_CAUSE` to group several calls.
+- `cause` is one id per CLI run, so the log groups a script's calls. The CLI makes it; a wrapper can pass `CRESCENT_CAUSE` to group several calls. No grant depends on it.
+- Every reply to a request carries its `id`, a refusal too; the CLI takes no other.
 - `wait` says whether to hold the request while a prompt is open (default true, at most 60 seconds).
 - While a request waits, the browser may send progress lines: `{"v":1,"id":"1","event":"prompt_shown","data":{"grant":"tabs.read"}}`. The CLI prints "Waiting for you to allow this in Crescent…" on stderr.
 
@@ -145,11 +152,12 @@ UTF-8, one JSON object per line, no embedded newlines. A request line is at most
 
 ### 2.5 Errors
 
-Exit codes: `0` done, `1` the verb failed, `2` wrong usage (prints help, runs nothing), `3` no browser reached, `4` refused (grant missing or denied), `5` version mismatch.
+Exit codes: `0` done, `1` the verb failed, `2` wrong usage (prints help, runs nothing), `3` no browser got the request (so a script may run it again), `4` refused (grant missing or denied, or a policy refusal: `never_allowed`, `command_not_runnable`, `eval_not_allowed`), `5` version mismatch.
 
 | Code | Meaning |
 | --- | --- |
 | `not_running`, `connect_failed`, `bad_token`, `version_mismatch` | channel |
+| `connection_lost` (exit 1) | channel: the connection closed after the request was sent, so the browser may have acted |
 | `bad_request`, `unknown_verb`, `bad_args`, `too_large` | shape |
 | `grant_required` (with `grant`, and `prompt`: `shown`, `timed_out`, `denied`, `blocked`), `never_allowed` | permission |
 | `profile_not_open`, `no_window`, `private_window` | target |
@@ -184,12 +192,12 @@ Each write a verb makes runs inside `ScopedChangeOrigin(ChangeActor::kScript, "c
 | `status` | `status`, `instances`, `commands list`, `log` | granted |
 | `config.reload` | `config reload` | granted |
 | `structure.read` | Spaces, folders and pins by name and structure. A pin's address and page title are left out unless `tabs.read` is granted | granted |
-| `open` | open a URL in a new tab; `tab new` | granted |
+| `open` | open a URL in a new tab; `tab new`; `tab close` and `close --tabs` for tabs the session opened | granted |
 | `spaces.write` | create a Space, switch Space | granted |
 | `pins.add` | add a pin, create a folder | granted |
 | `commands.safe` | `commands run` for ids of class `safe` (section 3.4) | granted |
 | `tabs.read` | tab and pin addresses and titles | **prompt** |
-| `tabs.close` | close, archive | **prompt** |
+| `tabs.close` | close, archive: anything the person had open, a tab a session adopted too | **prompt** |
 | `organize` | move tabs, pins and folders; mute | **prompt** |
 | `commands.all` | `commands run` for ids of class `ask` | **prompt** |
 | `page.read:<site>` | `snapshot`, `get`, `is`, `wait`, `screenshot` on that site in the person's Profile | **prompt**, per site and Profile |
@@ -210,7 +218,7 @@ Asked by: crescent · started from Terminal (pid 4312)
 ```
 
 - The default button is **Not now**. Allow buttons take no input for the first 500 ms (`views::InputEventActivationProtector`, **F** `ui/views/input_event_activation_protector.h`), so a key already on its way cannot approve.
-- "This time" lasts for the `cause` (one CLI run), or for the chat when a chat asked. "Until I quit" lasts for this launch. "Always" is stored.
+- "This time" lasts for one connection (the `connection` id of the hello, so one CLI run), or for the chat when a chat asked, and never for the `cause`, which the client chooses and `log` shows, so another script could copy it. "Until I quit" lasts for this launch. "Always" is stored.
 - One prompt at a time, at most three waiting; the rest get `grant_required` with `prompt: "blocked"`. After **Not now**, the same grant is not asked again for ten minutes of this launch; Settings shows it under "Asked and refused" with an Allow button.
 - The prompt has no verb, is not a web page, and is not in any tab a page session can attach to. It is not reachable through the socket.
 
@@ -219,8 +227,10 @@ Asked by: crescent · started from Terminal (pid 4312)
 ```json
 {"v":1,"grants":[
   {"actor":"script:cli","cap":"tabs.read","since":"2026-12-13T09:20:11Z"},
-  {"actor":"script:chat","cap":"page.read:https://github.com","profile":"<profile id>","since":"…"}]}
+  {"actor":"script:chat","cap":"organize","since":"…"}]}
 ```
+
+The file holds "always" grants alone. A site cannot be allowed "always" (open question 3), so no `page.*` grant is ever stored, and a file that holds one is not read.
 
 **Settings › Advanced › Scripts** lists the switch for the channel, the granted capabilities with a Remove button each, the sites, what was refused, and the recent activity (section 2.7). Only this page and the prompt write the table.
 
@@ -329,7 +339,7 @@ The registry holds 126 ids, from `page.reload` to `browsing_data.clear` and `app
 | Class | Examples | Needs |
 | --- | --- | --- |
 | `safe` | `sidebar.toggle`, `space.next`, `split.create`, `zoom.in`, `page.reload`, `settings.open`, `archive.show` | `commands.safe` |
-| `ask` | `tab.archive`, `today.clear`, `window.close`, `tab_group.close`, `tab.toggle_pin`, `url.copy_clean` and the other copy commands (they write the clipboard) | `commands.all` |
+| `ask` | `tab.archive`, `today.clear`, `window.close`, `tab_group.close`, `tab.toggle_pin`, `url.copy_clean` and the other copy commands (they write the clipboard), `downloads.open` (it shows file names and where they came from) | `commands.all` |
 | `never` | `app.quit`, `browsing_data.clear`, `profile.show_menu`, `devtools.*`, `page.save_as`, `page.print*`, `file.open`, `window.new_private` | refused: `command_not_runnable` |
 
 Commands with no number (actions such as `split.add_left`, `welcome.open`; **F** number 0 in `command_registry.h`) need a small dispatcher of their own. **U:** where the Command Bar runs them today; PR 4.5 finds it and reuses it.
@@ -362,7 +372,7 @@ Facts about agent-browser's syntax come from its README and commands page, read 
 **Differences a script may notice,** all stricter:
 
 - `open` navigates the session's active tab, as in agent-browser. With no tab yet, it opens one as `t1`. It never takes over a tab the person has open.
-- `close` ends the session and detaches. It closes the tabs the session opened only with `--tabs`.
+- `close` ends the session and detaches. It closes the tabs the session opened only with `--tabs`. That and `tab close` of such a tab need only `open`; `tab close` of an adopted tab needs `tabs.close`.
 - Refs stop working after any change of the main document, back and forward included (`unknown_ref`, and `refsValid: false`). agent-browser keeps them when Chrome restores a cached document.
 - Cross-site frames are shown as one line, not entered.
 

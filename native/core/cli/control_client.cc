@@ -46,8 +46,9 @@ bool Wait(int fd, short events, Clock::time_point deadline) {
   }
 }
 
-// The whole text, or as much of it as the other side takes before it goes away or the deadline passes. A failure shows up as the next read's end.
-void Send(int fd, const std::string& text, Clock::time_point deadline) {
+// The whole text, or as much of it as the other side takes before it goes away or the deadline passes. A failure shows up as the next read's end. True when
+// all of it was taken: only then has the other side the whole line.
+bool Send(int fd, const std::string& text, Clock::time_point deadline) {
   size_t sent = 0;
   while (sent < text.size()) {
     const ssize_t wrote = send(fd, text.data() + sent, text.size() - sent, kSendFlags);
@@ -57,8 +58,9 @@ void Send(int fd, const std::string& text, Clock::time_point deadline) {
     }
     if (wrote < 0 && errno == EINTR) continue;
     if (wrote < 0 && (errno == EAGAIN || errno == EWOULDBLOCK) && Wait(fd, POLLOUT, deadline)) continue;
-    return;
+    return false;
   }
+  return true;
 }
 
 enum class Read { kLine, kClosed, kTimeout, kTooLong };
@@ -69,6 +71,8 @@ class Lines {
 
   Read Next(Clock::time_point deadline, std::string* line) {
     while (true) {
+      // Checked here, not only when there is nothing to read: a browser that never stops sending would otherwise hold the tool for ever.
+      if (Clock::now() >= deadline) return Read::kTimeout;
       const size_t end = buffer_.find('\n', searched_);
       if (end != std::string::npos) {
         if (end > control::kMaxReplyLine) return Read::kTooLong;
@@ -132,36 +136,42 @@ control::Error VersionMismatch(const control::Endpoint& endpoint, control::Versi
 
 }  // namespace
 
-std::string ProductDirName(const std::string& info_plist) {
-  std::string name;
+BundleNames ReadBundleNames(const std::string& info_plist) {
+  BundleNames names;
 #if defined(__APPLE__)
   const CFDataRef data = CFDataCreate(kCFAllocatorDefault, reinterpret_cast<const UInt8*>(info_plist.data()), static_cast<CFIndex>(info_plist.size()));
-  if (!data) return name;
+  if (!data) return names;
   const CFPropertyListRef plist = CFPropertyListCreateWithData(kCFAllocatorDefault, data, kCFPropertyListImmutable, nullptr, nullptr);
   CFRelease(data);
-  if (!plist) return name;
+  if (!plist) return names;
   if (CFGetTypeID(plist) == CFDictionaryGetTypeID()) {
-    const void* value = CFDictionaryGetValue(static_cast<CFDictionaryRef>(plist), CFSTR("CrProductDirName"));
-    if (value && CFGetTypeID(value) == CFStringGetTypeID()) {
+    const auto read = [plist](CFStringRef key) {
+      const void* value = CFDictionaryGetValue(static_cast<CFDictionaryRef>(plist), key);
       std::array<char, 1024> text{};
-      if (CFStringGetCString(static_cast<CFStringRef>(value), text.data(), static_cast<CFIndex>(text.size()), kCFStringEncodingUTF8)) name = text.data();
-    }
+      if (!value || CFGetTypeID(value) != CFStringGetTypeID() ||
+          !CFStringGetCString(static_cast<CFStringRef>(value), text.data(), static_cast<CFIndex>(text.size()), kCFStringEncodingUTF8)) {
+        return std::string();
+      }
+      return std::string(text.data());
+    };
+    names.product_dir = read(CFSTR("CrProductDirName"));
+    names.bundle_id = read(CFSTR("CFBundleIdentifier"));
   }
   CFRelease(plist);
 #else
   static_cast<void>(info_plist);
 #endif
-  return name;
+  return names;
 }
 
-std::string BundleProductDir(const Environment& env) {
-  if (env.os != config::Os::kMac || env.executable.empty()) return std::string();
+BundleNames NamesOfBundle(const Environment& env) {
+  if (env.os != config::Os::kMac || env.executable.empty()) return {};
   const std::string real = fs::Canonical(env.executable);
   const size_t cut = real.rfind("/Contents/MacOS/");
-  if (cut == std::string::npos || real.find('/', cut + 16) != std::string::npos) return std::string();
+  if (cut == std::string::npos || real.find('/', cut + 16) != std::string::npos) return {};
   std::string plist;
-  if (fs::ReadRegularFile(real.substr(0, cut) + "/Contents/Info.plist", size_t{1} << 20, &plist) != fs::ReadOutcome::kOk) return std::string();
-  return ProductDirName(plist);
+  if (fs::ReadRegularFile(real.substr(0, cut) + "/Contents/Info.plist", size_t{1} << 20, &plist) != fs::ReadOutcome::kOk) return {};
+  return ReadBundleNames(plist);
 }
 
 std::string ToolBesideExecutable(const std::string& executable) {
@@ -185,7 +195,9 @@ Browser FindBrowser(const std::optional<std::string>& user_data_dir, const Envir
   inputs.env_user_data_dir = env.Var("CRESCENT_USER_DATA_DIR");
   inputs.env_endpoint = env.Var("CRESCENT_CONTROL_ENDPOINT");
   inputs.home = env.Var("HOME").value_or(std::string());
-  inputs.bundle_product_dir = BundleProductDir(env);
+  const BundleNames bundle = NamesOfBundle(env);
+  inputs.bundle_product_dir = bundle.product_dir;
+  inputs.bundle_id = bundle.bundle_id;
   const control::Target target = control::ChooseTarget(inputs);
 
   Browser browser;
@@ -194,12 +206,16 @@ Browser FindBrowser(const std::optional<std::string>& user_data_dir, const Envir
     browser.error = control::MakeError(ErrorCode::kBadArgs, target.error);
     return browser;
   }
+  if (!target.unusable.empty()) {
+    browser.error = control::MakeError(ErrorCode::kNotRunning, target.unusable);
+    return browser;
+  }
   if (target.source == control::TargetSource::kNone) {
     browser.error = control::MakeError(ErrorCode::kNotRunning,
                                        "This crescent is not inside the Crescent app, so it has no data folder of its own: give --user-data-dir <folder> or set CRESCENT_USER_DATA_DIR.");
     return browser;
   }
-  const control::EndpointResult result = control::ReadEndpoint(target.endpoint_path, static_cast<unsigned long>(geteuid()));
+  const control::EndpointResult result = control::ReadEndpoint(target.endpoint_path, static_cast<unsigned long>(geteuid()), RunDirFor(env));
   switch (result.outcome) {
     case control::EndpointOutcome::kFound:
       browser.endpoint = result.endpoint;
@@ -218,7 +234,7 @@ Browser FindBrowser(const std::optional<std::string>& user_data_dir, const Envir
 }
 
 CallResult CallBrowser(const control::Endpoint& endpoint, control::Request request, const ControlTimeouts& timeouts,
-                       const std::function<void(const control::Event&)>& on_event) {
+                       const std::function<void(const control::Event&)>& on_event, const PeerReader& peer_of) {
   CallResult result;
   const auto fail = [&result](ErrorCode code, std::string message) {
     result.error = control::MakeError(code, std::move(message));
@@ -238,8 +254,20 @@ CallResult CallBrowser(const control::Endpoint& endpoint, control::Request reque
     if (why == ENOENT || why == ECONNREFUSED) return fail(ErrorCode::kNotRunning, "Crescent is no longer listening: open it again.");
     return fail(ErrorCode::kConnectFailed, "Crescent's socket could not be connected to (" + fs::ErrnoText(why) + ").");
   }
+  // The token goes only to the person's own browser: whoever else took the socket's place is not told it.
+  std::optional<control::Peer> peer;
+  if (!peer_of) {
+    peer = control::PeerOf(socket.fd());
+  } else if (control::Peer told; peer_of(socket.fd(), &told.uid, &told.pid)) {
+    peer = told;
+  }
+  std::string stranger;
+  if (!control::PeerAccepted(peer, static_cast<unsigned long>(geteuid()), endpoint.pid, &stranger)) {
+    return fail(ErrorCode::kConnectFailed, "Nothing was sent to Crescent's socket: " + stranger + ".");
+  }
   Lines lines(socket.fd());
   std::string line;
+  bool request_sent = false;  // the whole request line was taken, so the browser may act on it
 
   // Reads up to the next reply, handing on any progress line before it. Sets result.error and returns nullopt when there is none.
   const auto next_reply = [&](Clock::time_point deadline, bool hello) -> std::optional<control::Reply> {
@@ -250,15 +278,17 @@ CallResult CallBrowser(const control::Endpoint& endpoint, control::Request reque
         case Read::kClosed:
           if (hello) {
             fail(ErrorCode::kBadToken, "Crescent closed the connection at the hello, as it does for a token it does not accept: it may have restarted, so try again.");
+          } else if (request_sent) {
+            fail(ErrorCode::kConnectionLost, "Crescent got the request and closed the connection without an answer: it may have acted, so check before you run this again.");
           } else {
-            fail(ErrorCode::kConnectFailed, "Crescent closed the connection before it answered: see whether it is still running and try again.");
+            fail(ErrorCode::kConnectFailed, "Crescent closed the connection before it got the whole request: see whether it is still running and try again.");
           }
           return std::nullopt;
         case Read::kTimeout:
           if (hello) {
             fail(ErrorCode::kConnectFailed, "Crescent did not answer the hello: see whether it is still responding and try again.");
           } else {
-            fail(ErrorCode::kTimeout, "Crescent did not answer in time: try again.");
+            fail(ErrorCode::kTimeout, "Crescent did not answer in time, and may still act: check before you run this again.");
           }
           return std::nullopt;
         case Read::kTooLong:
@@ -311,14 +341,15 @@ CallResult CallBrowser(const control::Endpoint& endpoint, control::Request reque
     return fail(refused, refused == ErrorCode::kTooLarge ? "The request is over 1 MiB: send less." : "The request holds text that is not UTF-8.");
   }
   deadline = Clock::now() + std::chrono::milliseconds(timeouts.reply_ms);
-  Send(socket.fd(), out + "\n", deadline);
+  request_sent = Send(socket.fd(), out + "\n", deadline);
   reply = next_reply(deadline, /*hello=*/false);
   if (!reply) return result;
+  // Before anything in the reply is believed, a refusal included: it has to be the answer to this request.
+  if (reply->id != request.id) return fail(ErrorCode::kInternal, "Crescent answered another request than the one sent.");
   if (!reply->ok) {
     result.error = reply->error;
     return result;
   }
-  if (reply->id != request.id) return fail(ErrorCode::kInternal, "Crescent answered another request than the one sent.");
   result.data = std::move(reply->data);
   return result;
 }

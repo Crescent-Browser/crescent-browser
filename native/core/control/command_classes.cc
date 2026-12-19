@@ -125,7 +125,7 @@ constexpr auto kClasses = std::to_array<CommandClassEntry>({
     // Library
     {"archive.show", kSafe},
     {"snoozed.show", kSafe},
-    {"downloads.open", kSafe},
+    {"downloads.open", kAsk},  // shows file names and the addresses they came from, while history.open is never
     {"history.open", kNever},  // shows the browsing history, which is never a script's
     {"bookmarks.open_manager", kSafe},
     {"bookmarks_bar.toggle", kSafe},

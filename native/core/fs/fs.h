@@ -138,8 +138,16 @@ class Folder {
   // The errno of a failure is in *error (when given).
   static Folder OpenBelow(const std::string& base, const std::vector<std::string>& components, bool create, OpenResult* result, size_t* failed_at,
                           unsigned mode = 0755, int* error = nullptr);
+  // Opens the folder at `path` itself: a link there is not followed (kLink), whatever trailing slashes are written. Links above it are followed.
+  static Folder Open(const std::string& path, OpenResult* result, int* error = nullptr);
 
   bool ok() const { return fd_ >= 0; }
+  // Who owns this folder and its bits, taken with fstat from the open descriptor: of the very folder the other calls look in. False, with the errno in *error.
+  bool Own(Ownership* ownership, int* error = nullptr) const;
+  // Kind with the owner and the bits of the entry, as fs::OwnershipOf gives them for a path.
+  PathKind OwnershipOfEntry(const std::string& name, Ownership* ownership, int* error = nullptr) const;
+  // fs::ReadOwnRegularFile of an entry, opened from this folder's descriptor (openat), so the file is in the folder that was looked at.
+  ReadOutcome ReadOwnFile(const std::string& name, size_t max_bytes, std::string* out, int* error, Ownership* ownership) const;
   // What the entry is, not following a link (like lstat); kInaccessible, with the errno in *error, when that could not be told.
   PathKind Kind(const std::string& name, int* error = nullptr) const;
   // The link's target; none, with the errno in *error, when it could not be read.

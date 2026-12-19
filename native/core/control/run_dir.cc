@@ -78,36 +78,38 @@ std::string RunDirPath(const RunDirInputs& inputs) {
   return "/tmp/crescent-" + std::to_string(inputs.uid);
 }
 
-Safety CheckPrivateFolder(const std::string& path, unsigned long uid, std::string* why) {
-  fs::Ownership owned;
+Safety OpenPrivateFolder(const std::string& path, unsigned long uid, fs::Folder* folder, std::string* why) {
+  fs::OpenResult result = fs::OpenResult::kFailed;
   int error = 0;
-  const fs::PathKind kind = fs::OwnershipOf(path, &owned, &error);
-  if (kind == fs::PathKind::kAbsent) return Safety::kAbsent;
-  if (kind == fs::PathKind::kInaccessible) {
-    *why = "it cannot be looked at (" + fs::ErrnoText(error) + ")";
-  } else if (kind == fs::PathKind::kLink) {
+  fs::Folder opened = fs::Folder::Open(path, &result, &error);
+  fs::Ownership owned;
+  if (result == fs::OpenResult::kMissing) return Safety::kAbsent;
+  if (result == fs::OpenResult::kLink) {
     *why = "it is a link";
-  } else if (kind != fs::PathKind::kFolder) {
+  } else if (result == fs::OpenResult::kNotFolder) {
     *why = "it is not a folder";
+  } else if (result != fs::OpenResult::kOk || !opened.Own(&owned, &error)) {
+    *why = "it cannot be looked at (" + fs::ErrnoText(error) + ")";
   } else if (owned.owner != uid) {
     *why = "it belongs to another user";
   } else if (owned.mode != 0700) {
     *why = "its mode is " + Octal(owned.mode) + ", not 0700";
   } else {
+    *folder = std::move(opened);
     return Safety::kSafe;
   }
   return Safety::kRefused;
 }
 
-Safety CheckSocket(const std::string& path, unsigned long uid, std::string* why) {
-  const Safety folder = CheckPrivateFolder(ParentOf(path), uid, why);
-  if (folder != Safety::kSafe) {
-    if (folder == Safety::kRefused) *why = "the socket's folder is not private: " + *why;
-    return folder;
-  }
+Safety CheckPrivateFolder(const std::string& path, unsigned long uid, std::string* why) {
+  fs::Folder folder;
+  return OpenPrivateFolder(path, uid, &folder, why);
+}
+
+Safety CheckSocket(const fs::Folder& folder, const std::string& name, unsigned long uid, std::string* why) {
   fs::Ownership owned;
   int error = 0;
-  const fs::PathKind kind = fs::OwnershipOf(path, &owned, &error);
+  const fs::PathKind kind = folder.OwnershipOfEntry(name, &owned, &error);
   if (kind == fs::PathKind::kAbsent) return Safety::kAbsent;
   if (kind == fs::PathKind::kInaccessible) {
     *why = "it cannot be looked at (" + fs::ErrnoText(error) + ")";
@@ -123,11 +125,11 @@ Safety CheckSocket(const std::string& path, unsigned long uid, std::string* why)
   return Safety::kRefused;
 }
 
-Safety ReadPrivateFile(const std::string& path, unsigned long uid, size_t max_bytes, std::string* out, std::string* why) {
+Safety ReadPrivateFile(const fs::Folder& folder, const std::string& name, unsigned long uid, size_t max_bytes, std::string* out, std::string* why) {
   out->clear();
   fs::Ownership owned;
   int error = 0;
-  switch (fs::ReadOwnRegularFile(path, max_bytes, out, &error, &owned)) {
+  switch (folder.ReadOwnFile(name, max_bytes, out, &error, &owned)) {
     case fs::ReadOutcome::kOk:
       break;
     case fs::ReadOutcome::kAbsent:
@@ -152,6 +154,33 @@ Safety ReadPrivateFile(const std::string& path, unsigned long uid, size_t max_by
   }
   out->clear();
   return Safety::kRefused;
+}
+
+std::optional<Peer> PeerOf(int fd) {
+#if defined(__APPLE__)
+  uid_t uid = 0;
+  gid_t gid = 0;
+  if (getpeereid(fd, &uid, &gid) != 0) return std::nullopt;
+  return Peer{static_cast<unsigned long>(uid), 0};
+#else
+  ucred credentials{};
+  socklen_t length = sizeof(credentials);
+  if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0 || length != sizeof(credentials)) return std::nullopt;
+  return Peer{static_cast<unsigned long>(credentials.uid), static_cast<long>(credentials.pid)};
+#endif
+}
+
+bool PeerAccepted(const std::optional<Peer>& peer, unsigned long uid, long endpoint_pid, std::string* why) {
+  if (!peer) {
+    *why = "the system does not say who is listening";
+  } else if (peer->uid != uid) {
+    *why = "another user's program is listening";
+  } else if (peer->pid > 0 && endpoint_pid > 0 && peer->pid != endpoint_pid) {
+    *why = "another process than the one endpoint.json names is listening";
+  } else {
+    return true;
+  }
+  return false;
 }
 
 std::optional<Endpoint> ParseEndpoint(const std::string& text, std::string* why) {
@@ -275,24 +304,26 @@ bool SocketAccepts(const std::string& path) {
 Instances ListInstances(const std::string& run_dir, unsigned long uid) {
   Instances result;
   std::string why;
-  const Safety folder = CheckPrivateFolder(run_dir, uid, &why);
-  if (folder == Safety::kAbsent) return result;  // no browser has made it
-  if (folder == Safety::kRefused) {
+  fs::Folder folder;
+  const Safety folder_safety = OpenPrivateFolder(run_dir, uid, &folder, &why);
+  if (folder_safety == Safety::kAbsent) return result;  // no browser has made it
+  if (folder_safety == Safety::kRefused) {
     result.error = "The run folder " + fs::ShownName(run_dir) + " is not safe: " + why + ".";
     return result;
   }
-  const fs::Listing listing = fs::ListEntries(run_dir);
-  if (listing.error) {
-    result.error = "The run folder " + fs::ShownName(run_dir) + " cannot be listed (" + fs::ErrnoText(listing.error) + ").";
+  int listed = 0;
+  const std::vector<std::string> names = folder.Names(&listed);
+  if (listed) {
+    result.error = "The run folder " + fs::ShownName(run_dir) + " cannot be listed (" + fs::ErrnoText(listed) + ").";
     return result;
   }
-  for (const std::string& name : listing.names) {
+  for (const std::string& name : names) {
     if (!name.ends_with(".json")) continue;
     const std::string stem = name.substr(0, name.size() - 5);
     if (stem.empty() || !std::all_of(stem.begin(), stem.end(), [](char c) { return c >= '0' && c <= '9'; })) continue;
     const std::string path = fs::Join(run_dir, name);
     std::string text;
-    const Safety safety = ReadPrivateFile(path, uid, kMaxEndpointFile, &text, &why);
+    const Safety safety = ReadPrivateFile(folder, name, uid, kMaxEndpointFile, &text, &why);
     if (safety == Safety::kAbsent) continue;  // its browser quit while the folder was listed
     if (safety == Safety::kRefused) {
       result.skipped.push_back({path, why});
@@ -309,7 +340,7 @@ Instances ListInstances(const std::string& run_dir, unsigned long uid) {
     }
     if (!ProcessAlive(instance->pid)) continue;
     const std::string socket_path = fs::Join(run_dir, stem + ".sock");
-    const Safety socket_safety = CheckSocket(socket_path, uid, &why);
+    const Safety socket_safety = CheckSocket(folder, stem + ".sock", uid, &why);
     if (socket_safety == Safety::kRefused) {
       result.skipped.push_back({socket_path, why});
       continue;
@@ -356,13 +387,18 @@ Target ChooseTarget(const TargetInputs& inputs) {
     } else {
       target.endpoint_path = *inputs.env_endpoint;
     }
+  } else if (inputs.bundle_product_dir == kReleaseProductDir && inputs.bundle_id != kReleaseBundleId) {
+    target.source = TargetSource::kBundle;
+    target.unusable = "This app is not a Crescent release (its identifier is \"" + fs::ShownName(inputs.bundle_id) + "\") but names the release's data folder, \"" +
+                      std::string(kReleaseProductDir) +
+                      "\", as a build of an older source tree can, so crescent does not look there: build the app again from current source, or give --user-data-dir <folder>.";
   } else if (const std::string folder = BundleDataDir(inputs.home, inputs.bundle_product_dir); !folder.empty()) {
     from_data_dir(TargetSource::kBundle, folder, "the app's data folder");
   }
   return target;
 }
 
-EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid) {
+EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid, const std::string& run_dir) {
   EndpointResult result;
   std::string why;
   const auto refused = [&result, &why](const std::string& what) {
@@ -370,18 +406,29 @@ EndpointResult ReadEndpoint(const std::string& endpoint_path, unsigned long uid)
     result.why = what + ": " + why + ".";
     return result;
   };
-  const std::string folder = ParentOf(endpoint_path);
-  const Safety folder_safety = CheckPrivateFolder(folder, uid, &why);
+  const std::string folder_path = ParentOf(endpoint_path);
+  fs::Folder folder;
+  const Safety folder_safety = OpenPrivateFolder(folder_path, uid, &folder, &why);
   if (folder_safety == Safety::kAbsent) return result;
-  if (folder_safety == Safety::kRefused) return refused("The folder " + fs::ShownName(folder) + " is not safe");
+  if (folder_safety == Safety::kRefused) return refused("The folder " + fs::ShownName(folder_path) + " is not safe");
   std::string text;
-  const Safety file_safety = ReadPrivateFile(endpoint_path, uid, kMaxEndpointFile, &text, &why);
+  const Safety file_safety = ReadPrivateFile(folder, endpoint_path.substr(endpoint_path.find_last_of('/') + 1), uid, kMaxEndpointFile, &text, &why);
   if (file_safety == Safety::kAbsent) return result;
   if (file_safety == Safety::kRefused) return refused("The file " + fs::ShownName(endpoint_path) + " is not safe");
   const std::optional<Endpoint> endpoint = ParseEndpoint(text, &why);
   if (!endpoint) return refused("The file " + fs::ShownName(endpoint_path) + " cannot be read");
   if (!ProcessAlive(endpoint->pid)) return result;  // left behind by a browser that did not quit cleanly
-  const Safety socket_safety = CheckSocket(endpoint->socket, uid, &why);
+  // The file says where to connect, and only one place is a browser of this process: nothing else is looked at or connected to.
+  const std::string socket_name = std::to_string(endpoint->pid) + ".sock";
+  if (endpoint->socket != fs::Join(run_dir, socket_name)) {
+    why = "a Crescent of this session listens at " + fs::ShownName(fs::Join(run_dir, socket_name)) + " (on Linux, XDG_RUNTIME_DIR must be the browser's)";
+    return refused("The socket " + fs::ShownName(endpoint->socket) + " is not in the run folder");
+  }
+  fs::Folder run;
+  const Safety run_safety = OpenPrivateFolder(run_dir, uid, &run, &why);
+  if (run_safety == Safety::kAbsent) return result;
+  if (run_safety == Safety::kRefused) return refused("The run folder " + fs::ShownName(run_dir) + " is not safe");
+  const Safety socket_safety = CheckSocket(run, socket_name, uid, &why);
   if (socket_safety == Safety::kAbsent) return result;
   if (socket_safety == Safety::kRefused) return refused("The socket " + fs::ShownName(endpoint->socket) + " is not safe");
   result.outcome = EndpointOutcome::kFound;

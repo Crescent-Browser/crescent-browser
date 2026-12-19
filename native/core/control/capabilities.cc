@@ -17,12 +17,12 @@ constexpr auto kCapabilities = std::to_array<CapabilityInfo>({
     {"status", kGranted, false, "status, instances, commands list, log"},
     {"config.reload", kGranted, false, "config reload"},
     {"structure.read", kGranted, false, "Spaces, folders and pins by name and structure, without a pin's address or title"},
-    {"open", kGranted, false, "open an address in a new tab; the tabs of a session"},
+    {"open", kGranted, false, "open an address in a new tab; the tabs of a session, closing those it opened"},
     {"spaces.write", kGranted, false, "create a Space, switch Space"},
     {"pins.add", kGranted, false, "add a pin, create a folder"},
     {"commands.safe", kGranted, false, "commands run for ids of class safe"},
     {"tabs.read", kPrompt, false, "the addresses and titles of tabs and pins"},
-    {"tabs.close", kPrompt, false, "close and archive tabs"},
+    {"tabs.close", kPrompt, false, "close and archive tabs the person had open"},
     {"organize", kPrompt, false, "move tabs, pins and folders; mute"},
     {"commands.all", kPrompt, false, "commands run for ids of class ask"},
     {"page.read", kPrompt, true, "see a site's pages and take pictures of them"},
@@ -87,8 +87,8 @@ bool ValidGrant(const Grant& grant) {
   const std::optional<Capability> capability = ParseCapability(grant.cap);
   if (!capability || !ValidActor(grant.actor)) return false;
   if (grant.profile.size() > 128 || grant.since.size() > 64) return false;
-  // A site is allowed per Profile.
-  return capability->site.empty() || !grant.profile.empty();
+  // A stored grant is an "always" grant: a table that holds one the prompt never offers was not written by the browser.
+  return ScopeOffered(*capability, GrantScope::kAlways);
 }
 
 }  // namespace
@@ -220,7 +220,6 @@ std::string GrantTable::Serialize() const {
 
 bool GrantTable::Add(const command::Actor& by, const Grant& grant) {
   if (!MayEditGrants(by) || !ValidGrant(grant) || grants_.size() >= kMaxGrants) return false;
-  if (!ScopeOffered(*ParseCapability(grant.cap), GrantScope::kAlways)) return false;
   for (const Grant& existing : grants_) {
     if (existing.actor == grant.actor && existing.cap == grant.cap && existing.profile == grant.profile) return true;
   }

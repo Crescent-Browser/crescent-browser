@@ -8,7 +8,8 @@
 //   words       what is typed after `crescent`
 //   kind        kRead or kWrite
 //   capability  what the caller must hold (capabilities.h). For page.read and page.act the site of the tab completes it; `commands run` needs commands.all
-//               instead of commands.safe for an id of class "ask" (command_classes.h). In a throwaway session every page verb needs only page.isolated.
+//               instead of commands.safe for an id of class "ask" (command_classes.h). `close --tabs` and `tab close` need tabs.close instead of open for a tab
+//               the person had open (CapabilityToCloseSessionTab, verbs.h). In a throwaway session every page verb needs only page.isolated.
 //   command_id  the command of command_ids.lock the verb matches, or ""
 //   ops         the command layer's ops the verb stands for (native/core/command/policy.h), separated by spaces, or "": what the executors will apply
 //   summary     one sentence, no full stop
@@ -49,7 +50,7 @@ CRESCENT_VERB("open", "open", kWrite, "open", "", "node.create", "Show an addres
 CRESCENT_VERB("back", "back", kWrite, "page.act", "page.back", "", "Go back", Args())
 CRESCENT_VERB("forward", "forward", kWrite, "page.act", "page.forward", "", "Go forward", Args())
 CRESCENT_VERB("reload", "reload", kWrite, "page.act", "page.reload", "", "Reload the page", Args())
-CRESCENT_VERB("close", "close", kWrite, "open", "", "node.move", "End the session", Args(May("tabs", kBool)))
+CRESCENT_VERB("close", "close", kWrite, "open", "", "node.move", "End the session, closing the tabs it opened when asked", Args(May("tabs", kBool)))
 CRESCENT_VERB("snapshot", "snapshot", kRead, "page.read", "", "", "Show the page as a tree with references", Args(May("interactive", kBool)))
 CRESCENT_VERB("click", "click", kWrite, "page.act", "", "", "Click an element", Args(Need("selector", kString)))
 CRESCENT_VERB("dblclick", "dblclick", kWrite, "page.act", "", "", "Double-click an element", Args(Need("selector", kString)))
@@ -87,6 +88,6 @@ CRESCENT_VERB("screenshot", "screenshot", kRead, "page.read", "", "", "Take a pi
 CRESCENT_VERB("tab.list", "tab", kRead, "open", "", "", "List the session's tabs", Args())
 CRESCENT_VERB("tab.new", "tab new", kWrite, "open", "", "node.create", "Open a tab of the session", Args(May("url", kString), May("label", kString), May("focus", kBool)))
 CRESCENT_VERB("tab.select", "tab", kWrite, "open", "", "", "Make a session tab the active one", Args(Need("tab", kString)))
-CRESCENT_VERB("tab.close", "tab close", kWrite, "tabs.close", "", "node.move", "Close a tab of the session", Args(May("tab", kString)))
+CRESCENT_VERB("tab.close", "tab close", kWrite, "open", "", "node.move", "Close a tab of the session; one the person had open needs tabs.close", Args(May("tab", kString)))
 CRESCENT_VERB("tab.adopt", "tab adopt", kWrite, "page.read", "", "", "Ask to use a tab the person has open", Args(Need("tab", kString)))
 CRESCENT_VERB("eval", "eval", kWrite, "page.isolated", "", "", "Run a script in a throwaway session", Args(Need("script", kString)))

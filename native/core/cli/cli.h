@@ -94,6 +94,10 @@ struct ControlTimeouts {
   int reply_ms = 75000;
 };
 
+// Who is at the other end of a connected socket: false when that cannot be told. `pid` is 0 where the system gives none. For tests only: empty, as in the
+// program, asks the system (control::PeerOf).
+using PeerReader = std::function<bool(int fd, unsigned long* uid, long* pid)>;
+
 struct Context {
   Environment env;
   std::ostream& out;
@@ -108,6 +112,7 @@ struct Context {
   // Set by Run: `--json` was among the arguments, so a mistake in the command line is answered as JSON ({"ok": false, "exitCode", "error"}) on the normal output.
   bool json_errors = false;
   ControlTimeouts control_timeouts;
+  PeerReader control_peer;
 };
 
 using Handler = std::function<int(const Invocation&, Context&)>;

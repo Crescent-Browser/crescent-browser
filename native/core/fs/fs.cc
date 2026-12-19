@@ -77,14 +77,17 @@ std::string ErrnoText(int code) { return std::strerror(code); }
 namespace {
 
 // `own`: the file itself, never what a link leads to (O_NOFOLLOW), and with one name only (a hard link is another path to bytes that may be someone else's).
-ReadOutcome ReadFile(const std::string& path, size_t max_bytes, std::string* out, int* error, bool own, Ownership* ownership = nullptr) {
+// With a `folder` descriptor the file is its entry `name` and `path` only names it (for errors and the fault hook).
+ReadOutcome ReadFile(const std::string& path, size_t max_bytes, std::string* out, int* error, bool own, Ownership* ownership = nullptr, int folder = AT_FDCWD,
+                     const char* name = nullptr) {
   out->clear();
   SetError(error, 0);
   int fd = -1;
   int why = Injected("open", path);
   if (why == 0) {
     do {
-      fd = open(path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | (own ? O_NOFOLLOW : 0));
+      // O_NONBLOCK: a pipe in the file's place opens at once, and fstat below refuses it.
+      fd = openat(folder, name ? name : path.c_str(), O_RDONLY | O_NONBLOCK | O_CLOEXEC | (own ? O_NOFOLLOW : 0));
       why = fd < 0 ? errno : 0;
     } while (fd < 0 && why == EINTR);
   }
@@ -538,6 +541,70 @@ Folder Folder::OpenBelow(const std::string& base, const std::vector<std::string>
   }
   *result = OpenResult::kOk;
   return Folder(fd, here);
+}
+
+Folder Folder::Open(const std::string& path, OpenResult* result, int* error) {
+  *result = OpenResult::kFailed;
+  SetError(error, 0);
+  // With a slash after it, a link would be followed.
+  std::string trimmed = path;
+  while (trimmed.size() > 1 && trimmed.back() == '/') trimmed.pop_back();
+  int fd = -1;
+  int why = Injected("open", trimmed);
+  if (why == 0) {
+    do {
+      fd = open(trimmed.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      why = fd < 0 ? errno : 0;
+    } while (fd < 0 && why == EINTR);
+  }
+  if (fd >= 0) {
+    *result = OpenResult::kOk;
+    return Folder(fd, std::move(trimmed));
+  }
+  SetError(error, why);
+  // Which of the refusals it was: a system says ENOTDIR or ELOOP for a link, and ENOTDIR for a file too.
+  struct stat info;
+  if ((why == ENOTDIR || why == ELOOP) && lstat(trimmed.c_str(), &info) == 0) {
+    *result = S_ISLNK(info.st_mode) ? OpenResult::kLink : OpenResult::kNotFolder;
+  } else if (IsAbsentErrno(why)) {
+    *result = OpenResult::kMissing;
+  } else if (why == EACCES || why == EPERM) {
+    *result = OpenResult::kDenied;
+  }
+  return Folder();
+}
+
+bool Folder::Own(Ownership* ownership, int* error) const {
+  SetError(error, 0);
+  *ownership = Ownership();
+  struct stat info;
+  int why = Injected("fstat", path_);
+  if (why == 0 && fstat(fd_, &info) != 0) why = errno;
+  if (why != 0) {
+    SetError(error, why);
+    return false;
+  }
+  *ownership = {static_cast<unsigned>(info.st_mode & 07777), static_cast<unsigned long>(info.st_uid), false};
+  return true;
+}
+
+PathKind Folder::OwnershipOfEntry(const std::string& name, Ownership* ownership, int* error) const {
+  SetError(error, 0);
+  *ownership = Ownership();
+  struct stat info;
+  int why = Injected("lstat", Entry(name));
+  if (why == 0 && fstatat(fd_, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) why = errno;
+  if (why == 0) {
+    *ownership = {static_cast<unsigned>(info.st_mode & 07777), static_cast<unsigned long>(info.st_uid), S_ISSOCK(info.st_mode)};
+    return KindFromMode(info.st_mode);
+  }
+  if (IsAbsentErrno(why)) return PathKind::kAbsent;
+  SetError(error, why);
+  return PathKind::kInaccessible;
+}
+
+ReadOutcome Folder::ReadOwnFile(const std::string& name, size_t max_bytes, std::string* out, int* error, Ownership* ownership) const {
+  return ReadFile(Entry(name), max_bytes, out, error, /*own=*/true, ownership, fd_, name.c_str());
 }
 
 PathKind Folder::Kind(const std::string& name, int* error) const {

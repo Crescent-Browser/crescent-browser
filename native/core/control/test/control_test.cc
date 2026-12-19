@@ -29,6 +29,7 @@
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
 #include "native/core/control/verbs.h"
+#include "native/core/fs/fs.h"
 
 using namespace crescent::control;
 namespace command = crescent::command;
@@ -165,11 +166,12 @@ void Shapes() {
   Check(read_event && read_event.value->is_event && read_event.value->event.event == "prompt_shown" && read_event.value->event.data == event.data, "it reads back");
 
   HelloData data;
+  data.connection = "k3J9-connection";
   data.browser = "0.2.0";
   data.protocol = {1, 3};
   data.profiles = {{"Default", "Personal", true}, {"Profile 1", "Work", false}};
   Parsed<HelloData> read_data = ParseHelloData(HelloDataJson(data));
-  Check(read_data && read_data.value->browser == "0.2.0" && read_data.value->protocol.min == 1 && read_data.value->protocol.max == 3 &&
+  Check(read_data && read_data.value->connection == "k3J9-connection" && read_data.value->browser == "0.2.0" && read_data.value->protocol.min == 1 && read_data.value->protocol.max == 3 &&
             read_data.value->profiles.size() == 2 && read_data.value->profiles[0].active && read_data.value->profiles[1].dir == "Profile 1" &&
             !read_data.value->profiles[1].active,
         "the hello's data reads back");
@@ -207,6 +209,12 @@ void BadInputs() {
   Check(!ParseServerLine(R"({"v":1,"id":"1","ok":false})"), "a refusal without an error");
   Check(!ParseServerLine(R"({"v":1,"id":"1","ok":false,"error":{"code":"x"}})"), "an error without a message");
   Check(!ParseHelloData(Object({{"browser", "1"}})), "hello data without protocol and profiles");
+  const auto hello_data = [](Json connection) {
+    return Object({{"connection", std::move(connection)}, {"browser", "1"}, {"protocol", Object({{"min", 1}, {"max", 1}})}, {"profiles", List({})}});
+  };
+  Check(static_cast<bool>(ParseHelloData(hello_data("c"))) && static_cast<bool>(ParseHelloData(hello_data(std::string(128, 'c')))), "a connection id");
+  Check(!ParseHelloData(Object({{"browser", "1"}, {"protocol", Object({{"min", 1}, {"max", 1}})}, {"profiles", List({})}})), "no connection id");
+  Check(!ParseHelloData(hello_data("")) && !ParseHelloData(hello_data(std::string(129, 'c'))) && !ParseHelloData(hello_data(7)), "not a connection id");
 
   // The limits, to the byte.
   const std::string head = R"({"v":1,"id":"1","verb":"fill","args":{"text":")";
@@ -261,12 +269,13 @@ void Errors() {
   // Section 2.5, every code with its exit code.
   const std::map<std::string, int> expected = {
       {"not_running", 3},       {"connect_failed", 3},  {"bad_token", 3},           {"version_mismatch", 5}, {"bad_request", 1},      {"unknown_verb", 2},
+      {"connection_lost", 1},
       {"bad_args", 2},          {"too_large", 1},       {"grant_required", 4},      {"never_allowed", 4},    {"profile_not_open", 1}, {"no_window", 1},
       {"private_window", 1},    {"not_found", 1},       {"ambiguous", 1},           {"not_archivable", 1},   {"last_space", 1},       {"invalid_name", 1},
-      {"limit_reached", 1},     {"unknown_command", 1}, {"command_not_runnable", 1}, {"command_disabled", 1}, {"unknown_ref", 1},     {"tab_gone", 1},
+      {"limit_reached", 1},     {"unknown_command", 1}, {"command_not_runnable", 4}, {"command_disabled", 1}, {"unknown_ref", 1},     {"tab_gone", 1},
       {"tab_locked", 1},        {"site_not_allowed", 4}, {"not_editable", 1},       {"read_only", 1},        {"disabled", 1},         {"not_checkable", 1},
       {"option_not_found", 1},  {"not_multiple", 1},    {"malformed_value", 1},     {"timeout", 1},          {"navigation_failed", 1}, {"secret_field", 1},
-      {"eval_not_allowed", 1},  {"unsupported", 1},     {"internal", 1},
+      {"eval_not_allowed", 4},  {"unsupported", 1},     {"internal", 1},
   };
   Check(AllErrorCodes().size() == expected.size(), "the codes are section 2.5's: " + std::to_string(AllErrorCodes().size()));
   std::set<std::string> seen;
@@ -440,7 +449,7 @@ void Grants() {
   g_section = "grants";
   // Section 2.6's example of the stored table.
   const std::string stored =
-      R"({"v":1,"grants":[{"actor":"script:cli","cap":"tabs.read","since":"2026-12-13T09:20:11Z"},{"actor":"script:chat","cap":"page.read:https://github.com","profile":"p1","since":"2026-12-13T09:21:00Z"}]})";
+      R"({"v":1,"grants":[{"actor":"script:cli","cap":"tabs.read","since":"2026-12-13T09:20:11Z"},{"actor":"script:chat","cap":"organize","profile":"p1","since":"2026-12-13T09:21:00Z"}]})";
   const std::optional<GrantTable> read = GrantTable::Parse(stored);
   Check(read && read->grants().size() == 2 && read->grants()[0].actor == "script:cli" && read->grants()[0].cap == "tabs.read" && read->grants()[0].profile.empty() &&
             read->grants()[1].profile == "p1",
@@ -455,7 +464,10 @@ void Grants() {
            R"({"v":1,"grants":[{"actor":"user:","cap":"tabs.read","since":""}]})",
            R"({"v":1,"grants":[{"actor":"script:","cap":"tabs.read","since":""}]})",
            R"({"v":1,"grants":[{"actor":"script:cli","cap":"tabs.read"}]})",
+           // A site is never allowed "always", so no stored table holds one, with a Profile or without.
            R"({"v":1,"grants":[{"actor":"script:cli","cap":"page.act:https://github.com","since":""}]})",
+           R"({"v":1,"grants":[{"actor":"script:cli","cap":"page.act:https://github.com","profile":"p","since":""}]})",
+           R"({"v":1,"grants":[{"actor":"script:cli","cap":"tabs.read","since":""},{"actor":"script:chat","cap":"page.read:https://github.com","profile":"p","since":""}]})",
            R"({"v":1,"grants":[{"actor":"script:cli","cap":"page.act:https://GitHub.com","profile":"p","since":""}]})",
            R"({"v":1,"grants":[{"actor":"script:cli","cap":"tabs.read","since":""},7]})",
        }) {
@@ -478,7 +490,8 @@ void Grants() {
   Check(table.Add(person, tabs) && table.grants().size() == 1, "the person adds a grant");
   Check(table.Add(person, tabs) && table.grants().size() == 1, "once");
   Check(!table.Add(person, {"script:cli", "cookies", "", ""}), "not even the person grants cookies");
-  Check(!table.Add(person, {"script:cli", "page.read:https://github.com", "p1", ""}), "a site is never allowed always");
+  Check(!table.Add(person, {"script:cli", "page.read:https://github.com", "p1", ""}) && !table.Add(person, {"script:cli", "page.act:https://github.com", "", ""}),
+        "a site is never allowed always");
   Check(!table.Add(person, {"user:x", "tabs.read", "", ""}), "only a script holds a grant");
   Check(!table.Remove(person, "script:chat", "tabs.read", ""), "there is no such grant");
   Check(table.Remove(person, "script:cli", "tabs.read", "") && table.grants().empty(), "the person removes it");
@@ -494,7 +507,14 @@ void Grants() {
 // ---- Command classes ----
 
 void Classes(const std::string& lock_path) {
+  g_section = "closing";
+  Check(FindVerb("close")->capability == "open" && FindVerb("tab.close")->capability == "open", "closing the session's own tabs needs open");
+  Check(FindVerb("tabs.close")->capability == "tabs.close" && FindVerb("tabs.archive")->capability == "tabs.close", "closing by id needs tabs.close");
+  Check(CapabilityToCloseSessionTab(true) == "open", "a tab the session opened");
+  Check(CapabilityToCloseSessionTab(false) == "tabs.close", "a tab the person had open");
   g_section = "command classes";
+  Check(ClassOf("downloads.open") == CommandClass::kAsk && ClassOf("history.open") == CommandClass::kNever, "what was fetched from where is asked for");
+  Check(CapabilityForCommand("downloads.open") == "commands.all", "and needs commands.all");
   std::set<std::string> classed;
   for (const CommandClassEntry& entry : CommandClasses()) {
     Check(classed.insert(std::string(entry.id)).second, std::string(entry.id) + ": classed once");
@@ -688,22 +708,30 @@ void RunFolder() {
   Write(root.path + "/plain", "x");
   Check(CheckPrivateFolder(root.path + "/plain", me, &why) == Safety::kRefused, "a file is not a folder");
 
+  Check(CheckPrivateFolder(link + "/", me, &why) == Safety::kRefused && Has(why, "link"), "nor with a slash after it: " + why);
+  Check(CheckPrivateFolder(root.path + "/plain/under", me, &why) == Safety::kAbsent, "nothing under a file");
+
+  crescent::fs::Folder folder;
+  Check(OpenPrivateFolder(good, me, &folder, &why) == Safety::kSafe && folder.ok(), "opened: " + why);
   std::string text;
   const std::string file = good + "/file";
   Write(file, "hello");
-  Check(ReadPrivateFile(file, me, 100, &text, &why) == Safety::kSafe && text == "hello", "0600 and mine: " + why);
-  Check(ReadPrivateFile(file, me + 1, 100, &text, &why) == Safety::kRefused && text.empty(), "another owner's file");
-  Check(ReadPrivateFile(file, me, 3, &text, &why) == Safety::kRefused, "too large");
-  Check(ReadPrivateFile(good + "/none", me, 100, &text, &why) == Safety::kAbsent, "a missing file");
+  const auto read = [&folder, &text, &why](const std::string& name, unsigned long uid, size_t max = 100) {
+    return ReadPrivateFile(folder, name, uid, max, &text, &why);
+  };
+  Check(read("file", me) == Safety::kSafe && text == "hello", "0600 and mine: " + why);
+  Check(read("file", me + 1) == Safety::kRefused && text.empty(), "another owner's file");
+  Check(read("file", me, 3) == Safety::kRefused, "too large");
+  Check(read("none", me) == Safety::kAbsent, "a missing file");
   for (const mode_t mode : {0644, 0640, 0604, 0400, 0700}) {
     chmod(file.c_str(), mode);
-    Check(ReadPrivateFile(file, me, 100, &text, &why) == Safety::kRefused && text.empty(), "a file of mode " + std::to_string(mode) + " is refused");
+    Check(read("file", me) == Safety::kRefused && text.empty(), "a file of mode " + std::to_string(mode) + " is refused");
   }
   chmod(file.c_str(), 0600);
   Check(symlink(file.c_str(), (good + "/linked").c_str()) == 0, "a file link was made");
-  Check(ReadPrivateFile(good + "/linked", me, 100, &text, &why) == Safety::kRefused && Has(why, "link"), "a link is not followed: " + why);
+  Check(read("linked", me) == Safety::kRefused && Has(why, "link"), "a link is not followed: " + why);
   Check(::link(file.c_str(), (good + "/second-name").c_str()) == 0, "a hard link was made");
-  Check(ReadPrivateFile(file, me, 100, &text, &why) == Safety::kRefused, "a file with two names");
+  Check(read("file", me) == Safety::kRefused, "a file with two names");
 }
 
 void EndpointFiles() {
@@ -745,13 +773,13 @@ void EndpointFiles() {
     Check(!ParseEndpoint(bad, &why), "not an endpoint: " + bad);
   }
 
-  const auto read = [&path, me] { return ReadEndpoint(path, me); };
+  const auto read = [&path, &run, me] { return ReadEndpoint(path, me, run); };
   Check(read().outcome == EndpointOutcome::kNotRunning, "no file: not running");
-  Check(ReadEndpoint(root.path + "/nothing/Crescent Control/endpoint.json", me).outcome == EndpointOutcome::kNotRunning, "no folder: not running");
+  Check(ReadEndpoint(root.path + "/nothing/Crescent Control/endpoint.json", me, run).outcome == EndpointOutcome::kNotRunning, "no folder: not running");
   Write(path, SerializeEndpoint(endpoint));
   EndpointResult found = read();
   Check(found.outcome == EndpointOutcome::kFound && found.endpoint.token == endpoint.token, "a live endpoint: " + found.why);
-  Check(ReadEndpoint(path, me + 1).outcome == EndpointOutcome::kRefused, "another owner");
+  Check(ReadEndpoint(path, me + 1, run).outcome == EndpointOutcome::kRefused, "another owner");
   chmod(path.c_str(), 0644);
   Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "0600"), "a file others can read");
   chmod(path.c_str(), 0600);
@@ -778,14 +806,82 @@ void EndpointFiles() {
   chmod(run.c_str(), 0755);
   Check(read().outcome == EndpointOutcome::kRefused, "a socket in a folder others can use");
   chmod(run.c_str(), 0700);
-  Endpoint elsewhere = endpoint;
-  elsewhere.socket = run + "/file";
-  Write(elsewhere.socket, "x");
-  Write(path, SerializeEndpoint(elsewhere));
-  Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "not a socket"), "a file where the socket should be");
-  elsewhere.socket = run + "/gone.sock";
-  Write(path, SerializeEndpoint(elsewhere));
+  // The socket is the one a browser of that process has in the run folder, and nothing else is looked at.
+  const std::string other_folder = root.path + "/other";
+  MakeFolder(other_folder);
+  const std::string other_socket = other_folder + "/" + std::to_string(getpid()) + ".sock";
+  const int other_listener = Listen(other_socket);
+  for (const std::string& socket : {other_socket, run + "/else.sock", run + "/" + std::to_string(getpid() + 1) + ".sock", run + "/./" + std::to_string(getpid()) + ".sock"}) {
+    Endpoint elsewhere = endpoint;
+    elsewhere.socket = socket;
+    Write(path, SerializeEndpoint(elsewhere));
+    Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "not in the run folder"), "not the run folder's socket: " + socket);
+  }
+  close(other_listener);
+  Write(path, SerializeEndpoint(endpoint));
+  Check(ReadEndpoint(path, me, other_folder + "/none").outcome == EndpointOutcome::kRefused, "a socket outside this environment's run folder");
+  rename(socket_path.c_str(), (socket_path + ".away").c_str());
   Check(read().outcome == EndpointOutcome::kNotRunning, "no socket: not running");
+  Write(socket_path, "x");
+  Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "not a socket"), "a file where the socket should be");
+  unlink(socket_path.c_str());
+  rename((socket_path + ".away").c_str(), socket_path.c_str());
+
+  // The files are read from the folder that was checked: one swapped into its place after the check changes nothing.
+  {
+    const std::string other = root.path + "/swapped";
+    MakeFolder(other);
+    Endpoint theirs = endpoint;
+    theirs.token = "another-token";
+    Write(other + "/endpoint.json", SerializeEndpoint(theirs));
+    Write(path, SerializeEndpoint(endpoint));
+    bool swapped = false;
+    const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string& at) {
+      if (op == "open" && at == path && !swapped) {
+        swapped = rename(control.c_str(), (control + ".real").c_str()) == 0 && rename(other.c_str(), control.c_str()) == 0;
+      }
+      return 0;
+    };
+    EndpointResult during;
+    {
+      const crescent::fs::ScopedFaults faults(&hook);
+      during = read();
+    }
+    Check(swapped, "the folder was swapped between its check and the file's open");
+    Check(during.outcome == EndpointOutcome::kFound && during.endpoint.token == endpoint.token, "the checked folder's file was read: " + during.why);
+    rename(control.c_str(), other.c_str());
+    rename((control + ".real").c_str(), control.c_str());
+  }
+
+  // A pipe in the file's place is refused at once: an open that waited for a writer would never return (and the alarm would end the test).
+  unlink(path.c_str());
+  Check(mkfifo(path.c_str(), 0600) == 0, "a pipe");
+  alarm(10);
+  Check(read().outcome == EndpointOutcome::kRefused && Has(read().why, "not a file"), "a pipe as endpoint.json: " + read().why);
+  alarm(0);
+  unlink(path.c_str());
+
+  // Who is listening.
+  {
+    int error = 0;
+    const int fd = ConnectUnix(socket_path, &error);
+    const std::optional<Peer> peer = PeerOf(fd);
+    Check(fd >= 0 && peer && peer->uid == me, "the peer of a socket of one's own");
+#if defined(__linux__)
+    Check(peer && peer->pid == getpid(), "and its process");
+#else
+    Check(peer && peer->pid == 0, "no process id here");
+#endif
+    Check(PeerAccepted(peer, me, getpid(), &why), "is accepted: " + why);
+    if (fd >= 0) close(fd);
+    Check(!PeerOf(-1), "no answer for what is not a socket");
+  }
+  Check(!PeerAccepted(std::nullopt, me, 7, &why) && Has(why, "does not say"), "an unknown peer");
+  Check(!PeerAccepted(Peer{me + 1, 7}, me, 7, &why) && Has(why, "another user"), "another user's program");
+  Check(!PeerAccepted(Peer{me + 1, 0}, me, 7, &why), "another user's, without a process id");
+  Check(!PeerAccepted(Peer{me, 8}, me, 7, &why) && Has(why, "another process"), "another process than the endpoint's");
+  Check(PeerAccepted(Peer{me, 7}, me, 7, &why) && PeerAccepted(Peer{me, 0}, me, 7, &why) && PeerAccepted(Peer{me, 8}, me, 0, &why),
+        "the same, or nothing to compare");
 
   Check(SocketAccepts(socket_path), "a listening socket accepts");
   close(listener);
@@ -840,6 +936,39 @@ void Running() {
   Check(found.alive.empty() && found.skipped.size() == 1, "a socket others can use is not believed");
   chmod((run + "/" + std::to_string(mine) + ".sock").c_str(), 0600);
 
+  unlink((run + "/" + std::to_string(mine) + ".json").c_str());
+  Check(mkfifo((run + "/" + std::to_string(mine) + ".json").c_str(), 0600) == 0, "a pipe");
+  alarm(10);
+  found = ListInstances(run, me);
+  alarm(0);
+  Check(found.alive.empty() && found.skipped.size() == 1 && Has(found.skipped[0].why, "not a file"), "a pipe as <pid>.json is refused at once");
+  unlink((run + "/" + std::to_string(mine) + ".json").c_str());
+  entry(mine, "/tmp/live");
+
+  // An entry is read from the run folder that was checked, whatever takes its place afterwards.
+  {
+    const std::string other = root.path + "/other-run";
+    MakeFolder(other);
+    Write(other + "/" + std::to_string(mine) + ".json", SerializeInstance({mine, "/tmp/swapped", "", ""}));
+    bool swapped = false;
+    const crescent::fs::FaultHook hook = [&](const std::string& op, const std::string& at) {
+      if (op == "open" && at == run + "/" + std::to_string(mine) + ".json" && !swapped) {
+        swapped = rename(run.c_str(), (run + ".real").c_str()) == 0 && rename(other.c_str(), run.c_str()) == 0;
+      }
+      return 0;
+    };
+    Instances during;
+    {
+      const crescent::fs::ScopedFaults faults(&hook);
+      during = ListInstances(run, me);
+    }
+    Check(swapped, "the run folder was swapped");
+    for (const Instance& instance : during.alive) Check(instance.user_data_dir != "/tmp/swapped", "nothing of the folder that was not checked");
+    Check(during.skipped.empty(), "and no complaint about it");
+    rename(run.c_str(), other.c_str());
+    rename((run + ".real").c_str(), run.c_str());
+  }
+
   Check(!ListInstances(run, me + 1).error.empty() && ListInstances(run, me + 1).alive.empty(), "another owner's run folder");
   chmod(run.c_str(), 0755);
   found = ListInstances(run, me);
@@ -892,6 +1021,30 @@ void Targets() {
     inputs.env_endpoint = bad;
     stopped = ChooseTarget(inputs);
     Check(!stopped.error.empty() && stopped.endpoint_path.empty(), "CRESCENT_CONTROL_ENDPOINT \"" + bad + "\" is an error");
+  }
+
+  // The release's folder belongs to the release alone.
+  {
+    TargetInputs inputs;
+    inputs.home = "/h";
+    inputs.bundle_product_dir = "Crescent";
+    inputs.bundle_id = "com.crescentbrowser.macos";
+    Target chosen = ChooseTarget(inputs);
+    Check(chosen.unusable.empty() && chosen.user_data_dir == "/h/Library/Application Support/Crescent", "the release's own folder");
+    for (const char* id : {"com.crescentbrowser.macos.dev", "com.crescentbrowser.macos.qa", "org.chromium.Chromium", "com.crescentbrowser.macos2", ""}) {
+      inputs.bundle_id = id;
+      chosen = ChooseTarget(inputs);
+      Check(chosen.source == TargetSource::kBundle && chosen.endpoint_path.empty() && chosen.user_data_dir.empty() && chosen.error.empty() &&
+                Has(chosen.unusable, "not a Crescent release"),
+            std::string("not for another app: ") + id);
+    }
+    inputs.option_user_data_dir = "/data/mine";
+    chosen = ChooseTarget(inputs);
+    Check(chosen.unusable.empty() && chosen.user_data_dir == "/data/mine", "a folder that is named is still used");
+    inputs.option_user_data_dir.reset();
+    inputs.bundle_product_dir = "Crescent Dev";
+    inputs.bundle_id = "com.crescentbrowser.macos.dev";
+    Check(ChooseTarget(inputs).unusable.empty(), "another folder's name is not held to it");
   }
 
   CheckEq(BundleDataDir("/h/", "Crescent QA two"), "/h/Library/Application Support/Crescent QA two", "a QA copy");

@@ -21,6 +21,8 @@ The browser's half (the listener, the grant prompts, the verbs' handlers and the
 * A request line is at most 1 MiB and a reply line at most 32 MiB, without the newline.
 * The JSON is `native/core/sync/json.h`, which has no fractions or exponents. A verb that returns sizes or a script's result must send whole numbers or strings.
 * The token is compared in constant time (`TokenMatches`).
+* The reply to a hello carries `connection`, an id of that connection. "Allow this time" belongs to it, never to `cause`, which the client chooses and the script log shows. It is never logged and never printed.
+* Every reply to a request carries the request's `id`, a refusal too.
 
 ## Adding a verb
 
@@ -36,7 +38,13 @@ Give it a class in `command_classes.cc`. The test fails while an id of `command_
 
 ## Grants
 
-`GrantTable` is only the shape of what the browser will store sealed. Only the `user` actor changes it. A per-site grant cannot be held "always".
+`GrantTable` is only the shape of what the browser will store sealed. Only the `user` actor changes it. It holds "always" grants alone. A per-site grant cannot be held "always", so a table that has one is refused whole.
+
+Closing a tab of a page session needs `open` for a tab the session opened and `tabs.close` for one the person had open (`CapabilityToCloseSessionTab`).
+
+## Finding the browser
+
+A folder is opened without following a link, checked on that descriptor, and its files are opened from it. A socket cannot be opened that way, so the caller asks the system who is on the other end of the connection (`PeerOf`, `PeerAccepted`) before it sends the token. The endpoint's socket must be exactly `<run folder>/<its pid>.sock`.
 
 ## Tests
 

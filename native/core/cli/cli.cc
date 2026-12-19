@@ -470,10 +470,10 @@ CommandTable DefaultCommands() {
              {{"crescent status", "The browser of the app this tool is in."},
               {"crescent status --json --user-data-dir /tmp/crescent-test", "The browser of a test data folder, as JSON."}},
              {{0, "The browser answered."},
-              {1, "The browser answered with an error, its reply could not be used, or it did not answer in time."},
+              {1, "The browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted."},
               {2, "The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used."},
-              {3, "No browser was reached: none is running for that data folder, its files are not safe to use, or it refused the connection."},
-              {4, "The browser refused: a grant is missing or was denied."},
+              {3, "No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first."},
+              {4, "The browser refused: a grant is missing or was denied, or no script may do this."},
               {5, "The tool and the running browser speak different versions of the protocol."}},
              RunStatus,
              /*envelope=*/true});
