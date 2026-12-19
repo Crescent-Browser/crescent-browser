@@ -1162,10 +1162,21 @@ void CloudAccount::WatchJoinForRemoval() {
   if (join_subscription_) return;
   join_subscription_ = DesktopSyncJoin::Get()->Subscribe(base::BindRepeating(
       [](base::WeakPtr<CloudAccount> self) {
+        if (self) self->NoteHubDenied();
         base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
             FROM_HERE, base::BindOnce([](base::WeakPtr<CloudAccount> self) { if (self) self->CheckRemovedByHub(); }, self));
       },
       weak_.GetWeakPtr()));
+#endif
+}
+
+// The Hub's person turned this Mac away: written as soon as the Hub's answer is read, so that a browser quit right after it still knows.
+void CloudAccount::NoteHubDenied() {
+#if BUILDFLAG(IS_MAC)
+  const auto& view = DesktopSyncJoin::Get()->view();
+  if (phase_ != Phase::kSignedIn || view.error != "PAIRING_DENIED" || view.phase != "idle" || confirmed_setup_relationship_.empty() || HubDenied()) return;
+  setup_request_.clear();  // (its code is spent)
+  profile_->GetPrefs()->SetString(kHubDeniedPref, confirmed_setup_relationship_);
 #endif
 }
 
@@ -1718,16 +1729,7 @@ void CloudAccount::OnHostedBound(base::DictValue identity, bool first_binding, S
     return;
   }
   hosted_problem_.clear();
-  auto* client = DesktopSyncJoin::Get();
   if (founder) {
-    const auto view = client->view();
-    if (!view.local_profile.empty()) {
-      LetDevicesIn(base::BindOnce([](base::WeakPtr<CloudAccount> self, SetupReply done) {
-        if (self) self->PullHosted();
-        std::move(done).Run("cloudReady");
-      }, weak_.GetWeakPtr(), std::move(done)));
-      return;
-    }
     SetupHostedFounder("setup", std::move(done));
     return;
   }
@@ -1787,8 +1789,10 @@ void CloudAccount::SetupHostedFounder(std::string action, SetupReply done) {
                 return;
               }
               self->hosted_problem_.clear();
-              self->PullHosted();
-              std::move(done).Run("cloudReady");
+              self->LetDevicesIn(base::BindOnce([](base::WeakPtr<CloudAccount> self, SetupReply done) {
+                if (self) self->PullHosted();
+                std::move(done).Run("cloudReady");
+              }, self, std::move(done)));
             }, self, std::move(done)));
       }, weak_.GetWeakPtr(), std::move(action), base::WriteJson(args).value_or("{}"), std::move(done)));
 }
@@ -1898,6 +1902,17 @@ void CloudAccount::LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int t
   }
   HostedJoinRequest request = std::move(waiting.front());
   waiting.erase(waiting.begin());
+  // Looked at once more just before it is let in: a device that stopped waiting since the list was read would use a place of the plan for nothing.
+  const std::string path = std::string(kHostedEnrollPath) + "/" + request.id;
+  SendHostedAccount("GET", path, std::nullopt,
+      base::BindOnce([](base::WeakPtr<CloudAccount> self, HostedJoinRequest request, std::vector<HostedJoinRequest> waiting, base::OnceClosure done, int status, std::string body) {
+        if (!self) return;
+        if (HostedJoinStillWaiting(status, body)) self->LetDeviceIn(std::move(request), std::move(waiting), std::move(done));
+        else self->LetNextDeviceIn(std::move(waiting), 0, std::move(done));
+      }, weak_.GetWeakPtr(), std::move(request), std::move(waiting), std::move(done)));
+}
+
+void CloudAccount::LetDeviceIn(HostedJoinRequest request, std::vector<HostedJoinRequest> waiting, base::OnceClosure done) {
   DesktopSyncJoin::Get()->HostedAction("approve", base::WriteJson(request.device).value_or("{}"),
       base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string id, std::vector<HostedJoinRequest> waiting, base::OnceClosure done, std::string text) {
         if (!self) return;
@@ -2197,6 +2212,7 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
       return;
     }
     if (client->view().phase == "idle" && (client->view().error == "PAIRING_DENIED" || HubDenied()) && setup_request_.empty()) {
+      client->ForgetDenial();
       profile_->GetPrefs()->ClearPref(kHubDeniedPref);
       RequestDesktopLink(session_->token, std::move(done));  // a new request: DriveReplica goes on with it
       return;

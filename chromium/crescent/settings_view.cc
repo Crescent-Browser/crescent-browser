@@ -4922,11 +4922,11 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       phone_sync::SaveRecoveryKitFile(self->browser_->GetTabStripModel()->GetActiveWebContents(), self->GetWidget()->GetNativeWindow(),
           base::BindRepeating([](base::WeakPtr<SettingsView> self) { return self && self->HostedKitShown() ? self->hosted_kit_ : std::string(); }, self),
           base::BindOnce([](base::WeakPtr<SettingsView> self) { return self && self->section_ == kPageAccount && self->HostedKitShown(); }, self),
-          base::BindOnce([](base::WeakPtr<SettingsView> self, phone_sync::KitFileResult result) {
-            if (!self || !self->HostedKitShown() || result == phone_sync::KitFileResult::kCancelled) return;
+          base::BindOnce([](base::WeakPtr<SettingsView> self, std::string owner, phone_sync::KitFileResult result) {
+            if (!self || !self->HostedKitShown() || self->hosted_kit_of_ != owner || result == phone_sync::KitFileResult::kCancelled) return;
             self->hosted_kit_note_ = result == phone_sync::KitFileResult::kSaved ? u"Recovery Kit file saved." : u"Couldn’t save the Recovery Kit file. Try again.";
             self->QueueSelect(kPageAccount);
-          }, self));
+          }, self, self->hosted_kit_of_));
     }, weak_.GetWeakPtr()));
     add(u"I’ve Saved It", base::BindRepeating([](base::WeakPtr<SettingsView> self) {
       auto* account = self && self->HostedKitShown() ? self->SyncAccount() : nullptr;

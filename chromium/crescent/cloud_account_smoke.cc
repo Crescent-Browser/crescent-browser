@@ -935,6 +935,9 @@ void HostedCrescentCloud() {
   CHECK(joins[0].device.size() == 2 && *joins[0].device.FindString("device") == "d1" && *joins[0].device.FindString("publicKey") == "k1");
   CHECK(ParseHostedJoinRequests(403, R"({"error":"not_approver"})").empty());
   CHECK(ParseHostedJoinRequests(0, "").empty());
+  CHECK(HostedJoinStillWaiting(200, R"({"state":"pending"})"));
+  for (const char* over : {R"({"state":"approved"})", R"({"state":"refused","error":"device_limit"})", "{}", ""}) CHECK(!HostedJoinStillWaiting(200, over));
+  CHECK(!HostedJoinStillWaiting(404, R"({"error":"not_found"})") && !HostedJoinStillWaiting(0, ""));
   const auto let_in = ParseObject(HostedJoinAnswer(R"({"ok":true,"record":{"a":1},"membership":[]})").value_or(""));
   CHECK(let_in && let_in->size() == 2 && let_in->FindDict("record") && let_in->FindList("membership"));
   CHECK(HostedJoinAnswer(R"({"ok":false,"error":"DEVICE_LIMIT"})") == R"({"error":"device_limit"})");

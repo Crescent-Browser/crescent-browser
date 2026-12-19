@@ -24,6 +24,7 @@ struct Request {
   std::string name;          // what the phone calls itself (it is the phone's word, shown as text)
   std::string platform;      // "ios", "android"
   std::string check_number;  // "482 913"
+  std::string device;        // its id, from the key its request proved to hold
 };
 
 // A device that can sync with this desktop.

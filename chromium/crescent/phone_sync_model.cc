@@ -43,6 +43,7 @@ std::optional<Request> ParseRequest(std::string_view json) {
   request.name = Plain(Str(*dict, "name"));
   request.platform = Plain(Str(*dict, "platform"));
   request.check_number = Plain(Str(*dict, "checkNumber"));
+  request.device = Str(*dict, "device");
   if (request.id.empty() || request.check_number.empty()) {
     return std::nullopt;
   }

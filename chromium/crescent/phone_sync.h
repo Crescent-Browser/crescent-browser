@@ -160,7 +160,7 @@ class PhoneSync : private ProfileDeletionObserver {
   // or the person's own code, is never touched.
   void EndLinkCode(uint64_t attempt);
   // The person turned such a device away and it may not ask again yet (phone_sync_model.h: TurnedAwayFor); the names of those, for Settings; and the person's "let them ask again".
-  bool TurnedAway(const std::string& name, const std::string& platform) const;
+  bool TurnedAway(const std::string& device) const;
   bool AnyTurnedAway() const;
   void LetTurnedAwayAsk();
   // The optional VPN route (crescent/hub_routes.h): writes this Hub's address on a VPN into the vault's `settings` collection (key "hub.vpn"), or removes it. It is sealed with the vault key like
@@ -450,13 +450,13 @@ class PhoneSync : private ProfileDeletionObserver {
   uint64_t last_link_attempt_ = 0;
   base::Time link_expires_;
   base::Time link_asks_until_;      // the Hub's own deadline for the request on it
-  std::pair<std::string, std::string> link_device_;  // the device that asks on the link's code, as its own request names it: name, platform
+  std::string link_device_;  // the device that asks on the link's code
   std::string prompt_shown_;        // the request the window on screen asks about
   struct AwayDevice {
     int times = 0;
     base::TimeTicks until;
   };
-  std::map<std::pair<std::string, std::string>, AwayDevice> turned_away_;
+  std::map<std::string, AwayDevice> turned_away_;  // by device id
   bool person_code_requested_ = false;  // the person asked for a code and it has not arrived yet: no link code meanwhile
   uint64_t person_code_generation_ = 0;
   bool replaced_link_ = false;  // a person's request replaced a link code that may still be the Hub's, until a code of theirs arrives  // which of the person's code requests is the latest: only its answer is shown, or ends a code

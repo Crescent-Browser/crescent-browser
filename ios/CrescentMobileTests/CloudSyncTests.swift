@@ -164,7 +164,7 @@ final class CloudJoinTests: XCTestCase {
         cloud.tryAgain()
         _ = await cloud.step()
         XCTAssertEqual(service.sent(enrollPath).count, 2)
-        XCTAssertNotEqual(body(service.sent(enrollPath)[0])["nonce"], body(service.sent(enrollPath)[1])["nonce"], "a new request")
+        XCTAssertEqual(body(service.sent(enrollPath)[0])["nonce"], body(service.sent(enrollPath)[1])["nonce"], "the same request, which takes no second place among the account's")
         XCTAssertTrue(engine.joined.isEmpty)
     }
 
@@ -234,7 +234,7 @@ final class CloudJoinTests: XCTestCase {
         XCTAssertEqual(service.requests.filter { $0.method == "DELETE" }.map(\.path), [pollPath], "the request is taken back, so that no computer lets this phone in later")
         _ = await cloud.step()
         XCTAssertTrue(engine.joined.isEmpty, "an approval that comes anyway is not taken")
-        XCTAssertTrue(service.sent(pollPath).isEmpty)
+        XCTAssertFalse(service.requests.contains { $0.method == "GET" && $0.path == pollPath })
         let relaunched = join(account, engine, defaults: defaults)
         XCTAssertEqual(relaunched.status, .cancelled)
     }

@@ -269,10 +269,11 @@ final class CloudJoin {
         Task { _ = await account.sendSignedIn(method: "DELETE", path: AccountRules.enrollmentPath + "/" + id) }
     }
 
-    /// After a request that stopped (expired, cancelled, not verified, no room): make a new one. A request still waiting is left as it is.
+    /// After a request that stopped (expired, cancelled, not verified): make a new one. One that found no room is asked again as it was, which the service takes also
+    /// when the account has as many requests as it keeps. A request still waiting is left as it is.
     func tryAgain() {
-        guard request?.stop != nil else { return }
-        request = nil
+        guard let stop = request?.stop else { return }
+        if stop == .deviceLimit { request?.stop = nil } else { request = nil }
         status = .idle
     }
 

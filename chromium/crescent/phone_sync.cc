@@ -2746,9 +2746,9 @@ void PhoneSync::OnEvent(const std::string& kind, const std::string& json) {
         Notify();
         return;
       }
-      link_device_ = {request->name, request->platform};
-      if (TurnedAway(request->name, request->platform)) {
-        // The person turned it away: asking again does not bring the question back. (Its own name is known only now: every Mac asks for its code under the same one.)
+      link_device_ = request->device;
+      if (TurnedAway(request->device)) {
+        // The person turned it away: asking again does not bring the question back. (Which device it is is known only now: every Mac asks for its code under the same name.)
         Qa(base::DictValue().Set("event", "link-denied-again"));
         ClearLink();
         Notify();
@@ -2968,8 +2968,8 @@ void PhoneSync::AnswerJoinPrompt(std::string id, bool allow) {
   else Deny();
 }
 
-bool PhoneSync::TurnedAway(const std::string& name, const std::string& platform) const {
-  const auto away = turned_away_.find({name, platform});
+bool PhoneSync::TurnedAway(const std::string& device) const {
+  const auto away = turned_away_.find(device);
   return away != turned_away_.end() && base::TimeTicks::Now() < away->second.until;
 }
 

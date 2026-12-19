@@ -192,6 +192,13 @@ inline std::vector<HostedJoinRequest> ParseHostedJoinRequests(int status, std::s
   return requests;
 }
 
+// What GET /api/hosted-hub/enroll/<id> says of a request nobody has answered and whose device has not stopped waiting.
+inline bool HostedJoinStillWaiting(int status, std::string_view body) {
+  const auto answer = status == 200 ? ParseObject(body) : std::nullopt;
+  const auto* state = answer ? answer->FindString("state") : nullptr;
+  return state && *state == "pending";
+}
+
 // What the waiting device is told when the plan has no room for it.
 inline constexpr std::string_view kNoRoomAnswer = "device_limit";
 

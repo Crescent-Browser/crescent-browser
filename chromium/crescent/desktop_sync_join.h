@@ -183,6 +183,8 @@ class DesktopSyncJoin {
   void Pair(std::string code);
   void CheckApproval();
   void CancelPairing();
+  // The person asks the Hub again: that it turned this Mac away is over.
+  void ForgetDenial() { if (view_.error == "PAIRING_DENIED") view_.error.clear(); }
   void SyncNow();
   // The typed address (Settings > Hub address > Change): when it proves to be this account's own Hub it becomes the first route and is saved. Asked for while another action runs (a pull
   // against a Hub that does not answer holds this several seconds), it waits for that action's answer instead of being dropped.

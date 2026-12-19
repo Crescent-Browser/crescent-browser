@@ -39,7 +39,7 @@ bool InertTodayPage(const base::DictValue& n) {
   const auto* category = n.FindString("category");
   const auto* url = n.FindString("url");
   return kind && category && url && *kind == "tab" && *category == "today" && !n.FindBool("openable").value_or(false) &&
-         (url->starts_with("https://") || url->starts_with("http://"));
+         GURL(*url).SchemeIsHTTPOrHTTPS();
 }
 // The split views the Imported pages list shows as one row (SplitRowOf), by id, and the pages in those rows.
 struct SplitRows {

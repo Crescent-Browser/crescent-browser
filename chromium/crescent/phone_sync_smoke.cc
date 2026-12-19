@@ -31,8 +31,8 @@ void Check(bool ok, const std::string& what) {
 using namespace crescent::phone_sync;
 
 void Requests() {
-  const auto ok = ParseRequest(R"({"pairingId":"abc123","name":"Ana's iPhone","platform":"ios","checkNumber":"482 913"})");
-  Check(ok && ok->id == "abc123" && ok->name == "Ana's iPhone" && ok->platform == "ios" && ok->check_number == "482 913", "a request is read");
+  const auto ok = ParseRequest(R"({"pairingId":"abc123","name":"Ana's iPhone","platform":"ios","checkNumber":"482 913","device":"d-1"})");
+  Check(ok && ok->id == "abc123" && ok->name == "Ana's iPhone" && ok->platform == "ios" && ok->check_number == "482 913" && ok->device == "d-1", "a request is read");
   Check(!ParseRequest(R"({"name":"x","checkNumber":"482 913"})"), "a request without an id is refused");
   Check(!ParseRequest(R"({"pairingId":"abc","name":"x"})"), "a request without a check number is refused");
   Check(!ParseRequest("not json") && !ParseRequest("") && !ParseRequest("[1]"), "what is not an object is refused");

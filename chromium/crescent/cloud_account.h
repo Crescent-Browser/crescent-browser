@@ -195,6 +195,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   // The Hub’s person didn’t allow this Mac (the state "hubDenied"): it asks again only when this Mac’s person says so.
   void AskHubAgain();
   bool HubDenied() const;
+  void NoteHubDenied();
   // A move of the Hub is under way on this computer (Local State crescent.hub_move is not empty): no answer of the account service is judged by the rules that host, join or forget a Hub.
   static bool HubMoveUnderWay();
   // ---- The move of the Hub to and from Crescent Cloud (hosted_move.h) ----
@@ -308,6 +309,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   void PollHostedEnrollment(SetupReply done);
   void LetDevicesIn(base::OnceClosure done);
   void LetNextDeviceIn(std::vector<HostedJoinRequest> waiting, int tries, base::OnceClosure done);
+  void LetDeviceIn(HostedJoinRequest request, std::vector<HostedJoinRequest> waiting, base::OnceClosure done);
   void WithdrawHostedEnrollment();
   void AbandonHosted(std::string next, SetupReply done);
   void HostedMoved(SetupReply done);

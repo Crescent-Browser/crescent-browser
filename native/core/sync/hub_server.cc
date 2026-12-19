@@ -150,7 +150,7 @@ HttpResponse HubServer::Handle(const HttpRequest& request, int64_t now, bool con
     const Json result = desktop_->PairingRequest(req, now);
     if (!IsOk(result)) return Error(StrOf(result, "error"), StrOf(result, "message"), "", false);
     Json info = Json::MakeObject();
-    info.Set("pairingId", *result.Get("pairingId")); info.Set("name", *result.Get("name")); info.Set("platform", *result.Get("platform")); info.Set("checkNumber", *result.Get("checkNumber"));
+    info.Set("pairingId", *result.Get("pairingId")); info.Set("name", *result.Get("name")); info.Set("platform", *result.Get("platform")); info.Set("checkNumber", *result.Get("checkNumber")); info.Set("device", *result.Get("device"));
     if (events_.pairing_request && StrOf(result, "state") == "pending") events_.pairing_request(info);
     Log("pairing request from " + StrOf(result, "name") + " (check number " + StrOf(result, "checkNumber") + ")");
     return Respond(200, *result.Get("response"), "", false);
