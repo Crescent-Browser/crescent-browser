@@ -10,9 +10,12 @@
 #include <sys/types.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "base/files/file_descriptor_watcher_posix.h"
+#include "base/files/scoped_file.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
@@ -20,7 +23,6 @@
 #include "base/timer/timer.h"
 #include "crescent/control_connection.h"
 #include "native/core/control/server.h"
-#include "net/socket/socket_descriptor.h"
 #include "net/socket/unix_domain_server_socket_posix.h"
 
 namespace crescent {
@@ -28,10 +30,10 @@ namespace crescent {
 // Whether a peer may talk to the browser at all: it is the browser's own user. Another user's connection is closed before a byte of it is read.
 bool ControlPeerAllowed(uid_t own_user, const net::UnixDomainServerSocket::Credentials& peer);
 
-// Sets close-on-exec on every open descriptor of this process that is a Unix socket bound to `path`, and says how many there are. Chromium makes the listening
-// socket without the flag and keeps the descriptor to itself, so it is found by the name it was bound to.
-int CloseOnExecForSocket(const std::string& path);
-
+// The listening socket is made here rather than by net::UnixDomainServerSocket, which keeps its descriptor to itself and leaves it open in child processes.
+// No child may hold it: it could answer in the browser's place, and on Linux the tool could not tell (SO_PEERCRED names the process that called listen()). On
+// Linux the listener and every connection are close-on-exec from the moment they exist. macOS has no such flag for socket() and accept(), so it is set by the
+// very next call.
 class ControlListener : public ControlConnection::Owner {
  public:
   struct Options {
@@ -41,12 +43,15 @@ class ControlListener : public ControlConnection::Owner {
     std::string socket_path;
     std::string token;  // this launch's
     ControlCallbacks callbacks;
+    ControlWaits waits;
     raw_ptr<const base::TickClock> clock = nullptr;  // for the lockout; null uses the system's
+    std::optional<uid_t> own_user_for_testing;       // who may connect; else this process's own user
   };
 
   explicit ControlListener(Options options);
   ControlListener(const ControlListener&) = delete;
   ControlListener& operator=(const ControlListener&) = delete;
+  // Removes the socket's file when this listener made it: it may have been made after the service removed its files.
   ~ControlListener() override;
 
   // Binds and listens. Empty, else why not.
@@ -55,7 +60,7 @@ class ControlListener : public ControlConnection::Owner {
   void CheckLockout();
 
   // For tests.
-  bool accepting() const { return server_ != nullptr; }
+  bool accepting() const { return server_.is_valid(); }
   size_t open_connections() const;
 
   // ControlConnection::Owner:
@@ -66,21 +71,21 @@ class ControlListener : public ControlConnection::Owner {
  private:
   std::string Open();
   void CloseServer();
-  void AcceptNext();
-  void Accepted(int result);
+  void WatchForConnections();
+  void Accept();
   void Sweep();
   int64_t NowMs() const;
 
   const Options options_;
   control::TokenThrottle throttle_;
-  std::unique_ptr<net::UnixDomainServerSocket> server_;
-  net::SocketDescriptor accepted_ = net::kInvalidSocket;
+  base::ScopedFD server_;
+  std::unique_ptr<base::FileDescriptorWatcher::Controller> accept_watcher_;  // of server_
+  bool bound_ = false;                                                       // the socket's file is one this listener made
   std::vector<std::unique_ptr<ControlConnection>> connections_;
   base::OneShotTimer reopen_timer_;
   base::OneShotTimer retry_timer_;
 
   SEQUENCE_CHECKER(sequence_checker_);
-  base::WeakPtrFactory<ControlListener> accept_weak_{this};  // invalidated when the server socket goes
   base::WeakPtrFactory<ControlListener> weak_{this};
 };
 

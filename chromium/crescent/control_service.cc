@@ -50,6 +50,8 @@ ControlFiles::ControlFiles(control::ControlPaths paths, std::string bundle_id, b
 
 ControlFiles::~ControlFiles() = default;
 
+void ControlFiles::RemoveStale() { control::RemoveStaleControlFiles(paths_, geteuid()); }
+
 ControlPrepared ControlFiles::Prepare() {
   ControlPrepared prepared;
   if (!control::PrepareControlFiles(paths_, geteuid(), &prepared.why)) return prepared;
@@ -98,6 +100,8 @@ void ControlService::Start() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   registrar_.Init(options_.local_state);
   registrar_.Add(kControlEnabledPref, base::BindRepeating(&ControlService::Follow, base::Unretained(this)));
+  // With the switch off too: a crash may have left files, and the tool would go by them. Before Prepare, on the same sequence.
+  files_.AsyncCall(&ControlFiles::RemoveStale);
   Follow();
 }
 
@@ -145,6 +149,7 @@ void ControlService::OnPrepared(uint64_t generation, ControlPrepared prepared) {
   options.socket_path = socket_path_;
   options.token = token_;
   options.clock = options_.clock;
+  options.own_user_for_testing = options_.own_user_for_testing;
   const scoped_refptr<base::SequencedTaskRunner> ui = base::SequencedTaskRunner::GetCurrentDefault();
   options.callbacks.hello = base::BindPostTask(ui, base::BindRepeating(&ControlService::Hello, weak_.GetWeakPtr()));
   options.callbacks.request = base::BindPostTask(ui, base::BindRepeating(&ControlService::Request, weak_.GetWeakPtr()));

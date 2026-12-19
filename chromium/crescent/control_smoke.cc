@@ -41,6 +41,7 @@
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
+#include "base/synchronization/waitable_event.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/test/bind.h"
@@ -181,6 +182,7 @@ struct World {
     options.config = config_service->AsWeakPtr();
     options.read_version = base::BindRepeating([] { return std::string("9.9.9-smoke"); });
     options.clock = &clock;
+    options.own_user_for_testing = listener_user;
     service = std::make_unique<crescent::ControlService>(std::move(options));
     service->Start();
   }
@@ -213,6 +215,7 @@ struct World {
   cli::Environment env;
   TestingPrefServiceSimple prefs;
   base::SimpleTestTickClock clock;
+  std::optional<uid_t> listener_user;  // who the listener lets in, when not this process's own user
   std::unique_ptr<crescent::ConfigService> config_service;
   std::unique_ptr<crescent::ControlService> service;
 };
@@ -229,22 +232,26 @@ cli::CallResult CallOnThread(std::string data, cli::Environment env, control::Re
   return cli::CallBrowser(*browser.endpoint, std::move(request), cli::ControlTimeouts(), {});
 }
 
+// The call of the tool that names the data folder `data`, made on the thread pool while this thread answers it.
+cli::CallResult CallFrom(const base::FilePath& data, const cli::Environment& env, control::Request request) {
+  cli::CallResult result;
+  base::RunLoop loop;
+  base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock()}, base::BindOnce(&CallOnThread, data.value(), env, std::move(request)),
+                                               base::OnceCallback<void(cli::CallResult)>(base::BindLambdaForTesting([&](cli::CallResult answered) {
+                                                 result = std::move(answered);
+                                                 loop.Quit();
+                                               })));
+  loop.Run();
+  return result;
+}
+
 cli::CallResult Call(World& world, const std::string& verb, const Json& args = Json::MakeObject(), std::optional<std::string> profile = std::nullopt) {
   control::Request request;
   request.id = "1";
   request.verb = verb;
   request.args = args;
   request.profile = std::move(profile);
-  cli::CallResult result;
-  base::RunLoop loop;
-  base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, {base::MayBlock()},
-                                               base::BindOnce(&CallOnThread, world.data.value(), world.env, std::move(request)),
-                                               base::BindLambdaForTesting([&](cli::CallResult answered) {
-                                                 result = std::move(answered);
-                                                 loop.Quit();
-                                               }));
-  loop.Run();
-  return result;
+  return CallFrom(world.data, world.env, std::move(request));
 }
 std::string Code(const cli::CallResult& result) { return result.error ? result.error->code : std::string(); }
 
@@ -310,6 +317,16 @@ class Raw {
     Drain();
     return !closed_;
   }
+  // Reads until the other end closes, and says how much had come; nothing when it does not close in time.
+  std::optional<size_t> ReadToEnd(base::TimeDelta limit = base::Seconds(10)) {
+    const bool ended = Until(
+        [this] {
+          Drain();
+          return closed_;
+        },
+        limit);
+    return ended ? std::optional<size_t>(buffer_.size()) : std::nullopt;
+  }
 
   bool Hello(const std::string& token) {
     control::Hello hello;
@@ -368,6 +385,54 @@ void Listeners(const std::string& path, int* found, int* closed_on_exec) {
   }
   closedir(directory);
 }
+
+// ---- A listener by itself ----
+
+constexpr char kBareToken[] = "the-token-of-a-listener-by-itself";
+constexpr size_t kLongReply = size_t{4} << 20;  // more than any socket holds
+
+void AnswerHello(base::OnceCallback<void(control::HelloData)> reply) { std::move(reply).Run(control::HelloData()); }
+// Every request gets one long line.
+void AnswerAtLength(crescent::ControlCall call, base::OnceCallback<void(std::string)> reply) { std::move(reply).Run(std::string(kLongReply, 'r')); }
+
+// A ControlListener on the IO thread, without the service, with answers and waits of the test's own.
+struct Bare {
+  Bare() {
+    Check(base::CreateTemporaryDirInDir(base::FilePath("/tmp"), "cb", &root), "a temporary folder");
+    path = root.Append("s.sock");
+  }
+  ~Bare() {
+    Stop();
+    base::DeletePathRecursively(root);
+  }
+  void Make(crescent::ControlWaits waits) {
+    crescent::ControlListener::Options options;
+    options.socket_path = path.value();
+    options.token = kBareToken;
+    options.waits = waits;
+    options.callbacks.hello = base::BindRepeating(&AnswerHello);
+    options.callbacks.request = base::BindRepeating(&AnswerAtLength);
+    listener = base::SequenceBound<crescent::ControlListener>(g_io->task_runner(), std::move(options));
+  }
+  std::string Listen() {
+    std::string why = "no answer";
+    base::RunLoop loop;
+    listener.AsyncCall(&crescent::ControlListener::Listen).Then(base::OnceCallback<void(std::string)>(base::BindLambdaForTesting([&](std::string said) {
+      why = std::move(said);
+      loop.Quit();
+    })));
+    loop.Run();
+    return why;
+  }
+  void Stop() {
+    listener.Reset();
+    Settle();
+  }
+
+  base::FilePath root;
+  base::FilePath path;  // of the socket
+  base::SequenceBound<crescent::ControlListener> listener;
+};
 
 // ---- The tests ----
 
@@ -448,6 +513,10 @@ void HappyPath() {
   const std::string first = one.Greet(world.Token());
   const std::string second = two.Greet(world.Token());
   Check(!first.empty() && !second.empty() && first != second, "each connection has its own id");
+  // The listener and the two it has accepted all have the socket's name.
+  int bound = 0, closed_on_exec = 0;
+  Listeners(world.SocketFile().value(), &bound, &closed_on_exec);
+  Check(bound >= 3 && closed_on_exec == bound, "accepted connections are closed in child processes too");
 
   // Two requests in one write: one at a time, in order.
   Check(one.Write(RequestLine("a", "status") + RequestLine("b", "commands.list")), "two requests");
@@ -596,6 +665,94 @@ void WhoMayConnect() {
   Check(!crescent::ControlPeerAllowed(geteuid(), peer), "another user");
   peer.user_id = 0;
   Check(geteuid() == 0 || !crescent::ControlPeerAllowed(geteuid(), peer), "not the administrator either");
+
+  // A listener that lets in another user than this one: the real check, at the real place.
+  World world;
+  world.listener_user = geteuid() + 1;
+  Check(world.Listen(), "listening, for another user");
+  const std::string token = world.Token();
+  Raw silent(world.SocketFile());
+  Check(silent.connected() && silent.Closed(base::Seconds(5)), "another user's connection is closed before it says anything");
+  Raw asking(world.SocketFile());
+  asking.Hello(token);  // the write may find the connection already closed
+  asking.Write(RequestLine("1", "status"));
+  Check(asking.Closed(base::Seconds(5)), "and the right token gets no answer");
+  Settle();
+  Check(world.LogLines() == 0, "and no line in the script log");
+}
+
+// The two waits, shortened: neither a silent program nor one that does not read keeps one of the eight places.
+void TheWaits() {
+  {
+    Bare bare;
+    bare.Make({.hello = base::Seconds(2), .reply_stall = base::Seconds(30)});
+    Check(bare.Listen().empty(), "listening");
+    std::vector<std::unique_ptr<Raw>> silent;
+    for (int i = 0; i < 8; ++i) silent.push_back(std::make_unique<Raw>(bare.path));
+    Raw ninth(bare.path);
+    Check(ninth.Closed(base::Seconds(1)), "eight silent connections hold every place");
+    for (const std::unique_ptr<Raw>& one : silent) Check(one->Open(), "and are still there");
+    for (const std::unique_ptr<Raw>& one : silent) Check(one->Closed(base::Seconds(6)), "after the hello timeout they are closed");
+    Raw again(bare.path);
+    Check(!again.Greet(kBareToken).empty(), "and their places are free");
+    Settle(base::Seconds(3));
+    Check(again.Open(), "one that said hello and then waits is kept");
+  }
+  {
+    Bare bare;
+    bare.Make({.hello = base::Seconds(30), .reply_stall = base::Seconds(1)});
+    Check(bare.Listen().empty(), "listening");
+    Raw reader(bare.path);
+    Check(!reader.Greet(kBareToken).empty() && reader.Write(RequestLine("1", "status")), "a request with a long reply");
+    const std::optional<std::string> line = reader.Line(base::Seconds(60));
+    Check(line && line->size() == kLongReply, "a caller that reads gets all of it");
+    Settle(base::Seconds(3));
+    Check(reader.Open(), "and is kept after it");
+
+    Raw stopped(bare.path);
+    Check(!stopped.Greet(kBareToken).empty() && stopped.Write(RequestLine("1", "status")), "the same request");
+    Settle(base::Seconds(3));  // it reads nothing
+    const std::optional<size_t> got = stopped.ReadToEnd();
+    Check(got && *got < kLongReply, "a caller that stops reading is closed after the stall timeout");
+  }
+}
+
+// The socket's file goes with the listener that made it.
+void TheSocketFile() {
+  {
+    Bare bare;
+    bare.Make({});
+    Check(bare.Listen().empty() && IsSocket(bare.path), "listening");
+    bare.Stop();
+    Check(!Exists(bare.path), "a listener that ends takes its socket's file");
+  }
+  {
+    Bare bare;
+    base::WriteFile(bare.path, "not this listener's");
+    bare.Make({});
+    bare.Stop();
+    Check(Exists(bare.path), "one that never bound removes nothing");
+  }
+  // Turned off, or quit, before the socket was made: the IO thread is held until the service has removed its files, so that it binds afterwards.
+  for (const bool quit : {false, true}) {
+    World world;
+    world.Start();
+    base::WaitableEvent held;
+    g_io->task_runner()->PostTask(FROM_HERE, base::BindOnce(&base::WaitableEvent::Wait, base::Unretained(&held)));
+    world.Switch(true);
+    Check(Until([&] { return Exists(world.Folder()); }), "the files are prepared");
+    Settle(base::Milliseconds(500));  // the listener is made and told to listen, on the thread that is held
+    if (quit) {
+      world.service.reset();
+    } else {
+      world.Switch(false);
+    }
+    Settle(base::Milliseconds(500));  // the files are removed
+    held.Signal();
+    Settle(base::Seconds(1));
+    Check(!Exists(world.SocketFile()), quit ? "quit before the socket was made: none is left" : "turned off before it was made: none is left");
+    Check(world.Removed(), "nor any other file");
+  }
 }
 
 void UnsafeFolders() {
@@ -635,37 +792,102 @@ void UnsafeFolders() {
   }
 }
 
+// A bound socket that nothing listens on, as a browser that did not quit cleanly leaves it.
+void StaleSocket(const base::FilePath& path) {
+  sockaddr_un address = {};
+  address.sun_family = AF_UNIX;
+  base::span(address.sun_path).copy_prefix_from(base::span(path.value()));
+  base::ScopedFD fd(socket(AF_UNIX, SOCK_STREAM, 0));
+  Check(fd.is_valid() && bind(fd.get(), reinterpret_cast<const sockaddr*>(&address), sizeof(address)) == 0, "a socket that nothing listens on");
+}
+
+void PrivateFolderAt(const base::FilePath& path) {
+  base::CreateDirectory(path);
+  chmod(path.value().c_str(), 0700);
+}
+
+void PrivateFileAt(const base::FilePath& path, const std::string& text) {
+  base::WriteFile(path, text);
+  chmod(path.value().c_str(), 0600);
+}
+
 void LeftBehind() {
-  const auto left = [](World& world, long pid) {
-    base::CreateDirectory(world.Folder());
-    chmod(world.Folder().value().c_str(), 0700);
-    const control::Endpoint endpoint{1, pid, "/tmp/nowhere/" + base::NumberToString(pid) + ".sock", "old", {1, 1}, "0.1.0", "2026-01-01T00:00:00Z"};
-    base::WriteFile(world.EndpointFile(), control::SerializeEndpoint(endpoint));
-    chmod(world.EndpointFile().value().c_str(), 0600);
-  };
-  {
-    World world;
+  const auto dead = [] {
     const pid_t child = fork();
     if (child == 0) _exit(0);
     int status = 0;
     waitpid(child, &status, 0);
-    left(world, child);
-    Check(world.Listen(), "an endpoint.json of a process that is gone is no obstacle");
-    Check(world.Endpoint().endpoint.pid == getpid(), "and is replaced");
+    return child;
+  };
+  // endpoint.json of `pid`, and its socket and <pid>.json naming the data folder `owner`.
+  const auto left = [](World& world, long pid, const base::FilePath& owner) {
+    PrivateFolderAt(world.Folder());
+    PrivateFolderAt(world.run_dir);
+    const base::FilePath stale = world.run_dir.Append(base::NumberToString(pid) + ".sock");
+    StaleSocket(stale);
+    PrivateFileAt(world.run_dir.Append(base::NumberToString(pid) + ".json"), control::SerializeInstance({pid, owner.value(), "", "dev"}));
+    PrivateFileAt(world.EndpointFile(), control::SerializeEndpoint({1, pid, stale.value(), "old", {1, 1}, "0.1.0", "2026-01-01T00:00:00Z"}));
+  };
+  const auto socket_of = [](World& world, long pid) { return world.run_dir.Append(base::NumberToString(pid) + ".sock"); };
+  const auto json_of = [](World& world, long pid) { return world.run_dir.Append(base::NumberToString(pid) + ".json"); };
+
+  // Cleared at the next start, with the switch off.
+  {
+    World world;
+    const pid_t gone = dead();
+    left(world, gone, world.data);
+    world.Start();
+    Check(Until([&] { return !Exists(world.EndpointFile()) && !Exists(socket_of(world, gone)) && !Exists(json_of(world, gone)); }),
+          "with the switch off, a crashed browser's files are removed at the next start");
+    Check(!world.service->listening() && !Exists(world.SocketFile()), "and nothing listens");
   }
   {
     World world;
-    left(world, getppid());
-    const std::string before = Read(world.EndpointFile());
+    const pid_t gone = dead();
+    left(world, gone, world.root.Append("another-data"));
     world.Start();
-    world.Switch(true);
-    Settle(base::Seconds(1));
-    Check(!world.service->listening() && !Exists(world.SocketFile()) && !Exists(world.InstanceFile()), "that of a live process stops the listener");
-    Check(Read(world.EndpointFile()) == before, "and is left as it was");
-    world.service.reset();
+    Check(Until([&] { return !Exists(world.EndpointFile()); }), "this data folder's endpoint.json goes");
     Settle();
-    Check(Read(world.EndpointFile()) == before, "at quit too");
+    Check(Exists(socket_of(world, gone)) && Exists(json_of(world, gone)), "another data folder's files stay");
   }
+  // A process id that is in use again, by a program that listens nowhere: the channel listens all the same. The files appear after the start, so that the
+  // switch being turned on meets them.
+  {
+    World world;
+    const pid_t child = fork();
+    if (child == 0) {
+      alarm(300);  // should the smoke end without killing it
+      for (;;) pause();
+    }
+    world.Start();
+    Settle();
+    left(world, child, world.data);
+    Check(world.Listen(), "an endpoint.json that names a live process which listens nowhere is no obstacle");
+    Check(world.Endpoint().endpoint.pid == getpid(), "and is replaced");
+    kill(child, SIGKILL);
+    int status = 0;
+    waitpid(child, &status, 0);
+  }
+}
+
+// The process id of a crashed browser of one data folder is now that of another's: the tool sends the old token to neither.
+void AReusedProcessId() {
+  World world;
+  Check(world.Listen(), "listening");
+  const base::FilePath other = world.root.Append("other-data");
+  PrivateFolderAt(other);
+  PrivateFolderAt(other.Append("Crescent Control"));
+  PrivateFileAt(other.Append("Crescent Control").Append("endpoint.json"),
+                control::SerializeEndpoint({1, getpid(), world.SocketFile().value(), "old", {1, 1}, "0.1.0", "2026-01-01T00:00:00Z"}));
+  // More calls than the wrong tokens that would close the listener.
+  for (int i = 0; i < control::kWrongTokenLimit + 1; ++i) {
+    control::Request request;
+    request.id = "1";
+    request.verb = "status";
+    const cli::CallResult result = CallFrom(other, world.env, std::move(request));
+    Check(Code(result) == "not_running", "the other data folder's endpoint is not followed: " + Code(result));
+  }
+  Check(!Call(world, "status").error, "and the running browser was told nothing, so it still listens");
 }
 
 void TheLog() {
@@ -724,6 +946,8 @@ int main(int argc, char** argv) {
   g_io = &io;
 
   WhoMayConnect();
+  TheWaits();
+  TheSocketFile();
   TheSwitchAndTheFiles();
   HappyPath();
   Refusals();
@@ -731,6 +955,7 @@ int main(int argc, char** argv) {
   EightConnections();
   UnsafeFolders();
   LeftBehind();
+  AReusedProcessId();
   TheLog();
 
   io.Stop();

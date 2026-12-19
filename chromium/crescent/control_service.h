@@ -6,8 +6,10 @@
 #define CRESCENT_CONTROL_SERVICE_H_
 
 #include <stdint.h>
+#include <sys/types.h>
 
 #include <memory>
+#include <optional>
 #include <string>
 
 #include "base/files/file_path.h"
@@ -46,6 +48,7 @@ struct ControlOptions {
   // The browser's version. Run on the file sequence, since finding it may read a file.
   base::RepeatingCallback<std::string()> read_version;
   raw_ptr<const base::TickClock> clock = nullptr;  // tests: the lockout's clock
+  std::optional<uid_t> own_user_for_testing;      // tests: who the listener lets in
 };
 
 // Why the files could not be prepared (empty when the socket may be made), and the browser's version.
@@ -60,6 +63,8 @@ class ControlFiles {
   ControlFiles(control::ControlPaths paths, std::string bundle_id, base::RepeatingCallback<std::string()> read_version);
   ~ControlFiles();
 
+  // What an earlier browser of this data folder left when it did not quit cleanly.
+  void RemoveStale();
   ControlPrepared Prepare();
   // Empty, else why not.
   std::string Publish(std::string token, std::string started_at);
@@ -83,7 +88,7 @@ class ControlService {
   ControlService& operator=(const ControlService&) = delete;
   ~ControlService();
 
-  // Listens when the switch is on, and from now on follows it.
+  // Clears what a crash left, listens when the switch is on, and from now on follows it.
   void Start();
   // Closes the socket and removes this process's files. The files go even when the browser quits right after.
   void Stop();

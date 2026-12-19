@@ -68,8 +68,8 @@ ControlCallbacks::ControlCallbacks() = default;
 ControlCallbacks::ControlCallbacks(const ControlCallbacks&) = default;
 ControlCallbacks::~ControlCallbacks() = default;
 
-ControlConnection::ControlConnection(base::ScopedFD fd, std::string token, ControlCallbacks callbacks, Owner* owner)
-    : fd_(std::move(fd)), token_(std::move(token)), callbacks_(std::move(callbacks)), owner_(owner), chunk_(kChunk) {
+ControlConnection::ControlConnection(base::ScopedFD fd, std::string token, ControlCallbacks callbacks, ControlWaits waits, Owner* owner)
+    : fd_(std::move(fd)), token_(std::move(token)), callbacks_(std::move(callbacks)), waits_(waits), owner_(owner), chunk_(kChunk) {
   if (const std::optional<control::Peer> peer = control::PeerOf(fd_.get())) about_.pid = peer->pid;
   about_.exe = ProgramOf(about_.pid);
 }
@@ -78,7 +78,7 @@ ControlConnection::~ControlConnection() = default;
 
 void ControlConnection::Start() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  hello_timer_.Start(FROM_HERE, base::Milliseconds(control::kHelloTimeoutMs), this, &ControlConnection::Close);
+  hello_timer_.Start(FROM_HERE, waits_.hello, this, &ControlConnection::Close);
   Watch();
 }
 
@@ -210,7 +210,7 @@ void ControlConnection::Flush() {
       if (!write_watcher_) {
         write_watcher_ = base::FileDescriptorWatcher::WatchWritable(fd_.get(), base::BindRepeating(&ControlConnection::Flush, weak_.GetWeakPtr()));
       }
-      stall_timer_.Start(FROM_HERE, base::Milliseconds(control::kReplyStallMs), this, &ControlConnection::Close);
+      stall_timer_.Start(FROM_HERE, waits_.reply_stall, this, &ControlConnection::Close);
       return;
     }
     if (length <= 0) {

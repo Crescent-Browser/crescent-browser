@@ -19,6 +19,7 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
+#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "native/core/control/server.h"
 
@@ -53,6 +54,12 @@ struct ControlCallbacks {
   base::RepeatingCallback<void(ControlCall, base::OnceCallback<void(std::string)>)> request;
 };
 
+// How long a connection is waited for before it is closed: for its hello, and while it takes none of a reply. A test gives shorter ones.
+struct ControlWaits {
+  base::TimeDelta hello = base::Milliseconds(control::kHelloTimeoutMs);
+  base::TimeDelta reply_stall = base::Milliseconds(control::kReplyStallMs);
+};
+
 class ControlConnection {
  public:
   class Owner {
@@ -66,7 +73,7 @@ class ControlConnection {
     virtual ~Owner() = default;
   };
 
-  ControlConnection(base::ScopedFD fd, std::string token, ControlCallbacks callbacks, Owner* owner);
+  ControlConnection(base::ScopedFD fd, std::string token, ControlCallbacks callbacks, ControlWaits waits, Owner* owner);
   ControlConnection(const ControlConnection&) = delete;
   ControlConnection& operator=(const ControlConnection&) = delete;
   ~ControlConnection();
@@ -90,6 +97,7 @@ class ControlConnection {
   base::ScopedFD fd_;
   const std::string token_;
   const ControlCallbacks callbacks_;
+  const ControlWaits waits_;
   const raw_ptr<Owner> owner_;
 
   ControlCall about_;  // who this is, filled at the hello; `line` is set for each request
