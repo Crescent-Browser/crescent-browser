@@ -1,0 +1,54 @@
+name: Website download
+# The website (crescentbrowser.com) keeps its own copy of the newest desktop release, releases.json: its download button reads it, and
+# so does the updater in the app. This asks the website's repository to make that copy again as soon as a desktop release is published
+# (or taken back), and checks that the live site then offers the release tools/release/select-desktop-release.mjs chooses. Nobody has
+# to run it: "Run workflow" on main is only for a retry. The website's own schedule stays as the fallback (docs/releases.md, Website handoff).
+#
+# WEBSITE_DISPATCH_TOKEN is a secret of the `website` environment, which only desktop-v* tags and main can use. It is a fine-grained
+# token for the website's repository alone, with "Actions: Read and write": it can start that repository's workflows, not change its files.
+on:
+  release:
+    types: [published, unpublished, deleted]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: website
+  cancel-in-progress: false
+jobs:
+  refresh:
+    name: Offer the newest desktop release
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.event.release.tag_name, 'desktop-v')
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    environment: website
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - name: Ask the website to read the releases again
+        env:
+          GH_TOKEN: ${{ secrets.WEBSITE_DISPATCH_TOKEN }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::error::WEBSITE_DISPATCH_TOKEN is not set in the website environment (docs/releases.md, Website handoff)"
+            exit 1
+          fi
+          gh workflow run pages.yml --repo Crescent-Browser/crescent-landing --ref main
+      - name: Wait until the website offers it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases" > "$RUNNER_TEMP/releases.json"
+          expected=$(node tools/release/select-desktop-release.mjs < "$RUNNER_TEMP/releases.json" | jq -er .tag_name)
+          for _ in $(seq 80); do
+            offered=$(curl -fsS --max-time 20 https://crescentbrowser.com/releases.json | jq -r '.release.tag // "none"') || offered='no answer'
+            if [ "$offered" = "$expected" ]; then
+              echo "The website offers $expected." | tee -a "$GITHUB_STEP_SUMMARY"
+              exit 0
+            fi
+            sleep 15
+          done
+          echo "::error::The website still offers $offered, not $expected. Look at the last run of pages.yml in Crescent-Browser/crescent-landing."
+          exit 1
