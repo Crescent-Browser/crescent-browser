@@ -49,7 +49,40 @@ crescent status       # is it running, its version and protocol, and its Profile
 crescent instances    # every running Crescent: process id, channel and data folder
 ```
 
-The browser's side of these comes in a later step. Until then no Crescent listens, so `status` reports `not_running` and ends with exit code 3, and `instances` lists nothing.
+A running Crescent answers them only when you have let it. It is off until you do:
+
+### Let programs talk to the running browser
+
+Add this to `settings.toml` in [your config folder](config-folder.md#settingstoml):
+
+```toml
+[scripts]
+control = true
+```
+
+The switch is off by default while this part of Crescent is being tested. It takes effect as soon as the file is saved: `true` starts listening, and `false`, or taking the line out, stops it and removes the files that a tool uses to find the browser. While it is off there is no socket and no such file, so `status` reports `not_running` and ends with exit code 3, and `instances` does not list that copy. The switch is for the whole browser, not for one Profile. Safe mode does not read the config folder, so the channel is off in safe mode. Windows has no channel.
+
+With it on, a program of your own user can ask the browser three things:
+
+| Request | What the browser does |
+| --- | --- |
+| `status` | Gives its version, the protocol versions it speaks and its Profiles: each one's folder name and name, whether it is open, and whether it is the active one. |
+| `config reload` | Reads the config folder again now, and then answers with each file's state and its problems. `ok` is true when no file has a problem. |
+| `commands list` | Gives every browser command: its id, its name and its class (`safe`, `ask` or `never`), which says what a later `commands run` will need for it. |
+
+The tool has a command for the first only (`crescent status`). The other two are requests on the channel; the tool gets commands for them in a later step. `crescent commands` is something else: it lists what the tool itself can do.
+
+Every other request is refused. One that would need your permission is refused with `grant_required`: the browser cannot ask you yet. One that needs no permission and is not built yet answers `unsupported`.
+
+A request may name a Profile (`--profile`), by folder name or by name. Without one, it is for the Profile of the normal window you used last. A private window is never the target. A Profile that is not open is refused (`profile_not_open`): the browser does not open one for a script.
+
+One program may hold up to 8 connections at a time, together with every other. A program that sends five wrong tokens in a row makes Crescent stop listening for 30 seconds.
+
+### The script log
+
+Each request is written to `Crescent Control/script-log.jsonl` in the browser's data folder, one JSON object a line, refused requests too: when, who asked (the program's name, process id and path), which request, which Profile, and whether it was allowed. It holds no token, no typed text, no page text and no full address. The file is yours alone (mode 0600). When it reaches 1 MiB it is renamed to `script-log.jsonl.1`, the one before that to `script-log.jsonl.2`, and the oldest is deleted. A request that fails before the hello, such as one with a wrong token, is not in the log.
+
+### Which browser is asked
 
 `status` asks one browser. It is chosen by the first of these that is there:
 

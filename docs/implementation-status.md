@@ -1,5 +1,40 @@
 # Implementation status — 2026-11-13
 
+## The control channel, the browser's side (2026-12-19, v0.2 step 4, branch `v0.2/control-listener`)
+
+PR 4.2 of [the plan](plans/v0.2/cli-and-agents.md). The running browser now listens, when `settings.toml` has `[scripts] control = true` ([manual](manual/agents.md#let-programs-talk-to-the-running-browser)). **It is off by default** until step 4's QA passes; the plan's recommendation is on for the v0.2.0 release.
+
+**What is in it.**
+- `chromium/crescent/control_service.{h,cc}`: one per data folder. It starts after the config service, follows the pref `crescent.control.enabled`, makes a new token at each start and removes its own files when it stops.
+- `control_socket_posix.cc` (`ControlListener`) and `control_connection.{h,cc}`, on the IO thread: only the person's own user connects, at most 8 at once, lines and replies are limited, a line without its newline is never acted on, and five wrong tokens from one process close the listener for 30 seconds.
+- `control_dispatcher.{h,cc}`, on the UI thread: verb, arguments, Profile, capability, handler, one script-log line, then the reply.
+- `control_browser.{h,cc}`: the browser's windows and Profiles, and the start and stop calls (patch 0013).
+- `native/core/control/server.{h,cc}` and `server_files.{h,cc}`: the rules and the files, without Chromium, so ctest covers them. The tool and the browser share the formats and the checks.
+
+**Verbs.** `status`, `config reload` and `commands list` answer. Every verb that needs a prompt answers `grant_required` with `prompt: "blocked"`. Every other verb answers `unsupported` and names the PR it arrives in. The tool has a command for `status` alone; `config reload` and `commands list` can only be asked over the channel so far.
+
+**The listening socket stays in the browser.** Chromium's `UnixDomainServerSocket` keeps its descriptor to itself and does not set close-on-exec. After `BindAndListen`, the listener finds it in `/dev/fd` by the socket's path and sets the flag, and it does not listen if it finds none. Chromium's own process launchers also close descriptors they were not told to pass on. A `fork` and `exec` from another thread in the instant between the two calls would still inherit it; on macOS and Linux the tool would then be refused if that process used the socket.
+
+**Choices beyond the design.**
+- A connection that says nothing for 10 seconds, or does not read its reply for 60, is closed, so that idle programs cannot hold the 8 places.
+- "Five wrong tokens" counts wrong tokens in a row from one process id; a right one starts over.
+- After a line over 1 MiB the reply has no `id`, because the line is never read, and the connection closes.
+- A running process named in `endpoint.json` keeps the listener from starting, even if the id was reused after a crash. It listens again after that process ends and the switch is turned or Crescent restarts.
+- `config reload` answers when the files have been read. The `script:cli` change origin covers the call that starts the reload; the config service applies the files in its own task.
+
+**Not verified.** None of the Chromium code has been built: not the strict build, `control_smoke`, `chrome` or patch 0013. The Chromium files were only checked for syntax against hand-written stand-ins for the headers. Patch 0013 is written by hand and was not applied to the Chromium tree; run the exporter after it builds. Nothing was tried in a running browser, and nothing on Linux.
+
+**Live checks.** A `.dev` copy with its own `--user-data-dir`, the switch on, reached by `crescent status`. Two copies at once, each reached by its own tool, and `instances` listing both. A quit removes the socket, `<pid>.json` and `endpoint.json`. Turning the switch off and on while it runs. `--profile` with an open, a closed and an unknown Profile, and with a private window in front. No child process holds the socket (`lsof`). A Linux build.
+
+**For PR 4.3 (grants and prompts), from the listener.**
+- `control::CheckCapability` (`server.h`) refuses every prompted capability. The grant table and the prompt go in there and in `ControlDispatcher`.
+- Key "Allow this time" on `ControlCall::connection`, the listener's own id of the socket. What it lasts for is still open question 18.
+- The dispatcher is not told when a connection closes. A waiting prompt must go with its connection, and so must a "this time" grant.
+- A waiting request holds one of the 8 connections. There is no time limit on a request in the browser; the tool has its own.
+- A handler that writes after a task hop must set the change origin again.
+- The Settings switch of the design (Settings › Advanced › Scripts) is not there yet: the pref comes from `settings.toml` only.
+- Turn the default on when step 4's QA passes: the pref (`workspace_prefs.h`), the example `settings.toml`, the skill's `settings.md` and the manual.
+
 ## The control channel, portable half: `crescent status` and `instances` (2026-12-19, branch `v0.2/control-protocol`)
 
 PR 4.1 of [the plan](plans/v0.2/cli-and-agents.md). There is no browser code yet, so nothing listens: `status` reports `not_running`.

@@ -218,6 +218,10 @@ class ConfigService {
   void Start();
   // Reads every file again (the shipped defaults too), without waiting for the watcher.
   void ReloadAll();
+  // ReloadAll, then `done` on the UI thread once what was read has been taken in: statuses() and status_line() are then of this reading.
+  void ReloadAllThen(base::OnceClosure done);
+  // Crescent's own version, as post-update is told it; empty where a build has none. May read a file (Linux).
+  static std::string AppVersion();
 
   void AddObserver(ConfigObserver* observer);
   void RemoveObserver(ConfigObserver* observer);

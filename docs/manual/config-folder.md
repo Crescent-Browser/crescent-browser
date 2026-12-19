@@ -30,7 +30,7 @@ Your own themes, one folder each: `themes/<name>/crescent.toml`. See [Themes](th
 
 ### settings.toml
 
-Appearance, the sidebar, Peek, Little Crescent, search options, content blocking and [theme sync](themes.md#sync-your-themes), in [TOML](https://toml.io):
+Appearance, the sidebar, Peek, Little Crescent, search options, content blocking, [theme sync](themes.md#sync-your-themes) and [whether programs may talk to the running browser](agents.md#let-programs-talk-to-the-running-browser), in [TOML](https://toml.io):
 
 ```toml
 [appearance]

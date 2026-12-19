@@ -705,8 +705,9 @@ void MapMatchesBrowserConstants() {
       {"search", "private_engine", crescent::kPrivateEnginePref, false},
       {"content_blocking", "ads_and_trackers", crescent::kBlockAdsAndTrackersPref, true}, {"content_blocking", "cookie_banners", crescent::kBlockCookieBannersPref, true},
       {"sync", "themes", crescent::kSyncThemesPref, true},
+      {"scripts", "control", crescent::kControlEnabledPref, true},
   };
-  Check(config::AllSettings().size() == std::size(names), "the map covers exactly the 24 settings the browser names");
+  Check(config::AllSettings().size() == std::size(names), "the map covers exactly the 25 settings the browser names");
   size_t profile_keys = 0;
   for (const Name& n : names) {
     const config::SettingSpec* spec = config::FindSetting(n.section, n.key);
@@ -1144,6 +1145,7 @@ struct LocalState {
     auto registry = base::MakeRefCounted<PrefRegistrySimple>();
     crescent::RegisterBlockingLocalStatePrefs(registry.get());
     registry->RegisterBooleanPref(crescent::kSyncThemesPref, false);  // as RegisterSetupAndMovePrefs does in the browser
+    registry->RegisterBooleanPref(crescent::kControlEnabledPref, false);
     registry->RegisterStringPref(kCommandLine, "default");
     auto first = base::MakeRefCounted<TestingPrefStore>();
     first->SetInitializationCompleted();

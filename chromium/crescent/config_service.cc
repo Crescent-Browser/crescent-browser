@@ -2331,6 +2331,14 @@ void ConfigService::ReloadAll() {
   worker_.AsyncCall(&Worker::ReloadAll);
 }
 
+void ConfigService::ReloadAllThen(base::OnceClosure done) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // The worker posts what it read to this sequence before its task ends, so it is taken in before `done` runs.
+  worker_.AsyncCall(&Worker::ReloadAll).Then(std::move(done));
+}
+
+std::string ConfigService::AppVersion() { return BrowserVersion(); }
+
 void ConfigService::SetProfileNames(std::vector<std::string> names) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   worker_.AsyncCall(&Worker::SetProfileNames).WithArgs(std::move(names));

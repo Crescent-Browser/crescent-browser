@@ -2390,7 +2390,8 @@ void ShippedSkills(const Sandbox& box) {
     at = close;
     if (dot == std::string::npos || span.find(' ') != std::string::npos) continue;
     const std::string section = span.substr(0, dot);
-    if (section != "appearance" && section != "sidebar" && section != "peek" && section != "little_crescent" && section != "search" && section != "content_blocking" && section != "sync") continue;
+    if (section != "appearance" && section != "sidebar" && section != "peek" && section != "little_crescent" && section != "search" && section != "content_blocking" && section != "sync" &&
+        section != "scripts") continue;
     Check(config::FindSetting(section, span.substr(dot + 1)) != nullptr, "settings.md names a setting that exists: " + span);
   }
   const std::string hooks = Read(skills / "crescent" / "hooks.md");
