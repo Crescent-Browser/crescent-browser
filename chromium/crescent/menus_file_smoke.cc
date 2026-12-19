@@ -40,6 +40,7 @@
 #include "base/run_loop.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "base/test/bind.h"
 #include "base/test/task_environment.h"
 #include "base/test/test_timeouts.h"
 #include "base/time/time.h"
@@ -723,6 +724,13 @@ struct Attached {
     CommandFileEntries::Get().ResetForTesting();
   }
   const config::FileStatus* Status() const { return service.status("menus.toml"); }
+  // The service has read what is on disk now, and this thread has been told: EnsureFolderExists reads every changed file and answers after what it found is
+  // delivered. For a check that an edit changed nothing, which must not pass only because the edit had not been read yet.
+  void ReadNow() {
+    bool done = false;
+    service.EnsureFolderExists(base::BindLambdaForTesting([&](bool) { done = true; }));
+    Check(WaitUntil([&] { return done; }), "the service reads what is on disk");
+  }
   ConfigService service;
 };
 
@@ -778,7 +786,7 @@ void AnEditChangesTheMenusAndOnlyARealEditNotifies() {
   base::CallbackListSubscription subscription = MenuFileEntries::Get().Subscribe(base::BindRepeating([](int* count) { ++*count; }, &notified));
 
   Write(w.Menus(), first + "# a comment, which changes nothing\n");
-  Settle(base::Milliseconds(700));
+  attached.ReadNow();
   Check(notified == 0 && Menus().nodes.size() == 1, "an edit that changes nothing tells nobody");
 
   Write(w.Menus(), first + "[menu.site.toggle_blocking]\nhidden = true\n");

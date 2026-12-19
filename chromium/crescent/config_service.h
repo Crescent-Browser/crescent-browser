@@ -10,8 +10,11 @@
 // reply of WriteValue/RemoveValue all run there, and the accessors are UI-thread only.
 //
 // Shutdown. That sequence BLOCK_SHUTDOWN: a write that was asked for finishes (whole, old file or new, never half) even when the browser quits right after.
-// The thread pool treats a delayed task of such a sequence as skip-on-shutdown, so the debounce and retry timers never hold a quit back. A reload that is
+// The thread pool treats a delayed task of such a sequence as skip-on-shutdown, so the debounce, retry and look timers never hold a quit back. A reload that is
 // running at that moment finishes too; it only reads.
+//
+// Seeing edits. The folder is watched. On macOS the watcher's events can be very late or lost, so the config files (not themes or hooks) are also looked at every
+// second: a fingerprint of each, and a read only where one changed.
 //
 // The hooks folder (hooks/, crescent/hook_events.h) is watched with the rest: the service lists each event's hooks, with why one is skipped and how its last
 // run went, in config-status.json and for Settings. It never runs one itself.
@@ -202,6 +205,8 @@ class ConfigService {
   // Tests only: no watcher of any service is still unheard from (macOS), so nothing is read in a watcher's place; and how many of ReloadsForTesting were.
   static bool AllWatchersHeardForTesting();
   static int UnheardReloadsForTesting();
+  // Tests only: while held, the looks macOS makes at the config files beside the watchers do nothing, so that a test of a watcher is one of that watcher.
+  static void HoldBackLooksForTesting(bool held);
   // Tests only: DefaultsFolderForApp gives this folder (empty: the app's own again).
   static void SetDefaultsFolderForTesting(const base::FilePath& folder);
 

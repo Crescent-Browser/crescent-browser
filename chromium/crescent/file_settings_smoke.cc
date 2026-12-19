@@ -249,6 +249,13 @@ struct Attached {
   ~Attached() { FileSettings::Get().Detach(&service); }
   // The file's values are what the service has loaded (the observer runs with the same batch that makes `loaded`).
   size_t Values() const { return FileSettings::Get().values().size(); }
+  // The service has read what is on disk now, and this thread has been told: EnsureFolderExists reads every changed file and answers after what it found is
+  // delivered. For a check that nothing changed, which must not pass only because the file had not been read yet.
+  void ReadNow() {
+    bool done = false;
+    service.EnsureFolderExists(base::BindLambdaForTesting([&](bool) { done = true; }));
+    Check(WaitUntil([&] { return done; }), "the service reads what is on disk");
+  }
   ConfigService service;
 };
 
@@ -665,7 +672,7 @@ void LayerDetails() {
   FileSettings::Get().Detach(&attached.service);
   Write(w.Settings(), "[sidebar]\nside = \"right\"\n");
   attached.service.ReloadAll();
-  Settle(base::Milliseconds(300));
+  attached.ReadNow();
   Check(a.Int(kSide) == 0, "after Detach the layer no longer follows the file");
   Check(!FileSettings::Get().Row(kSide).writable, "…and a write is not offered");
 }
@@ -1529,7 +1536,7 @@ void UpgradeNeverWritesAFileThatCannotBeChanged() {
       // The link is replaced by a plain file later: the upgrade does not come back for it.
       base::DeleteFile(w.Settings());
       attached.service.ReloadAll();
-      Settle(base::Milliseconds(200));
+      attached.ReadNow();
       Check(Upgrade(w.UserData()).outcome == Outcome::kAlreadyDone && !base::PathExists(w.Settings()), label + ": a second run does nothing");
     }
     if (scenario.kind == 2) {
