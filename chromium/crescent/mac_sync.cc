@@ -270,6 +270,12 @@ void MarkStarterSpaceStandIn(Profile* profile) {
 
 // The first Space, by position, of the Hub's Profile `remote` ("" for none): the one a starter Space stands for. `held`: one another Profile here still has (moved on the Hub, not here yet) is never taken,
 // one Hub id being one node.
+// Whether the record has `id` as a node this Mac still has (not one it dropped, which the Hub has in the Trash or has since brought back).
+bool HasLiveEntry(const sync::Published& published, const std::string& id) {
+  const auto entry = published.entries.find(id);
+  return entry != published.entries.end() && entry->second.gone_at == 0;
+}
+
 std::string FirstHubSpace(const std::string& remote, const std::map<std::string, sync::HubNode>& hub, base::FunctionRef<bool(const std::string&)> held) {
   std::string first;
   std::pair<std::string, std::string> best;
@@ -2339,7 +2345,7 @@ void MacSync::DoLinkStep(uint64_t id) {
     // The starter Space is the Hub Profile's first Space: the same node, so that the pages open in it stay where they are and the Hub gets no extra Space.
     // (never one the record has: see BindStandIns)
     const sync::Published published = sync::Published::Parse(r.record);
-    const std::string first_hub_space = FirstHubSpace(remote, r.hub, [&](const std::string& space) { return published.entries.contains(space) || HeldByAnother(r.ids, FolderOf(profile), space); });
+    const std::string first_hub_space = FirstHubSpace(remote, r.hub, [&](const std::string& space) { return HasLiveEntry(published, space) || HeldByAnother(r.ids, FolderOf(profile), space); });
     if (!first_hub_space.empty()) {
       const sync::PublishSnapshot with_new_id = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
       for (const sync::PublishNode& node : with_new_id.nodes) {
@@ -2696,10 +2702,10 @@ bool MacSync::BindStandIns(Round& r) {
     const std::string now_id = r.ids.IsBound(remote, *raw) ? r.ids.HubId(remote, *raw) : std::string();
     const sync::Published published = sync::Published::Parse(r.record);
     if (!now_id.empty() && published.entries.contains(now_id)) continue;
-    // Never a Space the record already has (one of another Profile here, deleted there but not yet sent, say): its entry would be taken as the record of the stand-in, and the stand-in's name and
+    // Never a Space the record has as this Mac's (one of another Profile here, deleted there but not yet sent, say; one whose deletion was sent can come back, moved, and is free): its entry would be taken as the record of the stand-in, and the stand-in's name and
     // icon sent over it as an edit.
     const std::string space = !now_id.empty() && sync::IsHubSpaceOf(now_id, remote, r.hub) ? now_id
-        : FirstHubSpace(remote, r.hub, [&](const std::string& id) { return published.entries.contains(id) || HeldByAnother(r.ids, folder, id); });
+        : FirstHubSpace(remote, r.hub, [&](const std::string& id) { return HasLiveEntry(published, id) || HeldByAnother(r.ids, folder, id); });
     if (space.empty()) {
       // A binding whose record was not saved, to a Space the Hub no longer has (it went to the Trash meanwhile): let go, so the stand-in is a stand-in again and never sent as that Space, out of the Trash.
       if (!now_id.empty()) {
