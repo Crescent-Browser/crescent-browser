@@ -141,8 +141,8 @@ library never sees it: the lookup answers a client state and the Mac goes on to 
 - Page 2 has no Back: a signed-in person has nothing to go back to on the account step.
 
 Import comes right after the sync choice is settled: after "Just this Mac", after the Hub's Recovery Kit, after the Cloud step. A Mac that
-joined an account's existing library is the exception and goes from "Your Hub is here." to Appearance (native refuses importing there,
-`MayImportHere`).
+joined an account's existing library is the exception and goes from "Your Hub is here." to Privacy: native refuses importing there
+(`MayImportHere`), and its themes, its Spaces' looks and where the tabs are come with the library (SPEC 6.13).
 
 ### Step 10, the Recovery Kit
 
@@ -208,7 +208,7 @@ macOS's own Login Items settings open any app at login.
 ### The theme step
 
 Appearance (step 3) is left out when the import brought Space themes: a source with styled Spaces (Arc, Dia) was imported in this Welcome,
-so the Spaces already have their colours. Themes are in Settings > Appearance as always.
+so the Spaces already have their colours. It is also left out on a Mac that joined a library. Themes are in Settings > Appearance as always.
 
 #### The default browser, on the Privacy step
 

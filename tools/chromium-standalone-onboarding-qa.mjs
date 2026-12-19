@@ -1076,7 +1076,7 @@ try {
     assert.equal(await account(continueState), state === 'connected' ? 'true,true' : 'true,false', state + ' continue button or note');
     if (state === 'connected') await shot('client-connected-finish', interrupted.sessionId);
   }
-  assert.match(await account("document.getElementById('client-per-mac-note').textContent"), /Appearance, privacy and Mac settings are saved on each Mac, not synced/);
+  assert.match(await account("document.getElementById('client-per-mac-note').textContent"), /tabs and looks come from your Hub\. Privacy and Mac settings are saved on each Mac, not synced/);
   // F3. A Mac that has JOINED its Hub (the native `joined`: its first full pull finished, kept on disk) may go on whether or not the Hub answers now. The page's view of step 11 is
   // one string: title | message | Continue | Check again | Use without multi-device sync | per-Mac note | network note (the last five are whether each is on screen).
   const joinedView = `(() => {
@@ -1153,14 +1153,14 @@ try {
   await account("document.querySelector('#mac-sync-choice [value=keep]').click()");
   await tallShot('mac-sync-choice-keep', interrupted.sessionId);
   await account("document.getElementById('client-continue').click()");
-  await accountStep(5);
+  await accountStep(7);
   assert.deepEqual(await account('qaAccount.macSyncChoices'), ['keep'], 'Continue did not send the choice that was made');
   await accountClick('.step:not([hidden]) [data-action=back]');
   await accountStep(11);
   await account("qaAccount.macSync = {state: 'choose', hubName: 'Mac mini', ownSpaces: 3, ownPins: 41}; qaAccount.macSyncChoices = []");
   await asks('connected');
   await account("document.querySelector('#mac-sync-choice [value=merge]').click(); document.getElementById('client-continue').click()");
-  await accountStep(5);
+  await accountStep(7);
   assert.deepEqual(await account('qaAccount.macSyncChoices'), ['merge']);
   await accountClick('.step:not([hidden]) [data-action=back]');
   await accountStep(11);
@@ -1170,7 +1170,7 @@ try {
   await until(() => account("document.getElementById('mac-sync-choice').hidden && document.getElementById('mac-sync-progress').hidden"), 'An idle sync showed something');
   assert.ok(await account("document.getElementById('mac-sync-choice').hidden && document.getElementById('mac-sync-progress').hidden"));
   await account("document.getElementById('client-continue').click()");
-  await accountStep(5);
+  await accountStep(7);
   assert.deepEqual(await account('qaAccount.macSyncChoices'), [], 'A Mac with nothing to choose sent a choice');
   await accountClick('.step:not([hidden]) [data-action=back]');
   await accountStep(11);
@@ -1186,12 +1186,12 @@ try {
   await viewIs(CHECKING, 'A reopened Welcome page showed no checking state before the first answer');
   await asks('hubOffline');
   await viewIs(SILENT, 'A reopened Welcome did not say the Hub is off');
-  // Going on from "isn't answering": the Hub's library is this Mac's, so Continue to appearance works, and Back returns here.
+  // Going on from "isn't answering": the Hub's library is this Mac's, so Continue works (past Appearance, which comes with the library), and Back returns here.
   await account("document.getElementById('client-continue').click()");
-  await accountStep(5);
+  await accountStep(7);
   await accountClick('.step:not([hidden]) [data-action=back]');
   await accountStep(11);
-  await viewIs(SILENT, 'Back from appearance lost the joined Mac’s view');
+  await viewIs(SILENT, 'Back from Privacy lost the joined Mac’s view');
   // Welcome opened afresh on a Mac that has joined, with the Hub off (nothing was seen on this page yet): straight to the same view.
   await account("qaAccount.state = 'choose'; window.crescentWelcome.show(9)");
   await accountStep(9);
@@ -1444,7 +1444,7 @@ try {
     ([, action]) => ['lookup', 'retry', 'retryEnrollment'].includes(action))`));
   await until(() => account("!document.getElementById('client-continue').hidden"), 'A connected Mac was not offered to continue');
   await accountClick('#client-continue');
-  await accountStep(5);
+  await accountStep(7);
   await browser.send('Emulation.clearDeviceMetricsOverride', {}, interrupted.sessionId);
   await browser.send('Emulation.setEmulatedMedia', {features: []}, interrupted.sessionId);
 
@@ -1467,12 +1467,9 @@ try {
   await account("qaAccount.state = 'connected'; document.getElementById('client-retry').click()");
   await until(() => account("!document.getElementById('client-continue').hidden"), 'Reaching the Hub did not offer to continue');
   await accountClick('#client-continue');
-  await accountStep(5);
-  await accountClick('.step:not([hidden]) [data-primary]');
+  // Appearance and Favorites come with the library.
   await accountStep(7);
   assert.ok(await account("qaAccount.calls.every(([name]) => name !== 'seedFavorites')"));
-  await accountClick('.step:not([hidden]) [data-action=back]');
-  await accountStep(5);
   await accountClick('.step:not([hidden]) [data-action=back]');
   await accountStep(11);
   await until(() => account("!document.getElementById('hub-route-options').hidden"), 'Private route input is missing');
@@ -1483,8 +1480,6 @@ try {
   assert.ok(await account("qaAccount.calls.some(([name, action, endpoint]) => name === 'accountSetup' && action === 'verifyRoute' && endpoint === '100.70.80.90:5167')"));
   await until(() => account("!document.getElementById('client-continue').hidden"), 'A verified route did not offer to continue');
   await accountClick('#client-continue');
-  await accountStep(5);
-  await accountClick('.step:not([hidden]) [data-primary]');
   await accountStep(7);
   // Privacy is the last step, and its button is Finish (there is no step after it): "You’re all set." plays, then the browser closes this window (a real Finish is the second launch below).
   // Here the browser answers that setup could not finish: the moment is taken down, the page says so, and Finish can be pressed again.

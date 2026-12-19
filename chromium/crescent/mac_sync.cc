@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/mac_sync.h"
+#include "crescent/look_sync_browser.h"
 #include "crescent/site_icon_sync.h"
 
 #include <sys/stat.h>
@@ -12,6 +13,7 @@
 #include "base/barrier_closure.h"
 #include "base/command_line.h"
 #include "base/files/file.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
@@ -205,6 +207,14 @@ std::pair<std::map<std::string, std::string>, std::map<std::string, std::string>
     if (const std::string* id = prefs ? prefs->FindStringByDottedPath(kProfileSyncIdPref) : nullptr; id && !id->empty()) ids[folder] = *id;
   }
   return {std::move(owners), std::move(ids)};
+}
+
+// Whether the Profile in `path` had a window before: its saved tabs are on disk (Chromium's session files, plain or encrypted).
+bool HadAWindow(const base::FilePath& path) {
+  for (const char* folder : {"Sessions", "Sessions_Encrypted"}) {
+    if (!base::FileEnumerator(path.AppendASCII(folder), /*recursive=*/false, base::FileEnumerator::FILES, FILE_PATH_LITERAL("Session_*")).Next().empty()) return true;
+  }
+  return false;
 }
 
 // Chromium's first-run flag (patch 0004): set while Welcome is to be shown, cleared when first run finishes. With it clear, no first-run flow will open.
@@ -1269,6 +1279,7 @@ void MacSync::Tick() {
     StartRound(reason);
     return;
   }
+  KeepLibraryWhole();
   MaybeSweep(hosted);
   WatchFacts watch;
   watch.busy = round_ != nullptr || move_paused_;  // (a long poll holds the replica's sequence; none starts while it must hold still)
@@ -1403,6 +1414,8 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   // (Crescent Cloud is asked seldom: what could not be sent is owed, or it would wait for the next pull)
   if (!hosted_watch_key_.empty() && read.unsent > 0) r.send_owed = true;
   r.kept = read.kept;
+  kept_folders_.clear();
+  kept_folders_.insert(read.kept.begin(), read.kept.end());
   r.pending = read.pending;
   pull_pending_links_ = read.pending;
   relink_pairs_.clear();
@@ -1609,7 +1622,14 @@ void MacSync::OnReleased(uint64_t id, std::string folder, std::string remote, bo
   view_.linked = !links_.empty();
   ProjectOtherComputers();  // an unlinked Profile shows no rows
   coverage_.Reset();
-  if (hub_deleted) AddNotice(ProfileDeletedOnHub(remote, name));
+  if (hub_deleted) {
+    AddNotice(ProfileDeletedOnHub(remote, name));
+  } else {
+    // The person deleted it on this Mac: it stays away from here, and "Add" in Settings brings it back.
+    LibraryMemory memory = ReadLibraryMemory();
+    memory.let_go.insert(remote);
+    WriteLibraryMemory(memory);
+  }
   requested_ = true;  // look again from the Hub as it is now
   not_before_ms_ = 0;
   EndRound(id, false);
@@ -1653,6 +1673,7 @@ void MacSync::AnswerHeld(mass_removal::Direction direction, const std::string& p
 void MacSync::AddHubProfile(const std::string& remote, base::WeakPtr<BrowserWindowInterface> window, bool own_window) {
   const auto offered = std::find_if(view_.addable.begin(), view_.addable.end(), [&](const View::HubProfile& p) { return p.id == remote; });
   if (offered == view_.addable.end() || std::find(pending_remotes_.begin(), pending_remotes_.end(), remote) != pending_remotes_.end()) return;
+  if (LibraryMemory memory = ReadLibraryMemory(); memory.let_go.erase(remote) > 0) WriteLibraryMemory(memory);
   // A Profile of this browser that already holds the Hub Profile's own id IS that Profile (left unlinked, e.g. by a move of the Hub before #274's fix): it is linked, as a
   // first link is (a union), instead of a second Profile being made beside it (found on two real Macs, 2026-12-08: "Created later · Add" on the Mac that had it).
   if (auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr) {
@@ -1679,6 +1700,220 @@ void MacSync::AddHubProfile(const std::string& remote, base::WeakPtr<BrowserWind
   view_.addable.erase(offered);
   Notify();
   MakeProfileFor(remote, base::UTF8ToUTF16(name), window);
+}
+
+// ---------------------------------------------------------------- the whole library on every Mac --
+
+LibraryMemory MacSync::ReadLibraryMemory() const {
+  LibraryMemory memory;
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string vault = DesktopSyncJoin::Get()->view().vault;
+  const base::DictValue* saved = local && !vault.empty() ? local->GetDict(kLibraryProfilesPref).FindDict(vault) : nullptr;
+  if (!saved) return memory;
+  const auto read = [saved](const char* key, std::set<std::string>* out) {
+    const base::ListValue* list = saved->FindList(key);
+    if (!list) return false;
+    for (const base::Value& value : *list) {
+      if (value.is_string()) out->insert(value.GetString());
+    }
+    return true;
+  };
+  memory.known = read("local", &memory.local_only);
+  read("gone", &memory.let_go);
+  return memory;
+}
+
+void MacSync::WriteLibraryMemory(const LibraryMemory& memory) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string vault = DesktopSyncJoin::Get()->view().vault;
+  if (!local || vault.empty()) return;
+  const auto list = [](const std::set<std::string>& values) {
+    base::ListValue out;
+    for (const std::string& value : values) out.Append(value);
+    return out;
+  };
+  base::DictValue saved;
+  if (memory.known) saved.Set("local", list(memory.local_only));
+  if (!memory.let_go.empty()) saved.Set("gone", list(memory.let_go));
+  base::DictValue all = local->GetDict(kLibraryProfilesPref).Clone();
+  all.Set(vault, std::move(saved));
+  local->SetDict(kLibraryProfilesPref, std::move(all));
+}
+
+MacSync::LibraryWork MacSync::LibraryWorkNow() {
+  LibraryWork work;
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager) return work;
+  const auto replica = DesktopSyncJoin::Get()->view();
+  const int64_t now = NowMs();
+  const auto rests = [&](const std::string& key) {
+    const auto it = library_rests_.find(key);
+    return it != library_rests_.end() && now < it->second.second;
+  };
+  // The Profiles of this browser that are the person's (an import's unfinished one is omitted and ephemeral), oldest first.
+  std::vector<std::string> folders;
+  for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+    if (!entry->IsOmitted() && !entry->IsEphemeral() && !IsProfileDirectoryMarkedForDeletion(entry->GetPath())) folders.push_back(entry->GetPath().BaseName().AsUTF8Unsafe());
+  }
+  std::sort(folders.begin(), folders.end(), [](const std::string& a, const std::string& b) { return a.size() != b.size() ? a.size() < b.size() : a < b; });
+  const std::set<std::string> existing(folders.begin(), folders.end());
+  std::set<std::string> ours, remotes;  // linked or waiting to be: the folders, and the Profiles of the library
+  for (const auto& [folder, remote] : links_) {
+    ours.insert(folder);
+    remotes.insert(remote);
+  }
+  for (const auto& [folder, remote] : pull_pending_links_) {
+    if (!existing.contains(folder)) continue;
+    ours.insert(folder);
+    remotes.insert(remote);
+  }
+  remotes.insert(pending_remotes_.begin(), pending_remotes_.end());
+  std::set<std::string> held = ours;
+  held.insert(kept_folders_.begin(), kept_folders_.end());
+  held.insert(pull_.kept_apart);
+  for (const auto& [folder, remote] : relink_pairs_) held.insert(folder);
+  for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths()) held.insert(path.BaseName().AsUTF8Unsafe());
+  LibraryMemory memory = ReadLibraryMemory();
+  if (replica.hosted && !memory.known) {
+    std::set<std::string> unlinked;
+    for (const std::string& folder : folders) {
+      if (!held.contains(folder)) unlinked.insert(folder);
+    }
+    memory.known = true;
+    memory.local_only = KeptToItself(replica.hosted_founder, unlinked);
+    WriteLibraryMemory(memory);
+  }
+  for (const std::string& folder : folders) {
+    if (rests(folder)) held.insert(folder);
+  }
+  std::vector<std::string> addable;
+  std::set<std::string> remotes_held = pull_in_flight_;
+  for (const View::HubProfile& profile : view_.addable) {
+    addable.push_back(profile.id);
+    if (rests(profile.id)) remotes_held.insert(profile.id);
+  }
+  for (const auto& [folder, remote] : relink_pairs_) remotes_held.insert(remote);
+  work.bring = ProfilesToBringIn(addable, remotes_held, memory, remotes.size());
+  work.sync = ProfilesToSync(replica.hosted, folders, held, memory, remotes.size() + work.bring.size());
+  for (const std::string& folder : folders) {
+    if (rests(folder)) continue;
+    Profile* profile = ProfileOfFolder(folder);
+    if (WantsNeverShownWindow(ours.contains(folder), profile && WindowOfProfile(profile), library_opened_.contains(folder))) work.window.push_back(folder);
+  }
+  return work;
+}
+
+void MacSync::KeepLibraryWhole() {
+  EnsurePullLoaded();
+  LibraryMoment moment;
+  moment.linked = !links_.empty();
+  moment.lists_known = lists_known_;
+  moment.up_to_date = view_.phase == View::Phase::kUpToDate;
+  moment.round = round_ != nullptr || requested_;
+  moment.paused = move_paused_;
+  moment.pull_running = first_pull::Running(pull_.state) || holding_for_reveal_;
+  moment.welcome_open = FirstRunFlowLive();
+  moment.working = library_working_ && NowMs() - library_began_ms_ < 5 * 60 * 1000;  // (an answer that never comes holds this back for five minutes, not for good)
+  if (!MayKeepLibraryWhole(moment) || DesktopSyncJoin::Get()->view().vault.empty()) return;
+  if (LibraryWorkNow().empty()) return;
+  library_working_ = true;
+  library_began_ms_ = NowMs();
+  // The folders' own files say which of them had a window before, and which holds the id of a Profile of the library (one that is not loaded has only the file).
+  std::set<std::string> folders;
+  auto* manager = g_browser_process->profile_manager();
+  for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) folders.insert(entry->GetPath().BaseName().AsUTF8Unsafe());
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce(
+          [](base::FilePath user_data_dir, std::set<std::string> folders) {
+            std::set<std::string> opened;
+            for (const std::string& folder : folders) {
+              if (HadAWindow(user_data_dir.Append(base::FilePath::FromUTF8Unsafe(folder)))) opened.insert(folder);
+            }
+            return std::make_pair(ReadReservationOwners(user_data_dir, folders).second, std::move(opened));
+          },
+          manager->user_data_dir(), std::move(folders)),
+      base::BindOnce([](base::WeakPtr<MacSync> self, uint64_t pairing, std::pair<std::map<std::string, std::string>, std::set<std::string>> look) {
+        if (self) self->OnLibraryLook(pairing, std::move(look.first), std::move(look.second));
+      }, weak_.GetWeakPtr(), pairing_generation_));
+}
+
+void MacSync::LoadForLibrary(const std::string& folder, base::OnceCallback<void(Profile*)> then) {
+  auto* manager = g_browser_process->profile_manager();
+  auto split = base::SplitOnceCallback(std::move(then));
+  if (!manager->LoadProfileByPath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder)), /*incognito=*/false, std::move(split.first))) std::move(split.second).Run(nullptr);
+}
+
+// A window that nobody sees, through which the Profile is read and filled.
+bool MacSync::PrepareLibraryWindow(Profile* profile) {
+  if (WindowOfProfile(profile)) return true;
+  if (crescent::ProfileIsRestoring(profile) || !NeverShownWindowAllowed(profile) || !CreateNeverShownWindow(profile)) return false;
+  Qa(base::DictValue().Set("event", "library-window").Set("folder", FolderOf(profile)));
+  return true;
+}
+
+void MacSync::OnLibraryLook(uint64_t pairing, std::map<std::string, std::string> ids, std::set<std::string> opened) {
+  if (pairing != pairing_generation_) return;  // (PairingClosed ended the step)
+  library_opened_.merge(opened);
+  const LibraryWork work = LibraryWorkNow();
+  if (work.empty() || !g_browser_process || !g_browser_process->profile_manager()) {
+    library_working_ = false;
+    return;
+  }
+  if (!work.bring.empty()) {
+    const std::string remote = work.bring.front();
+    // A Profile of this browser that holds its id already IS that Profile: opened first, so that it is linked and no second one is made beside it (AddHubProfile looks at the loaded ones).
+    const auto same = std::find_if(ids.begin(), ids.end(), [&](const auto& entry) { return entry.second == remote; });
+    auto add = base::BindOnce(
+        [](base::WeakPtr<MacSync> self, uint64_t pairing, std::string remote, bool found, Profile* loaded) {
+          if (!self || self->pairing_generation_ != pairing) return;
+          if (found && !loaded) {
+            self->LibraryStepDone(remote, false);
+            return;
+          }
+          self->Qa(base::DictValue().Set("event", "library-bring").Set("profile", remote));
+          self->AddHubProfile(remote, nullptr);
+          self->LibraryStepDone(remote, true);
+        },
+        weak_.GetWeakPtr(), pairing, remote, same != ids.end());
+    if (same != ids.end()) LoadForLibrary(same->first, std::move(add));
+    else std::move(add).Run(nullptr);
+    return;
+  }
+  const bool sync_it = work.window.empty();
+  const std::string folder = sync_it ? work.sync.front() : work.window.front();
+  LoadForLibrary(folder, base::BindOnce(
+      [](base::WeakPtr<MacSync> self, uint64_t pairing, std::string folder, bool sync_it, Profile* profile) {
+        if (!self || self->pairing_generation_ != pairing) return;
+        const bool ready = profile && (self->library_opened_.contains(folder) || self->PrepareLibraryWindow(profile));
+        Profile* signed_in = self->SignedInProfile();
+        auto* account = ready && sync_it && signed_in ? cloud::CloudAccount::ForProfile(signed_in) : nullptr;
+        if (!sync_it || !account) {
+          self->LibraryStepDone(folder, ready && !sync_it);
+          return;
+        }
+        account->AddHostedProfile(profile, base::BindOnce(
+            [](base::WeakPtr<MacSync> self, uint64_t pairing, std::string folder, std::string answer) {
+              if (!self || self->pairing_generation_ != pairing) return;
+              self->Qa(base::DictValue().Set("event", "library-sync").Set("folder", folder).Set("answer", answer));
+              self->LibraryStepDone(folder, answer == "profileLinked");
+            },
+            self, pairing, folder));
+      },
+      weak_.GetWeakPtr(), pairing, folder, sync_it));
+}
+
+void MacSync::LibraryStepDone(const std::string& key, bool ok) {
+  library_working_ = false;
+  if (ok) {
+    library_rests_[key] = {0, NowMs() + LibraryRestMs(0)};  // (the round shows it as done; one that does not is asked for again later, not at once)
+    requested_ = true;  // what it holds is read and sent, or brought in, and the next step follows that round
+    not_before_ms_ = 0;
+    Tick();
+    return;
+  }
+  auto& [failures, until] = library_rests_[key];
+  until = NowMs() + LibraryRestMs(++failures);
 }
 
 void MacSync::MakeProfileFor(const std::string& remote, const std::u16string& name, base::WeakPtr<BrowserWindowInterface> window) {
@@ -1710,6 +1945,8 @@ void MacSync::PauseForMove(bool pause) {
 }
 
 void MacSync::PairingClosed() {
+  library_working_ = false;
+  library_rests_.clear();
   ++pairing_generation_;  // a read still under way was asked of the pairing that is gone: OnRead refuses it
   HubRediscovery::Get()->PairingClosed();  // (a look for the Hub of the pairing that closed ends with it)
   other_feed_->Clear();   // the others' tabs of a pairing that is closed are never shown, opened or copied
@@ -1737,6 +1974,7 @@ void MacSync::PairingRetired() {
   refused_until_.clear();
   refused_name_.clear();
   pending_remotes_.clear();
+  kept_folders_.clear();
   // The first pull belonged to the pairing that ended: the next one begins its own. (A person who signs in again after being removed gets a new snapshot and the pull screen again.)
   pull_ = first_pull::Record();
   pull_loaded_ = true;
@@ -2685,6 +2923,7 @@ void MacSync::SendStep(uint64_t id) {
   // Everything the Hub has is in the browser now (the last apply chunk of the round, also a round that brought only settings): site icon records the vault holds are given to pages that have
   // none, and icons this Mac has that the vault lacks are written (crescent/site_icon_sync.h). It looks later, on its own turn, so it does not hold this round.
   SiteIconSyncRoundApplied();
+  LookSyncRoundApplied();
   if (folders.empty() && r.reached && OwnTabsOwed(id, {})) return;
   if (!MaySend(r.reached, /*record_readable=*/true, /*ids_readable=*/true, r.actions_left > 0, wanted) || folders.empty()) {
     SetPhase(r.reached ? View::Phase::kUpToDate : view_.phase);

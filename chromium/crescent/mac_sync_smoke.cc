@@ -274,6 +274,55 @@ void Origin() {
         "the names are the protocol's actor types");
 }
 
+// The whole library on every Mac: which Profiles go into the library by themselves, which are made here, and which get a window that is never shown.
+void WholeLibrary() {
+  using S = std::set<std::string>;
+  using V = std::vector<std::string>;
+  LibraryMoment m;
+  m.linked = m.lists_known = m.up_to_date = true;
+  Check(MayKeepLibraryWhole(m), "between rounds, once linked and up to date");
+  for (bool LibraryMoment::*stop : {&LibraryMoment::round, &LibraryMoment::paused, &LibraryMoment::pull_running, &LibraryMoment::welcome_open, &LibraryMoment::working}) {
+    LibraryMoment held = m;
+    held.*stop = true;
+    Check(!MayKeepLibraryWhole(held), "not while something else is under way");
+  }
+  for (bool LibraryMoment::*need : {&LibraryMoment::linked, &LibraryMoment::lists_known, &LibraryMoment::up_to_date}) {
+    LibraryMoment early = m;
+    early.*need = false;
+    Check(!MayKeepLibraryWhole(early), "not before this Mac is in step");
+  }
+
+  // The Mac that made the library imported four Profiles: "Default" is linked, the three others go in, in order.
+  LibraryMemory founder;
+  Check(ProfilesToSync(true, {"Default", "Profile 1", "Profile 2", "Profile 3"}, {"Default"}, founder, 1).empty(), "nothing before it is decided what stays local");
+  founder.known = true;
+  founder.local_only = KeptToItself(/*made_the_library=*/true, {"Profile 1", "Profile 2", "Profile 3"});
+  Check(founder.local_only.empty(), "the Mac that made the library keeps nothing to itself");
+  Check(ProfilesToSync(true, {"Default", "Profile 1", "Profile 2", "Profile 3"}, {"Default"}, founder, 1) == V{"Profile 1", "Profile 2", "Profile 3"}, "every imported Profile goes into the library");
+  Check(ProfilesToSync(true, {"Default", "Profile 1"}, {"Default", "Profile 1"}, founder, 2).empty(), "one kept apart, waiting or resting does not");
+  Check(ProfilesToSync(false, {"Default", "Profile 1"}, {"Default"}, founder, 1).empty(), "not on a Mac joined to a Hub on another Mac");
+  // A Mac that joined keeps what it had; what is made there later goes in.
+  LibraryMemory joined;
+  joined.known = true;
+  joined.local_only = KeptToItself(false, {"Profile 1"});
+  Check(ProfilesToSync(true, {"Default", "Profile 1", "Profile 2"}, {"Default"}, joined, 1) == V{"Profile 2"}, "a joined Mac's own earlier Profiles stay its own");
+
+  Check(ProfilesToBringIn({"b", "c", "d"}, {}, joined, 1) == V{"b", "c", "d"}, "every Profile of the library is made here");
+  joined.let_go = {"c"};
+  Check(ProfilesToBringIn({"b", "c", "d"}, {"d"}, joined, 1) == V{"b"}, "but not one deleted here, nor one being made or resting");
+  V many, folders;
+  for (int i = 0; i < 12; ++i) {
+    many.push_back("r" + std::to_string(i));
+    folders.push_back("Profile " + std::to_string(i + 1));
+  }
+  Check(ProfilesToBringIn(many, {}, founder, 1).size() == kFirstJoinProfiles && ProfilesToBringIn(many, {}, founder, 9).empty(), "at most 8 beside the first");
+  Check(ProfilesToSync(true, folders, {}, founder, 4).size() == 5, "and as many go in");
+
+  Check(WantsNeverShownWindow(true, false, false), "a Profile that never had a window gets one nobody sees");
+  Check(!WantsNeverShownWindow(false, false, false) && !WantsNeverShownWindow(true, true, false) && !WantsNeverShownWindow(true, false, true), "not one that does not sync, has one, or has saved tabs");
+  Check(LibraryRestMs(1) == 15'000 && LibraryRestMs(2) == 30'000 && LibraryRestMs(20) == 600'000 && LibraryRestMs(0) == 15'000, "a failed step rests longer each time");
+}
+
 void Limits() {
   using namespace crescent::phone_sync;
   const std::set<std::string> linked = {"Default", "Profile 3"};
@@ -2216,6 +2265,7 @@ int main() {
   Writes();
   HubMac();
   Origin();
+  WholeLibrary();
   Limits();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

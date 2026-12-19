@@ -24,6 +24,7 @@
 #include "native/core/sync/desktop_transport.h"
 #include "native/core/sync/providers/openssl_crypto.h"
 #include "native/core/sync/icon_sync.h"
+#include "native/core/sync/look_sync.h"
 #include "native/core/sync/pos.h"
 #include "native/core/sync/test/icon_test_support.h"
 #include "native/core/sync/theme_sync.h"
@@ -954,6 +955,33 @@ void ThemeCommands() {
   CHECK_TEST(smuggled == static_cast<int>(refused.size()));
 }
 
+// Look records (SPEC 6.13): a joined computer sends puts of them, checked when queued and before sending, and both sides answer them.
+void LookCommandsTravel() {
+  OpenSslCrypto provider;
+  HubFixture host(&provider);
+  CHECK_TEST(True(host.Call("confirmKit")));
+  host.Publish({Create("p1", "profile", "root", "a", "meta", Meta("Work")), Create("s1", "space", "p1", "a", "meta", Meta("Space one"))});
+  JoinedMac mac(&provider, &host);
+  const Crypto crypto(provider.table());
+  const std::string key = LookKey(crypto, "s1");
+  const auto write = [](const std::string& item, const std::string& value) { return *ParseJson(LookCommands({{item, value}}).at(0).args).Get("command"); };
+  const Json command = write(key, R"({"color":"#3366AA","v":1})");
+  CHECK_TEST(Str(mac.Command(*command.Get("ops")), "error") == "NOT_LINKED");
+  CHECK_TEST(True(mac.replica->LinkProfile("Default", "p1")));
+  Json beside = Json::MakeArray();
+  beside.Push(command.Get("ops")->items()[0]);
+  beside.Push(Create("x", "pin", "s1", "b", "content", Page("X")));
+  CHECK_TEST(Str(mac.Command(beside), "error") == "UNSAFE_OP");
+  CHECK_TEST(True(mac.Command(*command.Get("ops"))));
+  LookRecords here, hub;
+  CHECK_TEST(ReadLookRecords(mac.replica->CallText("lookRecords", "{}"), &here) && here.values.empty() && here.queued.count(key) == 1);
+  CHECK_TEST(True(mac.replica->Sync(), "complete") && True(mac.replica->SyncPull(), "complete"));
+  CHECK_TEST(ReadLookRecords(mac.replica->CallText("lookRecords", "{}"), &here) && here.values.count(key) == 1 && here.queued.empty());
+  CHECK_TEST(ReadLookRecords(CanonicalJson(host.Call("lookRecords")), &hub) && hub.values == here.values);
+  CHECK_TEST(True(host.Call("command", Object({{"command", write(key, R"({"v":1})")}}))) && True(mac.replica->SyncPull(), "complete"));
+  CHECK_TEST(ReadLookRecords(mac.replica->CallText("lookRecords", "{}"), &here) && here.values.at(key) == R"({"v":1})");
+}
+
 // Site icon records (SPEC 6.12): a joined computer may send puts of exactly the shapes, checked when queued and again before sending; only the Hub computer deletes.
 void IconCommands() {
   using crescent::sync::testing::MakePng;
@@ -1610,6 +1638,7 @@ int main(int argc, char** argv) {
   LinkedProfiles();
   ThemeCommands();
   IconCommands();
+  LookCommandsTravel();
   WatchSeesTheJournal();
   QaOutboxStaysRefused();
   LegacyBindingIsOneLink();

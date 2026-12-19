@@ -367,13 +367,13 @@ try {
   assert.ok(latency < 8000, `the Hub's change took ${latency} ms: the long poll does not wake the browser`);
   assert.ok((await trace()).some(e => e.event === 'wake' && e.why === 'long-poll'), 'the long poll woke a round');
 
-  // B2: "Add": a Hub Profile this Mac has no Profile for is offered; Add makes a Profile of its name.
+  // A Hub Profile made later is made here by itself, as a new local Profile of its name, and gets a window that is never shown. (The edit presses Add, which is a no-op once it is under way.)
   const Z = randomUUID();
+  const zMark = (await trace()).length;
   command([create(Z, 'profile', 'root', 'w', {name: 'Created later'})]);
-  await until(async () => (await trace()).filter(e => e.event === 'pull').at(-1)?.addable === 1, 'a Hub Profile made later is offered as an Add row', 30000);
+  await until(async () => (await trace()).slice(zMark).some(e => e.event === 'library-bring' && e.profile === Z), 'a Hub Profile made later is brought in by itself', 60000);
   await pauseFor('add-row');
-  await edit([{op: 'add-profile', remote: Z}]);
-  await until(async () => (await readJson(join(clientDir, 'pending-links.json')).catch(() => ({links: []}))).links.some(l => l.remote === Z), 'Add made a Profile for it', 30000);
+  await until(async () => (await trace()).slice(zMark).some(e => e.event === 'library-window'), 'the Profile made for it got a window that is never shown', 60000);
   await until(async () => (await trace()).filter(e => e.event === 'pull').at(-1)?.addable === 0, 'the Add row went once the Profile was made', 30000);
 
   // B2, as the person presses Add (real two-Mac run, 2026-12-06): the Hub Mac made a Profile, named it later, and its first Space has the name; Add gives the new Profile a window. It must be linked
@@ -383,7 +383,7 @@ try {
     const mark = (await trace()).length;
     command([create(Y, 'profile', 'root', 'x', {name: 'Profile'}), create(SY, 'space', Y, 'i', {name: 'Created later'}), create(PY, 'pin', SY, 'i', {url: 'https://example.com/y', title: 'Y on the Hub'})]);
     command([{op: 'node.setMeta', id: Y, meta: {name: 'Added later'}}]);
-    await until(async () => { const last = (await trace()).filter(e => e.event === 'pull').at(-1); return last?.addable === 1; }, 'the Hub Profile made later is offered as an Add row', 30000);
+    await until(async () => (await trace()).slice(mark).some(e => e.event === 'pull' && e.addable === 1), 'the Hub Profile made later is seen', 30000);
     await edit([{op: 'add-profile-window', remote: Y}]);
     const arrivedY = await until(() => inState(n => n.has(SY) && n.has(PY)), 'the Hub Profile\'s Space and page arrived in the Profile Add made', 90000);
     const ys = byId(arrivedY);
@@ -422,7 +422,7 @@ try {
     const Y2 = randomUUID(), HOME = `home-${Y2}`, PY2 = `${Y2}_${randomUUID()}`, mine2 = `${Y2}_${randomUUID()}`;
     const mark = (await trace()).length;
     command([create(Y2, 'profile', 'root', 'y', {name: 'Added Fresh'}), create(HOME, 'space', Y2, 'i', {name: 'Home'}), create(PY2, 'pin', HOME, 'i', {url: 'https://example.org/?fresh=hub', title: 'Example Domain'})]);
-    await until(async () => (await trace()).filter(e => e.event === 'pull').at(-1)?.addable === 1, 'the Profile the Hub Mac added is offered as an Add row', 30000);
+    await until(async () => (await trace()).slice(mark).some(e => e.event === 'pull' && e.addable === 1), 'the Profile the Hub Mac added is seen', 30000);
     await edit([{op: 'add-profile-window', remote: Y2}]);
     const got = await until(() => inState(n => n.has(PY2)), 'the Hub Mac\'s page arrived in the Profile Add made (its Space is the Hub Mac\'s made-up Home)', 90000);
     const gs = byId(got);

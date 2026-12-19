@@ -160,6 +160,8 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   Profile* AccountProfile() const { return SignedInProfile(); }
   // The folders (names in the user data directory) of the Profiles this Mac keeps in step with its Hub: the only ones it reads and sends (site icon sync asks, on every pass).
   std::set<std::string> LinkedFolders() const;
+  // The Hub's ids of the browser's nodes, as the last round left them.
+  const phone_sync::NodeIds& node_ids() const { return ids_cache_; }
   // Whether `profile` (not signed in itself) belongs to the account signed in on another Profile of this Mac (mac_sync_policy.h: ProfileAccountLine). Settings > Account and Welcome never offer such a
   // Profile a sign-in of its own.
   ProfileAccountLine AccountLineFor(Profile* profile) const;
@@ -230,6 +232,19 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void CutLinkShort();
   void OnLinkTaskDone(uint64_t round, bool made);
   void MakeProfileFor(const std::string& remote, const std::u16string& name, base::WeakPtr<BrowserWindowInterface> window);
+  // The whole library on every Mac (mac_sync_policy.h): one step of it, when there is one to make and nothing else is under way.
+  struct LibraryWork {
+    std::vector<std::string> bring, sync, window;  // Profiles of the library to make here; folders to put in the library; folders to make a never-shown window for
+    bool empty() const { return bring.empty() && sync.empty() && window.empty(); }
+  };
+  LibraryWork LibraryWorkNow();
+  void KeepLibraryWhole();
+  void OnLibraryLook(uint64_t pairing, std::map<std::string, std::string> ids, std::set<std::string> opened);
+  bool PrepareLibraryWindow(Profile* profile);
+  void LoadForLibrary(const std::string& folder, base::OnceCallback<void(Profile*)> then);
+  void LibraryStepDone(const std::string& key, bool ok);
+  LibraryMemory ReadLibraryMemory() const;
+  void WriteLibraryMemory(const LibraryMemory& memory);
   void SaveNotices();
   void AddNotice(Notice notice);
   void TellSpacesGone(const mass_removal::SpacesGone& gone);
@@ -374,6 +389,11 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::map<std::string, int64_t> refused_until_;          // Hub Profile id -> when it is sent again: a Profile whose send was refused rests, the others go on
   std::map<std::string, std::string> refused_name_;       // and what it is called, for Settings
   std::vector<std::string> pending_remotes_;  // Hub Profiles a local Profile was made for that is not linked yet
+  bool library_working_ = false;          // a step of KeepLibraryWhole is under way,
+  int64_t library_began_ms_ = 0;          // since
+  std::map<std::string, std::pair<int, int64_t>> library_rests_;  // what a step failed for (a folder, or a Profile of the library): how often, and when it is tried again
+  std::set<std::string> library_opened_;  // folders that had a window before (saved tabs on disk)
+  std::set<std::string> kept_folders_;    // the replica's kept-apart list, as the last round read it
   std::set<std::string> own_window_remotes_;  // AddHubProfile(own_window): opened in a window of their own once made
   base::CallbackListSubscription share_subscription_;
   bool forget_done_ = false;  // the Hub was found to hold nothing of this computer's open tabs since sharing was last turned off

@@ -34,6 +34,7 @@
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "net/http/http_request_headers.h"
 #include "net/http/http_response_headers.h"
 #include "net/traffic_annotation/network_traffic_annotation.h"
@@ -1550,6 +1551,8 @@ void CloudAccount::RunHosted(base::OnceCallback<void(SetupReply)> step, SetupRep
     return;
   }
   hosted_flow_ = true;
+  // A sign-out drops the request that is out, and its answer with it (Forget): whoever waits (a page of Welcome) is still told.
+  done = mojo::WrapCallbackWithDefaultInvokeIfNotRun(std::move(done), std::string("changed"));
   std::move(step).Run(base::BindOnce([](base::WeakPtr<CloudAccount> self, SetupReply done, std::string state) {
     if (!self) return;
     self->hosted_flow_ = false;

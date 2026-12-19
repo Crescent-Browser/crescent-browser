@@ -738,7 +738,7 @@ the serialized state, so after a restart a record written back to exactly what i
 
 **Limits:** a value of 55 or 60 someone picked by hand cannot be told from the default and moves too. A theme of one's own that is not on this computer at the first start of this build (or at import) keeps its old numbers.
 
-**Sync:** no change; looks are not synced.
+**Sync:** no change; looks were not synced then (they are since 2026-12-19: SPEC 6.13).
 
 **Tests:** `theme_smoke` (the wash in both colour modes, its contrast, both accessibility settings), `theme_files_smoke` (Facets digests recorded before the change; Prism's digests and rows, Afterglow's rows and the stored rows updated for the new values), `workspace_registry_smoke` (the migration), `settings_actions_smoke` and `browser_import_smoke` (old and new exports), `sidebar_policy_smoke` (the page capture card).
 

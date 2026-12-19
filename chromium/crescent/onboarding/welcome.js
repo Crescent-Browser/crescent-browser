@@ -1033,9 +1033,10 @@
   // page's preview: the sheet may have read a folder the page never saw, and finish at any time.
   let importedSources = [];
   // Appearance is not asked of someone whose import brought Spaces that look the way they did (Arc's, a Crescent export's) or who came from Dia: they have their look already, and Settings keeps
-  // the choice. Asked of the import itself, like Favorites below, so an import that was only ticked and never run skips nothing.
-  const lookSkipped = () => !state.lookOnly && importedSources.some(source =>
-    ['arc', 'dia'].includes(source.id) || (source.tags || []).includes('Spaces & looks'));
+  // the choice. Asked of the import itself, like Favorites below, so an import that was only ticked and never run skips nothing. Nor is it asked of a Mac that joined a library: its themes, its
+  // Spaces' looks and where the tabs are come with the library (crescent/look_sync_browser.h).
+  const lookSkipped = () => !state.lookOnly && (state.route === 'client' || importedSources.some(source =>
+    ['arc', 'dia'].includes(source.id) || (source.tags || []).includes('Spaces & looks')));
   const importBroughtFavorites = () => importedSources.some(source => (source.tags || []).includes('Favorites'));
   const favoritesSkipped = () => state.server?.layout === 'top' || importBroughtFavorites();
   const showsFavorites = () => usesFavorites() && !favoritesSkipped();
@@ -1442,7 +1443,7 @@
     'cloudWaiting', 'cloudError', 'cloudMoved']);
   const lostHubStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'connected']);
   const skippableStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'cloudWaiting', 'cloudError', 'cloudMoved']);
-  // This Mac may go on to its own settings (Appearance, Favorites, Privacy) only once its Hub is here.
+  // This Mac may go on to its own settings (Privacy) only once its Hub is here.
   // Nothing in those steps is synced yet, so they belong to this Mac, but walking through them while the Hub is
   // still being set up or reached would be busywork: the wait itself offers only Check again and Sign out of this account.
   // A connected Mac asks the Hub for news about once a minute ('connecting' for one poll); that does not take the button away.
@@ -3375,8 +3376,13 @@
       if (state.step !== 11 || !clientHubHere) return;
       answerMacSyncChoice();
       // The Hub is on this very Mac: it goes on as the Hub Mac does, and Back leads here.
-      if (hubHostHere()) { state.route = 'host'; state.importBack = 11; } else state.route = 'client';
-      show(5);
+      if (hubHostHere()) {
+        state.route = 'host';
+        state.importBack = 11;
+        return show(5);
+      }
+      state.route = 'client';
+      afterLook(11);
     },
     'skip-import': () => { state.selected.clear(); renderSources(); afterImport(2); },
     'sources-continue': () => importChosen() ? show(3) : afterImport(2),

@@ -578,8 +578,64 @@ inline Notice SpacesRemoved(const std::string& text) {
 }
 
 // ---- What the Hub's Profiles offer ----
-// A Hub Profile a joined Mac has no local Profile for is an "Add" row in Settings > Account. At the first join, each one (at most kFirstJoinProfiles) is made as a new local Profile of the Hub's name.
+// A Hub Profile a joined Mac has no local Profile for. At the first join each one (at most kFirstJoinProfiles) is made as a new local Profile of the Hub's name, and one that comes to the library
+// later is made the same way by itself (see "The whole library on every Mac" below). What is not made by itself is an "Add" row in Settings > Account.
 inline constexpr size_t kFirstJoinProfiles = 8;
+
+// ---- The whole library on every Mac (owner decision 2026-12-19) ----
+// An import makes one Profile for each Profile of the source browser, and the sidebar's Space row shows the Spaces of all of them. On Crescent Cloud only the Profile the account is signed in on was
+// linked, so the other computers got that Profile's Spaces and none of the others'. Two rules, each one step at a time between rounds (MacSync::KeepLibraryWhole):
+//   1. On Crescent Cloud a local Profile that may sync is put in the library by itself. (A Hub Mac has always published all of its Profiles.) A Mac that joined a library that was there already keeps
+//      the Profiles it had then to itself: they have "Sync this Profile" in their own Settings.
+//   2. On every joined Mac a Profile of the library that has no Profile here is made by itself, unless the person deleted it here.
+struct LibraryMemory {                // Local State, per vault (kLibraryProfilesPref)
+  bool known = false;                 // `local_only` was decided
+  std::set<std::string> local_only;   // folders this Mac keeps to itself
+  std::set<std::string> let_go;       // Profiles of the library (their ids) the person deleted on this Mac
+};
+// The Profiles a Mac keeps to itself, decided once: none on the Mac that made the library, on any other the unlinked ones it had when it joined.
+inline std::set<std::string> KeptToItself(bool made_the_library, const std::set<std::string>& unlinked_folders) {
+  return made_the_library ? std::set<std::string>() : unlinked_folders;
+}
+
+struct LibraryMoment {
+  bool linked = false;         // the first link is made
+  bool lists_known = false;    // a round of this pairing read what is pending
+  bool up_to_date = false;
+  bool round = false;          // a round is under way, or one is owed
+  bool paused = false;
+  bool pull_running = false;   // the first pull makes its own Profiles
+  bool welcome_open = false;   // an import in Welcome may still be writing
+  bool working = false;        // a step of this is under way
+};
+inline bool MayKeepLibraryWhole(const LibraryMoment& m) {
+  return m.linked && m.lists_known && m.up_to_date && !m.round && !m.paused && !m.pull_running && !m.welcome_open && !m.working;
+}
+
+// The local Profiles that go into the library by themselves, in the order given. `held`: folders linked, waiting to be linked, kept apart, spoken for by a rejoin, or refused a moment ago.
+inline std::vector<std::string> ProfilesToSync(bool hosted, const std::vector<std::string>& folders, const std::set<std::string>& held, const LibraryMemory& memory, size_t linked_or_waiting) {
+  std::vector<std::string> out;
+  if (!hosted || !memory.known) return out;
+  for (const std::string& folder : folders) {
+    if (linked_or_waiting + out.size() >= 1 + kFirstJoinProfiles) break;
+    if (!folder.empty() && !held.contains(folder) && !memory.local_only.contains(folder)) out.push_back(folder);
+  }
+  return out;
+}
+// The Profiles of the library that are made here by themselves. `held`: the ones a Profile is being made for, or whose making failed a moment ago.
+inline std::vector<std::string> ProfilesToBringIn(const std::vector<std::string>& addable, const std::set<std::string>& held, const LibraryMemory& memory, size_t linked_or_waiting) {
+  std::vector<std::string> out;
+  for (const std::string& remote : addable) {
+    if (linked_or_waiting + out.size() >= 1 + kFirstJoinProfiles) break;
+    if (!held.contains(remote) && !memory.let_go.contains(remote)) out.push_back(remote);
+  }
+  return out;
+}
+// A step that failed rests: 15 s, then twice as long each time, at most 10 minutes.
+inline int64_t LibraryRestMs(int failures) { return std::min<int64_t>(600'000, int64_t{15'000} << std::clamp(failures - 1, 0, 6)); }
+// A Profile is read and filled through a window. One that never had a window gets one that is never shown; one that had one keeps its saved tabs for when the person opens it (a second window made
+// here would stand in their place).
+inline bool WantsNeverShownWindow(bool linked_or_waiting, bool has_window, bool had_one_before) { return linked_or_waiting && !has_window && !had_one_before; }
 
 // ---- What the Hub Mac says about itself ----
 // The `settings` record `hub.mac`: {v:1, profile:<id of the Profile that hosts the Hub>, name:<the computer's name>}. Both are cut to what a reader accepts (a Profile's id, 1-64 bytes of name).

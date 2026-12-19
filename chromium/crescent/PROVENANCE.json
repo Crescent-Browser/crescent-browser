@@ -926,6 +926,12 @@
     "look_history.h": {
       "provenance": "crescent"
     },
+    "look_sync_browser.cc": {
+      "provenance": "crescent"
+    },
+    "look_sync_browser.h": {
+      "provenance": "crescent"
+    },
     "mac_fn_key.h": {
       "provenance": "crescent"
     },

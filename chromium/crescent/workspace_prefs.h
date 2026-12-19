@@ -81,6 +81,8 @@ inline constexpr char kProfileAccountsPref[] = "crescent.profile_accounts";
 inline constexpr char kFirstPullPref[] = "crescent.first_pull";
 // Pages that named a Profile with no prepared window when the first pull revealed its window, and every queued page kept because no window could be shown (profile ""): they open in the Profile Welcome ran in (MacSync::DeliverWaiting). Kept so that quitting before they open does not lose them. A JSON list of {url, untrusted, profile}.
 inline constexpr char kFirstPullWaitingPref[] = "crescent.first_pull_waiting";
+// Local State: per library (the vault's id), {"local": [folders this Mac keeps to itself], "gone": [Profiles of the library the person deleted here]} (mac_sync_policy.h: LibraryMemory).
+inline constexpr char kLibraryProfilesPref[] = "crescent.library_profiles";
 // Profile-scoped, the default Profile of a first setup that imported into it (import_default_policy.h): {"phase":"reserved"|"committed","token":<source token>}, and what Undo needs
 // ({"token","name_before","name_imported","icon_before","icon_imported","spaces_added":[..],"folders_added":[..],"bookmarks_added":[..],"stores_added":[..]}).
 inline constexpr char kImportInPlacePref[] = "crescent.import_in_place";
@@ -100,8 +102,11 @@ inline constexpr char kThemeDefaultsVersionPref[] = "crescent.theme.defaults_ver
 inline constexpr char kDeadSpacesPref[] = "crescent.dead_spaces";
 // Local State: "Sync my themes" (issue #281), a choice of this computer. Its home is settings.toml ([sync] themes; native/core/config/settings_map.cc).
 inline constexpr char kSyncThemesPref[] = "crescent.sync.themes";
+// Local State: per library, what this computer and the vault last agreed each look is (look_sync.h: LookMemory), key -> [this computer's fingerprint, the record's].
+inline constexpr char kLookSyncPref[] = "crescent.look_sync";
 inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kSyncThemesPref, false);
+  registry->RegisterDictionaryPref(kLookSyncPref);
   registry->RegisterListPref(kPendingSpaceMovesPref);
   registry->RegisterStringPref(kHubInstallationPref, "");
   registry->RegisterStringPref(kPlanEndPref, "");
@@ -114,6 +119,7 @@ inline void RegisterSetupAndMovePrefs(PrefRegistrySimple* registry) {
   registry->RegisterDictionaryPref(kProfileAccountsPref);
   registry->RegisterStringPref(kFirstPullPref, "");
   registry->RegisterStringPref(kFirstPullWaitingPref, "");
+  registry->RegisterDictionaryPref(kLibraryProfilesPref);
   registry->RegisterDictionaryPref(kHubVpnPref);
   registry->RegisterStringPref(kHubVpnDeclinedPref, "");
   registry->RegisterDictionaryPref(kHubMovePref);

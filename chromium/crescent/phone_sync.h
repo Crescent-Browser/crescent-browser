@@ -117,6 +117,8 @@ class PhoneSync : private ProfileDeletionObserver {
   // The Profile folders a Hub computer must not read for publishing (held pairs, a damaged list, a Hub link under way): the site icon pass leaves them out as the
   // publish does (mac_sync_policy.h, "Held folders"). Empty on a computer that is not the Hub.
   std::set<std::string> FoldersNotToRead() const { return ExcludedFolders(); }
+  // The Hub's ids of the browser's nodes, as the last round left them.
+  const NodeIds& node_ids() const { return node_ids_; }
 
   View view() const { return view_; }
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback) { return callbacks_.Add(std::move(callback)); }

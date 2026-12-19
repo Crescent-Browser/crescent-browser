@@ -377,6 +377,20 @@ test('an import from Arc or Dia, or of a Crescent export, skips Appearance both 
   }
 });
 
+test('a Mac that joined the account’s library skips Appearance and Favorites both ways: its looks come with the library', async () => {
+  const page = await load({accountSetup: {state: 'connected', joined: true}}, {server: {favoritesAvailable: true}});
+  for (let i = 0; i < 4 && page.step !== 11; i++) await page.advance(1000);
+  assert.equal(page.step, 11);
+  assert.match(page.$('client-per-mac-note').textContent, /tabs and looks come from/);
+  page.click('client-continue');
+  await page.settle();
+  assert.equal(page.step, 7);
+  assert.equal(page.messages('setTheme').length, 0);
+  page.document.querySelector('.step[data-step="7"] [data-action="back"]').click();
+  await page.settle();
+  assert.equal(page.step, 11);
+});
+
 test('a checkout window closed without paying says so, keeps looking, and can be opened again', async () => {
   for (const [how, words] of [['closed', /window was closed/], ['cancelled', /weren’t charged/]]) {
     const page = await atCheckout();
