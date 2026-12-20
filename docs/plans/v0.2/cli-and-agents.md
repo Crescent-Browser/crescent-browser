@@ -602,6 +602,7 @@ Rules for all of them, from `docs/plans/customization-v0.2.md`: the reviewer com
 | The CLI and the browser are different versions after an update | Additive protocol; version in the hello |
 | An attached session keeps a background tab drawing | The capturer count is held only while a verb runs and for a few seconds after |
 | A script floods the socket | Per-connection limits, at most 8 connections and 4 sessions per Profile |
+| A script confirms a guess at the address of a Live Folder's item | Not closed. The item's pin id is an unkeyed hash of the folder's id and the address, and `pins list` gives ids without `tabs.read`. A keyed id would have to stay the same across computers |
 
 ---
 

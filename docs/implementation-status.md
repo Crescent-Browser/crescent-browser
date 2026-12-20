@@ -8,7 +8,9 @@ PR 4.4 of [the plan](plans/v0.2/cli-and-agents.md). A script can now see what is
 - `crescent tabs list`, `spaces list`, `pins list`, `folders list` and `log`, in the browser and in the tool, with `--json`, `--profile`, help, exit codes and a short table.
 - `native/core/control/listing.{h,cc}`: the rules, without Chromium. Which windows count (normal ones of the Profile asked for), how `--space` and `--folder` name things (id, exact name, then without case, else `ambiguous` with the candidates), `--older-than`, what is left out without `tabs.read`, and how a list too long for one reply is cut (`truncated`, `omitted`).
 - Redaction. `url`, `title` and a pin's `name` are put into a reply at one place only, and only when the caller holds `tabs.read`. Nothing asks for it unless the request has `--urls`.
+- A Live Folder's name that is its feed's title is page text too. The folder record keeps the title it was named after (`name_from_feed`), and while the two are the same, a caller without `tabs.read` is told `Live Folder`: in names, paths, `--folder` matching and `ambiguous` candidates, with `name` in `redacted`. A rename needs nothing else. A folder an earlier build named gets the record at its feed's next read.
 - `chromium/crescent/control_browser.cc`: what the Profile holds. Tabs of its normal windows, without a Space's empty state. Pins of every window, those the Profile keeps and those an import has not made yet, in the order the sidebar draws them. Every address goes through `DisplaySpec`.
+- A pin change still waiting to be carried to the other windows is carried once, before anything is read, for `pins list` and `tabs list` only. It adds and closes tabs, and the list of kept pins is brought up to date by it.
 - `log` reads the last 200 lines and passes on only the log's own fields.
 
 **Departures and choices.**
@@ -16,11 +18,13 @@ PR 4.4 of [the plan](plans/v0.2/cli-and-agents.md). A script can now see what is
 - `log` also leaves out `site`, the site of a page, without `tabs.read`. With `--profile` it shows that Profile's lines only.
 - `--space` keeps the Favorites, which are in every Space.
 - `folders list` is a flat list, each folder before what it holds, with `depth`, `parent` and `path`. A nested tree could pass the parser's depth limit and could not be cut.
-- A list waits at most five seconds after the browser's start to read the stored grants, then answers without the addresses.
+- A list waits at most five seconds after the browser's start to read the stored grants, then answers without the addresses. `folders list` waits too, for the feed names.
 
 **Known limits.**
 - No test runs `control_browser.cc`: `control_smoke` answers in the browser's place. The live checks below cover it.
-- A folder's name is shown without `tabs.read`. A Live Folder that had no name of its own takes its feed's title as its name, and that is shown too.
+- Folder names are shown without `tabs.read`, except a Live Folder's name from its feed. Two can still show a feed's title: a folder an earlier build named, until its feed is read again (for good if the feed changed its title since, since no title was kept), and the copy of such a folder on another computer that syncs, which is an ordinary folder there.
+- A Live Folder item's pin id is an unkeyed hash of the folder's id and the item's address. `pins list` gives ids without `tabs.read`, so a caller who guesses an address can confirm it.
+- A Space named `active` cannot be picked by that name: the word means the front window's Space.
 - Spaces and folders are matched by the whole name or path, not by a part of it.
 
 **Checked.** ctest (62 of 62), the control and tool tests under AddressSanitizer, `npm test`, `tools/check-provenance.mjs`, and the Python suite (its one known failure, the ad-hoc pipeline test). Each rule was broken by a one-line change and a test failed. **Not built:** the Chromium side and `control_smoke`.
@@ -34,6 +38,13 @@ PR 4.4 of [the plan](plans/v0.2/cli-and-agents.md). A script can now see what is
 | `control_dispatcher.cc`: `\|\| ShowsMoreWithGrant` for `\|\| !ShowsMoreWithGrant` | `waits to learn what is allowed` |
 | `control_dispatcher.cc`: `NotRead` refuses a granted request | `with no key the list still answers` |
 | `control_dispatcher.cc`: `log` not handled | `the log:` |
+| `control_dispatcher.cc`: `hold_` for `std::min(hold_, kReadGrantsWait)` | `answered in about five seconds` |
+| `control_dispatcher.cc`: `folders.list` not in `ShowsMoreWithGrant` | `folders list waits to learn what is allowed` |
+| `control_dispatcher.cc`: `pins` true for every list | `pin changes are carried before pins and tabs are read` |
+| `folder_registry.h`: a recorded folder counts whatever it is called | `a renamed folder has the person's name` (`live_script_smoke`) |
+| `live_folder_engine.cc`: the name never recorded | `the feed's name is recorded as the feed's` (`live_script_smoke`) |
+| `live_folder_engine.cc`: recorded only when the folder is renamed | `until its feed is read again` (`live_script_smoke`) |
+| `folder_registry.h`: a link write drops the record | `a link write keeps it` (`live_script_smoke`) |
 
 **Live checks**, in a packaged copy with the switch on:
 - Two windows of one Profile, a second Profile and a private window. `crescent tabs list` shows the two windows with their numbers, and nothing of the others. `--profile` shows the second Profile's alone.
@@ -41,6 +52,7 @@ PR 4.4 of [the plan](plans/v0.2/cli-and-agents.md). A script can now see what is
 - A split view, a Favorite, a folder in a folder, a pin that is not loaded, a pin that has gone to another page (its saved address), a muted tab, a Space's empty state (no row) and a Quick Window (no row).
 - `pins list` and `folders list` in the sidebar's order, with one window and with two.
 - `log` after a few calls, and in Settings the same lines.
+- A new Live Folder for a feed: after its first read, `folders list` without `tabs.read` calls it `Live Folder`; renamed, it has the new name.
 
 **For PR 4.5 onwards.**
 - A reply gives a tab's and a pin's whole identity. A verb that takes one should also take a prefix of eight or more characters and `active` (the plan, section 3.2).
