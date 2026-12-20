@@ -21,7 +21,7 @@ PR 4.5 of [the plan](plans/v0.2/cli-and-agents.md). A script can now change what
 - A request that joins a close already waiting changes nothing. A window's close is noted only when the window has none under way (no page's question, quit or download warning open). A tab's is not noted while its own close, or its window's, waits for its page.
 - A tab that comes into a window loses its own mark. While that window's close waits, it gets that close's mark. A close of its own that still waits for its page goes with it and keeps its mark.
 - What is answered later keeps who asked: a page's question, the download warning, and the question before a saved group is deleted.
-- A tab and its window have a mark each (`ArchiveClosers`, `archive_keys.h`). The tab's counts over the window's. When the window's or the split view's close takes the answer the tab's close waited for, the tab's mark is over.
+- A tab and its window have a mark each (`ArchiveClosers`, `archive_keys.h`). The tab's counts over the window's, also when it names nobody. When the window's or the split view's close takes the answer the tab's close waited for, the tab's mark is over.
 - Where it is noted: `EnsureSpaceSurvivor` for the tab strip's closes; a single pin's unload, a split view's pane replaced by another tab, Clear Today's and a Space deletion's split records, and the split view's own close note their own; a window in `UnloadController` (`NoteCrescentWindowClose`), for a quit too.
 
 Overlaps that are still possible, and what the record says:
@@ -82,6 +82,7 @@ Overlaps that are still possible, and what the record says:
 - `tabs open --window new`: the new window has the pins.
 - Who the Archive names (above), each on a page that asks:
   - `tabs close`, cancel, then close it with ⌘W, by closing its window, or by quitting: nobody.
+  - Linux, a download running, one window: Ctrl+W on the page, run `commands run window.close` while it asks, choose to keep downloading, then agree: nobody.
   - Close a window by hand, and with the question open run `commands run window.close`, then agree: nobody.
   - `commands run window.close`, then `tabs close` on the tab being asked, then agree: the script.
   - While `commands run window.close` waits, `tabs open --window <number> --background`, then agree: the new tab's record names the script.

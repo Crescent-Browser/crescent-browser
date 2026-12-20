@@ -15,23 +15,26 @@ inline constexpr char kArchiveActorKey[] = "crescent.archive_actor.v1";
 struct ArchiveClosers {
   std::string tab;     // a close of this tab
   std::string window;  // a close of its window
+  // Whether a close of this tab is noted. A noted one counts over the window's even when it names nobody, as the person's own does. A flag beside the name, not
+  // an optional one, which would make this a class the style check wants a constructor written for.
+  bool tab_noted = false;
   // A close of this tab is asked for. `joins`: a close already waits for the page, and that one goes on.
   void TabCloses(const std::string& actor, bool joins) {
     if (joins) return;
     tab = actor;
-    window.clear();
+    tab_noted = true;
   }
   // A close of the window begins. `tab_waits`: a close of the tab itself still waits for its page. It may be the one that closes it, so its mark stays and
   // counts over the window's.
   void WindowCloses(const std::string& actor, bool tab_waits) {
     window = actor;
-    if (!tab_waits) tab.clear();
+    if (!tab_waits) TabCloseOver();
   }
   // The tab came into a window, where nobody is closing it, unless that window's own close is under way: `closing_by` is whose, else empty.
   void EntersWindow(const std::string& closing_by, bool tab_waits) { WindowCloses(closing_by, tab_waits); }
   // Another close took the answer the tab's own close waited for.
-  void TabCloseOver() { tab.clear(); }
-  const std::string& Recorded() const { return tab.empty() ? window : tab; }
+  void TabCloseOver() { tab_noted = false; }
+  const std::string& Recorded() const { return tab_noted ? tab : window; }
 };
 // A window's close: who asked for the one under way, for its tabs' marks and for a tab that comes into the window meanwhile.
 struct ArchiveWindowClose {

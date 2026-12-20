@@ -1519,10 +1519,16 @@ int main(int argc, char** argv) {
     waiting.WindowCloses(nobody, true);
     waiting.TabCloseOver();
     CHECK(waiting.Recorded().empty());
-    // With nothing of its own, the window's mark is the record's.
-    waiting.TabCloses(nobody, false);
-    waiting.WindowCloses(other, true);
-    CHECK(waiting.Recorded() == other);
+    // The person's own close names nobody, and that is a mark too. A script's close of the window, begun while the page is asked and then called off before it
+    // reaches the page (a download warning), leaves the answer to the person's close: its record names nobody.
+    crescent::ArchiveClosers person;
+    person.TabCloses(nobody, false);
+    person.WindowCloses(script, /*tab_waits=*/true);
+    CHECK(person.Recorded().empty());
+    // With no close of the tab noted, the window's mark is the record's.
+    crescent::ArchiveClosers unasked;
+    unasked.WindowCloses(script, true);
+    CHECK(unasked.Recorded() == script);
   }
   return 0;
 }

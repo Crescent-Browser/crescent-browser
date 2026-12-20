@@ -8391,13 +8391,14 @@ index 351ef28..6eecd00 100644
      contents->RemoveUserData(TabCloseTypesData::UserDataKey());
    }
 diff --git a/chrome/browser/ui/unload_controller.cc b/chrome/browser/ui/unload_controller.cc
-index e359e9c..3d82c8c 100644
+index e359e9c..69c82be 100644
 --- a/chrome/browser/ui/unload_controller.cc
 +++ b/chrome/browser/ui/unload_controller.cc
-@@ -4,6 +4,11 @@
+@@ -4,6 +4,12 @@
  
  #include "chrome/browser/ui/unload_controller.h"
  
++#include "crescent/archive_keys.h"
 +#include "crescent/change_origin.h"
 +#include "crescent/split_close.h"
 +#include "crescent/window_pins.h"
@@ -8406,7 +8407,7 @@ index e359e9c..3d82c8c 100644
  #include <algorithm>
  
  #include "base/functional/bind.h"
-@@ -29,6 +34,8 @@
+@@ -29,6 +35,8 @@
  #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
  #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
  #include "chrome/browser/ui/chrome_pages.h"
@@ -8415,7 +8416,7 @@ index e359e9c..3d82c8c 100644
  #include "chrome/browser/ui/tabs/tab_enums.h"
  #include "chrome/browser/ui/tabs/tab_group_model.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
-@@ -41,6 +48,7 @@
+@@ -41,6 +49,7 @@
  #include "chrome/common/chrome_features.h"
  #include "components/keep_alive_registry/keep_alive_registry.h"
  #include "components/performance_manager/public/priority/priority.h"
@@ -8423,7 +8424,7 @@ index e359e9c..3d82c8c 100644
  #include "components/sessions/core/session_id.h"
  #include "components/sessions/core/tab_restore_service.h"
  #include "components/tab_groups/tab_group_id.h"
-@@ -110,12 +118,22 @@ const UnloadController* UnloadController::From(
+@@ -110,12 +119,22 @@ const UnloadController* UnloadController::From(
  }
  
  bool UnloadController::HandleBeforeClose() {
@@ -8446,7 +8447,7 @@ index e359e9c..3d82c8c 100644
    // If the user needs to see one or more warnings, hold off closing the
    // browser.
    if (MaybeWarnBeforeClosing(base::BindOnce(
-@@ -170,6 +188,25 @@ bool UnloadController::HandleBeforeClose() {
+@@ -170,6 +189,25 @@ bool UnloadController::HandleBeforeClose() {
    return false;
  }
  
@@ -8454,13 +8455,13 @@ index e359e9c..3d82c8c 100644
 +// say who asked, a script or nobody (crescent/crescent_stash.h SetWindowClosedBy).
 +void UnloadController::NoteCrescentWindowClose() {
 +  if (crescent::CloseContinues() ||
-+      !crescent_window_close_.Begins(crescent::CurrentScriptActor(), CrescentWindowCloseUnderWay())) {
++      !crescent_window_close_->Begins(crescent::CurrentScriptActor(), CrescentWindowCloseUnderWay())) {
 +    return;
 +  }
 +  TabStripModel* const strip = browser_->GetTabStripModel();
 +  for (int i = 0; i < strip->count(); ++i) {
 +    content::WebContents* const contents = strip->GetWebContentsAt(i);
-+    crescent::SetWindowClosedBy(contents, crescent_window_close_.actor,
++    crescent::SetWindowClosedBy(contents, crescent_window_close_->actor,
 +                                TabCloseTypesData::FromWebContents(contents) != nullptr);
 +  }
 +}
@@ -8472,7 +8473,18 @@ index e359e9c..3d82c8c 100644
  void UnloadController::OnWindowClosing() {
    // There may be situations where async tasks, such as
    // UnloadController::ProcessPendingTabs, may call into OnWindowClosing() after
-@@ -280,11 +317,28 @@ void UnloadController::BeforeUnloadFired(content::WebContents* web_contents,
+@@ -224,7 +262,9 @@ void UnloadController::OnWindowClosing() {
+ UnloadController::UnloadController(BrowserWindowInterface* browser)
+     : browser_(browser),
+       scoped_unowned_user_data_(browser->GetUnownedUserDataHost(), *this),
+-      web_contents_collection_(this) {
++      web_contents_collection_(this),
++      crescent_window_close_(
++          std::make_unique<crescent::ArchiveWindowClose>()) {
+   browser_->tab_strip_model()->AddObserver(this);
+ }
+ 
+@@ -280,11 +320,28 @@ void UnloadController::BeforeUnloadFired(content::WebContents* web_contents,
  }
  
  void UnloadController::CloseContents(content::WebContents* contents) {
@@ -8501,7 +8513,7 @@ index e359e9c..3d82c8c 100644
    if (CanCloseContents(contents)) {
      chrome::CloseWebContents(browser_, contents, true);
    }
-@@ -435,6 +489,38 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
+@@ -435,6 +492,38 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
  
  bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
                                           bool proceed) {
@@ -8540,7 +8552,7 @@ index e359e9c..3d82c8c 100644
    if (!proceed) {
      DevToolsWindow::OnPageCloseCanceled(contents);
  
-@@ -459,6 +545,9 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
+@@ -459,6 +548,9 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
    if (!is_attempting_to_close_browser()) {
      if (!proceed) {
        contents->SetClosedByUserGesture(false);
@@ -8550,7 +8562,7 @@ index e359e9c..3d82c8c 100644
      }
      return proceed;
    }
-@@ -466,6 +555,8 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
+@@ -466,6 +558,8 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
    if (!proceed) {
      CancelWindowClose();
      contents->SetClosedByUserGesture(false);
@@ -8559,7 +8571,7 @@ index e359e9c..3d82c8c 100644
      return false;
    }
  
-@@ -546,6 +637,9 @@ bool UnloadController::RunBeforeUnloadForShutdown(
+@@ -546,6 +640,9 @@ bool UnloadController::RunBeforeUnloadForShutdown(
      return false;
    }
  
@@ -8569,7 +8581,7 @@ index e359e9c..3d82c8c 100644
    on_close_confirmed_ = on_close_confirmed;
    TransitionTo(State::kRunningBeforeUnloadForShutdown);
  
-@@ -631,6 +725,18 @@ void UnloadController::CancelWindowClose() {
+@@ -631,6 +728,18 @@ void UnloadController::CancelWindowClose() {
    base::RepeatingCallback<void(bool)> on_close_confirmed =
        std::move(on_close_confirmed_);
    TransitionTo(State::kIdle);
@@ -8588,17 +8600,17 @@ index e359e9c..3d82c8c 100644
    if (previous_state == State::kRunningBeforeUnloadForShutdown ||
        previous_state == State::kBeforeUnloadConfirmed) {
      CHECK(!on_close_confirmed.is_null());
-@@ -782,6 +888,9 @@ void UnloadController::TransitionTo(State new_state) {
+@@ -782,6 +891,9 @@ void UnloadController::TransitionTo(State new_state) {
  }
  
  void UnloadController::TabAttachedImpl(content::WebContents* contents) {
 +  // Crescent: nobody is closing a tab that comes into a window, unless the window's own close is under way, which takes
 +  // it too (the Archive's record).
-+  crescent::NoteTabEntersWindow(contents, crescent_window_close_.Closing(CrescentWindowCloseUnderWay()));
++  crescent::NoteTabEntersWindow(contents, crescent_window_close_->Closing(CrescentWindowCloseUnderWay()));
    // If the tab crashes in the beforeunload or unload handler, it won't be
    // able to ack. But we know we can close it.
    web_contents_collection_.StartObserving(contents);
-@@ -1018,6 +1127,8 @@ void UnloadController::OnCustomConfirmationClosed(
+@@ -1018,6 +1130,8 @@ void UnloadController::OnCustomConfirmationClosed(
                          web_contents.get()) != TabStripModel::kNoTab) {
                    // Retry closing the tab in its current browser. The Actor
                    // confirmation tag is checked by the unload handlers.
@@ -8607,7 +8619,7 @@ index e359e9c..3d82c8c 100644
                    browser->GetTabStripModel()->CloseWebContents(
                        web_contents.get(), TabCloseTypes::CLOSE_USER_GESTURE);
                  }
-@@ -1190,9 +1301,12 @@ void UnloadController::InProgressDownloadResponse(bool cancel_downloads) {
+@@ -1190,9 +1304,12 @@ void UnloadController::InProgressDownloadResponse(bool cancel_downloads) {
  
  void UnloadController::FinishWarnBeforeClosing(WarnBeforeClosingResult result) {
    switch (result) {
@@ -8622,18 +8634,21 @@ index e359e9c..3d82c8c 100644
        // Reset UnloadController::is_attempting_to_close_browser_ so that we
        // don't prompt every time any tab is closed. http://crbug.com/40336263
 diff --git a/chrome/browser/ui/unload_controller.h b/chrome/browser/ui/unload_controller.h
-index e8dac60..0124682 100644
+index e8dac60..6fd952f 100644
 --- a/chrome/browser/ui/unload_controller.h
 +++ b/chrome/browser/ui/unload_controller.h
-@@ -17,6 +17,7 @@
- #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
- #include "chrome/browser/ui/download_close_type.h"
- #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
-+#include "crescent/archive_keys.h"
- #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+@@ -21,6 +21,10 @@
  
  class TabStripModel;
-@@ -308,6 +309,13 @@ class UnloadController : public WebContentsCollection::Observer,
+ 
++namespace crescent {
++struct ArchiveWindowClose;  // crescent/archive_keys.h
++}  // namespace crescent
++
+ namespace content {
+ class WebContents;
+ }  // namespace content
+@@ -308,6 +312,13 @@ class UnloadController : public WebContentsCollection::Observer,
    void TabAttachedImpl(content::WebContents* contents);
    void TabDetachedImpl(content::WebContents* contents);
  
@@ -8647,12 +8662,12 @@ index e8dac60..0124682 100644
    UnloadListenerSet GetTabsNeedingBeforeUnloadFired() const;
  
    // Processes the next tab that needs it's beforeunload/unload event fired.
-@@ -463,6 +471,9 @@ class UnloadController : public WebContentsCollection::Observer,
+@@ -463,6 +474,9 @@ class UnloadController : public WebContentsCollection::Observer,
    // shortly (after a PostTask).
    bool is_delete_scheduled_ = false;
  
 +  // Crescent: who asked for the window's close, for the Archive.
-+  crescent::ArchiveWindowClose crescent_window_close_;
++  std::unique_ptr<crescent::ArchiveWindowClose> crescent_window_close_;
 +
    base::WeakPtrFactory<UnloadController> weak_factory_{this};
  
