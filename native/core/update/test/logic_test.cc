@@ -239,14 +239,14 @@ void TestUpdater() {
   CHECK(u.phase() == Phase::kUpToDate);
   CHECK_EQ(u.Message(), std::string("Crescent Browser is up to date"));
   CHECK(!u.RowVisible());
-  CHECK_EQ(u.next_check_at(), int64_t{1070 + 86400});
-  CHECK(u.Tick(1070 + 86399) == Effect::kNone);
-  CHECK(u.Tick(1070 + 86400) == Effect::kCheck);
+  CHECK_EQ(u.next_check_at(), int64_t{1070 + 8 * 3600});  // every 8 hours, as Arc checks
+  CHECK(u.Tick(1070 + 8 * 3600 - 1) == Effect::kNone);
+  CHECK(u.Tick(1070 + 8 * 3600) == Effect::kCheck);
   CHECK(u.CheckNow(2000) == Effect::kCheck);  // "Check now" any time
 
-  // An update: row, download, progress, ready, restart.
+  // An update: row, download, progress, ready, restart. The check that finds it asks for the download at once.
   u.CheckStarted();
-  u.CheckFinished(100000, Offered("0.1.2"));
+  CHECK(u.CheckFinished(100000, Offered("0.1.2")) == Effect::kDownload);
   CHECK(u.phase() == Phase::kAvailable);
   CHECK(u.RowVisible() && u.RowClickable());
   CHECK_EQ(u.RowText(), std::string("Update available \xC2\xB7 v0.1.2"));
@@ -297,6 +297,37 @@ void TestUpdater() {
   Updater plain(options, 0);
   plain.CheckStarted();
   CHECK(!plain.RowVisible() && plain.RowText().empty());
+
+  // Automatic download: only for an offer, never for a version the person hid, and not when the option is off. A re-check that keeps an offer
+  // through a failure asks for nothing; one that finds the offer again (a download that failed before) asks again.
+  Updater a(options, 0);
+  a.CheckStarted();
+  CHECK(a.CheckFinished(10, UpToDate()) == Effect::kNone);
+  a.CheckStarted();
+  CHECK(a.CheckFinished(20, FailedCheck(ErrorKind::kOffline)) == Effect::kNone);
+  a.CheckStarted();
+  CHECK(a.CheckFinished(30, Offered("0.1.2")) == Effect::kDownload);
+  CHECK(a.phase() == Phase::kAvailable);  // the host starts it: StartDownload
+  a.CheckStarted();
+  CHECK(a.CheckFinished(40, FailedCheck(ErrorKind::kOffline)) == Effect::kNone);
+  CHECK(a.phase() == Phase::kAvailable);
+  CHECK(a.StartDownload() == Effect::kDownload);
+  a.Failed(ErrorKind::kDownloadFailed, "");
+  a.CheckStarted();
+  CHECK(a.CheckFinished(50, Offered("0.1.2")) == Effect::kDownload);  // tried again at the next check
+  CHECK(a.CheckFinished(60, Offered("0.1.2")) == Effect::kNone);       // no check running: ignored
+  Updater hidden(options, 0);
+  hidden.SetDismissedVersion("0.1.2");
+  hidden.CheckStarted();
+  CHECK(hidden.CheckFinished(10, Offered("0.1.2")) == Effect::kNone);
+  hidden.CheckStarted();
+  CHECK(hidden.CheckFinished(20, Offered("0.1.3")) == Effect::kDownload);  // a newer one is downloaded again
+  Options by_click = options;
+  by_click.download_automatically = false;
+  Updater click(by_click, 0);
+  click.CheckStarted();
+  CHECK(click.CheckFinished(10, Offered("0.1.2")) == Effect::kNone);
+  CHECK(click.RowVisible() && click.RowClickable());
 
   // Error sentences.
   CHECK_EQ(ErrorMessage(ErrorKind::kServerAnswered, "404"), std::string("Couldn't check for updates (the server answered 404)."));

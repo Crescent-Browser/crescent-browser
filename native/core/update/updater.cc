@@ -57,14 +57,14 @@ void Updater::CheckStarted() {
   }
 }
 
-void Updater::CheckFinished(int64_t now, const CheckResult& result) {
-  if (phase_ != Phase::kChecking) return;
+Effect Updater::CheckFinished(int64_t now, const CheckResult& result) {
+  if (phase_ != Phase::kChecking) return Effect::kNone;
   const bool kept = offer_kept_;
   offer_kept_ = false;
   if (kept && result.kind == CheckResult::Kind::kFailed) {  // the offer stands; the next try is soon
     phase_ = Phase::kAvailable;
     Schedule(now, options_.retry_after_error);
-    return;
+    return Effect::kNone;
   }
   switch (result.kind) {
     case CheckResult::Kind::kUpToDate:
@@ -76,7 +76,8 @@ void Updater::CheckFinished(int64_t now, const CheckResult& result) {
       phase_ = Phase::kAvailable;
       version_ = result.version;
       Schedule(now, options_.check_interval);
-      break;
+      // Downloaded without a click, as Arc does: the sidebar row then shows the progress and "Restart to update". A version the person hid waits.
+      return options_.download_automatically && version_ != dismissed_ ? Effect::kDownload : Effect::kNone;
     case CheckResult::Kind::kFailed:
       phase_ = Phase::kError;
       error_ = result.error == ErrorKind::kNone ? ErrorKind::kNoUpdateInfo : result.error;
@@ -85,6 +86,7 @@ void Updater::CheckFinished(int64_t now, const CheckResult& result) {
       Schedule(now, options_.retry_after_error);
       break;
   }
+  return Effect::kNone;
 }
 
 void Updater::DownloadProgress(int64_t received, int64_t total) {
