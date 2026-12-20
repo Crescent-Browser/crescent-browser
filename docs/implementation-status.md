@@ -1,5 +1,56 @@
 # Implementation status — 2026-11-13
 
+## The tab and Space actions: open, close, archive, mute, new and switch (2026-12-20, v0.2 step 4, branch `v0.2/control-tabs`)
+
+PR 4.5 of [the plan](plans/v0.2/cli-and-agents.md). A script can now change what is open ([manual](manual/agents.md#changing-tabs-and-spaces)).
+
+**What is in it.**
+- `crescent tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `spaces new` and `spaces switch`, in the browser and in the tool, with `--json`, `--profile`, help, exit codes and a short table. `open` and `spaces.write` are granted from the start; `tabs.close` and `organize` are asked for.
+- `native/core/control/actions.{h,cc}`: the rules, without Chromium. Which addresses may be opened, how a tab is named (its id, eight or more characters of it, `active`), that every id is checked before anything is done, what `archive` refuses, which window a request acts in, and the replies. `ActionHost` is what the browser does for them. Which windows count and how a Space is named are the code the lists use.
+- `chromium/crescent/control_browser.cc`: the browser's `ActionHost`. `close` is `TabStripModel::CloseWebContents` as ⌘W calls it.
+- The Archive record of a tab a script closed holds `crescent.archive_actor.v1` = `script:cli`. The mark is set where every close that makes a record passes (`EnsureSpaceSurvivor`), so a `commands run` that closes tabs sets it too, and it is still there when a page that asked first is closed later. A close that is called off takes it away. `commands run window.close` marks the window's tabs first; those that move to another window lose the mark.
+- The script log names the tabs or the Space of an action (`ids`, at most 100, then `moreIds`), and the tab `tabs open` made (`tab`).
+
+**Departures and choices.**
+- `tabs open` puts the tab in itself, as a routed link does, not through `chrome::AddTabAt`: it lands at the top of Today in the Space asked for.
+- `tabs open` does not bring an open window to the front. `--window new` shows the front window's Space unless `--space` says another.
+- `archive` refuses by the rule of the sidebar's bulk Archive (`CanBulkArchiveTab`), applied to what the browser says of each tab.
+- `spaces new --switch` whose window cannot change Spaces answers `ok` with `switched: false` and `why`, since the Space is made; the tool ends with 1. With no window it is `no_window`, and nothing is made.
+- The record names the script, but the Archive page does not show it.
+- A request the person has not answered has done nothing, and its ids are not looked at until it is allowed.
+
+**Known limits.**
+- No test runs `control_browser.cc` or the record's mark: `control_smoke` answers in the browser's place. The live checks below cover them.
+- A script's `window.close` that a download warning calls off leaves the marks on the window's tabs. A later close of one of them by the person is then recorded as the script's.
+- `close` answers `waiting` for a pin whose page could not be unloaded for another reason than a question of its own.
+- A pin that no window holds is in `pins list` but has no tab: the tab verbs answer `not_found` for it.
+
+**Checked.** ctest (62 of 62), the control and tool tests under AddressSanitizer, `npm test`, `tools/check-provenance.mjs`, and the Python suite (its one known failure, the ad-hoc pipeline test). Each core rule was broken by a one-line change and a test failed. The two changed patches parse with `git apply --numstat`. **Not built:** the Chromium side and `control_smoke`.
+
+**Mutations for the built smoke**, all in `control_dispatcher.cc`.
+
+| Break | Check |
+| --- | --- |
+| `settle_pins=*/true` to `false` where an action reads first | `pin changes are carried before pins and tabs are read` |
+| the change origin set for `kRead` instead of `kWrite` | `every change is tagged as the script's` |
+| `context.ids` left empty | `the log names the tabs` |
+| the chosen window not kept (`pending.window.clear()`) | `in the Space asked for, in the front window` |
+
+**Live checks**, in a packaged copy with the switch on:
+- `tabs open` with `--space`, `--background`, `--window <number>` and `--window new`; a `file:` and a `javascript:` address refused.
+- `tabs close` on a Today tab: the dialog for `tabs.close`, then the tab is in the Archive and its record holds `script:cli`. ⌘W on another tab: its record holds no actor.
+- The same for a page with `beforeunload`: `waiting`, then agree (the record names the script). Again, cancel, and close it with ⌘W (no actor).
+- `tabs close` on a pin open in two windows: unloaded in both, still pinned. `tabs archive` on it, on a Favorite and on a split pane: `not_archivable`.
+- `commands run tab.close` and `window.close` from a script: the records name it. A window's Today tabs that move to another window and are closed there by hand name nobody.
+- `tabs mute` (the dialog for `organize`) and `--off`; the sidebar's speaker follows.
+- `spaces new`, with and without `--switch`: every window's footer and the Library's Spaces page. `spaces switch` by name, id and `active`, and in a second window.
+- A private window and a second Profile are unchanged by all of it.
+
+**For PR 4.6 onwards.**
+- A verb that takes tab ids uses `FindTabs`, and one that takes a Space uses `MatchSpace`. What the browser must do is added to `ActionHost`, and to `control_smoke`'s `FakeHost`.
+- A new way to close a tab into the Archive that skips `EnsureSpaceSurvivor` must call `SetClosedBy` itself.
+- What acts is read before the change origin is set, so that a pin change of the person's still to be carried is not the script's.
+
 ## The read verbs: tabs, Spaces, pins, folders and the log (2026-12-20, v0.2 step 4, branch `v0.2/control-read`)
 
 PR 4.4 of [the plan](plans/v0.2/cli-and-agents.md). A script can now see what is open and how it is arranged ([manual](manual/agents.md#listing-what-you-have)).

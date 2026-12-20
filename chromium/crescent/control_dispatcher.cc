@@ -25,7 +25,9 @@ constexpr base::TimeDelta kBusyRetry = base::Milliseconds(200);
 constexpr base::TimeDelta kReadGrantsWait = base::Seconds(5);
 
 // Whether the reply to this verb holds more for a caller with tabs.read.
-bool ShowsMoreWithGrant(const std::string& verb) { return verb == "tabs.list" || verb == "pins.list" || verb == "folders.list" || verb == "log"; }
+bool ShowsMoreWithGrant(const std::string& verb) {
+  return verb == "tabs.list" || verb == "pins.list" || verb == "folders.list" || verb == "log" || verb == "tabs.open";
+}
 
 bool GrantedToAll(const std::string& capability) {
   const control::CapabilityInfo* info = control::FindCapability(capability);
@@ -99,17 +101,14 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
     answer.error = std::move(*refused);
     return Finish(std::move(pending), std::move(answer));
   }
-  if (request.verb == "commands.run") {
-    // The window before the grant: nobody is asked to allow what has nowhere to run.
-    std::optional<std::string> wanted;
-    if (const control::Json* window = request.args.Get("window")) wanted = window->as_string();
-    control::WindowChoice choice = control::ChooseWindow(wanted, request.profile.has_value(), pending.profile_dir, host_->Windows());
-    if (choice.error) {
-      answer.error = std::move(*choice.error);
+  // The window before the grant: nobody is asked to allow what has nowhere to run.
+  if (std::optional<control::WindowChoice> choice = control::ChooseRequestWindow(request, pending.profile_dir, host_->Windows())) {
+    if (choice->error) {
+      answer.error = std::move(*choice->error);
       return Finish(std::move(pending), std::move(answer));
     }
-    pending.window = std::move(choice.id);
-    pending.profile_dir = std::move(choice.profile_dir);
+    pending.window = std::move(choice->id);
+    pending.profile_dir = std::move(choice->profile_dir);
   }
   const bool granted_to_all = GrantedToAll(pending.capability);
   // A list shows addresses, or a feed's name for a folder, to a caller who holds tabs.read, so what is stored is read first. Nothing is asked for that.
@@ -339,11 +338,16 @@ void ControlDispatcher::Run(Pending pending) {
   const control::Verb* verb = control::FindVerb(request.verb);
   control::Reply answer;
   answer.id = pending.call.line.id;
+  // What an action acts on is read first, as the person's: a pin change of theirs that is still to be carried to the other windows is not the script's.
+  std::optional<control::BrowsingFacts> facts;
+  if (control::IsAction(request.verb)) facts = host_->Browsing(pending.profile_dir, /*settle_pins=*/true);
   // What a script changes is tagged as a script's (change_origin.h), so that what tells the person's gestures apart sees it.
   std::optional<ScopedChangeOrigin> origin;
   if (verb->kind == control::VerbKind::kWrite) origin.emplace(ChangeActor::kScript, "cli");
 
-  if (request.verb == "status") {
+  if (facts) {
+    answer = control::RunAction(request, ListContextFor(pending), pending.window, *facts, *host_, &pending.acted);
+  } else if (request.verb == "status") {
     answer.ok = true;
     answer.data = control::StatusData(version_, host_->Profiles());
   } else if (request.verb == "tabs.list" || request.verb == "spaces.list" || request.verb == "pins.list" || request.verb == "folders.list") {
@@ -430,6 +434,8 @@ void ControlDispatcher::Finish(Pending pending, control::Reply answer) {
   context.from_pid = pending.call.starter_pid;
   context.chat = pending.call.chat;
   context.profile = pending.profile_dir;
+  context.tab = pending.acted.tab;
+  context.ids = pending.acted.ids;
   if (pending.not_loaded) {
     context.verdict = control::kNotLoadedVerdict;
     context.code = code;

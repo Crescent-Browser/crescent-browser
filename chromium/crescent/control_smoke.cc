@@ -64,6 +64,7 @@
 #include "components/os_crypt/async/browser/test_utils.h"
 #include "components/os_crypt/async/common/encryptor.h"
 #include "components/prefs/testing_pref_service.h"
+#include "crescent/change_origin.h"
 #include "crescent/config_service.h"
 #include "crescent/control_grants.h"
 #include "crescent/control_service.h"
@@ -188,6 +189,9 @@ struct HostState {
   bool other_open = false;  // the second Profile is loaded too
   std::map<std::string, control::BrowsingFacts> browsing;  // by Profile directory
   std::vector<bool> settled;                               // for each read of them, whether pin changes were to be carried first
+  std::vector<std::string> read_as;                        // for each read, the script the change origin named (none should be)
+  std::vector<std::string> acted;                          // each thing an action asked of the browser
+  std::vector<std::string> actors;                         // for each of those, the script the change origin named
 };
 
 // Two Profiles: one that is open and in front, and one that is loaded only when the test says so.
@@ -222,11 +226,51 @@ class FakeHost : public crescent::ControlHost {
   }
   control::BrowsingFacts Browsing(const std::string& profile_dir, bool settle_pins) override {
     state_->settled.push_back(settle_pins);
+    state_->read_as.push_back(crescent::CurrentScriptActor());
     const auto found = state_->browsing.find(profile_dir);
     return found == state_->browsing.end() ? control::BrowsingFacts() : found->second;
   }
+  std::optional<control::OpenedTab> OpenTab(const std::string& profile_dir,
+                                            const std::string& window,
+                                            const std::string& space,
+                                            const std::string& url,
+                                            bool background) override {
+    Acted("open " + profile_dir + " " + (window.empty() ? "new" : window) + " [" + space + "] " + url + (background ? " background" : " front"));
+    return control::OpenedTab{"0f000000-0000-4000-8000-000000000001", window.empty() ? "15" : window, url};
+  }
+  // A pin stays and every other tab goes, as ⌘W does them.
+  control::CloseOutcome CloseTab(const std::string& window, const std::string& id) override {
+    Acted("close " + window + " " + id);
+    for (const auto& [dir, facts] : state_->browsing) {
+      for (const control::WindowTabs& held : facts.windows) {
+        for (const control::TabFacts& tab : held.tabs) {
+          if (held.id == window && tab.id == id && tab.pinned) return control::CloseOutcome::kUnloaded;
+        }
+      }
+    }
+    return control::CloseOutcome::kClosed;
+  }
+  bool MuteTab(const std::string& window, const std::string& id, bool muted) override {
+    Acted((muted ? "mute " : "unmute ") + window + " " + id);
+    return true;
+  }
+  control::SpaceMade CreateSpace(const std::string& profile_dir, const std::string& name) override {
+    Acted("space " + profile_dir + " " + name);
+    const std::string id = "s-made-" + base::NumberToString(state_->acted.size());
+    state_->browsing[profile_dir].spaces.push_back({id, name, "", "", ""});
+    return {control::SpaceResult::kMade, id};
+  }
+  bool SwitchSpace(const std::string& window, const std::string& space) override {
+    Acted("switch " + window + " " + space);
+    return true;
+  }
 
  private:
+  void Acted(std::string what) {
+    state_->acted.push_back(std::move(what));
+    state_->actors.push_back(crescent::CurrentScriptActor());
+  }
+
   const raw_ptr<HostState> state_;
 };
 
@@ -877,18 +921,19 @@ void Refusals() {
   World world;
   Check(world.Listen(), "listening");
 
-  const cli::CallResult closes = Call(world, "tabs.close", [] {
+  const cli::CallResult moves = Call(world, "tabs.move", [] {
     Json ids = Json::MakeArray();
     ids.Push(Json("t1"));
     Json args = Json::MakeObject();
     args.Set("ids", std::move(ids));
+    args.Set("space", "Work");
     return args;
   }());
-  Check(Code(closes) == "unsupported" && world.host.shown == 0, "nobody is asked to allow what has no handler: " + Code(closes));
+  Check(Code(moves) == "unsupported" && world.host.shown == 0, "nobody is asked to allow what has no handler: " + Code(moves));
   Json address = Json::MakeObject();
   address.Set("url", "https://example.com/");
-  const cli::CallResult later = Call(world, "tabs.open", address);
-  Check(Code(later) == "unsupported" && later.error->message.find("PR 4.5") != std::string::npos, "a verb that comes later: " + Code(later));
+  const cli::CallResult later = Call(world, "open", address);
+  Check(Code(later) == "unsupported" && later.error->message.find("PR 4.7") != std::string::npos, "a verb that comes later: " + Code(later));
   Check(Code(Call(world, "no.such")) == "unknown_verb", "an unknown verb");
   Json extra = Json::MakeObject();
   extra.Set("extra", true);
@@ -1248,7 +1293,7 @@ void TheLog() {
   Check(world.LogLines() == 1, "one line, written before the reply");
   Json address = Json::MakeObject();
   address.Set("url", "https://example.com/");
-  Call(world, "tabs.open", address);
+  Call(world, "open", address);
   Call(world, "no.such");
   Check(world.LogLines() == 3, "a line for each request, a refused one too");
   Raw caller(world.SocketFile());
@@ -2291,7 +2336,8 @@ void TheLists() {
   const std::string spaces = ReplyBytes(caller, ListRequest("spaces.list"));
   Check(Has(spaces, "\"id\":\"s-work\",\"name\":\"Work\"") && Has(spaces, "\"activeIn\":[\"7\",\"9\"]"), "the Space each window shows: " + spaces);
   NothingOfAPage(spaces, "spaces list");
-  Check(world.host.settled == std::vector<bool>({true, true, false, false}), "pin changes are carried before pins and tabs are read, and for nothing else");
+  Check(world.host.settled == std::vector<bool>({true, true, true, false, false}),
+        "pin changes are carried before pins and tabs are read and before an action, and for nothing else");
 
   const auto listed = [&caller](const std::string& verb, const Json& args) {
     const std::string line = ReplyBytes(caller, ListRequest(verb, args));
@@ -2494,6 +2540,159 @@ void ListsAndTheStoredGrant() {
 
 }  // namespace
 
+// ---- The verbs that act on tabs and Spaces ----
+
+constexpr char kToday[] = "a11a0000-0000-4000-8000-000000000001";
+constexpr char kPin[] = "b22b0000-0000-4000-8000-000000000002";
+constexpr char kFavoriteTab[] = "c33c0000-0000-4000-8000-000000000003";
+constexpr char kPane[] = "d44d0000-0000-4000-8000-000000000004";
+constexpr char kSecondToday[] = "e55e0000-0000-4000-8000-000000000005";
+constexpr char kPrivateTab[] = "5ec5ec00-0000-4000-8000-000000000006";
+constexpr char kOtherTab[] = "f66f0000-0000-4000-8000-000000000007";
+
+// Two normal windows of the first Profile, each holding the one pin, a private one and one of the other Profile.
+control::BrowsingFacts ActionBrowsing() {
+  control::BrowsingFacts facts;
+  facts.spaces = {{"s-work", "Work", "", "", ""}, {"s-home", "Home", "", "", ""}};
+  control::TabFacts today = ListedTab(kToday, "s-work", "alpha.example", "Alpha");
+  today.active = true;
+  control::TabFacts pin = ListedTab(kPin, "s-work", "beta.example", "Beta");
+  pin.pinned = true;
+  control::TabFacts favorite = ListedTab(kFavoriteTab, "", "fav.example", "Fav");
+  favorite.pinned = true;
+  favorite.favorite = true;
+  control::TabFacts pane = ListedTab(kPane, "s-work", "second.example", "Pane");
+  pane.split = "sp";
+  facts.windows = {ListedWindow("3", "Default", true, true, {ListedTab(kPrivateTab, "s-work", "private.example", "Private")}),
+                   ListedWindow("7", "Default", false, true, {pin, favorite, today, pane}),
+                   ListedWindow("9", "Default", false, true, {pin, ListedTab(kSecondToday, "s-work", "second.example", "Second")}),
+                   ListedWindow("13", "Profile 1", false, true, {ListedTab(kOtherTab, "s-work", "other.example", "Other")})};
+  return facts;
+}
+
+Json Ids(const std::vector<std::string>& ids) {
+  Json list = Json::MakeArray();
+  for (const std::string& id : ids) list.Push(Json(id));
+  return Args("ids", list);
+}
+
+void Actions() {
+  World world;
+  world.host.other_open = true;
+  world.host.windows.push_back({"Profile 1", true, false, "13"});
+  world.host.browsing = {{"Default", ActionBrowsing()}, {"Profile 1", ActionBrowsing()}};
+  Check(world.Listen(), "listening");
+  Raw caller(world.SocketFile());
+  Check(!caller.Greet(world.Token()).empty(), "hello");
+  const auto reply = [&caller](const std::string& verb, const Json& args, std::optional<std::string> profile = std::nullopt) {
+    return ReplyBytes(caller, ListRequest(verb, args, std::move(profile)));
+  };
+  const auto last = [&world] { return world.host.acted.empty() ? std::string() : world.host.acted.back(); };
+  const std::string address = "https://alpha.example/inbox";
+
+  // tabs open: allowed from the start.
+  Json opening = Args("url", Json(address));
+  opening.Set("space", "Home");
+  std::string line = reply("tabs.open", opening);
+  Check(last() == "open Default 7 [s-home] " + address + " front", "in the Space asked for, in the front window: " + last());
+  Check(Has(line, "\"window\":\"7\"") && Has(line, "\"redacted\":[\"url\"]") && !Has(line, "alpha.example"), "without tabs.read the address is left out: " + line);
+  opening = Args("url", Json(address));
+  opening.Set("background", true);
+  reply("tabs.open", opening);
+  Check(last() == "open Default 7 [] " + address + " background", "--background: " + last());
+  opening = Args("url", Json(address));
+  opening.Set("window", "9");
+  reply("tabs.open", opening);
+  Check(last() == "open Default 9 [] " + address + " front", "--window: " + last());
+  opening = Args("url", Json(address));
+  opening.Set("window", "new");
+  line = reply("tabs.open", opening);
+  Check(last() == "open Default new [s-work] " + address + " front" && Has(line, "\"window\":\"15\""), "--window new shows the front window's Space: " + last());
+  const size_t opened = world.host.acted.size();
+  for (const char* refused : {"javascript:alert(1)", "file:///etc/hosts", "data:text/html,x", "chrome://settings", "about:blank", "https:alpha.example"}) {
+    line = reply("tabs.open", Args("url", Json(refused)));
+    Check(Has(line, "\"code\":\"bad_args\""), std::string("not opened: ") + refused + " " + line);
+  }
+  opening = Args("url", Json(address));
+  opening.Set("window", "3");
+  line = reply("tabs.open", opening);
+  Check(Has(line, "\"code\":\"private_window\""), "not in a private window: " + line);
+  opening.Set("window", "13");
+  line = reply("tabs.open", opening, "Personal");
+  Check(Has(line, "\"code\":\"not_found\""), "nor in a window of another Profile than the one named: " + line);
+  Check(world.host.acted.size() == opened, "and none of them reached the browser");
+
+  // Spaces.
+  line = reply("spaces.new", Args("name", Json("Reading")));
+  Check(last() == "space Default Reading" && Has(line, "\"switched\":false"), "a Space, and the window keeps its own: " + last());
+  Json both = Args("name", Json("Later"));
+  both.Set("switch", true);
+  line = reply("spaces.new", both);
+  Check(world.host.acted.size() == opened + 3 && last().starts_with("switch 7 s-made-") && Has(line, "\"switched\":true"), "--switch: " + last());
+  reply("spaces.switch", Args("space", Json("home")));
+  Check(last() == "switch 7 s-home", "by name: " + last());
+  reply("spaces.switch", Args("space", Json("s-work")));
+  Check(last() == "switch 7 s-work", "by id: " + last());
+  Json second = Args("space", Json("active"));
+  second.Set("window", "9");
+  reply("spaces.switch", second);
+  Check(last() == "switch 9 s-work", "active, in the window asked for: " + last());
+  Check(world.host.shown == 0, "none of this asks");
+
+  // tabs close asks first, and nothing is done meanwhile or after "Not now".
+  size_t before = world.host.acted.size();
+  std::shared_ptr<Asking> asked = AskFor(world, ListRequest("tabs.close", Ids({"a11a0000", kPin})));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "asked for tabs.close");
+  Check(world.host.acted.size() == before, "nothing is done while the person is asked");
+  world.host.Press(control::PromptChoice::kNotNow);
+  Check(asked->Outcome() == "grant_required" && world.host.acted.size() == before, "Not now");
+  world.clock.Advance(base::Milliseconds(control::kRefusalRestMs));
+  asked = AskFor(world, ListRequest("tabs.close", Ids({"a11a0000", kPin})));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "asked again");
+  world.host.Press(control::PromptChoice::kUntilQuit);
+  Check(asked->Outcome().empty(), "allowed");
+  const std::vector<std::string> closes = {std::string("close 7 ") + kToday, std::string("close 7 ") + kPin, std::string("close 9 ") + kPin};
+  Check(std::vector<std::string>(world.host.acted.begin() + static_cast<std::ptrdiff_t>(before), world.host.acted.end()) == closes,
+        "a short id, and every copy of the pin: " + last());
+  const std::string closed = asked->result ? Written(asked->result->data) : std::string();
+  Check(Has(closed, "\"result\":\"closed\"") && Has(closed, "\"result\":\"unloaded\""), "the Today tab goes, the pin stays: " + closed);
+
+  // tabs archive takes no pin, Favorite or pane, and then does nothing at all.
+  before = world.host.acted.size();
+  for (const char* kept : {kPin, kFavoriteTab, kPane}) {
+    line = reply("tabs.archive", Ids({kSecondToday, kept}));
+    Check(Has(line, "\"code\":\"not_archivable\""), std::string("not archived: ") + kept + " " + line);
+  }
+  for (const char* unknown : {"99999999", kPrivateTab, kOtherTab, "a11a"}) {
+    line = reply("tabs.close", Ids({kSecondToday, unknown}));
+    Check(Has(line, "\"code\":\"not_found\""), std::string("not found: ") + unknown + " " + line);
+  }
+  Check(world.host.acted.size() == before, "nothing is done when one of several is refused");
+  line = reply("tabs.archive", Ids({kSecondToday}));
+  Check(last() == std::string("close 9 ") + kSecondToday && Has(line, "\"result\":\"archived\""), "a Today tab: " + line);
+  line = reply("tabs.close", Ids({kOtherTab}), "Work");
+  Check(last() == std::string("close 13 ") + kOtherTab, "--profile acts in that Profile alone: " + last());
+
+  // tabs mute has its own grant.
+  before = world.host.acted.size();
+  asked = AskFor(world, ListRequest("tabs.mute", Ids({"active"})));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "asked for organize");
+  Check(world.host.acted.size() == before, "nothing is muted while the person is asked");
+  world.host.Press(control::PromptChoice::kUntilQuit);
+  Check(asked->Outcome().empty() && last() == std::string("mute 7 ") + kToday, "the front window's active tab: " + last());
+  Json off = Ids({kPin});
+  off.Set("off", true);
+  line = reply("tabs.mute", off);
+  Check(world.host.acted.size() == before + 3 && last() == std::string("unmute 9 ") + kPin && Has(line, "\"result\":\"unmuted\""), "--off, every copy: " + last());
+
+  Check(world.host.actors == std::vector<std::string>(world.host.acted.size(), "script:cli"), "every change is tagged as the script's");
+  Check(world.host.read_as == std::vector<std::string>(world.host.read_as.size()), "and what is carried between windows before it is read is not");
+  Check(crescent::CurrentScriptActor().empty(), "nor anything afterwards");
+  const std::string log = Read(world.LogFile());
+  Check(Has(log, "\"verb\":\"tabs.close\"") && Has(log, std::string("\"ids\":[\"") + kToday + "\",\"" + kPin + "\"]"), "the log names the tabs: " + log);
+  Check(!Has(log, "/inbox") && !Has(log, "title"), "and holds no address beyond a site, and no title");
+}
+
 int main(int argc, char** argv) {
   std::thread([] {
     std::this_thread::sleep_for(std::chrono::seconds(240));
@@ -2534,6 +2733,7 @@ int main(int argc, char** argv) {
   ALongList();
   ANameFromAFeed();
   ListsAndTheStoredGrant();
+  Actions();
 
   io.Stop();
   printf("%d checks, %d failures\n", g_checks, g_failures);

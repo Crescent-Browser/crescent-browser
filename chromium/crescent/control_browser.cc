@@ -8,6 +8,7 @@
 #include <array>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -27,7 +28,10 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
+#include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "components/prefs/pref_service.h"
@@ -40,19 +44,24 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/browser_import.h"
+#include "crescent/change_origin.h"
 #include "crescent/command_bar.h"
 #include "crescent/config_service.h"
 #include "crescent/control_prompt.h"
 #include "crescent/control_service.h"
 #include "crescent/folder_registry.h"
 #include "crescent/imported_state.h"
+#include "crescent/keep_loaded.h"
+#include "crescent/pin_state.h"
 #include "crescent/url_display.h"
 #include "crescent/window_pins.h"
 #include "crescent/workspace_commands.h"
+#include "crescent/workspace_prefs.h"
 #include "crescent/workspace_registry.h"
 #include "native/core/control/run_dir.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
+#include "ui/base/page_transition_types.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
 #include "url/gurl.h"
@@ -156,6 +165,7 @@ control::WindowTabs WindowTabsOf(BrowserWindowInterface* window) {
     facts.loaded = IsLoadedTab(tab);
     facts.muted = contents->IsAudioMuted();
     facts.on_screen = tab == active || (active && tab->GetSplit() && tab->GetSplit() == active->GetSplit());
+    facts.active = tab == active;
     facts.viewed_ms = TabViewedMs(contents);
     out.tabs.push_back(std::move(facts));
   }
@@ -303,14 +313,19 @@ void ReadPinsAndFolders(Profile* profile, const std::vector<BrowserWindowInterfa
   facts->pins = std::move(found.ordered);
 }
 
+// The loaded Profile kept in this directory: never a private or Guest one, which have no directory of their own.
+Profile* LoadedProfile(const std::string& profile_dir) {
+  ProfileManager* const manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager) return nullptr;
+  for (Profile* loaded : manager->GetLoadedProfiles()) {
+    if (loaded->IsRegularProfile() && DirOf(loaded) == profile_dir) return loaded;
+  }
+  return nullptr;
+}
+
 control::BrowsingFacts BrowsingOf(const std::string& profile_dir, bool settle_pins) {
   control::BrowsingFacts facts;
-  ProfileManager* const manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
-  if (!manager) return facts;
-  Profile* profile = nullptr;
-  for (Profile* loaded : manager->GetLoadedProfiles()) {
-    if (loaded->IsRegularProfile() && DirOf(loaded) == profile_dir) profile = loaded;
-  }
+  Profile* const profile = LoadedProfile(profile_dir);
   if (!profile) return facts;
   // Carrying a pin's change to the other windows adds and closes tabs, so it comes before the first of them is read.
   if (settle_pins) FlushPinSync();
@@ -323,6 +338,40 @@ control::BrowsingFacts BrowsingOf(const std::string& profile_dir, bool settle_pi
   for (BrowserWindowInterface* window : windows) facts.windows.push_back(WindowTabsOf(window));
   ReadPinsAndFolders(profile, windows, &facts);
   return facts;
+}
+
+// ---- What the action verbs do ----
+
+BrowserWindowInterface* FindWindow(const std::string& number) {
+  BrowserWindowInterface* found = nullptr;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
+    if (NumberOf(browser) != number) return true;
+    found = browser;
+    return false;
+  });
+  return found;
+}
+
+// The window numbered `number` that a script may change: never a private or Guest one.
+BrowserWindowInterface* WindowForScript(const std::string& number) {
+  BrowserWindowInterface* const found = FindWindow(number);
+  return found && IsOpenNormalWindow(found) && found->GetProfile()->IsRegularProfile() ? found : nullptr;
+}
+
+tabs::TabInterface* ListedTabOf(BrowserWindowInterface* window, const std::string& id) {
+  for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+    if (IsListedTab(tab) && TabArchiveIdentity(tab->GetContents()) == id) return tab;
+  }
+  return nullptr;
+}
+
+// A new window of the Profile, not shown yet. Its pins are asked for as for any other new window.
+BrowserWindowInterface* NewWindow(const std::string& profile_dir) {
+  Profile* const profile = LoadedProfile(profile_dir);
+  // CreateBrowserWindow checks that the Profile still allows one.
+  if (!profile || GetBrowserWindowCreationStatusForProfile(*profile) != BrowserWindowInterface::CreationStatus::kOk) return nullptr;
+  RequestWindowPins(profile);
+  return CreateBrowserWindow(BrowserWindowCreateParams(*profile, /*from_user_gesture=*/true));
 }
 
 class BrowserControlHost : public ControlHost {
@@ -380,9 +429,23 @@ class BrowserControlHost : public ControlHost {
   void ClosePrompt() override { prompt_.reset(); }
 
   control::RunOutcome RunCommand(const std::string& window, const std::string& id) override {
-    BrowserWindowInterface* const found = FindWindow(window);
-    if (!found || !IsOpenNormalWindow(found) || !found->GetProfile()->IsRegularProfile()) return control::RunOutcome::kNoWindow;
-    switch (RunCommandById(found, id)) {
+    BrowserWindowInterface* const found = WindowForScript(window);
+    if (!found) return control::RunOutcome::kNoWindow;
+    // A window's close records its tabs after this call returns, when nothing says any more that a script asked for it.
+    std::vector<base::WeakPtr<tabs::TabInterface>> closing;
+    if (id == "window.close") {
+      for (tabs::TabInterface* tab : *found->GetTabStripModel()) {
+        SetClosedBy(tab->GetContents(), CurrentScriptActor());
+        closing.push_back(tab->GetWeakPtr());
+      }
+    }
+    const CommandByIdResult result = RunCommandById(found, id);
+    if (result != CommandByIdResult::kRan) {
+      for (const base::WeakPtr<tabs::TabInterface>& tab : closing) {
+        if (tab) SetClosedBy(tab->GetContents(), std::string());
+      }
+    }
+    switch (result) {
       case CommandByIdResult::kRan:
         return control::RunOutcome::kRan;
       case CommandByIdResult::kNotRunnable:
@@ -393,19 +456,97 @@ class BrowserControlHost : public ControlHost {
     return control::RunOutcome::kNotRunnable;
   }
 
+  std::optional<control::OpenedTab> OpenTab(const std::string& profile_dir,
+                                            const std::string& window,
+                                            const std::string& space,
+                                            const std::string& url,
+                                            bool background) override {
+    const GURL address(url);
+    if (!address.is_valid() || !address.SchemeIsHTTPOrHTTPS()) return std::nullopt;
+    const bool made = window.empty();
+    BrowserWindowInterface* const browser = made ? NewWindow(profile_dir) : WindowForScript(window);
+    if (!browser || DirOf(browser->GetProfile()) != profile_dir) return std::nullopt;
+    std::unique_ptr<content::WebContents> contents = content::WebContents::Create(content::WebContents::CreateParams(browser->GetProfile()));
+    content::WebContents* const page = contents.get();
+    if (CanUseSpaces(browser)) {
+      const std::string in = space.empty() ? ActiveSpace(browser) : space;
+      if (!in.empty()) SetTabSpace(page, in);
+    }
+    TabStripModel* const strip = browser->GetTabStripModel();
+    // At the top of Today. A new window has no other tab to keep in front.
+    strip->InsertWebContentsAt(strip->IndexOfFirstNonPinnedTab(), std::move(contents),
+                               background && !made ? AddTabTypes::ADD_NONE : AddTabTypes::ADD_ACTIVE);
+    content::NavigationController::LoadURLParams load(address);
+    load.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+    page->GetController().LoadURLWithParams(load);
+    if (CanUseSpaces(browser)) RefreshSpaces(browser, made || !background);
+    if (made) {
+      if (background) {
+        browser->GetWindow()->ShowInactive();
+      } else {
+        browser->GetWindow()->Show();
+      }
+    }
+    return control::OpenedTab{TabArchiveIdentity(page), NumberOf(browser), DisplaySpec(address)};
+  }
+
+  control::CloseOutcome CloseTab(const std::string& window, const std::string& id) override {
+    BrowserWindowInterface* const browser = WindowForScript(window);
+    tabs::TabInterface* const tab = browser ? ListedTabOf(browser, id) : nullptr;
+    if (!tab) return control::CloseOutcome::kGone;
+    TabStripModel* const strip = browser->GetTabStripModel();
+    content::WebContents* const contents = tab->GetContents();
+    const bool unloads = PageCloseFor(tab->IsPinned(), tab->IsSplit(), !SavedURL(contents).is_empty()) != PageClose::kClose;
+    const base::WeakPtr<tabs::TabInterface> left = tab->GetWeakPtr();
+    // As ⌘W: a page that asks before it is left still asks, and a pin unloads.
+    strip->CloseWebContents(contents, TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+    if (!left || strip->GetIndexOfTab(left.get()) == TabStripModel::kNoTab) return control::CloseOutcome::kClosed;
+    if (!unloads) return control::CloseOutcome::kWaiting;
+    if (!IsLoadedTab(left.get())) return control::CloseOutcome::kUnloaded;
+    return IsKeptLoaded(left->GetContents()) ? control::CloseOutcome::kKeptLoaded : control::CloseOutcome::kWaiting;
+  }
+
+  bool MuteTab(const std::string& window, const std::string& id, bool muted) override {
+    BrowserWindowInterface* const browser = WindowForScript(window);
+    tabs::TabInterface* const tab = browser ? ListedTabOf(browser, id) : nullptr;
+    if (!tab) return false;
+    SetTabAudioMuted(tab->GetContents(), muted, TabMutedReason::kAudioIndicator, std::string());
+    return true;
+  }
+
+  control::SpaceMade CreateSpace(const std::string& profile_dir, const std::string& name) override {
+    Profile* const profile = LoadedProfile(profile_dir);
+    PrefService* const prefs = profile ? profile->GetPrefs() : nullptr;
+    if (!prefs || !HasWritableWorkspaceRegistry(prefs) || !HasWritableSidebarFolders(prefs)) return {control::SpaceResult::kNotWritable, std::string()};
+    const std::u16string wanted = base::UTF8ToUTF16(name);
+    if (!NormalizeSpaceName(wanted)) return {control::SpaceResult::kBadName, std::string()};
+    base::DictValue registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
+    const std::optional<std::string> id = crescent::CreateSpace(registry, wanted);
+    if (!id) {
+      const base::ListValue* const spaces = registry.FindList("spaces");
+      const bool full = spaces && spaces->size() >= kMaxSpaces;
+      return {full ? control::SpaceResult::kLimit : control::SpaceResult::kNotWritable, std::string()};
+    }
+    prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
+    // As after the dialog: every window shows the Spaces of every Profile in its footer.
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([](BrowserWindowInterface* browser) {
+      if (browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return true;
+      if (CanUseSpaces(browser)) RefreshSpaces(browser, false);
+      RefreshLibrarySpaces(browser);
+      RefreshSpaceSwitcher(browser);
+      return true;
+    });
+    return {control::SpaceResult::kMade, *id};
+  }
+
+  bool SwitchSpace(const std::string& window, const std::string& space) override {
+    BrowserWindowInterface* const browser = WindowForScript(window);
+    return browser && CanUseSpaces(browser) && crescent::SwitchSpace(browser, space);
+  }
+
   control::BrowsingFacts Browsing(const std::string& profile_dir, bool settle_pins) override { return BrowsingOf(profile_dir, settle_pins); }
 
  private:
-  static BrowserWindowInterface* FindWindow(const std::string& number) {
-    BrowserWindowInterface* found = nullptr;
-    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
-      if (NumberOf(browser) != number) return true;
-      found = browser;
-      return false;
-    });
-    return found;
-  }
-
   std::unique_ptr<ControlPrompt> prompt_;
 };
 

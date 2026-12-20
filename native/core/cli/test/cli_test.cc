@@ -3465,6 +3465,128 @@ void ControlCommandsRun() {
   CheckHas(off.out, "Settings › Advanced › Scripts", "where the channel is switched on");
 }
 
+// The actions: what each command sends, what it says, and its exit codes.
+void ControlActions() {
+  g_section = "actions";
+  ShortFolder root;
+  Check(!root.path.empty(), "a temporary folder");
+  const std::string data = root.path + "/data";
+  const Launch launch = Launched(root.path, data);
+  const auto reply = [](const std::string& members) { return "{\"v\":1,\"id\":\"1\",\"ok\":true,\"data\":{" + members + "}}"; };
+  struct Ran {
+    Result result;
+    std::string sent;  // the verb, its arguments and its Profile, or "nothing"
+  };
+  const auto run = [&](std::vector<std::string> args, const std::string& answer) {
+    FakeBrowser browser(launch.socket, Answering({answer}));
+    args.insert(args.end(), {"--user-data-dir", data});
+    Ran ran;
+    ran.result = RunControl(root.path, args);
+    const std::vector<std::string> seen = browser.Stop();
+    ran.sent = "nothing";
+    if (seen.size() == 2) {
+      if (const control::Parsed<control::Request> request = control::ParseRequest(seen[1])) {
+        std::string out;
+        control::WriteJson(request.value->args, &out);
+        ran.sent = request.value->verb + " " + out + (request.value->profile ? " for " + *request.value->profile : "");
+      }
+    }
+    return ran;
+  };
+
+  // tabs open.
+  const std::string opened = reply(R"("id":"0f3a9c2e-new","window":"7","profile":"Default","redacted":["url"])");
+  Ran ran = run({"tabs", "open", "https://example.com/a"}, opened);
+  CheckCode(ran.result.code, 0, "tabs open: " + ran.result.err);
+  CheckEq(ran.sent, R"(tabs.open {"url":"https://example.com/a"})", "the address alone");
+  CheckEq(ran.result.out, "Opened tab 0f3a9c2e-new in window 7 (Profile Default).\n", "what was opened");
+  CheckHas(ran.result.err, "The address is left out", "and that the address is not told");
+  ran = run({"tabs", "open", "https://example.com/a", "--space", "Work", "--background", "--window", "new", "--profile", "Personal"},
+            reply(R"("id":"n","window":"21","profile":"Default","url":"https://example.com/\u001b[2J")"));
+  CheckEq(ran.sent, R"(tabs.open {"url":"https://example.com/a","space":"Work","window":"new","background":true} for Personal)", "every argument is sent");
+  CheckHas(ran.result.out, "  https://example.com/", "the address when the browser gives it");
+  CheckNo(ran.result.out, "\x1b", "as text only");
+  CheckEq(ran.result.err, "", "with nothing left out to say");
+  ran = run({"tabs", "open", "https://example.com/a", "--json"}, opened);
+  CheckEq(ran.result.out, "{\"success\":true,\"data\":{\"id\":\"0f3a9c2e-new\",\"window\":\"7\",\"profile\":\"Default\",\"redacted\":[\"url\"]}}\n", "--json");
+
+  // tabs close, archive and mute.
+  const std::string closed = reply(R"("profile":"Default","tabs":[{"id":"aaaa1111","result":"closed","windows":["7"]},)"
+                                   R"({"id":"bbbb2222","result":"waiting","why":"The page asks before it is left.","windows":["7","9"]}])");
+  ran = run({"tabs", "close", "aaaa1111", "bbbb2222", "active"}, closed);
+  CheckCode(ran.result.code, 0, "tabs close: " + ran.result.err);
+  CheckEq(ran.sent, R"(tabs.close {"ids":["aaaa1111","bbbb2222","active"]})", "every id, in order");
+  CheckEq(ran.result.out,
+          "ID        RESULT   WHY\n"
+          "aaaa1111  closed   \n"
+          "bbbb2222  waiting  The page asks before it is left.\n",
+          "what became of each");
+  const std::string one_refused = reply(R"("tabs":[{"id":"a","result":"archived"},{"id":"b","result":"refused","why":"It was \u001bclosed."}])");
+  ran = run({"tabs", "archive", "aaaa1111"}, one_refused);
+  CheckCode(ran.result.code, 1, "a refused tab is a failure");
+  CheckEq(ran.sent, R"(tabs.archive {"ids":["aaaa1111"]})", "tabs archive");
+  CheckNo(ran.result.out, "\x1b", "why is only text");
+  ran = run({"tabs", "archive", "aaaa1111", "--json"}, one_refused);
+  CheckCode(ran.result.code, 1, "with --json too");
+  CheckHas(ran.result.out, R"({"success":true,"data":{"tabs":[{"id":"a","result":"archived"})", "the data");
+  CheckEq(run({"tabs", "mute", "aaaa1111", "bbbb2222"}, closed).sent, R"(tabs.mute {"ids":["aaaa1111","bbbb2222"]})", "tabs mute");
+  CheckEq(run({"tabs", "mute", "--off", "aaaa1111"}, closed).sent, R"(tabs.mute {"ids":["aaaa1111"],"off":true})", "--off");
+  CheckCode(run({"tabs", "close", "a"}, reply(R"("other":1)")).result.code, 1, "a reply that says nothing of the tabs");
+
+  // spaces new and switch.
+  ran = run({"spaces", "new", "Trips"}, reply(R"("id":"s9","profile":"Default","switched":false)"));
+  CheckCode(ran.result.code, 0, "spaces new: " + ran.result.err);
+  CheckEq(ran.sent, R"(spaces.new {"name":"Trips"})", "the name");
+  CheckEq(ran.result.out, "Made the Space s9 (Profile Default).\n", "made");
+  ran = run({"spaces", "new", "Trips", "--switch"}, reply(R"("id":"s9","profile":"Default","switched":true,"window":"7")"));
+  CheckEq(ran.sent, R"(spaces.new {"name":"Trips","switch":true})", "--switch");
+  CheckEq(ran.result.out, "Made the Space s9 (Profile Default), and window 7 shows it.\n", "made and shown");
+  const std::string not_shown = reply(R"("id":"s9","profile":"Default","switched":false,"why":"The Space was made, but the window cannot change Spaces now.")");
+  ran = run({"spaces", "new", "Trips", "--switch"}, not_shown);
+  CheckCode(ran.result.code, 1, "made and not shown is a failure");
+  CheckHas(ran.result.err, "cannot change Spaces now", "and says why");
+  CheckCode(run({"spaces", "new", "Trips", "--switch", "--json"}, not_shown).result.code, 1, "with --json too");
+  const std::string switched = reply(R"("id":"s1","name":"Work","window":"7","profile":"Default")");
+  ran = run({"spaces", "switch", "Work", "--window", "7"}, switched);
+  CheckCode(ran.result.code, 0, "spaces switch: " + ran.result.err);
+  CheckEq(ran.sent, R"(spaces.switch {"space":"Work","window":"7"})", "the Space and the window");
+  CheckEq(ran.result.out, "Window 7 shows the Space Work (s1).\n", "switched");
+
+  // The browser's refusals.
+  const auto refused = [](const std::string& error) { return "{\"v\":1,\"id\":\"1\",\"ok\":false,\"error\":" + error + "}"; };
+  ran = run({"tabs", "close", "aaaa1111"}, refused(R"({"code":"ambiguous","message":"Two.","candidates":[{"id":"aaaa1111-1"},{"id":"aaaa1111-2"}]})"));
+  CheckCode(ran.result.code, 1, "ambiguous");
+  CheckHas(ran.result.err, "crescent tabs close: Two. (ambiguous)\n  aaaa1111-1", "the ids to choose from");
+  CheckCode(run({"tabs", "archive", "aaaa1111"}, refused(R"({"code":"not_archivable","message":"No."})")).result.code, 1, "not_archivable");
+  CheckCode(run({"tabs", "mute", "aaaa1111"}, refused(R"({"code":"grant_required","message":"No.","grant":"organize","prompt":"denied"})")).result.code, 4, "refused");
+  CheckCode(run({"spaces", "new", "x"}, refused(R"({"code":"limit_reached","message":"No."})")).result.code, 1, "limit_reached");
+
+  // Wrong use: said without asking any browser. There is none for this folder, so code 3 would mean one was looked for.
+  const auto wrong = [&](std::vector<std::string> args) {
+    args.insert(args.end(), {"--user-data-dir", root.path + "/other"});
+    return RunControl(root.path, args);
+  };
+  for (const char* address : {"javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "chrome://settings", "nowhere.invalid"}) {
+    const Result result = wrong({"tabs", "open", address, "--json"});
+    CheckCode(result.code, 2, std::string("tabs open ") + address);
+    CheckHas(result.out, R"("code":"bad_args")", std::string("bad_args: ") + address);
+    CheckNo(result.out, address, "the address is not repeated");
+  }
+  CheckCode(wrong({"tabs", "open"}).code, 2, "no address");
+  CheckCode(wrong({"tabs", "open", "https://a.example/", "https://b.example/"}).code, 2, "one address");
+  for (const char* verb : {"close", "archive", "mute"}) CheckCode(wrong({"tabs", verb}).code, 2, std::string("tabs ") + verb + " with no id");
+  CheckCode(wrong({"tabs", "close", "a", "--off"}).code, 2, "close has no --off");
+  CheckCode(wrong({"spaces", "new"}).code, 2, "no name");
+  CheckCode(wrong({"spaces", "new", "a", "b"}).code, 2, "one name");
+  CheckCode(wrong({"spaces", "switch"}).code, 2, "no Space");
+  CheckCode(wrong({"tabs", "close", "aaaa1111", "bbbb2222"}).code, 3, "used rightly, with no browser");
+
+  // The help says that the ids may be several.
+  const Result help = RunControl(root.path, {"tabs", "close", "--help"});
+  CheckHas(help.out, "Usage: crescent tabs close <id>... [--json]", "the usage");
+  CheckHas(RunControl(root.path, {"spaces", "switch", "--help"}).out, "<space> [--window <number>]", "one Space");
+}
+
 // The read verbs: what each command sends, its table, its notes and its exit codes.
 void ControlLists() {
   g_section = "lists";
@@ -3765,6 +3887,7 @@ int main(int argc, char** argv) {
   ControlStatus();
   ControlCommandsRun();
   ControlLists();
+  ControlActions();
   ControlInstances();
   ControlBundle();
   std::error_code ec;

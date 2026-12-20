@@ -41,7 +41,9 @@ struct Arg {
   std::string summary;  // one sentence
   bool required = false;
   bool hidden = false;  // accepted, but left out of the help and of `commands --json` (for tests)
-  bool repeatable = false;  // an option that may be given again: the values are kept, joined with commas. Any other option given twice is a usage error.
+  // An option that may be given again: the values are kept, joined with commas. Any other option given twice is a usage error. On a command's last positional:
+  // it takes every word left (`<id>...`).
+  bool repeatable = false;
 };
 
 struct Example {

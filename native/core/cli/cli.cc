@@ -34,7 +34,7 @@ std::string ArgSpelling(const Arg& arg) {
   switch (arg.kind) {
     case Arg::Kind::kFlag: return "--" + arg.name;
     case Arg::Kind::kOption: return "--" + arg.name + " <" + arg.value + ">";
-    case Arg::Kind::kPositional: return "<" + arg.name + ">";
+    case Arg::Kind::kPositional: return "<" + arg.name + ">" + (arg.repeatable ? "..." : "");
   }
   return arg.name;
 }
@@ -388,10 +388,13 @@ int Run(const std::vector<std::string>& args, const CommandTable& table, Context
   }
 
   size_t positional_count = 0;
+  bool takes_the_rest = false;  // the last positional is repeatable
   for (const Arg& arg : command->args) {
-    if (arg.kind == Arg::Kind::kPositional) ++positional_count;
+    if (arg.kind != Arg::Kind::kPositional) continue;
+    ++positional_count;
+    takes_the_rest = arg.repeatable;
   }
-  if (invocation.positionals.size() > positional_count) {
+  if (!takes_the_rest && invocation.positionals.size() > positional_count) {
     return UsageError(*command, "unexpected argument \"" + invocation.positionals[positional_count] + "\"", context);
   }
   size_t next_positional = 0;
@@ -545,6 +548,72 @@ CommandTable DefaultCommands() {
        unmatched, RunPinsList);
   add_read("folders list", "List the folders of the sidebar", {space}, {{"crescent folders list", "Each Space's folders, as a tree."}}, unmatched, RunFoldersList);
   add_read("log", "Show what scripts have done", {}, {{"crescent log --json", "The recent lines of the script log, as JSON."}}, unanswered, RunLog);
+
+  // The actions: each has --json, --user-data-dir and --profile after its own arguments.
+  const auto add_action = [&table](const char* route, const char* summary, std::vector<Arg> args, std::vector<Example> examples, const char* done,
+                                   const char* failed, const char* wrong, Handler run) {
+    args.push_back({"json", Arg::Kind::kFlag, "", "Print one line of JSON: success, then data or error and code."});
+    args.push_back({"user-data-dir", Arg::Kind::kOption, "path", "Ask the browser of this data folder (a full path)."});
+    args.push_back({"profile", Arg::Kind::kOption, "name", "Act in this Profile, by name or directory."});
+    table.Add({route,
+               summary,
+               std::move(args),
+               std::move(examples),
+               {{0, done},
+                {1, failed},
+                {2, wrong},
+                {3, "No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first."},
+                {4, "The browser refused: a grant is missing or was denied, or no script may do this."},
+                {5, "The tool and the running browser speak different versions of the protocol."}},
+               run,
+               /*envelope=*/true});
+  };
+  const char* const wrong_use = "The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used.";
+  const Arg ids{"id", Arg::Kind::kPositional, "", "The tabs: each an id from `tabs list`, its first 8 characters or more, or \"active\".", true, false, true};
+  const char* const some_tabs_failed =
+      "Nothing was done to any tab (an id names none or more than one, or there is no window), something was refused, the reply could not be used, it did not "
+      "answer in time, or it closed the connection after it got the request, so it may have acted.";
+  add_action("tabs open", "Open an http or https address in a new Today tab",
+             {{"url", Arg::Kind::kPositional, "", "The address, written in full, such as https://example.com/.", true},
+              {"space", Arg::Kind::kOption, "space", "Put it in this Space: its name, its id or \"active\"."},
+              {"background", Arg::Kind::kFlag, "", "Do not select the tab."},
+              {"window", Arg::Kind::kOption, "number|new", "Open it in this window, or in a new one, instead of the front window."}},
+             {{"crescent tabs open https://example.com/", "A new tab in the front window."},
+              {"crescent tabs open https://example.com/ --space Work --background --json", "A tab in the Space Work, not selected."}},
+             "The tab was opened.",
+             "The browser answered with an error (no such Space or window), its reply could not be used, it did not answer in time, or it closed the connection "
+             "after it got the request, so it may have acted.",
+             "The command was used wrongly or the address is not http or https, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds "
+             "something that cannot be used.",
+             RunTabsOpen);
+  add_action("tabs close", "Do to tabs what Cmd+W does: a Today tab goes to the Archive, a pin unloads and stays", {ids},
+             {{"crescent tabs close active", "Close the tab you see."}, {"crescent tabs close 0f3a9c2e 77b1d0aa --json", "Two tabs, by their ids."}},
+             "Each tab was closed or unloaded, or is waiting for its page.", some_tabs_failed, wrong_use, RunTabsClose);
+  add_action("tabs archive", "Send Today tabs to the Archive; a pin, a Favorite or a split pane is refused", {ids},
+             {{"crescent tabs archive 0f3a9c2e 77b1d0aa", "Two Today tabs, or neither if one of them is a pin."}},
+             "Each tab was archived, or is waiting for its page.",
+             "Nothing was done to any tab (an id names none or more than one, or a pin, a Favorite or a split pane), something was refused, the reply could not "
+             "be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted.",
+             wrong_use, RunTabsArchive);
+  add_action("tabs mute", "Mute tabs, or unmute them with --off", {ids, {"off", Arg::Kind::kFlag, "", "Unmute them."}},
+             {{"crescent tabs mute active", "Mute the tab you see."}, {"crescent tabs mute 0f3a9c2e --off", "Unmute one tab."}},
+             "Each tab was muted or unmuted.", some_tabs_failed, wrong_use, RunTabsMute);
+  add_action("spaces new", "Make a Space",
+             {{"name", Arg::Kind::kPositional, "", "The Space's name, 1 to 256 characters.", true},
+              {"switch", Arg::Kind::kFlag, "", "Show it in the front window."}},
+             {{"crescent spaces new Trips", "A new Space; the window keeps the one it shows."}, {"crescent spaces new Trips --switch", "A new Space, shown."}},
+             "The Space was made.",
+             "The browser answered with an error (a name it cannot take, or no room for another Space), the Space was made and the window could not show it, the "
+             "reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted.",
+             wrong_use, RunSpacesNew);
+  add_action("spaces switch", "Show a Space in a window",
+             {{"space", Arg::Kind::kPositional, "", "The Space: its name, its id or \"active\".", true},
+              {"window", Arg::Kind::kOption, "number", "Show it in this window instead of the front window."}},
+             {{"crescent spaces switch Work", "The front window shows the Space Work."}},
+             "The window shows the Space.",
+             "The browser answered with an error (no such Space or window, a name that two Spaces have, or a window that cannot change Spaces), its reply could "
+             "not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted.",
+             wrong_use, RunSpacesSwitch);
   return table;
 }
 

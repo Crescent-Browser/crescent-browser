@@ -32,11 +32,16 @@ struct LogContext {
   std::optional<std::string> chat;  // as the hello gave it, "<chat id>:<secret>": only the id is kept
   std::string profile;              // the Profile's directory
   std::string tab;                  // "t2" or a tab's id
+  // The whole ids of what was acted on, as the browser holds them. Empty: the id-shaped words of the request's "ids" are recorded instead.
+  std::vector<std::string> ids;
   std::string page_address;         // the address of the page the verb acted on: only its site is kept
   std::string verdict;              // "ok", "error", "denied", "asked" or kNotLoadedVerdict
   std::string code;                 // the error code, or how a prompt ended
   int64_t ms = 0;
 };
+
+// A line holds at most this many ids, and says how many more there were in "moreIds".
+inline constexpr size_t kMaxLoggedIds = 100;
 
 // The line, without its newline. Text a caller chose (the verb, the cause, the client's name) is kept only when it is short and plain.
 std::string LogLine(const LogContext& context, const Request& request);

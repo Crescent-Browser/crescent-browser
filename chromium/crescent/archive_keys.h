@@ -5,6 +5,9 @@ namespace crescent {
 // browsing credential and is never sent to a Hub or Cloud by this feature.
 inline constexpr char kArchiveReasonKey[] = "crescent.archive_reason.v1";
 inline constexpr char kArchiveTabIdentityKey[] = "crescent.tab_identity.v1";
+// Who closed the tab, when a script or an agent did ("script:cli", "agent:<name>"). No record of the person's own
+// close has it.
+inline constexpr char kArchiveActorKey[] = "crescent.archive_actor.v1";
 // The address a pin given to the Archive is recorded at: its saved one (read by
 // components/sessions, tab_restore_service_helper.cc, which spells it out).
 inline constexpr char kArchiveAtKey[] = "crescent.archive_at.v1";

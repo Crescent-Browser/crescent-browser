@@ -3,8 +3,9 @@
 // the grant (control_grants.h) with the browser's own prompt where one is missing, the verb's handler, and one line of the script log, written before the reply
 // goes. UI thread only.
 //
-// The verbs so far: status, config reload, commands list, commands run, the four lists (tabs, spaces, pins and folders: native/core/control/listing.h) and
-// log. Another verb of the table is refused with `unsupported`, and nobody is asked to allow it.
+// The verbs so far: status, config reload, commands list, commands run, the four lists (tabs, spaces, pins and folders: native/core/control/listing.h), log,
+// and the tab and Space actions (tabs open, close, archive and mute, spaces new and switch: native/core/control/actions.h). Another verb of the table is
+// refused with `unsupported`, and nobody is asked to allow it.
 #ifndef CRESCENT_CONTROL_DISPATCHER_H_
 #define CRESCENT_CONTROL_DISPATCHER_H_
 
@@ -26,6 +27,7 @@
 #include "base/timer/timer.h"
 #include "crescent/control_connection.h"
 #include "crescent/control_grants.h"
+#include "native/core/control/actions.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/listing.h"
 #include "native/core/control/script_log.h"
@@ -42,10 +44,10 @@ enum class PromptShown {
   kNoWindow,  // there is no window to ask in
 };
 
-// What the dispatcher asks the browser around it, so that a test can answer in its place.
-class ControlHost {
+// What the dispatcher asks the browser around it, so that a test can answer in its place. What the actions do to tabs and Spaces is control::ActionHost's.
+class ControlHost : public control::ActionHost {
  public:
-  virtual ~ControlHost() = default;
+  ~ControlHost() override = default;
   // Every Profile of the data folder: whether it is loaded, and whether it is the one a script acts in when it names none.
   virtual std::vector<control::ProfileFacts> Profiles() = 0;
   // Every window, the most recently used first.
@@ -111,7 +113,8 @@ class ControlDispatcher {
     ControlCall call;
     std::string profile_dir;
     std::string capability;
-    std::string window;  // of commands run
+    std::string window;  // the one the request acts in, chosen before any grant (control::ChooseRequestWindow)
+    control::ActionLog acted;  // what an action named or opened, for the log
     std::string asked;   // how the prompt ended, for the log; empty when the request waited on none
     bool not_loaded = false;  // refused because the stored grants were not read in time
     base::TimeTicks started;

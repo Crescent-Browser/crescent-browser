@@ -31,6 +31,14 @@ int RunPinsList(const Invocation& invocation, Context& context);
 int RunFoldersList(const Invocation& invocation, Context& context);
 int RunLog(const Invocation& invocation, Context& context);
 
+// `crescent tabs open`, `close`, `archive` and `mute`, `spaces new` and `switch` (verbs_browser.cc).
+int RunTabsOpen(const Invocation& invocation, Context& context);
+int RunTabsClose(const Invocation& invocation, Context& context);
+int RunTabsArchive(const Invocation& invocation, Context& context);
+int RunTabsMute(const Invocation& invocation, Context& context);
+int RunSpacesNew(const Invocation& invocation, Context& context);
+int RunSpacesSwitch(const Invocation& invocation, Context& context);
+
 // A link that looks like one of Crescent's but is not this app's: a retired skill, an older or moved app. Only ever reported.
 struct OldLink {
   std::string name;

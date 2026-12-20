@@ -5,6 +5,7 @@
 #include <exception>
 
 #include "native/core/config/command_registry.h"
+#include "native/core/control/actions.h"
 #include "native/core/control/capabilities.h"
 #include "native/core/control/command_classes.h"
 #include "native/core/control/listing.h"
@@ -24,8 +25,6 @@ struct Arrives {
 // The verbs of the table that have no handler yet, and the PR of the design's plan (section 6) that brings each. ctest fails when a verb is neither answered nor
 // here (`instances` is the tool's own and has its own words below).
 constexpr auto kArrives = std::to_array<Arrives>({
-    {"tabs.open", "4.5"},      {"tabs.close", "4.5"},     {"tabs.archive", "4.5"},   {"tabs.mute", "4.5"},
-    {"spaces.new", "4.5"},     {"spaces.switch", "4.5"},
     {"tabs.move", "4.6"},      {"pins.add", "4.6"},       {"pin", "4.6"},            {"pins.move", "4.6"},
     {"folders.new", "4.6"},    {"folders.move", "4.6"},
     {"open", "4.7"},           {"back", "4.7"},           {"forward", "4.7"},        {"reload", "4.7"},         {"close", "4.7"},
@@ -40,8 +39,9 @@ constexpr auto kArrives = std::to_array<Arrives>({
     {"screenshot", "4.10"},    {"eval", "4.10"},
 });
 
-constexpr auto kAnswered = std::to_array<std::string_view>(
-    {"status", "log", "config.reload", "commands.list", "commands.run", "tabs.list", "spaces.list", "pins.list", "folders.list"});
+constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "config.reload", "commands.list", "commands.run", "tabs.list",
+                                                            "spaces.list", "pins.list", "folders.list", "tabs.open", "tabs.close",
+                                                            "tabs.archive", "tabs.mute", "spaces.new", "spaces.switch"});
 
 std::string Words(const Verb& verb) { return std::string(verb.words); }
 
@@ -357,6 +357,7 @@ std::optional<Error> CheckRequest(const Request& request, std::span<const Profil
   if (!BrowserAnswers(verb->name)) return NotBuiltYet(*verb);
   // Nor before what is asked for makes sense.
   if (std::optional<Error> error = CheckListArgs(request)) return error;
+  if (std::optional<Error> error = CheckActionArgs(request)) return error;
   if (verb->name != "commands.run") {
     // A list asked for with its addresses needs the grant to read them, and is asked like anything that needs one.
     *capability = AsksForAddresses(request) ? "tabs.read" : verb->capability;

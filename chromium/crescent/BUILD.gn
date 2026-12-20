@@ -1357,6 +1357,8 @@ if (!is_win) {
   portable_cpp("control_core") {
     kind = "source_set"
     sources = [
+      "native/core/control/actions.cc",
+      "native/core/control/actions.h",
       "native/core/control/capabilities.cc",
       "native/core/control/capabilities.h",
       "native/core/control/command_classes.cc",

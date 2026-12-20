@@ -157,13 +157,6 @@ const Placed* FindPlaced(const std::vector<Placed>& placed, const std::string& i
   return nullptr;
 }
 
-const SpaceFacts* FindSpace(const BrowsingFacts& facts, const std::string& id) {
-  for (const SpaceFacts& space : facts.spaces) {
-    if (space.id == id) return &space;
-  }
-  return nullptr;
-}
-
 // The "space", "spaceName", "folder" and "folderPath" of an item, for the ids that are still there.
 void AddPlace(const BrowsingFacts& facts, const std::vector<Placed>& placed, const std::string& space, const std::string& folder, Json* item) {
   if (const SpaceFacts* found = FindSpace(facts, space)) {
@@ -198,47 +191,6 @@ std::vector<size_t> Named(const std::string& wanted, const std::vector<std::stri
     if (fold(names[i]) == folded) found.push_back(i);
   }
   return found;
-}
-
-struct Match {
-  std::string id;
-  std::optional<Error> error;
-};
-
-Match MatchSpace(const std::string& wanted, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows, FoldCase fold) {
-  Match match;
-  if (const SpaceFacts* space = FindSpace(facts, wanted)) {
-    match.id = space->id;
-    return match;
-  }
-  if (wanted == "active") {
-    if (windows.empty()) {
-      match.error = MakeError(ErrorCode::kNoWindow, "That Profile has no window, so it shows no Space.");
-    } else if (const SpaceFacts* space = FindSpace(facts, windows.front()->active_space)) {
-      match.id = space->id;
-    } else {
-      match.error = MakeError(ErrorCode::kNotFound, "The front window shows no Space.");
-    }
-    return match;
-  }
-  std::vector<std::string> names;
-  for (const SpaceFacts& space : facts.spaces) names.push_back(space.name);
-  const std::vector<size_t> found = Named(wanted, names, fold);
-  if (found.size() == 1) {
-    match.id = facts.spaces[found.front()].id;
-  } else if (found.empty()) {
-    match.error = MakeError(ErrorCode::kNotFound, "No Space has that name or id. `crescent spaces list` lists them.");
-  } else {
-    match.error = MakeError(ErrorCode::kAmbiguous, "More than one Space has that name: give the id.");
-    match.error->candidates = Json::MakeArray();
-    for (const size_t i : found) {
-      Json candidate = Json::MakeObject();
-      candidate.Set("id", facts.spaces[i].id);
-      candidate.Set("name", facts.spaces[i].name);
-      match.error->candidates.Push(std::move(candidate));
-    }
-  }
-  return match;
 }
 
 // A folder by its id or its path of names, within `space` when that is not empty.
@@ -409,16 +361,65 @@ std::string FoldAscii(const std::string& text) {
   return out;
 }
 
+std::vector<const WindowTabs*> ScriptWindows(const BrowsingFacts& facts, const std::string& profile_dir) {
+  // Never a private or Guest one, a pop-up or an app's, whatever the browser handed over.
+  std::vector<const WindowTabs*> windows;
+  for (const WindowTabs& window : facts.windows) {
+    if (window.normal && !window.private_or_guest && window.profile_dir == profile_dir) windows.push_back(&window);
+  }
+  return windows;
+}
+
+const SpaceFacts* FindSpace(const BrowsingFacts& facts, const std::string& id) {
+  for (const SpaceFacts& space : facts.spaces) {
+    if (space.id == id) return &space;
+  }
+  return nullptr;
+}
+
+Match MatchSpace(const std::string& wanted, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows, FoldCase fold) {
+  Match match;
+  if (const SpaceFacts* space = FindSpace(facts, wanted)) {
+    match.id = space->id;
+    return match;
+  }
+  if (wanted == "active") {
+    if (windows.empty()) {
+      match.error = MakeError(ErrorCode::kNoWindow, "That Profile has no window, so it shows no Space.");
+    } else if (const SpaceFacts* space = FindSpace(facts, windows.front()->active_space)) {
+      match.id = space->id;
+    } else {
+      match.error = MakeError(ErrorCode::kNotFound, "The front window shows no Space.");
+    }
+    return match;
+  }
+  std::vector<std::string> names;
+  for (const SpaceFacts& space : facts.spaces) names.push_back(space.name);
+  const std::vector<size_t> found = Named(wanted, names, fold);
+  if (found.size() == 1) {
+    match.id = facts.spaces[found.front()].id;
+  } else if (found.empty()) {
+    match.error = MakeError(ErrorCode::kNotFound, "No Space has that name or id. `crescent spaces list` lists them.");
+  } else {
+    match.error = MakeError(ErrorCode::kAmbiguous, "More than one Space has that name: give the id.");
+    match.error->candidates = Json::MakeArray();
+    for (const size_t i : found) {
+      Json candidate = Json::MakeObject();
+      candidate.Set("id", facts.spaces[i].id);
+      candidate.Set("name", facts.spaces[i].name);
+      match.error->candidates.Push(std::move(candidate));
+    }
+  }
+  return match;
+}
+
 Reply AnswerList(const Request& request, const ListContext& context, const BrowsingFacts& facts) {
   if (std::optional<Error> error = CheckListArgs(request)) return Refusal(request.id, std::move(*error));
   if (context.profile_dir.empty()) {
     return Refusal(request.id, MakeError(ErrorCode::kNoWindow, "Crescent has no window, so name a Profile with --profile."));
   }
-  // Only the normal windows of this Profile: never a private or Guest one, a pop-up or an app's, whatever the browser handed over.
-  std::vector<const WindowTabs*> windows;
-  for (const WindowTabs& window : facts.windows) {
-    if (window.normal && !window.private_or_guest && window.profile_dir == context.profile_dir) windows.push_back(&window);
-  }
+  // Only the normal windows of this Profile.
+  const std::vector<const WindowTabs*> windows = ScriptWindows(facts, context.profile_dir);
   // What a page named is replaced before anything is made of the names: the paths, the matching and the candidates all use what may be told.
   std::vector<FolderFacts> folders = facts.folders;
   std::set<std::string> hidden;
@@ -479,6 +480,7 @@ Reply AnswerLog(const Request& request, const ListContext& context, std::span<co
       {"chat", Json::Type::kString},   {"cause", Json::Type::kString},    {"verb", Json::Type::kString},    {"profile", Json::Type::kString},
       {"tab", Json::Type::kString},    {"site", Json::Type::kString},     {"command", Json::Type::kString}, {"length", Json::Type::kInt},
       {"sha256", Json::Type::kString}, {"verdict", Json::Type::kString},  {"code", Json::Type::kString},    {"ms", Json::Type::kInt},
+      {"ids", Json::Type::kArray},     {"moreIds", Json::Type::kInt},
   });
   std::vector<Json> items;
   for (const std::string& text : lines) {
@@ -503,7 +505,10 @@ Reply AnswerLog(const Request& request, const ListContext& context, std::span<co
       if (!context.may_read && std::string_view(field.key) == "site") continue;
       const Json* value = line.Get(field.key);
       // "chat" is null on the lines of a caller outside a chat.
-      if (value && (value->type() == field.type || (value->is_null() && std::string_view(field.key) == "chat"))) item.Set(field.key, *value);
+      if (!value || (value->type() != field.type && !(value->is_null() && std::string_view(field.key) == "chat"))) continue;
+      // "ids" is the one list: of words alone.
+      if (value->is_array() && !std::ranges::all_of(value->items(), [](const Json& entry) { return entry.is_string(); })) continue;
+      item.Set(field.key, *value);
     }
     items.push_back(std::move(item));
   }

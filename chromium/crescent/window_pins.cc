@@ -1103,6 +1103,8 @@ bool KeepTodayTabsOfClosingWindow(BrowserWindowInterface* window) {
   if (pick < 0) return false;
   BrowserWindowInterface* target = others[static_cast<size_t>(pick)];
   TabStripModel* to = target->GetTabStripModel();
+  // A script's window.close marked every tab of the window as its close; these stay open.
+  for (int i : today) SetClosedBy(model->GetTabAtIndex(i)->GetContents(), std::string());
   // Taking the last tab out closes `window` at once (Browser::TabStripEmpty); it and its strip are deleted only later.
   for (auto& moved : model->DetachTabsAndCollectionsForInsertion(today)) {
     if (auto* tab = std::get_if<std::unique_ptr<DetachedTab>>(&moved)) {

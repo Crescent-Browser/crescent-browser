@@ -25,6 +25,7 @@
 
 #include "native/core/command/policy.h"
 #include "native/core/config/command_registry.h"
+#include "native/core/control/actions.h"
 #include "native/core/control/capabilities.h"
 #include "native/core/control/command_classes.h"
 #include "native/core/control/grants.h"
@@ -61,6 +62,7 @@ void Check(bool ok, const std::string& what) {
 }
 void CheckEq(const std::string& got, const std::string& want, const std::string& what) { Check(got == want, what + ": got \"" + got + "\", want \"" + want + "\""); }
 bool Has(const std::string& text, const std::string& part) { return text.find(part) != std::string::npos; }
+void CheckHas(const std::string& got, const std::string& part, const std::string& what) { Check(Has(got, part), what + ": \"" + part + "\" is not in " + got); }
 
 std::string ReadFile(const std::string& path) {
   std::ifstream file(path, std::ios::binary);
@@ -910,6 +912,26 @@ void LogLines() {
     Check(!Has(LogLine(context, every), "SECRET"), std::string(verb.name) + ": no argument is logged");
   }
 
+  // Which tabs: the ids the caller asked for, where they have the form of one, until the browser says which it acted on.
+  request.verb = "tabs.close";
+  request.args = Object({{"ids", List({"0f3a9c2e-11d4-4a0e-9c1b-2f6d8a7b5c4d", "0F3A9C2E", "active", "0f3a9c2", secret.c_str(), "private-page",
+                                       "0f3a9c2e-11d4-4a0e-9c1b-2f6d8a7b5c4d0"})}});
+  CheckHas(LogLine(context, request), R"("ids":["0f3a9c2e-11d4-4a0e-9c1b-2f6d8a7b5c4d","0F3A9C2E","active"],)", "only id-shaped words");
+  context.ids = {"1111aaaa-0000-4000-8000-000000000001"};
+  CheckHas(LogLine(context, request), R"("ids":["1111aaaa-0000-4000-8000-000000000001"],)", "the browser's ids come first");
+  context.ids.assign(kMaxLoggedIds + 3, "1111aaaa");
+  {
+    const std::string line = LogLine(context, request);
+    size_t count = 0;
+    for (size_t at = line.find("\"1111aaaa\""); at != std::string::npos; at = line.find("\"1111aaaa\"", at + 1)) ++count;
+    Check(count == kMaxLoggedIds && Has(line, "\"moreIds\":3"), "a long list of ids is cut, and says by how many");
+  }
+  context.ids = {secret + " / page title"};
+  Check(!Has(LogLine(context, request), "SECRET"), "an id that is no plain word is left empty");
+  context.ids.clear();
+  request.args = Object({{"ids", List({secret.c_str()})}});
+  Check(!Has(LogLine(context, request), "\"ids\""), "no list when nothing has the form of an id");
+
   // Words a caller chose are kept only when short and plain.
   request.verb = secret + " is not a verb";
   request.cause = "what I typed: " + secret;
@@ -1673,10 +1695,10 @@ void Dispatch() {
   CheckEq(code(check("status", Object({{"extra", true}}))), "bad_args", "an argument it does not take");
   CheckEq(code(check("tabs.close", Object({{"extra", true}}))), "bad_args", "the arguments before the grant");
   CheckEq(code(check("status", Json::MakeObject(), "Nobody")), "not_found", "a Profile that is not there");
-  const Checked closes = check("tabs.close", Object({{"ids", List({"t1"})}}));
-  Check(code(closes) == "unsupported" && closes.capability.empty(), "nobody is asked to allow what has no handler");
-  const Checked later = check("tabs.open", Object({{"url", "https://example.com"}}));
-  Check(code(later) == "unsupported" && Has(later.error->message, "PR 4.5"), "a granted verb with no handler yet");
+  const Checked moves = check("tabs.move", Object({{"ids", List({"t1"})}, {"space", "Work"}}));
+  Check(code(moves) == "unsupported" && moves.capability.empty(), "nobody is asked to allow what has no handler");
+  const Checked later = check("open", Object({{"url", "https://example.com"}}));
+  Check(code(later) == "unsupported" && Has(later.error->message, "PR 4.7"), "a granted verb with no handler yet");
 
   // commands run: the command's class decides.
   const Checked safe = check("commands.run", Object({{"id", "tab.new"}}));
@@ -1699,8 +1721,9 @@ void Dispatch() {
     const std::string name(verb.name);
     Check(FindCapability(verb.capability) != nullptr, name + " has a capability");
     const bool answered = BrowserAnswers(name);
-    const std::set<std::string> built = {"status",    "log",         "config.reload", "commands.list", "commands.run",
-                                         "tabs.list", "spaces.list", "pins.list",     "folders.list"};
+    const std::set<std::string> built = {"status",    "log",         "config.reload", "commands.list", "commands.run", "tabs.list",
+                                         "spaces.list", "pins.list", "folders.list",  "tabs.open",     "tabs.close",   "tabs.archive",
+                                         "tabs.mute", "spaces.new",  "spaces.switch"};
     Check(answered == built.contains(name), name + ": answered");
     if (name == "instances") {
       Check(NotBuiltYet(verb).code == "unsupported" && !ArrivesInPr(name), "instances is the tool's");
@@ -2879,6 +2902,11 @@ void Listing() {
   lines.push_back("{\"verb\":\"sta");
   lines.push_back("[1]");
   lines.push_back(R"({"seq":5})");
+  const std::vector<std::string> acted = {R"({"seq":6,"verb":"tabs.close","profile":"Default","ids":["aaaa1111","bbbb2222"],"moreIds":3})",
+                                          R"({"seq":7,"verb":"tabs.close","profile":"Default","ids":[{"title":"Secret"}],"moreIds":"secret"})"};
+  line = LineOf(AnswerLog(ListOf("log"), Context(), acted));
+  Check(Has(line, R"("ids":["aaaa1111","bbbb2222"],"moreIds":3})") && !Has(line, "Secret") && !Has(line, "secret"),
+        "the ids of an action, and nothing else in their place: " + line);
   reply = AnswerLog(ListOf("log"), Context(), lines);
   line = LineOf(reply);
   CheckEq(Keys(reply, "lines", "seq"), "1,2,3,4", "the oldest first; what is no line of the log is left out");
@@ -2900,6 +2928,405 @@ void Listing() {
   reply = AnswerLog(ListOf("log"), small, lines);
   CheckEq(Keys(reply, "lines", "seq"), "2,3,4", "a cut keeps the newest");
   Check(LineOf(reply).size() <= small.limit && reply.data.Get("omitted")->as_int() == 1, "and says so");
+}
+
+// ---- The tab and Space actions (actions.h) ----
+
+constexpr const char* kToday = "aaaa1111-0000-4000-8000-000000000001";
+constexpr const char* kTwin = "aaaa1111-0000-4000-8000-000000000002";  // begins as kToday does
+constexpr const char* kPin = "bbbb2222-0000-4000-8000-000000000003";
+constexpr const char* kFavorite = "cccc3333-0000-4000-8000-000000000004";
+constexpr const char* kPane = "dddd4444-0000-4000-8000-000000000005";
+constexpr const char* kSecond = "eeee5555-0000-4000-8000-000000000006";
+constexpr const char* kPrivate = "ffff6666-0000-4000-8000-000000000007";
+constexpr const char* kElsewhere = "99997777-0000-4000-8000-000000000008";
+
+// What the browser is told to do, and what it says came of it.
+struct FakeActions : ActionHost {
+  std::optional<OpenedTab> OpenTab(const std::string& profile_dir, const std::string& window, const std::string& space, const std::string& url,
+                                   bool background) override {
+    calls.push_back("open " + profile_dir + " [" + window + "] [" + space + "] " + url + (background ? " behind" : ""));
+    if (!opens) return std::nullopt;
+    return OpenedTab{"abcd0000-new", window.empty() ? "21" : window, url};
+  }
+  CloseOutcome CloseTab(const std::string& window, const std::string& id) override {
+    calls.push_back("close " + window + " " + id.substr(0, 4));
+    const auto found = closes.find(window + " " + id);
+    return found == closes.end() ? CloseOutcome::kClosed : found->second;
+  }
+  bool MuteTab(const std::string& window, const std::string& id, bool muted) override {
+    calls.push_back(std::string(muted ? "mute " : "unmute ") + window + " " + id.substr(0, 4));
+    return !gone.contains(window);
+  }
+  SpaceMade CreateSpace(const std::string& profile_dir, const std::string& name) override {
+    calls.push_back("new " + profile_dir + " " + name);
+    return made;
+  }
+  bool SwitchSpace(const std::string& window, const std::string& space) override {
+    calls.push_back("switch " + window + " " + space);
+    return switches;
+  }
+  // The calls, and forgets them.
+  std::string Calls() {
+    std::string out;
+    for (const std::string& call : calls) out += (out.empty() ? "" : "; ") + call;
+    calls.clear();
+    return out;
+  }
+
+  std::vector<std::string> calls;
+  std::map<std::string, CloseOutcome> closes;  // "<window> <id>"
+  std::set<std::string> gone;                  // windows whose tab is not there any more
+  SpaceMade made{SpaceResult::kMade, "s-new"};
+  bool opens = true;
+  bool switches = true;
+};
+
+TabFacts Held(const std::string& id, const std::string& space) {
+  TabFacts tab = Tab(id, space);
+  tab.id = id;
+  return tab;
+}
+
+// Window 3 is in front, then 7; a private window holds its own tab, and another Profile its own. The pin and the Favorite have a copy in 3 and in 7.
+BrowsingFacts Actable() {
+  BrowsingFacts facts;
+  facts.spaces = {{"s-work", "Work", "", "", ""}, {"s-home", "Home", "", "", ""}, {"s-home2", "home", "", "", ""}};
+  TabFacts today = Held(kToday, "s-work");
+  today.active = today.on_screen = true;
+  TabFacts pin = Held(kPin, "s-work");
+  pin.pinned = true;
+  TabFacts favorite = Held(kFavorite, "");
+  favorite.pinned = favorite.favorite = true;
+  TabFacts pane = Held(kPane, "s-work");
+  pane.split = "split-1";
+  TabFacts second = Held(kSecond, "s-home");
+  second.active = true;
+  const auto window = [](const std::string& id, const std::string& dir, const std::string& space, bool private_or_guest, std::vector<TabFacts> tabs) {
+    WindowTabs out;
+    out.id = id;
+    out.profile_dir = dir;
+    out.active_space = space;
+    out.normal = true;
+    out.private_or_guest = private_or_guest;
+    out.tabs = std::move(tabs);
+    return out;
+  };
+  facts.windows = {window("3", "Default", "s-work", false, {favorite, pin, today, Held(kTwin, "s-work"), pane}),
+                   window("7", "Default", "s-home", false, {favorite, pin, second}),
+                   window("9", "Default", "s-work", true, {Held(kPrivate, "s-work")}),
+                   window("13", "Profile 1", "s-work", false, {Held(kElsewhere, "s-work")})};
+  return facts;
+}
+
+const std::vector<WindowFacts>& ActionWindows() {
+  static const std::vector<WindowFacts> windows = {
+      {"Default", true, true, "9"}, {"Default", true, false, "3"}, {"Default", true, false, "7"}, {"Profile 1", true, false, "13"}};
+  return windows;
+}
+
+struct Acted {
+  Reply reply;
+  ActionLog log;
+  std::string line;
+};
+
+Acted Act(FakeActions& host, const std::string& verb, const Json& args, const std::string& window = std::string(), bool may_read = false,
+          const BrowsingFacts& facts = Actable(), const std::string& profile_dir = "Default") {
+  ListContext context = Context(may_read);
+  context.profile_dir = profile_dir;
+  Acted acted;
+  acted.reply = RunAction(ListOf(verb, args), context, window, facts, host, &acted.log);
+  acted.line = LineOf(acted.reply);
+  return acted;
+}
+
+Json Ids(std::initializer_list<Json> ids) { return Object({{"ids", List(ids)}}); }
+
+std::string Joined(const std::vector<std::string>& words) {
+  std::string out;
+  for (const std::string& word : words) out += (out.empty() ? "" : ",") + word;
+  return out;
+}
+
+void Actions() {
+  g_section = "actions: addresses";
+  for (const char* good : {"https://example.com", "http://example.com/a?b=c#d", "HTTPS://Example.com/", "https://user@host:80/x", "http://[::1]:8080/",
+                           "http://localhost", "https://example.com/javascript:x"}) {
+    Check(IsOpenableAddress(good), std::string("opens: ") + good);
+  }
+  for (const char* bad : {"", "example.com", "//example.com", "javascript:alert(1)", "JavaScript:alert(1)", "file:///etc/passwd", "data:text/html,x",
+                          "chrome://settings", "chrome-extension://abc/x.html", "about:blank", "view-source:https://example.com",
+                          "blob:https://example.com/1", "ftp://example.com", "ws://example.com", "https:example.com", "http:/example.com", "http://",
+                          "https:///path", "http://:80", "http://@", "http://user@/x", "http://?q", "http://#f", "https://exa mple.com",
+                          "https://example.com\n", " https://example.com", "https://example.com/\t", "http://\\"}) {
+    Check(!IsOpenableAddress(bad), std::string("does not open: ") + bad);
+  }
+  Check(!IsOpenableAddress(std::string_view("https://a\0b", 11)), "nor one with a zero byte");
+
+  g_section = "actions: before any grant";
+  const std::vector<ProfileFacts> profiles = {{"Default", "Personal", true, true}};
+  const auto checked = [&profiles](const std::string& verb, const Json& args, std::string* capability) {
+    std::string dir;
+    const std::optional<Error> error = CheckRequest(ListOf(verb, args), profiles, &dir, capability);
+    return error ? error->code : std::string();
+  };
+  std::string capability;
+  CheckEq(checked("tabs.open", Object({{"url", "javascript:alert(1)"}}), &capability), "bad_args", "an address a script may not open");
+  Check(capability.empty(), "and no grant is looked at");
+  CheckEq(checked("tabs.open", Object({{"url", "https://example.com/"}}), &capability), "", "an address it may");
+  CheckEq(capability, "open", "tabs open");
+  CheckEq(checked("tabs.close", Ids({kToday}), &capability) + capability, "tabs.close", "tabs close");
+  CheckEq(checked("tabs.archive", Ids({kToday}), &capability) + capability, "tabs.close", "tabs archive needs what close needs");
+  CheckEq(checked("tabs.mute", Ids({kToday}), &capability) + capability, "organize", "tabs mute");
+  CheckEq(checked("spaces.new", Object({{"name", "Trips"}}), &capability) + capability, "spaces.write", "spaces new");
+  CheckEq(checked("spaces.switch", Object({{"space", "Work"}}), &capability) + capability, "spaces.write", "spaces switch");
+
+  g_section = "actions: the window";
+  const auto chosen = [](const std::string& verb, const Json& args, const std::string& dir = "Default", std::optional<std::string> profile = std::nullopt) {
+    Request request = ListOf(verb, args);
+    request.profile = std::move(profile);
+    const std::optional<WindowChoice> choice = ChooseRequestWindow(request, dir, ActionWindows());
+    if (!choice) return std::string("none");
+    return choice->error ? choice->error->code : choice->id + " " + choice->profile_dir;
+  };
+  const Json address = Object({{"url", "https://example.com/"}});
+  CheckEq(chosen("tabs.open", address), "3 Default", "the front normal window of the Profile, never the private one");
+  CheckEq(chosen("tabs.open", Object({{"url", "https://example.com/"}, {"window", "7"}})), "7 Default", "the one asked for");
+  CheckEq(chosen("tabs.open", Object({{"url", "https://example.com/"}, {"window", "9"}})), "private_window", "a private window is never a script's");
+  CheckEq(chosen("tabs.open", Object({{"url", "https://example.com/"}, {"window", "13"}}), "Default", "Personal"), "not_found", "another Profile's window");
+  CheckEq(chosen("tabs.open", Object({{"url", "https://example.com/"}, {"window", "new"}})), "none", "a new window is chosen by nobody");
+  CheckEq(chosen("spaces.switch", Object({{"space", "Work"}})), "3 Default", "spaces switch");
+  CheckEq(chosen("spaces.switch", Object({{"space", "Work"}, {"window", "new"}})), "no_window", "which takes no new window");
+  CheckEq(chosen("commands.run", Object({{"id", "tab.new"}})), "3 Default", "commands run");
+  CheckEq(chosen("tabs.close", Ids({kToday})), "none", "an id says where its tab is");
+  CheckEq(chosen("spaces.new", Object({{"name", "Trips"}})), "none", "spaces new");
+  {
+    const std::optional<WindowChoice> none = ChooseRequestWindow(ListOf("tabs.open", address), "Profile 2", ActionWindows());
+    Check(none && none->error && Has(none->error->message, "--window new"), "with no window, tabs open says how to make one");
+  }
+
+  g_section = "actions: ids";
+  const BrowsingFacts facts = Actable();
+  const std::vector<const WindowTabs*> windows = ScriptWindows(facts, "Default");
+  Check(windows.size() == 2 && windows[0]->id == "3" && windows[1]->id == "7", "the normal windows of the Profile");
+  const auto found = [&windows](const std::vector<std::string>& wanted) {
+    const NamedTabs named = FindTabs(wanted, windows);
+    if (named.error) return named.error->code;
+    std::string out;
+    for (const NamedTab& tab : named.tabs) {
+      out += (out.empty() ? "" : " ") + tab.id.substr(0, 4) + ":";
+      for (const TabCopy& copy : tab.copies) out += copy.window + std::string(copy.pinned ? "p" : "") + (copy.favorite ? "f" : "") + (copy.split ? "s" : "");
+    }
+    return out;
+  };
+  CheckEq(found({kSecond}), "eeee:7", "the whole id");
+  CheckEq(found({"EEEE5555"}), "eeee:7", "eight characters, without case");
+  CheckEq(found({"eeee555"}), "not_found", "seven are too few");
+  Check(Has(FindTabs({"eeee555"}, windows).error->message, "at least 8"), "and it says so");
+  CheckEq(found({"active"}), "aaaa:3", "active: the front window's active tab");
+  CheckEq(found({kPin, kFavorite}), "bbbb:3p7p cccc:3pf7pf", "a pin and a Favorite: a copy in each window, the front one first");
+  CheckEq(found({kPane}), "dddd:3s", "a pane");
+  CheckEq(found({kSecond, "eeee5555", kPin}), "eeee:7 bbbb:3p7p", "a tab named twice is acted on once");
+  CheckEq(found({"aaaa1111"}), "ambiguous", "two ids begin so");
+  CheckEq(found({kToday}), "aaaa:3", "the whole id is no beginning");
+  {
+    const NamedTabs both = FindTabs({"aaaa1111"}, windows);
+    Check(both.error && both.error->candidates.items().size() == 2 && both.error->candidates.items()[0].Get("id")->as_string() == kToday &&
+              !both.error->candidates.items()[0].Get("title"),
+          "the candidates are the ids, and no more");
+  }
+  CheckEq(found({kPrivate}), "not_found", "a private window's tab is not there");
+  CheckEq(found({kElsewhere}), "not_found", "nor another Profile's");
+  CheckEq(found({kSecond, "12345678"}), "not_found", "one unknown id among good ones");
+  Check(FindTabs({kSecond, "12345678"}, windows).tabs.empty() && Has(FindTabs({kSecond, "12345678"}, windows).error->message, "\"12345678\""),
+        "no tab is named then, and the unknown one is");
+  Check(FindTabs({"active"}, {}).error->code == "not_found", "no window, no active tab");
+  Check(FindTabs({"active"}, ScriptWindows(Browsing(), "Default")).error->code == "not_found", "a window with no active tab");
+
+  Check(IsIdShaped("active") && IsIdShaped("0f3a9c2e") && IsIdShaped("0F3A9C2E-11D4") && !IsIdShaped("0f3a9c2") && !IsIdShaped("0f3a9c2g") &&
+            !IsIdShaped(std::string(37, 'a')) && IsIdShaped(std::string(36, 'a')) && !IsIdShaped(""),
+        "what has the form of an id");
+
+  g_section = "actions: close and archive";
+  FakeActions host;
+  Acted acted = Act(host, "tabs.close", Ids({kSecond, kPin}));
+  CheckEq(host.Calls(), "close 7 eeee; close 3 bbbb; close 7 bbbb", "each tab, and each copy of a pin, in order");
+  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kUnloaded}, {std::string("7 ") + kPin, CloseOutcome::kUnloaded}};
+  acted = Act(host, "tabs.close", Ids({kSecond, kPin}));
+  CheckEq(Keys(acted.reply, "tabs", "result"), "closed,unloaded", "a Today tab is closed and a pin unloaded: " + acted.line);
+  CheckHas(acted.line, std::string(R"({"id":")") + kPin + R"(","result":"unloaded","windows":["3","7"]})", "with the windows of its copies");
+  CheckEq(Joined(acted.log.ids), std::string(kSecond) + "," + kPin, "the log gets the whole ids");
+  Check(!Has(acted.line, "secret") && !Has(acted.line, "Secret"), "a reply holds no address and no title: " + acted.line);
+  host.Calls();
+
+  acted = Act(host, "tabs.close", Ids({kSecond, "12345678"}));
+  Check(!acted.reply.ok && acted.reply.error.code == "not_found" && host.Calls().empty() && acted.log.ids.empty(), "an unknown id: nothing is done");
+  acted = Act(host, "tabs.close", Ids({kSecond, kPrivate}));
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "a private window is never touched");
+  acted = Act(host, "tabs.close", Ids({kElsewhere}));
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "nor another Profile");
+  acted = Act(host, "tabs.close", Ids({kElsewhere}), "", false, Actable(), "Profile 1");
+  Check(acted.reply.ok && host.Calls() == "close 13 9999", "which is acted on when it is the target: " + acted.line);
+  CheckHas(acted.line, "\"profile\":\"Profile 1\"", "and named");
+
+  host.closes = {{std::string("7 ") + kSecond, CloseOutcome::kWaiting},
+                 {std::string("3 ") + kPin, CloseOutcome::kKeptLoaded},
+                 {std::string("7 ") + kPin, CloseOutcome::kKeptLoaded},
+                 {std::string("3 ") + kToday, CloseOutcome::kGone}};
+  acted = Act(host, "tabs.close", Ids({kSecond, kPin, kToday}));
+  CheckEq(Keys(acted.reply, "tabs", "result"), "waiting,kept_loaded,refused", "what came of each: " + acted.line);
+  Check(Has(acted.line, "The page asks before") && Has(acted.line, "keep loaded") && Has(acted.line, "closed before"), "and why: " + acted.line);
+  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kWaiting}, {std::string("7 ") + kPin, CloseOutcome::kUnloaded}};
+  acted = Act(host, "tabs.close", Ids({kPin}));
+  CheckEq(Keys(acted.reply, "tabs", "result"), "waiting", "one copy that waits is the tab's answer");
+  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kWaiting}};
+  acted = Act(host, "tabs.close", Ids({kPin}));
+  CheckEq(Keys(acted.reply, "tabs", "result"), "waiting", "also beside a copy that closed");
+  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kGone}, {std::string("7 ") + kPin, CloseOutcome::kUnloaded}};
+  acted = Act(host, "tabs.close", Ids({kPin}));
+  CheckHas(acted.line, R"("result":"unloaded","windows":["7"])", "a copy that went is not counted");
+  host.closes.clear();
+  host.Calls();
+
+  acted = Act(host, "tabs.archive", Ids({kSecond, kToday}));
+  CheckEq(Keys(acted.reply, "tabs", "result"), "archived,archived", "Today tabs are archived: " + acted.line);
+  CheckEq(host.Calls(), "close 7 eeee; close 3 aaaa", "by the same close");
+  for (const auto& [id, what] : {std::pair<const char*, const char*>{kPin, "is a pin"}, {kFavorite, "is a Favorite"}, {kPane, "a pane of a split view"}}) {
+    acted = Act(host, "tabs.archive", Ids({kSecond, id}));
+    Check(!acted.reply.ok && acted.reply.error.code == "not_archivable" && Has(acted.reply.error.message, id) && Has(acted.reply.error.message, what),
+          std::string("tabs archive refuses what ") + what + ": " + acted.line);
+    CheckEq(host.Calls(), "", "and does nothing, to the Today tab before it too");
+    CheckEq(Joined(acted.log.ids), std::string(kSecond) + "," + id, "the log says what was asked");
+  }
+  host.closes = {{std::string("3 ") + kPane, CloseOutcome::kClosed}};
+  acted = Act(host, "tabs.close", Ids({kPane}));
+  CheckEq(Keys(acted.reply, "tabs", "result"), "closed", "tabs close takes a pane, as Cmd+W does");
+  host.Calls();
+
+  g_section = "actions: mute";
+  acted = Act(host, "tabs.mute", Ids({kPin, kSecond}));
+  CheckEq(host.Calls(), "mute 3 bbbb; mute 7 bbbb; mute 7 eeee", "every copy is muted");
+  CheckEq(Keys(acted.reply, "tabs", "result"), "muted,muted", acted.line);
+  acted = Act(host, "tabs.mute", Object({{"ids", List({kPin})}, {"off", true}}));
+  CheckEq(host.Calls(), "unmute 3 bbbb; unmute 7 bbbb", "--off unmutes each");
+  CheckEq(Keys(acted.reply, "tabs", "result"), "unmuted", acted.line);
+  host.gone = {"3"};
+  acted = Act(host, "tabs.mute", Ids({kPin, kToday}));
+  Check(Has(acted.line, R"("result":"muted","windows":["7"])") && Keys(acted.reply, "tabs", "result") == "muted,refused", "what was not there: " + acted.line);
+  host.gone.clear();
+  host.Calls();
+  acted = Act(host, "tabs.mute", Ids({kSecond, "12345678"}));
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "nothing is muted when an id is unknown");
+
+  g_section = "actions: tabs open";
+  const auto open = [](std::initializer_list<std::pair<const char*, Json>> more) {
+    Json args = Object({{"url", "https://secret-new.example/page"}});
+    for (const auto& [key, value] : more) args.Set(key, value);
+    return args;
+  };
+  acted = Act(host, "tabs.open", open({}), "3");
+  CheckEq(host.Calls(), "open Default [3] [] https://secret-new.example/page", "in the window chosen, in its own Space");
+  CheckEq(acted.line, R"({"v":1,"id":"1","ok":true,"data":{"id":"abcd0000-new","window":"3","profile":"Default","redacted":["url"]}})",
+          "without tabs.read the reply holds no address");
+  CheckEq(acted.log.tab, "abcd0000-new", "the log gets the new tab");
+  CheckEq(Joined(acted.log.ids), "abcd0000-new", "and its id");
+  acted = Act(host, "tabs.open", open({}), "3", true);
+  CheckHas(acted.line, "\"url\":\"https://secret-new.example/page\"", "with tabs.read it does");
+  Check(!Has(acted.line, "redacted"), "and says nothing is left out");
+  host.Calls();
+  acted = Act(host, "tabs.open", open({{"space", "Work"}, {"background", true}}), "7");
+  CheckEq(host.Calls(), "open Default [7] [s-work] https://secret-new.example/page behind", "in the Space asked for, behind");
+  acted = Act(host, "tabs.open", open({{"space", "active"}}), "7");
+  CheckEq(host.Calls(), "open Default [7] [s-work] https://secret-new.example/page", "active: the front window's Space");
+  acted = Act(host, "tabs.open", open({{"window", "new"}}));
+  CheckEq(host.Calls(), "open Default [] [s-work] https://secret-new.example/page", "a new window shows the front one's Space");
+  CheckHas(acted.line, "\"window\":\"21\"", "and is named");
+  acted = Act(host, "tabs.open", open({{"window", "new"}, {"space", "s-home"}}));
+  CheckEq(host.Calls(), "open Default [] [s-home] https://secret-new.example/page", "or the one asked for");
+  acted = Act(host, "tabs.open", open({{"space", "Home"}}), "3");
+  CheckEq(host.Calls(), "open Default [3] [s-home] https://secret-new.example/page", "a name matched exactly");
+  acted = Act(host, "tabs.open", open({{"space", "HOME"}}), "3");
+  Check(acted.reply.error.code == "ambiguous" && Candidates(acted.reply) == "s-home,s-home2" && host.Calls().empty(), "two Spaces: " + acted.line);
+  acted = Act(host, "tabs.open", open({{"space", "Trips"}}), "3");
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "no such Space: " + acted.line);
+  for (const char* window : {"", "9", "13", "404"}) {
+    acted = Act(host, "tabs.open", open({}), window);
+    Check(acted.reply.error.code == "no_window" && host.Calls().empty(), std::string("no tab is opened in window \"") + window + "\": " + acted.line);
+  }
+  acted = Act(host, "tabs.open", Object({{"url", "file:///etc/passwd"}}), "3");
+  Check(acted.reply.error.code == "bad_args" && host.Calls().empty() && !Has(acted.line, "passwd"), "no other scheme reaches the browser: " + acted.line);
+  host.opens = false;
+  acted = Act(host, "tabs.open", open({}), "3");
+  Check(acted.reply.error.code == "no_window" && acted.log.tab.empty(), "a tab that could not be opened: " + acted.line);
+  host.opens = true;
+  host.Calls();
+
+  g_section = "actions: spaces new";
+  const Json named = Object({{"name", "Trips"}});
+  const Json shown = Object({{"name", "Trips"}, {"switch", true}});
+  acted = Act(host, "spaces.new", named);
+  CheckEq(host.Calls(), "new Default Trips", "made, and no window switched");
+  CheckEq(acted.line, R"({"v":1,"id":"1","ok":true,"data":{"id":"s-new","profile":"Default","switched":false}})", "the reply");
+  CheckEq(Joined(acted.log.ids), "s-new", "the log gets the Space's id");
+  acted = Act(host, "spaces.new", shown);
+  CheckEq(host.Calls(), "new Default Trips; switch 3 s-new", "--switch switches the front window");
+  CheckHas(acted.line, R"("switched":true,"window":"3")", "and says which");
+  host.switches = false;
+  acted = Act(host, "spaces.new", shown);
+  Check(acted.reply.ok && Has(acted.line, "\"switched\":false") && Has(acted.line, "\"why\":"), "made, and not switched: " + acted.line);
+  host.switches = true;
+  host.Calls();
+  BrowsingFacts empty = Actable();
+  empty.windows.clear();
+  acted = Act(host, "spaces.new", shown, "", false, empty);
+  Check(acted.reply.error.code == "no_window" && host.Calls().empty(), "with no window to switch nothing is made: " + acted.line);
+  acted = Act(host, "spaces.new", named, "", false, empty);
+  Check(acted.reply.ok && host.Calls() == "new Default Trips", "without --switch a Profile with no window takes a Space");
+  for (const auto& [result, code] : {std::pair<SpaceResult, const char*>{SpaceResult::kBadName, "invalid_name"},
+                                     {SpaceResult::kLimit, "limit_reached"},
+                                     {SpaceResult::kNotWritable, "internal"}}) {
+    host.made = {result, ""};
+    acted = Act(host, "spaces.new", shown);
+    CheckEq(acted.reply.error.code, code, "what was not made: " + acted.line);
+    CheckEq(host.Calls(), "new Default Trips", "and nothing is switched");
+  }
+  host.made = {SpaceResult::kMade, "s-new"};
+
+  g_section = "actions: spaces switch";
+  const auto to = [](const char* space) { return Object({{"space", space}}); };
+  acted = Act(host, "spaces.switch", to("Work"), "7");
+  CheckEq(host.Calls(), "switch 7 s-work", "by name, in the window chosen");
+  CheckEq(acted.line, R"({"v":1,"id":"1","ok":true,"data":{"id":"s-work","name":"Work","window":"7","profile":"Default"}})", "the reply");
+  CheckEq(Joined(acted.log.ids), "s-work", "the log gets the Space's id");
+  Act(host, "spaces.switch", to("s-home2"), "3");
+  CheckEq(host.Calls(), "switch 3 s-home2", "by id");
+  Act(host, "spaces.switch", to("work"), "3");
+  CheckEq(host.Calls(), "switch 3 s-work", "without case");
+  Act(host, "spaces.switch", to("active"), "7");
+  CheckEq(host.Calls(), "switch 7 s-work", "active: the front window's Space");
+  acted = Act(host, "spaces.switch", to("HOME"), "3");
+  Check(acted.reply.error.code == "ambiguous" && host.Calls().empty(), "two Spaces of one name: " + acted.line);
+  acted = Act(host, "spaces.switch", to("Trips"), "3");
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "no such Space: " + acted.line);
+  for (const char* window : {"", "9", "13"}) {
+    acted = Act(host, "spaces.switch", to("Work"), window);
+    Check(acted.reply.error.code == "no_window" && host.Calls().empty(), std::string("window \"") + window + "\" is not switched");
+  }
+  host.switches = false;
+  acted = Act(host, "spaces.switch", to("Work"), "3");
+  CheckEq(acted.reply.error.code, "command_disabled", "a window that cannot change Spaces");
+  host.switches = true;
+  host.Calls();
+
+  g_section = "actions: no Profile";
+  for (const char* verb : {"tabs.close", "spaces.new"}) {
+    acted = Act(host, verb, std::string(verb) == "tabs.close" ? Ids({kToday}) : Object({{"name", "Trips"}}), "", false, Actable(), "");
+    Check(acted.reply.error.code == "no_window" && host.Calls().empty(), std::string(verb) + " with no Profile to act in: " + acted.line);
+  }
+  acted = Act(host, "tabs.close", Ids({kToday}), "", false, empty);
+  Check(acted.reply.error.code == "no_window" && host.Calls().empty(), "a Profile with no window has no tab: " + acted.line);
+  Check(IsAction("tabs.open") && IsAction("spaces.switch") && !IsAction("tabs.list") && !IsAction("commands.run"), "the actions");
 }
 
 int main(int argc, char** argv) {
@@ -2931,6 +3358,7 @@ int main(int argc, char** argv) {
   Targeting();
   Dispatch();
   Listing();
+  Actions();
   Answers();
   ServerFiles();
   StaleFiles();

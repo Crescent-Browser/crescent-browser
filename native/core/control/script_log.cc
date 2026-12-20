@@ -6,6 +6,7 @@
 
 #include "native/core/config/command_registry.h"
 #include "native/core/config/migrations.h"  // Sha256Hex
+#include "native/core/control/actions.h"  // IsIdShaped
 #include "native/core/control/capabilities.h"
 #include "native/core/control/grants.h"  // ShownProgram
 #include "native/core/control/verbs.h"
@@ -64,6 +65,20 @@ std::string LogLine(const LogContext& context, const Request& request) {
   line.Set("verb", verb);
   line.Set("profile", Plain(context.profile, 128, " .-_"));
   line.Set("tab", Plain(context.tab, 64, "-_"));
+  // Which tabs or which Space: the browser's ids when it acted, else what the caller asked for, where it has the form of an id (never other text of the caller's).
+  std::vector<std::string> ids;
+  for (const std::string& id : context.ids) ids.push_back(Plain(id, 64, "-_"));
+  if (const Json* asked = ids.empty() && request.args.is_object() ? request.args.Get("ids") : nullptr; asked && asked->is_array()) {
+    for (const Json& id : asked->items()) {
+      if (id.is_string() && IsIdShaped(id.as_string())) ids.push_back(id.as_string());
+    }
+  }
+  if (!ids.empty()) {
+    Json list = Json::MakeArray();
+    for (size_t i = 0; i < std::min(ids.size(), kMaxLoggedIds); ++i) list.Push(ids[i]);
+    line.Set("ids", std::move(list));
+    if (ids.size() > kMaxLoggedIds) line.Set("moreIds", ids.size() - kMaxLoggedIds);
+  }
   line.Set("site", NormalizeSite(address).value_or(std::string()));
   if (verb == "commands.run") {
     // Which command, when it is one: an id of Crescent's own, never other text of the caller's.

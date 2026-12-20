@@ -49,6 +49,8 @@ crescent status               # is it running, its version and protocol, and its
 crescent instances            # every running Crescent: process id, channel and data folder
 crescent commands run tab.new # run one of Crescent's commands by its id
 crescent tabs list            # the tabs; also spaces list, pins list and folders list
+crescent tabs open https://example.com/   # also tabs close, archive and mute
+crescent spaces switch Work   # also spaces new
 crescent log                  # what scripts have done
 ```
 
@@ -74,6 +76,7 @@ With it on, a program of your own user can ask the browser these things:
 | `commands list` | Gives every browser command: its id, its name and its class (`safe`, `ask` or `never`), which says what `commands run` needs for it. |
 | `commands run` | Runs one command by its id, in the front window of the Profile (or the window named with `--window`). |
 | `tabs list`, `spaces list`, `pins list`, `folders list` | Lists the Profile's tabs, Spaces, pins or folders. See [Listing what you have](#listing-what-you-have). |
+| `tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `spaces new`, `spaces switch` | Opens, closes or mutes tabs, and makes or shows Spaces. See [Changing tabs and Spaces](#changing-tabs-and-spaces). |
 | `log` | Gives the recent lines of the script log. |
 
 The tool has a command for each of these but `config reload` and `commands list`, which are requests on the channel only; the tool gets commands for them in a later step. `crescent commands` on its own is something else: it lists what the tool itself can do.
@@ -117,6 +120,42 @@ A name is matched exactly, then without case when only one matches. When two mat
 **Long lists.** A reply is at most 32 MiB. A longer list is cut: it holds the first items that fit, `"truncated": true`, and `"omitted"`, the number left out. `log` keeps the newest lines.
 
 `crescent log` leaves out the `site` of a line, the site of a page, unless you allowed reading addresses. It never asks. With `--profile` it shows that Profile's lines only.
+
+### Changing tabs and Spaces
+
+| Command | What it does | Permission |
+| --- | --- | --- |
+| **`crescent tabs open <url>`** `[--space S] [--background] [--window W\|new]` | Opens the address in a new Today tab. | None needed (`open`). |
+| **`crescent tabs close <id>...`** | Does to each tab what ⌘W does. | Crescent asks you (`tabs.close`). |
+| **`crescent tabs archive <id>...`** | Sends Today tabs to the Archive, and refuses anything else. | Crescent asks you (`tabs.close`). |
+| **`crescent tabs mute <id>...`** `[--off]` | Mutes the tabs, or unmutes them with `--off`. | Crescent asks you (`organize`). |
+| **`crescent spaces new <name>`** `[--switch]` | Makes a Space, with no dialog. | None needed (`spaces.write`). |
+| **`crescent spaces switch <space>`** `[--window W]` | Shows a Space in a window. | None needed (`spaces.write`). |
+
+All of them act in one Profile: the one you name with `--profile`, else the one of the window you used last. A private or Guest window is never touched, nor is a pop-up or app window.
+
+**Naming a tab.** An `<id>` is the id `tabs list` gives, its first 8 characters or more, or `active`: the selected tab of the front window. When more than one tab's id begins with what you gave, the command fails with `ambiguous` and lists them. Every id is checked before anything is done: if one is unknown, ambiguous or not allowed, **nothing is done** and the reply names it.
+
+**What `close` and `archive` do to each kind of tab.**
+
+| The tab | `tabs close` | `tabs archive` |
+| --- | --- | --- |
+| A Today tab | Goes to the Archive. | Goes to the Archive. |
+| A pin or a Favorite | Unloads and stays. One you keep loaded is only left. | Refused (`not_archivable`). |
+| A pane of a split view in Today | That pane closes. | Refused. |
+| A pane of a pinned split view | The whole split view unloads and stays pinned. | Refused. |
+
+So a script that cleans up with `archive` cannot unload your pins by mistake. A pinned tab with no saved address closes like a Today tab.
+
+**A pin in several windows.** Each window of a Profile has its own copy of a pin, and all the copies have one id. `close` does ⌘W to **every** copy, so the pin unloads in every window. `mute` and `mute --off` set **every** copy. `archive` refuses the pin, so no copy changes.
+
+**What is replied.** For each tab, its `id`, the `windows` where something was done and a `result`: `closed`, `archived`, `unloaded`, `kept_loaded`, `muted`, `unmuted`, `waiting` or `refused`. `waiting` means the page asks before it is left: it closes if you agree in Crescent. `refused` has a `why`, and the command then ends with 1.
+
+**The Archive.** A tab that a script closes or archives goes to the Archive like one you close. Its record says that a script did it (`script:cli`). The Archive page does not show this yet.
+
+**Opening.** `tabs open` opens `http` and `https` addresses only, written in full. Anything else, such as `file:`, `javascript:`, `data:` or `chrome:`, is refused (`bad_args`). The tab is selected in the front window of the Profile, which shows the tab's Space. `--background` leaves what you see as it is. `--window <number>` names a window, and `--window new` opens a new one, with your pins, as ⌘N does. A window that is already open is not brought to the front. The reply holds the new tab's `id` and `window`. It holds the `url` only when you have allowed reading addresses; the command never asks for that.
+
+**Spaces.** `spaces new` takes a name of 1 to 256 characters. Two Spaces may have one name, as in Crescent. Every window of the Profile lists the new Space. `--switch` also shows it in the front window. `spaces switch` takes a Space's name, its id or `active` (the Space of the front window), matched as for `tabs list --space`. A Space with no open tab gets a new one, as when you switch to it yourself. A window that cannot change Spaces gives `command_disabled`.
 
 ### When Crescent asks you
 
@@ -177,7 +216,7 @@ One program may hold up to 8 connections at a time, together with every other. A
 
 ### The script log
 
-Each request is written to `Crescent Control/script-log.jsonl` in the browser's data folder, one JSON object a line, refused requests too: when, who asked (the name the program gives itself, its process id and file name, and the full path of what started it), which request, which command for `commands run`, which Profile, and whether it was allowed. A request that waited for your answer has the verdict `asked`, and `code` says how it ended. One that was refused because the list of what is allowed was not read in time has the verdict `not_loaded`. It holds no token, no typed text, no page text and no full address. `crescent log` prints its recent lines. The file is yours alone (mode 0600). When it reaches 1 MiB it is renamed to `script-log.1.jsonl`, the one before that to `script-log.2.jsonl`, and the oldest is deleted. A request that fails before the hello, such as one with a wrong token, is not in the log.
+Each request is written to `Crescent Control/script-log.jsonl` in the browser's data folder, one JSON object a line, refused requests too: when, who asked (the name the program gives itself, its process id and file name, and the full path of what started it), which request, which command for `commands run`, the ids of the tabs or the Space it named or acted on, which Profile, and whether it was allowed. A request that waited for your answer has the verdict `asked`, and `code` says how it ended. One that was refused because the list of what is allowed was not read in time has the verdict `not_loaded`. It holds no token, no typed text, no page text and no full address. `crescent log` prints its recent lines. The file is yours alone (mode 0600). When it reaches 1 MiB it is renamed to `script-log.1.jsonl`, the one before that to `script-log.2.jsonl`, and the oldest is deleted. A request that fails before the hello, such as one with a wrong token, is not in the log.
 
 ### Which browser is asked
 
@@ -297,6 +336,42 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `log` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `log` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `log` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `tabs open` | 0 | The tab was opened. |
+| `tabs open` | 1 | The browser answered with an error (no such Space or window), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tabs open` | 2 | The command was used wrongly or the address is not http or https, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `tabs open` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `tabs open` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `tabs open` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `tabs close` | 0 | Each tab was closed or unloaded, or is waiting for its page. |
+| `tabs close` | 1 | Nothing was done to any tab (an id names none or more than one, or there is no window), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tabs close` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `tabs close` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `tabs close` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `tabs close` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `tabs archive` | 0 | Each tab was archived, or is waiting for its page. |
+| `tabs archive` | 1 | Nothing was done to any tab (an id names none or more than one, or a pin, a Favorite or a split pane), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tabs archive` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `tabs archive` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `tabs archive` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `tabs archive` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `tabs mute` | 0 | Each tab was muted or unmuted. |
+| `tabs mute` | 1 | Nothing was done to any tab (an id names none or more than one, or there is no window), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tabs mute` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `tabs mute` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `tabs mute` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `tabs mute` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `spaces new` | 0 | The Space was made. |
+| `spaces new` | 1 | The browser answered with an error (a name it cannot take, or no room for another Space), the Space was made and the window could not show it, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `spaces new` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `spaces new` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `spaces new` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `spaces new` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `spaces switch` | 0 | The window shows the Space. |
+| `spaces switch` | 1 | The browser answered with an error (no such Space or window, a name that two Spaces have, or a window that cannot change Spaces), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `spaces switch` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `spaces switch` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `spaces switch` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `spaces switch` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `config check` | 0 | Every file loaded. Warnings are listed but do not change the code. |
 | `config check` | 1 | A file or a theme (your own, or the one Follow Omarchy offers) has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at. |
 | `config check` | 2 | The command was used wrongly. |
