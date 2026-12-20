@@ -572,6 +572,9 @@
     "defaults/agents/skills/crescent/programs.md": {
       "provenance": "crescent"
     },
+    "defaults/agents/skills/crescent/rules.md": {
+      "provenance": "crescent"
+    },
     "defaults/agents/skills/crescent/settings.md": {
       "provenance": "crescent"
     },
@@ -597,6 +600,9 @@
       "provenance": "crescent"
     },
     "defaults/migrations/README": {
+      "provenance": "crescent"
+    },
+    "defaults/rules.toml": {
       "provenance": "crescent"
     },
     "defaults/scripts/README": {

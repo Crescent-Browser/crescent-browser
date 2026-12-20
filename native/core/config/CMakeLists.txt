@@ -27,6 +27,12 @@ target_link_libraries(crescent_config_links_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_links_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_links COMMAND crescent_config_links_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/links.toml)
 
+# rules.toml (v0.2 step 5, PR 5.1): conditions, actions, order, local/rules.toml, the limits, every warning, pin_to and links.toml as rules. The last argument is the shipped default file, which the test parses.
+add_executable(crescent_config_rules_test ${CMAKE_CURRENT_SOURCE_DIR}/test/rules_map_test.cc)
+target_link_libraries(crescent_config_rules_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_rules_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_rules COMMAND crescent_config_rules_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/rules.toml)
+
 # The id of a config entry (v0.2 step 2, PR 7): the one rule every map that has entry ids uses.
 add_executable(crescent_config_entry_id_test ${CMAKE_CURRENT_SOURCE_DIR}/test/entry_id_test.cc)
 target_link_libraries(crescent_config_entry_id_test PRIVATE crescent_config_core)

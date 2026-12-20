@@ -40,7 +40,8 @@ inline constexpr char kPathsFileName[] = "local/paths.toml";
 // menus.toml (menus_map.h) holds the person's own menus and the titles they give Crescent's commands; the browser reads it, and local/menus.toml is laid over it by
 // `crescent config check` and the core only (the browser does not read a local/ overlay yet, as it does not for local/commands.jsonc).
 // live-folders.toml (live_folders_map.h) declares the Live Folders a person's own program fills; it is read the same way, and local/live-folders.toml likewise.
-inline constexpr const char* kKnownFiles[] = {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc", "menus.toml", "live-folders.toml", kPathsFileName};
+// rules.toml (rules_map.h) is read and checked, with local/rules.toml, by `crescent config check` and the core; nothing in the browser acts on it until a later step.
+inline constexpr const char* kKnownFiles[] = {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc", "menus.toml", "live-folders.toml", "rules.toml", kPathsFileName};
 inline constexpr size_t kKnownFileCount = sizeof(kKnownFiles) / sizeof(kKnownFiles[0]);
 bool IsKnownFile(std::string_view name);
 

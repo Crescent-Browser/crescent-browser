@@ -1,0 +1,65 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# Crescent's shipped defaults for rules.toml.
+#
+# This file belongs to Crescent Browser and is replaced every time Crescent is updated. Do not edit it: the next update would replace your edit. Your own rules
+# go in your config folder, in a file with the same name (Settings > Advanced > Open config folder).
+
+# This version of Crescent reads rules.toml and checks it (`crescent config check`), and the browser does not act on a rule yet: a later version will. For links
+# that come from other apps, use links.toml, which works today.
+
+# Updates keep your changes, Settings never writes rules.toml, and a mistake in it never stops the browser. A rule that is wrong is ignored on its own (every
+# other rule still applies) and `crescent config check` says why. A mistake in the file's writing itself (a bracket or a quote that is not closed) is different:
+# the file cannot be read at all, and the line is named. config-status.json lists the file and says when it cannot be read; the problems of single rules are listed
+# by `crescent config check`.
+#
+# A rule says what Crescent does with a page. Write one [rule.<id>] table for each. The id is lowercase letters, digits, "-" and "_", starting with a letter or a
+# digit, at most 48 characters.
+#
+# Conditions. A rule matches when every condition it has holds, and it needs at least one.
+#   site      a website, or a list of up to 10: "github.com" matches github.com and its subdomains.
+#   contains  text in the address's site, path or query; the ASCII capitals A to Z do not matter. At most 200 bytes.
+#   title     text in the tab's title, whatever its capitals. At most 200 bytes.
+#   tagged    a tag that an earlier rule added.
+#   profile   only this Profile (its name as Settings > Profiles shows it).
+#
+# Actions. A rule needs at least one.
+#   space          a Space's name: a link from another app opens there.
+#   pin_to         where Cmd+D puts the page: "Work/Reviews" is the folder Reviews of the Space Work, "Work" is the top of that Space, and "./Reading" is a
+#                  folder of the Space the tab is in. A "/" inside a name is written \/ and the value in single quotes: 'Work/Input\/Output'. The same can be
+#                  written { space = "Work", folder = ["Reviews", "Mine"] }.
+#   peek           true or false: Peek on or off for links clicked on a matching page.
+#   archive_after  "never", "12h", "24h", "7d" or "30d": when a matching tab of Today is archived.
+#   keep_loaded    true or false.
+#   tag            a list of tags to add or take away, such as ["+work", "-later"]. A tag is lowercase letters, digits, "-" and "_", at most 32. A tab holds
+#                  at most 16.
+#
+# Order: rules are read by `order` (a whole number, 0 if you leave it out, lower first), then by their place in the file. A rule that matches adds its tags at
+# once, so a later rule can use `tagged`. For every other action the first matching rule that sets it wins.
+#
+# local/rules.toml holds rules for this computer only: a rule there replaces the one here with the same id, and its other rules come after. At most 200 rules
+# are used.
+#
+# Each line below is a comment that shows what a rule looks like.
+
+# [rule.gh-prs]
+# site = "github.com"
+# contains = "/pull/"
+# pin_to = "Work/Reviews"
+# tag = ["+work"]
+
+# [rule.figma]
+# site = ["figma.com", "figjam.com"]
+# archive_after = "never"
+# keep_loaded = true
+
+# [rule.docs-peek]
+# title = "RFC"
+# tagged = "work"
+# peek = false
+
+# [rule.jira-links]
+# contains = "jira"
+# space = "Work"
+# profile = "Personal"
+# order = -10

@@ -178,6 +178,42 @@ const std::string* TextKey(const Value& entry, const char* key, bool* wrong_type
 
 }  // namespace
 
+namespace {
+
+std::string AsciiLower(std::string_view text) {
+  std::string out(text);
+  for (char& c : out) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+  }
+  return out;
+}
+
+// Whether Chromium reads `host` as an IPv4 address: its last label is a number (digits, or 0x and hex digits). An IPv6 host
+// ends in ], which no subdomain of a site does.
+bool IsIpHost(std::string_view host) {
+  const size_t dot = host.rfind('.');
+  std::string_view last = dot == std::string_view::npos ? host : host.substr(dot + 1);
+  const bool hex = last.starts_with("0x");
+  if (hex) last.remove_prefix(2);
+  if (!hex && last.empty()) return false;
+  return last.find_first_not_of(hex ? "0123456789abcdef" : "0123456789") == std::string_view::npos;
+}
+
+}  // namespace
+
+bool SiteMatches(std::string_view site, std::string_view host) {
+  if (host.ends_with('.')) host.remove_suffix(1);
+  if (site.empty() || host.empty()) return false;
+  const std::string name = AsciiLower(host);
+  if (name == site) return true;
+  if (IsIpHost(name) || IsIpHost(site)) return false;
+  return name.size() > site.size() && name.ends_with(site) && name[name.size() - site.size() - 1] == '.';
+}
+
+bool ContainsMatches(std::string_view text, std::string_view address) {
+  return !text.empty() && AsciiLower(address).find(text) != std::string::npos;
+}
+
 std::string FoldName(std::string_view name) {
   const std::string_view trimmed = Trim(name);
   std::string out;

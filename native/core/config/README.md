@@ -18,7 +18,8 @@ Chromium (the browser's `config_service` does the reading, watching and writing)
 | `loader.h` | The loader's portable half (see "The config folder and the loader" below): `ResolveConfigFolder`, `LoadLayer`, `BuildStatusJson`, `SummarizeStatus`, `PrepareWrite`. |
 | `folder.cc`, `layers.cc`, `status.cc`, `write.cc` | The implementation of `loader.h`. |
 | `settings_map.h`, `settings_map.cc` | The settings map (see "The settings map" below): which `settings.toml` key is which browser preference, in words, and whether it is a Profile's or the browser's. |
-| `links_map.h`, `links_map.cc` | `links.toml`'s entries and the name rules (see "links.toml" below). |
+| `links_map.h`, `links_map.cc` | `links.toml`'s entries, the name rules and how a site or `contains` pattern meets a page (see "links.toml" below). |
+| `rules_map.h`, `rules_map.cc` | `rules.toml`'s rules, their order, which rule decides each action for a page, where `pin_to` points and `links.toml` as rules (see "rules.toml" below). |
 | `jsonc.h`, `jsonc.cc` | A JSON parser that also accepts `//` and `/* */` comments and trailing commas, into the same `Value` (see "commands.jsonc" below). |
 | `commands_map.h`, `commands_map.cc` | `commands.jsonc`'s overlay rule, entries, limits and URL templates (see "commands.jsonc" below). |
 | `provider_rows.h`, `provider_rows.cc` | `ParseProviderRows`: a provider program's output into rows, with every limit of the output table (see "Live results" in the commands.jsonc section below). Nothing is started here. |
@@ -37,7 +38,7 @@ Chromium (the browser's `config_service` does the reading, watching and writing)
 | `program_rules.h`, `program_rules.cc` | Whether a program may start. Nothing is started here. |
 | `program_queue.h`, `program_queue.cc` | Which waiting program starts next, per kind (how many at once, how many wait, what replaces what). Nothing is started here. |
 | `program_status.h` | `ProgramEntry`: one line of `config-status.json`'s `programs` list (`resolved` is the declared full path, `real` the same with every link followed, filled when the status is written); `ProgramLastRun` and `LastRunIsOf`, which join a run to the entry that names the same program. |
-| `test/config_test.cc`, `test/loader_test.cc`, `test/settings_map_test.cc`, `test/links_map_test.cc`, `test/jsonc_test.cc`, `test/commands_map_test.cc`, `test/menus_map_test.cc`, `test/provider_rows_test.cc`, `test/provider_cache_test.cc`, `test/live_folders_map_test.cc`, `test/durations_test.cc`, `test/hooks_test.cc`, `test/migrations_test.cc`, `test/command_registry_test.cc` | The tests (see below). |
+| `test/config_test.cc`, `test/loader_test.cc`, `test/settings_map_test.cc`, `test/links_map_test.cc`, `test/rules_map_test.cc`, `test/jsonc_test.cc`, `test/commands_map_test.cc`, `test/menus_map_test.cc`, `test/provider_rows_test.cc`, `test/provider_cache_test.cc`, `test/live_folders_map_test.cc`, `test/durations_test.cc`, `test/hooks_test.cc`, `test/migrations_test.cc`, `test/command_registry_test.cc` | The tests (see below). |
 
 ## What is supported
 
@@ -132,7 +133,7 @@ on the shipped defaults alone and says why in Settings and in `config-status.jso
 config folder are written only by `WriteValue`/`RemoveValue` (a change the person made), `CopyExample`/`ResetFile` (a button the person pressed) and the migrations of a new version
 (below). Nothing else creates, changes or deletes anything there, not the loader, not the watcher, not the installation of an update. (The "Open config folder" button may create the empty folder.) The status file `config-status.json` lives in the user data directory.
 
-**Known files:** `settings.toml`, `keybindings.toml`, `links.toml`, `commands.jsonc`, `menus.toml`, `live-folders.toml`, `local/paths.toml` (`kKnownFiles`). `settings.toml` is read for the settings in the map below, `links.toml` for the link rules in "links.toml" below, `commands.jsonc` for the command-bar entries in "commands.jsonc" below and `menus.toml` for the menus in "menus.toml" below and `live-folders.toml` for the Live Folders in "live-folders.toml" below; nothing reads `keybindings.toml` yet. A file that is not in the list is never read or written. The format comes from the name (`FormatOfFile`): a name ending in `.jsonc` is JSON with comments (`ParseJsonc`), any other is TOML. `ParseFile` and `MergeFile` (the shipped default overlaid by the user's file: `Merge` for TOML, `OverlayCommandsChecked` for `commands.jsonc`) are what `LoadLayer` uses, so the fail-soft rule, the status line, `config-status.json` and the warnings are the same for both. Only TOML files can be written (`IsWritableFormat`): `PrepareWrite` and the service's `WriteValue`/`RemoveValue` refuse a `.jsonc` file ("Crescent reads this file but never changes it"), because Crescent has no editor for JSONC.
+**Known files:** `settings.toml`, `keybindings.toml`, `links.toml`, `commands.jsonc`, `menus.toml`, `live-folders.toml`, `rules.toml`, `local/paths.toml` (`kKnownFiles`). `settings.toml` is read for the settings in the map below, `links.toml` for the link rules in "links.toml" below, `commands.jsonc` for the command-bar entries in "commands.jsonc" below and `menus.toml` for the menus in "menus.toml" below and `live-folders.toml` for the Live Folders in "live-folders.toml" below, and `rules.toml` is checked as in "rules.toml" below (the browser does not act on it yet); nothing reads `keybindings.toml` yet. A file that is not in the list is never read or written. The format comes from the name (`FormatOfFile`): a name ending in `.jsonc` is JSON with comments (`ParseJsonc`), any other is TOML. `ParseFile` and `MergeFile` (the shipped default overlaid by the user's file: `Merge` for TOML, `OverlayCommandsChecked` for `commands.jsonc`) are what `LoadLayer` uses, so the fail-soft rule, the status line, `config-status.json` and the warnings are the same for both. Only TOML files can be written (`IsWritableFormat`): `PrepareWrite` and the service's `WriteValue`/`RemoveValue` refuse a `.jsonc` file ("Crescent reads this file but never changes it"), because Crescent has no editor for JSONC.
 
 **One file, two layers** (`LoadLayer`): the effective value is `Merge(shipped default, user file)`. The user file is read as at most 1 MiB (`kMaxUserFileBytes`); a symbolic link is
 read like a file (dotfile managers use them) and marked `symlink` so that writes are refused. The fail-soft rule: when the user file does not parse, is unreadable or is too large,
@@ -246,6 +247,19 @@ Space the Profile lacks, or whose `profile` names no Profile, is skipped with a 
 The browser half (`chromium/crescent/link_file_routes.*`) puts the file's rules in front of each Profile's own (`kLinkRoutesPref`, Settings › Links); the Spaces are looked up by name when a link is routed, so a Space renamed, added or removed is followed at once, and an edit of the file
 is followed by the watcher. Settings never writes `links.toml` and never copies a Profile's rules into it. The shipped `defaults/links.toml` is a commented example that sets nothing.
 
+**Matching** (`SiteMatches`, `ContainsMatches`): the rule `LinkRouteMatches` follows (`chromium/crescent/link_routing.h`), on the host and the searched text a caller takes from an `http` or `https` address. The host is the site or a subdomain of it, one trailing dot dropped, and an IP address (a name that ends in a number, or one in `[ ]`) matches only itself; `contains` is found anywhere in host + path + query, ASCII capitals aside. `rules.toml` uses them; the browser still has its own `LinkRouteMatches`.
+
+## rules.toml (`rules_map.h`)
+
+Rules about pages (v0.2 step 5, PR 5.1), one `[rule.<id>]` table each: conditions `site`, `contains`, `title`, `tagged`, `profile`; actions `space`, `pin_to`, `peek`, `archive_after`, `keep_loaded`, `tag`; and `order`. The person's page is [docs/manual/rules.md](../../../docs/manual/rules.md). The core reads, checks and evaluates; the browser does not act on a rule yet.
+
+* `ResolveRules(merged, normalizer)` checks each rule on its own and returns them in evaluation order (`order`, then place in the file). A rule that is wrong is ignored with one warning. At most `kMaxRules` (200) rules that read cleanly are kept, counted in the file's order, and `kMaxRulesWarnings` (20) warnings.
+* Two warnings keep the rule. A later rule with the same conditions (the same sites in any order, `contains`, `title`, `tagged`, Profile) as an earlier one that sets an action differently is told `rule b never sets pin_to: rule a matches the same pages first`, once for each such action; nothing is said when a rule between the two adds the tag the later one asks for, since it can then match where the earlier did not. A rule with `title` or `tagged` whose only action is `space` is told `the title is not known when a link arrives`.
+* `CombineRuleFiles(shared, local)` is the two files together: `local/rules.toml` is laid over by id (`OverlayEntries`, "rule"), a rule's own problems are said by the file that writes it, and a conflict or the limit is judged on the effective list and said by the file that holds the rule it is about.
+* `EvaluateRules(rules, subject)` walks the rules once. A match adds and removes its tags at once (at most `kMaxTabTags`, 16); for every other action the first matching rule wins, and the answer names it.
+* `ParsePinTarget(value)` reads both forms of `pin_to`. `FindPinPlace(target, current Space, Spaces)` looks the names up with `SameName`, takes the first of two with a note, makes nothing, and says `No Space named Work in this Profile` or `Work has no folder Reviews`.
+* `LinksAsRules(links)` writes `[rule.link-<n>]` for each route that read cleanly, for Settings' conversion of `links.toml`.
+
 ## commands.jsonc (`jsonc.h`, `commands_map.h`)
 
 Command-bar entries a person writes in a file (issue #279, PR 5b). The file is JSON with `//` and `/* */` comments and a comma after the last item, one `{ }` object with one list:
@@ -348,7 +362,7 @@ The browser half is `chromium/crescent/hook_files.*` (the facts), `hook_process.
 
 Issue #279, PR 7. The portable half decides; `config_service` reads, writes, backs up and keeps markers.
 
-**Which files:** `kExampleFiles` is `settings.toml`, `links.toml` and `commands.jsonc`, the person's files that have a shipped example. Themes (#281) and `keybindings.toml` (#282) add rows. `hooks/`
+**Which files:** `kExampleFiles` is `settings.toml`, `links.toml`, `commands.jsonc`, `menus.toml`, `live-folders.toml` and `rules.toml`, the person's files that have a shipped example. Themes and `keybindings.toml` add rows. `hooks/`
 is not in it: Crescent never copies or resets a person's programs.
 
 **A linked folder** is a config folder that is a symbolic link, or has one between the home folder and it (a dotfile manager's `~/.config`). Links above the home folder (macOS `/var`, a linked
@@ -528,6 +542,8 @@ The browser half is tested by `links_file_smoke` (see `docs/implementation-statu
 `test/commands_map_test.cc`: ids (good, bad, reserved, duplicate, too long), titles, URLs (schemes, sizes, spaces, logins, placeholders in every place), aliases, sites (with and without a normalizer), the shapes of a wrong file, the cap of 200 and of 20 warnings, `FillCommandUrl`, the overlay rule (additions, field-by-field replacement, order, duplicates, non-lists), the loader's part (merge, a parse error keeping the last good layer with its line and column, missing, too large, a link, refused writes, the status line and `config-status.json`), and the shipped default file (given as the test's argument): it parses, sets nothing and its commented examples are eight good entries. Providers have their own section in it: every key and range, the Return action's placeholders, the alias, `url` with a provider, the keep rule (holds its id, a step naming it, rule 5 for `steps`), and a key that cannot be bound to one.
 `test/provider_rows_test.cc`: every limit of the output table, one line at a time (sizes at the edge and one over, TAB counts, CRLF, empty lines, UTF-8, control and bidirectional characters, the address rule, the row cap, over 64 KiB). `test/provider_cache_test.cc`: a hit and a miss, expiry at the second, the cap of 32 per provider, a changed entry, another query, a long query, a clock that goes back, `cache_seconds` 0 and `Clear`.
 The browser half is tested by `commands_file_smoke` (see `docs/implementation-status.md`).
+
+`test/rules_map_test.cc`: each condition and action, the order and `local/rules.toml`, the first rule that sets an action, tags through several rules and the cap of 16, every warning word for word, `pin_to` in both forms and where it points, the limits, the matching cases of `LinkRouteMatches`, `LinksAsRules`, the loader, and the shipped default file (given as the test's argument): it parses, sets nothing and its commented examples are four good rules.
 
 `test/entry_id_test.cc`: entry ids and menu ids, the length, and the characters each refuses.
 

@@ -66,6 +66,20 @@ space = "Work"         # the Space's name, as the sidebar shows it
 
 Add `profile = "Personal"` to use a rule in one Profile only. Add `id = "github-work"` to name a rule for syncing later: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 48 bytes. A rule without an id works the same and is never synced; Crescent never writes an id into your file. A rule whose id is wrong, or that an earlier rule already has, is ignored and listed as a warning in Settings > Links and in `config-status.json`. Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration applies (see [Updates](#updates)).
 
+### rules.toml
+
+Rules about pages: where Cmd+D pins one, whether Peek is on, when it is archived, whether it stays loaded, and tags that later rules can use. Every table is called `rule.<id>`:
+
+```toml
+[rule.gh-prs]
+site = "github.com"
+contains = "/pull/"
+pin_to = "Work/Reviews"
+tag = ["+work"]
+```
+
+**This version reads and checks the file, and the browser does not act on it yet**; a later version will. The whole file is described in [Rules](rules.md). A link from another app is routed by `links.toml` today. Settings never changes `rules.toml`. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
+
 ### commands.jsonc
 
 Your own entries in the command bar, in JSON with comments. Each entry has an `id` starting with `user.` that no other entry holds, a `title`, and exactly one of `url`, `open`, `steps`, `run` and `provider` (a `provider` may add one of `open`, `steps` or `run` next to it, as what Return does with a row). At most 200 entries are used, counted in file order. An entry with a mistake in it is ignored on its own, and it takes no place. The whole file, and which entries are kept when two share an id or there are more than 200, is described in [Commands](commands.md#which-entries-are-kept).
@@ -148,7 +162,7 @@ If you had changed a content-blocking switch before `settings.toml` could hold i
 
 ## Examples, reset and backups
 
-**Settings > Advanced > Config folder** has one row each for `settings.toml`, `links.toml`, `commands.jsonc`, `menus.toml` and `live-folders.toml`:
+**Settings > Advanced > Config folder** has one row each for `settings.toml`, `links.toml`, `commands.jsonc`, `menus.toml`, `live-folders.toml` and `rules.toml`:
 
 | The row says | You can |
 | --- | --- |
@@ -167,7 +181,7 @@ Updates keep your changes. Installing one replaces the app and its defaults and 
 
 Now and then a new version renames or removes a setting. It may then include a **migration**: a small list of changes, applied once when the new version first starts. A migration can only:
 
-* replace a file that is still exactly an example, as **Copy example** or **Reset…** wrote it, with the current example (`settings.toml`, `links.toml`, `commands.jsonc`, `menus.toml` or `live-folders.toml`); or
+* replace a file that is still exactly an example, as **Copy example** or **Reset…** wrote it, with the current example (`settings.toml`, `links.toml`, `commands.jsonc`, `menus.toml`, `live-folders.toml` or `rules.toml`); or
 * rename a setting, remove one, or rename a value, in `settings.toml` or `links.toml`, keeping your comments, after saving your file as `<file>.bak.<time>`.
 
 It never changes a file that is a link or has a hard link, is in a linked folder or is read-only. It never edits a file with a mistake in it: the migrations of that file wait, and run the next time Crescent starts after you fix it. Where you wrote something in a way a migration does not edit (a table where it expected a single value, or the new name already in use), your lines stay as they are, and `config-status.json` says which. A new installation has nothing to migrate.
@@ -214,6 +228,8 @@ Nothing runs until you put a hook there; Crescent ships none and never copies, c
 `local/menus.toml` is another menus file. A table there replaces the shared table with the same id as a whole, and the tables under it stay; an empty table for a command, an action or an entry changes nothing, so it does not take away the shared file's rename or hide. `crescent config check` reads it and says which file each problem is in: what is wrong with a table is said by the file that has it, every table of the local file is checked on its own, and the warning about a row that names a hidden command is said by the file that has the row. **The browser does not read `local/menus.toml` yet**, as it does not read `local/commands.jsonc`.
 
 `local/live-folders.toml` is another Live Folders file, laid over the shared one by id as `local/menus.toml` is. `crescent config check` reads it. **The browser does not read it yet.**
+
+`local/rules.toml` is another rules file. A rule there replaces the shared rule with the same id as a whole, and its rules come after the shared ones. `crescent config check` reads it; the browser does not act on either rules file yet ([Rules](rules.md#this-computer-only)).
 
 `crescent config check` reads `local/commands.jsonc` when the file is there. **The browser does not read `local/commands.jsonc` at all yet**: an entry that exists only there is checked and never offered, and an entry there that replaces a shared one has no effect in the browser. What the check says about `local/commands.jsonc` is what it will do once the browser reads it, which comes in a later release.
 

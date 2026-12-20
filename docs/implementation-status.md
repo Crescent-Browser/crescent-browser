@@ -1,5 +1,41 @@
 # Implementation status — 2026-11-13
 
+## rules.toml, the core: parse, check and evaluate (2026-12-20, v0.2 step 5, branch `v0.2/rules-core`)
+
+PR 5.1 of [the plan](plans/v0.2/files-and-rules.md), (f). `rules.toml` can be written and checked ([manual](manual/rules.md)). **The browser does not act on a rule yet.**
+
+**What is in it.**
+- `native/core/config/rules_map.{h,cc}`: `ResolveRules`, `CombineRuleFiles` (with `local/rules.toml`), `EvaluateRules`, `ParsePinTarget`, `FindPinPlace` and `LinksAsRules`, with the limits and warnings of the design.
+- `SiteMatches` and `ContainsMatches` in `links_map.{h,cc}`: `LinkRouteMatches`'s rule on an address's parts, without Chromium.
+- `rules.toml` is a known file with a shipped example, so **Copy example**, **Reset…** and migrations take it. `crescent config check` reads it and `local/rules.toml`.
+- The shipped `defaults/rules.toml`, one line in the shipped `links.toml`, `rules.md` in the `crescent` skill, and the manual.
+
+**Departures and choices.**
+- `profile` counts as a condition: a rule with only `profile` matches every page of that Profile.
+- "the title is not known when a link arrives" is said for `title` and for `tagged`, as the design words it, although a tag an earlier rule gives for the site is known then.
+- The conflict warning is said once for each action that differs, and not when a rule between the two adds the tag the later one asks for.
+- The limit of 200 counts rules that read cleanly, in the file's order, not in evaluation order.
+- `pin_to`'s `\/` needs single quotes: TOML has no such escape in double quotes.
+- `FindPinPlace` is more than the design's list of functions. It is where the sentences about a missing Space or folder are.
+- `LinkRouteMatches` is not changed to call the core's matcher: this change is core only.
+- `chromium/crescent/BUILD.gn` and `PROVENANCE.json` list the new files. No browser code changes.
+
+**Known limits.**
+- The running browser reads `rules.toml` as a known file, so `config-status.json` and the Settings line report a file it cannot parse, but not a rule's warnings.
+- `config check` has no GURL: it takes a `site` as written, in small letters.
+
+**Checked.** ctest (63 of 63); the rules, links, loader, migrations and CLI tests under AddressSanitizer; Clang with the missing-initializer warnings on (none; GCC itself was not run); `npm test`; `tools/check-provenance.mjs`; and the Python suite (its one known failure, the ad-hoc pipeline test). 101 one-line changes that each break a rule made a test fail. No Chromium build and no live test were run.
+
+**For PR 5.2 onwards.**
+- `config_service`: resolve `rules.toml` on the file sequence with `FileRouteNormalizer()` and set the file's warnings from it (today it sets none), add `rules_resolved()`, and read it once at startup as `links.toml` is.
+- `RuleSubject`: `host` is `RouteHost(url)` and `address` is `RouteSearchText(url)`, both empty unless the address is `http` or `https`. `rules_file_smoke` should check `SiteMatches` and `ContainsMatches` against `LinkRouteMatches`, or `LinkRouteMatches` can call them.
+- A link from another app: `EvaluateRules` with an empty `title`; its `space` is looked up with `FindPinPlace(PinTarget{name, {}, {}}, ...)`, then `links.toml`, then Settings' rules.
+- `pin_to`: `FindPinPlace` with the Profile's Spaces and folders in the sidebar's order. A target that is not found is not passed on to a later rule.
+- The conversion appends `LinksAsRules` to `rules.toml`. An id `link-<n>` that the file already has would make it unreadable, so check first. A rule with `order` above 0 and `space` would come after the converted routes, which it came before.
+- Keep-loaded by rule: at most 25 tabs per window are kept, the rest are not, and the status says so. This cap is the browser's and is not built.
+- `local/rules.toml`: the browser reads no `local/` file yet; `CombineRuleFiles` is ready for it.
+- The `crescent` skill, the manual and the shipped comment say the browser does not act on rules; change them with the PR that makes it act.
+
 ## The pin, folder and move actions (2026-12-20, v0.2 step 4, branch `v0.2/control-pins`)
 
 PR 4.6 of [the plan](plans/v0.2/cli-and-agents.md). A script can now arrange the sidebar ([manual](manual/agents.md#pins-folders-and-moves)).
