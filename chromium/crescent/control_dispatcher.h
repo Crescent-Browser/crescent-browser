@@ -3,8 +3,8 @@
 // the grant (control_grants.h) with the browser's own prompt where one is missing, the verb's handler, and one line of the script log, written before the reply
 // goes. UI thread only.
 //
-// The verbs so far: status, config reload, commands list and commands run. Another verb of the table is refused with `unsupported`, and nobody is asked to
-// allow it.
+// The verbs so far: status, config reload, commands list, commands run, the four lists (tabs, spaces, pins and folders: native/core/control/listing.h) and
+// log. Another verb of the table is refused with `unsupported`, and nobody is asked to allow it.
 #ifndef CRESCENT_CONTROL_DISPATCHER_H_
 #define CRESCENT_CONTROL_DISPATCHER_H_
 
@@ -12,6 +12,7 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -26,6 +27,7 @@
 #include "crescent/control_connection.h"
 #include "crescent/control_grants.h"
 #include "native/core/control/grants.h"
+#include "native/core/control/listing.h"
 #include "native/core/control/script_log.h"
 #include "native/core/control/server.h"
 
@@ -61,12 +63,17 @@ class ControlHost {
   virtual void ClosePrompt() = 0;
   // Runs the command with this id in the window with this number.
   virtual control::RunOutcome RunCommand(const std::string& window, const std::string& id) = 0;
+  // What the read verbs list of the Profile in this directory: its Spaces, folders and pins, and the tabs of its normal windows, the most recently used window
+  // first. Nothing for a Profile that is not loaded.
+  virtual control::BrowsingFacts Browsing(const std::string& profile_dir) = 0;
 };
 
 class ControlDispatcher {
  public:
   // Writes one line of the script log and runs `done` once it is written, or could not be.
   using Log = base::RepeatingCallback<void(control::LogContext, control::Request, base::OnceClosure done)>;
+  // Gives the script log's recent lines, the oldest first.
+  using ReadLog = base::RepeatingCallback<void(base::OnceCallback<void(std::vector<std::string>)>)>;
 
   // `host` and `grants` outlive the dispatcher. `config` may be gone, or null in a run without a config service. `clock` times the rest after "Not now"; `hold`
   // is how long a request waits for the person.
@@ -79,6 +86,10 @@ class ControlDispatcher {
   ControlDispatcher(const ControlDispatcher&) = delete;
   ControlDispatcher& operator=(const ControlDispatcher&) = delete;
   ~ControlDispatcher();
+
+  // What `log` reads, and how long a reply's line may be (tests give a shorter one).
+  void SetLogReader(ReadLog read_log) { read_log_ = std::move(read_log); }
+  void SetReplyLimit(size_t limit) { reply_limit_ = limit; }
 
   // The browser's version, as the hello and `status` give it.
   void SetVersion(std::string version) { version_ = std::move(version); }
@@ -128,6 +139,9 @@ class ControlDispatcher {
   // A held request whose connection is gone: logged, never answered.
   void Abandon(Pending pending);
   void Reloaded(Pending pending);
+  void LogRead(Pending pending, std::vector<std::string> lines);
+  // What a list or `log` may show this request's caller.
+  control::ListContext ListContextFor(const Pending& pending) const;
   void Finish(Pending pending, control::Reply answer);
   // Shows the prompt of the oldest ask, when it is not the one on screen.
   void ShowNext();
@@ -148,6 +162,8 @@ class ControlDispatcher {
   const raw_ptr<const base::TickClock> clock_;
   const base::TimeDelta hold_;
   std::string version_;
+  ReadLog read_log_;
+  size_t reply_limit_ = control::kMaxReplyLine;
 
   uint64_t last_ticket_ = 0;
   uint64_t showing_ = 0;                // the ticket of the prompt on screen; 0 for none

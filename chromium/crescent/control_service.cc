@@ -96,6 +96,8 @@ ControlService::ControlService(ControlOptions options)
   dispatcher_ = std::make_unique<ControlDispatcher>(options_.host.get(), grants_.get(), options_.config,
                                                     base::BindRepeating(&ControlService::Log, base::Unretained(this)), options_.clock.get(),
                                                     options_.prompt_hold);
+  dispatcher_->SetLogReader(base::BindRepeating(&ControlService::ReadRecentLog, base::Unretained(this)));
+  dispatcher_->SetReplyLimit(options_.reply_limit);
 }
 
 ControlService::~ControlService() {

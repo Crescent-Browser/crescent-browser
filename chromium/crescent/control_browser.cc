@@ -4,8 +4,11 @@
 #include <limits.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
+#include <map>
 #include <memory>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -24,22 +27,35 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "components/prefs/pref_service.h"
 #include "components/sessions/core/session_id.h"
+#include "components/split_tabs/split_tab_id.h"
+#include "components/tabs/public/tab_interface.h"
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
+#include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
+#include "crescent/browser_import.h"
 #include "crescent/command_bar.h"
 #include "crescent/config_service.h"
 #include "crescent/control_prompt.h"
 #include "crescent/control_service.h"
+#include "crescent/folder_registry.h"
+#include "crescent/imported_state.h"
+#include "crescent/url_display.h"
+#include "crescent/window_pins.h"
+#include "crescent/workspace_commands.h"
+#include "crescent/workspace_registry.h"
 #include "native/core/control/run_dir.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_delegate.h"
+#include "url/gurl.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "base/apple/foundation_util.h"
@@ -78,6 +94,233 @@ bool HasDialog(BrowserWindowInterface* browser) {
   if (HasAttachedSheet(widget->GetNativeWindow())) return true;
 #endif
   return false;
+}
+
+// ---- What the read verbs list ----
+
+// The rules of what is shown and to whom are native/core/control/listing.h's: this only says what the Profile holds. Every address goes through DisplaySpec, so
+// that no user name or password leaves the browser.
+
+bool IsLoadedTab(tabs::TabInterface* tab) {
+  content::WebContents* const contents = tab->GetContents();
+  return !IsStashed(contents) && !IsPinUnloaded(tab) && !contents->GetController().NeedsReload() && !contents->WasDiscarded();
+}
+
+std::string SplitOf(tabs::TabInterface* tab) {
+  const auto split = tab->GetSplit();
+  return split ? split->ToString() : std::string();
+}
+
+// Whether the tab has a row of its own: not a Space's empty state, and not a pin that is being removed.
+bool IsListedTab(tabs::TabInterface* tab) { return !IsSpaceFiller(tab) && !IsPinClosing(tab->GetContents()); }
+
+std::vector<control::SpaceFacts> SpacesOf(const base::DictValue& registry) {
+  std::vector<control::SpaceFacts> spaces;
+  if (registry.empty() || !IsValidWorkspaceRegistry(registry)) return spaces;
+  for (const base::Value& value : *registry.FindList("spaces")) {
+    const base::DictValue& record = value.GetDict();
+    if (IsDraftSpaceRecord(record)) continue;
+    const auto text = [&record](const char* key) {
+      const std::string* found = record.FindString(key);
+      return found ? *found : std::string();
+    };
+    spaces.push_back({text("id"), text("name"), text("icon"), text("color"), text("color2")});
+  }
+  return spaces;
+}
+
+control::WindowTabs WindowTabsOf(BrowserWindowInterface* window) {
+  control::WindowTabs out;
+  out.id = NumberOf(window);
+  out.profile_dir = DirOf(window->GetProfile());
+  out.normal = IsOpenNormalWindow(window);
+  out.private_or_guest = !window->GetProfile()->IsRegularProfile();
+  out.active_space = ActiveSpace(window);
+  TabStripModel* const strip = window->GetTabStripModel();
+  tabs::TabInterface* const active = strip->GetActiveTab();
+  for (tabs::TabInterface* tab : *strip) {
+    if (!IsListedTab(tab)) continue;
+    content::WebContents* const contents = tab->GetContents();
+    control::TabFacts facts;
+    facts.id = TabArchiveIdentity(contents);
+    facts.pinned = tab->IsPinned();
+    facts.favorite = facts.pinned && IsFavorite(contents);
+    if (!facts.favorite) facts.space = SpaceForTab(window, tab);
+    if (facts.pinned && !facts.favorite) facts.folder = TabFolder(contents);
+    facts.split = SplitOf(tab);
+    // A page that is not loaded stands in for the address it was saved at.
+    const GURL saved = SavedURL(contents);
+    facts.url = DisplaySpec(IsStashed(contents) && saved.is_valid() ? saved : contents->GetVisibleURL());
+    facts.title = base::UTF16ToUTF8(contents->GetTitle());
+    facts.name = base::UTF16ToUTF8(PinName(contents));
+    facts.loaded = IsLoadedTab(tab);
+    facts.muted = contents->IsAudioMuted();
+    facts.on_screen = tab == active || (active && tab->GetSplit() && tab->GetSplit() == active->GetSplit());
+    facts.viewed_ms = TabViewedMs(contents);
+    out.tabs.push_back(std::move(facts));
+  }
+  return out;
+}
+
+// The pins found so far, each once: a pin is in every window of its Profile, loaded in some.
+struct FoundPins {
+  FoundPins();
+  FoundPins(const FoundPins&) = delete;
+  FoundPins& operator=(const FoundPins&) = delete;
+  ~FoundPins();
+
+  void Add(control::PinFacts pin) {
+    if (pin.id.empty()) return;
+    const auto [at, added] = index.try_emplace(pin.id, all.size());
+    if (added) {
+      all.push_back(std::move(pin));
+    } else if (pin.loaded) {
+      all[at->second].loaded = true;
+    }
+  }
+  // Puts the pin with this id, and the other panes of its split view, next in `ordered`.
+  void Place(const std::string& id) {
+    const auto at = index.find(id);
+    if (at == index.end() || !placed.insert(id).second) return;
+    ordered.push_back(all[at->second]);
+    const std::string split = all[at->second].split;
+    if (split.empty()) return;
+    for (const control::PinFacts& pane : all) {
+      if (pane.split == split && placed.insert(pane.id).second) ordered.push_back(pane);
+    }
+  }
+
+  std::vector<control::PinFacts> all;
+  std::map<std::string, size_t> index;
+  std::vector<control::PinFacts> ordered;
+  std::set<std::string> placed;
+};
+
+FoundPins::FoundPins() = default;
+FoundPins::~FoundPins() = default;
+
+// The pins of the Profile and its folders, in the sidebar's order. `windows` are its normal windows, the most recently used first.
+void ReadPinsAndFolders(Profile* profile, const std::vector<BrowserWindowInterface*>& windows, control::BrowsingFacts* facts) {
+  const PrefService* const prefs = profile->GetPrefs();
+  const base::DictValue& registry = prefs->GetDict(kWorkspaceRegistryPref);
+  // What a change a moment ago left to be done.
+  FlushPinSync();
+  const std::vector<RetainedPin> kept = RetainedProfilePins(profile).value_or(std::vector<RetainedPin>());
+  std::map<std::string, std::string> kept_titles;
+  for (const RetainedPin& pin : kept) kept_titles.emplace(pin.identity, pin.title);
+
+  // The window with the most pins says their order.
+  BrowserWindowInterface* reference = nullptr;
+  int most = -1;
+  for (BrowserWindowInterface* window : windows) {
+    TabStripModel* const strip = window->GetTabStripModel();
+    const int pinned = strip->IndexOfFirstNonPinnedTab();
+    if (pinned > most) {
+      most = pinned;
+      reference = window;
+    }
+  }
+  std::vector<BrowserWindowInterface*> ordered_windows = windows;
+  std::ranges::stable_partition(ordered_windows, [reference](BrowserWindowInterface* window) { return window == reference; });
+
+  FoundPins found;
+  std::set<std::string> live;
+  for (BrowserWindowInterface* window : ordered_windows) {
+    for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+      content::WebContents* const contents = tab->GetContents();
+      const std::string identity = TabArchiveIdentity(contents);
+      live.insert(identity);
+      if (!tab->IsPinned() || !IsListedTab(tab)) continue;
+      control::PinFacts pin;
+      pin.id = identity;
+      pin.favorite = IsFavorite(contents);
+      if (!pin.favorite) {
+        pin.space = SpaceForTab(window, tab);
+        pin.folder = TabFolder(contents);
+      }
+      pin.split = SplitOf(tab);
+      const GURL saved = SavedURL(contents);
+      pin.url = DisplaySpec(saved.is_valid() ? saved : contents->GetVisibleURL());
+      // A pin that has gone elsewhere shows another page's title: its own is the one the Profile keeps.
+      if (saved.is_valid() && !IsStashed(contents) && contents->GetLastCommittedURL() != saved) {
+        const auto title = kept_titles.find(identity);
+        if (title != kept_titles.end()) pin.title = title->second;
+      } else {
+        pin.title = base::UTF16ToUTF8(contents->GetTitle());
+      }
+      pin.name = base::UTF16ToUTF8(PinName(contents));
+      pin.loaded = IsLoadedTab(tab);
+      found.Add(std::move(pin));
+    }
+  }
+  // A pin the Profile keeps that no window holds.
+  for (const RetainedPin& retained : kept) {
+    control::PinFacts pin;
+    pin.id = retained.identity;
+    pin.favorite = retained.favorite;
+    if (!pin.favorite) {
+      pin.space = ResolveSpaceID(registry, retained.space);
+      pin.folder = retained.folder;
+    }
+    pin.split = retained.split;
+    pin.url = DisplaySpec(GURL(retained.url));
+    pin.title = retained.title;
+    pin.name = base::UTF16ToUTF8(retained.name);
+    found.Add(std::move(pin));
+  }
+  // A pin an import brought that no window has made yet (space_menu.cc, AllPendingPins).
+  const base::DictValue& library = prefs->GetDict(kImportedLibraryPref);
+  if (!library.empty() && IsValidImportedLibrary(library)) {
+    auto organization = BuildImportedOrganization(library);
+    const SidebarFolderIndex index = IndexSidebarFolders(prefs->GetDict(kSidebarFoldersPref));
+    std::erase_if(organization.tab_folder, [&index](const auto& entry) { return !index.contains(entry.second); });
+    for (const ImportedPin& imported : PendingImportedPins(library, organization.tab_folder, live)) {
+      control::PinFacts pin;
+      pin.id = imported.id;
+      pin.favorite = imported.favorite;
+      if (!pin.favorite) {
+        pin.space = imported.space_id;
+        pin.folder = imported.folder_id;
+      }
+      pin.url = DisplaySpec(GURL(imported.url));
+      pin.title = imported.title;
+      pin.name = imported.custom_name;
+      found.Add(std::move(pin));
+    }
+  }
+
+  for (const control::SpaceFacts& space : facts->spaces) {
+    for (const SpaceOutlineRow& row : SpaceOutline(profile, reference, space.id)) {
+      if (row.kind == SpaceOutlineRow::Kind::kFolder) {
+        facts->folders.push_back({row.id, base::UTF16ToUTF8(row.title), space.id, row.list});
+      } else {
+        found.Place(row.id);
+      }
+    }
+  }
+  // What the sidebar's pinned rows leave out: the Favorites, sleeping pins and what no window holds.
+  for (const control::PinFacts& pin : found.all) found.Place(pin.id);
+  facts->pins = std::move(found.ordered);
+}
+
+control::BrowsingFacts BrowsingOf(const std::string& profile_dir) {
+  control::BrowsingFacts facts;
+  ProfileManager* const manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager) return facts;
+  Profile* profile = nullptr;
+  for (Profile* loaded : manager->GetLoadedProfiles()) {
+    if (loaded->IsRegularProfile() && DirOf(loaded) == profile_dir) profile = loaded;
+  }
+  if (!profile) return facts;
+  std::vector<BrowserWindowInterface*> windows;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&windows, profile](BrowserWindowInterface* browser) {
+    if (browser->GetProfile() == profile && IsOpenNormalWindow(browser)) windows.push_back(browser);
+    return true;
+  });
+  facts.spaces = SpacesOf(profile->GetPrefs()->GetDict(kWorkspaceRegistryPref));
+  for (BrowserWindowInterface* window : windows) facts.windows.push_back(WindowTabsOf(window));
+  ReadPinsAndFolders(profile, windows, &facts);
+  return facts;
 }
 
 class BrowserControlHost : public ControlHost {
@@ -147,6 +390,8 @@ class BrowserControlHost : public ControlHost {
     }
     return control::RunOutcome::kNotRunnable;
   }
+
+  control::BrowsingFacts Browsing(const std::string& profile_dir) override { return BrowsingOf(profile_dir); }
 
  private:
   static BrowserWindowInterface* FindWindow(const std::string& number) {
