@@ -22,7 +22,7 @@ id = "jira-personal"
 | --- | --- |
 | `site` | A website. It matches that site and its subdomains: `"github.com"` matches `gist.github.com`. A whole address is fine; Crescent keeps the site. |
 | `contains` | Some text. It matches a link that has it anywhere in its site, path or query. |
-| `space` | The Space's name, as the sidebar shows it. Capitals of Latin, Greek and Cyrillic letters and spaces at the ends do not matter. |
+| `space` | The Space's name, as the sidebar shows it. Capitals and spaces at the ends do not matter. |
 | `profile` | Optional. Only this Profile uses the rule (its name as Settings > Profiles shows it). Without it every Profile does. |
 | `id` | Optional. A name for the rule that syncing will use later: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 48 bytes (`"github-work"`). A rule without one works the same and is never synced. Never invent or add ids to the person's file unless they ask; a wrong id, or one an earlier rule already has, ignores the rule (`route 4: id "work" is already used by route 2`). |
 

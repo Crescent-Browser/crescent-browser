@@ -35,7 +35,8 @@
 #                  at most 16.
 #
 # Order: rules are read by `order` (a whole number, 0 if you leave it out, lower first), then by their place in the file. A rule that matches adds its tags at
-# once, so a later rule can use `tagged`. For every other action the first matching rule that sets it wins.
+# once, so a later rule can use `tagged`. For every other action the first matching rule that sets it wins. A `space` the
+# Profile does not have is passed over.
 #
 # local/rules.toml holds rules for this computer only: a rule there replaces the one here with the same id, and its other rules come after. At most 200 rules
 # are used.

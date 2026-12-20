@@ -3,6 +3,10 @@
 #include "native/core/config/rules_map.h"
 
 #include <algorithm>
+#include <limits>
+#include <map>
+#include <set>
+#include <utility>
 #include <utility>
 
 #include "native/core/config/commands_map.h"  // ShownText, TrimTitleText
@@ -20,9 +24,11 @@ std::string Quoted(std::string_view text) { return "\"" + ShownText(text) + "\""
 // One problem, before any cap. `id` is the key of the [rule.<id>] table it is about (empty: the file). `among` is a problem that depends on the other rules,
 // which only the effective list can tell (CombineRuleFiles).
 struct Problem {
-  std::string id;
-  bool among = false;
+  std::string id;      // the rule it is about
+  bool among = false;  // it depends on the other rules
   std::string text;
+  bool file = false;   // about the file's shape, not about one rule
+  bool limit = false;  // rules are left out for the limit of rules
 };
 
 std::string AsciiLower(std::string_view text) {
@@ -225,8 +231,46 @@ bool SamePin(const PinTarget& a, const PinTarget& b) {
                                                   [](const std::string& x, const std::string& y) { return SameName(x, y); });
 }
 
-bool Adds(const Rule& rule, const std::string& tag) {
-  return std::any_of(rule.tags.begin(), rule.tags.end(), [&](const TagChange& change) { return change.add && change.name == tag; });
+// What the rule does to `tag`: true it adds it, false it removes it, none it leaves it. Its last word counts.
+std::optional<bool> TagAfter(const Rule& rule, const std::string& tag) {
+  std::optional<bool> out;
+  for (const TagChange& change : rule.tags) {
+    if (change.name == tag) out = change.add;
+  }
+  return out;
+}
+
+// Whether every page `narrow` matches, `wide` matches too, as far as what they write tells. A `wide` with `tagged` is never taken to.
+bool Covers(const Rule& wide, const Rule& narrow) {
+  if (!wide.tagged.empty()) return false;
+  const bool sites = wide.sites.empty() || (!narrow.sites.empty() && std::all_of(narrow.sites.begin(), narrow.sites.end(), [&](const std::string& host) {
+    return std::any_of(wide.sites.begin(), wide.sites.end(), [&](const std::string& site) { return SiteMatches(site, host); });
+  }));
+  return sites && (wide.contains.empty() || narrow.contains.find(wide.contains) != std::string::npos) &&
+         (wide.title.empty() || narrow.title.find(wide.title) != std::string::npos) && (wide.profile.empty() || SameName(wide.profile, narrow.profile));
+}
+
+// Whether no page matches both, because of their Profiles or their sites.
+bool Apart(const Rule& a, const Rule& b) {
+  if (!a.profile.empty() && !b.profile.empty() && !SameName(a.profile, b.profile)) return true;
+  if (a.sites.empty() || b.sites.empty()) return false;
+  return std::none_of(a.sites.begin(), a.sites.end(), [&](const std::string& x) {
+    return std::any_of(b.sites.begin(), b.sites.end(), [&](const std::string& y) { return SiteMatches(x, y) || SiteMatches(y, x); });
+  });
+}
+
+// Whether `rules[between]` can give `tag` to a page that `rules[earlier]` would match but for the tag: then a later rule with the earlier one's conditions matches
+// pages the earlier one does not. It cannot when it needs the tag itself, when no page matches both, or when an earlier rule has given the tag to all its pages.
+bool CanTagAnew(const std::vector<Rule>& rules, size_t earlier, size_t between, const std::string& tag) {
+  const Rule& rule = rules[between];
+  if (TagAfter(rule, tag) != std::optional<bool>(true) || rule.tagged == tag || Apart(rules[earlier], rule)) return false;
+  for (size_t first = 0; first < earlier; ++first) {
+    if (TagAfter(rules[first], tag) != std::optional<bool>(true) || !Covers(rules[first], rule)) continue;
+    bool removed = false;
+    for (size_t k = first + 1; k < earlier; ++k) removed = removed || TagAfter(rules[k], tag) == std::optional<bool>(false);
+    if (!removed) return false;
+  }
+  return true;
 }
 
 // Says which actions of the rules, in the order they are evaluated, an earlier rule with the same conditions always decides differently. `tags` are not first-wins.
@@ -238,9 +282,9 @@ void FindConflicts(const std::vector<Rule>& rules, std::vector<Problem>* problem
       for (size_t earlier = 0; earlier < later; ++earlier) {
         const Rule& a = rules[earlier];
         if (!sets(a) || !SameConditions(a, b)) continue;
-        // A rule between the two that adds the tag lets the later one match a page the earlier one did not.
+        // A rule between the two that adds the tag can let the later one match a page the earlier one did not.
         bool tagged_between = false;
-        for (size_t k = earlier + 1; k < later && !b.tagged.empty(); ++k) tagged_between = tagged_between || Adds(rules[k], b.tagged);
+        for (size_t k = earlier + 1; k < later && !b.tagged.empty(); ++k) tagged_between = tagged_between || CanTagAnew(rules, earlier, k, b.tagged);
         if (tagged_between) continue;
         if (!same(a, b)) {
           problems->push_back({b.id, true, "rule " + b.id + " never sets " + action + ": rule " + a.id + " matches the same pages first"});
@@ -264,7 +308,7 @@ struct Read {
 
 Read ReadRules(const Value& merged, const PatternNormalizer& normalizer) {
   Read out;
-  const auto file_problem = [&](std::string text) { out.problems.push_back({std::string(), false, std::move(text)}); };
+  const auto file_problem = [&](std::string text) { out.problems.push_back({std::string(), false, std::move(text), true}); };
   if (!merged.IsTable()) return out;
   for (size_t i = 0; i < merged.size(); ++i) {
     if (merged.key(i) != kRuleTable) file_problem("unknown key " + Quoted(merged.key(i)) + "; rules.toml has [rule.<id>] tables only");
@@ -305,7 +349,8 @@ Read ReadRules(const Value& merged, const PatternNormalizer& normalizer) {
     if (out.rules.size() >= kMaxRules) {
       out.problems.push_back({id, true,
                               "only the first " + std::to_string(kMaxRules) + " rules are used; the other " + std::to_string(tables->size() - i) +
-                                  " are ignored"});
+                                  " are ignored",
+                              false, true});
       break;
     }
     if ((!rule.title.empty() || !rule.tagged.empty()) && rule.space && !rule.pin_to && !rule.peek && !rule.archive_hours && !rule.keep_loaded &&
@@ -428,15 +473,24 @@ CombinedRules CombineRuleFiles(const Value& shared, const Value& local, const Pa
   const Value* local_tables = local.IsTable() ? local.Find(kRuleTable) : nullptr;
   std::vector<Problem> shared_problems;
   std::vector<Problem> local_problems;
+  std::set<std::string> shared_said;
+  std::set<std::string> local_said;
   for (Problem& problem : ReadRules(shared, normalizer).problems) {
-    if (!problem.among) shared_problems.push_back(std::move(problem));
+    if (problem.among) continue;
+    shared_said.insert(problem.text);
+    shared_problems.push_back(std::move(problem));
   }
   for (Problem& problem : ReadRules(local, normalizer).problems) {
-    if (!problem.among) local_problems.push_back(std::move(problem));
+    if (problem.among) continue;
+    local_said.insert(problem.text);
+    local_problems.push_back(std::move(problem));
   }
+  // What the two together say of a rule goes to the file that holds it, once. A file read alone stops at its own 200th rule, so a rule's own problem can be one
+  // only the two together reach.
   for (const Problem& problem : effective.problems) {
-    if (!problem.among) continue;
+    if (problem.file) continue;
     const bool in_local = local_tables && local_tables->IsTable() && local_tables->Find(problem.id);
+    if (!(in_local ? local_said : shared_said).insert(problem.text).second) continue;
     (in_local ? local_problems : shared_problems).push_back(problem);
   }
   CombinedRules combined;
@@ -459,7 +513,11 @@ RuleOutcome EvaluateRules(const RulesResolved& rules, const RuleSubject& subject
     if (!rule.tagged.empty() && !out.tags.contains(rule.tagged)) continue;
     if (!rule.profile.empty() && !SameName(rule.profile, subject.profile)) continue;
 
-    if (rule.space && !out.space) out.space = {*rule.space, rule.id};
+    // As links.toml does: a Space the Profile does not have is passed over, and a later rule can name another. The name is literal: "." is a name here.
+    if (rule.space && !out.space &&
+        std::any_of(subject.spaces.begin(), subject.spaces.end(), [&](const std::string& name) { return SameName(*rule.space, name); })) {
+      out.space = {*rule.space, rule.id};
+    }
     if (rule.pin_to && !out.pin_to) out.pin_to = {*rule.pin_to, rule.id};
     if (rule.peek && !out.peek) out.peek = {*rule.peek, rule.id};
     if (rule.keep_loaded && !out.keep_loaded) out.keep_loaded = {*rule.keep_loaded, rule.id};
@@ -520,20 +578,83 @@ PinPlace FindPinPlace(const PinTarget& target, std::string_view current_space_id
   return out;
 }
 
-std::string LinksAsRules(const LinksResolved& links) {
-  std::string out;
-  const auto line = [&](const char* key, const std::string& text) {
+LinksConversion LinksAsRules(const LinksResolved& links, std::string_view rules_toml, std::string_view local_rules_toml, const PatternNormalizer& normalizer) {
+  LinksConversion out;
+  const auto refuse = [&](std::string why) {
+    out.problem = std::move(why);
+    return out;
+  };
+  // A route that links.toml reports is not among `routes`: it would be lost without a word.
+  if (!links.warnings.empty()) return refuse("links.toml has a problem to fix first: " + links.warnings.front());
+  const ParseResult shared = Parse(rules_toml);
+  if (!shared.ok) return refuse("rules.toml can't be read: line " + std::to_string(shared.error.line) + ": " + shared.error.message);
+  const ParseResult local = Parse(local_rules_toml);
+  if (!local.ok) return refuse("local/rules.toml can't be read: line " + std::to_string(local.error.line) + ": " + local.error.message);
+
+  // Every route is a rule by the id link-<n>, so none may be taken. The new rules come after every rule that routes a link today, on this computer or another:
+  // their `order` is above that of every table with a `space`, whether or not it reads cleanly here.
+  int64_t highest = 0;
+  for (const auto& [file, value] : {std::pair<const char*, const Value*>{"rules.toml", &shared.value}, {"local/rules.toml", &local.value}}) {
+    const Value* tables = value->Find(kRuleTable);
+    if (!tables) continue;
+    if (!tables->IsTable()) return refuse(std::string(file) + ": rule must be a table of rules, such as [rule.work]");
+    for (const FileRoute& route : links.routes) {
+      const std::string id = "link-" + std::to_string(route.number);
+      if (tables->Find(id)) return refuse(std::string(file) + " already has rule." + id);
+    }
+    for (size_t i = 0; i < tables->size(); ++i) {
+      const Value& table = tables->item(i);
+      if (!table.IsTable() || !table.Find("space")) continue;
+      const Value* order = table.Find("order");
+      if (order && order->IsInteger()) highest = std::max(highest, order->integer_value());
+    }
+  }
+  if (links.routes.empty()) {
+    out.ok = true;
+    out.rules_toml = std::string(rules_toml);
+    return out;
+  }
+  if (highest == std::numeric_limits<int64_t>::max()) return refuse("a rule with space has the largest order there is; give it a smaller one");
+
+  std::string text(rules_toml);
+  if (!text.empty() && text.back() != '\n') text += "\n";
+  const auto line = [&](const char* key, const std::string& value) {
     std::string quoted;
     // Text that was read from a TOML file is always valid UTF-8, which is all Serialize refuses a string for.
-    if (Serialize(Value::MakeString(text), &quoted)) out += std::string(key) + " = " + quoted + "\n";
+    if (Serialize(Value::MakeString(value), &quoted)) text += std::string(key) + " = " + quoted + "\n";
   };
   for (const FileRoute& route : links.routes) {
-    if (!out.empty()) out += "\n";
-    out += "[rule.link-" + std::to_string(route.number) + "]\n";
+    if (!text.empty()) text += "\n";
+    text += "[rule.link-" + std::to_string(route.number) + "]\n";
     line(route.match == LinkMatch::kSite ? "site" : "contains", route.pattern);
     line("space", route.space);
     if (!route.profile.empty()) line("profile", route.profile);
+    text += "order = " + std::to_string(highest + 1) + "\n";
   }
+
+  // Read back what would be written, the file alone (as another computer reads it) and with local/: no rule is left out for the limit, and every route is there
+  // and says the same. Nothing else can change what is in use: the ids are new, and the new rules add no tag.
+  const ParseResult written = Parse(text);
+  if (!written.ok) return refuse("rules.toml cannot take the new rules: " + written.error.message);
+  const Value none;
+  for (const Value* other : {&none, &local.value}) {
+    const Read after = ReadRules(OverlayEntries(written.value, *other, kRuleTable).merged, normalizer);
+    std::map<std::string_view, const Rule*> used;
+    for (const Rule& rule : after.rules) used.emplace(rule.id, &rule);
+    const bool full = std::any_of(after.problems.begin(), after.problems.end(), [](const Problem& p) { return p.among && p.limit; });
+    if (full) return refuse("rules.toml would hold more than " + std::to_string(kMaxRules) + " rules");
+    for (const FileRoute& route : links.routes) {
+      const auto found = used.find("link-" + std::to_string(route.number));
+      const Rule* rule = found == used.end() ? nullptr : found->second;
+      const std::string& pattern = route.match == LinkMatch::kSite ? (rule && rule->sites.size() == 1 ? rule->sites.front() : std::string())
+                                                                   : (rule ? rule->contains : std::string());
+      if (!rule || pattern != route.pattern || rule->space != std::optional<std::string>(route.space) || rule->profile != route.profile) {
+        return refuse("links.toml route " + std::to_string(route.number) + " cannot be written as a rule that says the same");
+      }
+    }
+  }
+  out.ok = true;
+  out.rules_toml = std::move(text);
   return out;
 }
 

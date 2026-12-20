@@ -27,7 +27,7 @@ A rule matches when every condition it writes holds. It needs at least one.
 | --- | --- |
 | `site` | A website, or a list of up to 10. The site and its subdomains. |
 | `contains` | Text in the address's site, path or query. The ASCII capitals do not matter. At most 200 bytes. |
-| `title` | Text in the tab's title, whatever its capitals. At most 200 bytes. |
+| `title` | Text in the tab's title. Capitals do not matter; accents do. At most 200 bytes. |
 | `tagged` | A tag that an earlier rule added. |
 | `profile` | Only this Profile, by name. |
 
@@ -46,7 +46,7 @@ A rule needs at least one.
 
 ## Order
 
-Rules are read by `order` (a whole number, default 0, lower first), then by place in the file. A rule that matches adds its tags at once. For every other action the first matching rule that sets it wins, so write the more specific rule first.
+Rules are read by `order` (a whole number, default 0, lower first), then by place in the file. A rule that matches adds its tags at once. For every other action the first matching rule that sets it wins, so write the more specific rule first. A `space` the Profile does not have is passed over.
 
 `local/rules.toml` holds rules for this computer only: a rule there replaces the shared rule with the same id, and its rules come after.
 

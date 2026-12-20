@@ -298,7 +298,18 @@ void Names() {
   CheckEq(FoldName("\xC4\x80\xC5\xB8"), "\xC4\x81\xC3\xBF", "Latin Extended-A folds");
   CheckEq(FoldName("\xCE\x91\xCE\x99\xCE\xA3"), "\xCE\xB1\xCE\xB9\xCF\x83", "Greek folds");
   CheckEq(FoldName("\xD0\x94\xD0\x9E\xD0\x9C"), "\xD0\xB4\xD0\xBE\xD0\xBC", "Cyrillic folds");
-  CheckEq(FoldName("\xE6\x97\xA5\xE6\x9C\xAC"), "\xE6\x97\xA5\xE6\x9C\xAC", "other scripts are kept as written");
+  CheckEq(FoldName("\xE6\x97\xA5\xE6\x9C\xAC"), "\xE6\x97\xA5\xE6\x9C\xAC", "a script without capitals is kept as written");
+  // Unicode simple case folding (case_fold.h), in every script.
+  CheckEq(FoldName("\xCE\x86\xCE\x8F"), "\xCE\xAC\xCF\x8E", "accented Greek capitals");
+  CheckEq(FoldName("\xCF\x82\xCE\xA3"), "\xCF\x83\xCF\x83", "the final sigma");
+  CheckEq(FoldName("\xD4\xB1\xE1\xB2\x90\xE1\xB8\x80"), "\xD5\xA1\xE1\x83\x90\xE1\xB8\x81", "Armenian, Georgian, Latin Extended Additional");
+  CheckEq(FoldName("\xF0\x90\x90\x80"), "\xF0\x90\x90\xA8", "past the first 65536");
+  CheckEq(FoldName("\xE2\x84\xAA\xE1\xBA\x9E"), "k\xC3\x9F", "the Kelvin sign is k, and the capital sharp s folds to one letter");
+  CheckEq(FoldName("\xC3\x9F\xC4\xB0\xC4\xB1\xC3\x97"), "\xC3\x9F\xC4\xB0\xC4\xB1\xC3\x97", "sharp s, dotted and dotless i and a sign stay");
+  // In a run that folds every other code point, the ones between stay; the first and the last of a run fold.
+  CheckEq(FoldName("\xC4\x80\xC4\x81\xC4\xAE\xC4\xAF"), "\xC4\x81\xC4\x81\xC4\xAF\xC4\xAF", "pairs");
+  CheckEq(FoldName("\xC3\x80\xC3\x96\xC3\x98\xC3\x9E\xC2\xB5"), "\xC3\xA0\xC3\xB6\xC3\xB8\xC3\xBE\xCE\xBC", "the ends of runs, and the micro sign");
+  Check(SameName("\xCE\x86\xCE\x9B\xCE\xA6\xCE\x91", "\xCE\xAC\xCE\xBB\xCF\x86\xCE\xB1"), "a name with an accent, without case");
   CheckEq(FoldName("a\xFF" "b"), "a\xFF" "b", "bytes that are not UTF-8 are kept");
   CheckEq(FoldName("   "), "", "nothing left is no name");
   Check(SameName("Work", " WORK "), "case and edges");

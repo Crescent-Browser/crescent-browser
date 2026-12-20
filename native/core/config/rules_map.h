@@ -25,7 +25,7 @@
 //   tag            a list of "+name" and "-name"; a name is [a-z0-9][a-z0-9_-]{0,31}
 //
 // Evaluation: the rules are walked once, in order. A rule that matches adds and removes its tags at once, so a later rule can use `tagged`. For every other
-// action the first matching rule that sets it wins.
+// action the first matching rule that sets it wins; for `space`, the first whose Space the Profile has, as links.toml does.
 //
 // A rule that is wrong in any way (a key that does not exist, a value of the wrong type or out of its range, no condition, no action) is ignored on its own,
 // with one warning ("rule figma: ..."; the status line and Settings put "rules.toml: " in front); every other rule still applies. Two rules with the same
@@ -141,12 +141,15 @@ CombinedRules CombineRuleFiles(const Value& shared, const Value& local, const Pa
 
 // The page a rule is asked about.
 struct RuleSubject {
-  // The address's host, as Chromium writes it, and the text links.toml's `contains` searches: host + path + query, percent-escapes decoded, without the scheme,
-  // a login or the fragment. Both empty for a page that is not http or https: `site` and `contains` then match nothing, as links.toml's rules do.
+  // The address's host exactly as GURL::host() gives it (not RouteHost: SiteMatches drops the one trailing dot itself), and the text links.toml's `contains`
+  // searches (RouteSearchText): host + path + query, percent-escapes decoded, without the scheme, a login or the fragment. Both empty for a page that is not http
+  // or https: `site` and `contains` then match nothing, as links.toml's rules do.
   std::string host;
   std::string address;
   std::string title;    // the tab's title; empty when it is not known yet (a link that is arriving)
   std::string profile;  // the Profile's name as Profiles shows it
+  // The names of the Profile's Spaces. A rule's `space` that names none of them is passed over; with none given, no rule sets `space`.
+  std::vector<std::string> spaces;
 };
 
 // A value, and the id of the rule that set it.
@@ -193,13 +196,23 @@ struct PinPlace {
 
 // Where `target` is in the Profile whose Spaces are `spaces`, in the sidebar's order. `current_space_id` is the Space the tab is in, for ".". Names match as
 // SameName says. Where two have the name, the first is used, with a note. Nothing that is missing is made: the target is then not found, and the rule's action
-// is skipped. A Space alone (no folder) is also how a rule's `space` is looked up.
+// is skipped. A rule's `space` is not looked up here: "." is a name there, not the tab's own Space.
 PinPlace FindPinPlace(const PinTarget& target, std::string_view current_space_id, const std::vector<NamedSpace>& spaces);
 
 // ---- links.toml ----
 
-// The rules that say what `links`'s routes say: one [rule.link-<n>] for each route that read cleanly, n being the route's number in links.toml, in the routes'
-// order. The text is TOML, for the end of rules.toml.
-std::string LinksAsRules(const LinksResolved& links);
+struct LinksConversion {
+  bool ok = false;
+  std::string rules_toml;  // when ok: what rules.toml is to hold, the old text with the new rules after it
+  std::string problem;     // when !ok: why nothing is converted; links.toml stays as it is
+};
+
+// rules.toml with what `links`'s routes say added to it: one [rule.link-<n>] for each route, n being the route's number in links.toml, in the routes' order.
+// `rules_toml` and `local_rules_toml` are the two files' texts (empty when there is none). The new rules share one `order`, above that of every rule with a
+// `space`, so a link goes where it went: to the rules first, then to the routes in their order. It converts everything or nothing: a route links.toml reports,
+// a taken id, the limit of rules or anything else that would change what is in use refuses, with `problem` saying why. Only a caller that has written
+// `rules_toml` may tell the person links.toml can go.
+LinksConversion LinksAsRules(const LinksResolved& links, std::string_view rules_toml, std::string_view local_rules_toml,
+                             const PatternNormalizer& normalizer = PatternNormalizer());
 
 }  // namespace crescent::config

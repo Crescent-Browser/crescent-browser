@@ -120,6 +120,8 @@ add_executable(crescent_config_overlay_test ${CMAKE_CURRENT_SOURCE_DIR}/test/ove
 target_link_libraries(crescent_config_overlay_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_overlay_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_overlay COMMAND crescent_config_overlay_test)
+# Its large case is what a scan per entry would take minutes over.
+set_tests_properties(crescent_config_overlay PROPERTIES TIMEOUT 60)
 
 # Safe mode (v0.2 step 3, PR 3.10): the decision, the early-exit count, the dialog text, and the marker file.
 add_executable(crescent_config_safe_mode_test ${CMAKE_CURRENT_SOURCE_DIR}/test/safe_mode_test.cc)

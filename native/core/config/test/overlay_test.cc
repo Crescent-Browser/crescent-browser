@@ -103,6 +103,46 @@ void Rules() {
   CheckEq(bad.problem, "rule must be a table", "the local error names the table");
 }
 
+// Tens of thousands of ids in both files. Ids are looked up in an index: a scan of the local ids for every shared one would not end within the test's time limit.
+void Large() {
+  constexpr int kEach = 200000;
+  Value shared_table = Value::MakeTable(), local_table = Value::MakeTable();
+  Value shared_list = Value::MakeArray(), local_list = Value::MakeArray();
+  for (int i = 0; i < kEach; ++i) {
+    const std::string number = std::to_string(1000000 + i);
+    shared_table.Set("s" + number, Value::MakeTable());
+    local_table.Set("l" + number, Value::MakeTable());
+    Value shared_entry = Value::MakeTable(), local_entry = Value::MakeTable();
+    shared_entry.Set("id", Value::MakeString("s" + number));
+    local_entry.Set("id", Value::MakeString("l" + number));
+    shared_list.Append(std::move(shared_entry));
+    local_list.Append(std::move(local_entry));
+  }
+  // The last shared entry is replaced, so the order is checked too.
+  local_table.Set("s1000000", Value::MakeTable());
+  Value replacing = Value::MakeTable();
+  replacing.Set("id", Value::MakeString("s1000000"));
+  local_list.Append(std::move(replacing));
+
+  Value shared = Value::MakeTable(), local = Value::MakeTable();
+  shared.Set("rule", std::move(shared_table));
+  local.Set("rule", std::move(local_table));
+  const OverlayResult tables = OverlayEntries(shared, local, "rule");
+  const Value* rules = tables.merged.Find("rule");
+  Check(rules != nullptr && rules->size() == 2 * kEach && rules->key(0) == "s1000001" && rules->key(kEach - 1) == "l1000000" &&
+            rules->key(2 * kEach - 1) == "s1000000",
+        "two large tables, in order");
+
+  Value shared_commands = Value::MakeTable(), local_commands = Value::MakeTable();
+  shared_commands.Set("commands", std::move(shared_list));
+  local_commands.Set("commands", std::move(local_list));
+  const OverlayResult lists = OverlayEntries(shared_commands, local_commands, "commands");
+  const Value* commands = lists.merged.Find("commands");
+  Check(commands != nullptr && commands->size() == 2 * kEach && commands->item(0).GetString({"id"}) == std::optional<std::string>("s1000001") &&
+            commands->item(2 * kEach - 1).GetString({"id"}) == std::optional<std::string>("s1000000"),
+        "two large lists, in order");
+}
+
 void Menus() {
   const Value shared = Toml("[menu.tab.close]\ntitle = \"Close\"\n\n[menu.tab.archive]\ntitle = \"Old\"\nhidden = true\n\n[menu.work]\ntitle = \"Work\"\n\n[menu.work.standup]\ncommand = \"user.standup\"\n");
   const Value local = Toml("[menu.tab.archive]\ntitle = \"Done\"\n\n[menu.site.toggle]\nhidden = true\n");
@@ -196,6 +236,7 @@ void WhichFiles() {
 int main() {
   Commands();
   Rules();
+  Large();
   Menus();
   CommandOrigins();
   WhichFiles();

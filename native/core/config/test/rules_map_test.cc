@@ -75,6 +75,7 @@ RuleSubject Page(const std::string& host, const std::string& address, const std:
   subject.address = address.empty() ? host : address;
   subject.title = title;
   subject.profile = profile;
+  subject.spaces = {"Work", "Home", "My \"Own\" Space", "."};
   return subject;
 }
 
@@ -252,6 +253,32 @@ void FirstWins() {
   Check(!other.space && !other.pin_to && !other.peek && !other.archive_hours && !other.keep_loaded && other.tags.empty(), "another page: nothing");
 }
 
+// A Space the Profile does not have is passed over, as links.toml passes over such a route.
+void Spaces() {
+  g_section = "spaces";
+  const RulesResolved r = Resolve(
+      "[rule.gone]\nsite = \"a.com\"\nspace = \"Gone\"\ntag = [\"+seen\"]\npeek = true\n"
+      "[rule.there]\nsite = \"a.com\"\nspace = \"home\"\npeek = false\n"
+      "[rule.after]\ntagged = \"seen\"\nspace = \"Work\"\nkeep_loaded = true\n");
+  RuleSubject page = Page("a.com", "");
+  page.spaces = {"Work", " HOME "};
+  const RuleOutcome out = EvaluateRules(r, page);
+  Check(out.space && out.space->rule == "there" && out.space->value == "home", "the first rule whose Space the Profile has, compared as names are");
+  Check(By(out.peek) == "gone" && out.tags == std::set<std::string>{"seen"} && By(out.keep_loaded) == "after", "the rest of the rule passed over still applies");
+  page.spaces = {"Work"};
+  CheckEq(By(EvaluateRules(r, page).space), "after", "and a later one still");
+  page.spaces = {"Other"};
+  Check(!EvaluateRules(r, page).space && EvaluateRules(r, page).peek, "none there: no Space");
+  page.spaces.clear();
+  Check(!EvaluateRules(r, page).space, "no Spaces given");
+  // "." is a name here, not the tab's own Space.
+  const RulesResolved dot = Resolve("[rule.a]\nsite = \"a.com\"\nspace = \".\"\n");
+  page.spaces = {"Work"};
+  Check(!EvaluateRules(dot, page).space, "no Space is named .");
+  page.spaces = {"Work", "."};
+  CheckEq(By(EvaluateRules(dot, page).space), "a", "one is");
+}
+
 void Conditions() {
   g_section = "conditions";
   const RulesResolved site = Resolve("[rule.a]\nsite = [\"github.com\", \"example.org\"]\npeek = true\n");
@@ -270,6 +297,9 @@ void Conditions() {
   const RulesResolved title = Resolve("[rule.a]\ntitle = \"r\xC3\xA9sum\xC3\xA9 RFC\"\npeek = true\n");
   Check(matches(title, Page("a.com", "", "My R\xC3\x89SUM\xC3\x89 rfc draft")), "title, whatever the capitals");
   Check(!matches(title, Page("a.com", "", "resume rfc")), "an accent is a letter");
+  const RulesResolved greek = Resolve("[rule.a]\ntitle = \"\xCE\x86\xCE\xBB\xCF\x86\xCE\xB1\"\npeek = true\n");
+  Check(matches(greek, Page("a.com", "", "\xCE\xAC\xCE\xBB\xCF\x86\xCE\xB1")) && matches(greek, Page("a.com", "", "\xCE\x86\xCE\x9B\xCE\xA6\xCE\x91")),
+        "an accented Greek capital");
   Check(!matches(title, Page("a.com", "", "")), "no title yet");
 
   const RulesResolved profile = Resolve("[rule.a]\nprofile = \"Personal\"\npeek = true\n");
@@ -361,6 +391,35 @@ void Conflicts() {
   const std::string tagged_b = "[rule.b]\ntagged = \"g\"\npeek = false\n";
   CheckLines(warnings(tagged_a + tagger + tagged_b), {}, "a tag added between the two");
   CheckLines(warnings(tagger + tagged_a + tagged_b), {"rule b never sets peek: rule a matches the same pages first"}, "a tag added before both");
+  const std::vector<std::string> never = {"rule b never sets peek: rule a matches the same pages first"};
+  const auto between = [&](const std::string& first, const std::string& middle) { return warnings(first + tagged_a + middle + tagged_b); };
+  // A rule that needs the tag itself only gives it again.
+  CheckLines(between(tagger, "[rule.m]\ntagged = \"g\"\ntag = [\"+g\"]\n"), never, "a rule that needs the tag");
+  // So does one whose pages all had it already.
+  CheckLines(between(tagger, "[rule.m]\nsite = \"x.com\"\ntag = [\"+g\"]\n"), never, "the same pages again");
+  CheckLines(between(tagger, "[rule.m]\nsite = \"sub.x.com\"\ncontains = \"q\"\nprofile = \"Work\"\ntag = [\"+g\"]\n"), never, "fewer of the same pages");
+  CheckLines(between(tagger, "[rule.m]\nsite = \"y.com\"\ntag = [\"+g\"]\n"), {}, "other pages");
+  CheckLines(between(tagger, "[rule.m]\nsite = [\"x.com\", \"y.com\"]\ntag = [\"+g\"]\n"), {}, "more pages");
+  CheckLines(between(tagger, "[rule.m]\ncontains = \"q\"\ntag = [\"+g\"]\n"), {}, "pages of any site");
+  CheckLines(between("[rule.t]\ncontains = \"ab\"\ntag = [\"+g\"]\n", "[rule.m]\ncontains = \"xaby\"\ntag = [\"+g\"]\n"), never, "a longer text");
+  CheckLines(between("[rule.t]\ncontains = \"ab\"\ntag = [\"+g\"]\n", "[rule.m]\ncontains = \"a\"\ntag = [\"+g\"]\n"), {}, "a shorter text");
+  CheckLines(between("[rule.t]\ntitle = \"ab\"\ntag = [\"+g\"]\n", "[rule.m]\ntitle = \"a\"\ntag = [\"+g\"]\n"), {}, "a shorter title");
+  CheckLines(between("[rule.t]\nprofile = \"Work\"\ntag = [\"+g\"]\n", "[rule.m]\nprofile = \"Home\"\ntag = [\"+g\"]\n"), {}, "another Profile");
+  CheckLines(between("[rule.t]\ntagged = \"h\"\ntag = [\"+g\"]\n", "[rule.m]\ntagged = \"h\"\ntag = [\"+g\"]\n"), {},
+             "what a tagged rule has given is not known");
+  // Taken away before the earlier rule: it can be missing there.
+  CheckLines(between(tagger + "[rule.r]\nsite = \"x.com\"\ntag = [\"-g\"]\n", "[rule.m]\nsite = \"x.com\"\ntag = [\"+g\"]\n"), {}, "removed, then given again");
+  // A rule whose last word is to remove it gives nothing.
+  CheckLines(between(tagger, "[rule.m]\nsite = \"y.com\"\ntag = [\"+g\", \"-g\"]\n"), never, "given and taken away");
+  // Pages that no rule with these conditions meets.
+  const std::string on_x = "[rule.a]\nsite = \"x.com\"\ntagged = \"g\"\nprofile = \"Work\"\npeek = true\n";
+  const std::string on_x_again = "[rule.b]\nsite = \"x.com\"\ntagged = \"g\"\nprofile = \"Work\"\npeek = false\n";
+  CheckLines(warnings(on_x + "[rule.m]\nsite = \"y.com\"\ntag = [\"+g\"]\n" + on_x_again), never, "a tag for another site");
+  CheckLines(warnings(on_x + "[rule.m]\nprofile = \"Home\"\ntag = [\"+g\"]\n" + on_x_again), never, "a tag for another Profile");
+  CheckLines(warnings(on_x + "[rule.m]\nsite = \"a.x.com\"\ntag = [\"+g\"]\n" + on_x_again), {}, "a tag for some of the pages");
+  const std::string on_sub = "[rule.a]\nsite = \"a.x.com\"\ntagged = \"g\"\npeek = true\n";
+  const std::string on_sub_again = "[rule.b]\nsite = \"a.x.com\"\ntagged = \"g\"\npeek = false\n";
+  CheckLines(warnings(on_sub + "[rule.m]\nsite = \"x.com\"\ntag = [\"+g\"]\n" + on_sub_again), {}, "a tag for a wider site");
 }
 
 void TitleNotKnown() {
@@ -441,6 +500,28 @@ void Local() {
       CombineRuleFiles(ParseOrDie(""), ParseOrDie("[rule.a]\nsite = \"a.com\"\npeek = true\n[rule.b]\nsite = \"a.com\"\npeek = false\n"));
   CheckLines(inside.local.warnings, {"rule b never sets peek: rule a matches the same pages first"}, "once, in the local file");
   CheckLines(inside.shared.warnings, {}, "not in the shared one");
+
+  // A rule past the shared file's own limit is reached when the local file takes a rule away; what is wrong with it is still said, once.
+  std::string long_file;
+  for (int i = 0; i < 201; ++i) long_file += "[rule.r" + std::to_string(i) + "]\nsite = \"s" + std::to_string(i) + ".com\"\npeek = true\n";
+  const CombinedRules reached = CombineRuleFiles(ParseOrDie(long_file + "[rule.late]\nsite = \"z.com\"\n"), ParseOrDie("[rule.r0]\npeek = true\n"));
+  CheckLines(reached.shared.warnings, {"rule late: needs an action: space, pin_to, peek, archive_after, keep_loaded or tag"},
+             "the shared rule only the two together reach");
+  CheckLines(reached.local.warnings, {"rule r0: needs a condition: site, contains, title, tagged or profile"}, "the local one's own, once");
+
+  // A shared rule's own problem, with a local file beside it, is said once.
+  const CombinedRules mine = CombineRuleFiles(ParseOrDie("[rule.s]\nsite = \"a.com\"\n"), ParseOrDie("[rule.l]\nsite = \"b.com\"\npeek = true\n"));
+  CheckLines(mine.shared.warnings, {"rule s: needs an action: space, pin_to, peek, archive_after, keep_loaded or tag"}, "once");
+  // A conflict the local file would have alone, and does not have beside the shared one, is not said.
+  const CombinedRules freed = CombineRuleFiles(
+      ParseOrDie("[rule.m]\nsite = \"x.com\"\ntag = [\"+g\"]\norder = 2\n"),
+      ParseOrDie("[rule.a]\ntagged = \"g\"\npeek = true\norder = 1\n[rule.b]\ntagged = \"g\"\npeek = false\norder = 3\n"));
+  CheckLines(freed.local.warnings, {}, "the shared rule between them gives the tag");
+
+  // A problem of the shared file's shape stays the shared file's, whatever the local ids.
+  const CombinedRules shapes = CombineRuleFiles(ParseOrDie("[rlue]\n"), ParseOrDie("[rule.\"\"]\nsite = \"a.com\"\npeek = true\n"));
+  CheckLines(shapes.shared.warnings, {"unknown key \"rlue\"; rules.toml has [rule.<id>] tables only"}, "said by the shared file");
+  Check(shapes.local.warnings.size() == 1 && shapes.local.warnings[0].starts_with("rule "), "not by the local one, which has its own");
 
   // The limit is judged on both files together: the local file's rules are past it.
   std::string full;
@@ -556,8 +637,8 @@ void Matching() {
   Check(!SiteMatches("github.com", "notgithub.com") && !SiteMatches("github.com", "github.com.evil.test") && !SiteMatches("github.com", "com"), "not these");
   Check(!SiteMatches("", "a.com") && !SiteMatches("a.com", "") && !SiteMatches("com", ""), "nothing matches nothing");
   Check(!SiteMatches("www.com", "example.com"), "www.com is its own site");
-  Check(!SiteMatches("8.8", "8.8.8.8") && !SiteMatches("168.1.1", "192.168.1.1"), "an address is not a subdomain");
-  Check(SiteMatches("192.168.1.1", "192.168.1.1") && SiteMatches("[2001:db8::1]", "[2001:db8::1]") && !SiteMatches("[2001:db8::1]", "[2001:db8::2]"),
+  Check(!SiteMatches("8.8", "8.8.8.8") && !SiteMatches("0.2.1", "192.0.2.1"), "an address is not a subdomain");
+  Check(SiteMatches("192.0.2.1", "192.0.2.1") && SiteMatches("[2001:db8::1]", "[2001:db8::1]") && !SiteMatches("[2001:db8::1]", "[2001:db8::2]"),
         "an address matches itself");
   Check(!SiteMatches("0x1", "a.0x1") && !SiteMatches("1", "a.1"), "a name that ends in a number is an address");
   Check(SiteMatches("example.com", "1.example.com") && SiteMatches("a.0xg", "b.a.0xg") && SiteMatches("x1", "a.x1"), "a number elsewhere is not");
@@ -565,29 +646,104 @@ void Matching() {
         "contains");
   Check(ContainsMatches("caf\xC3\xA9", "example.com/caf\xC3\xA9"), "a decoded letter");
   Check(!ContainsMatches("", "example.com"), "no text matches nothing");
+  // The host is Chromium's own: one dot is dropped here and no more, as LinkRouteMatches drops one.
+  Check(SiteMatches("example.com", "example.com.") && SiteMatches("example.com", "www.example.com."), "one trailing dot");
+  Check(!SiteMatches("example.com", "example.com..") && !SiteMatches("example.com", "www.example.com.."), "two trailing dots");
+  const RulesResolved dotted = Resolve("[rule.a]\nsite = \"example.com\"\npeek = true\n");
+  Check(EvaluateRules(dotted, Page("example.com.", "")).peek && !EvaluateRules(dotted, Page("example.com..", "")).peek, "and through a rule");
+}
+
+LinksResolved Routes(const std::string& text) { return ResolveLinks(ParseOrDie(text)); }
+
+std::string Route(const std::string& site, const std::string& space) { return "[[route]]\nsite = \"" + site + "\"\nspace = \"" + space + "\"\n"; }
+
+// `count` rules with the ids <prefix>0, <prefix>1, ...
+std::string ManyRules(const std::string& prefix, int count) {
+  std::string out;
+  for (int i = 0; i < count; ++i) out += "[rule." + prefix + std::to_string(i) + "]\nsite = \"" + prefix + std::to_string(i) + ".com\"\npeek = true\n";
+  return out;
+}
+
+// Nothing is converted, and this is why.
+void Kept(const LinksResolved& links, const std::string& rules, const std::string& local, const std::string& why) {
+  const LinksConversion out = LinksAsRules(links, rules, local);
+  Check(!out.ok && out.rules_toml.empty(), "refused: " + why);
+  CheckEq(out.problem.substr(0, why.size()), why, "why");
 }
 
 void Links() {
   g_section = "links.toml as rules";
-  const LinksResolved links = ResolveLinks(ParseOrDie(
+  const LinksResolved links = Routes(
       "[[route]]\nsite = \"GitHub.com\"\nspace = \"Work\"\nid = \"gh\"\n"
-      "[[route]]\nspace = \"Home\"\n"  // ignored: the numbers keep the file's places
-      "[[route]]\ncontains = \"Jira\"\nspace = \"My \\\"Own\\\" Space\"\nprofile = \"Personal\"\n"));
-  const std::string text = LinksAsRules(links);
-  CheckEq(text,
-          "[rule.link-1]\nsite = \"github.com\"\nspace = \"Work\"\n\n"
-          "[rule.link-3]\ncontains = \"jira\"\nspace = \"My \\\"Own\\\" Space\"\nprofile = \"Personal\"\n",
-          "one rule for each route that read cleanly");
-  const RulesResolved rules = Resolve(text);
+      "[[route]]\ncontains = \"Jira\"\nspace = \"My \\\"Own\\\" Space\"\nprofile = \"Personal\"\n");
+  const LinksConversion empty = LinksAsRules(links, "", "");
+  Check(empty.ok && empty.problem.empty(), "into no rules.toml");
+  CheckEq(empty.rules_toml,
+          "[rule.link-1]\nsite = \"github.com\"\nspace = \"Work\"\norder = 1\n\n"
+          "[rule.link-2]\ncontains = \"jira\"\nspace = \"My \\\"Own\\\" Space\"\nprofile = \"Personal\"\norder = 1\n",
+          "one rule for each route");
+  const RulesResolved rules = Resolve(empty.rules_toml);
   CheckLines(rules.warnings, {}, "the text reads without a warning");
-  CheckEq(Ids(rules), "link-1 link-3 ", "in the routes' order");
+  CheckEq(Ids(rules), "link-1 link-2 ", "in the routes' order");
   CheckEq(EvaluateRules(rules, Page("gist.github.com", "")).space->value, "Work", "a site route");
   CheckEq(EvaluateRules(rules, Page("a.com", "a.com/JIRA/1")).space->value, "My \"Own\" Space", "a contains route");
   Check(!EvaluateRules(rules, Page("a.com", "a.com/JIRA/1", "", "Work")).space, "for one Profile");
-  CheckEq(LinksAsRules(LinksResolved()), "", "no routes, no text");
-  // Two routes for the same pages: the first still wins, and the check now says so.
-  const std::string twice = LinksAsRules(ResolveLinks(ParseOrDie("[[route]]\nsite = \"a.com\"\nspace = \"Work\"\n[[route]]\nsite = \"a.com\"\nspace = \"Home\"\n")));
-  CheckLines(Resolve(twice).warnings, {"rule link-2 never sets space: rule link-1 matches the same pages first"}, "a repeated route");
+
+  // A rule that routes a link today still does, whatever its order; the person's text is kept as it was.
+  const std::string mine = "# mine\n[rule.late]\nsite = \"github.com\"\nspace = \"Home\"\norder = 10\n[rule.quiet]\nsite = \"a.com\"\npeek = true\norder = 99";
+  const LinksConversion after = LinksAsRules(links, mine, "");
+  Check(after.ok && after.rules_toml.starts_with(mine + "\n\n[rule.link-1]\n"), "added after what is there");
+  Check(after.rules_toml.ends_with("order = 11\n"), "above every rule with a space, and only those");
+  CheckEq(By(EvaluateRules(Resolve(after.rules_toml), Page("github.com", "")).space), "late", "the rule still wins over the route");
+  // So does one of local/rules.toml, and one that does not read cleanly yet.
+  const std::string local = "[rule.here]\nsite = \"github.com\"\nspace = \"Home\"\norder = 20\n";
+  const LinksConversion with_local = LinksAsRules(links, mine, local);
+  Check(with_local.ok && with_local.rules_toml.ends_with("order = 21\n"), "above local/ too");
+  CheckEq(By(EvaluateRules(CombineRuleFiles(ParseOrDie(with_local.rules_toml), ParseOrDie(local)).resolved, Page("github.com", "")).space), "late",
+          "the rules in the same order as before");
+  Check(LinksAsRules(links, "[rule.broken]\nspace = \"Work\"\norder = 30\n", "").rules_toml.ends_with("order = 31\n"), "and above a rule to be mended");
+  Check(LinksAsRules(links, "[rule.first]\nsite = \"a.com\"\nspace = \"Work\"\norder = -5\n", "").rules_toml.ends_with("order = 1\n"),
+        "never before a rule written without an order");
+
+  // Two routes where only the second's Space is in the Profile: the second is used, as links.toml uses it.
+  const LinksConversion both = LinksAsRules(Routes(Route("a.com", "Gone") + Route("a.com", "Home")), "", "");
+  CheckEq(By(EvaluateRules(Resolve(both.rules_toml), Page("a.com", "")).space), "link-2", "the fallback stays");
+  CheckLines(Resolve(both.rules_toml).warnings, {"rule link-2 never sets space: rule link-1 matches the same pages first"}, "a repeated route is said");
+
+  const LinksConversion none = LinksAsRules(LinksResolved(), "# mine\n", "");
+  Check(none.ok && none.rules_toml == "# mine\n", "no routes, nothing added");
+
+  // All or nothing.
+  Kept(Routes("[[route]]\nspace = \"Home\"\n" + Route("a.com", "Work")), "", "", "links.toml has a problem to fix first: route 1: needs site or contains");
+  Kept(links, "[rule.a\n", "", "rules.toml can't be read: line 1: ");
+  Kept(links, "", "x =\n", "local/rules.toml can't be read: line 1: ");
+  Kept(links, "[rule.link-2]\nsite = \"a.com\"\npeek = true\n", "", "rules.toml already has rule.link-2");
+  Kept(links, "", "[rule.link-1]\n", "local/rules.toml already has rule.link-1");
+  Kept(links, "rule = 1\n", "", "rules.toml: rule must be a table of rules, such as [rule.work]");
+  Kept(links, "", "rule = []\n", "local/rules.toml: rule must be a table of rules, such as [rule.work]");
+  Kept(links, "rule = {}\n", "", "rules.toml cannot take the new rules: ");
+  Kept(links, "[rule.a]\nsite = \"a.com\"\nspace = \"Work\"\norder = 9223372036854775807\n", "", "a rule with space has the largest order there is; give it a smaller one");
+
+  // The limit of rules, of the file alone and with local/.
+  const std::string full = "rules.toml would hold more than 200 rules";
+  Check(LinksAsRules(links, ManyRules("r", 198), "").ok, "198 and two routes");
+  Kept(links, ManyRules("r", 199), "", full);
+  Kept(links, ManyRules("r", 200), "", full);
+  Kept(links, ManyRules("r", 201), "", full);
+  Kept(links, ManyRules("r", 100), ManyRules("l", 99), full);
+  // The file alone is over, though local/ takes enough of it away: another computer reads the file alone.
+  Kept(links, ManyRules("r", 199), "[rule.r0]\nsite = \"a.com\"\n[rule.r1]\nsite = \"a.com\"\n", full);
+
+  // A route that cannot read back as it is written refuses too.
+  LinksResolved odd = links;
+  odd.routes[1].space = "  padded  ";
+  Kept(odd, "", "", "links.toml route 2 cannot be written as a rule that says the same");
+  odd = links;
+  odd.routes[0].pattern = "GitHub.com";
+  Kept(odd, "", "", "links.toml route 1 cannot be written as a rule that says the same");
+  odd = links;
+  odd.routes[1].profile = " Personal";
+  Kept(odd, "", "", "links.toml route 2 cannot be written as a rule that says the same");
 }
 
 void Wiring() {
@@ -649,6 +805,7 @@ int main(int argc, char** argv) {
   Refusals();
   Order();
   FirstWins();
+  Spaces();
   Conditions();
   Tags();
   Conflicts();

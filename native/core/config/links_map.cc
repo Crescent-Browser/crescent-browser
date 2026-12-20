@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <utility>
 
+#include "native/core/config/case_fold.h"
 #include "native/core/config/entry_id.h"
 
 namespace crescent::config {
@@ -97,22 +98,6 @@ void Append(std::string* out, uint32_t code) {
     out->push_back(static_cast<char>(0x80 | ((code >> 6) & 0x3F)));
     out->push_back(static_cast<char>(0x80 | (code & 0x3F)));
   }
-}
-
-// The small letter of a capital, for the scripts FoldName covers; every other code point stays.
-uint32_t Fold(uint32_t c) {
-  if (c < 0x80) return (c >= 'A' && c <= 'Z') ? c + 32 : c;
-  if (c >= 0xC0 && c <= 0xDE) return c == 0xD7 ? c : c + 32;                                 // Latin-1
-  if (c >= 0x100 && c <= 0x137) return (c % 2 == 0 && c != 0x130) ? c + 1 : c;                // Latin Extended-A: pairs, the capital first
-  if (c >= 0x139 && c <= 0x148) return c % 2 == 1 ? c + 1 : c;                                // (these pairs have the capital on the odd one)
-  if (c >= 0x14A && c <= 0x177) return c % 2 == 0 ? c + 1 : c;
-  if (c == 0x178) return 0xFF;
-  if (c >= 0x179 && c <= 0x17E) return c % 2 == 1 ? c + 1 : c;
-  if (c >= 0x391 && c <= 0x3A9) return c == 0x3A2 ? c : c + 32;                               // Greek
-  if (c == 0x3C2) return 0x3C3;                                                               // final sigma
-  if (c >= 0x410 && c <= 0x42F) return c + 32;                                                // Cyrillic
-  if (c >= 0x400 && c <= 0x40F) return c + 80;
-  return c;
 }
 
 // A piece of what the person wrote, for a warning: control characters (C0, DEL, C1) and the bidirectional controls (U+202A to U+202E, U+2066 to U+2069, which could
@@ -222,7 +207,7 @@ std::string FoldName(std::string_view name) {
   while (pos < trimmed.size()) {
     const Decoded d = DecodeAt(trimmed, pos);
     if (d.valid) {
-      Append(&out, Fold(d.code));
+      Append(&out, SimpleCaseFold(d.code));
     } else {
       out.push_back(trimmed[pos]);
     }

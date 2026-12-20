@@ -7,7 +7,7 @@
 //   file = "settings.toml"        # one of kExampleFiles (reset.h)
 //   stock = ["<sha256>", ...]     # optional: the file is replaced with the current example when its bytes are one of these versions of the person's copy of an
 //                                 # example (UserExample in reset.h, not the shipped file's own bytes)
-//   [[rename]]                    # otherwise these edits, TOML files only, each a no-op when its key is absent
+//   [[rename]]                    # otherwise these edits, TOML files only (not rules.toml), each a no-op when its key is absent
 //   from = "appearance.mode"
 //   to = "appearance.colour_mode"
 //   [[remove]]

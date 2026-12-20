@@ -1177,6 +1177,8 @@ source_set("content_blocking_mirror") {
 portable_cpp("config_core") {
   kind = "source_set"
   sources = [
+    "native/core/config/case_fold.cc",
+    "native/core/config/case_fold.h",
     "native/core/config/command_registry.cc",
     "native/core/config/command_registry.h",
     "native/core/config/command_registry_table.h",

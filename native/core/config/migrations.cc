@@ -255,6 +255,10 @@ ParsedMigration ParseMigration(std::string_view id, std::string_view text) {
   if (!edits.empty() && FormatOfFile(out.migration.file) == FileFormat::kJsonc) {
     return fail(out.migration.file + " can only be replaced when it is a stock version; Crescent cannot edit it");
   }
+  // Every key of rules.toml is under a rule the person named: a migration has nothing of Crescent's there to edit.
+  if (!edits.empty() && out.migration.file == "rules.toml") {
+    return fail("rules.toml can only be replaced when it is a stock version; Crescent cannot edit its rules");
+  }
   for (const MigrationEdit& edit : edits) {
     if (out.migration.file == "links.toml" && (edit.key.front() == "route" || (!edit.new_key.empty() && edit.new_key.front() == "route"))) {
       return fail("Crescent cannot edit the [[route]] entries of links.toml");
