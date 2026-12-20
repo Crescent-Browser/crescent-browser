@@ -146,8 +146,8 @@ the authority chain and the notarization ticket.
 It needs copies of three keys in the `browser-release` environment's secrets: the Developer ID `.p12` and its password, the
 `crescent-notary` API key (`.p8`, key ID, issuer ID) and the update key `.pem`. **Adding them is the owner's decision**, made
 in the repository settings, never through an agent; until then they stay only on the release Mac as above, and a release
-stops at the macOS signing job. Give the environment required reviewers and limit it to `desktop-v*` tags (the first release was made under `browser-v*`; see docs/releases.md), so a signing job
-runs only when the owner approves it.
+stops at the macOS signing job. Limit the environment to `desktop-v*` tags (the first release was made under `browser-v*`; see docs/releases.md), so a signing job
+runs only from a release tag, which only a repository admin can make. It has no required reviewers since 2026-12-20 (docs/releases.md, "No approval click").
 
 On the runner the job makes a temporary keychain with a random password, imports the `.p12` into it, and refuses to sign
 unless that keychain holds exactly `Developer ID Application: Minyu Gao (RKS6P2346W)` (`tools/release/ci_build.py
