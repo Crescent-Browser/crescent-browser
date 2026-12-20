@@ -77,6 +77,15 @@ target_link_libraries(crescent_config_themes_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_themes_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_themes COMMAND crescent_config_themes_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/themes ${PROJECT_SOURCE_DIR}/chromium/crescent/themes.h ${PROJECT_SOURCE_DIR}/chromium/crescent/BUILD.gn ${PROJECT_SOURCE_DIR}/docs/manual/themes.md)
 
+# Theme templates (v0.2 step 6): placeholders, filters and mixes, the colours a look gives them, the hue table, which files are read, and hostile input. The
+# arguments are README.md, whose hue table is the source of kTemplateHues, and themes.h, whose colour mix a template's is held against.
+add_executable(crescent_config_theme_template_test ${CMAKE_CURRENT_SOURCE_DIR}/test/theme_template_test.cc)
+target_link_libraries(crescent_config_theme_template_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_theme_template_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_theme_template COMMAND crescent_config_theme_template_test ${CMAKE_CURRENT_SOURCE_DIR}/README.md ${PROJECT_SOURCE_DIR}/chromium/crescent/themes.h)
+# A scan that goes over a template more than once per brace would take minutes on its largest cases.
+set_tests_properties(crescent_config_theme_template PROPERTIES TIMEOUT 60)
+
 # The command registry (issue #282): ids, groups and chords follow the rules. The arguments are the shipped keybindings.reference.toml, which has to be the one it
 # writes (tools/keybindings_reference.py), the list of released ids, and the two browser sources whose commands all need an id.
 add_executable(crescent_config_command_registry_test ${CMAKE_CURRENT_SOURCE_DIR}/test/command_registry_test.cc)

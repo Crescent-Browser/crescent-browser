@@ -536,6 +536,95 @@ Every other key is ignored without a warning, as Omarchy themes hold keys for ot
 **Status.** `config-status.json` lists the themes under `themes` (`id`, `source` `shipped`, `user` or `omarchy`, `ok`, `error`, `warnings`, `base`, the chain nearest first, and `showingLastGood`). The Settings line names a shipped theme only when it did not load; after the person's own files it names
 the first of their themes that did not load, else the first warning, with a count of the rest.
 
+## Theme templates (`theme_template.h`)
+
+A template is `themed/<name>.tpl`: a text file whose `{{ placeholders }}` are filled with the colours of the theme on screen. Its output is `<name>`. This half is pure: it reads no folder and writes no file.
+
+| Written | Gives |
+| --- | --- |
+| `{{ background }}` | `#rrggbb` |
+| `{{ background_strip }}` | `rrggbb` |
+| `{{ background_rgb }}` | `26,27,38` |
+| `{{ mix background foreground 15% }}` | the first colour, 15% of the way to the second, each channel rounded |
+| `{{ mix_strip a b 15% }}`, `{{ mix_rgb a b 15% }}` | the same in the other two forms |
+| `{{ mode }}`, `{{ theme_type }}` | `dark` or `light` |
+| `{{ name }}` | the theme's name, as it is (nothing is escaped) |
+| `{{ name_json }}` | the name as a JSON string, its quotes included: `"Night \"Blue\""`. `"` and `\` get a backslash, control characters (C0, DEL, C1) are `\u00xx` |
+| `\{{` | a literal `{{` |
+
+The syntax is Omarchy's (`default/themed` and `bin/omarchy-theme-set-templates`, commit 8351a14). As there, an amount may be written `15%`, `15` or `0.15`, decimals are allowed, and in `{{{ name }}}` the last two braces open. The differences:
+
+* A placeholder that means nothing fails the whole template. Omarchy leaves it in the output.
+* An amount over 100% fails. Omarchy takes it as 100%.
+* `\{{` and `{{ name_json }}` are Crescent's own.
+* A mix is worked out in integers, a half rounding up. Omarchy uses floating point, where an exact half can come out just below it, so a channel can differ by one step: `#010101` mixed 15% towards `#1f1f1f` is `#060606` here and `#050505` there.
+* A placeholder ends on the line it starts, and spaces inside it are free. Omarchy takes exactly one space each side of a plain name.
+* `hypr_gradient`, `gradient_start` and `shell_gradient` are not here.
+
+**Errors.** `RenderTemplate` gives the output or one error with its line and column (from 1; characters, not bytes; a byte order mark is not counted). The messages:
+
+| Message | When |
+| --- | --- |
+| `this {{ has no }} on its line (write \{{ for a {{ of its own)` | unclosed |
+| `{{ }} holds nothing` | empty |
+| `there is no colour or value called "x"` | an unknown name |
+| `"a b" is not a placeholder: write one name, or mix with two colours and an amount` | several words |
+| `mix takes two colours and an amount, as in {{ mix background foreground 15% }}` | a mix with more or fewer words |
+| `there is no colour called "x"` | a mix of something that is no colour |
+| `"150%" is not an amount from 0% to 100%` | a bad amount |
+| `the theme's name is not UTF-8 text` | a name asked for that is broken text |
+| `the template is larger than 256 KiB`, `the output is larger than 1 MiB`, `the template is not UTF-8 text` | the file |
+
+For an output that is too large, the place is the first character of the template that does not fit, or the start of the placeholder whose value does not. `\{{` writes two braces, so with room for one the place is its second brace, and with none its first. The output is measured before any of it is written: at most 1 MiB of output is ever written, and none for a template that does not fit (`reserve()` may give the string somewhat more room than that). The theme's name is looked at only as far as it could still fit: what it has given so far, with a byte for each byte still to come. The same single pass checks that the name is UTF-8 (strictly: no overlongs, surrogates or code points past U+10FFFF) and counts each byte once, stopping at the first that cannot belong: a second byte out of its range (`E0` takes `A0` to `BF`, `ED` `80` to `9F`, `F0` `90` to `BF`, `F4` `80` to `8F`; `C0`, `C1` and `F5` to `FF` take none) is the last looked at. What is written afterwards is not checked again. `RenderTemplate` can report these costs (`RenderStats`).
+
+A person's text in a message is cut at 40 bytes and has no character that moves or hides text (`QuoteThemeText`).
+
+**Names.** All are always defined. `MakeTemplateColours` takes a `TemplateLook` (the mode, the theme's name and the window's colour tokens) and the theme's `PaletteTheme` if it has one.
+
+* `crescent_<token>`: every colour of `kTemplateTokens`, the `ThemeTokens` colour fields except `glow` and `seed` (`kUnexportedTokens`), and `page_top`, `page_bottom`, `page_text`, `page_dim`. The test fails when a colour is added to `ThemeTokenSpecs` and to neither list. Every value is opaque: a see-through colour is laid over the surface the browser paints it on (table below). A look with no middle stop gives `crescent_sidebar_middle` half way between top and bottom.
+* The palette names (`PaletteColorKeys()`), for a palette theme and Follow Omarchy: the palette's own filled colours, turned to the mode on screen (`PaletteInMode`). Turned, the neutrals a file writes under another name (`color8`, `color15`, `selection_background`, `selection_foreground`) follow the new neutrals.
+* The palette names for a rule theme: `background` = `page_top`, `dark_background` = `page_bottom`, `lighter_background` = `panel`, `foreground` = `text`, `dark_foreground` = `text_dim`, `muted` = `separator`, `selection` = `tab_selected`, `accent` = `accent`, the hues from the table below, and the rest filled in as for a `colors.toml` (`FillPaletteColors`).
+
+**Surfaces.** Where a colour is painted on several surfaces, the one listed is the main one. Where Crescent paints nothing of its own behind a colour, its alpha is dropped, as the empty page does. The one surface that is not a colour of the theme is the window under the frame. The test holds `kTemplateTokens` against this list.
+
+| `crescent_` colour | A see-through value is laid over |
+| --- | --- |
+| `page_top`, `page_bottom` | nothing: alpha dropped |
+| `frame` | the window: white (`kWindowBackdrop`), whatever the page is, and the same on every system. It is how a Crescent window looks on macOS with the glass frame off: the window is opaque and Chromium clears an opaque window to white. On Windows and Linux the window itself may differ for a see-through frame (Desktop Aura clears it to the frame's own colour). The theme preview paints a see-through frame over the same white |
+| `sidebar_top`, `sidebar_bottom`, `sidebar_middle`, `toolbar`, `page_bar` | `frame` |
+| `omnibox`, `omnibox_hover`, `icon`, `separator` | `toolbar` |
+| `text`, `text_dim`, `tab_selected`, `tab_hover`, `tab_text`, `accent` | `sidebar_top` |
+| `tab_selected_text` | `tab_selected` |
+| `accent_ink` | `accent` |
+| `page_bar_text`, `page_bar_dim`, `page_bar_hover`, `page_bar_danger`, `page_bar_line` | `page_bar` |
+| `panel`, `page_text`, `page_dim` | `page_top` |
+| `panel_line`, `panel_text`, `panel_dim`, `panel_selected`, `panel_button` | `panel` |
+| `panel_selected_text` | `panel_selected` |
+
+`PaletteTheme::others` keeps the names of a `colors.toml` that the window does not draw with but a template may ask for (`brown`, `color8`, `selection_foreground` and the like, where the file writes them). **Save as Theme…** writes them too.
+
+**The hue table** (`kTemplateHues`). A rule theme has no hues, so they come from this table, as do the hues a palette leaves out. It is Crescent's own choice and this table is its source (the test holds the code against it). `brown` and the `bright_` forms are worked out from these as for a `colors.toml` that leaves them out.
+
+| Hue | Dark | Light |
+| --- | --- | --- |
+| red | `#f47a7a` | `#b3261e` |
+| yellow | `#e5c463` | `#7a5600` |
+| orange | `#f09a5e` | `#9c4400` |
+| green | `#8ccf7e` | `#246b2b` |
+| cyan | `#62cdd6` | `#006673` |
+| blue | `#6cb0f5` | `#1a5bb5` |
+| magenta | `#cb92e8` | `#8a35a8` |
+
+A palette with a yellow and no orange keeps Omarchy's rule, as when it is drawn: orange is its yellow.
+
+**Files and limits.** `ThemeTemplateOutputName` is the output name of a file name, or none for a name that is no template: not `.tpl`, or hidden. There is none either where the output name is not safe on every system: one of `/ \ : < > " | ? *`; a control or format character of Unicode; bytes that are not UTF-8; a dot or a space at the end; a Windows device name (`CON`, `PRN`, `AUX`, `NUL`, `CONIN$`, `CONOUT$`, `COM0` to `COM9`, `LPT0` to `LPT9`, with any extension). `SelectThemeTemplates` takes names that differ only in the case of ASCII letters as one and keeps the first in byte order. It reads the first 64 by name, and `warnings` says why a `.tpl` file was passed over. A name in a warning has each control, format or line separator character written as `\u{FFF9}` and each byte that is not UTF-8 as `?`, and is cut only between whole characters or escapes. A template is at most 256 KiB and its output at most 1 MiB.
+
+**For the browser half.**
+
+* It gives `TemplateLook::colors` every name of `kTemplateTokens` (a name left out is taken as clear), passes the theme's `palette` unchanged, and calls `RenderTemplate` once for each template.
+* A JSON template it ships writes the name with `{{ name_json }}`, not `"{{ name }}"`.
+* `SelectThemeTemplates` folds only ASCII case. The browser also resolves collisions by the rules of the file system it writes to, and checks the output folder and any link before it writes.
+
 ## Places, templates and programs
 
 `local/paths.toml` (`ResolvePaths`) holds `[paths]`: a name is `IsPlaceName` (32 bytes), at most 100, and a value is absolute or starts with `~/`. `..` is a warning and the name is left out. `ResolvePlace` turns `{path:name}`, `{home}`, `{downloads}`, `{documents}`, `{desktop}`, `~/…`, `scripts/<name>` (programs only) and any other absolute path into one path. An unknown `{path:name}` is inert (`NO_PATH`, "choose a folder for `finance` on this computer"), not an error. A bare program name is refused. An absolute path that is none of those forms is `local_only`.
@@ -549,6 +638,8 @@ the first of their themes that did not load, else the first warning, with a coun
 `OverlayEntries` lays `local/<file>` over the shared file. A list (`commands`) is replaced by `id`; a keyed table (`rule` and the others) by key. The local value replaces the shared one as a whole. Entries that remain from the shared file keep their order, then the local ones. `settings.toml`, `links.toml` and `keybindings.toml` have no local file. `crescent config check` reads a local file when it exists and does not list it when it is missing. The browser loads `local/paths.toml` with the other known files and does not act on a place.
 
 ## Tests
+
+`test/theme_template_test.cc`: every placeholder form and every error with its position, each filter on black, white, see-through and malformed colours, mixes at 0, 50 and 100 against `MixThemeColor` and the browser's own mix, the colours of each rule theme and of palette themes in both modes, `PaletteTheme::others` through Save as theme, the token list against `ThemeTokenSpecs`, the hue table against the one above, file selection and safe names, the surface under each see-through colour, names as JSON, what a render writes and goes over, against the limit, and hostile input (huge, nested, unclosed, repeated, Unicode, not UTF-8, random).
 
 `test/theme_files_test.cc`: palette themes and the saved files, ids and colours, every key of `crescent.toml` and its limits, unsafe text, unknown keys, shades, token names (checked against `ThemeTokens` in `themes.h`) and kinds, `colors.toml` keys, mixing, light and dark, the status list and line,
 base inheritance and its failures, folder selection, the status list and line, the manual's token lists, and every shipped theme file (no warnings; `BUILD.gn` ships each). The browser half is tested by `theme_files_smoke` (every token of every combination, and stored theme options and Space looks read and written back, equal what the C++ tables gave),

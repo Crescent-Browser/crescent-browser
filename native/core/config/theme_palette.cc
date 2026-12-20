@@ -34,6 +34,22 @@ uint32_t Toward(uint32_t color, uint32_t toward, std::initializer_list<uint32_t>
 // The end of the scale that reads best under `text`.
 uint32_t Away(uint32_t text) { return ThemeContrast(kBlack, text) >= ThemeContrast(kWhite, text) ? kBlack : kWhite; }
 
+// Those of `others` that stand for a neutral, so they do not survive the palette being turned light or dark. (color0, color7, cursor and the older short names
+// stand for one too, but FillPaletteColors always writes those over, so they are never among `others`.)
+constexpr std::array<std::string_view, 4> kNeutralOthers = {"color8", "color15", "selection_background", "selection_foreground"};
+
+// PaletteTheme::others: what `filled` has that filling in `theme`'s own names would not give.
+std::vector<std::pair<std::string, uint32_t>> OtherNames(const PaletteTheme& theme, const std::map<std::string, uint32_t, std::less<>>& filled) {
+  std::map<std::string, uint32_t, std::less<>> derived = PaletteNames(theme);
+  FillPaletteColors(&derived);
+  std::vector<std::pair<std::string, uint32_t>> others;
+  for (const auto& [name, color] : filled) {
+    const auto found = derived.find(name);
+    if (found == derived.end() || found->second != (color | kBlack)) others.emplace_back(name, color | kBlack);
+  }
+  return others;
+}
+
 std::string ShadeId(std::string_view key) {
   std::string id(key);
   std::replace(id.begin(), id.end(), '_', '-');
@@ -41,6 +57,23 @@ std::string ShadeId(std::string_view key) {
 }
 
 }  // namespace
+
+std::map<std::string, uint32_t, std::less<>> PaletteNames(const PaletteTheme& p) {
+  std::map<std::string, uint32_t, std::less<>> names = {{"background", p.background},
+                                                        {"dark_background", p.dark_background},
+                                                        {"darker_background", p.darker_background},
+                                                        {"lighter_background", p.lighter_background},
+                                                        {"foreground", p.foreground},
+                                                        {"dark_foreground", p.dark_foreground},
+                                                        {"light_foreground", p.light_foreground},
+                                                        {"bright_foreground", p.bright_foreground},
+                                                        {"selection", p.selection},
+                                                        {"muted", p.muted},
+                                                        {"accent", p.accent}};
+  for (const auto& [name, color] : p.hues) names[name] = color;
+  for (const auto& [name, color] : p.others) names[name] = color;
+  return names;
+}
 
 double ThemeContrast(uint32_t a, uint32_t b) {
   const double la = Luminance(a), lb = Luminance(b);
@@ -71,6 +104,7 @@ bool MakePaletteTheme(const ThemePalette& palette, PaletteTheme* out, std::strin
   for (std::string_view hue : kPaletteHues) {
     if (const auto color = palette.color(hue)) theme.hues.emplace_back(std::string(hue), *color | kBlack);
   }
+  theme.others = OtherNames(theme, palette.colors);
   *out = std::move(theme);
   return true;
 }
@@ -129,6 +163,7 @@ PaletteTheme PaletteInMode(const PaletteTheme& palette, bool light) {
   other.dark_foreground = Mix(other.foreground, other.background, 35);
   other.selection = Mix(other.background, other.foreground, light ? 12 : 14);
   other.muted = Mix(other.background, other.foreground, light ? 22 : 24);
+  std::erase_if(other.others, [](const auto& entry) { return std::find(kNeutralOthers.begin(), kNeutralOthers.end(), entry.first) != kNeutralOthers.end(); });
   return other;
 }
 

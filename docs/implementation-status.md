@@ -1,5 +1,45 @@
 # Implementation status — 2026-11-13
 
+## Theme templates, the core (2026-12-21, v0.2 step 6, branch `v0.2/theme-templates-core`)
+
+The second pull request of [the plan](plans/v0.2/themes-boosts-mods.md) (A2). A template's text and a look's colours go in, and the rendered text or one error with its line and column comes out. **The browser does not read `themed/` yet.**
+
+**What is in it.**
+- `native/core/config/theme_template.{h,cc}`: `RenderTemplate` (placeholders, `_strip`, `_rgb`, `mix`, `\{{`, `{{ name_json }}`), `MakeTemplateColours` (the `crescent_` tokens and the palette names, for rule and palette themes), `kTemplateHues`, `ThemeTemplateOutputName` and `SelectThemeTemplates`. Pure: no files, clocks or threads.
+- `theme_files`: `FillPaletteColors` and `QuoteThemeText` are now public, `MixThemeColorParts` mixes by a fraction, and `PaletteTheme::others` keeps the names of a `colors.toml` that only a template reads. **Save as Theme…** writes them into its `colors.toml`.
+- Those extra names are saved as opaque RGB: a see-through `#80402010` is written as `#804020`. The original file is not changed.
+- `BUILD.gn` lists the two new files in `config_core`. The one other browser change is in the theme preview (`BuildThemePreview`): it works the frame out over `kWindowBackdrop` and paints it once (a few lines); an opaque frame paints as before.
+- The messages, the names, the hue table and the differences from Omarchy are in the [core README](../native/core/config/README.md) ("Theme templates").
+
+**Checks.**
+- `ctest -R crescent_config_theme_template`, and the whole core suite.
+- The same test and the theme, theme-sync and command-line tests under AddressSanitizer and UBSan.
+- A one-line change that breaks each rule makes a test fail.
+
+**Departures and choices.**
+- The syntax was compared with Omarchy at commit 8351a14, as the plan asked. Added from it: an amount as `15` or `0.15` and with decimals, `{{{` opening at the last two braces, and `{{ theme_type }}` beside `{{ mode }}`.
+- Still different from Omarchy: an unknown name or an amount over 100% fails the template, and the gradient functions are not there.
+- `mix` rounds an exact half up, as `MixThemeColor` and Omarchy's `omarchy-theme-color` do. The browser's `themecolor::Mix` and Omarchy's template renderer use floating point, and can give one less in a channel there.
+- A see-through colour is laid over the surface the browser paints it on, so that every value is opaque. The sidebar's fill is laid over the frame, as the theme preview paints it. The frame is laid over one fixed colour, white (`kWindowBackdrop`), the preview's and the export's backdrop on every system. It matches a Crescent window on macOS with the glass frame off, where Chromium clears the opaque window to white. On Windows and Linux the window may differ for a see-through frame (Desktop Aura clears an opaque window to the frame's own colour), but the export does not change by system. The theme preview works the frame out over the same white and paints it once, so the preview and the export agree, whatever the page's top colour is. The sidebar is laid over the resolved frame: a clear frame with a half-white sidebar is white, and with a half-black one (`0x80000000`) it is `#7f7f7f`. A frame with no alpha is as it was. The core README lists each name's surface.
+- The output is measured before any of it is written: at most 1 MiB is written, and nothing for a template that does not fit. A name is looked at only as far as it could still fit. A value that is not UTF-8 fails the template. The name is checked in one pass that counts each byte once and stops at the first one that cannot belong (a second byte out of range, as after `E0` or `ED`, is the last looked at); what is written afterwards is not checked again.
+- A template whose output name is not safe on every system is passed over with a warning: a Windows device name, one of `< > : " | ? *`, a dot or a space at the end, a control or format character. Names that differ only in ASCII case count as one.
+- `crescent_sidebar_middle` is always defined: half way down the sidebar where a look has no middle stop.
+- A palette theme that leaves a hue out takes it from the hue table.
+- The hues have no source in the design. The table in the core README is now it.
+- The two shipped example templates and the test of every shipped template against every shipped theme move to the browser half, which ships them. The rule themes' colours in the core test stand for what `themes.h` works out.
+
+**For the browser half (row 3).**
+- Fill a `TemplateLook`: `light` (not `ThemeTokens::dark`), the theme's display name, and one colour `TokenValue` for every name of `kTemplateTokens`: the `ThemeTokens` fields, and `page_top`, `page_bottom`, `page_text` and `page_dim` as `--crescent-page-*` has them.
+- Pass `ThemeData(theme).palette` as it is to `MakeTemplateColours`. It turns it to the mode on screen itself.
+- On a failed render, keep the last good output and put `line`, `column` and `message` in `config-status.json`.
+- Choose a person's templates with `SelectThemeTemplates`, and lay them over the shipped ones by file name. Read at most `kMaxThemeTemplateBytes` + 1 bytes and let `RenderTemplate` refuse.
+- `{{ name }}` is not escaped. The shipped `colors.json.tpl` must use `{{ name_json }}`, which writes the whole quoted string.
+- `SelectThemeTemplates` folds only ASCII case. Two output names can still be one file on the volume (other letters, other ways of writing one letter), so the browser must resolve collisions by the destination file system's rules.
+- Before writing, check the output folder and links: what is written must stay inside the output folder, and no link may send it elsewhere.
+- Show `ThemeTemplateFiles::warnings` in `config-status.json`, with the templates left over the limit.
+- Templates follow the default Profile's theme, with `follow = "space"` as the choice (open question 4). Only the look and the palette passed here differ.
+- `{{ accent }}` is the palette's own accent. `{{ crescent_accent }}` follows a colour the person picked.
+
 ## Key triggers in the core (2026-12-21, v0.2 step 5, branch `v0.2/key-triggers-core`)
 
 PR 5.10 of [the plan](plans/v0.2/files-and-rules.md), item (j). `keybindings.toml` now reads sequences, `hold:`, the mouse's side buttons and three-finger swipes ([manual](manual/keybindings.md#more-ways-to-trigger)). They are parsed, checked and reported, and **change nothing**: no key, button or swipe does anything different, and Settings > Shortcuts works as if the lines were not there.

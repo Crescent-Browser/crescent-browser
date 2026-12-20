@@ -1242,6 +1242,8 @@ portable_cpp("config_core") {
     "native/core/config/theme_palette.h",
     "native/core/config/theme_save.cc",
     "native/core/config/theme_save.h",
+    "native/core/config/theme_template.cc",
+    "native/core/config/theme_template.h",
     "native/core/config/toml.h",
     "native/core/config/value.cc",
     "native/core/config/write.cc",

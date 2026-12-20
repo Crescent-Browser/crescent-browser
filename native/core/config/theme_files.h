@@ -25,6 +25,12 @@ inline constexpr char kThemesFolderName[] = "themes";
 inline constexpr char kThemeFileName[] = "crescent.toml";
 inline constexpr char kThemePaletteFileName[] = "colors.toml";
 
+// What a see-through frame is laid over, one fixed colour on every system: white, as a Crescent window looks on macOS with the glass frame off (the window
+// is opaque and Chromium clears an opaque window to white). On Windows and Linux the window may differ for a see-through frame (Desktop Aura clears an opaque
+// window to the frame's own colour). The theme preview and the theme templates both lay the frame over this, so that they agree and the export is the same
+// everywhere.
+inline constexpr uint32_t kWindowBackdrop = 0xFFFFFFFFu;
+
 inline constexpr size_t kMaxThemeFileBytes = 64u * 1024;
 inline constexpr size_t kMaxThemeShades = 32;
 inline constexpr size_t kMaxThemeIdBytes = 32;
@@ -53,6 +59,8 @@ inline constexpr char kOmarchyThemeFile[] = "name = \"Follow Omarchy\"\nsummary 
 bool IsReservedThemeId(std::string_view id);
 // "#rrggbb" or "#rrggbbaa" as 0xAARRGGBB; none for anything else.
 std::optional<uint32_t> ParseThemeColor(std::string_view text);
+// A piece of a person's text as a message may show it: in quotes, a character that moves or hides text made a space, and a long text cut. `text` is UTF-8.
+std::string QuoteThemeText(std::string_view text);
 
 // ---- [tokens] ----
 
@@ -139,8 +147,14 @@ struct ThemePalette {
 // file named light.mode (Omarchy's older way to say a theme is light).
 ThemePalette ReadPalette(std::string_view text, bool has_light_mode_file = false);
 
+// What Omarchy's omarchy-theme-color fills in: every name it can have from the colours in `colors`, which keep their values except color0, color7, cursor and
+// the older short names, which follow the names they stand for.
+void FillPaletteColors(std::map<std::string, uint32_t, std::less<>>* colors);
+
 // Omarchy's mix: `percent` of the way from a to b, each channel rounded; the result is opaque.
 uint32_t MixThemeColor(uint32_t a, uint32_t b, int percent);
+// The same mix, `part` of `whole` of the way (12.5% is 125 of 1000). `whole` is not 0, `part` is at most `whole`, and `whole` is at most 10^15.
+uint32_t MixThemeColorParts(uint32_t a, uint32_t b, uint64_t part, uint64_t whole);
 
 // What a window takes from a palette (see theme_palette.h), every colour opaque.
 struct PaletteTheme {
@@ -149,6 +163,9 @@ struct PaletteTheme {
   uint32_t foreground = 0, dark_foreground = 0, light_foreground = 0, bright_foreground = 0;
   uint32_t selection = 0, muted = 0, accent = 0;
   std::vector<std::pair<std::string, uint32_t>> hues;  // by colors.toml key, in kPaletteHues order; those there are
+  // The other names of the filled palette whose colour FillPaletteColors would not give from the ones above (brown, color8, selection_foreground and the like,
+  // as the file writes them), in the order of their names. Templates read them (theme_template.h); the window does not.
+  std::vector<std::pair<std::string, uint32_t>> others = {};
   bool operator==(const PaletteTheme&) const = default;
 };
 
