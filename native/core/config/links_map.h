@@ -60,6 +60,9 @@ struct FileRoute {
 // usable pattern. The text is trimmed and not empty. Without one, ResolveLinks only trims and lowercases (and refuses a site with a space in it).
 using PatternNormalizer = std::function<std::optional<std::string>(LinkMatch match, std::string_view text)>;
 
+// The pattern without a browser's normalizer: trimmed, folded (FoldName), and a site with a space in it is refused. Other maps that name sites use it too.
+std::optional<std::string> DefaultPatternNormalize(LinkMatch match, std::string_view text);
+
 struct LinksResolved {
   std::vector<FileRoute> routes;      // the routes that read cleanly, in the file's order, at most kMaxFileRoutes
   std::vector<std::string> warnings;  // one line per problem, at most kMaxLinksWarnings

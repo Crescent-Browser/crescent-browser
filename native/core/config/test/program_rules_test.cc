@@ -139,7 +139,7 @@ void Declaring() {
   mode.folders = {Folder(501, 0777, false, "/shared")};
   const std::string folder = DeclaringFileRefusal("local/commands.jsonc", mode, 501);
   CheckEq(folder, "local/commands.jsonc can be changed by other users of this computer, so its programs do not run", "a folder other people can write");
-  Check(DeclaresPrograms("commands.jsonc") && DeclaresPrograms("local/commands.jsonc") && DeclaresPrograms("live-folders.toml") && DeclaresPrograms("local/layout.toml"),
+  Check(DeclaresPrograms("commands.jsonc") && DeclaresPrograms("local/commands.jsonc") && DeclaresPrograms("live-folders.toml") && DeclaresPrograms("local/layout.toml") && DeclaresPrograms("downloads.toml"),
         "the files that declare a program");
   Check(!DeclaresPrograms("rules.toml") && !DeclaresPrograms("menus.toml") && !DeclaresPrograms("settings.toml") && !DeclaresPrograms("local/settings.toml"),
         "a rule, a menu and a setting do not");

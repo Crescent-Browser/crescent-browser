@@ -28,6 +28,8 @@ const std::optional<std::string>* ValueOf(const TemplateValues& values, Placehol
     case PlaceholderKind::kDownloads: return &values.downloads;
     case PlaceholderKind::kDocuments: return &values.documents;
     case PlaceholderKind::kDesktop: return &values.desktop;
+    case PlaceholderKind::kName: return &values.name;
+    case PlaceholderKind::kSite: return &values.site;
     case PlaceholderKind::kPath:
     case PlaceholderKind::kSecret: return nullptr;
   }
@@ -50,6 +52,8 @@ bool KindAllowed(const TemplateAllow& allowed, PlaceholderKind kind) {
     case PlaceholderKind::kDownloads:
     case PlaceholderKind::kDocuments:
     case PlaceholderKind::kDesktop: return allowed.folders;
+    case PlaceholderKind::kName: return allowed.name;
+    case PlaceholderKind::kSite: return allowed.site;
     case PlaceholderKind::kSecret: return false;
   }
   return false;
@@ -92,6 +96,8 @@ std::optional<PlaceholderUse> ParsePlaceholder(std::string_view name, size_t beg
   else if (name == "downloads") use.kind = PlaceholderKind::kDownloads;
   else if (name == "documents") use.kind = PlaceholderKind::kDocuments;
   else if (name == "desktop") use.kind = PlaceholderKind::kDesktop;
+  else if (name == "name") use.kind = PlaceholderKind::kName;
+  else if (name == "site") use.kind = PlaceholderKind::kSite;
   else if (name.starts_with("path:")) {
     use.kind = PlaceholderKind::kPath;
     use.name = std::string(name.substr(5));
@@ -164,8 +170,11 @@ TemplateAllow ProviderOpenAllow() {
 
 TemplateAllow DownloadNameAllow() {
   TemplateAllow allow;
+  allow.name = true;
   allow.date = true;
   allow.time = true;
+  allow.site = true;
+  allow.host = true;
   return allow;
 }
 
@@ -198,6 +207,12 @@ TemplateScan ScanTemplate(std::string_view text, const TemplateAllow& allowed) {
     std::string problem;
     TemplateProblemKind kind = TemplateProblemKind::kNone;
     std::optional<PlaceholderUse> use = ParsePlaceholder(name, pos, close + 1, &problem, &kind);
+    // {name} and {site} belong to a download rule's name. Everywhere else they stay what they were before it: not placeholders.
+    if (use && (use->kind == PlaceholderKind::kName || use->kind == PlaceholderKind::kSite) && !KindAllowed(allowed, use->kind)) {
+      problem = "{" + std::string(name) + "} is not a placeholder";
+      kind = TemplateProblemKind::kNotAPlaceholder;
+      use.reset();
+    }
     if (!use) {
       scan.problem = std::move(problem);
       scan.kind = kind;

@@ -15,7 +15,7 @@ Programs run on macOS and Linux for now.
 
 A program starts only if all of these hold:
 
-* The file that names it (`commands.jsonc`, `live-folders.toml`, `layout.toml`, or the same file in `local/`) is owned by you or by root, and nobody else can write to it or to the folders above it. If anyone else can, nothing in that file runs, and `config-status.json` says so, for example "commands.jsonc can be changed by other users of this computer, so its programs do not run".
+* The file that names it (`commands.jsonc`, `live-folders.toml`, `layout.toml`, `downloads.toml`, or the same file in `local/`) is owned by you or by root, and nobody else can write to it or to the folders above it. If anyone else can, nothing in that file runs, and `config-status.json` says so, for example "commands.jsonc can be changed by other users of this computer, so its programs do not run".
 * The program is written in full: `scripts/<name>`, `~/...`, a place (`{path:name}`, see [local/paths.toml](config-folder.md#localpathstoml)) or a full path. A bare name such as `python3` is never looked up on `PATH`; write the full path, or name it in `local/paths.toml`.
 * It is owned by you or by root, you can run it, nobody else can write to it or to the folders above it, and it is a script that starts with `#!` or a compiled program. A compiled program (a macOS or Linux binary) does not need `#!`; a text file without it is never handed to a shell. A file in `scripts/` whose name starts with a dot, or ends in `~`, `.bak`, `.swp` or `.disabled`, is skipped. A link (also one to a folder above the program, such as `scripts/` itself) is run as the file it really is, the one Crescent looked at, and that file must meet the same rules.
 

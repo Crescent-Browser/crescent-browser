@@ -311,7 +311,7 @@ bool OpensAsProgram(std::string_view name, bool folder, bool executable) {
 
 bool DeclaresPrograms(std::string_view file_name) {
   const std::string_view base = BaseName(file_name);
-  return base == "commands.jsonc" || base == "live-folders.toml" || base == "layout.toml";
+  return base == "commands.jsonc" || base == "live-folders.toml" || base == "layout.toml" || base == "downloads.toml";
 }
 
 std::string ProgramStartRefusal(Os os, bool allowed) {

@@ -38,6 +38,7 @@
 #include "native/core/cli/control_client.h"
 #include "native/core/fs/fs.h"
 #include "native/core/config/commands_map.h"
+#include "native/core/config/downloads_map.h"
 #include "native/core/config/hooks.h"
 #include "native/core/config/jsonc.h"
 #include "native/core/config/keybindings_map.h"
@@ -1254,7 +1255,7 @@ void CheckExample(const Block& block, const std::string& where) {
   const std::string label = where + " line " + std::to_string(block.line);
   std::string first = Lines(block.text).empty() ? std::string() : Lines(block.text)[0];
   std::string file;
-  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "keybindings.toml", "menus.toml", "live-folders.toml", "rules.toml", "crescent.toml", "colors.toml", "local/paths.toml"}) {
+  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "keybindings.toml", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml", "crescent.toml", "colors.toml", "local/paths.toml"}) {
     if (Has(first, name)) file = name;
   }
   if (file.empty()) return;  // a shell example, or a fragment
@@ -1282,6 +1283,8 @@ void CheckExample(const Block& block, const std::string& where) {
     warnings = config::ResolveLiveFolders(parsed.value).warnings;
   } else if (file == "rules.toml") {
     warnings = config::ResolveRules(parsed.value).warnings;
+  } else if (file == "downloads.toml") {
+    warnings = config::ResolveDownloads(parsed.value).warnings;
   } else if (file == "crescent.toml") {
     const config::ThemeFile theme = config::ReadThemeFile(body);
     Check(theme.ok, label + ": the theme file is read: " + theme.error);
@@ -2623,6 +2626,148 @@ void RulesFiles(const Sandbox& box) {
   CheckHas(broken.out, "rules.toml", "is named");
   Write(folder / "rules.toml", "[rule.io]\nsite = \"a.com\"\npin_to = 'Work/In\\/Out'\n");
   CheckCode(RunCli(box, {"config", "check", "--dir", folder.string()}).code, 0, "in single quotes it reads");
+}
+
+// downloads.toml: each table is read on its own, a place this computer lacks and a folder that is refused are warnings, and local/downloads.toml is
+// laid over the shared file by id with each file told about its own tables.
+void DownloadsFiles(const Sandbox& box) {
+  g_section = "downloads";
+  const fs::path folder = box.root / "downloads-files";
+  const std::string bank = "[download.bank]\nsite = \"mybank.com\"\nfolder = \"~/Documents/Bank\"\nname = \"{date}-{name}\"\n";
+  Write(folder / "downloads.toml", bank);
+  Result ok = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  CheckCode(ok.code, 0, "a good downloads.toml");
+  const config::Value document = Json(ok.out, "downloads");
+  const config::Value* file = FileNamed(document, "downloads.toml");
+  Check(file && file->GetString({"state"}) == "ok", "downloads.toml is listed and ok");
+  Check(document.GetInteger({"warningCount"}) == 0, "no warnings");
+  Check(FileNamed(document, "local/downloads.toml") == nullptr, "a missing local/downloads.toml is not listed");
+
+  Write(folder / "downloads.toml", bank + "[download.none]\nfolder = \"~/x\"\n[download.home]\ntype = \"pdf\"\nfolder = \"{home}\"\n");
+  Result warned = RunCli(box, {"config", "check", "--dir", folder.string()});
+  CheckCode(warned.code, 0, "a bad table is a warning");
+  CheckHas(warned.out, "downloads.toml", "the file is named");
+  CheckHas(warned.out, "download.none: needs site or type", "a rule without a condition");
+  CheckHas(warned.out, "download.home: the folder is not used: it is your home folder", "a refused folder");
+  Check(warned.out.find("download.bank") == std::string::npos, "the good table is not mentioned");
+
+  // The folder of Crescent's own files is refused: the one config check reads.
+  Write(folder / "downloads.toml", "[download.self]\ntype = \"pdf\"\nfolder = \"{path:config}\"\n");
+  Write(folder / "local" / "paths.toml", "[paths]\nconfig = \"" + folder.string() + "\"\n");
+  CheckHas(RunCli(box, {"config", "check", "--dir", folder.string()}).out, "download.self: the folder is not used: it is in Crescent's config folder", "the config folder is not a download folder");
+
+  // A place that local/paths.toml does not name is said; one it names is not.
+  Write(folder / "local" / "paths.toml", "");
+  Write(folder / "downloads.toml", "[download.books]\ntype = \"pdf\"\nfolder = \"{path:finance}/books\"\n");
+  const config::Value waiting = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "downloads waiting");
+  Check(waiting.GetInteger({"warningCount"}) == 1 && HasFileWarning(FileNamed(waiting, "downloads.toml"), "download.books: choose a folder for `finance` on this computer"),
+        "a place this computer lacks is said");
+  Write(folder / "local" / "paths.toml", "[paths]\nfinance = \"/Volumes/Work/Finance\"\n");
+  const config::Value placed = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "downloads placed");
+  Check(placed.GetInteger({"warningCount"}) == 0, "a place that local/paths.toml names is not, though it is outside the home folder");
+  Write(folder / "local" / "paths.toml", "");
+
+  // local/downloads.toml is laid over the shared file by id. Each file is told about its own tables only.
+  Write(folder / "downloads.toml", bank);
+  Write(folder / "local" / "downloads.toml", "[download.bank]\nsite = \"mybank.com\"\nclean_after_days = 999\n[download.mine]\ntype = \"zip\"\nclean_after_days = 3\n");
+  const config::Value local = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "downloads local");
+  const config::Value* local_file = FileNamed(local, "local/downloads.toml");
+  Check(local_file && local_file->GetString({"state"}) == "ok", "local/downloads.toml is listed once it exists");
+  Check(HasFileWarning(local_file, "download.bank: clean_after_days must be a whole number from 1 to 365"), "the local file is told about its own table");
+  Check(FileWarnings(FileNamed(local, "downloads.toml")).empty(), "the shared file is not");
+  Check(local.GetInteger({"warningCount"}) == 1, "one warning in all");
+
+  // A site the browser would not take is said here too.
+  Write(folder / "local" / "downloads.toml", "");
+  Write(folder / "downloads.toml", "[download.dots]\nsite = \"a..b\"\nclean_after_days = 3\n");
+  CheckHas(RunCli(box, {"config", "check", "--dir", folder.string()}).out, "download.dots: \"a..b\" isn't a site", "an empty label");
+
+  // The cap is on the two files together: 60 and 60 rules with their own ids are 20 too many, which neither file shows alone.
+  const auto many = [](const std::string& prefix, int count) {
+    std::string text;
+    for (int i = 0; i < count; ++i) text += "[download." + prefix + std::to_string(i) + "]\ntype = \"pdf\"\nclean_after_days = 3\n";
+    return text;
+  };
+  Write(folder / "downloads.toml", many("s", 60));
+  Write(folder / "local" / "downloads.toml", many("l", 60));
+  const config::Value over = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "downloads over the cap");
+  Check(over.GetInteger({"warningCount"}) == 1, "one warning in all");
+  const std::string together = "downloads.toml and local/downloads.toml together have more than 100 rules; ignored from this file: ";
+  const auto ids = [](const std::string& prefix, int from, int to) {
+    std::string out;
+    for (int i = from; i < to; ++i) out += (out.empty() ? "" : ", ") + prefix + std::to_string(i);
+    return out;
+  };
+  Check(HasFileWarning(FileNamed(over, "local/downloads.toml"), together + ids("l", 40, 60)), "said on the local file, with the ids it does not get");
+  // Past 20 ids the rest are counted.
+  Write(folder / "local" / "downloads.toml", many("l", 65));
+  const config::Value more = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "downloads far over the cap");
+  Check(HasFileWarning(FileNamed(more, "local/downloads.toml"), together + ids("l", 40, 60) + " and 5 more"), "20 ids and a count");
+  // Local tables that replace shared ones add no rule.
+  Write(folder / "local" / "downloads.toml", many("s", 60));
+  Check(Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "downloads replaced").GetInteger({"warningCount"}) == 0, "replacing is not adding");
+
+  const auto checked = [&](const std::string& what) { return Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, what); };
+  const std::string own = "only the first 100 rules are used; the other 1 are ignored";
+  // A file that is over the cap alone says so itself, and no more.
+  Write(folder / "downloads.toml", many("s", 101));
+  Write(folder / "local" / "downloads.toml", "");
+  const config::Value alone = checked("downloads alone over the cap");
+  Check(alone.GetInteger({"warningCount"}) == 1 && HasFileWarning(FileNamed(alone, "downloads.toml"), own), "the file's own warning only");
+  // A replacement moves to the end, where the cap ignores it: it is named on the local file. The shared file's own count would be wrong now, so it goes.
+  Write(folder / "local" / "downloads.toml", many("s", 1));
+  const config::Value moved = checked("downloads override over the cap");
+  Check(HasFileWarning(FileNamed(moved, "local/downloads.toml"), together + "s0"), "the ignored override is named on the local file");
+  Check(FileWarnings(FileNamed(moved, "downloads.toml")).empty() && moved.GetInteger({"warningCount"}) == 1, "and every shared rule is used");
+  // The replacement of the one rule that was ignored anyway: the same rule is still ignored, and it is now the local one.
+  Write(folder / "local" / "downloads.toml", "[download.s100]\ntype = \"zip\"\nclean_after_days = 3\n");
+  const config::Value replaced = checked("downloads override of an ignored rule");
+  Check(HasFileWarning(FileNamed(replaced, "local/downloads.toml"), together + "s100") && replaced.GetInteger({"warningCount"}) == 1, "a dropped override is never silent");
+  // A new local rule past a shared file that is over the cap alone: each is told about its own.
+  Write(folder / "local" / "downloads.toml", many("l", 1));
+  const config::Value both = checked("downloads both over the cap");
+  Check(HasFileWarning(FileNamed(both, "downloads.toml"), own) && HasFileWarning(FileNamed(both, "local/downloads.toml"), together + "l0") &&
+            both.GetInteger({"warningCount"}) == 2,
+        "one warning on each file");
+  // Each file over the cap alone, and more together: the local file's own count is replaced by the ids.
+  Write(folder / "downloads.toml", many("s", 1));
+  Write(folder / "local" / "downloads.toml", many("l", 101));
+  const config::Value local_over = checked("local downloads over the cap");
+  const std::vector<std::string> local_warnings = FileWarnings(FileNamed(local_over, "local/downloads.toml"));
+  Check(local_warnings.size() == 1 && local_warnings.front() == together + "l99, l100" && local_over.GetInteger({"warningCount"}) == 1, "the ids, and not the old count");
+  // The local file is over the cap by itself, and the rule it loses replaces a shared one: the same ids are ignored alone and together, and it is still named.
+  Write(folder / "downloads.toml", "[download.r100]\ntype = \"zip\"\nclean_after_days = 3\n");
+  Write(folder / "local" / "downloads.toml", many("r", 101));
+  const config::Value buried = checked("downloads override buried in the local file");
+  const std::vector<std::string> buried_warnings = FileWarnings(FileNamed(buried, "local/downloads.toml"));
+  Check(buried_warnings.size() == 1 && buried_warnings.front() == together + "r100" && buried.GetInteger({"warningCount"}) == 1, "a dropped override is named on its file");
+  // With no replacement among them, a local file that is over the cap by itself keeps its own count.
+  Write(folder / "downloads.toml", "");
+  Write(folder / "local" / "downloads.toml", many("l", 101));
+  const config::Value only_local = checked("only local downloads over the cap");
+  Check(only_local.GetInteger({"warningCount"}) == 1 && HasFileWarning(FileNamed(only_local, "local/downloads.toml"), own), "the file's own warning only, on the local file");
+  // With 20 warnings of its own the local file still shows this one first.
+  Write(folder / "downloads.toml", many("s", 100));
+  std::string bad = many("l", 1);
+  for (int i = 0; i < 20; ++i) bad += "[download.bad" + std::to_string(i) + "]\n";
+  Write(folder / "local" / "downloads.toml", bad);
+  const config::Value full = checked("downloads full");
+  const std::vector<std::string> warnings = FileWarnings(FileNamed(full, "local/downloads.toml"));
+  Check(warnings.size() == 20 && warnings.front() == together + "l0", "first, within 20");
+  Check(full.GetInteger({"warningCount"}) == 21, "the one that made room is still counted");
+  // A count of its own that the 20 warnings left out is taken off the number left out.
+  std::string crowded = many("l", 101);
+  for (int i = 0; i < 20; ++i) crowded += "[download.bad" + std::to_string(i) + "]\n";
+  Write(folder / "local" / "downloads.toml", crowded);
+  Write(folder / "downloads.toml", many("s", 1));
+  const config::Value crowded_check = checked("downloads crowded");
+  Check(FileWarnings(FileNamed(crowded_check, "local/downloads.toml")).size() == 20 && crowded_check.GetInteger({"warningCount"}) == 21, "20 shown, one more counted");
+
+  Write(folder / "local" / "downloads.toml", "");
+  Write(folder / "downloads.toml", "[download.bank\ntype = \"pdf\"\n");
+  Result broken = RunCli(box, {"config", "check", "--dir", folder.string()});
+  CheckCode(broken.code, 1, "a downloads.toml that does not parse");
+  CheckHas(broken.out, "downloads.toml", "is named");
 }
 
 void LocalFiles(const Sandbox& box) {
@@ -3990,6 +4135,7 @@ int main(int argc, char** argv) {
   MenusFiles(box);
   LiveFoldersFiles(box);
   RulesFiles(box);
+  DownloadsFiles(box);
   Skills(box);
   OldLinks(box);
   Changes(box);

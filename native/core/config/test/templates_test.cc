@@ -87,6 +87,12 @@ void Scan() {
         "a provider open does not take the page");
   Check(ScanTemplate("invoice-{date}-{time}", DownloadNameAllow()).problem.empty(), "a download name allows the date and the time");
   Check(!ScanTemplate("{query}", DownloadNameAllow()).problem.empty(), "a download name does not allow {query}");
+  Check(ScanTemplate("{name}-{site}-{host}", DownloadNameAllow()).problem.empty(), "a download name allows the name, the site and the host");
+  for (const char* text : {"{name}", "{site}"}) {
+    const auto scan = ScanTemplate(text, crescent::config::CommandRunAllow());
+    Check(scan.kind == crescent::config::TemplateProblemKind::kNotAPlaceholder, "{name} and {site} are not placeholders of a command");
+    CheckEq(scan.problem, std::string(text) + " is not a placeholder", "and are said as any other word is");
+  }
   const TemplateScan bad_place = ScanTemplate("{path:Finance}/x", CommandRunAllow());
   Check(bad_place.problem.find("not a place name") != std::string::npos, "{path:Finance} is not a place name");
 }

@@ -1,6 +1,6 @@
 ---
 name: crescent
-description: "Customize the person's installed Crescent Browser by editing plain-text files in its config folder, without rebuilding it: settings, link rules that send links to a Space, command-bar entries, command-bar menus, keyboard shortcuts, Live Folders that a program fills, themes and hooks. Use it whenever someone wants to change how Crescent looks, behaves or responds to keys, and say plainly when a request is not supported yet. Triggers: customize Crescent, change a Crescent setting, make Crescent tabs smaller, move the Crescent sidebar, route links to a Space, add a command-bar entry, add a search shortcut to Crescent, rebind a Crescent keyboard shortcut, rename a Crescent command, hide a command from the Crescent command bar, group commands in the Crescent command bar, make a Crescent folder that a script fills, show my pull requests in a Crescent folder, write a Crescent hook, run a script when a download finishes, name a folder on this computer, edit the Crescent config folder."
+description: "Customize the person's installed Crescent Browser by editing plain-text files in its config folder, without rebuilding it: settings, link rules that send links to a Space, command-bar entries, command-bar menus, keyboard shortcuts, Live Folders that a program fills, downloads, themes and hooks. Use it whenever someone wants to change how Crescent looks, behaves or responds to keys, and say plainly when a request is not supported yet. Triggers: customize Crescent, change a Crescent setting, make Crescent tabs smaller, move the Crescent sidebar, route links to a Space, add a command-bar entry, add a search shortcut to Crescent, rebind a Crescent keyboard shortcut, rename a Crescent command, hide a command from the Crescent command bar, group commands in the Crescent command bar, make a Crescent folder that a script fills, show my pull requests in a Crescent folder, sort downloads, write a Crescent hook, run a script when a download finishes, name a folder on this computer, edit the Crescent config folder."
 ---
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 
@@ -32,6 +32,7 @@ Decide what kind of change it is, then read the guide for that file.
 | A keyboard shortcut | `keybindings.toml` | [keybindings.md](keybindings.md) |
 | Another name for one of Crescent's commands in the command bar, a command hidden from it, or a group of your own commands in it | `menus.toml` | [menus.md](menus.md) |
 | A sidebar folder that one of the person's programs fills with pages | `live-folders.toml` | [live-folders.md](live-folders.md) |
+| Rules for where downloads go and what they are called (the browser does not apply them yet) | `downloads.toml` | [downloads.md](downloads.md) |
 | New colours or a new look | `themes/<name>/` | [themes.md](themes.md), and the `crescent-make-theme` skill |
 | A program to run when something happens (a download finishes, the Space changes) | `hooks/` | [hooks.md](hooks.md) |
 | A folder or a program that exists only on this computer | `local/paths.toml` | [This computer](#this-computer) |
@@ -82,7 +83,7 @@ notes = "~/Documents/Notes"
 
 A name is lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 32 bytes, and there are at most 100. A value is an absolute path or starts with `~/`. `..` is not allowed. `crescent config check` reports a bad line. `{path:name}` may be written in an `open` path or a `run` program (see [commands.md](commands.md)). The browser does not open that path or start that program yet. A name that is not in this file is kept, and the check says to choose the folder on this computer.
 
-`local/commands.jsonc`, `local/menus.toml`, `local/live-folders.toml` and `local/rules.toml`, when they exist, are read by `crescent config check`. The running browser does not apply them yet, so do not put an entry or a menu only there. `settings.toml`, `links.toml` and `keybindings.toml` have no `local/` file: do not create one.
+`local/commands.jsonc`, `local/menus.toml`, `local/live-folders.toml`, `local/rules.toml` and `local/downloads.toml`, when they exist, are read by `crescent config check`. The running browser does not apply them yet, so do not put an entry or a menu only there. `settings.toml`, `links.toml` and `keybindings.toml` have no `local/` file: do not create one.
 
 ## If Crescent will not start
 

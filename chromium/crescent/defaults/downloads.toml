@@ -1,0 +1,65 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# Crescent's shipped defaults for downloads.toml.
+#
+# This file belongs to Crescent Browser and is replaced every time Crescent is updated. Do not edit it: the next update would replace your edit. Your own download
+# rules go in your config folder, in a file with the same name (Settings > Advanced > Open config folder).
+
+# A download rule says where a file goes, what it is called, what opens it and when it is cleaned up. With no rule, downloads are as they always were.
+#
+# A rule never changes a warning. Crescent and Safe Browsing check every download as before, whatever a rule says. A rule's folder and name are chosen before those
+# checks. A rule opens a file only after the download is complete and its verdict is final.
+#
+# Updates keep your changes, Settings never writes downloads.toml, and a mistake in it never stops the browser. A table that is wrong is ignored on its own (every other
+# table still applies) and the problem is listed in Settings > Advanced and in config-status.json. A mistake in the file's writing itself (a bracket or a quote that is
+# not closed) is different: the file cannot be read at all, Settings > Advanced says which line, and Crescent keeps the last rules that read cleanly until the file is
+# fixed (after a restart, there are none until then).
+#
+# Every table is called download.<id>; the id is the table's name: a-z, 0-9, _ and -, starting with a letter or a digit, at most 48 bytes (download.bank).
+#
+# A rule needs `site` or `type`, or both:
+#
+#   site      a site, or a list of up to 10 ("mybank.com"). It matches the site of the page the download started on, or the site the file came from. A site also covers
+#             its subdomains.
+#   type      a file extension without the dot ("pdf"), a kind, or a list of up to 20. The kinds are image, video, audio, archive, document and installer.
+#
+# and at least one of these:
+#
+#   folder            where the file goes: "{downloads}/Installers", "~/Pictures/Figma", or "{path:finance}" (a folder you named in local/paths.toml).
+#   name              the new name, without its extension. You can use {name} (the original name), {date}, {time}, {site} and {host}.
+#   open_with         "default" (the system's app), or "{path:preview}" (an app or a program you named in local/paths.toml). The system's app opens only images and
+#                     plain text. An app you named also opens PDF and some audio and video. Archives, programs, Office files and unknown types are never opened.
+#   clean_after_days  1 to 365. The file goes to the Trash this many days after the download, if you have not renamed, moved or edited it.
+#
+# and may have:
+#
+#   order     a whole number, default 0. Lower is looked at first. Rules with the same order keep the order of the file.
+#   profile   the name of one Profile, as Profiles shows it. Without it, the rule applies in every Profile.
+#
+# The first rule that matches wins, as a whole. Rules do not add up. At most 100 rules are used.
+#
+# A folder written here must be inside your home folder. A folder outside it must be named in local/paths.toml. Some folders are always refused: your home folder
+# itself, anything with a name that starts with a dot, your Library or AppData folder, Crescent's own folders, app bundles and system folders. A rule with a refused or
+# unknown folder does nothing, and no later rule takes its place.
+#
+# A local/downloads.toml in the config folder is laid over this file by id, for the rules that belong to one computer. Crescent reads it today in
+# `crescent config check`; the browser itself does not read local/ files yet.
+#
+# Each line below is a comment that shows what a rule looks like.
+
+# [download.bank]
+# site = "mybank.com"
+# type = "pdf"
+# folder = "{path:finance}"
+# name = "{date}-{name}"
+
+# [download.installers]
+# type = "installer"
+# folder = "{downloads}/Installers"
+# clean_after_days = 7
+
+# [download.figures]
+# type = "image"
+# site = "figma.com"
+# folder = "~/Pictures/Figma"
+# open_with = "{path:preview}"

@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// settings.toml as a layer above every Profile's own preferences (issue #279, PR 3), on real PrefServices (the same registration the browser uses), the real
+// settings.toml as a layer above every Profile's own preferences, on real PrefServices (the same registration the browser uses), the real
 // config service, a real file system and a real watcher. Everything lives in temporary folders; nothing of the person's is read.
 //
 //   * each key, in words, gives the right preference value in two Profiles at once, even though they hold different values of their own, and a Profile made
@@ -12,7 +12,7 @@
 //   * a wrong word, a wrong type or an unknown key is ignored on its own, the Profile keeps its value, and it is a warning in the status, the status line and
 //     config-status.json;
 //   * the shipped default file (passed with --shipped-defaults=<path>) parses and sets nothing;
-//   * (PR 4) the same for Peek, Little Crescent and the search options, in words, in two Profiles; the two content-blocking switches are browser-wide: a layer in
+//   * the same for Peek, Little Crescent and the search options, in words, in two Profiles; the two content-blocking switches are browser-wide: a layer in
 //     Local State's command-line slot, and the one-time upgrade that writes the ones the person had changed into settings.toml (backup, marker, comments kept, and a
 //     link, a read-only file or a broken one left alone).
 #include <stdint.h>
@@ -128,7 +128,7 @@ constexpr char kSide[] = "crescent.appearance.sidebar_side";
 constexpr char kReveal[] = "crescent.sidebar_edge_reveal";
 // A preference of the command-line store, to show that the layer keeps what that store holds.
 constexpr char kCommandLine[] = "test.command_line_value";
-// Every other Profile setting the file covers (PR 4), by the browser's own constants.
+// Every other Profile setting the file covers, by the browser's own constants.
 constexpr char kPeekShift[] = "crescent.peek.shift_click";
 constexpr char kPeekPins[] = "crescent.peek.leaving_pins";
 constexpr char kPeekSize[] = "crescent.peek.size";
@@ -606,10 +606,20 @@ void BadValuesAreWarnings() {
   Check(json && json->is_dict(), "config-status.json is JSON");
   if (json && json->is_dict()) {
     const base::ListValue* files = json->GetDict().FindList("files");
-    const base::DictValue* settings = files && !files->empty() ? (*files)[0].GetIfDict() : nullptr;
+    // By name: where a file stands in the list changes as files are added.
+    const auto named = [files](const std::string& wanted) -> const base::DictValue* {
+      if (!files || files->size() != config::kKnownFileCount) return nullptr;
+      for (const base::Value& item : *files) {
+        const base::DictValue* file = item.GetIfDict();
+        const std::string* name = file ? file->FindString("name") : nullptr;
+        if (name && *name == wanted) return file;
+      }
+      return nullptr;
+    };
+    const base::DictValue* settings = named("settings.toml");
     const base::ListValue* warnings = settings ? settings->FindList("warnings") : nullptr;
     Check(warnings && warnings->size() == 5 && (*warnings)[0].is_string() && (*warnings)[0].GetString() == want[0], "the file's warnings list, in the document");
-    const base::DictValue* links = files && files->size() == config::kKnownFileCount ? (*files)[2].GetIfDict() : nullptr;
+    const base::DictValue* links = named("links.toml");
     const base::ListValue* none = links ? links->FindList("warnings") : nullptr;
     Check(none && none->empty(), "a file with no warnings has an empty list");
   }
@@ -931,7 +941,7 @@ void ExportAndImportUseTheProfilesOwnValue() {
   Check(empty.Saved(kMode) == "mono" && empty.String(kMode) == "spectrum", "…its own mode is mono, the file's still in use (saved " + empty.Saved(kMode) + ", in use " + empty.String(kMode) + ")");
 }
 
-// ======================= PR 4: Peek, Little Crescent, search options, content blocking =======================
+// ======================= Peek, Little Crescent, search options, content blocking =======================
 
 const char kEveryNewKey[] =
     "[peek]\n"

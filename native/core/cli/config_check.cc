@@ -2,7 +2,7 @@
 // `crescent config check`: the browser's own reading of the config folder, run without the browser.
 //
 // Nothing here decides what is right. The folder is found by config::ResolveConfigFolder, each file goes through config::LoadLayer and the file's own checks
-// (ResolveSettings, ResolveLinks, ResolveCommands, ResolveKeybindings, ResolveRules, ...), and each theme folder through config::ResolveUserThemes, exactly as
+// (ResolveSettings, ResolveLinks, ResolveCommands, ResolveKeybindings, ResolveRules, ResolveDownloads and the others), and each theme folder through config::ResolveUserThemes, exactly as
 // chromium/crescent/config_service.cc and theme_files.cc call them; the words of every error and warning are theirs. What is left to this file is the file system
 // (reading the files, listing the themes) and the report. It never writes anything.
 //
@@ -18,6 +18,7 @@
 #include "native/core/cli/commands.h"
 #include "native/core/fs/fs.h"
 #include "native/core/config/commands_map.h"
+#include "native/core/config/downloads_map.h"
 #include "native/core/config/live_folders_map.h"
 #include "native/core/config/menus_map.h"
 #include "native/core/config/keybindings_map.h"
@@ -211,6 +212,19 @@ LoadedFile LoadFile(const std::string& name, const std::string& config_folder, c
     RulesResolved resolved = ResolveRules(output.merged);
     output.status.warnings = std::move(resolved.warnings);
     output.status.more_warnings = resolved.more_warnings;
+  } else if (resolved_name == kDownloadsFileName) {
+    // This computer's places, so that a folder it does not know or would refuse is said. The tool knows no Downloads, Documents or Desktop folder, so a folder
+    // that starts with one of those words is not looked at.
+    PlaceInputs places;
+    places.os = os;
+    if (commands != nullptr) {
+      places.home = commands->home;
+      places.config_folder = commands->config_folder;
+      places.paths = commands->paths;
+    }
+    DownloadsResolved resolved = ResolveDownloads(output.merged, PatternNormalizer(), commands != nullptr ? &places : nullptr);
+    output.status.warnings = std::move(resolved.warnings);
+    output.status.more_warnings = resolved.more_warnings;
   } else if (resolved_name == kPathsFileName) {
     PathsResolved resolved = ResolvePaths(output.merged, os);
     output.status.warnings = std::move(resolved.warnings);
@@ -256,6 +270,46 @@ void CombineRules(LoadedFile* shared, LoadedFile* local) {
   shared->status.more_warnings = combined.shared.more_warnings;
   local->status.warnings = std::move(combined.local.warnings);
   local->status.more_warnings = combined.local.more_warnings;
+}
+
+// downloads.toml with local/downloads.toml: each file keeps what was said about its own tables. What the cap on rules does to the two together can differ from what
+// it does to either one (a local table with a new id is one more, and one that replaces a shared table moves to the end). A file whose ignored rules differ, and a
+// local file with an ignored table that replaces a shared one, has its own count of them taken back and is told their ids, first.
+void CombineDownloads(LoadedFile* shared, LoadedFile* local) {
+  constexpr size_t kMaxNamed = 20;
+  const std::vector<std::string> together = ResolveDownloads(OverlayEntries(shared->merged, local->merged, OverlayKindKey(kDownloadsFileName)).merged).dropped;
+  const Value* shared_rules = shared->merged.Find("download");
+  const Value* local_rules = local->merged.Find("download");
+  const auto in = [](const Value* rules, const std::string& id) { return rules != nullptr && rules->IsTable() && rules->Find(id) != nullptr; };
+  for (LoadedFile* file : {shared, local}) {
+    const std::vector<std::string> alone = ResolveDownloads(file->merged).dropped;
+    std::vector<std::string> here;  // the ignored rules that come from this file
+    for (const std::string& id : together) {
+      if (in(local_rules, id) == (file == local)) here.push_back(id);
+    }
+    // Someone who wrote a replacement has to learn that it does nothing, even when the local file is over the cap by itself.
+    const bool override_ignored = file == local && std::any_of(here.begin(), here.end(), [&](const std::string& id) { return in(shared_rules, id); });
+    if (!override_ignored && std::is_permutation(here.begin(), here.end(), alone.begin(), alone.end())) continue;
+    std::vector<std::string>& warnings = file->status.warnings;
+    if (!alone.empty()) {
+      const auto own = std::find(warnings.begin(), warnings.end(), DownloadsCapWarning(alone.size()));
+      if (own != warnings.end()) {
+        warnings.erase(own);
+      } else if (file->status.more_warnings > 0) {
+        --file->status.more_warnings;
+      }
+    }
+    if (here.empty()) continue;
+    std::string named = here.front();
+    for (size_t i = 1; i < here.size() && i < kMaxNamed; ++i) named += ", " + here[i];
+    if (here.size() > kMaxNamed) named += " and " + std::to_string(here.size() - kMaxNamed) + " more";
+    warnings.insert(warnings.begin(), std::string(kDownloadsFileName) + " and " + LocalFileName(kDownloadsFileName) + " together have more than " +
+                                          std::to_string(kMaxDownloadRules) + " rules; ignored from this file: " + named);
+    if (warnings.size() > kMaxDownloadsWarnings) {
+      warnings.pop_back();
+      ++file->status.more_warnings;
+    }
+  }
 }
 
 // ---- The themes ----
@@ -664,8 +718,8 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
       if (std::string(known) != kCommandsFileName) order.push_back(known);
     }
     for (const std::string& name : order) {
-      // The program of a Live Folder is read like the program of a command: a {path:name} is checked against the places of this computer.
-      const CommandContext* commands = name == kCommandsFileName || name == kLiveFoldersFileName ? &command_context : nullptr;
+      // The program of a Live Folder is read like the program of a command: a {path:name} is checked against the places of this computer. So are a download rule's.
+      const CommandContext* commands = name == kCommandsFileName || name == kLiveFoldersFileName || name == kDownloadsFileName ? &command_context : nullptr;
       LoadedFile loaded = name == kPathsFileName ? std::move(paths_loaded) : LoadFile(name, document.folder, report.defaults_folder, env.os, key_ids, nullptr, commands);
       if (!loaded.fs_problem.empty()) fs_problems.push_back(loaded.fs_problem);
       if (HasLocalOverlay(name)) {
@@ -677,6 +731,7 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
           if (name == kCommandsFileName) CombineCommands(&loaded, &local, &key_ids, commands);
           else if (name == kMenusFileName) CombineMenus(&loaded, &local, key_ids);
           else if (name == kRulesFileName) CombineRules(&loaded, &local);
+          else if (name == kDownloadsFileName) CombineDownloads(&loaded, &local);
           const std::string local_name = local.status.name;
           by_name[local_name] = std::move(local.status);
         } else if (name == kCommandsFileName) {

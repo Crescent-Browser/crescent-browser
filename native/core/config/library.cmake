@@ -3,7 +3,7 @@
 # C++20, standard library only. Compiled without exceptions on GCC and Clang, like Chromium.
 set(CRESCENT_STRICT $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall$<SEMICOLON>-Wextra$<SEMICOLON>-Werror>$<$<CXX_COMPILER_ID:MSVC>:/W3>)
 set(CRESCENT_NO_EXCEPTIONS $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>)
-set(CRESCENT_CONFIG_SOURCES value.cc numeric.cc parser.cc serialize.cc editor.cc folder.cc layers.cc status.cc write.cc settings_map.cc links_map.cc jsonc.cc commands_map.cc hooks.cc reset.cc safe_mode.cc migrations.cc theme_files.cc theme_palette.cc theme_save.cc command_registry.cc keybindings_map.cc keybindings_edit.cc places.cc templates.cc program_rules.cc provider_rows.cc provider_cache.cc menus_map.cc program_queue.cc live_folders_map.cc rules_map.cc case_fold.cc)
+set(CRESCENT_CONFIG_SOURCES value.cc numeric.cc parser.cc serialize.cc editor.cc folder.cc layers.cc status.cc write.cc settings_map.cc links_map.cc jsonc.cc commands_map.cc hooks.cc reset.cc safe_mode.cc migrations.cc theme_files.cc theme_palette.cc theme_save.cc command_registry.cc keybindings_map.cc keybindings_edit.cc places.cc templates.cc program_rules.cc provider_rows.cc provider_cache.cc menus_map.cc program_queue.cc live_folders_map.cc rules_map.cc case_fold.cc downloads_map.cc)
 list(TRANSFORM CRESCENT_CONFIG_SOURCES PREPEND ${CMAKE_CURRENT_LIST_DIR}/)
 add_library(crescent_config_core STATIC ${CRESCENT_CONFIG_SOURCES})
 get_filename_component(CRESCENT_CONFIG_ROOT ${CMAKE_CURRENT_LIST_DIR}/../../.. ABSOLUTE)
