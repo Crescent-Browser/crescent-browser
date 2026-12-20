@@ -8,9 +8,11 @@ PR 4.6 of [the plan](plans/v0.2/cli-and-agents.md). A script can now arrange the
 - `crescent tabs move`, `pins add`, `pin`, `pins move`, `folders new` and `folders move`, in the browser and in the tool, with `--json`, `--profile`, help and exit codes. `pins.add` is granted from the start; `organize` is asked for.
 - `native/core/control/actions.{h,cc}`: the rules. Every id and name is checked before anything is done. What the Move To panel does not move is refused. A folder cannot go into itself, into what it holds or into another Space. `ActionHost` has four new methods.
 - `native/core/control/listing.{h,cc}`: how folders are shown and matched is now shared with the lists (`ShowFolders`, `MatchFolder`, `FindFolder`). A Live Folder still named after its feed is `Live Folder` to a caller without `tabs.read`, in matching too.
-- `chromium/crescent/control_browser.cc`: the browser's side, with the sidebar's own functions. Tabs of the shown Space move with `MoveTabsTo`, as one selection of the Move To panel does. Other tabs move as the Library's Spaces page moves a row. After a move, a window left with a moved pin in front, outside its Space, shows another tab (`KeepSpaceTabInFront`). Folders use `CreateSidebarFolder` and `MoveSidebarFolder`.
+- `chromium/crescent/control_browser.cc`: the browser's side, with the sidebar's own functions. Tabs of the shown Space move with `MoveTabsTo`, as one selection of the Move To panel does. Other tabs move as the Library's Spaces page moves a row. Folders use `CreateSidebarFolder` and `MoveSidebarFolder`.
 - New pins go to every window by the path pin copies take (`AddPinToWindows`, `window_pins.cc`), so an untouched blank window stays untouched.
-- Copies added after the first 25 carry the script's change origin (`FillPlan::script`). The reply does not wait for them.
+- Copies added after the first 25 carry the script's change origin (`FillPlan::script`). The reply does not wait for them. Each of these batches reads its pins again when it runs (their Space, folder, name and order), so a move made meanwhile is not undone. This also holds for the other fills of more than 25 pins: a new window's and an import's.
+- A queued pin report keeps who made the change (`PinNote::script`), so a pass that waits out a session restore is still the script's.
+- **One change a person sees.** When pin sync moves a window's copy of a pin to another Space and that copy is in front, the window shows another tab of the Space it shows (`KeepSpaceTabInFront`, `window_pins.cc`). Before, only the window the move was made in did: another window stayed on a page of a Space it was not showing. This holds for every move that pin sync carries: the control channel, Move To, a drag and the Spaces page.
 - Added beside the sidebar's functions, with no change for the person: `MoveTarget::pins_too` (pins stay pins while Today tabs stay in Today), `RememberMoveFolder`, and `CommitSidebarFolders`, which New Folder, Move Folder and a sidebar drop now call too.
 - `pins add` refuses an address longer than the session writer keeps (`kMaxPinAddressBytes`).
 - The script log names the tabs, pins and folders. A refused `pin`, `pins move` or `folders move` still names what was asked for, when that is an id.
@@ -31,13 +33,13 @@ PR 4.6 of [the plan](plans/v0.2/cli-and-agents.md). A script can now arrange the
 - A request the person has not answered has done nothing.
 
 **Known limits.**
-- No test runs `control_browser.cc`: `control_smoke` answers in the browser's place. The live checks below cover it.
+- No test runs `control_browser.cc`: `control_smoke` answers in the browser's place. No smoke runs `window_pins.cc` either: it needs live browser windows, so the two batches cannot be driven by a test clock. `tests/pin_sync_moves.test.mjs` guards its source. The live checks below cover both.
 - Nothing undoes a move, so moves stay behind a prompt (open question 5 of the plan).
 - A tab that could not be moved answers `refused` with one general reason.
 
-**Checked.** ctest (62 of 62), the control and tool tests under AddressSanitizer, a build of `native/core/control` and `native/core/cli` with the missing-initializer warnings on (none), `npm test`, `tools/check-provenance.mjs`, and the Python suite (its one known failure, the ad-hoc pipeline test). Each core rule was broken by a one-line change and a test failed. No patch changed. The Chromium build was not run here: `control_browser.cc`, `control_dispatcher.cc` and `control_smoke.cc` are still to be built and the smoke to be run.
+**Checked.** ctest (62 of 62), the control and tool tests under AddressSanitizer, a build of `native/core/control` and `native/core/cli` with the missing-initializer warnings on (none), `npm test`, `tools/check-provenance.mjs`, and the Python suite (its one known failure, the ad-hoc pipeline test). Each core rule was broken by a one-line change and a test failed. No patch changed. The Chromium build was not run here: `control_browser.cc`, `control_dispatcher.cc`, `control_smoke.cc` and `window_pins.cc` are still to be built and the smoke to be run.
 
-**Mutations for the built smoke**, all in `control_dispatcher.cc`. No smoke reaches `control_browser.cc`.
+**Mutations for the built smoke**, all in `control_dispatcher.cc`. No smoke reaches `control_browser.cc` or `window_pins.cc`.
 
 | Break | Check |
 | --- | --- |
@@ -71,6 +73,9 @@ PR 4.6 of [the plan](plans/v0.2/cli-and-agents.md). A script can now arrange the
 - Move To's "Recent" after a move into a folder.
 - With a Hub run locally: each change is published once.
 - A private window, a Guest window and a second Profile are unchanged by all of it.
+- A pin in front in a second window, moved to another Space with **Move To**, and again by dragging it on the Spaces page: the second window shows another tab of its Space. A new window that was never touched still counts as untouched after this.
+- With three windows, and the 16 ms in `AddBatch` raised to 10 s for this run: `tabs move --pin` 50 Today tabs from a Space not shown, then at once move those 50 and 25 Today tabs of the shown Space to a third Space. Every window has each pin once, in the last Space and folder, in one order.
+- With session restore on, two windows and a pin in front in the second: quit, start, and run `pins move` while the windows come back. Both windows end on a tab of the Space they show, and the second window's copy has moved.
 
 **For PR 4.7 onwards.**
 - `pin` needs `<tab>` until sessions give it one of their own (`CheckActionArgs`, and the tool's positional argument).

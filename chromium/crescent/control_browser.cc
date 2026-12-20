@@ -630,19 +630,9 @@ class BrowserControlHost : public ControlHost {
         MoveTabToTodayAt(browser, tab, space, nullptr, nullptr);
       }
     }
-    // Carried to the other windows now, while the change is still the script's (copies of new pins past the first 25 follow a frame at a time, as its own too).
+    // Carried to the other windows now, while the change is still the script's (copies of new pins past the first 25 follow a frame at a time, as its
+    // own too). Where that moves a copy a window had in front, the pin sync shows another tab there.
     FlushPinSync();
-    // A window with one of these in front, in a Space it has now left, shows another tab of the Space it shows, as after the person moves a pin by hand
-    // (MovePinToSpaceAt). Asked here, once the other windows' copies are where the tabs went.
-    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&moving, browser](BrowserWindowInterface* other) {
-      if (other->GetProfile() != browser->GetProfile() || !IsOpenNormalWindow(other) || !CanUseSpaces(other)) return true;
-      std::vector<tabs::TabInterface*> left;
-      for (tabs::TabInterface* tab : *other->GetTabStripModel()) {
-        if (moving.contains(TabArchiveIdentity(tab->GetContents())) && !IsTabInActiveSpace(other, tab)) left.push_back(tab);
-      }
-      if (!left.empty()) KeepSpaceTabInFront(other, left);
-      return true;
-    });
     for (const auto& [id, weak] : moving) {
       tabs::TabInterface* const tab = weak.get();
       const bool pinned = pinned_after.contains(id);
