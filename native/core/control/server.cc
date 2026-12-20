@@ -25,8 +25,6 @@ struct Arrives {
 // The verbs of the table that have no handler yet, and the PR of the design's plan (section 6) that brings each. ctest fails when a verb is neither answered nor
 // here (`instances` is the tool's own and has its own words below).
 constexpr auto kArrives = std::to_array<Arrives>({
-    {"tabs.move", "4.6"},      {"pins.add", "4.6"},       {"pin", "4.6"},            {"pins.move", "4.6"},
-    {"folders.new", "4.6"},    {"folders.move", "4.6"},
     {"open", "4.7"},           {"back", "4.7"},           {"forward", "4.7"},        {"reload", "4.7"},         {"close", "4.7"},
     {"tab.list", "4.7"},       {"tab.new", "4.7"},        {"tab.select", "4.7"},     {"tab.close", "4.7"},      {"tab.adopt", "4.7"},
     {"snapshot", "4.8"},       {"wait", "4.8"},           {"get.text", "4.8"},       {"get.value", "4.8"},      {"get.attr", "4.8"},
@@ -41,7 +39,8 @@ constexpr auto kArrives = std::to_array<Arrives>({
 
 constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "config.reload", "commands.list", "commands.run", "tabs.list",
                                                             "spaces.list", "pins.list", "folders.list", "tabs.open", "tabs.close",
-                                                            "tabs.archive", "tabs.mute", "spaces.new", "spaces.switch"});
+                                                            "tabs.archive", "tabs.mute", "spaces.new", "spaces.switch", "tabs.move", "pins.add",
+                                                            "pin", "pins.move", "folders.new", "folders.move"});
 
 std::string Words(const Verb& verb) { return std::string(verb.words); }
 

@@ -1,5 +1,70 @@
 # Implementation status — 2026-11-13
 
+## The pin, folder and move actions (2026-12-20, v0.2 step 4, branch `v0.2/control-pins`)
+
+PR 4.6 of [the plan](plans/v0.2/cli-and-agents.md). A script can now arrange the sidebar ([manual](manual/agents.md#pins-folders-and-moves)).
+
+**What is in it.**
+- `crescent tabs move`, `pins add`, `pin`, `pins move`, `folders new` and `folders move`, in the browser and in the tool, with `--json`, `--profile`, help and exit codes. `pins.add` is granted from the start; `organize` is asked for.
+- `native/core/control/actions.{h,cc}`: the rules. Every id and name is checked before anything is done. What the Move To panel does not move is refused. A folder cannot go into itself, into what it holds or into another Space. `ActionHost` has four new methods.
+- `native/core/control/listing.{h,cc}`: how folders are shown and matched is now shared with the lists (`ShowFolders`, `MatchFolder`, `FindFolder`). A Live Folder still named after its feed is `Live Folder` to a caller without `tabs.read`, in matching too.
+- `chromium/crescent/control_browser.cc`: the browser's side, with the sidebar's own functions. Tabs of the shown Space move with `MoveTabsTo`, as the Move To panel does. Other tabs move as the Library's Spaces page moves a row. New pins go to every window with `AddUnloadedSpaceTabs`, as pins from sync do. Folders use `CreateSidebarFolder` and `MoveSidebarFolder`.
+- No sidebar behaviour changed and no sidebar function was added.
+- The script log names the tabs, pins and folders. A refused `pin`, `pins move` or `folders move` still names what was asked for, when that is an id.
+- `verbs_table.h` and `verbs.lock` already held the six verbs.
+
+**Departures and choices.**
+- `tabs move` refuses a Favorite, a pane of a split view, a tab in a tab group and a Live Folder's item, as the Move To panel does. One of them refuses the whole request (`bad_args`, exit 2).
+- `--folder` means `--pin`. A pin moved without `--folder` goes to the top of the Space.
+- A window that shows the Space the tabs leave goes with them, as with Move To. Tabs in a Space the window does not show move without a switch.
+- A folder used by a move is noted in Move To's "Recent", because the move is Move To's.
+- `pin` refuses a split pane and a grouped tab, though ⌘D would pin the whole split. It never unpins: a pin is left as it is.
+- `pins move` moves by the same path as `tabs move`, not by `MovePinToFolder`.
+- A folder is named by its id or its path, as `--folder` in the lists names it. The bare name of a nested folder is not matched.
+- Live Folders can be targets and can be moved, since the sidebar allows both. A feed's items cannot be moved.
+- `pins add` needs an open window (`no_window`). It drops a user name and password from the address. It adds a second pin of an address that is pinned already.
+- The Hub does not read the change origin: it compares state every few seconds. So it publishes a script's change once, but its record does not name the script. The script log does.
+- A request the person has not answered has done nothing.
+
+**Known limits.**
+- No test runs `control_browser.cc`: `control_smoke` answers in the browser's place. The live checks below cover it.
+- Nothing undoes a move, so moves stay behind a prompt (open question 5 of the plan).
+- A tab that could not be moved answers `refused` with one general reason.
+
+**Checked.** ctest (62 of 62), the control and tool tests under AddressSanitizer, a build of `native/core/control` and `native/core/cli` with the missing-initializer warnings on (none), `npm test`, `tools/check-provenance.mjs`, and the Python suite (its one known failure, the ad-hoc pipeline test). Each core rule was broken by a one-line change and a test failed. No patch changed. The Chromium build was not run here: `control_browser.cc`, `control_dispatcher.cc` and `control_smoke.cc` are still to be built and the smoke to be run.
+
+**Mutations for the built smoke**, all in `control_dispatcher.cc`. No smoke reaches `control_browser.cc`.
+
+| Break | Check |
+| --- | --- |
+| `request.verb == "tabs.open" \|\| request.verb == "pins.add") {` to `request.verb == "tabs.open") {` | `not pinned: https://example.com:99999/` |
+| `request.verb == "tabs.open" ? "tabs open" : "pins add"` to `"tabs open"` | `not pinned: https://example.com:99999/` |
+| `if (verb->kind == control::VerbKind::kWrite) origin.emplace` to `if (verb->kind == control::VerbKind::kWrite && request.verb != "folders.move") origin.emplace` | `every change is tagged as the script's` |
+| `/*settle_pins=*/true);` to `/*settle_pins=*/false);` | `what each verb acts on is read after pin changes are carried` |
+| `context.ids = pending.acted.ids;` taken out | `with the ids` |
+| `verb == "tabs.open" \|\| verb == "pins.add" \|\|` to `verb == "tabs.open" \|\|` | `waits too` |
+
+**Live checks**, in a packaged copy with the switch on:
+- `pins add` with one window open: the pin shows there and in a second window opened after. Again with two windows open. With `--space`, `--folder`, `--name` and `--favorite` (at the end of the grid).
+- `pins add` of an address with a user name and password: the pin has neither. With no window: `no_window`.
+- A new pin and a new folder are still there after a restart.
+- `tabs move` from the shown Space to another (the window follows), and from a Space not shown (the window stays). Into a folder, with `--folder ""` and with `--pin`. With the tabs open in two windows.
+- `tabs move` of a Favorite, a split pane, a grouped tab and a Live Folder's item: each refused, nothing moved.
+- `pin active --folder`, and `pin` of a tab that is a pin already.
+- `pins move` of a pin that is not loaded, and of one loaded in two windows.
+- Two folders of one name: `ambiguous` with both ids.
+- `folders new` and `folders move`: the same tree in every window and on the Library's Spaces page. Into and out of a Live Folder.
+- Move To's "Recent" after a move into a folder.
+- With a Hub run locally: each change is published once.
+- A private window, a Guest window and a second Profile are unchanged by all of it.
+
+**For PR 4.7 onwards.**
+- `pin` needs `<tab>` until sessions give it one of their own (`CheckActionArgs`, and the tool's positional argument).
+- A verb that changes something belongs in `kActions`, so that the browser is read, with pin changes carried, before the change origin is set.
+- `ActionHost` is pure virtual: the browser, `control_smoke`'s `FakeHost` and `control_test`'s `FakeActions` implement each method.
+- Name folders with `ShowFolders` and `MatchFolder`. Do not match names from `BrowsingFacts` directly: that would tell a feed's title.
+- A verb whose reply or matching depends on `tabs.read` belongs in `ShowsMoreWithGrant`.
+
 ## The tab and Space actions: open, close, archive, mute, new and switch (2026-12-20, v0.2 step 4, branch `v0.2/control-tabs`)
 
 PR 4.5 of [the plan](plans/v0.2/cli-and-agents.md). A script can now change what is open ([manual](manual/agents.md#changing-tabs-and-spaces)).

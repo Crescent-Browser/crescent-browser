@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// What the tab and Space actions do (docs/plans/v0.2/cli-and-agents.md, sections 3.2 and 3.3): `tabs open`, `close`, `archive` and `mute`, `spaces new` and
-// `switch`. The rules are here: which tab an id names, what is refused, what is done to each copy of a pin, and what the reply says. The browser does what it is
-// told through ActionHost. No Chromium: chromium/crescent/control_*.cc calls these, and ctest (crescent_control) tests them.
+// What the actions do (docs/plans/v0.2/cli-and-agents.md, sections 3.2 and 3.3): `tabs open`, `close`, `archive`, `mute` and `move`, `spaces new` and `switch`,
+// `pins add` and `move`, `pin`, `folders new` and `move`. The rules are here: which tab or folder a word names, what is refused, what is done to each copy of a
+// pin, and what the reply says. The browser does what it is told through ActionHost. No Chromium: chromium/crescent/control_*.cc calls these, and ctest (crescent_control) tests them.
 //
 // C++20, standard library and the other cores only. Nothing here throws.
 #pragma once
@@ -21,6 +21,8 @@ namespace crescent::control {
 
 // The fewest characters of an id that name a tab, when they are not the whole of it.
 inline constexpr size_t kMinIdPrefix = 8;
+// The sidebar's limit on folders inside one another: a folder has at most this many above it (kMaxSidebarFolderDepth, folder_registry.h).
+inline constexpr int kMaxFolderDepth = 32;
 
 // ---- What the browser does ----
 
@@ -51,6 +53,26 @@ struct SpaceMade {
   std::string id;  // kMade
 };
 
+struct NewPin {
+  std::string url;     // http or https, as IsOpenableAddress takes it
+  std::string space;
+  std::string folder;  // empty at the top of the Space, and always for a Favorite
+  std::string name;    // empty: the page's own title
+  bool favorite = false;
+};
+enum class PinResult { kMade, kNoWindow, kBadName, kNotWritable };
+struct PinMade {
+  PinResult result = PinResult::kNotWritable;
+  std::string id;   // kMade, as is the next
+  std::string url;  // as the pin keeps it, without a user name or password
+};
+
+enum class FolderResult { kMade, kBadName, kLimit, kNotWritable };
+struct FolderMade {
+  FolderResult result = FolderResult::kNotWritable;
+  std::string id;  // kMade
+};
+
 // The windows, ids and Spaces each call names were chosen here, among the Profile's normal windows: a private window and another Profile are never named.
 class ActionHost {
  public:
@@ -70,14 +92,27 @@ class ActionHost {
   virtual SpaceMade CreateSpace(const std::string& profile_dir, const std::string& name) = 0;
   // False when that window cannot show that Space now.
   virtual bool SwitchSpace(const std::string& window, const std::string& space) = 0;
+  // Puts the tabs `ids` of `window` in the Space `space`: with `pin` as pins in `folder` (empty: the top of the Space), else in Today. None is a Favorite, a pane
+  // of a split view, in a tab group or a Live Folder's item, and none is there already. Every window of the Profile shows it. Returns the ids now there.
+  virtual std::vector<std::string> MoveTabs(const std::string& window,
+                                            const std::vector<std::string>& ids,
+                                            const std::string& space,
+                                            const std::string& folder,
+                                            bool pin) = 0;
+  // A new pin that is not loaded, in every window of the Profile.
+  virtual PinMade AddPin(const std::string& profile_dir, const NewPin& pin) = 0;
+  // A new folder in the Space `space`, inside `parent` (empty: the top of the Space).
+  virtual FolderMade CreateFolder(const std::string& profile_dir, const std::string& space, const std::string& parent, const std::string& name) = 0;
+  // Puts `folder` inside `parent` (empty: the top of its Space). False when the browser would not.
+  virtual bool MoveFolder(const std::string& profile_dir, const std::string& folder, const std::string& parent) = 0;
 };
 
 // ---- Before anything is asked of the person ----
 
 // Whether `url` is an address a script may open: http or https, written in full, with a host, and with no space or control character.
 bool IsOpenableAddress(std::string_view url);
-// The refusal of an address `tabs open` does not take.
-Error BadAddress();
+// The refusal of an address a verb does not take. `words` is the verb as typed: "tabs open" or "pins add".
+Error BadAddress(std::string_view words);
 // What is wrong with the arguments of an action beyond their types (bad_args); nothing for any other verb.
 std::optional<Error> CheckActionArgs(const Request& request);
 // The window a request acts in, chosen before any grant: `commands run`, `spaces switch`, and `tabs open` unless it asks for a new window. Nothing for any other.
@@ -94,6 +129,9 @@ struct TabCopy {
   bool split = false;
   std::string group;  // its tab group; empty outside one
   size_t group_tabs = 0;
+  std::string space;   // empty for a Favorite
+  std::string folder;  // empty outside a folder
+  bool live_row = false;
 };
 // One tab a request names: a pin has a copy in each window that holds it.
 struct NamedTab {
@@ -112,6 +150,9 @@ NamedTabs FindTabs(const std::vector<std::string>& wanted, const std::vector<con
 std::optional<Error> CheckGroupsKept(const std::vector<NamedTab>& tabs);
 // Why `tabs archive` refuses these, for the first that is a pin, a Favorite or a pane of a split view (the rule of CanBulkArchiveTab, bulk_tabs.h).
 std::optional<Error> CheckArchivable(const std::vector<NamedTab>& tabs);
+// Why the moves (`tabs move`, `pins move`, `pin`) refuse these, for the first the sidebar's Move To panel would not move: a Favorite, a pane of a split view, a
+// tab of a tab group or an item of a Live Folder.
+std::optional<Error> CheckMovable(const std::vector<NamedTab>& tabs);
 // Whether `text` has the form of a tab's id or of its beginning, or is "active". Only such words of a caller's reach the script log.
 bool IsIdShaped(std::string_view text);
 

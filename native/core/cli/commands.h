@@ -39,6 +39,14 @@ int RunTabsMute(const Invocation& invocation, Context& context);
 int RunSpacesNew(const Invocation& invocation, Context& context);
 int RunSpacesSwitch(const Invocation& invocation, Context& context);
 
+// `crescent tabs move`, `pins add` and `move`, `pin`, `folders new` and `move` (verbs_browser.cc).
+int RunTabsMove(const Invocation& invocation, Context& context);
+int RunPinsAdd(const Invocation& invocation, Context& context);
+int RunPinsMove(const Invocation& invocation, Context& context);
+int RunPin(const Invocation& invocation, Context& context);
+int RunFoldersNew(const Invocation& invocation, Context& context);
+int RunFoldersMove(const Invocation& invocation, Context& context);
+
 // A link that looks like one of Crescent's but is not this app's: a retired skill, an older or moved app. Only ever reported.
 struct OldLink {
   std::string name;

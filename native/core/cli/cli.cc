@@ -617,6 +617,73 @@ CommandTable DefaultCommands() {
              "The browser answered with an error (no such Space or window, a name that two Spaces have, or a window that cannot change Spaces), its reply could "
              "not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted.",
              wrong_use, RunSpacesSwitch);
+
+  const char* const move_failed =
+      "Nothing was done (an id or a name stands for none or for more than one, or there is no window), something was refused, the reply could not be used, it did "
+      "not answer in time, or it closed the connection after it got the request, so it may have acted.";
+  const char* const wrong_move =
+      "The command was used wrongly or names a thing it does not move (a Favorite, a split pane, a tab of a tab group or a Live Folder's item), or "
+      "CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used.";
+  const char* const add_failed =
+      "The browser answered with an error (no such Space or folder, a name it cannot take, a limit, or no window), its reply could not be used, it did not answer "
+      "in time, or it closed the connection after it got the request, so it may have acted.";
+  const Arg into{"folder", Arg::Kind::kOption, "folder", "A folder of that Space: its path, such as Code/Reviews, or its id."};
+  add_action("tabs move", "Move tabs to a Space, or into one of its folders as pins",
+             {ids,
+              {"space", Arg::Kind::kOption, "space", "The Space to move them to: its name, its id or \"active\".", true},
+              into,
+              {"pin", Arg::Kind::kFlag, "", "Pin them there."}},
+             {{"crescent tabs move active --space Home", "The tab you see goes to the Space Home."},
+              {"crescent tabs move 0f3a9c2e 77b1d0aa --space Work --folder Code/Reviews", "Two tabs become pins of one folder."}},
+             "Each tab was moved, or was there already.", move_failed, wrong_move, RunTabsMove);
+  add_action("pins add", "Add a pin that is not loaded",
+             {{"url", Arg::Kind::kPositional, "", "The address, written in full, such as https://example.com/.", true},
+              {"space", Arg::Kind::kOption, "space", "Put it in this Space: its name, its id or \"active\"."},
+              into,
+              {"name", Arg::Kind::kOption, "name", "Call the pin this, instead of the page's title."},
+              {"favorite", Arg::Kind::kFlag, "", "Make it a Favorite, which is in every Space."}},
+             {{"crescent pins add https://example.com/", "A pin in the Space you see."},
+              {"crescent pins add https://example.com/ --folder Code/Reviews --name Reviews", "A named pin in a folder."}},
+             "The pin was added.", add_failed,
+             "The command was used wrongly or the address is not http or https, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds "
+             "something that cannot be used.",
+             RunPinsAdd);
+  add_action("pins move", "Move a pin to another Space or folder",
+             {{"id", Arg::Kind::kPositional, "", "The pin: its id from `pins list`, its first 8 characters or more, or \"active\".", true},
+              {"space", Arg::Kind::kOption, "space", "The Space to move it to: its name, its id or \"active\"."},
+              {"folder", Arg::Kind::kOption, "folder", "The folder to put it in: its path or id. Without one, or with \"\", the top of the Space."}},
+             {{"crescent pins move 0f3a9c2e --folder Code/Reviews", "Into a folder of its Space."},
+              {"crescent pins move 0f3a9c2e --space Home", "To the top of the Space Home."}},
+             "The pin was moved, or was there already.", move_failed,
+             "The command was used wrongly or names a thing it does not move (a tab that is no pin, a Favorite, a split pane or a Live Folder's item), or "
+             "CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used.",
+             RunPinsMove);
+  add_action("pin", "Pin an open tab, into a folder when asked",
+             {{"tab", Arg::Kind::kPositional, "", "The tab: its id from `tabs list`, its first 8 characters or more, or \"active\".", true},
+              {"folder", Arg::Kind::kOption, "folder", "A folder of the tab's Space: its path or id."}},
+             {{"crescent pin active", "Pin the tab you see."}, {"crescent pin 0f3a9c2e --folder Code/Reviews", "Pin a tab into a folder."}},
+             "The tab was pinned, or was a pin already.", move_failed,
+             "The command was used wrongly or asks what it does not do (to pin a split pane or a tab of a tab group, or to put a pin or a Favorite in a folder), "
+             "or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used.",
+             RunPin);
+  add_action("folders new", "Make a folder in the sidebar",
+             {{"name", Arg::Kind::kPositional, "", "The folder's name, 1 to 256 characters.", true},
+              {"space", Arg::Kind::kOption, "space", "Make it in this Space: its name, its id or \"active\"."},
+              {"parent", Arg::Kind::kOption, "folder", "Make it inside this folder: its path or id."}},
+             {{"crescent folders new Reading", "A folder in the Space you see."},
+              {"crescent folders new Later --parent Reading", "A folder inside another."}},
+             "The folder was made.", add_failed, wrong_use, RunFoldersNew);
+  add_action("folders move", "Move a folder into another, or to the top of its Space",
+             {{"folder", Arg::Kind::kPositional, "", "The folder: its path or id.", true},
+              {"parent", Arg::Kind::kOption, "folder", "The folder to put it in, of the same Space: its path or id, or \"\" for the top.", true}},
+             {{"crescent folders move Later --parent Reading", "The folder Later goes into Reading."},
+              {"crescent folders move Reading/Later --parent \"\"", "Back to the top of its Space."}},
+             "The folder was moved, or was there already.",
+             "The browser answered with an error (no such folder, a name that two have, or folders too deep), its reply could not be used, it did not answer in "
+             "time, or it closed the connection after it got the request, so it may have acted.",
+             "The command was used wrongly, or puts a folder into itself, into one it holds or into another Space, or CRESCENT_USER_DATA_DIR, "
+             "CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used.",
+             RunFoldersMove);
   return table;
 }
 

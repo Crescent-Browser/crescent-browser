@@ -99,17 +99,8 @@ Reply Fit(const std::string& id, const char* key, std::vector<Json> items, const
 
 // ---- Folders ----
 
-struct Placed {
-  const FolderFacts* folder = nullptr;
-  std::string parent;  // the id of the folder it is shown in; empty at the top
-  std::string path;    // "Code/Reviews"
-  int depth = 0;
-};
-
-// The folders as a tree read from the top: Space by Space, each folder before what it holds. A folder whose parent is not there, or that is its own ancestor,
-// is shown at the top of its Space.
-std::vector<Placed> PlaceFolders(const std::vector<SpaceFacts>& spaces, const std::vector<FolderFacts>& folders) {
-  std::vector<Placed> out;
+std::vector<ShownFolder> PlaceFolders(const std::vector<SpaceFacts>& spaces, const std::vector<FolderFacts>& folders) {
+  std::vector<ShownFolder> out;
   std::vector<bool> placed(folders.size(), false);
   const auto has_parent = [&folders](const FolderFacts& folder) {
     return std::ranges::any_of(folders, [&folder](const FolderFacts& other) { return other.id == folder.parent && other.space == folder.space; });
@@ -128,7 +119,7 @@ std::vector<Placed> PlaceFolders(const std::vector<SpaceFacts>& spaces, const st
       if (placed[next.index]) continue;
       placed[next.index] = true;
       const FolderFacts& folder = folders[next.index];
-      out.push_back({&folder, next.parent, next.path, next.depth});
+      out.push_back({folder.id, folder.name, folder.space, next.parent, next.path, next.depth});
       // The last child goes on first, so that the first comes off first.
       for (size_t child = folders.size(); child > 0; --child) {
         const FolderFacts& held = folders[child - 1];
@@ -150,21 +141,14 @@ std::vector<Placed> PlaceFolders(const std::vector<SpaceFacts>& spaces, const st
   return out;
 }
 
-const Placed* FindPlaced(const std::vector<Placed>& placed, const std::string& id) {
-  for (const Placed& one : placed) {
-    if (one.folder->id == id) return &one;
-  }
-  return nullptr;
-}
-
 // The "space", "spaceName", "folder" and "folderPath" of an item, for the ids that are still there.
-void AddPlace(const BrowsingFacts& facts, const std::vector<Placed>& placed, const std::string& space, const std::string& folder, Json* item) {
+void AddPlace(const BrowsingFacts& facts, const ShownFolders& folders, const std::string& space, const std::string& folder, Json* item) {
   if (const SpaceFacts* found = FindSpace(facts, space)) {
     item->Set("space", found->id);
     item->Set("spaceName", found->name);
   }
-  if (const Placed* found = folder.empty() ? nullptr : FindPlaced(placed, folder)) {
-    item->Set("folder", found->folder->id);
+  if (const ShownFolder* found = folder.empty() ? nullptr : FindFolder(folders, folder)) {
+    item->Set("folder", found->id);
     item->Set("folderPath", found->path);
   }
 }
@@ -193,44 +177,10 @@ std::vector<size_t> Named(const std::string& wanted, const std::vector<std::stri
   return found;
 }
 
-// A folder by its id or its path of names, within `space` when that is not empty.
-Match MatchFolder(const std::string& wanted, const std::string& space, const BrowsingFacts& facts, const std::vector<Placed>& placed, FoldCase fold) {
-  Match match;
-  std::vector<const Placed*> in_space;
-  for (const Placed& one : placed) {
-    if (space.empty() || one.folder->space == space) in_space.push_back(&one);
-  }
-  std::vector<std::string> paths;
-  for (const Placed* one : in_space) {
-    if (one->folder->id == wanted) {
-      match.id = wanted;
-      return match;
-    }
-    paths.push_back(one->path);
-  }
-  const std::vector<size_t> found = Named(wanted, paths, fold);
-  if (found.size() == 1) {
-    match.id = in_space[found.front()]->folder->id;
-  } else if (found.empty()) {
-    match.error = MakeError(ErrorCode::kNotFound, "No folder has that path or id. `crescent folders list` lists them.");
-  } else {
-    match.error = MakeError(ErrorCode::kAmbiguous, "More than one folder has that path: give the id.");
-    match.error->candidates = Json::MakeArray();
-    for (const size_t i : found) {
-      Json candidate = Json::MakeObject();
-      candidate.Set("id", in_space[i]->folder->id);
-      candidate.Set("name", in_space[i]->path);
-      if (const SpaceFacts* in = FindSpace(facts, in_space[i]->folder->space)) candidate.Set("space", in->name);
-      match.error->candidates.Push(std::move(candidate));
-    }
-  }
-  return match;
-}
-
 // ---- The lists ----
 
 std::vector<Json> Tabs(const Request& request, const ListContext& context, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows,
-                       const std::vector<Placed>& placed, const std::string& space) {
+                       const ShownFolders& folders, const std::string& space) {
   const bool today = BoolArg(request, "today");
   const bool pinned = BoolArg(request, "pinned");
   const std::string* older = StringArg(request, "older-than");
@@ -245,7 +195,7 @@ std::vector<Json> Tabs(const Request& request, const ListContext& context, const
       Json item = Json::MakeObject();
       item.Set("id", tab.id);
       item.Set("window", window->id);
-      AddPlace(facts, placed, tab.space, tab.folder, &item);
+      AddPlace(facts, folders, tab.space, tab.folder, &item);
       SetText(&item, "split", tab.split);
       item.Set("pinned", tab.pinned);
       item.Set("favorite", tab.favorite);
@@ -278,14 +228,15 @@ std::vector<Json> Spaces(const BrowsingFacts& facts, const std::vector<const Win
   return items;
 }
 
-std::vector<Json> Pins(const ListContext& context, const BrowsingFacts& facts, const std::vector<Placed>& placed, const std::string& space,
+std::vector<Json> Pins(const ListContext& context, const BrowsingFacts& facts, const ShownFolders& folders, const std::string& space,
                        const std::string& folder) {
   // The folder asked for and what it holds: in the tree they follow it, deeper than it is.
-  std::vector<std::string> folders;
-  for (size_t top = 0; top < placed.size(); ++top) {
-    if (placed[top].folder->id != folder) continue;
-    folders.push_back(folder);
-    for (size_t i = top + 1; i < placed.size() && placed[i].depth > placed[top].depth; ++i) folders.push_back(placed[i].folder->id);
+  std::vector<std::string> wanted;
+  const std::vector<ShownFolder>& tree = folders.tree;
+  for (size_t top = 0; top < tree.size(); ++top) {
+    if (tree[top].id != folder) continue;
+    wanted.push_back(folder);
+    for (size_t i = top + 1; i < tree.size() && tree[i].depth > tree[top].depth; ++i) wanted.push_back(tree[i].id);
   }
   std::vector<Json> items;
   // Favorites first, as the sidebar shows them.
@@ -293,10 +244,10 @@ std::vector<Json> Pins(const ListContext& context, const BrowsingFacts& facts, c
     for (const PinFacts& pin : facts.pins) {
       if (pin.favorite != favorites) continue;
       if (!space.empty() && !pin.favorite && pin.space != space) continue;
-      if (!folder.empty() && (pin.favorite || std::ranges::find(folders, pin.folder) == folders.end())) continue;
+      if (!folder.empty() && (pin.favorite || std::ranges::find(wanted, pin.folder) == wanted.end())) continue;
       Json item = Json::MakeObject();
       item.Set("id", pin.id);
-      AddPlace(facts, placed, pin.space, pin.folder, &item);
+      AddPlace(facts, folders, pin.space, pin.folder, &item);
       SetText(&item, "split", pin.split);
       item.Set("favorite", pin.favorite);
       item.Set("loaded", pin.loaded);
@@ -307,14 +258,14 @@ std::vector<Json> Pins(const ListContext& context, const BrowsingFacts& facts, c
   return items;
 }
 
-std::vector<Json> Folders(const BrowsingFacts& facts, const std::vector<Placed>& placed, const std::string& space) {
+std::vector<Json> Folders(const BrowsingFacts& facts, const ShownFolders& folders, const std::string& space) {
   std::vector<Json> items;
-  for (const Placed& one : placed) {
-    if (!space.empty() && one.folder->space != space) continue;
+  for (const ShownFolder& one : folders.tree) {
+    if (!space.empty() && one.space != space) continue;
     Json item = Json::MakeObject();
-    item.Set("id", one.folder->id);
-    item.Set("name", one.folder->name);
-    AddPlace(facts, placed, one.folder->space, std::string(), &item);
+    item.Set("id", one.id);
+    item.Set("name", one.name);
+    AddPlace(facts, folders, one.space, std::string(), &item);
     SetText(&item, "parent", one.parent);
     item.Set("depth", one.depth);
     item.Set("path", one.path);
@@ -413,6 +364,64 @@ Match MatchSpace(const std::string& wanted, const BrowsingFacts& facts, const st
   return match;
 }
 
+ShownFolders ShowFolders(const BrowsingFacts& facts, bool may_read) {
+  ShownFolders out;
+  std::vector<FolderFacts> folders = facts.folders;
+  if (!may_read) {
+    for (FolderFacts& one : folders) {
+      if (!one.name_from_page) continue;
+      one.name = kHiddenFolderName;
+      out.hidden.insert(one.id);
+    }
+  }
+  out.tree = PlaceFolders(facts.spaces, folders);
+  // A folder inside one of them has its name in its path.
+  for (const ShownFolder& one : out.tree) {
+    if (!one.parent.empty() && out.hidden.contains(one.parent)) out.hidden.insert(one.id);
+  }
+  return out;
+}
+
+const ShownFolder* FindFolder(const ShownFolders& folders, const std::string& id) {
+  for (const ShownFolder& one : folders.tree) {
+    if (one.id == id) return &one;
+  }
+  return nullptr;
+}
+
+Match MatchFolder(const std::string& wanted, const std::string& space, const BrowsingFacts& facts, const ShownFolders& folders, FoldCase fold) {
+  Match match;
+  std::vector<const ShownFolder*> in_space;
+  for (const ShownFolder& one : folders.tree) {
+    if (space.empty() || one.space == space) in_space.push_back(&one);
+  }
+  std::vector<std::string> paths;
+  for (const ShownFolder* one : in_space) {
+    if (one->id == wanted) {
+      match.id = wanted;
+      return match;
+    }
+    paths.push_back(one->path);
+  }
+  const std::vector<size_t> found = Named(wanted, paths, fold);
+  if (found.size() == 1) {
+    match.id = in_space[found.front()]->id;
+  } else if (found.empty()) {
+    match.error = MakeError(ErrorCode::kNotFound, "No folder has that path or id. `crescent folders list` lists them.");
+  } else {
+    match.error = MakeError(ErrorCode::kAmbiguous, "More than one folder has that path: give the id.");
+    match.error->candidates = Json::MakeArray();
+    for (const size_t i : found) {
+      Json candidate = Json::MakeObject();
+      candidate.Set("id", in_space[i]->id);
+      candidate.Set("name", in_space[i]->path);
+      if (const SpaceFacts* in = FindSpace(facts, in_space[i]->space)) candidate.Set("space", in->name);
+      match.error->candidates.Push(std::move(candidate));
+    }
+  }
+  return match;
+}
+
 Reply AnswerList(const Request& request, const ListContext& context, const BrowsingFacts& facts) {
   if (std::optional<Error> error = CheckListArgs(request)) return Refusal(request.id, std::move(*error));
   if (context.profile_dir.empty()) {
@@ -420,21 +429,7 @@ Reply AnswerList(const Request& request, const ListContext& context, const Brows
   }
   // Only the normal windows of this Profile.
   const std::vector<const WindowTabs*> windows = ScriptWindows(facts, context.profile_dir);
-  // What a page named is replaced before anything is made of the names: the paths, the matching and the candidates all use what may be told.
-  std::vector<FolderFacts> folders = facts.folders;
-  std::set<std::string> hidden;
-  if (!context.may_read) {
-    for (FolderFacts& one : folders) {
-      if (!one.name_from_page) continue;
-      one.name = kHiddenFolderName;
-      hidden.insert(one.id);
-    }
-  }
-  const std::vector<Placed> placed = PlaceFolders(facts.spaces, folders);
-  // A folder inside one of them has its name in its path.
-  for (const Placed& one : placed) {
-    if (!one.parent.empty() && hidden.contains(one.parent)) hidden.insert(one.folder->id);
-  }
+  const ShownFolders folders = ShowFolders(facts, context.may_read);
 
   std::string space;
   if (const std::string* wanted = StringArg(request, "space")) {
@@ -444,7 +439,7 @@ Reply AnswerList(const Request& request, const ListContext& context, const Brows
   }
   std::string folder;
   if (const std::string* wanted = StringArg(request, "folder")) {
-    Match match = MatchFolder(*wanted, space, facts, placed, context.fold);
+    Match match = MatchFolder(*wanted, space, facts, folders, context.fold);
     if (match.error) return Refusal(request.id, std::move(*match.error));
     folder = std::move(match.id);
   }
@@ -454,17 +449,17 @@ Reply AnswerList(const Request& request, const ListContext& context, const Brows
   const auto fit = [&](const char* key, std::vector<Json> items) {
     // A folder is an item of its own list and a member of the others' items.
     const char* member = request.verb == "folders.list" ? "id" : "folder";
-    const bool names = std::ranges::any_of(items, [&hidden, member](const Json& item) {
+    const bool names = std::ranges::any_of(items, [&folders, member](const Json& item) {
       const Json* entry = item.Get(member);
-      return entry && entry->is_string() && hidden.contains(entry->as_string());
+      return entry && entry->is_string() && folders.hidden.contains(entry->as_string());
     });
     if (names) redacted.push_back("folderName");
     return Fit(request.id, key, std::move(items), redacted, context.limit, false);
   };
-  if (request.verb == "tabs.list") return fit("tabs", Tabs(request, context, facts, windows, placed, space));
+  if (request.verb == "tabs.list") return fit("tabs", Tabs(request, context, facts, windows, folders, space));
   if (request.verb == "spaces.list") return fit("spaces", Spaces(facts, windows));
-  if (request.verb == "pins.list") return fit("pins", Pins(context, facts, placed, space, folder));
-  if (request.verb == "folders.list") return fit("folders", Folders(facts, placed, space));
+  if (request.verb == "pins.list") return fit("pins", Pins(context, facts, folders, space, folder));
+  if (request.verb == "folders.list") return fit("folders", Folders(facts, folders, space));
   return Refusal(request.id, MakeError(ErrorCode::kUnknownVerb, "No such list."));
 }
 
