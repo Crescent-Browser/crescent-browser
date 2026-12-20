@@ -685,6 +685,13 @@ void Gate() {
   }
 }
 
+// One capability and nothing else (GCC warns about a designated initializer that leaves members out).
+PromptFacts FactsFor(std::string capability) {
+  PromptFacts facts;
+  facts.capability = std::move(capability);
+  return facts;
+}
+
 void Prompts() {
   g_section = "prompt";
   const auto labels = [](const Capability& capability) {
@@ -784,12 +791,12 @@ void Prompts() {
   CheckEq(ShownProgram("/opt/bin/x"), "/opt/bin/x", "a short path as it is");
   Check(StarterByName("").empty() && StarterByName("Terminal") == "a program known only by the name it gives, \"Terminal\"", "a name alone says so");
   Check(!StarterByName(std::string(500, 'n')).starts_with("/") && !Has(StarterByName(std::string(500, 'n')), std::string(65, 'n')), "and is cut");
-  Check(Has(joined(DescribePrompt(PromptFacts{.capability = "page.read:https://github.com"})), "on this site, in this Profile"), "a site's last line");
-  CheckEq(DescribePrompt(PromptFacts{.capability = "page.read:https://github.com"}).title, "Allow a script to read pages on https://github.com?", "a site's title");
+  Check(Has(joined(DescribePrompt(FactsFor("page.read:https://github.com"))), "on this site, in this Profile"), "a site's last line");
+  CheckEq(DescribePrompt(FactsFor("page.read:https://github.com")).title, "Allow a script to read pages on https://github.com?", "a site's title");
   for (const CapabilityInfo& info : Capabilities()) {
     if (info.fallback == CapabilityDefault::kGranted) continue;
     const std::string name = std::string(info.name) + (info.per_site ? ":https://github.com" : "");
-    Check(!CapabilityTitle(name).empty() && CapabilityTitle(name) != name && !DescribePrompt(PromptFacts{.capability = name}).lines.empty(), name + " has its words");
+    Check(!CapabilityTitle(name).empty() && CapabilityTitle(name) != name && !DescribePrompt(FactsFor(name)).lines.empty(), name + " has its words");
   }
 }
 
