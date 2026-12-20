@@ -205,8 +205,9 @@ Mac Link(Host* host, const PublishSnapshot& library, const std::string& record_b
   const std::map<std::string, HubNode> nodes = host->Nodes();
   PublishSnapshot view = mac.snap;
   view.covered = mac.linked;
+  const std::string own_name = Find(&mac.snap, "pa") ? Find(&mac.snap, "pa")->name : std::string();
   MatchProfileText(&view, nodes, mac.linked);
-  const LinkResult linked = LinkBaseline(record_before, "pa", view, nodes);
+  const LinkResult linked = LinkBaseline(record_before, "pa", view, nodes, own_name.empty() ? nullptr : &own_name);
   Check(linked.error.empty(), "the link's baseline is made");
   mac.record = linked.record;
   return mac;
@@ -649,6 +650,45 @@ void AnOlderLinkNeverPushesItsStaleName() {
   Check(NameSynced(equal, "pa") && ProfileOps(marked) == 0 && HubName(&same, "pa") == "Work", "a name that is the Hub's already is only marked");
 }
 
+// A Profile renamed on this Mac after it was linked and before the first round (Welcome holds sync back while an import names the Profile after the source's): the rename is this Mac's own,
+// so it stands and is sent, and the Profile is under the rule from then on. Before, the first round took the Hub's name over it, and the import's name was lost on every Mac.
+void ARenameSinceTheLinkIsSent() {
+  g_scenario = "rename since the link";
+  Host host;
+  Seed(&host, HubLibrary());
+  Mac mac = Link(&host, MacLibrary());
+  Check(Published::Parse(mac.record).entries.at("pa").linked_name == "This Mac's name for it", "a link keeps what this Mac called the Profile, through the record's text");
+  mac.profile_names = true;
+  Find(&mac.snap, "pa")->name = "Studio";
+  RunRound(&host, &mac);
+  Check(Find(&mac.snap, "pa")->name == "Studio" && NameSynced(mac, "pa"), "the first round keeps the rename and marks the Profile");
+  Settle(&host, &mac);
+  Check(HubName(&host, "pa") == "Studio" && Find(&mac.snap, "pa")->name == "Studio", "and the rename reaches the Hub");
+  HubRenames(&host, "pa", "Renamed on the Hub");
+  Settle(&host, &mac);
+  Check(Find(&mac.snap, "pa")->name == "Renamed on the Hub", "a later rename on the Hub is taken as usual");
+
+  // Unchanged since the link: the Hub's name is taken, as before.
+  Host same;
+  Seed(&same, HubLibrary());
+  Mac joined = Link(&same, MacLibrary());
+  joined.profile_names = true;
+  Settle(&same, &joined);
+  Check(Find(&joined.snap, "pa")->name == "Work" && HubName(&same, "pa") == "Work" && NameSynced(joined, "pa"), "a name this Mac had before it joined gives way to the Hub's");
+
+  // A record an earlier build linked says nothing of the name then: the Hub's is taken whatever the browser's is (AnOlderLinkNeverPushesItsStaleName).
+  Host old;
+  Seed(&old, HubLibrary());
+  Mac earlier = Link(&old, MacLibrary());
+  Published record = Published::Parse(earlier.record);
+  record.entries.at("pa").linked_name.clear();
+  earlier.record = record.Serialize();
+  earlier.profile_names = true;
+  Find(&earlier.snap, "pa")->name = "Some other name";
+  Settle(&old, &earlier);
+  Check(Find(&earlier.snap, "pa")->name == "Work" && HubName(&old, "pa") == "Work", "without the name at the link, the Hub's name is taken");
+}
+
 // A Profile no window covers is not looked at: it is not renamed, not marked, and nothing of it is sent.
 void AProfileWithNoWindowKeepsItsName() {
   g_scenario = "profile names, no window";
@@ -680,6 +720,7 @@ int main() {
   PlacedByNamesTheDevice();
   AProfileNameIsSyncedBothWays();
   AnOlderLinkNeverPushesItsStaleName();
+  ARenameSinceTheLinkIsSent();
   AProfileWithNoWindowKeepsItsName();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
