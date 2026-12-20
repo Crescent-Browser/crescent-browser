@@ -57,6 +57,7 @@ struct ControlOptions {
   raw_ptr<const base::TickClock> clock = nullptr;  // tests: the clock of the lockout and of the rest after "Not now"
   std::optional<uid_t> own_user_for_testing;      // tests: who the listener lets in
   base::TimeDelta prompt_hold = base::Milliseconds(control::kPromptHoldMs);  // tests give a shorter one
+  size_t reply_limit = control::kMaxReplyLine;                              // tests give a shorter one
 };
 
 // Why the files could not be prepared (empty when the socket may be made), and the browser's version.

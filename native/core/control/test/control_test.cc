@@ -30,6 +30,7 @@
 #include "native/core/control/grants.h"
 #include "native/core/control/grants_file.h"
 #include "native/core/control/grants_item.h"
+#include "native/core/control/listing.h"
 #include "native/core/control/protocol.h"
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
@@ -1674,8 +1675,8 @@ void Dispatch() {
   CheckEq(code(check("status", Json::MakeObject(), "Nobody")), "not_found", "a Profile that is not there");
   const Checked closes = check("tabs.close", Object({{"ids", List({"t1"})}}));
   Check(code(closes) == "unsupported" && closes.capability.empty(), "nobody is asked to allow what has no handler");
-  const Checked later = check("tabs.list", Json::MakeObject());
-  Check(code(later) == "unsupported" && Has(later.error->message, "PR 4.4"), "a granted verb with no handler yet");
+  const Checked later = check("tabs.open", Object({{"url", "https://example.com"}}));
+  Check(code(later) == "unsupported" && Has(later.error->message, "PR 4.5"), "a granted verb with no handler yet");
 
   // commands run: the command's class decides.
   const Checked safe = check("commands.run", Object({{"id", "tab.new"}}));
@@ -1698,7 +1699,9 @@ void Dispatch() {
     const std::string name(verb.name);
     Check(FindCapability(verb.capability) != nullptr, name + " has a capability");
     const bool answered = BrowserAnswers(name);
-    Check(answered == (name == "status" || name == "config.reload" || name == "commands.list" || name == "commands.run"), name + ": answered");
+    const std::set<std::string> built = {"status",    "log",         "config.reload", "commands.list", "commands.run",
+                                         "tabs.list", "spaces.list", "pins.list",     "folders.list"};
+    Check(answered == built.contains(name), name + ": answered");
     if (name == "instances") {
       Check(NotBuiltYet(verb).code == "unsupported" && !ArrivesInPr(name), "instances is the tool's");
     } else {
@@ -2524,6 +2527,381 @@ void RecentLog() {
   Check(kRecentLogLines == 200, "200 lines");
 }
 
+// ---- The read verbs' lists (listing.h) ----
+
+constexpr int64_t kNow = 1797000000000;  // in milliseconds since 1970
+constexpr int64_t kDay = int64_t{24} * 60 * 60 * 1000;
+
+// A tab whose address, title and name say which it is, so that a reply can be searched for them.
+TabFacts Tab(const std::string& id, const std::string& space, std::optional<int64_t> viewed_ms = kNow) {
+  TabFacts tab;
+  tab.id = id;
+  tab.space = space;
+  tab.url = "https://secret-" + id + ".example/path";
+  tab.title = "Secret title " + id;
+  tab.name = "Secret name " + id;
+  tab.viewed_ms = viewed_ms;
+  return tab;
+}
+
+PinFacts Pin(const std::string& id, const std::string& space, const std::string& folder, bool favorite = false) {
+  PinFacts pin;
+  pin.id = id;
+  pin.space = space;
+  pin.folder = folder;
+  pin.favorite = favorite;
+  pin.url = "https://secret-" + id + ".example/saved";
+  pin.title = "Secret title " + id;
+  pin.name = "Secret name " + id;
+  return pin;
+}
+
+// Two normal windows of Default, then what is never listed: a private window, a pop-up and another Profile's window.
+BrowsingFacts Browsing() {
+  BrowsingFacts facts;
+  facts.spaces = {{"s-work", "Work", "💼", "#112233", "#445566"}, {"s-home", "Home", "", "", ""}, {"s-home2", "home", "", "", ""}};
+  facts.folders = {{"f-code", "Code", "s-work", "", false},        {"f-docs", "Docs", "s-work", "", false},      {"f-reviews", "Reviews", "s-work", "f-code", false},
+                   {"f-deep", "Old", "s-work", "f-reviews", false}, {"f-code-home", "Code", "s-home", "", false}, {"f-lost", "Lost", "s-home", "f-gone", false},
+                   {"f-ring-a", "A", "s-home2", "f-ring-b", false}, {"f-ring-b", "B", "s-home2", "f-ring-a", false}, {"f-twin-1", "Twin", "s-home2", "", false},
+                   {"f-twin-2", "Twin", "s-home2", "", false}};
+  const auto window = [](const std::string& id, const std::string& dir, const std::string& space, bool normal, bool private_or_guest, std::vector<TabFacts> tabs) {
+    WindowTabs out;
+    out.id = id;
+    out.profile_dir = dir;
+    out.active_space = space;
+    out.normal = normal;
+    out.private_or_guest = private_or_guest;
+    out.tabs = std::move(tabs);
+    return out;
+  };
+  TabFacts favorite = Tab("fav", "");
+  favorite.pinned = favorite.favorite = favorite.loaded = true;
+  TabFacts pinned = Tab("pinned", "s-work", kNow - 8 * kDay);
+  pinned.pinned = true;
+  pinned.folder = "f-reviews";
+  pinned.split = "split-1";
+  TabFacts muted = Tab("muted", "s-home", kNow - 7 * kDay);  // exactly seven days: not older than seven days
+  muted.muted = true;
+  TabFacts shown = Tab("shown", "s-work", kNow - 30 * kDay);
+  shown.on_screen = true;
+  facts.windows = {window("3", "Default", "s-work", true, false,
+                          {favorite, pinned, Tab("old", "s-work", kNow - 7 * kDay - 1), muted, Tab("never", "s-work", 0), Tab("unknown", "s-work", std::nullopt), shown}),
+                   window("7", "Default", "s-home", true, false, {Tab("second", "s-home", kNow - 3 * 60 * 60 * 1000)}),
+                   window("9", "Default", "s-work", true, true, {Tab("private", "s-work", kNow - 30 * kDay)}),
+                   window("11", "Default", "s-work", false, false, {Tab("popup", "s-work", kNow - 30 * kDay)}),
+                   window("13", "Profile 1", "s-work", true, false, {Tab("other", "s-work", kNow - 30 * kDay)})};
+  facts.pins = {Pin("p-code", "s-work", "f-code"), Pin("p-fav", "", "", true), Pin("p-deep", "s-work", "f-deep"), Pin("p-docs", "s-work", "f-docs"),
+                Pin("p-home", "s-home", "")};
+  return facts;
+}
+
+Request ListOf(const std::string& verb, Json args = Json::MakeObject()) {
+  Request request;
+  request.id = "1";
+  request.verb = verb;
+  request.args = std::move(args);
+  return request;
+}
+
+ListContext Context(bool may_read = false) {
+  ListContext context;
+  context.profile_dir = "Default";
+  context.may_read = may_read;
+  context.now_ms = kNow;
+  return context;
+}
+
+std::string LineOf(const Reply& reply) {
+  std::string line;
+  Check(Serialize(reply, &line), "the reply is written");
+  return line;
+}
+
+// The `key` of the items of a list, with commas: "3,7".
+std::string Keys(const Reply& reply, const char* list, const char* key) {
+  std::string out;
+  const Json* items = reply.ok ? reply.data.Get(list) : nullptr;
+  if (!items) return "refused: " + reply.error.code;
+  for (const Json& item : items->items()) {
+    const Json* value = item.Get(key);
+    out += (out.empty() ? "" : ",") + (!value ? std::string("-") : value->is_string() ? value->as_string() : std::to_string(value->as_int()));
+  }
+  return out;
+}
+
+std::string Candidates(const Reply& reply) {
+  std::string out;
+  for (const Json& item : reply.error.candidates.items()) out += (out.empty() ? "" : ",") + item.Get("id")->as_string();
+  return out;
+}
+
+void Listing() {
+  g_section = "lists: arguments";
+  Check(ParseAge("7d") == 7 * kDay && ParseAge("12h") == int64_t{12} * 60 * 60 * 1000 && ParseAge("30m") == int64_t{30} * 60 * 1000 && ParseAge("1m") == 60000,
+        "days, hours and minutes");
+  Check(ParseAge("999999999d") == 999999999 * kDay, "nine digits");
+  for (const char* bad : {"", "d", "7", "0d", "00h", "-1d", "+1d", "7s", "7w", "7D", " 7d", "7d ", "1.5h", "1h30m", "1234567890d", "seven", "d7"}) {
+    Check(!ParseAge(bad), std::string("not an age: \"") + bad + "\"");
+  }
+  const std::vector<ProfileFacts> profiles = {{"Default", "Personal", true, true}};
+  const auto checked = [&profiles](const std::string& verb, const Json& args, std::string* capability) {
+    std::string dir;
+    const std::optional<Error> error = CheckRequest(ListOf(verb, args), profiles, &dir, capability);
+    return error ? error->code : std::string();
+  };
+  std::string capability;
+  CheckEq(checked("tabs.list", Object({{"older-than", "soon"}}), &capability), "bad_args", "a bad age is refused before any grant");
+  CheckEq(checked("tabs.list", Object({{"older-than", "0d"}, {"urls", true}}), &capability), "bad_args", "and before the prompt for the addresses");
+  CheckEq(checked("tabs.list", Object({{"today", true}, {"pinned", true}}), &capability), "bad_args", "no tab is both");
+  CheckEq(checked("tabs.list", Object({{"today", true}, {"pinned", false}}), &capability), "", "one of the two");
+  CheckEq(checked("spaces.list", Object({{"urls", true}}), &capability), "bad_args", "only tabs and pins have addresses");
+  CheckEq(checked("tabs.list", Object({{"urls", "yes"}}), &capability), "bad_args", "--urls is a switch");
+  for (const char* verb : {"tabs.list", "pins.list"}) {
+    CheckEq(checked(verb, Json::MakeObject(), &capability), "", std::string(verb) + " is answered");
+    CheckEq(capability, "structure.read", std::string(verb) + " asks for nothing");
+    checked(verb, Object({{"urls", false}}), &capability);
+    CheckEq(capability, "structure.read", std::string(verb) + " without the addresses");
+    checked(verb, Object({{"urls", true}}), &capability);
+    CheckEq(capability, "tabs.read", std::string(verb) + " with its addresses needs tabs.read");
+  }
+  checked("log", Json::MakeObject(), &capability);
+  CheckEq(capability, "status", "log");
+
+  g_section = "lists: tabs";
+  const BrowsingFacts facts = Browsing();
+  Reply reply = AnswerList(ListOf("tabs.list"), Context(), facts);
+  CheckEq(Keys(reply, "tabs", "id"), "fav,pinned,old,muted,never,unknown,shown,second", "the tabs of Default's normal windows, and no others");
+  CheckEq(Keys(reply, "tabs", "window"), "3,3,3,3,3,3,3,7", "each with its window's number");
+  std::string line = LineOf(reply);
+  Check(Has(line, R"("redacted":["url","title"])"), "it says what is left out: " + line);
+  // Nothing that comes from a page, wherever it might sit.
+  Check(!Has(line, "secret") && !Has(line, "Secret") && !Has(line, "http") && !Has(line, "\"url\":") && !Has(line, "\"title\":"), "no address, title or name: " + line);
+  Check(!Has(line, "truncated") && !Has(line, "omitted"), "nothing is cut");
+  Check(Has(line, R"({"id":"pinned","window":"3","space":"s-work","spaceName":"Work","folder":"f-reviews","folderPath":"Code/Reviews","split":"split-1",)"
+                  R"("pinned":true,"favorite":false,"loaded":false,"muted":false,"lastViewed":"2026-12-03T14:40:00Z"})"),
+        "one tab's members: " + line);
+  Check(Has(line, R"({"id":"fav","window":"3","pinned":true,"favorite":true,"loaded":true,"muted":false,"lastViewed":"2026-12-11T14:40:00Z"})"),
+        "a Favorite has no Space: " + line);
+  Check(Has(line, R"({"id":"never","window":"3","space":"s-work","spaceName":"Work","pinned":false,"favorite":false,"loaded":false,"muted":false})"),
+        "no time for a tab that was never in front: " + line);
+  reply = AnswerList(ListOf("tabs.list"), Context(true), facts);
+  line = LineOf(reply);
+  Check(Has(line, R"("url":"https://secret-old.example/path","title":"Secret title old","name":"Secret name old")") && !Has(line, "redacted"), "with tabs.read: " + line);
+  Check(!Has(line, "secret-private") && !Has(line, "secret-popup") && !Has(line, "secret-other"), "and still only these windows");
+  BrowsingFacts unnamed = facts;
+  unnamed.windows[1].tabs[0].name.clear();
+  Check(!Has(LineOf(AnswerList(ListOf("tabs.list"), Context(true), unnamed)), "\"name\":\"\""), "no name member for a tab without one");
+
+  ListContext other = Context();
+  other.profile_dir = "Profile 1";
+  CheckEq(Keys(AnswerList(ListOf("tabs.list"), other, facts), "tabs", "id"), "other", "the other Profile's, and only its own");
+  other.profile_dir = "Profile 2";
+  CheckEq(Keys(AnswerList(ListOf("tabs.list"), other, facts), "tabs", "id"), "", "a Profile without a window");
+  other.profile_dir.clear();
+  CheckEq(Keys(AnswerList(ListOf("tabs.list"), other, facts), "tabs", "id"), "refused: no_window", "no window and no --profile");
+
+  const auto tabs = [&facts](Json args) { return Keys(AnswerList(ListOf("tabs.list", std::move(args)), Context(), facts), "tabs", "id"); };
+  CheckEq(tabs(Object({{"today", true}})), "old,muted,never,unknown,shown,second", "--today");
+  CheckEq(tabs(Object({{"pinned", true}})), "fav,pinned", "--pinned, Favorites with it");
+  CheckEq(tabs(Object({{"older-than", "7d"}})), "pinned,old", "older than seven days: not exactly seven, not on screen, not without a time");
+  CheckEq(tabs(Object({{"older-than", "7d"}, {"today", true}})), "old", "two filters together");
+  CheckEq(tabs(Object({{"older-than", "2h"}})), "pinned,old,muted,second", "hours");
+  CheckEq(tabs(Object({{"space", "s-home"}})), "fav,muted,second", "--space by id, with the Favorites");
+  CheckEq(tabs(Object({{"space", "work"}})), "fav,pinned,old,never,unknown,shown", "a name without case, when that is unique");
+  CheckEq(tabs(Object({{"space", "home"}})), "fav", "an exact name before one that differs in case");
+  CheckEq(tabs(Object({{"space", "Home"}})), "fav,muted,second", "the other exact name");
+  CheckEq(tabs(Object({{"space", "active"}})), "fav,pinned,old,never,unknown,shown", "the front window's Space");
+  reply = AnswerList(ListOf("tabs.list", Object({{"space", "HOME"}})), Context(), facts);
+  Check(!reply.ok && reply.error.code == "ambiguous", "two Spaces match without case");
+  CheckEq(Candidates(reply), "s-home,s-home2", "with their ids");
+  Check(Has(LineOf(reply), R"("candidates":[{"id":"s-home","name":"Home"},{"id":"s-home2","name":"home"}])"), "and their names: " + LineOf(reply));
+  CheckEq(tabs(Object({{"space", "Elsewhere"}})), "refused: not_found", "no such Space");
+  CheckEq(tabs(Object({{"space", ""}})), "refused: not_found", "an empty name");
+  ListContext windowless = Context();
+  windowless.profile_dir = "Profile 2";
+  CheckEq(Keys(AnswerList(ListOf("tabs.list", Object({{"space", "active"}})), windowless, facts), "tabs", "id"), "refused: no_window", "active needs a window");
+
+  g_section = "lists: spaces";
+  reply = AnswerList(ListOf("spaces.list"), Context(), facts);
+  line = LineOf(reply);
+  CheckEq(Keys(reply, "spaces", "id"), "s-work,s-home,s-home2", "in the sidebar's order");
+  Check(Has(line, R"({"id":"s-work","name":"Work","icon":"💼","color":"#112233","color2":"#445566","activeIn":["3"]})") &&
+            Has(line, R"({"id":"s-home","name":"Home","activeIn":["7"]})") && Has(line, R"({"id":"s-home2","name":"home","activeIn":[]})"),
+        "the active Space of each listed window, and of no other: " + line);
+  Check(!Has(line, "redacted") && !Has(line, "secret"), "nothing of a page: " + line);
+
+  g_section = "lists: pins";
+  reply = AnswerList(ListOf("pins.list"), Context(), facts);
+  line = LineOf(reply);
+  CheckEq(Keys(reply, "pins", "id"), "p-fav,p-code,p-deep,p-docs,p-home", "Favorites first, then the sidebar's order");
+  CheckEq(Keys(reply, "pins", "folderPath"), "-,Code,Code/Reviews/Old,Docs,-", "their folders");
+  Check(Has(line, R"("redacted":["url","title"])") && !Has(line, "secret") && !Has(line, "Secret") && !Has(line, "http"), "no address, title or name: " + line);
+  line = LineOf(AnswerList(ListOf("pins.list"), Context(true), facts));
+  Check(Has(line, R"("url":"https://secret-p-code.example/saved","title":"Secret title p-code","name":"Secret name p-code")") && !Has(line, "redacted"),
+        "with tabs.read: " + line);
+  const auto pins = [&facts](Json args) { return Keys(AnswerList(ListOf("pins.list", std::move(args)), Context(), facts), "pins", "id"); };
+  CheckEq(pins(Object({{"folder", "Code"}, {"space", "Work"}})), "p-code,p-deep", "a folder with what its folders hold, and no Favorite");
+  CheckEq(pins(Object({{"folder", "code/reviews"}})), "p-deep", "a path without case");
+  CheckEq(pins(Object({{"folder", "f-docs"}})), "p-docs", "by id");
+  CheckEq(pins(Object({{"space", "Home"}})), "p-fav,p-home", "a Space's pins and the Favorites");
+  CheckEq(pins(Object({{"folder", "Reviews"}})), "refused: not_found", "a folder inside another is named by its path");
+  CheckEq(pins(Object({{"folder", "f-docs"}, {"space", "Home"}})), "refused: not_found", "another Space's folder");
+  reply = AnswerList(ListOf("pins.list", Object({{"folder", "Code"}})), Context(), facts);
+  Check(reply.error.code == "ambiguous", "two Spaces have a Code");
+  CheckEq(Candidates(reply), "f-code,f-code-home", "both");
+  Check(Has(LineOf(reply), R"({"id":"f-code","name":"Code","space":"Work"})"), "with the Space: " + LineOf(reply));
+  CheckEq(pins(Object({{"folder", "Code"}, {"space", "s-home"}})), "", "--space settles it");
+  CheckEq(Candidates(AnswerList(ListOf("pins.list", Object({{"folder", "Twin"}})), Context(), facts)), "f-twin-1,f-twin-2", "two folders of one name");
+
+  g_section = "lists: folders";
+  reply = AnswerList(ListOf("folders.list"), Context(), facts);
+  CheckEq(Keys(reply, "folders", "id"), "f-code,f-reviews,f-deep,f-docs,f-code-home,f-lost,f-twin-1,f-twin-2,f-ring-a,f-ring-b",
+          "a tree: each folder before what it holds, a lost or ringed one still listed");
+  CheckEq(Keys(reply, "folders", "depth"), "0,1,2,0,0,0,0,0,0,1", "how deep");
+  CheckEq(Keys(reply, "folders", "parent"), "-,f-code,f-reviews,-,-,-,-,-,-,f-ring-a", "in which folder");
+  CheckEq(Keys(reply, "folders", "path"), "Code,Code/Reviews,Code/Reviews/Old,Docs,Code,Lost,Twin,Twin,A,A/B", "their paths");
+  Check(Has(LineOf(reply), R"({"id":"f-reviews","name":"Reviews","space":"s-work","spaceName":"Work","parent":"f-code","depth":1,"path":"Code/Reviews"})"),
+        "one folder's members: " + LineOf(reply));
+  CheckEq(Keys(AnswerList(ListOf("folders.list", Object({{"space", "Home"}})), Context(), facts), "folders", "id"), "f-code-home,f-lost", "--space");
+  // A folder whose parent is gone keeps what it holds, whichever is listed first.
+  BrowsingFacts orphaned = facts;
+  orphaned.folders = {{"f-inner", "Inner", "s-home", "f-lost", false}, {"f-lost", "Lost", "s-home", "f-gone", false}};
+  reply = AnswerList(ListOf("folders.list"), Context(), orphaned);
+  CheckEq(Keys(reply, "folders", "path"), "Lost,Lost/Inner", "a lost folder and the one inside it");
+  // The tree is a flat list: however deep the folders go, the reply can be read back.
+  BrowsingFacts deep = facts;
+  deep.folders.clear();
+  for (int i = 0; i < 300; ++i) deep.folders.push_back({"d" + std::to_string(i), "n", "s-work", i ? "d" + std::to_string(i - 1) : std::string(), false});
+  line = LineOf(AnswerList(ListOf("folders.list"), Context(), deep));
+  Check(ParseServerLine(line).value.has_value(), "three hundred folders deep is read back");
+
+  // A folder's parent in another Space holds nothing of this one's.
+  BrowsingFacts apart = facts;
+  apart.folders = {{"f-away", "Away", "s-work", "", false}, {"f-in", "Inner", "s-home", "f-away", false}, {"f-next", "Next", "s-home", "", false}};
+  reply = AnswerList(ListOf("folders.list"), Context(), apart);
+  CheckEq(Keys(reply, "folders", "path"), "Away,Inner,Next", "each at the top of its own Space, in the Space's order");
+  CheckEq(Keys(reply, "folders", "parent"), "-,-,-", "none inside another");
+
+  g_section = "lists: a name from a feed";
+  BrowsingFacts feed = facts;
+  const auto name_from_page = [&feed](const std::string& id, const std::string& name) {
+    for (FolderFacts& folder : feed.folders) {
+      if (folder.id != id) continue;
+      folder.name = name;
+      folder.name_from_page = true;
+    }
+  };
+  name_from_page("f-code", "Secret feed");
+  const auto answer = [&feed](const std::string& verb, Json args, bool may_read) { return AnswerList(ListOf(verb, std::move(args)), Context(may_read), feed); };
+  reply = answer("folders.list", Json::MakeObject(), false);
+  line = LineOf(reply);
+  CheckEq(Keys(reply, "folders", "path"), "Live Folder,Live Folder/Reviews,Live Folder/Reviews/Old,Docs,Code,Lost,Twin,Twin,A,A/B", "no feed title in a path");
+  Check(Has(line, R"("id":"f-code","name":"Live Folder")") && Has(line, R"("redacted":["folderName"])") && !Has(line, "Secret"), "nor in a name, and it is said: " + line);
+  reply = answer("pins.list", Json::MakeObject(), false);
+  line = LineOf(reply);
+  CheckEq(Keys(reply, "pins", "folderPath"), "-,Live Folder,Live Folder/Reviews/Old,Docs,-", "nor in a pin's folder");
+  Check(Has(line, R"("redacted":["url","title","folderName"])") && !Has(line, "Secret"), "pins list: " + line);
+  line = LineOf(answer("tabs.list", Json::MakeObject(), false));
+  Check(Has(line, R"("folderPath":"Live Folder/Reviews")") && Has(line, R"("redacted":["url","title","folderName"])") && !Has(line, "Secret"), "nor in a tab's: " + line);
+  line = LineOf(answer("folders.list", Json::MakeObject(), true));
+  Check(Has(line, R"("name":"Secret feed")") && Has(line, R"("path":"Secret feed/Reviews")") && !Has(line, "redacted"), "with tabs.read it is told: " + line);
+  CheckEq(Keys(answer("pins.list", Object({{"folder", "Secret feed"}}), false), "pins", "id"), "refused: not_found", "not found by the hidden name");
+  CheckEq(Keys(answer("pins.list", Object({{"folder", "secret feed/reviews"}}), false), "pins", "id"), "refused: not_found", "nor by a path through it");
+  CheckEq(Keys(answer("pins.list", Object({{"folder", "Secret feed"}}), true), "pins", "id"), "p-code,p-deep", "found with tabs.read");
+  CheckEq(Keys(answer("pins.list", Object({{"folder", "Live Folder"}}), false), "pins", "id"), "p-code,p-deep", "found by what is shown");
+  line = LineOf(answer("pins.list", Object({{"folder", "Docs"}}), false));
+  Check(Has(line, R"("redacted":["url","title"])"), "a reply without the folder says nothing of a name: " + line);
+  line = LineOf(answer("folders.list", Object({{"space", "Home"}}), false));
+  Check(!Has(line, "redacted"), "nor a Space without it: " + line);
+  line = LineOf(answer("pins.list", Object({{"folder", "f-deep"}}), false));
+  Check(Has(line, R"("redacted":["url","title","folderName"])"), "a folder inside it has the name in its path: " + line);
+  // A feed's title that is another folder's name is not given away by two matches, and two hidden folders are told apart by their ids alone.
+  name_from_page("f-code", "Docs");
+  CheckEq(Keys(answer("pins.list", Object({{"folder", "Docs"}}), false), "pins", "id"), "p-docs", "the person's folder alone");
+  Check(answer("pins.list", Object({{"folder", "Docs"}}), true).error.code == "ambiguous", "two with tabs.read");
+  name_from_page("f-twin-1", "Secret one");
+  name_from_page("f-twin-2", "Secret two");
+  reply = answer("pins.list", Object({{"folder", "Live Folder"}, {"space", "s-home2"}}), false);
+  Check(reply.error.code == "ambiguous" && !Has(LineOf(reply), "Secret"), "two hidden folders: " + LineOf(reply));
+  CheckEq(Candidates(reply), "f-twin-1,f-twin-2", "their ids");
+
+  g_section = "lists: size";
+  BrowsingFacts many = facts;
+  many.windows.resize(1);
+  many.windows[0].tabs.clear();
+  for (int i = 0; i < 200; ++i) many.windows[0].tabs.push_back(Tab("tab-" + std::to_string(i), "s-work"));
+  ListContext context = Context(true);
+  const size_t whole = LineOf(AnswerList(ListOf("tabs.list"), context, many)).size();
+  context.limit = whole;
+  Check(!Has(LineOf(AnswerList(ListOf("tabs.list"), context, many)), "truncated"), "a reply that fits exactly is whole");
+  int wrong = 0;
+  for (size_t limit = 300; limit < whole; limit += 97) {
+    context.limit = limit;
+    reply = AnswerList(ListOf("tabs.list"), context, many);
+    line = LineOf(reply);
+    const size_t kept = reply.data.Get("tabs")->items().size();
+    const Json* omitted = reply.data.Get("omitted");
+    // It fits, it can be read, it says what is missing, it keeps the first ones, and one more would not have fitted.
+    if (line.size() > limit || !ParseServerLine(line).value || !reply.data.Get("truncated") || !omitted ||
+        static_cast<size_t>(omitted->as_int()) + kept != 200 || (kept && reply.data.Get("tabs")->items().back().Get("id")->as_string() != "tab-" + std::to_string(kept - 1)) ||
+        line.size() + 400 < limit) {
+      ++wrong;
+    }
+  }
+  Check(wrong == 0, "every cut is right: " + std::to_string(wrong));
+  context.limit = whole - 1;
+  reply = AnswerList(ListOf("tabs.list"), context, many);
+  Check(LineOf(reply).size() <= whole - 1 && Has(LineOf(reply), R"("truncated":true,"omitted":1})"), "one byte short drops one tab: " + LineOf(reply).substr(0, 200));
+  context.limit = 100;
+  reply = AnswerList(ListOf("tabs.list"), context, many);
+  Check(reply.ok && reply.data.Get("tabs")->items().empty() && reply.data.Get("omitted")->as_int() == 200, "no room for any");
+
+  g_section = "lists: log";
+  std::vector<std::string> lines;
+  const auto logged = [&lines](int64_t seq, const std::string& profile, const std::string& address) {
+    LogContext log;
+    log.seq = seq;
+    log.at = "2026-12-20T10:00:00.000Z";
+    log.actor = "script:cli";
+    log.client = "crescent 0.2.0";
+    log.pid = 42;
+    log.profile = profile;
+    log.page_address = address;
+    log.verdict = "ok";
+    Request request = ListOf("status");
+    lines.push_back(LogLine(log, request));
+  };
+  logged(1, "Default", "https://secret-site.example/a");
+  logged(2, "Profile 1", "");
+  logged(3, "Default", "");
+  // What another program wrote into the file.
+  lines.push_back(R"({"seq":4,"verb":"status","profile":"Default","url":"https://secret-forged.example","title":"Secret","seq_":1,"pid":"secret-pid","chat":null})");
+  lines.push_back("{\"verb\":\"sta");
+  lines.push_back("[1]");
+  lines.push_back(R"({"seq":5})");
+  reply = AnswerLog(ListOf("log"), Context(), lines);
+  line = LineOf(reply);
+  CheckEq(Keys(reply, "lines", "seq"), "1,2,3,4", "the oldest first; what is no line of the log is left out");
+  Check(Has(line, R"("redacted":["site"])") && !Has(line, "secret") && !Has(line, "Secret") && !Has(line, "\"site\":"), "no site without tabs.read: " + line);
+  Check(Has(line, R"({"seq":4,"chat":null,"verb":"status","profile":"Default"})"), "only the log's own fields, of their own types: " + line);
+  line = LineOf(AnswerLog(ListOf("log"), Context(true), lines));
+  Check(Has(line, R"("site":"https://secret-site.example")") && !Has(line, "redacted") && !Has(line, "secret-forged"), "with tabs.read: " + line);
+  Check(Has(line, R"({"seq":1,"at":"2026-12-20T10:00:00.000Z","actor":"script:cli","client":"crescent 0.2.0","pid":42,"exe":"","chat":null,"cause":"",)"),
+        "a line as it was written: " + line);
+  Request named = ListOf("log");
+  named.profile = "Work";
+  ListContext work = Context();
+  work.profile_dir = "Profile 1";
+  CheckEq(Keys(AnswerLog(named, work, lines), "lines", "seq"), "2", "a Profile named: its lines only");
+  work.profile_dir.clear();
+  CheckEq(Keys(AnswerLog(ListOf("log"), work, lines), "lines", "seq"), "1,2,3,4", "no Profile named and no window: every line");
+  ListContext small = Context();
+  small.limit = LineOf(AnswerLog(ListOf("log"), Context(), lines)).size() - 1;
+  reply = AnswerLog(ListOf("log"), small, lines);
+  CheckEq(Keys(reply, "lines", "seq"), "2,3,4", "a cut keeps the newest");
+  Check(LineOf(reply).size() <= small.limit && reply.data.Get("omitted")->as_int() == 1, "and says so");
+}
+
 int main(int argc, char** argv) {
   if (argc != 3) {
     std::fprintf(stderr, "usage: control_test <command_ids.lock> <verbs.lock>\n");
@@ -2552,6 +2930,7 @@ int main(int argc, char** argv) {
   RequestLines();
   Targeting();
   Dispatch();
+  Listing();
   Answers();
   ServerFiles();
   StaleFiles();

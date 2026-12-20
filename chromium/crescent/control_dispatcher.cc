@@ -7,7 +7,9 @@
 #include <utility>
 
 #include "base/functional/bind.h"
+#include "base/i18n/case_conversion.h"
 #include "base/strings/stringprintf.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/bind_post_task.h"
 #include "base/time/default_tick_clock.h"
 #include "crescent/change_origin.h"
@@ -19,6 +21,19 @@ namespace {
 
 // How often a window with a dialog of its own is looked at again.
 constexpr base::TimeDelta kBusyRetry = base::Milliseconds(200);
+// How long a list or `log`, which anybody may read, waits to learn whether the caller also holds tabs.read.
+constexpr base::TimeDelta kReadGrantsWait = base::Seconds(5);
+
+// Whether the reply to this verb holds more for a caller with tabs.read.
+bool ShowsMoreWithGrant(const std::string& verb) { return verb == "tabs.list" || verb == "pins.list" || verb == "folders.list" || verb == "log"; }
+
+bool GrantedToAll(const std::string& capability) {
+  const control::CapabilityInfo* info = control::FindCapability(capability);
+  return info && info->fallback == control::CapabilityDefault::kGranted;
+}
+
+// Folds a name for the comparison without case.
+std::string Fold(const std::string& text) { return base::UTF16ToUTF8(base::i18n::FoldCase(base::UTF8ToUTF16(text))); }
 
 // "2026-12-13T09:20:14.118Z"
 std::string LogTime() {
@@ -96,12 +111,14 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
     pending.window = std::move(choice.id);
     pending.profile_dir = std::move(choice.profile_dir);
   }
-  const control::CapabilityInfo* info = control::FindCapability(pending.capability);
-  if (info && info->fallback == control::CapabilityDefault::kGranted) return Run(std::move(pending));
+  const bool granted_to_all = GrantedToAll(pending.capability);
+  // A list shows addresses, or a feed's name for a folder, to a caller who holds tabs.read, so what is stored is read first. Nothing is asked for that.
+  if (granted_to_all && (grants_->loaded() || !ShowsMoreWithGrant(request.verb))) return Run(std::move(pending));
   const uint64_t ticket = ++last_ticket_;
   if (!grants_->loaded()) {
     pending.load_timer = std::make_unique<base::OneShotTimer>();
-    pending.load_timer->Start(FROM_HERE, hold_, base::BindOnce(&ControlDispatcher::NotRead, weak_.GetWeakPtr(), ticket));
+    pending.load_timer->Start(FROM_HERE, granted_to_all ? std::min(hold_, kReadGrantsWait) : hold_,
+                              base::BindOnce(&ControlDispatcher::NotRead, weak_.GetWeakPtr(), ticket));
   }
   loading_.emplace(ticket, std::move(pending));
   grants_->WhenLoaded(base::BindOnce(&ControlDispatcher::Authorize, weak_.GetWeakPtr(), ticket));
@@ -181,6 +198,8 @@ void ControlDispatcher::NotRead(uint64_t ticket) {
   if (found == loading_.end()) return;
   Pending pending = std::move(found->second);
   loading_.erase(found);
+  // What anybody may read is answered, without what a stored grant would have added.
+  if (GrantedToAll(pending.capability)) return Run(std::move(pending));
   Refuse(std::move(pending), control::GrantRefusal::kNotRead);
 }
 
@@ -327,6 +346,12 @@ void ControlDispatcher::Run(Pending pending) {
   if (request.verb == "status") {
     answer.ok = true;
     answer.data = control::StatusData(version_, host_->Profiles());
+  } else if (request.verb == "tabs.list" || request.verb == "spaces.list" || request.verb == "pins.list" || request.verb == "folders.list") {
+    const bool pins = request.verb == "tabs.list" || request.verb == "pins.list";
+    answer = control::AnswerList(request, ListContextFor(pending), host_->Browsing(pending.profile_dir, pins));
+  } else if (request.verb == "log" && read_log_) {
+    read_log_.Run(base::BindOnce(&ControlDispatcher::LogRead, weak_.GetWeakPtr(), std::move(pending)));
+    return;
   } else if (request.verb == "commands.list") {
     answer.ok = true;
     answer.data = control::CommandsListData();
@@ -359,6 +384,23 @@ void ControlDispatcher::Refuse(Pending pending, control::GrantRefusal why) {
     pending.asked = answer.error.prompt;
   }
   Finish(std::move(pending), std::move(answer));
+}
+
+control::ListContext ControlDispatcher::ListContextFor(const Pending& pending) const {
+  control::ListContext context;
+  context.profile_dir = pending.profile_dir;
+  // Held, never asked for here: without it the addresses and titles are left out.
+  context.may_read = grants_->gate().Holds({"script:cli", pending.call.connection, "tabs.read", pending.profile_dir});
+  context.now_ms = base::Time::Now().InMillisecondsSinceUnixEpoch();
+  context.limit = reply_limit_;
+  context.fold = &Fold;
+  return context;
+}
+
+void ControlDispatcher::LogRead(Pending pending, std::vector<std::string> lines) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const control::Reply answer = control::AnswerLog(*pending.call.line.request, ListContextFor(pending), lines);
+  Finish(std::move(pending), answer);
 }
 
 void ControlDispatcher::Reloaded(Pending pending) {

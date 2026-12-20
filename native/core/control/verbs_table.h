@@ -26,7 +26,7 @@ CRESCENT_VERB("commands.run", "commands run", kWrite, "commands.safe", "", "", "
 
 // ---- Crescent's own things ----
 CRESCENT_VERB("tabs.list", "tabs list", kRead, "structure.read", "", "", "List the tabs of a Profile",
-              Args(May("space", kString), May("today", kBool), May("pinned", kBool), May("older-than", kString)))
+              Args(May("space", kString), May("today", kBool), May("pinned", kBool), May("older-than", kString), May("urls", kBool)))
 CRESCENT_VERB("tabs.open", "tabs open", kWrite, "open", "tab.new", "node.create", "Open an address in a new Today tab",
               Args(Need("url", kString), May("space", kString), May("background", kBool), May("window", kString)))
 CRESCENT_VERB("tabs.close", "tabs close", kWrite, "tabs.close", "tab.archive", "node.move", "Close tabs as Cmd+W does", Args(Need("ids", kStringList)))
@@ -37,7 +37,7 @@ CRESCENT_VERB("tabs.mute", "tabs mute", kWrite, "organize", "", "", "Mute or unm
 CRESCENT_VERB("spaces.list", "spaces list", kRead, "structure.read", "", "", "List the Spaces", Args())
 CRESCENT_VERB("spaces.new", "spaces new", kWrite, "spaces.write", "space.create", "node.create", "Create a Space", Args(Need("name", kString), May("switch", kBool)))
 CRESCENT_VERB("spaces.switch", "spaces switch", kWrite, "spaces.write", "", "", "Show a Space in a window", Args(Need("space", kString), May("window", kString)))
-CRESCENT_VERB("pins.list", "pins list", kRead, "structure.read", "", "", "List pins and Favorites", Args(May("space", kString), May("folder", kString)))
+CRESCENT_VERB("pins.list", "pins list", kRead, "structure.read", "", "", "List pins and Favorites", Args(May("space", kString), May("folder", kString), May("urls", kBool)))
 CRESCENT_VERB("pins.add", "pins add", kWrite, "pins.add", "", "node.create", "Add a pin that is not loaded",
               Args(Need("url", kString), May("space", kString), May("folder", kString), May("name", kString), May("favorite", kBool)))
 // The strict value: pinning a tab the person had open moves it into the pins (and a folder), which nothing can undo yet, so it asks like `tabs move`. The

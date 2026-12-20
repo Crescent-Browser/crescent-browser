@@ -19,6 +19,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -75,6 +76,7 @@
 #include "native/core/control/grants.h"
 #include "native/core/control/grants_file.h"
 #include "native/core/control/grants_item.h"
+#include "native/core/control/listing.h"
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
 #include "native/core/control/server_files.h"
@@ -183,13 +185,18 @@ struct HostState {
   int withdrawn = 0;             // taken away unanswered
   std::vector<std::string> ran;  // "<window> <command>"
   control::RunOutcome outcome = control::RunOutcome::kRan;
+  bool other_open = false;  // the second Profile is loaded too
+  std::map<std::string, control::BrowsingFacts> browsing;  // by Profile directory
+  std::vector<bool> settled;                               // for each read of them, whether pin changes were to be carried first
 };
 
-// Two Profiles: one that is open and in front, one that is not loaded.
+// Two Profiles: one that is open and in front, and one that is loaded only when the test says so.
 class FakeHost : public crescent::ControlHost {
  public:
   explicit FakeHost(HostState* state) : state_(state) {}
-  std::vector<control::ProfileFacts> Profiles() override { return {{"Default", "Personal", true, true}, {"Profile 1", "Work", false, false}}; }
+  std::vector<control::ProfileFacts> Profiles() override {
+    return {{"Default", "Personal", true, true}, {"Profile 1", "Work", state_->other_open, false}};
+  }
   std::vector<control::WindowFacts> Windows() override { return state_->windows; }
   crescent::PromptShown ShowPrompt(const std::string& profile_dir,
                                    const std::string& window,
@@ -212,6 +219,11 @@ class FakeHost : public crescent::ControlHost {
   control::RunOutcome RunCommand(const std::string& window, const std::string& id) override {
     state_->ran.push_back(window + " " + id);
     return state_->outcome;
+  }
+  control::BrowsingFacts Browsing(const std::string& profile_dir, bool settle_pins) override {
+    state_->settled.push_back(settle_pins);
+    const auto found = state_->browsing.find(profile_dir);
+    return found == state_->browsing.end() ? control::BrowsingFacts() : found->second;
   }
 
  private:
@@ -487,6 +499,7 @@ struct World {
       options.grants_keys = Store();
     }
     options.prompt_hold = hold;
+    options.reply_limit = reply_limit;
     options.config = config_service->AsWeakPtr();
     options.read_version = base::BindRepeating([] { return std::string("9.9.9-smoke"); });
     options.clock = &clock;
@@ -546,6 +559,7 @@ struct World {
   HostState host;
   const scoped_refptr<FakeKeys> keys = base::MakeRefCounted<FakeKeys>();
   base::TimeDelta hold = base::Seconds(30);
+  size_t reply_limit = control::kMaxReplyLine;
   base::TimeDelta retry_every = base::Hours(1);  // so that only what a check does makes a save try again
   bool plain_grants = false;
   bool memory_only = false;
@@ -871,8 +885,10 @@ void Refusals() {
     return args;
   }());
   Check(Code(closes) == "unsupported" && world.host.shown == 0, "nobody is asked to allow what has no handler: " + Code(closes));
-  const cli::CallResult later = Call(world, "tabs.list");
-  Check(Code(later) == "unsupported" && later.error->message.find("PR 4.4") != std::string::npos, "a verb that comes later: " + Code(later));
+  Json address = Json::MakeObject();
+  address.Set("url", "https://example.com/");
+  const cli::CallResult later = Call(world, "tabs.open", address);
+  Check(Code(later) == "unsupported" && later.error->message.find("PR 4.5") != std::string::npos, "a verb that comes later: " + Code(later));
   Check(Code(Call(world, "no.such")) == "unknown_verb", "an unknown verb");
   Json extra = Json::MakeObject();
   extra.Set("extra", true);
@@ -1230,7 +1246,9 @@ void TheLog() {
   Check(world.LogLines() == 0, "a hello alone, or none, writes nothing");
   Check(!Call(world, "status").error, "one");
   Check(world.LogLines() == 1, "one line, written before the reply");
-  Call(world, "tabs.list");
+  Json address = Json::MakeObject();
+  address.Set("url", "https://example.com/");
+  Call(world, "tabs.open", address);
   Call(world, "no.such");
   Check(world.LogLines() == 3, "a line for each request, a refused one too");
   Raw caller(world.SocketFile());
@@ -1294,17 +1312,22 @@ struct Asking {
   std::string Prompt() const { return result && result->error ? result->error->prompt : std::string(); }
 };
 
+// A call of the tool that may be held for the person.
+std::shared_ptr<Asking> AskFor(World& world, control::Request request) {
+  auto asking = std::make_shared<Asking>();
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock()}, base::BindOnce(&AskOnThread, world.data.value(), world.env, std::move(request), asking->held),
+      base::OnceCallback<void(cli::CallResult)>(base::BindLambdaForTesting([asking](cli::CallResult answered) { asking->result = std::move(answered); })));
+  return asking;
+}
+
 std::shared_ptr<Asking> Ask(World& world, const std::string& command) {
   control::Request request;
   request.id = "1";
   request.verb = "commands.run";
   request.args = RunArgs(command);
   request.cause = "r-cause-of-the-client";
-  auto asking = std::make_shared<Asking>();
-  base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, {base::MayBlock()}, base::BindOnce(&AskOnThread, world.data.value(), world.env, std::move(request), asking->held),
-      base::OnceCallback<void(cli::CallResult)>(base::BindLambdaForTesting([asking](cli::CallResult answered) { asking->result = std::move(answered); })));
-  return asking;
+  return AskFor(world, std::move(request));
 }
 
 // The same, up to the prompt.
@@ -2133,6 +2156,342 @@ void KeyHeldUp() {
   Check(!Call(world, "commands.run", RunArgs("window.close")).error && world.host.shown == 0, "and what is stored is used");
 }
 
+// ---- The read verbs ----
+
+// What the test's pages and pins would give away: none of it may be anywhere in a reply to a caller without tabs.read.
+constexpr auto kPageText = std::to_array<std::string_view>({
+    "https://", "alpha.example", "Alpha title", "Alpha name", "beta.example", "Beta title", "second.example", "Second title", "pin.example", "Saved title",
+    "Saved pin name", "fav.example", "Fav title", "private.example", "Private title", "popup.example", "Popup title", "other.example", "Other title",
+    "otherpin.example", "\"url\":", "\"title\":",
+});
+
+void NothingOfAPage(const std::string& line, const std::string& what) {
+  for (const std::string_view text : kPageText) Check(!Has(line, text), what + " holds \"" + std::string(text) + "\": " + line);
+}
+
+control::TabFacts ListedTab(const std::string& id, const std::string& space, const std::string& host, const std::string& word) {
+  control::TabFacts tab;
+  tab.id = id;
+  tab.space = space;
+  tab.url = "https://" + host + "/inbox";
+  tab.title = word + " title";
+  tab.viewed_ms = base::Time::Now().InMillisecondsSinceUnixEpoch();
+  return tab;
+}
+
+control::PinFacts ListedPin(const std::string& id, const std::string& space, const std::string& folder, const std::string& host, const std::string& name) {
+  control::PinFacts pin;
+  pin.id = id;
+  pin.space = space;
+  pin.folder = folder;
+  pin.favorite = space.empty();
+  pin.url = "https://" + host + "/saved";
+  pin.title = name;
+  pin.name = name;
+  return pin;
+}
+
+control::WindowTabs ListedWindow(const std::string& number, const std::string& dir, bool private_or_guest, bool normal, std::vector<control::TabFacts> held) {
+  control::WindowTabs window;
+  window.id = number;
+  window.profile_dir = dir;
+  window.normal = normal;
+  window.private_or_guest = private_or_guest;
+  window.active_space = "s-work";
+  window.tabs = std::move(held);
+  return window;
+}
+
+// Every window of the test, whatever Profile is asked about: what is listed is the service's to choose.
+std::vector<control::WindowTabs> ListedWindows() {
+  control::TabFacts alpha = ListedTab("t-alpha", "s-work", "alpha.example", "Alpha");
+  alpha.name = "Alpha name";
+  alpha.viewed_ms = base::Time::Now().InMillisecondsSinceUnixEpoch() - int64_t{9} * 24 * 60 * 60 * 1000;
+  control::TabFacts beta = ListedTab("t-beta", "s-home", "beta.example", "Beta");
+  beta.pinned = true;
+  beta.folder = "f-reviews";
+  return {ListedWindow("3", "Default", true, true, {ListedTab("t-private", "s-work", "private.example", "Private")}),
+          ListedWindow("7", "Default", false, true, {alpha, beta}),
+          ListedWindow("9", "Default", false, true, {ListedTab("t-second", "s-work", "second.example", "Second")}),
+          ListedWindow("11", "Default", false, false, {ListedTab("t-popup", "s-work", "popup.example", "Popup")}),
+          ListedWindow("13", "Profile 1", false, true, {ListedTab("t-other", "s-work", "other.example", "Other")})};
+}
+
+control::BrowsingFacts DefaultBrowsing() {
+  control::BrowsingFacts facts;
+  facts.spaces = {{"s-work", "Work", "💼", "#112233", ""}, {"s-home", "Twin", "", "", ""}, {"s-home2", "Twin", "", "", ""}};
+  facts.folders = {{"f-code", "Code", "s-work", "", false}, {"f-reviews", "Reviews", "s-work", "f-code", false}};
+  facts.windows = ListedWindows();
+  facts.pins = {ListedPin("p-code", "s-work", "f-code", "pin.example", "Saved pin name"), ListedPin("p-fav", "", "", "fav.example", "Fav title"),
+                ListedPin("p-reviews", "s-work", "f-reviews", "pin.example", "Saved title")};
+  return facts;
+}
+
+control::BrowsingFacts OtherBrowsing() {
+  control::BrowsingFacts facts;
+  facts.spaces = {{"s-work", "Elsewhere", "", "", ""}};
+  facts.windows = ListedWindows();
+  facts.pins = {ListedPin("p-other", "s-work", "", "otherpin.example", "Other title")};
+  return facts;
+}
+
+control::Request ListRequest(const std::string& verb, const Json& args = Json::MakeObject(), std::optional<std::string> profile = std::nullopt) {
+  control::Request request;
+  request.id = "1";
+  request.verb = verb;
+  request.args = args;
+  request.profile = std::move(profile);
+  return request;
+}
+
+Json Args(const std::string& key, const Json& value) {
+  Json args = Json::MakeObject();
+  args.Set(key, value);
+  return args;
+}
+
+// The bytes of the reply to one request on a connection, or "".
+std::string ReplyBytes(Raw& caller, const control::Request& request) {
+  std::string line;
+  control::Serialize(request, &line);
+  if (!caller.Write(line + "\n")) return std::string();
+  return caller.Line().value_or(std::string());
+}
+
+void TheLists() {
+  World world;
+  world.host.other_open = true;
+  world.host.browsing = {{"Default", DefaultBrowsing()}, {"Profile 1", OtherBrowsing()}};
+  Check(world.Listen(), "listening");
+  Raw caller(world.SocketFile());
+  Check(!caller.Greet(world.Token()).empty(), "hello");
+  // An address a script itself opens is logged as its site.
+  Json opened = Args("url", Json("https://alpha.example/inbox"));
+  ReplyBytes(caller, ListRequest("tabs.open", opened));
+
+  // Without tabs.read.
+  const std::string all = ReplyBytes(caller, ListRequest("tabs.list"));
+  Check(Has(all, "\"id\":\"t-alpha\",\"window\":\"7\"") && Has(all, "\"id\":\"t-beta\",\"window\":\"7\"") && Has(all, "\"id\":\"t-second\",\"window\":\"9\""),
+        "two normal windows of the Profile, each with its number: " + all);
+  Check(!Has(all, "t-other") && !Has(all, "\"window\":\"13\""), "nothing of the other Profile: " + all);
+  Check(!Has(all, "t-private") && !Has(all, "\"window\":\"3\""), "nothing of a private window: " + all);
+  Check(!Has(all, "t-popup"), "nothing of a pop-up: " + all);
+  Check(Has(all, "\"redacted\":[\"url\",\"title\"]") && Has(all, "\"folderPath\":\"Code/Reviews\""), "the structure, and what is left out: " + all);
+  NothingOfAPage(all, "tabs list");
+
+  const std::string pins = ReplyBytes(caller, ListRequest("pins.list"));
+  const size_t favorite = pins.find("p-fav"), code = pins.find("p-code"), reviews = pins.find("p-reviews");
+  Check(favorite != std::string::npos && code != std::string::npos && reviews != std::string::npos && favorite < code && code < reviews,
+        "Favorites first, then the pins in order: " + pins);
+  Check(Has(pins, "\"folderPath\":\"Code\"") && Has(pins, "\"redacted\":[\"url\",\"title\"]") && !Has(pins, "p-other"), "with their folders: " + pins);
+  NothingOfAPage(pins, "pins list");
+  const std::string folders = ReplyBytes(caller, ListRequest("folders.list"));
+  Check(Has(folders, "\"parent\":\"f-code\",\"depth\":1,\"path\":\"Code/Reviews\"") && folders.find("f-code") < folders.find("f-reviews"), "the tree: " + folders);
+  NothingOfAPage(folders, "folders list");
+  const std::string spaces = ReplyBytes(caller, ListRequest("spaces.list"));
+  Check(Has(spaces, "\"id\":\"s-work\",\"name\":\"Work\"") && Has(spaces, "\"activeIn\":[\"7\",\"9\"]"), "the Space each window shows: " + spaces);
+  NothingOfAPage(spaces, "spaces list");
+  Check(world.host.settled == std::vector<bool>({true, true, false, false}), "pin changes are carried before pins and tabs are read, and for nothing else");
+
+  const auto listed = [&caller](const std::string& verb, const Json& args) {
+    const std::string line = ReplyBytes(caller, ListRequest(verb, args));
+    NothingOfAPage(line, verb + " with a filter");
+    return line;
+  };
+  std::string line = listed("tabs.list", Args("space", Json("work")));
+  Check(Has(line, "t-alpha") && Has(line, "t-second") && !Has(line, "t-beta"), "--space: " + line);
+  line = listed("tabs.list", Args("today", Json(true)));
+  Check(Has(line, "t-alpha") && !Has(line, "t-beta"), "--today: " + line);
+  line = listed("tabs.list", Args("pinned", Json(true)));
+  Check(Has(line, "t-beta") && !Has(line, "t-alpha"), "--pinned: " + line);
+  line = listed("tabs.list", Args("older-than", Json("7d")));
+  Check(Has(line, "t-alpha") && !Has(line, "t-second") && !Has(line, "t-beta"), "--older-than: " + line);
+  line = listed("tabs.list", Args("older-than", Json("a week")));
+  Check(Has(line, "\"code\":\"bad_args\""), "a bad age is refused: " + line);
+  line = listed("tabs.list", Args("space", Json("Twin")));
+  Check(Has(line, "\"code\":\"ambiguous\"") && Has(line, "\"id\":\"s-home\"") && Has(line, "\"id\":\"s-home2\""), "two Spaces of one name: " + line);
+  line = listed("pins.list", Args("folder", Json("Code/Reviews")));
+  Check(Has(line, "p-reviews") && !Has(line, "p-code") && !Has(line, "p-fav"), "--folder: " + line);
+
+  const std::string other = ReplyBytes(caller, ListRequest("tabs.list", Json::MakeObject(), "Work"));
+  Check(Has(other, "t-other") && !Has(other, "t-alpha") && !Has(other, "t-second"), "--profile: the other Profile's, and none of this one's: " + other);
+  NothingOfAPage(other, "tabs list of another Profile");
+  line = ReplyBytes(caller, ListRequest("pins.list", Json::MakeObject(), "Work"));
+  Check(Has(line, "p-other") && !Has(line, "p-code"), "its pins too: " + line);
+  NothingOfAPage(line, "pins list of another Profile");
+  line = ReplyBytes(caller, ListRequest("log"));
+  Check(Has(line, "\"verb\":\"tabs.list\"") && Has(line, "\"verb\":\"pins.list\"") && Has(line, "\"redacted\":[\"site\"]"), "the log: " + line);
+  NothingOfAPage(line, "the log");
+  Check(world.host.shown == 0, "no list asks by itself");
+
+  // Asked for with the addresses: the prompt. "Allow once" is this connection.
+  std::string request;
+  control::Serialize(ListRequest("tabs.list", Args("urls", Json(true))), &request);
+  Check(caller.Write(request + "\n"), "tabs list with addresses");
+  const std::string held = caller.Line().value_or(std::string());
+  Check(Has(held, "\"event\":\"prompt_shown\"") && Has(held, "\"grant\":\"tabs.read\""), "it is held for tabs.read: " + held);
+  Check(Until([&] { return world.host.prompt.has_value(); }), "asked");
+  world.host.Press(control::PromptChoice::kOnce);
+  line = caller.Line().value_or(std::string());
+  Check(Has(line, "https://alpha.example/inbox") && Has(line, "Alpha title") && Has(line, "\"name\":\"Alpha name\"") && !Has(line, "redacted"),
+        "allowed: the addresses and titles: " + line);
+  Check(!Has(line, "private.example") && !Has(line, "other.example") && !Has(line, "popup.example"), "and still only these windows: " + line);
+  line = ReplyBytes(caller, ListRequest("pins.list"));
+  Check(Has(line, "https://pin.example/saved") && Has(line, "Saved pin name") && world.host.shown == 1, "the same connection holds it: " + line);
+  line = ReplyBytes(caller, ListRequest("log"));
+  Check(Has(line, "\"site\":\"https://alpha.example\""), "and reads the log's sites: " + line);
+  {
+    Raw second(world.SocketFile());
+    Check(!second.Greet(world.Token()).empty(), "another connection");
+    NothingOfAPage(ReplyBytes(second, ListRequest("tabs.list")), "\"once\" seen from another connection");
+  }
+
+  // "Not now" refuses, and the plain list still answers.
+  std::shared_ptr<Asking> asked = AskFor(world, ListRequest("pins.list", Args("urls", Json(true))));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "asked again for another run of the tool");
+  world.host.Press(control::PromptChoice::kNotNow);
+  Check(asked->Outcome() == "grant_required" && asked->result->error->grant == "tabs.read", "refused");
+  cli::CallResult plain = Call(world, "tabs.list");
+  Check(!plain.error && !Has(Written(plain.data), "alpha.example"), "without the addresses it is still listed");
+
+  // Until quit: every connection, and nobody is asked again.
+  world.clock.Advance(base::Milliseconds(control::kRefusalRestMs));
+  asked = AskFor(world, ListRequest("tabs.list", Args("urls", Json(true))));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "asked");
+  world.host.Press(control::PromptChoice::kUntilQuit);
+  Check(asked->Outcome().empty(), "allowed until quit");
+  plain = Call(world, "tabs.list");
+  Check(Has(Written(plain.data), "https://beta.example/inbox") && !Has(Written(plain.data), "redacted"), "a later plain list has them: " + Written(plain.data));
+  plain = Call(world, "pins.list");
+  Check(Has(Written(plain.data), "https://fav.example/saved") && world.host.shown == 3, "and the pins, unasked: " + Written(plain.data));
+}
+
+// A list longer than a reply may be is cut, and says so.
+void ALongList() {
+  World world;
+  world.reply_limit = 4096;
+  control::BrowsingFacts many = DefaultBrowsing();
+  many.windows = {ListedWindow("7", "Default", false, true, {})};
+  for (int i = 0; i < 500; ++i) many.windows[0].tabs.push_back(ListedTab("t-" + base::NumberToString(i), "s-work", "alpha.example", "Alpha"));
+  world.host.browsing = {{"Default", many}};
+  Check(world.Listen(), "listening");
+  Raw caller(world.SocketFile());
+  Check(!caller.Greet(world.Token()).empty(), "hello");
+  const std::string line = ReplyBytes(caller, ListRequest("tabs.list"));
+  const control::Parsed<control::ServerLine> parsed = control::ParseServerLine(line);
+  Check(parsed.value && parsed.value->reply.ok && line.size() <= 4096, "a reply under the limit that can be read: " + base::NumberToString(line.size()));
+  if (!parsed.value || !parsed.value->reply.ok) return;
+  const Json* kept = Member(parsed.value->reply.data, "tabs");
+  const Json* omitted = Member(parsed.value->reply.data, "omitted");
+  Check(Truth(parsed.value->reply.data, "truncated") && kept && omitted && !kept->items().empty() && kept->items().size() + static_cast<size_t>(omitted->as_int()) == 500,
+        "it says how many are left out: " + line.substr(0, 200));
+}
+
+// A Live Folder still called what its feed's title was: that is a page's text. The browser says which folder it is; a renamed one is not said to be.
+void ANameFromAFeed() {
+  World world;
+  control::BrowsingFacts facts = DefaultBrowsing();
+  facts.folders[0].name = "Gazette of Alpha";
+  facts.folders[0].name_from_page = true;
+  facts.folders.push_back({"f-renamed", "Mine", "s-work", "", false});
+  world.host.browsing = {{"Default", facts}};
+  Check(world.Listen(), "listening");
+  Raw caller(world.SocketFile());
+  Check(!caller.Greet(world.Token()).empty(), "hello");
+  for (const char* verb : {"folders.list", "pins.list", "tabs.list"}) {
+    const std::string line = ReplyBytes(caller, ListRequest(verb));
+    Check(!Has(line, "Gazette") && Has(line, "Live Folder/Reviews") && Has(line, "\"folderName\"]"), std::string(verb) + " without the feed's title: " + line);
+  }
+  std::string line = ReplyBytes(caller, ListRequest("folders.list"));
+  Check(Has(line, "\"name\":\"Mine\""), "a renamed one shows the person's name: " + line);
+  line = ReplyBytes(caller, ListRequest("pins.list", Args("folder", Json("Gazette of Alpha"))));
+  Check(Has(line, "\"code\":\"not_found\""), "it is not found by the hidden title: " + line);
+
+  std::shared_ptr<Asking> asked = AskFor(world, ListRequest("pins.list", Args("urls", Json(true))));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "asked");
+  world.host.Press(control::PromptChoice::kAlways);
+  Check(asked->Outcome().empty(), "allowed always");
+  line = ReplyBytes(caller, ListRequest("folders.list"));
+  Check(Has(line, "\"path\":\"Gazette of Alpha/Reviews\"") && Has(line, "\"name\":\"Mine\"") && !Has(line, "redacted"), "with the grant it is told: " + line);
+  line = ReplyBytes(caller, ListRequest("pins.list", Args("folder", Json("Gazette of Alpha"))));
+  Check(Has(line, "p-code") && Has(line, "p-reviews"), "and found: " + line);
+
+  // After a restart, a list of folders too waits to learn what is allowed.
+  Check(Until([&] { return world.keys->kept().has_value() && Exists(world.GrantsFile()); }), "saved");
+  Settle();
+  world.keys->HoldUp();
+  world.service.reset();
+  Settle();
+  Check(world.Listen() && !world.service->grants().loaded(), "started, and the system has not answered");
+  {
+    Raw again(world.SocketFile());
+    std::string request;
+    control::Serialize(ListRequest("folders.list"), &request);
+    Check(!again.Greet(world.Token()).empty() && again.Write(request + "\n"), "folders list");
+    Check(!again.Line(base::Milliseconds(500)).has_value(), "folders list waits to learn what is allowed");
+    world.keys->Answer();
+    line = again.Line().value_or(std::string());
+    Check(Has(line, "Gazette of Alpha"), "and then has the name: " + line);
+  }
+}
+
+// What the person allowed "always" is read before a list answers, and a list still answers when the system never gives the key.
+void ListsAndTheStoredGrant() {
+  World world;
+  world.host.browsing = {{"Default", DefaultBrowsing()}};
+  Check(world.Listen(), "listening");
+  std::shared_ptr<Asking> asked = AskFor(world, ListRequest("tabs.list", Args("urls", Json(true))));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "asked");
+  world.host.Press(control::PromptChoice::kAlways);
+  Check(asked->Outcome().empty(), "allowed always");
+  Check(Until([&] { return world.keys->kept().has_value() && Exists(world.GrantsFile()); }), "saved");
+  Settle();
+
+  world.keys->HoldUp();
+  world.service.reset();
+  Settle();
+  Check(world.Listen() && !world.service->grants().loaded(), "started, and the system has not answered");
+  {
+    Raw caller(world.SocketFile());
+    std::string request;
+    control::Serialize(ListRequest("tabs.list"), &request);
+    Check(!caller.Greet(world.Token()).empty() && caller.Write(request + "\n"), "a plain list");
+    Check(!caller.Line(base::Milliseconds(500)).has_value(), "waits to learn what is allowed");
+    world.keys->Answer();
+    const std::string line = caller.Line().value_or(std::string());
+    Check(Has(line, "https://alpha.example/inbox"), "and then has the addresses: " + line);
+  }
+
+  world.hold = base::Milliseconds(300);
+  world.keys->HoldUp();
+  world.service.reset();
+  Settle();
+  Check(world.Listen(), "started again");
+  const cli::CallResult plain = Call(world, "tabs.list");
+  Check(!plain.error && Has(Written(plain.data), "t-alpha") && !Has(Written(plain.data), "alpha.example") && world.host.shown == 1,
+        "with no key the list still answers, without the addresses: " + Code(plain) + " " + Written(plain.data));
+  world.keys->Answer();
+
+  // However long a caller is held for a person, a list waits five seconds for the key and no longer.
+  world.hold = base::Seconds(30);
+  world.keys->HoldUp();
+  world.service.reset();
+  Settle();
+  Check(world.Listen() && !world.service->grants().loaded(), "started once more");
+  {
+    Raw caller(world.SocketFile());
+    std::string request;
+    control::Serialize(ListRequest("tabs.list"), &request);
+    Check(!caller.Greet(world.Token()).empty() && caller.Write(request + "\n"), "a list the system never answers for");
+    const base::TimeTicks asked_at = base::TimeTicks::Now();
+    const std::string line = caller.Line(base::Seconds(12)).value_or(std::string());
+    const base::TimeDelta waited = base::TimeTicks::Now() - asked_at;
+    Check(Has(line, "t-alpha") && !Has(line, "alpha.example") && waited >= base::Seconds(4) && waited < base::Seconds(10),
+          "answered in about five seconds, without the addresses: " + base::NumberToString(waited.InMilliseconds()) + " ms " + line);
+  }
+  world.keys->Answer();
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -2171,6 +2530,10 @@ int main(int argc, char** argv) {
   TheSystemItem();
   MemoryOnly();
   KeyHeldUp();
+  TheLists();
+  ALongList();
+  ANameFromAFeed();
+  ListsAndTheStoredGrant();
 
   io.Stop();
   printf("%d checks, %d failures\n", g_checks, g_failures);
