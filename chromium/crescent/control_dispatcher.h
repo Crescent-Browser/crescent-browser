@@ -4,8 +4,8 @@
 // goes. UI thread only.
 //
 // The verbs so far: status, config reload, commands list, commands run, the four lists (tabs, spaces, pins and folders: native/core/control/listing.h), log,
-// and the tab and Space actions (tabs open, close, archive and mute, spaces new and switch: native/core/control/actions.h). Another verb of the table is
-// refused with `unsupported`, and nobody is asked to allow it.
+// and the actions on tabs, Spaces, pins and folders (tabs open, close, archive, mute and move, spaces new and switch, pins add and move, pin, folders new and
+// move: native/core/control/actions.h). Another verb of the table is refused with `unsupported`, and nobody is asked to allow it.
 #ifndef CRESCENT_CONTROL_DISPATCHER_H_
 #define CRESCENT_CONTROL_DISPATCHER_H_
 
@@ -44,7 +44,7 @@ enum class PromptShown {
   kNoWindow,  // there is no window to ask in
 };
 
-// What the dispatcher asks the browser around it, so that a test can answer in its place. What the actions do to tabs and Spaces is control::ActionHost's.
+// What the dispatcher asks the browser around it, so that a test can answer in its place. What the actions change is control::ActionHost's.
 class ControlHost : public control::ActionHost {
  public:
   ~ControlHost() override = default;

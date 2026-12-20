@@ -1,5 +1,110 @@
 # Implementation status — 2026-11-13
 
+## The pin, folder and move actions (2026-12-20, v0.2 step 4, branch `v0.2/control-pins`)
+
+PR 4.6 of [the plan](plans/v0.2/cli-and-agents.md). A script can now arrange the sidebar ([manual](manual/agents.md#pins-folders-and-moves)).
+
+**What is in it.**
+- `crescent tabs move`, `pins add`, `pin`, `pins move`, `folders new` and `folders move`, in the browser and in the tool, with `--json`, `--profile`, help and exit codes. `pins.add` is granted from the start; `organize` is asked for.
+- `native/core/control/actions.{h,cc}`: the rules. Every id and name is checked before anything is done. What the Move To panel does not move is refused. A folder cannot go into itself, into what it holds or into another Space. `ActionHost` has four new methods.
+- `native/core/control/listing.{h,cc}`: how folders are shown and matched is now shared with the lists (`ShowFolders`, `MatchFolder`, `FindFolder`). A Live Folder still named after its feed is `Live Folder` to a caller without `tabs.read`, in matching too.
+- `chromium/crescent/control_browser.cc`: the browser's side, with the sidebar's own functions. Tabs of the shown Space move with `MoveTabsTo`, as one selection of the Move To panel does. Other tabs move as the Library's Spaces page moves a row. Folders use `CreateSidebarFolder` and `MoveSidebarFolder`.
+- New pins go to every window by the path pin copies take (`AddPinToWindows`, `window_pins.cc`), so an untouched blank window stays untouched.
+- Copies added after the first 25 carry the script's change origin (`FillPlan::origin`). The reply does not wait for them. Each of these batches reads again the pins it is about to add (Space, folder, name, and where they go among the others), so it does not put one back where it was before a later move. This also holds for a new window's fill and an import's. It does not reorder pins a window already has.
+- A split view is joined at the end of a fill only if it is still one split view, in one Space, both where it was read from and in the filled window (`SplitStillJoined`).
+- A queued pin report keeps who made the change (`PinNote::origin`: the person, sync or a script), so a pass that runs later, or inside another's change, is still theirs. Pins a pass gives a window are filled by maker, so a script's pin does not make the person's beside it the script's, and sync's stay sync's.
+- A copy that pin sync moves away from the pane beside it leaves its window's split view first, however the move was made. A split view of three or more panes is separated whole in that window. A copy moved with a snooze time sleeps once it stands alone.
+- While that window has a question open, a copy in a split view that is to move is not touched, so no page beside it is hidden. The report is held and passed again every second, and the copy moves once the question is answered.
+- **One change a person sees.** When pin sync moves a window's copy of a pin to another Space and that copy is in front, the window shows another tab of the Space it shows (`KeepSpaceTabInFront`, `window_pins.cc`). Before, only the window the move was made in did: another window stayed on a page of a Space it was not showing. This holds for moves that pin sync carries: the control channel, Move To, a drag and the Spaces page. It does not hold for moves that sync brings from a phone or another computer: those are written to every copy at once, and there the window goes with its page, as before. A move within one Space (folder to folder) leaves the other window's page where it was.
+- The same repair, also where the sidebar calls it itself, no longer takes a sleeping pin for something to show: with nothing awake left, the Space gets a new tab, as with Move To. It does not switch a window with a question open (`WindowAwaitsAnswer`): a closing window, a page asking whether to leave (on a close or a navigation, shown or still waiting its turn and not canceled), or a dialog of a page in front, including a tab-scoped one such as the account chooser of a sign-in with another site. Such a window can go on showing the moved page. The step that puts a snoozed copy away asks the same when it runs.
+- Added beside the sidebar's functions, with no change for the person: `MoveTarget::pins_too` (pins stay pins while Today tabs stay in Today), `RememberMoveFolder`, and `CommitSidebarFolders`, which New Folder, Move Folder and a sidebar drop now call too.
+- `pins add` refuses an address longer than the session writer keeps (`kMaxPinAddressBytes`).
+- The script log names the tabs, pins and folders. A refused `pin`, `pins move` or `folders move` still names what was asked for, when that is an id.
+- `verbs_table.h` and `verbs.lock` already held the six verbs.
+
+**Departures and choices.**
+- `tabs move` refuses a Favorite, a pane of a split view, a tab in a tab group and a Live Folder's item, as the Move To panel does. One of them refuses the whole request (`bad_args`, exit 2).
+- `--folder` means `--pin`. A pin moved without `--folder` goes to the top of the Space.
+- The window that shows the Space the tabs leave goes with them, as with Move To. Tabs in a Space the window does not show move without a switch.
+- A folder used by a move is noted in Move To's "Recent".
+- `pins move` answers `refused` for a pin no window holds (a kept pin, or an imported one not made yet). There is no store function that moves one into a folder.
+- `pin` refuses a split pane and a grouped tab, though ⌘D would pin the whole split. It never unpins: a pin is left as it is.
+- `pins move` moves by the same path as `tabs move`, not by `MovePinToFolder`.
+- A folder is named by its id or its path, as `--folder` in the lists names it. The bare name of a nested folder is not matched.
+- Live Folders can be targets and can be moved, since the sidebar allows both. A feed's items cannot be moved.
+- `pins add` needs an open window (`no_window`). It drops a user name and password from the address. It adds a second pin of an address that is pinned already.
+- The Hub does not read the change origin: it compares state every few seconds. So it publishes a script's change once, but its record does not name the script. The script log does.
+- A request the person has not answered has done nothing.
+
+**Known limits.**
+- No test runs `control_browser.cc`: `control_smoke` answers in the browser's place. No smoke runs `window_pins.cc` either: it needs live browser windows, so the two batches cannot be driven by a test clock. `tests/pin_sync_moves.test.mjs` guards its source. The live checks below cover both.
+- Nothing undoes a move, so moves stay behind a prompt (open question 5 of the plan).
+- During a session restore, a rename in a window whose copy has not caught up yet replaces the move still waiting for the same pin, because the two rank the same (`PinReportReplaces`). The move is then undone.
+- A split view that a fill joins at its end is read from the window the fill was read from. If that window has closed, another window's is read, which can still be joined although the person separated it in the closed one. Both need to happen between two batches.
+- A pin snoozed between a fill's batches can still be joined as a pane of a split view.
+- A later batch puts its pins in the order they are in by then. Copies a window already has keep their old order, so the order of pins can differ between windows. Pin sync carries no change of order.
+- A tab that could not be moved answers `refused` with one general reason.
+- While a report is held for a window's question, other pin changes can take a second to reach the other windows. A change made to the held copy itself, such as a rename, replaces the report and puts the pin back where that copy is. A window opened meanwhile can be filled from that copy.
+- A split view whose pins are all moved together with a snooze time stays one, and stays awake: a split pane cannot sleep.
+
+**Checked.** ctest (62 of 62), the control and tool tests under AddressSanitizer, a build of `native/core/control` and `native/core/cli` with the missing-initializer warnings on (none), `npm test`, `tools/check-provenance.mjs`, and the Python suite (its one known failure, the ad-hoc pipeline test). Each core rule was broken by a one-line change and a test failed. No patch changed. The Chromium strict build of chrome, `crescent_cli` and the smokes passes; `control_smoke` has 1355 checks and 0 failures, the other smokes, the browser import checks and the 53 sync suites pass, and each Chromium mutation in `control_dispatcher.cc` and `window_pins_policy.h` failed the check it names. In a packaged copy: folders and pins made by the tool appear in a window opened with ⌘N and in one already open; a private window gets none; a pin moved from one window while another shows it leaves that window on another tab of its Space; a window showing an alert keeps it through a move; New Folder and drag-to-folder in the sidebar work as before; and a pin with an address of 64489 bytes keeps it across a restart, while one byte more is refused.
+
+**Mutations for the built smoke**, all in `control_dispatcher.cc`. No smoke reaches `control_browser.cc` or `window_pins.cc`.
+
+| Break | Check |
+| --- | --- |
+| `request.verb == "tabs.open" \|\| request.verb == "pins.add") {` to `request.verb == "tabs.open") {` | `not pinned: https://example.com:99999/` |
+| `request.verb == "tabs.open" ? "tabs open" : "pins add"` to `"tabs open"` | `not pinned: https://example.com:99999/` |
+| `if (verb->kind == control::VerbKind::kWrite) origin.emplace` to `if (verb->kind == control::VerbKind::kWrite && request.verb != "folders.move") origin.emplace` | `every change is tagged as the script's` |
+| `/*settle_pins=*/true);` to `/*settle_pins=*/false);` | `what each verb acts on is read after pin changes are carried` |
+| `context.ids = pending.acted.ids;` taken out | `with the ids` |
+| `verb == "tabs.open" \|\| verb == "pins.add" \|\|` to `verb == "tabs.open" \|\|` | `waits too` |
+| `> control::kMaxPinAddressBytes` to `>= control::kMaxPinAddressBytes` | `the longest address is kept` |
+| `address.ReplaceComponents(without_user).spec()` to `address.spec()` | `a user name does not count against it` |
+
+**Live checks**, in a packaged copy with the switch on:
+- `pins add` with one window open: the pin shows there and in a second window opened after. Again with two windows open. With `--space`, `--folder`, `--name` and `--favorite` (at the end of the grid).
+- `pins add` of an address with a user name and password: the pin has neither. With no window: `no_window`.
+- A new pin and a new folder are still there after a restart.
+- `tabs move` from the shown Space to another (the window follows), and from a Space not shown (the window stays). Into a folder, with `--folder ""` and with `--pin`. With the tabs open in two windows.
+- An unloaded pin and the active Today tab, in either order of ids: the Today tab stays in front and the pin stays unloaded.
+- A pin in front in a window that shows its Space, moved from another window that shows a different Space: the first window shows another tab.
+- A blank window that was never touched, then `pins add`: switching to a tab that is open in another window still closes the blank one.
+- `tabs move --pin` of more than 25 tabs with two windows: the second window gets them all.
+- `pins move` of an imported pin whose Space has not been shown: `refused`.
+- A `pins add` address near the limit is still there after a restart.
+- A folder used by `tabs move` from a Space not shown is in Move To's "Recent".
+- New Folder, Move Folder and dragging a folder into another still work by hand.
+- `tabs move` of a Favorite, a split pane, a grouped tab and a Live Folder's item: each refused, nothing moved.
+- `pin active --folder`, and `pin` of a tab that is a pin already.
+- `pins move` of a pin that is not loaded, and of one loaded in two windows.
+- Two folders of one name: `ambiguous` with both ids.
+- `folders new` and `folders move`: the same tree in every window and on the Library's Spaces page. Into and out of a Live Folder.
+- Move To's "Recent" after a move into a folder.
+- With a Hub run locally: each change is published once.
+- A private window, a Guest window and a second Profile are unchanged by all of it.
+- A pin in front in a second window, moved to another Space with **Move To**, and again by dragging it on the Spaces page: the second window shows another tab of its Space. A new window that was never touched still counts as untouched after this.
+- With three windows, and the 16 ms in `AddBatch` raised to 10 s for this run: `tabs move --pin` 50 Today tabs from a Space not shown, then at once move those 50 and 25 Today tabs of the shown Space to a third Space. Every window has each pin once, in the last Space and folder, in one order.
+- With session restore on, two windows and a pin in front in the second: quit, start, and run `pins move` while the windows come back. Both windows end on a tab of the Space they show, and the second window's copy has moved.
+- A pin in front in a second window, in a Space whose only other tab there is a snoozed pin: move it from the first window. The second window shows a new tab of that Space, and the snoozed pin stays asleep. The same with **Move To** in one window.
+- A second window with a pin in front, asked to close while one of its pages asks whether to leave: with the question open, `pins move` that pin from the first window. The question stays in front. After **Cancel**, the window shows the moved pin's Space.
+- A new window with a pinned split view in the first: it gets the split view. Also with every window closed first.
+- With the 16 ms in `AddBatch` raised to 10 s for this run: open a new window, and separate a pinned split view in the first before the new one has finished. The new window has two single pins, and the first stays as it was.
+- A second window with a pin in front whose page asks whether to leave: navigate away, leave the question open, and `pins move` that pin from the first window. The second window's tab does not change. The same with **Move To** and a snooze time.
+- A pin that is single in the first window and in a split view in the second, with the second in front: **Move To** another Space in the first. The second window's split view is separated, the other pane stays in its Space, and the window shows a tab of its Space.
+- A split view moved whole (**Move Folder to Space** with a folder that holds one) stays a split view in every window.
+- A pin moved by sync from another computer: the Hub records one change, with sync's name, and it is not published again.
+- A pin that is single in the first window and in a split view in the second: **Move To** another Space with a snooze time in the first. The second window's split view is separated and its copy is asleep.
+- The second window shows a split view with the pin, and the page beside it (not the one in use) runs `alert('x')`. `tabs move` that pin from the command line: the split view and the dialog stay. Close the dialog: within a second or two the split view is separated and the copy has moved.
+- A second window with a pin in front and a sign-in with another site's account chooser open (FedCM): move that pin from the first window. The chooser stays.
+
+**For PR 4.7 onwards.**
+- `pin` needs `<tab>` until sessions give it one of their own (`CheckActionArgs`, and the tool's positional argument).
+- A verb that changes something belongs in `kActions`, so that the browser is read, with pin changes carried, before the change origin is set.
+- `ActionHost` is pure virtual: the browser, `control_smoke`'s `FakeHost` and `control_test`'s `FakeActions` implement each method.
+- Name folders with `ShowFolders` and `MatchFolder`. Do not match names from `BrowsingFacts` directly: that would tell a feed's title.
+- A verb whose reply or matching depends on `tabs.read` belongs in `ShowsMoreWithGrant`.
+
 ## The tab and Space actions: open, close, archive, mute, new and switch (2026-12-20, v0.2 step 4, branch `v0.2/control-tabs`)
 
 PR 4.5 of [the plan](plans/v0.2/cli-and-agents.md). A script can now change what is open ([manual](manual/agents.md#changing-tabs-and-spaces)).

@@ -51,6 +51,7 @@ crescent commands run tab.new # run one of Crescent's commands by its id
 crescent tabs list            # the tabs; also spaces list, pins list and folders list
 crescent tabs open https://example.com/   # also tabs close, archive and mute
 crescent spaces switch Work   # also spaces new
+crescent pins add https://example.com/    # also tabs move, pin, pins move, folders new and move
 crescent log                  # what scripts have done
 ```
 
@@ -77,6 +78,7 @@ With it on, a program of your own user can ask the browser these things:
 | `commands run` | Runs one command by its id, in the front window of the Profile (or the window named with `--window`). |
 | `tabs list`, `spaces list`, `pins list`, `folders list` | Lists the Profile's tabs, Spaces, pins or folders. See [Listing what you have](#listing-what-you-have). |
 | `tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `spaces new`, `spaces switch` | Opens, closes or mutes tabs, and makes or shows Spaces. See [Changing tabs and Spaces](#changing-tabs-and-spaces). |
+| `tabs move`, `pins add`, `pin`, `pins move`, `folders new`, `folders move` | Moves tabs and pins, adds pins, and makes or moves folders. See [Pins, folders and moves](#pins-folders-and-moves). |
 | `log` | Gives the recent lines of the script log. |
 
 The tool has a command for each of these but `config reload` and `commands list`, which are requests on the channel only; the tool gets commands for them in a later step. `crescent commands` on its own is something else: it lists what the tool itself can do.
@@ -159,6 +161,48 @@ So a script that cleans up with `archive` cannot unload your pins by mistake. A 
 **Opening.** `tabs open` opens `http` and `https` addresses only, written in full. Anything else, such as `file:`, `javascript:`, `data:` or `chrome:`, is refused (`bad_args`). The tab is selected in the front window of the Profile, which shows the tab's Space. `--background` leaves what you see as it is. `--window <number>` names a window, and `--window new` opens a new one, with your pins, as ⌘N does. A window that is already open is not brought to the front. The reply holds the new tab's `id` and `window`. It holds the `url` only when you have allowed reading addresses; the command never asks for that. An address that is not valid, or is longer than Chromium takes (2 MiB once written out), is refused (`bad_args`). If Crescent cannot start loading an address, the command fails with `navigation_failed` and leaves no tab.
 
 **Spaces.** `spaces new` takes a name of 1 to 256 characters. Two Spaces may have one name, as in Crescent. Every window of the Profile lists the new Space. `--switch` also shows it in the front window. `spaces switch` takes a Space's name, its id or `active` (the Space of the front window), matched as for `tabs list --space`. A Space with no open tab gets a new one, as when you switch to it yourself. A window that cannot change Spaces gives `command_disabled`.
+
+### Pins, folders and moves
+
+| Command | What it does | Permission |
+| --- | --- | --- |
+| **`crescent tabs move <id>... --space S`** `[--folder F] [--pin]` | Moves tabs to a Space, as the sidebar's **Move To** does. With `--folder` or `--pin` they become pins there. | Crescent asks you (`organize`). |
+| **`crescent pins add <url>`** `[--space S] [--folder F] [--name N] [--favorite]` | Adds a pin that is not loaded. | None needed (`pins.add`). |
+| **`crescent pin <tab>`** `[--folder F]` | Pins an open tab where it is, and puts it in a folder. | Crescent asks you (`organize`). |
+| **`crescent pins move <id>`** `[--space S] [--folder F]` | Moves a pin to another Space or folder. Give at least one of the two. | Crescent asks you (`organize`). |
+| **`crescent folders new <name>`** `[--space S] [--parent F]` | Makes a folder. | None needed (`pins.add`). |
+| **`crescent folders move <folder> --parent P`** | Puts a folder inside another. `--parent ""` puts it at the top of its Space. | Crescent asks you (`organize`). |
+
+Every change shows at once in every window of the Profile, with two exceptions. When many tabs become pins at once, the other windows get their copies 25 at a time, and those after the first 25 come a moment after the reply. While a session is being restored, the other windows catch up when the restore is done, or after about a minute. Every change syncs as your own change in the sidebar does. They act in one Profile: the one you name with `--profile`, else the one of the window you used last. A private or Guest window is never touched. A script cannot yet delete, rename or reorder a pin or a folder.
+
+**Naming a tab or a folder.** A tab or a pin is named as for `tabs close`. A folder is named by its id or by its path of names, such as `Code/Reviews`, as for `pins list --folder`: a folder inside another is not found by its own name alone. Where you give `--space`, the folder is looked for in that Space. Without it, `pins add` and `folders new` look in every Space and use the folder's Space. `tabs move` needs `--space`, `pin` looks in the tab's Space, `pins move` in the pin's, and `folders move` looks for the new parent in the folder's Space. When two folders match, the command fails with `ambiguous` and lists them: use the id. With neither a Space nor a folder, a new pin or folder goes in the Space the front window shows.
+
+**What the moves do.** Every id is checked first: if one is unknown, ambiguous or cannot be moved, **nothing is done**.
+
+| What you name | `tabs move` | `pins move` |
+| --- | --- | --- |
+| A Today tab | Moves to another Space and stays in Today. With `--pin` or `--folder` it becomes a pin. In its own Space without either, `unchanged`. | Refused: it is not a pin. |
+| A pin | Stays a pin. Goes into `--folder`, or to the top of the Space without one. | The same. |
+| A pin already in that place | `unchanged`. | `unchanged`. |
+| A Favorite, a pane of a split view, a tab of a tab group, an item of a Live Folder | Refused (`bad_args`). | Refused. |
+
+These are the things **Move To** does not offer to move. `--folder ""` is the top of the Space. The folder used is listed under **Recent** in the Move To panel, as if you had picked it there.
+
+**What the window shows.** Several tabs move as one selection, as in **Move To**: the order of the ids does not matter. As after **Move To**, the window that holds them and shows the Space they leave goes with them. It stays on the tab that was in front when that one moved, else it opens the first of the moved tabs in the sidebar's order, a pin before a Today tab. A pin that is not loaded loads when it is opened like this. A snoozed pin stays asleep, so when you move only snoozed pins, the window shows what it showed. Another window that had a moved pin in front shows another tab of its own Space, and does not move; with no awake tab left there, it shows a new tab of that Space. A window with a question open, such as whether to close or to leave a page, or with a dialog on the page in front, is not switched: it can go on showing the moved page. Tabs of a Space the window does not show move without switching it.
+
+A pin has a copy in each window of the Profile, all with one id. The move is made in the window you used last that holds it, and the other copies follow. The order of the pins can differ between windows. Where another window has the pin in a split view and the move takes it away from the page beside it, that split view is separated. While that window has a question or a dialog open, its copy stays where it is, and moves once you have answered.
+
+`pins list` also shows pins that no window has opened yet, such as imported pins of a Space you have not shown. `pins move` answers `refused` for one of these, with `why`: show its Space in Crescent, then run it again.
+
+`pin` pins a Today tab where it is, as ⌘D does, then puts it in the folder. It never unpins: for a pin or a Favorite it replies `unchanged`, and refuses (`bad_args`) when you ask for a folder the pin is not in. A pane of a split view and a tab of a tab group are refused; pin those yourself. To pin a tab of another Space, name it by its id: that window keeps showing what it shows.
+
+**Adding a pin.** `pins add` takes `http` and `https` addresses written in full, as `tabs open` does. A user name and password in the address are not kept. The pin is not loaded until you open it, and until then the sidebar shows its address, so give it `--name` if you want something shorter. `--favorite` makes a Favorite, which is in every Space, so it takes no `--space` or `--folder`. The same address added twice makes two pins. An address of more than 64,489 bytes, written out, is refused (`bad_args`): Crescent could not keep it over a restart. It needs a window of the Profile to be open (`no_window`). The reply has the new pin's `id`. It holds the `url` only when you have allowed reading addresses.
+
+**Folders.** A name is 1 to 256 characters, and two folders may have one name, as in Crescent. A folder moves within its Space, and takes what it holds with it. Moving it into itself, into a folder it holds or into another Space is refused (`bad_args`). Folders go at most 32 deep inside one another (`limit_reached`).
+
+**Live Folders.** A Live Folder can be the target of `--folder` and `--parent`, and can itself be moved, as in the sidebar. What you put in it is your own pin or folder, above the feed's items. The feed's items themselves are not moved.
+
+**What is replied.** `tabs move` and `pin` reply `tabs`, and `pins move` replies `pins`: for each, its `id`, a `result` (`moved`, `pinned`, `unchanged` or `refused`), the `window` where it was done, and `why` for the last two. `refused` means Crescent could not do it, for example because the tab closed meanwhile, and the command then ends with 1. `pins add` and `folders new` reply the new `id`, and `folders move` replies `moved` or `unchanged`. No reply holds a title or a folder's name. The candidates of `ambiguous` call a Live Folder named by its feed `Live Folder` unless you allowed reading addresses.
 
 ### When Crescent asks you
 
@@ -375,6 +419,42 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `spaces switch` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `spaces switch` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `spaces switch` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `tabs move` | 0 | Each tab was moved, or was there already. |
+| `tabs move` | 1 | Nothing was done (an id or a name stands for none or for more than one, or there is no window), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tabs move` | 2 | The command was used wrongly or names a thing it does not move (a Favorite, a split pane, a tab of a tab group or a Live Folder's item), or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `tabs move` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `tabs move` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `tabs move` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `pins add` | 0 | The pin was added. |
+| `pins add` | 1 | The browser answered with an error (no such Space or folder, a name it cannot take, a limit, or no window), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `pins add` | 2 | The command was used wrongly or the address is not http or https, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `pins add` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `pins add` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `pins add` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `pins move` | 0 | The pin was moved, or was there already. |
+| `pins move` | 1 | Nothing was done (an id or a name stands for none or for more than one, or there is no window), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `pins move` | 2 | The command was used wrongly or names a thing it does not move (a tab that is no pin, a Favorite, a split pane or a Live Folder's item), or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `pins move` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `pins move` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `pins move` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `pin` | 0 | The tab was pinned, or was a pin already. |
+| `pin` | 1 | Nothing was done (an id or a name stands for none or for more than one, or there is no window), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `pin` | 2 | The command was used wrongly or asks what it does not do (to pin a split pane or a tab of a tab group, or to put a pin or a Favorite in a folder), or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `pin` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `pin` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `pin` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `folders new` | 0 | The folder was made. |
+| `folders new` | 1 | The browser answered with an error (no such Space or folder, a name it cannot take, a limit, or no window), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `folders new` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `folders new` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `folders new` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `folders new` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `folders move` | 0 | The folder was moved, or was there already. |
+| `folders move` | 1 | The browser answered with an error (no such folder, a name that two have, or folders too deep), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `folders move` | 2 | The command was used wrongly, or puts a folder into itself, into one it holds or into another Space, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `folders move` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `folders move` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `folders move` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `config check` | 0 | Every file loaded. Warnings are listed but do not change the code. |
 | `config check` | 1 | A file or a theme (your own, or the one Follow Omarchy offers) has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at. |
 | `config check` | 2 | The command was used wrongly. |

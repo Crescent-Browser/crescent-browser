@@ -2,7 +2,7 @@
 
 How a program on the same computer talks to a running Crescent. The design is Part A of [docs/plans/v0.2/cli-and-agents.md](../../../docs/plans/v0.2/cli-and-agents.md). This folder is C++20 with POSIX calls and no Chromium: the `crescent` tool uses it now and the browser will use the same code. CMake builds it on macOS and Linux (`crescent_control_core`), and `chromium/crescent/BUILD.gn` builds it as `control_core`. Windows is left out.
 
-The browser's half is in `chromium/crescent/control_*`: the service, the listener, one connection, the dispatcher and the smoke (`control_smoke`). The rules it follows that need no Chromium are in `server.h` and `server_files.h` here. The grants' rules are in `grants.h`; the browser keeps them in `control_grants.*` (smoked in `control_smoke`) and asks with `control_prompt.*`. Of the verbs that act, `commands run`, `config reload`, `tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `spaces new` and `spaces switch` have handlers; the lists and `log` are read.
+The browser's half is in `chromium/crescent/control_*`: the service, the listener, one connection, the dispatcher and the smoke (`control_smoke`). The rules it follows that need no Chromium are in `server.h` and `server_files.h` here. The grants' rules are in `grants.h`; the browser keeps them in `control_grants.*` (smoked in `control_smoke`) and asks with `control_prompt.*`. Of the verbs that act, `commands run`, `config reload`, `tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `tabs move`, `spaces new`, `spaces switch`, `pins add`, `pin`, `pins move`, `folders new` and `folders move` have handlers; the lists and `log` are read.
 
 ## Files
 
@@ -16,7 +16,7 @@ The browser's half is in `chromium/crescent/control_*`: the service, the listene
 * `command_classes.h`, `command_classes.cc`: safe, ask or never for every command id.
 * `script_log.h`, `script_log.cc`: one line of the script log, redacted.
 * `listing.h`, `listing.cc`: what `tabs list`, `spaces list`, `pins list`, `folders list` and `log` answer: which windows count, how a Space or folder is named, what is left out without `tabs.read` (a folder name a feed gave among it), and how a long list is cut.
-* `actions.h`, `actions.cc`: what `tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `spaces new` and `spaces switch` do: which addresses may be opened, how a tab is named by its id, that every id is checked before anything is done, and the replies. What the browser has to do for them is `ActionHost`.
+* `actions.h`, `actions.cc`: what the verbs that change tabs, Spaces, pins and folders do: which addresses may be opened or pinned, how a tab is named by its id and a folder by its path, what is not moved, that every id is checked before anything is done, and the replies. What the browser has to do for them is `ActionHost`.
 * `run_dir.h`, `run_dir.cc`: the run folder, the endpoint and instance files, and which browser a call is for.
 * `server.h`, `server.cc`: the browser's rules: lines and their limit, the hello and the wrong-token lockout, which Profile a request is for, the capability a request needs, the window a request acts in, and the answers of `status`, `config reload`, `commands list` and `commands run`.
 * `server_files.h`, `server_files.cc`: the files the browser writes: the private folders, `<pid>.json` and `endpoint.json`, their removal at quit and after a crash, and the script log with its rotation.

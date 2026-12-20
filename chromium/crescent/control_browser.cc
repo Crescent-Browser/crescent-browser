@@ -20,6 +20,8 @@
 #include "base/no_destructor.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/time/time.h"
+#include "base/uuid.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
@@ -160,6 +162,7 @@ control::WindowTabs WindowTabsOf(BrowserWindowInterface* window) {
     facts.favorite = facts.pinned && IsFavorite(contents);
     if (!facts.favorite) facts.space = SpaceForTab(window, tab);
     if (facts.pinned && !facts.favorite) facts.folder = TabFolder(contents);
+    facts.live_row = IsLiveRow(tab);
     facts.split = SplitOf(tab);
     // A group goes with its last tab, a saved or shared one from everywhere: the core refuses to take that tab.
     if (const std::optional<tab_groups::TabGroupId> group = tab->GetGroup()) {
@@ -382,6 +385,21 @@ BrowserWindowInterface* NewWindow(const std::string& profile_dir) {
   return CreateBrowserWindow(BrowserWindowCreateParams(*profile, /*from_user_gesture=*/true));
 }
 
+// Every window of the Profile shows its Spaces and folders as they are now.
+void RefreshSidebars(Profile* profile) {
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([profile](BrowserWindowInterface* browser) {
+    if (browser->GetProfile() == profile && IsOpenNormalWindow(browser) && CanUseSpaces(browser)) RefreshSpaces(browser, false);
+    return true;
+  });
+}
+
+// The loaded Profile, when its Spaces and folders can be written.
+Profile* WritableProfile(const std::string& profile_dir) {
+  Profile* const profile = LoadedProfile(profile_dir);
+  PrefService* const prefs = profile ? profile->GetPrefs() : nullptr;
+  return prefs && HasWritableWorkspaceRegistry(prefs) && HasWritableSidebarFolders(prefs) ? profile : nullptr;
+}
+
 class BrowserControlHost : public ControlHost {
  public:
   std::vector<control::ProfileFacts> Profiles() override {
@@ -552,6 +570,145 @@ class BrowserControlHost : public ControlHost {
   bool SwitchSpace(const std::string& window, const std::string& space) override {
     BrowserWindowInterface* const browser = WindowForScript(window);
     return browser && CanUseSpaces(browser) && crescent::SwitchSpace(browser, space);
+  }
+
+  std::vector<std::string> MoveTabs(const std::string& window,
+                                    const std::vector<std::string>& ids,
+                                    const std::string& space,
+                                    const std::string& folder,
+                                    bool pin) override {
+    std::vector<std::string> done;
+    BrowserWindowInterface* const browser = WindowForScript(window);
+    if (!browser || !CanUseSpaces(browser)) return done;
+    // The strip is read once, however many ids there are.
+    std::map<std::string, tabs::TabInterface*> listed;
+    for (tabs::TabInterface* tab : *browser->GetTabStripModel()) {
+      if (IsListedTab(tab)) listed.emplace(TabArchiveIdentity(tab->GetContents()), tab);
+    }
+    std::vector<tabs::TabInterface*> shown;  // in the Space the window shows
+    std::vector<std::string> elsewhere;
+    std::map<std::string, base::WeakPtr<tabs::TabInterface>> moving;
+    std::set<std::string> pinned_after;
+    bool only_pins = true;  // of those shown
+    for (const std::string& id : ids) {
+      const auto found = listed.find(id);
+      if (found == listed.end()) continue;
+      tabs::TabInterface* const tab = found->second;
+      moving.emplace(id, tab->GetWeakPtr());
+      if (pin || tab->IsPinned()) pinned_after.insert(id);
+      if (CanMoveTabToSpace(tab)) {
+        shown.push_back(tab);
+        only_pins = only_pins && tab->IsPinned();
+      } else {
+        elsewhere.push_back(id);
+      }
+    }
+    // Those in the Space the window shows move as one selection of the Move To panel: in the strip's order, and the window goes where they go, on the tab in
+    // front when it is one of them, else on the first that is awake.
+    if (!shown.empty()) {
+      MoveTarget target;
+      target.space = space;
+      target.folder = folder;
+      // Pins alone are "Pin at top level" or a folder; Today tabs without `pin` are "Keep in Today", with any pins beside them staying pins.
+      target.pin = pin || only_pins;
+      target.pins_too = !target.pin;
+      MoveTabsTo(shown, target);
+    }
+    // The rest are in a Space the window does not show: moved as the Library's Spaces page moves a row, which leaves the window where it is.
+    for (const std::string& id : elsewhere) {
+      tabs::TabInterface* const tab = moving[id].get();
+      if (!tab) continue;  // an earlier move closed it
+      if (tab->IsPinned()) {
+        if (SpaceForTab(browser, tab) != space) {
+          MovePinToSpaceAt(browser, tab, space, folder, std::string(), false);
+        } else {
+          PlaceSpaceRow(browser, space, tab, std::string(), TabFolder(tab->GetContents()), folder, std::string(), false);
+        }
+      } else if (pin) {
+        PinTodayTabAt(browser, tab, space, folder, std::string(), false);
+      } else {
+        MoveTabToTodayAt(browser, tab, space, nullptr, nullptr);
+      }
+    }
+    // Carried to the other windows now, while the change is still the script's (copies of new pins past the first 25 follow a frame at a time, as its
+    // own too). Where that moves a copy a window had in front, the pin sync shows another tab there.
+    FlushPinSync();
+    for (const auto& [id, weak] : moving) {
+      tabs::TabInterface* const tab = weak.get();
+      const bool pinned = pinned_after.contains(id);
+      if (tab && tab->IsPinned() == pinned && SpaceForTab(browser, tab) == space && (!pinned || TabFolder(tab->GetContents()) == folder)) done.push_back(id);
+    }
+    // Move To's "Recent", also for tabs that the panel would not have held.
+    if (!done.empty()) RememberMoveFolder(browser, folder);
+    return done;
+  }
+
+  control::PinMade AddPin(const std::string& profile_dir, const control::NewPin& pin) override {
+    const auto failed = [](control::PinResult result) { return control::PinMade{result, std::string(), std::string()}; };
+    Profile* const profile = WritableProfile(profile_dir);
+    // Without a user name and password: a pin is kept, and synced.
+    const GURL url = InboundPinAddress(pin.url);
+    if (!profile || !url.is_valid()) return failed(control::PinResult::kNotWritable);
+    std::u16string name;
+    if (!pin.name.empty()) {
+      const std::optional<std::u16string> normalized = NormalizeSpaceName(base::UTF8ToUTF16(pin.name));
+      if (!normalized) return failed(control::PinResult::kBadName);
+      name = *normalized;
+    }
+    BrowserWindowInterface* holder = nullptr;  // a window that will show it
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&holder, profile](BrowserWindowInterface* browser) {
+      if (browser->GetProfile() != profile || !IsOpenNormalWindow(browser) || !CanUseSpaces(browser)) return true;
+      holder = browser;
+      return false;
+    });
+    if (!holder) return failed(control::PinResult::kNoWindow);
+    const base::DictValue& registry = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref);
+    if (!HasRealSpaceID(registry, pin.space) ||
+        (!pin.folder.empty() && !IsFolderInSpace(profile->GetPrefs()->GetDict(kSidebarFoldersPref), registry, pin.folder, pin.space))) {
+      return failed(control::PinResult::kNotWritable);
+    }
+    SpaceTabSpec spec;
+    spec.identity = base::Uuid::GenerateRandomV4().AsLowercaseString();
+    spec.url = url.spec();
+    spec.folder = pin.folder;
+    spec.name = name;
+    spec.pinned = true;
+    spec.favorite = pin.favorite;
+    spec.added_ms = pin.folder.empty() ? 0 : base::Time::Now().InMillisecondsSinceUnixEpoch();
+    // Every window of the Profile gets it at once, by the path a copy of a pin takes: a blank window the person has not touched stays that.
+    AddPinToWindows(profile, pin.space, spec);
+    FlushPinSync();
+    if (!ListedTabOf(holder, spec.identity)) return failed(control::PinResult::kNotWritable);
+    return control::PinMade{control::PinResult::kMade, spec.identity, DisplaySpec(url)};
+  }
+
+  control::FolderMade CreateFolder(const std::string& profile_dir, const std::string& space, const std::string& parent, const std::string& name) override {
+    const auto failed = [](control::FolderResult result) { return control::FolderMade{result, std::string()}; };
+    Profile* const profile = WritableProfile(profile_dir);
+    if (!profile) return failed(control::FolderResult::kNotWritable);
+    const std::u16string wanted = base::UTF8ToUTF16(name);
+    if (!NormalizeSpaceName(wanted)) return failed(control::FolderResult::kBadName);
+    PrefService* const prefs = profile->GetPrefs();
+    const base::DictValue& registry = prefs->GetDict(kWorkspaceRegistryPref);
+    base::DictValue folders = prefs->GetDict(kSidebarFoldersPref).Clone();
+    const base::ListValue* const list = folders.FindList("folders");
+    if (list && list->size() >= kMaxSidebarFolders) return failed(control::FolderResult::kLimit);
+    const std::optional<std::string> id = CreateSidebarFolder(folders, registry, space, wanted);
+    if (!id || (!parent.empty() && !MoveSidebarFolder(folders, registry, *id, parent))) return failed(control::FolderResult::kNotWritable);
+    CommitSidebarFolders(prefs, std::move(folders));
+    RefreshSidebars(profile);
+    return control::FolderMade{control::FolderResult::kMade, *id};
+  }
+
+  bool MoveFolder(const std::string& profile_dir, const std::string& folder, const std::string& parent) override {
+    Profile* const profile = WritableProfile(profile_dir);
+    if (!profile) return false;
+    PrefService* const prefs = profile->GetPrefs();
+    base::DictValue folders = prefs->GetDict(kSidebarFoldersPref).Clone();
+    if (!MoveSidebarFolder(folders, prefs->GetDict(kWorkspaceRegistryPref), folder, parent)) return false;
+    CommitSidebarFolders(prefs, std::move(folders));
+    RefreshSidebars(profile);
+    return true;
   }
 
   control::BrowsingFacts Browsing(const std::string& profile_dir, bool settle_pins) override { return BrowsingOf(profile_dir, settle_pins); }

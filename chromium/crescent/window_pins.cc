@@ -12,6 +12,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -52,6 +53,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "crescent/change_origin.h"
 #include "crescent/command_bar.h"
 #include "crescent/live_folder_engine.h"
 #include "crescent/quick_window.h"
@@ -556,31 +558,70 @@ void WatchForSnapshots(BrowserWindowInterface* window) {
   ScheduleSnapshot(profile);
 }
 
-// The pins a new window copies: the window with the most pins, else the
-// snapshot of the last window of the Profile.
-std::optional<Collected> TemplateFor(BrowserWindowInterface* window, Profile* profile) {
+// The window of the Profile with the most pins, other than `but`; null with none.
+BrowserWindowInterface* FullestWindow(const BrowserWindowInterface* but, const Profile* profile) {
   std::vector<BrowserWindowInterface*> windows;
   std::vector<int> counts;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* other) {
-    if (other == window || !IsNormalProfileWindow(other, profile)) return true;
+    if (other == but || !IsNormalProfileWindow(other, profile)) return true;
     windows.push_back(other);
     counts.push_back(PinCount(other));
     return true;
   });
   const int pick = TemplateWindow(counts);
-  if (pick >= 0) return CollectPins(windows[static_cast<size_t>(pick)]);
+  return pick < 0 ? nullptr : windows[static_cast<size_t>(pick)];
+}
+
+// The pins a new window copies: the window with the most pins, else the
+// snapshot of the last window of the Profile.
+std::optional<Collected> TemplateFor(BrowserWindowInterface* window, Profile* profile) {
+  if (BrowserWindowInterface* from = FullestWindow(window, profile)) return CollectPins(from);
   const auto snapshot = Snapshots().find(profile->GetPath());
   if (snapshot != Snapshots().end()) return snapshot->second;
   return std::nullopt;
 }
 
+// Who is making the change now, when it is a script or an agent.
+std::optional<ChangeOrigin> ScriptOriginNow() {
+  if (CurrentScriptActor().empty()) return std::nullopt;
+  return CurrentChangeOrigin();
+}
+
 // The copies to add, in the source's order: Space runs, cut into batches.
 struct FillPlan {
+  // Whose changes the batches are. Those after the first run in tasks of their own, after a script's call is over: they are still its changes.
+  std::optional<ChangeOrigin> origin = ScriptOriginNow();
   std::vector<std::pair<std::string, std::vector<SpaceTabSpec>>> batches;  // (Space, pins)
-  std::vector<std::pair<std::vector<std::string>, split_tabs::SplitTabVisualData>> splits;
+  std::vector<std::vector<std::string>> splits;  // the panes of each split view among them
+  base::WeakPtr<BrowserWindowInterface> from;    // the window they were read from, if any
   std::shared_ptr<FillRefs> refs;  // the pins it names, in the Profile's ledger until it is over
   std::vector<std::string> order;  // the identities of the template's pins, in order: where a pin goes among those the window holds (PinInsertionIndices)
+  bool keeps_order = false;        // `order` is a window's from before a tab was dragged out of it: later batches keep it too
 };
+
+// A pin of a later batch as the Profile keeps it now (every pass writes that: SnapshotUpsert), and its Space. The fill read it when it was
+// planned: it may have been moved or renamed since, and this window had no copy for that pass to change.
+std::string ReadPinAgain(const base::FilePath& profile, const std::string& planned_space, SpaceTabSpec& spec) {
+  const auto snapshot = Snapshots().find(profile);
+  if (snapshot == Snapshots().end()) return planned_space;
+  const auto kept = snapshot->second.specs.find(spec.identity);
+  if (kept == snapshot->second.specs.end()) return planned_space;
+  const std::string title = kept->second.url == spec.url ? spec.title : std::string();  // another page gives its title when it loads
+  spec = kept->second;
+  spec.title = title;
+  const auto copy = std::ranges::find(snapshot->second.unique, spec.identity, &PinCopy::identity);
+  return copy == snapshot->second.unique.end() ? planned_space : copy->space;
+}
+
+// The order a later batch puts its pins in: the one they are in now, unless the fill keeps its own.
+std::vector<std::string> LaterBatchOrder(BrowserWindowInterface* window, const FillPlan& plan) {
+  BrowserWindowInterface* from = plan.keeps_order ? nullptr : FullestWindow(window, window->GetProfile());
+  if (!from) return plan.order;
+  std::vector<std::string> order;
+  TabStripModel* model = from->GetTabStripModel();
+  for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) order.push_back(TabArchiveIdentity(model->GetTabAtIndex(i)->GetContents()));
+  return order;
+}
 
 // The tab of the pin `identity` in a window's pinned part.
 tabs::TabInterface* FindPin(BrowserWindowInterface* window, const std::string& identity) {
@@ -603,6 +644,8 @@ void AddBatch(base::WeakPtr<BrowserWindowInterface> window, std::shared_ptr<Fill
   CopiesWatch* watch = WatchFor(window.get());
   TabStripModel* model = window->GetTabStripModel();
   if ((watch && watch->closing) || !model || model->closing_all()) return;
+  std::optional<ScopedChangeOrigin> origin;
+  if (plan->origin) origin.emplace(plan->origin->actor, plan->origin->name);
   if (watch) ++watch->adding;
   if (next < plan->batches.size()) {
     std::set<std::string> held;
@@ -610,17 +653,26 @@ void AddBatch(base::WeakPtr<BrowserWindowInterface> window, std::shared_ptr<Fill
       held.insert(TabArchiveIdentity(model->GetTabAtIndex(i)->GetContents()));
     // The pin's truth now, not when the fill was planned: one the Profile dropped since (unpinned, removed, deleted with its Space; also by another computer) is not added.
     const base::FilePath profile_path = window->GetProfile()->GetPath();
+    // The first batch runs as soon as the fill is planned; the later ones in tasks of their own, by when a pin may have been moved or renamed.
+    const bool later = next > 0;
     std::vector<SpaceTabSpec> fresh;
-    for (const SpaceTabSpec& spec : plan->batches[next].second)
-      if (FillAddsPin(held.contains(spec.identity), ProfileDroppedPin(profile_path, spec.identity))) fresh.push_back(spec);
+    std::vector<PinCopy> places;  // the Space of each
+    for (SpaceTabSpec spec : plan->batches[next].second) {
+      if (!FillAddsPin(held.contains(spec.identity), ProfileDroppedPin(profile_path, spec.identity))) continue;
+      std::string space = plan->batches[next].first;
+      if (later) space = ReadPinAgain(profile_path, space, spec);
+      places.push_back({spec.identity, space, std::string()});
+      fresh.push_back(std::move(spec));
+    }
     // Each missing pin goes next to the pins before and after it in the template's order that this window holds (a dragged-out pin it holds is
     // kept where it is), not after them all.
     std::vector<std::string> window_pins, adding;
     for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) window_pins.push_back(TabArchiveIdentity(model->GetTabAtIndex(i)->GetContents()));
     for (const SpaceTabSpec& spec : fresh) adding.push_back(spec.identity);
-    const std::vector<size_t> at = PinInsertionIndices(plan->order, window_pins, adding);
+    const std::vector<size_t> at = PinInsertionIndices(later ? LaterBatchOrder(window.get(), *plan) : plan->order, window_pins, adding);
     for (size_t i = 0; i < fresh.size(); ++i) fresh[i].pinned_index = static_cast<int>(at[i]);
-    AddUnloadedSpaceTabs(window.get(), fresh, plan->batches[next].first);
+    for (const auto& [begin, end] : SpaceRuns(places))
+      AddUnloadedSpaceTabs(window.get(), std::vector<SpaceTabSpec>(fresh.begin() + begin, fresh.begin() + end), places[begin].space);
     if (watch) {
       for (const SpaceTabSpec& spec : fresh)
         if (tabs::TabInterface* tab = FindPin(window.get(), spec.identity))
@@ -631,18 +683,35 @@ void AddBatch(base::WeakPtr<BrowserWindowInterface> window, std::shared_ptr<Fill
         FROM_HERE, base::BindOnce(&AddBatch, window, plan, next + 1), base::Milliseconds(16));
     return;
   }
-  for (const auto& [panes, layout] : plan->splits) {
-    std::vector<int> indices;
-    for (const auto& identity : panes) {
+  // A split view is joined as it is now, not as it was noted: it may have been taken apart since, or its panes moved.
+  std::optional<Collected> now;
+  if (!plan->splits.empty()) {
+    if (plan->from && !plan->from->GetTabStripModel()->closing_all()) now = CollectPins(plan->from.get());
+    else now = TemplateFor(window.get(), window->GetProfile());
+  }
+  if (now) {
+    for (const std::vector<std::string>& noted : plan->splits) {
+      std::map<std::string, std::string> held;  // the Space of each pin here that is in no split view
       for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) {
         tabs::TabInterface* tab = model->GetTabAtIndex(i);
-        if (!tab->IsSplit() && TabArchiveIdentity(tab->GetContents()) == identity) {
-          indices.push_back(i);
-          break;
+        if (!tab->IsSplit()) held.emplace(TabArchiveIdentity(tab->GetContents()), SpaceForTab(window.get(), tab));
+      }
+      const std::vector<std::string> panes = SplitStillJoined(noted, now->unique, held);
+      if (panes.empty()) continue;
+      const auto layout = now->layouts.find(now->split_of.at(panes.front()));
+      if (layout == now->layouts.end()) continue;
+      std::vector<int> indices;
+      for (const auto& identity : panes) {
+        for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) {
+          tabs::TabInterface* tab = model->GetTabAtIndex(i);
+          if (!tab->IsSplit() && TabArchiveIdentity(tab->GetContents()) == identity) {
+            indices.push_back(i);
+            break;
+          }
         }
       }
+      if (indices.size() == panes.size()) model->AddToNewSplit(indices, layout->second, split_tabs::SplitTabCreatedSource::kToolbarButton);
     }
-    if (indices.size() == panes.size()) model->AddToNewSplit(indices, layout, split_tabs::SplitTabCreatedSource::kToolbarButton);
   }
   if (watch) --watch->adding;
 }
@@ -782,6 +851,39 @@ struct PinNote {
   PinFacts facts;  // as told, for when the page has gone by the pass
   PinChangeKind kind = PinChangeKind::kEdit;
   int retries = 0;  // passes it waited out a session restore
+  // Who made the change (the person, sync, a script). The pass runs after they are done, perhaps inside another's change.
+  ChangeOrigin origin = CurrentChangeOrigin();
+  bool held = false;  // passed once already, waiting for a window's question (MoveMustWait)
+};
+
+// A copy a pass moved to another Space: who moved it, and the pin it is a copy of.
+struct PinMove {
+  ChangeOrigin origin;
+  PinFacts pin;
+};
+
+// Whether a copy's move to another Space has to wait: the copy is a pane of a split view, which the move takes apart (hiding the page beside it), and
+// its window has a question open. The report waits for a later pass, which moves it once the question is answered.
+bool MoveMustWait(BrowserWindowInterface* window, tabs::TabInterface* tab, const PinFacts& pin) {
+  return tab && tab->IsSplit() && pin.space != SpaceForTab(window, tab) && WindowAwaitsAnswer(window);
+}
+
+// A copy snoozed in another window leaves the front and unloads, after the sync has finished.
+void SettleSnoozedCopyLater(tabs::TabInterface* tab) {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce([](base::WeakPtr<tabs::TabInterface> tab) {
+        // Asked here, when it runs: a window with a question open keeps its front tab.
+        BrowserWindowInterface* const front = tab ? tab->GetBrowserWindowInterface() : nullptr;
+        if (front && front->GetTabStripModel()->GetActiveTab() == tab.get() && WindowAwaitsAnswer(front)) return;
+        SettleSnoozedTab(tab.get());
+      }, tab->GetWeakPtr()));
+}
+
+// The pins a pass gives one window, by one maker: each maker's get a fill of their own, so that the person's stay the person's beside a script's or sync's.
+struct PinAdds {
+  ChangeOrigin origin;
+  std::vector<std::pair<std::string, SpaceTabSpec>> pins;  // (Space, pin), in the order they came
+  std::shared_ptr<FillRefs> refs;  // named from the moment they are queued: a later note of this pass that drops one is seen by the fill (AddBatch)
 };
 
 std::vector<PinNote>& Notes() {
@@ -842,11 +944,12 @@ void FlushNotes() {
   ++g_generation;
   std::vector<PinNote> notes = std::move(Notes());
   Notes().clear();
-  // Pins to add, by window, then Space, in the order they came.
-  std::map<BrowserWindowInterface*, std::vector<std::pair<std::string, SpaceTabSpec>>> adds;
+  // Pins to add, by window and by maker.
+  std::map<std::tuple<BrowserWindowInterface*, ChangeActor, std::string>, PinAdds> adds;
   std::set<BrowserWindowInterface*> changed;
-  // The pins each window's fill names, from the moment they are queued: a later note of this pass that drops one is seen by the fill (AddBatch).
-  std::map<BrowserWindowInterface*, std::shared_ptr<FillRefs>> fill_refs;
+  // The copies this pass moved to another Space, by window, and each one's move.
+  std::map<BrowserWindowInterface*, std::vector<tabs::TabInterface*>> moved;
+  std::map<const tabs::TabInterface*, PinMove> movers;
   std::map<Profile*, std::set<std::string>> touched;
   bool waiting = false;
   for (PinNote& note : notes) {
@@ -860,9 +963,12 @@ void FlushNotes() {
       waiting = true;
       continue;
     }
+    // What the pass does for a note is its maker's change.
+    const ScopedChangeOrigin as_made(note.origin.actor, note.origin.name);
     content::WebContents* source = note.source.get();
     PinFacts facts = source ? FactsOf(source, note.facts.identity) : note.facts;
-    touched[profile].insert(facts.identity);
+    // A held report's rows were drawn when it was first passed: not again each time it is looked at.
+    if (!note.held) touched[profile].insert(facts.identity);
     if (note.kind == PinChangeKind::kLoad) continue;  // nothing changed but the rows
     const bool made_pin = note.kind == PinChangeKind::kPin || note.kind == PinChangeKind::kPinnedHere;
     if (made_pin && facts.pinned && !source) continue;  // gone before it was seen
@@ -925,9 +1031,22 @@ void FlushNotes() {
       if (live == elsewhere.end() || source_window >= windows.size()) continue;
       truth = live->facts;
       CopiesWatch* watch = WatchFor(windows[source_window]);
+      tabs::TabInterface* const arrived = tabs::TabInterface::MaybeGetFromContents(source);
+      const std::string was = SpaceForTab(windows[source_window], arrived);
+      if (MoveMustWait(windows[source_window], arrived, truth)) {
+        note.facts = facts;
+        note.held = true;
+        Notes().push_back(std::move(note));
+        waiting = true;
+        continue;
+      }
       if (watch) ++watch->adding;
       ApplyPinFields(source, FieldsOf(truth));
       if (watch) --watch->adding;
+      if (SpaceForTab(windows[source_window], arrived) != was) {
+        moved[windows[source_window]].push_back(arrived);
+        movers.insert_or_assign(arrived, PinMove{note.origin, truth});
+      }
       changed.insert(windows[source_window]);
       for (const PinSyncStep& step : PlanPinSync(truth, holds))
         if (step.window == source_window) steps.push_back(step);  // its placeholders only
@@ -945,6 +1064,7 @@ void FlushNotes() {
     }
     ScheduleSnapshot(profile);
 
+    bool held_back = false;  // a copy's move waits for its window's question (MoveMustWait)
     for (const PinSyncStep& step : steps) {
       BrowserWindowInterface* window = windows[step.window];
       CopiesWatch* watch = WatchFor(window);  // a filled window the person hasn't touched stays that
@@ -964,21 +1084,27 @@ void FlushNotes() {
           spec.favorite = truth.favorite;
           spec.snooze_until_ms = truth.snooze_until_ms;
           spec.added_ms = truth.added_ms;
-          adds[window].emplace_back(truth.space, std::move(spec));
-          std::shared_ptr<FillRefs>& refs = fill_refs[window];
-          if (!refs) refs = std::make_shared<FillRefs>(profile->GetPath());
-          refs->Name(truth.identity);
+          PinAdds& add = adds[{window, note.origin.actor, note.origin.name}];
+          add.origin = note.origin;
+          add.pins.emplace_back(truth.space, std::move(spec));
+          if (!add.refs) add.refs = std::make_shared<FillRefs>(profile->GetPath());
+          add.refs->Name(truth.identity);
           break;
         }
         case PinSyncAction::kUpdate: {
           tabs::TabInterface* tab = copies[step.window][step.held];
+          const std::string was = SpaceForTab(window, tab);
+          if (MoveMustWait(window, tab, truth)) {
+            held_back = true;
+            break;
+          }
           if (watch) ++watch->adding;
           ApplyPinFields(tab->GetContents(), FieldsOf(truth));
-          // Snoozed in another window: this copy leaves the front and unloads, after the sync has finished.
-          if (IsTabAsleep(tab))
-            base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-                FROM_HERE, base::BindOnce([](base::WeakPtr<tabs::TabInterface> tab) { SettleSnoozedTab(tab.get()); },
-                                          tab->GetWeakPtr()));
+          if (SpaceForTab(window, tab) != was) {
+            moved[window].push_back(tab);
+            movers.insert_or_assign(tab, PinMove{note.origin, truth});
+          }
+          if (IsTabAsleep(tab)) SettleSnoozedCopyLater(tab);
           if (watch) {
             --watch->adding;
             const auto made = watch->made.find(truth.identity);
@@ -995,19 +1121,30 @@ void FlushNotes() {
           break;
       }
     }
+    if (held_back) {
+      note.facts = facts;
+      note.held = true;
+      Notes().push_back(std::move(note));
+      waiting = true;
+    }
   }
 
   // The pins to add, a batch of 25 a frame as Part 1 does (an import makes a
-  // great many): one chain per window.
+  // great many): one chain per window and maker.
   constexpr size_t kBatch = 25;
-  for (auto& [window, list] : adds) {
+  for (auto& [key, add] : adds) {
+    BrowserWindowInterface* const window = std::get<0>(key);
     auto plan = std::make_shared<FillPlan>();
-    plan->refs = fill_refs[window];
+    plan->refs = add.refs;
+    plan->origin = add.origin;
     // A pin that came back to the window it was torn out of goes where it was (not at the end), by what the window had before the detach.
-    if (const auto session = TearOffFor(window, /*claim=*/false)) plan->order = session->capture.order;
+    if (const auto session = TearOffFor(window, /*claim=*/false)) {
+      plan->order = session->capture.order;
+      plan->keeps_order = true;
+    }
     std::vector<std::string> order;
     std::map<std::string, std::vector<SpaceTabSpec>> by_space;
-    for (auto& [space, spec] : list) {
+    for (auto& [space, spec] : add.pins) {
       if (!by_space.contains(space)) order.push_back(space);
       by_space[space].push_back(std::move(spec));
     }
@@ -1019,6 +1156,46 @@ void FlushNotes() {
       }
     }
     AddBatch(window->GetWeakPtr(), plan, 0);
+  }
+  // A split view is one row of one Space. Where a copy was moved away from a pane beside it, this window's split view is taken apart first (Move To
+  // moves no pane either). Asked once all are moved, so that a split view moved whole stays one.
+  for (const auto& [window, left] : moved) {
+    TabStripModel* model = window->GetTabStripModel();
+    CopiesWatch* watch = WatchFor(window);
+    for (tabs::TabInterface* tab : left) {
+      const std::optional<split_tabs::SplitTabId> split = tab->GetSplit();
+      if (!split) continue;
+      const std::string space = SpaceForTab(window, tab);
+      const auto panes = model->GetSplitData(*split)->ListTabs();
+      if (std::ranges::all_of(panes, [&](tabs::TabInterface* pane) { return SpaceForTab(window, pane) == space; })) continue;
+      const ChangeOrigin& mover = movers.at(tab).origin;
+      const ScopedChangeOrigin as_moved(mover.actor, mover.name);
+      if (watch) ++watch->adding;
+      model->RemoveSplit(*split);
+      // A split pane can't sleep, so a copy moved with a snooze takes it now that it stands alone.
+      for (tabs::TabInterface* pane : panes) {
+        const auto move = movers.find(pane);
+        if (move == movers.end() || !move->second.pin.snooze_until_ms) continue;
+        ApplyPinFields(pane->GetContents(), FieldsOf(move->second.pin));
+        if (IsTabAsleep(pane)) SettleSnoozedCopyLater(pane);
+        if (!watch) continue;
+        const auto made = watch->made.find(move->second.pin.identity);
+        if (made != watch->made.end()) made->second = CopyNow(window, pane);
+      }
+      if (watch) --watch->adding;
+    }
+  }
+  // A window with one of the moved copies in front shows another tab of the Space it shows, as the window the move was made in does
+  // (MovePinToSpaceAt). Asked once all are moved, so that none of them is the other tab.
+  for (const auto& [window, left] : moved) {
+    // Only a moved copy in front is left: showing another tab is part of the change of whoever moved that one.
+    const auto mover = movers.find(window->GetTabStripModel()->GetActiveTab());
+    if (mover == movers.end()) continue;
+    const ScopedChangeOrigin origin(mover->second.origin.actor, mover->second.origin.name);
+    CopiesWatch* watch = WatchFor(window);  // a filled window the person hasn't touched stays that
+    if (watch) ++watch->adding;
+    KeepSpaceTabInFront(window, left);
+    if (watch) --watch->adding;
   }
   for (BrowserWindowInterface* window : changed)
     if (CanUseSpaces(window)) RefreshSpaces(window, false);
@@ -1187,7 +1364,6 @@ static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls) {
   if (!collected || collected->unique.empty()) return;
   const std::vector<PinCopy>& unique = collected->unique;
   const auto& specs = collected->specs;
-  const auto& layouts = collected->layouts;
 
   constexpr size_t kBatch = 25;
   auto plan = std::make_shared<FillPlan>();
@@ -1207,6 +1383,7 @@ static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls) {
       ReleaseTearOffIfDone(session);
     }
     plan->order = PinOrderForFill(captured, {}, plan->order);
+    plan->keeps_order = true;
   }
   for (const auto& [begin, end] : SpaceRuns(unique)) {
     for (size_t start = begin; start < end; start += kBatch) {
@@ -1215,10 +1392,8 @@ static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls) {
       plan->batches.emplace_back(unique[begin].space, std::move(batch));
     }
   }
-  for (auto& panes : SplitPanes(unique)) {
-    const auto layout = layouts.find(collected->split_of.at(panes.front()));
-    if (layout != layouts.end()) plan->splits.emplace_back(std::move(panes), layout->second);
-  }
+  plan->splits = SplitPanes(unique);
+  if (BrowserWindowInterface* from = FullestWindow(window, profile)) plan->from = from->GetWeakPtr();
   // A window the person dragged a tab out into is not watched: it holds a page of the person's own, so no close of "only copies" is ever
   // right for it (HoldsOnlyPinCopies is false for a window with no watch).
   if (plan_for_window.watch_copies) {
@@ -1231,6 +1406,36 @@ static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls) {
     Watches()[window->GetSessionID()] = std::move(watch);
   }
   AddBatch(window->GetWeakPtr(), plan, 0);
+}
+
+void AddPinToWindows(Profile* profile, std::string_view space, const SpaceTabSpec& spec) {
+  std::vector<BrowserWindowInterface*> windows;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&windows, profile](BrowserWindowInterface* window) {
+    if (IsNormalProfileWindow(window, profile) && CanUseSpaces(window) && !window->GetTabStripModel()->closing_all()) windows.push_back(window);
+    return true;
+  });
+  for (BrowserWindowInterface* window : windows) {
+    auto plan = std::make_shared<FillPlan>();
+    plan->refs = std::make_shared<FillRefs>(profile->GetPath());
+    plan->refs->Name(spec.identity);
+    if (spec.favorite) {
+      // After the window's last Favorite, else ahead of its first pin.
+      TabStripModel* model = window->GetTabStripModel();
+      std::string first_other;
+      for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) {
+        content::WebContents* contents = model->GetTabAtIndex(i)->GetContents();
+        if (IsFavorite(contents)) {
+          plan->order.push_back(TabArchiveIdentity(contents));
+        } else if (first_other.empty()) {
+          first_other = TabArchiveIdentity(contents);
+        }
+      }
+      plan->order.push_back(spec.identity);
+      if (!first_other.empty()) plan->order.push_back(first_other);
+    }
+    plan->batches.emplace_back(std::string(space), std::vector<SpaceTabSpec>{spec});
+    AddBatch(window->GetWeakPtr(), plan, 0);
+  }
 }
 
 bool HoldsOnlyPinCopies(BrowserWindowInterface* window, const tabs::TabInterface* except) {

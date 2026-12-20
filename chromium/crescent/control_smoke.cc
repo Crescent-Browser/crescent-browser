@@ -16,9 +16,11 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <optional>
@@ -74,6 +76,7 @@
 #include "crescent/workspace_prefs.h"
 #include "native/core/cli/control_client.h"
 #include "native/core/config/command_registry.h"
+#include "native/core/control/actions.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/grants_file.h"
 #include "native/core/control/grants_item.h"
@@ -262,6 +265,30 @@ class FakeHost : public crescent::ControlHost {
   }
   bool SwitchSpace(const std::string& window, const std::string& space) override {
     Acted("switch " + window + " " + space);
+    return true;
+  }
+  std::vector<std::string> MoveTabs(const std::string& window,
+                                    const std::vector<std::string>& ids,
+                                    const std::string& space,
+                                    const std::string& folder,
+                                    bool pin) override {
+    std::string what = "move " + window;
+    for (const std::string& id : ids) what += " " + id;
+    Acted(what + " [" + space + "] [" + folder + "] " + (pin ? "pin" : "as-is"));
+    return ids;
+  }
+  control::PinMade AddPin(const std::string& profile_dir, const control::NewPin& pin) override {
+    Acted("add " + profile_dir + " [" + pin.space + "] [" + pin.folder + "] [" + pin.name + "] " + pin.url + (pin.favorite ? " favorite" : ""));
+    return control::PinMade{control::PinResult::kMade, "0f000000-0000-4000-8000-000000000002", pin.url};
+  }
+  control::FolderMade CreateFolder(const std::string& profile_dir, const std::string& space, const std::string& parent, const std::string& name) override {
+    Acted("folder " + profile_dir + " [" + space + "] [" + parent + "] " + name);
+    const std::string id = "f-made-" + base::NumberToString(state_->acted.size());
+    state_->browsing[profile_dir].folders.push_back({id, name, space, parent, false});
+    return control::FolderMade{control::FolderResult::kMade, id};
+  }
+  bool MoveFolder(const std::string& profile_dir, const std::string& folder, const std::string& parent) override {
+    Acted("into " + profile_dir + " " + folder + " [" + parent + "]");
     return true;
   }
 
@@ -921,14 +948,7 @@ void Refusals() {
   World world;
   Check(world.Listen(), "listening");
 
-  const cli::CallResult moves = Call(world, "tabs.move", [] {
-    Json ids = Json::MakeArray();
-    ids.Push(Json("t1"));
-    Json args = Json::MakeObject();
-    args.Set("ids", std::move(ids));
-    args.Set("space", "Work");
-    return args;
-  }());
+  const cli::CallResult moves = Call(world, "back");
   Check(Code(moves) == "unsupported" && world.host.shown == 0, "nobody is asked to allow what has no handler: " + Code(moves));
   Json address = Json::MakeObject();
   address.Set("url", "https://example.com/");
@@ -2508,6 +2528,22 @@ void ListsAndTheStoredGrant() {
     Check(Has(line, "https://alpha.example/inbox"), "and then has the addresses: " + line);
   }
 
+  // So does a new pin, whose reply holds its address for a caller with tabs.read.
+  world.keys->HoldUp();
+  world.service.reset();
+  Settle();
+  Check(world.Listen() && !world.service->grants().loaded(), "started with no answer from the system yet");
+  {
+    Raw caller(world.SocketFile());
+    std::string request;
+    control::Serialize(ListRequest("pins.add", Args("url", Json("https://alpha.example/inbox"))), &request);
+    Check(!caller.Greet(world.Token()).empty() && caller.Write(request + "\n"), "a pin added at once");
+    Check(!caller.Line(base::Milliseconds(500)).has_value(), "waits too");
+    world.keys->Answer();
+    const std::string line = caller.Line().value_or(std::string());
+    Check(Has(line, "\"url\":\"https://alpha.example/inbox\""), "and then holds the address: " + line);
+  }
+
   world.hold = base::Milliseconds(300);
   world.keys->HoldUp();
   world.service.reset();
@@ -2737,6 +2773,147 @@ void Actions() {
   Check(!Has(log, "/inbox") && !Has(log, "title"), "and holds no address beyond a site, and no title");
 }
 
+// ---- Pins, folders and moves ----
+
+constexpr char kUnopenedPin[] = "12345678-0000-4000-8000-00000000000a";
+
+// ActionBrowsing(), with folders: two of one path, and a Live Folder still named after its feed. The Profile also keeps a pin that no window holds.
+control::BrowsingFacts OrganiseBrowsing() {
+  control::BrowsingFacts facts = ActionBrowsing();
+  facts.folders = {{"f-code", "Code", "s-work", "", false},   {"f-reviews", "Reviews", "s-work", "f-code", false},
+                   {"f-twin-1", "Twin", "s-work", "", false}, {"f-twin-2", "Twin", "s-work", "", false},
+                   {"f-feed", "Alpha title", "s-work", "", true}};
+  facts.pins = {{kUnopenedPin, "s-home", "", "", "https://later.example/", "Later", "", false, false}};
+  return facts;
+}
+
+void Organising() {
+  World world;
+  world.host.other_open = true;
+  world.host.windows.push_back({"Profile 1", true, false, "13"});
+  world.host.browsing = {{"Default", OrganiseBrowsing()}, {"Profile 1", OrganiseBrowsing()}};
+  Check(world.Listen(), "listening");
+  Raw caller(world.SocketFile());
+  Check(!caller.Greet(world.Token()).empty(), "hello");
+  const auto reply = [&caller](const std::string& verb, const Json& args) { return ReplyBytes(caller, ListRequest(verb, args)); };
+  const auto last = [&world] { return world.host.acted.empty() ? std::string() : world.host.acted.back(); };
+  const auto with = [](std::initializer_list<std::pair<const char*, const char*>> members) {
+    Json args = Json::MakeObject();
+    for (const auto& [key, value] : members) args.Set(key, value);
+    return args;
+  };
+  const std::string address = "https://alpha.example/inbox";
+
+  // pins add and folders new: allowed from the start.
+  std::string line = reply("pins.add", with({{"url", address.c_str()}}));
+  Check(last() == "add Default [s-work] [] [] " + address, "a pin in the Space the front window shows: " + last());
+  Check(Has(line, "\"id\":\"0f000000-0000-4000-8000-000000000002\"") && Has(line, "\"redacted\":[\"url\"]") && !Has(line, "alpha.example"),
+        "the new id, and without tabs.read no address: " + line);
+  reply("pins.add", with({{"url", address.c_str()}, {"folder", "Code/Reviews"}, {"name", "Reviews"}}));
+  Check(last() == "add Default [s-work] [f-reviews] [Reviews] " + address, "in a folder, with a name: " + last());
+  size_t before = world.host.acted.size();
+  for (const char* refused : {"javascript:alert(1)", "file:///etc/hosts", "chrome://settings", "https://example.com:99999/"}) {
+    line = reply("pins.add", with({{"url", refused}}));
+    Check(Has(line, "\"code\":\"bad_args\"") && Has(line, "pins add"), std::string("not pinned: ") + refused + " " + line);
+  }
+  line = reply("pins.add", with({{"url", address.c_str()}, {"folder", "Twin"}}));
+  Check(Has(line, "\"code\":\"ambiguous\"") && Has(line, "f-twin-1") && Has(line, "f-twin-2"), "two folders of one path: " + line);
+  line = reply("pins.add", with({{"url", address.c_str()}, {"folder", "Alpha title"}}));
+  Check(Has(line, "\"code\":\"not_found\"") && !Has(line, "Alpha"), "a Live Folder is not found by its feed's title: " + line);
+  Check(world.host.acted.size() == before, "and none of them reached the browser");
+  reply("pins.add", with({{"url", address.c_str()}, {"folder", "Live Folder"}}));
+  Check(last() == "add Default [s-work] [f-feed] [] " + address, "it is named Live Folder: " + last());
+  // The longest address a restart keeps, and one byte more. A user name and password are not part of what is kept.
+  const std::string head = "https://example.com/?q=";
+  const std::string longest = head + std::string(control::kMaxPinAddressBytes - head.size(), 'a');
+  line = reply("pins.add", with({{"url", longest.c_str()}}));
+  Check(last() == "add Default [s-work] [] [] " + longest, "the longest address is kept: " + line.substr(0, 200));
+  const std::string signed_in = "https://name:word@example.com/?q=" + std::string(control::kMaxPinAddressBytes - head.size(), 'a');
+  line = reply("pins.add", with({{"url", signed_in.c_str()}}));
+  Check(Has(line, "\"ok\":true"), "a user name does not count against it: " + line.substr(0, 200));
+  before = world.host.acted.size();
+  const std::string longer = longest + "a";
+  line = reply("pins.add", with({{"url", longer.c_str()}}));
+  Check(Has(line, "\"code\":\"bad_args\"") && Has(line, "lost when Crescent restarts") && world.host.acted.size() == before,
+        "one byte more is refused: " + line.substr(0, 200));
+  line = reply("folders.new", with({{"name", "Reading"}, {"parent", "Code"}}));
+  Check(last() == "folder Default [s-work] [f-code] Reading" && Has(line, "\"id\":\"f-made-"), "a folder, and its id: " + line);
+  Check(world.host.shown == 0, "none of this asks");
+
+  // The moves ask for organize, and nothing is done meanwhile or after "Not now".
+  before = world.host.acted.size();
+  Json moving = Ids({kToday});
+  moving.Set("space", "Home");
+  std::shared_ptr<Asking> asked = AskFor(world, ListRequest("tabs.move", moving));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "asked for organize");
+  Check(world.host.acted.size() == before, "nothing moves while the person is asked");
+  world.host.Press(control::PromptChoice::kNotNow);
+  Check(asked->Outcome() == "grant_required" && world.host.acted.size() == before, "Not now");
+  Check(Until([&] { return Has(Read(world.LogFile()), std::string("\"verb\":\"tabs.move\",\"profile\":\"Default\",\"tab\":\"\",\"ids\":[\"") + kToday); }),
+        "the refusal is logged with what was named: " + Read(world.LogFile()));
+  world.clock.Advance(base::Milliseconds(control::kRefusalRestMs));
+  asked = AskFor(world, ListRequest("tabs.move", moving));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "asked again");
+  world.host.Press(control::PromptChoice::kUntilQuit);
+  Check(asked->Outcome().empty() && last() == std::string("move 7 ") + kToday + " [s-home] [] as-is", "allowed: " + last());
+
+  before = world.host.acted.size();
+  for (const char* unknown : {"99999999", kPrivateTab, kOtherTab, kFavoriteTab, kPane}) {
+    Json both = Ids({kToday, unknown});
+    both.Set("space", "Home");
+    line = reply("tabs.move", both);
+    const bool known = unknown == std::string_view(kFavoriteTab) || unknown == std::string_view(kPane);
+    Check(Has(line, known ? "\"code\":\"bad_args\"" : "\"code\":\"not_found\""), std::string("not moved: ") + unknown + " " + line);
+  }
+  Check(world.host.acted.size() == before, "nothing moves when one of several is refused, and never a private window's or another Profile's tab");
+  Json both = Ids({kToday, kPin});
+  both.Set("space", "Work");
+  both.Set("folder", "Code");
+  line = reply("tabs.move", both);
+  Check(world.host.acted.size() == before + 1 && last() == std::string("move 7 ") + kPin + " " + kToday + " [s-work] [f-code] pin" &&
+            Has(line, "\"result\":\"pinned\"") && Has(line, "\"result\":\"moved\""),
+        "into a folder, as pins, in the window used last: " + last());
+  for (const bool pin_first : {true, false}) {
+    Json either = Ids(pin_first ? std::vector<std::string>{kPin, kToday} : std::vector<std::string>{kToday, kPin});
+    either.Set("space", "Home");
+    reply("tabs.move", either);
+    Check(last() == std::string("move 7 ") + kPin + " " + kToday + " [s-home] [] as-is", "one move in the strip's order, whichever is named first: " + last());
+  }
+  before = world.host.acted.size();
+  line = reply("pins.move", with({{"id", kUnopenedPin}, {"space", "Work"}}));
+  Check(Has(line, "\"result\":\"refused\"") && Has(line, "not open in any window") && world.host.acted.size() == before,
+        "a pin no window holds is answered for, not moved: " + line);
+
+  line = reply("pin", with({{"tab", kToday}, {"folder", "Code/Reviews"}}));
+  Check(last() == std::string("move 7 ") + kToday + " [s-work] [f-reviews] pin" && Has(line, "\"result\":\"pinned\""), "pin: " + last());
+  line = reply("pins.move", with({{"id", kPin}, {"space", "Home"}}));
+  Check(last() == std::string("move 7 ") + kPin + " [s-home] [] pin" && Has(line, "\"result\":\"moved\""), "pins move: " + last());
+  before = world.host.acted.size();
+  line = reply("folders.move", with({{"folder", "Code"}, {"parent", "Code/Reviews"}}));
+  Check(Has(line, "\"code\":\"bad_args\"") && world.host.acted.size() == before, "a folder is not put into what it holds: " + line);
+  line = reply("folders.move", with({{"folder", "Code/Reviews"}, {"parent", ""}}));
+  Check(last() == "into Default f-reviews []" && Has(line, "\"result\":\"moved\""), "folders move: " + last());
+
+  // With --profile, only that Profile.
+  Json there = Ids({kOtherTab});
+  there.Set("space", "Home");
+  line = ReplyBytes(caller, ListRequest("tabs.move", there, "Work"));
+  Check(last() == std::string("move 13 ") + kOtherTab + " [s-home] [] as-is", "--profile moves in that Profile: " + last());
+  line = ReplyBytes(caller, ListRequest("folders.new", with({{"name", "Elsewhere"}}), "Work"));
+  Check(last() == "folder Profile 1 [s-work] [] Elsewhere", "--profile acts in that Profile alone: " + last());
+
+  Check(world.host.actors == std::vector<std::string>(world.host.acted.size(), "script:cli"), "every change is tagged as the script's");
+  Check(world.host.read_as == std::vector<std::string>(world.host.read_as.size()), "and what is carried between windows before it is read is not");
+  Check(std::ranges::count(world.host.settled, false) == 0, "what each verb acts on is read after pin changes are carried");
+  Check(crescent::CurrentScriptActor().empty(), "nor anything afterwards");
+  const std::string log = Read(world.LogFile());
+  for (const char* verb : {"pins.add", "folders.new", "tabs.move", "pin", "pins.move", "folders.move"}) {
+    Check(Has(log, std::string("\"verb\":\"") + verb + "\""), std::string("logged: ") + verb);
+  }
+  Check(Has(log, "\"ids\":[\"0f000000-0000-4000-8000-000000000002\"]") && Has(log, "\"ids\":[\"f-reviews\"]"), "with the ids: " + log);
+  Check(!Has(log, "/inbox") && !Has(log, "title") && !Has(log, "Reading"), "and no address beyond a site, no title and no name");
+}
+
 int main(int argc, char** argv) {
   std::thread([] {
     std::this_thread::sleep_for(std::chrono::seconds(240));
@@ -2778,6 +2955,7 @@ int main(int argc, char** argv) {
   ANameFromAFeed();
   ListsAndTheStoredGrant();
   Actions();
+  Organising();
 
   io.Stop();
   printf("%d checks, %d failures\n", g_checks, g_failures);

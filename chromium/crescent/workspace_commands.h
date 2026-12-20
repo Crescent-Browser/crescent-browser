@@ -198,6 +198,9 @@ bool PlaceSpaceRow(BrowserWindowInterface* window, const std::string& space_id, 
 // does not), or a new tab does; the window keeps showing its Space. `also_in_space`: for tabs about to close, which are still in the Space (otherwise only tabs the Space no longer
 // holds are looked at).
 void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& left, bool also_in_space = false);
+// Whether the window has a question open that switching its tab would hide or dismiss: it is closing, one of its pages asks whether to leave, or a page in
+// front has a dialog.
+bool WindowAwaitsAnswer(BrowserWindowInterface* browser);
 // A pin (not a split view's) of `window` goes to Space `to_space` of its Profile at a place in it (`list` and `before` or `first`, as PlaceSpaceRow), without the window moving to that
 // Space: the Spaces page stays open. Its Space and folder are set as Move to Space sets them (so sync sees a move), it goes beside its new neighbours, and a window that had it in
 // front shows another tab of the Space it left. What to tell the person when it was not moved; empty when it was.
@@ -442,7 +445,12 @@ struct MoveTarget {
   // Snooze the tabs there (crescent/snooze_policy.h): until this time, 0 for none. They are
   // pinned, and a move to another Space does not open it.
   int64_t snooze_until_ms = 0;
+  // With `pin` false, pins among the tabs go too, as pins at the top level. The panel never asks this (it offers "Keep in Today" only when none is a pin);
+  // the control channel's `tabs move` does, for a selection of pins and Today tabs.
+  bool pins_too = false;
 };
+// Notes `folder` under Move To's "Recent", as a move into it does; nothing for the top level ("").
+void RememberMoveFolder(BrowserWindowInterface* browser, const std::string& folder);
 bool CanMoveTabsTo(const std::vector<tabs::TabInterface*>& tabs);
 bool MoveTabsTo(const std::vector<tabs::TabInterface*>& tabs, const MoveTarget& target);
 // Tabs follow the Space just made by "New Space…" (they were in the window's

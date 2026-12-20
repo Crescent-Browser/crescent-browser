@@ -14,8 +14,8 @@ namespace crescent::control {
 
 namespace {
 
-constexpr auto kActions =
-    std::to_array<std::string_view>({"tabs.open", "tabs.close", "tabs.archive", "tabs.mute", "spaces.new", "spaces.switch"});
+constexpr auto kActions = std::to_array<std::string_view>({"tabs.open", "tabs.close", "tabs.archive", "tabs.mute", "tabs.move", "spaces.new",
+                                                           "spaces.switch", "pins.add", "pin", "pins.move", "folders.new", "folders.move"});
 constexpr size_t kMaxIdLength = 36;  // a UUID in its usual form
 
 const std::string* StringArg(const Request& request, const char* key) {
@@ -54,12 +54,15 @@ bool Holds(const std::vector<const WindowTabs*>& windows, const std::string& num
 // The tabs of `windows` by their identity without case, each with its copies, the most recently used window first. Built once for a request.
 std::map<std::string, NamedTab> ById(const std::vector<const WindowTabs*>& windows) {
   std::map<std::string, NamedTab> tabs;
-  for (const WindowTabs* window : windows) {
-    for (const TabFacts& tab : window->tabs) {
+  for (size_t window_at = 0; window_at < windows.size(); ++window_at) {
+    const WindowTabs* window = windows[window_at];
+    for (size_t tab_at = 0; tab_at < window->tabs.size(); ++tab_at) {
+      const TabFacts& tab = window->tabs[tab_at];
       if (tab.id.empty()) continue;
       NamedTab& named = tabs[FoldAscii(tab.id)];
       if (named.id.empty()) named.id = tab.id;
-      named.copies.push_back({window->id, tab.pinned, tab.favorite, !tab.split.empty(), tab.group, tab.group_tabs});
+      named.copies.push_back(
+          {window->id, tab.pinned, tab.favorite, !tab.split.empty(), tab.group, tab.group_tabs, tab.space, tab.folder, tab.live_row, window_at, tab_at});
     }
   }
   return tabs;
@@ -233,6 +236,332 @@ Reply Switch(const Request& request, const ListContext& context, const std::stri
   return Done(request.id, std::move(data));
 }
 
+// ---- Moves ----
+
+Error BadRequest(std::string message) { return MakeError(ErrorCode::kBadArgs, std::move(message)); }
+
+// Where a tab is to be: in the Space `space`; with `pin` as a pin in `folder` (empty: the top of the Space).
+struct Place {
+  std::string space;
+  std::string folder;
+  bool pin = false;
+};
+
+// Whether the tab, as the window that was used last holds it, is there already. A pin stays a pin.
+bool IsThere(const TabCopy& copy, const Place& place) {
+  if (copy.pinned) return copy.space == place.space && copy.folder == place.folder;
+  return !place.pin && copy.space == place.space;
+}
+
+// What moving these came to, one item a tab, in the order asked. Each tab is asked of one window, the one used last that holds it: a pin's copies in the others
+// follow as after the person's own move. A pin goes into `place.folder`; a Today tab too with `place.pin`, else it stays in Today.
+Json Moved(const std::vector<NamedTab>& tabs, const Place& place, ActionHost& host) {
+  // One call for each window, the one used last first, with its tabs in the order its strip holds them: what the window then shows is Move To's rule for that
+  // selection, and neither depends on the order of the ids. A tab that no window holds is not asked for.
+  std::vector<const NamedTab*> moving;
+  for (const NamedTab& tab : tabs) {
+    const TabCopy& copy = tab.copies.front();
+    if (!copy.window.empty() && !IsThere(copy, place)) moving.push_back(&tab);
+  }
+  std::ranges::sort(moving, {}, [](const NamedTab* tab) { return std::pair(tab->copies.front().window_at, tab->copies.front().tab_at); });
+  std::set<std::string> done;
+  for (size_t first = 0; first < moving.size();) {
+    const std::string& window = moving[first]->copies.front().window;
+    std::vector<std::string> ids;
+    for (; first < moving.size() && moving[first]->copies.front().window == window; ++first) ids.push_back(moving[first]->id);
+    for (std::string& id : host.MoveTabs(window, ids, place.space, place.folder, place.pin)) done.insert(std::move(id));
+  }
+  Json items = Json::MakeArray();
+  for (const NamedTab& tab : tabs) {
+    const TabCopy& copy = tab.copies.front();
+    Json item = Json::MakeObject();
+    item.Set("id", tab.id);
+    if (IsThere(copy, place)) {
+      item.Set("result", "unchanged");
+      item.Set("why", "It is there already.");
+    } else if (copy.window.empty()) {
+      item.Set("result", "refused");
+      item.Set("why", "It is not open in any window yet, so it was not moved. Show its Space in Crescent, then run this again.");
+    } else if (done.contains(tab.id)) {
+      item.Set("result", !copy.pinned && place.pin ? "pinned" : "moved");
+      item.Set("window", copy.window);
+    } else {
+      item.Set("result", "refused");
+      item.Set("why", "Crescent could not move it: it closed, or that window cannot change its sidebar now.");
+    }
+    items.Push(std::move(item));
+  }
+  return items;
+}
+
+// The reply of a move: where to, and what became of each tab under `key`.
+Reply MoveReply(const Request& request, const ListContext& context, const Place& place, const char* key, Json items) {
+  Json data = Json::MakeObject();
+  data.Set("profile", context.profile_dir);
+  // A Favorite has none.
+  if (!place.space.empty()) data.Set("space", place.space);
+  if (!place.folder.empty()) data.Set("folder", place.folder);
+  data.Set(key, std::move(items));
+  return Done(request.id, std::move(data));
+}
+
+// The folder a word names, as the caller sees folders, within `space` when that is not empty.
+Match FolderAsked(const std::string& wanted, const std::string& space, const ListContext& context, const BrowsingFacts& facts) {
+  return MatchFolder(wanted, space, facts, ShowFolders(facts, context.may_read), context.fold);
+}
+
+Reply MoveTheTabs(const Request& request, const ListContext& context, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows,
+                  ActionHost& host, ActionLog* log) {
+  if (windows.empty()) return Refusal(request.id, MakeError(ErrorCode::kNoWindow, "That Profile has no window, so it has no tab to move."));
+  std::vector<std::string> wanted;
+  for (const Json& id : request.args.Get("ids")->items()) wanted.push_back(id.as_string());
+  const NamedTabs named = FindTabs(wanted, windows);
+  if (named.error) return Refusal(request.id, *named.error);
+  for (const NamedTab& tab : named.tabs) log->ids.push_back(tab.id);
+  Match space = MatchSpace(*StringArg(request, "space"), facts, windows, context.fold);
+  if (space.error) return Refusal(request.id, std::move(*space.error));
+  Place place{space.id, std::string(), BoolArg(request, "pin")};
+  if (const std::string* folder = StringArg(request, "folder")) {
+    // A folder holds pins. An empty one is the top of the Space, as a pin.
+    place.pin = true;
+    if (!folder->empty()) {
+      Match match = FolderAsked(*folder, place.space, context, facts);
+      if (match.error) return Refusal(request.id, std::move(*match.error));
+      place.folder = std::move(match.id);
+    }
+  }
+  if (std::optional<Error> refused = CheckMovable(named.tabs)) return Refusal(request.id, std::move(*refused));
+  return MoveReply(request, context, place, "tabs", Moved(named.tabs, place, host));
+}
+
+Reply MoveAPin(const Request& request, const ListContext& context, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows, ActionHost& host,
+               ActionLog* log) {
+  if (windows.empty()) return Refusal(request.id, MakeError(ErrorCode::kNoWindow, "That Profile has no window, so no pin of it can be moved."));
+  // A pin that `pins list` has and no window holds (the Profile keeps it, or an import brought it and no window has made it yet) is found too, and is answered as
+  // one that is not open: there is no tab of it to move.
+  WindowTabs unopened;  // no window: its id is empty. Searched last, so a window's copy of a pin comes before this one.
+  for (const PinFacts& kept : facts.pins) {
+    TabFacts tab;
+    tab.id = kept.id;
+    tab.space = kept.space;
+    tab.folder = kept.folder;
+    tab.split = kept.split;
+    tab.pinned = true;
+    tab.favorite = kept.favorite;
+    unopened.tabs.push_back(std::move(tab));
+  }
+  std::vector<const WindowTabs*> searched = windows;
+  searched.push_back(&unopened);
+  const NamedTabs named = FindTabs({*StringArg(request, "id")}, searched);
+  if (named.error) return Refusal(request.id, *named.error);
+  const NamedTab& pin = named.tabs.front();
+  log->ids.push_back(pin.id);
+  if (!pin.copies.front().pinned) {
+    return Refusal(request.id, BadRequest(pin.id + " is not a pin. Nothing was done. `crescent tabs move` moves a tab, and `crescent pin` pins one."));
+  }
+  if (std::optional<Error> refused = CheckMovable(named.tabs)) return Refusal(request.id, std::move(*refused));
+  Place place{pin.copies.front().space, std::string(), true};
+  if (const std::string* wanted = StringArg(request, "space")) {
+    Match space = MatchSpace(*wanted, facts, windows, context.fold);
+    if (space.error) return Refusal(request.id, std::move(*space.error));
+    place.space = std::move(space.id);
+  }
+  // Without --folder it goes to the top of the Space, as the panel's "Pin at top level" does.
+  if (const std::string* folder = StringArg(request, "folder"); folder && !folder->empty()) {
+    Match match = FolderAsked(*folder, place.space, context, facts);
+    if (match.error) return Refusal(request.id, std::move(*match.error));
+    place.folder = std::move(match.id);
+  }
+  return MoveReply(request, context, place, "pins", Moved(named.tabs, place, host));
+}
+
+Reply PinATab(const Request& request, const ListContext& context, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows, ActionHost& host,
+              ActionLog* log) {
+  if (windows.empty()) return Refusal(request.id, MakeError(ErrorCode::kNoWindow, "That Profile has no window, so it has no tab to pin."));
+  const NamedTabs named = FindTabs({*StringArg(request, "tab")}, windows);
+  if (named.error) return Refusal(request.id, *named.error);
+  const NamedTab& tab = named.tabs.front();
+  log->ids.push_back(tab.id);
+  const TabCopy& copy = tab.copies.front();
+  const std::string* wanted = StringArg(request, "folder");
+  const bool into = wanted && !wanted->empty();
+  // A pin is left where it is: this verb does not unpin, as Cmd+D would.
+  if (copy.favorite && into) return Refusal(request.id, BadRequest(tab.id + " is a Favorite, which is in no folder. Nothing was done."));
+  if (!copy.pinned) {
+    if (std::optional<Error> refused = CheckMovable(named.tabs)) return Refusal(request.id, std::move(*refused));
+  }
+  Place place{copy.space, std::string(), true};
+  if (into) {
+    Match match = FolderAsked(*wanted, place.space, context, facts);
+    if (match.error) return Refusal(request.id, std::move(*match.error));
+    place.folder = std::move(match.id);
+  }
+  Json items = Json::MakeArray();
+  if (copy.pinned) {
+    if (into && copy.folder != place.folder) {
+      return Refusal(request.id, BadRequest(tab.id + " is a pin already. Nothing was done. `crescent pins move` moves a pin."));
+    }
+    Json item = Json::MakeObject();
+    item.Set("id", tab.id);
+    item.Set("result", "unchanged");
+    item.Set("why", "It is a pin already.");
+    items.Push(std::move(item));
+    place.folder = copy.folder;
+  } else {
+    items = Moved(named.tabs, place, host);
+  }
+  return MoveReply(request, context, place, "tabs", std::move(items));
+}
+
+// ---- Pins and folders that are new ----
+
+Error BadName() { return MakeError(ErrorCode::kInvalidName, "A name is 1 to 256 characters, with no control character."); }
+
+// The Space a new pin or folder goes in, and the folder asked for under `key`. With --space the folder is looked for there; without it, in every Space, and it
+// says the Space; with neither, the Space the front window shows.
+std::optional<Error> NewPlace(const Request& request, const char* key, const ListContext& context, const BrowsingFacts& facts,
+                              const std::vector<const WindowTabs*>& windows, std::string* space, std::string* folder) {
+  if (const std::string* wanted = StringArg(request, "space")) {
+    Match match = MatchSpace(*wanted, facts, windows, context.fold);
+    if (match.error) return std::move(match.error);
+    *space = std::move(match.id);
+  }
+  if (const std::string* wanted = StringArg(request, key); wanted && !wanted->empty()) {
+    const ShownFolders folders = ShowFolders(facts, context.may_read);
+    Match match = MatchFolder(*wanted, *space, facts, folders, context.fold);
+    if (match.error) return std::move(match.error);
+    *folder = std::move(match.id);
+    *space = FindFolder(folders, *folder)->space;
+  }
+  if (space->empty() && !windows.empty()) *space = windows.front()->active_space;
+  if (space->empty()) return MakeError(ErrorCode::kNoWindow, "No window shows a Space, so name one with --space.");
+  return std::nullopt;
+}
+
+Reply AddAPin(const Request& request, const ListContext& context, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows, ActionHost& host,
+              ActionLog* log) {
+  const Error no_window =
+      MakeError(ErrorCode::kNoWindow, "That Profile has no window that shows its pins: open one in Crescent, then run it again. Nothing was added.");
+  if (windows.empty()) return Refusal(request.id, no_window);
+  NewPin pin;
+  pin.url = *StringArg(request, "url");
+  pin.favorite = BoolArg(request, "favorite");
+  if (const std::string* name = StringArg(request, "name")) pin.name = *name;
+  if (std::optional<Error> error = NewPlace(request, "folder", context, facts, windows, &pin.space, &pin.folder)) {
+    return Refusal(request.id, std::move(*error));
+  }
+  const PinMade made = host.AddPin(context.profile_dir, pin);
+  switch (made.result) {
+    case PinResult::kMade:
+      break;
+    case PinResult::kNoWindow:
+      return Refusal(request.id, no_window);
+    case PinResult::kBadName:
+      return Refusal(request.id, BadName());
+    case PinResult::kNotWritable:
+      return Refusal(request.id, MakeError(ErrorCode::kInternal, "Crescent cannot change this Profile's pins now."));
+  }
+  log->ids.push_back(made.id);
+  Json data = Json::MakeObject();
+  data.Set("id", made.id);
+  data.Set("profile", context.profile_dir);
+  // A Favorite is in every Space.
+  if (!pin.favorite) data.Set("space", pin.space);
+  if (!pin.folder.empty()) data.Set("folder", pin.folder);
+  data.Set("favorite", pin.favorite);
+  if (context.may_read) {
+    data.Set("url", made.url);
+  } else {
+    Json redacted = Json::MakeArray();
+    redacted.Push("url");
+    data.Set("redacted", std::move(redacted));
+  }
+  return Done(request.id, std::move(data));
+}
+
+Error TooDeep() {
+  return MakeError(ErrorCode::kLimitReached, "Folders go at most " + std::to_string(kMaxFolderDepth) + " deep inside one another. Nothing was changed.");
+}
+
+Reply NewFolder(const Request& request, const ListContext& context, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows, ActionHost& host,
+                ActionLog* log) {
+  std::string space, parent;
+  if (std::optional<Error> error = NewPlace(request, "parent", context, facts, windows, &space, &parent)) return Refusal(request.id, std::move(*error));
+  if (!parent.empty()) {
+    log->ids.push_back(parent);
+    const ShownFolders folders = ShowFolders(facts, context.may_read);
+    if (FindFolder(folders, parent)->depth >= kMaxFolderDepth) return Refusal(request.id, TooDeep());
+  }
+  const FolderMade made = host.CreateFolder(context.profile_dir, space, parent, *StringArg(request, "name"));
+  switch (made.result) {
+    case FolderResult::kMade:
+      break;
+    case FolderResult::kBadName:
+      return Refusal(request.id, BadName());
+    case FolderResult::kLimit:
+      return Refusal(request.id, MakeError(ErrorCode::kLimitReached, "This Profile has as many folders as it can hold. Nothing was made."));
+    case FolderResult::kNotWritable:
+      return Refusal(request.id, MakeError(ErrorCode::kInternal, "Crescent cannot change this Profile's folders now."));
+  }
+  log->ids.insert(log->ids.begin(), made.id);
+  Json data = Json::MakeObject();
+  data.Set("id", made.id);
+  data.Set("profile", context.profile_dir);
+  data.Set("space", space);
+  if (!parent.empty()) data.Set("parent", parent);
+  return Done(request.id, std::move(data));
+}
+
+Reply MoveAFolder(const Request& request, const ListContext& context, const BrowsingFacts& facts, ActionHost& host, ActionLog* log) {
+  const ShownFolders folders = ShowFolders(facts, context.may_read);
+  Match moving = MatchFolder(*StringArg(request, "folder"), std::string(), facts, folders, context.fold);
+  if (moving.error) return Refusal(request.id, std::move(*moving.error));
+  log->ids.push_back(moving.id);
+  const ShownFolder& folder = *FindFolder(folders, moving.id);
+  std::string parent;
+  if (const std::string& wanted = *StringArg(request, "parent"); !wanted.empty()) {
+    Match target = MatchFolder(wanted, folder.space, facts, folders, context.fold);
+    if (target.error && target.error->code == ErrorCodeName(ErrorCode::kNotFound)) {
+      // Said apart, when it names a folder somewhere else: a folder is moved within its Space.
+      const Match anywhere = MatchFolder(wanted, std::string(), facts, folders, context.fold);
+      if (!anywhere.error || anywhere.error->code == ErrorCodeName(ErrorCode::kAmbiguous)) {
+        return Refusal(request.id, BadRequest("That folder is in another Space, and folders move keeps a folder in its Space. Nothing was changed."));
+      }
+    }
+    if (target.error) return Refusal(request.id, std::move(*target.error));
+    parent = std::move(target.id);
+    log->ids.push_back(parent);
+  }
+  // Not into itself, nor into what it holds: up from the new parent, the folder must not be met.
+  int depth = 0;
+  for (const ShownFolder* up = parent.empty() ? nullptr : FindFolder(folders, parent); up; up = FindFolder(folders, up->parent)) {
+    if (up->id == folder.id) return Refusal(request.id, BadRequest("A folder cannot go inside itself or a folder it holds. Nothing was changed."));
+    ++depth;
+  }
+  const bool there = folder.parent == parent;
+  if (!there) {
+    // How far down the folder's own folders go: they follow it in the tree, deeper than it is.
+    int height = 0;
+    bool within = false;
+    for (const ShownFolder& one : folders.tree) {
+      if (within && one.depth <= folder.depth) break;
+      if (within) height = std::max(height, one.depth - folder.depth);
+      within = within || one.id == folder.id;
+    }
+    if (depth + height > kMaxFolderDepth) return Refusal(request.id, TooDeep());
+    if (!host.MoveFolder(context.profile_dir, folder.id, parent)) {
+      return Refusal(request.id, MakeError(ErrorCode::kInternal, "Crescent cannot change this Profile's folders now."));
+    }
+  }
+  Json data = Json::MakeObject();
+  data.Set("id", folder.id);
+  data.Set("result", there ? "unchanged" : "moved");
+  data.Set("profile", context.profile_dir);
+  data.Set("space", folder.space);
+  data.Set("parent", parent);
+  return Done(request.id, std::move(data));
+}
+
 }  // namespace
 
 bool IsOpenableAddress(std::string_view url) {
@@ -255,13 +584,29 @@ bool IsOpenableAddress(std::string_view url) {
   return !host.empty() && host.front() != ':';
 }
 
+Error LongPinAddress() {
+  return MakeError(ErrorCode::kBadArgs, "pins add takes an address of at most " + std::to_string(kMaxPinAddressBytes) +
+                                            " bytes written out: a longer one would be lost when Crescent restarts.");
+}
+
 // The address is the caller's own, and is not repeated: a reply holds one only with tabs.read.
-Error BadAddress() { return MakeError(ErrorCode::kBadArgs, "tabs open takes an http or https address written in full, such as https://example.com/."); }
+Error BadAddress(std::string_view words) {
+  return MakeError(ErrorCode::kBadArgs, std::string(words) + " takes an http or https address written in full, such as https://example.com/.");
+}
 
 std::optional<Error> CheckActionArgs(const Request& request) {
-  if (request.verb != "tabs.open") return std::nullopt;
-  const std::string* url = StringArg(request, "url");
-  if (!url || !IsOpenableAddress(*url)) return BadAddress();
+  if (request.verb == "tabs.open" || request.verb == "pins.add") {
+    const std::string* url = StringArg(request, "url");
+    if (!url || !IsOpenableAddress(*url)) return BadAddress(request.verb == "tabs.open" ? "tabs open" : "pins add");
+  }
+  if (request.verb == "pins.add" && BoolArg(request, "favorite") && (StringArg(request, "space") || StringArg(request, "folder"))) {
+    return BadRequest("A Favorite is in every Space and in no folder: leave out --space and --folder, or --favorite.");
+  }
+  // Which tab, until page sessions bring one of their own.
+  if (request.verb == "pin" && !StringArg(request, "tab")) return BadRequest("pin needs the tab: its id, or `active`.");
+  if (request.verb == "pins.move" && !StringArg(request, "space") && !StringArg(request, "folder")) {
+    return BadRequest("pins move needs --space, --folder or both.");
+  }
   return std::nullopt;
 }
 
@@ -361,6 +706,21 @@ std::optional<Error> CheckArchivable(const std::vector<NamedTab>& tabs) {
   return std::nullopt;
 }
 
+std::optional<Error> CheckMovable(const std::vector<NamedTab>& tabs) {
+  for (const NamedTab& tab : tabs) {
+    for (const TabCopy& copy : tab.copies) {
+      const char* what = copy.favorite        ? "a Favorite"
+                         : copy.split         ? "a pane of a split view"
+                         : !copy.group.empty() ? "in a tab group"
+                         : copy.live_row      ? "an item of a Live Folder"
+                                              : nullptr;
+      if (!what) continue;
+      return BadRequest(tab.id + " is " + what + ", which Crescent's Move To does not move. Nothing was done.");
+    }
+  }
+  return std::nullopt;
+}
+
 bool IsIdShaped(std::string_view text) {
   if (text == "active") return true;
   if (text.size() < kMinIdPrefix || text.size() > kMaxIdLength) return false;
@@ -386,6 +746,12 @@ Reply RunAction(const Request& request,
     return OnTabs(request, context, windows, host, log);
   }
   if (request.verb == "tabs.open") return OpenATab(request, context, window, facts, windows, host, log);
+  if (request.verb == "tabs.move") return MoveTheTabs(request, context, facts, windows, host, log);
+  if (request.verb == "pins.add") return AddAPin(request, context, facts, windows, host, log);
+  if (request.verb == "pin") return PinATab(request, context, facts, windows, host, log);
+  if (request.verb == "pins.move") return MoveAPin(request, context, facts, windows, host, log);
+  if (request.verb == "folders.new") return NewFolder(request, context, facts, windows, host, log);
+  if (request.verb == "folders.move") return MoveAFolder(request, context, facts, host, log);
   if (request.verb == "spaces.new") return NewSpace(request, context, windows, host, log);
   if (request.verb == "spaces.switch") return Switch(request, context, window, facts, windows, host, log);
   return Refusal(request.id, MakeError(ErrorCode::kUnknownVerb, "No such action."));

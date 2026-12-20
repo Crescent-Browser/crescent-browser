@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -56,6 +57,7 @@ struct TabFacts {
   bool active = false;     // the window's active tab
   std::string group;       // one id for the tabs of one tab group; empty outside a group
   size_t group_tabs = 0;   // how many tabs that group has; 0 outside a group
+  bool live_row = false;   // an item of a Live Folder: the feed or script puts it there
   // When it was last in front, in milliseconds since 1970. 0: never. Nothing: not known. Neither is ever "older than" anything.
   std::optional<int64_t> viewed_ms;
 };
@@ -115,6 +117,33 @@ struct Match {
 // The Space `wanted` names: by its id, as "active" (the one the first of `windows` shows), by its name, or by its name without case. Two of one name are
 // `ambiguous`, with candidates. Every verb that takes a Space finds it here.
 Match MatchSpace(const std::string& wanted, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows, FoldCase fold);
+
+// ---- Folders, as a caller sees them ----
+
+struct ShownFolder {
+  std::string id;
+  std::string name;
+  std::string space;
+  std::string parent;  // the folder it is shown in; empty at the top of its Space
+  std::string path;    // "Code/Reviews"
+  int depth = 0;
+};
+
+struct ShownFolders {
+  // Space by Space, each folder before what it holds. A folder whose parent is not there, or that is its own ancestor, is shown at the top of its Space.
+  std::vector<ShownFolder> tree;
+  // The folders whose name or path holds kHiddenFolderName in place of a feed's title, by id.
+  std::set<std::string> hidden;
+};
+
+// The folders of `facts` for a caller. Without `may_read`, a name that came from a page is replaced before anything is made of it, so that paths, matching and
+// candidates use only what may be told.
+ShownFolders ShowFolders(const BrowsingFacts& facts, bool may_read);
+// The folder of `folders` with that id, or null.
+const ShownFolder* FindFolder(const ShownFolders& folders, const std::string& id);
+// The folder `wanted` names, within the Space `space` when that is not empty: by its id, by its path of names (the name of a folder at the top of its Space),
+// or by its path without case. Two of one path are `ambiguous`, with candidates. Every verb that takes a folder finds it here.
+Match MatchFolder(const std::string& wanted, const std::string& space, const BrowsingFacts& facts, const ShownFolders& folders, FoldCase fold);
 
 // ---- The replies ----
 

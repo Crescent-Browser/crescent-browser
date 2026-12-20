@@ -3552,8 +3552,70 @@ void ControlActions() {
   CheckEq(ran.sent, R"(spaces.switch {"space":"Work","window":"7"})", "the Space and the window");
   CheckEq(ran.result.out, "Window 7 shows the Space Work (s1).\n", "switched");
 
+  // tabs move, pins move and pin: the same table.
+  const std::string moved = reply(R"("profile":"Default","space":"s1","tabs":[{"id":"aaaa1111","result":"moved","window":"7"},)"
+                                  R"({"id":"bbbb2222","result":"unchanged","why":"It is there already."}])");
+  ran = run({"tabs", "move", "aaaa1111", "bbbb2222", "--space", "Work"}, moved);
+  CheckCode(ran.result.code, 0, "tabs move: " + ran.result.err);
+  CheckEq(ran.sent, R"(tabs.move {"ids":["aaaa1111","bbbb2222"],"space":"Work"})", "the ids and the Space");
+  CheckEq(ran.result.out,
+          "ID        RESULT     WHY\n"
+          "aaaa1111  moved      \n"
+          "bbbb2222  unchanged  It is there already.\n",
+          "what became of each");
+  CheckEq(run({"tabs", "move", "active", "--space", "Work", "--folder", "Code/Reviews", "--pin", "--profile", "Personal"}, moved).sent,
+          R"(tabs.move {"ids":["active"],"space":"Work","folder":"Code/Reviews","pin":true} for Personal)", "every argument of tabs move");
+  CheckEq(run({"tabs", "move", "active", "--space", "Work", "--folder", ""}, moved).sent, R"(tabs.move {"ids":["active"],"space":"Work","folder":""})",
+          "an empty folder is sent");
+  const std::string not_moved = reply(R"("tabs":[{"id":"a","result":"refused","why":"It closed."}])");
+  CheckCode(run({"tabs", "move", "aaaa1111", "--space", "Work"}, not_moved).result.code, 1, "a tab that was not moved is a failure");
+  CheckCode(run({"tabs", "move", "aaaa1111", "--space", "Work", "--json"}, not_moved).result.code, 1, "with --json too");
+  const std::string one_pin = reply(R"("profile":"Default","space":"s1","pins":[{"id":"cccc3333","result":"moved","window":"7"}])");
+  ran = run({"pins", "move", "cccc3333", "--space", "Home", "--folder", "Code"}, one_pin);
+  CheckCode(ran.result.code, 0, "pins move: " + ran.result.err);
+  CheckEq(ran.sent, R"(pins.move {"id":"cccc3333","space":"Home","folder":"Code"})", "the pin, the Space and the folder");
+  CheckHas(ran.result.out, "cccc3333  moved", "what became of it");
+  CheckCode(run({"pins", "move", "cccc3333", "--folder", "Code"}, moved).result.code, 1, "a reply that says nothing of the pins");
+  ran = run({"pin", "active", "--folder", "Code"}, moved);
+  CheckCode(ran.result.code, 0, "pin: " + ran.result.err);
+  CheckEq(ran.sent, R"(pin {"tab":"active","folder":"Code"})", "the tab and the folder");
+
+  // pins add.
+  const std::string added = reply(R"("id":"p-new","profile":"Default","space":"s1","favorite":false,"redacted":["url"])");
+  ran = run({"pins", "add", "https://example.com/a"}, added);
+  CheckCode(ran.result.code, 0, "pins add: " + ran.result.err);
+  CheckEq(ran.sent, R"(pins.add {"url":"https://example.com/a"})", "the address alone");
+  CheckEq(ran.result.out, "Added the pin p-new (Profile Default).\n", "added");
+  CheckHas(ran.result.err, "The address is left out", "and that the address is not told");
+  ran = run({"pins", "add", "https://example.com/a", "--space", "Work", "--folder", "Code", "--name", "Mine"},
+            reply(R"("id":"p","profile":"Default","favorite":false,"url":"https://example.com/\u001b[2J")"));
+  CheckEq(ran.sent, R"(pins.add {"url":"https://example.com/a","space":"Work","folder":"Code","name":"Mine"})", "every argument of pins add");
+  CheckNo(ran.result.out, "\x1b", "the address as text only");
+  ran = run({"pins", "add", "https://example.com/a", "--favorite"}, reply(R"("id":"f","profile":"Default","favorite":true,"url":"https://example.com/a")"));
+  CheckEq(ran.sent, R"(pins.add {"url":"https://example.com/a","favorite":true})", "--favorite");
+  CheckEq(ran.result.out, "Added the Favorite f (Profile Default).\n  https://example.com/a\n", "a Favorite");
+  CheckEq(run({"pins", "add", "https://example.com/a", "--json"}, added).result.out,
+          "{\"success\":true,\"data\":{\"id\":\"p-new\",\"profile\":\"Default\",\"space\":\"s1\",\"favorite\":false,\"redacted\":[\"url\"]}}\n", "--json");
+
+  // folders new and move.
+  ran = run({"folders", "new", "Reading", "--space", "Work", "--parent", "Code"}, reply(R"("id":"fo1","profile":"Default","space":"s1")"));
+  CheckCode(ran.result.code, 0, "folders new: " + ran.result.err);
+  CheckEq(ran.sent, R"(folders.new {"name":"Reading","space":"Work","parent":"Code"})", "the name, the Space and the parent");
+  CheckEq(ran.result.out, "Made the folder fo1 (Profile Default).\n", "made");
+  ran = run({"folders", "move", "Reading", "--parent", ""}, reply(R"("id":"fo1","result":"moved","profile":"Default")"));
+  CheckCode(ran.result.code, 0, "folders move: " + ran.result.err);
+  CheckEq(ran.sent, R"(folders.move {"folder":"Reading","parent":""})", "an empty parent is the top");
+  CheckEq(ran.result.out, "Moved the folder fo1 (Profile Default).\n", "moved");
+  ran = run({"folders", "move", "Reading", "--parent", "Code"}, reply(R"("id":"fo1","result":"unchanged","profile":"Default")"));
+  CheckEq(ran.result.out, "The folder fo1 is there already (Profile Default).\n", "there already");
+
   // The browser's refusals.
   const auto refused = [](const std::string& error) { return "{\"v\":1,\"id\":\"1\",\"ok\":false,\"error\":" + error + "}"; };
+  ran = run({"folders", "move", "Twin", "--parent", ""},
+            refused(R"({"code":"ambiguous","message":"Two.","candidates":[{"id":"f1","name":"Twin","space":"Work"}]})"));
+  CheckCode(ran.result.code, 1, "two folders of one path");
+  CheckHas(ran.result.err, "  f1  Twin  (Space Work)", "the folders to choose from");
+  CheckCode(run({"tabs", "move", "aaaa1111", "--space", "Work"}, refused(R"({"code":"bad_args","message":"A Favorite."})")).result.code, 2, "what is not moved");
   ran = run({"tabs", "close", "aaaa1111"}, refused(R"({"code":"ambiguous","message":"Two.","candidates":[{"id":"aaaa1111-1"},{"id":"aaaa1111-2"}]})"));
   CheckCode(ran.result.code, 1, "ambiguous");
   CheckHas(ran.result.err, "crescent tabs close: Two. (ambiguous)\n  aaaa1111-1", "the ids to choose from");
@@ -3579,6 +3641,20 @@ void ControlActions() {
   CheckCode(wrong({"spaces", "new"}).code, 2, "no name");
   CheckCode(wrong({"spaces", "new", "a", "b"}).code, 2, "one name");
   CheckCode(wrong({"spaces", "switch"}).code, 2, "no Space");
+  CheckCode(wrong({"tabs", "move", "aaaa1111"}).code, 2, "tabs move with no --space");
+  CheckCode(wrong({"tabs", "move", "--space", "Work"}).code, 2, "tabs move with no id");
+  CheckCode(wrong({"pins", "move", "cccc3333"}).code, 2, "pins move saying nowhere");
+  CheckCode(wrong({"pins", "move", "cccc3333", "dddd4444", "--space", "Work"}).code, 2, "one pin");
+  CheckCode(wrong({"pin"}).code, 2, "pin with no tab");
+  CheckCode(wrong({"folders", "new"}).code, 2, "a folder with no name");
+  CheckCode(wrong({"folders", "move", "Reading"}).code, 2, "folders move with no --parent");
+  for (const char* address : {"javascript:alert(1)", "file:///etc/passwd", "nowhere.invalid"}) {
+    const Result result = wrong({"pins", "add", address, "--json"});
+    CheckCode(result.code, 2, std::string("pins add ") + address);
+    CheckNo(result.out, address, "the address is not repeated");
+  }
+  CheckCode(wrong({"pins", "add", "https://a.example/", "--favorite", "--folder", "Code"}).code, 2, "a Favorite in a folder");
+  CheckCode(wrong({"pins", "move", "cccc3333", "--folder", ""}).code, 3, "out of its folder is somewhere");
   CheckCode(wrong({"tabs", "close", "aaaa1111", "bbbb2222"}).code, 3, "used rightly, with no browser");
 
   // The help says that the ids may be several.

@@ -3980,6 +3980,20 @@ void WindowPins() {
   // A split with one copied pane, or a pane without an identity, isn't rebuilt.
   CHECK(crescent::SplitPanes({{"a", "s", "z"}}).empty());
   CHECK(crescent::SplitPanes({{"a", "s", "z"}, {"", "s", "z"}}).empty());
+  // A split view a fill noted is joined only while it is still one, in one Space, both where it was read from and in the filled window.
+  {
+    const std::vector<std::string> noted = {"b", "c"};
+    const std::vector<PinCopy> still = {{"a", "s1", ""}, {"c", "s1", "x"}, {"b", "s1", "x"}};
+    const std::map<std::string, std::string> here = {{"b", "s1"}, {"c", "s1"}};
+    CHECK(crescent::SplitStillJoined(noted, still, here) == std::vector<std::string>({"c", "b"}));  // in their order now
+    CHECK(crescent::SplitStillJoined(noted, {{"b", "s1", ""}, {"c", "s1", ""}}, here).empty());    // taken apart
+    CHECK(crescent::SplitStillJoined(noted, {{"b", "s1", "x"}, {"d", "s1", "x"}}, {{"b", "s1"}, {"c", "s1"}, {"d", "s1"}}).empty());  // other panes
+    CHECK(crescent::SplitStillJoined(noted, {{"b", "s1", "x"}, {"c", "s1", "x"}, {"d", "s1", "x"}}, here).empty());
+    CHECK(crescent::SplitStillJoined(noted, {{"b", "s1", "x"}, {"c", "s2", "x"}}, here).empty());  // its panes are in two Spaces
+    CHECK(crescent::SplitStillJoined(noted, still, {{"b", "s1"}, {"c", "s2"}}).empty());           // a copy here is in another Space
+    CHECK(crescent::SplitStillJoined(noted, still, {{"b", "s2"}, {"c", "s2"}}).empty());           // both copies here are behind
+    CHECK(crescent::SplitStillJoined(noted, still, {{"b", "s1"}}).empty());                        // a pane is not here, or is split already
+  }
   // A deleted Space takes every pin in it (in a folder or not); a deleted folder takes its own and its subfolders'; nothing else.
   const std::vector<crescent::PinPlace> places = {{"a", "s1", ""}, {"b", "s1", "f1"}, {"c", "s1", "f2"}, {"d", "s2", "f3"}, {"e", "s2", ""}, {"", "s1", ""}};
   CHECK(crescent::PinsGoneWith(places, "s1", {}) == std::set<std::string>({"a", "b", "c"}));

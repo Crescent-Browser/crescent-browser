@@ -78,7 +78,12 @@
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
+#include "components/javascript_dialogs/app_modal_dialog_controller.h"
+#include "components/javascript_dialogs/app_modal_dialog_queue.h"
+#include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
+#include "chrome/browser/ui/tabs/public/tab_dialog_manager.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
 #include "content/public/browser/navigation_controller.h"
@@ -412,7 +417,7 @@ class MoveFolderDelegate : public ui::DialogModelDelegate {
     if (!folder || *folder->FindString("space_id") != ActiveSpace(window_.get())) return true;
     const auto index = dialog_model()->GetComboboxByUniqueId(kFolderParentChoice)->selected_index();
     if (index >= ids_.size() || !MoveSidebarFolder(draft, prefs->GetDict(kWorkspaceRegistryPref), folder_, ids_[index])) return false;
-    prefs->SetDict(kSidebarFoldersPref, std::move(draft));
+    CommitSidebarFolders(prefs, std::move(draft));
     RefreshSpaces(window_.get(), false);
     return true;
   }
@@ -749,7 +754,7 @@ class CreateFolderDelegate : public ui::DialogModelDelegate {
     auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
     const auto name = dialog_model()->GetTextfieldByUniqueId(kFolderNameField)->text();
     if (!CreateSidebarFolder(draft, prefs->GetDict(kWorkspaceRegistryPref), space_, name)) return false;
-    prefs->SetDict(kSidebarFoldersPref, std::move(draft));
+    CommitSidebarFolders(prefs, std::move(draft));
     RefreshSpaces(window_.get(), false);
     return true;
   }
@@ -3845,6 +3850,17 @@ void WakeTab(tabs::TabInterface* tab) {
   if (!tab || !tab->GetBrowserWindowInterface() || !SetSnoozeUntil(tab, 0)) return;
   RefreshSpaces(tab->GetBrowserWindowInterface(), false);
 }
+void RememberMoveFolder(BrowserWindowInterface* browser, const std::string& folder) {
+  if (!browser || folder.empty()) return;
+  auto* prefs = browser->GetProfile()->GetPrefs();
+  std::vector<std::string> recent;
+  for (const auto& value : prefs->GetList(kMoveRecentPref))
+    if (value.is_string()) recent.push_back(value.GetString());
+  PushMoveRecent(recent, folder);
+  base::ListValue list;
+  for (const auto& id : recent) list.Append(id);
+  prefs->SetList(kMoveRecentPref, std::move(list));
+}
 bool CanMoveTabsTo(const std::vector<tabs::TabInterface*>& tabs) {
   if (tabs.empty() || !tabs.front()) return false;
   auto* browser = tabs.front()->GetBrowserWindowInterface();
@@ -3865,8 +3881,8 @@ bool MoveTabsTo(const std::vector<tabs::TabInterface*>& tabs, const MoveTarget& 
   const std::string source = SpaceForTab(browser, tabs.front());
   const bool cross = target.space != source;
   if (!target.pin) {
-    // Keep in Today: only tabs that are not pins, to another Space.
-    if (!target.folder.empty() || !cross || std::ranges::any_of(tabs, [](auto* tab) { return tab->IsPinned(); }))
+    // Keep in Today: only tabs that are not pins, to another Space (or with `pins_too`, pins that stay pins beside them).
+    if (!target.folder.empty() || !cross || (!target.pins_too && std::ranges::any_of(tabs, [](auto* tab) { return tab->IsPinned(); })))
       return false;
   } else if (!cross && target.snooze_until_ms == 0 && std::ranges::all_of(tabs, [&](auto* tab) {
                return tab->IsPinned() && TabFolder(tab->GetContents()) == target.folder;
@@ -3890,7 +3906,7 @@ bool MoveTabsTo(const std::vector<tabs::TabInterface*>& tabs, const MoveTarget& 
     if (!tab) continue;
     auto* contents = tab->GetContents();
     if (cross) SetTabSpace(contents, target.space);  // Leaves its folder too.
-    if (!target.pin) continue;
+    if (!target.pin && !tab->IsPinned()) continue;  // stays in Today
     int index = model->GetIndexOfTab(tab);
     if (index == TabStripModel::kNoTab) continue;
     if (!tab->IsPinned()) index = model->SetTabPinned(index, true);
@@ -3900,15 +3916,7 @@ bool MoveTabsTo(const std::vector<tabs::TabInterface*>& tabs, const MoveTarget& 
     if (index != last) model->MoveWebContentsAt(index, last, /*select_after_move=*/false);
   }
   PauseSpaceRefresh(false);
-  if (!target.folder.empty()) {
-    std::vector<std::string> recent;
-    for (const auto& value : prefs->GetList(kMoveRecentPref))
-      if (value.is_string()) recent.push_back(value.GetString());
-    PushMoveRecent(recent, target.folder);
-    base::ListValue list;
-    for (const auto& id : recent) list.Append(id);
-    prefs->SetList(kMoveRecentPref, std::move(list));
-  }
+  RememberMoveFolder(browser, target.folder);
   if (target.snooze_until_ms != 0) {
     // They sleep where they were put; the window stays in the Space it was in.
     for (const auto& weak : moving)
@@ -5112,7 +5120,7 @@ bool PlaceRowInSpace(BrowserWindowInterface* browser, const std::string& active,
     for (tabs::TabInterface* page : RowTabs(model, tab)) SetTabFolder(page->GetContents(), place.list);
     MoveRowBeside(model, tab, before, after);
   }
-  prefs->SetDict(kSidebarFoldersPref, std::move(draft));
+  CommitSidebarFolders(prefs, std::move(draft));
   RefreshSpaces(browser, false);
   return true;
 }
@@ -6210,12 +6218,47 @@ void PlaceAtEndOfOwnPins(tabs::TabInterface* tab) {
 }
 
 
+namespace {
+// Whether the tab has one of Chromium's tab-scoped dialogs up, such as the account chooser of a sign-in with another site, which is no web page dialog.
+bool ShowsTabDialog(tabs::TabInterface* tab) {
+  tabs::TabDialogManager* const dialogs = tabs::TabDialogManager::From(tab);
+  views::Widget* const host = dialogs ? dialogs->GetHostWidget() : nullptr;
+  if (!host) return false;
+  for (views::Widget* owned : views::Widget::GetAllOwnedWidgets(host->GetNativeView()))
+    if (!owned->IsClosed() && dialogs->IsDialogManaged(owned)) return true;
+  return false;
+}
+}  // namespace
+
+bool WindowAwaitsAnswer(BrowserWindowInterface* browser) {
+  if (browser->capabilities()->IsAttemptingToCloseBrowser()) return true;
+  TabStripModel* const strip = browser->GetTabStripModel();
+  // The question a page asks before it is left, on a close or a navigation: Chromium's app-modal prompt, shown or waiting its turn.
+  const auto here = [strip](javascript_dialogs::AppModalDialogController* prompt) {
+    return prompt && prompt->web_contents() && strip->GetIndexOfWebContents(prompt->web_contents()) != TabStripModel::kNoTab;
+  };
+  auto* const prompts = javascript_dialogs::AppModalDialogQueue::GetInstance();
+  if (here(prompts->active_dialog())) return true;
+  // One canceled while it waited stays in the queue until its turn, and is never shown.
+  for (const auto& waiting : *prompts)
+    if (waiting->IsValid() && here(waiting.get())) return true;
+  // A dialog of a page in front (an alert, a sign-in), which a switch would hide or dismiss.
+  for (tabs::TabInterface* tab : strip->GetForegroundTabs()) {
+    const auto* const dialogs = web_modal::WebContentsModalDialogManager::FromWebContents(tab->GetContents());
+    if ((dialogs && dialogs->IsDialogActive()) || ShowsTabDialog(tab)) return true;
+  }
+  // A page asked to close that has not answered yet.
+  return std::ranges::any_of(*strip, [](tabs::TabInterface* tab) { return tab->GetContents()->GetClosedByUserGesture(); });
+}
+
 void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& left, bool also_in_space) {
   if (!browser || !CanUseSpaces(browser)) return;
   auto* strip = browser->GetTabStripModel();
   tabs::TabInterface* active = strip->GetActiveTab();
   // Only a tab in front that is no longer in the Space the window shows (it was moved out of it).
   if (!active || std::ranges::find(left, active) == left.end() || (!also_in_space && IsTabInActiveSpace(browser, active))) return;
+  // After a move, a window with a question open is not switched: it can go on showing the moved page.
+  if (!also_in_space && WindowAwaitsAnswer(browser)) return;
   ScopedQuietActivation quiet;
   tabs::TabInterface* next = nullptr;
   const int at = strip->GetIndexOfTab(active);
@@ -6229,9 +6272,17 @@ void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs
       }
     }
   }
-  if (next) strip->ActivateTabAt(strip->GetIndexOfTab(next));
-  // For pages about to close, the window is kept as a person's own close of its last page keeps it: a blank tab in its Space (a programmatic close would close the window with them).
-  else EnsureSpaceSurvivor(browser, left, also_in_space ? TabCloseKind::kUser : TabCloseKind::kProgrammatic);
+  if (next) {
+    strip->ActivateTabAt(strip->GetIndexOfTab(next));
+    return;
+  }
+  // Nothing awake is left to show. As Move To and Snooze have it, a sleeping pin is not something to show: the Space gets a new tab. For pages about to close, the window is kept as
+  // a person's own close of its last page keeps it (a programmatic close would close the window with them).
+  std::vector<tabs::TabInterface*> gone = left;
+  if (!also_in_space)
+    for (auto* other : *strip)
+      if (IsTabInActiveSpace(browser, other) && IsTabAsleep(other)) gone.push_back(other);
+  EnsureSpaceSurvivor(browser, gone, also_in_space ? TabCloseKind::kUser : TabCloseKind::kProgrammatic);
 }
 
 std::u16string MovePinToSpaceAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, const std::string& list,

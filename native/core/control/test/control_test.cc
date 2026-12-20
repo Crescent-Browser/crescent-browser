@@ -1695,7 +1695,7 @@ void Dispatch() {
   CheckEq(code(check("status", Object({{"extra", true}}))), "bad_args", "an argument it does not take");
   CheckEq(code(check("tabs.close", Object({{"extra", true}}))), "bad_args", "the arguments before the grant");
   CheckEq(code(check("status", Json::MakeObject(), "Nobody")), "not_found", "a Profile that is not there");
-  const Checked moves = check("tabs.move", Object({{"ids", List({"t1"})}, {"space", "Work"}}));
+  const Checked moves = check("back", Json::MakeObject());
   Check(code(moves) == "unsupported" && moves.capability.empty(), "nobody is asked to allow what has no handler");
   const Checked later = check("open", Object({{"url", "https://example.com"}}));
   Check(code(later) == "unsupported" && Has(later.error->message, "PR 4.7"), "a granted verb with no handler yet");
@@ -1723,7 +1723,8 @@ void Dispatch() {
     const bool answered = BrowserAnswers(name);
     const std::set<std::string> built = {"status",    "log",         "config.reload", "commands.list", "commands.run", "tabs.list",
                                          "spaces.list", "pins.list", "folders.list",  "tabs.open",     "tabs.close",   "tabs.archive",
-                                         "tabs.mute", "spaces.new",  "spaces.switch"};
+                                         "tabs.mute", "spaces.new",  "spaces.switch", "tabs.move",    "pins.add",     "pin",
+                                         "pins.move", "folders.new", "folders.move"};
     Check(answered == built.contains(name), name + ": answered");
     if (name == "instances") {
       Check(NotBuiltYet(verb).code == "unsupported" && !ArrivesInPr(name), "instances is the tool's");
@@ -2965,6 +2966,31 @@ struct FakeActions : ActionHost {
     calls.push_back("switch " + window + " " + space);
     return switches;
   }
+  std::vector<std::string> MoveTabs(const std::string& window, const std::vector<std::string>& ids, const std::string& space, const std::string& folder,
+                                    bool pin) override {
+    std::string call = "move " + window + " ";
+    std::vector<std::string> done;
+    for (const std::string& id : ids) {
+      call += (id == ids.front() ? "" : ",") + id.substr(0, 4);
+      if (!stays.contains(id)) done.push_back(id);
+    }
+    calls.push_back(call + " " + space + " [" + folder + "] " + (pin ? "pin" : "as-is"));
+    return done;
+  }
+  PinMade AddPin(const std::string& profile_dir, const NewPin& pin) override {
+    calls.push_back("add " + profile_dir + " [" + pin.space + "] [" + pin.folder + "] [" + pin.name + "] " + pin.url + (pin.favorite ? " favorite" : ""));
+    if (adds != PinResult::kMade) return {adds, "", ""};
+    return {PinResult::kMade, "abcd0000-pin", pin.url};
+  }
+  FolderMade CreateFolder(const std::string& profile_dir, const std::string& space, const std::string& parent, const std::string& name) override {
+    calls.push_back("folder " + profile_dir + " " + space + " [" + parent + "] " + name);
+    if (folder_made != FolderResult::kMade) return {folder_made, ""};
+    return {FolderResult::kMade, "abcd0000-folder"};
+  }
+  bool MoveFolder(const std::string& profile_dir, const std::string& folder, const std::string& parent) override {
+    calls.push_back("into " + profile_dir + " " + folder + " [" + parent + "]");
+    return folder_moves;
+  }
   // The calls, and forgets them.
   std::string Calls() {
     std::string out;
@@ -2979,6 +3005,10 @@ struct FakeActions : ActionHost {
   SpaceMade made{SpaceResult::kMade, "s-new"};
   OpenResult opens = OpenResult::kOpened;
   bool switches = true;
+  std::set<std::string> stays;  // tabs the browser does not move
+  PinResult adds = PinResult::kMade;
+  FolderResult folder_made = FolderResult::kMade;
+  bool folder_moves = true;
 };
 
 TabFacts Held(const std::string& id, const std::string& space) {
@@ -3361,6 +3391,401 @@ void Actions() {
   acted = Act(host, "tabs.close", Ids({kToday}), "", false, empty);
   Check(acted.reply.error.code == "no_window" && host.Calls().empty(), "a Profile with no window has no tab: " + acted.line);
   Check(IsAction("tabs.open") && IsAction("spaces.switch") && !IsAction("tabs.list") && !IsAction("commands.run"), "the actions");
+  for (const char* verb : {"tabs.move", "pins.add", "pin", "pins.move", "folders.new", "folders.move"}) {
+    // An action is what the browser reads before it sets the change origin.
+    Check(IsAction(verb), std::string("an action: ") + verb);
+  }
+}
+
+constexpr const char* kLive = "abab1212-0000-4000-8000-000000000009";
+constexpr const char* kGrouped = "cdcd3434-0000-4000-8000-000000000010";
+
+// Actable(), with folders: the pin is in Docs, window 3 also holds a Live Folder's item and a tab of a tab group.
+BrowsingFacts Organizable() {
+  BrowsingFacts facts = Actable();
+  facts.folders = {{"f-code", "Code", "s-work", "", false},       {"f-reviews", "Reviews", "s-work", "f-code", false},
+                   {"f-old", "Old", "s-work", "f-reviews", false}, {"f-docs", "Docs", "s-work", "", false},
+                   {"f-feed", "Secret feed", "s-work", "", true},  {"f-home", "Code", "s-home", "", false},
+                   {"f-home-only", "Garden", "s-home", "", false}, {"f-twin-1", "Twin", "s-home2", "", false},
+                   {"f-twin-2", "Twin", "s-home2", "", false}};
+  facts.windows[0].tabs[1].folder = "f-docs";  // the pin, as window 3 holds it
+  facts.windows[1].tabs[1].folder = "f-docs";
+  TabFacts live = Held(kLive, "s-work");
+  live.pinned = live.live_row = true;
+  live.folder = "f-feed";
+  TabFacts grouped = Held(kGrouped, "s-work");
+  grouped.group = "g";
+  grouped.group_tabs = 3;
+  facts.windows[0].tabs.push_back(live);
+  facts.windows[0].tabs.push_back(grouped);
+  return facts;
+}
+
+Acted Organise(FakeActions& host, const std::string& verb, const Json& args, bool may_read = false, const BrowsingFacts& facts = Organizable()) {
+  return Act(host, verb, args, std::string(), may_read, facts);
+}
+
+// The ids of an ambiguous refusal's candidates, and their names.
+std::string Named(const Reply& reply) {
+  std::string out;
+  for (const Json& item : reply.error.candidates.items()) {
+    out += (out.empty() ? "" : ",") + item.Get("id")->as_string() + "=" + item.Get("name")->as_string();
+  }
+  return out;
+}
+
+void Organising() {
+  g_section = "organise: before any grant";
+  const std::vector<ProfileFacts> profiles = {{"Default", "Personal", true, true}};
+  const auto checked = [&profiles](const std::string& verb, const Json& args) {
+    std::string dir, capability;
+    const std::optional<Error> error = CheckRequest(ListOf(verb, args), profiles, &dir, &capability);
+    return error ? error->code : capability;
+  };
+  const Json address = Json("https://example.com/");
+  CheckEq(checked("tabs.move", Object({{"ids", List({kToday})}, {"space", "Work"}})), "organize", "tabs move");
+  CheckEq(checked("pins.add", Object({{"url", address}})), "pins.add", "pins add");
+  CheckEq(checked("pin", Object({{"tab", "active"}})), "organize", "pin");
+  CheckEq(checked("pins.move", Object({{"id", kPin}, {"space", "Work"}})), "organize", "pins move to a Space");
+  CheckEq(checked("pins.move", Object({{"id", kPin}, {"folder", ""}})), "organize", "pins move out of a folder");
+  CheckEq(checked("folders.new", Object({{"name", "Trips"}})), "pins.add", "folders new");
+  CheckEq(checked("folders.move", Object({{"folder", "Code"}, {"parent", ""}})), "organize", "folders move");
+  for (const char* bad : {"javascript:alert(1)", "file:///etc/hosts", "example.com", "chrome://settings"}) {
+    CheckEq(checked("pins.add", Object({{"url", bad}})), "bad_args", std::string("pins add does not take ") + bad);
+  }
+  Check(Has(BadAddress("pins add").message, "pins add takes"), "and says which verb");
+  CheckEq(checked("pins.add", Object({{"url", address}, {"favorite", true}, {"space", "Work"}})), "bad_args", "a Favorite has no Space to be given");
+  CheckEq(checked("pins.add", Object({{"url", address}, {"favorite", true}, {"folder", "Code"}})), "bad_args", "nor a folder");
+  CheckEq(checked("pins.add", Object({{"url", address}, {"favorite", false}, {"space", "Work"}})), "pins.add", "unless it is not one");
+  CheckEq(checked("pin", Json::MakeObject()), "bad_args", "pin names its tab");
+  CheckEq(checked("pins.move", Object({{"id", kPin}})), "bad_args", "pins move says where");
+
+  FakeActions host;
+  g_section = "organise: tabs move";
+  const auto move = [](std::initializer_list<Json> ids, const char* space, std::optional<const char*> folder = std::nullopt, bool pin = false) {
+    Json args = Object({{"ids", List(ids)}, {"space", space}});
+    if (folder) args.Set("folder", *folder);
+    if (pin) args.Set("pin", true);
+    return args;
+  };
+  Acted acted = Organise(host, "tabs.move", move({kToday}, "Home"));
+  CheckEq(host.Calls(), "move 3 aaaa s-home [] as-is", "a Today tab stays one in another Space");
+  CheckEq(acted.line, std::string(R"({"v":1,"id":"1","ok":true,"data":{"profile":"Default","space":"s-home","tabs":[{"id":")") + kToday +
+                          R"(","result":"moved","window":"3"}]}})", "the reply");
+  CheckEq(Joined(acted.log.ids), kToday, "the log gets the tab");
+  acted = Organise(host, "tabs.move", move({kToday}, "Work"));
+  CheckEq(Keys(acted.reply, "tabs", "result") + " " + host.Calls(), "unchanged ", "a Today tab already in that Space");
+  acted = Organise(host, "tabs.move", move({kToday}, "Work", std::nullopt, true));
+  CheckEq(host.Calls(), "move 3 aaaa s-work [] pin", "--pin");
+  CheckEq(Keys(acted.reply, "tabs", "result"), "pinned", "a Today tab that becomes a pin");
+  Organise(host, "tabs.move", move({kToday}, "Work", "Code/Reviews"));
+  CheckEq(host.Calls(), "move 3 aaaa s-work [f-reviews] pin", "a folder holds pins");
+  Organise(host, "tabs.move", move({kToday}, "Work", "code/REVIEWS"));
+  CheckEq(host.Calls(), "move 3 aaaa s-work [f-reviews] pin", "a path without case");
+  Organise(host, "tabs.move", move({kToday}, "Work", "f-old"));
+  CheckEq(host.Calls(), "move 3 aaaa s-work [f-old] pin", "by id");
+  Organise(host, "tabs.move", move({kToday}, "Work", ""));
+  CheckEq(host.Calls(), "move 3 aaaa s-work [] pin", "an empty folder is the top of the Space, as a pin");
+  Organise(host, "tabs.move", move({kToday}, "Home", "Code"));
+  CheckEq(host.Calls(), "move 3 aaaa s-home [f-home] pin", "the folder of the Space asked for");
+  for (const char* gone : {"Reviews", "Garden", "f-home-only", "Nope"}) {
+    acted = Organise(host, "tabs.move", move({kToday}, "Work", gone));
+    Check(acted.reply.error.code == "not_found" && host.Calls().empty(), std::string("no such folder in Work: ") + gone + " " + acted.line);
+  }
+  acted = Organise(host, "tabs.move", move({kToday}, "s-home2", "Twin"));
+  Check(acted.reply.error.code == "ambiguous" && host.Calls().empty(), "two folders of one path: " + acted.line);
+  CheckEq(Named(acted.reply), "f-twin-1=Twin,f-twin-2=Twin", "with the candidates");
+  acted = Organise(host, "tabs.move", move({kToday}, "HOME"));
+  Check(acted.reply.error.code == "ambiguous" && host.Calls().empty(), "two Spaces of one name: " + acted.line);
+  acted = Organise(host, "tabs.move", move({kToday}, "Trips"));
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "no such Space: " + acted.line);
+
+  acted = Organise(host, "tabs.move", move({kPin}, "Work", "Docs"));
+  CheckEq(Keys(acted.reply, "tabs", "result") + " " + host.Calls(), "unchanged ", "a pin already in that place");
+  acted = Organise(host, "tabs.move", move({kPin}, "Work"));
+  CheckEq(host.Calls(), "move 3 bbbb s-work [] as-is", "without a folder a pin goes to the top, once, in the window used last");
+  CheckEq(Keys(acted.reply, "tabs", "result"), "moved", "moved");
+  Organise(host, "tabs.move", move({kPin}, "Home"));
+  CheckEq(host.Calls(), "move 3 bbbb s-home [] as-is", "a pin stays a pin in another Space");
+  // What the browser is asked does not depend on the order of the ids: one call a window, the window used last first, its tabs as its strip holds them.
+  acted = Organise(host, "tabs.move", move({kToday, kSecond, kPin}, "Home", std::nullopt, true));
+  CheckEq(host.Calls(), "move 3 bbbb,aaaa s-home [] pin; move 7 eeee s-home [] pin", "one call a window");
+  CheckEq(Keys(acted.reply, "tabs", "result"), "pinned,pinned,moved", "each by what it was, in the order asked");
+  CheckEq(Keys(acted.reply, "tabs", "id"), std::string(kToday) + "," + kSecond + "," + kPin, "and the reply is in that order");
+  acted = Organise(host, "tabs.move", move({kPin, kSecond, kToday}, "Home", std::nullopt, true));
+  CheckEq(host.Calls(), "move 3 bbbb,aaaa s-home [] pin; move 7 eeee s-home [] pin", "and the same in another order");
+  CheckEq(Keys(acted.reply, "tabs", "result"), "moved,pinned,pinned", "answered in the order asked");
+  Organise(host, "tabs.move", move({kSecond, kTwin}, "Home", std::nullopt, true));
+  CheckEq(host.Calls(), "move 3 aaaa s-home [] pin; move 7 eeee s-home [] pin", "the window used last is asked first, wherever its tab sits in the strip");
+  for (const bool pin_first : {true, false}) {
+    Organise(host, "tabs.move", pin_first ? move({kPin, kToday}, "Home") : move({kToday, kPin}, "Home"));
+    CheckEq(host.Calls(), "move 3 bbbb,aaaa s-home [] as-is", "a pin and a Today tab move together, whichever is named first");
+  }
+  acted = Organise(host, "tabs.move", move({kSecond, kToday}, "Home"));
+  CheckEq(Keys(acted.reply, "tabs", "result") + " " + host.Calls(), "unchanged,moved move 3 aaaa s-home [] as-is", "one is there already");
+  host.stays = {kToday};
+  acted = Organise(host, "tabs.move", move({kToday, kTwin}, "Home"));
+  CheckEq(Keys(acted.reply, "tabs", "result"), "refused,moved", "what the browser did not move is said");
+  host.stays.clear();
+  host.Calls();
+
+  for (const auto& [id, what] : std::initializer_list<std::pair<const char*, const char*>>{
+           {kFavorite, "a Favorite"}, {kPane, "a split view"}, {kGrouped, "a tab group"}, {kLive, "a Live Folder"}}) {
+    acted = Organise(host, "tabs.move", move({kToday, id}, "Home"));
+    Check(acted.reply.error.code == "bad_args" && Has(acted.reply.error.message, id) && Has(acted.reply.error.message, what) && host.Calls().empty(),
+          std::string("not moved, and nothing else is either: ") + what + " " + acted.line);
+  }
+  for (const char* unknown : {"99999999", kPrivate, kElsewhere}) {
+    acted = Organise(host, "tabs.move", move({kToday, unknown}, "Home"));
+    Check(acted.reply.error.code == "not_found" && host.Calls().empty(), std::string("no such tab, so nothing is done: ") + unknown + " " + acted.line);
+  }
+  acted = Organise(host, "tabs.move", move({kToday}, "Home"), false, BrowsingFacts());
+  Check(acted.reply.error.code == "no_window" && host.Calls().empty(), "no window: " + acted.line);
+
+  g_section = "organise: pin";
+  const auto pin = [](const char* tab, std::optional<const char*> folder = std::nullopt) {
+    Json args = Object({{"tab", tab}});
+    if (folder) args.Set("folder", *folder);
+    return args;
+  };
+  acted = Organise(host, "pin", pin(kToday));
+  CheckEq(host.Calls(), "move 3 aaaa s-work [] pin", "a Today tab is pinned in its Space");
+  CheckEq(acted.line, std::string(R"({"v":1,"id":"1","ok":true,"data":{"profile":"Default","space":"s-work","tabs":[{"id":")") + kToday +
+                          R"(","result":"pinned","window":"3"}]}})", "the reply");
+  Organise(host, "pin", pin("active", "Code"));
+  CheckEq(host.Calls(), "move 3 aaaa s-work [f-code] pin", "into a folder of its Space");
+  Organise(host, "pin", pin(kSecond, "Code"));
+  CheckEq(host.Calls(), "move 7 eeee s-home [f-home] pin", "of the tab's own Space, whatever the front window shows");
+  acted = Organise(host, "pin", pin(kSecond, "Docs"));
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "no folder of another Space: " + acted.line);
+  for (const std::optional<const char*> folder : {std::optional<const char*>(), std::optional<const char*>("Docs"), std::optional<const char*>("")}) {
+    acted = Organise(host, "pin", pin(kPin, folder));
+    CheckEq(Keys(acted.reply, "tabs", "result") + " " + host.Calls(), "unchanged ", "a pin already, and nothing unpins it: " + acted.line);
+  }
+  acted = Organise(host, "pin", pin(kPin, "Code"));
+  Check(acted.reply.error.code == "bad_args" && Has(acted.reply.error.message, "pins move") && host.Calls().empty(), "another folder is a move: " + acted.line);
+  acted = Organise(host, "pin", pin(kFavorite));
+  CheckEq(Keys(acted.reply, "tabs", "result") + " " + host.Calls(), "unchanged ", "a Favorite is pinned: " + acted.line);
+  acted = Organise(host, "pin", pin(kFavorite, "Code"));
+  Check(acted.reply.error.code == "bad_args" && host.Calls().empty(), "and is in no folder: " + acted.line);
+  for (const char* id : {kPane, kGrouped}) {
+    acted = Organise(host, "pin", pin(id));
+    Check(acted.reply.error.code == "bad_args" && host.Calls().empty(), std::string("not pinned: ") + id + " " + acted.line);
+  }
+  acted = Organise(host, "pin", pin(kPrivate));
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "never a private window's tab");
+
+  g_section = "organise: pins move";
+  const auto repin = [](const char* id, std::optional<const char*> space, std::optional<const char*> folder) {
+    Json args = Object({{"id", id}});
+    if (space) args.Set("space", *space);
+    if (folder) args.Set("folder", *folder);
+    return args;
+  };
+  acted = Organise(host, "pins.move", repin(kPin, std::nullopt, "Code"));
+  CheckEq(host.Calls(), "move 3 bbbb s-work [f-code] pin", "into a folder of its Space");
+  CheckEq(Keys(acted.reply, "pins", "result"), "moved", "the reply names pins");
+  Organise(host, "pins.move", repin(kPin, "Home", std::nullopt));
+  CheckEq(host.Calls(), "move 3 bbbb s-home [] pin", "to another Space");
+  Organise(host, "pins.move", repin(kPin, "Home", "Code"));
+  CheckEq(host.Calls(), "move 3 bbbb s-home [f-home] pin", "into a folder of that Space");
+  Organise(host, "pins.move", repin(kPin, std::nullopt, ""));
+  CheckEq(host.Calls(), "move 3 bbbb s-work [] pin", "out of its folder");
+  Organise(host, "pins.move", repin(kPin, "Work", std::nullopt));
+  CheckEq(host.Calls(), "move 3 bbbb s-work [] pin", "the top of its own Space");
+  acted = Organise(host, "pins.move", repin(kPin, std::nullopt, "Garden"));
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "a folder elsewhere needs --space: " + acted.line);
+  for (const char* id : {kToday, kFavorite, kLive}) {
+    acted = Organise(host, "pins.move", repin(id, "Home", std::nullopt));
+    Check(acted.reply.error.code == "bad_args" && host.Calls().empty(), std::string("not a pin to move: ") + id + " " + acted.line);
+  }
+  acted = Organise(host, "pins.move", repin(kElsewhere, "Home", std::nullopt));
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "never another Profile's");
+
+  g_section = "organise: a pin no window holds";
+  const char* const kUnopened = "12345678-0000-4000-8000-00000000000a";
+  BrowsingFacts kept = Organizable();
+  kept.pins = {{kPin, "s-work", "f-docs", "", "", "", "", false, false}, {kUnopened, "s-home", "f-home", "", "", "", "", false, false}};
+  for (const char* named : {kUnopened, "12345678"}) {
+    acted = Organise(host, "pins.move", repin(named, "Work", "Code"), false, kept);
+    Check(acted.reply.ok && host.Calls().empty() && Keys(acted.reply, "pins", "result") == "refused" && Has(acted.line, "not open in any window"),
+          "it is answered for, not moved: " + acted.line);
+    CheckEq(Joined(acted.log.ids), kUnopened, "and logged");
+  }
+  acted = Organise(host, "pins.move", repin(kUnopened, "Home", "Code"), false, kept);
+  CheckEq(Keys(acted.reply, "pins", "result") + " " + host.Calls(), "unchanged ", "where it is already");
+  acted = Organise(host, "pins.move", repin(kUnopened, "Trips", std::nullopt), false, kept);
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "what is asked is still checked: " + acted.line);
+  Organise(host, "pins.move", repin(kPin, "Home", std::nullopt), false, kept);
+  CheckEq(host.Calls(), "move 3 bbbb s-home [] pin", "a pin a window holds is taken from the window");
+
+  g_section = "organise: the longest address";
+  CheckEq(std::to_string(kMaxPinAddressBytes), "64489", "what the session writer keeps of a saved address");
+  const Error longer = LongPinAddress();
+  Check(longer.code == "bad_args" && Has(longer.message, "pins add takes") && Has(longer.message, "64489"), longer.message);
+
+  g_section = "organise: pins add";
+  const auto add = [](std::initializer_list<std::pair<const char*, Json>> members) {
+    Json args = Object({{"url", "https://example.com/a"}});
+    for (const auto& member : members) args.Set(member.first, member.second);
+    return args;
+  };
+  acted = Organise(host, "pins.add", add({}));
+  CheckEq(host.Calls(), "add Default [s-work] [] [] https://example.com/a", "in the Space the front window shows");
+  CheckEq(acted.line, R"({"v":1,"id":"1","ok":true,"data":{"id":"abcd0000-pin","profile":"Default","space":"s-work","favorite":false,"redacted":["url"]}})",
+          "without tabs.read the reply holds no address");
+  CheckEq(Joined(acted.log.ids), "abcd0000-pin", "the log gets the new pin");
+  acted = Organise(host, "pins.add", add({}), true);
+  Check(Has(acted.line, R"("url":"https://example.com/a")") && !Has(acted.line, "redacted"), "with it, it does: " + acted.line);
+  host.Calls();
+  acted = Organise(host, "pins.add", add({{"space", "Home"}, {"folder", "Code"}, {"name", "Mine"}}));
+  CheckEq(host.Calls(), "add Default [s-home] [f-home] [Mine] https://example.com/a", "Space, folder and name");
+  Check(Has(acted.line, R"("folder":"f-home")"), "the reply names the folder's id: " + acted.line);
+  Organise(host, "pins.add", add({{"folder", "Garden"}}));
+  CheckEq(host.Calls(), "add Default [s-home] [f-home-only] [] https://example.com/a", "with no --space the folder says the Space");
+  acted = Organise(host, "pins.add", add({{"folder", "Code"}}));
+  Check(acted.reply.error.code == "ambiguous" && host.Calls().empty(), "a path two Spaces have: " + acted.line);
+  CheckEq(Named(acted.reply), "f-code=Code,f-home=Code", "both, with their ids");
+  acted = Organise(host, "pins.add", add({{"favorite", true}}));
+  CheckEq(host.Calls(), "add Default [s-work] [] [] https://example.com/a favorite", "a Favorite");
+  Check(!Has(acted.line, "\"space\"") && Has(acted.line, R"("favorite":true)"), "which is in every Space: " + acted.line);
+  for (const auto& [result, code] : std::initializer_list<std::pair<PinResult, const char*>>{
+           {PinResult::kNoWindow, "no_window"}, {PinResult::kBadName, "invalid_name"}, {PinResult::kNotWritable, "internal"}}) {
+    host.adds = result;
+    acted = Organise(host, "pins.add", add({}));
+    Check(acted.reply.error.code == code && acted.log.ids.empty(), std::string("no pin: ") + code + " " + acted.line);
+  }
+  host.adds = PinResult::kMade;
+  host.Calls();
+  acted = Organise(host, "pins.add", add({}), false, BrowsingFacts());
+  Check(acted.reply.error.code == "no_window" && host.Calls().empty(), "no window to hold it: " + acted.line);
+
+  g_section = "organise: folders new";
+  const auto folder = [](std::initializer_list<std::pair<const char*, Json>> members) {
+    Json args = Object({{"name", "Reading"}});
+    for (const auto& member : members) args.Set(member.first, member.second);
+    return args;
+  };
+  acted = Organise(host, "folders.new", folder({}));
+  CheckEq(host.Calls(), "folder Default s-work [] Reading", "at the top of the Space the front window shows");
+  CheckEq(acted.line, R"({"v":1,"id":"1","ok":true,"data":{"id":"abcd0000-folder","profile":"Default","space":"s-work"}})", "the reply, with the new id");
+  CheckEq(Joined(acted.log.ids), "abcd0000-folder", "the log gets it");
+  acted = Organise(host, "folders.new", folder({{"parent", "Code/Reviews"}}));
+  CheckEq(host.Calls(), "folder Default s-work [f-reviews] Reading", "inside another");
+  CheckEq(Joined(acted.log.ids), "abcd0000-folder,f-reviews", "both are logged");
+  Organise(host, "folders.new", folder({{"parent", "Garden"}}));
+  CheckEq(host.Calls(), "folder Default s-home [f-home-only] Reading", "the parent says the Space");
+  Organise(host, "folders.new", folder({{"space", "Home"}, {"parent", "Code"}}));
+  CheckEq(host.Calls(), "folder Default s-home [f-home] Reading", "within --space");
+  Organise(host, "folders.new", folder({{"parent", ""}}));
+  CheckEq(host.Calls(), "folder Default s-work [] Reading", "an empty parent is the top");
+  acted = Organise(host, "folders.new", folder({{"parent", "Code"}}));
+  Check(acted.reply.error.code == "ambiguous" && host.Calls().empty(), "two parents of one path: " + acted.line);
+  acted = Organise(host, "folders.new", folder({{"space", "Home"}, {"parent", "Docs"}}));
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "a parent of another Space than asked: " + acted.line);
+  BrowsingFacts closed = Organizable();
+  closed.windows.clear();
+  Organise(host, "folders.new", folder({{"space", "Home"}}), false, closed);
+  CheckEq(host.Calls(), "folder Default s-home [] Reading", "a folder needs no window");
+  acted = Organise(host, "folders.new", folder({}), false, closed);
+  Check(acted.reply.error.code == "no_window" && Has(acted.reply.error.message, "--space") && host.Calls().empty(), "but a Space: " + acted.line);
+  for (const auto& [result, code] : std::initializer_list<std::pair<FolderResult, const char*>>{
+           {FolderResult::kBadName, "invalid_name"}, {FolderResult::kLimit, "limit_reached"}, {FolderResult::kNotWritable, "internal"}}) {
+    host.folder_made = result;
+    acted = Organise(host, "folders.new", folder({}));
+    Check(acted.reply.error.code == code && acted.log.ids.empty(), std::string("no folder: ") + code + " " + acted.line);
+  }
+  host.folder_made = FolderResult::kMade;
+  host.Calls();
+
+  g_section = "organise: folders move";
+  const auto into = [](const char* moving, const char* parent) { return Object({{"folder", moving}, {"parent", parent}}); };
+  acted = Organise(host, "folders.move", into("Code", "Docs"));
+  Check(acted.reply.error.code == "ambiguous" && host.Calls().empty(),
+        "the folder moved is looked for in every Space, so a path two have is ambiguous: " + acted.line);
+  acted = Organise(host, "folders.move", into("Docs", "f-code"));
+  CheckEq(host.Calls(), "into Default f-docs [f-code]", "into another");
+  CheckEq(acted.line, R"({"v":1,"id":"1","ok":true,"data":{"id":"f-docs","result":"moved","profile":"Default","space":"s-work","parent":"f-code"}})", "the reply");
+  CheckEq(Joined(acted.log.ids), "f-docs,f-code", "both are logged");
+  Organise(host, "folders.move", into("Code/Reviews", ""));
+  CheckEq(host.Calls(), "into Default f-reviews []", "to the top of its Space");
+  Organise(host, "folders.move", into("Docs", "code/reviews"));
+  CheckEq(host.Calls(), "into Default f-docs [f-reviews]", "the parent by path, in the folder's Space");
+  acted = Organise(host, "folders.move", into("Docs", ""));
+  Check(Has(acted.line, R"("result":"unchanged")") && host.Calls().empty(), "at the top already: " + acted.line);
+  acted = Organise(host, "folders.move", into("Code/Reviews", "f-code"));
+  Check(Has(acted.line, R"("result":"unchanged")") && host.Calls().empty(), "there already: " + acted.line);
+  for (const auto& [moving, parent] : std::initializer_list<std::pair<const char*, const char*>>{
+           {"f-code", "f-code"}, {"f-code", "f-reviews"}, {"f-code", "Code/Reviews/Old"}, {"f-reviews", "f-old"}}) {
+    acted = Organise(host, "folders.move", into(moving, parent));
+    Check(acted.reply.error.code == "bad_args" && Has(acted.reply.error.message, "inside itself") && host.Calls().empty(),
+          std::string("a ring: ") + moving + " into " + parent + " " + acted.line);
+  }
+  for (const char* elsewhere : {"f-home", "Garden", "Twin"}) {
+    acted = Organise(host, "folders.move", into("Docs", elsewhere));
+    Check(acted.reply.error.code == "bad_args" && Has(acted.reply.error.message, "another Space") && host.Calls().empty(),
+          std::string("not into another Space: ") + elsewhere + " " + acted.line);
+  }
+  acted = Organise(host, "folders.move", into("Docs", "Nope"));
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "no such parent: " + acted.line);
+  acted = Organise(host, "folders.move", into("Nope", ""));
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "no such folder: " + acted.line);
+  host.folder_moves = false;
+  acted = Organise(host, "folders.move", into("Docs", "f-code"));
+  CheckEq(acted.reply.error.code, "internal", "the browser would not");
+  host.folder_moves = true;
+  host.Calls();
+
+  g_section = "organise: depth";
+  {
+    // A chain of folders, d0 at the top to d32 at the limit, and e0 with e1 inside it.
+    BrowsingFacts deep = Organizable();
+    deep.folders.clear();
+    for (int i = 0; i <= kMaxFolderDepth; ++i) {
+      deep.folders.push_back({"d" + std::to_string(i), "d", "s-work", i ? "d" + std::to_string(i - 1) : std::string(), false});
+    }
+    deep.folders.push_back({"e0", "e", "s-work", "", false});
+    deep.folders.push_back({"e1", "e", "s-work", "e0", false});
+    deep.folders.push_back({"after", "after", "s-work", "", false});
+    acted = Organise(host, "folders.new", folder({{"parent", "d32"}}), false, deep);
+    Check(acted.reply.error.code == "limit_reached" && host.Calls().empty(), "nothing is made under the deepest: " + acted.line);
+    Organise(host, "folders.new", folder({{"parent", "d31"}}), false, deep);
+    CheckEq(host.Calls(), "folder Default s-work [d31] Reading", "the last level");
+    acted = Organise(host, "folders.move", into("e0", "d31"), false, deep);
+    Check(acted.reply.error.code == "limit_reached" && host.Calls().empty(), "a folder takes what it holds with it: " + acted.line);
+    Organise(host, "folders.move", into("e0", "d30"), false, deep);
+    CheckEq(host.Calls(), "into Default e0 [d30]", "which fits one level up");
+    Organise(host, "folders.move", into("e1", "d31"), false, deep);
+    CheckEq(host.Calls(), "into Default e1 [d31]", "a folder that holds none");
+  }
+
+  g_section = "organise: a Live Folder's name";
+  acted = Organise(host, "tabs.move", move({kToday}, "Work", "Secret feed"));
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty() && !Has(acted.line, "Secret"), "not found by its feed's title: " + acted.line);
+  Organise(host, "tabs.move", move({kToday}, "Work", "Secret feed"), true);
+  CheckEq(host.Calls(), "move 3 aaaa s-work [f-feed] pin", "unless the caller may read it");
+  Organise(host, "tabs.move", move({kToday}, "Work", "Live Folder"));
+  CheckEq(host.Calls(), "move 3 aaaa s-work [f-feed] pin", "it is named Live Folder, and takes a pin as the sidebar lets it");
+  Organise(host, "folders.move", into("f-docs", "Live Folder"));
+  CheckEq(host.Calls(), "into Default f-docs [f-feed]", "and a folder");
+  {
+    BrowsingFacts two = Organizable();
+    two.folders.push_back({"f-feed-2", "Other secret", "s-work", "", true});
+    acted = Organise(host, "pins.add", add({{"folder", "Live Folder"}}), false, two);
+    Check(acted.reply.error.code == "ambiguous" && !Has(acted.line, "Secret") && !Has(acted.line, "secret"), "candidates say no feed title: " + acted.line);
+    CheckEq(Named(acted.reply), "f-feed=Live Folder,f-feed-2=Live Folder", "both as Live Folder");
+    host.Calls();
+  }
+
+  g_section = "organise: the log";
+  LogContext context;
+  context.ids = {};
+  for (const auto& [verb, args] : std::initializer_list<std::pair<const char*, Json>>{
+           {"pin", Object({{"tab", kToday}})}, {"pins.move", Object({{"id", kToday}, {"space", "Work"}})}, {"folders.move", Object({{"folder", kToday}, {"parent", ""}})}}) {
+    Check(Has(LogLine(context, ListOf(verb, args)), std::string("\"ids\":[\"") + kToday + "\"]"), std::string(verb) + " refused before it ran says what it named");
+  }
+  Check(!Has(LogLine(context, ListOf("folders.move", Object({{"folder", "Secret feed"}, {"parent", ""}}))), "Secret"), "and no other words of the caller's");
+  Check(!Has(LogLine(context, ListOf("commands.run", Object({{"id", "deadbeef"}}))), "\"ids\""), "a command's id is no tab's");
 }
 
 int main(int argc, char** argv) {
@@ -3393,6 +3818,7 @@ int main(int argc, char** argv) {
   Dispatch();
   Listing();
   Actions();
+  Organising();
   Answers();
   ServerFiles();
   StaleFiles();

@@ -310,7 +310,8 @@ test('the policy header is built into the smoke and has provenance', () => {
 test('a move never closes the window it leaves, and New Profile… moves the Space or says it did not', () => {
   const folders = read('folder_views.cc');
   // A programmatic close of a window's last pages closes the window (WindowNeedsBlankTab); a person's close keeps it with a blank tab.
-  assert.match(folders, /EnsureSpaceSurvivor\(browser, left, also_in_space \? TabCloseKind::kUser : TabCloseKind::kProgrammatic\)/);
+  assert.match(folders, /std::vector<tabs::TabInterface\*> gone = left;\s*if \(!also_in_space\)/);
+  assert.match(folders, /EnsureSpaceSurvivor\(browser, gone, also_in_space \? TabCloseKind::kUser : TabCloseKind::kProgrammatic\)/);
   assert.match(read('space_menu.cc'), /KeepSpaceTabInFront\(browser, leaving, \/\*also_in_space=\*\/true\)/);
   const menu = read('space_menu.cc');
   assert.match(menu, /MoveIntoNewProfile\(window, id, profile->GetPath\(\), \/\*retried=\*\/false\)/);

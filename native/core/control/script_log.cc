@@ -73,6 +73,9 @@ std::string LogLine(const LogContext& context, const Request& request) {
       if (id.is_string() && IsIdShaped(id.as_string())) ids.push_back(id.as_string());
     }
   }
+  // A move of one thing that was refused before anything was found still says which.
+  const char* const one = verb == "pin" ? "tab" : verb == "pins.move" ? "id" : verb == "folders.move" ? "folder" : nullptr;
+  if (const std::string* asked = ids.empty() && one ? StringArg(request, one) : nullptr; asked && IsIdShaped(*asked)) ids.push_back(*asked);
   if (!ids.empty()) {
     Json list = Json::MakeArray();
     for (size_t i = 0; i < std::min(ids.size(), kMaxLoggedIds); ++i) list.Push(ids[i]);

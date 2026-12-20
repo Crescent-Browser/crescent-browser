@@ -1,10 +1,12 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The commands that talk about the running browser: `status`, `instances`, `commands run`, the lists (`tabs list`, `spaces list`, `pins list`, `folders list`),
-// `log` and the actions (`tabs open`, `close`, `archive` and `mute`, `spaces new` and `switch`). With --json each prints one line in agent-browser's shape,
+// `log` and the actions (`tabs open`, `close`, `archive`, `mute` and `move`, `spaces new` and `switch`, `pins add` and `move`, `pin`, `folders new` and
+// `move`). With --json each prints one line in agent-browser's shape,
 // {"success":true,"data":…} or {"success":false,"error":"…","code":"…"}; the commands of step 1 keep their own shape (cli/README.md).
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <initializer_list>
 #include <ostream>
 #include <random>
 #include <string_view>
@@ -353,19 +355,11 @@ std::string Said(const CallResult& call, const char* key) {
   return value.empty() ? std::string("?") : fs::ShownName(value);
 }
 
-// `tabs close`, `tabs archive` and `tabs mute`: what became of each tab. 1 when any was refused.
-int RunOnTabs(const char* route, const char* verb, const Invocation& invocation, Context& context) {
-  control::Request request;
-  request.verb = verb;
-  request.args = Json::MakeObject();
-  Json ids = Json::MakeArray();
-  for (const std::string& id : invocation.positionals) ids.Push(id);
-  request.args.Set("ids", std::move(ids));
-  if (invocation.Flag("off")) request.args.Set("off", true);
-
+// A verb that says what became of each tab, under `key`. 1 when any was refused.
+int RunPerTab(const char* route, control::Request& request, const char* key, const Invocation& invocation, Context& context) {
   CallResult call;
   if (const std::optional<int> failed = Act(route, request, invocation, context, call)) return *failed;
-  const Json* tabs = call.data.is_object() ? call.data.Get("tabs") : nullptr;
+  const Json* tabs = call.data.is_object() ? call.data.Get(key) : nullptr;
   if (!tabs || !tabs->is_array()) {
     return Fail(route, control::MakeError(ErrorCode::kInternal, "The browser's reply does not say what was done."), nullptr, invocation, context);
   }
@@ -378,6 +372,29 @@ int RunOnTabs(const char* route, const char* verb, const Invocation& invocation,
     PrintTable(rows, context);
   }
   return refused ? kExitProblem : kExitOk;
+}
+
+// The words typed after the options of a request, when they were given.
+void TakeOptions(std::initializer_list<const char*> keys, const Invocation& invocation, control::Request& request) {
+  for (const char* key : keys) {
+    if (const std::optional<std::string> value = invocation.Option(key)) request.args.Set(key, *value);
+  }
+}
+
+Json TabIds(const Invocation& invocation) {
+  Json ids = Json::MakeArray();
+  for (const std::string& id : invocation.positionals) ids.Push(id);
+  return ids;
+}
+
+// `tabs close`, `tabs archive` and `tabs mute`.
+int RunOnTabs(const char* route, const char* verb, const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = verb;
+  request.args = Json::MakeObject();
+  request.args.Set("ids", TabIds(invocation));
+  if (invocation.Flag("off")) request.args.Set("off", true);
+  return RunPerTab(route, request, "tabs", invocation, context);
 }
 
 }  // namespace
@@ -441,6 +458,84 @@ int RunSpacesSwitch(const Invocation& invocation, Context& context) {
   if (const std::optional<int> failed = Act("spaces switch", request, invocation, context, call)) return *failed;
   if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
   context.out << "Window " << Said(call, "window") << " shows the Space " << Said(call, "name") << " (" << Said(call, "id") << ").\n";
+  return kExitOk;
+}
+
+int RunTabsMove(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "tabs.move";
+  request.args = Json::MakeObject();
+  request.args.Set("ids", TabIds(invocation));
+  TakeOptions({"space", "folder"}, invocation, request);
+  if (invocation.Flag("pin")) request.args.Set("pin", true);
+  return RunPerTab("tabs move", request, "tabs", invocation, context);
+}
+
+int RunPinsMove(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "pins.move";
+  request.args = Json::MakeObject();
+  request.args.Set("id", invocation.positionals.front());
+  TakeOptions({"space", "folder"}, invocation, request);
+  return RunPerTab("pins move", request, "pins", invocation, context);
+}
+
+int RunPin(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "pin";
+  request.args = Json::MakeObject();
+  request.args.Set("tab", invocation.positionals.front());
+  TakeOptions({"folder"}, invocation, request);
+  return RunPerTab("pin", request, "tabs", invocation, context);
+}
+
+int RunPinsAdd(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "pins.add";
+  request.args = Json::MakeObject();
+  request.args.Set("url", invocation.positionals.front());
+  TakeOptions({"space", "folder", "name"}, invocation, request);
+  if (invocation.Flag("favorite")) request.args.Set("favorite", true);
+
+  CallResult call;
+  if (const std::optional<int> failed = Act("pins add", request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  context.out << "Added the " << (Set(call.data, "favorite") ? "Favorite " : "pin ") << Said(call, "id") << " (Profile " << Said(call, "profile") << ").\n";
+  if (const std::string url = Member(call.data, "url"); !url.empty()) {
+    context.out << "  " << fs::ShownName(url) << "\n";
+  } else {
+    context.err << "The address is left out: showing it needs the grant to read addresses (crescent pins list --urls asks for it).\n";
+  }
+  return kExitOk;
+}
+
+int RunFoldersNew(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "folders.new";
+  request.args = Json::MakeObject();
+  request.args.Set("name", invocation.positionals.front());
+  TakeOptions({"space", "parent"}, invocation, request);
+
+  CallResult call;
+  if (const std::optional<int> failed = Act("folders new", request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  context.out << "Made the folder " << Said(call, "id") << " (Profile " << Said(call, "profile") << ").\n";
+  return kExitOk;
+}
+
+int RunFoldersMove(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "folders.move";
+  request.args = Json::MakeObject();
+  request.args.Set("folder", invocation.positionals.front());
+  TakeOptions({"parent"}, invocation, request);
+
+  CallResult call;
+  if (const std::optional<int> failed = Act("folders move", request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  const bool unchanged = Member(call.data, "result") == "unchanged";
+  context.out << (unchanged ? "The folder " : "Moved the folder ") << Said(call, "id") << (unchanged ? " is there already" : "") << " (Profile "
+              << Said(call, "profile") << ").\n";
   return kExitOk;
 }
 

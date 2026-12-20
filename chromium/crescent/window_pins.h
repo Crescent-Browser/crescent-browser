@@ -27,6 +27,8 @@ class TabInterface;
 
 namespace crescent {
 
+struct SpaceTabSpec;  // crescent/space_menu.h
+
 // The person asked for a new window of this Profile (⌘N, File › New Window,
 // ⌃⌘N): the next window of the Profile that opens within 10 seconds and can
 // take pins gets them, one window per request. A window made by dragging a tab
@@ -109,6 +111,10 @@ void LetGoOfPinCopy(content::WebContents* contents, bool keep_page);
 // Does now what a pin change leaves for a moment later: the pass over the changes NotifyPinChanged reported (the other windows brought in step, the Profile's kept pins
 // updated) and the reading of the kept pins' order. For a caller that changed pins and reads RetainedProfilePins in the same task (phone sync's apply).
 void FlushPinSync();
+
+// A new unloaded pin of Space `space` that no window holds yet: every normal window of the Profile gets it by the path copies take, so that a window filled
+// with copies that the person has not touched stays that, and remembers what this copy was made as. A Favorite joins the end of the grid.
+void AddPinToWindows(Profile* profile, std::string_view space, const SpaceTabSpec& spec);
 
 // `tab` is an unloaded copy of a pin whose page is loaded in another normal
 // window of the Profile: its rows show its name alone, and its split view's row

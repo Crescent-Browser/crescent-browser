@@ -28,7 +28,9 @@ constexpr base::TimeDelta kReadGrantsWait = base::Seconds(5);
 
 // Whether the reply to this verb holds more for a caller with tabs.read.
 bool ShowsMoreWithGrant(const std::string& verb) {
-  return verb == "tabs.list" || verb == "pins.list" || verb == "folders.list" || verb == "log" || verb == "tabs.open";
+  // For pins.add and folders.new that is also a feed's name for a folder, which tells them what --folder and --parent find.
+  return verb == "tabs.list" || verb == "pins.list" || verb == "folders.list" || verb == "log" || verb == "tabs.open" || verb == "pins.add" ||
+         verb == "folders.new";
 }
 
 bool GrantedToAll(const std::string& capability) {
@@ -105,12 +107,22 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
   }
   // Chromium's own reading of the address, before a window is looked for: a port it cannot hold, or more text once written out than an address may have, is the
   // caller's mistake and not a window that is missing.
-  if (request.verb == "tabs.open") {
+  if (request.verb == "tabs.open" || request.verb == "pins.add") {
     const control::Json* url = request.args.Get("url");  // a string: CheckRequest saw to it
     const GURL address(url ? url->as_string() : std::string());
     if (!address.is_valid() || !address.SchemeIsHTTPOrHTTPS() || address.spec().size() > url::kMaxURLChars) {
-      answer.error = control::BadAddress();
+      answer.error = control::BadAddress(request.verb == "tabs.open" ? "tabs open" : "pins add");
       return Finish(std::move(pending), std::move(answer));
+    }
+    if (request.verb == "pins.add") {
+      // As a pin saves it: without a user name and password.
+      GURL::Replacements without_user;
+      without_user.ClearUsername();
+      without_user.ClearPassword();
+      if (address.ReplaceComponents(without_user).spec().size() > control::kMaxPinAddressBytes) {
+        answer.error = control::LongPinAddress();
+        return Finish(std::move(pending), std::move(answer));
+      }
     }
   }
   // The window before the grant: nobody is asked to allow what has nowhere to run.
