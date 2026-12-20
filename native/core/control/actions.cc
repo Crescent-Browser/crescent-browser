@@ -54,12 +54,15 @@ bool Holds(const std::vector<const WindowTabs*>& windows, const std::string& num
 // The tabs of `windows` by their identity without case, each with its copies, the most recently used window first. Built once for a request.
 std::map<std::string, NamedTab> ById(const std::vector<const WindowTabs*>& windows) {
   std::map<std::string, NamedTab> tabs;
-  for (const WindowTabs* window : windows) {
-    for (const TabFacts& tab : window->tabs) {
+  for (size_t window_at = 0; window_at < windows.size(); ++window_at) {
+    const WindowTabs* window = windows[window_at];
+    for (size_t tab_at = 0; tab_at < window->tabs.size(); ++tab_at) {
+      const TabFacts& tab = window->tabs[tab_at];
       if (tab.id.empty()) continue;
       NamedTab& named = tabs[FoldAscii(tab.id)];
       if (named.id.empty()) named.id = tab.id;
-      named.copies.push_back({window->id, tab.pinned, tab.favorite, !tab.split.empty(), tab.group, tab.group_tabs, tab.space, tab.folder, tab.live_row});
+      named.copies.push_back(
+          {window->id, tab.pinned, tab.favorite, !tab.split.empty(), tab.group, tab.group_tabs, tab.space, tab.folder, tab.live_row, window_at, tab_at});
     }
   }
   return tabs;
@@ -250,27 +253,23 @@ bool IsThere(const TabCopy& copy, const Place& place) {
   return !place.pin && copy.space == place.space;
 }
 
-// What moving these came to, one item a tab. Each tab is asked of one window, the one used last that holds it: a pin's copies in the others follow as after the
-// person's own move. A pin goes into `place.folder`; a Today tab too with `place.pin`, else it stays in Today.
+// What moving these came to, one item a tab, in the order asked. Each tab is asked of one window, the one used last that holds it: a pin's copies in the others
+// follow as after the person's own move. A pin goes into `place.folder`; a Today tab too with `place.pin`, else it stays in Today.
 Json Moved(const std::vector<NamedTab>& tabs, const Place& place, ActionHost& host) {
-  // One call for each window and each of pin and Today, in the order first met.
-  struct Batch {
-    std::string window;
-    bool pin = false;
-    std::vector<std::string> ids;
-  };
-  std::vector<Batch> batches;
+  // One call for each window, the one used last first, with its tabs in the order its strip holds them: what the window then shows is Move To's rule for that
+  // selection, and neither depends on the order of the ids. A tab that no window holds is not asked for.
+  std::vector<const NamedTab*> moving;
   for (const NamedTab& tab : tabs) {
     const TabCopy& copy = tab.copies.front();
-    if (IsThere(copy, place)) continue;
-    const bool pin = place.pin || copy.pinned;
-    auto batch = std::ranges::find_if(batches, [&](const Batch& one) { return one.window == copy.window && one.pin == pin; });
-    if (batch == batches.end()) batch = batches.insert(batches.end(), Batch{copy.window, pin, {}});
-    batch->ids.push_back(tab.id);
+    if (!copy.window.empty() && !IsThere(copy, place)) moving.push_back(&tab);
   }
+  std::ranges::sort(moving, {}, [](const NamedTab* tab) { return std::pair(tab->copies.front().window_at, tab->copies.front().tab_at); });
   std::set<std::string> done;
-  for (const Batch& batch : batches) {
-    for (std::string& id : host.MoveTabs(batch.window, batch.ids, place.space, batch.pin ? place.folder : std::string(), batch.pin)) done.insert(std::move(id));
+  for (size_t first = 0; first < moving.size();) {
+    const std::string& window = moving[first]->copies.front().window;
+    std::vector<std::string> ids;
+    for (; first < moving.size() && moving[first]->copies.front().window == window; ++first) ids.push_back(moving[first]->id);
+    for (std::string& id : host.MoveTabs(window, ids, place.space, place.folder, place.pin)) done.insert(std::move(id));
   }
   Json items = Json::MakeArray();
   for (const NamedTab& tab : tabs) {
@@ -280,6 +279,9 @@ Json Moved(const std::vector<NamedTab>& tabs, const Place& place, ActionHost& ho
     if (IsThere(copy, place)) {
       item.Set("result", "unchanged");
       item.Set("why", "It is there already.");
+    } else if (copy.window.empty()) {
+      item.Set("result", "refused");
+      item.Set("why", "It is not open in any window yet, so it was not moved. Show its Space in Crescent, then run this again.");
     } else if (done.contains(tab.id)) {
       item.Set("result", !copy.pinned && place.pin ? "pinned" : "moved");
       item.Set("window", copy.window);
@@ -335,7 +337,22 @@ Reply MoveTheTabs(const Request& request, const ListContext& context, const Brow
 Reply MoveAPin(const Request& request, const ListContext& context, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows, ActionHost& host,
                ActionLog* log) {
   if (windows.empty()) return Refusal(request.id, MakeError(ErrorCode::kNoWindow, "That Profile has no window, so no pin of it can be moved."));
-  const NamedTabs named = FindTabs({*StringArg(request, "id")}, windows);
+  // A pin that `pins list` has and no window holds (the Profile keeps it, or an import brought it and no window has made it yet) is found too, and is answered as
+  // one that is not open: there is no tab of it to move.
+  WindowTabs unopened;  // no window: its id is empty. Searched last, so a window's copy of a pin comes before this one.
+  for (const PinFacts& kept : facts.pins) {
+    TabFacts tab;
+    tab.id = kept.id;
+    tab.space = kept.space;
+    tab.folder = kept.folder;
+    tab.split = kept.split;
+    tab.pinned = true;
+    tab.favorite = kept.favorite;
+    unopened.tabs.push_back(std::move(tab));
+  }
+  std::vector<const WindowTabs*> searched = windows;
+  searched.push_back(&unopened);
+  const NamedTabs named = FindTabs({*StringArg(request, "id")}, searched);
   if (named.error) return Refusal(request.id, *named.error);
   const NamedTab& pin = named.tabs.front();
   log->ids.push_back(pin.id);
@@ -565,6 +582,11 @@ bool IsOpenableAddress(std::string_view url) {
   const std::string_view authority = rest.substr(0, rest.find_first_of("/?#\\"));
   const std::string_view host = authority.substr(authority.rfind('@') + 1);  // all of it when there is no '@'
   return !host.empty() && host.front() != ':';
+}
+
+Error LongPinAddress() {
+  return MakeError(ErrorCode::kBadArgs, "pins add takes an address of at most " + std::to_string(kMaxPinAddressBytes) +
+                                            " bytes written out: a longer one would be lost when Crescent restarts.");
 }
 
 // The address is the caller's own, and is not repeated: a reply holds one only with tabs.read.

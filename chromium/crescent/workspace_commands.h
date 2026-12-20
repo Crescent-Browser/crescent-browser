@@ -442,7 +442,12 @@ struct MoveTarget {
   // Snooze the tabs there (crescent/snooze_policy.h): until this time, 0 for none. They are
   // pinned, and a move to another Space does not open it.
   int64_t snooze_until_ms = 0;
+  // With `pin` false, pins among the tabs go too, as pins at the top level. The panel never asks this (it offers "Keep in Today" only when none is a pin);
+  // the control channel's `tabs move` does, for a selection of pins and Today tabs.
+  bool pins_too = false;
 };
+// Notes `folder` under Move To's "Recent", as a move into it does; nothing for the top level ("").
+void RememberMoveFolder(BrowserWindowInterface* browser, const std::string& folder);
 bool CanMoveTabsTo(const std::vector<tabs::TabInterface*>& tabs);
 bool MoveTabsTo(const std::vector<tabs::TabInterface*>& tabs, const MoveTarget& target);
 // Tabs follow the Space just made by "New Space…" (they were in the window's

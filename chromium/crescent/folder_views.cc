@@ -412,7 +412,7 @@ class MoveFolderDelegate : public ui::DialogModelDelegate {
     if (!folder || *folder->FindString("space_id") != ActiveSpace(window_.get())) return true;
     const auto index = dialog_model()->GetComboboxByUniqueId(kFolderParentChoice)->selected_index();
     if (index >= ids_.size() || !MoveSidebarFolder(draft, prefs->GetDict(kWorkspaceRegistryPref), folder_, ids_[index])) return false;
-    prefs->SetDict(kSidebarFoldersPref, std::move(draft));
+    CommitSidebarFolders(prefs, std::move(draft));
     RefreshSpaces(window_.get(), false);
     return true;
   }
@@ -749,7 +749,7 @@ class CreateFolderDelegate : public ui::DialogModelDelegate {
     auto draft = prefs->GetDict(kSidebarFoldersPref).Clone();
     const auto name = dialog_model()->GetTextfieldByUniqueId(kFolderNameField)->text();
     if (!CreateSidebarFolder(draft, prefs->GetDict(kWorkspaceRegistryPref), space_, name)) return false;
-    prefs->SetDict(kSidebarFoldersPref, std::move(draft));
+    CommitSidebarFolders(prefs, std::move(draft));
     RefreshSpaces(window_.get(), false);
     return true;
   }
@@ -3845,6 +3845,17 @@ void WakeTab(tabs::TabInterface* tab) {
   if (!tab || !tab->GetBrowserWindowInterface() || !SetSnoozeUntil(tab, 0)) return;
   RefreshSpaces(tab->GetBrowserWindowInterface(), false);
 }
+void RememberMoveFolder(BrowserWindowInterface* browser, const std::string& folder) {
+  if (!browser || folder.empty()) return;
+  auto* prefs = browser->GetProfile()->GetPrefs();
+  std::vector<std::string> recent;
+  for (const auto& value : prefs->GetList(kMoveRecentPref))
+    if (value.is_string()) recent.push_back(value.GetString());
+  PushMoveRecent(recent, folder);
+  base::ListValue list;
+  for (const auto& id : recent) list.Append(id);
+  prefs->SetList(kMoveRecentPref, std::move(list));
+}
 bool CanMoveTabsTo(const std::vector<tabs::TabInterface*>& tabs) {
   if (tabs.empty() || !tabs.front()) return false;
   auto* browser = tabs.front()->GetBrowserWindowInterface();
@@ -3865,8 +3876,8 @@ bool MoveTabsTo(const std::vector<tabs::TabInterface*>& tabs, const MoveTarget& 
   const std::string source = SpaceForTab(browser, tabs.front());
   const bool cross = target.space != source;
   if (!target.pin) {
-    // Keep in Today: only tabs that are not pins, to another Space.
-    if (!target.folder.empty() || !cross || std::ranges::any_of(tabs, [](auto* tab) { return tab->IsPinned(); }))
+    // Keep in Today: only tabs that are not pins, to another Space (or with `pins_too`, pins that stay pins beside them).
+    if (!target.folder.empty() || !cross || (!target.pins_too && std::ranges::any_of(tabs, [](auto* tab) { return tab->IsPinned(); })))
       return false;
   } else if (!cross && target.snooze_until_ms == 0 && std::ranges::all_of(tabs, [&](auto* tab) {
                return tab->IsPinned() && TabFolder(tab->GetContents()) == target.folder;
@@ -3890,7 +3901,7 @@ bool MoveTabsTo(const std::vector<tabs::TabInterface*>& tabs, const MoveTarget& 
     if (!tab) continue;
     auto* contents = tab->GetContents();
     if (cross) SetTabSpace(contents, target.space);  // Leaves its folder too.
-    if (!target.pin) continue;
+    if (!target.pin && !tab->IsPinned()) continue;  // stays in Today
     int index = model->GetIndexOfTab(tab);
     if (index == TabStripModel::kNoTab) continue;
     if (!tab->IsPinned()) index = model->SetTabPinned(index, true);
@@ -3900,15 +3911,7 @@ bool MoveTabsTo(const std::vector<tabs::TabInterface*>& tabs, const MoveTarget& 
     if (index != last) model->MoveWebContentsAt(index, last, /*select_after_move=*/false);
   }
   PauseSpaceRefresh(false);
-  if (!target.folder.empty()) {
-    std::vector<std::string> recent;
-    for (const auto& value : prefs->GetList(kMoveRecentPref))
-      if (value.is_string()) recent.push_back(value.GetString());
-    PushMoveRecent(recent, target.folder);
-    base::ListValue list;
-    for (const auto& id : recent) list.Append(id);
-    prefs->SetList(kMoveRecentPref, std::move(list));
-  }
+  RememberMoveFolder(browser, target.folder);
   if (target.snooze_until_ms != 0) {
     // They sleep where they were put; the window stays in the Space it was in.
     for (const auto& weak : moving)
@@ -5112,7 +5115,7 @@ bool PlaceRowInSpace(BrowserWindowInterface* browser, const std::string& active,
     for (tabs::TabInterface* page : RowTabs(model, tab)) SetTabFolder(page->GetContents(), place.list);
     MoveRowBeside(model, tab, before, after);
   }
-  prefs->SetDict(kSidebarFoldersPref, std::move(draft));
+  CommitSidebarFolders(prefs, std::move(draft));
   RefreshSpaces(browser, false);
   return true;
 }

@@ -76,6 +76,7 @@
 #include "crescent/workspace_prefs.h"
 #include "native/core/cli/control_client.h"
 #include "native/core/config/command_registry.h"
+#include "native/core/control/actions.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/grants_file.h"
 #include "native/core/control/grants_item.h"
@@ -273,7 +274,7 @@ class FakeHost : public crescent::ControlHost {
                                     bool pin) override {
     std::string what = "move " + window;
     for (const std::string& id : ids) what += " " + id;
-    Acted(what + " [" + space + "] [" + folder + "] " + (pin ? "pin" : "today"));
+    Acted(what + " [" + space + "] [" + folder + "] " + (pin ? "pin" : "as-is"));
     return ids;
   }
   control::PinMade AddPin(const std::string& profile_dir, const control::NewPin& pin) override {
@@ -2774,12 +2775,15 @@ void Actions() {
 
 // ---- Pins, folders and moves ----
 
-// ActionBrowsing(), with folders: two of one path, and a Live Folder still named after its feed.
+constexpr char kUnopenedPin[] = "12345678-0000-4000-8000-00000000000a";
+
+// ActionBrowsing(), with folders: two of one path, and a Live Folder still named after its feed. The Profile also keeps a pin that no window holds.
 control::BrowsingFacts OrganiseBrowsing() {
   control::BrowsingFacts facts = ActionBrowsing();
   facts.folders = {{"f-code", "Code", "s-work", "", false},   {"f-reviews", "Reviews", "s-work", "f-code", false},
                    {"f-twin-1", "Twin", "s-work", "", false}, {"f-twin-2", "Twin", "s-work", "", false},
                    {"f-feed", "Alpha title", "s-work", "", true}};
+  facts.pins = {{kUnopenedPin, "s-home", "", "", "https://later.example/", "Later", "", false, false}};
   return facts;
 }
 
@@ -2819,6 +2823,19 @@ void Organising() {
   Check(world.host.acted.size() == before, "and none of them reached the browser");
   reply("pins.add", with({{"url", address.c_str()}, {"folder", "Live Folder"}}));
   Check(last() == "add Default [s-work] [f-feed] [] " + address, "it is named Live Folder: " + last());
+  // The longest address a restart keeps, and one byte more. A user name and password are not part of what is kept.
+  const std::string head = "https://example.com/?q=";
+  const std::string longest = head + std::string(control::kMaxPinAddressBytes - head.size(), 'a');
+  line = reply("pins.add", with({{"url", longest.c_str()}}));
+  Check(last() == "add Default [s-work] [] [] " + longest, "the longest address is kept: " + line.substr(0, 200));
+  const std::string signed_in = "https://name:word@example.com/?q=" + std::string(control::kMaxPinAddressBytes - head.size(), 'a');
+  line = reply("pins.add", with({{"url", signed_in.c_str()}}));
+  Check(Has(line, "\"ok\":true"), "a user name does not count against it: " + line.substr(0, 200));
+  before = world.host.acted.size();
+  const std::string longer = longest + "a";
+  line = reply("pins.add", with({{"url", longer.c_str()}}));
+  Check(Has(line, "\"code\":\"bad_args\"") && Has(line, "lost when Crescent restarts") && world.host.acted.size() == before,
+        "one byte more is refused: " + line.substr(0, 200));
   line = reply("folders.new", with({{"name", "Reading"}, {"parent", "Code"}}));
   Check(last() == "folder Default [s-work] [f-code] Reading" && Has(line, "\"id\":\"f-made-"), "a folder, and its id: " + line);
   Check(world.host.shown == 0, "none of this asks");
@@ -2838,7 +2855,7 @@ void Organising() {
   asked = AskFor(world, ListRequest("tabs.move", moving));
   Check(Until([&] { return world.host.prompt.has_value(); }), "asked again");
   world.host.Press(control::PromptChoice::kUntilQuit);
-  Check(asked->Outcome().empty() && last() == std::string("move 7 ") + kToday + " [s-home] [] today", "allowed: " + last());
+  Check(asked->Outcome().empty() && last() == std::string("move 7 ") + kToday + " [s-home] [] as-is", "allowed: " + last());
 
   before = world.host.acted.size();
   for (const char* unknown : {"99999999", kPrivateTab, kOtherTab, kFavoriteTab, kPane}) {
@@ -2853,9 +2870,19 @@ void Organising() {
   both.Set("space", "Work");
   both.Set("folder", "Code");
   line = reply("tabs.move", both);
-  Check(world.host.acted.size() == before + 1 && last() == std::string("move 7 ") + kToday + " " + kPin + " [s-work] [f-code] pin" &&
+  Check(world.host.acted.size() == before + 1 && last() == std::string("move 7 ") + kPin + " " + kToday + " [s-work] [f-code] pin" &&
             Has(line, "\"result\":\"pinned\"") && Has(line, "\"result\":\"moved\""),
         "into a folder, as pins, in the window used last: " + last());
+  for (const bool pin_first : {true, false}) {
+    Json either = Ids(pin_first ? std::vector<std::string>{kPin, kToday} : std::vector<std::string>{kToday, kPin});
+    either.Set("space", "Home");
+    reply("tabs.move", either);
+    Check(last() == std::string("move 7 ") + kPin + " " + kToday + " [s-home] [] as-is", "one move in the strip's order, whichever is named first: " + last());
+  }
+  before = world.host.acted.size();
+  line = reply("pins.move", with({{"id", kUnopenedPin}, {"space", "Work"}}));
+  Check(Has(line, "\"result\":\"refused\"") && Has(line, "not open in any window") && world.host.acted.size() == before,
+        "a pin no window holds is answered for, not moved: " + line);
 
   line = reply("pin", with({{"tab", kToday}, {"folder", "Code/Reviews"}}));
   Check(last() == std::string("move 7 ") + kToday + " [s-work] [f-reviews] pin" && Has(line, "\"result\":\"pinned\""), "pin: " + last());
@@ -2871,7 +2898,7 @@ void Organising() {
   Json there = Ids({kOtherTab});
   there.Set("space", "Home");
   line = ReplyBytes(caller, ListRequest("tabs.move", there, "Work"));
-  Check(last() == std::string("move 13 ") + kOtherTab + " [s-home] [] today", "--profile moves in that Profile: " + last());
+  Check(last() == std::string("move 13 ") + kOtherTab + " [s-home] [] as-is", "--profile moves in that Profile: " + last());
   line = ReplyBytes(caller, ListRequest("folders.new", with({{"name", "Elsewhere"}}), "Work"));
   Check(last() == "folder Profile 1 [s-work] [] Elsewhere", "--profile acts in that Profile alone: " + last());
 

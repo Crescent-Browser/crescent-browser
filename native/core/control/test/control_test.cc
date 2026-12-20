@@ -2974,7 +2974,7 @@ struct FakeActions : ActionHost {
       call += (id == ids.front() ? "" : ",") + id.substr(0, 4);
       if (!stays.contains(id)) done.push_back(id);
     }
-    calls.push_back(call + " " + space + " [" + folder + "] " + (pin ? "pin" : "today"));
+    calls.push_back(call + " " + space + " [" + folder + "] " + (pin ? "pin" : "as-is"));
     return done;
   }
   PinMade AddPin(const std::string& profile_dir, const NewPin& pin) override {
@@ -3469,7 +3469,7 @@ void Organising() {
     return args;
   };
   Acted acted = Organise(host, "tabs.move", move({kToday}, "Home"));
-  CheckEq(host.Calls(), "move 3 aaaa s-home [] today", "a Today tab stays one in another Space");
+  CheckEq(host.Calls(), "move 3 aaaa s-home [] as-is", "a Today tab stays one in another Space");
   CheckEq(acted.line, std::string(R"({"v":1,"id":"1","ok":true,"data":{"profile":"Default","space":"s-home","tabs":[{"id":")") + kToday +
                           R"(","result":"moved","window":"3"}]}})", "the reply");
   CheckEq(Joined(acted.log.ids), kToday, "the log gets the tab");
@@ -3503,17 +3503,26 @@ void Organising() {
   acted = Organise(host, "tabs.move", move({kPin}, "Work", "Docs"));
   CheckEq(Keys(acted.reply, "tabs", "result") + " " + host.Calls(), "unchanged ", "a pin already in that place");
   acted = Organise(host, "tabs.move", move({kPin}, "Work"));
-  CheckEq(host.Calls(), "move 3 bbbb s-work [] pin", "without a folder a pin goes to the top, once, in the window used last");
+  CheckEq(host.Calls(), "move 3 bbbb s-work [] as-is", "without a folder a pin goes to the top, once, in the window used last");
   CheckEq(Keys(acted.reply, "tabs", "result"), "moved", "moved");
   Organise(host, "tabs.move", move({kPin}, "Home"));
-  CheckEq(host.Calls(), "move 3 bbbb s-home [] pin", "a pin stays a pin in another Space");
+  CheckEq(host.Calls(), "move 3 bbbb s-home [] as-is", "a pin stays a pin in another Space");
+  // What the browser is asked does not depend on the order of the ids: one call a window, the window used last first, its tabs as its strip holds them.
   acted = Organise(host, "tabs.move", move({kToday, kSecond, kPin}, "Home", std::nullopt, true));
-  CheckEq(host.Calls(), "move 3 aaaa,bbbb s-home [] pin; move 7 eeee s-home [] pin", "one call a window");
+  CheckEq(host.Calls(), "move 3 bbbb,aaaa s-home [] pin; move 7 eeee s-home [] pin", "one call a window");
   CheckEq(Keys(acted.reply, "tabs", "result"), "pinned,pinned,moved", "each by what it was, in the order asked");
-  Organise(host, "tabs.move", move({kToday, kPin}, "Home"));
-  CheckEq(host.Calls(), "move 3 aaaa s-home [] today; move 3 bbbb s-home [] pin", "the pin and the Today tab apart");
+  CheckEq(Keys(acted.reply, "tabs", "id"), std::string(kToday) + "," + kSecond + "," + kPin, "and the reply is in that order");
+  acted = Organise(host, "tabs.move", move({kPin, kSecond, kToday}, "Home", std::nullopt, true));
+  CheckEq(host.Calls(), "move 3 bbbb,aaaa s-home [] pin; move 7 eeee s-home [] pin", "and the same in another order");
+  CheckEq(Keys(acted.reply, "tabs", "result"), "moved,pinned,pinned", "answered in the order asked");
+  Organise(host, "tabs.move", move({kSecond, kTwin}, "Home", std::nullopt, true));
+  CheckEq(host.Calls(), "move 3 aaaa s-home [] pin; move 7 eeee s-home [] pin", "the window used last is asked first, wherever its tab sits in the strip");
+  for (const bool pin_first : {true, false}) {
+    Organise(host, "tabs.move", pin_first ? move({kPin, kToday}, "Home") : move({kToday, kPin}, "Home"));
+    CheckEq(host.Calls(), "move 3 bbbb,aaaa s-home [] as-is", "a pin and a Today tab move together, whichever is named first");
+  }
   acted = Organise(host, "tabs.move", move({kSecond, kToday}, "Home"));
-  CheckEq(Keys(acted.reply, "tabs", "result") + " " + host.Calls(), "unchanged,moved move 3 aaaa s-home [] today", "one is there already");
+  CheckEq(Keys(acted.reply, "tabs", "result") + " " + host.Calls(), "unchanged,moved move 3 aaaa s-home [] as-is", "one is there already");
   host.stays = {kToday};
   acted = Organise(host, "tabs.move", move({kToday, kTwin}, "Home"));
   CheckEq(Keys(acted.reply, "tabs", "result"), "refused,moved", "what the browser did not move is said");
@@ -3592,6 +3601,28 @@ void Organising() {
   }
   acted = Organise(host, "pins.move", repin(kElsewhere, "Home", std::nullopt));
   Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "never another Profile's");
+
+  g_section = "organise: a pin no window holds";
+  const char* const kUnopened = "12345678-0000-4000-8000-00000000000a";
+  BrowsingFacts kept = Organizable();
+  kept.pins = {{kPin, "s-work", "f-docs", "", "", "", "", false, false}, {kUnopened, "s-home", "f-home", "", "", "", "", false, false}};
+  for (const char* named : {kUnopened, "12345678"}) {
+    acted = Organise(host, "pins.move", repin(named, "Work", "Code"), false, kept);
+    Check(acted.reply.ok && host.Calls().empty() && Keys(acted.reply, "pins", "result") == "refused" && Has(acted.line, "not open in any window"),
+          "it is answered for, not moved: " + acted.line);
+    CheckEq(Joined(acted.log.ids), kUnopened, "and logged");
+  }
+  acted = Organise(host, "pins.move", repin(kUnopened, "Home", "Code"), false, kept);
+  CheckEq(Keys(acted.reply, "pins", "result") + " " + host.Calls(), "unchanged ", "where it is already");
+  acted = Organise(host, "pins.move", repin(kUnopened, "Trips", std::nullopt), false, kept);
+  Check(acted.reply.error.code == "not_found" && host.Calls().empty(), "what is asked is still checked: " + acted.line);
+  Organise(host, "pins.move", repin(kPin, "Home", std::nullopt), false, kept);
+  CheckEq(host.Calls(), "move 3 bbbb s-home [] pin", "a pin a window holds is taken from the window");
+
+  g_section = "organise: the longest address";
+  CheckEq(std::to_string(kMaxPinAddressBytes), "64489", "what the session writer keeps of a saved address");
+  const Error longer = LongPinAddress();
+  Check(longer.code == "bad_args" && Has(longer.message, "pins add takes") && Has(longer.message, "64489"), longer.message);
 
   g_section = "organise: pins add";
   const auto add = [](std::initializer_list<std::pair<const char*, Json>> members) {

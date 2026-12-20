@@ -92,8 +92,9 @@ class ActionHost {
   virtual SpaceMade CreateSpace(const std::string& profile_dir, const std::string& name) = 0;
   // False when that window cannot show that Space now.
   virtual bool SwitchSpace(const std::string& window, const std::string& space) = 0;
-  // Puts the tabs `ids` of `window` in the Space `space`: with `pin` as pins in `folder` (empty: the top of the Space), else in Today. None is a Favorite, a pane
-  // of a split view, in a tab group or a Live Folder's item, and none is there already. Every window of the Profile shows it. Returns the ids now there.
+  // Puts the tabs `ids` of `window`, given in the order its strip holds them, in the Space `space`, as one move. A pin stays a pin and goes into `folder` (empty:
+  // the top of the Space). A Today tab is pinned there too with `pin`, else it stays in Today (`folder` is then empty). None is a Favorite, a pane of a split
+  // view, in a tab group or a Live Folder's item, and none is there already. Every window of the Profile shows it. Returns the ids now there.
   virtual std::vector<std::string> MoveTabs(const std::string& window,
                                             const std::vector<std::string>& ids,
                                             const std::string& space,
@@ -113,6 +114,13 @@ class ActionHost {
 bool IsOpenableAddress(std::string_view url);
 // The refusal of an address a verb does not take. `words` is the verb as typed: "tabs open" or "pins add".
 Error BadAddress(std::string_view words);
+// The longest address a pin keeps across a restart, in bytes of the address as the browser writes it out. The session writer gives one saved tab field 65535 -
+// 1024 bytes, its key counted in, and writes an empty string for more (components/sessions/core/base_session_service_commands.cc,
+// CreateAddExtraDataCommand: the largest SessionCommand::size_type less 1024, and WriteStringToPickle takes less than that). A pin's saved address is under the
+// key "crescent.saved_url.v1", 21 bytes.
+inline constexpr size_t kMaxPinAddressBytes = 65535 - 1024 - 21 - 1;
+// The refusal of `pins add` for a longer one.
+Error LongPinAddress();
 // What is wrong with the arguments of an action beyond their types (bad_args); nothing for any other verb.
 std::optional<Error> CheckActionArgs(const Request& request);
 // The window a request acts in, chosen before any grant: `commands run`, `spaces switch`, and `tabs open` unless it asks for a new window. Nothing for any other.
@@ -132,6 +140,8 @@ struct TabCopy {
   std::string space;   // empty for a Favorite
   std::string folder;  // empty outside a folder
   bool live_row = false;
+  size_t window_at = 0;  // the window's place among those searched
+  size_t tab_at = 0;     // the tab's place in that window's strip
 };
 // One tab a request names: a pin has a copy in each window that holds it.
 struct NamedTab {

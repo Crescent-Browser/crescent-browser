@@ -103,6 +103,9 @@ inline bool HasWritableSidebarFolders(PrefService* prefs) {
       effective == pref->GetRecommendedValue())) return false;
   return effective->is_dict() && IsValidSidebarFolders(effective->GetDict(), prefs->GetDict(kWorkspaceRegistryPref));
 }
+// Writes a changed copy of the Profile's folders, made with the functions below, back to the Profile: what New Folder, Move Folder, a folder dropped in the
+// sidebar and the control channel do. The caller then shows it (RefreshSpaces).
+inline void CommitSidebarFolders(PrefService* prefs, base::DictValue folders) { prefs->SetDict(kSidebarFoldersPref, std::move(folders)); }
 // The title of its feed that a Live Folder was named after. It is a page's text: while the folder is still called that, the control channel shows the name only
 // to a caller with tabs.read (native/core/control/listing.h). A rename needs no other step, since the name no longer matches.
 inline constexpr char kNameFromFeedKey[] = "name_from_feed";

@@ -114,6 +114,16 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
       answer.error = control::BadAddress(request.verb == "tabs.open" ? "tabs open" : "pins add");
       return Finish(std::move(pending), std::move(answer));
     }
+    if (request.verb == "pins.add") {
+      // As a pin saves it: without a user name and password.
+      GURL::Replacements without_user;
+      without_user.ClearUsername();
+      without_user.ClearPassword();
+      if (address.ReplaceComponents(without_user).spec().size() > control::kMaxPinAddressBytes) {
+        answer.error = control::LongPinAddress();
+        return Finish(std::move(pending), std::move(answer));
+      }
+    }
   }
   // The window before the grant: nobody is asked to allow what has nowhere to run.
   if (std::optional<control::WindowChoice> choice = control::ChooseRequestWindow(request, pending.profile_dir, host_->Windows())) {

@@ -8,16 +8,20 @@ PR 4.6 of [the plan](plans/v0.2/cli-and-agents.md). A script can now arrange the
 - `crescent tabs move`, `pins add`, `pin`, `pins move`, `folders new` and `folders move`, in the browser and in the tool, with `--json`, `--profile`, help and exit codes. `pins.add` is granted from the start; `organize` is asked for.
 - `native/core/control/actions.{h,cc}`: the rules. Every id and name is checked before anything is done. What the Move To panel does not move is refused. A folder cannot go into itself, into what it holds or into another Space. `ActionHost` has four new methods.
 - `native/core/control/listing.{h,cc}`: how folders are shown and matched is now shared with the lists (`ShowFolders`, `MatchFolder`, `FindFolder`). A Live Folder still named after its feed is `Live Folder` to a caller without `tabs.read`, in matching too.
-- `chromium/crescent/control_browser.cc`: the browser's side, with the sidebar's own functions. Tabs of the shown Space move with `MoveTabsTo`, as the Move To panel does. Other tabs move as the Library's Spaces page moves a row. New pins go to every window with `AddUnloadedSpaceTabs`, as pins from sync do. Folders use `CreateSidebarFolder` and `MoveSidebarFolder`.
-- No sidebar behaviour changed and no sidebar function was added.
+- `chromium/crescent/control_browser.cc`: the browser's side, with the sidebar's own functions. Tabs of the shown Space move with `MoveTabsTo`, as one selection of the Move To panel does. Other tabs move as the Library's Spaces page moves a row. After a move, a window left with a moved pin in front, outside its Space, shows another tab (`KeepSpaceTabInFront`). Folders use `CreateSidebarFolder` and `MoveSidebarFolder`.
+- New pins go to every window by the path pin copies take (`AddPinToWindows`, `window_pins.cc`), so an untouched blank window stays untouched.
+- Copies added after the first 25 carry the script's change origin (`FillPlan::script`). The reply does not wait for them.
+- Added beside the sidebar's functions, with no change for the person: `MoveTarget::pins_too` (pins stay pins while Today tabs stay in Today), `RememberMoveFolder`, and `CommitSidebarFolders`, which New Folder, Move Folder and a sidebar drop now call too.
+- `pins add` refuses an address longer than the session writer keeps (`kMaxPinAddressBytes`).
 - The script log names the tabs, pins and folders. A refused `pin`, `pins move` or `folders move` still names what was asked for, when that is an id.
 - `verbs_table.h` and `verbs.lock` already held the six verbs.
 
 **Departures and choices.**
 - `tabs move` refuses a Favorite, a pane of a split view, a tab in a tab group and a Live Folder's item, as the Move To panel does. One of them refuses the whole request (`bad_args`, exit 2).
 - `--folder` means `--pin`. A pin moved without `--folder` goes to the top of the Space.
-- A window that shows the Space the tabs leave goes with them, as with Move To. Tabs in a Space the window does not show move without a switch.
-- A folder used by a move is noted in Move To's "Recent", because the move is Move To's.
+- The window that shows the Space the tabs leave goes with them, as with Move To. Tabs in a Space the window does not show move without a switch.
+- A folder used by a move is noted in Move To's "Recent".
+- `pins move` answers `refused` for a pin no window holds (a kept pin, or an imported one not made yet). There is no store function that moves one into a folder.
 - `pin` refuses a split pane and a grouped tab, though ⌘D would pin the whole split. It never unpins: a pin is left as it is.
 - `pins move` moves by the same path as `tabs move`, not by `MovePinToFolder`.
 - A folder is named by its id or its path, as `--folder` in the lists names it. The bare name of a nested folder is not matched.
@@ -43,12 +47,22 @@ PR 4.6 of [the plan](plans/v0.2/cli-and-agents.md). A script can now arrange the
 | `/*settle_pins=*/true);` to `/*settle_pins=*/false);` | `what each verb acts on is read after pin changes are carried` |
 | `context.ids = pending.acted.ids;` taken out | `with the ids` |
 | `verb == "tabs.open" \|\| verb == "pins.add" \|\|` to `verb == "tabs.open" \|\|` | `waits too` |
+| `> control::kMaxPinAddressBytes` to `>= control::kMaxPinAddressBytes` | `the longest address is kept` |
+| `address.ReplaceComponents(without_user).spec()` to `address.spec()` | `a user name does not count against it` |
 
 **Live checks**, in a packaged copy with the switch on:
 - `pins add` with one window open: the pin shows there and in a second window opened after. Again with two windows open. With `--space`, `--folder`, `--name` and `--favorite` (at the end of the grid).
 - `pins add` of an address with a user name and password: the pin has neither. With no window: `no_window`.
 - A new pin and a new folder are still there after a restart.
 - `tabs move` from the shown Space to another (the window follows), and from a Space not shown (the window stays). Into a folder, with `--folder ""` and with `--pin`. With the tabs open in two windows.
+- An unloaded pin and the active Today tab, in either order of ids: the Today tab stays in front and the pin stays unloaded.
+- A pin in front in a window that shows its Space, moved from another window that shows a different Space: the first window shows another tab.
+- A blank window that was never touched, then `pins add`: switching to a tab that is open in another window still closes the blank one.
+- `tabs move --pin` of more than 25 tabs with two windows: the second window gets them all.
+- `pins move` of an imported pin whose Space has not been shown: `refused`.
+- A `pins add` address near the limit is still there after a restart.
+- A folder used by `tabs move` from a Space not shown is in Move To's "Recent".
+- New Folder, Move Folder and dragging a folder into another still work by hand.
 - `tabs move` of a Favorite, a split pane, a grouped tab and a Live Folder's item: each refused, nothing moved.
 - `pin active --folder`, and `pin` of a tab that is a pin already.
 - `pins move` of a pin that is not loaded, and of one loaded in two windows.

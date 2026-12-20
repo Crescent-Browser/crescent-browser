@@ -52,6 +52,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
+#include "crescent/change_origin.h"
 #include "crescent/command_bar.h"
 #include "crescent/live_folder_engine.h"
 #include "crescent/quick_window.h"
@@ -574,8 +575,16 @@ std::optional<Collected> TemplateFor(BrowserWindowInterface* window, Profile* pr
   return std::nullopt;
 }
 
+// Who is making the change now, when it is a script or an agent.
+std::optional<ChangeOrigin> ScriptOriginNow() {
+  if (CurrentScriptActor().empty()) return std::nullopt;
+  return CurrentChangeOrigin();
+}
+
 // The copies to add, in the source's order: Space runs, cut into batches.
 struct FillPlan {
+  // The batches after the first run in tasks of their own, after a script's call is over: they are still its changes.
+  std::optional<ChangeOrigin> script = ScriptOriginNow();
   std::vector<std::pair<std::string, std::vector<SpaceTabSpec>>> batches;  // (Space, pins)
   std::vector<std::pair<std::vector<std::string>, split_tabs::SplitTabVisualData>> splits;
   std::shared_ptr<FillRefs> refs;  // the pins it names, in the Profile's ledger until it is over
@@ -603,6 +612,8 @@ void AddBatch(base::WeakPtr<BrowserWindowInterface> window, std::shared_ptr<Fill
   CopiesWatch* watch = WatchFor(window.get());
   TabStripModel* model = window->GetTabStripModel();
   if ((watch && watch->closing) || !model || model->closing_all()) return;
+  std::optional<ScopedChangeOrigin> origin;
+  if (plan->script) origin.emplace(plan->script->actor, plan->script->name);
   if (watch) ++watch->adding;
   if (next < plan->batches.size()) {
     std::set<std::string> held;
@@ -1231,6 +1242,36 @@ static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls) {
     Watches()[window->GetSessionID()] = std::move(watch);
   }
   AddBatch(window->GetWeakPtr(), plan, 0);
+}
+
+void AddPinToWindows(Profile* profile, std::string_view space, const SpaceTabSpec& spec) {
+  std::vector<BrowserWindowInterface*> windows;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&windows, profile](BrowserWindowInterface* window) {
+    if (IsNormalProfileWindow(window, profile) && CanUseSpaces(window) && !window->GetTabStripModel()->closing_all()) windows.push_back(window);
+    return true;
+  });
+  for (BrowserWindowInterface* window : windows) {
+    auto plan = std::make_shared<FillPlan>();
+    plan->refs = std::make_shared<FillRefs>(profile->GetPath());
+    plan->refs->Name(spec.identity);
+    if (spec.favorite) {
+      // After the window's last Favorite, else ahead of its first pin.
+      TabStripModel* model = window->GetTabStripModel();
+      std::string first_other;
+      for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) {
+        content::WebContents* contents = model->GetTabAtIndex(i)->GetContents();
+        if (IsFavorite(contents)) {
+          plan->order.push_back(TabArchiveIdentity(contents));
+        } else if (first_other.empty()) {
+          first_other = TabArchiveIdentity(contents);
+        }
+      }
+      plan->order.push_back(spec.identity);
+      if (!first_other.empty()) plan->order.push_back(first_other);
+    }
+    plan->batches.emplace_back(std::string(space), std::vector<SpaceTabSpec>{spec});
+    AddBatch(window->GetWeakPtr(), plan, 0);
+  }
 }
 
 bool HoldsOnlyPinCopies(BrowserWindowInterface* window, const tabs::TabInterface* except) {

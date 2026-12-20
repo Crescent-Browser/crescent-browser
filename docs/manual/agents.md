@@ -186,17 +186,21 @@ Every change shows at once in every window of the Profile, and syncs as your own
 | A pin already in that place | `unchanged`. | `unchanged`. |
 | A Favorite, a pane of a split view, a tab of a tab group, an item of a Live Folder | Refused (`bad_args`). | Refused. |
 
-These are the things **Move To** does not offer to move. As after **Move To**, a window that shows the Space a tab leaves goes with it: it shows the Space the tab went to, on that tab. A window that shows another Space stays as it is. `--folder ""` is the top of the Space. The folder used is listed under **Recent** in the Move To panel, as if you had picked it there.
+These are the things **Move To** does not offer to move. `--folder ""` is the top of the Space. The folder used is listed under **Recent** in the Move To panel, as if you had picked it there.
 
-A pin has a copy in each window of the Profile, all with one id. The move is made in the window you used last that holds it, and the other copies follow.
+**What the window shows.** Several tabs move as one selection, as in **Move To**: the order of the ids does not matter. As after **Move To**, the window that holds them and shows the Space they leave goes with them. It stays on the tab that was in front when that one moved, else it opens the first of the moved tabs in the sidebar's order, a pin before a Today tab. Another window that had a moved pin in front shows another tab of its own Space, and does not move. Tabs of a Space the window does not show move without switching it.
+
+A pin has a copy in each window of the Profile, all with one id. The move is made in the window you used last that holds it, and the other copies follow. When many tabs become pins at once, the other windows get their copies a moment after the reply, 25 at a time.
+
+`pins list` also shows pins that no window has opened yet, such as imported pins of a Space you have not shown. `pins move` answers `refused` for one of these, with `why`: show its Space in Crescent, then run it again.
 
 `pin` pins a Today tab where it is, as ⌘D does, then puts it in the folder. It never unpins: for a pin or a Favorite it replies `unchanged`, and refuses (`bad_args`) when you ask for a folder the pin is not in. A pane of a split view and a tab of a tab group are refused; pin those yourself. To pin a tab of another Space, name it by its id: that window keeps showing what it shows.
 
-**Adding a pin.** `pins add` takes `http` and `https` addresses written in full, as `tabs open` does. A user name and password in the address are not kept. The pin is not loaded until you open it, and until then the sidebar shows its address, so give it `--name` if you want something shorter. `--favorite` makes a Favorite, which is in every Space, so it takes no `--space` or `--folder`. The same address added twice makes two pins. It needs a window of the Profile to be open (`no_window`). The reply has the new pin's `id`. It holds the `url` only when you have allowed reading addresses.
+**Adding a pin.** `pins add` takes `http` and `https` addresses written in full, as `tabs open` does. A user name and password in the address are not kept. The pin is not loaded until you open it, and until then the sidebar shows its address, so give it `--name` if you want something shorter. `--favorite` makes a Favorite, which is in every Space, so it takes no `--space` or `--folder`. The same address added twice makes two pins. An address of more than 64,489 bytes, written out, is refused (`bad_args`): Crescent could not keep it over a restart. It needs a window of the Profile to be open (`no_window`). The reply has the new pin's `id`. It holds the `url` only when you have allowed reading addresses.
 
 **Folders.** A name is 1 to 256 characters, and two folders may have one name, as in Crescent. A folder moves within its Space, and takes what it holds with it. Moving it into itself, into a folder it holds or into another Space is refused (`bad_args`). Folders go at most 32 deep inside one another (`limit_reached`).
 
-**Live Folders.** A Live Folder can be the target of `--folder` and `--parent`, and can itself be moved, as in the sidebar. What you put in it is your own pin, below the feed's items. The feed's items themselves are not moved.
+**Live Folders.** A Live Folder can be the target of `--folder` and `--parent`, and can itself be moved, as in the sidebar. What you put in it is your own pin or folder, above the feed's items. The feed's items themselves are not moved.
 
 **What is replied.** `tabs move` and `pin` reply `tabs`, and `pins move` replies `pins`: for each, its `id`, a `result` (`moved`, `pinned`, `unchanged` or `refused`), the `window` where it was done, and `why` for the last two. `refused` means Crescent could not do it, for example because the tab closed meanwhile, and the command then ends with 1. `pins add` and `folders new` reply the new `id`, and `folders move` replies `moved` or `unchanged`. No reply holds a title or a folder's name. The candidates of `ambiguous` call a Live Folder named by its feed `Live Folder` unless you allowed reading addresses.
 
