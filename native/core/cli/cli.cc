@@ -573,6 +573,9 @@ CommandTable DefaultCommands() {
   const char* const some_tabs_failed =
       "Nothing was done to any tab (an id names none or more than one, or there is no window), something was refused, the reply could not be used, it did not "
       "answer in time, or it closed the connection after it got the request, so it may have acted.";
+  const char* const close_failed =
+      "Nothing was done to any tab (an id names none or more than one, there is no window, or a tab group would be left with no tab), something was refused, the "
+      "reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted.";
   add_action("tabs open", "Open an http or https address in a new Today tab",
              {{"url", Arg::Kind::kPositional, "", "The address, written in full, such as https://example.com/.", true},
               {"space", Arg::Kind::kOption, "space", "Put it in this Space: its name, its id or \"active\"."},
@@ -588,12 +591,12 @@ CommandTable DefaultCommands() {
              RunTabsOpen);
   add_action("tabs close", "Do to tabs what Cmd+W does: a Today tab goes to the Archive, a pin unloads and stays", {ids},
              {{"crescent tabs close active", "Close the tab you see."}, {"crescent tabs close 0f3a9c2e 77b1d0aa --json", "Two tabs, by their ids."}},
-             "Each tab was closed or unloaded, or is waiting for its page.", some_tabs_failed, wrong_use, RunTabsClose);
+             "Each tab was closed or unloaded, or is waiting for its page.", close_failed, wrong_use, RunTabsClose);
   add_action("tabs archive", "Send Today tabs to the Archive; a pin, a Favorite or a split pane is refused", {ids},
              {{"crescent tabs archive 0f3a9c2e 77b1d0aa", "Two Today tabs, or neither if one of them is a pin."}},
              "Each tab was archived, or is waiting for its page.",
-             "Nothing was done to any tab (an id names none or more than one, or a pin, a Favorite or a split pane), something was refused, the reply could not "
-             "be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted.",
+             "Nothing was done to any tab (an id names none or more than one, or a pin, a Favorite, a split pane or the last tab of a tab group), something was "
+             "refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted.",
              wrong_use, RunTabsArchive);
   add_action("tabs mute", "Mute tabs, or unmute them with --off", {ids, {"off", Arg::Kind::kFlag, "", "Unmute them."}},
              {{"crescent tabs mute active", "Mute the tab you see."}, {"crescent tabs mute 0f3a9c2e --off", "Unmute one tab."}},

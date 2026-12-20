@@ -230,13 +230,13 @@ class FakeHost : public crescent::ControlHost {
     const auto found = state_->browsing.find(profile_dir);
     return found == state_->browsing.end() ? control::BrowsingFacts() : found->second;
   }
-  std::optional<control::OpenedTab> OpenTab(const std::string& profile_dir,
-                                            const std::string& window,
-                                            const std::string& space,
-                                            const std::string& url,
-                                            bool background) override {
+  control::OpenedTab OpenTab(const std::string& profile_dir,
+                             const std::string& window,
+                             const std::string& space,
+                             const std::string& url,
+                             bool background) override {
     Acted("open " + profile_dir + " " + (window.empty() ? "new" : window) + " [" + space + "] " + url + (background ? " background" : " front"));
-    return control::OpenedTab{"0f000000-0000-4000-8000-000000000001", window.empty() ? "15" : window, url};
+    return control::OpenedTab{control::OpenResult::kOpened, "0f000000-0000-4000-8000-000000000001", window.empty() ? "15" : window, url};
   }
   // A pin stays and every other tab goes, as ⌘W does them.
   control::CloseOutcome CloseTab(const std::string& window, const std::string& id) override {
@@ -2620,6 +2620,14 @@ void Actions() {
   opening.Set("window", "13");
   line = reply("tabs.open", opening, "Personal");
   Check(Has(line, "\"code\":\"not_found\""), "nor in a window of another Profile than the one named: " + line);
+  // What Chromium cannot hold as an address (a port out of range; more than an address may have once written out) is the caller's mistake, said before a window
+  // is looked for.
+  for (const std::string& bad : {std::string("https://example.com:99999/"), "https://example.com/" + std::string(720000, '{')}) {
+    opening = Args("url", Json(bad));
+    opening.Set("window", "404");
+    line = reply("tabs.open", opening);
+    Check(Has(line, "\"code\":\"bad_args\""), "not an address: " + bad.substr(0, 40) + " " + line.substr(0, 200));
+  }
   Check(world.host.acted.size() == opened, "and none of them reached the browser");
 
   // Spaces.
@@ -2684,6 +2692,42 @@ void Actions() {
   off.Set("off", true);
   line = reply("tabs.mute", off);
   Check(world.host.acted.size() == before + 3 && last() == std::string("unmute 9 ") + kPin && Has(line, "\"result\":\"unmuted\""), "--off, every copy: " + last());
+
+  // With no Profile named, the window says whose the request is, though another Profile's window is in front.
+  Json elsewhere = Args("url", Json(address));
+  elsewhere.Set("window", "13");
+  line = reply("tabs.open", elsewhere);
+  Check(last() == "open Profile 1 13 [] " + address + " front" && Has(line, "\"profile\":\"Profile 1\""), "tabs open in the window's Profile: " + last());
+  Json there = Args("space", Json("s-work"));
+  there.Set("window", "13");
+  line = reply("spaces.switch", there);
+  Check(last() == "switch 13 s-work" && Has(line, "\"profile\":\"Profile 1\""), "spaces switch too: " + last());
+  Check(Until([&] { return Has(Read(world.LogFile()), "\"verb\":\"spaces.switch\",\"profile\":\"Profile 1\""); }), "and it is logged under that Profile");
+  const size_t ran = world.host.ran.size();
+  const std::shared_ptr<Asking> closing_window = AskFor(world, ListRequest("commands.run", RunArgs("window.close", "13")));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "asked for window.close");
+  if (world.host.prompt) {
+    std::string words = world.host.prompt->text.title;
+    for (const std::string& part : world.host.prompt->text.lines) words += "\n" + part;
+    Check(world.host.prompt->profile_dir == "Profile 1" && world.host.prompt->window == "13" && Has(words, "Profile: Work"),
+          "asked in that Profile's window, about that Profile: " + words);
+    world.host.Press(control::PromptChoice::kNotNow);
+    Check(closing_window->Outcome() == "grant_required" && world.host.ran.size() == ran, "Not now");
+  }
+
+  // A group's last tab is left alone, since closing it would delete the group. An id given again is one tab.
+  control::BrowsingFacts grouped = ActionBrowsing();
+  grouped.windows[2].tabs[1].group = "group";  // the second Today tab, in window 9
+  grouped.windows[2].tabs[1].group_tabs = 1;
+  world.host.browsing["Default"] = grouped;
+  before = world.host.acted.size();
+  for (const char* verb : {"tabs.close", "tabs.archive"}) {
+    line = reply(verb, Ids({kToday, kSecondToday}));
+    Check(Has(line, "\"code\":\"not_archivable\"") && Has(line, "tab group"), std::string(verb) + " refuses the last tab of a group: " + line);
+  }
+  Check(world.host.acted.size() == before, "and does nothing to the other tab either");
+  line = reply("tabs.close", Ids({kToday, "a11a0000", kToday}));
+  Check(world.host.acted.size() == before + 1 && last() == std::string("close 7 ") + kToday, "one tab, one close: " + last());
 
   Check(world.host.actors == std::vector<std::string>(world.host.acted.size(), "script:cli"), "every change is tagged as the script's");
   Check(world.host.read_as == std::vector<std::string>(world.host.read_as.size()), "and what is carried between windows before it is read is not");

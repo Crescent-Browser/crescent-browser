@@ -31,12 +31,16 @@
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
+#include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "components/prefs/pref_service.h"
 #include "components/sessions/core/session_id.h"
 #include "components/split_tabs/split_tab_id.h"
+#include "components/tab_groups/tab_group_id.h"
+#include "components/tabs/public/split_tab_data.h"
+#include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "content/public/browser/browser_task_traits.h"
@@ -53,6 +57,7 @@
 #include "crescent/imported_state.h"
 #include "crescent/keep_loaded.h"
 #include "crescent/pin_state.h"
+#include "crescent/space_menu.h"
 #include "crescent/url_display.h"
 #include "crescent/window_pins.h"
 #include "crescent/workspace_commands.h"
@@ -157,6 +162,11 @@ control::WindowTabs WindowTabsOf(BrowserWindowInterface* window) {
     if (!facts.favorite) facts.space = SpaceForTab(window, tab);
     if (facts.pinned && !facts.favorite) facts.folder = TabFolder(contents);
     facts.split = SplitOf(tab);
+    // A group goes with its last tab, a saved or shared one from everywhere: the core refuses to take that tab.
+    if (const std::optional<tab_groups::TabGroupId> group = tab->GetGroup()) {
+      facts.group = group->ToString();
+      facts.group_tabs = static_cast<size_t>(strip->group_model()->GetTabGroup(*group)->tab_count());
+    }
     // A page that is not loaded stands in for the address it was saved at.
     const GURL saved = SavedURL(contents);
     facts.url = DisplaySpec(IsStashed(contents) && saved.is_valid() ? saved : contents->GetVisibleURL());
@@ -456,16 +466,17 @@ class BrowserControlHost : public ControlHost {
     return control::RunOutcome::kNotRunnable;
   }
 
-  std::optional<control::OpenedTab> OpenTab(const std::string& profile_dir,
-                                            const std::string& window,
-                                            const std::string& space,
-                                            const std::string& url,
-                                            bool background) override {
-    const GURL address(url);
-    if (!address.is_valid() || !address.SchemeIsHTTPOrHTTPS()) return std::nullopt;
+  control::OpenedTab OpenTab(const std::string& profile_dir,
+                             const std::string& window,
+                             const std::string& space,
+                             const std::string& url,
+                             bool background) override {
+    const auto failed = [](control::OpenResult result) { return control::OpenedTab{result, std::string(), std::string(), std::string()}; };
+    const GURL address(url);  // the dispatcher has refused what is not one to open
+    if (!address.is_valid() || !address.SchemeIsHTTPOrHTTPS()) return failed(control::OpenResult::kNotLoaded);
     const bool made = window.empty();
     BrowserWindowInterface* const browser = made ? NewWindow(profile_dir) : WindowForScript(window);
-    if (!browser || DirOf(browser->GetProfile()) != profile_dir) return std::nullopt;
+    if (!browser || DirOf(browser->GetProfile()) != profile_dir) return failed(control::OpenResult::kNoWindow);
     std::unique_ptr<content::WebContents> contents = content::WebContents::Create(content::WebContents::CreateParams(browser->GetProfile()));
     content::WebContents* const page = contents.get();
     if (CanUseSpaces(browser)) {
@@ -473,12 +484,16 @@ class BrowserControlHost : public ControlHost {
       if (!in.empty()) SetTabSpace(page, in);
     }
     TabStripModel* const strip = browser->GetTabStripModel();
-    // At the top of Today. A new window has no other tab to keep in front.
-    strip->InsertWebContentsAt(strip->IndexOfFirstNonPinnedTab(), std::move(contents),
-                               background && !made ? AddTabTypes::ADD_NONE : AddTabTypes::ADD_ACTIVE);
+    // At the top of Today, and selected only once its load has started, so that a failure leaves what is selected. A new window has no other tab.
+    strip->InsertWebContentsAt(strip->IndexOfFirstNonPinnedTab(), std::move(contents), made ? AddTabTypes::ADD_ACTIVE : AddTabTypes::ADD_NONE);
     content::NavigationController::LoadURLParams load(address);
     load.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-    page->GetController().LoadURLWithParams(load);
+    if (!page->GetController().LoadURLWithParamsForResult(load).has_value()) {
+      strip->CloseWebContents(page, TabCloseTypes::CLOSE_NONE);
+      if (made) browser->GetWindow()->Close();  // it was never shown
+      return failed(control::OpenResult::kNotLoaded);
+    }
+    if (!made && !background) strip->ActivateTabAt(strip->GetIndexOfWebContents(page));
     if (CanUseSpaces(browser)) RefreshSpaces(browser, made || !background);
     if (made) {
       if (background) {
@@ -487,7 +502,7 @@ class BrowserControlHost : public ControlHost {
         browser->GetWindow()->Show();
       }
     }
-    return control::OpenedTab{TabArchiveIdentity(page), NumberOf(browser), DisplaySpec(address)};
+    return control::OpenedTab{control::OpenResult::kOpened, TabArchiveIdentity(page), NumberOf(browser), DisplaySpec(address)};
   }
 
   control::CloseOutcome CloseTab(const std::string& window, const std::string& id) override {
@@ -496,14 +511,21 @@ class BrowserControlHost : public ControlHost {
     if (!tab) return control::CloseOutcome::kGone;
     TabStripModel* const strip = browser->GetTabStripModel();
     content::WebContents* const contents = tab->GetContents();
-    const bool unloads = PageCloseFor(tab->IsPinned(), tab->IsSplit(), !SavedURL(contents).is_empty()) != PageClose::kClose;
+    const PageClose how = PageCloseFor(tab->IsPinned(), tab->IsSplit(), !SavedURL(contents).is_empty());
+    // A pinned split view is closed in a posted task, so it is still loaded on return: whether one of its pages is asked first is looked at now.
+    bool split_asks = false;
+    if (how == PageClose::kUnloadSplit) {
+      const std::vector<tabs::TabInterface*> pages = strip->GetSplitData(*tab->GetSplit())->ListTabs();
+      split_asks = std::ranges::any_of(pages, [](tabs::TabInterface* page) { return page->GetContents()->NeedToFireBeforeUnloadOrUnloadEvents(); });
+    }
     const base::WeakPtr<tabs::TabInterface> left = tab->GetWeakPtr();
     // As ⌘W: a page that asks before it is left still asks, and a pin unloads.
     strip->CloseWebContents(contents, TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
     if (!left || strip->GetIndexOfTab(left.get()) == TabStripModel::kNoTab) return control::CloseOutcome::kClosed;
-    if (!unloads) return control::CloseOutcome::kWaiting;
+    if (how == PageClose::kClose) return control::CloseOutcome::kWaiting;
     if (!IsLoadedTab(left.get())) return control::CloseOutcome::kUnloaded;
-    return IsKeptLoaded(left->GetContents()) ? control::CloseOutcome::kKeptLoaded : control::CloseOutcome::kWaiting;
+    if (IsKeptLoaded(left->GetContents())) return control::CloseOutcome::kKeptLoaded;
+    return how == PageClose::kUnloadSplit && !split_asks ? control::CloseOutcome::kUnloaded : control::CloseOutcome::kWaiting;
   }
 
   bool MuteTab(const std::string& window, const std::string& id, bool muted) override {
@@ -520,6 +542,8 @@ class BrowserControlHost : public ControlHost {
     if (!prefs || !HasWritableWorkspaceRegistry(prefs) || !HasWritableSidebarFolders(prefs)) return {control::SpaceResult::kNotWritable, std::string()};
     const std::u16string wanted = base::UTF8ToUTF16(name);
     if (!NormalizeSpaceName(wanted)) return {control::SpaceResult::kBadName, std::string()};
+    // A Profile whose last Space was deleted gets its first one as it would with its next window, with what that Space left in the Archive, and the new Space after it.
+    GiveFirstSpaceBeforeAnother(profile);
     base::DictValue registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
     const std::optional<std::string> id = crescent::CreateSpace(registry, wanted);
     if (!id) {

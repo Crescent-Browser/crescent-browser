@@ -54,6 +54,8 @@ struct TabFacts {
   bool muted = false;
   bool on_screen = false;  // the window's active tab, or a pane of its split
   bool active = false;     // the window's active tab
+  std::string group;       // one id for the tabs of one tab group; empty outside a group
+  size_t group_tabs = 0;   // how many tabs that group has; 0 outside a group
   // When it was last in front, in milliseconds since 1970. 0: never. Nothing: not known. Neither is ever "older than" anything.
   std::optional<int64_t> viewed_ms;
 };

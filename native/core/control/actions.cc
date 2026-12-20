@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <array>
+#include <map>
+#include <set>
 #include <utility>
 
 #include "native/core/control/verbs.h"
@@ -49,16 +51,18 @@ bool Holds(const std::vector<const WindowTabs*>& windows, const std::string& num
   return std::ranges::any_of(windows, [&number](const WindowTabs* window) { return window->id == number; });
 }
 
-// The identities of the tabs of `windows` that `matches`, each once.
-template <typename Matches>
-std::vector<std::string> IdsOf(const std::vector<const WindowTabs*>& windows, Matches matches) {
-  std::vector<std::string> found;
+// The tabs of `windows` by their identity without case, each with its copies, the most recently used window first. Built once for a request.
+std::map<std::string, NamedTab> ById(const std::vector<const WindowTabs*>& windows) {
+  std::map<std::string, NamedTab> tabs;
   for (const WindowTabs* window : windows) {
     for (const TabFacts& tab : window->tabs) {
-      if (!tab.id.empty() && matches(FoldAscii(tab.id)) && std::ranges::find(found, tab.id) == found.end()) found.push_back(tab.id);
+      if (tab.id.empty()) continue;
+      NamedTab& named = tabs[FoldAscii(tab.id)];
+      if (named.id.empty()) named.id = tab.id;
+      named.copies.push_back({window->id, tab.pinned, tab.favorite, !tab.split.empty(), tab.group, tab.group_tabs});
     }
   }
-  return found;
+  return tabs;
 }
 
 std::string Numbered(size_t count, std::string_view what) { return std::to_string(count) + " " + std::string(what); }
@@ -82,7 +86,8 @@ Json Closed(const NamedTab& tab, bool archive, ActionHost& host) {
   // The one a person has to know of comes first.
   if (waiting) {
     item.Set("result", "waiting");
-    item.Set("why", "The page asks before it is left. It closes if you agree in Crescent.");
+    // Said so that it is true of a page that only has something to run first, too.
+    item.Set("why", "The page is being asked before it is left. If it asks you, it closes only once you agree in Crescent.");
   } else if (closed) {
     item.Set("result", archive ? "archived" : "closed");
   } else if (unloaded) {
@@ -127,6 +132,9 @@ Reply OnTabs(const Request& request, const ListContext& context, const std::vect
   if (archive) {
     if (std::optional<Error> refused = CheckArchivable(named.tabs)) return Refusal(request.id, std::move(*refused));
   }
+  if (request.verb != "tabs.mute") {
+    if (std::optional<Error> refused = CheckGroupsKept(named.tabs)) return Refusal(request.id, std::move(*refused));
+  }
   Json items = Json::MakeArray();
   for (const NamedTab& tab : named.tabs) {
     items.Push(request.verb == "tabs.mute" ? Muted(tab, !BoolArg(request, "off"), host) : Closed(tab, archive, host));
@@ -150,19 +158,23 @@ Reply OpenATab(const Request& request, const ListContext& context, const std::st
   }
   // A new window shows what the front one shows.
   if (space.empty() && window.empty() && !windows.empty()) space = windows.front()->active_space;
-  const std::optional<OpenedTab> opened =
-      host.OpenTab(context.profile_dir, window, space, *StringArg(request, "url"), BoolArg(request, "background"));
-  if (!opened) {
-    return Refusal(request.id, MakeError(ErrorCode::kNoWindow, "Crescent could not open a tab there: the window closed, or that Profile takes no window now."));
+  const OpenedTab opened = host.OpenTab(context.profile_dir, window, space, *StringArg(request, "url"), BoolArg(request, "background"));
+  switch (opened.result) {
+    case OpenResult::kOpened:
+      break;
+    case OpenResult::kNoWindow:
+      return Refusal(request.id, MakeError(ErrorCode::kNoWindow, "Crescent could not open a tab there: the window closed, or that Profile takes no window now."));
+    case OpenResult::kNotLoaded:
+      return Refusal(request.id, MakeError(ErrorCode::kNavigationFailed, "Crescent could not start loading that address, so no tab was opened."));
   }
-  log->tab = opened->id;
-  log->ids.push_back(opened->id);
+  log->tab = opened.id;
+  log->ids.push_back(opened.id);
   Json data = Json::MakeObject();
-  data.Set("id", opened->id);
-  data.Set("window", opened->window);
+  data.Set("id", opened.id);
+  data.Set("window", opened.window);
   data.Set("profile", context.profile_dir);
   if (context.may_read) {
-    data.Set("url", opened->url);
+    data.Set("url", opened.url);
   } else {
     Json redacted = Json::MakeArray();
     redacted.Push("url");
@@ -243,13 +255,13 @@ bool IsOpenableAddress(std::string_view url) {
   return !host.empty() && host.front() != ':';
 }
 
+// The address is the caller's own, and is not repeated: a reply holds one only with tabs.read.
+Error BadAddress() { return MakeError(ErrorCode::kBadArgs, "tabs open takes an http or https address written in full, such as https://example.com/."); }
+
 std::optional<Error> CheckActionArgs(const Request& request) {
   if (request.verb != "tabs.open") return std::nullopt;
   const std::string* url = StringArg(request, "url");
-  // The address is the caller's own, and is not repeated: a reply holds one only with tabs.read.
-  if (!url || !IsOpenableAddress(*url)) {
-    return MakeError(ErrorCode::kBadArgs, "tabs open takes an http or https address written in full, such as https://example.com/.");
-  }
+  if (!url || !IsOpenableAddress(*url)) return BadAddress();
   return std::nullopt;
 }
 
@@ -274,20 +286,27 @@ NamedTabs FindTabs(const std::vector<std::string>& wanted, const std::vector<con
     out.error = std::move(error);
     return out;
   };
+  const std::map<std::string, NamedTab> tabs = ById(windows);
+  std::string active;
+  if (!windows.empty()) {
+    for (const TabFacts& tab : windows.front()->tabs) {
+      if (tab.active && !tab.id.empty()) active = FoldAscii(tab.id);
+    }
+  }
+  std::set<std::string> asked;  // a word given again is not looked for again
+  std::set<std::string> taken;  // nor a tab named two ways taken twice
   for (const std::string& one : wanted) {
     const std::string lower = FoldAscii(one);
-    std::vector<std::string> found;
+    if (!asked.insert(lower).second) continue;
+    std::vector<std::map<std::string, NamedTab>::const_iterator> found;
     if (lower == "active") {
-      if (!windows.empty()) {
-        for (const TabFacts& tab : windows.front()->tabs) {
-          if (tab.active && !tab.id.empty()) found.push_back(tab.id);
-        }
-      }
+      if (const auto tab = tabs.find(active); tab != tabs.end()) found.push_back(tab);
       if (found.empty()) return fail(MakeError(ErrorCode::kNotFound, "The front window has no active tab to act on. Nothing was done."));
-    } else {
+    } else if (const auto whole = tabs.find(lower); whole != tabs.end()) {
       // The whole id first: it names its tab even when it begins another's.
-      found = IdsOf(windows, [&lower](const std::string& id) { return id == lower; });
-      if (found.empty() && lower.size() >= kMinIdPrefix) found = IdsOf(windows, [&lower](const std::string& id) { return id.starts_with(lower); });
+      found.push_back(whole);
+    } else if (lower.size() >= kMinIdPrefix) {
+      for (auto tab = tabs.lower_bound(lower); tab != tabs.end() && tab->first.starts_with(lower); ++tab) found.push_back(tab);
     }
     const std::string shown = "\"" + crescent::fs::DisplayName(one) + "\"";
     if (found.empty()) {
@@ -298,25 +317,35 @@ NamedTabs FindTabs(const std::vector<std::string>& wanted, const std::vector<con
     if (found.size() > 1) {
       Error error = MakeError(ErrorCode::kAmbiguous, "More than one tab's id begins with " + shown + ": give more of it. Nothing was done.");
       error.candidates = Json::MakeArray();
-      for (const std::string& id : found) {
+      for (const auto& tab : found) {
         Json candidate = Json::MakeObject();
-        candidate.Set("id", id);
+        candidate.Set("id", tab->second.id);
         error.candidates.Push(std::move(candidate));
       }
       return fail(std::move(error));
     }
-    if (std::ranges::any_of(out.tabs, [&found](const NamedTab& tab) { return tab.id == found.front(); })) continue;
-    NamedTab named;
-    named.id = found.front();
-    for (const WindowTabs* window : windows) {
-      for (const TabFacts& tab : window->tabs) {
-        if (tab.id != named.id) continue;
-        named.copies.push_back({window->id, tab.pinned, tab.favorite, !tab.split.empty()});
-      }
-    }
-    out.tabs.push_back(std::move(named));
+    if (taken.insert(found.front()->first).second) out.tabs.push_back(found.front()->second);
   }
   return out;
+}
+
+std::optional<Error> CheckGroupsKept(const std::vector<NamedTab>& tabs) {
+  // How many of each window's groups the request takes.
+  std::map<std::pair<std::string, std::string>, size_t> taken;
+  for (const NamedTab& tab : tabs) {
+    for (const TabCopy& copy : tab.copies) {
+      if (!copy.group.empty()) ++taken[{copy.window, copy.group}];
+    }
+  }
+  for (const NamedTab& tab : tabs) {
+    for (const TabCopy& copy : tab.copies) {
+      if (copy.group.empty() || taken[{copy.window, copy.group}] < copy.group_tabs) continue;
+      return MakeError(ErrorCode::kNotArchivable, tab.id +
+                                                      " is in a tab group that this would leave with no tab, which deletes the group. Nothing was done. "
+                                                      "Close it in Crescent, which asks you first.");
+    }
+  }
+  return std::nullopt;
 }
 
 std::optional<Error> CheckArchivable(const std::vector<NamedTab>& tabs) {

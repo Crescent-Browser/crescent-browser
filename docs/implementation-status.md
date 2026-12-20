@@ -8,11 +8,15 @@ PR 4.5 of [the plan](plans/v0.2/cli-and-agents.md). A script can now change what
 - `crescent tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `spaces new` and `spaces switch`, in the browser and in the tool, with `--json`, `--profile`, help, exit codes and a short table. `open` and `spaces.write` are granted from the start; `tabs.close` and `organize` are asked for.
 - `native/core/control/actions.{h,cc}`: the rules, without Chromium. Which addresses may be opened, how a tab is named (its id, eight or more characters of it, `active`), that every id is checked before anything is done, what `archive` refuses, which window a request acts in, and the replies. `ActionHost` is what the browser does for them. Which windows count and how a Space is named are the code the lists use.
 - `chromium/crescent/control_browser.cc`: the browser's `ActionHost`. `close` is `TabStripModel::CloseWebContents` as ⌘W calls it.
-- The Archive record of a tab a script closed holds `crescent.archive_actor.v1` = `script:cli`. The mark is set where every close that makes a record passes (`EnsureSpaceSurvivor`), so a `commands run` that closes tabs sets it too, and it is still there when a page that asked first is closed later. A close that is called off takes it away. `commands run window.close` marks the window's tabs first; those that move to another window lose the mark.
+- The Archive record of a tab a script closed holds `crescent.archive_actor.v1` = `script:cli`. The mark is set where every close that makes a record passes (`EnsureSpaceSurvivor`), so a `commands run` that closes tabs sets it too, and it is still there when a page that asked first is closed later. A split view's close runs in posted tasks, so it carries the script's name itself. A close that is called off takes the mark away, also one that a download warning calls off. `commands run window.close` marks the window's tabs first; those that move to another window lose the mark.
 - The script log names the tabs or the Space of an action (`ids`, at most 100, then `moreIds`), and the tab `tabs open` made (`tab`).
+- With no `--profile`, `--window` says which Profile a request is for: it is asked about, done and logged there.
+- `tabs open` reads the address as Chromium does before it looks for a window (`bad_args`), and leaves no tab when Chromium does not start the load (`navigation_failed`).
+- `spaces new` in a Profile with no Space gives it its first one first, as its next window would, with what the deleted Space left in the Archive.
 
 **Departures and choices.**
-- `tabs open` puts the tab in itself, as a routed link does, not through `chrome::AddTabAt`: it lands at the top of Today in the Space asked for.
+- `tabs open` puts the tab in itself, as a routed link does, not through `chrome::AddTabAt`: it lands at the top of Today in the Space asked for. It is selected only once its load has started.
+- `close` and `archive` refuse a request that would leave any tab group with no tab (`not_archivable`, both). ⌘W asks before a saved or shared group is deleted, and this close does not reach that question.
 - `tabs open` does not bring an open window to the front. `--window new` shows the front window's Space unless `--space` says another.
 - `archive` refuses by the rule of the sidebar's bulk Archive (`CanBulkArchiveTab`), applied to what the browser says of each tab.
 - `spaces new --switch` whose window cannot change Spaces answers `ok` with `switched: false` and `why`, since the Space is made; the tool ends with 1. With no window it is `no_window`, and nothing is made.
@@ -21,11 +25,11 @@ PR 4.5 of [the plan](plans/v0.2/cli-and-agents.md). A script can now change what
 
 **Known limits.**
 - No test runs `control_browser.cc` or the record's mark: `control_smoke` answers in the browser's place. The live checks below cover them.
-- A script's `window.close` that a download warning calls off leaves the marks on the window's tabs. A later close of one of them by the person is then recorded as the script's.
-- `close` answers `waiting` for a pin whose page could not be unloaded for another reason than a question of its own.
+- A group's tabs are counted as they are when the request is made. If one is waiting for its page's question and a second request then takes the last other one, agreeing to the question empties the group.
+- `close` answers `waiting` for a single pin whose page could not be unloaded for another reason than a question of its own.
 - A pin that no window holds is in `pins list` but has no tab: the tab verbs answer `not_found` for it.
 
-**Checked.** ctest (62 of 62), the control and tool tests under AddressSanitizer, `npm test`, `tools/check-provenance.mjs`, and the Python suite (its one known failure, the ad-hoc pipeline test). Each core rule was broken by a one-line change and a test failed. The two changed patches parse with `git apply --numstat`. **Not built:** the Chromium side and `control_smoke`.
+**Checked.** ctest (62 of 62), the control and tool tests under AddressSanitizer, `npm test`, `tools/check-provenance.mjs`, and the Python suite (its one known failure, the ad-hoc pipeline test). Each core rule was broken by a one-line change and a test failed. The patch stack applies to the pinned source files with `git apply` (the brand images, which are not text, aside). **Not built:** the Chromium side and `control_smoke`.
 
 **Mutations for the built smoke**, all in `control_dispatcher.cc`.
 
@@ -35,6 +39,9 @@ PR 4.5 of [the plan](plans/v0.2/cli-and-agents.md). A script can now change what
 | the change origin set for `kRead` instead of `kWrite` | `every change is tagged as the script's` |
 | `context.ids` left empty | `the log names the tabs` |
 | the chosen window not kept (`pending.window.clear()`) | `in the Space asked for, in the front window` |
+| the line `pending.profile_dir = std::move(choice->profile_dir);` taken out | `tabs open in the window's Profile` |
+| `> url::kMaxURLChars` to `> url::kMaxURLChars * 4` | `not an address` |
+| `request.verb == "tabs.open"` to `request.verb == "tabs.open" && !request.args.Get("window")` | `not an address` |
 
 **Live checks**, in a packaged copy with the switch on:
 - `tabs open` with `--space`, `--background`, `--window <number>` and `--window new`; a `file:` and a `javascript:` address refused.
@@ -45,6 +52,12 @@ PR 4.5 of [the plan](plans/v0.2/cli-and-agents.md). A script can now change what
 - `tabs mute` (the dialog for `organize`) and `--off`; the sidebar's speaker follows.
 - `spaces new`, with and without `--switch`: every window's footer and the Library's Spaces page. `spaces switch` by name, id and `active`, and in a second window.
 - A private window and a second Profile are unchanged by all of it.
+- A new tab from `tabs open` loads and is selected; with `--background` the selection stays.
+- A saved tab group with one tab: `tabs close` and `tabs archive` answer `not_archivable` and the group stays. With two tabs, one closes.
+- A Today split view and a pinned one selected together, then `commands run tab.archive`: the Today split view's record names the script.
+- A pinned split view: `tabs close` answers `unloaded` when no page has a `beforeunload` handler, and `waiting` when one has.
+- A second Profile's last Space deleted, the Profile still loaded: `spaces new --profile` leaves "Home" and the new Space, and the Archive lists the old records under "Home".
+- Linux, a download running: `commands run window.close` on the last window, cancel at the warning, then close a tab by hand: its record names nobody.
 
 **For PR 4.6 onwards.**
 - A verb that takes tab ids uses `FindTabs`, and one that takes a Space uses `MatchSpace`. What the browser must do is added to `ActionHost`, and to `control_smoke`'s `FakeHost`.

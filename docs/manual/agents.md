@@ -105,7 +105,7 @@ Five commands read and change nothing:
 | **`crescent folders list`** | The folders of each Space, as a tree. | `--space` |
 | **`crescent log`** | The last 200 lines of the script log. | |
 
-Without `--json` each prints a short table. With `--json` it prints every field. All take `--profile`, and list one Profile: the one you name, else the one of the window you used last. A private or Guest window is never listed, nor is a pop-up or app window, such as a Quick Window. With no window at all, name the Profile with `--profile`.
+Without `--json` each prints a short table. With `--json` it prints every field. All take `--profile`, and list one Profile: the one you name with `--profile`, else the one of the window you used last. They take no `--window`. A private or Guest window is never listed, nor is a pop-up or app window, such as a Quick Window. With no window at all, name the Profile with `--profile`.
 
 **Addresses and titles.** Any script may see the structure: ids, Space and folder names and the flags above. A page's address and title, and a pin's saved address and name, need your permission to read them. Without it they are left out, the reply says `"redacted": ["url", "title"]`, and nothing asks you. Add `--urls` to `tabs list` or `pins list` to ask: Crescent shows its dialog, and if you say **Not now** the command ends with `grant_required`. Once allowed, the lists hold the addresses with or without `--urls`, for as long as the button you pressed says. **Allow once** is one run of the tool, so it needs `--urls` each time.
 
@@ -132,7 +132,7 @@ A name is matched exactly, then without case when only one matches. When two mat
 | **`crescent spaces new <name>`** `[--switch]` | Makes a Space, with no dialog. | None needed (`spaces.write`). |
 | **`crescent spaces switch <space>`** `[--window W]` | Shows a Space in a window. | None needed (`spaces.write`). |
 
-All of them act in one Profile: the one you name with `--profile`, else the one of the window you used last. A private or Guest window is never touched, nor is a pop-up or app window.
+All of them act in one Profile: the one you name with `--profile`, else the Profile of the window named with `--window` (`tabs open` and `spaces switch` take it), else the one of the window you used last. So with a window of another Profile in `--window` and no `--profile`, the command acts in that window's Profile: it is asked about in a window of that Profile and logged under it. A window that is not in the Profile named with `--profile` gives `not_found`. A private or Guest window is never touched, nor is a pop-up or app window.
 
 **Naming a tab.** An `<id>` is the id `tabs list` gives, its first 8 characters or more, or `active`: the selected tab of the front window. When more than one tab's id begins with what you gave, the command fails with `ambiguous` and lists them. Every id is checked before anything is done: if one is unknown, ambiguous or not allowed, **nothing is done** and the reply names it.
 
@@ -144,16 +144,19 @@ All of them act in one Profile: the one you name with `--profile`, else the one 
 | A pin or a Favorite | Unloads and stays. One you keep loaded is only left. | Refused (`not_archivable`). |
 | A pane of a split view in Today | That pane closes. | Refused. |
 | A pane of a pinned split view | The whole split view unloads and stays pinned. | Refused. |
+| The last tab of a tab group | Refused (`not_archivable`). | Refused. |
 
 So a script that cleans up with `archive` cannot unload your pins by mistake. A pinned tab with no saved address closes like a Today tab.
 
+**Tab groups.** A group whose last tab closes is deleted, and a saved or shared group goes with it. Crescent asks you before that; a script cannot answer for you. So a request that would leave any tab group with no tab is refused, and nothing is done. Close that tab in Crescent. A group with other tabs left loses only the tabs you name.
+
 **A pin in several windows.** Each window of a Profile has its own copy of a pin, and all the copies have one id. `close` does ⌘W to **every** copy, so the pin unloads in every window. `mute` and `mute --off` set **every** copy. `archive` refuses the pin, so no copy changes.
 
-**What is replied.** For each tab, its `id`, the `windows` where something was done and a `result`: `closed`, `archived`, `unloaded`, `kept_loaded`, `muted`, `unmuted`, `waiting` or `refused`. `waiting` means the page asks before it is left: it closes if you agree in Crescent. `refused` has a `why`, and the command then ends with 1.
+**What is replied.** For each tab, its `id`, the `windows` where something was done and a `result`: `closed`, `archived`, `unloaded`, `kept_loaded`, `muted`, `unmuted`, `waiting` or `refused`. `waiting` means the page is being asked before it is left. If it asks you, it closes only once you agree in Crescent; if it asks nothing, it closes by itself a moment later. `refused` has a `why`, and the command then ends with 1.
 
 **The Archive.** A tab that a script closes or archives goes to the Archive like one you close. Its record says that a script did it (`script:cli`). The Archive page does not show this yet.
 
-**Opening.** `tabs open` opens `http` and `https` addresses only, written in full. Anything else, such as `file:`, `javascript:`, `data:` or `chrome:`, is refused (`bad_args`). The tab is selected in the front window of the Profile, which shows the tab's Space. `--background` leaves what you see as it is. `--window <number>` names a window, and `--window new` opens a new one, with your pins, as ⌘N does. A window that is already open is not brought to the front. The reply holds the new tab's `id` and `window`. It holds the `url` only when you have allowed reading addresses; the command never asks for that.
+**Opening.** `tabs open` opens `http` and `https` addresses only, written in full. Anything else, such as `file:`, `javascript:`, `data:` or `chrome:`, is refused (`bad_args`). The tab is selected in the front window of the Profile, which shows the tab's Space. `--background` leaves what you see as it is. `--window <number>` names a window, and `--window new` opens a new one, with your pins, as ⌘N does. A window that is already open is not brought to the front. The reply holds the new tab's `id` and `window`. It holds the `url` only when you have allowed reading addresses; the command never asks for that. An address that is not valid, or is longer than Chromium takes (2 MiB once written out), is refused (`bad_args`). If Crescent cannot start loading an address, the command fails with `navigation_failed` and leaves no tab.
 
 **Spaces.** `spaces new` takes a name of 1 to 256 characters. Two Spaces may have one name, as in Crescent. Every window of the Profile lists the new Space. `--switch` also shows it in the front window. `spaces switch` takes a Space's name, its id or `active` (the Space of the front window), matched as for `tabs list --space`. A Space with no open tab gets a new one, as when you switch to it yourself. A window that cannot change Spaces gives `command_disabled`.
 
@@ -210,7 +213,7 @@ Your **Always allow** choices are kept in `Crescent Control/grants` in the brows
 
 A program that runs as you can still delete the file or the Keychain item. That takes your choices away and allows nothing.
 
-A request may name a Profile (`--profile`), by folder name or by name. Without one, it is for the Profile of the normal window you used last. A private window is never the target. A Profile that is not open is refused (`profile_not_open`): the browser does not open one for a script.
+A request may name a Profile (`--profile`), by folder name or by name. Without one, it is for the Profile of the window named with `--window`, where the command takes one, else the Profile of the normal window you used last. A private window is never the target. A Profile that is not open is refused (`profile_not_open`): the browser does not open one for a script.
 
 One program may hold up to 8 connections at a time, together with every other. A program that sends five wrong tokens in a row makes Crescent stop listening for 30 seconds.
 
@@ -343,13 +346,13 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `tabs open` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `tabs open` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `tabs close` | 0 | Each tab was closed or unloaded, or is waiting for its page. |
-| `tabs close` | 1 | Nothing was done to any tab (an id names none or more than one, or there is no window), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tabs close` | 1 | Nothing was done to any tab (an id names none or more than one, there is no window, or a tab group would be left with no tab), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
 | `tabs close` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
 | `tabs close` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `tabs close` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `tabs close` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `tabs archive` | 0 | Each tab was archived, or is waiting for its page. |
-| `tabs archive` | 1 | Nothing was done to any tab (an id names none or more than one, or a pin, a Favorite or a split pane), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tabs archive` | 1 | Nothing was done to any tab (an id names none or more than one, or a pin, a Favorite, a split pane or the last tab of a tab group), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
 | `tabs archive` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
 | `tabs archive` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `tabs archive` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |

@@ -2943,11 +2943,10 @@ constexpr const char* kElsewhere = "99997777-0000-4000-8000-000000000008";
 
 // What the browser is told to do, and what it says came of it.
 struct FakeActions : ActionHost {
-  std::optional<OpenedTab> OpenTab(const std::string& profile_dir, const std::string& window, const std::string& space, const std::string& url,
-                                   bool background) override {
+  OpenedTab OpenTab(const std::string& profile_dir, const std::string& window, const std::string& space, const std::string& url, bool background) override {
     calls.push_back("open " + profile_dir + " [" + window + "] [" + space + "] " + url + (background ? " behind" : ""));
-    if (!opens) return std::nullopt;
-    return OpenedTab{"abcd0000-new", window.empty() ? "21" : window, url};
+    if (opens != OpenResult::kOpened) return {opens, "", "", ""};
+    return {OpenResult::kOpened, "abcd0000-new", window.empty() ? "21" : window, url};
   }
   CloseOutcome CloseTab(const std::string& window, const std::string& id) override {
     calls.push_back("close " + window + " " + id.substr(0, 4));
@@ -2978,7 +2977,7 @@ struct FakeActions : ActionHost {
   std::map<std::string, CloseOutcome> closes;  // "<window> <id>"
   std::set<std::string> gone;                  // windows whose tab is not there any more
   SpaceMade made{SpaceResult::kMade, "s-new"};
-  bool opens = true;
+  OpenResult opens = OpenResult::kOpened;
   bool switches = true;
 };
 
@@ -3096,6 +3095,8 @@ void Actions() {
   CheckEq(chosen("tabs.open", Object({{"url", "https://example.com/"}, {"window", "9"}})), "private_window", "a private window is never a script's");
   CheckEq(chosen("tabs.open", Object({{"url", "https://example.com/"}, {"window", "13"}}), "Default", "Personal"), "not_found", "another Profile's window");
   CheckEq(chosen("tabs.open", Object({{"url", "https://example.com/"}, {"window", "new"}})), "none", "a new window is chosen by nobody");
+  CheckEq(chosen("tabs.open", Object({{"url", "https://example.com/"}, {"window", "13"}})), "13 Profile 1", "with no Profile named, the window says it");
+  CheckEq(chosen("spaces.switch", Object({{"space", "Work"}, {"window", "13"}})), "13 Profile 1", "for spaces switch too");
   CheckEq(chosen("spaces.switch", Object({{"space", "Work"}})), "3 Default", "spaces switch");
   CheckEq(chosen("spaces.switch", Object({{"space", "Work"}, {"window", "new"}})), "no_window", "which takes no new window");
   CheckEq(chosen("commands.run", Object({{"id", "tab.new"}})), "3 Default", "commands run");
@@ -3148,6 +3149,37 @@ void Actions() {
             !IsIdShaped(std::string(37, 'a')) && IsIdShaped(std::string(36, 'a')) && !IsIdShaped(""),
         "what has the form of an id");
 
+  CheckEq(found({kSecond, kPin, kSecond, kPin, kSecond}), "eeee:7 bbbb:3p7p", "a repeated id changes nothing, the first mention gives the order");
+
+  g_section = "actions: the last tab of a group";
+  {
+    // Window 3 holds a group of two Today tabs, window 7 a group of one.
+    BrowsingFacts grouped = Actable();
+    for (const size_t at : {2u, 3u}) {
+      grouped.windows[0].tabs[at].group = "g-both";
+      grouped.windows[0].tabs[at].group_tabs = 2;
+    }
+    grouped.windows[1].tabs[2].group = "g-one";
+    grouped.windows[1].tabs[2].group_tabs = 1;
+    FakeActions fake;
+    for (const char* verb : {"tabs.close", "tabs.archive"}) {
+      Acted refused = Act(fake, verb, Ids({kSecond}), "", false, grouped);
+      Check(refused.reply.error.code == "not_archivable" && Has(refused.reply.error.message, kSecond) && Has(refused.reply.error.message, "tab group"),
+            std::string(verb) + " refuses the only tab of a group: " + refused.line);
+      CheckEq(fake.Calls(), "", "and does nothing");
+      refused = Act(fake, verb, Ids({kToday, kTwin}), "", false, grouped);
+      Check(refused.reply.error.code == "not_archivable" && fake.Calls().empty(), std::string(verb) + " refuses a whole group: " + refused.line);
+      refused = Act(fake, verb, Ids({kToday, kSecond}), "", false, grouped);
+      Check(refused.reply.error.code == "not_archivable" && fake.Calls().empty(), "and then does nothing to the other tabs: " + refused.line);
+      const Acted allowed = Act(fake, verb, Ids({kToday}), "", false, grouped);
+      Check(allowed.reply.ok && fake.Calls() == "close 3 aaaa", std::string(verb) + " takes one of two tabs of a group: " + allowed.line);
+      const Acted repeated = Act(fake, verb, Ids({kToday, kToday, "aaaa1111-0000-4000-8000-000000000001"}), "", false, grouped);
+      Check(repeated.reply.ok && fake.Calls() == "close 3 aaaa", "a tab named three times counts once: " + repeated.line);
+    }
+    const Acted muted = Act(fake, "tabs.mute", Ids({kSecond}), "", false, grouped);
+    Check(muted.reply.ok && fake.Calls() == "mute 7 eeee", "muting deletes no group: " + muted.line);
+  }
+
   g_section = "actions: close and archive";
   FakeActions host;
   Acted acted = Act(host, "tabs.close", Ids({kSecond, kPin}));
@@ -3176,7 +3208,7 @@ void Actions() {
                  {std::string("3 ") + kToday, CloseOutcome::kGone}};
   acted = Act(host, "tabs.close", Ids({kSecond, kPin, kToday}));
   CheckEq(Keys(acted.reply, "tabs", "result"), "waiting,kept_loaded,refused", "what came of each: " + acted.line);
-  Check(Has(acted.line, "The page asks before") && Has(acted.line, "keep loaded") && Has(acted.line, "closed before"), "and why: " + acted.line);
+  Check(Has(acted.line, "The page is being asked before it is left") && Has(acted.line, "keep loaded") && Has(acted.line, "closed before"), "and why: " + acted.line);
   host.closes = {{std::string("3 ") + kPin, CloseOutcome::kWaiting}, {std::string("7 ") + kPin, CloseOutcome::kUnloaded}};
   acted = Act(host, "tabs.close", Ids({kPin}));
   CheckEq(Keys(acted.reply, "tabs", "result"), "waiting", "one copy that waits is the tab's answer");
@@ -3256,10 +3288,14 @@ void Actions() {
   }
   acted = Act(host, "tabs.open", Object({{"url", "file:///etc/passwd"}}), "3");
   Check(acted.reply.error.code == "bad_args" && host.Calls().empty() && !Has(acted.line, "passwd"), "no other scheme reaches the browser: " + acted.line);
-  host.opens = false;
+  host.opens = OpenResult::kNoWindow;
   acted = Act(host, "tabs.open", open({}), "3");
   Check(acted.reply.error.code == "no_window" && acted.log.tab.empty(), "a tab that could not be opened: " + acted.line);
-  host.opens = true;
+  host.opens = OpenResult::kNotLoaded;
+  acted = Act(host, "tabs.open", open({}), "3");
+  Check(acted.reply.error.code == "navigation_failed" && acted.log.tab.empty() && acted.log.ids.empty() && !Has(acted.line, "secret"),
+        "an address the browser does not start to load is no success: " + acted.line);
+  host.opens = OpenResult::kOpened;
   host.Calls();
 
   g_section = "actions: spaces new";

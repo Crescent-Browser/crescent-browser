@@ -14,6 +14,8 @@
 #include "base/time/default_tick_clock.h"
 #include "crescent/change_origin.h"
 #include "crescent/config_service.h"
+#include "url/gurl.h"
+#include "url/url_constants.h"
 
 namespace crescent {
 
@@ -100,6 +102,16 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
   if (std::optional<control::Error> refused = control::CheckRequest(request, profiles, &pending.profile_dir, &pending.capability)) {
     answer.error = std::move(*refused);
     return Finish(std::move(pending), std::move(answer));
+  }
+  // Chromium's own reading of the address, before a window is looked for: a port it cannot hold, or more text once written out than an address may have, is the
+  // caller's mistake and not a window that is missing.
+  if (request.verb == "tabs.open") {
+    const control::Json* url = request.args.Get("url");  // a string: CheckRequest saw to it
+    const GURL address(url ? url->as_string() : std::string());
+    if (!address.is_valid() || !address.SchemeIsHTTPOrHTTPS() || address.spec().size() > url::kMaxURLChars) {
+      answer.error = control::BadAddress();
+      return Finish(std::move(pending), std::move(answer));
+    }
   }
   // The window before the grant: nobody is asked to allow what has nowhere to run.
   if (std::optional<control::WindowChoice> choice = control::ChooseRequestWindow(request, pending.profile_dir, host_->Windows())) {

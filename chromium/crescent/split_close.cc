@@ -42,6 +42,7 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "crescent/change_origin.h"
 #include "crescent/keep_loaded.h"
 #include "crescent/pin_state.h"
 #include "crescent/shortcut_tooltip.h"
@@ -99,6 +100,7 @@ struct Closing {
   base::WeakPtr<BrowserWindowInterface> window;
   split_tabs::SplitTabId split;
   SplitClose how;
+  std::string actor;  // the script that asked, or empty: kept here because the close runs in posted tasks, after the script's call is over
   // Its pages: those it began with and those that joined while it asked.
   std::vector<base::WeakPtr<tabs::TabInterface>> row;
   std::map<SplitCloseLedger::Page, base::WeakPtr<content::WebContents>> pages;  // those to ask
@@ -166,16 +168,16 @@ void CallOff(CloseId id) {
   Closings().erase(id);
 }
 
-void Start(base::WeakPtr<tabs::TabInterface> page, SplitClose how);
-void PostStart(tabs::TabInterface* page, SplitClose how) {
+void Start(base::WeakPtr<tabs::TabInterface> page, SplitClose how, const std::string& actor);
+void PostStart(tabs::TabInterface* page, SplitClose how, const std::string& actor) {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-                                                              base::BindOnce(&Start, page->GetWeakPtr(), how));
+                                                              base::BindOnce(&Start, page->GetWeakPtr(), how, actor));
 }
 
 // A page that closes itself takes its split view apart, and the others of three
 // or four make a new one (crescent::KeepSplitAfterClose): their archive goes
 // on. `row` are the pages the dropped archive knew of.
-void ArchiveTheRest(const std::vector<base::WeakPtr<tabs::TabInterface>>& row) {
+void ArchiveTheRest(const std::vector<base::WeakPtr<tabs::TabInterface>>& row, const std::string& actor) {
   std::vector<tabs::TabInterface*> rest;
   for (const auto& page : row)
     if (page) rest.push_back(page.get());
@@ -184,14 +186,14 @@ void ArchiveTheRest(const std::vector<base::WeakPtr<tabs::TabInterface>>& row) {
   if (pages.size() != rest.size() ||
       !std::ranges::all_of(rest, [&](auto* page) { return std::ranges::contains(pages, page); }))
     return;
-  Start(rest.front()->GetWeakPtr(), SplitClose::kArchive);
+  Start(rest.front()->GetWeakPtr(), SplitClose::kArchive, actor);
 }
 // For a close whose split view is no more as it was. Posted: the tab strip may
 // still be changing, and the new split view comes before this runs.
 void ArchiveTheRestSoon(const Closing& closing) {
   if (closing.how == SplitClose::kArchive)
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-                                                                base::BindOnce(&ArchiveTheRest, closing.row));
+                                                                base::BindOnce(&ArchiveTheRest, closing.row, closing.actor));
 }
 // A close whose split view, or the page it asks, is no more there: it is off.
 void Drop(CloseId id) {
@@ -395,12 +397,16 @@ void Finish(CloseId id) {
   // A page that joined while the others ran their unload handlers has not been
   // asked: the split view's close begins again.
   if (!std::ranges::all_of(pages, [&](auto* page) { return Holds(closing, page); })) {
-    PostStart(pages.front(), closing.how);
+    PostStart(pages.front(), closing.how, closing.actor);
     return;
   }
   if (closing.how == SplitClose::kUnload) {
     if (pages.front()->IsPinned()) Unload(closing.window.get(), closing.split, pages);
   } else {
+    // The records of a close a script asked for say so (crescent/crescent_stash.h SetClosedBy).
+    if (!closing.actor.empty()) {
+      for (tabs::TabInterface* page : pages) SetClosedBy(page->GetContents(), closing.actor);
+    }
     Archive(closing.window.get(), closing.split, pages);
   }
 }
@@ -480,7 +486,7 @@ void AskNext(CloseId id) {
   Leave(id);
 }
 
-void Start(base::WeakPtr<tabs::TabInterface> page, SplitClose how) {
+void Start(base::WeakPtr<tabs::TabInterface> page, SplitClose how, const std::string& actor) {
   const std::vector<tabs::TabInterface*> pages = PagesOf(page.get());
   if (pages.empty() || (how == SplitClose::kUnload && !page->IsPinned())) return;
   BrowserWindowInterface* window = page->GetBrowserWindowInterface();
@@ -493,7 +499,7 @@ void Start(base::WeakPtr<tabs::TabInterface> page, SplitClose how) {
   if (Ledger().Under(split)) return;
   const CloseId id = Ledger().Begin(split, {});
   Closing& closing = Closings()
-                         .emplace(id, Closing{window->GetWeakPtr(), *page->GetSplit(), how})
+                         .emplace(id, Closing{window->GetWeakPtr(), *page->GetSplit(), how, actor})
                          .first->second;
   for (tabs::TabInterface* member : pages) Join(id, closing, member);
   AskNext(id);
@@ -711,7 +717,7 @@ void CloseSplitView(tabs::TabInterface* page, SplitClose how) {
   }
   // After the click, key or menu that asked: closing changes the tab strip.
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
-                                                              base::BindOnce(&Start, page->GetWeakPtr(), how));
+                                                              base::BindOnce(&Start, page->GetWeakPtr(), how, CurrentScriptActor()));
 }
 
 bool CloseSplitRowOfPage(tabs::TabInterface* page) {

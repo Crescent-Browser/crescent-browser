@@ -8416,10 +8416,15 @@ index e359e9cc62..340d0f9001 100644
      return false;
    }
  
-@@ -631,6 +704,18 @@ void UnloadController::CancelWindowClose() {
+@@ -631,6 +704,23 @@ void UnloadController::CancelWindowClose() {
    base::RepeatingCallback<void(bool)> on_close_confirmed =
        std::move(on_close_confirmed_);
    TransitionTo(State::kIdle);
++  // Crescent: the close was called off, also from the idle state (a warning about downloads said no). No script's close
++  // of these tabs is under way, so a later one by the person is their own (crescent/crescent_stash.h SetClosedBy).
++  for (int i = 0; i < browser_->tab_strip_model()->count(); ++i) {
++    crescent::SetClosedBy(browser_->tab_strip_model()->GetWebContentsAt(i), std::string());
++  }
 +  // Crescent: every tab stays, also those whose pages had agreed to leave: none
 +  // is closing as part of a split view any more (closed-tab history).
 +  if (previous_state != State::kIdle) {

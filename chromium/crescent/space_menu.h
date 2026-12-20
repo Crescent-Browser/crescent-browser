@@ -91,6 +91,10 @@ std::set<std::string> OpenPageIdentitiesHeldBy(Profile* profile, bool normal_win
 // When the Space cannot be moved (see above), or is not in the Profile any more: says why in a note over the window and returns true. For the flows that make a Profile for the move: they ask first, so that none is made for a refusal.
 bool NoteIfSpaceCannotMove(BrowserWindowInterface* window, const std::string& space_id);
 
+// What a loaded Profile's next window does when the Profile has no Space (its last one was deleted): makes "Home" and hands it what the deleted Space left in the Archive. Nothing for a Profile that
+// has one. For whoever makes a Space without opening a window first: once the registry holds any Space, that is never done.
+void GiveFirstSpaceBeforeAnother(Profile* profile);
+
 // Removes a Space now (no confirmation): its tabs close, its folders go.
 // Not for a Profile's last Space. Its pages are kept in the Archive under
 // `into` when that is another Space of the Profile (sync: the main Space the
