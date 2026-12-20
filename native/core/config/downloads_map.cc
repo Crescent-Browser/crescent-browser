@@ -171,8 +171,8 @@ std::string RenamedFile(std::string_view name_template, const DownloadSubject& s
 
 // ---- Folders ----
 
-// A Windows path that means what it reads as: no \\?\ or \\.\ prefix, no stream, no device name in any part of it, and, for a \\server\share path, both of those. Whether
-// it is a full path is another question (IsAbsolutePath).
+// A Windows path that means what it reads as: no \\?\ or \\.\ prefix, no stream, no device name in any part of it, and, for a \\server\share path, a server and a share
+// in their places: neither is empty, "." or "..". Whether it is a full path is another question (IsAbsolutePath).
 bool IsPlainWindowsPath(std::string_view path) {
   const auto separator = [](char c) { return c == '/' || c == '\\'; };
   const bool unc = path.size() >= 2 && separator(path[0]) && separator(path[1]);
@@ -181,7 +181,7 @@ bool IsPlainWindowsPath(std::string_view path) {
     if ((path[2] == '?' || path[2] == '.') && (path.size() == 3 || separator(path[3]))) return false;
   }
   size_t begin = unc || (path.size() >= 2 && path[1] == ':') ? 2 : 0;
-  size_t names = 0;
+  size_t position = 0;  // of the part: in a \\server\share path, 0 is the server and 1 the share
   while (begin < path.size()) {
     const size_t end = std::min(path.find_first_of("/\\", begin), path.size());
     std::string_view part = path.substr(begin, end - begin);
@@ -189,11 +189,16 @@ bool IsPlainWindowsPath(std::string_view path) {
     if (part.find(':') != std::string_view::npos) return false;
     // "NUL." and "NUL .txt" are the device too.
     while (!part.empty() && (part.back() == '.' || part.back() == ' ')) part.remove_suffix(1);
-    if (part.empty()) continue;
+    const bool server_or_share = unc && position < 2;
+    ++position;
+    if (part.empty()) {
+      // Nothing is left of ".", ".." and an empty part. None of them is a server or a share, and the part after it does not take its place.
+      if (server_or_share) return false;
+      continue;
+    }
     if (IsReservedDeviceName(part)) return false;
-    ++names;
   }
-  return !unc || names >= 2;
+  return !unc || position >= 2;
 }
 
 struct SplitFolder {
@@ -465,12 +470,14 @@ bool IsHostLabel(std::string_view label) {
   return !ascii || label.size() <= kMaxLabelBytes;
 }
 
-// The host of a `site` as the browser's parser would write it (link_routing.h, NormalizeRouteSite), or none when the browser would not take it, or when this cannot
-// tell that it would. Stricter than the browser where the two could differ.
-std::optional<std::string> PortableSite(std::string_view text) {
-  const std::optional<std::string> folded = DefaultPatternNormalize(LinkMatch::kSite, text);
-  if (!folded) return std::nullopt;
-  std::string_view host = *folded;
+// The host and the port as a `site` writes them, its scheme and what follows the two taken off. None for a scheme that is not http or https, and for a bracket that
+// does not close.
+struct WrittenSite {
+  std::string_view host;
+  std::string_view port;  // empty: none
+};
+
+std::optional<WrittenSite> SplitSite(std::string_view host) {
   if (const size_t scheme = host.find("://"); scheme != std::string_view::npos) {
     if (host.substr(0, scheme) != "http" && host.substr(0, scheme) != "https") return std::nullopt;
     host.remove_prefix(scheme + 3);
@@ -481,13 +488,15 @@ std::optional<std::string> PortableSite(std::string_view text) {
   const size_t close = bracket ? host.find(']') : std::string_view::npos;
   if (bracket && close == std::string_view::npos) return std::nullopt;
   const size_t colon = bracket ? host.find(':', close) : host.find(':');
-  if (colon != std::string_view::npos) {
-    const std::string_view port = host.substr(colon + 1);
-    if (!port.empty() && !IsNumberUpTo(port, 5, 65535)) return std::nullopt;
-    host = host.substr(0, colon);
-  }
-  if (bracket) {
-    if (host.size() != close + 1 || !IsIPv6(host.substr(1, close - 1))) return std::nullopt;
+  if (colon == std::string_view::npos) return WrittenSite{host, std::string_view()};
+  return WrittenSite{host.substr(0, colon), host.substr(colon + 1)};
+}
+
+// A host as the browser's parser would write it, or none when this cannot tell that the browser would take it.
+std::optional<std::string> PortableHost(std::string_view host) {
+  if (host.starts_with('[')) {
+    const size_t close = host.find(']');
+    if (close + 1 != host.size() || !IsIPv6(host.substr(1, close - 1))) return std::nullopt;
     return std::string(host);
   }
   if (host.ends_with('.')) host.remove_suffix(1);
@@ -502,16 +511,33 @@ std::optional<std::string> PortableSite(std::string_view text) {
   return std::string(host);
 }
 
-// A `site` by the browser's normalizer when there is one. It reads "192.0.2.010" and "0x7f.1" as addresses, so an address is taken only when what is written is that
-// address in full.
+// The host of a `site` as the browser's parser would write it (link_routing.h, NormalizeRouteSite), or none when the browser would not take it, or when this cannot
+// tell that it would. Stricter than the browser where the two could differ.
+std::optional<std::string> PortableSite(std::string_view text) {
+  const std::optional<std::string> folded = DefaultPatternNormalize(LinkMatch::kSite, text);
+  if (!folded) return std::nullopt;
+  const std::optional<WrittenSite> written = SplitSite(*folded);
+  if (!written) return std::nullopt;
+  // A port may have any number of leading zeros, as in the browser.
+  std::string_view port = written->port;
+  port.remove_prefix(std::min(port.find_first_not_of('0'), port.size()));
+  if (!port.empty() && !IsNumberUpTo(port, 5, 65535)) return std::nullopt;
+  return PortableHost(written->host);
+}
+
+// A `site` by the browser's normalizer when there is one. It reads "192.0.2.010" and "0x7f.1" as addresses, so an address is taken only when the host that is written is
+// that address in full.
 std::optional<std::string> NormalizedSite(const std::string& word, const PatternNormalizer& normalizer) {
   if (!normalizer) return PortableSite(word);
   std::optional<std::string> pattern = normalizer(LinkMatch::kSite, word);
   if (!pattern) return std::nullopt;
   const bool ipv6 = pattern->starts_with('[');
   if (ipv6 || IsIPv4(*pattern)) {
-    // For IPv6 the written literal is checked, its IPv4 tail too, but not compared: the browser writes it shorter.
-    const std::optional<std::string> written = PortableSite(word);
+    // The browser has taken the address, port and all, so only the host is looked at. For IPv6 the written literal is checked, its IPv4 tail too, but not compared:
+    // the browser writes it shorter.
+    const std::optional<std::string> folded = DefaultPatternNormalize(LinkMatch::kSite, word);
+    const std::optional<WrittenSite> site = folded ? SplitSite(*folded) : std::nullopt;
+    const std::optional<std::string> written = site ? PortableHost(site->host) : std::nullopt;
     if (!written || (!ipv6 && *written != *pattern)) return std::nullopt;
   }
   return pattern;
@@ -847,6 +873,7 @@ DownloadOpenDecision DecideDownloadOpen(std::string_view open_with, const Downlo
   if (!facts.every_hop_secure) return Refused("a step of the download was not secure");
   if (!IsAbsolutePath(places.os, facts.file_path)) return Refused("the file is not known");
   if (places.os == Os::kWindows && !IsPlainWindowsPath(facts.file_path)) return Refused("its path is not a plain Windows path");
+  if (!facts.written.Known() || !facts.regular || facts.at_path != facts.written) return Refused("it is not known to be the file that was downloaded");
   std::string_view name = facts.file_path;
   const size_t slash = name.find_last_of(places.os == Os::kWindows ? "/\\" : "/");
   if (slash != std::string_view::npos) name.remove_prefix(slash + 1);
@@ -919,7 +946,7 @@ CleanupSweep BeginCleanupSweep(std::vector<CleanupRecord>* records, int64_t* las
   for (CleanupRecord& record : *records) {
     if (now_ms < record.completed_ms || (record.failed_attempts > 0 && now_ms < record.failed_ms)) {
       record.seen_ms = 0;
-    } else if (record.seen_ms <= 0 || record.seen_ms > now_ms) {
+    } else if (record.seen_ms < record.completed_ms || record.seen_ms > now_ms) {
       record.seen_ms = now_ms;
     }
   }
@@ -932,9 +959,9 @@ bool IsCleanupDue(const CleanupRecord& record, const FileFacts& file, const Reso
   // Every time is looked at before it is subtracted: what was stored can be anything.
   if (!HasSoundRetryState(record) || record.failed_attempts >= kMaxCleanupAttempts) return false;
   if (record.failed_attempts > 0 && (record.failed_ms > sweep.now_ms || sweep.now_ms - record.failed_ms < kDayMs)) return false;
-  if (record.completed_ms <= 0 || record.seen_ms <= 0) return false;
-  const int64_t since_ms = std::max(record.completed_ms, record.seen_ms);
-  return since_ms <= sweep.now_ms && sweep.now_ms - since_ms >= record.clean_after_days * kDayMs;
+  // No sweep saw the file before there was one: a stored time that says so, none at all among them, counts for nothing.
+  if (record.completed_ms <= 0 || record.seen_ms < record.completed_ms) return false;
+  return record.seen_ms <= sweep.now_ms && sweep.now_ms - record.seen_ms >= record.clean_after_days * kDayMs;
 }
 
 CleanupAction DecideCleanup(const CleanupRecord& record, const FileFacts& file, const ResolvedFolder& folder, const CleanupSweep& sweep) {

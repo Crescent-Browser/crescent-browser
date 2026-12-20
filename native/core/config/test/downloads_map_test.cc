@@ -179,6 +179,10 @@ void Keys() {
       {"192.0.2.8.", "192.0.2.8"},
       {"[::ffff:192.0.2.1]", "[::ffff:c000:201]"},
       {"[2001:DB8:0::1]", "[2001:db8::1]"},
+      {"https://192.0.2.8:000443/x", "192.0.2.8"},
+      {"https://[::ffff:192.0.2.1]:000443/x", "[::ffff:c000:201]"},
+      // The browser has judged the port: whatever it reads here, only the host is looked at again.
+      {"https://192.0.2.8:65536/x", "192.0.2.8"},
       {"GitHub.com", "github.com"},
       {"b\xC3\xBC" "cher.example", "xn--bcher-kva.example"},
   };
@@ -197,7 +201,7 @@ void Keys() {
       Check(by_browser.rules.empty() && by_browser.warnings.size() == 1, "not an address written in full: " + parsed[i].first);
     }
   }
-  for (const std::string bad : {"192.0.2.010", "0x7f.1", "[::ffff:192.0.2.010]", "[::ffff:0xc0.0.2.1]", "3232235521"}) {
+  for (const std::string bad : {"192.0.2.010", "0x7f.1", "[::ffff:192.0.2.010]", "[::ffff:0xc0.0.2.1]", "3232235521", "https://192.0.2.010:000443/x"}) {
     Refused("site = '" + bad + "'\nname = \"n\"\n", "\"" + bad + "\" isn't a site; write a domain such as github.com");
   }
 
@@ -222,6 +226,11 @@ void Keys() {
   site("a.com/path", "a.com");
   site("a.com:", "a.com");
   site("a.com:65535", "a.com");
+  // A port may be padded with zeros, as in the browser.
+  site("https://192.0.2.8:000443/x", "192.0.2.8");
+  site("a.com:0000065535", "a.com");
+  site("a.com:000", "a.com");
+  site("[::1]:000443", "[::1]");
   site("www.www.a.com", "a.com");
   site("www.com", "www.com");
   site("sub.www.a.com", "sub.www.a.com");
@@ -238,7 +247,7 @@ void Keys() {
   site("[::ffff:192.0.2.1]", "[::ffff:192.0.2.1]");
   site(std::string(63, 'a') + ".com", std::string(63, 'a') + ".com");
   for (const std::string bad : {"a..b", ".a.com", "a.com..", "-a.com", "a-.com", "a.-b.com", "*.a.com", "a!.com", "a%20b.com", "a,b.com", "user@a.com", "ftp://a.com",
-                                "file:///x", "https://", "a.com:x", "a.com:65536", "1.2.3", "1.2.3.4.5", "1.2.3.256",
+                                "file:///x", "https://", "a.com:x", "a.com:65536", "a.com:0000065536", "a.com:100000", "a.com:00x", "1.2.3", "1.2.3.4.5", "1.2.3.256",
                                 "192.0.2.09", "192.0.2.010", "192.0.2.00", "01.2.3.4", "1.02.3.4", "[::ffff:192.0.2.09]", "0x7f.1", "a.0x1", "a.123", "[::1", "[::1]x", "[1:2]", "[:::]",
                                 "[1::2::3]", "[12345::]", "[g::]", "[1:2:3:4:5:6:7:8:9]", "[1:2:3:4::5:6:7:8]", "[1.2.3.4::]", "a[::1]"}) {
     Refused("site = '" + bad + "'\nname = \"n\"\n", "\"" + bad + "\" isn't a site; write a domain such as github.com");
@@ -757,11 +766,16 @@ void Folders() {
     always(win, path, system);
   }
   // A full path on Windows starts with a drive or two backslashes.
-  for (const std::string path : {"C:\\a\\...\\b", "C:x", "\\Windows", "//?/C:/x", "\\/.\\C:\\x", "//server/share/x", "\\\\server\\ "}) always(win, path, "it is not a full path");
+  for (const std::string path : {"C:\\a\\...\\b", "C:x", "\\Windows", "//?/C:/x", "\\/.\\C:\\x", "//server/share/x", "\\\\server\\ ",
+                                 "\\\\server\\..\\Reports", "\\\\server\\...\\Reports", "\\\\server\\ \\Reports", "\\\\..\\share\\Reports"}) {
+    always(win, path, "it is not a full path");
+  }
   const std::string not_plain = "it is not a plain Windows path";
   for (const std::string path :
        {"\\\\?\\C:\\Windows", "\\\\.\\C:\\x", "\\\\./C:/x", "\\\\?/C:/x", "\\\\.\\pipe\\x", "\\\\.\\PhysicalDrive0", "\\\\?\\Volume{abc}\\x", "\\\\?\\UNC\\server\\share\\x", "C:/Users/Me/nul/x", "\\\\?", "\\\\.", "C:\\Users\\Me\\x:stream", "C:\\Users\\Me\\x::$DATA\\y", "\\\\server\\share\\x:y",
         "\\\\server", "\\\\server\\", "\\\\server\\.", "\\\\\\share\\x",
+        // The server and the share are where they are: what follows a part that is neither does not move up.
+        "\\\\server\\.\\Reports", "\\\\server\\\\Reports",
         "C:\\Test\\NUL\\child", "C:\\Users\\Me\\con", "C:\\Users\\Me\\Con\\x", "C:\\Users\\Me\\prn.d", "C:\\Users\\Me\\Aux.tar.gz\\x", "C:\\Users\\Me\\nul .log",
         "C:\\Users\\Me\\NUL.\\x", "C:\\Users\\Me\\NUL . . \\x", "C:\\Users\\Me\\com0", "C:\\Users\\Me\\COM9\\x", "C:\\Users\\Me\\lpt0.x", "C:\\Users\\Me\\LPT9",
         "C:\\Users\\Me\\com\xC2\xB9", "C:\\Users\\Me\\COM\xC2\xB2.txt", "C:\\Users\\Me\\lpt\xC2\xB3\\x", "\\\\server\\share\\nul", "\\\\server\\con\\x"}) {
@@ -770,7 +784,7 @@ void Folders() {
   for (const std::string path : {"C:\\Users\\Me\\cons", "C:\\Users\\Me\\com10", "C:\\Users\\Me\\com", "C:\\Users\\Me\\a.con", "C:\\Users\\Me\\nul_\\x", "C:/Users/Me/lpta"}) {
     refused(win, path, "");
   }
-  for (const std::string path : {"\\\\server\\share", "\\\\server\\share\\x", "\\\\server/share/x"}) {
+  for (const std::string path : {"\\\\server\\share", "\\\\server\\share\\x", "\\\\server/share/x", "\\\\server\\share\\.\\x", "\\\\server\\share\\\\x"}) {
     DownloadFolderInputs share = win;
     share.named_place = true;
     CheckEq(FolderRefusal(path, share), "", path + " as a named place");
@@ -877,6 +891,9 @@ DownloadOpenFacts Facts(const std::string& path = "/Users/me/Downloads/a.png") {
   facts.type_opens_by_itself = true;
   facts.executable = false;
   facts.programs_allowed = true;
+  facts.written = FileIdentity{1, 0, 7};
+  facts.at_path = FileIdentity{1, 0, 7};
+  facts.regular = true;
   facts.file_path = path;
   return facts;
 }
@@ -903,7 +920,8 @@ void Opening() {
   blank.file_path = "/Users/me/Downloads/a.png";
   Check(!DecideDownloadOpen("default", blank, places).open, "nothing said, nothing opened");
   Check(blank.off_the_record && !blank.completed && blank.danger == DownloadDanger::kUnknown && blank.security == DownloadSecurity::kUnknown &&
-            !blank.url_check_passed && !blank.every_hop_secure && !blank.type_opens_by_itself && blank.executable && !blank.programs_allowed,
+            !blank.url_check_passed && !blank.every_hop_secure && !blank.type_opens_by_itself && blank.executable && !blank.programs_allowed && !blank.written.Known() &&
+            !blank.at_path.Known() && !blank.regular,
         "every fact starts at the answer that refuses");
 
   DownloadOpenFacts facts = Facts();
@@ -950,6 +968,27 @@ void Opening() {
   CheckEq(why(Facts("/Users/me/a.pdf/tool")), "it has no file type", "the file's own name");
   CheckEq(why(Facts("a.pdf")), "the file is not known", "not a full path");
   CheckEq(why(Facts("")), "the file is not known", "no path");
+
+  // The verdict is about the file that was written. Another file at its path, put there after the check, gets none of it.
+  g_section = "open the written file";
+  const std::string not_written = "it is not known to be the file that was downloaded";
+  for (const FileIdentity& other : {FileIdentity{1, 0, 8}, FileIdentity{1, 1, 7}, FileIdentity{2, 0, 7}, FileIdentity{}}) {
+    facts = Facts();
+    facts.at_path = other;
+    CheckEq(why(facts), not_written, "another file at the path: " + std::to_string(other.volume) + " " + std::to_string(other.high) + " " + std::to_string(other.low));
+    CheckEq(why(facts, "{path:preview}"), not_written, "with a named app too");
+  }
+  facts = Facts();
+  facts.written = FileIdentity{};
+  CheckEq(why(facts), not_written, "the written file is not known");
+  facts.at_path = FileIdentity{};
+  CheckEq(why(facts), not_written, "and two unknown files are not one");
+  facts = Facts();
+  facts.regular = false;
+  CheckEq(why(facts), not_written, "not a plain file");
+  facts = Facts();
+  facts.written = facts.at_path = FileIdentity{1, 7, 0};
+  CheckEq(why(facts), "", "a number in the high half alone is known");
 
   g_section = "open list";
   const std::string not_listed = "Crescent does not open this type of file for a rule";
@@ -1002,10 +1041,10 @@ void Opening() {
   g_section = "open windows paths";
   const std::string not_plain = "its path is not a plain Windows path";
   for (const std::string path : {"C:\\Test\\report:preview.png", "C:\\Test\\NUL.txt", "C:\\Test\\nul\\a.png", "C:\\Test\\Con .png", "C:\\Test\\com1.png", "C:\\Test\\lpt\xC2\xB3.txt",
-                                 "C:\\Test\\AUX.. \\a.txt", "\\\\?\\C:\\Test\\a.png", "\\\\.\\C:\\a.png", "\\\\?\\Volume{abc}\\a.png", "\\\\.\\pipe\\a.png", "\\\\a.png", "C:\\Test\\a.png::$DATA"}) {
+                                 "C:\\Test\\AUX.. \\a.txt", "\\\\server\\.\\photo.png", "\\\\server\\..\\photo.png", "\\\\server\\\\photo.png", "\\\\..\\share\\photo.png", "\\\\server\\...\\photo.png", "\\\\server\\ \\photo.png", "\\\\...\\share\\photo.png", "\\\\?\\C:\\Test\\a.png", "\\\\.\\C:\\a.png", "\\\\?\\Volume{abc}\\a.png", "\\\\.\\pipe\\a.png", "\\\\a.png", "C:\\Test\\a.png::$DATA"}) {
     CheckEq(DecideDownloadOpen("default", Facts(path), windows).refusal, not_plain, path);
   }
-  for (const std::string path : {"C:\\Test\\console.png", "C:/Test/a.png", "\\\\server\\share\\a.png", "C:\\Test\\com10.txt"}) {
+  for (const std::string path : {"C:\\Test\\console.png", "C:/Test/a.png", "C:\\.\\a.png", "C:\\Test\\\\a.png", "\\\\server\\share\\a.png", "\\\\server\\share\\.\\a.png", "C:\\Test\\com10.txt"}) {
     Check(DecideDownloadOpen("default", Facts(path), windows).open, "opens: " + path);
   }
   CheckEq(why(Facts("/Users/me/Downloads/NUL.txt")), "", "a device name is Windows only");
@@ -1306,6 +1345,15 @@ void Cleanup() {
   Kept ahead = kept(1, done + kHour);
   ahead.records[0].seen_ms = done + 100 * kDay;
   Check(sweep(&ahead, done + 2 * kHour) == waits && ahead.records[0].seen_ms == done + 2 * kHour, "is counted anew");
+
+  // A first sweep from before the download cannot have been: it is not counted, and the next sweep marks the record anew.
+  Kept impossible = kept(1, done + kDay - kHour);
+  impossible.records[0].seen_ms = done - kDay;
+  Check(!IsCleanupDue(impossible.records[0], same, folder, at(done + kDay)), "seen before it was downloaded");
+  impossible.records[0].seen_ms = done - 1;
+  Check(!IsCleanupDue(impossible.records[0], same, folder, at(done + kDay)), "by a millisecond");
+  Check(sweep(&impossible, done + kDay) == waits && impossible.records[0].seen_ms == done + kDay, "the mark is set again");
+  Check(sweep(&impossible, done + 2 * kDay) == trashes, "and a day from there it is due");
 
   // A retry waits a day by the same clock, and the same rules.
   Kept retried = kept(1, done + kDay);

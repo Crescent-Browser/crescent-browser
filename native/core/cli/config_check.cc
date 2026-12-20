@@ -288,7 +288,8 @@ void CombineDownloads(LoadedFile* shared, LoadedFile* local) {
       if (in(local_rules, id) == (file == local)) here.push_back(id);
     }
     // Someone who wrote a replacement has to learn that it does nothing, even when the local file is over the cap by itself.
-    const bool override_ignored = file == local && std::any_of(here.begin(), here.end(), [&](const std::string& id) { return in(shared_rules, id); });
+    const auto replaces = [&](const std::string& id) { return file == local && in(shared_rules, id); };
+    const bool override_ignored = std::any_of(here.begin(), here.end(), replaces);
     if (!override_ignored && std::is_permutation(here.begin(), here.end(), alone.begin(), alone.end())) continue;
     std::vector<std::string>& warnings = file->status.warnings;
     if (!alone.empty()) {
@@ -300,9 +301,14 @@ void CombineDownloads(LoadedFile* shared, LoadedFile* local) {
       }
     }
     if (here.empty()) continue;
-    std::string named = here.front();
-    for (size_t i = 1; i < here.size() && i < kMaxNamed; ++i) named += ", " + here[i];
-    if (here.size() > kMaxNamed) named += " and " + std::to_string(here.size() - kMaxNamed) + " more";
+    // Every ignored replacement is named. Of the other ids the first kMaxNamed are, and the rest are counted.
+    std::string named;
+    size_t others = 0;
+    for (const std::string& id : here) {
+      if (!replaces(id) && ++others > kMaxNamed) continue;
+      named += (named.empty() ? "" : ", ") + id;
+    }
+    if (others > kMaxNamed) named += " and " + std::to_string(others - kMaxNamed) + " more";
     warnings.insert(warnings.begin(), std::string(kDownloadsFileName) + " and " + LocalFileName(kDownloadsFileName) + " together have more than " +
                                           std::to_string(kMaxDownloadRules) + " rules; ignored from this file: " + named);
     if (warnings.size() > kMaxDownloadsWarnings) {

@@ -228,6 +228,11 @@ struct DownloadOpenFacts {
   bool type_opens_by_itself = false;  // Chromium would open this type of file by itself (FileTypePolicies::IsAllowedToOpenAutomatically)
   bool executable = true;             // the file on disk has an execute bit
   bool programs_allowed = false;      // Run my programs is on
+  // The verdicts above are about the file the browser wrote, and something else can be put at its path afterwards. So that file and what is at the path now must be
+  // one plain file.
+  FileIdentity written;  // of the file the browser wrote, taken from its own handle, as for AddCleanupRecord
+  FileIdentity at_path;  // of what is at file_path, read with one look that follows no link
+  bool regular = false;  // what that look found is a plain file
   std::string file_path;              // the finished file's full path, as it is on disk: its final name is what is judged
 };
 
@@ -237,10 +242,12 @@ struct DownloadOpenDecision {
   std::string refusal;  // why the file is not opened; empty when `open`, and when the rule asked for nothing
 };
 
-// Whether a finished download may be opened as a rule's `open_with` says. Refused: a private or guest window; a download that is not complete; a warning of any kind,
-// or none known yet; an address check that did not run; an insecure download, or one with a step that was not secure; outside Windows, a name that ends in a dot or a
-// space; on Windows, a path with a stream or a device name, or a \\?\ or \\.\ one; a file with an execute bit, or with no extension; any type that is not on the list of DownloadTypeOpens; a type Chromium would not open by itself; a program that is not to be had here (Run my programs off, Windows, an unknown {path:name}). The browser asks once, when the download completes, and
-// still holds a program to the ownership rules of program_rules.h before it starts it.
+// Whether a finished download may be opened as a rule's `open_with` says. Refused: a private or guest window; a download that is not complete; a warning of any
+// kind, or none known yet; an address check that did not run; an insecure download, or one with a step that was not secure; a file at the path that is not known to
+// be the plain file the browser wrote; outside Windows, a name that ends in a dot or a space; on Windows, a path with a stream or a device name, or a \\?\ or \\.\
+// one; a file with an execute bit, or with no extension; any type that is not on the list of DownloadTypeOpens; a type Chromium would not open by itself; a program
+// that is not to be had here (Run my programs off, Windows, an unknown {path:name}). The browser asks once, when the download completes, and still holds a program
+// to the ownership rules of program_rules.h before it starts it.
 DownloadOpenDecision DecideDownloadOpen(std::string_view open_with, const DownloadOpenFacts& facts, const PlaceInputs& places);
 
 // Whether `open_with` may open a file of this name, by its last extension, in two lists. The system's app ("default") opens only passive files: images and plain
@@ -292,12 +299,13 @@ struct CleanupSweep {
 
 // Starts a sweep. The wall clock is all there is to measure days by, and it can jump, so a sweep moves nothing when there was none before it, when the clock reads
 // earlier than at the last one, or when the last one was more than kMaxCleanupSweepGapMs ago. Every sweep stores its time in *last_sweep_ms. One that may move also
-// marks each record it sees for the first time (seen_ms); a clock that went back takes the marks away. The records and *last_sweep_ms are kept between runs.
+// marks each record it sees for the first time (seen_ms), and marks again one whose mark is from before the download completed or after this sweep; a clock that went
+// back takes the marks away. The records and *last_sweep_ms are kept between runs.
 CleanupSweep BeginCleanupSweep(std::vector<CleanupRecord>* records, int64_t* last_sweep_ms, int64_t now_ms);
 
 // Whether the file goes to the Trash in this sweep: a sweep that may move; a record that is not stale; at least `clean_after_days` whole days of wall clock since the
 // download completed and since the first sweep saw the record, so that it takes two sweeps that far apart; and no failed move within a day. A clock that reads
-// earlier than the completion or the last failure keeps the file.
+// earlier than the completion or the last failure keeps the file, and so does a first sweep that is recorded as before the completion.
 bool IsCleanupDue(const CleanupRecord& record, const FileFacts& file, const ResolvedFolder& folder, const CleanupSweep& sweep);
 
 // What a sweep does with one record: drop it (stale, given up, or failures with no time), move its file to the Trash, or keep it for later.

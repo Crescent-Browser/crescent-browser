@@ -2741,6 +2741,30 @@ void DownloadsFiles(const Sandbox& box) {
   const config::Value buried = checked("downloads override buried in the local file");
   const std::vector<std::string> buried_warnings = FileWarnings(FileNamed(buried, "local/downloads.toml"));
   Check(buried_warnings.size() == 1 && buried_warnings.front() == together + "r100" && buried.GetInteger({"warningCount"}) == 1, "a dropped override is named on its file");
+  // Every ignored replacement is named, however many other ids come before it. Only the others are cut to 20.
+  const auto table = [](const std::string& id) { return "[download." + id + "]\ntype = \"zip\"\nclean_after_days = 3\n"; };
+  const auto local_warning = [&](const std::string& what) {
+    const config::Value report = checked(what);
+    const std::vector<std::string> warnings = FileWarnings(FileNamed(report, "local/downloads.toml"));
+    return warnings.size() == 1 && report.GetInteger({"warningCount"}) == 1 ? warnings.front() : std::string();
+  };
+  Write(folder / "downloads.toml", table("r120"));
+  Write(folder / "local" / "downloads.toml", many("r", 121));
+  CheckEq(local_warning("downloads override past the ids that are named"), together + ids("r", 100, 121), "the override is not one of the rest");
+  Write(folder / "downloads.toml", table("r125"));
+  Write(folder / "local" / "downloads.toml", many("r", 126));
+  CheckEq(local_warning("downloads override past the ids and the count"), together + ids("r", 100, 120) + ", r125 and 5 more", "the count is of the others");
+  std::string last_ones;
+  for (int i = 100; i < 125; ++i) last_ones += table("r" + std::to_string(i));
+  Write(folder / "downloads.toml", last_ones);
+  Write(folder / "local" / "downloads.toml", many("r", 125));
+  CheckEq(local_warning("downloads more overrides than 20"), together + ids("r", 100, 125), "all of them are named");
+  // The shared file's own rules replace nothing, so its list is cut.
+  Write(folder / "downloads.toml", many("s", 130));
+  Write(folder / "local" / "downloads.toml", many("s", 5));
+  const config::Value cut = checked("downloads many shared ids ignored");
+  Check(HasFileWarning(FileNamed(cut, "downloads.toml"), together + ids("s", 105, 125) + " and 5 more"), "20 of the shared ids and a count");
+  Check(HasFileWarning(FileNamed(cut, "local/downloads.toml"), together + ids("s", 0, 5)), "and the replacements on the local file");
   // With no replacement among them, a local file that is over the cap by itself keeps its own count.
   Write(folder / "downloads.toml", "");
   Write(folder / "local" / "downloads.toml", many("l", 101));

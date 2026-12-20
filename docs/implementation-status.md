@@ -34,6 +34,7 @@ The download rules of Step 5 of [the plan](plans/v0.2/files-and-rules.md). This 
 **Known limits.**
 - The folder of a rule can be swapped for a link between the check and the write, by someone who can already write inside the home folder. The file then lands where the link leads, once. The second check, after the download, sees it: the file stays there, is not opened and is never cleaned up, and a notice says why. A swap that is put back before the second check is not seen.
 - A cleanup looks at the file and then asks the system to move its path to the Trash. A file swapped in between those two steps is moved in its place. It can be taken back out of the Trash.
+- The system opens a file by its path. One put there between the last look and that moment is opened. So is one written over in place (the same identity) after Chromium's checks.
 - A file overwritten in place (the same identity) between Chromium's last write and the record is recorded as it then is.
 - A clock jump forward of less than 48 hours between two sweeps cannot be told from time passing. With `clean_after_days` of 1 or 2 it can make a file due at the next sweep.
 - A jump of more than 48 hours moves nothing at the sweep that meets it. After a sweep has seen a file, such a jump still lets the next sweep move it to the Trash early.
@@ -43,7 +44,7 @@ The download rules of Step 5 of [the plan](plans/v0.2/files-and-rules.md). This 
 - `crescent config check` does not know the Downloads, Documents or Desktop folders or the browser's data folder, so it cannot judge folders written with those words.
 - The browser shows no warnings about the file's rules until it applies them. Settings offers Copy example for it already.
 
-**Checked.** ctest (63 of 63); the downloads, links, templates, program rules, migrations and tool tests under AddressSanitizer and UndefinedBehaviorSanitizer; no missing-initializer warnings in `native/core/config` and `native/core/cli`; `npm test`; `tools/check-provenance.mjs`; and the Python suite (its one known failure, the ad-hoc pipeline test). Each core rule was broken by a one-line change and a test failed. The Chromium build was not run.
+**Checked.** ctest (65 of 65); the downloads, links, templates, program rules, migrations and tool tests under AddressSanitizer and UndefinedBehaviorSanitizer; no missing-initializer warnings in `native/core/config` and `native/core/cli`; `npm test`; `tools/check-provenance.mjs`; and the Python suite (its one known failure, the ad-hoc pipeline test). Each core rule was broken by a one-line change and a test failed. The Chromium build was not run.
 
 **For PR 5.5 onwards.** Every fact below comes from the browser. A missing one refuses, so a forgotten one shows up as a rule that does nothing.
 
@@ -78,14 +79,15 @@ Safe Browsing comes first. Choose the folder and name before the danger check. A
   - `DownloadUrlSBClient` got `SB_THREAT_TYPE_SAFE` (`download_url_sb_client.cc`; its `CheckDone` also turns other threat types into `SAFE`, so read the threat type, not the result);
   - every full-hash lookup the check needed was answered. `V4GetHashProtocolManager::OnURLLoaderCompleteInternal` turns a network error, an HTTP error and a reply that does not parse into "no match", which reads as clean. The patch has to carry that failure out.
 - `type_opens_by_itself` from `FileTypePolicies::IsAllowedToOpenAutomatically`; `executable`, true unless the file was read and has no execute bit; `programs_allowed`.
-- `file_path`: the finished file's final path on disk, after conflict numbering and every rename. On Windows the core refuses one with a stream or a device name.
+- `file_path`: the finished file's final path on disk, after conflict numbering and every rename. On Windows the core refuses one with a stream or a device name, or without a server and a share in a `\\server\share` path.
+- `written`, `at_path`, `regular`: the verdicts are about the file Chromium wrote, and another file can be put at its path before the completion step runs. `written` is that file's identity from the handle, as in *The file Chromium wrote* below, so 5.5 has to take it. `at_path` and `regular` come from one look at `file_path` that follows no link (*Facts about files*), with `executable` read from the same look. Take that look when you ask, just before opening, and never reuse an earlier one. When the identity from the handle was not read, leave `written` unknown: nothing is opened. The integration smoke of 5.5 must pin this: a file put at the path before completion is not opened.
 - A program named by `open_with` must pass the owner rules of the other files (`ProgramSkipReason`, `OpenedProgramSkipReason`, `DeclaringFileRefusal`).
 - `config_service` needs a branch for `downloads.toml`, so its warnings, those of the merged rules too, reach Settings and `config-status.json`.
 
-*5.6, the file Chromium wrote.* The record must be about that file, not about whatever is at its path when the completion step reads it: something else can be put there first.
+*5.5 and 5.6, the file Chromium wrote.* What is opened and what is recorded must be that file, not whatever is at its path when the completion step reads it: something else can be put there first.
 - Take its identity, on the download sequence, from the handle Chromium wrote through: `BaseFile::file_` (`base_file.cc`) in `BaseFile::Finish`, or in `BaseFile::Rename` when it is still open there, before `Close()` (`fstat`; on Windows the handle queries of *Facts about files*). Carry it to the completion step.
 - A rename within the folder keeps the identity. A move to another disk, a copy by a scanner or anything else that makes a new file does not.
-- When that identity was not read (the file was not written in this run, or the query failed), make no cleanup record.
+- When that identity was not read (the file was not written in this run, or the query failed), open nothing and make no cleanup record.
 
 *5.6, the record.* Take it when the download completes, after Crescent's own last write to the file (the quarantine mark and any rename included), and after the folder check of 5.5 passed.
 - Read the facts from the final file with one look that follows no link. `path`: its resolved full path. `folder`: the parent's resolved path and identity.
