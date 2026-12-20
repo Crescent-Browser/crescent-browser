@@ -194,21 +194,91 @@ class SwapScript(unittest.TestCase):
         self.assertEqual(self.version(), 'old')
 
     def test_a_launch_of_the_current_app_since_the_quit_stops_the_swap(self):
-        # A process whose arguments name the current bundle (Chromium's own relaunch, a Dock click): nothing may move, and nothing is opened.
+        # The app's executable running from the current bundle (Chromium's own relaunch, a Dock click): nothing may move, and nothing is opened.
+        # The browser that runs now stages the update again, so this staging goes (two helpers waiting for one browser would race).
         script, launched = self.opener(starts=False)
         running = subprocess.Popen(['/bin/sh', '-c', '/bin/sleep 30; true', str(self.current / 'Contents/MacOS/Crescent')])
         try:
             time.sleep(0.3)
+            start = time.time()
             result = self.run_with('test-open', env={'CRESCENT_SWAP_TEST_OPEN': str(script)}, relaunch=True)
+            self.assertLess(time.time() - start, 10, 'a launch ends the wait for the quit browser at once')
             self.assertEqual(result.returncode, 1, result.stderr)
             self.assertEqual(self.version(), 'old')
-            self.assertTrue(self.staged.exists(), 'the staged update waits for the next quit')
+            self.assertFalse(self.stage.exists(), 'the staging is removed')
             self.assertFalse(launched.exists(), 'the app is not opened')
-            self.assertFalse((self.stage / 'relaunch').exists())
-            self.assertIn('runs from the current bundle again', self.log.read_text())
+            self.assertIn('the app was opened again from the current bundle', self.log.read_text())
         finally:
             running.kill()
             running.wait()
+
+    def leftover(self, seconds):
+        """A process of the quit browser that outlives it, as chrome_crashpad_handler does for a few seconds: started from the bundle's Frameworks."""
+        process = subprocess.Popen(['/bin/sh', '-c', '/bin/sleep %s; true' % seconds, str(self.current / 'Contents/Frameworks/chrome_crashpad_handler'), '--monitor-self'])
+        time.sleep(0.3)
+        return process
+
+    def test_the_quit_browsers_crash_reporter_is_waited_for(self):
+        # Found in the live test of 0.1.3 to 0.1.4: the crash reporter stays about 2.5 seconds after the browser, and the swap took it for a launch.
+        script, launched = self.opener(starts=True)
+        crashpad = self.leftover(2)
+        try:
+            result = self.run_with('test-open', env={'CRESCENT_SWAP_TEST_OPEN': str(script), 'CRESCENT_SWAP_STAY_UP': '1'}, relaunch=True)
+            self.assertEqual(result.returncode, 0, result.stderr + self.log.read_text())
+            self.assertIsNotNone(crashpad.poll(), 'the swap waited for it to end')
+            self.assertEqual(self.version(), 'new')
+            self.assertEqual(len(launched.read_text().splitlines()), 1, 'the new app is opened once')
+            self.assertFalse(self.stage.exists())
+        finally:
+            crashpad.kill()
+            crashpad.wait()
+            subprocess.run(['/usr/bin/pkill', '-f', 'Crescent-test-sleep'])
+
+    def test_an_ordinary_quit_waits_for_the_crash_reporter_too(self):
+        crashpad = self.leftover(1.5)
+        try:
+            result = self.run_with('no-open')
+            self.assertEqual(result.returncode, 0, result.stderr + self.log.read_text())
+            self.assertEqual(self.version(), 'new')
+        finally:
+            crashpad.kill()
+            crashpad.wait()
+
+    def test_a_leftover_that_does_not_end_does_not_stop_the_swap(self):
+        crashpad = self.leftover(30)
+        try:
+            start = time.time()
+            result = self.run_with('no-open', env={'CRESCENT_SWAP_QUIET_POLLS': '5'})
+            self.assertLess(time.time() - start, 20)
+            self.assertEqual(result.returncode, 0, result.stderr + self.log.read_text())
+            self.assertEqual(self.version(), 'new')
+            self.assertIn('swapping all the same', self.log.read_text())
+        finally:
+            crashpad.kill()
+            crashpad.wait()
+
+    def test_a_launch_during_the_wait_for_the_crash_reporter_stops_the_swap(self):
+        script, launched = self.opener(starts=False)
+        crashpad = self.leftover(30)
+        running = None
+        try:
+            def launch():
+                nonlocal running
+                time.sleep(1)
+                running = subprocess.Popen(['/bin/sh', '-c', '/bin/sleep 30; true', str(self.current / 'Contents/MacOS/Crescent')])
+            threading.Thread(target=launch).start()
+            start = time.time()
+            result = self.run_with('test-open', env={'CRESCENT_SWAP_TEST_OPEN': str(script)}, relaunch=True)
+            self.assertLess(time.time() - start, 15, 'the launch ends the wait')
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertEqual(self.version(), 'old')
+            self.assertFalse(launched.exists())
+        finally:
+            crashpad.kill()
+            crashpad.wait()
+            if running:
+                running.kill()
+                running.wait()
 
     @unittest.skipUnless(any(os.access(p, os.X_OK) for p in ('/usr/sbin/lsof', '/usr/bin/lsof')), 'needs lsof')
     def test_the_previous_app_stays_while_a_process_has_its_files_open(self):
@@ -230,9 +300,10 @@ class SwapScript(unittest.TestCase):
 
     def test_timing_knobs_are_ignored_in_normal_mode(self):
         text = SCRIPT.read_text()
-        self.assertIn('if [ "$MODE" = normal ]; then\n  LAUNCH_POLLS=150; STAY_UP=5; BACKUP_POLLS=150', text)
+        self.assertIn('if [ "$MODE" = normal ]; then\n  LAUNCH_POLLS=150; STAY_UP=5; BACKUP_POLLS=150; QUIET_POLLS=150\nelse', text)
         self.assertEqual(text.count('CRESCENT_SWAP_LAUNCH_POLLS:-'), 1)
         self.assertEqual(text.count('CRESCENT_SWAP_STAY_UP:-'), 1)
+        self.assertEqual(text.count('CRESCENT_SWAP_QUIET_POLLS:-'), 1)
 
     def test_the_helpers_own_folder_goes_after_a_success_only(self):
         # The name base::CreateNewTempDirectory("CrescentSwap") gives on macOS (found in the live test: the plain prefix never matched it).

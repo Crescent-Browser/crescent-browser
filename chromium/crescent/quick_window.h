@@ -11,8 +11,10 @@
 #pragma once
 
 #include <memory>
+#include <optional>
 
 #include "build/build_config.h"
+#include "ui/events/event.h"
 
 class BrowserWindowInterface;
 class GURL;
@@ -77,6 +79,16 @@ void UpdateQuickWindowNavigation(views::View* navigation);
 
 // Steady-state rendering of the real omnibox.
 void PaintQuickWindowAddress(gfx::Canvas* canvas, OmniboxViewViews* field, const LocationBarModel& model);
+
+// Little Crescent's address drags the window (macOS; patch 0006, omnibox_view_views.cc): a left press on it while it is not being edited is held.
+// Moved past the drag threshold, the window follows the mouse; let go without moving, the press is handed back and the address is edited as
+// before (a click selects it all). HoldQuickWindowAddressPress: whether `event` was held (the field takes nothing of it). QuickWindowAddressDragged:
+// for a drag, whether a press of `field` is held (the drag is then the window's). TakeQuickWindowAddressPress: for the release, the held press to
+// handle first, once. DropQuickWindowAddressPress: the press ended another way (capture lost).
+bool HoldQuickWindowAddressPress(views::View* field, BrowserWindowInterface* browser, const ui::MouseEvent& event);
+bool QuickWindowAddressDragged(views::View* field, const ui::MouseEvent& event);
+std::optional<ui::MouseEvent> TakeQuickWindowAddressPress(views::View* field);
+void DropQuickWindowAddressPress(views::View* field);
 
 // ⌘O (IDC_OPEN_FILE) in a Quick Window moves its page into the main window.
 bool QuickWindowReservesCommand(BrowserWindowInterface* browser, int command_id);

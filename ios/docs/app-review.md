@@ -1,7 +1,8 @@
 # App Review: what to enter in App Store Connect
 
-This page is for the first build with Crescent account sign-in (#122). The owner enters it in App Store Connect, under the app
-(Apple ID 6838622148), the version, then **App Review Information**. The demo account's email and password go only into App Store
+This page was written for the first build with Crescent account sign-in (#122) and is kept current for each version (last: 1.1.1,
+build 6, 2026-12-20). The owner enters it in App Store Connect, under the app (Apple ID 6838622148), the version, then **App Review
+Information**, and the version's **What's New in This Version**. The demo account's email and password go only into App Store
 Connect, never into this repository.
 
 ## Before you submit
@@ -46,12 +47,32 @@ on-device and excluded from backup and sync. On a successful normal page visit, 
 declared same-origin icon without credentials or a referrer. Private Browsing keeps neither local store.
 Profile browsing-data deletion erases both stores. Settings also offers Clear Earlier Searches.
 
+## What's New in This Version (1.1.1)
+
+1.1.1 changes only how the iPhone joins the person's library (#68): no code on Crescent Cloud, a refusal when the plan is full, a
+cancelled wait taken back, and a number to check when a computer asks to allow the iPhone. A Mac needs Crescent Browser 0.1.4 or later
+to let an iPhone in by itself.
+
+```text
+Joining your Crescent library is simpler.
+
+• Crescent Cloud: after you sign in on this iPhone, a Mac that's already on your plan lets it in by itself. There's no code to compare and nothing to approve. Your Mac needs Crescent Browser 0.1.4 or later.
+• If your plan has no room for another device, the iPhone now tells you, and you can try again once a place is free.
+• Cancelling while the iPhone waits now takes its request back, so it doesn't use a place on your plan.
+• Syncing straight with your own computer: when your computer asks whether to allow this iPhone, the iPhone shows a number to check before you choose Allow.
+```
+
 ## Notes (paste into the Notes box)
+
+Step 3 describes the accounts page (`accounts.crescentbrowser.com`), which is not in this repository: check it still shows a code before
+pasting, and drop "and shows the same code as the app" if it does not.
 
 ```text
 Crescent Browser is a web browser. It works without an account: on the welcome screen, tap "Not now" to browse, use Spaces and pin pages.
 
-The Crescent account is optional for browsing. Syncing needs it: this iPhone links to Crescent Browser on the user's own computer, signed in to the same account, so their Spaces, pins and tabs sync directly between the two devices. The computer app is not released yet, so syncing can't be tried in review: after signing in, the app (and Settings, then Sync with Computer) shows "Waiting for your computer", and browsing, sign-in and account deletion work without one.
+What changed in 1.1.1: only how this iPhone joins the user's library for syncing. When the user signs in, a Mac already on their Crescent Cloud plan lets the iPhone in by itself, with no code to approve. Browsing, sign-in and account deletion are unchanged from 1.1.0.
+
+The Crescent account is optional for browsing. Syncing needs it, plus Crescent Browser for Mac (free download at https://crescentbrowser.com) signed in to the same account. The iPhone then syncs Spaces, pins and tabs with it. Without a Mac, the app (and Settings, then Sync with Computer) shows that it is waiting for the computer, and browsing, sign-in and account deletion all work.
 
 To review sign-in and account deletion with the demo account:
 1. On the welcome screen, tap Continue. (Later: Settings, then "Sign in to Crescent" at the top.)
@@ -66,4 +87,6 @@ Privacy: the app has no ads, no tracking, no analytics and no crash reporting. I
 
 - **Analytics or crash reports added (issue #104):** add the consent screens to the notes, the data types back to the label, and the
   matching sections to the privacy page and `PrivacyInfo.xcprivacy`, all in the same release.
-- **The Mac app released:** replace the sync sentence with how to try it.
+- **The Mac app released (done for 1.1.1):** the notes say where to get it. If the demo account gets a Crescent Cloud plan, add how a
+  reviewer can try the Cloud join with it.
+- **Each new version:** add its What's New text above and say in the notes what changed.

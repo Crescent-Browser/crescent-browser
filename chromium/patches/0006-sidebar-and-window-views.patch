@@ -4228,7 +4228,7 @@ index 30cfc5a2cf..3fd12b9a28 100644
    UpdateZoomPercent();
    StartTimerIfNecessary();
 diff --git a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
-index c8499f2b72..5df1131fe3 100644
+index c8499f2b72..791bcddf0e 100644
 --- a/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
 +++ b/chrome/browser/ui/views/omnibox/omnibox_view_views.cc
 @@ -3,6 +3,8 @@
@@ -4240,7 +4240,7 @@ index c8499f2b72..5df1131fe3 100644
  
  #include <algorithm>
  #include <memory>
-@@ -688,6 +690,16 @@
+@@ -688,6 +690,16 @@ gfx::Size OmniboxViewViews::GetMinimumSize() const {
  }
  
  void OmniboxViewViews::OnPaint(gfx::Canvas* canvas) {
@@ -4257,7 +4257,51 @@ index c8499f2b72..5df1131fe3 100644
    // The metric below is a critical user journey to avoid impact we exclude
    // free-d memory from additional safety checks.
    // TODO(crbug.com/478634529): Optimize and remove if possible.
-@@ -2478,6 +2490,8 @@
+@@ -1437,6 +1449,13 @@ bool OmniboxViewViews::SupportsDrag() const {
+ }
+ 
+ bool OmniboxViewViews::OnMousePressed(const ui::MouseEvent& event) {
++  // Crescent: Little Crescent's address drags the window when held and moved;
++  // a click still edits it (crescent/quick_window.h).
++  if (crescent::HoldQuickWindowAddressPress(
++          this, location_bar_view_ ? location_bar_view_->browser() : nullptr,
++          event)) {
++    return true;
++  }
+   PermitExternalProtocolHandler();
+ 
+   // Clear focus of buttons, but do not clear keyword mode.
+@@ -1593,6 +1612,9 @@ bool OmniboxViewViews::OnMousePressed(const ui::MouseEvent& event) {
+ }
+ 
+ bool OmniboxViewViews::OnMouseDragged(const ui::MouseEvent& event) {
++  if (crescent::QuickWindowAddressDragged(this, event)) {
++    return true;
++  }
+   if (filter_drag_events_for_unelision_ &&
+       !ExceededDragThreshold(event.root_location() -
+                              GetLastClickRootLocation())) {
+@@ -1616,6 +1638,11 @@ bool OmniboxViewViews::OnMouseDragged(const ui::MouseEvent& event) {
+ }
+ 
+ void OmniboxViewViews::OnMouseReleased(const ui::MouseEvent& event) {
++  // Crescent: a held press that did not move is a click on the address.
++  if (std::optional<ui::MouseEvent> press =
++          crescent::TakeQuickWindowAddressPress(this)) {
++    OnMousePressed(*press);
++  }
+   PermitExternalProtocolHandler();
+ 
+   views::Textfield::OnMouseReleased(event);
+@@ -1696,6 +1723,7 @@ void OmniboxViewViews::OnMouseReleased(const ui::MouseEvent& event) {
+ }
+ 
+ void OmniboxViewViews::OnMouseCaptureLost() {
++  crescent::DropQuickWindowAddressPress(this);
+   // In Full WebUI mode, `is_mouse_pressed_` directly controls whether selection
+   // highlights are rendered in steady-state (via `OnPaint`) and whether the
+   // popup presenter is held open. If mouse capture is interrupted mid-drag
+@@ -2478,6 +2506,8 @@ void OmniboxViewViews::OnWriteDragData(ui::OSExchangeData* data) {
      if (IsSelectAll()) {
        controller()->edit_model()->GetDataForURLExport(&url, &title, &favicon);
      }
