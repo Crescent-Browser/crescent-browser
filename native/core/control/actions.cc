@@ -87,14 +87,14 @@ Json Closed(const NamedTab& tab, bool archive, ActionHost& host) {
   if (waiting) {
     item.Set("result", "waiting");
     // Said so that it is true of a page that only has something to run first, too.
-    item.Set("why", "The page is being asked before it is left. If it asks you, it closes only once you agree in Crescent.");
+    item.Set("why", "The page, or one it shares a split view with, is being asked before it is left. If you are asked, agree in Crescent for the close to go on.");
   } else if (closed) {
     item.Set("result", archive ? "archived" : "closed");
   } else if (unloaded) {
     item.Set("result", "unloaded");
   } else if (kept) {
     item.Set("result", "kept_loaded");
-    item.Set("why", "It is a pin you keep loaded, so it was only left.");
+    item.Set("why", "It is a pin that stays loaded, such as one you keep loaded, so it was only left.");
   } else {
     item.Set("result", "refused");
     item.Set("why", "It was closed before this could be done.");

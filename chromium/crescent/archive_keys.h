@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #pragma once
+#include <string>
 namespace crescent {
 // Local logical tab identity survives discard/session restore. It is not a
 // browsing credential and is never sent to a Hub or Cloud by this feature.
@@ -8,6 +9,13 @@ inline constexpr char kArchiveTabIdentityKey[] = "crescent.tab_identity.v1";
 // Who closed the tab, when a script or an agent did ("script:cli", "agent:<name>"). No record of the person's own
 // close has it.
 inline constexpr char kArchiveActorKey[] = "crescent.archive_actor.v1";
+// The script or agent whose close is under way, for kArchiveActorKey: empty for the person's own. A close of a tab and a close of its whole window are under way
+// separately, since one can be called off while the other still waits for its page.
+struct ArchiveClosers {
+  std::string tab;     // of this tab
+  std::string window;  // of its window
+  const std::string& Recorded() const { return tab.empty() ? window : tab; }
+};
 // The address a pin given to the Archive is recorded at: its saved one (read by
 // components/sessions, tab_restore_service_helper.cc, which spells it out).
 inline constexpr char kArchiveAtKey[] = "crescent.archive_at.v1";

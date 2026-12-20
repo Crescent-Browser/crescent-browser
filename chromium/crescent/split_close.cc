@@ -136,14 +136,14 @@ bool WindowClosing(BrowserWindowInterface* window) {
 bool Holds(const Closing& closing, const tabs::TabInterface* page) {
   return std::ranges::any_of(closing.row, [page](const auto& other) { return other.get() == page; });
 }
+// Whether a close of a pinned split view unloads this page, and so may ask it first: the one test of the close itself and of what is said of it beforehand.
+bool Unloads(content::WebContents* contents) { return SplitPageUnloads(!SavedURL(contents).is_empty(), IsKeptLoaded(contents)); }
 // Takes `page` into the close, to be asked before it is left; false when it is
 // not asked (a pinned split view's page that stays loaded).
 bool Join(CloseId id, Closing& closing, tabs::TabInterface* page) {
   closing.row.push_back(page->GetWeakPtr());
   content::WebContents* contents = page->GetContents();
-  if (closing.how == SplitClose::kUnload &&
-      !SplitPageUnloads(!SavedURL(contents).is_empty(), IsKeptLoaded(contents)))
-    return false;
+  if (closing.how == SplitClose::kUnload && !Unloads(contents)) return false;
   closing.pages[Key(contents)] = contents->GetWeakPtr();
   Ledger().Add(id, Key(contents));
   return true;
@@ -277,8 +277,7 @@ void Unload(BrowserWindowInterface* window, split_tabs::SplitTabId split,
   std::vector<base::WeakPtr<tabs::TabInterface>> row, unloading;
   for (tabs::TabInterface* page : pages) {
     row.push_back(page->GetWeakPtr());
-    if (SplitPageUnloads(!SavedURL(page->GetContents()).is_empty(), IsKeptLoaded(page->GetContents())))
-      unloading.push_back(page->GetWeakPtr());
+    if (Unloads(page->GetContents())) unloading.push_back(page->GetWeakPtr());
   }
   // A visible page would load again at once: the window leaves the split view
   // first, as it leaves a single pin it unloads.
@@ -314,7 +313,7 @@ void Unload(BrowserWindowInterface* window, split_tabs::SplitTabId split,
 
 // The split view goes to the Archive as one; a pinned one leaves the pins first.
 void Archive(BrowserWindowInterface* window, split_tabs::SplitTabId split,
-             const std::vector<tabs::TabInterface*>& pages) {
+             const std::vector<tabs::TabInterface*>& pages, const std::string& actor) {
   TabStripModel* model = window->GetTabStripModel();
   Profile* profile = window->GetProfile();
   std::vector<base::WeakPtr<tabs::TabInterface>> row;
@@ -347,11 +346,18 @@ void Archive(BrowserWindowInterface* window, split_tabs::SplitTabId split,
   if (leaving.empty() || !model->ContainsSplit(split)) return;
   // A page whose report is still out must not keep this close from closing it.
   for (tabs::TabInterface* page : leaving) SplitCloseLetsGo(page->GetContents());
+  // The records of a close a script asked for say so (crescent/crescent_stash.h SetClosedBy). Stamped right where a record is made: a page that stays because
+  // this returns first keeps no mark.
+  const auto stamp = [&actor](const std::vector<tabs::TabInterface*>& closing) {
+    if (actor.empty()) return;
+    for (tabs::TabInterface* page : closing) SetClosedBy(page->GetContents(), actor);
+  };
   const std::optional<tab_groups::TabGroupId> group = leaving.front()->GetGroup();
   switch (SplitArchiveRouteFor(group ? model->group_model()->GetTabGroup(*group)->tab_count() : 0,
                                leaving.size())) {
     case SplitArchiveRoute::kCloseWholeGroup:
       // As Chromium closes a group it keeps saved: that makes the one entry.
+      stamp(leaving);
       model->delegate()->OnGroupsDestruction({*group}, base::DoNothing(), /*delete_groups=*/false);
       return;
     case SplitArchiveRoute::kLeaveGroup: {
@@ -365,6 +371,7 @@ void Archive(BrowserWindowInterface* window, split_tabs::SplitTabId split,
     case SplitArchiveRoute::kEntry:
       break;
   }
+  stamp(leaving);
   // The pages make one entry as they close (a private window keeps none).
   if (!profile->IsOffTheRecord()) {
     if (auto* service = TabRestoreServiceFactory::GetForProfile(profile))
@@ -403,11 +410,7 @@ void Finish(CloseId id) {
   if (closing.how == SplitClose::kUnload) {
     if (pages.front()->IsPinned()) Unload(closing.window.get(), closing.split, pages);
   } else {
-    // The records of a close a script asked for say so (crescent/crescent_stash.h SetClosedBy).
-    if (!closing.actor.empty()) {
-      for (tabs::TabInterface* page : pages) SetClosedBy(page->GetContents(), closing.actor);
-    }
-    Archive(closing.window.get(), closing.split, pages);
+    Archive(closing.window.get(), closing.split, pages, closing.actor);
   }
 }
 
@@ -718,6 +721,18 @@ void CloseSplitView(tabs::TabInterface* page, SplitClose how) {
   // After the click, key or menu that asked: closing changes the tab strip.
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,
                                                               base::BindOnce(&Start, page->GetWeakPtr(), how, CurrentScriptActor()));
+}
+
+SplitCloseReport PinnedSplitCloseReport(tabs::TabInterface* page) {
+  std::vector<SplitPageFacts> facts;
+  size_t at = 0;
+  for (tabs::TabInterface* member : PagesOf(page)) {
+    if (member == page) at = facts.size();
+    content::WebContents* contents = member->GetContents();
+    // What AskNext asks a page for.
+    facts.push_back({!SavedURL(contents).is_empty(), IsKeptLoaded(contents), contents->NeedToFireBeforeUnloadOrUnloadEvents()});
+  }
+  return SplitCloseReportFor(facts, at);
 }
 
 bool CloseSplitRowOfPage(tabs::TabInterface* page) {

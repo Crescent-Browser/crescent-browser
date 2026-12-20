@@ -370,6 +370,26 @@ class ArchiveWait {
 // pinned, unless the person keeps it loaded, or it has no saved address to come
 // back to. Such a page stays loaded.
 inline bool SplitPageUnloads(bool has_saved_url, bool kept_loaded) { return has_saved_url && !kept_loaded; }
+// A pinned split view's close runs in posted tasks, so whoever reports it says what it will do (control_browser.cc). Its pages that unload are asked first
+// when they have something to run before they are left, one at a time, and no page unloads until each has agreed; a page that stays loaded is never asked.
+struct SplitPageFacts {
+  bool has_saved_url = false;
+  bool kept_loaded = false;
+  bool has_unload_handlers = false;  // "beforeunload" or "unload"
+};
+enum class SplitCloseReport {
+  kAsking,      // a page of the split view is asked before anything is unloaded
+  kUnloaded,    // the page in question unloads
+  kStaysLoaded  // it stays loaded, and no page is asked
+};
+inline SplitCloseReport SplitCloseReportFor(const std::vector<SplitPageFacts>& pages, size_t page) {
+  if (std::ranges::any_of(pages, [](const SplitPageFacts& facts) {
+        return SplitPageUnloads(facts.has_saved_url, facts.kept_loaded) && facts.has_unload_handlers;
+      }))
+    return SplitCloseReport::kAsking;
+  if (page >= pages.size() || !SplitPageUnloads(pages[page].has_saved_url, pages[page].kept_loaded)) return SplitCloseReport::kStaysLoaded;
+  return SplitCloseReport::kUnloaded;
+}
 // After a restart, or when a closed window is reopened, a pin waits to be
 // opened, also one that was open: a single pin not kept loaded, and a page of a
 // pinned split view that would unload when the split view is closed. The

@@ -39,7 +39,6 @@
 #include "components/sessions/core/session_id.h"
 #include "components/split_tabs/split_tab_id.h"
 #include "components/tab_groups/tab_group_id.h"
-#include "components/tabs/public/split_tab_data.h"
 #include "components/tabs/public/tab_group.h"
 #include "components/tabs/public/tab_interface.h"
 #include "components/web_modal/web_contents_modal_dialog_manager.h"
@@ -58,6 +57,7 @@
 #include "crescent/keep_loaded.h"
 #include "crescent/pin_state.h"
 #include "crescent/space_menu.h"
+#include "crescent/split_close.h"
 #include "crescent/url_display.h"
 #include "crescent/window_pins.h"
 #include "crescent/workspace_commands.h"
@@ -375,12 +375,11 @@ tabs::TabInterface* ListedTabOf(BrowserWindowInterface* window, const std::strin
   return nullptr;
 }
 
-// A new window of the Profile, not shown yet. Its pins are asked for as for any other new window.
+// A new window of the Profile, not shown yet, and not yet asking for the Profile's pins (RequestWindowPins).
 BrowserWindowInterface* NewWindow(const std::string& profile_dir) {
   Profile* const profile = LoadedProfile(profile_dir);
   // CreateBrowserWindow checks that the Profile still allows one.
   if (!profile || GetBrowserWindowCreationStatusForProfile(*profile) != BrowserWindowInterface::CreationStatus::kOk) return nullptr;
-  RequestWindowPins(profile);
   return CreateBrowserWindow(BrowserWindowCreateParams(*profile, /*from_user_gesture=*/true));
 }
 
@@ -445,14 +444,14 @@ class BrowserControlHost : public ControlHost {
     std::vector<base::WeakPtr<tabs::TabInterface>> closing;
     if (id == "window.close") {
       for (tabs::TabInterface* tab : *found->GetTabStripModel()) {
-        SetClosedBy(tab->GetContents(), CurrentScriptActor());
+        SetWindowClosedBy(tab->GetContents(), CurrentScriptActor());
         closing.push_back(tab->GetWeakPtr());
       }
     }
     const CommandByIdResult result = RunCommandById(found, id);
     if (result != CommandByIdResult::kRan) {
       for (const base::WeakPtr<tabs::TabInterface>& tab : closing) {
-        if (tab) SetClosedBy(tab->GetContents(), std::string());
+        if (tab) SetWindowClosedBy(tab->GetContents(), std::string());
       }
     }
     switch (result) {
@@ -493,6 +492,9 @@ class BrowserControlHost : public ControlHost {
       if (made) browser->GetWindow()->Close();  // it was never shown
       return failed(control::OpenResult::kNotLoaded);
     }
+    // Its pins, as for any other new window, and only now that it stays: a request left by a window that went would give the next one the pins. The fill is a
+    // posted task, so asking here is in time for it.
+    if (made) RequestWindowPins(browser->GetProfile());
     if (!made && !background) strip->ActivateTabAt(strip->GetIndexOfWebContents(page));
     if (CanUseSpaces(browser)) RefreshSpaces(browser, made || !background);
     if (made) {
@@ -512,20 +514,18 @@ class BrowserControlHost : public ControlHost {
     TabStripModel* const strip = browser->GetTabStripModel();
     content::WebContents* const contents = tab->GetContents();
     const PageClose how = PageCloseFor(tab->IsPinned(), tab->IsSplit(), !SavedURL(contents).is_empty());
-    // A pinned split view is closed in a posted task, so it is still loaded on return: whether one of its pages is asked first is looked at now.
-    bool split_asks = false;
-    if (how == PageClose::kUnloadSplit) {
-      const std::vector<tabs::TabInterface*> pages = strip->GetSplitData(*tab->GetSplit())->ListTabs();
-      split_asks = std::ranges::any_of(pages, [](tabs::TabInterface* page) { return page->GetContents()->NeedToFireBeforeUnloadOrUnloadEvents(); });
-    }
+    // A pinned split view is closed in posted tasks, so nothing has happened on return: what the close does is asked of it now.
+    std::optional<SplitCloseReport> split;
+    if (how == PageClose::kUnloadSplit) split = PinnedSplitCloseReport(tab);
     const base::WeakPtr<tabs::TabInterface> left = tab->GetWeakPtr();
     // As ⌘W: a page that asks before it is left still asks, and a pin unloads.
     strip->CloseWebContents(contents, TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
     if (!left || strip->GetIndexOfTab(left.get()) == TabStripModel::kNoTab) return control::CloseOutcome::kClosed;
     if (how == PageClose::kClose) return control::CloseOutcome::kWaiting;
+    if (split == SplitCloseReport::kAsking) return control::CloseOutcome::kWaiting;
     if (!IsLoadedTab(left.get())) return control::CloseOutcome::kUnloaded;
-    if (IsKeptLoaded(left->GetContents())) return control::CloseOutcome::kKeptLoaded;
-    return how == PageClose::kUnloadSplit && !split_asks ? control::CloseOutcome::kUnloaded : control::CloseOutcome::kWaiting;
+    if (split) return *split == SplitCloseReport::kUnloaded ? control::CloseOutcome::kUnloaded : control::CloseOutcome::kKeptLoaded;
+    return IsKeptLoaded(left->GetContents()) ? control::CloseOutcome::kKeptLoaded : control::CloseOutcome::kWaiting;
   }
 
   bool MuteTab(const std::string& window, const std::string& id, bool muted) override {

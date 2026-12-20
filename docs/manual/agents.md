@@ -152,7 +152,7 @@ So a script that cleans up with `archive` cannot unload your pins by mistake. A 
 
 **A pin in several windows.** Each window of a Profile has its own copy of a pin, and all the copies have one id. `close` does ⌘W to **every** copy, so the pin unloads in every window. `mute` and `mute --off` set **every** copy. `archive` refuses the pin, so no copy changes.
 
-**What is replied.** For each tab, its `id`, the `windows` where something was done and a `result`: `closed`, `archived`, `unloaded`, `kept_loaded`, `muted`, `unmuted`, `waiting` or `refused`. `waiting` means the page is being asked before it is left. If it asks you, it closes only once you agree in Crescent; if it asks nothing, it closes by itself a moment later. `refused` has a `why`, and the command then ends with 1.
+**What is replied.** For each tab, its `id`, the `windows` where something was done and a `result`: `closed`, `archived`, `unloaded`, `kept_loaded`, `muted`, `unmuted`, `waiting` or `refused`. `waiting` means the page, or one it shares a split view with, is being asked before it is left. If you are asked, the close goes on only once you agree in Crescent; if the page asks nothing, it goes on by itself a moment later. In a pinned split view no page unloads until every page that would has agreed, so naming a page you keep loaded also gives `waiting` while another is asked. `refused` has a `why`, and the command then ends with 1.
 
 **The Archive.** A tab that a script closes or archives goes to the Archive like one you close. Its record says that a script did it (`script:cli`). The Archive page does not show this yet.
 

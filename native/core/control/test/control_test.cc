@@ -3208,7 +3208,7 @@ void Actions() {
                  {std::string("3 ") + kToday, CloseOutcome::kGone}};
   acted = Act(host, "tabs.close", Ids({kSecond, kPin, kToday}));
   CheckEq(Keys(acted.reply, "tabs", "result"), "waiting,kept_loaded,refused", "what came of each: " + acted.line);
-  Check(Has(acted.line, "The page is being asked before it is left") && Has(acted.line, "keep loaded") && Has(acted.line, "closed before"), "and why: " + acted.line);
+  Check(Has(acted.line, "is being asked before it is left") && Has(acted.line, "split view") && Has(acted.line, "keep loaded") && Has(acted.line, "closed before"), "and why: " + acted.line);
   host.closes = {{std::string("3 ") + kPin, CloseOutcome::kWaiting}, {std::string("7 ") + kPin, CloseOutcome::kUnloaded}};
   acted = Act(host, "tabs.close", Ids({kPin}));
   CheckEq(Keys(acted.reply, "tabs", "result"), "waiting", "one copy that waits is the tab's answer");

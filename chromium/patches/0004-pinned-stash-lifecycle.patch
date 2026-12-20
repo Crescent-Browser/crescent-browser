@@ -4557,7 +4557,7 @@ new file mode 100644
 index 0000000000..debb0831c4
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.cc
-@@ -0,0 +1,627 @@
+@@ -0,0 +1,628 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -4633,8 +4633,8 @@ index 0000000000..debb0831c4
 +  std::optional<KeptPin> kept;
 +  // A pin going to the Archive: the address it is recorded at (ArchiveAtSavedURL).
 +  GURL archive_at;
-+  // The script or agent whose close is under way, for the Archive record (SetClosedBy).
-+  std::string closed_by; };
++  // The scripts whose closes are under way, for the Archive record (SetClosedBy, SetWindowClosedBy).
++  ArchiveClosers closers; };
 +StashData* Data(content::WebContents* contents) {
 +  if (!contents->GetUserData(&kStashDataKey)) {
 +    contents->SetUserData(&kStashDataKey, std::make_unique<StashData>());
@@ -5013,10 +5013,11 @@ index 0000000000..debb0831c4
 +
 +void ForgetArchiveAddress(content::WebContents* contents) { Data(contents)->archive_at = GURL(); }
 +
-+void SetClosedBy(content::WebContents* contents, const std::string& actor) { Data(contents)->closed_by = actor; }
++void SetClosedBy(content::WebContents* contents, const std::string& actor) { Data(contents)->closers.tab = actor; }
++void SetWindowClosedBy(content::WebContents* contents, const std::string& actor) { Data(contents)->closers.window = actor; }
 +
 +void PopulateClosedBy(content::WebContents* contents, std::map<std::string, std::string>* data) {
-+  const std::string& actor = Data(contents)->closed_by;
++  const std::string& actor = Data(contents)->closers.Recorded();
 +  if (!actor.empty()) (*data)[kArchiveActorKey] = actor;
 +}
 +
@@ -5190,7 +5191,7 @@ new file mode 100644
 index 0000000000..cdf08cc904
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.h
-@@ -0,0 +1,157 @@
+@@ -0,0 +1,161 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -5322,8 +5323,12 @@ index 0000000000..cdf08cc904
 +// page the tab is on.
 +void ForgetArchiveAddress(content::WebContents* contents);
 +// The script or agent ("script:cli", "agent:<name>") whose close of this tab is
-+// under way; empty for the person's own. A close called off empties it.
++// under way (the tab's own close); empty for the person's. Called off: emptied.
 +void SetClosedBy(content::WebContents* contents, const std::string& actor);
++// The same for a close of the tab's whole window, kept apart: calling that
++// off says nothing about a close of the tab that still waits for its page.
++void SetWindowClosedBy(content::WebContents* contents,
++                       const std::string& actor);
 +// Names it in the data of the record the Archive keeps of the tab.
 +void PopulateClosedBy(content::WebContents* contents,
 +                      std::map<std::string, std::string>* data);
@@ -8353,7 +8358,7 @@ index e359e9cc62..340d0f9001 100644
    if (CanCloseContents(contents)) {
      chrome::CloseWebContents(browser_, contents, true);
    }
-@@ -435,6 +466,43 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
+@@ -435,6 +466,46 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
  
  bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
                                           bool proceed) {
@@ -8368,8 +8373,8 @@ index e359e9cc62..340d0f9001 100644
 +    // Nor is a pin's address for the Archive kept for a later close, nor how
 +    // this one was asked for: the page's own window.close() later is its own.
 +    crescent::ForgetArchiveAddress(contents);
-+    // Nor is the script that asked for the close: the tab's own, its split view's
-+    // pages', and every tab's when the whole window was closing.
++    // Nor is the script that asked for the close: the tab's own and its split view's pages'.
++    // When the whole window was closing, its mark goes from every tab; a tab's own close that waits keeps its mark.
 +    {
 +      TabStripModel* const strip = browser_->GetTabStripModel();
 +      const int at = strip->GetIndexOfWebContents(contents);
@@ -8377,8 +8382,11 @@ index e359e9cc62..340d0f9001 100644
 +      if (at != TabStripModel::kNoTab) split = strip->GetTabAtIndex(at)->GetSplit();
 +      for (int i = 0; i < strip->count(); ++i) {
 +        tabs::TabInterface* const tab = strip->GetTabAtIndex(i);
-+        if (i == at || is_attempting_to_close_browser() || (split && tab->GetSplit() == split)) {
++        if (i == at || (split && tab->GetSplit() == split)) {
 +          crescent::SetClosedBy(tab->GetContents(), std::string());
++          crescent::SetWindowClosedBy(tab->GetContents(), std::string());
++        } else if (is_attempting_to_close_browser()) {
++          crescent::SetWindowClosedBy(tab->GetContents(), std::string());
 +        }
 +      }
 +    }
@@ -8397,7 +8405,7 @@ index e359e9cc62..340d0f9001 100644
    if (!proceed) {
      DevToolsWindow::OnPageCloseCanceled(contents);
  
-@@ -459,6 +527,9 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
+@@ -459,6 +530,9 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
    if (!is_attempting_to_close_browser()) {
      if (!proceed) {
        contents->SetClosedByUserGesture(false);
@@ -8407,7 +8415,7 @@ index e359e9cc62..340d0f9001 100644
      }
      return proceed;
    }
-@@ -466,6 +537,8 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
+@@ -466,6 +540,8 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
    if (!proceed) {
      CancelWindowClose();
      contents->SetClosedByUserGesture(false);
@@ -8416,14 +8424,14 @@ index e359e9cc62..340d0f9001 100644
      return false;
    }
  
-@@ -631,6 +704,23 @@ void UnloadController::CancelWindowClose() {
+@@ -631,6 +707,23 @@ void UnloadController::CancelWindowClose() {
    base::RepeatingCallback<void(bool)> on_close_confirmed =
        std::move(on_close_confirmed_);
    TransitionTo(State::kIdle);
-+  // Crescent: the close was called off, also from the idle state (a warning about downloads said no). No script's close
-+  // of these tabs is under way, so a later one by the person is their own (crescent/crescent_stash.h SetClosedBy).
++  // Crescent: the window's close was called off, also from the idle state (a warning about downloads said no), so no script's
++  // close of it is under way. A script's close of one tab may still wait for its page, and keeps its own mark (SetClosedBy).
 +  for (int i = 0; i < browser_->tab_strip_model()->count(); ++i) {
-+    crescent::SetClosedBy(browser_->tab_strip_model()->GetWebContentsAt(i), std::string());
++    crescent::SetWindowClosedBy(browser_->tab_strip_model()->GetWebContentsAt(i), std::string());
 +  }
 +  // Crescent: every tab stays, also those whose pages had agreed to leave: none
 +  // is closing as part of a split view any more (closed-tab history).

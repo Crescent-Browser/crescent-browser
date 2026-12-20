@@ -1432,5 +1432,18 @@ int main(int argc, char** argv) {
   RestoreAloneIsRemembered(tasks, crypt.get());
   ReadOldRecords(tasks, crypt.get());
   NotesOfThree(tasks, crypt.get());
+  // Who is closing: calling off a window's close leaves the close of one tab that was already under way, and the other way round.
+  {
+    crescent::ArchiveClosers closers;
+    CHECK(closers.Recorded().empty());
+    closers.tab = "script:cli";
+    closers.window = "agent:other";
+    CHECK(closers.Recorded() == "script:cli");
+    closers.window.clear();
+    CHECK(closers.Recorded() == "script:cli");
+    closers.tab.clear();
+    closers.window = "agent:other";
+    CHECK(closers.Recorded() == "agent:other");
+  }
   return 0;
 }

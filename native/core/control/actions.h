@@ -41,7 +41,7 @@ enum class CloseOutcome {
   kClosed,      // gone, to the Archive
   kUnloaded,    // a pin: it stays, without its page
   kKeptLoaded,  // a pin the person keeps loaded: it was only left
-  kWaiting,     // the page asks before it is left
+  kWaiting,     // the page, or one of its split view, is asked before it is left
   kGone,        // there was no such tab any more
 };
 
