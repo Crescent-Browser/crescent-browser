@@ -12,9 +12,10 @@ PR 4.6 of [the plan](plans/v0.2/cli-and-agents.md). A script can now arrange the
 - New pins go to every window by the path pin copies take (`AddPinToWindows`, `window_pins.cc`), so an untouched blank window stays untouched.
 - Copies added after the first 25 carry the script's change origin (`FillPlan::origin`). The reply does not wait for them. Each of these batches reads again the pins it is about to add (Space, folder, name, and where they go among the others), so it does not put one back where it was before a later move. This also holds for a new window's fill and an import's. It does not reorder pins a window already has.
 - A split view is joined at the end of a fill only if it is still one split view, in one Space, both where it was read from and in the filled window (`SplitStillJoined`).
-- A queued pin report keeps who made the change (`PinNote::script`), so a pass that waits out a session restore is still the script's. Pins a pass gives a window are filled by maker, so a script's pin does not make the person's beside it the script's.
+- A queued pin report keeps who made the change (`PinNote::origin`: the person, sync or a script), so a pass that runs later, or inside another's change, is still theirs. Pins a pass gives a window are filled by maker, so a script's pin does not make the person's beside it the script's, and sync's stay sync's.
+- A copy that pin sync moves away from the pane beside it leaves its window's split view first, however the move was made. A split view of three or more panes is separated whole in that window.
 - **One change a person sees.** When pin sync moves a window's copy of a pin to another Space and that copy is in front, the window shows another tab of the Space it shows (`KeepSpaceTabInFront`, `window_pins.cc`). Before, only the window the move was made in did: another window stayed on a page of a Space it was not showing. This holds for moves that pin sync carries: the control channel, Move To, a drag and the Spaces page. It does not hold for moves that sync brings from a phone or another computer: those are written to every copy at once, and there the window goes with its page, as before. A move within one Space (folder to folder) leaves the other window's page where it was.
-- The same repair, also where the sidebar calls it itself, no longer takes a sleeping pin for something to show: with nothing awake left, the Space gets a new tab, as with Move To. It leaves alone a window that is asking whether to close, or with a page asking whether to leave. If the person stays, the window shows the Space of the page in front.
+- The same repair, also where the sidebar calls it itself, no longer takes a sleeping pin for something to show: with nothing awake left, the Space gets a new tab, as with Move To. It does not switch a window with a question open (`WindowAwaitsAnswer`): a closing window, a page asking whether to leave (on a close or a navigation), or a dialog of a page in front. Such a window can go on showing the moved page. The step that puts a snoozed copy away asks the same when it runs.
 - Added beside the sidebar's functions, with no change for the person: `MoveTarget::pins_too` (pins stay pins while Today tabs stay in Today), `RememberMoveFolder`, and `CommitSidebarFolders`, which New Folder, Move Folder and a sidebar drop now call too.
 - `pins add` refuses an address longer than the session writer keeps (`kMaxPinAddressBytes`).
 - The script log names the tabs, pins and folders. A refused `pin`, `pins move` or `folders move` still names what was asked for, when that is an id.
@@ -38,6 +39,8 @@ PR 4.6 of [the plan](plans/v0.2/cli-and-agents.md). A script can now arrange the
 - No test runs `control_browser.cc`: `control_smoke` answers in the browser's place. No smoke runs `window_pins.cc` either: it needs live browser windows, so the two batches cannot be driven by a test clock. `tests/pin_sync_moves.test.mjs` guards its source. The live checks below cover both.
 - Nothing undoes a move, so moves stay behind a prompt (open question 5 of the plan).
 - During a session restore, a rename in a window whose copy has not caught up yet replaces the move still waiting for the same pin, because the two rank the same (`PinReportReplaces`). The move is then undone.
+- A split view that a fill joins at its end is read from the window the fill was read from. If that window has closed, another window's is read, which can still be joined although the person separated it in the closed one. Both need to happen between two batches.
+- A pin snoozed between a fill's batches can still be joined as a pane of a split view.
 - A later batch puts its pins in the order they are in by then. Copies a window already has keep their old order, so the order of pins can differ between windows. Pin sync carries no change of order.
 - A tab that could not be moved answers `refused` with one general reason.
 
@@ -84,6 +87,10 @@ PR 4.6 of [the plan](plans/v0.2/cli-and-agents.md). A script can now arrange the
 - A second window with a pin in front, asked to close while one of its pages asks whether to leave: with the question open, `pins move` that pin from the first window. The question stays in front. After **Cancel**, the window shows the moved pin's Space.
 - A new window with a pinned split view in the first: it gets the split view. Also with every window closed first.
 - With the 16 ms in `AddBatch` raised to 10 s for this run: open a new window, and separate a pinned split view in the first before the new one has finished. The new window has two single pins, and the first stays as it was.
+- A second window with a pin in front whose page asks whether to leave: navigate away, leave the question open, and `pins move` that pin from the first window. The second window's tab does not change. The same with **Move To** and a snooze time.
+- A pin that is single in the first window and in a split view in the second, with the second in front: **Move To** another Space in the first. The second window's split view is separated, the other pane stays in its Space, and the window shows a tab of its Space.
+- A split view moved whole (**Move Folder to Space** with a folder that holds one) stays a split view in every window.
+- A pin moved by sync from another computer: the Hub records one change, with sync's name, and it is not published again.
 
 **For PR 4.7 onwards.**
 - `pin` needs `<tab>` until sessions give it one of their own (`CheckActionArgs`, and the tool's positional argument).

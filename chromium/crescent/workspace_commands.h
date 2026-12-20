@@ -198,6 +198,9 @@ bool PlaceSpaceRow(BrowserWindowInterface* window, const std::string& space_id, 
 // does not), or a new tab does; the window keeps showing its Space. `also_in_space`: for tabs about to close, which are still in the Space (otherwise only tabs the Space no longer
 // holds are looked at).
 void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& left, bool also_in_space = false);
+// Whether the window has a question open that switching its tab would hide or dismiss: it is closing, one of its pages asks whether to leave, or a page in
+// front has a dialog.
+bool WindowAwaitsAnswer(BrowserWindowInterface* browser);
 // A pin (not a split view's) of `window` goes to Space `to_space` of its Profile at a place in it (`list` and `before` or `first`, as PlaceSpaceRow), without the window moving to that
 // Space: the Spaces page stays open. Its Space and folder are set as Move to Space sets them (so sync sees a move), it goes beside its new neighbours, and a window that had it in
 // front shows another tab of the Space it left. What to tell the person when it was not moved; empty when it was.

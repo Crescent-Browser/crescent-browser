@@ -79,6 +79,9 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
+#include "components/javascript_dialogs/app_modal_dialog_controller.h"
+#include "components/javascript_dialogs/app_modal_dialog_queue.h"
+#include "components/web_modal/web_contents_modal_dialog_manager.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
@@ -6214,13 +6217,25 @@ void PlaceAtEndOfOwnPins(tabs::TabInterface* tab) {
 }
 
 
-namespace {
-// Whether the window is asking whether to close, or one of its pages whether to leave: the question is in front until it is answered.
-bool AwaitsCloseAnswer(BrowserWindowInterface* browser) {
+bool WindowAwaitsAnswer(BrowserWindowInterface* browser) {
   if (browser->capabilities()->IsAttemptingToCloseBrowser()) return true;
-  return std::ranges::any_of(*browser->GetTabStripModel(), [](tabs::TabInterface* tab) { return tab->GetContents()->GetClosedByUserGesture(); });
+  TabStripModel* const strip = browser->GetTabStripModel();
+  // The question a page asks before it is left, on a close or a navigation: Chromium's app-modal prompt, shown or waiting its turn.
+  const auto here = [strip](javascript_dialogs::AppModalDialogController* prompt) {
+    return prompt && prompt->web_contents() && strip->GetIndexOfWebContents(prompt->web_contents()) != TabStripModel::kNoTab;
+  };
+  auto* const prompts = javascript_dialogs::AppModalDialogQueue::GetInstance();
+  if (here(prompts->active_dialog())) return true;
+  for (const auto& waiting : *prompts)
+    if (here(waiting.get())) return true;
+  // A dialog of a page in front (an alert, a sign-in), which a switch would hide or dismiss.
+  for (tabs::TabInterface* tab : strip->GetForegroundTabs()) {
+    const auto* const dialogs = web_modal::WebContentsModalDialogManager::FromWebContents(tab->GetContents());
+    if (dialogs && dialogs->IsDialogActive()) return true;
+  }
+  // A page asked to close that has not answered yet.
+  return std::ranges::any_of(*strip, [](tabs::TabInterface* tab) { return tab->GetContents()->GetClosedByUserGesture(); });
 }
-}  // namespace
 
 void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& left, bool also_in_space) {
   if (!browser || !CanUseSpaces(browser)) return;
@@ -6228,8 +6243,8 @@ void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs
   tabs::TabInterface* active = strip->GetActiveTab();
   // Only a tab in front that is no longer in the Space the window shows (it was moved out of it).
   if (!active || std::ranges::find(left, active) == left.end() || (!also_in_space && IsTabInActiveSpace(browser, active))) return;
-  // After a move, such a window is left as it is: leaving closes the tab or the window, and staying shows the Space of the tab in front.
-  if (!also_in_space && AwaitsCloseAnswer(browser)) return;
+  // After a move, a window with a question open is not switched: it can go on showing the moved page.
+  if (!also_in_space && WindowAwaitsAnswer(browser)) return;
   ScopedQuietActivation quiet;
   tabs::TabInterface* next = nullptr;
   const int at = strip->GetIndexOfTab(active);
