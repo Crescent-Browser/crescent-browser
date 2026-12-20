@@ -1203,6 +1203,8 @@ portable_cpp("config_core") {
     "native/core/config/keybindings_edit.h",
     "native/core/config/keybindings_map.cc",
     "native/core/config/keybindings_map.h",
+    "native/core/config/layout_map.cc",
+    "native/core/config/layout_map.h",
     "native/core/config/layers.cc",
     "native/core/config/links_map.cc",
     "native/core/config/links_map.h",
@@ -1474,13 +1476,13 @@ if (!is_win) {
   }
 }
 # The shipped defaults, inside the app as Contents/Resources/defaults (read-only; an update replaces them with the app).
-# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, live-folders.toml, rules.toml, downloads.toml, keybindings.reference.toml, migrations, superboosts, themes):
+# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, live-folders.toml, rules.toml, downloads.toml, layout.toml, keybindings.reference.toml, migrations, superboosts, themes):
 # without it there are no example files and every theme is drawn as one that could not be read.
 # The built-in theme folders (issue #281). List every folder of defaults/themes here.
 crescent_shipped_themes = [ "afterglow", "eclipse", "lumen", "meridian", "prism" ]
 if (is_mac) {
   bundle_data("crescent_defaults") {
-    sources = [ "defaults/commands.jsonc", "defaults/downloads.toml", "defaults/keybindings.reference.toml", "defaults/links.toml", "defaults/live-folders.toml", "defaults/menus.toml", "defaults/rules.toml", "defaults/settings.toml" ]
+    sources = [ "defaults/commands.jsonc", "defaults/downloads.toml", "defaults/keybindings.reference.toml", "defaults/layout.toml", "defaults/links.toml", "defaults/live-folders.toml", "defaults/menus.toml", "defaults/rules.toml", "defaults/settings.toml" ]
     outputs = [ "{{bundle_resources_dir}}/defaults/{{source_file_part}}" ]
     public_deps = [
       ":crescent_cli_bundle",

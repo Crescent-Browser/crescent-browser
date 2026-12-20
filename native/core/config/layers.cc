@@ -28,7 +28,7 @@ const char* FileStateName(FileState state) {
 }
 
 bool operator==(const FileStatus& a, const FileStatus& b) {
-  return a.name == b.name && a.state == b.state && a.symlink == b.symlink && a.read_only == b.read_only && a.hard_linked == b.hard_linked && a.foreign_owner == b.foreign_owner && a.defaults_error == b.defaults_error &&
+  return a.name == b.name && a.state == b.state && a.symlink == b.symlink && a.read_only == b.read_only && a.hard_linked == b.hard_linked && a.foreign_owner == b.foreign_owner && a.folder_unreachable == b.folder_unreachable && a.defaults_error == b.defaults_error &&
          a.warnings == b.warnings && a.more_warnings == b.more_warnings && a.notes == b.notes &&
          (a.state != FileState::kError || (a.error.line == b.error.line && a.error.column == b.error.column && a.error.message == b.error.message));
 }

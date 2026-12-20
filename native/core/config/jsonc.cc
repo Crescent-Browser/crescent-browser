@@ -31,7 +31,8 @@ class JsoncParser {
         max_depth_(std::min(std::max(options.max_depth, 1), kDepthCeiling)),
         max_bytes_(options.max_bytes),
         max_values_(options.max_values),
-        array_root_(options.json_array_root) {}
+        array_root_(options.json_array_root),
+        strict_(options.json_strict) {}
 
   ParseResult Run() {
     ParseResult result;
@@ -113,7 +114,7 @@ class JsoncParser {
   bool SkipBlank() {
     for (;;) {
       while (Has() && (s_[pos_] == ' ' || s_[pos_] == '\t' || s_[pos_] == '\n' || s_[pos_] == '\r')) ++pos_;
-      if (!Has() || s_[pos_] != '/') return true;
+      if (strict_ || !Has() || s_[pos_] != '/') return true;
       if (Has(1) && s_[pos_ + 1] == '/') {
         pos_ += 2;
         while (Has() && s_[pos_] != '\n' && s_[pos_] != '\r') ++pos_;
@@ -131,16 +132,16 @@ class JsoncParser {
   // ---- the document ----
   bool Document(Value* root) {
     if (!SkipBlank()) return false;
-    if (!Has()) {
+    if (!Has() && !strict_) {
       *root = Value::MakeTable();  // an empty file, or only comments
       return true;
     }
     bool list = false;
-    if (array_root_ && s_[pos_] == '[') {
+    if (array_root_ && Has() && s_[pos_] == '[') {
       list = true;
       if (!ParseArray(root, 1)) return false;
     } else {
-      if (s_[pos_] != '{') return Fail(pos_, (array_root_ ? "the file must be one { } object or one [ ] list, but it starts with " : "the file must be one { } object, but it starts with ") + Describe(pos_));
+      if (!Has() || s_[pos_] != '{') return Fail(pos_, (array_root_ ? "the file must be one { } object or one [ ] list, but it starts with " : "the file must be one { } object, but it starts with ") + Describe(pos_));
       if (!ParseObject(root, 1)) return false;
     }
     if (!SkipBlank()) return false;
@@ -219,12 +220,13 @@ class JsoncParser {
       bool is_null = false;
       if (!ParseValue(&value, &is_null, depth)) return false;
       if (!is_null) table.Set(key, std::move(value));
+      else if (strict_) table.Set(key, Value::MakeNull());
       if (!SkipBlank()) return false;
       if (!Has()) return Fail(start, "this { is never closed");
       if (s_[pos_] == ',') {
         ++pos_;
         if (!SkipBlank()) return false;
-        if (Has() && s_[pos_] == '}') {  // a comma after the last member
+        if (!strict_ && Has() && s_[pos_] == '}') {  // a comma after the last member
           ++pos_;
           break;
         }
@@ -263,7 +265,7 @@ class JsoncParser {
       if (s_[pos_] == ',') {
         ++pos_;
         if (!SkipBlank()) return false;
-        if (Has() && s_[pos_] == ']') {  // a comma after the last item
+        if (!strict_ && Has() && s_[pos_] == ']') {  // a comma after the last item
           ++pos_;
           break;
         }
@@ -470,6 +472,7 @@ class JsoncParser {
   size_t max_bytes_;
   size_t max_values_;
   bool array_root_;
+  bool strict_;
   size_t values_ = 0;
   size_t pos_ = 0;
   size_t bom_ = 0;

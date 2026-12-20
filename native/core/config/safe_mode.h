@@ -73,7 +73,7 @@ std::vector<std::string> SkippedSummary(const std::vector<std::string>& names, S
 // (kSafeModeFirstNames) are always kept, then the others in name order, `limit` names in all; the result is in name order. When some were left out the last item
 // is MoreNamesText(how many), so a long folder never hides settings.toml and never looks complete when it is not. `not_collected` is how many more names the folder
 // had that the caller did not keep (it stops keeping at some number so that a huge folder costs no memory); they are counted in the tail.
-inline constexpr std::array<std::string_view, 8> kSafeModeFirstNames = {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc", "menus.toml", "rules.toml", "live-folders.toml", "downloads.toml"};
+inline constexpr std::array<std::string_view, 9> kSafeModeFirstNames = {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc", "menus.toml", "rules.toml", "live-folders.toml", "downloads.toml", "layout.toml"};
 inline constexpr size_t kSafeModeNameLimit = 64;
 // Whether `name` is one of kSafeModeFirstNames. A caller that stops keeping names at some number keeps these whatever the number: a folder can hold only one
 // of each, so keeping them costs eight names at most.

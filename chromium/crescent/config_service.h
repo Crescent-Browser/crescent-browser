@@ -56,6 +56,7 @@
 #include <native/core/config/hooks.h>
 #include <native/core/config/keybindings_edit.h>
 #include <native/core/config/keybindings_map.h>
+#include <native/core/config/layout_map.h>
 #include <native/core/config/links_map.h>
 #include <native/core/config/loader.h>
 #include <native/core/config/live_folders_map.h>
@@ -199,14 +200,36 @@ class ConfigService {
   static base::FilePath OmarchyFolderFromProcess();
   // Tests only: how often any service has read the folders again (a watcher's event, a timer, ReloadAll or a write).
   static int ReloadsForTesting();
-  // Tests only: while held, the watchers of the folder, the themes and the hooks are not heard from, as when macOS holds a new watcher's events back; what they would
-  // report is dropped.
+  // Tests only: while held, the watchers of the folder, the themes, the hooks and links' targets are not heard from, as when macOS holds a new watcher's events
+  // back; what they would report is dropped.
   static void HoldBackWatchersForTesting(bool held);
   // Tests only: no watcher of any service is still unheard from (macOS), so nothing is read in a watcher's place; and how many of ReloadsForTesting were.
   static bool AllWatchersHeardForTesting();
   static int UnheardReloadsForTesting();
   // Tests only: while held, the looks macOS makes at the config files beside the watchers do nothing, so that a test of a watcher is one of that watcher.
   static void HoldBackLooksForTesting(bool held);
+  // Tests only: while held, a linked local/ folder is not looked at (every few seconds, on every system), so that a test of its watcher is one of that watcher.
+  static void HoldBackLocalLookForTesting(bool held);
+  // Tests only: how often the folder a linked local/ leads to has been watched anew, and how often such a watcher has called, in this process.
+  static int LocalWatchesForTesting();
+  static int LocalWatchEventsForTesting();
+  // Tests only: how often such a watch was asked for, and a switch that makes asking fail. On Windows a linked local/ is never watched.
+  static int LocalWatchTriesForTesting();
+  static void FailLocalWatchForTesting(bool fail);
+  // Tests only: how often a retry of such a watch was armed, how often the look at a linked local/ asked for a read, and how many looks there have been.
+  static int LocalWatchRetriesForTesting();
+  static int LocalLookReloadsForTesting();
+  static int LocalLooksForTesting();
+  // Tests only: while set, the two files read through local/ cannot be read (as when an editor holds them), by the look at a linked local/ and by a load.
+  static void FailLocalReadsForTesting(bool fail);
+  // Tests only: while set, the look at a linked local/ finds its two files' lookups failing with an I/O error, which says nothing of the files.
+  static void FailLocalLookupsForTesting(bool fail);
+  // Tests only: a file's change time is not part of its fingerprint (as on a file system whose time stamps are coarse, where an edit moves neither the write time
+  // nor the size nor anything else a fingerprint holds; Windows keeps no change time). A saved-in-place file then looks as it did, as it can anywhere.
+  static void HideChangeTimesForTesting(bool hidden);
+  // Tests only: `hook` runs once on the file sequence, in the next reload, after it has read the files and before anything else follows (a folder that a linked
+  // local/ leads to can then be moved away at just that moment).
+  static void AfterNextReadsForTesting(base::OnceClosure hook);
   // Tests only: DefaultsFolderForApp gives this folder (empty: the app's own again).
   static void SetDefaultsFolderForTesting(const base::FilePath& folder);
 
@@ -330,7 +353,7 @@ class ConfigService {
   // ---- Programs ----
   // The programs the files declare, for config-status.json (`programs`), each with why it does not run, if it does not. The service adds each one's last run, from
   // ReportProgramRun. Whoever reads a file declares its kind ("command": CommandFileEntries, for the `run` entries and `run` steps of commands.jsonc; "live_folder":
-  // LiveFolderFileEntries, for live-folders.toml), each time it has read the entries: the programs of `kind` are replaced by those of `programs` that are of that kind,
+  // LiveFolderFileEntries, for live-folders.toml; the widgets of layout.toml are added by the service itself), each time it has read the entries: the programs of `kind` are replaced by those of `programs` that are of that kind,
   // and the others are left as they are. Safe to call before the first load.
   void SetDeclaredProgramsOfKind(std::string kind, std::vector<config::ProgramEntry> programs);
   // The Live Folders a program fills, for config-status.json (`liveFolders`): one item for each folder of each Profile that has one. Safe to call before the first load.
@@ -359,9 +382,20 @@ class ConfigService {
   // `crescent config check` and not here yet, as local/menus.toml is not.
   const config::LiveFoldersResolved* live_folders_resolved() const { return live_folders_.has_value() ? &*live_folders_ : nullptr; }
 
+  // layout.toml and local/layout.toml as the file sequence resolved them together (config::CombineLayoutFiles), delivered with layout.toml's value: again for each change
+  // of either file, of commands.jsonc (whose entries a click may name) or of local/paths.toml (whose places a program may name). Each widget says which of the two
+  // files declared it. Null before the first load. With no config folder (safe mode, or none chosen) it holds the shipped default alone, which declares no widgets.
+  // local/layout.toml has its own status (statuses(), status()) while it is there, and keeps its own last good values. Nothing draws a widget or runs its program yet:
+  // config-status.json lists each one under `programs` (the service adds them itself) with why it does not run.
+  const config::LayoutResolved* layout_resolved() const { return layout_.has_value() ? &*layout_ : nullptr; }
+
   // Tests only: the platform watcher on the target of this file's symbolic link reports an error, as the system can. The folder's watcher must go on, and the
   // target's is made again by the next reload.
   void SimulateTargetWatcherErrorForTesting(const std::string& file);
+  // Tests only: the watcher of a linked local/ folder reports an error. It is made again, but not at once.
+  void SimulateLocalWatcherErrorForTesting();
+  // Tests only: one look at a linked local/ (as the timer makes every 2 seconds), now. `done` runs after it; a reload it asks for follows its own debounce.
+  void LookAtLocalForTesting(base::OnceClosure done);
 
  private:
   class Worker;
@@ -389,6 +423,7 @@ class ConfigService {
   std::optional<config::KeybindingsResolved> keys_;
   std::optional<config::MenusResolved> menus_;
   std::optional<config::LiveFoldersResolved> live_folders_;
+  std::optional<config::LayoutResolved> layout_;
   config::HooksStatus hooks_;
   base::ObserverList<ConfigObserver> observers_;
   base::RepeatingClosureList subscribers_;

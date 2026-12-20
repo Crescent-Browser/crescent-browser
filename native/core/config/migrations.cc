@@ -259,6 +259,10 @@ ParsedMigration ParseMigration(std::string_view id, std::string_view text) {
   if (!edits.empty() && out.migration.file == "rules.toml") {
     return fail("rules.toml can only be replaced when it is a stock version; Crescent cannot edit its rules");
   }
+  // Likewise layout.toml: every key of it is under a widget the person named.
+  if (!edits.empty() && out.migration.file == "layout.toml") {
+    return fail("layout.toml can only be replaced when it is a stock version; Crescent cannot edit its widgets");
+  }
   for (const MigrationEdit& edit : edits) {
     if (out.migration.file == "links.toml" && (edit.key.front() == "route" || (!edit.new_key.empty() && edit.new_key.front() == "route"))) {
       return fail("Crescent cannot edit the [[route]] entries of links.toml");

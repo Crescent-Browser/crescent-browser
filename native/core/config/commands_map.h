@@ -408,6 +408,18 @@ struct ProgramNameRead {
 };
 ProgramNameRead ReadProgramName(std::string_view program, const CommandContext* context = nullptr);
 
+// The argument list of a program whose arguments are plain text, as another file writes it (a Live Folder's `run`, a widget's `exec`): 1 to kMaxTemplateArgs texts, the
+// first being the program (trimmed here, and judged by ReadProgramName) and no placeholder anywhere but a leading {path:name} of the program. `key` names the list in the
+// sentences and `example` is a program they show. The other fields are ReadProgramName's answer for the program; `argv` is set when ok.
+struct ProgramListRead : ProgramNameRead {
+  std::vector<std::string> argv;
+};
+ProgramListRead ReadProgramList(const Value& list, std::string_view key, std::string_view example, const CommandContext* context = nullptr);
+
+// A one-line text key of a table that another file holds (a Live Folder's `name`, a widget's `title`), by the rules of a command's title: trimmed, not empty, at most
+// `max_bytes`, no control character. False (with `problem` set) when the key is there and is not such a text; true with `*present` false when it is not there.
+bool ReadTitleKey(const Value& table, std::string_view key, size_t max_bytes, std::string* out, bool* present, std::string* problem);
+
 // The text rules a title and an alias follow. commands.jsonc reads its own with them, and so does menus.toml (menus_map.h), so a title that one file takes the other takes.
 //   TrimTitleText      the text without the ASCII white space and the no-break and other Unicode spaces at both ends
 //   HasControlCharacter  a C0 or C1 control, a line or paragraph separator, or a bidirectional control (which could make a text read in another order)

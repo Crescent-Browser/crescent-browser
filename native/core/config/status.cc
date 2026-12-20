@@ -312,7 +312,7 @@ StatusLine SummarizeStatus(const std::vector<FileStatus>& files, const std::vect
         return line;
       case FileState::kUnreadable:
         line.kind = StatusLine::Kind::kProblem;
-        line.text = file.name + ": cannot be read";
+        line.text = file.name + (file.folder_unreachable ? ": the folder it is in cannot be reached" : ": cannot be read");
         return line;
       case FileState::kTooLarge:
         line.kind = StatusLine::Kind::kProblem;

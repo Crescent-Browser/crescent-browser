@@ -563,6 +563,12 @@ void TestStatus() {
     CheckEq(SummarizeStatus(files).text, "settings.toml: larger than 1 MiB, not read", "too large text");
     files[0].state = FileState::kUnreadable;
     CheckEq(SummarizeStatus(files).text, "settings.toml: cannot be read", "unreadable text");
+    {
+      FileStatus gone = files[0];
+      gone.folder_unreachable = true;
+      CheckEq(SummarizeStatus({gone}).text, "settings.toml: the folder it is in cannot be reached", "an unreachable folder is said");
+      Check(gone != files[0], "and is a different status (observers are told)");
+    }
     {  // warnings come after every problem, and say how many more there are
       std::vector<FileStatus> warned = {a, b, c};
       warned[0].state = FileState::kOk;

@@ -44,6 +44,7 @@
 #include "native/core/config/keybindings_map.h"
 #include "native/core/config/links_map.h"
 #include "native/core/config/loader.h"
+#include "native/core/config/layout_map.h"
 #include "native/core/config/live_folders_map.h"
 #include "native/core/config/menus_map.h"
 #include "native/core/config/places.h"
@@ -1284,7 +1285,7 @@ void CheckExample(const Block& block, const std::string& where) {
   const std::string label = where + " line " + std::to_string(block.line);
   std::string first = Lines(block.text).empty() ? std::string() : Lines(block.text)[0];
   std::string file;
-  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "keybindings.toml", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml", "crescent.toml", "colors.toml", "local/paths.toml"}) {
+  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "keybindings.toml", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml", "layout.toml", "crescent.toml", "colors.toml", "local/paths.toml"}) {
     if (Has(first, name)) file = name;
   }
   if (file.empty()) return;  // a shell example, or a fragment
@@ -1314,6 +1315,8 @@ void CheckExample(const Block& block, const std::string& where) {
     warnings = config::ResolveRules(parsed.value).warnings;
   } else if (file == "downloads.toml") {
     warnings = config::ResolveDownloads(parsed.value).warnings;
+  } else if (file == "layout.toml") {
+    warnings = config::ResolveLayout(parsed.value, {}).warnings;
   } else if (file == "crescent.toml") {
     const config::ThemeFile theme = config::ReadThemeFile(body);
     Check(theme.ok, label + ": the theme file is read: " + theme.error);
@@ -2823,6 +2826,79 @@ void DownloadsFiles(const Sandbox& box) {
   CheckHas(broken.out, "downloads.toml", "is named");
 }
 
+// layout.toml (v0.2 step 5, PR 5.7): each widget is read on its own, a click may name an entry of commands.jsonc, and local/layout.toml is laid over the shared file by
+// id. The limits are judged on the two together and said by the file that holds the widget that is left out.
+void LayoutFiles(const Sandbox& box) {
+  g_section = "layout";
+  const fs::path folder = box.root / "layout-files";
+  const auto widget = [](const std::string& id, const std::string& more = "") { return "[widget." + id + "]\nslot = \"sidebar.top\"\nexec = [\"scripts/a\"]\n" + more; };
+  Write(folder / "commands.jsonc", R"({"commands": [{"id": "user.board", "title": "Board", "url": "https://a.com/"}]})");
+  Write(folder / "layout.toml", widget("prs", "on_click = \"user.board\"\n"));
+  Result ok = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  CheckCode(ok.code, 0, "a good layout.toml");
+  const config::Value document = Json(ok.out, "layout");
+  const config::Value* file = FileNamed(document, "layout.toml");
+  Check(file && file->GetString({"state"}) == "ok", "layout.toml is listed and ok");
+  Check(document.GetInteger({"warningCount"}) == 0, "no warnings: an entry of commands.jsonc may be named");
+  Check(FileNamed(document, "local/layout.toml") == nullptr, "a missing local/layout.toml is not listed");
+
+  Write(folder / "layout.toml", widget("prs") + widget("bad", "interval = \"1s\"\n") + "[sidebar]\n");
+  Result warned = RunCli(box, {"config", "check", "--dir", folder.string()});
+  CheckCode(warned.code, 0, "a bad widget is a warning");
+  CheckHas(warned.out, "widget.bad: interval must be from 30s to 24h", "the sentence");
+  CheckHas(warned.out, "sidebar: layout.toml only declares widgets", "and what is not a widget");
+  Check(warned.out.find("widget.prs") == std::string::npos, "the good widget is not mentioned");
+
+  // A place this computer does not have is said, as for a command and a Live Folder.
+  Write(folder / "layout.toml", "[widget.p]\nslot = \"sidebar.top\"\nexec = [\"{path:tools}/a\"]\n");
+  CheckHas(RunCli(box, {"config", "check", "--dir", folder.string()}).out, "widget.p: choose a folder for `tools` on this computer", "an unknown place");
+  Write(folder / "local" / "paths.toml", "[paths]\ntools = \"/opt/tools\"\n");
+  Check(RunCli(box, {"config", "check", "--dir", folder.string()}).out.find("widget.p") == std::string::npos, "a known place is not");
+
+  std::string six;
+  for (int i = 0; i < 6; ++i) six += widget("w" + std::to_string(i));
+  Write(folder / "layout.toml", six);
+  Write(folder / "local" / "layout.toml", widget("extra") + "[widget.z]\n");
+  const config::Value local = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "layout local");
+  const config::Value* local_file = FileNamed(local, "local/layout.toml");
+  Check(local_file && local_file->GetString({"state"}) == "ok", "local/layout.toml is listed once it exists");
+  Check(HasFileWarning(local_file, "widget.extra: sidebar.top takes at most 6 widgets; this one is ignored"), "the limit is of the two together");
+  Check(HasFileWarning(local_file, "widget.z: needs a slot: slot = \"sidebar.top\" or \"sidebar.bottom\""), "the local file's own table");
+  Check(FileWarnings(FileNamed(local, "layout.toml")).empty(), "the shared file is told nothing");
+  Check(local.GetInteger({"warningCount"}) == 2, "two warnings in all");
+
+  // A local/ on a volume that is not there: local/paths.toml says so, and local/layout.toml, which may never have been there, is not listed.
+  fs::remove_all(folder / "local");
+  fs::create_directory_symlink(box.root / "not-mounted", folder / "local");
+  Result away = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  CheckCode(away.code, 1, "an unreachable local/ is a problem");
+  const config::Value unmounted = Json(away.out, "unreachable local");
+  const config::Value* paths = FileNamed(unmounted, "local/paths.toml");
+  Check(paths && paths->GetString({"state"}) == "unreadable", "said by local/paths.toml");
+  Check(FileNamed(unmounted, "local/layout.toml") == nullptr, "and not again by local/layout.toml");
+
+  // A local/ that links to itself leads nowhere too, although the lookup fails in another way.
+  fs::remove(folder / "local");
+  fs::create_directory_symlink("local", folder / "local");
+  Result loop = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  CheckCode(loop.code, 1, "a local/ that loops is a problem");
+  const config::Value looped = Json(loop.out, "looping local");
+  const config::Value* loop_paths = FileNamed(looped, "local/paths.toml");
+  Check(loop_paths && loop_paths->GetString({"state"}) == "unreadable", "said by local/paths.toml, for a loop as well");
+  Check(FileNamed(looped, "local/layout.toml") == nullptr, "a loop is not said again by local/layout.toml");
+
+  // A local/ that cannot be searched is there and leads where it says: nothing is known of either file, and both are listed, as the browser lists them.
+  if (geteuid() != 0) {  // a root user is not kept out by permissions
+    fs::remove(folder / "local");
+    fs::create_directory(folder / "local");
+    fs::permissions(folder / "local", fs::perms::none);
+    const config::Value closed = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "closed local");
+    fs::permissions(folder / "local", fs::perms::owner_all);
+    const config::Value* closed_layout = FileNamed(closed, "local/layout.toml");
+    Check(closed_layout && closed_layout->GetString({"state"}) == "unreadable", "a local/ that cannot be searched does not lead nowhere");
+  }
+}
+
 void LocalFiles(const Sandbox& box) {
   g_section = "local files";
   const fs::path folder = box.root / "local-files";
@@ -4189,6 +4265,7 @@ int main(int argc, char** argv) {
   LiveFoldersFiles(box);
   RulesFiles(box);
   DownloadsFiles(box);
+  LayoutFiles(box);
   Skills(box);
   OldLinks(box);
   Changes(box);

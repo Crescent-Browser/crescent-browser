@@ -1,0 +1,55 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# Crescent's shipped defaults for layout.toml.
+#
+# This file belongs to Crescent Browser and is replaced every time Crescent is updated. Do not edit it: the next update would replace your edit. Your own widgets
+# go in your config folder, in a file with the same name (Settings > Advanced > Open config folder).
+
+# NOTHING IS DRAWN YET. Widgets ship in a later version. This version reads layout.toml and checks it (`crescent config check`), draws no widget and runs no
+# widget's program. You can write a widget now and have it checked; nothing you can see changes.
+
+# Updates keep your changes, Settings never writes layout.toml, and a mistake in it never stops the browser. A widget that is wrong is ignored on its own (every
+# other widget still applies) and the problem is listed in Settings > Advanced and in config-status.json, which also lists each widget under "programs". A mistake
+# in the file's writing itself (a bracket or a quote that is not closed) is different: the file cannot be read at all, and the line is named.
+#
+# A widget is a small piece of text in the sidebar that one of your own programs prints. Write one [widget.<id>] table for each. The id is lowercase letters,
+# digits, "-" and "_", starting with a letter or a digit, at most 48 characters. layout.toml holds widgets only: any other table is refused.
+#
+#   slot      needed. "sidebar.top" (above the tabs) or "sidebar.bottom" (above the footer).
+#   exec      needed. The program and its arguments, a list of text in quotes. No shell and no placeholders: the first item is `scripts/<name>` (a program in your
+#             config folder's scripts folder), `~/...`, `{path:name}/...` (a place from local/paths.toml) or a full path, and the others are plain text.
+#   title     optional. The widget's name for a screen reader and the first line of its tooltip, at most 200 bytes on one line.
+#   interval  optional. How often the program runs, as a number and a unit: 30s to 24h ("30s", "5m", "1h"). Default 5m.
+#   on_click  optional. A web address (http or https; the host in plain ASCII, so a name in another script in its xn-- form), or the id of one of Crescent's
+#             commands or of an entry of commands.jsonc.
+#   order     optional. A whole number, lower first; widgets with the same order keep the file's order.
+#   hidden    optional. true: not drawn. A table with only `hidden = true` hides the widget with the same id (useful in local/layout.toml).
+#
+# At most 12 widgets, and 6 in each slot.
+#
+# What the program prints: at most 8 KiB, as UTF-8. If it starts with "{", it is JSON (no comments, no comma after the last item) with "text" (needed, at most 200
+# bytes), "tooltip" (at most 1,000 bytes, one line) and "class" (one word; "ok", "warning", "critical" and "muted" are known). None of the three may be null.
+# Otherwise the first line is the text.
+#
+# local/layout.toml holds widgets for this computer only: a widget there replaces the one here with the same id.
+#
+# Each line below is a comment that shows what a widget looks like.
+
+# [widget.prs]
+# slot = "sidebar.top"
+# title = "Pull requests"
+# exec = ["scripts/open-prs"]
+# interval = "5m"
+# on_click = "https://github.com/pulls"
+# order = 10
+
+# [widget.disk]
+# slot = "sidebar.bottom"
+# exec = ["scripts/disk-free", "/"]
+# interval = "1h"
+# on_click = "downloads.open"
+
+# scripts/disk-free could be:
+#
+#   #!/bin/sh
+#   df -h "$1" | awk 'NR==2 {print $4 " free"}'

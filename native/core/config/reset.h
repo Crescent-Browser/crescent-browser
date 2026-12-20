@@ -18,7 +18,7 @@ namespace crescent::config {
 
 // The person's files that have a shipped example in the defaults folder, in the order Settings lists them. Only these are copied, reset or migrated.
 // Themes (#281) and keybindings.toml (#282) add their rows here. hooks/ is not one: hooks are the person's own programs.
-inline constexpr std::array<const char*, 7> kExampleFiles = {"settings.toml", "links.toml", "commands.jsonc", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml"};
+inline constexpr std::array<const char*, 8> kExampleFiles = {"settings.toml", "links.toml", "commands.jsonc", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml", "layout.toml"};
 inline constexpr size_t kExampleFileCount = kExampleFiles.size();
 bool HasExample(std::string_view name);
 

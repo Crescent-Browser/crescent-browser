@@ -92,6 +92,8 @@ class Value {
 
 // Structural equality. Tables compare without regard to key order; NaN equals NaN of the same sign; -0.0 differs from 0.0.
 bool Equivalent(const Value& a, const Value& b);
+// Equivalent, and every table lists its keys in the same order. For a file whose order says something, such as the widgets of equal `order`.
+bool EquivalentInOrder(const Value& a, const Value& b);
 
 struct Error {
   size_t line = 0;    // 1-based
@@ -107,6 +109,8 @@ struct ParseOptions {
                                 // millions of tiny items cannot take the memory of the browser
   bool json_array_root = false; // ParseJsonc only: the top level may also be one [ ] list, and the result is then that list. Off, a top-level list is refused, as it
                                 // is in commands.jsonc. The TOML parser ignores it. Nothing else in either parser changes
+  bool json_strict = false;     // ParseJsonc only, for what a program prints: RFC 8259 and nothing more (no comment, no comma after the last item, no empty text), and an
+                                // object member whose value is null is kept, as Value::MakeNull(), for the reader's type checks to refuse
 };
 
 struct ParseResult {

@@ -127,6 +127,16 @@ bool Equivalent(const Value& a, const Value& b) {
   return false;
 }
 
+bool EquivalentInOrder(const Value& a, const Value& b) {
+  if (!Equivalent(a, b)) return false;  // so both have the same type, size and keys
+  if (!a.IsTable() && !a.IsArray()) return true;
+  for (size_t i = 0; i < a.size(); ++i) {
+    if (a.IsTable() && a.key(i) != b.key(i)) return false;
+    if (!EquivalentInOrder(a.item(i), b.item(i))) return false;
+  }
+  return true;
+}
+
 namespace {
 Value MergeAt(const Value& defaults, const Value& user, int depth) {
   if (!defaults.IsTable() || !user.IsTable() || depth > 256) return user;

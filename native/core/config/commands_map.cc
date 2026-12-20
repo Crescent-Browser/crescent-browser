@@ -1068,6 +1068,66 @@ ProgramNameRead ReadProgramName(std::string_view program, const CommandContext* 
   return read;
 }
 
+ProgramListRead ReadProgramList(const Value& list, std::string_view key, std::string_view example, const CommandContext* context) {
+  ProgramListRead read;
+  const std::string name(key);
+  if (!list.IsArray()) {
+    read.problem = name + " must be a list of arguments in quotes, such as [\"" + std::string(example) + "\"]";
+    return read;
+  }
+  if (list.size() == 0) {
+    read.problem = name + " needs a program";
+    return read;
+  }
+  std::vector<std::string> words;
+  for (size_t i = 0; i < list.size(); ++i) {
+    if (!list.item(i).IsString()) {
+      read.problem = name + " must be a list of arguments in quotes";
+      return read;
+    }
+    words.push_back(list.item(i).string_value());
+  }
+  // The program is trimmed once, here, and every check reads the bytes that are kept. An argument is kept as it was written.
+  words[0] = std::string(Trim(words[0]));
+  // No placeholder at all after argv[0]: FillArguments allows the program its leading {path:name} itself.
+  const FilledArgs filled = FillArguments(words, TemplateValues(), TemplateAllow());
+  if (!filled.ok) {
+    read.problem = filled.kind == TemplateProblemKind::kNotHere ? "{" + Shown(filled.name) + "} is not a placeholder here; the arguments of " + name + " are plain text"
+                                                               : TemplateProblem(filled.kind, filled.name, filled.problem);
+    return read;
+  }
+  static_cast<ProgramNameRead&>(read) = ReadProgramName(words[0], context);
+  if (read.ok) read.argv = std::move(words);
+  return read;
+}
+
+bool ReadTitleKey(const Value& table, std::string_view key, size_t max_bytes, std::string* out, bool* present, std::string* problem) {
+  *present = false;
+  const Value* value = table.Find(key);
+  if (value == nullptr) return true;
+  const std::string name(key);
+  if (!value->IsString()) {
+    *problem = name + " must be text in quotes";
+    return false;
+  }
+  const std::string_view trimmed = TrimUnicode(value->string_value());
+  if (trimmed.empty()) {
+    *problem = name + " is empty";
+    return false;
+  }
+  if (trimmed.size() > max_bytes) {
+    *problem = name + " is longer than " + std::to_string(max_bytes) + " bytes";
+    return false;
+  }
+  if (HasControlLike(trimmed)) {
+    *problem = name + " has a line break or another control character";
+    return false;
+  }
+  *present = true;
+  *out = std::string(trimmed);
+  return true;
+}
+
 // The text rules a title and an alias follow, for every file that has them (menus.toml reads its titles and aliases with the same ones).
 std::string_view TrimTitleText(std::string_view text) { return TrimUnicode(text); }
 bool HasControlCharacter(std::string_view text) { return HasControlLike(text); }

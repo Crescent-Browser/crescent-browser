@@ -43,7 +43,9 @@ inline constexpr char kPathsFileName[] = "local/paths.toml";
 // rules.toml (rules_map.h) is read and checked, with local/rules.toml, by `crescent config check` and the core; nothing in the browser acts on it until a later step.
 // downloads.toml (downloads_map.h) holds the person's rules for downloads; it is read the same way, local/downloads.toml likewise, and nothing in the browser acts on a
 // rule until a later step.
-inline constexpr const char* kKnownFiles[] = {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml", kPathsFileName};
+// layout.toml (layout_map.h) declares widget slots; the browser reads and checks it with local/layout.toml (the one local/ overlay it reads), and nothing draws a widget
+// or runs its program until a later step.
+inline constexpr const char* kKnownFiles[] = {"settings.toml", "keybindings.toml", "links.toml", "commands.jsonc", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml", "layout.toml", kPathsFileName};
 inline constexpr size_t kKnownFileCount = sizeof(kKnownFiles) / sizeof(kKnownFiles[0]);
 bool IsKnownFile(std::string_view name);
 
@@ -139,6 +141,7 @@ struct FileStatus {
   bool hard_linked = false;           // the user file has a second name (a link count over 1; the browser's half sets it): Reset and migrations leave it
   bool foreign_owner = false;         // the user file or the config folder belongs to another user (the browser's half sets it; Settings > Shortcuts does not write)
   std::vector<std::string> notes;     // what is worth knowing about lines that are no mistake (keybindings_map.h, KeyNote): not problems, and not in the status line
+  bool folder_unreachable = false;    // with kUnreadable: the folder the file is in leads nowhere (the browser's half sets it, for local/layout.toml)
 };
 bool operator==(const FileStatus& a, const FileStatus& b);
 inline bool operator!=(const FileStatus& a, const FileStatus& b) { return !(a == b); }

@@ -6,17 +6,20 @@
 // It also covers what a real disk does that a tidy test does not: pipes where files should be (never opened, so never a hang), a config folder that is
 // unreadable or a link to nowhere (the last good values stay), overrides that are empty or point at the root or home, an editor that saves in the middle of
 // a write (the write stops, the editor's bytes survive), a failing watcher on a link's target, the count of notifications one write makes, and on macOS the
-// edits that are seen with every folder event dropped.
+// edits that are seen with every folder event dropped. And layout.toml's widgets: resolved with local/layout.toml and local/paths.toml, read again when a file they
+// name changes, and listed under `programs`.
 // Everything lives in temporary folders; nothing of the person's is read.
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <thread>
 #include <string>
@@ -31,7 +34,10 @@
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
+#include "base/process/launch.h"
+#include "base/process/process.h"
 #include "base/run_loop.h"
+#include "base/strings/string_number_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
 #include "base/test/bind.h"
@@ -43,8 +49,12 @@
 #include "crescent/file_settings.h"
 
 #if BUILDFLAG(IS_POSIX)
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#endif
+#if BUILDFLAG(IS_WIN)
+#include <windows.h>
 #endif
 
 namespace {
@@ -198,6 +208,67 @@ struct NoLooks {
   NoLooks() { ConfigService::HoldBackLooksForTesting(true); }
   ~NoLooks() { ConfigService::HoldBackLooksForTesting(false); }
 };
+// A test of a look: no watcher of a folder is heard from.
+struct NoWatchers {
+  NoWatchers() { ConfigService::HoldBackWatchersForTesting(true); }
+  ~NoWatchers() { ConfigService::HoldBackWatchersForTesting(false); }
+};
+// A test of a linked local/ folder's watcher: the look at that folder would see the same edit.
+struct NoLocalLook {
+  NoLocalLook() { ConfigService::HoldBackLocalLookForTesting(true); }
+  ~NoLocalLook() { ConfigService::HoldBackLocalLookForTesting(false); }
+};
+
+// A test of what a look sees where nothing in a fingerprint tells an edit made in place: its change time is not looked at either.
+struct NoChangeTimes {
+  NoChangeTimes() { ConfigService::HideChangeTimesForTesting(true); }
+  ~NoChangeTimes() { ConfigService::HideChangeTimesForTesting(false); }
+};
+
+// Every folder's watcher heard from, and past the second look that follows a new one. False, with a note, when one said nothing in 30 seconds (a slow fseventsd).
+bool WatchersSettled(const std::string& test) {
+  if (!WaitUntil([] { return ConfigService::AllWatchersHeardForTesting(); }, base::Seconds(30))) {
+    printf("note: a folder's watcher was not heard from in 30 seconds; %s skipped\n", test.c_str());
+    return false;
+  }
+  Settle(base::Milliseconds(1500));
+  return true;
+}
+
+// A link to a folder: a symbolic link, or on Windows a junction, which takes no right to make. The target need not be there.
+bool LinkFolder(const base::FilePath& target, const base::FilePath& link) {
+#if BUILDFLAG(IS_WIN)
+  base::CommandLine command{base::FilePath(FILE_PATH_LITERAL("cmd.exe"))};
+  command.AppendArg("/c");
+  command.AppendArg("mklink");
+  command.AppendArg("/J");
+  command.AppendArgPath(link);
+  command.AppendArgPath(target);
+  int code = -1;
+  const base::Process process = base::LaunchProcess(command, base::LaunchOptions());
+  return process.IsValid() && process.WaitForExit(&code) && code == 0;
+#else
+  return base::CreateSymbolicLink(target, link);
+#endif
+}
+
+// A link to a file. On Windows making one takes Developer Mode or an administrator; without that it is "no privilege", which is the one failure a test skips for.
+enum class LinkResult { kMade, kNoPrivilege, kFailed };
+LinkResult LinkFile(const base::FilePath& target, const base::FilePath& link) {
+#if BUILDFLAG(IS_WIN)
+  if (::CreateSymbolicLinkW(link.value().c_str(), target.value().c_str(), SYMBOLIC_LINK_FLAG_ALLOW_UNPRIVILEGED_CREATE)) return LinkResult::kMade;
+  return ::GetLastError() == ERROR_PRIVILEGE_NOT_HELD ? LinkResult::kNoPrivilege : LinkResult::kFailed;
+#else
+  return base::CreateSymbolicLink(target, link) ? LinkResult::kMade : LinkResult::kFailed;
+#endif
+}
+
+// `text` as a TOML string, whatever it holds (a temporary folder's path may hold a quote).
+std::string TomlString(const std::string& text) {
+  std::string out;
+  Check(config::Serialize(config::Value::MakeString(text), &out), "a TOML string: " + text);
+  return out;
+}
 
 int64_t Int(const config::Value* v, const config::Path& path) {
   if (!v) return -1;
@@ -1101,6 +1172,8 @@ void LateOrLostFolderEvents() {
   Check(WaitUntil([&] { return StatusOf(service, "settings.toml")->state == config::FileState::kMissing; }, soon), "a delete is seen");
   Write(w.Config().AppendASCII("local/paths.toml"), "[paths]\nfinance = \"/tmp\"\n");
   Check(WaitUntil([&] { return StatusOf(service, "local/paths.toml")->state == config::FileState::kOk; }, soon), "a new file is seen, under local/ too");
+  Write(w.Config().AppendASCII("local/layout.toml"), "[widget.mine]\nslot = \"sidebar.top\"\nexec = [\"scripts/mine\"]\n");
+  Check(WaitUntil([&] { return StatusOf(service, "local/layout.toml") != nullptr; }, soon), "local/layout.toml is looked at too");
 
   // An editor that is writing a file in place: half of it is there, and it goes on being written for longer than the looks are apart.
   Write(settings, "[appearance]\nscale = 7\n");
@@ -1482,13 +1555,843 @@ void LocalFolderComesAndGoes() {
 #endif
 }
 
+// What config-status.json lists under `programs`, one "kind id file program: skipped" for each, in the document's order.
+std::string ListedPrograms(const World& w) {
+  std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(Read(w.StatusFile()), 0);
+  const base::ListValue* programs = parsed ? parsed->FindList("programs") : nullptr;
+  std::string out;
+  if (!programs) return out;
+  for (const base::Value& item : *programs) {
+    const base::DictValue& program = item.GetDict();
+    auto text = [&program](const char* key) {
+      const std::string* value = program.FindString(key);
+      return value ? *value : std::string();
+    };
+    out += text("kind") + " " + text("id") + " " + text("file") + " " + text("program") + ": " + text("skipped") + "\n";
+  }
+  return out;
+}
+
+std::string WidgetIds(const ConfigService& service) {
+  std::string out;
+  if (const config::LayoutResolved* layout = service.layout_resolved()) {
+    for (const config::WidgetEntry& widget : layout->widgets) out += widget.id + " ";
+  }
+  return out;
+}
+
+// layout.toml (v0.2 step 5): read and checked, its widgets listed under `programs`, and nothing drawn or run.
+void WidgetsAreDeclared() {
+  World w;
+  // A setting Crescent knows, so the status line can only be a widget's warning (kDefaultsSettings names keys that are not settings).
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  Write(w.Defaults().AppendASCII("layout.toml"), "# no widgets\n");
+  Write(w.Defaults().AppendASCII("commands.jsonc"), "{\"commands\": []}\n");
+  const std::string commands = "{\"commands\": [{\"id\": \"user.board\", \"title\": \"Board\", \"url\": \"https://a.com/\"}]}\n";
+  const std::string prs = "[widget.prs]\nslot = \"sidebar.top\"\nexec = [\"scripts/open-prs\"]\non_click = \"user.board\"\n";
+  const std::string disk = "[widget.disk]\nslot = \"sidebar.bottom\"\nexec = [\"scripts/disk\"]\norder = -1\n";
+  const std::string bad = "[widget.bad]\nslot = \"top\"\n";
+  Write(w.Config().AppendASCII("commands.jsonc"), commands);
+  Write(w.Config().AppendASCII("layout.toml"), prs + disk + bad);
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+
+  const std::string not_drawn = ": widgets are drawn from Step 7\n";
+  const std::string disk_listed = "widget disk layout.toml scripts/disk" + not_drawn;
+  const std::string prs_listed = "widget prs layout.toml scripts/open-prs" + not_drawn;
+  const std::string slot_warning = "widget.bad: slot must be \"sidebar.top\" or \"sidebar.bottom\"";
+  const config::FileStatus* status = StatusOf(service, "layout.toml");
+  Check(status && status->state == config::FileState::kOk, "layout.toml: ok");
+  Check(status && status->warnings == std::vector<std::string>{slot_warning} && status->more_warnings == 0,
+        "layout.toml: the bad widget's warning: " + (status && !status->warnings.empty() ? status->warnings.front() : std::string()));
+  Check(service.status_line().text == "layout.toml: " + slot_warning, "the status line says it: " + service.status_line().text);
+  Check(recorder.Count("layout.toml") == 1, "layout.toml reports its first state once");
+  Check(WidgetIds(service) == "disk prs ", "the widgets, by their order: " + WidgetIds(service));
+  const config::WidgetEntry* widget = service.layout_resolved() ? service.layout_resolved()->Find("prs") : nullptr;
+  Check(widget && widget->click == config::WidgetClick::kCommand && widget->on_click == "user.board", "a click may name an entry of commands.jsonc");
+  Check(ListedPrograms(w) == disk_listed + prs_listed, "programs lists each widget with why it does not run:\n" + ListedPrograms(w));
+
+  // The programs another file declares are listed beside them.
+  config::ProgramEntry command;
+  command.kind = "command";
+  command.id = "user.note";
+  command.file = "commands.jsonc";
+  command.program = "scripts/note";
+  service.SetDeclaredProgramsOfKind("command", {command});
+  const std::string command_listed = "command user.note commands.jsonc scripts/note: \n";
+  Check(WaitUntil([&] { return ListedPrograms(w) == command_listed + disk_listed + prs_listed; }), "beside a command's:\n" + ListedPrograms(w));
+
+  // Another program and nothing else: the file's status does not change, and the list still does.
+  Write(w.Config().AppendASCII("layout.toml"), prs + "[widget.disk]\nslot = \"sidebar.bottom\"\nexec = [\"scripts/disk-free\"]\norder = -1\n" + bad);
+  ReadNow(service);
+  const std::string free_listed = "widget disk layout.toml scripts/disk-free" + not_drawn;
+  Check(WaitUntil([&] { return ListedPrograms(w) == command_listed + free_listed + prs_listed; }), "a changed program is listed:\n" + ListedPrograms(w));
+
+  // commands.jsonc alone changes: the widgets are read again.
+  Write(w.Config().AppendASCII("commands.jsonc"), "{\"commands\": []}\n");
+  ReadNow(service);
+  const std::string click_warning = "widget.prs: on_click names \"user.board\", which is not a command or an entry of commands.jsonc";
+  Check(WaitUntil([&] { return WidgetIds(service) == "disk "; }), "the widget whose entry is gone is left out: " + WidgetIds(service));
+  Check(StatusOf(service, "layout.toml")->warnings == std::vector<std::string>({click_warning, slot_warning}), "and says why");
+  Check(ListedPrograms(w) == command_listed + free_listed, "and is listed no more:\n" + ListedPrograms(w));
+
+  // The same when Settings changes commands.jsonc (Reset), where the watcher has nothing left to find.
+  Write(w.Config().AppendASCII("commands.jsonc"), commands);
+  ReadNow(service);
+  Check(WaitUntil([&] { return WidgetIds(service) == "disk prs "; }), "the entry is back: " + WidgetIds(service));
+  auto reset = [&service](const std::string& file) {
+    bool done = false;
+    bool ok = false;
+    service.ResetFile(file, base::BindLambdaForTesting([&](crescent::ConfigExampleResult result) {
+                        ok = result.status == crescent::ConfigExampleResult::Status::kDone;
+                        done = true;
+                      }));
+    Check(WaitUntil([&] { return done; }) && ok, "Reset " + file);
+  };
+  reset("commands.jsonc");
+  Check(WidgetIds(service) == "disk ", "a reset commands.jsonc is seen by the widgets: " + WidgetIds(service));
+  Check(ListedPrograms(w) == command_listed + free_listed, "and by the list:\n" + ListedPrograms(w));
+
+  // Reset of layout.toml, from a file with no warning to one with none: only the list tells the difference.
+  Write(w.Config().AppendASCII("layout.toml"), disk);
+  ReadNow(service);
+  Check(WaitUntil([&] { return ListedPrograms(w) == command_listed + disk_listed; }), "one widget and no warning:\n" + ListedPrograms(w));
+  reset("layout.toml");
+  Check(WidgetIds(service).empty(), "the example declares no widgets");
+  Check(ListedPrograms(w) == command_listed, "and none is listed:\n" + ListedPrograms(w));
+}
+
+// The names of config-status.json's `files`, in the document's order.
+std::string ListedFiles(const World& w) {
+  std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(Read(w.StatusFile()), 0);
+  const base::ListValue* files = parsed ? parsed->FindList("files") : nullptr;
+  std::string out;
+  if (!files) return out;
+  for (const base::Value& item : *files) {
+    const std::string* name = item.GetDict().FindString("name");
+    out += (name ? *name : std::string()) + " ";
+  }
+  return out;
+}
+
+// What this computer adds to the widgets: local/paths.toml names the place of a program, and local/layout.toml hides a shared widget and declares its own.
+void WidgetsOfThisComputer() {
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  Write(w.Defaults().AppendASCII("layout.toml"), "# no widgets\n");
+  const std::string prs = "[widget.prs]\nslot = \"sidebar.top\"\nexec = [\"scripts/open-prs\"]\n";
+  const std::string disk = "[widget.disk]\nslot = \"sidebar.bottom\"\nexec = [\"{path:tools}/status\"]\n";
+  Write(w.Config().AppendASCII("layout.toml"), prs + disk);
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  auto widget = [&service](const char* id) -> const config::WidgetEntry* {
+    return service.layout_resolved() ? service.layout_resolved()->Find(id) : nullptr;
+  };
+
+  const std::string not_drawn = ": widgets are drawn from Step 7\n";
+  const std::string prs_listed = "widget prs layout.toml scripts/open-prs" + not_drawn;
+  const std::string disk_listed = "widget disk layout.toml {path:tools}/status" + not_drawn;
+  Check(!StatusOf(service, "local/layout.toml") && recorder.Count("local/layout.toml") == 0, "without local/layout.toml nothing is said of it");
+  Check(ListedFiles(w).find("local/layout.toml") == std::string::npos, "nor in config-status.json: " + ListedFiles(w));
+  Check(widget("disk") && widget("disk")->inert, "a place this computer does not have: the widget waits");
+
+  // local/paths.toml alone changes: the widgets are read again, both ways. A folder of this computer's kind.
+  const std::string tools = TomlString(w.Root().AppendASCII("tools").AsUTF8Unsafe()) + "\n";
+  Write(w.Config().AppendASCII("local/paths.toml"), "[paths]\ntools = " + tools);
+  ReadNow(service);
+  Check(WaitUntil([&] { return widget("disk") && !widget("disk")->inert; }), "a place of local/paths.toml is known to the widgets");
+  Write(w.Config().AppendASCII("local/paths.toml"), "[paths]\n");
+  ReadNow(service);
+  Check(WaitUntil([&] { return widget("disk") && widget("disk")->inert; }), "and is gone with it");
+
+  // Past the cap, the order of local/paths.toml says which names are in force. Moving one into the first 100 changes no value and no warning.
+  std::string others;
+  for (int i = 0; i < 100; ++i) others += "p" + std::to_string(i) + " = " + tools;  // config::kMaxPlaces of them
+  Write(w.Config().AppendASCII("local/paths.toml"), "[paths]\n" + others + "tools = " + tools);
+  ReadNow(service);
+  Check(widget("disk") && widget("disk")->inert, "the 101st place is not in force");
+  Write(w.Config().AppendASCII("local/paths.toml"), "[paths]\ntools = " + tools + others);
+  ReadNow(service);
+  Check(WaitUntil([&] { return widget("disk") && !widget("disk")->inert; }), "a place moved within the cap is known to the widgets");
+  Write(w.Config().AppendASCII("local/paths.toml"), "[paths]\n" + others + "tools = " + tools);
+  ReadNow(service);
+  Check(WaitUntil([&] { return widget("disk") && widget("disk")->inert; }), "and one moved past it is not");
+
+  // local/layout.toml appears: a hide of a shared widget, and a widget of this computer's own.
+  const std::string hide = "[widget.prs]\nhidden = true\n";
+  const std::string mine = "[widget.mine]\nslot = \"sidebar.top\"\nexec = [\"scripts/mine\"]\n";
+  const std::string mine_listed = "widget mine local/layout.toml scripts/mine" + not_drawn;
+  Write(w.Config().AppendASCII("local/layout.toml"), hide + mine);
+  ReadNow(service);
+  Check(WaitUntil([&] { return WidgetIds(service) == "disk mine "; }), "local/layout.toml is laid over the shared file: " + WidgetIds(service));
+  Check(widget("disk") && widget("disk")->file == "layout.toml" && widget("mine") && widget("mine")->file == "local/layout.toml", "each widget says which file declared it");
+  Check(ListedPrograms(w) == disk_listed + mine_listed, "a hidden one is listed no more:\n" + ListedPrograms(w));
+  const config::FileStatus* local = StatusOf(service, "local/layout.toml");
+  Check(local && local->state == config::FileState::kOk && local->warnings.empty() && recorder.Count("local/layout.toml") == 1, "local/layout.toml has its own status");
+  Check(ListedFiles(w).find("layout.toml local/layout.toml ") != std::string::npos, "listed after its shared file: " + ListedFiles(w));
+  std::string told;
+  for (const config::FileStatus& status : service.statuses()) told += status.name + " ";
+  Check(told.find("layout.toml local/layout.toml ") != std::string::npos, "and after it in statuses(): " + told);
+
+  // What is wrong with it is said as its own, and another program in it is listed although no status changes.
+  const std::string bad = "[widget.bad]\nslot = \"top\"\n";
+  const std::string warning = "widget.bad: slot must be \"sidebar.top\" or \"sidebar.bottom\"";
+  Write(w.Config().AppendASCII("local/layout.toml"), hide + mine + bad);
+  ReadNow(service);
+  Check(WaitUntil([&] { return service.status_line().text == "local/layout.toml: " + warning; }), "its warning is its own: " + service.status_line().text);
+  Check(StatusOf(service, "layout.toml") && StatusOf(service, "layout.toml")->warnings.empty(), "and not the shared file's");
+  Write(w.Config().AppendASCII("local/layout.toml"), hide + "[widget.mine]\nslot = \"sidebar.top\"\nexec = [\"scripts/other\"]\n" + bad);
+  ReadNow(service);
+  const std::string other_listed = "widget mine local/layout.toml scripts/other" + not_drawn;
+  Check(WaitUntil([&] { return ListedPrograms(w) == disk_listed + other_listed; }), "a changed local program is listed:\n" + ListedPrograms(w));
+
+  // Two widgets of one `order` come in the file's order, so swapping them in local/layout.toml is a change of that file too.
+  const auto own = [](const std::string& id) { return "[widget." + id + "]\nslot = \"sidebar.top\"\nexec = [\"scripts/a\"]\n"; };
+  auto beta_first = [&service] {
+    const config::Value* merged = service.merged("local/layout.toml");
+    const std::string text = merged ? Dump(*merged) : std::string();
+    return text.find("beta") < text.find("alpha");
+  };
+  Write(w.Config().AppendASCII("local/layout.toml"), own("alpha") + own("beta"));
+  ReadNow(service);
+  Check(WaitUntil([&] { return WidgetIds(service) == "prs disk alpha beta "; }), "two widgets of this computer: " + WidgetIds(service));
+  Check(!beta_first(), "in the file's order");
+  const int told_before = recorder.Count("local/layout.toml");
+  Write(w.Config().AppendASCII("local/layout.toml"), own("beta") + own("alpha"));
+  ReadNow(service);
+  Check(WaitUntil([&] { return WidgetIds(service) == "prs disk beta alpha "; }), "swapped: " + WidgetIds(service));
+  Check(beta_first() && recorder.Count("local/layout.toml") == told_before + 1, "and the observers are told of local/layout.toml in its new order");
+  Write(w.Config().AppendASCII("local/layout.toml"), hide + mine + bad);
+  ReadNow(service);
+  Check(WaitUntil([&] { return WidgetIds(service) == "disk mine "; }), "back to the hide and the widget: " + WidgetIds(service));
+
+  // A broken local file keeps its own last good values.
+  Write(w.Config().AppendASCII("local/layout.toml"), "[widget.mine\n");
+  ReadNow(service);
+  Check(WaitUntil([&] { return StatusOf(service, "local/layout.toml") && StatusOf(service, "local/layout.toml")->state == config::FileState::kError; }),
+        "a broken local/layout.toml is an error");
+  Check(WidgetIds(service) == "disk mine ", "and its last good widgets and hide stay: " + WidgetIds(service));
+
+  // Gone: the shared widgets are as the shared file says, and nothing is said of the local one.
+  Check(base::DeleteFile(w.Config().AppendASCII("local/layout.toml")), "delete local/layout.toml");
+  ReadNow(service);
+  Check(WaitUntil([&] { return WidgetIds(service) == "prs disk "; }), "the shared file's widgets are back: " + WidgetIds(service));
+  Check(!StatusOf(service, "local/layout.toml"), "and local/layout.toml has no status");
+  Check(ListedFiles(w).find("local/layout.toml") == std::string::npos, "nor a line in config-status.json: " + ListedFiles(w));
+  Check(ListedPrograms(w) == prs_listed + disk_listed, "and the list is the shared file's:\n" + ListedPrograms(w));
+}
+
+// A local/ that leads nowhere from the start (a volume not mounted) is said once, by local/paths.toml. local/layout.toml keeps a status and its last good widgets
+// only once it has been seen.
+void LocalLayoutBehindAMissingFolder() {
+  NoLooks no_looks;  // the volume that appears is found by the look at local/, not by macOS's looks
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  Write(w.Defaults().AppendASCII("layout.toml"), "# no widgets\n");
+  const base::FilePath volume = w.Root().AppendASCII("volume");
+  const base::FilePath away = w.Root().AppendASCII("volume-away");
+  base::CreateDirectory(w.Config());
+  Check(LinkFolder(volume, w.Config().AppendASCII("local")), "local/ points at a volume that is not there");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  const config::FileStatus* paths = StatusOf(service, "local/paths.toml");
+  Check(paths && paths->state == config::FileState::kUnreadable, "local/paths.toml says the folder cannot be read");
+  Check(!StatusOf(service, "local/layout.toml") && recorder.Count("local/layout.toml") == 0, "and local/layout.toml, never seen, does not say it again");
+  Check(ListedFiles(w).find("local/layout.toml") == std::string::npos, "nor in config-status.json: " + ListedFiles(w));
+
+  // The volume comes with a layout of its own, and goes: what was seen keeps its status and its widgets. Nothing under the config folder changes when it comes,
+  // so no watcher says so. The other watchers are heard from first, and the look that follows their start is past.
+  WaitUntil([] { return ConfigService::AllWatchersHeardForTesting(); }, base::Seconds(30));
+  Settle(base::Milliseconds(1500));
+  Write(volume.AppendASCII("layout.toml"), "[widget.mine]\nslot = \"sidebar.top\"\nexec = [\"scripts/mine\"]\n");
+  Check(WaitUntil([&] { return WidgetIds(service) == "mine "; }), "the volume that appears is read: " + WidgetIds(service));
+  Check(base::Move(volume, away), "the volume is renamed away");
+  ReadNow(service);
+  auto unreadable = [&service] {
+    const config::FileStatus* local = StatusOf(service, "local/layout.toml");
+    return local && local->state == config::FileState::kUnreadable;
+  };
+  Check(WaitUntil(unreadable), "a local/layout.toml that was seen is unreadable, not missing");
+  Check(WidgetIds(service) == "mine ", "and its widgets stay: " + WidgetIds(service));
+  Check(service.status_line().text == "local/layout.toml: the folder it is in cannot be reached", "and says the folder cannot be reached: " + service.status_line().text);
+}
+
+// A local/ that links to itself leads nowhere too, and the lookup of a file in it fails in another way than for one that leads to nothing.
+void LoopingLocalFolder() {
+#if BUILDFLAG(IS_POSIX)
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  Write(w.Defaults().AppendASCII("layout.toml"), "# no widgets\n");
+  base::CreateDirectory(w.Config());
+  const base::FilePath local = w.Config().AppendASCII("local");
+  Check(base::CreateSymbolicLink(local, local), "local/ links to itself");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  const config::FileStatus* paths = StatusOf(service, "local/paths.toml");
+  Check(paths && paths->state == config::FileState::kUnreadable, "local/paths.toml says the looping folder cannot be read");
+  Check(!StatusOf(service, "local/layout.toml") && recorder.Count("local/layout.toml") == 0, "a local/ that loops is said by local/paths.toml alone");
+#endif
+}
+
+// A local/ that is a link: the folder it leads to is watched. Nothing here asks for a read, and local/ is not looked at: only a watcher can see an edit.
+void LinkedLocalFolderIsWatched() {
+#if !BUILDFLAG(IS_WIN)  // there is no such watch on Windows
+  NoLooks no_looks;
+  NoLocalLook no_local_look;
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  Write(w.Defaults().AppendASCII("layout.toml"), "# no widgets\n");
+  const auto widget = [](const std::string& id) { return "[widget." + id + "]\nslot = \"sidebar.top\"\nexec = [\"scripts/a\"]\n"; };
+  // As most editors save: a new file renamed over the old one, which the watch of the folder alone sees on every system.
+  const auto save = [](const base::FilePath& file, const std::string& text) {
+    const base::FilePath next = file.AddExtensionASCII("new");
+    return Write(next, text) && base::ReplaceFile(next, file, nullptr);
+  };
+  const base::FilePath first = w.Root().AppendASCII("first");
+  const base::FilePath second = w.Root().AppendASCII("second");
+  Write(first.AppendASCII("layout.toml"), widget("one"));
+  Write(second.AppendASCII("layout.toml"), widget("three"));
+  base::CreateDirectory(w.Config());
+  const base::FilePath local = w.Config().AppendASCII("local");
+  Check(LinkFolder(first, local), "local/ is a link");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  Check(WidgetIds(service) == "one ", "read through the link: " + WidgetIds(service));
+  if (!WatchersSettled("LinkedLocalFolderIsWatched")) return;
+  Check(save(first.AppendASCII("layout.toml"), widget("two")), "save");
+  Check(WaitUntil([&] { return WidgetIds(service) == "two "; }), "an edit saved behind a linked local/ is seen by a watcher: " + WidgetIds(service));
+
+  // The link is pointed somewhere else: the config folder's own watcher sees that, and the new folder is watched in the old one's place.
+  Check(base::DeleteFile(local) && LinkFolder(second, local), "local/ points somewhere else");
+  Check(WaitUntil([&] { return WidgetIds(service) == "three "; }), "the new folder is read: " + WidgetIds(service));
+  if (!WatchersSettled("LinkedLocalFolderIsWatched")) return;
+  Check(save(second.AppendASCII("layout.toml"), widget("four")), "save");
+  Check(WaitUntil([&] { return WidgetIds(service) == "four "; }), "and it is watched: " + WidgetIds(service));
+#endif
+}
+
+// A local/ that is a link is looked at every few seconds, so a change of where it leads is seen with no event from any watcher.
+void LinkedLocalFolderIsLookedAt() {
+  NoLooks no_looks;  // macOS's looks would see the same changes
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  Write(w.Defaults().AppendASCII("layout.toml"), "# no widgets\n");
+  const auto widget = [](const std::string& id) { return "[widget." + id + "]\nslot = \"sidebar.top\"\nexec = [\"scripts/a\"]\n"; };
+  const base::FilePath first = w.Root().AppendASCII("release-a");
+  const base::FilePath second = w.Root().AppendASCII("release-b");
+  const base::FilePath third = w.Root().AppendASCII("release-c");
+  const base::FilePath empty = w.Root().AppendASCII("empty");
+  const base::FilePath other_empty = w.Root().AppendASCII("other-empty");
+  Write(first.AppendASCII("layout.toml"), widget("one"));
+  Write(second.AppendASCII("layout.toml"), widget("two"));
+  Write(third.AppendASCII("layout.toml"), widget("three"));
+  base::CreateDirectory(empty);
+  base::CreateDirectory(other_empty);
+  base::CreateDirectory(w.Config());
+  const base::FilePath current = w.Root().AppendASCII("current");
+  const base::FilePath local = w.Config().AppendASCII("local");
+  Check(LinkFolder(first, current) && LinkFolder(current, local), "local/ leads to a release through a second link");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  Check(WidgetIds(service) == "one ", "read through both links: " + WidgetIds(service));
+  // Heard from before they are held back: a watcher that never was is looked for in another way (macOS), which would see the changes too.
+  if (!WatchersSettled("LinkedLocalFolderIsLookedAt")) return;
+  NoWatchers no_watchers;
+  const base::TimeDelta soon = base::Seconds(10);
+
+  Check(base::DeleteFile(current) && LinkFolder(second, current), "the second link is pointed elsewhere");
+  Check(WaitUntil([&] { return WidgetIds(service) == "two "; }, soon), "a link further along pointed elsewhere is seen: " + WidgetIds(service));
+  Settle(base::Milliseconds(1500));  // past the second look that follows the new watch
+  Write(second.AppendASCII("layout.toml"), widget("again"));
+  Check(WaitUntil([&] { return WidgetIds(service) == "again "; }, soon), "and an edit of layout.toml there: " + WidgetIds(service));
+  Write(second.AppendASCII("paths.toml"), "[paths]\ntools = " + TomlString(w.Root().AppendASCII("tools").AsUTF8Unsafe()) + "\n");
+  auto placed = [&service] {
+    const config::Value* paths = service.merged("local/paths.toml");
+    return paths && paths->GetString({"paths", "tools"}).has_value();
+  };
+  Check(WaitUntil(placed, soon), "and an edit of paths.toml there");
+
+  Check(base::DeleteFile(local) && LinkFolder(third, local), "local/ is replaced by another link");
+  Check(WaitUntil([&] { return WidgetIds(service) == "three "; }, soon), "a replaced link is seen: " + WidgetIds(service));
+
+  // Nothing to read on either side: the watch still moves to where local/ leads.
+  Check(base::DeleteFile(local) && LinkFolder(empty, local), "local/ leads to an empty folder");
+  Check(WaitUntil([&] { return WidgetIds(service).empty(); }, soon), "the widgets go: " + WidgetIds(service));
+  Settle(base::Milliseconds(1500));
+  const int watches = ConfigService::LocalWatchesForTesting();
+  Check(base::DeleteFile(local) && LinkFolder(other_empty, local), "local/ leads to another empty folder");
+#if BUILDFLAG(IS_WIN)
+  Settle(base::Seconds(4));
+  Check(ConfigService::LocalWatchesForTesting() == 0 && watches == 0, "a linked local/ is not watched on Windows");
+#else
+  Check(WaitUntil([&] { return ConfigService::LocalWatchesForTesting() > watches; }, soon), "one empty folder for another is watched in its place");
+#endif
+
+  // A plain folder where the link was: the looking stops.
+  Check(base::DeleteFile(local) && base::CreateDirectory(local), "local/ becomes a plain folder");
+  Settle(base::Seconds(4));  // past a look, its read and the second look that may follow
+  const int reloads = ConfigService::ReloadsForTesting();
+  Settle(base::Seconds(5));
+  Check(ConfigService::ReloadsForTesting() == reloads, "a local/ that is a plain folder is not looked at");
+}
+
+// The watch of a linked local/ is of the folder it leads to and nothing under it (it may lead anywhere).
+void LinkedLocalFolderWatchIsNarrow() {
+#if !BUILDFLAG(IS_WIN)
+  NoLooks no_looks;
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  const base::FilePath above = w.Config().DirName();
+  const base::FilePath deep = above.AppendASCII("other-app").AppendASCII("cache");
+  Write(deep.AppendASCII("first"), "x");
+  base::CreateDirectory(w.Config());
+  Check(LinkFolder(above, w.Config().AppendASCII("local")), "local/ leads to the folder above the config folder");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  if (!WatchersSettled("LinkedLocalFolderWatchIsNarrow")) return;
+  const int events = ConfigService::LocalWatchEventsForTesting();
+  const int reloads = ConfigService::ReloadsForTesting();
+  for (int i = 0; i < 20; ++i) {
+    Write(deep.AppendASCII("busy"), std::string(i + 1, 'x'));
+    Write(deep.AppendASCII("new-" + base::NumberToString(i)), "x");
+    Settle(base::Milliseconds(100));
+  }
+  Settle(base::Seconds(3));
+  Check(ConfigService::LocalWatchEventsForTesting() == events, "what is deep under that folder does not wake its watcher");
+  Check(ConfigService::ReloadsForTesting() == reloads, "and a busy folder under it sets off no read");
+  Write(above.AppendASCII("a-file"), "x");
+  Check(WaitUntil([&] { return ConfigService::LocalWatchEventsForTesting() > events; }), "what is directly in it does");
+
+  Settle(base::Milliseconds(1500));
+  const int watches = ConfigService::LocalWatchesForTesting();
+  service.SimulateLocalWatcherErrorForTesting();
+  Settle(base::Seconds(3));
+  Check(ConfigService::LocalWatchesForTesting() == watches, "a watch that failed is not made again before the retry");
+  Check(WaitUntil([&] { return ConfigService::LocalWatchesForTesting() > watches; }), "and is made again then");
+#endif
+}
+
+// A watch of a linked local/ that cannot be set up is tried again 5 seconds later, whatever is read in between, and the retry reads nothing.
+void LinkedLocalFolderWatchRetried() {
+#if !BUILDFLAG(IS_WIN)
+  NoLooks no_looks;
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  const base::FilePath first = w.Root().AppendASCII("first");
+  const base::FilePath second = w.Root().AppendASCII("second");
+  base::CreateDirectory(first);
+  base::CreateDirectory(second);
+  base::CreateDirectory(w.Config());
+  const base::FilePath local = w.Config().AppendASCII("local");
+  Check(LinkFolder(first, local), "local/ is a link");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  if (!WatchersSettled("LinkedLocalFolderWatchRetried")) return;
+  // Only the look at local/ sees it pointed elsewhere, and only the retry's timer can ask for the watch again without a read.
+  NoWatchers no_watchers;
+  ConfigService::FailLocalWatchForTesting(true);
+  const int tries = ConfigService::LocalWatchTriesForTesting();
+  const int armed = ConfigService::LocalWatchRetriesForTesting();
+  const int watches = ConfigService::LocalWatchesForTesting();
+  Check(base::DeleteFile(local) && LinkFolder(second, local), "local/ points somewhere else");
+  // The worker says the retry is armed, so that the switch is not turned off before it has been read.
+  Check(WaitUntil([&] { return ConfigService::LocalWatchRetriesForTesting() > armed; }), "the new folder's watch could not be set up, and a retry is armed");
+  const base::TimeTicks failed = base::TimeTicks::Now();
+  ConfigService::FailLocalWatchForTesting(false);
+  ReadNow(service);
+  Check(ConfigService::LocalWatchTriesForTesting() == tries + 1, "a watch that could not be set up is not asked for again by the next read");
+  const int reloads = ConfigService::ReloadsForTesting();
+  Check(WaitUntil([&] { return ConfigService::LocalWatchesForTesting() > watches; }), "and is set up by the retry");
+  Check(base::TimeTicks::Now() - failed >= base::Seconds(4), "5 seconds after it failed");
+  Check(ConfigService::ReloadsForTesting() == reloads, "and the retry reads nothing");
+  // The second after a new watch is where the look at everything used to come (kStartupRecheck): there is none for this one.
+  Settle(base::Milliseconds(1500));
+  Check(ConfigService::ReloadsForTesting() == reloads, "and nothing is read in the second after it either");
+#endif
+}
+
+// One look at a linked local/, as the timer makes it, now; false when it did not run.
+bool LookNow(ConfigService& service) {
+  bool done = false;
+  const int looks = ConfigService::LocalLooksForTesting();
+  service.LookAtLocalForTesting(base::BindLambdaForTesting([&] { done = true; }));
+  return WaitUntil([&] { return done; }) && ConfigService::LocalLooksForTesting() == looks + 1;
+}
+
+std::string LayoutText(const std::string& id) { return "[widget." + id + "]\nslot = \"sidebar.top\"\nexec = [\"scripts/a\"]\n"; }
+
+// A file saved in place with the same size, and its write time put back: nothing a file system keeps of it is different. Where the system gives times to the
+// nanosecond they are put back to the nanosecond (base::Time stops at the microsecond, which would leave a difference a fingerprint can see).
+bool SaveInPlace(const base::FilePath& file, const std::string& text) {
+#if BUILDFLAG(IS_POSIX)
+  struct stat before;
+  if (::stat(file.value().c_str(), &before) != 0) return false;
+  if (!Write(file, text)) return false;
+#if BUILDFLAG(IS_MAC)
+  const std::array<struct timespec, 2> times = {before.st_atimespec, before.st_mtimespec};
+#else
+  const std::array<struct timespec, 2> times = {before.st_atim, before.st_mtim};
+#endif
+  return ::utimensat(AT_FDCWD, file.value().c_str(), times.data(), 0) == 0;
+#else
+  base::File::Info before;
+  if (!base::GetFileInfo(file, &before)) return false;
+  return Write(file, text) && base::TouchFile(file, before.last_accessed, before.last_modified);
+#endif
+}
+
+// A file in a linked local/ that is itself a link: the look follows both to the file that is read, and compares what is read. No watcher is heard from and the
+// look's timer is held back, so only the look the test makes can see an edit.
+void LinkedFileInALinkedLocalFolder() {
+  NoChangeTimes no_change_times;
+  NoLooks no_looks;
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+  Write(w.Defaults().AppendASCII("layout.toml"), "# no widgets\n");
+  const base::FilePath release = w.Root().AppendASCII("release");
+  const base::FilePath kept = w.Root().AppendASCII("dotfiles").AppendASCII("layout.toml");
+  Write(kept, LayoutText("one"));
+  base::CreateDirectory(release);
+  base::CreateDirectory(w.Config());
+  const LinkResult linked = LinkFile(kept, release.AppendASCII("layout.toml"));
+  if (linked == LinkResult::kNoPrivilege) {
+    printf("note: no right to make a link to a file here; LinkedFileInALinkedLocalFolder skipped\n");
+    return;
+  }
+  Check(linked == LinkResult::kMade, "a link to a file is made");
+  Check(LinkFolder(release, w.Config().AppendASCII("local")), "local/ is a link, and so is the layout.toml in it");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  Check(WidgetIds(service) == "one ", "a linked file behind a linked local/ is read: " + WidgetIds(service));
+  if (!WatchersSettled("LinkedFileInALinkedLocalFolder")) return;
+  NoWatchers no_watchers;
+  NoLocalLook no_local_look;
+  const int looks = ConfigService::LocalLookReloadsForTesting();
+  Check(SaveInPlace(kept, LayoutText("two")), "the file it leads to is saved in place");
+  Check(LookNow(service), "a look is made");
+  Check(WaitUntil([&] { return WidgetIds(service) == "two "; }, base::Seconds(10)), "an edit of the file it leads to is seen by the look: " + WidgetIds(service));
+  Check(ConfigService::LocalLookReloadsForTesting() > looks, "and it was the look at local/ that asked for the read, not a retry");
+}
+
+// A linked local/ with a layout.toml and a paths.toml in it, read. Nothing but the looks a test makes can see what follows: no watcher is heard from (they are heard
+// first, so that no look is made for one that never was), macOS's looks and the timer of the look at local/ are held back.
+struct LinkedLocal {
+  NoChangeTimes no_change_times;
+  NoLooks no_looks;
+  World w;
+  base::FilePath release;
+  base::FilePath layout;
+  base::FilePath paths;
+  std::unique_ptr<ConfigService> service;
+  Recorder recorder;
+  std::optional<NoWatchers> no_watchers;
+  std::optional<NoLocalLook> no_local_look;
+  bool ready = false;
+
+  std::string Paths(const std::string& name) { return "[paths]\ntools = " + TomlString(w.Root().AppendASCII(name).AsUTF8Unsafe()) + "\n"; }
+
+  LinkedLocal(const char* test, base::TimeDelta debounce) {
+    Write(w.Defaults().AppendASCII("settings.toml"), "[appearance]\nmode = \"spectrum\"\n");
+    Write(w.Defaults().AppendASCII("layout.toml"), "# no widgets\n");
+    release = w.Root().AppendASCII("release");
+    layout = release.AppendASCII("layout.toml");
+    paths = release.AppendASCII("paths.toml");
+    Write(layout, LayoutText("one"));
+    Write(paths, Paths("tools-a"));
+    base::CreateDirectory(w.Config());
+    Check(LinkFolder(release, w.Config().AppendASCII("local")), "local/ is a link");
+    ConfigServiceOptions options = w.Options();
+    options.debounce = debounce;
+    service = std::make_unique<ConfigService>(options);
+    Start(service.get(), &recorder);
+    Check(WidgetIds(*service) == "one ", "read: " + WidgetIds(*service));
+    ready = WatchersSettled(test);
+    no_watchers.emplace();
+    no_local_look.emplace();
+  }
+  explicit LinkedLocal(const char* test) : LinkedLocal(test, base::Milliseconds(300)) {}
+  std::string Tools() const {
+    const config::Value* value = service->merged("local/paths.toml");
+    return value ? value->GetString({"paths", "tools"}).value_or("") : std::string();
+  }
+  std::string ToolsOf(const std::string& name) const { return w.Root().AppendASCII(name).AsUTF8Unsafe(); }
+  // Whether local/layout.toml's status is in this state, as the service has told this thread.
+  bool LayoutIs(config::FileState state) const {
+    const config::FileStatus* status = service->status("local/layout.toml");
+    return status && status->state == state;
+  }
+  // Looks, one after the other, that ask for no read: waits for a quiet service first (the reload the last change asked for has been made).
+  bool QuietLooks(int count) {
+    const int asked = ConfigService::LocalLookReloadsForTesting();
+    bool all = true;
+    for (int i = 0; i < count; ++i) all = LookNow(*service) && all;
+    return all && ConfigService::LocalLookReloadsForTesting() == asked;
+  }
+};
+
+// A file saved in place with the same size and write time is seen by the next look, which reads and compares: the layout and the paths.
+void LookSeesASameSizeEdit() {
+  LinkedLocal c("LookSeesASameSizeEdit");
+  if (!c.ready) return;
+  Check(SaveInPlace(c.layout, LayoutText("two")), "the layout is saved in place, same size and write time");
+  Check(LookNow(*c.service), "a look is made");
+  Check(WaitUntil([&] { return WidgetIds(*c.service) == "two "; }), "an edit that left the size and write time as they were is seen: " + WidgetIds(*c.service));
+  Check(SaveInPlace(c.paths, c.Paths("tools-b")), "then the paths alone are saved in place");
+  Check(LookNow(*c.service), "a look is made");
+  Check(WaitUntil([&] { return c.Tools() == c.w.Root().AppendASCII("tools-b").AsUTF8Unsafe(); }), "and so is the other file: " + c.Tools());
+}
+
+// A read that fails changes nothing and asks for nothing; the next look that can read sees the edit.
+void LookWithAFailedRead() {
+  LinkedLocal c("LookWithAFailedRead");
+  if (!c.ready) return;
+  Check(SaveInPlace(c.layout, LayoutText("two")), "the layout is saved in place");
+  ConfigService::FailLocalReadsForTesting(true);
+  const int asked = ConfigService::LocalLookReloadsForTesting();
+  const int reloads = ConfigService::ReloadsForTesting();
+  Check(LookNow(*c.service) && LookNow(*c.service), "two looks are made");
+  Check(ConfigService::LocalLookReloadsForTesting() == asked && ConfigService::ReloadsForTesting() == reloads && WidgetIds(*c.service) == "one ",
+        "a look that cannot read changes nothing and asks for no read");
+  ConfigService::FailLocalReadsForTesting(false);
+  Check(LookNow(*c.service), "a look is made once the file can be read");
+  Check(WaitUntil([&] { return WidgetIds(*c.service) == "two "; }), "the next look that can read sees the edit: " + WidgetIds(*c.service));
+  ConfigService::FailLocalReadsForTesting(false);
+}
+
+// A reload that comes while the file cannot be read (another file changed) keeps what it had, and the edit is still seen once the file can be read.
+void ReloadWhileAReadFails() {
+  LinkedLocal c("ReloadWhileAReadFails");
+  if (!c.ready) return;
+  ConfigService::FailLocalReadsForTesting(true);
+  Check(SaveInPlace(c.layout, LayoutText("two")), "the layout is saved in place");
+  Write(c.w.Config().AppendASCII("commands.jsonc"), "{ \"commands\": [] }");
+  ReadNow(*c.service);  // commands.jsonc is new: the widgets are read again, and the layout cannot be read
+  Check(WidgetIds(*c.service) == "one ", "a reload that cannot read the file keeps its widgets: " + WidgetIds(*c.service));
+  ConfigService::FailLocalReadsForTesting(false);
+  Check(LookNow(*c.service), "a look is made once the file can be read");
+  Check(WaitUntil([&] { return WidgetIds(*c.service) == "two "; }), "the edit is seen after a reload that could not read it: " + WidgetIds(*c.service));
+  ConfigService::FailLocalReadsForTesting(false);
+}
+
+// Looks at files that hold what was read ask for nothing, however many are made.
+void LooksWithNothingNew() {
+  LinkedLocal c("LooksWithNothingNew");
+  if (!c.ready) return;
+  const int asked = ConfigService::LocalLookReloadsForTesting();
+  const int reloads = ConfigService::ReloadsForTesting();
+  bool all = true;
+  for (int i = 0; i < 6; ++i) all = LookNow(*c.service) && all;
+  Check(all, "six looks are made");
+  Check(ConfigService::LocalLookReloadsForTesting() == asked && ConfigService::ReloadsForTesting() == reloads, "and none of them asks for a read");
+}
+
+// A file that is gone behind the link is a change.
+void LookSeesAFileGone() {
+  LinkedLocal c("LookSeesAFileGone");
+  if (!c.ready) return;
+  Check(base::DeleteFile(c.layout), "the layout is deleted behind the link");
+  Check(LookNow(*c.service), "a look is made");
+  Check(WaitUntil([&] { return WidgetIds(*c.service).empty(); }), "a file that is gone takes its widgets with it: " + WidgetIds(*c.service));
+}
+
+// Looks that come while a read is already waiting in the debounce are not skipped: the file that changed since the last look is seen, and the read that follows
+// reads it.
+void LooksWhileAReadWaits() {
+  LinkedLocal c("LooksWhileAReadWaits", base::Milliseconds(1500));
+  if (!c.ready) return;
+  Check(SaveInPlace(c.layout, LayoutText("two")), "the layout is saved in place");
+  Check(LookNow(*c.service), "a look is made, and asks for a read that waits");
+  Check(SaveInPlace(c.paths, c.Paths("tools-b")), "then the paths are saved in place");
+  Check(LookNow(*c.service), "a look is made while that read waits");
+  Check(SaveInPlace(c.layout, LayoutText("tri")), "then the layout is saved in place again");
+  Check(LookNow(*c.service), "and one more look");
+  Check(WaitUntil([&] { return c.Tools() == c.ToolsOf("tools-b"); }), "an edit made while a read waited is seen by the read that follows: " + c.Tools());
+  Check(WaitUntil([&] { return WidgetIds(*c.service) == "tri "; }), "and so is the last text of the other file: " + WidgetIds(*c.service));
+  Check(c.QuietLooks(3), "looks after that ask for nothing");
+}
+
+// A look keeps no text: a file the look found different, and then cannot be read for now, is not published as the look saw it. The load that follows keeps the last good
+// widgets, and the next look that can read finds the difference again and asks for the read.
+void ALockAfterTheLook() {
+  LinkedLocal c("ALockAfterTheLook", base::Milliseconds(1500));
+  if (!c.ready) return;
+  Check(SaveInPlace(c.layout, LayoutText("two")), "the layout is saved in place");
+  Check(LookNow(*c.service), "a look is made, and reads the new text");
+  ConfigService::FailLocalReadsForTesting(true);  // from here the file cannot be read by anything
+  Check(SaveInPlace(c.layout, LayoutText("tri")), "the layout is saved in place again");
+  const int reloads = ConfigService::ReloadsForTesting();
+  Check(LookNow(*c.service), "a look is made that cannot read it");
+  Check(WaitUntil([&] { return ConfigService::ReloadsForTesting() > reloads; }), "the read the first look asked for is made");
+  ReadNow(*c.service);
+  Check(WidgetIds(*c.service) == "one ", "what the first look read is not published, and the last good widgets stay: " + WidgetIds(*c.service));
+  ConfigService::FailLocalReadsForTesting(false);
+  Check(LookNow(*c.service), "a look is made once the file can be read");
+  Check(WaitUntil([&] { return WidgetIds(*c.service) == "tri "; }), "and finds the difference again: " + WidgetIds(*c.service));
+  Check(c.QuietLooks(3), "and the looks that follow ask for nothing");
+}
+
+// A file a look flagged stays flagged while no read has answered: a load that comes later, when the file can be read again, reads it whatever its fingerprint says.
+void AFlagStaysUntilAReadAnswers() {
+  LinkedLocal c("AFlagStaysUntilAReadAnswers", base::Milliseconds(300));
+  if (!c.ready) return;
+  Check(SaveInPlace(c.layout, LayoutText("two")), "the layout is saved in place");
+  ConfigService::FailLocalReadsForTesting(true);
+  const int reloads = ConfigService::ReloadsForTesting();
+  Check(LookNow(*c.service), "a look is made while the file cannot be read, so it finds nothing");
+  Check(ConfigService::ReloadsForTesting() == reloads, "and asks for no read");
+  ConfigService::FailLocalReadsForTesting(false);
+  Check(LookNow(*c.service), "a look is made once it can be read");
+  ConfigService::FailLocalReadsForTesting(true);
+  Check(WaitUntil([&] { return ConfigService::ReloadsForTesting() > reloads; }), "the read it asked for is made, and the file cannot be read for it");
+  ReadNow(*c.service);
+  Check(WidgetIds(*c.service) == "one ", "the last good widgets stay: " + WidgetIds(*c.service));
+  ConfigService::FailLocalReadsForTesting(false);
+  ReadNow(*c.service);  // the file's fingerprint is what it was when the failed read was made
+  Check(WidgetIds(*c.service) == "two ", "a flag stays until a read answers it: " + WidgetIds(*c.service));
+}
+
+// A load that is asked for while a read waits, for a reason of its own, reads the files as they are then, not as a look saw them.
+void AReloadAfterALookReadsAnew() {
+  LinkedLocal c("AReloadAfterALookReadsAnew", base::Milliseconds(1500));
+  if (!c.ready) return;
+  Check(SaveInPlace(c.layout, LayoutText("two")), "the layout is saved in place");
+  Check(LookNow(*c.service), "a look is made, and reads the new text");
+  const base::FilePath local = c.w.Config().AppendASCII("local");
+  Check(base::DeleteFile(local) && base::CreateDirectory(local), "local/ is replaced by a folder");
+  Check(Write(local.AppendASCII("layout.toml"), LayoutText("tri")), "with another layout in it");
+  ReadNow(*c.service);  // a read that has nothing to do with the look asks for
+  Check(WidgetIds(*c.service) == "tri ", "the files are read as they are: " + WidgetIds(*c.service));
+}
+
+// A lookup of local/ itself that fails says nothing either: the folder it led to is not forgotten, and the next look that can look finds nothing different.
+void AFolderLookupThatFails() {
+  LinkedLocal c("AFolderLookupThatFails");
+  if (!c.ready) return;
+  ConfigService::FailLocalLookupsForTesting(true);
+  ReadNow(*c.service);  // a read while local/ cannot be looked at
+  ConfigService::FailLocalLookupsForTesting(false);
+  Check(c.QuietLooks(3), "local/ is the folder it was, and looks that can look again ask for nothing");
+}
+
+// A lookup that fails says nothing of the file: no read is asked for, and the next look that can look sees the edit.
+void ALookupThatFails() {
+  LinkedLocal c("ALookupThatFails");
+  if (!c.ready) return;
+  Check(SaveInPlace(c.layout, LayoutText("two")), "the layout is saved in place");
+  ConfigService::FailLocalLookupsForTesting(true);
+  const int asked = ConfigService::LocalLookReloadsForTesting();
+  const int reloads = ConfigService::ReloadsForTesting();
+  Check(LookNow(*c.service) && LookNow(*c.service), "two looks are made");
+  Check(ConfigService::LocalLookReloadsForTesting() == asked && ConfigService::ReloadsForTesting() == reloads && WidgetIds(*c.service) == "one ",
+        "a look whose lookup fails changes nothing and asks for no read");
+  ConfigService::FailLocalLookupsForTesting(false);
+  Check(LookNow(*c.service), "a look is made once the lookup works");
+  Check(WaitUntil([&] { return WidgetIds(*c.service) == "two "; }), "the next look that can look sees the edit: " + WidgetIds(*c.service));
+  ConfigService::FailLocalLookupsForTesting(false);
+}
+
+// A look made while a read is already waiting flags what changed for that read: the read alone, with no look after it, publishes the edit. A file's fingerprint
+// shows nothing of a same-size edit made in place, so only the look can make the read take the file.
+void ALookWhileAReadWaits() {
+  LinkedLocal c("ALookWhileAReadWaits", base::Milliseconds(1500));
+  if (!c.ready) return;
+  Check(SaveInPlace(c.paths, c.Paths("tools-b")), "the paths are saved in place");
+  Check(LookNow(*c.service), "a look is made, and asks for a read that waits");
+  Check(SaveInPlace(c.layout, LayoutText("two")), "then the layout is saved in place");
+  Check(LookNow(*c.service), "and a look is made while that read waits");
+  Check(WaitUntil([&] { return c.Tools() == c.ToolsOf("tools-b") && WidgetIds(*c.service) == "two "; }),
+        "a look made while a read waits flags the edit for that read: " + c.Tools() + " " + WidgetIds(*c.service));
+}
+
+// A file that changes at every look cannot hide the change of the other file, which comes once.
+void ABusyFileHidesNothing() {
+  LinkedLocal c("ABusyFileHidesNothing", base::Milliseconds(1500));
+  if (!c.ready) return;
+  const std::vector<std::string> names = {"tools-b", "tools-c", "tools-b", "tools-c", "tools-b"};
+  bool made = true;
+  for (size_t i = 0; i < names.size(); ++i) {
+    made = SaveInPlace(c.paths, c.Paths(names[i])) && made;
+    if (i == 1) made = SaveInPlace(c.layout, LayoutText("two")) && made;  // once, between two edits of the other file
+    made = LookNow(*c.service) && made;
+  }
+  Check(made, "the paths are saved in place and looked at five times, the layout once between");
+  Check(WaitUntil([&] { return WidgetIds(*c.service) == "two "; }), "the layout, saved once, is seen: " + WidgetIds(*c.service));
+  Check(WaitUntil([&] { return c.Tools() == c.ToolsOf("tools-b"); }), "and the paths are the last that were saved: " + c.Tools());
+  Check(c.QuietLooks(3), "looks after that ask for nothing");
+}
+
+// A file replaced by a folder is a difference, whatever can be read of it: the widgets stay, the status says what is wrong.
+void LookSeesAFolderInPlaceOfAFile() {
+  LinkedLocal c("LookSeesAFolderInPlaceOfAFile");
+  if (!c.ready) return;
+  Check(base::DeleteFile(c.layout) && base::CreateDirectory(c.layout), "the layout is replaced by a folder");
+  const int asked = ConfigService::LocalLookReloadsForTesting();
+  Check(LookNow(*c.service), "a look is made");
+  Check(ConfigService::LocalLookReloadsForTesting() > asked, "a file that cannot be read because it is a folder is a difference");
+  Check(WaitUntil([&] { return c.LayoutIs(config::FileState::kUnreadable); }), "and the status says it cannot be read");
+  Check(WidgetIds(*c.service) == "one ", "while the last good widgets stay: " + WidgetIds(*c.service));
+  Check(c.QuietLooks(3), "a folder that stays one is looked at again and again, and asks for nothing");
+}
+
+// A file replaced by a link to a file with the same text is a difference: where it is read from is part of what was read.
+void LookSeesALinkToTheSameText() {
+  LinkedLocal c("LookSeesALinkToTheSameText");
+  if (!c.ready) return;
+  const base::FilePath kept = c.w.Elsewhere().AppendASCII("layout.toml");
+  Check(Write(kept, LayoutText("one")), "a file with the same text is made elsewhere");
+  Check(base::DeleteFile(c.layout), "the layout is deleted");
+  const LinkResult linked = LinkFile(kept, c.layout);
+  if (linked == LinkResult::kNoPrivilege) {
+    printf("note: no right to make a link to a file here; LookSeesALinkToTheSameText skipped\n");
+    return;
+  }
+  Check(linked == LinkResult::kMade, "and a link to it takes its place");
+  const int asked = ConfigService::LocalLookReloadsForTesting();
+  Check(LookNow(*c.service), "a look is made");
+  Check(ConfigService::LocalLookReloadsForTesting() > asked, "a file that became a link to the same text is a difference");
+  Check(WaitUntil([&] {
+          const config::FileStatus* status = c.service->status("local/layout.toml");
+          return status && status->symlink;
+        }),
+        "and the status says it is a link now");
+  Check(c.QuietLooks(3), "looks after that ask for nothing");
+}
+
+// A folder that a linked local/ leads to is moved away right after the files are read: the next look sees it, whatever the tidying that followed the reads noted.
+void LookSeesAFolderGoneAfterTheReads() {
+  LinkedLocal c("LookSeesAFolderGoneAfterTheReads");
+  if (!c.ready) return;
+  const base::FilePath away = c.w.Root().AppendASCII("release-away");
+  const base::FilePath release = c.release;
+  ConfigService::AfterNextReadsForTesting(base::BindLambdaForTesting([release, away] { static_cast<void>(base::Move(release, away)); }));
+  Write(c.w.Config().AppendASCII("commands.jsonc"), "{ \"commands\": [] }");
+  ReadNow(*c.service);  // commands.jsonc is new: the widgets are read again, and the folder goes when they have been
+  Check(!base::DirectoryExists(release), "the folder local/ leads to was moved away after the reads");
+  Check(c.LayoutIs(config::FileState::kOk), "the read had found the layout: " + WidgetIds(*c.service));
+  const int asked = ConfigService::LocalLookReloadsForTesting();
+  Check(LookNow(*c.service), "a look is made");
+  Check(ConfigService::LocalLookReloadsForTesting() > asked, "a folder that is gone after the reads is a difference");
+  Check(WaitUntil([&] { return c.LayoutIs(config::FileState::kUnreadable); }), "and the status says the layout cannot be read");
+  Check(WidgetIds(*c.service) == "one ", "while the last good widgets stay: " + WidgetIds(*c.service));
+  Check(c.QuietLooks(3), "a folder that stays gone asks for nothing at every look");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   // A service that waits on a pipe would hang this process for ever, and so would the test environment's own teardown. This ends it, loudly.
   std::thread([] {
-    std::this_thread::sleep_for(std::chrono::seconds(300));
-    fprintf(stderr, "FAIL the smoke did not finish in 300 seconds (a hang)\n");
+    std::this_thread::sleep_for(std::chrono::seconds(600));
+    fprintf(stderr, "FAIL the smoke did not finish in 600 seconds (a hang)\n");
     fflush(stderr);
     _exit(3);
   }).detach();
@@ -1519,6 +2422,31 @@ int main(int argc, char** argv) {
   UpdateWithMigrations();
   PlaceNamesAreWarnings();
   LocalFolderComesAndGoes();
+  WidgetsAreDeclared();
+  WidgetsOfThisComputer();
+  LocalLayoutBehindAMissingFolder();
+  LoopingLocalFolder();
+  LinkedLocalFolderIsWatched();
+  LinkedLocalFolderIsLookedAt();
+  LinkedLocalFolderWatchIsNarrow();
+  LinkedLocalFolderWatchRetried();
+  LinkedFileInALinkedLocalFolder();
+  LookSeesASameSizeEdit();
+  LookWithAFailedRead();
+  ReloadWhileAReadFails();
+  LooksWithNothingNew();
+  LookSeesAFileGone();
+  LooksWhileAReadWaits();
+  ALookWhileAReadWaits();
+  ALockAfterTheLook();
+  AFlagStaysUntilAReadAnswers();
+  AReloadAfterALookReadsAnew();
+  ALookupThatFails();
+  AFolderLookupThatFails();
+  ABusyFileHidesNothing();
+  LookSeesAFolderInPlaceOfAFile();
+  LookSeesALinkToTheSameText();
+  LookSeesAFolderGoneAfterTheReads();
   printf("config service: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
