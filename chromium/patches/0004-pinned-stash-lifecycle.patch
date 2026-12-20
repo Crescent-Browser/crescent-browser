@@ -8302,7 +8302,7 @@ index e359e9cc62..340d0f9001 100644
  #include "chrome/browser/ui/tabs/tab_enums.h"
  #include "chrome/browser/ui/tabs/tab_group_model.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
-@@ -41,6 +47,8 @@
+@@ -41,6 +47,7 @@
  #include "chrome/common/chrome_features.h"
  #include "components/keep_alive_registry/keep_alive_registry.h"
  #include "components/performance_manager/public/priority/priority.h"
@@ -8310,8 +8310,7 @@ index e359e9cc62..340d0f9001 100644
  #include "components/sessions/core/session_id.h"
  #include "components/sessions/core/tab_restore_service.h"
  #include "components/tab_groups/tab_group_id.h"
-+#include "components/tabs/public/tab_interface.h"
-@@ -116,6 +124,13 @@ bool UnloadController::HandleBeforeClose() {
+@@ -116,6 +123,13 @@ bool UnloadController::HandleBeforeClose() {
      return true;
    }
  
@@ -8325,7 +8324,7 @@ index e359e9cc62..340d0f9001 100644
    // If the user needs to see one or more warnings, hold off closing the
    // browser.
    if (MaybeWarnBeforeClosing(base::BindOnce(
-@@ -280,11 +295,28 @@ void UnloadController::BeforeUnloadFired(content::WebContents* web_contents,
+@@ -280,11 +294,28 @@ void UnloadController::BeforeUnloadFired(content::WebContents* web_contents,
  }
  
  void UnloadController::CloseContents(content::WebContents* contents) {
@@ -8354,7 +8353,7 @@ index e359e9cc62..340d0f9001 100644
    if (CanCloseContents(contents)) {
      chrome::CloseWebContents(browser_, contents, true);
    }
-@@ -435,6 +467,43 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
+@@ -435,6 +466,43 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
  
  bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
                                           bool proceed) {
@@ -8398,7 +8397,7 @@ index e359e9cc62..340d0f9001 100644
    if (!proceed) {
      DevToolsWindow::OnPageCloseCanceled(contents);
  
-@@ -459,6 +528,9 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
+@@ -459,6 +527,9 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
    if (!is_attempting_to_close_browser()) {
      if (!proceed) {
        contents->SetClosedByUserGesture(false);
@@ -8408,7 +8407,7 @@ index e359e9cc62..340d0f9001 100644
      }
      return proceed;
    }
-@@ -466,6 +538,8 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
+@@ -466,6 +537,8 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
    if (!proceed) {
      CancelWindowClose();
      contents->SetClosedByUserGesture(false);
@@ -8417,7 +8416,7 @@ index e359e9cc62..340d0f9001 100644
      return false;
    }
  
-@@ -631,6 +705,18 @@ void UnloadController::CancelWindowClose() {
+@@ -631,6 +704,18 @@ void UnloadController::CancelWindowClose() {
    base::RepeatingCallback<void(bool)> on_close_confirmed =
        std::move(on_close_confirmed_);
    TransitionTo(State::kIdle);
