@@ -33,7 +33,11 @@ struct FolderFacts {
   std::string name;
   std::string space;
   std::string parent;  // empty at the top of its Space
+  // The name is a page's text: a Live Folder still called what its feed's title was. Without tabs.read it is shown as kHiddenFolderName.
+  bool name_from_page = false;
 };
+
+inline constexpr char kHiddenFolderName[] = "Live Folder";
 
 // url, title and name come from a page: a reply holds them only with tabs.read. The browser gives an address without a user name or password.
 struct TabFacts {
@@ -108,7 +112,8 @@ struct ListContext {
 
 // The reply of `tabs.list`, `spaces.list`, `pins.list` or `folders.list`, with the request's id. A reply that would be longer than the limit holds the first
 // items that fit, "truncated": true and "omitted": the number left out. Without may_read, tabs and pins carry no url, title or name, and the reply says
-// "redacted": ["url", "title"].
+// "redacted": ["url", "title"]. A folder whose name came from a page is named kHiddenFolderName in every name, path and candidate, is not found by its real
+// name, and a reply that holds it lists "name" in "redacted" too.
 Reply AnswerList(const Request& request, const ListContext& context, const BrowsingFacts& facts);
 
 // The reply of `log`: `lines` of the script log, the oldest first. Only the log's own fields are passed on. With a Profile named in the request, only its lines.

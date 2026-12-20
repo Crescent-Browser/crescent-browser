@@ -3,6 +3,7 @@
 // and `log`. With --json each prints one line in agent-browser's shape,
 // {"success":true,"data":…} or {"success":false,"error":"…","code":"…"}; the commands of step 1 keep their own shape (cli/README.md).
 #include <algorithm>
+#include <string_view>
 #include <array>
 #include <cstdio>
 #include <ostream>
@@ -226,10 +227,15 @@ void PrintTable(const std::vector<std::vector<std::string>>& rows, Context& cont
 
 // What a table says under itself, on the error output so that the table can be piped.
 void PrintNotes(const Json& data, Context& context) {
-  if (const Json* redacted = data.Get("redacted"); redacted && redacted->is_array() && !redacted->items().empty()) {
-    const bool sites = redacted->items().front().is_string() && redacted->items().front().as_string() == "site";
-    context.err << (sites ? "Sites are left out: showing them needs the grant to read addresses (crescent tabs list --urls asks for it).\n"
-                          : "Addresses and titles are left out. Add --urls to ask Crescent for them.\n");
+  if (const Json* redacted = data.Get("redacted"); redacted && redacted->is_array()) {
+    const auto left_out = [redacted](std::string_view field) {
+      return std::ranges::any_of(redacted->items(), [field](const Json& one) { return one.is_string() && one.as_string() == field; });
+    };
+    if (left_out("site")) context.err << "Sites are left out: showing them needs the grant to read addresses (crescent tabs list --urls asks for it).\n";
+    if (left_out("url")) context.err << "Addresses and titles are left out. Add --urls to ask Crescent for them.\n";
+    if (left_out("name")) {
+      context.err << "A Live Folder named by its feed is shown as \"Live Folder\": its name needs the grant to read addresses (crescent pins list --urls asks for it).\n";
+    }
   }
   if (const Json* omitted = data.Get("omitted"); omitted && omitted->is_int()) {
     context.err << omitted->as_int() << " more not shown: the reply was cut at its size limit.\n";

@@ -7,6 +7,7 @@
 #include <array>
 #include <cstdio>
 #include <exception>
+#include <set>
 #include <utility>
 
 namespace crescent::control {
@@ -107,11 +108,11 @@ struct Placed {
 
 // The folders as a tree read from the top: Space by Space, each folder before what it holds. A folder whose parent is not there, or that is its own ancestor,
 // is shown at the top of its Space.
-std::vector<Placed> PlaceFolders(const BrowsingFacts& facts) {
+std::vector<Placed> PlaceFolders(const std::vector<SpaceFacts>& spaces, const std::vector<FolderFacts>& folders) {
   std::vector<Placed> out;
-  std::vector<bool> placed(facts.folders.size(), false);
-  const auto has_parent = [&facts](const FolderFacts& folder) {
-    return std::ranges::any_of(facts.folders, [&folder](const FolderFacts& other) { return other.id == folder.parent && other.space == folder.space; });
+  std::vector<bool> placed(folders.size(), false);
+  const auto has_parent = [&folders](const FolderFacts& folder) {
+    return std::ranges::any_of(folders, [&folder](const FolderFacts& other) { return other.id == folder.parent && other.space == folder.space; });
   };
   // A stack and not recursion: the depth is the person's.
   const auto place = [&](size_t top) {
@@ -120,30 +121,30 @@ std::vector<Placed> PlaceFolders(const BrowsingFacts& facts) {
       std::string parent, path;
       int depth;
     };
-    std::vector<Next> stack{{top, std::string(), facts.folders[top].name, 0}};
+    std::vector<Next> stack{{top, std::string(), folders[top].name, 0}};
     while (!stack.empty()) {
       const Next next = std::move(stack.back());
       stack.pop_back();
       if (placed[next.index]) continue;
       placed[next.index] = true;
-      const FolderFacts& folder = facts.folders[next.index];
+      const FolderFacts& folder = folders[next.index];
       out.push_back({&folder, next.parent, next.path, next.depth});
       // The last child goes on first, so that the first comes off first.
-      for (size_t child = facts.folders.size(); child > 0; --child) {
-        const FolderFacts& held = facts.folders[child - 1];
+      for (size_t child = folders.size(); child > 0; --child) {
+        const FolderFacts& held = folders[child - 1];
         if (placed[child - 1] || held.parent != folder.id || held.space != folder.space) continue;
         stack.push_back({child - 1, folder.id, next.path + "/" + held.name, next.depth + 1});
       }
     }
   };
-  for (const SpaceFacts& space : facts.spaces) {
-    for (size_t i = 0; i < facts.folders.size(); ++i) {
-      const FolderFacts& folder = facts.folders[i];
+  for (const SpaceFacts& space : spaces) {
+    for (size_t i = 0; i < folders.size(); ++i) {
+      const FolderFacts& folder = folders[i];
       if (folder.space == space.id && (folder.parent.empty() || !has_parent(folder))) place(i);
     }
     // What is left is in a ring of parents.
-    for (size_t i = 0; i < facts.folders.size(); ++i) {
-      if (facts.folders[i].space == space.id && !placed[i]) place(i);
+    for (size_t i = 0; i < folders.size(); ++i) {
+      if (folders[i].space == space.id && !placed[i]) place(i);
     }
   }
   return out;
@@ -418,7 +419,21 @@ Reply AnswerList(const Request& request, const ListContext& context, const Brows
   for (const WindowTabs& window : facts.windows) {
     if (window.normal && !window.private_or_guest && window.profile_dir == context.profile_dir) windows.push_back(&window);
   }
-  const std::vector<Placed> placed = PlaceFolders(facts);
+  // What a page named is replaced before anything is made of the names: the paths, the matching and the candidates all use what may be told.
+  std::vector<FolderFacts> folders = facts.folders;
+  std::set<std::string> hidden;
+  if (!context.may_read) {
+    for (FolderFacts& one : folders) {
+      if (!one.name_from_page) continue;
+      one.name = kHiddenFolderName;
+      hidden.insert(one.id);
+    }
+  }
+  const std::vector<Placed> placed = PlaceFolders(facts.spaces, folders);
+  // A folder inside one of them has its name in its path.
+  for (const Placed& one : placed) {
+    if (!one.parent.empty() && hidden.contains(one.parent)) hidden.insert(one.folder->id);
+  }
 
   std::string space;
   if (const std::string* wanted = StringArg(request, "space")) {
@@ -435,7 +450,16 @@ Reply AnswerList(const Request& request, const ListContext& context, const Brows
 
   std::vector<const char*> redacted;
   if (!context.may_read && (request.verb == "tabs.list" || request.verb == "pins.list")) redacted = {"url", "title"};
-  const auto fit = [&](const char* key, std::vector<Json> items) { return Fit(request.id, key, std::move(items), redacted, context.limit, false); };
+  const auto fit = [&](const char* key, std::vector<Json> items) {
+    // A folder is an item of its own list and a member of the others' items.
+    const char* member = request.verb == "folders.list" ? "id" : "folder";
+    const bool names = std::ranges::any_of(items, [&hidden, member](const Json& item) {
+      const Json* folder = item.Get(member);
+      return folder && folder->is_string() && hidden.contains(folder->as_string());
+    });
+    if (names) redacted.push_back("name");
+    return Fit(request.id, key, std::move(items), redacted, context.limit, false);
+  };
   if (request.verb == "tabs.list") return fit("tabs", Tabs(request, context, facts, windows, placed, space));
   if (request.verb == "spaces.list") return fit("spaces", Spaces(facts, windows));
   if (request.verb == "pins.list") return fit("pins", Pins(context, facts, placed, space, folder));

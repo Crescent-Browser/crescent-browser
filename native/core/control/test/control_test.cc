@@ -2560,10 +2560,10 @@ PinFacts Pin(const std::string& id, const std::string& space, const std::string&
 BrowsingFacts Browsing() {
   BrowsingFacts facts;
   facts.spaces = {{"s-work", "Work", "💼", "#112233", "#445566"}, {"s-home", "Home", "", "", ""}, {"s-home2", "home", "", "", ""}};
-  facts.folders = {{"f-code", "Code", "s-work", ""},        {"f-docs", "Docs", "s-work", ""},      {"f-reviews", "Reviews", "s-work", "f-code"},
-                   {"f-deep", "Old", "s-work", "f-reviews"}, {"f-code-home", "Code", "s-home", ""}, {"f-lost", "Lost", "s-home", "f-gone"},
-                   {"f-ring-a", "A", "s-home2", "f-ring-b"}, {"f-ring-b", "B", "s-home2", "f-ring-a"}, {"f-twin-1", "Twin", "s-home2", ""},
-                   {"f-twin-2", "Twin", "s-home2", ""}};
+  facts.folders = {{"f-code", "Code", "s-work", "", false},        {"f-docs", "Docs", "s-work", "", false},      {"f-reviews", "Reviews", "s-work", "f-code", false},
+                   {"f-deep", "Old", "s-work", "f-reviews", false}, {"f-code-home", "Code", "s-home", "", false}, {"f-lost", "Lost", "s-home", "f-gone", false},
+                   {"f-ring-a", "A", "s-home2", "f-ring-b", false}, {"f-ring-b", "B", "s-home2", "f-ring-a", false}, {"f-twin-1", "Twin", "s-home2", "", false},
+                   {"f-twin-2", "Twin", "s-home2", "", false}};
   const auto window = [](const std::string& id, const std::string& dir, const std::string& space, bool normal, bool private_or_guest, std::vector<TabFacts> tabs) {
     WindowTabs out;
     out.id = id;
@@ -2765,15 +2765,65 @@ void Listing() {
   CheckEq(Keys(AnswerList(ListOf("folders.list", Object({{"space", "Home"}})), Context(), facts), "folders", "id"), "f-code-home,f-lost", "--space");
   // A folder whose parent is gone keeps what it holds, whichever is listed first.
   BrowsingFacts orphaned = facts;
-  orphaned.folders = {{"f-inner", "Inner", "s-home", "f-lost"}, {"f-lost", "Lost", "s-home", "f-gone"}};
+  orphaned.folders = {{"f-inner", "Inner", "s-home", "f-lost", false}, {"f-lost", "Lost", "s-home", "f-gone", false}};
   reply = AnswerList(ListOf("folders.list"), Context(), orphaned);
   CheckEq(Keys(reply, "folders", "path"), "Lost,Lost/Inner", "a lost folder and the one inside it");
   // The tree is a flat list: however deep the folders go, the reply can be read back.
   BrowsingFacts deep = facts;
   deep.folders.clear();
-  for (int i = 0; i < 300; ++i) deep.folders.push_back({"d" + std::to_string(i), "n", "s-work", i ? "d" + std::to_string(i - 1) : std::string()});
+  for (int i = 0; i < 300; ++i) deep.folders.push_back({"d" + std::to_string(i), "n", "s-work", i ? "d" + std::to_string(i - 1) : std::string(), false});
   line = LineOf(AnswerList(ListOf("folders.list"), Context(), deep));
   Check(ParseServerLine(line).value.has_value(), "three hundred folders deep is read back");
+
+  // A folder's parent in another Space holds nothing of this one's.
+  BrowsingFacts apart = facts;
+  apart.folders = {{"f-away", "Away", "s-work", "", false}, {"f-in", "Inner", "s-home", "f-away", false}, {"f-next", "Next", "s-home", "", false}};
+  reply = AnswerList(ListOf("folders.list"), Context(), apart);
+  CheckEq(Keys(reply, "folders", "path"), "Away,Inner,Next", "each at the top of its own Space, in the Space's order");
+  CheckEq(Keys(reply, "folders", "parent"), "-,-,-", "none inside another");
+
+  g_section = "lists: a name from a feed";
+  BrowsingFacts feed = facts;
+  const auto name_from_page = [&feed](const std::string& id, const std::string& name) {
+    for (FolderFacts& folder : feed.folders) {
+      if (folder.id != id) continue;
+      folder.name = name;
+      folder.name_from_page = true;
+    }
+  };
+  name_from_page("f-code", "Secret feed");
+  const auto answer = [&feed](const std::string& verb, Json args, bool may_read) { return AnswerList(ListOf(verb, std::move(args)), Context(may_read), feed); };
+  reply = answer("folders.list", Json::MakeObject(), false);
+  line = LineOf(reply);
+  CheckEq(Keys(reply, "folders", "path"), "Live Folder,Live Folder/Reviews,Live Folder/Reviews/Old,Docs,Code,Lost,Twin,Twin,A,A/B", "no feed title in a path");
+  Check(Has(line, R"("id":"f-code","name":"Live Folder")") && Has(line, R"("redacted":["name"])") && !Has(line, "Secret"), "nor in a name, and it is said: " + line);
+  reply = answer("pins.list", Json::MakeObject(), false);
+  line = LineOf(reply);
+  CheckEq(Keys(reply, "pins", "folderPath"), "-,Live Folder,Live Folder/Reviews/Old,Docs,-", "nor in a pin's folder");
+  Check(Has(line, R"("redacted":["url","title","name"])") && !Has(line, "Secret"), "pins list: " + line);
+  line = LineOf(answer("tabs.list", Json::MakeObject(), false));
+  Check(Has(line, R"("folderPath":"Live Folder/Reviews")") && Has(line, R"("redacted":["url","title","name"])") && !Has(line, "Secret"), "nor in a tab's: " + line);
+  line = LineOf(answer("folders.list", Json::MakeObject(), true));
+  Check(Has(line, R"("name":"Secret feed")") && Has(line, R"("path":"Secret feed/Reviews")") && !Has(line, "redacted"), "with tabs.read it is told: " + line);
+  CheckEq(Keys(answer("pins.list", Object({{"folder", "Secret feed"}}), false), "pins", "id"), "refused: not_found", "not found by the hidden name");
+  CheckEq(Keys(answer("pins.list", Object({{"folder", "secret feed/reviews"}}), false), "pins", "id"), "refused: not_found", "nor by a path through it");
+  CheckEq(Keys(answer("pins.list", Object({{"folder", "Secret feed"}}), true), "pins", "id"), "p-code,p-deep", "found with tabs.read");
+  CheckEq(Keys(answer("pins.list", Object({{"folder", "Live Folder"}}), false), "pins", "id"), "p-code,p-deep", "found by what is shown");
+  line = LineOf(answer("pins.list", Object({{"folder", "Docs"}}), false));
+  Check(Has(line, R"("redacted":["url","title"])"), "a reply without the folder says nothing of a name: " + line);
+  line = LineOf(answer("folders.list", Object({{"space", "Home"}}), false));
+  Check(!Has(line, "redacted"), "nor a Space without it: " + line);
+  line = LineOf(answer("pins.list", Object({{"folder", "f-deep"}}), false));
+  Check(Has(line, R"("redacted":["url","title","name"])"), "a folder inside it has the name in its path: " + line);
+  // A feed's title that is another folder's name is not given away by two matches, and two hidden folders are told apart by their ids alone.
+  name_from_page("f-code", "Docs");
+  CheckEq(Keys(answer("pins.list", Object({{"folder", "Docs"}}), false), "pins", "id"), "p-docs", "the person's folder alone");
+  Check(answer("pins.list", Object({{"folder", "Docs"}}), true).error.code == "ambiguous", "two with tabs.read");
+  name_from_page("f-twin-1", "Secret one");
+  name_from_page("f-twin-2", "Secret two");
+  reply = answer("pins.list", Object({{"folder", "Live Folder"}, {"space", "s-home2"}}), false);
+  Check(reply.error.code == "ambiguous" && !Has(LineOf(reply), "Secret"), "two hidden folders: " + LineOf(reply));
+  CheckEq(Candidates(reply), "f-twin-1,f-twin-2", "their ids");
 
   g_section = "lists: size";
   BrowsingFacts many = facts;

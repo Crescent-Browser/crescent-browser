@@ -15,7 +15,7 @@ The browser's half is in `chromium/crescent/control_*`: the service, the listene
 * `capabilities.h`, `capabilities.cc`: what a script may ask for, the defaults, what is never allowed, sites, and the shape of the grant table.
 * `command_classes.h`, `command_classes.cc`: safe, ask or never for every command id.
 * `script_log.h`, `script_log.cc`: one line of the script log, redacted.
-* `listing.h`, `listing.cc`: what `tabs list`, `spaces list`, `pins list`, `folders list` and `log` answer: which windows count, how a Space or folder is named, what is left out without `tabs.read`, and how a long list is cut.
+* `listing.h`, `listing.cc`: what `tabs list`, `spaces list`, `pins list`, `folders list` and `log` answer: which windows count, how a Space or folder is named, what is left out without `tabs.read` (a folder name a feed gave among it), and how a long list is cut.
 * `run_dir.h`, `run_dir.cc`: the run folder, the endpoint and instance files, and which browser a call is for.
 * `server.h`, `server.cc`: the browser's rules: lines and their limit, the hello and the wrong-token lockout, which Profile a request is for, the capability a request needs, the window of `commands run`, and the answers of `status`, `config reload`, `commands list` and `commands run`.
 * `server_files.h`, `server_files.cc`: the files the browser writes: the private folders, `<pid>.json` and `endpoint.json`, their removal at quit and after a crash, and the script log with its rotation.
