@@ -555,6 +555,9 @@
     "defaults/agents/skills/crescent/commands.md": {
       "provenance": "crescent"
     },
+    "defaults/agents/skills/crescent/downloads.md": {
+      "provenance": "crescent"
+    },
     "defaults/agents/skills/crescent/hooks.md": {
       "provenance": "crescent"
     },
@@ -583,6 +586,9 @@
       "provenance": "crescent"
     },
     "defaults/commands.jsonc": {
+      "provenance": "crescent"
+    },
+    "defaults/downloads.toml": {
       "provenance": "crescent"
     },
     "defaults/hooks/README": {

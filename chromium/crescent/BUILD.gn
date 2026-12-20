@@ -1184,6 +1184,8 @@ portable_cpp("config_core") {
     "native/core/config/command_registry_table.h",
     "native/core/config/commands_map.cc",
     "native/core/config/commands_map.h",
+    "native/core/config/downloads_map.cc",
+    "native/core/config/downloads_map.h",
     "native/core/config/durations.h",
     "native/core/config/editor.cc",
     "native/core/config/entry_id.h",
@@ -1466,13 +1468,13 @@ if (!is_win) {
   }
 }
 # The shipped defaults, inside the app as Contents/Resources/defaults (read-only; an update replaces them with the app).
-# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, live-folders.toml, rules.toml, keybindings.reference.toml, migrations, themes):
+# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, live-folders.toml, rules.toml, downloads.toml, keybindings.reference.toml, migrations, themes):
 # without it there are no example files and every theme is drawn as one that could not be read.
 # The built-in theme folders (issue #281). List every folder of defaults/themes here.
 crescent_shipped_themes = [ "afterglow", "eclipse", "lumen", "meridian", "prism" ]
 if (is_mac) {
   bundle_data("crescent_defaults") {
-    sources = [ "defaults/commands.jsonc", "defaults/keybindings.reference.toml", "defaults/links.toml", "defaults/live-folders.toml", "defaults/menus.toml", "defaults/rules.toml", "defaults/settings.toml" ]
+    sources = [ "defaults/commands.jsonc", "defaults/downloads.toml", "defaults/keybindings.reference.toml", "defaults/links.toml", "defaults/live-folders.toml", "defaults/menus.toml", "defaults/rules.toml", "defaults/settings.toml" ]
     outputs = [ "{{bundle_resources_dir}}/defaults/{{source_file_part}}" ]
     public_deps = [
       ":crescent_cli_bundle",
@@ -1508,6 +1510,7 @@ if (is_mac) {
     sources = [
       "defaults/agents/skills/crescent/SKILL.md",
       "defaults/agents/skills/crescent/commands.md",
+      "defaults/agents/skills/crescent/downloads.md",
       "defaults/agents/skills/crescent/hooks.md",
       "defaults/agents/skills/crescent/keybindings.md",
       "defaults/agents/skills/crescent/links.md",

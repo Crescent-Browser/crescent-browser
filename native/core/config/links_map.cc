@@ -7,42 +7,12 @@
 
 #include "native/core/config/case_fold.h"
 #include "native/core/config/entry_id.h"
+#include "native/core/config/internal.h"
 
 namespace crescent::config {
 
-namespace {
+namespace internal {
 
-bool IsAsciiSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v'; }
-
-// Trims the ASCII white space and the no-break space (U+00A0, C2 A0) at both ends.
-std::string_view Trim(std::string_view text) {
-  for (;;) {
-    if (!text.empty() && IsAsciiSpace(text.front())) {
-      text.remove_prefix(1);
-    } else if (text.size() >= 2 && static_cast<uint8_t>(text[0]) == 0xC2 && static_cast<uint8_t>(text[1]) == 0xA0) {
-      text.remove_prefix(2);
-    } else {
-      break;
-    }
-  }
-  for (;;) {
-    if (!text.empty() && IsAsciiSpace(text.back())) {
-      text.remove_suffix(1);
-    } else if (text.size() >= 2 && static_cast<uint8_t>(text[text.size() - 2]) == 0xC2 && static_cast<uint8_t>(text.back()) == 0xA0) {
-      text.remove_suffix(2);
-    } else {
-      break;
-    }
-  }
-  return text;
-}
-
-// One UTF-8 sequence at `pos`: its code point and length, or length 1 with the byte's own value (flagged invalid) for a byte that does not start a valid sequence.
-struct Decoded {
-  uint32_t code = 0;
-  size_t length = 1;
-  bool valid = false;
-};
 Decoded DecodeAt(std::string_view text, size_t pos) {
   const uint8_t b0 = static_cast<uint8_t>(text[pos]);
   Decoded out;
@@ -80,6 +50,38 @@ Decoded DecodeAt(std::string_view text, size_t pos) {
   out.length = length;
   out.valid = true;
   return out;
+}
+
+}  // namespace internal
+
+namespace {
+
+using internal::Decoded;
+using internal::DecodeAt;
+
+bool IsAsciiSpace(char c) { return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\f' || c == '\v'; }
+
+// Trims the ASCII white space and the no-break space (U+00A0, C2 A0) at both ends.
+std::string_view Trim(std::string_view text) {
+  for (;;) {
+    if (!text.empty() && IsAsciiSpace(text.front())) {
+      text.remove_prefix(1);
+    } else if (text.size() >= 2 && static_cast<uint8_t>(text[0]) == 0xC2 && static_cast<uint8_t>(text[1]) == 0xA0) {
+      text.remove_prefix(2);
+    } else {
+      break;
+    }
+  }
+  for (;;) {
+    if (!text.empty() && IsAsciiSpace(text.back())) {
+      text.remove_suffix(1);
+    } else if (text.size() >= 2 && static_cast<uint8_t>(text[text.size() - 2]) == 0xC2 && static_cast<uint8_t>(text.back()) == 0xA0) {
+      text.remove_suffix(2);
+    } else {
+      break;
+    }
+  }
+  return text;
 }
 
 void Append(std::string* out, uint32_t code) {
@@ -159,13 +161,6 @@ std::string Route(size_t number, const std::string& problem) {
   return "route " + std::to_string(number) + ": " + problem;
 }
 
-std::optional<std::string> DefaultNormalize(LinkMatch match, std::string_view text) {
-  std::string out = FoldName(text);
-  if (out.empty()) return std::nullopt;
-  if (match == LinkMatch::kSite && out.find_first_of(" \t\r\n") != std::string::npos) return std::nullopt;
-  return out;
-}
-
 // A text key of an entry: none when the key is not there, a string when it is text; sets *wrong_type for any other value.
 const std::string* TextKey(const Value& entry, const char* key, bool* wrong_type) {
   const Value* value = entry.Find(key);
@@ -231,6 +226,13 @@ bool ContainsMatches(std::string_view text, std::string_view address) {
   return !text.empty() && AsciiLower(address).find(text) != std::string::npos;
 }
 
+std::optional<std::string> DefaultPatternNormalize(LinkMatch match, std::string_view text) {
+  std::string out = FoldName(text);
+  if (out.empty()) return std::nullopt;
+  if (match == LinkMatch::kSite && out.find_first_of(" \t\r\n") != std::string::npos) return std::nullopt;
+  return out;
+}
+
 std::string FoldName(std::string_view name) {
   const std::string_view trimmed = Trim(name);
   std::string out;
@@ -276,7 +278,7 @@ LinksResolved ResolveLinks(const Value& merged, const PatternNormalizer& normali
   }
 
   const auto normalize = [&](LinkMatch match, std::string_view text) -> std::optional<std::string> {
-    return normalizer ? normalizer(match, text) : DefaultNormalize(match, text);
+    return normalizer ? normalizer(match, text) : DefaultPatternNormalize(match, text);
   };
 
   for (size_t i = 0; i < list->size(); ++i) {

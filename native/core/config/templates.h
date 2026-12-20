@@ -26,6 +26,7 @@ inline constexpr size_t kMaxTemplateArgBytes = 4096;
 enum class PlaceholderKind {
   kQuery, kUrl, kHost, kTitle, kSpace, kDate, kTime, kValue, kLabel,
   kPath, kHome, kDownloads, kDocuments, kDesktop, kSecret,
+  kName, kSite,  // a download rule's name only: elsewhere {name} and {site} are not placeholders at all
 };
 
 struct PlaceholderUse {
@@ -48,6 +49,8 @@ struct TemplateAllow {
   bool label = false;
   bool path = false;
   bool folders = false;
+  bool name = false;
+  bool site = false;
   bool places_at_start = false;
   bool url_host = false;
 };
@@ -77,7 +80,7 @@ TemplateAllow CommandUrlAllow();
 TemplateAllow CommandRunAllow();
 TemplateAllow ProviderRunAllow();
 TemplateAllow ProviderOpenAllow();
-TemplateAllow DownloadNameAllow();
+TemplateAllow DownloadNameAllow();  // {name}, {date}, {time}, {site} and {host}
 
 TemplateScan ScanTemplate(std::string_view text, const TemplateAllow& allowed);
 
@@ -97,6 +100,8 @@ struct TemplateValues {
   std::optional<std::string> downloads;
   std::optional<std::string> documents;
   std::optional<std::string> desktop;
+  std::optional<std::string> name;  // {name} and {site}: a download rule's name
+  std::optional<std::string> site;
   std::vector<std::pair<std::string, std::string>> paths;
 };
 

@@ -1677,6 +1677,8 @@ std::string MissingText(PlaceholderKind kind, const RunTexts& texts) {
     case PlaceholderKind::kDownloads:
     case PlaceholderKind::kDocuments:
     case PlaceholderKind::kDesktop:
+    case PlaceholderKind::kName:  // a download's name only: CommandRunAllow takes neither
+    case PlaceholderKind::kSite:
     case PlaceholderKind::kSecret: break;
   }
   return std::string();

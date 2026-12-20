@@ -57,11 +57,11 @@ struct ProgramFacts {
 // Why this program must not start, or empty when it may. `user` is the user the browser runs as. Root may own it, a link or not (a hook may not, unless the link's target is root's).
 std::string ProgramSkipReason(const ProgramFacts& facts, uint32_t user);
 
-// The file that declares the program (commands.jsonc, live-folders.toml, layout.toml, and their local/ twins). Empty when its ownership is sound. Otherwise one sentence:
+// The file that declares the program (commands.jsonc, live-folders.toml, layout.toml, downloads.toml, and their local/ twins). Empty when its ownership is sound. Otherwise one sentence:
 // "commands.jsonc can be changed by other users of this computer, so its programs do not run". It does not have to be executable or look like a program.
 std::string DeclaringFileRefusal(std::string_view file_name, const HookFileFacts& facts, uint32_t user);
 
-// Those three files, with or without the local/ prefix. A menu or a rule does not declare a program.
+// Those four files, with or without the local/ prefix (downloads.toml for a rule's open_with). A menu or a page rule does not declare a program.
 bool DeclaresPrograms(std::string_view file_name);
 
 // Windows refuses even when the switch is on. Elsewhere the switch refuses while it is off. Empty when a program may start.

@@ -798,29 +798,41 @@ A rule needs `site` or `type`, and at least one of `folder`, `name`, `open_with`
 - A refused or unknown folder makes the rule inert: the download goes where it would without the rule, and the status says why.
 - A missing folder is created, with the folders above it, only below a folder that passed the checks.
 - **Names.** The filled name passes through Chromium's own cleaning. On top of that: a leading `.` becomes `_`, separators are removed, and the result is at most 200 bytes. If nothing is left, the original name is used.
-- **`open_with`** never opens a file that Chromium marks dangerous, insecure, or of a type it would not open by itself; never an executable or installer kind; never in a private window. It runs once, when the download completes.
+- **`open_with`** never opens a file that Chromium marks dangerous, insecure, or of a type it would not open by itself; never one Safe Browsing did not check, or with a step that was not secure; never in a private window. It opens only an allow-list of types: images and plain text with the system's app, and also PDF and some audio and video with an app the rule names. It runs once, when the download completes.
 - **Private and guest windows:** download rules do not apply.
 - **"Ask where to save each file" is on:** the rule's folder and name are what the Save panel starts with. The person's answer wins.
 
 ### Clean-after
 
-- When a rule with `clean_after_days` placed a file, a record is kept in the Profile: path, size, modification time, completion time, rule id.
-- A daily pass, on the Archive's own clock (so a clock jump cannot delete early), moves a file to the **Trash** when it is older than the rule says and is still at that path with the same size and modification time.
+- When a rule with `clean_after_days` placed a file, a record is kept in the Profile: path, folder, file identity, size, write and change times, completion time, rule id. It is made only when the file at the final path is the one the browser wrote.
+- Sweeps count wall-clock days, not the Archive's clock, which takes up to two days from one jump. A sweep moves nothing when it is the first, when the clock went back, or when the one before was over 48 hours ago. A file is due a whole `clean_after_days` after both its download and the first sweep that saw it.
+- A sweep moves a due file to the **Trash** when it is still provably the same file in the same folder.
 - A file the person renamed, moved or edited is never touched; its record is dropped.
-- At most 100 files per pass, 5,000 records.
+- At most 100 files per sweep, 5,000 records; a record is given up after 3 failed moves.
 - Where there is no Trash helper (Linux and Windows at first), nothing is removed and the status says so.
 - The Library's download list marks such a file "Moved to the Trash by rule installers".
+
+The contract the browser side keeps is in [the implementation status](../../implementation-status.md), under `downloads.toml`.
 
 ### Core
 
 **New** `downloads_map.{h,cc}`:
 
 ```cpp
-DownloadsResolved ResolveDownloads(const Value& merged, const PatternNormalizer& normalizer);
+DownloadsResolved ResolveDownloads(const Value& merged, const PatternNormalizer& normalizer = {}, const PlaceInputs* places = nullptr);
 std::optional<DownloadPlan> PlanDownload(const DownloadsResolved&, const DownloadSubject&, const PlaceInputs&);
-std::string FolderRefusal(std::string_view real_path, const FolderInputs&);   // pure: the list above
+std::string FolderRefusal(std::string_view real_path, const DownloadFolderInputs&);   // pure: the list above
+bool CheckDownloadFolder(DownloadPlan*, const ResolvedFolder&, DownloadFolderInputs);
+bool ConfirmDownloadFolder(DownloadPlan*, const ResolvedFolder&);                     // the second look
 std::string FillDownloadName(std::string_view name_template, const NameValues&);
-bool IsCleanupDue(const CleanupRecord&, const FileFacts&, int64_t effective_now_ms);
+bool DownloadTypeOpens(std::string_view file_name, bool in_named_app);
+DownloadOpenDecision DecideDownloadOpen(std::string_view open_with, const DownloadOpenFacts&, const PlaceInputs&);
+bool AddCleanupRecord(std::vector<CleanupRecord>*, CleanupRecord, const FileIdentity& written);
+CleanupSweep BeginCleanupSweep(std::vector<CleanupRecord>*, int64_t* last_sweep_ms, int64_t now_ms);
+bool IsCleanupRecordStale(const CleanupRecord&, const FileFacts&, const ResolvedFolder&);
+bool IsCleanupDue(const CleanupRecord&, const FileFacts&, const ResolvedFolder&, const CleanupSweep&);
+CleanupAction DecideCleanup(const CleanupRecord&, const FileFacts&, const ResolvedFolder&, const CleanupSweep&);
+bool NoteCleanupFailure(CleanupRecord*, int64_t now_ms);
 ```
 
 ### Browser hooks
@@ -829,7 +841,7 @@ bool IsCleanupDue(const CleanupRecord&, const FileFacts&, int64_t effective_now_
 - When a rule set the folder, the hunk leaves `should_notify_extensions_` false in place of that line's `true`. Otherwise `DoNotifyExtensions` / `NotifyExtensionsDone` would move the file back under the Downloads folder.
 - **New** `download_rules.{h,cc}`: the observer, the real-path check, the record store, `open_with`, the cleanup pass.
 - Completion: the watcher in `hooks_browser.cc` (`LookAtDownload`, which already finds the moment a download completes and skips private Profiles) calls the rule's completion step before `HookEvents::Get().DownloadFinished`.
-- Cleanup tick: the Archive's keeper (`archive_expiry_policy.h`: `StepArchiveClock`, `ArchiveSweepIsDue`).
+- Cleanup tick: the Archive's keeper (`archive_expiry_policy.h`: `ArchiveSweepIsDue`) may wake the sweep. The days are wall-clock days (`BeginCleanupSweep`), not `StepArchiveClock`'s.
 - **New** `trash_mac.mm` (`-[NSFileManager trashItemAtURL:resultingItemURL:error:]`).
 - `open_with`: `platform_util::OpenItem` for `default`; `NSWorkspace` with an app; a program through `ScriptRunner` (0.5).
 
@@ -847,7 +859,7 @@ bool IsCleanupDue(const CleanupRecord&, const FileFacts&, int64_t effective_now_
 
 - The hunk sits in Chromium's download path. A mistake there affects every download; the rule must be a no-op when no rule matches, and the smoke checks that first.
 - Extensions that rename downloads are not asked for a matched download.
-- Cleanup deletes the person's files. Trash only, untouched files only, the Archive clock, and a per-pass cap are the guards.
+- Cleanup deletes the person's files. Trash only, untouched files only, wall-clock days with no move after a jump or a long gap, and a per-sweep cap are the guards.
 - macOS may ask for permission the first time Crescent writes to Documents or Desktop.
 
 ## (h) Modes

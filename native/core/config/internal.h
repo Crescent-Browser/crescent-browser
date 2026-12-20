@@ -41,6 +41,15 @@ struct Layout {
 // Parses `text` and, when `layout` is not null, records where everything is.
 ParseResult ParseWithLayout(std::string_view text, const ParseOptions& options, Layout* layout);
 
+// One UTF-8 sequence at `pos` (links_map.cc): its code point and length, or length 1 with the byte's own value (flagged invalid) for a byte that does not start a valid
+// sequence. `pos` is inside `text`.
+struct Decoded {
+  uint32_t code = 0;
+  size_t length = 1;
+  bool valid = false;
+};
+Decoded DecodeAt(std::string_view text, size_t pos);
+
 // Strict UTF-8 (no overlongs, no surrogates, nothing above U+10FFFF). On failure *bad_offset is the first bad byte.
 bool ValidUtf8(std::string_view s, size_t* bad_offset = nullptr);
 void AppendUtf8(std::string* out, uint32_t cp);

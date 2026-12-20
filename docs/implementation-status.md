@@ -1,5 +1,110 @@
 # Implementation status — 2026-11-13
 
+## `downloads.toml`: the rules in the core (2026-12-20, v0.2 step 5, branch `v0.2/downloads-core`)
+
+The download rules of Step 5 of [the plan](plans/v0.2/files-and-rules.md). This is the core only. **The browser does not act on download rules yet** ([manual](manual/downloads.md)).
+
+**What is in it.**
+- `native/core/config/downloads_map.{h,cc}`, without Chromium: reading the file (`ResolveDownloads`, a warning for each table that is wrong), the plan of one download (`PlanDownload`), the folder refusals on the real path (`FolderRefusal`, `CheckDownloadFolder`), the new name (`FillDownloadName`), whether a finished download is opened (`DecideDownloadOpen`), and the cleanup records and what a sweep does with each (`AddCleanupRecord`, `BeginCleanupSweep`, `DecideCleanup`, `NoteCleanupFailure`).
+- `downloads.toml` and `local/downloads.toml` are read like the other files: `crescent config check`, Copy example and Reset, safe mode's list and the owner check for programs. There is a shipped default that sets nothing, a manual page and a skill page.
+- Shared with the other files: places (`places.h`), placeholders (`templates.h`, which now has `{name}` and `{site}` for download names), ids, the site rule of `rules.toml` (`SiteMatches`) and the program rules (`program_rules.h`).
+
+**Safe Browsing.** A plan has no field that can change a download's danger, insecure or conflict state. Opening is a second call, made with the finished file and Chromium's own verdicts. It refuses unless the download is complete, not warned about, checked, secure at every step, of a type on a short allow-list that Chromium would also open by itself, and without an execute bit. Chromium's clean verdict is not enough: the Safe Browsing check of the addresses has to have run and found nothing, because Chromium says "not dangerous" with Safe Browsing off too. Every fact starts at the answer that refuses, and a plan or an open decision that was not told whether the window is private does nothing.
+
+**Departures and choices.**
+- `open_with` is an allow-list, stricter than the design's "never an executable or installer kind". The system's app (`"default"`) opens only images and plain text. An app the rule names also opens PDF and some audio and video. Archives, Office, RTF, EPUB, CSV, `svg`, `html` and every unknown type are never opened.
+- "Inside the home folder" compares exactly on every system, Windows too, where one folder can keep case apart.
+- The stem and extension of a name come from the browser, so that a double extension is Chromium's.
+- A file is cleaned up only while its identity, both its times and its folder's identity are as recorded. Anything that moves the change time keeps the file.
+- A record is dropped when its file is gone or changed, after 3 failed moves to the Trash (a day or more apart), and, past 5,000 records, oldest first. A record is made only when the file at the final path is the one the browser wrote.
+- Cleanup days are wall-clock days, not the Archive's clock the design named: that clock takes up to two days from a single jump. A sweep moves nothing when it is the first, when the clock went back, or when the one before was over 48 hours ago; and a file is due only a whole `clean_after_days` after both its download and the first sweep that saw it.
+- A time in one record that is later than now (its completion, or its last failure) holds back that record only, so it cannot stop every cleanup.
+- A Windows path is judged before a folder is used and before a file is opened: no `\\?\` or `\\.\` prefix, no stream, no device name in any part, and a server and a share for a network path.
+- A rule's folder is checked twice, not held open: Chromium's download pipeline creates files by path.
+- On Linux and macOS a name that ends in a dot or a space is not opened. Windows drops those characters, so there the name without them is judged.
+- The first rule that matches wins even when its folder is refused or unknown. It then does nothing, and no later rule takes its place.
+- The whole of `AppData` is refused on Windows. Apps (`.app`) are refused on macOS only.
+- A full path in `downloads.toml`, and `{downloads}` and the like, must be inside the home folder. Only `{path:name}` may lead outside it.
+- `{site}` is the page's site as the browser gives it, or the page's host without `www.`. `{host}` is the host the file came from. Each falls back to the other's host.
+- A download with no extension gets none: dots in its new name become `_`. A file with no extension is never opened.
+- `open_with = "default"` does not need Run my programs. `{path:name}` does.
+- The folder rules' input is `DownloadFolderInputs`: `FolderInputs` was already taken.
+- `chromium/crescent/BUILD.gn` changed too, since `crescent_cli` builds `config_check.cc`, and the default file and skill page ship in the app.
+
+**Known limits.**
+- The folder of a rule can be swapped for a link between the check and the write, by someone who can already write inside the home folder. The file then lands where the link leads, once. The second check, after the download, sees it: the file stays there, is not opened and is never cleaned up, and a notice says why. A swap that is put back before the second check is not seen.
+- A cleanup looks at the file and then asks the system to move its path to the Trash. A file swapped in between those two steps is moved in its place. It can be taken back out of the Trash.
+- The system opens a file by its path. One put there between the last look and that moment is opened. So is one written over in place (the same identity) after Chromium's checks.
+- A file overwritten in place (the same identity) between Chromium's last write and the record is recorded as it then is.
+- A clock jump forward of less than 48 hours between two sweeps cannot be told from time passing. With `clean_after_days` of 1 or 2 it can make a file due at the next sweep.
+- A jump of more than 48 hours moves nothing at the sweep that meets it. After a sweep has seen a file, such a jump still lets the next sweep move it to the Trash early.
+- A browser that never runs for two sweeps less than 48 hours apart cleans nothing.
+- On Windows a program can set a file's change time, so there it is a hint that the file is the same, not proof.
+- The command-line tool has no URL parser, so it holds a `site` to a stricter rule than the browser. A rare address the browser would take can be refused there.
+- `crescent config check` does not know the Downloads, Documents or Desktop folders or the browser's data folder, so it cannot judge folders written with those words.
+- The browser shows no warnings about the file's rules until it applies them. Settings offers Copy example for it already.
+
+**Checked.** ctest (65 of 65); the downloads, links, templates, program rules, migrations and tool tests under AddressSanitizer and UndefinedBehaviorSanitizer; no missing-initializer warnings in `native/core/config` and `native/core/cli`; `npm test`; `tools/check-provenance.mjs`; and the Python suite (its one known failure, the ad-hoc pipeline test). Each core rule was broken by a one-line change and a test failed. The Chromium build was not run.
+
+**For PR 5.5 onwards.** Every fact below comes from the browser. A missing one refuses, so a forgotten one shows up as a rule that does nothing.
+
+Safe Browsing comes first. Choose the folder and name before the danger check. Ask `DecideDownloadOpen` only after the download is complete and its verdict is final. Never set, clear or skip a danger, insecure or conflict state.
+
+*5.5, the plan.*
+- Give `PlanDownload` the rules of `OverlayEntries(downloads.toml, local/downloads.toml)` read with the browser's site normalizer (`NormalizeFileRoutePattern`), and `PlaceInputs` with `os`, `home`, `downloads`, `documents`, `desktop`, `config_folder` and the places of `local/paths.toml`.
+- `DownloadSubject`: `page_host`, `file_host`, `site` (the page's registrable domain), `profile`, `date`, `time`, `off_the_record` (false only for a regular window), and the name Chromium chose as `file_stem` (`RemoveExtension()` of its base name) and `file_extension` (`Extension()`, the whole of it).
+- Pass the new name through Chromium's own cleaning. The file type the warning checks use must be the final name's: run them on it. Compare the `FinalExtension()` of the name Chromium chose with that of the cleaned candidate, and keep Chromium's name if they differ. Do not compare with `Extension()`: for `report.cpio.gz` it is `.cpio.gz`, `FinalExtension()` is `.gz`, and a new stem can change the one without changing the other.
+- The core tests cannot run Chromium's functions. The integration smoke of 5.5 must pin them: the real `FinalExtension()` comparison (`report.cpio.gz` renamed; a candidate with another final extension keeps Chromium's name), a folder swapped before the reservation, and a folder swapped before completion.
+
+*5.5, the folder.* Only when `requested_folder` is set.
+1. Resolve the links of its deepest existing part, add the missing names, and ask `FolderRefusal` about that before making anything. If it refuses, hand the same path to `CheckDownloadFolder`, which empties the plan and says why.
+2. Make the missing folders.
+3. Resolve the made folder and read its identity (see *Facts about files*). Call `CheckDownloadFolder` with both. `DownloadFolderInputs` takes `os`, `home`, `config_folder`, `data_folder`, `appdata` and `system_folders`, each written by the same resolver, since "inside home" is exact.
+4. Just before reserving the path, resolve `destination.real_path` again, read its identity and call `ConfirmDownloadFolder`. Create and reserve the file only in `destination.real_path`, never in `requested_folder`.
+5. When the download completes and the file has its final name, resolve the folder the file is in, read its identity and call `ConfirmDownloadFolder` again, before opening and before recording. If it says no, leave the file where it landed: no `open_with`, no cleanup record, and a notice with `skipped`.
+
+*Facts about files.* `base::File::Info` has no file identity and no change time, so it cannot fill `FileIdentity` or `FileFacts`.
+- POSIX: `lstat`, which follows no link. The identity is `st_dev` and `st_ino`. The times are `st_mtimespec` and `st_ctimespec` on macOS, `st_mtim` and `st_ctim` on Linux, in nanoseconds since 1970. A regular file is `S_ISREG`.
+- Windows: open with `FILE_FLAG_OPEN_REPARSE_POINT` (and `FILE_FLAG_BACKUP_SEMANTICS` for a folder) and ask the handle for `FileIdInfo` (volume serial number and the 128-bit file id), `FileBasicInfo` (`LastWriteTime` and `ChangeTime`, converted to nanoseconds since 1970) and `FileStandardInfo` (size). A reparse point is not a regular file. Programs can set `ChangeTime`, so it is a hint, not proof.
+- Windows paths: `GetFinalPathNameByHandle` answers `\\?\C:\…` or `\\?\UNC\server\share\…`. Write these as `C:\…` and `\\server\share\…`. Then open the written path and require the same `FileIdInfo`. If it names something else, or nothing, refuse.
+
+*5.5, opening.* `DownloadOpenFacts`:
+- `off_the_record`; `completed`; `danger`, which is `kNotDangerous` only for Chromium's clean states (a file kept after a warning, `USER_VALIDATED` and the like, is `kWarned`); `security`, which is `kSecure` only for `SAFE` from `GetInsecureDownloadStatusForDownload` (`insecure_download_blocking.cc`; `DownloadTargetDeterminer` puts it in `DownloadTargetInfo::insecure_download_status`). Leave Chromium's warning states as they are.
+- `every_hop_secure`: every URL of `DownloadItem::GetUrlChain()` is `https` or `file`. `blob:`, `data:` and `http` (localhost too) are not. `SAFE` above does not say this: a site setting or the file's type can make an insecure download `SAFE`.
+- `url_check_passed`: Chromium keeps no such value, so 5.5 has to record it in a patch, and leave it false unless all of this held:
+  - the check ran: `ChromeDownloadManagerDelegate::CheckDownloadUrl` found a `DownloadProtectionService` and `ShouldCheckDownloadUrl` said yes (Safe Browsing is on: `download_protection_delegate_desktop.cc`). Otherwise it answers `NOT_DANGEROUS` without looking;
+  - this build has a Safe Browsing service (`crescent::SafeBrowsingAvailable()`, `safe_browsing_availability.h`);
+  - `DownloadProtectionService::CheckDownloadUrl` did not take the enterprise allow-list, which answers `SAFE` without looking;
+  - the database could answer: `SBLocalDatabaseManager::CheckDownloadUrl` (`sb_local_database_manager.cc`) returns "safe" at once when it is off or the chain is empty, and it looks up only web addresses (`CanCheckUrl`), so a `file:` download never passes. The database must have been loaded (`IsDatabaseReady`);
+  - `DownloadUrlSBClient` got `SB_THREAT_TYPE_SAFE` (`download_url_sb_client.cc`; its `CheckDone` also turns other threat types into `SAFE`, so read the threat type, not the result);
+  - every full-hash lookup the check needed was answered. `V4GetHashProtocolManager::OnURLLoaderCompleteInternal` turns a network error, an HTTP error and a reply that does not parse into "no match", which reads as clean. The patch has to carry that failure out.
+- `type_opens_by_itself` from `FileTypePolicies::IsAllowedToOpenAutomatically`; `executable`, true unless the file was read and has no execute bit; `programs_allowed`.
+- `file_path`: the finished file's final path on disk, after conflict numbering and every rename. On Windows the core refuses one with a stream or a device name, or without a server and a share in a `\\server\share` path.
+- `written`, `at_path`, `regular`: the verdicts are about the file Chromium wrote, and another file can be put at its path before the completion step runs. `written` is that file's identity from the handle, as in *The file Chromium wrote* below, so 5.5 has to take it. `at_path` and `regular` come from one look at `file_path` that follows no link (*Facts about files*), with `executable` read from the same look. Take that look when you ask, just before opening, and never reuse an earlier one. Keep the handle Chromium wrote through open until that look is done and the cleanup record is taken: an identity is only unique while its file exists, so a file put at the path after the original was deleted could be given the same one. When the identity from the handle was not read, or the handle cannot be kept open that long, leave `written` unknown: nothing is opened. The integration smoke of 5.5 must pin this: a file put at the path before completion is not opened.
+- A program named by `open_with` must pass the owner rules of the other files (`ProgramSkipReason`, `OpenedProgramSkipReason`, `DeclaringFileRefusal`).
+- `config_service` needs a branch for `downloads.toml`, so its warnings, those of the merged rules too, reach Settings and `config-status.json`.
+
+*5.5 and 5.6, the file Chromium wrote.* What is opened and what is recorded must be that file, not whatever is at its path when the completion step reads it: something else can be put there first.
+- Take its identity, on the download sequence, from the handle Chromium wrote through: `BaseFile::file_` (`base_file.cc`) in `BaseFile::Finish`, or in `BaseFile::Rename` when it is still open there, before `Close()` (`fstat`; on Windows the handle queries of *Facts about files*). Carry it to the completion step.
+- A rename within the folder keeps the identity. A move to another disk, a copy by a scanner or anything else that makes a new file does not.
+- When that identity was not read (the file was not written in this run, or the query failed), open nothing and make no cleanup record.
+
+*5.6, the record.* Take it when the download completes, after Crescent's own last write to the file (the quarantine mark and any rename included), and after the folder check of 5.5 passed.
+- Read the facts from the final file with one look that follows no link. `path`: its resolved full path. `folder`: the parent's resolved path and identity.
+- `file`: the identity at that path. `size`. `modified_ns` and `changed_ns`, as in *Facts about files*.
+- `completed_ms`: the wall clock (`base::Time::Now()`), in milliseconds since 1970. `rule_id`.
+- Add it with `AddCleanupRecord(records, record, written)`, where `written` is the identity from the handle. It adds nothing unless the two identities are the same and no fact is missing, and keeps at most `kMaxCleanupRecords`.
+- Store every field of every record (`seen_ms`, `failed_attempts` and `failed_ms` too), and the time of the last sweep.
+
+*5.6, each sweep.* Days are wall-clock days. Do not use the Archive's clock (`archive_expiry_policy.h`), which takes up to two days from one jump of the computer's clock. Its keeper may still be what wakes the sweep.
+- Sweep a few minutes after start, and then every hour. Sweeps more than 48 hours apart move nothing, so a sweep once a day is the least.
+- Start each sweep with `BeginCleanupSweep(records, &last_sweep_ms, base::Time::Now())` and store the time and the records. It decides from the clock whether this sweep may move anything.
+- `clean_after_days` is `CleanAfterDaysOf(current rules, rule_id)`.
+- For every record, read `FileFacts` of its `path` without following a link, and its parent folder's resolved path and identity, then ask `DecideCleanup(record, file, folder, sweep)`. `kDrop`: remove the record. `kTrash`: read both again, ask again, and move at once. At most `kMaxCleanupPerPass` moves.
+- A move that failed: `NoteCleanupFailure(&record, sweep.now_ms)`; remove the record when it returns false. A move that worked: remove the record.
+- The Trash takes a path, so the file can still be swapped between the second look and the move. Keep the two together.
+- On macOS, opening a file or tagging it can move `st_ctime`; the file is then kept. Check live how often a rule with both `open_with` and `clean_after_days` ever cleans up.
+
 ## rules.toml, the core: parse, check and evaluate (2026-12-20, v0.2 step 5, branch `v0.2/rules-core`)
 
 PR 5.1 of [the plan](plans/v0.2/files-and-rules.md), (f). `rules.toml` can be written and checked ([manual](manual/rules.md)). **The browser does not act on a rule yet.**
@@ -159,6 +264,7 @@ PR 4.6 of [the plan](plans/v0.2/cli-and-agents.md). A script can now arrange the
 - `ActionHost` is pure virtual: the browser, `control_smoke`'s `FakeHost` and `control_test`'s `FakeActions` implement each method.
 - Name folders with `ShowFolders` and `MatchFolder`. Do not match names from `BrowsingFacts` directly: that would tell a feed's title.
 - A verb whose reply or matching depends on `tabs.read` belongs in `ShowsMoreWithGrant`.
+
 
 ## The tab and Space actions: open, close, archive, mute, new and switch (2026-12-20, v0.2 step 4, branch `v0.2/control-tabs`)
 

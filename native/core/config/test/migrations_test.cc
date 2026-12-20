@@ -39,7 +39,10 @@ bool Has(const std::string& text, const std::string& part) { return text.find(pa
 
 void TestTable() {
   g_section = "table";
-  Check(kExampleFileCount == 6, "six files have an example");
+  Check(kExampleFileCount == 7, "seven files have an example");
+  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml"}) {
+    Check(HasExample(name), std::string(name) + " is one of the files with an example");
+  }
   for (const char* name : kExampleFiles) {
     Check(HasExample(name), std::string(name) + " has an example");
     Check(IsKnownFile(name), std::string(name) + " is a file Crescent reads");
