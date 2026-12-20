@@ -856,8 +856,9 @@ gfx::ImageSkia BuildThemePreview(const ThemeSettings& settings, bool system_dark
   const gfx::RectF all(0, 0, width, height);
   canvas.Save();
   canvas.ClipPath(SkPath::RRect(SkRRect::MakeRectXY(gfx::RectFToSkRect(all), 6, 6)), true);
-  // Window base, then the sidebar (left third).
-  FillPrismRect(&canvas, all, SkColor(t.frame));
+  // Window base, then the sidebar (left third). A see-through frame is worked out over kWindowBackdrop, the fixed backdrop of the preview and of the theme
+  // templates (not the card the preview sits on), and painted once: two fills would each blend the antialiased edge on their own.
+  FillPrismRect(&canvas, all, SkColor(config::MixThemeColorParts(config::kWindowBackdrop, t.frame, t.frame >> 24, 255)));
   const gfx::RectF sidebar(0, 0, width * 0.34f, height);
   {
     gfx::ScopedCanvas clip(&canvas);

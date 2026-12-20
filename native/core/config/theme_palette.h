@@ -8,6 +8,8 @@
 
 #include <array>
 #include <cstdint>
+#include <functional>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -31,12 +33,15 @@ inline constexpr std::array<std::string_view, 13> kPaletteHues = {
 // False, with `error`, when the palette lacks a background or a foreground. `palette` is what ReadPalette gave, so what could be filled in is there.
 bool MakePaletteTheme(const ThemePalette& palette, PaletteTheme* out, std::string* error);
 
+// Every name the palette holds (its neutrals, accent, hues and `others`) with its colour. FillPaletteColors over it gives back the filled colors.toml.
+std::map<std::string, uint32_t, std::less<>> PaletteNames(const PaletteTheme& palette);
+
 // The theme's shades: its hues (one tile for equal colours), each named for its key, their primary the hue. The default is the one whose colour is the accent;
 // where the accent is no hue's, a shade "accent" in that colour comes first and is the default. So the theme looks as it is written until another is chosen.
 std::vector<ThemeShade> PaletteShades(const PaletteTheme& palette, std::string* default_shade);
 
 // The palette as a light or a dark window draws it: itself in its own mode; in the other, its foreground and background change places, each pushed towards the
-// end of the scale it now sits on. The accent and the hues stay.
+// end of the scale it now sits on. The accent and the hues stay; a neutral the file writes under another name (color8, selection_foreground) is dropped.
 PaletteTheme PaletteInMode(const PaletteTheme& palette, bool light);
 
 // ---- The mapping ----

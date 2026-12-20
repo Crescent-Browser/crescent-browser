@@ -40,28 +40,6 @@ bool IsUnsafe(uint32_t cp) {
          (cp >= 0xE0000 && cp <= 0xE007F);
 }
 
-// A piece of what a file says, quoted for a warning: unsafe characters become spaces and a long text is cut.
-std::string Quoted(std::string_view text) {
-  constexpr size_t kLimit = 40;
-  std::string out = "\"";
-  for (size_t pos = 0; pos < text.size();) {
-    if (out.size() > kLimit) {
-      out += "…";
-      break;
-    }
-    size_t length = 1;
-    const uint32_t cp = CodePoint(text, pos, &length);
-    if (IsUnsafe(cp)) {
-      out.push_back(' ');
-    } else {
-      out.append(text.substr(pos, length));
-    }
-    pos += length;
-  }
-  out.push_back('"');
-  return out;
-}
-
 bool IsOneOf(std::string_view word, std::string_view words) {
   if (word.empty() || word.find(' ') != std::string_view::npos) return false;
   for (size_t start = 0; start < words.size();) {
@@ -115,7 +93,7 @@ std::string ReadWord(const Value& table, std::string_view key, std::string_view 
   const Value* value = table.Find(key);
   if (!value) return std::string();
   if (value->IsString() && IsOneOf(value->string_value(), words)) return value->string_value();
-  std::string line = std::string(key) + (value->IsString() ? " can't be " + Quoted(value->string_value()) : std::string(" must be a word")) + "; use " + choices;
+  std::string line = std::string(key) + (value->IsString() ? " can't be " + QuoteThemeText(value->string_value()) : std::string(" must be a word")) + "; use " + choices;
   if (error) *error = line;
   Warn(file, std::move(line));
   return std::string();
@@ -160,7 +138,7 @@ std::optional<uint32_t> ReadShadeColor(const Value& value, const std::string& la
 
 void ReadShade(const std::string& id, const Value& table, std::string_view rules, ThemeFile* file) {
   if (!IsThemeId(id)) {
-    Warn(file, "shade " + Quoted(id) + " is left out: an id is up to 32 of a-z, 0-9 and -, starting with a letter or digit");
+    Warn(file, "shade " + QuoteThemeText(id) + " is left out: an id is up to 32 of a-z, 0-9 and -, starting with a letter or digit");
     return;
   }
   const std::string where = "shades." + id + ".";
@@ -182,7 +160,7 @@ void ReadShade(const std::string& id, const Value& table, std::string_view rules
       *color = ReadShadeColor(table.item(i), where + key, file);
       unusable = unusable || !*color;
     } else if (key != "name") {
-      Warn(file, "unknown key " + Quoted(key) + " in shades." + id + "; use name, primary, secondary, tertiary and accent");
+      Warn(file, "unknown key " + QuoteThemeText(key) + " in shades." + id + "; use name, primary, secondary, tertiary and accent");
     }
   }
   shade.name = ReadText(table, "name", kMaxThemeNameBytes, where, file);
@@ -226,7 +204,7 @@ void ReadShades(const Value& root, std::string_view rules, ThemeFile* file) {
 void ReadToken(const std::string& name, const Value& value, const std::string& where, std::vector<TokenValue>* out, ThemeFile* file) {
   const TokenSpec* spec = FindThemeToken(name);
   if (!spec) {
-    Warn(file, where + ": there is no token " + Quoted(name));
+    Warn(file, where + ": there is no token " + QuoteThemeText(name));
     return;
   }
   const std::string label = where + "." + name;
@@ -319,6 +297,27 @@ ThemeToml ParseThemeToml(std::string_view text) {
 ThemeFile ReadThemeKeys(const ThemeToml& toml, std::string_view inherited_rules);
 
 }  // namespace
+
+std::string QuoteThemeText(std::string_view text) {
+  constexpr size_t kLimit = 40;
+  std::string out = "\"";
+  for (size_t pos = 0; pos < text.size();) {
+    if (out.size() > kLimit) {
+      out += "…";
+      break;
+    }
+    size_t length = 1;
+    const uint32_t cp = CodePoint(text, pos, &length);
+    if (IsUnsafe(cp)) {
+      out.push_back(' ');
+    } else {
+      out.append(text.substr(pos, length));
+    }
+    pos += length;
+  }
+  out.push_back('"');
+  return out;
+}
 
 bool IsShippedThemeId(std::string_view id) { return IsOneOf(id, "prism afterglow lumen eclipse meridian"); }
 
@@ -415,7 +414,7 @@ ThemeFile ReadThemeKeys(const ThemeToml& toml, std::string_view inherited_rules)
   file.ok = true;
   for (size_t i = 0; i < root.size(); ++i) {
     const std::string& key = root.key(i);
-    if (!IsOneOf(key, "name summary base rules shade_label default_shade scheme texture grain glow shades tokens")) Warn(&file, "unknown key " + Quoted(key));
+    if (!IsOneOf(key, "name summary base rules shade_label default_shade scheme texture grain glow shades tokens")) Warn(&file, "unknown key " + QuoteThemeText(key));
   }
   // The rules first: they decide which colours a shade needs.
   file.rules = ReadWord(root, "rules", "prism afterglow lumen eclipse meridian palette", "prism, afterglow, lumen, eclipse, meridian or palette", &file,
@@ -424,7 +423,7 @@ ThemeFile ReadThemeKeys(const ThemeToml& toml, std::string_view inherited_rules)
     if (base->IsString() && IsThemeId(base->string_value())) {
       file.base = base->string_value();
     } else {
-      file.base_error = "base must be a theme's folder name" + (base->IsString() ? ", not " + Quoted(base->string_value()) : std::string());
+      file.base_error = "base must be a theme's folder name" + (base->IsString() ? ", not " + QuoteThemeText(base->string_value()) : std::string());
       Warn(&file, file.base_error);
     }
   }
@@ -471,20 +470,22 @@ std::optional<uint32_t> ThemePalette::color(std::string_view key) const {
   return found == colors.end() ? std::nullopt : std::optional<uint32_t>(found->second);
 }
 
-uint32_t MixThemeColor(uint32_t a, uint32_t b, int percent) {
-  const uint32_t t = static_cast<uint32_t>(std::clamp(percent, 0, 100));
+uint32_t MixThemeColorParts(uint32_t a, uint32_t b, uint64_t part, uint64_t whole) {
   uint32_t out = 0xFF000000u;
   for (int shift : {16, 8, 0}) {
-    const uint32_t x = (a >> shift) & 0xFF, y = (b >> shift) & 0xFF;
-    out |= ((x * (100 - t) + y * t + 50) / 100) << shift;
+    const uint64_t x = (a >> shift) & 0xFF, y = (b >> shift) & 0xFF;
+    out |= static_cast<uint32_t>((x * (whole - part) + y * part + whole / 2) / whole) << shift;
   }
   return out;
 }
 
-namespace {
+uint32_t MixThemeColor(uint32_t a, uint32_t b, int percent) {
+  return MixThemeColorParts(a, b, static_cast<uint64_t>(std::clamp(percent, 0, 100)), 100);
+}
 
 // omarchy-theme-color's resolve_theme_colors, in its order. A colour that cannot be had from what is written stays absent.
-void FillPalette(std::map<std::string, uint32_t, std::less<>>& c) {
+void FillPaletteColors(std::map<std::string, uint32_t, std::less<>>* colors) {
+  std::map<std::string, uint32_t, std::less<>>& c = *colors;
   auto has = [&c](std::string_view key) { return c.find(key) != c.end(); };
   // Gives `key` the first of `from` that is there, when it has none of its own.
   auto alias = [&c, &has](const std::string& key, std::initializer_list<std::string_view> from) {
@@ -574,8 +575,6 @@ void FillPalette(std::map<std::string, uint32_t, std::less<>>& c) {
   }
 }
 
-}  // namespace
-
 ThemePalette ReadPalette(std::string_view text, bool has_light_mode_file) {
   ThemePalette palette;
   if (text.size() > kMaxThemeFileBytes) {
@@ -613,7 +612,7 @@ ThemePalette ReadPalette(std::string_view text, bool has_light_mode_file) {
     }
     Warn(&palette, std::string(key) + " must be \"light\" or \"dark\"");
   }
-  FillPalette(palette.colors);
+  FillPaletteColors(&palette.colors);
   const auto background = palette.color("background");
   if (!background) Warn(&palette, "there is no background colour");
   if (!palette.color("foreground")) Warn(&palette, "there is no foreground colour");
@@ -644,7 +643,7 @@ const std::string& DisplayName(const ThemeStatus& theme) { return theme.name.emp
 
 // A folder name as the Settings line may show it: no character that moves or hides text, and not too long.
 std::string Shown(std::string_view name) {
-  const std::string quoted = Quoted(name);
+  const std::string quoted = QuoteThemeText(name);
   return quoted.substr(1, quoted.size() - 2);
 }
 

@@ -133,6 +133,7 @@ std::string BuildSavedPaletteFile(const PaletteTheme& palette) {
   Line(&out, "light_foreground", Colour(palette.light_foreground));
   Line(&out, "bright_foreground", Colour(palette.bright_foreground));
   for (const auto& [name, color] : palette.hues) Line(&out, name, Colour(color));
+  for (const auto& [name, color] : palette.others) Line(&out, name, Colour(color));
   return out;
 }
 
