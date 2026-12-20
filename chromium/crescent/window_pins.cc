@@ -853,7 +853,31 @@ struct PinNote {
   int retries = 0;  // passes it waited out a session restore
   // Who made the change (the person, sync, a script). The pass runs after they are done, perhaps inside another's change.
   ChangeOrigin origin = CurrentChangeOrigin();
+  bool held = false;  // passed once already, waiting for a window's question (MoveMustWait)
 };
+
+// A copy a pass moved to another Space: who moved it, and the pin it is a copy of.
+struct PinMove {
+  ChangeOrigin origin;
+  PinFacts pin;
+};
+
+// Whether a copy's move to another Space has to wait: the copy is a pane of a split view, which the move takes apart (hiding the page beside it), and
+// its window has a question open. The report waits for a later pass, which moves it once the question is answered.
+bool MoveMustWait(BrowserWindowInterface* window, tabs::TabInterface* tab, const PinFacts& pin) {
+  return tab && tab->IsSplit() && pin.space != SpaceForTab(window, tab) && WindowAwaitsAnswer(window);
+}
+
+// A copy snoozed in another window leaves the front and unloads, after the sync has finished.
+void SettleSnoozedCopyLater(tabs::TabInterface* tab) {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce([](base::WeakPtr<tabs::TabInterface> tab) {
+        // Asked here, when it runs: a window with a question open keeps its front tab.
+        BrowserWindowInterface* const front = tab ? tab->GetBrowserWindowInterface() : nullptr;
+        if (front && front->GetTabStripModel()->GetActiveTab() == tab.get() && WindowAwaitsAnswer(front)) return;
+        SettleSnoozedTab(tab.get());
+      }, tab->GetWeakPtr()));
+}
 
 // The pins a pass gives one window, by one maker: each maker's get a fill of their own, so that the person's stay the person's beside a script's or sync's.
 struct PinAdds {
@@ -923,9 +947,9 @@ void FlushNotes() {
   // Pins to add, by window and by maker.
   std::map<std::tuple<BrowserWindowInterface*, ChangeActor, std::string>, PinAdds> adds;
   std::set<BrowserWindowInterface*> changed;
-  // The copies this pass moved to another Space, by window, and who moved each.
+  // The copies this pass moved to another Space, by window, and each one's move.
   std::map<BrowserWindowInterface*, std::vector<tabs::TabInterface*>> moved;
-  std::map<const tabs::TabInterface*, ChangeOrigin> movers;
+  std::map<const tabs::TabInterface*, PinMove> movers;
   std::map<Profile*, std::set<std::string>> touched;
   bool waiting = false;
   for (PinNote& note : notes) {
@@ -943,7 +967,8 @@ void FlushNotes() {
     const ScopedChangeOrigin as_made(note.origin.actor, note.origin.name);
     content::WebContents* source = note.source.get();
     PinFacts facts = source ? FactsOf(source, note.facts.identity) : note.facts;
-    touched[profile].insert(facts.identity);
+    // A held report's rows were drawn when it was first passed: not again each time it is looked at.
+    if (!note.held) touched[profile].insert(facts.identity);
     if (note.kind == PinChangeKind::kLoad) continue;  // nothing changed but the rows
     const bool made_pin = note.kind == PinChangeKind::kPin || note.kind == PinChangeKind::kPinnedHere;
     if (made_pin && facts.pinned && !source) continue;  // gone before it was seen
@@ -1008,12 +1033,19 @@ void FlushNotes() {
       CopiesWatch* watch = WatchFor(windows[source_window]);
       tabs::TabInterface* const arrived = tabs::TabInterface::MaybeGetFromContents(source);
       const std::string was = SpaceForTab(windows[source_window], arrived);
+      if (MoveMustWait(windows[source_window], arrived, truth)) {
+        note.facts = facts;
+        note.held = true;
+        Notes().push_back(std::move(note));
+        waiting = true;
+        continue;
+      }
       if (watch) ++watch->adding;
       ApplyPinFields(source, FieldsOf(truth));
       if (watch) --watch->adding;
       if (SpaceForTab(windows[source_window], arrived) != was) {
         moved[windows[source_window]].push_back(arrived);
-        movers.insert_or_assign(arrived, note.origin);
+        movers.insert_or_assign(arrived, PinMove{note.origin, truth});
       }
       changed.insert(windows[source_window]);
       for (const PinSyncStep& step : PlanPinSync(truth, holds))
@@ -1032,6 +1064,7 @@ void FlushNotes() {
     }
     ScheduleSnapshot(profile);
 
+    bool held_back = false;  // a copy's move waits for its window's question (MoveMustWait)
     for (const PinSyncStep& step : steps) {
       BrowserWindowInterface* window = windows[step.window];
       CopiesWatch* watch = WatchFor(window);  // a filled window the person hasn't touched stays that
@@ -1061,21 +1094,17 @@ void FlushNotes() {
         case PinSyncAction::kUpdate: {
           tabs::TabInterface* tab = copies[step.window][step.held];
           const std::string was = SpaceForTab(window, tab);
+          if (MoveMustWait(window, tab, truth)) {
+            held_back = true;
+            break;
+          }
           if (watch) ++watch->adding;
           ApplyPinFields(tab->GetContents(), FieldsOf(truth));
           if (SpaceForTab(window, tab) != was) {
             moved[window].push_back(tab);
-            movers.insert_or_assign(tab, note.origin);
+            movers.insert_or_assign(tab, PinMove{note.origin, truth});
           }
-          // Snoozed in another window: this copy leaves the front and unloads, after the sync has finished.
-          if (IsTabAsleep(tab))
-            base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-                FROM_HERE, base::BindOnce([](base::WeakPtr<tabs::TabInterface> tab) {
-                  // Asked here, when it runs: a window with a question open keeps its front tab.
-                  BrowserWindowInterface* const front = tab ? tab->GetBrowserWindowInterface() : nullptr;
-                  if (front && front->GetTabStripModel()->GetActiveTab() == tab.get() && WindowAwaitsAnswer(front)) return;
-                  SettleSnoozedTab(tab.get());
-                }, tab->GetWeakPtr()));
+          if (IsTabAsleep(tab)) SettleSnoozedCopyLater(tab);
           if (watch) {
             --watch->adding;
             const auto made = watch->made.find(truth.identity);
@@ -1091,6 +1120,12 @@ void FlushNotes() {
           if (LetCopyGo(window, copies[step.window][step.held], truth.identity, /*keep_page=*/true, /*gone=*/true)) changed.insert(window);
           break;
       }
+    }
+    if (held_back) {
+      note.facts = facts;
+      note.held = true;
+      Notes().push_back(std::move(note));
+      waiting = true;
     }
   }
 
@@ -1131,12 +1166,22 @@ void FlushNotes() {
       const std::optional<split_tabs::SplitTabId> split = tab->GetSplit();
       if (!split) continue;
       const std::string space = SpaceForTab(window, tab);
-      if (std::ranges::all_of(model->GetSplitData(*split)->ListTabs(), [&](tabs::TabInterface* pane) { return SpaceForTab(window, pane) == space; }))
-        continue;
-      const ChangeOrigin& mover = movers.at(tab);
+      const auto panes = model->GetSplitData(*split)->ListTabs();
+      if (std::ranges::all_of(panes, [&](tabs::TabInterface* pane) { return SpaceForTab(window, pane) == space; })) continue;
+      const ChangeOrigin& mover = movers.at(tab).origin;
       const ScopedChangeOrigin as_moved(mover.actor, mover.name);
       if (watch) ++watch->adding;
       model->RemoveSplit(*split);
+      // A split pane can't sleep, so a copy moved with a snooze takes it now that it stands alone.
+      for (tabs::TabInterface* pane : panes) {
+        const auto move = movers.find(pane);
+        if (move == movers.end() || !move->second.pin.snooze_until_ms) continue;
+        ApplyPinFields(pane->GetContents(), FieldsOf(move->second.pin));
+        if (IsTabAsleep(pane)) SettleSnoozedCopyLater(pane);
+        if (!watch) continue;
+        const auto made = watch->made.find(move->second.pin.identity);
+        if (made != watch->made.end()) made->second = CopyNow(window, pane);
+      }
       if (watch) --watch->adding;
     }
   }
@@ -1146,7 +1191,7 @@ void FlushNotes() {
     // Only a moved copy in front is left: showing another tab is part of the change of whoever moved that one.
     const auto mover = movers.find(window->GetTabStripModel()->GetActiveTab());
     if (mover == movers.end()) continue;
-    const ScopedChangeOrigin origin(mover->second.actor, mover->second.name);
+    const ScopedChangeOrigin origin(mover->second.origin.actor, mover->second.origin.name);
     CopiesWatch* watch = WatchFor(window);  // a filled window the person hasn't touched stays that
     if (watch) ++watch->adding;
     KeepSpaceTabInFront(window, left);
