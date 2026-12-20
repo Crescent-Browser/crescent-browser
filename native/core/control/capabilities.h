@@ -61,7 +61,8 @@ std::span<const std::string_view> UnsupportedPageWords();
 // How long an Allow lasts.
 enum class GrantScope {
   // One connection (the id the browser gave it in the hello, protocol.h), which is one run of the tool; or one chat, the one whose secret the hello proved.
-  // Never a request's `cause`: the client chooses that and the script log shows it, so another script could copy it.
+  // For a site, a page session, known by a secret the browser makes (section 2.6; not built yet). Never a request's `cause`: the client chooses that and the
+  // script log shows it, so another script could copy it.
   kThisTime,
   kUntilQuit,  // until this launch of the browser ends
   kAlways,     // stored in the table

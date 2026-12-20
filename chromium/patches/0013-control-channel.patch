@@ -52,7 +52,7 @@ diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/fr
    }
 +  # Crescent: the control channel in the browser (crescent/control_browser.h). macOS and Linux, like its portable half.
 +  if (!is_win) {
-+    sources += [ "//crescent/control_browser.cc" ]
++    sources += [ "//crescent/control_browser.cc", "//crescent/control_prompt.cc" ]
 +  }
 +  if (is_linux) {
 +    sources += [ "//crescent/change_origin.cc" ]  # macOS has it above, with the Hub client

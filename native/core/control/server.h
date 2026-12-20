@@ -119,15 +119,55 @@ struct WindowFacts {
   std::string profile_dir;
   bool normal = false;             // a browser window, not a popup, an app or DevTools
   bool private_or_guest = false;   // never a target
+  std::string id;                  // the window's number in this launch, as a reply names it
+  bool minimized = false;
+  bool busy = false;  // it has a dialog or a sheet of its own open
 };
 // The Profile of the first window of `by_activation` (the most recently used first) that a script may act in; empty when there is none.
 std::string FrontProfile(std::span<const WindowFacts> by_activation);
 
-// ---- Capabilities ----
+struct WindowChoice {
+  std::string id;
+  std::string profile_dir;
+  std::optional<Error> error;
+};
+// The window `commands run` acts in: the one numbered `wanted` or, without one, the most recently used normal window of `profile_dir`. A private or Guest window
+// is never it, and with `profile_named` the numbered window has to be that Profile's.
+WindowChoice ChooseWindow(const std::optional<std::string>& wanted, bool profile_named, const std::string& profile_dir,
+                          std::span<const WindowFacts> by_activation);
 
-// Nothing when everybody has the verb's capability without being asked. Else grant_required with `prompt` "blocked": no grants are kept and no prompt is shown
-// yet (PR 4.3).
-std::optional<Error> CheckCapability(const Verb& verb);
+// The window a prompt is asked in, never a private or Guest one: the one numbered `wanted` when the request acts in one (null when that window is gone), else the
+// best of the others. One of `profile_dir` comes first, then one that is on screen, then one with no dialog of its own, and among equals the most recently used.
+// Null when there is none. A window that is `busy` can still be the answer: the prompt then waits for its dialog to close.
+const WindowFacts* ChoosePromptWindow(const std::string& wanted, const std::string& profile_dir, std::span<const WindowFacts> by_activation);
+
+// What running a command in a window came to.
+enum class RunOutcome {
+  kRan,
+  kNoWindow,     // the window went
+  kNotRunnable,  // this Crescent has no way to run it from here
+  kDisabled,     // it is not available in that window now
+};
+// Nothing for kRan; else no_window, command_not_runnable or command_disabled.
+std::optional<Error> RunError(RunOutcome outcome, std::string_view id);
+// What `commands run` answers: {"id","window","profile"}.
+Json CommandRunData(std::string_view id, std::string_view window, std::string_view profile_dir);
+
+// ---- Grants ----
+
+// Why a request that needs a grant does not get it (grants.h has the rules).
+enum class GrantRefusal {
+  kShown,     // the client would not wait: the prompt is open
+  kQueued,    // the client would not wait: the prompt is not up yet (another question, or a dialog in the way)
+  kTimedOut,  // nobody answered in time
+  kNotRead,   // what is allowed was not read in time: the system has not given the key
+  kDenied,    // "Not now", just now
+  kResting,   // "Not now" less than ten minutes ago: not asked again
+  kFull,      // a prompt is open and three more wait
+  kNoWindow,  // there is no normal window to ask in
+};
+// grant_required, with the grant and `prompt`: "shown", "queued", "timed_out", "denied" or "blocked".
+Error GrantError(const Verb& verb, std::string_view capability, GrantRefusal why);
 
 // ---- Verbs ----
 
@@ -139,9 +179,10 @@ std::optional<std::string_view> ArrivesInPr(std::string_view verb);
 // The `unsupported` refusal of a verb of the table that has no handler yet: it names that PR.
 Error NotBuiltYet(const Verb& verb);
 
-// The checks a request gets, in order: the verb is in the table (unknown_verb), its arguments (bad_args), the target Profile, the capability, then whether
-// there is a handler. Nothing when the handler may run; *profile_dir is then the target (may be empty).
-std::optional<Error> CheckRequest(const Request& request, std::span<const ProfileFacts> profiles, std::string* profile_dir);
+// The checks a request gets before its grant is looked at, in order: the verb is in the table (unknown_verb), its arguments (bad_args), the target Profile,
+// whether there is a handler, and whether any grant could allow it (for `commands run`: unknown_command, never_allowed). Nothing when the grant may now be
+// looked at; *profile_dir is then the target (may be empty) and *capability what the caller must hold.
+std::optional<Error> CheckRequest(const Request& request, std::span<const ProfileFacts> profiles, std::string* profile_dir, std::string* capability);
 
 // The log's verdict for a reply with this error code ("" for none): "ok", "denied" for a refusal of permission, else "error".
 std::string_view VerdictFor(std::string_view error_code);
@@ -155,6 +196,10 @@ Json CommandsListData();
 Json ReloadData(const std::string& folder, const std::string& folder_error, std::span<const config::FileStatus> files, const config::StatusLine& summary);
 // What `status` answers: {"browser","protocol":{"min","max"},"profiles":[{"dir","name","active","loaded"}]}.
 Json StatusData(const std::string& browser, std::span<const ProfileFacts> profiles);
+
+// The parent's process id in the text of Linux's /proc/<pid>/stat: the second field after the command's name, which is in parentheses and may itself hold
+// spaces and parentheses. Nothing when the text is not that.
+std::optional<int64_t> ParentInProcessStat(std::string_view stat);
 
 // The channel of an app by its bundle identifier: "release", "dev", "qa" or "".
 std::string ChannelFor(std::string_view bundle_id);

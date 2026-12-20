@@ -159,7 +159,7 @@ Exit codes: `0` done, `1` the verb failed, `2` wrong usage (prints help, runs no
 | `not_running`, `connect_failed`, `bad_token`, `version_mismatch` | channel |
 | `connection_lost` (exit 1) | channel: the connection closed after the request was sent, so the browser may have acted |
 | `bad_request`, `unknown_verb`, `bad_args`, `too_large` | shape |
-| `grant_required` (with `grant`, and `prompt`: `shown`, `timed_out`, `denied`, `blocked`), `never_allowed` | permission |
+| `grant_required` (with `grant`, and `prompt`: `shown`, `queued`, `timed_out`, `denied`, `blocked`), `never_allowed` | permission |
 | `profile_not_open`, `no_window`, `private_window` | target |
 | `not_found`, `ambiguous` (with `candidates`), `not_archivable`, `last_space`, `invalid_name`, `limit_reached` | Crescent's own things |
 | `unknown_command`, `command_not_runnable`, `command_disabled` | `commands run` |
@@ -212,17 +212,48 @@ The defaults are the ones issue #280 decided. Moves are behind a prompt because 
 
 ```
 A script wants to see your tabs' addresses and titles
-Asked by: crescent · started from Terminal (pid 4312)
+Asked by: "crescent", as it calls itself
+Started from: /System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal (pid 4302), as the system reports it
+Program: /Applications/Crescent Browser.app/Contents/MacOS/crescent
+Process ID: 4312
+Profile: Personal
 
-            [ Not now ]   [ Allow this time ]   [ Allow until I quit ]   [ Always allow ]
+     [ Always allow ]   [ Allow all scripts until I quit ]   [ Allow once ]   [ Not now ]
 ```
 
-- The default button is **Not now**. Allow buttons take no input for the first 500 ms (`views::InputEventActivationProtector`, **F** `ui/views/input_event_activation_protector.h`), so a key already on its way cannot approve.
-- "This time" lasts for one connection (the `connection` id of the hello, so one CLI run), or for the chat when a chat asked, and never for the `cause`, which the client chooses and `log` shows, so another script could copy it. "Until I quit" lasts for this launch. "Always" is stored. How long "this time" lasts is not settled (open question 18).
-- One prompt at a time, at most three waiting; the rest get `grant_required` with `prompt: "blocked"`. After **Not now**, the same grant is not asked again for ten minutes of this launch; Settings shows it under "Asked and refused" with an Allow button.
+- The default button is **Not now**, the rightmost, where macOS habit sends a click; **Always allow**, the broadest lasting grant, is the leftmost. Allow buttons take no input for the first 500 ms (`views::InputEventActivationProtector`, **F** `ui/views/input_event_activation_protector.h`), so a key or a click already on its way cannot approve. The time runs from when the dialog is in view and has the keyboard, not from when it was asked for, and again each time it comes back into view. A window that has a dialog or a sheet of its own is waited for: a second sheet would wait unseen behind it and then appear where the pointer is.
+- "Started from" is what the system reports of the caller: on macOS the app it holds responsible for the process (`responsibility_get_pid_responsible_for_pid`), else the parent; on Linux the parent. It names what a person knows, since the program that connects is usually the `crescent` tool. It is the whole path of the program's file (`proc_pidpath`, `/proc/<pid>/exe`), because any program can be given another's name; a path longer than 1024 bytes keeps its beginning and its end and loses the middle. With no file (another user's process, or a deleted one) it is the name alone, marked as the program's own. It is in the script log too. It is not checked further and keys no grant.
+- The window is of the request's Profile first, then one on screen before a minimized one, then one without a dialog. For `commands run` it is the window the command runs in.
+- How long each button lasts (the owner's answer to question 18). The `cause` is never the key of a grant: the client chooses it and `log` shows it, so another script could copy it.
+  - **Allow once** lasts for one connection (the `connection` id of the hello, so one CLI run). This is the rule for `tabs.read`, `tabs.close`, `organize` and `commands.all`.
+  - **Allow all scripts until I quit** lasts for this launch. The button says "all scripts" because the grant goes to the actor `script:cli`, which is every script.
+  - **Always allow** is stored. A site has no such button.
+  - A chat (Part B) will have **Allow for this chat**. It is not built.
+- **Page grants** (`page.read:<site>`, `page.act:<site>`), from PR 4.7 on. The button reads **Allow for this script session**, with a line under it saying when it ends.
+  - The grant belongs to a page session and is keyed by a secret that the browser makes when the session starts. The secret is given only in that reply, printed as an `export` line. It is never in argv or in the script log.
+  - It covers that session, that site and that Profile. It ends when the session closes, on **Stop** or **Stop all scripts**, at quit, after 15 minutes without use, or after 4 hours at most.
+  - A caller without the secret gets a grant for its one connection.
+  - The browser makes no hard check of the caller's terminal session. The log records the pid and the session.
+- One prompt at a time, at most three waiting; the rest get `grant_required` with `prompt: "blocked"`. After **Not now**, the same grant is not asked again for ten minutes of this launch; Settings shows it under "Asked and refused" with an Allow button. Closing the prompt or its window counts as **Not now**. A prompt that nobody answers for 60 seconds goes away, and that is not a refusal. This holds for a request sent with `wait: false` too, which is answered at once with `prompt: "shown"`, or `"queued"` when its question is not on screen yet. A request that needs a grant while the stored grants are still being read (macOS may be asking for the keychain's password) waits at most the same 60 seconds, `wait: false` included, and is then refused with `prompt: "timed_out"`. When there is no normal window to ask in, the request is refused and no window is opened.
 - The prompt has no verb, is not a web page, and is not in any tab a page session can attach to. It is not reachable through the socket.
 
-**Storage.** `<user data dir>/Crescent Control/grants`, in the sealed store with a keychain key (**F** `SyncSealedStore`), because a plain file could be edited by the very script it limits. A file that does not open is treated as empty and reported in Settings. On Linux without a secret service the file is 0600 and unsealed; Settings says so.
+**Storage.** `<user data dir>/Crescent Control/grants`. A plain file could be edited by the very script it limits, so forging or editing it must need a secret that a program of the person's cannot get without the person's approval. What gives that differs by system.
+
+- **macOS.** The whole table is sealed with AES-256-GCM. The key is 32 random bytes that Crescent keeps in a Keychain item of its own (service `Crescent Control Grants`, one for each data folder, the folder's path as the account), never in the file. It is apart from Chromium's "Safe Storage", and nothing in the file is taken as the key or as proof of it. A fixed label, the data folder and the file's number are authenticated with the table.
+  - **One keychain.** The item is in the person's login keychain, opened by its path, `Library/Keychains/login.keychain-db` under the home folder the password database gives, and named to every call. The search list, the default keychain and `HOME` are never asked: a program of the person's can change all three without a question.
+  - **Only Crescent's own item.** Before the value is asked for, the item's partition list must be exactly this copy's signing identity (`teamid:<team>`, or `cdhash:<hash>` for an ad-hoc copy) and its access list must trust no other program. A trusted program is compared by its code requirement (`SecTrustedApplicationCopyRequirement` against this copy's designated requirement), never by its path: macOS runs a copy from a disk image or from Downloads from a new path at each launch. The partition list's entry must hold that one authorization and nothing else. An access list that does not read counts as another program's. A program can replace the item's value, or make an item of its own, without any question, and then the partition list names that program. Such an item is not read (so nobody is asked), the file is treated as bad, Settings says so, and the next change the person makes deletes it and keeps a new key in a new item. Both lists are looked at again after the value is read. An ad-hoc test copy has a new identity after each rebuild, so it takes its own item for another program's.
+  - **Writes.** Crescent's own item is changed in place. The new number goes to the item before the file is written, so no file is ever newer than the item's number, and a file numbered above it is refused. A stop between the two leaves a file older than the number, which is refused. A write that fails for any reason but a locked keychain deletes the saved file and drops the item, so that nothing removed comes back.
+  - **A change that waits.** A change that removes something deletes the saved file before the key is asked for, so it holds at the next start even if the system never answers. When the keychain is locked or the person cancels its password, nothing more is asked of it (no second dialog), and Settings says that the change is not saved yet. A quit before it is saved loses every "always" grant of a table whose file was deleted: each has to be allowed again. A save that is only under way says nothing.
+    - The task that failed reports whether the keychain was unlocked at that moment. **Locked:** Settings says to unlock it, and Crescent saves on the system's notice of an unlock, or when a look every 30 seconds, which asks the person nothing, finds it unlocked. **Unlocked** (the person said no): nothing is retried while the keychain stays unlocked, and the next change saves both; if a later look finds it locked, the wait turns into one for an unlock, and the unlock after it saves (and may ask again). A notice that arrives during a save is taken as that save's. One that is delivered only after such a save has failed can still start one more try.
+    - The notice comes from one callback (`SecKeychainAddCallback`), added once a process, never removed and given no context: the system hands a notice to a timer that removing the callback does not cancel. It listens to the item's keychain only.
+    - A file that was never read (the keychain was locked at the start) is read before it is written over. A removal made first deletes it, so the whole saved list goes, and Settings says so. A removal made while it is being read discards what the read gives.
+- **Linux.** A plain file, mode 0600. The secret service hands its secrets to any program of the person's, so sealing would not protect the file. Any program the person runs can edit it, and the manual and Settings say so.
+
+With `--use-mock-keychain` (tests, QA copies) nothing is stored: no file is read or written and "always" lasts until quit, because there is no key there that a program could not know. The key is asked for only when there is a file to read or a grant to write.
+
+A file that does not open (forged, changed, another key, another data folder, another number, not a regular file of the person's own with one name) is treated as empty and reported in Settings. A locked Keychain leaves a file that has not been read as it is, unless the person removes something.
+
+**Known limits.** A program that swaps the item between Crescent's check and its read can make a stray Keychain password dialog naming Crescent's grants item appear: the person should deny it. What is then read is not used. A removal made while the keychain is locked, with Crescent quit before it is unlocked, can be undone by a copy of the old file that a program kept. Crescent does not delete the item to close this: the delete begins with the same look-up as the read, which can show the unlock dialog a second time.
 
 ```json
 {"v":1,"grants":[
@@ -232,7 +263,7 @@ Asked by: crescent · started from Terminal (pid 4312)
 
 The file holds "always" grants alone. A site cannot be allowed "always" (open question 3), so no `page.*` grant is ever stored, and a file that holds one is not read.
 
-**Settings › Advanced › Scripts** lists the switch for the channel, the granted capabilities with a Remove button each, the sites, what was refused, and the recent activity (section 2.7). Only this page and the prompt write the table.
+**Settings › Advanced › Scripts** lists the switch for the channel, the granted capabilities with a Remove button each (sites too, once page verbs exist), what was refused, and the recent activity (section 2.7). Only this page and the prompt write the table.
 
 ### 2.7 The script log
 
@@ -244,9 +275,11 @@ The file holds "always" grants alone. A site cannot be allowed "always" (open qu
  "verdict":"ok","code":"","ms":41}
 ```
 
-- `verdict` is `ok`, `error`, `denied`, `asked` (a prompt was shown; `code` then says how it ended).
+- `from` and `from_pid`, when the system told what started the caller: the whole path of its file, cleaned, or its name marked as the program's own.
+- `verdict` is `ok`, `error`, `denied`, `asked` (a prompt was shown; `code` then says how it ended), or `not_loaded` (refused because the stored grants had not been read: nobody was asked and nothing was decided).
+- A line of `commands run` also has `command`, the id, when it is one of the registry's.
 - **No content.** Never typed text, page text, full addresses, script source or results. `fill` and `type` record the length; `eval` records the length and a SHA-256; `open` records the site only.
-- Settings shows the last 200 lines grouped by `cause`, with "Stop this script" (closes that client's connections and ends its "this time" grants). `crescent log --json` prints the same lines.
+- Settings shows the last 200 lines grouped by `cause`, with "Stop this script" (closes that client's connections and ends its "this time" grants). `crescent log --json` prints the same lines. PR 4.3 built the list in Settings; "Stop this script" and `crescent log` are not built yet.
 - It never syncs (**F** sync-design 2.3 row 21: tier D).
 
 ### 2.8 Cookies, passwords and sync keys
@@ -340,9 +373,9 @@ The registry holds 126 ids, from `page.reload` to `browsing_data.clear` and `app
 | --- | --- | --- |
 | `safe` | `sidebar.toggle`, `space.next`, `split.create`, `zoom.in`, `page.reload`, `settings.open`, `archive.show` | `commands.safe` |
 | `ask` | `tab.archive`, `today.clear`, `window.close`, `tab_group.close`, `tab.toggle_pin`, `url.copy_clean` and the other copy commands (they write the clipboard), `downloads.open` (it shows file names and where they came from) | `commands.all` |
-| `never` | `app.quit`, `browsing_data.clear`, `profile.show_menu`, `devtools.*`, `page.save_as`, `page.print*`, `file.open`, `window.new_private` | refused: `command_not_runnable` |
+| `never` | `app.quit`, `browsing_data.clear`, `profile.show_menu`, `devtools.*`, `page.save_as`, `page.print*`, `file.open`, `window.new_private` | refused: `never_allowed` |
 
-Commands with no number (actions such as `split.add_left`, `welcome.open`; **F** number 0 in `command_registry.h`) need a small dispatcher of their own. **U:** where the Command Bar runs them today; PR 4.5 finds it and reuses it.
+Commands with no number (actions such as `split.add_left`; **F** number 0 in `command_registry.h`) run through `RunCommandById` (`command_bar.cc`), the same code a `run` entry of the config folder uses. PR 4.3 built this with `commands run`.
 
 ## 4. Page automation in agent-browser's syntax
 
@@ -539,9 +572,9 @@ Each is at most about 1,500 changed lines, into `next/v0.2`, branch `v0.2/<topic
 | --- | --- | --- | --- |
 | 4.1 | `v0.2/control-protocol` | `native/core/control/`: protocol, verb table and lock, capabilities, command classes, log line. CLI: `control_client`, `status`, `instances`. No browser | ctest: shapes, limits, every command id has a class, the lock; a fake server in the test speaks to the real client |
 | 4.2 | `v0.2/control-listener` | `ControlService`, listener, connection, endpoint file, the switch, the log writer; verbs `status`, `config reload`, `commands list` | smoke: wrong user id, wrong token, symlinked run dir, long data-folder path, oversize line, stale endpoint after a crash. Live: a `.dev` copy with its own `--user-data-dir`; two copies at once reach the right one |
-| 4.3 | `v0.2/control-grants` | `ControlGrants`, `ControlPrompt`, Settings › Advanced › Scripts | smoke: defaults, never list, a tampered file reads as empty, a script actor cannot write the table, refusal cool-down. Live: click each button; the 500 ms guard |
+| 4.3 | `v0.2/control-grants` | `ControlGrants`, `ControlPrompt`, Settings › Advanced › Scripts, and `commands run` (moved here from 4.5, so that the prompt has a real verb to ask for) | smoke: defaults, never list, a tampered file reads as empty, a script actor cannot write the table, refusal cool-down. Live: click each button; the 500 ms guard |
 | 4.4 | `v0.2/control-read` | `tabs list`, `spaces list`, `pins list`, `folders list`, with redaction | live: two windows, two Profiles, a private window is absent; without `tabs.read` no address appears anywhere in the reply (a test greps the bytes) |
-| 4.5 | `v0.2/control-tabs` | `tabs open/close/archive/mute`, `spaces new/switch`, `commands run` | live: a pin survives `close`, `archive` refuses it; Archive records name a script; every `never` id is refused |
+| 4.5 | `v0.2/control-tabs` | `tabs open/close/archive/mute`, `spaces new/switch` (`commands run` moved to 4.3) | live: a pin survives `close`, `archive` refuses it; Archive records name a script |
 | 4.6 | `v0.2/control-pins` | `pins add/move`, `pin --folder`, `folders new/move`, `tabs move` | live: a pin added with one window open appears in a second window; names with clashes give `ambiguous`; the Hub publishes the change once |
 | 4.7 | `v0.2/page-sessions` | `PageSessions`, `PageDevToolsClient`, `tab`, `tab new`, `tab tN`, `tab close`, `tab adopt`, `open`, `back`, `forward`, `reload`, `close`, the site prompt, the indicators | unit: the method list is exactly the allowed one; `MayAttachToURL` table. Live against a local fixture site (no network): ids never reused, an unadopted tab cannot be touched, Stop detaches. Fixtures recorded from agent-browser pin the JSON envelope |
 | 4.8 | `v0.2/page-read` | `snapshot`, `-i`, refs, `get`, `is`, `wait` | ctest: snapshot text from recorded trees; live: refs die on navigation; password values never appear; a cross-site frame is one line |
@@ -556,6 +589,9 @@ Rules for all of them, from `docs/plans/customization-v0.2.md`: the reviewer com
 | Risk | What is done about it |
 | --- | --- |
 | Any program of the person's can connect | By design. Reads of browsing, closes, moves and pages need a click; the three secrets are closed whatever is granted; the log shows everything |
+| A program keeps a copy of the grants file from before the person removed a grant, and puts it back | macOS: each file carries a number, and the Keychain item is given the number before the file is written, so only the newest file is accepted. A removal deletes the saved file first. While it cannot reach a locked Keychain the item keeps the old number, so a kept copy is accepted if Crescent quits before the keychain is unlocked and the save is tried again. Linux: nothing, since any program of the person's can edit the file |
+| A program puts its own key where Crescent looks: a keychain of its own first in the search list or as the default, another `HOME`, or a new value or item under the same name | macOS: the login keychain alone, by its path; an item is read only while its partition list and access list are this Crescent's own. What is left: a program that swaps the whole login keychain file for one whose password it knows (the person's other items vanish), or puts back an older copy of the keychain file with the older grants file |
+| A script places the prompt where the person is about to click | It waits for other dialogs to close, and its allow buttons take no input until it has been in view for 500 ms |
 | A program with macOS Accessibility rights could click the prompt | Outside what a browser can stop. The prompt's default is Not now, with a delay; the manual says who can do this |
 | Prompt fatigue | Three scopes, one prompt at a time, a ten-minute rest after a refusal. While "this time" lasts for one connection, each page verb asks again (open question 18) |
 | A click by a script counts as the person's gesture for the page (pop-ups, fullscreen, clipboard, autofill) | Autofill is off in controlled tabs; pop-ups open as session tabs; the rest is noted in the manual |
@@ -861,7 +897,7 @@ Step 8's other parts (look tools, crash to agent, history, undo, sharing) are no
 | 15 | Does attaching a tab to a prompt give that chat read-only use of the tab's site without a second prompt? | Yes. The person did it by hand in the browser's own UI, for that tab |
 | 16 | A default key for the agents panel? | None for now; left-hand keys are scarce, and Cmd+T already reaches it |
 | 17 | AppleScript (SCOPE-12) | After step 4, as a second front end on the same dispatcher. Not in v0.2.0 unless asked |
-| 18 | What does "Allow this time" last for? Each page verb is its own `crescent` call, so this must be answered before PR 4.3. (a) The connection: the strictest, but one prompt for every call, so `open`, "Allow this time", `snapshot` asks again. (b) The caller's terminal session, which the browser takes from the peer (`getsid` of the peer's pid from `SO_PEERCRED` or `LOCAL_PEERPID`), so the client cannot choose it: but every script in that session shares the grant, and a harness that gives each command its own session asks every time. (c) The browser's page session, for page verbs: one prompt for a run of page verbs, but the client names the session (`--session`, `default` unless given). That brings back the reason `cause` was refused (section 2.6): the client chooses the key. Every script that gives no `--session` shares `default`, and a session lasts while calls come within an hour, so for a site "this time" becomes nearly "until I quit". Verbs outside pages still need another rule. (c') As (c), with a secret the browser makes when the session starts and gives only in that reply, like a chat's secret: other scripts cannot learn it, but a script must keep it between its calls (an environment variable it passes on). (d) The connection, with the button renamed "Allow once": nothing is promised that is not kept, and the prompt on every call stays | (c') for page grants, (a) for the others |
+| 18 | **Answered by the owner.** What does "Allow this time" last for? Each page verb is its own `crescent` call, so this had to be answered before PR 4.3. (a) The connection: the strictest, but one prompt for every call, so `open`, "Allow this time", `snapshot` asks again. (b) The caller's terminal session, which the browser takes from the peer (`getsid` of the peer's pid from `SO_PEERCRED` or `LOCAL_PEERPID`), so the client cannot choose it: but every script in that session shares the grant, and a harness that gives each command its own session asks every time. (c) The browser's page session, for page verbs: one prompt for a run of page verbs, but the client names the session (`--session`, `default` unless given). That brings back the reason `cause` was refused (section 2.6): the client chooses the key. Every script that gives no `--session` shares `default`, and a session lasts while calls come within an hour, so for a site "this time" becomes nearly "until I quit". Verbs outside pages still need another rule. (c') As (c), with a secret the browser makes when the session starts and gives only in that reply, like a chat's secret: other scripts cannot learn it, but a script must keep it between its calls (an environment variable it passes on). (d) The connection, with the button renamed "Allow once": nothing is promised that is not kept, and the prompt on every call stays | **Answer:** (c') for page grants, as section 2.6 says ("Allow for this script session"); (d) for the others ("Allow once") |
 
 # Not verified
 

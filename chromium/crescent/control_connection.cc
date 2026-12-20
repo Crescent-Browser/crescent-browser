@@ -2,6 +2,7 @@
 #include "crescent/control_connection.h"
 
 #include <errno.h>
+#include <fcntl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 
@@ -22,10 +23,13 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "native/core/control/grants.h"
 #include "native/core/control/run_dir.h"
 
 #if BUILDFLAG(IS_MAC)
+#include <dlfcn.h>
 #include <libproc.h>
+#include <sys/proc_info.h>
 #endif
 
 namespace crescent {
@@ -56,6 +60,74 @@ std::string ProgramOf(int64_t pid) {
 #endif
 }
 
+// The app or program that started a caller. `program` is the whole path of its file, as the system knows it, since any program can be given another's name.
+// With no file (another user's process, or one whose file was deleted) it is the name alone, marked as that (control::StarterByName).
+struct Starter {
+  std::string program;
+  int64_t pid = 0;
+};
+
+#if BUILDFLAG(IS_MAC)
+// The app macOS holds responsible for `pid`, which is what a permission dialog of the system names: a terminal or an editor, rather than the shell or the
+// tool in between. Else its parent.
+int64_t StarterPid(int64_t pid) {
+  using Responsible = pid_t (*)(pid_t);
+  // Not in any header: looked up, so that a macOS without it gives the parent.
+  static const auto responsible = reinterpret_cast<Responsible>(dlsym(RTLD_DEFAULT, "responsibility_get_pid_responsible_for_pid"));
+  if (responsible) {
+    const pid_t app = responsible(static_cast<pid_t>(pid));
+    if (app > 1 && app != static_cast<pid_t>(pid)) return app;
+  }
+  struct proc_bsdinfo info = {};
+  if (proc_pidinfo(static_cast<int>(pid), PROC_PIDTBSDINFO, 0, &info, sizeof(info)) != static_cast<int>(sizeof(info))) return 0;
+  return info.pbi_ppid;
+}
+
+std::string ProgramOrNameOf(int64_t pid) {
+  std::string program = ProgramOf(pid);
+  if (!program.empty()) return program;
+  std::array<char, 2 * MAXCOMLEN + 1> name{};
+  const int length = proc_name(static_cast<int>(pid), name.data(), static_cast<uint32_t>(name.size()));
+  return length > 0 ? control::StarterByName(base::as_string_view(base::span(name).first(static_cast<size_t>(length)))) : std::string();
+}
+
+Starter StarterOf(int64_t pid) {
+  Starter starter;
+  if (pid <= 0) return starter;
+  const int64_t from = StarterPid(pid);
+  if (from <= 0) return starter;
+  starter.pid = from;
+  starter.program = ProgramOrNameOf(from);
+  return starter;
+}
+#else
+// Read with the system's own calls: this runs on the listener's thread, where //base refuses to block, and /proc does not.
+std::string ReadProc(int64_t pid, const char* file) {
+  const std::string path = "/proc/" + base::NumberToString(pid) + "/" + file;
+  const base::ScopedFD fd(HANDLE_EINTR(open(path.c_str(), O_RDONLY | O_CLOEXEC)));
+  if (!fd.is_valid()) return std::string();
+  std::array<char, 1024> bytes{};
+  const ssize_t length = HANDLE_EINTR(read(fd.get(), bytes.data(), bytes.size()));
+  return length > 0 ? std::string(base::as_string_view(base::span(bytes).first(static_cast<size_t>(length)))) : std::string();
+}
+
+// The parent process: what /proc/<pid>/exe names, else its `comm`.
+Starter StarterOf(int64_t pid) {
+  Starter starter;
+  if (pid <= 0) return starter;
+  const std::optional<int64_t> parent = control::ParentInProcessStat(ReadProc(pid, "stat"));
+  if (!parent || *parent <= 0) return starter;
+  starter.pid = *parent;
+  starter.program = ProgramOf(*parent);
+  if (starter.program.empty()) {
+    std::string name = ReadProc(*parent, "comm");
+    if (name.ends_with('\n')) name.pop_back();
+    starter.program = control::StarterByName(name);
+  }
+  return starter;
+}
+#endif
+
 }  // namespace
 
 ControlCall::ControlCall() = default;
@@ -72,6 +144,10 @@ ControlConnection::ControlConnection(base::ScopedFD fd, std::string token, Contr
     : fd_(std::move(fd)), token_(std::move(token)), callbacks_(std::move(callbacks)), waits_(waits), owner_(owner), chunk_(kChunk) {
   if (const std::optional<control::Peer> peer = control::PeerOf(fd_.get())) about_.pid = peer->pid;
   about_.exe = ProgramOf(about_.pid);
+  // Now, while the caller is still there to have a parent.
+  Starter starter = StarterOf(about_.pid);
+  about_.starter = std::move(starter.program);
+  about_.starter_pid = starter.pid;
 }
 
 ControlConnection::~ControlConnection() = default;
@@ -90,6 +166,7 @@ void ControlConnection::Close() {
   read_watcher_.reset();  // before the descriptor goes
   write_watcher_.reset();
   fd_.reset();
+  if (said_hello_ && callbacks_.closed) callbacks_.closed.Run(about_.connection);
   owner_->Closed();
 }
 
@@ -109,7 +186,11 @@ void ControlConnection::Readable() {
   if (length == 0) {
     end_of_input_ = true;
     read_watcher_.reset();
+    // A client that leaves while the person is asked has given up: nothing is done for it.
+    if (held_) return Close();
   } else {
+    // Lines sent ahead of the reply wait their turn. Far more than a request is a client that does not keep the protocol.
+    if (held_ && (read_while_held_ += static_cast<size_t>(length)) > control::kMaxRequestLine) return Close();
     in_.Append(base::as_string_view(base::span(chunk_).first(static_cast<size_t>(length))));
   }
   Next();
@@ -142,6 +223,7 @@ void ControlConnection::Next() {
   if (!too_long) request = control::ReadRequest(line);
   ControlCall call(about_);
   call.line = std::move(request);
+  call.hold = base::BindPostTaskToCurrentDefault(base::BindRepeating(&ControlConnection::Held, weak_.GetWeakPtr()));
   callbacks_.request.Run(std::move(call), base::BindPostTaskToCurrentDefault(base::BindOnce(&ControlConnection::Answered, weak_.GetWeakPtr())));
 }
 
@@ -183,14 +265,28 @@ void ControlConnection::HelloAnswered(control::HelloData data) {
 
 void ControlConnection::Answered(std::string line) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  held_ = false;
+  read_while_held_ = 0;
   Send(std::move(line), close_after_reply_);
+}
+
+void ControlConnection::Held(std::string event) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (closed() || !busy_ || replying_) return;
+  if (end_of_input_) return Close();
+  held_ = true;
+  Watch();
+  out_ += event;
+  out_.push_back('\n');
+  Flush();
 }
 
 void ControlConnection::Send(std::string line, bool then_close) {
   if (closed()) return;
-  out_ = std::move(line);
+  // After what is left of a progress line, when the other end has not taken it all.
+  out_ += line;
   out_.push_back('\n');
-  written_ = 0;
+  replying_ = true;
   close_after_reply_ = then_close;
   Flush();
 }
@@ -223,6 +319,8 @@ void ControlConnection::Flush() {
   stall_timer_.Stop();
   std::string().swap(out_);
   written_ = 0;
+  if (!replying_) return;  // a progress line: the reply is still to come
+  replying_ = false;
   if (close_after_reply_) {
     Close();
     return;

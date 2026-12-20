@@ -3548,23 +3548,18 @@ class WindowCommandHost final : public CommandActionsHost {
   std::string RunCommand(const std::string& id) override {
     auto* browser = browser_.get();
     if (!IsOpenWindow(browser)) return "cannot run: the window is closed";
-    const std::optional<RegisteredTarget> target = RegisteredTargetOf(id);
-    if (!target) return "cannot be run by this version";
     // What the window had before: a command that makes a tab (a split pane) is told apart from one that does not by what changed (FreshTab).
     auto* model = browser->GetTabStripModel();
     auto* active = model->GetActiveTab();
     before_active_ = active ? active->GetWeakPtr() : nullptr;
     before_count_ = model->count();
-    if (target->command == kSplitRightCommandBarCommand) {
-      if (!CanRunCommandBarCommand(browser, kSplitRightCommandBarCommand)) return "is not available now";
-      OpenSplitPane(browser, target->left);
-    } else if (target->command == kWelcomeAction) {
-      ShowCrescentWelcome(browser);
-    } else if (target->command == kGuideAction) {
-      ShowCrescentGuide(browser);
-    } else {
-      if (!chrome::IsCommandEnabled(browser, target->command)) return "is not available now";
-      chrome::ExecuteCommand(browser, target->command);
+    switch (RunCommandById(browser, id)) {
+      case CommandByIdResult::kRan:
+        break;
+      case CommandByIdResult::kNotRunnable:
+        return "cannot be run by this version";
+      case CommandByIdResult::kDisabled:
+        return "is not available now";
     }
     return std::string();
   }
@@ -3791,6 +3786,23 @@ bool CanRunCommandBarCommand(BrowserWindowInterface* browser, int command) {
 void OpenCommandBarForStartPage(content::WebContents* contents, const std::u16string& typed,
                                 bool pasted) {
   if (contents) OpenForStartPage(contents->GetWeakPtr(), typed, pasted, 0);
+}
+
+CommandByIdResult RunCommandById(BrowserWindowInterface* browser, std::string_view id) {
+  const std::optional<RegisteredTarget> target = RegisteredTargetOf(id);
+  if (!target) return CommandByIdResult::kNotRunnable;
+  if (target->command == kSplitRightCommandBarCommand) {
+    if (!CanRunCommandBarCommand(browser, kSplitRightCommandBarCommand)) return CommandByIdResult::kDisabled;
+    OpenSplitPane(browser, target->left);
+  } else if (target->command == kWelcomeAction) {
+    ShowCrescentWelcome(browser);
+  } else if (target->command == kGuideAction) {
+    ShowCrescentGuide(browser);
+  } else {
+    if (!chrome::IsCommandEnabled(browser, target->command)) return CommandByIdResult::kDisabled;
+    chrome::ExecuteCommand(browser, target->command);
+  }
+  return CommandByIdResult::kRan;
 }
 
 void RunCommandBarCommand(BrowserWindowInterface* browser, int command) {

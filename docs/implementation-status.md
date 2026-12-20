@@ -1,5 +1,186 @@
 # Implementation status — 2026-11-13
 
+## Grants, the prompt and Settings › Advanced › Scripts (2026-12-19, v0.2 step 4, branch `v0.2/control-grants-r3`)
+
+PR 4.3 of [the plan](plans/v0.2/cli-and-agents.md). A script that asks for something that needs permission now waits while Crescent asks the person ([manual](manual/agents.md#when-crescent-asks-you)). `crescent commands run`, moved here from PR 4.5, is the first request that does.
+
+**What is in it.**
+- `native/core/control/grants.{h,cc}`: the three lifetimes (one connection, this launch, always), the queue (one prompt and three waiting), ten minutes of rest after "Not now", what Settings lists, the words and buttons of the prompt, and when the 500 ms of its guard runs. Only a `user` actor changes anything.
+- `native/core/control/grants_file.{h,cc}`: the sealed file of the "always" grants: AES-256-GCM over the whole table, with a label, the data folder and the file's number.
+- `native/core/control/grants_item.{h,cc}`: the Keychain item of the file's key: when it is Crescent's own (partition list and access list, from what the system reports), and how it is read and written.
+- `chromium/crescent/control_grants.{h,cc}` and `control_grants_keychain*`: the file `Crescent Control/grants`. On macOS its key is in a Keychain item of Crescent's own (`Crescent Control Grants`) in the login keychain, never in the file. On Linux it is plain text, 0600, and any program of the person's can edit it. A file that does not open holds nothing and Settings says so. One that is locked is read again before it is written over.
+- `chromium/crescent/control_prompt.{h,cc}`: the dialog. **Not now** has the focus. The allow buttons take no input for 500 ms of being in view, and Chromium's own input guard runs from the same moments.
+- The dispatcher holds a request for up to 60 seconds, sends a `prompt_shown` line, and is told when a connection closes: its prompt and its "once" grant go with it. It waits for another dialog of the window to close.
+- The connection records what started the caller. The prompt, the log and Settings show it.
+- `commands run <id> [--window W]`, in the browser and in the tool. A `safe` id runs, an `ask` id needs `commands.all`, a `never` id is `never_allowed`.
+- Settings › Advanced › Scripts: the switch, what is allowed (Remove), what was refused (Allow) and the recent lines of the script log, each with who asked.
+- The tool's `not_running` message names the switch.
+
+**Hardened before the first Chromium build.**
+- The grants file no longer holds its own key. It was a sealed store whose data key sat in the file, sealed by the system, so a program could put there a key it knew.
+- The 500 ms run from when the dialog is in view and has the keyboard, and again after it was out of view. A window with another dialog or sheet is waited for.
+- The prompt and the log say what started the caller, and the prompt says the Profile and, for a command, the window.
+- The prompt's window is of the request's Profile first. A command is asked about in the window it will run in.
+- A request with `wait: false` keeps its question for a minute at most, and answers `queued` when it is not on screen.
+- Turning the channel off drops the "until quit" grants too.
+- Recent activity shows the caller on each line, with the name marked as the program's own claim.
+
+**After the second review.**
+- The login keychain is opened by its path, from the password database, and named to every read, add, change and delete. The search list, the default keychain and `HOME` are not asked.
+- The item's value is asked for only when its partition list is exactly this copy's signing identity and its access list trusts no other program. Otherwise nothing is read, so nobody is asked: the file counts as bad, Settings says so, and the next change makes a new key in a new item. Both lists are looked at again after the value.
+- Crescent's own item is changed in place. The new number goes to the item before the file is written, in one task, and a file numbered above the item's is refused. If the system refuses the number, the file is deleted and the item dropped.
+- With `--use-mock-keychain` nothing is read or written: there is no fixed key any more.
+- "Started from" is the whole path of the program's file, in the prompt and in the log's `from`. A name alone is marked as the program's own.
+- The buttons are **Always allow**, **Allow all scripts until I quit**, **Allow once**, **Not now**, from left to right.
+- A request that waits for the key to be read is refused after 60 seconds, `wait: false` too.
+- Settings' text about the file is right for each state, the mock keychain included.
+- The macOS sheet was checked against Chromium's source at the pinned revision: `Widget::IsActive()` of a sheet is its window's key status, which is what the guard expects. Only a comment changed.
+
+**After the third review.**
+- A removal deletes the saved file before the key is asked for. When the system gives no answer (a locked keychain, a cancelled password, or none before quit), nothing more is asked of it, so there is no second dialog. Settings says the change is not saved yet. Crescent saves it on the system's notice of an unlock, or when a look every 30 seconds finds the keychain unlocked. A save that fails with the keychain unlocked is not asked about again by the timer.
+- The partition list's entry must hold that one authorization. Anything else that names it is refused.
+- A trusted application is compared by its code requirement, not its path, so a copy that macOS runs from a new path (from a disk image or Downloads) keeps its item.
+- An access list that does not read is another program's item, replaced on the next change. Only a locked or gone keychain and refused or forbidden interaction count as no answer.
+- A long "Started from" keeps its beginning and end and loses the middle.
+- A request refused because the key was not read in time is logged as `not_loaded`, and Settings says it was not run.
+- With the mock keychain Settings' rows say "Until you quit".
+
+**After the fourth review.**
+- The unlock callback was a use-after-free. The system copies the function and its context into a one-shot timer, which removing the callback does not cancel, so a save that finished first, or the end of the browser, freed what the timer then ran. The callback is now added once a process, never removed and given no context; a watch sets a closure and its end resets it. It listens to the item's keychain only.
+- The task that fails says whether the keychain was unlocked at that moment, and that decides what comes next. A notice of an unlock during a save is ignored.
+- "Not saved yet" is shown only while a change waits, not during a save, and says which wait it is: unlock the keychain, or saved with the next change. It says that a removal holds, and that a quit before the save loses every "always" grant.
+- A removal made while the unread file is being read is not undone by what the read gives.
+- A removal made before the file was ever read says, in Settings and in the manual, that the whole saved list went with it.
+
+**After the fifth review.**
+- An unlock that starts a save tells Settings, so the waiting note goes when the save starts.
+- When an unread list went with a removal, the note also says that a quit before the save loses what was allowed since.
+- The manual and the plan say that a refusal made while the keychain was unlocked is tried again after a later lock and unlock, and that a notice delivered only after a failed save can cost one more try.
+- One unlock watch at a time is checked (`DCHECK`).
+
+**The owner's answer to question 18** is in section 2.6 of the plan: "Allow once" lasts for one connection. A site's grant will belong to a page session, keyed by a secret the browser makes (PR 4.7).
+
+**Departures and choices.**
+- A `never` id answers `never_allowed`. The plan had `command_not_runnable`; section 3.4 is changed.
+- Nobody is asked to allow a verb that has no handler yet: `tabs close` answers `unsupported`, where 4.2 answered `grant_required`.
+- "Stop this script" and `crescent log` (plan, section 2.7) are not built.
+- `Wait` does not look at the keychain at once: the failing task's report takes the place of that look.
+- A refusal's note turns into "unlock your login keychain" when a later look finds the keychain locked.
+- The note that the unread list went stays until quit, also after the save.
+- After "Not now", a request in the ten minutes answers `grant_required` with `prompt: "denied"`. With no window to ask in it answers `blocked`.
+- Closing the dialog, or the window it is on, counts as "Not now".
+- The ten-minute rest after "Not now" survives turning the channel off: the switch is a line in a file that a script can edit.
+- A client that ends its side while its request is held has given up: the connection closes.
+- `--window` takes the number that an earlier `commands run` reported. No request lists windows yet.
+- A chat that a caller names is shown in the prompt as its own claim. No chat is verified.
+- The script log's line for `commands run` has the command's id.
+- The Keychain item is read and written with the deprecated `SecKeychain` and `SecAccess` calls: only they name one keychain and report a partition list.
+- `--use-mock-keychain` is handled by Crescent: every copy, the release too, keeps grants in memory only. A random key each launch would have written a file nothing could read back.
+- The number goes to the item before the file, not after. So a file newer than the item is no longer taken and the item caught up: it is refused.
+- A request refused because the key was not read in time answers `prompt: "timed_out"`, with its own message.
+- A "Started from" path is cut only past 1024 bytes, in the middle.
+- A copy rebuilt without a signing team finds that its item is not its own and starts over. A moved copy keeps it.
+- `SecTrustedApplicationCopyRequirement` is exported by Security.framework and declared only in Apple's private headers: Crescent declares it.
+- A removal made before the file could ever be read drops that file: what else it held is asked for again.
+- Linux has no secret-service item: the service hands its secrets to any program of the person's.
+
+**Known limits.**
+- Linux: any program the person runs can edit the grants file and allow itself.
+- macOS: a program that swaps the whole login keychain file for one whose password it knows can make an item that passes. The person's other items vanish. So can one that puts back an older keychain file together with the older grants file.
+- macOS: something removed while the keychain is locked, with Crescent quit before it is unlocked, comes back if a program kept a copy of the file from before and puts it back. Crescent asks nothing more of a keychain that gave no answer: a delete of the item begins with the same look-up as the read, which can show the unlock dialog a second time.
+- macOS: a program that swaps the item between Crescent's check and its read can make a stray Keychain password dialog naming Crescent's grants item appear. The person should deny it; what is read is not used.
+- macOS: the partition list of a team-signed copy (`teamid:<team>`) and its requirement have not been seen on a real item. The ad-hoc forms (`cdhash`) and the access list were seen on throwaway keychains. If the team forms differ, Crescent refuses its own item and nothing lasts across a restart.
+- `window.close` closes after the command has returned, so nothing about it says that a script did it. An Archive record has no actor at all yet, for any change.
+- The check that the grants file belongs to the person has no test of its own: a test cannot make another user's file, and the folder's check refuses first.
+
+**Checked.** ctest passes (61 tests). `crescent_control` and `crescent_cli` also pass under AddressSanitizer. The Python suite has the one failure it had before (`build_release_test`'s ad-hoc pipeline). `npm test` and the provenance check pass. `control_grants.cc` and `control_grants_keychain_mac.cc` were compiled against stand-ins for Chromium's headers and run against throwaway keychain files: a save, a removal while it was locked and its save on the unlock notice and on the timer, a kept copy refused, both kinds of wait when the read and when the write gets no answer, another keychain's unlock ignored, a removal while the unread file is read, and a removal from a list that was never read. There, under AddressSanitizer, the callback as it was before the fourth review was a use-after-free when the watch ended with its timer queued, and the new one runs nothing.
+
+Before the changes of the fourth review, the Chromium build passed and `control_smoke` gave 725 checks with no failure. Of the 29 mutations listed then, 27 failed their named check, one failed other checks and one did not compile; the table below has both put right.
+
+After the changes of the fourth review, the Chromium build passed, `control_smoke` gave 805 checks with no failure, and 35 rows of the table below failed their named check (rows for a locked read giving up, no watch, `OnUnlockEvent` doing nothing and no "not saved yet" are run with the fifth review's build).
+
+**Not verified.** No smoke check sees the waiting note go when an unlock starts a save; the live check of a removal that waits for an unlock does. Not run live: a keychain that is locked when the browser starts, and a team-signed copy. No test covers the dialog following its visibility, or the browser finding another dialog on a window: the smoke answers both for the browser. The rule of the 500 ms is covered by ctest.
+
+**Mutations for the built smoke.** Each is one change that should make the named check of `control_smoke` fail.
+
+| Break | Check |
+| --- | --- |
+| `grants_item.cc`: no `IsOwnItem` refusal in `ReadGrantsKey` | "a replaced value: its value was not asked for, and it stays for now" |
+| `control_grants.cc`: a foreign read sets `kBad` | "a replaced value: Settings is told" |
+| `OnKeyForWriting`: a foreign item ends the save (`return GiveUp(changes_)`) | "written anew" |
+| `DropStored`: no `store.forget.Run()` | "a number that is not kept: the key is gone, and an old copy opens nowhere" |
+| `StartSave`: no delete before asking for the key | "locked at a write: the file is gone, and an unlock is waited for" |
+| `Save`: no delete for a removal during a save | "a removal does not wait for it" |
+| `OnKeyForWriting`: a locked read gives up (`return GiveUp(changes_)`) | "locked at a write: the file is gone, and an unlock is waited for" |
+| `Wait`: no watch registered | "locked at a write: the file is gone, and an unlock is waited for" |
+| `OnUnlockEvent`: does nothing | "locked at a write: saved once it is unlocked" |
+| `Wait`: no timer | "it looks again and again whether the keychain is unlocked" |
+| `OnUnlocked`: no `!try_when_unlocked_` test | "and asked once" |
+| `FileNote`: no "not saved yet" | "locked at a write: Settings says so" |
+| `WriteSealed`: no `+ 1` | "the removal is numbered and written" |
+| `Load`: no `memory_only` return | "no file is read, and Settings says why" |
+| `Save`: no `memory_only` test | "and no file is written" |
+| `saves()` returns true | "Settings is told that nothing is saved" |
+| Keychain: `--use-mock-keychain` ignored | "nothing of the Keychain under the mock keychain" (macOS) |
+| Dispatcher: `load_timer` not started | "timed out" (the request waiting for the key) |
+| `NotRead` refuses with `kTimedOut` | "timed out" (the message differs) |
+| `Finish`: no `not_loaded` verdict | "logged as not read, not as asked" |
+| `ProgramOrNameOf` returns the file name alone | "what started the caller" |
+| `ConnectionClosed` without `CloseConnection` | "the connection closes and the prompt goes" |
+| No `!request.wait` block | "told at once" |
+| No `retry_.Start` for a busy window | "shown once the dialog has closed" |
+| `DropAll` without `CloseAll()` | "switching the channel off drops what lasted until quit" |
+| The ask's timer not started | "timed out: " |
+| `pending.window` not set | "which Profile and window, and it is asked there" |
+| A file with no key kept leaves the state fine | "a file where the system keeps no key: Settings is told" |
+| `Wait`: `try_when_unlocked_ = true`, whatever the report | "and asked once" |
+| `Wait`: `try_when_unlocked_ = false`, whatever the report | "the first look that finds it unlocked saves" |
+| `Wait`: `waiting_` is always `kForUnlock` | "said as a refusal" |
+| `ReadKeyToWrite`: `unlocked` not asked | "said as a refusal" |
+| `KeepThenWrite`: `unlocked` not asked | "refused at the write, it says so" |
+| `StartSave`: `waiting_` not cleared | "a save under way says nothing" |
+| `OnUnlocked`: a refusal stays one when found locked | "locked since, it says to unlock" |
+| `FileNote`: no words of its own for a removal | "a removal that waits for the keychain" |
+| `FileNote`: every wait said as a removal's | "the saved file stays" |
+| `Save`: `dropped_unread_` not set | "Settings says the unread list went" |
+| `OnFileBeforeWriting`: no `removal == removal_` test | "what was removed stays removed" |
+
+No smoke check reaches `control_grants_keychain_mac.cc`'s calls (the access list, the requirement, the statuses, the unlock notice), the dialog's 500 ms or Settings' rows: the live checks do. Against the stand-ins, these breaks of the unlock callback failed: any keychain heard, a watch's end that keeps the closure, and a callback added at every watch. Two lines change nothing a test can see, since `Wait` sets the same state again: the clearing of `waiting_` in `OnSaved`, and the test of `saving_` in `OnUnlockEvent`.
+
+**Run live** on a real login keychain with an ad-hoc copy, before the changes of the fourth review, all as designed:
+- The item is made with the partition `cdhash:<hash>` and only this copy in its access list, and it survives a restart with no dialog.
+- A value replaced with `security add-generic-password -U` (the partition becomes `apple-tool:`) is refused with no dialog, and Settings says why. The next **Always allow** makes a new item. A replacement made with `-A` is refused too.
+- A planted keychain first in the search list and made the default is ignored, and the new item goes to the login keychain.
+- A moved copy reads its own item.
+- A removal with the keychain locked deletes the file at once and Settings shows "not saved yet". After a stop before the unlock, what was removed stays removed.
+- After the unlock dialog is cancelled and the keychain is unlocked later, the change saves by itself: the item is changed in place, the file is written, and the grant survives a restart.
+
+**Live checks.** A `.dev` copy with its own `--user-data-dir`, the switch on, and no `--use-mock-keychain` for the Keychain ones. Give the copy another `.app` name than `Crescent Dev.app`: other tooling on a development machine may stop copies of that name.
+- A planted keychain first in the search list, holding an item `Crescent Control Grants` for that data folder, and a grants file sealed with its key: nothing of it is read or allowed. Put the search list back afterwards.
+- Replace the value of Crescent's item from another program (`security add-generic-password -U`), then start the copy: no question from the Keychain, nothing allowed, and Settings says why. **Always allow** then makes a new item. Record the partition list `security dump-keychain -a` shows for the item before and after the replacement.
+- The same after deleting the item and adding another program's in its place (`security add-generic-password -A`).
+- Not run yet: **Always allow** survives a restart on a team-signed copy, with no question from the Keychain. This is the check that the team's partition list and requirement read as expected.
+- The same after moving the app, and on a copy run straight from a disk image or Downloads.
+- The same on an ad-hoc copy without a rebuild; after a rebuild it is refused without a question.
+- With the login keychain locked, remove a grant in Settings: macOS asks once at most, Settings says the change is not saved yet, and after unlocking the keychain the note goes without another click.
+- Not run yet (locking the login keychain at start makes other programs put up their own dialogs): with the login keychain locked at start: a request waiting on it is refused after a minute, its line says it was not run, and the list is kept.
+- Ask while another dialog or a sheet is open on the window (a file picker, the quit confirmation): the prompt comes only after it closes.
+- With the target Profile's window minimized and another Profile's window on screen: the prompt goes to the minimized one, asks for attention, and its allow buttons take nothing until 500 ms after it is in view.
+- Click **Always allow** quickly after bringing the window back from behind another app: nothing happens the first half second.
+- "Started from" for a run from Terminal, from an editor and from `launchd`: a full path each time.
+- A Linux build.
+
+**For PR 4.4 onwards.**
+- A new verb gets its handler in `ControlDispatcher::Run` and its name in `kAnswered` (`server.cc`). Until it is there nobody is asked for it.
+- `tabs list` should give each window's number, so that `--window` can be used without running a command first.
+- A request that returns addresses without `tabs.read` must leave them out, not ask: check with `GrantGate::Holds`.
+- Page grants (4.7) are a fourth holder in `GrantGate`, beside the stored, until-quit and once grants. The stored table does not change. The button reads "Allow for this script session", with a line saying when it ends.
+- `crescent log` moved to 4.4 in the "arrives in" message.
+- A handler that writes after a task hop must set the change origin again.
+- Turn the default on when step 4's QA passes: the pref (`workspace_prefs.h`), the example `settings.toml`, the skill's `settings.md` and the manual.
+
+**For PR 4.5.** An Archive record needs an actor, and a change that finishes later, such as `window.close`, must carry the script origin with the closing window and its tabs to where the records are made.
+
 ## The control channel, the browser's side (2026-12-19, v0.2 step 4, branch `v0.2/control-listener`)
 
 PR 4.2 of [the plan](plans/v0.2/cli-and-agents.md). The running browser now listens, when `settings.toml` has `[scripts] control = true` ([manual](manual/agents.md#let-programs-talk-to-the-running-browser)). **It is off by default** until step 4's QA passes; the plan's recommendation is on for the v0.2.0 release.
