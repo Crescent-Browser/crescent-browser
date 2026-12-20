@@ -2,10 +2,12 @@
 // Tests for rules.toml's portable half (rules_map.h): each condition and action, the order and local/rules.toml, the first rule that sets an action, tags through
 // several rules, every warning word for word, pin_to and where it points, the limits, links.toml turned into rules, and that the shipped default parses, sets
 // nothing and shows a good example. The argument is the shipped default file.
+#include <chrono>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -304,6 +306,37 @@ void Conditions() {
   const RulesResolved title = Resolve("[rule.a]\ntitle = \"r\xC3\xA9sum\xC3\xA9 RFC\"\npeek = true\n");
   Check(matches(title, Page("a.com", "", "My R\xC3\x89SUM\xC3\x89 rfc draft")), "title, whatever the capitals");
   Check(!matches(title, Page("a.com", "", "resume rfc")), "an accent is a letter");
+  // A title of the longest length, 200 bytes, in letters of two and of four bytes, and one whose small letters take more bytes than it does.
+  const auto repeated = [](const std::string& letter, int count) {
+    std::string out;
+    for (int i = 0; i < count; ++i) out += letter;
+    return out;
+  };
+  for (const auto& [capital, small, count] : {std::tuple<std::string, std::string, int>{"\xC3\x89", "\xC3\xA9", 100},
+                                              {"\xF0\x90\x90\x80", "\xF0\x90\x90\xA8", 50},
+                                              {"\xC8\xBA", "\xE2\xB1\xA5", 100}}) {
+    const RulesResolved longest = Resolve("[rule.a]\ntitle = \"" + repeated(capital, count) + "\"\npeek = true\n");
+    CheckLines(longest.warnings, {}, "200 bytes as written");
+    Check(longest.rules.size() == 1 && longest.rules[0].title == repeated(small, count), "every letter of a long title is folded");
+    Check(matches(longest, Page("a.com", "", "x " + repeated(small, count) + " y")) && matches(longest, Page("a.com", "", repeated(capital, count))),
+          "and matches either case");
+    Check(!matches(longest, Page("a.com", "", repeated(small, count - 1))), "but not one letter less");
+    CheckLines(Resolve("[rule.a]\ntitle = \"a" + repeated(capital, count) + "\"\npeek = true\n").warnings, {"rule a: title is longer than 200 bytes"},
+               "201 bytes");
+  }
+  // A page's own title may be far longer.
+  Check(matches(title, Page("a.com", "", repeated("\xC3\x89", 100000) + "R\xC3\x89SUM\xC3\x89 RFC")), "at the end of a very long page title");
+  // Bytes that are not UTF-8 match no letter, and what follows them is still folded.
+  const RulesResolved letter_a = Resolve("[rule.a]\ntitle = \"a\"\npeek = true\n");
+  for (const char* overlong : {"\xC1\x81", "\xE0\x81\x81", "\xF0\x80\x81\x81", "\xC1\xA1"}) {
+    Check(!matches(letter_a, Page("x.com", "x.com", overlong)), "an overlong form is not the letter");
+  }
+  const RulesResolved accented = Resolve("[rule.a]\ntitle = \"\xC3\xA9t\"\npeek = true\n");
+  for (const char* truncated : {"\xC3", "\xE2\x84", "\xF0\x90\x90"}) {
+    Check(matches(accented, Page("a.com", "", std::string(truncated) + "\xC3\x89T")), "a cut sequence before the letters");
+    Check(!matches(accented, Page("a.com", "", std::string("\xC3\x89") + truncated)), "a cut sequence at the end is not a letter");
+  }
+
   // A title ignores capitals in every script, where `contains` does so for A to Z only.
   const RulesResolved cafe = Resolve("[rule.a]\ntitle = \"caf\xC3\xA9\"\npeek = true\n");
   Check(matches(cafe, Page("a.com", "", "CAF\xC3\x89")) && matches(cafe, Page("a.com", "", "Caf\xC3\xA9")), "caf\xC3\xA9 in a title, in capitals too");
@@ -366,6 +399,45 @@ void Tags() {
   Check(room.tags.size() == 16 && room.tags.contains("z") && !room.tags.contains("t10"), "a removal makes room");
 }
 
+// How long the rules of `text` take to read and check, and what they warn of. The limit is many times what it takes, and a small part of what it took when the
+// work grew with how often a file writes a tag, or with how often a pair of rules was compared.
+void ReadsSoon(const std::string& text, const std::vector<std::string>& expected, const std::string& what) {
+  Check(text.size() <= kMaxUserFileBytes, what + ": within the file's size limit");
+  const Value parsed = ParseOrDie(text);
+  const auto start = std::chrono::steady_clock::now();
+  const RulesResolved r = ResolveRules(parsed);
+  const auto taken = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - start).count();
+  CheckLines(r.warnings, expected, what);
+  Check(taken < 10000, what + ": checked in " + std::to_string(taken) + " ms");
+}
+
+void ManyTags() {
+  // One rule names 17 tags, so that no tag is sure to fit after it, and then one of them very many times. Rules that ask for a tag alternate with rules that give it.
+  std::string repeated = "[rule.many]\nsite = \"x.com\"\ntag = [";
+  for (int i = 0; i < 17; ++i) repeated += "\"+t" + std::to_string(i) + "\",";
+  for (int i = 0; i < 90000; ++i) repeated += "\"+t0\",";
+  repeated += "]\n";
+  for (int i = 0; i < 70; ++i) {
+    const std::string n = std::to_string(i);
+    repeated += "[rule.a" + n + "]\ntagged = \"g\"\npeek = true\n[rule.g" + n + "]\nsite = \"x.com\"\ntag = [\"+g\"]\n";
+  }
+  repeated += "[rule.p]\ntagged = \"g\"\narchive_after = \"7d\"\n[rule.q]\ntagged = \"g\"\narchive_after = \"30d\"\n";
+  ReadsSoon(repeated, {"rule q never sets archive_after: rule p matches the same pages first"}, "one tag written very many times");
+
+  // Two hundred rules that each give a hundred tags. Each asks for one of them on ten sites that it shares with one other rule, a hundred rules away.
+  std::string tags = "tag = [";
+  for (int t = 0; t < 100; ++t) tags += "\"+t" + std::to_string(t) + "\",";
+  tags += "]\n";
+  std::string paired;
+  for (int i = 0; i < 200; ++i) {
+    const std::string pair = std::to_string(i % 100);
+    paired += "[rule.r" + std::to_string(i) + "]\ntagged = \"t" + pair + "\"\nsite = [";
+    for (int s = 0; s < 10; ++s) paired += "\"s" + std::to_string(s) + ".p" + pair + ".com\",";
+    paired += "]\npeek = true\n" + tags;
+  }
+  ReadsSoon(paired, {}, "very many tags on very many pairs of rules");
+}
+
 void Conflicts() {
   g_section = "conflicts";
   const std::string a = "[rule.a]\nsite = [\"x.com\", \"y.com\"]\ncontains = \"q\"\nprofile = \"Personal\"\n";
@@ -407,6 +479,7 @@ void Conflicts() {
   CheckLines(warnings(tagger + tagged_a + tagged_b), {"rule b never sets peek: rule a matches the same pages first"}, "a tag added before both");
   const std::vector<std::string> never = {"rule b never sets peek: rule a matches the same pages first"};
   const auto between = [&](const std::string& first, const std::string& middle) { return warnings(first + tagged_a + middle + tagged_b); };
+  CheckLines(warnings(tagged_a + tagged_b + tagger), {"rule b never sets peek: rule a matches the same pages first"}, "a tag added after both");
   // A rule that needs the tag itself only gives it again.
   CheckLines(between(tagger, "[rule.m]\ntagged = \"g\"\ntag = [\"+g\"]\n"), never, "a rule that needs the tag");
   // So does one whose pages all had it already.
@@ -453,6 +526,7 @@ void Conflicts() {
   const std::string on_sub = "[rule.a]\nsite = \"a.x.com\"\ntagged = \"g\"\npeek = true\n";
   const std::string on_sub_again = "[rule.b]\nsite = \"a.x.com\"\ntagged = \"g\"\npeek = false\n";
   CheckLines(warnings(on_sub + "[rule.m]\nsite = \"x.com\"\ntag = [\"+g\"]\n" + on_sub_again), {}, "a tag for a wider site");
+  ManyTags();
 }
 
 void TitleNotKnown() {
@@ -699,8 +773,6 @@ void Matching() {
   Check(EvaluateRules(dotted, Page("example.com.", "")).peek && !EvaluateRules(dotted, Page("example.com..", "")).peek, "and through a rule");
 }
 
-LinksResolved Routes(const std::string& text) { return ResolveLinks(ParseOrDie(text)); }
-
 std::string Route(const std::string& site, const std::string& space) { return "[[route]]\nsite = \"" + site + "\"\nspace = \"" + space + "\"\n"; }
 
 // `count` rules with the ids <prefix>0, <prefix>1, ...
@@ -710,23 +782,34 @@ std::string ManyRules(const std::string& prefix, int count) {
   return out;
 }
 
+// The browser's rule for a site and a `contains` text as far as these tests need it: it makes A to Z small and keeps every other letter.
+std::optional<std::string> Browser(LinkMatch, std::string_view text) {
+  std::string out(text);
+  for (char& c : out) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+  }
+  return out;
+}
+
+LinksConversion Convert(const std::string& links, const std::string& rules, const std::string& local) { return LinksAsRules(links, rules, local, Browser); }
+
 // Nothing is converted, and this is why.
-void Kept(const LinksResolved& links, const std::string& rules, const std::string& local, const std::string& why) {
-  const LinksConversion out = LinksAsRules(links, rules, local);
+void Kept(const std::string& links, const std::string& rules, const std::string& local, const std::string& why) {
+  const LinksConversion out = Convert(links, rules, local);
   Check(!out.ok && out.rules_toml.empty(), "refused: " + why);
   CheckEq(out.problem.substr(0, why.size()), why, "why");
 }
 
 void Links() {
   g_section = "links.toml as rules";
-  const LinksResolved links = Routes(
+  const std::string links =
       "[[route]]\nsite = \"GitHub.com\"\nspace = \"Work\"\nid = \"gh\"\n"
-      "[[route]]\ncontains = \"Jira\"\nspace = \"My \\\"Own\\\" Space\"\nprofile = \"Personal\"\n");
+      "[[route]]\ncontains = \"Jira\"\nspace = \"My \\\"Own\\\" Space\"\nprofile = \"Personal\"\n";
   const std::string why =
-      "# Moved from links.toml. Each has the largest `order` there is, so that every rule you write comes before these, as rules.toml came before links.toml.\n"
-      "# Give one a smaller `order` to rank it higher.\n";
+      "# Moved from links.toml. A lower `order` comes first, and rules with the same `order` come in the file's order. Each of these has the largest `order`\n"
+      "# there is, so every rule with a smaller one comes before them. Give one a smaller `order` to rank it higher.\n";
   const std::string last = "order = 9223372036854775807\n";
-  const LinksConversion empty = LinksAsRules(links, "", "");
+  const LinksConversion empty = Convert(links, "", "");
   Check(empty.ok && empty.problem.empty(), "into no rules.toml");
   CheckEq(empty.rules_toml,
           why + "[rule.link-1]\nsite = \"github.com\"\nspace = \"Work\"\n" + last + "\n" +
@@ -739,60 +822,74 @@ void Links() {
   CheckEq(EvaluateRules(rules, Page("a.com", "a.com/JIRA/1")).space->value, "My \"Own\" Space", "a contains route");
   Check(!EvaluateRules(rules, Page("a.com", "a.com/JIRA/1", "", "Work")).space, "for one Profile");
 
-  // Every rule written before or after comes before the moved ones; the person's text is kept as it was.
+  // A rule with a smaller `order` comes before the moved ones, wherever it is written; the person's text is kept as it was.
   const std::string mine = "# mine\n[rule.late]\nsite = \"github.com\"\nspace = \"Home\"\norder = 10\n[rule.quiet]\nsite = \"a.com\"\npeek = true\norder = 99";
-  const LinksConversion after = LinksAsRules(links, mine, "");
+  const LinksConversion after = Convert(links, mine, "");
   Check(after.ok && after.rules_toml.starts_with(mine + "\n\n" + why + "[rule.link-1]\n"), "added after what is there");
   CheckEq(By(EvaluateRules(Resolve(after.rules_toml), Page("github.com", "")).space), "late", "a rule there was still wins over the route");
-  const LinksConversion first = LinksAsRules(links, "", "");
-  CheckEq(By(EvaluateRules(Resolve(first.rules_toml + "[rule.new]\nsite = \"github.com\"\nspace = \"Home\"\n"), Page("github.com", "")).space), "new",
-          "a rule written later wins, with no order");
-  CheckEq(By(EvaluateRules(Resolve(first.rules_toml + "[rule.new]\nsite = \"github.com\"\nspace = \"Home\"\norder = 1000000\n"), Page("github.com", "")).space),
-          "new", "and with a large one");
+  const std::string moved = Convert(links, "", "").rules_toml;
+  const std::string later = "[rule.later]\nsite = \"github.com\"\nspace = \"Home\"\n";
+  CheckEq(By(EvaluateRules(Resolve(moved + later), Page("github.com", "")).space), "later", "a rule written later wins, with no order");
+  CheckEq(By(EvaluateRules(Resolve(moved + later + "order = 1000000\n"), Page("github.com", "")).space), "later", "and with a large one");
+  CheckEq(By(EvaluateRules(Resolve(moved + later + "order = 9223372036854775807\n"), Page("github.com", "")).space), "link-1",
+          "with the same order it comes after them, as the file has it");
   const std::string local = "[rule.here]\nsite = \"github.com\"\nspace = \"Home\"\norder = 20\n";
-  const LinksConversion with_local = LinksAsRules(links, "", local);
+  const LinksConversion with_local = Convert(links, "", local);
   Check(with_local.ok, "with a local file");
   CheckEq(By(EvaluateRules(CombineRuleFiles(ParseOrDie(with_local.rules_toml), ParseOrDie(local)).resolved, Page("github.com", "")).space), "here",
           "a local rule comes before them");
   // At the largest order the files' order decides: a shared rule stays before the moved ones, a local one would fall behind them.
   const std::string top = "[rule.top]\nsite = \"github.com\"\nspace = \"Home\"\norder = 9223372036854775807\n";
-  const LinksConversion shared_top = LinksAsRules(links, top, "");
+  const LinksConversion shared_top = Convert(links, top, "");
   Check(shared_top.ok, "a shared rule with the largest order");
   CheckEq(By(EvaluateRules(Resolve(shared_top.rules_toml), Page("github.com", "")).space), "top", "stays first");
-  Kept(links, "", top, "local/rules.toml has a rule with space and the largest order there is; give it a smaller one");
-  Check(LinksAsRules(links, "", "[rule.p]\nsite = \"a.com\"\npeek = true\norder = 9223372036854775807\n").ok, "only a rule with space counts");
+  const std::string behind = "local/rules.toml has a rule with space and the largest order there is; give it a smaller one";
+  Kept(links, "", top, behind);
+  Kept(links, top, "[rule.top]\nsite = \"b.com\"\nspace = \"Home\"\norder = 9223372036854775807\n", behind);
+  // Only a rule that is used and sets a Space counts.
+  Check(Convert(links, "", "[rule.p]\nsite = \"a.com\"\npeek = true\norder = 9223372036854775807\n").ok, "only a rule with space counts");
+  const std::string ignored = "[rule.off]\nsite = \"x.com\"\nspace = false\norder = 9223372036854775807\n";
+  Check(Convert(links, "", ignored).ok, "a rule that is ignored routes nothing");
 
-  // A moved `contains` matches the addresses its route matches, no more: capitals are ignored for A to Z only, as links.toml does.
-  const LinksResolved cafe = Routes("[[route]]\ncontains = \"Caf\xC3\xA9\"\nspace = \"Work\"\n");
-  const LinksConversion cafe_out = LinksAsRules(cafe, "", "");
-  const RulesResolved cafe_rules = Resolve(cafe_out.rules_toml);
-  Check(cafe_out.ok && cafe.routes.size() == 1 && cafe_rules.rules.size() == 1, "one route, one rule");
-  for (const auto& [address, expected] : std::vector<std::pair<std::string, bool>>{
-           {"a.com/caf\xC3\xA9", true}, {"a.com/CAF\xC3\xA9", true}, {"a.com/CAF\xC3\x89", false}, {"a.com/caf\xC3\x89", false}}) {
-    Check(ContainsMatches(cafe.routes.front().pattern, address) == expected, "links.toml on " + address);
-    Check(EvaluateRules(cafe_rules, Page("a.com", address)).space.has_value() == expected, "the moved rule on " + address);
+  // A pattern is read with the browser's rule, which keeps a capital outside ASCII: the moved rule matches the addresses the route matched, and no others.
+  // The addresses are what /caf%C3%89 and /caf%C3%A9 read as.
+  for (const auto& [written, kept, matched, other] :
+       {std::tuple<std::string, std::string, std::string, std::string>{"CAF\xC3\x89", "caf\xC3\x89", "caf\xC3\x89", "caf\xC3\xA9"},
+        {"Caf\xC3\xA9", "caf\xC3\xA9", "caf\xC3\xA9", "caf\xC3\x89"}}) {
+    const LinksConversion cafe = Convert("[[route]]\ncontains = \"" + written + "\"\nspace = \"Work\"\n", "", "");
+    const RulesResolved moved_cafe = ResolveRules(ParseOrDie(cafe.rules_toml), Browser);
+    Check(cafe.ok && moved_cafe.rules.size() == 1 && moved_cafe.rules[0].contains == kept, "the pattern the browser stores: " + kept);
+    for (const std::string& address : {"a.com/" + matched, "a.com/CAF" + matched.substr(3)}) {
+      Check(ContainsMatches(kept, address) && EvaluateRules(moved_cafe, Page("a.com", address)).space.has_value(), "matched: " + address);
+    }
+    for (const std::string& address : {"a.com/" + other, "a.com/CAF" + other.substr(3)}) {
+      Check(!ContainsMatches(kept, address) && !EvaluateRules(moved_cafe, Page("a.com", address)).space.has_value(), "not matched: " + address);
+    }
   }
-  // The browser's links.toml normalizer keeps a capital outside ASCII, and so does the rule.
-  LinksResolved accent = links;
-  accent.routes[1].pattern = "caf\xC3\x89";
-  const LinksConversion accent_out = LinksAsRules(accent, "", "");
-  Check(accent_out.ok, "a capital outside ASCII");
-  const RulesResolved accent_rules = Resolve(accent_out.rules_toml);
-  Check(EvaluateRules(accent_rules, Page("a.com", "a.com/CAF\xC3\x89")).space.has_value() &&
-            !EvaluateRules(accent_rules, Page("a.com", "a.com/caf\xC3\xA9")).space.has_value(),
-        "it matches that capital only");
+  const LinksConversion unread = LinksAsRules(links, "", "", PatternNormalizer());
+  Check(!unread.ok && unread.rules_toml.empty(), "nothing is converted without the browser's rule");
+  CheckEq(unread.problem, "links.toml cannot be moved without the browser's rule for reading a pattern", "why");
+  // The written rules are read back with the same rule: one that reads its own pattern another way is refused.
+  const LinksConversion twice = LinksAsRules(links, "", "", [](LinkMatch, std::string_view text) -> std::optional<std::string> {
+    return "x" + *Browser(LinkMatch::kContains, text);
+  });
+  CheckEq(twice.problem, "links.toml route 1 cannot be written as a rule that says the same", "read back with the browser's rule");
 
   // Two routes where only the second's Space is in the Profile: the second is used, as links.toml uses it.
-  const LinksConversion both = LinksAsRules(Routes(Route("a.com", "Gone") + Route("a.com", "Home")), "", "");
+  const LinksConversion both = Convert(Route("a.com", "Gone") + Route("a.com", "Home"), "", "");
   CheckEq(By(EvaluateRules(Resolve(both.rules_toml), Page("a.com", "")).space), "link-2", "the fallback stays");
   CheckLines(Resolve(both.rules_toml).warnings, {"rule link-2 sets space only when the Space Gone is missing: rule link-1 matches the same pages first"},
              "a repeated route is said");
 
-  const LinksConversion none = LinksAsRules(LinksResolved(), "# mine\n", "");
-  Check(none.ok && none.rules_toml == "# mine\n", "no routes, nothing added");
+  // A links.toml with no routes changes nothing, whatever the rules hold.
+  for (const std::string& rules_text : {std::string("# mine\n"), std::string("[rule.a\n"), top}) {
+    const LinksConversion none = Convert("# nothing yet\n", rules_text, top);
+    Check(none.ok && none.rules_toml == rules_text, "no routes, nothing added");
+  }
 
   // All or nothing.
-  Kept(Routes("[[route]]\nspace = \"Home\"\n" + Route("a.com", "Work")), "", "", "links.toml has a problem to fix first: route 1: needs site or contains");
+  Kept("[[route]\n", "", "", "links.toml can't be read: line 1: ");
+  Kept("[[route]]\nspace = \"Home\"\n" + Route("a.com", "Work"), "", "", "links.toml has a problem to fix first: route 1: needs site or contains");
   Kept(links, "[rule.a\n", "", "rules.toml can't be read: line 1: ");
   Kept(links, "", "x =\n", "local/rules.toml can't be read: line 1: ");
   Kept(links, "[rule.link-2]\nsite = \"a.com\"\npeek = true\n", "", "rules.toml already has rule.link-2");
@@ -803,7 +900,7 @@ void Links() {
 
   // The limit of rules, of the file alone and with local/.
   const std::string full = "rules.toml would hold more than 200 rules";
-  Check(LinksAsRules(links, ManyRules("r", 198), "").ok, "198 and two routes");
+  Check(Convert(links, ManyRules("r", 198), "").ok, "198 and two routes");
   Kept(links, ManyRules("r", 199), "", full);
   Kept(links, ManyRules("r", 200), "", full);
   Kept(links, ManyRules("r", 201), "", full);
@@ -811,16 +908,12 @@ void Links() {
   // The file alone is over, though local/ takes enough of it away: another computer reads the file alone.
   Kept(links, ManyRules("r", 199), "[rule.r0]\nsite = \"a.com\"\n[rule.r1]\nsite = \"a.com\"\n", full);
 
-  // A route that cannot read back as it is written refuses too.
-  LinksResolved odd = links;
-  odd.routes[1].space = "  padded  ";
-  Kept(odd, "", "", "links.toml route 2 cannot be written as a rule that says the same");
-  odd = links;
-  odd.routes[0].pattern = "GitHub.com";
-  Kept(odd, "", "", "links.toml route 1 cannot be written as a rule that says the same");
-  odd = links;
-  odd.routes[1].profile = " Personal";
-  Kept(odd, "", "", "links.toml route 2 cannot be written as a rule that says the same");
+  // A route that cannot read back as it is written refuses too: links.toml keeps an em space at an end of a name, and a rule drops it.
+  const std::string em = "\xE2\x80\x83";
+  const std::string first_route = Route("a.com", "Work");
+  Kept(first_route + Route("b.com", "Home" + em), "", "", "links.toml route 2 cannot be written as a rule that says the same");
+  Kept(first_route + "[[route]]\ncontains = \"q" + em + "\"\nspace = \"Home\"\n", "", "", "links.toml route 2 cannot be written as a rule that says the same");
+  Kept(first_route + Route("b.com", "Home") + "profile = \"Personal" + em + "\"\n", "", "", "links.toml route 2 cannot be written as a rule that says the same");
 }
 
 void Wiring() {

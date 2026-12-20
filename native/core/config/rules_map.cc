@@ -7,7 +7,7 @@
 #include <map>
 #include <set>
 #include <utility>
-#include <utility>
+#include <vector>
 
 #include "native/core/config/commands_map.h"  // ShownText, TrimTitleText
 #include "native/core/config/loader.h"        // OverlayEntries
@@ -243,15 +243,6 @@ bool SamePin(const PinTarget& a, const PinTarget& b) {
                                                   [](const std::string& x, const std::string& y) { return SameName(x, y); });
 }
 
-// What the rule does to `tag`: true it adds it, false it removes it, none it leaves it. Its last word counts.
-std::optional<bool> TagAfter(const Rule& rule, const std::string& tag) {
-  std::optional<bool> out;
-  for (const TagChange& change : rule.tags) {
-    if (change.name == tag) out = change.add;
-  }
-  return out;
-}
-
 // Whether every page `narrow` matches, `wide` matches too, as far as what they write tells. A `wide` with `tagged` is never taken to.
 bool Covers(const Rule& wide, const Rule& narrow) {
   if (!wide.tagged.empty()) return false;
@@ -271,35 +262,74 @@ bool Apart(const Rule& a, const Rule& b) {
   });
 }
 
-// Whether `rules[first]` can never fail to add a tag for the limit of tags on a tab: it and the rules before it add no more than that many different tags.
-bool AlwaysAdds(const std::vector<Rule>& rules, size_t first) {
+// What a rule does to each tag it names: true it adds it, false it removes it. Its last word counts, so a list that names a tag many times is read once.
+using TagWords = std::map<std::string_view, bool>;
+
+std::optional<bool> WordOn(const TagWords& words, std::string_view tag) {
+  const auto found = words.find(tag);
+  return found == words.end() ? std::nullopt : std::optional<bool>(found->second);
+}
+
+// The first rule that may find a tab's tags full: it and the rules before it add more than kMaxTabTags different tags. No rule from it on is sure to add a tag.
+// rules.size() when there is none.
+size_t FirstThatMayFindTagsFull(const std::vector<Rule>& rules) {
   std::set<std::string_view> added;
-  for (size_t i = 0; i <= first; ++i) {
+  for (size_t i = 0; i < rules.size(); ++i) {
     for (const TagChange& change : rules[i].tags) {
       if (change.add) added.insert(change.name);
     }
+    if (added.size() > kMaxTabTags) return i;
   }
-  return added.size() <= kMaxTabTags;
+  return rules.size();
 }
 
-// Whether `rules[between]` might give `tag` to a page that `rules[earlier]` would match but for the tag: then a later rule with the earlier one's conditions may
-// match pages the earlier one does not. False only when that is certain: it does not add the tag, it needs the tag itself, no page matches both, or all its pages
-// have the tag already when the earlier rule is read, from a rule that covers them, that the limit of tags cannot stop, with nothing that may have taken it away.
-bool MayTagAnew(const std::vector<Rule>& rules, size_t earlier, size_t between, const std::string& tag) {
-  const Rule& rule = rules[between];
-  if (TagAfter(rule, tag) != std::optional<bool>(true) || rule.tagged == tag || Apart(rules[earlier], rule)) return false;
-  for (size_t first = 0; first < earlier; ++first) {
-    if (TagAfter(rules[first], tag) != std::optional<bool>(true) || !Covers(rules[first], rule) || !AlwaysAdds(rules, first)) continue;
-    bool removed = false;
-    for (size_t k = first + 1; k < earlier; ++k) removed = removed || (TagAfter(rules[k], tag) == std::optional<bool>(false) && !Apart(rules[k], rule));
-    if (!removed) return false;
+// `question` about two rules, by their places, asked once for each pair.
+template <typename Question>
+auto AskedOnce(size_t count, Question question) {
+  return [count, question, known = std::vector<std::optional<bool>>(count * count)](size_t a, size_t b) mutable {
+    std::optional<bool>& answer = known[a * count + b];
+    if (!answer) answer = question(a, b);
+    return *answer;
+  };
+}
+
+// For each rule, the first rule after it that might give `tag` to a page it would match but for the tag, so that a later rule with its conditions may match pages
+// it does not; rules.size() where there is none. A rule does not count only when that is certain: it does not add the tag, it needs the tag itself, no page matches
+// both, or all its pages have the tag already when the earlier rule is read, from a rule that covers them, that the limit of tags cannot stop (one before
+// `sure_before`), with nothing that may have taken it away.
+template <typename ApartAt, typename CoversAt>
+std::vector<size_t> FirstAnew(const std::vector<Rule>& rules, const std::vector<TagWords>& words, size_t sure_before, std::string_view tag, ApartAt& apart,
+                              CoversAt& covers) {
+  const size_t count = rules.size();
+  std::vector<std::optional<bool>> word;
+  word.reserve(count);
+  for (const TagWords& rule_words : words) word.push_back(WordOn(rule_words, tag));
+  std::vector<size_t> first(count, count);
+  for (size_t anew = 0; anew < count; ++anew) {
+    if (word[anew] != std::optional<bool>(true) || rules[anew].tagged == tag) continue;
+    // Whether every page of `anew` is sure to have the tag by now.
+    bool had = false;
+    for (size_t i = 0; i < anew; ++i) {
+      if (!had && first[i] == count && !apart(i, anew)) first[i] = anew;
+      if (word[i] == std::optional<bool>(false) && !apart(i, anew)) had = false;
+      if (word[i] == std::optional<bool>(true) && i < sure_before && covers(i, anew)) had = true;
+    }
   }
-  return true;
+  return first;
 }
 
 // Says which actions of the rules, in the order they are evaluated, an earlier rule with the same conditions decides differently. `tags` are not first-wins. It
 // says nothing where it cannot be sure: a later rule with `tagged` is left alone when a rule between the two may give the tag anew.
 void FindConflicts(const std::vector<Rule>& rules, std::vector<Problem>* problems) {
+  // What `tagged` needs, each worked out once: a file may name one tag many thousands of times.
+  std::vector<TagWords> words(rules.size());
+  for (size_t i = 0; i < rules.size(); ++i) {
+    for (const TagChange& change : rules[i].tags) words[i][change.name] = change.add;
+  }
+  const size_t sure_before = FirstThatMayFindTagsFull(rules);
+  auto apart = AskedOnce(rules.size(), [&rules](size_t a, size_t b) { return Apart(rules[a], rules[b]); });
+  auto covers = AskedOnce(rules.size(), [&rules](size_t wide, size_t narrow) { return Covers(rules[wide], rules[narrow]); });
+  std::map<std::string_view, std::vector<size_t>> first_anew;
   for (size_t later = 1; later < rules.size(); ++later) {
     const Rule& b = rules[later];
     const auto check = [&](Problem::Kind kind, auto&& sets, auto&& same, auto&& sentence) {
@@ -307,9 +337,11 @@ void FindConflicts(const std::vector<Rule>& rules, std::vector<Problem>* problem
       for (size_t earlier = 0; earlier < later; ++earlier) {
         const Rule& a = rules[earlier];
         if (!sets(a) || !SameConditions(a, b)) continue;
-        bool tagged_between = false;
-        for (size_t k = earlier + 1; k < later && !b.tagged.empty(); ++k) tagged_between = tagged_between || MayTagAnew(rules, earlier, k, b.tagged);
-        if (tagged_between) continue;
+        if (!b.tagged.empty()) {
+          auto found = first_anew.find(b.tagged);
+          if (found == first_anew.end()) found = first_anew.emplace(b.tagged, FirstAnew(rules, words, sure_before, b.tagged, apart, covers)).first;
+          if (found->second[earlier] < later) continue;  // a rule between the two may give the tag anew
+        }
         if (!same(a, b)) problems->push_back({b.id, kind, sentence(a)});
         return;
       }
@@ -609,50 +641,48 @@ PinPlace FindPinPlace(const PinTarget& target, std::string_view current_space_id
   return out;
 }
 
-LinksConversion LinksAsRules(const LinksResolved& links, std::string_view rules_toml, std::string_view local_rules_toml, const PatternNormalizer& normalizer) {
+LinksConversion LinksAsRules(std::string_view links_toml, std::string_view rules_toml, std::string_view local_rules_toml, const PatternNormalizer& normalizer) {
   LinksConversion out;
   const auto refuse = [&](std::string why) {
     out.problem = std::move(why);
     return out;
   };
+  // Without the browser's rule a pattern would be read another way, and a moved route could match other addresses.
+  if (!normalizer) return refuse("links.toml cannot be moved without the browser's rule for reading a pattern");
+  const ParseResult old = Parse(links_toml);
+  if (!old.ok) return refuse("links.toml can't be read: line " + std::to_string(old.error.line) + ": " + old.error.message);
+  const LinksResolved links = ResolveLinks(old.value, normalizer);
   // A route that links.toml reports is not among `routes`: it would be lost without a word.
   if (!links.warnings.empty()) return refuse("links.toml has a problem to fix first: " + links.warnings.front());
-  const ParseResult shared = Parse(rules_toml);
-  if (!shared.ok) return refuse("rules.toml can't be read: line " + std::to_string(shared.error.line) + ": " + shared.error.message);
-  const ParseResult local = Parse(local_rules_toml);
-  if (!local.ok) return refuse("local/rules.toml can't be read: line " + std::to_string(local.error.line) + ": " + local.error.message);
-
-  // Every route is a rule by the id link-<n>, so none may be taken. The new rules get the largest `order`, so every other rule comes before them. Those with
-  // that same order keep the files' order, which puts local/'s after the shared file's new ones: such a rule that routes links today would fall behind them.
-  constexpr int64_t kLast = std::numeric_limits<int64_t>::max();
-  for (const auto& [file, value] : {std::pair<const char*, const Value*>{"rules.toml", &shared.value}, {"local/rules.toml", &local.value}}) {
-    const Value* tables = value->Find(kRuleTable);
-    if (!tables) continue;
-    if (!tables->IsTable()) return refuse(std::string(file) + ": rule must be a table of rules, such as [rule.work]");
-    for (const FileRoute& route : links.routes) {
-      const std::string id = "link-" + std::to_string(route.number);
-      if (tables->Find(id)) return refuse(std::string(file) + " already has rule." + id);
-    }
-    for (size_t i = 0; i < tables->size() && value == &local.value; ++i) {
-      const Value& table = tables->item(i);
-      if (!table.IsTable() || !table.Find("space")) continue;
-      const Value* order = table.Find("order");
-      if (order && order->IsInteger() && order->integer_value() == kLast) {
-        return refuse("local/rules.toml has a rule with space and the largest order there is; give it a smaller one");
-      }
-    }
-  }
   if (links.routes.empty()) {
     out.ok = true;
     out.rules_toml = std::string(rules_toml);
     return out;
   }
+  const ParseResult shared = Parse(rules_toml);
+  if (!shared.ok) return refuse("rules.toml can't be read: line " + std::to_string(shared.error.line) + ": " + shared.error.message);
+  const ParseResult local = Parse(local_rules_toml);
+  if (!local.ok) return refuse("local/rules.toml can't be read: line " + std::to_string(local.error.line) + ": " + local.error.message);
+
+  // Every route is a rule by the id link-<n>, so none may be taken.
+  std::set<std::string> ids;
+  for (const FileRoute& route : links.routes) ids.insert("link-" + std::to_string(route.number));
+  for (const auto& [file, value] : {std::pair<const char*, const Value*>{"rules.toml", &shared.value}, {"local/rules.toml", &local.value}}) {
+    const Value* tables = value->Find(kRuleTable);
+    if (!tables) continue;
+    if (!tables->IsTable()) return refuse(std::string(file) + ": rule must be a table of rules, such as [rule.work]");
+    for (const std::string& id : ids) {
+      if (tables->Find(id)) return refuse(std::string(file) + " already has rule." + id);
+    }
+  }
+  // The new rules get the largest `order`: a lower one comes first, and equal ones follow the files' order, the shared file before local/.
+  constexpr int64_t kLast = std::numeric_limits<int64_t>::max();
   std::string text(rules_toml);
   if (!text.empty() && text.back() != '\n') text += "\n";
   if (!text.empty()) text += "\n";
   text +=
-      "# Moved from links.toml. Each has the largest `order` there is, so that every rule you write comes before these, as rules.toml came before links.toml.\n"
-      "# Give one a smaller `order` to rank it higher.\n";
+      "# Moved from links.toml. A lower `order` comes first, and rules with the same `order` come in the file's order. Each of these has the largest `order`\n"
+      "# there is, so every rule with a smaller one comes before them. Give one a smaller `order` to rank it higher.\n";
   bool first = true;
   const auto line = [&](const char* key, const std::string& value) {
     std::string quoted;
@@ -669,15 +699,24 @@ LinksConversion LinksAsRules(const LinksResolved& links, std::string_view rules_
     text += "order = " + std::to_string(kLast) + "\n";
   }
 
-  // Read back what would be written, the file alone (as another computer reads it) and with local/: no rule is left out for the limit, and every route is there
-  // and says the same. Nothing else can change what is in use: the ids are new, and the new rules add no tag.
+  // Read back what would be written, the file alone (as another computer reads it) and with local/: no rule is left out for the limit, every route is there and
+  // says the same, and no rule with `space` falls behind them. Nothing else can change what is in use: the ids are new, and the new rules add no tag.
   const ParseResult written = Parse(text);
   if (!written.ok) return refuse("rules.toml cannot take the new rules: " + written.error.message);
   const Value none;
   for (const Value* other : {&none, &local.value}) {
     const Read after = ReadRules(OverlayEntries(written.value, *other, kRuleTable).merged, normalizer);
     std::map<std::string_view, const Rule*> used;
-    for (const Rule& rule : after.rules) used.emplace(rule.id, &rule);
+    bool moved = false;
+    for (const Rule& rule : after.rules) {
+      used.emplace(rule.id, &rule);
+      if (ids.contains(rule.id)) {
+        moved = true;
+      } else if (moved && rule.space) {
+        // Only a local/ rule with the largest `order` can be here. It routes links today, and links.toml's would come before it.
+        return refuse("local/rules.toml has a rule with space and the largest order there is; give it a smaller one");
+      }
+    }
     const bool full = std::any_of(after.problems.begin(), after.problems.end(), [](const Problem& p) { return p.kind == Problem::Kind::kLimit; });
     if (full) return refuse("rules.toml would hold more than " + std::to_string(kMaxRules) + " rules");
     for (const FileRoute& route : links.routes) {

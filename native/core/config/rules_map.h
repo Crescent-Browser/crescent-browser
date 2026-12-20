@@ -208,13 +208,13 @@ struct LinksConversion {
   std::string problem;     // when !ok: why nothing is converted; links.toml stays as it is
 };
 
-// rules.toml with what `links`'s routes say added to it: one [rule.link-<n>] for each route, n being the route's number in links.toml, in the routes' order.
-// `rules_toml` and `local_rules_toml` are the two files' texts (empty when there is none). The new rules have the largest `order` there is, with a comment that
-// says so, so every rule written before or after comes before them, as rules.toml comes before links.toml, and they keep the routes' order among themselves.
-// They are ordinary rules: they count toward kMaxRules. It converts everything or nothing: a route links.toml reports,
-// a taken id, the limit of rules or anything else that would change what is in use refuses, with `problem` saying why. Only a caller that has written
-// `rules_toml` may tell the person links.toml can go.
-LinksConversion LinksAsRules(const LinksResolved& links, std::string_view rules_toml, std::string_view local_rules_toml,
-                             const PatternNormalizer& normalizer = PatternNormalizer());
+// rules.toml with what links.toml's routes say added to it: one [rule.link-<n>] for each route, n being the route's number in links.toml, in the routes' order.
+// `links_toml`, `rules_toml` and `local_rules_toml` are the three files' texts (empty when there is none). `normalizer` is the browser's own rule for a site and a
+// `contains` text (FileRouteNormalizer, link_file_routes.h), and has no default: the routes are read with it, and so are the written rules, so that they match the
+// addresses the browser matched. The new rules have the largest `order` there is, with a comment: a rule with a smaller `order` comes before them, and among equal
+// orders the files' order decides, so a rule with that same `order` written after them loses to them. They are ordinary rules: they count toward kMaxRules. It
+// converts everything or nothing: a route links.toml reports, a taken id, the limit of rules or anything else that would change what is in use refuses, with
+// `problem` saying why. A links.toml with no routes leaves rules.toml as it is. Only a caller that has written `rules_toml` may set links.toml aside.
+LinksConversion LinksAsRules(std::string_view links_toml, std::string_view rules_toml, std::string_view local_rules_toml, const PatternNormalizer& normalizer);
 
 }  // namespace crescent::config

@@ -94,7 +94,7 @@ A later version can move the routes of `links.toml` into `rules.toml`, from **Se
 
 * Each route becomes a rule, `link-1`, `link-2` and so on. They are rules like the ones you write.
 * They count toward the 200-rule limit. The limit is counted in the order of the file, so in a nearly full file write new rules above them.
-* Their `order` is the largest there is, `9223372036854775807`, with a comment that says why. Every rule you write later ranks above them, unless you change their `order`.
+* Their `order` is the largest there is, `9223372036854775807`, with a comment that says so. A lower `order` comes first, and rules with the same `order` keep their order in the file. So every rule with a smaller `order` comes before them. A rule with that same `order`, written below them, comes after them.
 
 ## This computer only
 

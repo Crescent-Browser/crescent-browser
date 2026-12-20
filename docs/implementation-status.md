@@ -9,6 +9,7 @@ PR 5.1 of [the plan](plans/v0.2/files-and-rules.md), (f). `rules.toml` can be wr
 - `native/core/config/case_fold.{h,cc}`: Unicode simple case folding, generated from `unicode/CaseFolding.txt` (17.0.0) by `unicode/generate_case_fold.py`, and tested against it. Only `rules.toml`'s `title` condition uses it (`FoldText` in `links_map.cc`).
 
 - The overlay of a `local/` file looks ids up in an index, so two large files cost no more than one pass each.
+- The check for rules that never win reads each rule's tags once and compares each pair of rules once, so a file that writes a tag many thousands of times is still checked quickly.
 - `SiteMatches` and `ContainsMatches` in `links_map.{h,cc}`: `LinkRouteMatches`'s rule on an address's parts, without Chromium.
 - `rules.toml` is a known file with a shipped example, so **Copy example**, **Reset…** and migrations take it. `crescent config check` reads it and `local/rules.toml`.
 - The shipped `defaults/rules.toml`, one line in the shipped `links.toml`, `rules.md` in the `crescent` skill, and the manual.
@@ -26,7 +27,7 @@ PR 5.1 of [the plan](plans/v0.2/files-and-rules.md), (f). `rules.toml` can be wr
 **Departures and choices.**
 - `space` is not simply first-wins: a rule whose Space the Profile lacks is passed over, as `links.toml` does, so converting `links.toml` keeps its fallbacks. `pin_to` still does not fall through.
 - The conflict warning for `space` is not the design's sentence: it reads `rule b sets space only when the Space Work is missing: rule a matches the same pages first`.
-- The conversion gives its rules the largest `order`, with a comment, instead of the routes' own places: every rule, also one written later, ranks above them. They are ordinary rules and count toward the 200. It takes both files' texts and refuses rather than convert a part.
+- The conversion gives its rules the largest `order`, with a comment, instead of the routes' own places: a rule with a smaller `order` comes before them, and among equal orders the files' order decides. They are ordinary rules and count toward the 200. It takes the three files' texts and the browser's pattern normalizer, which has no default, and refuses rather than convert a part.
 - A migration may only replace a stock `rules.toml`, never edit it.
 - `profile` counts as a condition: a rule with only `profile` matches every page of that Profile.
 - "the title is not known when a link arrives" is said for `title` and for `tagged`, as the design words it, although a tag an earlier rule gives for the site is known then.
@@ -42,14 +43,14 @@ PR 5.1 of [the plan](plans/v0.2/files-and-rules.md), (f). `rules.toml` can be wr
 - `config check` has no GURL: it takes a `site` as written, in small letters.
 - Whether a rule can give a tag anew is judged from what rules write, and the warning is given only when it is sure. It does not follow chains of `tagged` rules, and it counts the limit of 16 tags over every earlier rule, so it can stay quiet about a rule that never wins.
 
-**Checked.** ctest (64 of 64); the rules, links, case folding, loader, migrations, overlay, commands, menus and CLI tests under AddressSanitizer; Clang with the missing-initializer warnings on (none; GCC is not installed where this was built, so CI's Linux job is its first GCC build); `npm test`; `tools/check-provenance.mjs`; and the Python suite (its one known failure, the ad-hoc pipeline test). 166 one-line changes that each break a rule made a test fail. The Chromium build, the smokes and a packaged copy were run on the first commit of this work; the changes after it were not built in Chromium when this was written.
+**Checked.** ctest (64 of 64); the rules, links, case folding, loader, migrations, overlay, commands, menus and CLI tests under AddressSanitizer; Clang with the missing-initializer warnings on (none; GCC is not installed where this was built, so CI's Linux job is its first GCC build); `npm test`; `tools/check-provenance.mjs`; and the Python suite (its one known failure, the ad-hoc pipeline test). 176 one-line changes that each break a rule made a test fail. The Chromium build, the smokes and a packaged copy were run on the first commit of this work; the changes after it were not built in Chromium when this was written.
 
 **For PR 5.2 onwards.**
 - `config_service`: resolve `rules.toml` on the file sequence with `FileRouteNormalizer()` and set the file's warnings from it (today it sets none), add `rules_resolved()`, and read it once at startup as `links.toml` is.
 - `RuleSubject`: `host` is `std::string(url.host())`, **not** `RouteHost(url)` (the core drops the one trailing dot; dropping it twice would match "example.com.."). `address` is `RouteSearchText(url)`. Both are empty unless the address is `http` or `https`. `profile` is the Profile's name, and `spaces` is the names of all its Spaces. `rules_file_smoke` should check `SiteMatches` and `ContainsMatches` against `LinkRouteMatches`, hosts with two trailing dots included.
 - A link from another app: `EvaluateRules` with an empty `title`. When `space` is set, the Space is the first in the sidebar whose name is `SameName` to it. Do not use `FindPinPlace` for this: there "." is the tab's own Space. When it is not set, `links.toml`, then Settings' rules. The core gives no warning for a Space that is missing; say it as `ApplyToProfile` does for a route.
 - `pin_to`: `FindPinPlace` with the Profile's Spaces and folders in the sidebar's order. A target that is not found is not passed on to a later rule.
-- The conversion: on the file sequence, resolve the person's `links.toml`, read `rules.toml` and `local/rules.toml` (empty text when there is none), and call `LinksAsRules` with `FileRouteNormalizer()`. Only when `ok`, write `rules_toml` as the new `rules.toml` and then set `links.toml` aside. Otherwise show `problem` and change nothing.
+- The conversion: on the file sequence, read the person's `links.toml`, `rules.toml` and `local/rules.toml` (empty text when there is none), and call `LinksAsRules` with `FileRouteNormalizer()`. Only when `ok`, write `rules_toml` as the new `rules.toml` and then set `links.toml` aside. Otherwise show `problem` and change nothing.
 - Keep-loaded by rule: at most 25 tabs per window are kept, the rest are not, and the status says so. This cap is the browser's and is not built.
 - `local/rules.toml`: the browser reads no `local/` file yet; `CombineRuleFiles` is ready for it.
 - The `crescent` skill, the manual and the shipped comment say the browser does not act on rules; change them with the PR that makes it act.

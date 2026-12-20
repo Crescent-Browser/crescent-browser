@@ -318,6 +318,13 @@ void Names() {
   CheckEq(FoldText("\xE1\xBF\x93\xE1\xBF\xA3\xEF\xAC\x85"), "\xCE\x90\xCE\xB0\xEF\xAC\x86", "the three that only an S row folds");
   CheckEq(FoldText("\xC3\x9F\xE1\xBA\x9E\xC4\xB0\xC4\xB1"), "\xC3\x9F\xC3\x9F\xC4\xB0\xC4\xB1", "sharp s is not ss, and the dotted and dotless i stay");
   CheckEq(FoldText("a\xFF" "B"), "a\xFF" "b", "bytes that are not UTF-8 are kept");
+  for (const char* cut : {"\xC3", "\xE2\x84", "\xF0\x90\x90"}) {
+    CheckEq(FoldText(std::string("A") + cut), std::string("a") + cut, "a sequence cut off at the end is kept");
+    CheckEq(FoldText(std::string(cut) + "A"), std::string(cut) + "a", "and one cut off by the next letter");
+  }
+  for (const char* overlong : {"\xC1\x81", "\xE0\x81\x81", "\xF0\x80\x81\x81", "\xE0\x83\x89", "\xED\xA0\x80"}) {
+    CheckEq(FoldText(overlong), overlong, "an overlong form or a surrogate is kept, not read as a letter");
+  }
   Check(SameName("Work", " WORK "), "case and edges");
   Check(!SameName("Work", "Work 2"), "different names");
   Check(!SameName("", ""), "no name matches nothing, not even no name");
