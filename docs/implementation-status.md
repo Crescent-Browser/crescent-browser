@@ -49,7 +49,7 @@ Overlaps that are still possible, and what the record says:
 - `close` answers `waiting` for a single pin whose page could not be unloaded for another reason than a question of its own.
 - A pin that no window holds is in `pins list` but has no tab: the tab verbs answer `not_found` for it.
 
-**Checked.** ctest (62 of 62), the control and tool tests under AddressSanitizer, `npm test`, `tools/check-provenance.mjs`, and the Python suite (its one known failure, the ad-hoc pipeline test). Each core rule was broken by a one-line change and a test failed. The patch stack applies to the pinned source files with `git apply` (the brand images, which are not text, aside). **Not built:** the Chromium side and `control_smoke`.
+**Checked.** ctest (62 of 62), the control and tool tests under AddressSanitizer, `npm test`, `tools/check-provenance.mjs`, and the Python suite (its one known failure, the ad-hoc pipeline test). Each core rule was broken by a one-line change and a test failed. The patch stack applies to the pinned source files with `git apply`. The Chromium strict build of chrome, `crescent_cli` and the smokes passes; `control_smoke` has 1293 checks and 0 failures, and each mutation below failed the check it names.
 
 **Mutations for the built smoke**, all in `control_dispatcher.cc`.
 
