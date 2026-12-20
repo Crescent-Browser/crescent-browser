@@ -41,6 +41,8 @@ enum class SplitClose {
 // page stays and nothing changes. While a split view is closing, further
 // requests for it do nothing.
 void CloseSplitView(tabs::TabInterface* page, SplitClose how);
+// What CloseSplitView(page, SplitClose::kUnload) does about `page`, asked before it has run (crescent/split_row.h SplitCloseReportFor).
+SplitCloseReport PinnedSplitCloseReport(tabs::TabInterface* page);
 
 // A page's own close button. True when it closed a whole split view: a Today one
 // the window does not show goes to the Archive as one. False: it is that page's

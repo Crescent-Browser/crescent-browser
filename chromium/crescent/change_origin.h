@@ -33,6 +33,13 @@ struct ChangeOrigin {
 // The origin of what is being changed now; a change nobody tagged is the person's. (change_origin.cc: the one copy of the state, whatever library calls it.)
 ChangeOrigin& CurrentChangeOrigin();
 
+// "script:cli" or "agent:<name>" while a script or an agent is making the change; empty for anybody else.
+inline std::string CurrentScriptActor() {
+  const ChangeOrigin& origin = CurrentChangeOrigin();
+  if (origin.actor != ChangeActor::kScript && origin.actor != ChangeActor::kAgent) return std::string();
+  return std::string(ChangeActorName(origin.actor)) + ":" + origin.name;
+}
+
 // Tags every change made while it lives, and puts the earlier origin back (they nest).
 class ScopedChangeOrigin {
  public:
@@ -44,6 +51,13 @@ class ScopedChangeOrigin {
  private:
   ChangeOrigin previous_;
 };
+
+// Runs `then` as it would have run under `asked`: for a question put while something was being changed, and answered after that had returned.
+template <typename Then>
+void RunAsAsked(const ChangeOrigin& asked, Then then) {
+  const ScopedChangeOrigin origin(asked.actor, asked.name);
+  then();
+}
 
 }  // namespace crescent
 

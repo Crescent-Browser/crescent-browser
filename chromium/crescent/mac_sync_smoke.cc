@@ -269,6 +269,19 @@ void Origin() {
     Check(CurrentChangeOrigin().name == "hub" && CurrentChangeOrigin().from_sync(), "and the outer one is back");
   }
   Check(!CurrentChangeOrigin().from_sync() && CurrentChangeOrigin().name.empty(), "outside, the person's again");
+  // A question a script's command put, answered after the command had returned (a saved group's deletion): the close it then makes is still the script's.
+  {
+    ChangeOrigin asked;
+    {
+      ScopedChangeOrigin script(ChangeActor::kScript, "cli");
+      asked = CurrentChangeOrigin();
+    }
+    Check(CurrentScriptActor().empty(), "the script's call has returned");
+    std::string during;
+    RunAsAsked(asked, [&during] { during = CurrentScriptActor(); });
+    Check(during == "script:cli", "the answer is given in the name of who asked");
+    Check(CurrentScriptActor().empty(), "and only while it is carried out");
+  }
   Check(std::string(ChangeActorName(ChangeActor::kUser)) == "user" && std::string(ChangeActorName(ChangeActor::kImport)) == "import" && std::string(ChangeActorName(ChangeActor::kSync)) == "sync" &&
             std::string(ChangeActorName(ChangeActor::kScript)) == "script" && std::string(ChangeActorName(ChangeActor::kAgent)) == "agent",
         "the names are the protocol's actor types");

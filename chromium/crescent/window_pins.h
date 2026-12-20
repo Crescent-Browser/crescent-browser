@@ -37,6 +37,10 @@ namespace crescent {
 // windows don't. (PlanNewWindowFill, crescent/window_pins_policy.h)
 void RequestWindowPins(Profile* profile);
 
+// The same for a window the caller has just made (a script's `--window new`): the request names it, so that no other window's fill takes it. Ask before the
+// window's fill, a task posted as the window is made, can run.
+void RequestWindowPinsFor(BrowserWindowInterface* window);
+
 // Every normal window of the Profile there is now was just brought back because
 // the person asked for a window when there was none (SessionService,
 // RestoreIfNecessary): each is filled like a requested one, request or none.

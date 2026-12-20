@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The commands that talk about the running browser: `status`, `instances`, `commands run`, the lists (`tabs list`, `spaces list`, `pins list`, `folders list`)
-// and `log`. With --json each prints one line in agent-browser's shape,
+// The commands that talk about the running browser: `status`, `instances`, `commands run`, the lists (`tabs list`, `spaces list`, `pins list`, `folders list`),
+// `log` and the actions (`tabs open`, `close`, `archive` and `mute`, `spaces new` and `switch`). With --json each prints one line in agent-browser's shape,
 // {"success":true,"data":…} or {"success":false,"error":"…","code":"…"}; the commands of step 1 keep their own shape (cli/README.md).
 #include <algorithm>
 #include <array>
@@ -11,6 +11,7 @@
 
 #include "native/core/cli/commands.h"
 #include "native/core/cli/control_client.h"
+#include "native/core/control/actions.h"
 #include "native/core/control/listing.h"
 #include "native/core/control/script_log.h"
 #include "native/core/fs/fs.h"
@@ -336,7 +337,112 @@ int RunList(const List& list, const Invocation& invocation, Context& context) {
   return kExitOk;
 }
 
+// ---- The actions ----
+
+// Sends one action. Returns the exit code when there is no answer to print.
+std::optional<int> Act(const std::string& route, control::Request& request, const Invocation& invocation, Context& context, CallResult& call) {
+  // Said here, before any browser is looked for: the browser would refuse the same.
+  if (const std::optional<control::Error> wrong = control::CheckActionArgs(request)) return Fail(route, *wrong, nullptr, invocation, context);
+  Browser browser;
+  return Ask(route, request, invocation, context, browser, call);
+}
+
+// A member of the reply, safe for a terminal; "?" when the browser sent none.
+std::string Said(const CallResult& call, const char* key) {
+  const std::string value = Member(call.data, key);
+  return value.empty() ? std::string("?") : fs::ShownName(value);
+}
+
+// `tabs close`, `tabs archive` and `tabs mute`: what became of each tab. 1 when any was refused.
+int RunOnTabs(const char* route, const char* verb, const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = verb;
+  request.args = Json::MakeObject();
+  Json ids = Json::MakeArray();
+  for (const std::string& id : invocation.positionals) ids.Push(id);
+  request.args.Set("ids", std::move(ids));
+  if (invocation.Flag("off")) request.args.Set("off", true);
+
+  CallResult call;
+  if (const std::optional<int> failed = Act(route, request, invocation, context, call)) return *failed;
+  const Json* tabs = call.data.is_object() ? call.data.Get("tabs") : nullptr;
+  if (!tabs || !tabs->is_array()) {
+    return Fail(route, control::MakeError(ErrorCode::kInternal, "The browser's reply does not say what was done."), nullptr, invocation, context);
+  }
+  const bool refused = std::ranges::any_of(tabs->items(), [](const Json& tab) { return Member(tab, "result") == "refused"; });
+  std::vector<std::vector<std::string>> rows = {{"ID", "RESULT", "WHY"}};
+  for (const Json& tab : tabs->items()) rows.push_back({Cell(Member(tab, "id")), Cell(Member(tab, "result")), Cell(Member(tab, "why"), 100)});
+  if (invocation.Flag("json")) {
+    Succeed(std::move(call.data), context);
+  } else {
+    PrintTable(rows, context);
+  }
+  return refused ? kExitProblem : kExitOk;
+}
+
 }  // namespace
+
+int RunTabsOpen(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "tabs.open";
+  request.args = Json::MakeObject();
+  request.args.Set("url", invocation.positionals.front());
+  for (const char* key : {"space", "window"}) {
+    if (const std::optional<std::string> value = invocation.Option(key)) request.args.Set(key, *value);
+  }
+  if (invocation.Flag("background")) request.args.Set("background", true);
+
+  CallResult call;
+  if (const std::optional<int> failed = Act("tabs open", request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  context.out << "Opened tab " << Said(call, "id") << " in window " << Said(call, "window") << " (Profile " << Said(call, "profile") << ").\n";
+  if (const std::string url = Member(call.data, "url"); !url.empty()) {
+    context.out << "  " << fs::ShownName(url) << "\n";
+  } else {
+    context.err << "The address is left out: showing it needs the grant to read addresses (crescent tabs list --urls asks for it).\n";
+  }
+  return kExitOk;
+}
+
+int RunTabsClose(const Invocation& invocation, Context& context) { return RunOnTabs("tabs close", "tabs.close", invocation, context); }
+int RunTabsArchive(const Invocation& invocation, Context& context) { return RunOnTabs("tabs archive", "tabs.archive", invocation, context); }
+int RunTabsMute(const Invocation& invocation, Context& context) { return RunOnTabs("tabs mute", "tabs.mute", invocation, context); }
+
+int RunSpacesNew(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "spaces.new";
+  request.args = Json::MakeObject();
+  request.args.Set("name", invocation.positionals.front());
+  if (invocation.Flag("switch")) request.args.Set("switch", true);
+
+  CallResult call;
+  if (const std::optional<int> failed = Act("spaces new", request, invocation, context, call)) return *failed;
+  // Made, but the window that was asked to show it did not.
+  const std::string why = Member(call.data, "why");
+  if (invocation.Flag("json")) {
+    Succeed(std::move(call.data), context);
+  } else {
+    context.out << "Made the Space " << Said(call, "id") << " (Profile " << Said(call, "profile") << ")";
+    if (Set(call.data, "switched")) context.out << ", and window " << Said(call, "window") << " shows it";
+    context.out << ".\n";
+    if (!why.empty()) context.err << fs::ShownName(why) << "\n";
+  }
+  return why.empty() ? kExitOk : kExitProblem;
+}
+
+int RunSpacesSwitch(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "spaces.switch";
+  request.args = Json::MakeObject();
+  request.args.Set("space", invocation.positionals.front());
+  if (const std::optional<std::string> window = invocation.Option("window")) request.args.Set("window", *window);
+
+  CallResult call;
+  if (const std::optional<int> failed = Act("spaces switch", request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  context.out << "Window " << Said(call, "window") << " shows the Space " << Said(call, "name") << " (" << Said(call, "id") << ").\n";
+  return kExitOk;
+}
 
 int RunCommandsRun(const Invocation& invocation, Context& context) {
   control::Request request;

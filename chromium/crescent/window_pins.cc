@@ -16,6 +16,7 @@
 #include <variant>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -1051,6 +1052,20 @@ void PostFlush(base::TimeDelta delay) {
 
 }  // namespace
 
+namespace {
+// Windows made to be given the pins (RequestWindowPinsFor) whose fill has not run yet, each watched so that one that goes away first leaves nothing here.
+std::map<SessionID, base::CallbackListSubscription>& RequestedWindows() {
+  static base::NoDestructor<std::map<SessionID, base::CallbackListSubscription>> windows;
+  return *windows;
+}
+}  // namespace
+
+void RequestWindowPinsFor(BrowserWindowInterface* window) {
+  if (!window || window->GetProfile()->IsOffTheRecord()) return;
+  RequestedWindows()[window->GetSessionID()] = window->RegisterBrowserDidClose(
+      base::BindRepeating([](BrowserWindowInterface* closed) { RequestedWindows().erase(closed->GetSessionID()); }));
+}
+
 void RequestWindowPins(Profile* profile) {
   DropOldRequests();
   // A private window never gets copies.
@@ -1142,7 +1157,9 @@ static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls) {
   facts.dragged_out = init && init->create_params().in_tab_dragging;
   facts.drag_active = TabDragController::IsActive();
   facts.tabs_held = model && model->count() > 0;
-  facts.requested = request != Requests().end();
+  // A request that names this window is its own: no other window's fill takes it.
+  const bool named = RequestedWindows().erase(window->GetSessionID()) > 0;
+  facts.requested = named || request != Requests().end();
   facts.own_pins = model && model->IndexOfFirstNonPinnedTab() > 0;  // it has pins of its own
   facts.reopening = ReopenedWindows().erase(window->GetSessionID()) > 0;
   const NewWindowFillPlan plan_for_window = PlanNewWindowFill(facts);
@@ -1158,7 +1175,7 @@ static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls) {
     return;
   }
   if (plan_for_window.fill != NewWindowFill::kFill || !model) return;
-  if (plan_for_window.takes_request) {
+  if (plan_for_window.takes_request && !named) {
     request->second.pop_front();
     if (request->second.empty()) Requests().erase(request);
   }

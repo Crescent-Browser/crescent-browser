@@ -4798,6 +4798,20 @@ void WindowPinsSync() {
     CHECK(crescent::SplitPageUnloads(true, false));
     CHECK(!crescent::SplitPageUnloads(true, true));
     CHECK(!crescent::SplitPageUnloads(false, false));
+    // What is said of a pinned split view's close before it has run: it is asking only when a page that unloads has something to run first.
+    {
+      using crescent::SplitCloseReport;
+      using crescent::SplitCloseReportFor;
+      const crescent::SplitPageFacts quiet{true, false, false}, asks{true, false, true}, kept{true, true, false}, kept_asks{true, true, true};
+      CHECK(SplitCloseReportFor({quiet, quiet}, 0) == SplitCloseReport::kUnloaded);
+      // The only page with a handler is kept loaded, so nobody is asked, whichever page was named.
+      CHECK(SplitCloseReportFor({quiet, kept_asks}, 0) == SplitCloseReport::kUnloaded);
+      CHECK(SplitCloseReportFor({quiet, kept_asks}, 1) == SplitCloseReport::kStaysLoaded);
+      // A kept page is named while the other is asked.
+      CHECK(SplitCloseReportFor({kept, asks}, 0) == SplitCloseReport::kAsking);
+      CHECK(SplitCloseReportFor({asks, quiet}, 1) == SplitCloseReport::kAsking);
+      CHECK(SplitCloseReportFor({{false, false, true}, quiet}, 0) == SplitCloseReport::kStaysLoaded);
+    }
     // After a restart a pin waits to be opened, a pinned split view's pages as a
     // single pin does; the selected tab, a kept page and a Today tab load. A
     // split view's page with no saved address has none to wait with.

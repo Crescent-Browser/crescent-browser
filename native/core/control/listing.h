@@ -53,6 +53,9 @@ struct TabFacts {
   bool loaded = false;
   bool muted = false;
   bool on_screen = false;  // the window's active tab, or a pane of its split
+  bool active = false;     // the window's active tab
+  std::string group;       // one id for the tabs of one tab group; empty outside a group
+  size_t group_tabs = 0;   // how many tabs that group has; 0 outside a group
   // When it was last in front, in milliseconds since 1970. 0: never. Nothing: not known. Neither is ever "older than" anything.
   std::optional<int64_t> viewed_ms;
 };
@@ -99,6 +102,19 @@ bool AsksForAddresses(const Request& request);
 // Folds a name for the comparison without case. The browser passes Unicode's folding; the default folds ASCII alone.
 using FoldCase = std::string (*)(const std::string&);
 std::string FoldAscii(const std::string& text);
+
+// The windows of the Profile a script sees and acts in, the most recently used first: its normal windows that are neither private nor Guest.
+std::vector<const WindowTabs*> ScriptWindows(const BrowsingFacts& facts, const std::string& profile_dir);
+// The Space of `facts` with that id, or null.
+const SpaceFacts* FindSpace(const BrowsingFacts& facts, const std::string& id);
+// What a name or id names: the id, or why there is none.
+struct Match {
+  std::string id;
+  std::optional<Error> error;
+};
+// The Space `wanted` names: by its id, as "active" (the one the first of `windows` shows), by its name, or by its name without case. Two of one name are
+// `ambiguous`, with candidates. Every verb that takes a Space finds it here.
+Match MatchSpace(const std::string& wanted, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows, FoldCase fold);
 
 // ---- The replies ----
 

@@ -3521,6 +3521,8 @@ END_METADATA
 
 }  // namespace
 
+void GiveFirstSpaceBeforeAnother(Profile* profile) { GiveProfileItsFirstSpace(profile); }
+
 void AddUnloadedSpaceTabs(BrowserWindowInterface* window, const std::vector<SpaceTabSpec>& tabs,
                           std::string_view space) {
   if (tabs.empty()) return;

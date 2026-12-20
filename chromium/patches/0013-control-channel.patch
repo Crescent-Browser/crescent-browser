@@ -54,8 +54,8 @@ diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/fr
 +  if (!is_win) {
 +    sources += [ "//crescent/control_browser.cc", "//crescent/control_prompt.cc" ]
 +  }
-+  if (is_linux) {
-+    sources += [ "//crescent/change_origin.cc" ]  # macOS has it above, with the Hub client
++  if (!is_mac) {
++    sources += [ "//crescent/change_origin.cc" ]  # macOS has it above, with the Hub client. Windows too: closes ask it who is acting
 +  }
    public_deps = [ ":browser_view_header" ]
    deps = [

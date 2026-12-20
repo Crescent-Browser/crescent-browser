@@ -2,6 +2,7 @@
 #include "crescent/subtle_scroll.h"
 #include "base/trace_event/trace_event.h"
 #include "crescent/archive_policy.h"
+#include "crescent/change_origin.h"
 #include "crescent/archive_expiry_policy.h"
 #include "crescent/archive_expiry_history.h"
 #include "crescent/snapshot_cleanup_policy.h"
@@ -609,7 +610,9 @@ std::vector<base::WeakPtr<content::WebContents>> CloseTabsIntoArchive(
     if (pages.empty()) continue;
     if (pages.size() > 1 && pages.front()->GetSplit() && model->ContainsSplit(*pages.front()->GetSplit())) {
       const split_tabs::SplitTabId split = *pages.front()->GetSplit();
-      // (The record reads the addresses now, so none keeps one for a later close.)
+      // (The record reads the addresses now, so none keeps one for a later close.) It is made before the tab strip hears of the close, so the close
+      // begins here (crescent/crescent_stash.h SetClosedBy).
+      for (tabs::TabInterface* page : pages) SetClosedBy(page->GetContents(), CurrentScriptActor());
       service->CreateHistoricalSplit(BrowserLiveTabContext::From(browser), split);
       model->CloseTabsAsOne(pages);
       for (const auto& page : row)

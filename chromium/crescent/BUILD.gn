@@ -1357,6 +1357,8 @@ if (!is_win) {
   portable_cpp("control_core") {
     kind = "source_set"
     sources = [
+      "native/core/control/actions.cc",
+      "native/core/control/actions.h",
       "native/core/control/capabilities.cc",
       "native/core/control/capabilities.h",
       "native/core/control/command_classes.cc",
@@ -1392,7 +1394,7 @@ if (!is_win) {
   source_set("control_service") {
     sources = [ "change_origin.h", "control_connection.cc", "control_connection.h", "control_dispatcher.cc", "control_dispatcher.h", "control_grants.cc", "control_grants.h", "control_service.cc", "control_service.h", "control_socket.h", "control_socket_posix.cc" ]
     public_deps = [ ":config_service", ":control_core", "//base", "//components/prefs", "//net" ]
-    deps = [ ":sync_crypto", ":workspace_prefs", "//base:i18n" ]
+    deps = [ ":sync_crypto", ":workspace_prefs", "//base:i18n", "//url" ]
     if (is_mac) {
       # The Keychain item of the grants file's key, and whether a window has a sheet down.
       sources += [ "control_grants_keychain.h", "control_grants_keychain_mac.cc", "control_window_mac.h", "control_window_mac.mm" ]
