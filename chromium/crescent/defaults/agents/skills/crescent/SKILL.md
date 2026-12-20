@@ -27,6 +27,7 @@ Decide what kind of change it is, then read the guide for that file.
 | --- | --- | --- |
 | A setting that Settings also has: tab size, sidebar side, Peek, Little Crescent, search options, content blocking | `settings.toml` | [settings.md](settings.md) |
 | Links from other apps to open in a chosen Space | `links.toml` | [links.md](links.md) |
+| Rules about a site's pages (where Cmd+D pins them, Peek, archiving, staying loaded): written and checked now, **not applied by the browser yet** | `rules.toml` | [rules.md](rules.md) |
 | An entry in the command bar: a page, a search, an action on the current page, a page in a split or a Space, a file, a list of Crescent's own commands, your own program | `commands.jsonc` | [commands.md](commands.md) |
 | A keyboard shortcut | `keybindings.toml` | [keybindings.md](keybindings.md) |
 | Another name for one of Crescent's commands in the command bar, a command hidden from it, or a group of your own commands in it | `menus.toml` | [menus.md](menus.md) |
@@ -81,7 +82,7 @@ notes = "~/Documents/Notes"
 
 A name is lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 32 bytes, and there are at most 100. A value is an absolute path or starts with `~/`. `..` is not allowed. `crescent config check` reports a bad line. `{path:name}` may be written in an `open` path or a `run` program (see [commands.md](commands.md)). The browser does not open that path or start that program yet. A name that is not in this file is kept, and the check says to choose the folder on this computer.
 
-`local/commands.jsonc`, `local/menus.toml` and `local/live-folders.toml`, when they exist, are read by `crescent config check`. The running browser does not apply them yet, so do not put an entry or a menu only there. `settings.toml`, `links.toml` and `keybindings.toml` have no `local/` file: do not create one.
+`local/commands.jsonc`, `local/menus.toml`, `local/live-folders.toml` and `local/rules.toml`, when they exist, are read by `crescent config check`. The running browser does not apply them yet, so do not put an entry or a menu only there. `settings.toml`, `links.toml` and `keybindings.toml` have no `local/` file: do not create one.
 
 ## If Crescent will not start
 

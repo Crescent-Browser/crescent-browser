@@ -1177,6 +1177,8 @@ source_set("content_blocking_mirror") {
 portable_cpp("config_core") {
   kind = "source_set"
   sources = [
+    "native/core/config/case_fold.cc",
+    "native/core/config/case_fold.h",
     "native/core/config/command_registry.cc",
     "native/core/config/command_registry.h",
     "native/core/config/command_registry_table.h",
@@ -1220,6 +1222,8 @@ portable_cpp("config_core") {
     "native/core/config/program_status.h",
     "native/core/config/reset.cc",
     "native/core/config/reset.h",
+    "native/core/config/rules_map.cc",
+    "native/core/config/rules_map.h",
     "native/core/config/safe_mode.cc",
     "native/core/config/safe_mode.h",
     "native/core/config/serialize.cc",
@@ -1462,13 +1466,13 @@ if (!is_win) {
   }
 }
 # The shipped defaults, inside the app as Contents/Resources/defaults (read-only; an update replaces them with the app).
-# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, live-folders.toml, keybindings.reference.toml, migrations, themes):
+# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, live-folders.toml, rules.toml, keybindings.reference.toml, migrations, themes):
 # without it there are no example files and every theme is drawn as one that could not be read.
 # The built-in theme folders (issue #281). List every folder of defaults/themes here.
 crescent_shipped_themes = [ "afterglow", "eclipse", "lumen", "meridian", "prism" ]
 if (is_mac) {
   bundle_data("crescent_defaults") {
-    sources = [ "defaults/commands.jsonc", "defaults/keybindings.reference.toml", "defaults/links.toml", "defaults/live-folders.toml", "defaults/menus.toml", "defaults/settings.toml" ]
+    sources = [ "defaults/commands.jsonc", "defaults/keybindings.reference.toml", "defaults/links.toml", "defaults/live-folders.toml", "defaults/menus.toml", "defaults/rules.toml", "defaults/settings.toml" ]
     outputs = [ "{{bundle_resources_dir}}/defaults/{{source_file_part}}" ]
     public_deps = [
       ":crescent_cli_bundle",
@@ -1510,6 +1514,7 @@ if (is_mac) {
       "defaults/agents/skills/crescent/live-folders.md",
       "defaults/agents/skills/crescent/menus.md",
       "defaults/agents/skills/crescent/programs.md",
+      "defaults/agents/skills/crescent/rules.md",
       "defaults/agents/skills/crescent/settings.md",
       "defaults/agents/skills/crescent/themes.md",
     ]

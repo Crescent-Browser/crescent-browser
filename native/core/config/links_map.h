@@ -70,6 +70,18 @@ struct LinksResolved {
 // Warnings read: `route 3: needs site or contains`, `route 4: id "work" is already used by route 2` and `route 4: unknown key "colour"; use site, contains, space, profile and id`.
 LinksResolved ResolveLinks(const Value& merged, const PatternNormalizer& normalizer = PatternNormalizer());
 
+// ---- Matching ----
+
+// How a route's (and a rules.toml rule's) pattern meets a page, as chromium/crescent/link_routing.h's LinkRouteMatches does for the same pattern. The caller gives
+// the parts of an http or https address; any other page has none, and nothing matches an empty one.
+//
+// `site` is normalized. `host` is the address's host exactly as GURL::host() gives it: one trailing dot is dropped here, so a caller that has dropped one already
+// (RouteHost) would have two dropped, and "example.com.." would match where LinkRouteMatches refuses it. The host is the site or one of its subdomains. An IP
+// address matches only itself: a name that ends in a number is one, as Chromium reads it, and so is a name in [ ].
+bool SiteMatches(std::string_view site, std::string_view host);
+// `text` is normalized (ASCII lowercase). `address` is host + path + query with percent-escapes decoded; its ASCII capitals do not matter.
+bool ContainsMatches(std::string_view text, std::string_view address);
+
 // ---- Names ----
 
 // How a Space's or a Profile's name is compared: without the ASCII white space and the no-break spaces at both ends, and without telling these capitals from small
@@ -79,6 +91,9 @@ LinksResolved ResolveLinks(const Value& merged, const PatternNormalizer& normali
 std::string FoldName(std::string_view name);
 // Both fold to the same, non-empty name.
 bool SameName(std::string_view a, std::string_view b);
+// The text rules.toml's `title` is compared in: every code point by Unicode's simple case folding (case_fold.h), so capitals do not matter in any
+// script. Nothing is trimmed, and bytes that are not UTF-8 are kept. Names are not compared with this: they keep FoldName.
+std::string FoldText(std::string_view text);
 
 // ---- One Profile ----
 

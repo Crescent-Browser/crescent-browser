@@ -2,7 +2,7 @@
 // `crescent config check`: the browser's own reading of the config folder, run without the browser.
 //
 // Nothing here decides what is right. The folder is found by config::ResolveConfigFolder, each file goes through config::LoadLayer and the file's own checks
-// (ResolveSettings, ResolveLinks, ResolveCommands, ResolveKeybindings), and each theme folder through config::ResolveUserThemes, exactly as
+// (ResolveSettings, ResolveLinks, ResolveCommands, ResolveKeybindings, ResolveRules, ...), and each theme folder through config::ResolveUserThemes, exactly as
 // chromium/crescent/config_service.cc and theme_files.cc call them; the words of every error and warning are theirs. What is left to this file is the file system
 // (reading the files, listing the themes) and the report. It never writes anything.
 //
@@ -24,6 +24,7 @@
 #include "native/core/config/links_map.h"
 #include "native/core/config/loader.h"
 #include "native/core/config/places.h"
+#include "native/core/config/rules_map.h"
 #include "native/core/config/settings_map.h"
 #include "native/core/config/theme_files.h"
 #include "native/core/config/theme_palette.h"
@@ -206,6 +207,10 @@ LoadedFile LoadFile(const std::string& name, const std::string& config_folder, c
     LiveFoldersResolved resolved = ResolveLiveFolders(output.merged, commands);
     output.status.warnings = std::move(resolved.warnings);
     output.status.more_warnings = resolved.more_warnings;
+  } else if (resolved_name == kRulesFileName) {
+    RulesResolved resolved = ResolveRules(output.merged);
+    output.status.warnings = std::move(resolved.warnings);
+    output.status.more_warnings = resolved.more_warnings;
   } else if (resolved_name == kPathsFileName) {
     PathsResolved resolved = ResolvePaths(output.merged, os);
     output.status.warnings = std::move(resolved.warnings);
@@ -238,6 +243,15 @@ void CombineCommands(LoadedFile* shared, LoadedFile* local, CommandKeyIds* key_i
 // The shared menus.toml and local/menus.toml, read together by the one rule in CombineMenuFiles (menus_map.h): each file says what is wrong with its own nodes.
 void CombineMenus(LoadedFile* shared, LoadedFile* local, const CommandKeyIds& key_ids) {
   CombinedMenus combined = CombineMenuFiles(shared->merged, local->merged, key_ids.runs, key_ids.waits);
+  shared->status.warnings = std::move(combined.shared.warnings);
+  shared->status.more_warnings = combined.shared.more_warnings;
+  local->status.warnings = std::move(combined.local.warnings);
+  local->status.more_warnings = combined.local.more_warnings;
+}
+
+// The shared rules.toml and local/rules.toml, read together by the one rule in CombineRuleFiles (rules_map.h).
+void CombineRules(LoadedFile* shared, LoadedFile* local) {
+  CombinedRules combined = CombineRuleFiles(shared->merged, local->merged);
   shared->status.warnings = std::move(combined.shared.warnings);
   shared->status.more_warnings = combined.shared.more_warnings;
   local->status.warnings = std::move(combined.local.warnings);
@@ -662,6 +676,7 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
           if (!local.fs_problem.empty()) fs_problems.push_back(local.fs_problem);
           if (name == kCommandsFileName) CombineCommands(&loaded, &local, &key_ids, commands);
           else if (name == kMenusFileName) CombineMenus(&loaded, &local, key_ids);
+          else if (name == kRulesFileName) CombineRules(&loaded, &local);
           const std::string local_name = local.status.name;
           by_name[local_name] = std::move(local.status);
         } else if (name == kCommandsFileName) {

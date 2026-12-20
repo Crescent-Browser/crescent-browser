@@ -126,21 +126,22 @@ const std::string* EntryId(const Value& entry) {
   return id != nullptr && id->IsString() ? &id->string_value() : nullptr;
 }
 
-bool Listed(const std::vector<std::string>& ids, const std::string& id) { return std::find(ids.begin(), ids.end(), id) != ids.end(); }
+using IdSet = std::set<std::string, std::less<>>;
 
-std::vector<std::string> ReplacedIds(const Value& local) {
-  std::vector<std::string> replaced;
+// The ids a local list replaces. A set, and a table's own index below: two large files are laid over each other on the thread that asks.
+IdSet ReplacedIds(const Value& local) {
+  IdSet replaced;
   for (size_t i = 0; i < local.size(); ++i) {
-    if (const std::string* id = EntryId(local.item(i))) replaced.push_back(*id);
+    if (const std::string* id = EntryId(local.item(i))) replaced.insert(*id);
   }
   return replaced;
 }
 
 // One check for the list and for the origins that stay beside it. An empty id is an id: it replaces a shared entry with that same id.
-bool ReplacedEntry(const std::string* id, const std::vector<std::string>& replaced) { return id != nullptr && Listed(replaced, *id); }
+bool ReplacedEntry(const std::string* id, const IdSet& replaced) { return id != nullptr && replaced.contains(*id); }
 
 Value OverlayById(const Value& shared, const Value& local) {
-  const std::vector<std::string> replaced = ReplacedIds(local);
+  const IdSet replaced = ReplacedIds(local);
   Value out = Value::MakeArray();
   for (size_t i = 0; i < shared.size(); ++i) {
     if (ReplacedEntry(EntryId(shared.item(i)), replaced)) continue;
@@ -151,12 +152,9 @@ Value OverlayById(const Value& shared, const Value& local) {
 }
 
 Value OverlayKeyed(const Value& shared, const Value& local) {
-  std::vector<std::string> local_keys;
-  local_keys.reserve(local.size());
-  for (size_t i = 0; i < local.size(); ++i) local_keys.push_back(local.key(i));
   Value out = Value::MakeTable();
   for (size_t i = 0; i < shared.size(); ++i) {
-    if (Listed(local_keys, shared.key(i))) continue;
+    if (local.Find(shared.key(i)) != nullptr) continue;
     out.Set(shared.key(i), shared.item(i));
   }
   for (size_t i = 0; i < local.size(); ++i) out.Set(local.key(i), local.item(i));
@@ -174,8 +172,6 @@ bool MenuNodeDefined(const Value& table, bool override_id) {
   }
   return false;
 }
-
-using IdSet = std::set<std::string, std::less<>>;
 
 std::string ChildId(const std::string& id, const std::string& key) { return id.empty() ? key : id + "." + key; }
 
@@ -291,7 +287,7 @@ CommandLayers OverlayCommandLayers(const Value& shared, const std::vector<Comman
     result.local_at = 0;
     return result;
   }
-  const std::vector<std::string> replaced = ReplacedIds(*local_list);
+  const IdSet replaced = ReplacedIds(*local_list);
   for (size_t i = 0; i < shared_list->size(); ++i) {
     if (ReplacedEntry(EntryId(shared_list->item(i)), replaced)) continue;
     result.origins.push_back(shared_origins[i]);

@@ -39,7 +39,7 @@ bool Has(const std::string& text, const std::string& part) { return text.find(pa
 
 void TestTable() {
   g_section = "table";
-  Check(kExampleFileCount == 5, "five files have an example");
+  Check(kExampleFileCount == 6, "six files have an example");
   for (const char* name : kExampleFiles) {
     Check(HasExample(name), std::string(name) + " has an example");
     Check(IsKnownFile(name), std::string(name) + " is a file Crescent reads");
@@ -214,6 +214,10 @@ void TestParser() {
   refused("file = \"commands.jsonc\"\n[[remove]]\nkey = \"commands\"\n", "can only be replaced", "an edit of commands.jsonc");
   refused("file = \"commands.jsonc\"\nstock = [\"" + hash + "\"]\n[[rename]]\nfrom = \"a\"\nto = \"b\"\n", "can only be replaced", "even beside stock");
   refused("file = \"links.toml\"\n[[remove]]\nkey = \"route.profile\"\n", "[[route]]", "the entries of links.toml cannot be edited");
+  for (const char* edit : {"[[revalue]]\nkey = \"rule.demo.peek\"\nfrom = true\nto = false\n", "[[remove]]\nkey = \"rule.demo\"\n",
+                           "[[rename]]\nfrom = \"rule.demo\"\nto = \"rule.other\"\n"}) {
+    refused(std::string("file = \"rules.toml\"\n") + edit, "cannot edit its rules", std::string("an edit of rules.toml: ") + edit);
+  }
   refused("file = \"settings.toml\"\n[[rename]]\nfrom = \"b\"\nto = \"c\"\n[[rename]]\nfrom = \"a\"\nto = \"b\"\n", "old name", "a chain of renames");
   refused("file = \"settings.toml\"\n[[rename]]\nfrom = \"a\"\nto = \"a\"\n", "old name", "a rename to itself");
   refused("file = \"settings.toml\"\n[[rename]]\nfrom = \"a\"\nto = \"c\"\n[[rename]]\nfrom = \"b\"\nto = \"c\"\n", "same name", "two renames into one");

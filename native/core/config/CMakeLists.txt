@@ -22,10 +22,22 @@ target_compile_options(crescent_config_settings_test PRIVATE ${CRESCENT_STRICT} 
 add_test(NAME crescent_config_settings COMMAND crescent_config_settings_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/settings.toml)
 
 # links.toml (issue #279, PR 5a): entries, the cap, name matching and how a file's rules apply to one Profile. The last argument is the shipped default file, which the test parses.
+# The case folding table against the Unicode data it is made from.
+add_executable(crescent_config_case_fold_test ${CMAKE_CURRENT_SOURCE_DIR}/test/case_fold_test.cc)
+target_link_libraries(crescent_config_case_fold_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_case_fold_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_case_fold COMMAND crescent_config_case_fold_test ${CMAKE_CURRENT_SOURCE_DIR}/unicode/CaseFolding.txt)
+
 add_executable(crescent_config_links_test ${CMAKE_CURRENT_SOURCE_DIR}/test/links_map_test.cc)
 target_link_libraries(crescent_config_links_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_links_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_links COMMAND crescent_config_links_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/links.toml)
+
+# rules.toml (v0.2 step 5, PR 5.1): conditions, actions, order, local/rules.toml, the limits, every warning, pin_to and links.toml as rules. The last argument is the shipped default file, which the test parses.
+add_executable(crescent_config_rules_test ${CMAKE_CURRENT_SOURCE_DIR}/test/rules_map_test.cc)
+target_link_libraries(crescent_config_rules_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_rules_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_rules COMMAND crescent_config_rules_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/rules.toml)
 
 # The id of a config entry (v0.2 step 2, PR 7): the one rule every map that has entry ids uses.
 add_executable(crescent_config_entry_id_test ${CMAKE_CURRENT_SOURCE_DIR}/test/entry_id_test.cc)
@@ -114,6 +126,8 @@ add_executable(crescent_config_overlay_test ${CMAKE_CURRENT_SOURCE_DIR}/test/ove
 target_link_libraries(crescent_config_overlay_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_overlay_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_overlay COMMAND crescent_config_overlay_test)
+# Its large case is what a scan per entry would take minutes over.
+set_tests_properties(crescent_config_overlay PROPERTIES TIMEOUT 60)
 
 # Safe mode (v0.2 step 3, PR 3.10): the decision, the early-exit count, the dialog text, and the marker file.
 add_executable(crescent_config_safe_mode_test ${CMAKE_CURRENT_SOURCE_DIR}/test/safe_mode_test.cc)

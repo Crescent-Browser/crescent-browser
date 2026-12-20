@@ -16,7 +16,7 @@
 # Every table is called live.<id>; the id is the table's name: a-z, 0-9, _ and -, starting with a letter or a digit, at most 48 bytes (live.review).
 #
 #   name       the folder's name, 1 to 200 bytes on one line. Crescent makes the folder with this name the first time the Space is there. Rename it freely afterwards.
-#   space      the name of a Space in the Profile, as Spaces shows it. Capital letters and accents do not matter. No such Space: the table waits, and says so.
+#   space      the name of a Space in the Profile, as Spaces shows it. Capital letters do not matter. No such Space: the table waits, and says so.
 #   profile    optional. The name of one Profile, as Profiles shows it. Without it, every Profile that has the Space gets the folder.
 #   run        the program and its arguments, a list of text in quotes. No shell and no placeholders: the first item is `scripts/<name>` (a program in your config folder's
 #              scripts folder), `~/...`, `{path:name}/...` (a place from local/paths.toml) or a full path, and the others are plain text.

@@ -34,6 +34,9 @@
 # rules: a rule never moves a link to a different Profile. A rule whose `profile` names no Profile at all is reported in Settings and in config-status.json. Rules you
 # add in Settings stay with their Profile and are never copied into this file.
 #
+# rules.toml (with its own shipped example) can say more about a page, with these rules among other things. This version does not act on it yet, so keep your
+# link rules here.
+#
 # Each line below is a comment that shows what a rule looks like.
 
 # [[route]]

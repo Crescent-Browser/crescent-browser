@@ -301,6 +301,30 @@ void Names() {
   CheckEq(FoldName("\xE6\x97\xA5\xE6\x9C\xAC"), "\xE6\x97\xA5\xE6\x9C\xAC", "other scripts are kept as written");
   CheckEq(FoldName("a\xFF" "b"), "a\xFF" "b", "bytes that are not UTF-8 are kept");
   CheckEq(FoldName("   "), "", "nothing left is no name");
+  // Names fold only the capitals listed in links_map.h, as they always have: a name or an alias a person has keeps meaning what it meant.
+  CheckEq(FoldName("\xCE\x86"), "\xCE\x86", "an accented Greek capital is not folded in a name");
+  CheckEq(FoldName("\xC2\xB5"), "\xC2\xB5", "the micro sign stays the micro sign");
+  Check(!SameName("\xCE\x86\xCE\xBB\xCF\x86\xCE\xB1", "\xCE\xAC\xCE\xBB\xCF\x86\xCE\xB1"), "two Spaces that differ by such a capital are two");
+  {
+    const std::vector<SpaceName> spaces = {{"first", "\xCE\x86\xCE\xBB\xCF\x86\xCE\xB1"}, {"second", "\xCE\xAC\xCE\xBB\xCF\x86\xCE\xB1"}};
+    const ProfileLinks applied = ApplyToProfile(ResolveLinks(Parse("[[route]]\nsite = \"a.com\"\nspace = \"\xCE\xAC\xCE\xBB\xCF\x86\xCE\xB1\"\n").value).routes,
+                                                "Personal", spaces, {"Personal"});
+    Check(applied.applied.size() == 1 && applied.applied[0].space_id == "second" && applied.warnings.empty(), "a route picks the Space it names");
+  }
+  // rules.toml's text: Unicode simple case folding (case_fold.h), in every script.
+  CheckEq(FoldText("  A \xCE\x86\xCE\x8F"), "  a \xCE\xAC\xCF\x8E", "accented Greek capitals, nothing trimmed");
+  CheckEq(FoldText("\xCF\x82\xCE\xA3\xC2\xB5"), "\xCF\x83\xCF\x83\xCE\xBC", "the final sigma and the micro sign");
+  CheckEq(FoldText("\xD4\xB1\xE1\xB2\x90\xF0\x90\x90\x80"), "\xD5\xA1\xE1\x83\x90\xF0\x90\x90\xA8", "Armenian, Georgian, past the first 65536");
+  CheckEq(FoldText("\xE1\xBF\x93\xE1\xBF\xA3\xEF\xAC\x85"), "\xCE\x90\xCE\xB0\xEF\xAC\x86", "the three that only an S row folds");
+  CheckEq(FoldText("\xC3\x9F\xE1\xBA\x9E\xC4\xB0\xC4\xB1"), "\xC3\x9F\xC3\x9F\xC4\xB0\xC4\xB1", "sharp s is not ss, and the dotted and dotless i stay");
+  CheckEq(FoldText("a\xFF" "B"), "a\xFF" "b", "bytes that are not UTF-8 are kept");
+  for (const char* cut : {"\xC3", "\xE2\x84", "\xF0\x90\x90"}) {
+    CheckEq(FoldText(std::string("A") + cut), std::string("a") + cut, "a sequence cut off at the end is kept");
+    CheckEq(FoldText(std::string(cut) + "A"), std::string(cut) + "a", "and one cut off by the next letter");
+  }
+  for (const char* overlong : {"\xC1\x81", "\xE0\x81\x81", "\xF0\x80\x81\x81", "\xE0\x83\x89", "\xED\xA0\x80"}) {
+    CheckEq(FoldText(overlong), overlong, "an overlong form or a surrogate is kept, not read as a letter");
+  }
   Check(SameName("Work", " WORK "), "case and edges");
   Check(!SameName("Work", "Work 2"), "different names");
   Check(!SameName("", ""), "no name matches nothing, not even no name");

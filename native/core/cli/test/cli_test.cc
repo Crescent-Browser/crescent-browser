@@ -46,6 +46,7 @@
 #include "native/core/config/live_folders_map.h"
 #include "native/core/config/menus_map.h"
 #include "native/core/config/places.h"
+#include "native/core/config/rules_map.h"
 #include "native/core/config/settings_map.h"
 #include "native/core/config/theme_files.h"
 #include "native/core/control/command_classes.h"
@@ -1253,7 +1254,7 @@ void CheckExample(const Block& block, const std::string& where) {
   const std::string label = where + " line " + std::to_string(block.line);
   std::string first = Lines(block.text).empty() ? std::string() : Lines(block.text)[0];
   std::string file;
-  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "keybindings.toml", "menus.toml", "live-folders.toml", "crescent.toml", "colors.toml", "local/paths.toml"}) {
+  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "keybindings.toml", "menus.toml", "live-folders.toml", "rules.toml", "crescent.toml", "colors.toml", "local/paths.toml"}) {
     if (Has(first, name)) file = name;
   }
   if (file.empty()) return;  // a shell example, or a fragment
@@ -1279,6 +1280,8 @@ void CheckExample(const Block& block, const std::string& where) {
     warnings = config::ResolveMenus(parsed.value, std::vector<std::string>{"user.board", "user.github_search", "user.standup"}, {}).warnings;
   } else if (file == "live-folders.toml") {
     warnings = config::ResolveLiveFolders(parsed.value).warnings;
+  } else if (file == "rules.toml") {
+    warnings = config::ResolveRules(parsed.value).warnings;
   } else if (file == "crescent.toml") {
     const config::ThemeFile theme = config::ReadThemeFile(body);
     Check(theme.ok, label + ": the theme file is read: " + theme.error);
@@ -2576,6 +2579,50 @@ void LiveFoldersFiles(const Sandbox& box) {
   const config::Value missing_document = Json(RunCli(box, {"config", "check", "--json", "--dir", none.string()}).out, "no live folders file");
   const config::Value* missing_file = FileNamed(missing_document, "live-folders.toml");
   Check(missing_file && missing_file->GetString({"state"}) == "missing" && missing_document.GetInteger({"warningCount"}) == 0, "no live-folders.toml of the person's: the shipped default alone, which says nothing");
+}
+
+// rules.toml (v0.2 step 5, PR 5.1): each rule is read on its own, and local/rules.toml is laid over the shared file by id. A conflict is judged on the two together
+// and said by the file that holds the rule that never wins.
+void RulesFiles(const Sandbox& box) {
+  g_section = "rules";
+  const fs::path folder = box.root / "rules-files";
+  const std::string good = "[rule.gh]\nsite = \"github.com\"\npin_to = \"Work/Reviews\"\n";
+  Write(folder / "rules.toml", good);
+  Result ok = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  CheckCode(ok.code, 0, "a good rules.toml");
+  const config::Value document = Json(ok.out, "rules");
+  const config::Value* file = FileNamed(document, "rules.toml");
+  Check(file && file->GetString({"state"}) == "ok", "rules.toml is listed and ok");
+  Check(document.GetInteger({"warningCount"}) == 0, "no warnings");
+  Check(FileNamed(document, "local/rules.toml") == nullptr, "a missing local/rules.toml is not listed");
+
+  // A rule that is wrong is a warning for that rule, with the file named.
+  Write(folder / "rules.toml", good + "[rule.bad]\nsite = \"a.com\"\ntag = [\"work\"]\n");
+  Result warned = RunCli(box, {"config", "check", "--dir", folder.string()});
+  CheckCode(warned.code, 0, "a bad rule is a warning");
+  CheckHas(warned.out, "rules.toml", "the file is named");
+  CheckHas(warned.out, "rule bad: write +work to add the tag, or tagged = \"work\" to match it", "the sentence");
+  Check(warned.out.find("rule gh") == std::string::npos, "the good rule is not mentioned");
+
+  // local/rules.toml is laid over the shared file by id. Each file is told about its own rules, and a conflict across the two is the later rule's file's.
+  Write(folder / "rules.toml", good);
+  Write(folder / "local" / "rules.toml", "[rule.other]\nsite = \"github.com\"\npin_to = \"Home\"\n[rule.bad]\nsite = \"a.com\"\n");
+  const config::Value local = Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "rules local");
+  const config::Value* local_file = FileNamed(local, "local/rules.toml");
+  Check(local_file && local_file->GetString({"state"}) == "ok", "local/rules.toml is listed once it exists");
+  Check(HasFileWarning(local_file, "rule other never sets pin_to: rule gh matches the same pages first"), "a conflict across the files");
+  Check(HasFileWarning(local_file, "rule bad: needs an action: space, pin_to, peek, archive_after, keep_loaded or tag"), "the local file's own rule");
+  Check(FileWarnings(FileNamed(local, "rules.toml")).empty(), "the shared file is told nothing");
+  Check(local.GetInteger({"warningCount"}) == 2, "two warnings in all");
+  Write(folder / "local" / "rules.toml", "");
+
+  // A file that does not parse says which line. "\/" is not a TOML escape in double quotes, which the manual warns about.
+  Write(folder / "rules.toml", "[rule.io]\nsite = \"a.com\"\npin_to = \"Work/In\\/Out\"\n");
+  Result broken = RunCli(box, {"config", "check", "--dir", folder.string()});
+  CheckCode(broken.code, 1, "a rules.toml that does not parse");
+  CheckHas(broken.out, "rules.toml", "is named");
+  Write(folder / "rules.toml", "[rule.io]\nsite = \"a.com\"\npin_to = 'Work/In\\/Out'\n");
+  CheckCode(RunCli(box, {"config", "check", "--dir", folder.string()}).code, 0, "in single quotes it reads");
 }
 
 void LocalFiles(const Sandbox& box) {
@@ -3942,6 +3989,7 @@ int main(int argc, char** argv) {
   LocalFiles(box);
   MenusFiles(box);
   LiveFoldersFiles(box);
+  RulesFiles(box);
   Skills(box);
   OldLinks(box);
   Changes(box);
