@@ -209,9 +209,10 @@ TemplateScan ScanTemplate(std::string_view text, const TemplateAllow& allowed) {
     std::optional<PlaceholderUse> use = ParsePlaceholder(name, pos, close + 1, &problem, &kind);
     // {name} and {site} belong to a download rule's name. Everywhere else they stay what they were before it: not placeholders.
     if (use && (use->kind == PlaceholderKind::kName || use->kind == PlaceholderKind::kSite) && !KindAllowed(allowed, use->kind)) {
-      problem = "{" + std::string(name) + "} is not a placeholder";
-      kind = TemplateProblemKind::kNotAPlaceholder;
-      use.reset();
+      scan.problem = "{" + std::string(name) + "} is not a placeholder";
+      scan.kind = TemplateProblemKind::kNotAPlaceholder;
+      scan.name = std::string(name);
+      return scan;
     }
     if (!use) {
       scan.problem = std::move(problem);
