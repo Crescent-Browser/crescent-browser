@@ -2,7 +2,7 @@
 
 How a program on the same computer talks to a running Crescent. The design is Part A of [docs/plans/v0.2/cli-and-agents.md](../../../docs/plans/v0.2/cli-and-agents.md). This folder is C++20 with POSIX calls and no Chromium: the `crescent` tool uses it now and the browser will use the same code. CMake builds it on macOS and Linux (`crescent_control_core`), and `chromium/crescent/BUILD.gn` builds it as `control_core`. Windows is left out.
 
-The browser's half is in `chromium/crescent/control_*`: the service, the listener, one connection, the dispatcher and the smoke (`control_smoke`). The rules it follows that need no Chromium are in `server.h` and `server_files.h` here. The grants' rules are in `grants.h`; the browser keeps them in `control_grants.*` (smoked in `control_smoke`) and asks with `control_prompt.*`. Most verbs' handlers are not written yet.
+The browser's half is in `chromium/crescent/control_*`: the service, the listener, one connection, the dispatcher and the smoke (`control_smoke`). The rules it follows that need no Chromium are in `server.h` and `server_files.h` here. The grants' rules are in `grants.h`; the browser keeps them in `control_grants.*` (smoked in `control_smoke`) and asks with `control_prompt.*`. Of the verbs that act, only `commands run` and `config reload` have handlers; the lists and `log` are read.
 
 ## Files
 
@@ -15,6 +15,7 @@ The browser's half is in `chromium/crescent/control_*`: the service, the listene
 * `capabilities.h`, `capabilities.cc`: what a script may ask for, the defaults, what is never allowed, sites, and the shape of the grant table.
 * `command_classes.h`, `command_classes.cc`: safe, ask or never for every command id.
 * `script_log.h`, `script_log.cc`: one line of the script log, redacted.
+* `listing.h`, `listing.cc`: what `tabs list`, `spaces list`, `pins list`, `folders list` and `log` answer: which windows count, how a Space or folder is named, what is left out without `tabs.read`, and how a long list is cut.
 * `run_dir.h`, `run_dir.cc`: the run folder, the endpoint and instance files, and which browser a call is for.
 * `server.h`, `server.cc`: the browser's rules: lines and their limit, the hello and the wrong-token lockout, which Profile a request is for, the capability a request needs, the window of `commands run`, and the answers of `status`, `config reload`, `commands list` and `commands run`.
 * `server_files.h`, `server_files.cc`: the files the browser writes: the private folders, `<pid>.json` and `endpoint.json`, their removal at quit and after a crash, and the script log with its rotation.

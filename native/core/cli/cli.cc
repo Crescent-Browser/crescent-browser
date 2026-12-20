@@ -501,6 +501,50 @@ CommandTable DefaultCommands() {
              {{0, "The list was printed; it may be empty."}, {2, "The command was used wrongly."}, {3, "The run folder is not safe to use or cannot be listed."}},
              RunInstances,
              /*envelope=*/true});
+
+  // The read verbs: each has --json, --user-data-dir and --profile after its own arguments, and the same codes.
+  const auto add_read = [&table](const char* route, const char* summary, std::vector<Arg> args, std::vector<Example> examples, const char* failed, Handler run) {
+    args.push_back({"json", Arg::Kind::kFlag, "", "Print one line of JSON: success, then data or error and code."});
+    args.push_back({"user-data-dir", Arg::Kind::kOption, "path", "Ask the browser of this data folder (a full path)."});
+    args.push_back({"profile", Arg::Kind::kOption, "name", "Ask about this Profile, by name or directory."});
+    table.Add({route,
+               summary,
+               std::move(args),
+               std::move(examples),
+               {{0, "The list was printed; it may be empty."},
+                {1, failed},
+                {2, "The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used."},
+                {3, "No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first."},
+                {4, "The browser refused: a grant is missing or was denied, or no script may do this."},
+                {5, "The tool and the running browser speak different versions of the protocol."}},
+               run,
+               /*envelope=*/true});
+  };
+  const char* const unanswered =
+      "The browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request.";
+  const char* const unmatched =
+      "The browser answered with an error (no such Space or folder, a name that two of them have, or no window), its reply could not be used, it did not answer "
+      "in time, or it closed the connection after it got the request.";
+  const Arg space{"space", Arg::Kind::kOption, "space", "Only this Space: its name, its id or \"active\"."};
+  const Arg urls{"urls", Arg::Kind::kFlag, "", "Ask Crescent for the addresses and titles. It asks you when you have not allowed that."};
+  add_read("tabs list", "List the tabs of the running browser's windows",
+       {space,
+        {"today", Arg::Kind::kFlag, "", "Only Today tabs."},
+        {"pinned", Arg::Kind::kFlag, "", "Only pinned tabs and Favorites."},
+        {"older-than", Arg::Kind::kOption, "age", "Only tabs last viewed longer ago than this: 7d, 12h or 30m."},
+        urls},
+       {{"crescent tabs list", "Every tab of the Profile, with its Space and folder."},
+        {"crescent tabs list --today --older-than 7d --json", "Today tabs nobody has looked at for a week, as JSON."}},
+       unmatched, RunTabsList);
+  add_read("spaces list", "List the Spaces", {},
+       {{"crescent spaces list", "Each Space, and the windows that show it."}}, unanswered, RunSpacesList);
+  add_read("pins list", "List pins and Favorites",
+       {space, {"folder", Arg::Kind::kOption, "folder", "Only this folder and what it holds: its path, such as Code/Reviews, or its id."}, urls},
+       {{"crescent pins list --space active", "The Favorites and the pins of the Space you see."},
+        {"crescent pins list --folder Code/Reviews --urls --json", "One folder's pins with their addresses, as JSON."}},
+       unmatched, RunPinsList);
+  add_read("folders list", "List the folders of the sidebar", {space}, {{"crescent folders list", "Each Space's folders, as a tree."}}, unmatched, RunFoldersList);
+  add_read("log", "Show what scripts have done", {}, {{"crescent log --json", "The recent lines of the script log, as JSON."}}, unanswered, RunLog);
   return table;
 }
 

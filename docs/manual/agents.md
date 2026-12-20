@@ -42,12 +42,14 @@ Two things the tool cannot check, because only the running browser knows them: w
 
 ## The running browser
 
-Three commands are about a Crescent that is running:
+Some commands are about a Crescent that is running:
 
 ```sh
 crescent status               # is it running, its version and protocol, and its Profiles
 crescent instances            # every running Crescent: process id, channel and data folder
 crescent commands run tab.new # run one of Crescent's commands by its id
+crescent tabs list            # the tabs; also spaces list, pins list and folders list
+crescent log                  # what scripts have done
 ```
 
 A running Crescent answers only when you have let it. It is off until you do:
@@ -63,7 +65,7 @@ control = true
 
 The switch is off by default while this part of Crescent is being tested. It takes effect as soon as the file is saved: `true` starts listening, and `false`, or taking the line out, stops it and removes the files that a tool uses to find the browser. While it is off there is no socket and no such file, so `status` reports `not_running` and ends with exit code 3, and `instances` does not list that copy. A crash can leave the files behind; Crescent removes them the next time it starts, with the switch on or off. The switch is for the whole browser, not for one Profile. Safe mode does not read the config folder, so the channel is off in safe mode. Windows has no channel.
 
-With it on, a program of your own user can ask the browser four things:
+With it on, a program of your own user can ask the browser these things:
 
 | Request | What the browser does |
 | --- | --- |
@@ -71,8 +73,10 @@ With it on, a program of your own user can ask the browser four things:
 | `config reload` | Reads the config folder again now, and then answers with each file's state and its problems. `ok` is true when no file has a problem. |
 | `commands list` | Gives every browser command: its id, its name and its class (`safe`, `ask` or `never`), which says what `commands run` needs for it. |
 | `commands run` | Runs one command by its id, in the front window of the Profile (or the window named with `--window`). |
+| `tabs list`, `spaces list`, `pins list`, `folders list` | Lists the Profile's tabs, Spaces, pins or folders. See [Listing what you have](#listing-what-you-have). |
+| `log` | Gives the recent lines of the script log. |
 
-The tool has commands for `status` and `commands run`. The other two are requests on the channel; the tool gets commands for them in a later step. `crescent commands` on its own is something else: it lists what the tool itself can do.
+The tool has a command for each of these but `config reload` and `commands list`, which are requests on the channel only; the tool gets commands for them in a later step. `crescent commands` on its own is something else: it lists what the tool itself can do.
 
 Every other request is refused with `unsupported`: it is not built yet, and nobody is asked to allow it.
 
@@ -85,6 +89,32 @@ Every other request is refused with `unsupported`: it is not built yet, and nobo
 - `never`: no script may run it, and you are not asked (`never_allowed`). Examples: `app.quit`, `browsing_data.clear`, `profile.show_menu`.
 
 It runs in the front window of the Profile. `--window <number>` names a window by the number that an earlier run gave. A private or Guest window is never used. An id that no command has gives `unknown_command`; a command that cannot run in that window now gives `command_disabled`.
+
+### Listing what you have
+
+Five commands read and change nothing:
+
+| Command | What it lists | Arguments |
+| --- | --- | --- |
+| `crescent tabs list` | The tabs of the Profile's normal windows: id, the window's number, Space, folder, pinned, Favorite, loaded, muted, when it was last viewed, and its split view. | `--space`, `--today`, `--pinned`, `--older-than`, `--urls` |
+| `crescent spaces list` | The Spaces: id, name, icon, colour, and the windows that show each. | |
+| `crescent pins list` | Favorites and pins in the sidebar's order: id, Space, folder, Favorite, loaded, split view. Pins that are not loaded are listed too. | `--space`, `--folder`, `--urls` |
+| `crescent folders list` | The folders of each Space, as a tree. | `--space` |
+| `crescent log` | The last 200 lines of the script log. | |
+
+Without `--json` each prints a short table. With `--json` it prints every field. All take `--profile`, and list one Profile: the one you name, else the one of the window you used last. A private or Guest window is never listed, nor is a pop-up or app window, such as a Quick Window. With no window at all, name the Profile with `--profile`.
+
+**Addresses and titles.** Any script may see the structure: ids, Space and folder names and the flags above. A page's address and title, and a pin's saved address and name, need your permission to read them. Without it they are left out, the reply says `"redacted": ["url", "title"]`, and nothing asks you. Add `--urls` to `tabs list` or `pins list` to ask: Crescent shows its dialog, and if you say **Not now** the command ends with `grant_required`. Once allowed, the lists hold the addresses with or without `--urls`, for as long as the button you pressed says. **Allow once** is one run of the tool, so it needs `--urls` each time. A folder's name is shown as the sidebar shows it: a Live Folder that took its name from its feed shows that name.
+
+The reply has the fields `url`, `title` and `name` (a pin's name, when it has one). An address never holds a user name or password. The other fields are `id`, `window`, `space` and `spaceName`, `folder` and `folderPath`, `split`, `pinned`, `favorite`, `loaded`, `muted` and `lastViewed` (UTC). A field with nothing to say is left out. A Favorite has no Space, since it is in every one.
+
+**Filters.** `--today` keeps the tabs that are not pinned and `--pinned` keeps pinned tabs and Favorites; the two together are refused. `--older-than 7d` (also `12h`, `30m`) keeps tabs last viewed longer ago than that. A tab that was never viewed, one whose time is not known, and one on screen now never match. `--space` takes a Space's id, its name or `active` (the Space of the front window). `--folder` takes a folder's id or its path of names, such as `Code/Reviews`, and lists what the folders inside it hold too. A Space's list keeps the Favorites.
+
+A name is matched exactly, then without case when only one matches. When two match, the command fails with `ambiguous` and lists them with their ids: use the id.
+
+**Long lists.** A reply is at most 32 MiB. A longer list is cut: it holds the first items that fit, `"truncated": true`, and `"omitted"`, the number left out. `log` keeps the newest lines.
+
+`crescent log` leaves out the `site` of a line, the site of a page, unless you allowed reading addresses. It never asks. With `--profile` it shows that Profile's lines only.
 
 ### When Crescent asks you
 
@@ -145,11 +175,11 @@ One program may hold up to 8 connections at a time, together with every other. A
 
 ### The script log
 
-Each request is written to `Crescent Control/script-log.jsonl` in the browser's data folder, one JSON object a line, refused requests too: when, who asked (the name the program gives itself, its process id and file name, and the full path of what started it), which request, which command for `commands run`, which Profile, and whether it was allowed. A request that waited for your answer has the verdict `asked`, and `code` says how it ended. One that was refused because the list of what is allowed was not read in time has the verdict `not_loaded`. It holds no token, no typed text, no page text and no full address. The file is yours alone (mode 0600). When it reaches 1 MiB it is renamed to `script-log.1.jsonl`, the one before that to `script-log.2.jsonl`, and the oldest is deleted. A request that fails before the hello, such as one with a wrong token, is not in the log.
+Each request is written to `Crescent Control/script-log.jsonl` in the browser's data folder, one JSON object a line, refused requests too: when, who asked (the name the program gives itself, its process id and file name, and the full path of what started it), which request, which command for `commands run`, which Profile, and whether it was allowed. A request that waited for your answer has the verdict `asked`, and `code` says how it ended. One that was refused because the list of what is allowed was not read in time has the verdict `not_loaded`. It holds no token, no typed text, no page text and no full address. `crescent log` prints its recent lines. The file is yours alone (mode 0600). When it reaches 1 MiB it is renamed to `script-log.1.jsonl`, the one before that to `script-log.2.jsonl`, and the oldest is deleted. A request that fails before the hello, such as one with a wrong token, is not in the log.
 
 ### Which browser is asked
 
-`status` and `commands run` ask one browser. It is chosen by the first of these that is there:
+Every command here but `instances` asks one browser. It is chosen by the first of these that is there:
 
 1. `--user-data-dir <folder>`
 2. the `CRESCENT_USER_DATA_DIR` variable
@@ -160,7 +190,7 @@ The fourth is not used when the app names the release's data folder, `Crescent`,
 
 A folder or path must be written in full. One of these that is set and cannot be used is an error: the tool does not go on to the next and reach a browser you did not mean. On Linux the tool is in no app, so name the folder with one of the first three. The tool never starts Crescent.
 
-`--profile <name>` names the Profile the request is for. `--json` prints one line: `{"success":true,"data":{…}}`, or `{"success":false,"error":"…","code":"…"}`. A refusal for a missing grant also has `grant` and `prompt`. When nothing is running, `status` and `commands run` add `instances`, what `crescent instances` would list. The other commands on this page keep their own JSON shape for now.
+`--profile <name>` names the Profile the request is for. `--json` prints one line: `{"success":true,"data":{…}}`, or `{"success":false,"error":"…","code":"…"}`. A refusal for a missing grant also has `grant` and `prompt`. When nothing is running, a command that asks a browser adds `instances`, what `crescent instances` would list. The other commands on this page keep their own JSON shape for now.
 
 The tool finds a browser through small private files: the folder `Crescent Control` in the browser's data folder, and a run folder in your temporary folder (`$XDG_RUNTIME_DIR/crescent` on Linux). Those folders must be yours with mode 0700 and the files 0600. The tool does not use a file that is open to others, that belongs to another user or that is a link. It connects only to a socket named after the browser's process, in a folder of yours with mode 0700 that is itself no link (links in the folders above it are followed), and it sends the launch's token only when your own user (on macOS and Linux, that very process) is listening there. It is that last check, of who is listening, that keeps the token from other users. Beside the socket, the browser's small `<process id>.json` must name the same data folder as the `endpoint.json` that was read, or the tool reports `not_running` and sends nothing: after a crash the process id can go to another copy of Crescent. So `CRESCENT_CONTROL_ENDPOINT` must be the file where the browser wrote it, not a copy of it. That folder is where the browser said it listens, so a script that cron or ssh started reaches the browser even when its `XDG_RUNTIME_DIR` differs. `crescent instances` lists only the browsers in the run folder of the shell it runs in.
 
@@ -235,6 +265,36 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `instances` | 0 | The list was printed; it may be empty. |
 | `instances` | 2 | The command was used wrongly. |
 | `instances` | 3 | The run folder is not safe to use or cannot be listed. |
+| `tabs list` | 0 | The list was printed; it may be empty. |
+| `tabs list` | 1 | The browser answered with an error (no such Space or folder, a name that two of them have, or no window), its reply could not be used, it did not answer in time, or it closed the connection after it got the request. |
+| `tabs list` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `tabs list` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `tabs list` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `tabs list` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `spaces list` | 0 | The list was printed; it may be empty. |
+| `spaces list` | 1 | The browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request. |
+| `spaces list` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `spaces list` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `spaces list` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `spaces list` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `pins list` | 0 | The list was printed; it may be empty. |
+| `pins list` | 1 | The browser answered with an error (no such Space or folder, a name that two of them have, or no window), its reply could not be used, it did not answer in time, or it closed the connection after it got the request. |
+| `pins list` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `pins list` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `pins list` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `pins list` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `folders list` | 0 | The list was printed; it may be empty. |
+| `folders list` | 1 | The browser answered with an error (no such Space or folder, a name that two of them have, or no window), its reply could not be used, it did not answer in time, or it closed the connection after it got the request. |
+| `folders list` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `folders list` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `folders list` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `folders list` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `log` | 0 | The list was printed; it may be empty. |
+| `log` | 1 | The browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request. |
+| `log` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `log` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `log` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `log` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `config check` | 0 | Every file loaded. Warnings are listed but do not change the code. |
 | `config check` | 1 | A file or a theme (your own, or the one Follow Omarchy offers) has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at. |
 | `config check` | 2 | The command was used wrongly. |

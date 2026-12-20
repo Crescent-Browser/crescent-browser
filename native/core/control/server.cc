@@ -7,6 +7,7 @@
 #include "native/core/config/command_registry.h"
 #include "native/core/control/capabilities.h"
 #include "native/core/control/command_classes.h"
+#include "native/core/control/listing.h"
 #include "native/core/fs/fs.h"
 
 namespace crescent::control {
@@ -23,8 +24,6 @@ struct Arrives {
 // The verbs of the table that have no handler yet, and the PR of the design's plan (section 6) that brings each. ctest fails when a verb is neither answered nor
 // here (`instances` is the tool's own and has its own words below).
 constexpr auto kArrives = std::to_array<Arrives>({
-    {"log", "4.4"},
-    {"tabs.list", "4.4"},      {"spaces.list", "4.4"},    {"pins.list", "4.4"},      {"folders.list", "4.4"},
     {"tabs.open", "4.5"},      {"tabs.close", "4.5"},     {"tabs.archive", "4.5"},   {"tabs.mute", "4.5"},
     {"spaces.new", "4.5"},     {"spaces.switch", "4.5"},
     {"tabs.move", "4.6"},      {"pins.add", "4.6"},       {"pin", "4.6"},            {"pins.move", "4.6"},
@@ -41,7 +40,8 @@ constexpr auto kArrives = std::to_array<Arrives>({
     {"screenshot", "4.10"},    {"eval", "4.10"},
 });
 
-constexpr auto kAnswered = std::to_array<std::string_view>({"status", "config.reload", "commands.list", "commands.run"});
+constexpr auto kAnswered = std::to_array<std::string_view>(
+    {"status", "log", "config.reload", "commands.list", "commands.run", "tabs.list", "spaces.list", "pins.list", "folders.list"});
 
 std::string Words(const Verb& verb) { return std::string(verb.words); }
 
@@ -355,8 +355,11 @@ std::optional<Error> CheckRequest(const Request& request, std::span<const Profil
   *profile_dir = std::move(choice.dir);
   // Nobody is asked to allow what cannot be done.
   if (!BrowserAnswers(verb->name)) return NotBuiltYet(*verb);
+  // Nor before what is asked for makes sense.
+  if (std::optional<Error> error = CheckListArgs(request)) return error;
   if (verb->name != "commands.run") {
-    *capability = verb->capability;
+    // A list asked for with its addresses needs the grant to read them, and is asked like anything that needs one.
+    *capability = AsksForAddresses(request) ? "tabs.read" : verb->capability;
     return std::nullopt;
   }
   // The command decides what `commands run` needs.

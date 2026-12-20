@@ -1,6 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The commands that talk about the running browser: `status`, `instances` and `commands run`. With --json each prints one line in agent-browser's shape,
+// The commands that talk about the running browser: `status`, `instances`, `commands run`, the lists (`tabs list`, `spaces list`, `pins list`, `folders list`)
+// and `log`. With --json each prints one line in agent-browser's shape,
 // {"success":true,"data":…} or {"success":false,"error":"…","code":"…"}; the commands of step 1 keep their own shape (cli/README.md).
+#include <algorithm>
 #include <array>
 #include <cstdio>
 #include <ostream>
@@ -8,6 +10,8 @@
 
 #include "native/core/cli/commands.h"
 #include "native/core/cli/control_client.h"
+#include "native/core/control/listing.h"
+#include "native/core/control/script_log.h"
 #include "native/core/fs/fs.h"
 
 #include <unistd.h>
@@ -67,6 +71,15 @@ int Fail(const std::string& route, const control::Error& error, const control::I
     PrintLine(envelope, context);
   } else {
     context.err << "crescent " << route << ": " << fs::ShownName(error.message) << " (" << fs::ShownName(error.code) << ")\n";
+    // Which ones a name matched, so that one can be named by its id.
+    for (const Json& candidate : error.candidates.items()) {
+      const auto member = [&candidate](const char* key) {
+        const Json* value = candidate.is_object() ? candidate.Get(key) : nullptr;
+        return value && value->is_string() ? fs::ShownName(value->as_string()) : std::string();
+      };
+      const std::string space = member("space");
+      context.err << "  " << member("id") << "  " << member("name") << (space.empty() ? "" : "  (Space " + space + ")") << "\n";
+    }
     if (running) {
       if (!running->error.empty()) context.err << fs::ShownName(running->error) << "\n";
       context.err << (running->alive.empty() ? "No running Crescent was found.\n" : "Running:\n");
@@ -134,6 +147,189 @@ std::optional<int> Ask(const std::string& route, control::Request& request, cons
   return Fail(route, *call.error, &running, invocation, context);
 }
 
+// ---- Tables ----
+
+// The longest a title or an address is in a table; --json has the whole of it.
+constexpr size_t kCell = 60;
+
+// The characters of a cell: its bytes that do not continue another's.
+size_t Width(const std::string& text) {
+  return static_cast<size_t>(std::count_if(text.begin(), text.end(), [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; }));
+}
+
+// A cell: what the browser sent, safe for a terminal and no longer than `limit` characters.
+std::string Cell(const std::string& text, size_t limit = kCell) {
+  const std::string shown = fs::ShownName(text);
+  if (Width(shown) <= limit) return shown;
+  size_t end = 0;
+  for (size_t characters = 0; end < shown.size(); ++end) {
+    if ((static_cast<unsigned char>(shown[end]) & 0xC0) != 0x80 && ++characters == limit) break;
+  }
+  return shown.substr(0, end) + "…";
+}
+
+std::string Member(const Json& item, const char* key) {
+  const Json* value = item.is_object() ? item.Get(key) : nullptr;
+  if (value && value->is_string()) return value->as_string();
+  return value && value->is_int() ? std::to_string(value->as_int()) : std::string();
+}
+
+bool Set(const Json& item, const char* key) {
+  const Json* value = item.is_object() ? item.Get(key) : nullptr;
+  return value && value->is_bool() && value->as_bool();
+}
+
+// The flags of a tab or a pin, in words.
+std::string Flags(const Json& item) {
+  std::string out;
+  const auto add = [&out](const char* word) { out += (out.empty() ? "" : ",") + std::string(word); };
+  if (Set(item, "favorite")) {
+    add("favorite");
+  } else if (Set(item, "pinned")) {
+    add("pinned");
+  }
+  if (Set(item, "loaded")) add("loaded");
+  if (Set(item, "muted")) add("muted");
+  if (!Member(item, "split").empty()) add("split");
+  return out;
+}
+
+// "2026-12-13T09:20:14.118Z" as "2026-12-13 09:20".
+std::string Minute(const std::string& time) {
+  if (time.size() < 16) return time;
+  std::string out = time.substr(0, 16);
+  out[10] = ' ';
+  return out;
+}
+
+// Rows under their headings, each column as wide as its widest cell. A column empty in every row is left out.
+void PrintTable(const std::vector<std::vector<std::string>>& rows, Context& context) {
+  std::vector<size_t> widths(rows.front().size(), 0);
+  std::vector<bool> used(rows.front().size(), false);
+  for (size_t row = 0; row < rows.size(); ++row) {
+    for (size_t column = 0; column < rows[row].size(); ++column) {
+      widths[column] = std::max(widths[column], Width(rows[row][column]));
+      used[column] = used[column] || (row > 0 && !rows[row][column].empty());
+    }
+  }
+  for (const std::vector<std::string>& row : rows) {
+    std::string line;
+    size_t gap = 0;
+    for (size_t column = 0; column < row.size(); ++column) {
+      if (!used[column]) continue;
+      line += std::string(gap, ' ') + row[column];
+      gap = widths[column] - Width(row[column]) + 2;
+    }
+    context.out << line << "\n";
+  }
+}
+
+// What a table says under itself, on the error output so that the table can be piped.
+void PrintNotes(const Json& data, Context& context) {
+  if (const Json* redacted = data.Get("redacted"); redacted && redacted->is_array() && !redacted->items().empty()) {
+    const bool sites = redacted->items().front().is_string() && redacted->items().front().as_string() == "site";
+    context.err << (sites ? "Sites are left out: showing them needs the grant to read addresses (crescent tabs list --urls asks for it).\n"
+                          : "Addresses and titles are left out. Add --urls to ask Crescent for them.\n");
+  }
+  if (const Json* omitted = data.Get("omitted"); omitted && omitted->is_int()) {
+    context.err << omitted->as_int() << " more not shown: the reply was cut at its size limit.\n";
+  }
+}
+
+// ---- The lists ----
+
+std::vector<std::string> TabRow(const Json& item) {
+  return {Cell(Member(item, "window")),
+          Cell(Member(item, "id")),
+          Cell(Member(item, "spaceName")),
+          Cell(Member(item, "folderPath")),
+          Flags(item),
+          Cell(Minute(Member(item, "lastViewed"))),
+          Cell(Member(item, "title")),
+          Cell(Member(item, "url"))};
+}
+std::vector<std::string> SpaceRow(const Json& item) {
+  std::string windows;
+  if (const Json* active = item.Get("activeIn"); active && active->is_array()) {
+    for (const Json& window : active->items()) {
+      if (window.is_string()) windows += (windows.empty() ? "" : ",") + window.as_string();
+    }
+  }
+  std::string colour = Member(item, "color");
+  if (const std::string second = Member(item, "color2"); !second.empty()) colour += (colour.empty() ? "" : "/") + second;
+  return {Cell(Member(item, "id")), Cell(Member(item, "name")), Cell(Member(item, "icon")), Cell(colour), Cell(windows)};
+}
+std::vector<std::string> PinRow(const Json& item) {
+  const std::string name = Member(item, "name");
+  return {Cell(Member(item, "id")),
+          Cell(Member(item, "spaceName")),
+          Cell(Member(item, "folderPath")),
+          Flags(item),
+          Cell(name.empty() ? Member(item, "title") : name),
+          Cell(Member(item, "url"))};
+}
+std::vector<std::string> FolderRow(const Json& item) {
+  // The tree, by indentation: the folders come each before what it holds.
+  const Json* depth = item.Get("depth");
+  const int64_t levels = depth && depth->is_int() ? std::clamp<int64_t>(depth->as_int(), 0, 32) : 0;
+  return {Cell(Member(item, "spaceName")), std::string(static_cast<size_t>(levels) * 2, ' ') + Cell(Member(item, "name")), Cell(Member(item, "id"))};
+}
+std::vector<std::string> LogLineRow(const Json& item) {
+  std::string request = Member(item, "verb");
+  for (const char* key : {"command", "site"}) {
+    if (const std::string more = Member(item, key); !more.empty()) request += " " + more;
+  }
+  control::LogRow row;
+  row.verdict = Member(item, "verdict");
+  row.code = Member(item, "code");
+  std::string caller = Member(item, "client");
+  if (const std::string pid = Member(item, "pid"); !pid.empty()) caller += (caller.empty() ? "" : " ") + std::string("(") + pid + ")";
+  return {Cell(Minute(Member(item, "at"))), Cell(request), Cell(control::LogRowOutcome(row)), Cell(Member(item, "profile")), Cell(caller)};
+}
+
+// One of the read verbs: what the person typed becomes the request's arguments, and the reply a table.
+struct List {
+  const char* route;
+  const char* verb;
+  const char* member;  // of the reply's data
+  const char* none;    // said when the list is empty
+  std::vector<std::string> headings;
+  std::vector<std::string> (*row)(const Json& item);
+};
+
+int RunList(const List& list, const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = list.verb;
+  request.args = Json::MakeObject();
+  for (const char* key : {"space", "folder", "older-than"}) {
+    if (const std::optional<std::string> value = invocation.Option(key)) request.args.Set(key, *value);
+  }
+  for (const char* key : {"today", "pinned", "urls"}) {
+    if (invocation.Flag(key)) request.args.Set(key, true);
+  }
+  // Said here, before any browser is looked for: the browser would refuse the same.
+  if (const std::optional<control::Error> wrong = control::CheckListArgs(request)) return Fail(list.route, *wrong, nullptr, invocation, context);
+
+  Browser browser;
+  CallResult call;
+  if (const std::optional<int> failed = Ask(list.route, request, invocation, context, browser, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+
+  const Json* items = call.data.is_object() ? call.data.Get(list.member) : nullptr;
+  if (!items || !items->is_array()) {
+    return Fail(list.route, control::MakeError(ErrorCode::kInternal, "The browser's reply holds no list."), nullptr, invocation, context);
+  }
+  if (items->items().empty()) {
+    context.out << list.none << "\n";
+  } else {
+    std::vector<std::vector<std::string>> rows = {list.headings};
+    for (const Json& item : items->items()) rows.push_back(list.row(item));
+    PrintTable(rows, context);
+  }
+  PrintNotes(call.data, context);
+  return kExitOk;
+}
+
 }  // namespace
 
 int RunCommandsRun(const Invocation& invocation, Context& context) {
@@ -182,6 +378,23 @@ int RunStatus(const Invocation& invocation, Context& context) {
     context.out << "  Profile: " << fs::ShownName(one.name) << " (" << fs::ShownName(one.dir) << (one.active ? ", active" : "") << ")\n";
   }
   return kExitOk;
+}
+
+int RunTabsList(const Invocation& invocation, Context& context) {
+  return RunList({"tabs list", "tabs.list", "tabs", "No tabs.", {"WINDOW", "ID", "SPACE", "FOLDER", "FLAGS", "LAST VIEWED (UTC)", "TITLE", "URL"}, &TabRow},
+                 invocation, context);
+}
+int RunSpacesList(const Invocation& invocation, Context& context) {
+  return RunList({"spaces list", "spaces.list", "spaces", "No Spaces.", {"ID", "NAME", "ICON", "COLOUR", "ACTIVE IN WINDOW"}, &SpaceRow}, invocation, context);
+}
+int RunPinsList(const Invocation& invocation, Context& context) {
+  return RunList({"pins list", "pins.list", "pins", "No pins.", {"ID", "SPACE", "FOLDER", "FLAGS", "NAME", "URL"}, &PinRow}, invocation, context);
+}
+int RunFoldersList(const Invocation& invocation, Context& context) {
+  return RunList({"folders list", "folders.list", "folders", "No folders.", {"SPACE", "FOLDER", "ID"}, &FolderRow}, invocation, context);
+}
+int RunLog(const Invocation& invocation, Context& context) {
+  return RunList({"log", "log", "lines", "Nothing is logged.", {"AT (UTC)", "REQUEST", "OUTCOME", "PROFILE", "CALLER"}, &LogLineRow}, invocation, context);
 }
 
 int RunInstances(const Invocation& invocation, Context& context) {

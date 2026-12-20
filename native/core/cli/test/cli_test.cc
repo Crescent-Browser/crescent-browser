@@ -3465,6 +3465,144 @@ void ControlCommandsRun() {
   CheckHas(off.out, "Settings › Advanced › Scripts", "where the channel is switched on");
 }
 
+// The read verbs: what each command sends, its table, its notes and its exit codes.
+void ControlLists() {
+  g_section = "lists";
+  ShortFolder root;
+  Check(!root.path.empty(), "a temporary folder");
+  const std::string data = root.path + "/data";
+  const Launch launch = Launched(root.path, data);
+  const auto reply = [](const std::string& members) { return "{\"v\":1,\"id\":\"1\",\"ok\":true,\"data\":{" + members + "}}"; };
+
+  // Runs a command against one answer, and gives what the browser was sent.
+  struct Ran {
+    Result result;
+    control::Parsed<control::Request> request;
+  };
+  const auto run = [&](std::vector<std::string> args, const std::string& answer) {
+    FakeBrowser browser(launch.socket, Answering({answer}));
+    args.insert(args.end(), {"--user-data-dir", data});
+    Ran ran;
+    ran.result = RunControl(root.path, args);
+    const std::vector<std::string> seen = browser.Stop();
+    if (seen.size() == 2) ran.request = control::ParseRequest(seen[1]);
+    return ran;
+  };
+  const auto sent = [](const Ran& ran) {
+    std::string out;
+    if (!ran.request) return std::string("nothing");
+    control::WriteJson(ran.request.value->args, &out);
+    return ran.request.value->verb + " " + out + (ran.request.value->profile ? " for " + *ran.request.value->profile : "");
+  };
+
+  const std::string tabs = reply(
+      R"("tabs":[{"id":"t1","window":"7","space":"s","spaceName":"Work","folder":"f","folderPath":"Code/Reviews","split":"p","pinned":true,)"
+      R"("favorite":false,"loaded":true,"muted":true,"lastViewed":"2026-12-13T09:20:14Z"},{"id":"t2","window":"12","pinned":true,"favorite":true,)"
+      R"("loaded":false,"muted":false}],"redacted":["url","title"])");
+  Ran ran = run({"tabs", "list"}, tabs);
+  CheckCode(ran.result.code, 0, "tabs list: " + ran.result.err);
+  CheckEq(sent(ran), "tabs.list {}", "tabs list sends no argument of its own");
+  CheckEq(ran.result.out,
+          "WINDOW  ID  SPACE  FOLDER        FLAGS                      LAST VIEWED (UTC)\n"
+          "7       t1  Work   Code/Reviews  pinned,loaded,muted,split  2026-12-13 09:20\n"
+          "12      t2                       favorite                   \n",
+          "the table, without the columns nothing fills");
+  CheckEq(ran.result.err, "Addresses and titles are left out. Add --urls to ask Crescent for them.\n", "the note is not part of the table");
+  ran = run({"tabs", "list", "--space", "Work", "--today", "--older-than", "7d", "--urls", "--profile", "Personal", "--json"}, tabs);
+  CheckEq(sent(ran), R"(tabs.list {"space":"Work","older-than":"7d","today":true,"urls":true} for Personal)", "every argument is sent");
+  CheckHas(ran.result.out, R"({"success":true,"data":{"tabs":[{"id":"t1","window":"7",)", "--json is the reply's data");
+  CheckHas(ran.result.out, R"("redacted":["url","title"]}})", "with what was left out");
+  CheckEq(ran.result.err, "", "no note with --json");
+  CheckEq(sent(run({"tabs", "list", "--pinned"}, tabs)), R"(tabs.list {"pinned":true})", "--pinned");
+
+  // Titles and addresses: there when the browser sends them, cut when long, and never able to drive the terminal.
+  const std::string long_title(70, 'a');
+  ran = run({"tabs", "list"}, reply(R"("tabs":[{"id":"t1","window":"7","title":"é)" + long_title + R"(","url":"https://example.com/\u001b[2J\u202e"}],"truncated":true,"omitted":41)"));
+  CheckHas(ran.result.out, "é" + std::string(58, 'a') + "…", "a long cell is cut to sixty characters");
+  CheckNo(ran.result.out, std::string(59, 'a'), "and no longer");
+  CheckNo(ran.result.out, "\x1b", "no escape reaches the terminal");
+  CheckNo(ran.result.out, "\xe2\x80\xae", "nor a reordering mark");
+  CheckHas(ran.result.out, "TITLE", "the title has its column");
+  CheckEq(ran.result.err, "41 more not shown: the reply was cut at its size limit.\n", "a cut list says so");
+
+  ran = run({"spaces", "list"}, reply(R"("spaces":[{"id":"s1","name":"Work","icon":"W","color":"#112233","color2":"#445566","activeIn":["7","9"]},{"id":"s2","name":"Home","activeIn":[]}])"));
+  CheckEq(sent(ran), "spaces.list {}", "spaces list");
+  CheckEq(ran.result.out,
+          "ID  NAME  ICON  COLOUR           ACTIVE IN WINDOW\n"
+          "s1  Work  W     #112233/#445566  7,9\n"
+          "s2  Home                         \n",
+          "the Spaces");
+  CheckEq(ran.result.err, "", "nothing left out");
+
+  ran = run({"pins", "list", "--space", "active", "--folder", "Code/Reviews"},
+            reply(R"("pins":[{"id":"p1","spaceName":"Work","folderPath":"Code","favorite":false,"loaded":false,"url":"https://example.com/","title":"Title","name":"Named"},)"
+                  R"({"id":"p2","favorite":true,"loaded":true,"url":"https://example.org/","title":"Its title"}])"));
+  CheckEq(sent(ran), R"(pins.list {"space":"active","folder":"Code/Reviews"})", "pins list");
+  CheckEq(ran.result.out,
+          "ID  SPACE  FOLDER  FLAGS            NAME       URL\n"
+          "p1  Work   Code                     Named      https://example.com/\n"
+          "p2                 favorite,loaded  Its title  https://example.org/\n",
+          "the pins: the name the person gave, else the page's");
+  CheckEq(sent(run({"pins", "list", "--urls"}, reply(R"("pins":[])"))), R"(pins.list {"urls":true})", "--urls");
+
+  ran = run({"folders", "list", "--space", "s1"}, reply(R"("folders":[{"id":"f1","name":"Code","spaceName":"Work","depth":0},{"id":"f2","name":"Reviews","spaceName":"Work","depth":1},{"id":"f3","name":"Deep","spaceName":"Work","depth":99999}])"));
+  CheckEq(sent(ran), R"(folders.list {"space":"s1"})", "folders list");
+  CheckHas(ran.result.out, "Work   Code", "the top of the tree");
+  CheckHas(ran.result.out, "Work     Reviews", "a folder inside is indented");
+  CheckHas(ran.result.out, "Work" + std::string(3 + 64, ' ') + "Deep", "however deep the reply says, no further than 32 levels");
+
+  ran = run({"log"}, reply(R"("lines":[{"seq":1,"at":"2026-12-13T09:20:14.118Z","client":"crescent 0.2.0","pid":42,"verb":"commands.run","command":"tab.new","profile":"Default","verdict":"ok","code":""},)"
+                           R"({"seq":2,"at":"2026-12-13T09:21:00.000Z","client":"smoke","pid":43,"verb":"tabs.open","site":"https://example.com","profile":"Default","verdict":"error","code":"unsupported"}])"));
+  CheckEq(sent(ran), "log {}", "log");
+  CheckEq(ran.result.out,
+          "AT (UTC)          REQUEST                        OUTCOME              PROFILE  CALLER\n"
+          "2026-12-13 09:20  commands.run tab.new           ok                   Default  crescent 0.2.0 (42)\n"
+          "2026-12-13 09:21  tabs.open https://example.com  error (unsupported)  Default  smoke (43)\n",
+          "the log");
+  CheckHas(run({"log"}, reply(R"("lines":[],"redacted":["site"])")).result.err, "Sites are left out", "the log says what it leaves out");
+
+  // Nothing to list.
+  for (const auto& [command, member, none] : std::vector<std::array<std::string, 3>>{
+           {"tabs", "tabs", "No tabs.\n"}, {"spaces", "spaces", "No Spaces.\n"}, {"pins", "pins", "No pins.\n"}, {"folders", "folders", "No folders.\n"}}) {
+    ran = run({command, "list"}, reply("\"" + member + "\":[]"));
+    CheckCode(ran.result.code, 0, command + " list with nothing");
+    CheckEq(ran.result.out, none, command + " list says so");
+  }
+  CheckEq(run({"log"}, reply(R"("lines":[])")).result.out, "Nothing is logged.\n", "an empty log");
+  CheckCode(run({"tabs", "list"}, reply(R"("other":1)")).result.code, 1, "a reply without the list");
+
+  // Exit codes: the browser's refusals.
+  const auto refused = [](const std::string& error) { return "{\"v\":1,\"id\":\"1\",\"ok\":false,\"error\":" + error + "}"; };
+  const std::string two = refused(R"({"code":"ambiguous","message":"Two.","candidates":[{"id":"f1","name":"Code","space":"Work"},{"id":"f2","name":"Co\u001bde"}]})");
+  ran = run({"pins", "list", "--folder", "Code"}, two);
+  CheckCode(ran.result.code, 1, "ambiguous");
+  CheckHas(ran.result.err, "crescent pins list: Two. (ambiguous)\n  f1  Code  (Space Work)\n  f2  Co", "the candidates, to choose by id");
+  CheckNo(ran.result.err, "\x1b", "their names too are only text");
+  CheckHas(run({"pins", "list", "--folder", "Code", "--json"}, two).result.out, R"("candidates":[{"id":"f1",)", "with --json");
+  CheckCode(run({"folders", "list", "--space", "x"}, refused(R"({"code":"not_found","message":"No."})")).result.code, 1, "not_found");
+  CheckCode(run({"tabs", "list"}, refused(R"({"code":"no_window","message":"No."})")).result.code, 1, "no_window");
+  ran = run({"tabs", "list", "--urls"}, refused(R"({"code":"grant_required","message":"Not allowed.","grant":"tabs.read","prompt":"denied"})"));
+  CheckCode(ran.result.code, 4, "refused addresses");
+  CheckHas(ran.result.err, "(grant_required)", "and says so");
+
+  // Wrong use: said without asking any browser. There is none for this folder, so code 3 would mean one was looked for.
+  const auto wrong = [&](std::vector<std::string> args) {
+    args.insert(args.end(), {"--user-data-dir", root.path + "/other"});
+    return RunControl(root.path, args);
+  };
+  for (const std::string& age : {std::string("7"), std::string("0d"), std::string("week"), std::string("7s")}) {
+    CheckCode(wrong({"tabs", "list", "--older-than", age}).code, 2, "--older-than " + age);
+  }
+  CheckHas(wrong({"tabs", "list", "--older-than", "soon", "--json"}).out, R"("code":"bad_args")", "--older-than, as JSON");
+  CheckCode(wrong({"tabs", "list", "--today", "--pinned"}).code, 2, "--today with --pinned");
+  CheckCode(wrong({"spaces", "list", "--urls"}).code, 2, "spaces have no addresses");
+  CheckCode(wrong({"log", "--space", "Work"}).code, 2, "the log takes no Space");
+  CheckCode(wrong({"tabs", "list", "extra"}).code, 2, "no word of its own");
+  for (const std::vector<std::string>& command : std::vector<std::vector<std::string>>{{"tabs", "list"}, {"spaces", "list"}, {"pins", "list"}, {"folders", "list"}, {"log"}}) {
+    CheckCode(wrong(command).code, 3, command.front() + " with nothing running");
+  }
+}
+
 void ControlInstances() {
   g_section = "instances";
   ShortFolder root;
@@ -3619,6 +3757,7 @@ int main(int argc, char** argv) {
   SyncNames(box);
   ControlStatus();
   ControlCommandsRun();
+  ControlLists();
   ControlInstances();
   ControlBundle();
   std::error_code ec;

@@ -24,6 +24,13 @@ int RunCommandsRun(const Invocation& invocation, Context& context);
 int RunStatus(const Invocation& invocation, Context& context);
 int RunInstances(const Invocation& invocation, Context& context);
 
+// `crescent tabs list`, `spaces list`, `pins list`, `folders list` and `log` (verbs_browser.cc).
+int RunTabsList(const Invocation& invocation, Context& context);
+int RunSpacesList(const Invocation& invocation, Context& context);
+int RunPinsList(const Invocation& invocation, Context& context);
+int RunFoldersList(const Invocation& invocation, Context& context);
+int RunLog(const Invocation& invocation, Context& context);
+
 // A link that looks like one of Crescent's but is not this app's: a retired skill, an older or moved app. Only ever reported.
 struct OldLink {
   std::string name;
