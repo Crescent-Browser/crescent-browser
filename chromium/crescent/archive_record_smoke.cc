@@ -1432,18 +1432,54 @@ int main(int argc, char** argv) {
   RestoreAloneIsRemembered(tasks, crypt.get());
   ReadOldRecords(tasks, crypt.get());
   NotesOfThree(tasks, crypt.get());
-  // Who is closing: calling off a window's close leaves the close of one tab that was already under way, and the other way round.
+  // Who is closing: a mark is the latest attempt's, written as it starts. Nothing is cleared when an attempt is called off, refused or ignored, so each
+  // case below leaves a script's mark behind and then asks what a later close records.
   {
-    crescent::ArchiveClosers closers;
-    CHECK(closers.Recorded().empty());
-    closers.tab = "script:cli";
-    closers.window = "agent:other";
-    CHECK(closers.Recorded() == "script:cli");
-    closers.window.clear();
-    CHECK(closers.Recorded() == "script:cli");
-    closers.tab.clear();
-    closers.window = "agent:other";
-    CHECK(closers.Recorded() == "agent:other");
+    const std::string script = "script:cli", nobody;
+    // A script closes a tab and the close goes no further (its page said no, or nothing closed it): the person's close writes over it.
+    crescent::ArchiveClosers tab;
+    CHECK(tab.Recorded().empty());
+    tab.TabCloses(script);
+    CHECK(tab.Recorded() == script);
+    tab.TabCloses(nobody);
+    CHECK(tab.Recorded().empty());
+    // The same before the person closes the window.
+    tab.TabCloses(script);
+    tab.WindowCloses(nobody, /*tab_waits=*/false);
+    CHECK(tab.Recorded().empty());
+    // A script's close of a window is refused; the person closes the tab, wherever it has moved to, or the window.
+    crescent::ArchiveClosers window;
+    window.WindowCloses(script, false);
+    CHECK(window.Recorded() == script);
+    window.TabCloses(nobody);
+    CHECK(window.Recorded().empty());
+    window.WindowCloses(script, false);
+    window.WindowCloses(nobody, false);
+    CHECK(window.Recorded().empty());
+    // Two panes of one split view, each closed by its own request: one is declined, the other accepted after its prompt. The accepted one is still the
+    // script's (an answered prompt begins no attempt), and the declined one is the person's once the person closes it.
+    crescent::ArchiveClosers left, right;
+    left.TabCloses(script);
+    right.TabCloses(script);
+    CHECK(right.Recorded() == script);
+    left.TabCloses(nobody);
+    CHECK(left.Recorded().empty());
+    CHECK(right.Recorded() == script);
+    // A tab's own close that still waits for its page keeps its mark through a close of the window, and counts over it.
+    crescent::ArchiveClosers waiting;
+    waiting.TabCloses(script);
+    waiting.WindowCloses(nobody, /*tab_waits=*/true);
+    CHECK(waiting.Recorded() == script);
+    waiting.WindowCloses("agent:other", true);
+    CHECK(waiting.Recorded() == script);
+    // Until the window's close takes the answer it waited for: the close is the window's from then on.
+    waiting.WindowCloses(nobody, true);
+    waiting.TabCloseOver();
+    CHECK(waiting.Recorded().empty());
+    // With nothing of its own, the window's mark is the record's.
+    waiting.TabCloses(nobody);
+    waiting.WindowCloses("agent:other", true);
+    CHECK(waiting.Recorded() == "agent:other");
   }
   return 0;
 }

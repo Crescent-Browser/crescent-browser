@@ -8,10 +8,16 @@ PR 4.5 of [the plan](plans/v0.2/cli-and-agents.md). A script can now change what
 - `crescent tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `spaces new` and `spaces switch`, in the browser and in the tool, with `--json`, `--profile`, help, exit codes and a short table. `open` and `spaces.write` are granted from the start; `tabs.close` and `organize` are asked for.
 - `native/core/control/actions.{h,cc}`: the rules, without Chromium. Which addresses may be opened, how a tab is named (its id, eight or more characters of it, `active`), that every id is checked before anything is done, what `archive` refuses, which window a request acts in, and the replies. `ActionHost` is what the browser does for them. Which windows count and how a Space is named are the code the lists use.
 - `chromium/crescent/control_browser.cc`: the browser's `ActionHost`. `close` is `TabStripModel::CloseWebContents` as ⌘W calls it.
-- The Archive record of a tab a script closed holds `crescent.archive_actor.v1` = `script:cli`. The mark is set where every close that makes a record passes (`EnsureSpaceSurvivor`), so a `commands run` that closes tabs sets it too, and it is still there when a page that asked first is closed later. A split view's close runs in posted tasks, so it carries the script's name itself. A close of a tab and a close of its window have a mark each. Calling off one, also at a download warning, leaves the other. `commands run window.close` marks the window's tabs first; those that move to another window lose that mark.
+- The Archive record of a tab a script closed holds `crescent.archive_actor.v1` = `script:cli`, also for a `commands run` that closes tabs.
+- How the record knows who closed. Who began the latest attempt to close is noted when the attempt starts: a script, or nobody. Nothing is cleared when an attempt is called off, refused or ignored, since the next one writes over it. The places (`SetClosedBy`, `SetWindowClosedBy` in `crescent_stash.h`):
+  - A tab: `EnsureSpaceSurvivor`, which every close through the tab strip that can make a record passes. A single pin's unload does not come there and notes its own. A Space's deletion makes a split view's record before the strip hears of it, so it notes its tabs there too.
+  - A window: `UnloadController::HandleBeforeClose`, and `RunBeforeUnloadForShutdown` for a quit.
+  - A split view closing as one: its posted tasks carry the name, and it is noted where the record is made.
+  - A close that goes on after a wait begins nothing (`ScopedCloseContinuation`): a page that has answered, and a warning or confirmation that was accepted.
+- A tab and its window have a mark each. A tab's own close that still waits for its page keeps its mark through a close of the window, and counts over it, until the window's close takes the page's answer.
 - Windows has no control channel, but the window and split view code ask who is acting, so `change_origin.cc` is compiled there too.
 - The reply for a pinned split view follows the close's own test of which pages unload (`SplitCloseReportFor`, `split_row.h`): `waiting` when any of them is asked first.
-- `tabs open --window new` asks for the new window's pins only once the load has started, so a window that fails leaves no request for the next one.
+- `tabs open --window new` asks for the new window's pins only once the load has started, and the request names that window (`RequestWindowPinsFor`), so no other window takes it.
 - The script log names the tabs or the Space of an action (`ids`, at most 100, then `moreIds`), and the tab `tabs open` made (`tab`).
 - With no `--profile`, `--window` says which Profile a request is for: it is asked about, done and logged there.
 - `tabs open` reads the address as Chromium does before it looks for a window (`bad_args`), and leaves no tab when Chromium does not start the load (`navigation_failed`).
@@ -24,6 +30,7 @@ PR 4.5 of [the plan](plans/v0.2/cli-and-agents.md). A script can now change what
 - `archive` refuses by the rule of the sidebar's bulk Archive (`CanBulkArchiveTab`), applied to what the browser says of each tab.
 - `spaces new --switch` whose window cannot change Spaces answers `ok` with `switched: false` and `why`, since the Space is made; the tool ends with 1. With no window it is `no_window`, and nothing is made.
 - The record names the script, but the Archive page does not show it.
+- A script's close of a tab waits for the page, and a close of the window stops before asking it (the download warning): the script's close is still open, and its record names the script.
 - A request the person has not answered has done nothing, and its ids are not looked at until it is allowed.
 
 **Known limits.**
@@ -46,7 +53,7 @@ PR 4.5 of [the plan](plans/v0.2/cli-and-agents.md). A script can now change what
 | `> url::kMaxURLChars` to `> url::kMaxURLChars * 4` | `not an address` |
 | `request.verb == "tabs.open"` to `request.verb == "tabs.open" && !request.args.Get("window")` | `not an address` |
 
-`sidebar_policy_smoke` checks the split view's reply (`split_row.h`), and `archive_record_smoke` which of the two marks a record takes (`archive_keys.h`).
+`sidebar_policy_smoke` checks the split view's reply (`split_row.h`), and `archive_record_smoke` what a record takes after closes that were called off, and after one that waited (`archive_keys.h`). No smoke runs the places that note a close: the live checks below cover them.
 
 **Live checks**, in a packaged copy with the switch on:
 - `tabs open` with `--space`, `--background`, `--window <number>` and `--window new`; a `file:` and a `javascript:` address refused.
@@ -63,12 +70,19 @@ PR 4.5 of [the plan](plans/v0.2/cli-and-agents.md). A script can now change what
 - A pinned split view: `tabs close` answers `unloaded` when no page has a `beforeunload` handler, and `waiting` when one has. With the only such page kept loaded: `unloaded` for the other, `kept_loaded` for it. With the other page asking: `waiting` also when the kept page is named.
 - `tabs close` on a page that asks, then `commands run window.close` with a download running, cancel at the download warning, then agree to the page: the record names the script (Linux).
 - `tabs open --window new`: the new window has the pins.
+- `tabs close` on a page that asks, cancel, then close its window by hand: the record names nobody. The same, then quit.
+- Both panes of a Today split view ask. `tabs close` on each, cancel for one, agree for the other: the accepted pane's record names the script. Close the other by hand: nobody.
+- `commands run window.close` on a window with a page that asks: agree, and the records name the script. Cancel instead, close the window by hand: nobody.
+- `sleep 3; crescent commands run window.close`, and hold a dragged tab while it runs. Let go, then close that tab by hand: nobody.
+- Linux, a download running: `commands run window.close` on the last window, accept the warning: the records name the script.
+- A Today split view that is a whole saved tab group, with a page that asks, archived by `commands run tab.archive`: its record names the script.
+- A pane of a split view: `tabs close`, cancel at the page's question, then delete its Space by hand: nobody.
 - A second Profile's last Space deleted, the Profile still loaded: `spaces new --profile` leaves "Home" and the new Space, and the Archive lists the old records under "Home".
 - Linux, a download running: `commands run window.close` on the last window, cancel at the warning, then close a tab by hand: its record names nobody.
 
 **For PR 4.6 onwards.**
 - A verb that takes tab ids uses `FindTabs`, and one that takes a Space uses `MatchSpace`. What the browser must do is added to `ActionHost`, and to `control_smoke`'s `FakeHost`.
-- A new way to close a tab into the Archive that skips `EnsureSpaceSurvivor` must call `SetClosedBy` itself.
+- A new way to close a tab into the Archive that skips `EnsureSpaceSurvivor`, or that makes its record before the tab strip hears of it, must call `SetClosedBy` itself. A new step that finishes a close asked for earlier needs a `ScopedCloseContinuation`.
 - What acts is read before the change origin is set, so that a pin change of the person's still to be carried is not the script's.
 
 ## The read verbs: tabs, Spaces, pins, folders and the log (2026-12-20, v0.2 step 4, branch `v0.2/control-read`)

@@ -1051,6 +1051,18 @@ void PostFlush(base::TimeDelta delay) {
 
 }  // namespace
 
+namespace {
+// Windows made to be given the pins (RequestWindowPinsFor) whose fill has not run yet.
+std::set<SessionID>& RequestedWindows() {
+  static base::NoDestructor<std::set<SessionID>> windows;
+  return *windows;
+}
+}  // namespace
+
+void RequestWindowPinsFor(BrowserWindowInterface* window) {
+  if (window && !window->GetProfile()->IsOffTheRecord()) RequestedWindows().insert(window->GetSessionID());
+}
+
 void RequestWindowPins(Profile* profile) {
   DropOldRequests();
   // A private window never gets copies.
@@ -1103,8 +1115,6 @@ bool KeepTodayTabsOfClosingWindow(BrowserWindowInterface* window) {
   if (pick < 0) return false;
   BrowserWindowInterface* target = others[static_cast<size_t>(pick)];
   TabStripModel* to = target->GetTabStripModel();
-  // A script's window.close marked every tab of the window as its close; these stay open.
-  for (int i : today) SetWindowClosedBy(model->GetTabAtIndex(i)->GetContents(), std::string());
   // Taking the last tab out closes `window` at once (Browser::TabStripEmpty); it and its strip are deleted only later.
   for (auto& moved : model->DetachTabsAndCollectionsForInsertion(today)) {
     if (auto* tab = std::get_if<std::unique_ptr<DetachedTab>>(&moved)) {
@@ -1144,7 +1154,9 @@ static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls) {
   facts.dragged_out = init && init->create_params().in_tab_dragging;
   facts.drag_active = TabDragController::IsActive();
   facts.tabs_held = model && model->count() > 0;
-  facts.requested = request != Requests().end();
+  // A request that names this window is its own: no other window's fill takes it.
+  const bool named = RequestedWindows().erase(window->GetSessionID()) > 0;
+  facts.requested = named || request != Requests().end();
   facts.own_pins = model && model->IndexOfFirstNonPinnedTab() > 0;  // it has pins of its own
   facts.reopening = ReopenedWindows().erase(window->GetSessionID()) > 0;
   const NewWindowFillPlan plan_for_window = PlanNewWindowFill(facts);
@@ -1160,7 +1172,7 @@ static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls) {
     return;
   }
   if (plan_for_window.fill != NewWindowFill::kFill || !model) return;
-  if (plan_for_window.takes_request) {
+  if (plan_for_window.takes_request && !named) {
     request->second.pop_front();
     if (request->second.empty()) Requests().erase(request);
   }

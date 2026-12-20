@@ -346,18 +346,14 @@ void Archive(BrowserWindowInterface* window, split_tabs::SplitTabId split,
   if (leaving.empty() || !model->ContainsSplit(split)) return;
   // A page whose report is still out must not keep this close from closing it.
   for (tabs::TabInterface* page : leaving) SplitCloseLetsGo(page->GetContents());
-  // The records of a close a script asked for say so (crescent/crescent_stash.h SetClosedBy). Stamped right where a record is made: a page that stays because
-  // this returns first keeps no mark.
-  const auto stamp = [&actor](const std::vector<tabs::TabInterface*>& closing) {
-    if (actor.empty()) return;
-    for (tabs::TabInterface* page : closing) SetClosedBy(page->GetContents(), actor);
-  };
+  // This ends the attempt CloseSplitView began (crescent/crescent_stash.h SetClosedBy): its records say who began it, and nothing called from here begins another.
+  for (tabs::TabInterface* page : leaving) SetClosedBy(page->GetContents(), actor);
+  const ScopedCloseContinuation continuation;
   const std::optional<tab_groups::TabGroupId> group = leaving.front()->GetGroup();
   switch (SplitArchiveRouteFor(group ? model->group_model()->GetTabGroup(*group)->tab_count() : 0,
                                leaving.size())) {
     case SplitArchiveRoute::kCloseWholeGroup:
       // As Chromium closes a group it keeps saved: that makes the one entry.
-      stamp(leaving);
       model->delegate()->OnGroupsDestruction({*group}, base::DoNothing(), /*delete_groups=*/false);
       return;
     case SplitArchiveRoute::kLeaveGroup: {
@@ -371,7 +367,6 @@ void Archive(BrowserWindowInterface* window, split_tabs::SplitTabId split,
     case SplitArchiveRoute::kEntry:
       break;
   }
-  stamp(leaving);
   // The pages make one entry as they close (a private window keeps none).
   if (!profile->IsOffTheRecord()) {
     if (auto* service = TabRestoreServiceFactory::GetForProfile(profile))

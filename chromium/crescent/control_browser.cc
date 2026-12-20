@@ -47,7 +47,6 @@
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/browser_import.h"
-#include "crescent/change_origin.h"
 #include "crescent/command_bar.h"
 #include "crescent/config_service.h"
 #include "crescent/control_prompt.h"
@@ -375,7 +374,7 @@ tabs::TabInterface* ListedTabOf(BrowserWindowInterface* window, const std::strin
   return nullptr;
 }
 
-// A new window of the Profile, not shown yet, and not yet asking for the Profile's pins (RequestWindowPins).
+// A new window of the Profile, not shown yet, and not yet asking for the Profile's pins (RequestWindowPinsFor).
 BrowserWindowInterface* NewWindow(const std::string& profile_dir) {
   Profile* const profile = LoadedProfile(profile_dir);
   // CreateBrowserWindow checks that the Profile still allows one.
@@ -440,20 +439,7 @@ class BrowserControlHost : public ControlHost {
   control::RunOutcome RunCommand(const std::string& window, const std::string& id) override {
     BrowserWindowInterface* const found = WindowForScript(window);
     if (!found) return control::RunOutcome::kNoWindow;
-    // A window's close records its tabs after this call returns, when nothing says any more that a script asked for it.
-    std::vector<base::WeakPtr<tabs::TabInterface>> closing;
-    if (id == "window.close") {
-      for (tabs::TabInterface* tab : *found->GetTabStripModel()) {
-        SetWindowClosedBy(tab->GetContents(), CurrentScriptActor());
-        closing.push_back(tab->GetWeakPtr());
-      }
-    }
     const CommandByIdResult result = RunCommandById(found, id);
-    if (result != CommandByIdResult::kRan) {
-      for (const base::WeakPtr<tabs::TabInterface>& tab : closing) {
-        if (tab) SetWindowClosedBy(tab->GetContents(), std::string());
-      }
-    }
     switch (result) {
       case CommandByIdResult::kRan:
         return control::RunOutcome::kRan;
@@ -494,7 +480,7 @@ class BrowserControlHost : public ControlHost {
     }
     // Its pins, as for any other new window, and only now that it stays: a request left by a window that went would give the next one the pins. The fill is a
     // posted task, so asking here is in time for it.
-    if (made) RequestWindowPins(browser->GetProfile());
+    if (made) RequestWindowPinsFor(browser);
     if (!made && !background) strip->ActivateTabAt(strip->GetIndexOfWebContents(page));
     if (CanUseSpaces(browser)) RefreshSpaces(browser, made || !background);
     if (made) {

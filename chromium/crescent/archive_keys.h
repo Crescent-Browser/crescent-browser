@@ -9,11 +9,22 @@ inline constexpr char kArchiveTabIdentityKey[] = "crescent.tab_identity.v1";
 // Who closed the tab, when a script or an agent did ("script:cli", "agent:<name>"). No record of the person's own
 // close has it.
 inline constexpr char kArchiveActorKey[] = "crescent.archive_actor.v1";
-// The script or agent whose close is under way, for kArchiveActorKey: empty for the person's own. A close of a tab and a close of its whole window are under way
-// separately, since one can be called off while the other still waits for its page.
+// Who began the latest attempt to close a tab, for kArchiveActorKey: a script or an agent, or empty for the person and everything else. It is written when an
+// attempt starts, over what an earlier one wrote, so an attempt that is called off, refused or ignored has nothing to clear.
 struct ArchiveClosers {
-  std::string tab;     // of this tab
-  std::string window;  // of its window
+  std::string tab;     // a close of this tab
+  std::string window;  // a close of its window
+  void TabCloses(const std::string& actor) {
+    tab = actor;
+    window.clear();
+  }
+  // `tab_waits`: a close of the tab itself still waits for its page. It may be the one that closes it, so its mark stays and counts over the window's.
+  void WindowCloses(const std::string& actor, bool tab_waits) {
+    window = actor;
+    if (!tab_waits) tab.clear();
+  }
+  // The window's close took the answer the tab's own close waited for.
+  void TabCloseOver() { tab.clear(); }
   const std::string& Recorded() const { return tab.empty() ? window : tab; }
 };
 // The address a pin given to the Archive is recorded at: its saved one (read by

@@ -1082,7 +1082,7 @@ index eaab09bd42..5cc667d284 100644
    if (accelerator.IsRepeat() && !IsCommandRepeatable(*command_id)) {
      return false;
    }
-@@ -6374,3 +6577,742 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
+@@ -6374,3 +6577,740 @@ ADD_READONLY_PROPERTY_METADATA(bool, IsWebAppType)
  ADD_READONLY_PROPERTY_METADATA(bool, TopControlsSlideBehaviorEnabled)
  ADD_READONLY_PROPERTY_METADATA(float, TopControlsSlideBehaviorShownRatio)
  END_METADATA
@@ -1298,14 +1298,12 @@ index eaab09bd42..5cc667d284 100644
 +void EnsureSpaceSurvivor(BrowserWindowInterface* browser,
 +                         const std::vector<tabs::TabInterface*>& closing,
 +                         TabCloseKind kind) {
-+  if (!browser || closing.empty() || WindowIsClosing(browser)) return;
-+  // A close a script or an agent asked for is recorded as its own. Only ever set here: a close that waited for
-+  // the page comes through again as the person's. A close called off empties it (unload_controller.cc).
-+  if (kind != TabCloseKind::kProgrammatic) {
-+    if (const std::string actor = CurrentScriptActor(); !actor.empty()) {
-+      for (tabs::TabInterface* tab : closing) SetClosedBy(tab->GetContents(), actor);
-+    }
-+  }
++  if (!browser || closing.empty()) return;
++  // Every close of a tab through the tab strip starts here: its Archive record says who asked, a script or nobody
++  // (crescent/crescent_stash.h SetClosedBy).
++  const std::string actor = CurrentScriptActor();
++  for (tabs::TabInterface* tab : closing) SetClosedBy(tab->GetContents(), actor);
++  if (WindowIsClosing(browser)) return;
 +  if (WillKeepWindowOnTabClose(browser, closing, kind)) {
 +    ShowBlankAfterTabClose(browser);
 +    return;
