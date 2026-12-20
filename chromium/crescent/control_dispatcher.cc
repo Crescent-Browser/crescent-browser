@@ -25,7 +25,7 @@ constexpr base::TimeDelta kBusyRetry = base::Milliseconds(200);
 constexpr base::TimeDelta kReadGrantsWait = base::Seconds(5);
 
 // Whether the reply to this verb holds more for a caller with tabs.read.
-bool ShowsMoreWithGrant(const std::string& verb) { return verb == "tabs.list" || verb == "pins.list" || verb == "log"; }
+bool ShowsMoreWithGrant(const std::string& verb) { return verb == "tabs.list" || verb == "pins.list" || verb == "folders.list" || verb == "log"; }
 
 bool GrantedToAll(const std::string& capability) {
   const control::CapabilityInfo* info = control::FindCapability(capability);
@@ -112,7 +112,7 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
     pending.profile_dir = std::move(choice.profile_dir);
   }
   const bool granted_to_all = GrantedToAll(pending.capability);
-  // A list shows addresses to a caller who holds tabs.read, so what is stored is read first. Nothing is asked for that.
+  // A list shows addresses, or a feed's name for a folder, to a caller who holds tabs.read, so what is stored is read first. Nothing is asked for that.
   if (granted_to_all && (grants_->loaded() || !ShowsMoreWithGrant(request.verb))) return Run(std::move(pending));
   const uint64_t ticket = ++last_ticket_;
   if (!grants_->loaded()) {
@@ -347,7 +347,8 @@ void ControlDispatcher::Run(Pending pending) {
     answer.ok = true;
     answer.data = control::StatusData(version_, host_->Profiles());
   } else if (request.verb == "tabs.list" || request.verb == "spaces.list" || request.verb == "pins.list" || request.verb == "folders.list") {
-    answer = control::AnswerList(request, ListContextFor(pending), host_->Browsing(pending.profile_dir));
+    const bool pins = request.verb == "tabs.list" || request.verb == "pins.list";
+    answer = control::AnswerList(request, ListContextFor(pending), host_->Browsing(pending.profile_dir, pins));
   } else if (request.verb == "log" && read_log_) {
     read_log_.Run(base::BindOnce(&ControlDispatcher::LogRead, weak_.GetWeakPtr(), std::move(pending)));
     return;

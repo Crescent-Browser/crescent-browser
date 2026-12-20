@@ -41,6 +41,7 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
+#include "base/functional/function_ref.h"
 #include "base/i18n/icu_util.h"
 #include "base/json/json_reader.h"
 #include "base/json/values_util.h"
@@ -1699,6 +1700,40 @@ void AFeedFolder() {
   Check(personal.fetches.size() == 1, "tried again after 5 minutes");
   answer({"b"});
   Check(RecordIn(personal, *folder)->Find(crescent::kLiveClosedKey) == nullptr, "what left the feed is forgotten");
+
+  // The control channel hides a folder name that is the feed's title without tabs.read, so the folder says which its name is.
+  const auto from_feed = [&] { return crescent::IsSidebarFolderNameFromFeed(*RecordIn(personal, *folder)); };
+  const auto read_again = [&] {
+    browser.RefreshNow(personal, *folder);
+    answer({"b"});
+  };
+  const auto change = [&](base::FunctionRef<void(base::DictValue&)> edit) {
+    base::DictValue changed = personal.prefs.GetDict(crescent::kSidebarFoldersPref).Clone();
+    edit(changed);
+    personal.prefs.SetDict(crescent::kSidebarFoldersPref, std::move(changed));
+  };
+  const auto forget = [&] { change([](base::DictValue& data) { data.FindList("folders")->front().GetDict().Remove(crescent::kNameFromFeedKey); }); };
+  const auto give_name = [&](const std::u16string& name) {
+    change([&](base::DictValue& data) { CHECK(crescent::RenameSidebarFolder(data, personal.prefs.GetDict(crescent::kWorkspaceRegistryPref), *folder, name)); });
+  };
+  Check(from_feed(), "the feed's name is recorded as the feed's");
+  forget();
+  Check(!from_feed(), "a folder an earlier build named says nothing");
+  read_again();
+  Check(from_feed(), "until its feed is read again");
+  // A link writes the folders anew from what the Hub has: the record stays with the folder.
+  const base::DictValue linked = crescent::NewSyncedSidebarFolderKeeping(personal.prefs.GetDict(crescent::kSidebarFoldersPref), *folder, "News",
+                                                                       personal.space_ids.at("Work"), "");
+  Check(crescent::IsSidebarFolderNameFromFeed(linked), "a link write keeps it");
+  give_name(u"Mine");
+  Check(!from_feed(), "a renamed folder has the person's name");
+  read_again();
+  Check(!from_feed() && *RecordIn(personal, *folder)->FindString("name") == "Mine", "and keeps it when the feed is read");
+  // An earlier build's name that is no longer the feed's title cannot be told from the person's.
+  forget();
+  give_name(u"Old news");
+  read_again();
+  Check(!from_feed(), "a name the feed no longer has is not taken for the feed's");
 }
 
 // The kept pin of an identity: its folder, or "-" when the Profile keeps none.

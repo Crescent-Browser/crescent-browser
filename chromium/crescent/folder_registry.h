@@ -103,6 +103,25 @@ inline bool HasWritableSidebarFolders(PrefService* prefs) {
       effective == pref->GetRecommendedValue())) return false;
   return effective->is_dict() && IsValidSidebarFolders(effective->GetDict(), prefs->GetDict(kWorkspaceRegistryPref));
 }
+// The title of its feed that a Live Folder was named after. It is a page's text: while the folder is still called that, the control channel shows the name only
+// to a caller with tabs.read (native/core/control/listing.h). A rename needs no other step, since the name no longer matches.
+inline constexpr char kNameFromFeedKey[] = "name_from_feed";
+inline bool IsSidebarFolderNameFromFeed(const base::DictValue& folder) {
+  const std::string* name = folder.FindString("name");
+  const std::string* from_feed = folder.FindString(kNameFromFeedKey);
+  return name && from_feed && *name == *from_feed;
+}
+// Records that the folder is called what its feed's title is, when it is: `title` is the feed's, in the form a folder name has.
+inline void NoteSidebarFolderNameFromFeed(base::DictValue& data, std::string_view id, std::string_view title) {
+  auto* folders = data.FindList("folders");
+  if (!folders) return;
+  for (auto& value : *folders) {
+    base::DictValue& folder = value.GetDict();
+    const std::string* found = folder.FindString("id");
+    const std::string* name = folder.FindString("name");
+    if (found && *found == id && name && *name == title) folder.Set(kNameFromFeedKey, title);
+  }
+}
 // The record of a folder that arrives from another device (a phone's, or the Hub's at linking). Whether a folder is open is this computer's own and is not part of what sync carries, so it
 // starts shut, as an import's folders do, rather than a second computer opening with every folder spread out. A folder the person makes here (CreateSidebarFolder) starts open, written as such. A record
 // with no saved state reads as shut (IsSidebarFolderCollapsed), so a folder an earlier build made without the key is shut too. Renaming,
@@ -123,7 +142,10 @@ inline base::DictValue NewSyncedSidebarFolder(std::string_view id, std::string_v
 inline base::DictValue NewSyncedSidebarFolderKeeping(const base::DictValue& existing, std::string_view id, std::string_view name,
     std::string_view space_id, std::string_view parent_id) {
   base::DictValue folder = NewSyncedSidebarFolder(id, name, space_id, parent_id);
-  if (const base::DictValue* here = FindSidebarFolder(existing, id)) folder.Set("collapsed", here->FindBool("collapsed").value_or(true));
+  if (const base::DictValue* here = FindSidebarFolder(existing, id)) {
+    folder.Set("collapsed", here->FindBool("collapsed").value_or(true));
+    if (const std::string* from_feed = here->FindString(kNameFromFeedKey)) folder.Set(kNameFromFeedKey, *from_feed);
+  }
   return folder;
 }
 inline std::optional<std::string> CreateSidebarFolder(base::DictValue& data, const base::DictValue& spaces,

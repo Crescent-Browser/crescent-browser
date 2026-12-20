@@ -203,8 +203,6 @@ FoundPins::~FoundPins() = default;
 void ReadPinsAndFolders(Profile* profile, const std::vector<BrowserWindowInterface*>& windows, control::BrowsingFacts* facts) {
   const PrefService* const prefs = profile->GetPrefs();
   const base::DictValue& registry = prefs->GetDict(kWorkspaceRegistryPref);
-  // What a change a moment ago left to be done.
-  FlushPinSync();
   const std::vector<RetainedPin> kept = RetainedProfilePins(profile).value_or(std::vector<RetainedPin>());
   std::map<std::string, std::string> kept_titles;
   for (const RetainedPin& pin : kept) kept_titles.emplace(pin.identity, pin.title);
@@ -289,10 +287,12 @@ void ReadPinsAndFolders(Profile* profile, const std::vector<BrowserWindowInterfa
     }
   }
 
+  const base::DictValue& folders = prefs->GetDict(kSidebarFoldersPref);
   for (const control::SpaceFacts& space : facts->spaces) {
     for (const SpaceOutlineRow& row : SpaceOutline(profile, reference, space.id)) {
       if (row.kind == SpaceOutlineRow::Kind::kFolder) {
-        facts->folders.push_back({row.id, base::UTF16ToUTF8(row.title), space.id, row.list});
+        const base::DictValue* const record = FindSidebarFolder(folders, row.id);
+        facts->folders.push_back({row.id, base::UTF16ToUTF8(row.title), space.id, row.list, record && IsSidebarFolderNameFromFeed(*record)});
       } else {
         found.Place(row.id);
       }
@@ -303,7 +303,7 @@ void ReadPinsAndFolders(Profile* profile, const std::vector<BrowserWindowInterfa
   facts->pins = std::move(found.ordered);
 }
 
-control::BrowsingFacts BrowsingOf(const std::string& profile_dir) {
+control::BrowsingFacts BrowsingOf(const std::string& profile_dir, bool settle_pins) {
   control::BrowsingFacts facts;
   ProfileManager* const manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   if (!manager) return facts;
@@ -312,6 +312,8 @@ control::BrowsingFacts BrowsingOf(const std::string& profile_dir) {
     if (loaded->IsRegularProfile() && DirOf(loaded) == profile_dir) profile = loaded;
   }
   if (!profile) return facts;
+  // Carrying a pin's change to the other windows adds and closes tabs, so it comes before the first of them is read.
+  if (settle_pins) FlushPinSync();
   std::vector<BrowserWindowInterface*> windows;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&windows, profile](BrowserWindowInterface* browser) {
     if (browser->GetProfile() == profile && IsOpenNormalWindow(browser)) windows.push_back(browser);
@@ -391,7 +393,7 @@ class BrowserControlHost : public ControlHost {
     return control::RunOutcome::kNotRunnable;
   }
 
-  control::BrowsingFacts Browsing(const std::string& profile_dir) override { return BrowsingOf(profile_dir); }
+  control::BrowsingFacts Browsing(const std::string& profile_dir, bool settle_pins) override { return BrowsingOf(profile_dir, settle_pins); }
 
  private:
   static BrowserWindowInterface* FindWindow(const std::string& number) {

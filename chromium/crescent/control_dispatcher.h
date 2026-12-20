@@ -64,8 +64,9 @@ class ControlHost {
   // Runs the command with this id in the window with this number.
   virtual control::RunOutcome RunCommand(const std::string& window, const std::string& id) = 0;
   // What the read verbs list of the Profile in this directory: its Spaces, folders and pins, and the tabs of its normal windows, the most recently used window
-  // first. Nothing for a Profile that is not loaded.
-  virtual control::BrowsingFacts Browsing(const std::string& profile_dir) = 0;
+  // first. Nothing for a Profile that is not loaded. With `settle_pins`, for a reply that lists pins or tabs, a change to a pin that is still to be carried to
+  // the other windows is carried before anything is read.
+  virtual control::BrowsingFacts Browsing(const std::string& profile_dir, bool settle_pins) = 0;
 };
 
 class ControlDispatcher {

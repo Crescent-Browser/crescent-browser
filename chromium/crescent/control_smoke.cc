@@ -187,6 +187,7 @@ struct HostState {
   control::RunOutcome outcome = control::RunOutcome::kRan;
   bool other_open = false;  // the second Profile is loaded too
   std::map<std::string, control::BrowsingFacts> browsing;  // by Profile directory
+  std::vector<bool> settled;                               // for each read of them, whether pin changes were to be carried first
 };
 
 // Two Profiles: one that is open and in front, and one that is loaded only when the test says so.
@@ -219,7 +220,8 @@ class FakeHost : public crescent::ControlHost {
     state_->ran.push_back(window + " " + id);
     return state_->outcome;
   }
-  control::BrowsingFacts Browsing(const std::string& profile_dir) override {
+  control::BrowsingFacts Browsing(const std::string& profile_dir, bool settle_pins) override {
+    state_->settled.push_back(settle_pins);
     const auto found = state_->browsing.find(profile_dir);
     return found == state_->browsing.end() ? control::BrowsingFacts() : found->second;
   }
@@ -2218,7 +2220,7 @@ std::vector<control::WindowTabs> ListedWindows() {
 control::BrowsingFacts DefaultBrowsing() {
   control::BrowsingFacts facts;
   facts.spaces = {{"s-work", "Work", "💼", "#112233", ""}, {"s-home", "Twin", "", "", ""}, {"s-home2", "Twin", "", "", ""}};
-  facts.folders = {{"f-code", "Code", "s-work", ""}, {"f-reviews", "Reviews", "s-work", "f-code"}};
+  facts.folders = {{"f-code", "Code", "s-work", "", false}, {"f-reviews", "Reviews", "s-work", "f-code", false}};
   facts.windows = ListedWindows();
   facts.pins = {ListedPin("p-code", "s-work", "f-code", "pin.example", "Saved pin name"), ListedPin("p-fav", "", "", "fav.example", "Fav title"),
                 ListedPin("p-reviews", "s-work", "f-reviews", "pin.example", "Saved title")};
@@ -2289,6 +2291,7 @@ void TheLists() {
   const std::string spaces = ReplyBytes(caller, ListRequest("spaces.list"));
   Check(Has(spaces, "\"id\":\"s-work\",\"name\":\"Work\"") && Has(spaces, "\"activeIn\":[\"7\",\"9\"]"), "the Space each window shows: " + spaces);
   NothingOfAPage(spaces, "spaces list");
+  Check(world.host.settled == std::vector<bool>({true, true, false, false}), "pin changes are carried before pins and tabs are read, and for nothing else");
 
   const auto listed = [&caller](const std::string& verb, const Json& args) {
     const std::string line = ReplyBytes(caller, ListRequest(verb, args));
@@ -2384,6 +2387,54 @@ void ALongList() {
         "it says how many are left out: " + line.substr(0, 200));
 }
 
+// A Live Folder still called what its feed's title was: that is a page's text. The browser says which folder it is; a renamed one is not said to be.
+void ANameFromAFeed() {
+  World world;
+  control::BrowsingFacts facts = DefaultBrowsing();
+  facts.folders[0].name = "Gazette of Alpha";
+  facts.folders[0].name_from_page = true;
+  facts.folders.push_back({"f-renamed", "Mine", "s-work", "", false});
+  world.host.browsing = {{"Default", facts}};
+  Check(world.Listen(), "listening");
+  Raw caller(world.SocketFile());
+  Check(!caller.Greet(world.Token()).empty(), "hello");
+  for (const char* verb : {"folders.list", "pins.list", "tabs.list"}) {
+    const std::string line = ReplyBytes(caller, ListRequest(verb));
+    Check(!Has(line, "Gazette") && Has(line, "Live Folder/Reviews") && Has(line, "\"name\"]"), std::string(verb) + " without the feed's title: " + line);
+  }
+  std::string line = ReplyBytes(caller, ListRequest("folders.list"));
+  Check(Has(line, "\"name\":\"Mine\""), "a renamed one shows the person's name: " + line);
+  line = ReplyBytes(caller, ListRequest("pins.list", Args("folder", Json("Gazette of Alpha"))));
+  Check(Has(line, "\"code\":\"not_found\""), "it is not found by the hidden title: " + line);
+
+  std::shared_ptr<Asking> asked = AskFor(world, ListRequest("pins.list", Args("urls", Json(true))));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "asked");
+  world.host.Press(control::PromptChoice::kAlways);
+  Check(asked->Outcome().empty(), "allowed always");
+  line = ReplyBytes(caller, ListRequest("folders.list"));
+  Check(Has(line, "\"path\":\"Gazette of Alpha/Reviews\"") && Has(line, "\"name\":\"Mine\"") && !Has(line, "redacted"), "with the grant it is told: " + line);
+  line = ReplyBytes(caller, ListRequest("pins.list", Args("folder", Json("Gazette of Alpha"))));
+  Check(Has(line, "p-code") && Has(line, "p-reviews"), "and found: " + line);
+
+  // After a restart, a list of folders too waits to learn what is allowed.
+  Check(Until([&] { return world.keys->kept().has_value() && Exists(world.GrantsFile()); }), "saved");
+  Settle();
+  world.keys->HoldUp();
+  world.service.reset();
+  Settle();
+  Check(world.Listen() && !world.service->grants().loaded(), "started, and the system has not answered");
+  {
+    Raw again(world.SocketFile());
+    std::string request;
+    control::Serialize(ListRequest("folders.list"), &request);
+    Check(!again.Greet(world.Token()).empty() && again.Write(request + "\n"), "folders list");
+    Check(!again.Line(base::Milliseconds(500)).has_value(), "folders list waits to learn what is allowed");
+    world.keys->Answer();
+    line = again.Line().value_or(std::string());
+    Check(Has(line, "Gazette of Alpha"), "and then has the name: " + line);
+  }
+}
+
 // What the person allowed "always" is read before a list answers, and a list still answers when the system never gives the key.
 void ListsAndTheStoredGrant() {
   World world;
@@ -2419,6 +2470,25 @@ void ListsAndTheStoredGrant() {
   const cli::CallResult plain = Call(world, "tabs.list");
   Check(!plain.error && Has(Written(plain.data), "t-alpha") && !Has(Written(plain.data), "alpha.example") && world.host.shown == 1,
         "with no key the list still answers, without the addresses: " + Code(plain) + " " + Written(plain.data));
+  world.keys->Answer();
+
+  // However long a caller is held for a person, a list waits five seconds for the key and no longer.
+  world.hold = base::Seconds(30);
+  world.keys->HoldUp();
+  world.service.reset();
+  Settle();
+  Check(world.Listen() && !world.service->grants().loaded(), "started once more");
+  {
+    Raw caller(world.SocketFile());
+    std::string request;
+    control::Serialize(ListRequest("tabs.list"), &request);
+    Check(!caller.Greet(world.Token()).empty() && caller.Write(request + "\n"), "a list the system never answers for");
+    const base::TimeTicks asked_at = base::TimeTicks::Now();
+    const std::string line = caller.Line(base::Seconds(12)).value_or(std::string());
+    const base::TimeDelta waited = base::TimeTicks::Now() - asked_at;
+    Check(Has(line, "t-alpha") && !Has(line, "alpha.example") && waited >= base::Seconds(4) && waited < base::Seconds(10),
+          "answered in about five seconds, without the addresses: " + base::NumberToString(waited.InMilliseconds()) + " ms " + line);
+  }
   world.keys->Answer();
 }
 
@@ -2462,6 +2532,7 @@ int main(int argc, char** argv) {
   KeyHeldUp();
   TheLists();
   ALongList();
+  ANameFromAFeed();
   ListsAndTheStoredGrant();
 
   io.Stop();

@@ -505,11 +505,12 @@ void LiveFolderEngine::Apply(LiveFolderProfile& profile, const std::string& fold
   std::set<std::string> gone(plan.removed.begin(), plan.removed.end());
   for (const std::string& identity : applied->closed) gone.erase(identity);
   for (const std::string& identity : plan.held) gone.erase(identity);
-  // A new feed folder takes the feed's name.
-  if (folder_name == kLiveFeedPlaceholderName && !script) {
+  // A new feed folder takes the feed's name, and it is recorded that the name is the feed's: so is a folder already called that, which an earlier build named.
+  if (!script) {
     if (const auto name = NormalizeSpaceName(base::UTF8ToUTF16(std::string(base::TruncateUTF8ToByteSize(feed_title, 200))))) {
       base::DictValue renamed = folders.Clone();
-      if (RenameSidebarFolder(renamed, registry, folder_id, *name)) folders = std::move(renamed);
+      if (folder_name == kLiveFeedPlaceholderName && RenameSidebarFolder(renamed, registry, folder_id, *name)) folders = std::move(renamed);
+      NoteSidebarFolderNameFromFeed(folders, folder_id, base::UTF16ToUTF8(*name));
     }
   }
   if (!IsValidSidebarFolders(folders, registry)) return;
