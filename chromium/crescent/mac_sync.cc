@@ -2363,8 +2363,11 @@ void MacSync::DoLinkStep(uint64_t id) {
     }
   }
   sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
+  // What this Mac calls the Profile now, kept in the record: a rename made before the first round (an import into it) is then this Mac's own, and is sent (publisher.h: linked_name).
+  std::string own_name;
+  for (const sync::PublishNode& node : snapshot.nodes) if (node.type == "profile" && node.id == remote) own_name = node.name;
   sync::MatchProfileText(&snapshot, r.hub, {remote});
-  const sync::LinkResult baseline = sync::LinkBaseline(r.record, remote, snapshot, r.hub);
+  const sync::LinkResult baseline = sync::LinkBaseline(r.record, remote, snapshot, r.hub, own_name.empty() ? nullptr : &own_name);
   if (!baseline.error.empty()) {
     SetPhase(View::Phase::kError, baseline.error);
     EndRound(id, false);

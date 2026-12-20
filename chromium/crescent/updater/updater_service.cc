@@ -65,11 +65,12 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation = net::DefineNetwo
     semantics {
       sender: "Crescent Browser updater"
       description:
-        "Looks for a newer Crescent Browser release and, when the person asks for it, downloads it. It reads the release pointer on the "
-        "website, the signed update manifest of that release on GitHub, and then the installer the manifest names."
+        "Looks for a newer Crescent Browser release and downloads it. It reads the release pointer on the website, the signed update "
+        "manifest of that release on GitHub, and then the installer the manifest names."
       trigger:
-        "A short while after the browser starts, once every 24 hours, when the person chooses Check for Updates in Settings > About, and when "
-        "they click the update row in the sidebar to download an update."
+        "A short while after the browser starts, every 8 hours, and when the person chooses Check for Updates in Settings > About. A check "
+        "that finds a newer release downloads its installer at once, unless the person hid that version from the sidebar; the update row "
+        "in the sidebar starts a download that failed again."
       data:
         "A plain GET request for a public file. No cookies, no account, no identifier of the installation or of the person is sent; the "
         "operating system and browser version are in the usual User-Agent header."
@@ -85,7 +86,7 @@ constexpr net::NetworkTrafficAnnotationTag kTrafficAnnotation = net::DefineNetwo
       user_data {
         type: NONE
       }
-      last_reviewed: "2026-12-16"
+      last_reviewed: "2026-12-20"
     }
     policy {
       cookies_allowed: NO
@@ -353,8 +354,11 @@ update::CheckResult UpdaterService::Failure(const Fetched& fetched) const {
 }
 
 void UpdaterService::FinishCheck(const update::CheckResult& result) {
-  updater_.CheckFinished(base::Time::Now().ToTimeT(), result);
+  const update::Effect effect = updater_.CheckFinished(base::Time::Now().ToTimeT(), result);
   ScheduleNextCheck();
+  // An update that was found is downloaded and staged right away, without a click (the core says when: not for a version the person hid). Started
+  // before the change is told, so the row goes straight to "Downloading".
+  if (effect == update::Effect::kDownload) StartDownload();
   Changed();
 }
 

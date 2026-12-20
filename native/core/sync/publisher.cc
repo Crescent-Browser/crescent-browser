@@ -330,6 +330,7 @@ bool ReadRecord(const std::string& text, Published* out) {
       if (const Json* d = n.Get("d"); d && d->is_int() && d->as_int() == 1) e.deleted_profile = true;
       if (const Json* un = n.Get("un"); un && un->is_int() && un->as_int() == 1) e.unsent = true;
       if (const Json* ns = n.Get("ns"); ns && ns->is_int() && ns->as_int() == 1 && e.type == "profile") e.name_synced = true;
+      if (const std::string* ln = str(n, "ln"); ln && e.type == "profile") e.linked_name = *ln;
       if (const Json* tm = n.Get("tm"); tm && tm->is_int() && tm->as_int() > 0) e.trashed_ms = tm->as_int();
       if (const Json* ts = n.Get("ts"); ts && ts->is_int() && ts->as_int() > 0) e.trashed_seq = ts->as_int();
       if (const Json* om = n.Get("om"); om && om->is_int() && om->as_int() > 0) e.observed_ms = om->as_int();
@@ -404,6 +405,7 @@ std::string Published::Serialize() const {
     if (e.deleted_profile) n.Set("d", 1);
     if (e.unsent) n.Set("un", 1);
     if (e.name_synced) n.Set("ns", 1);
+    if (!e.linked_name.empty() && e.type == "profile") n.Set("ln", e.linked_name);
     if (e.trashed_ms) n.Set("tm", e.trashed_ms);
     if (e.trashed_seq) n.Set("ts", e.trashed_seq);
     if (e.observed_ms) n.Set("om", e.observed_ms);
@@ -634,7 +636,7 @@ std::vector<OtherSpaceTabs> OtherDevicesTabs(const Json& tree, const std::string
 namespace {
 bool SameEntry(const Published::Entry& a, const Published::Entry& b) {
   return a.type == b.type && a.parent == b.parent && a.pos == b.pos && a.meta == b.meta && a.content == b.content && a.gone_at == b.gone_at && a.seen_meta == b.seen_meta &&
-         a.seen_content == b.seen_content && a.adopt == b.adopt && a.owner == b.owner && a.deleted_profile == b.deleted_profile && a.unsent == b.unsent && a.name_synced == b.name_synced && a.trashed_ms == b.trashed_ms &&
+         a.seen_content == b.seen_content && a.adopt == b.adopt && a.owner == b.owner && a.deleted_profile == b.deleted_profile && a.unsent == b.unsent && a.name_synced == b.name_synced && a.linked_name == b.linked_name && a.trashed_ms == b.trashed_ms &&
          a.trashed_seq == b.trashed_seq && a.observed_ms == b.observed_ms && a.ready_ms == b.ready_ms && a.purged_seq == b.purged_seq;
 }
 // An owed apply round for a Profile that is gone is let go of: there is nothing to bring into it. Only evidence says so, never a gap in the record (a record replaced after damage has no
@@ -1944,7 +1946,10 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       entry.meta = settled ? settled_meta : item.meta;
       entry.content = settled ? settled_content : item.content;
       entry.owner = item.node.type == "profile" ? item.node.id : level.owner;
-      if (old != before.entries.end() && !old->second.gone_at && item.node.type == "profile") entry.name_synced = old->second.name_synced;
+      if (old != before.entries.end() && !old->second.gone_at && item.node.type == "profile") {
+        entry.name_synced = old->second.name_synced;
+        entry.linked_name = old->second.linked_name;
+      }
       if (settled) {
         entry.seen_meta = settled_seen_meta;
         entry.seen_content = settled_seen_content;
@@ -2444,7 +2449,8 @@ PublishResult PublishNowIsolated(const PublishSnapshot& snapshot, const std::str
 
 // ---- Linking ----
 
-LinkResult LinkBaseline(const std::string& record_text, const std::string& profile, const PublishSnapshot& snapshot, const std::map<std::string, HubNode>& hub) {
+LinkResult LinkBaseline(const std::string& record_text, const std::string& profile, const PublishSnapshot& snapshot, const std::map<std::string, HubNode>& hub,
+                        const std::string* own_name) {
   LinkResult result;
   result.record = record_text;
   try {
@@ -2499,7 +2505,8 @@ LinkResult LinkBaseline(const std::string& record_text, const std::string& profi
         entry.pos = keys[k];
         entry.meta = item.meta;
         entry.content = item.content;
-        // The Hub's text for the Profile: a joined Mac never writes it.
+        // The Hub's text for the Profile: a joined Mac never writes it. What this Mac called it then is kept beside it (Published::Entry::linked_name).
+        if (item.node.type == "profile" && own_name) entry.linked_name = CutUtf8(*own_name, kMaxName);
         if (item.node.type == "profile" && !hub.at(item.node.id).meta.empty()) entry.meta = hub.at(item.node.id).meta;
         // And the Hub's place for it among the Profiles: positions spread over the Profiles linked in this one call would tie with those of Profiles linked before.
         if (item.node.type == "profile" && !hub.at(item.node.id).pos.empty()) entry.pos = hub.at(item.node.id).pos;
@@ -2542,7 +2549,14 @@ void MatchProfileText(PublishSnapshot* snapshot, const std::map<std::string, Hub
       if (!name || !name->is_string()) continue;
       const Json* icon = meta.Get("icon");
       const Json* theme = meta.Get("theme");
-      n.name = name->as_string();
+      // A Profile the browser renamed since it was linked (Published::Entry::linked_name) keeps that name: the first apply round sends it (apply.h: adopt_profile_names).
+      const bool renamed_here = [&] {
+        if (!record) return false;
+        const auto at = record->entries.find(n.id);
+        return at != record->entries.end() && !at->second.gone_at && at->second.type == "profile" && !at->second.linked_name.empty() && !Blank(n.name) &&
+               n.name != at->second.linked_name;
+      }();
+      if (!renamed_here) n.name = name->as_string();
       n.icon = icon && icon->is_string() ? icon->as_string() : std::string();
       n.theme = theme && theme->is_string() ? theme->as_string() : std::string();
     }

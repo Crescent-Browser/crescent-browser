@@ -6,7 +6,9 @@
 //   available -> downloading(progress) -> preparing -> ready(version) -> (restart)
 //   disabled (test copies) never leaves that state.
 //
-// A check runs a short while after launch and every 24 hours after the last one finished; "Check now" runs one at once. C++20, standard library only.
+// A check runs a short while after launch and every 8 hours after the last one finished; "Check now" runs one at once. An update a check finds is
+// downloaded and staged without a click (as Arc and other Sparkle-updated Mac apps do), unless the person hid that version; a quit or "Restart to
+// update" then installs it. C++20, standard library only.
 #pragma once
 
 #include <cstdint>
@@ -38,8 +40,9 @@ enum class ErrorKind {
 struct Options {
   bool enabled = true;                           // false for a test copy
   int64_t first_check_delay = 60;                // seconds after launch
-  int64_t check_interval = 24 * 60 * 60;         // seconds after a check finished
+  int64_t check_interval = 8 * 60 * 60;          // seconds after a check finished
   int64_t retry_after_error = 60 * 60;           // seconds after a check that failed
+  bool download_automatically = true;            // a check that finds an update starts its download (owner decision 2026-12-20)
 };
 
 // What a finished check found.
@@ -79,7 +82,9 @@ class Updater {
   // The host reports.
   // A check that starts while an update is on offer keeps the offer in view (the row stays, a failed check changes nothing).
   void CheckStarted();
-  void CheckFinished(int64_t now, const CheckResult& result);
+  // kDownload when the check found an update to download now: the host then calls StartDownload() (download_automatically, and the person has
+  // not hidden that version). A check that only keeps an offer in view through a failure returns kNone.
+  Effect CheckFinished(int64_t now, const CheckResult& result);
   void DownloadProgress(int64_t received, int64_t total);
   void DownloadDone();    // all bytes are in: verifying and staging begin
   void Staged();          // the verified app is next to the running one

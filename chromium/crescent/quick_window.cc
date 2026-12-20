@@ -2,10 +2,12 @@
 #include "crescent/quick_window.h"
 #include "content/public/browser/page_navigator.h"
 #include "crescent/boost_engine.h"
+#include "crescent/profile_delete.h"
 #include "crescent/subtle_scroll.h"
 #include "crescent/url_display.h"
 
 #include <algorithm>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -32,6 +34,7 @@
 #include "base/uuid.h"
 #include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
@@ -47,6 +50,7 @@
 #include "chrome/browser/ui/navigator/browser_navigator.h"
 #include "chrome/browser/ui/navigator/browser_navigator_params.h"
 #include "chrome/browser/ui/browser_window/public/profile_browser_collection.h"
+#include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_model.h"
@@ -90,6 +94,7 @@
 #include "ui/display/screen.h"
 #include "ui/gfx/geometry/point_f.h"
 #include "ui/gfx/canvas.h"
+#include "ui/gfx/color_utils.h"
 #include "ui/gfx/text_elider.h"
 #include "ui/gfx/text_constants.h"
 #include "ui/events/event.h"
@@ -108,8 +113,6 @@
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/scroll_view.h"
-#include "ui/views/controls/textfield/textfield.h"
-#include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/layout/flex_layout.h"
 #include "ui/views/metrics.h"
@@ -178,6 +181,8 @@ struct SpaceChoice {
   std::u16string name;
   std::u16string icon;
   std::optional<PrismColor> color;
+  base::FilePath profile;          // the Profile the Space belongs to
+  std::u16string profile_name;     // as Profiles shows it
 };
 
 std::optional<PrismColor> SavedSwatch(const base::DictValue& record) {
@@ -204,7 +209,7 @@ std::vector<SpaceChoice> SpaceChoices(Profile* profile, BrowserWindowInterface* 
   for (const auto& value : *spaces) {
     const auto& record = value.GetDict();
     SpaceChoice choice{*record.FindString("id"), base::UTF8ToUTF16(*record.FindString("name")),
-                       SpaceIcon(record), SavedSwatch(record)};
+                       SpaceIcon(record), SavedSwatch(record), profile->GetPath(), LocalProfileDisplayName(profile)};
     if (choice.id == active) {
       choices.insert(choices.begin(), std::move(choice));
     } else {
@@ -212,6 +217,54 @@ std::vector<SpaceChoice> SpaceChoices(Profile* profile, BrowserWindowInterface* 
     }
   }
   return choices;
+}
+
+bool CanOpenWindowFor(Profile* profile);
+
+// What the Space menu offers: the Quick Window's own Profile's Spaces first (its main window's current one first), then
+// those of every other Profile open in this browser, a Profile at a time by name. A Private or Guest window offers only its
+// own (none): its page is never handed to another Profile.
+std::vector<SpaceChoice> AllSpaceChoices(Profile* profile, BrowserWindowInterface* main) {
+  std::vector<SpaceChoice> choices = SpaceChoices(profile, main);
+  if (profile->IsOffTheRecord() || profile->IsGuestSession()) return choices;
+  ProfileManager* manager = g_browser_process->profile_manager();
+  if (!manager) return choices;
+  std::vector<std::pair<std::u16string, Profile*>> others;
+  for (Profile* other : manager->GetLoadedProfiles()) {
+    if (other == profile || other->IsOffTheRecord() || other->IsGuestSession() || other->IsSystemProfile() ||
+        !other->IsRegularProfile() || IsProfileBeingDeleted(other->GetPath()) || !CanOpenWindowFor(other) ||
+        !HasWritableWorkspaceRegistry(other->GetPrefs())) {
+      continue;
+    }
+    others.emplace_back(LocalProfileDisplayName(other), other);
+  }
+  std::stable_sort(others.begin(), others.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  for (const auto& [name, other] : others) {
+    std::vector<SpaceChoice> spaces = SpaceChoices(other, MainWindow(other));
+    std::move(spaces.begin(), spaces.end(), std::back_inserter(choices));
+  }
+  return choices;
+}
+
+// Loads, without opening a window, each Profile in the Profile list that isn't loaded yet, so the Space menu can offer its
+// Spaces too: only the Profiles with a window come up at launch, and a Profile imported from Arc often has one Space and no
+// window. `loaded` runs as each one arrives. Not from a Private or Guest window, whose menu offers no other Profile.
+void LoadListedProfiles(Profile* own, base::RepeatingClosure loaded) {
+  if (own->IsOffTheRecord() || own->IsGuestSession()) return;
+  ProfileManager* manager = g_browser_process->profile_manager();
+  if (!manager) return;
+  int started = 0;
+  for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
+    const base::FilePath path = entry->GetPath();
+    if (entry->IsOmitted() || entry->IsEphemeral() || manager->GetProfileByPath(path) || IsProfileBeingDeleted(path) ||
+        IsProfileDirectoryMarkedForDeletion(path)) {
+      continue;
+    }
+    if (++started > 16) break;
+    manager->LoadProfileByPath(path, /*incognito=*/false, base::BindOnce([](base::RepeatingClosure loaded, Profile* profile) {
+      if (profile) loaded.Run();
+    }, loaded));
+  }
 }
 
 // The site the memory files a page under: its registrable domain (mail and
@@ -366,6 +419,31 @@ void OpenInMainWindow(base::WeakPtr<BrowserWindowInterface> quick, std::optional
   main->GetWindow()->Activate();
 }
 
+// A Space of another Profile, chosen from the menu: a page can't move between Profiles (each has its own sign-ins and
+// storage), so the address opens there as a new tab at the top of the Space's Today, the way a routed link does, and the
+// Quick Window closes. Nothing is remembered for the site: the memory is the Profile's own.
+void OpenInOtherProfile(base::WeakPtr<BrowserWindowInterface> quick, base::FilePath path, std::string space) {
+  if (!quick || !IsQuickWindow(quick.get()) || quick->GetProfile()->IsOffTheRecord()) return;
+  ProfileManager* manager = g_browser_process->profile_manager();
+  Profile* other = manager ? manager->GetProfileByPath(path) : nullptr;
+  if (!other || other == quick->GetProfile() || other->IsOffTheRecord() || !HasWritableWorkspaceRegistry(other->GetPrefs()) ||
+      !HasSpaceID(other->GetPrefs()->GetDict(kWorkspaceRegistryPref), space)) {
+    return;
+  }
+  const GURL url = ShownPage(quick.get());
+  BrowserWindowInterface* main = RevealMainWindow(other);
+  if (!main || main->GetTabStripModel()->closing_all()) return;
+  if (url.is_valid() && !url.is_empty() && !url.SchemeIs("about")) {
+    OpenTabInSpace(main, url, space);
+  } else if (CanUseSpaces(main)) {
+    // The Start Page: nothing to carry over; the Profile's window shows the Space.
+    SwitchSpace(main, space);
+    main->GetWindow()->Show();
+    main->GetWindow()->Activate();
+  }
+  quick->GetWindow()->Close();
+}
+
 void OpenInMainWindowSoon(BrowserWindowInterface* quick, std::optional<std::string> space, SpacePick pick) {
   // Posted: the move closes the Quick Window, whose button or menu is still
   // on the stack.
@@ -373,10 +451,39 @@ void OpenInMainWindowSoon(BrowserWindowInterface* quick, std::optional<std::stri
       FROM_HERE, base::BindOnce(&OpenInMainWindow, quick->GetWeakPtr(), std::move(space), pick));
 }
 
-constexpr int kPickerWidth = 244;
-constexpr int kPickerHeaderHeight = 36;
+constexpr int kPickerWidth = 248;
 constexpr int kPickerRowHeight = 30;
-constexpr int kPickerMaxRows = 7;
+constexpr int kPickerMaxRows = 8;
+
+// Little Crescent's bar drawn in the toolbar's own colours, so the badge, the Open in Space button and the Space menu follow
+// the Space's theme as the toolbar does: its text, quieter, on washes of it.
+struct BarColors {
+  SkColor toolbar = SK_ColorTRANSPARENT;
+  SkColor text = SK_ColorTRANSPARENT;
+  SkColor ink = SK_ColorTRANSPARENT;    // the badge's text
+  SkColor dim = SK_ColorTRANSPARENT;    // shortcuts, breadcrumbs, marks
+  SkColor fill = SK_ColorTRANSPARENT;   // the Open in Space button
+  SkColor wash = SK_ColorTRANSPARENT;   // the badge, a shortcut's key cap, the current Space's row
+  SkColor hover = SK_ColorTRANSPARENT;
+  SkColor line = SK_ColorTRANSPARENT;
+  bool dark = true;
+  bool operator==(const BarColors&) const = default;
+};
+
+BarColors BarColorsFrom(const ui::ColorProvider& provider) {
+  BarColors colors;
+  colors.toolbar = provider.GetColor(kColorToolbar);
+  colors.text = provider.GetColor(kColorToolbarText);
+  const auto mix = [&](float amount) { return color_utils::AlphaBlend(colors.text, colors.toolbar, amount); };
+  colors.ink = mix(0.78f);
+  colors.dim = mix(0.58f);
+  colors.fill = mix(0.06f);
+  colors.wash = mix(0.10f);
+  colors.hover = mix(0.14f);
+  colors.line = mix(0.18f);
+  colors.dark = color_utils::IsDark(colors.toolbar);
+  return colors;
+}
 
 std::unique_ptr<views::Label> PickerLabel(std::u16string_view text, SkColor color) {
   auto label = std::make_unique<views::Label>(text);
@@ -416,7 +523,7 @@ class OpenSpaceButton : public views::Button {
     }
   }
 
-  void Update(const std::u16string& title, const std::u16string& shortcut, const ThemeTokens& colors) {
+  void Update(const std::u16string& title, const std::u16string& shortcut, const BarColors& colors) {
     if (title_->GetText() != title) {
       title_->SetText(title);
       constexpr std::u16string_view prefix = u"Open in ";
@@ -427,11 +534,11 @@ class OpenSpaceButton : public views::Button {
     }
     shortcut_->SetText(shortcut);
     shortcut_->SetVisible(!shortcut.empty());
-    title_->SetEnabledColor(colors.panel_text);
-    shortcut_->SetEnabledColor(colors.panel_dim);
     if (colors_ == colors) return;
     colors_ = colors;
-    shortcut_->SetBackground(views::CreateRoundedRectBackground(colors.panel_button, 4));
+    title_->SetEnabledColor(colors.text);
+    shortcut_->SetEnabledColor(colors.dim);
+    shortcut_->SetBackground(views::CreateRoundedRectBackground(colors.wash, 4));
     UpdateHover();
   }
 
@@ -445,49 +552,59 @@ class OpenSpaceButton : public views::Button {
 
   void UpdateHover() {
     SetBackground(GetState() == STATE_HOVERED || GetState() == STATE_PRESSED
-                      ? views::CreateRoundedRectBackground(colors_.panel_selected, 7)
+                      ? views::CreateRoundedRectBackground(colors_.hover, 7)
                       : nullptr);
   }
 
   raw_ptr<views::Label> title_;
   raw_ptr<views::Label> shortcut_;
-  ThemeTokens colors_;
+  BarColors colors_;
 };
 
 BEGIN_METADATA(OpenSpaceButton)
 END_METADATA
 
+// A row of the Space menu: the Space's icon, then, when the menu holds more than one Profile's Spaces, its Profile as a
+// breadcrumb ("Fun › Weekend"), then its name.
 class SpacePickerRow : public views::Button {
   METADATA_HEADER(SpacePickerRow, views::Button)
  public:
-  SpacePickerRow(PressedCallback callback, const SpaceChoice& choice, const ThemeTokens& colors,
-                 bool current, bool remembered)
-      : Button(std::move(callback)), colors_(colors), current_(current) {
+  SpacePickerRow(PressedCallback callback, base::RepeatingClosure hovered, const SpaceChoice& choice, const BarColors& bar,
+                 const ThemeTokens& accent, bool current, bool remembered, bool breadcrumb, bool other_profile)
+      : Button(std::move(callback)), hovered_(std::move(hovered)), bar_(bar), accent_(accent), current_(current) {
     SetPreferredSize(gfx::Size(1, kPickerRowHeight));
     SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
     SetRequestFocusOnPress(false);
     auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(0, 6), 8));
+        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(0, 5), 6));
     layout->set_cross_axis_alignment(views::LayoutAlignment::kCenter);
-    const PrismColor swatch = choice.color.value_or(colors.accent);
+    const PrismColor swatch = choice.color.value_or(accent.accent);
     auto* icon = AddChildView(PickerLabel(choice.icon.empty() ? u"●" : choice.icon, themecolor::InkOn(swatch)));
     icon->SetHorizontalAlignment(gfx::ALIGN_CENTER);
     icon->SetPreferredSize(gfx::Size(22, 22));
-    icon->SetBackground(views::CreateRoundedRectBackground(swatch, 5));
-    name_ = AddChildView(PickerLabel(choice.name, colors.panel_text));
+    icon->SetBackground(views::CreateRoundedRectBackground(swatch, 6));
+    icon->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, 0, 0, 2));
+    if (breadcrumb) {
+      profile_ = AddChildView(PickerLabel(choice.profile_name, bar.dim));
+      profile_->SetMaximumWidthSingleLine(84);
+      separator_ = AddChildView(PickerLabel(u"›", bar.dim));
+    }
+    name_ = AddChildView(PickerLabel(choice.name, bar.text));
     layout->SetFlexForView(name_, 1);
     if (remembered) {
-      auto* marker = AddChildView(PickerLabel(u"●", colors.panel_dim));
+      auto* marker = AddChildView(PickerLabel(u"●", bar.dim));
       marker->SetTooltipText(u"Remembered for this site");
     }
-    if (current) AddChildView(PickerLabel(u"✓", colors.panel_dim));
+    if (current) check_ = AddChildView(PickerLabel(u"✓", bar.dim));
     for (views::View* child : children()) {
       child->SetCanProcessEventsWithinSubtree(false);
       child->GetViewAccessibility().SetIsIgnored(true);
     }
     GetViewAccessibility().SetRole(ax::mojom::Role::kListBoxOption);
-    GetViewAccessibility().SetName(choice.name);
-    if (current || remembered) {
+    GetViewAccessibility().SetName(breadcrumb ? base::StrCat({choice.name, u", ", choice.profile_name}) : choice.name);
+    if (other_profile) {
+      GetViewAccessibility().SetDescription(base::StrCat({u"Opens the page in the Profile ", choice.profile_name}));
+    } else if (current || remembered) {
       GetViewAccessibility().SetDescription(
           current && remembered ? u"Current Space, remembered for this site"
                                 : current ? u"Current Space" : u"Remembered for this site");
@@ -504,100 +621,97 @@ class SpacePickerRow : public views::Button {
  private:
   void StateChanged(ButtonState old_state) override {
     Button::StateChanged(old_state);
+    // The pointer takes the selection, so one row is lit at a time.
+    if (GetState() == STATE_HOVERED && !selected_) hovered_.Run();
     UpdateStyle();
   }
 
   void UpdateStyle() {
-    const bool highlighted = selected_ || GetState() == STATE_HOVERED || GetState() == STATE_PRESSED;
-    name_->SetEnabledColor(highlighted ? colors_.panel_selected_text : colors_.panel_text);
+    const bool highlighted = selected_ || GetState() == STATE_PRESSED;
+    // Highlighted in the Space's accent, as the sidebar's selected tab is; the rest in the toolbar's colours.
+    const SkColor text = highlighted ? SkColor(accent_.panel_selected_text) : bar_.text;
+    const SkColor quiet = highlighted ? color_utils::AlphaBlend(text, SkColor(accent_.panel_selected), 0.7f) : bar_.dim;
+    name_->SetEnabledColor(text);
+    for (views::Label* label : {profile_.get(), separator_.get(), check_.get()}) {
+      if (label) label->SetEnabledColor(quiet);
+    }
     SetBackground(highlighted || current_
-                      ? views::CreateRoundedRectBackground(highlighted ? colors_.panel_selected : colors_.panel_button, 6)
+                      ? views::CreateRoundedRectBackground(highlighted ? SkColor(accent_.panel_selected) : bar_.wash, 6)
                       : nullptr);
   }
 
-  const ThemeTokens colors_;
+  const base::RepeatingClosure hovered_;
+  const BarColors bar_;
+  const ThemeTokens accent_;
   const bool current_;
-  raw_ptr<views::Label> name_;
+  raw_ptr<views::Label> profile_ = nullptr;
+  raw_ptr<views::Label> separator_ = nullptr;
+  raw_ptr<views::Label> name_ = nullptr;
+  raw_ptr<views::Label> check_ = nullptr;
   bool selected_ = false;
 };
 
 BEGIN_METADATA(SpacePickerRow)
 END_METADATA
 
-class SpacePicker : public views::View, public views::TextfieldController {
+// The Space menu: a short list, so no search. The keyboard moves through it (Up, Down, Return; Escape closes it).
+class SpacePicker : public views::View {
   METADATA_HEADER(SpacePicker, views::View)
  public:
-  using ChooseSpace = base::RepeatingCallback<void(const std::string&)>;
+  using ChooseSpace = base::RepeatingCallback<void(const std::string& space, const base::FilePath& profile)>;
 
-  SpacePicker(Profile* profile, std::vector<SpaceChoice> choices, const std::string& remembered,
+  SpacePicker(Profile* profile, std::vector<SpaceChoice> choices, const std::string& remembered, const BarColors& bar,
               ChooseSpace choose, base::RepeatingClosure forget, base::RepeatingClosure dismiss)
-      : choices_(std::move(choices)), remembered_(remembered),
-        choose_(std::move(choose)), dismiss_(std::move(dismiss)), colors_(CurrentThemeTokens(profile)) {
-    SetBackground(views::CreateRoundedRectBackground(colors_.panel, 10));
-    SetBorder(views::CreateRoundedRectBorder(1, 10, colors_.panel_line));
-    SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical,
-                                                        gfx::Insets::TLBR(0, 4, 4, 4)));
-    auto* header = AddChildView(std::make_unique<views::View>());
-    header->SetPreferredSize(gfx::Size(1, kPickerHeaderHeight));
-    auto* header_layout = header->SetLayoutManager(std::make_unique<views::BoxLayout>(
-        views::BoxLayout::Orientation::kHorizontal, gfx::Insets::VH(0, 4), 5));
-    header_layout->set_cross_axis_alignment(views::LayoutAlignment::kCenter);
-    auto* search_icon = header->AddChildView(std::make_unique<views::ImageView>());
-    search_icon->SetImage(ui::ImageModel::FromVectorIcon(vector_icons::kSearchIcon, colors_.panel_dim, 15));
-    search_icon->GetViewAccessibility().SetIsIgnored(true);
-    search_ = header->AddChildView(std::make_unique<views::Textfield>());
-    search_->SetPlaceholderText(u"Search Spaces…");
-    search_->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 1)));
-    search_->SetBackgroundColor(SK_ColorTRANSPARENT);
-    search_->set_controller(this);
-    search_->GetViewAccessibility().SetName(u"Search Spaces");
-    search_->GetViewAccessibility().SetHasPopup(ax::mojom::HasPopup::kListbox);
-    search_->GetViewAccessibility().SetIsExpanded();
-    views::FocusRing::Remove(search_);
-    header_layout->SetFlexForView(search_, 1);
-    auto* line = header->AddChildView(std::make_unique<views::View>());
-    line->SetPreferredSize(gfx::Size(1, 18));
-    line->SetBackground(views::CreateSolidBackground(colors_.panel_line));
-    auto* close = header->AddChildView(views::CreateVectorImageButtonWithNativeTheme(
-        dismiss_, vector_icons::kKeyboardArrowUpIcon, 16));
-    close->SetPreferredSize(gfx::Size(24, 26));
-    close->SetFocusBehavior(FocusBehavior::ALWAYS);
-    close->SetTooltipText(u"Close Space picker");
-    close->GetViewAccessibility().SetName(u"Close Space picker");
+      : choices_(std::move(choices)), choose_(std::move(choose)), dismiss_(std::move(dismiss)) {
+    const ThemeTokens accent = CurrentThemeTokens(profile);
+    SetFocusBehavior(FocusBehavior::ALWAYS);
+    SetBackground(views::CreateRoundedRectBackground(bar.toolbar, 10));
+    SetBorder(views::CreateRoundedRectBorder(1, 10, bar.line));
+    SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(4)));
+    GetViewAccessibility().SetRole(ax::mojom::Role::kListBox);
+    GetViewAccessibility().SetName(u"Spaces");
 
-    scroll_ = AddChildView(std::make_unique<views::ScrollView>());
-    UseSubtleScrollBars(scroll_, SkColor(colors_.panel_text));
-    scroll_->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
-    scroll_->SetVerticalScrollBarMode(views::ScrollView::ScrollBarMode::kHiddenButEnabled);
-    scroll_->SetBackgroundColor(std::nullopt);
-    scroll_->SetDrawOverflowIndicator(false);
-    scroll_->ClipHeightTo(0, kPickerRowHeight * kPickerMaxRows);
-    list_ = scroll_->SetContents(std::make_unique<views::View>());
-    list_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical));
-    list_->GetViewAccessibility().SetRole(ax::mojom::Role::kListBox);
-    list_->GetViewAccessibility().SetName(u"Spaces");
-    if (!remembered_.empty()) {
-      forget_ = AddChildView(std::make_unique<views::LabelButton>(std::move(forget), u"Forget for this site"));
-      forget_->SetEnabledTextColors(colors_.panel_dim);
-      forget_->SetFocusBehavior(FocusBehavior::ALWAYS);
-      forget_->SetPreferredSize(gfx::Size(1, 25));
+    auto* scroll = AddChildView(std::make_unique<views::ScrollView>());
+    UseSubtleScrollBars(scroll, bar.text);
+    scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
+    scroll->SetVerticalScrollBarMode(views::ScrollView::ScrollBarMode::kHiddenButEnabled);
+    scroll->SetBackgroundColor(std::nullopt);
+    scroll->SetDrawOverflowIndicator(false);
+    scroll->ClipHeightTo(0, kPickerRowHeight * kPickerMaxRows);
+    auto* list = scroll->SetContents(std::make_unique<views::View>());
+    list->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical));
+    const base::FilePath own = profile->GetPath();
+    // The Profile shows as a breadcrumb in every row once the menu holds another Profile's Spaces.
+    const bool breadcrumbs = std::ranges::any_of(choices_, [&](const SpaceChoice& c) { return c.profile != own; });
+    for (size_t i = 0; i < choices_.size(); ++i) {
+      const SpaceChoice& choice = choices_[i];
+      const bool own_space = choice.profile == own;
+      rows_.push_back(list->AddChildView(std::make_unique<SpacePickerRow>(
+          base::BindRepeating(choose_, choice.id, choice.profile),
+          base::BindRepeating(&SpacePicker::UpdateSelection, base::Unretained(this), i, false), choice, bar, accent, i == 0,
+          own_space && choice.id == remembered, breadcrumbs, !own_space)));
     }
-    Rebuild();
+    int height = std::min(static_cast<int>(rows_.size()), kPickerMaxRows) * kPickerRowHeight + 8;
+    if (!remembered.empty()) {
+      auto* forget_button = AddChildView(std::make_unique<views::LabelButton>(std::move(forget), u"Forget for this site"));
+      forget_button->SetEnabledTextColors(bar.dim);
+      forget_button->SetFocusBehavior(FocusBehavior::ALWAYS);
+      forget_button->SetPreferredSize(gfx::Size(1, 25));
+      height += 25;
+    }
+    SetPreferredSize(gfx::Size(kPickerWidth, height));
+    if (!rows_.empty()) UpdateSelection(0, false);
   }
 
-  views::Textfield* search() const { return search_; }
-
  private:
-  void ContentsChanged(views::Textfield*, const std::u16string&) override { Rebuild(); }
-
-  bool HandleKeyEvent(views::Textfield*, const ui::KeyEvent& event) override {
-    if (event.type() != ui::EventType::kKeyPressed) return false;
+  bool OnKeyPressed(const ui::KeyEvent& event) override {
     switch (event.key_code()) {
       case ui::VKEY_ESCAPE:
         dismiss_.Run();
         return true;
       case ui::VKEY_RETURN:
-        if (!rows_.empty()) choose_.Run(visible_ids_[selected_]);
+      case ui::VKEY_SPACE:
+        if (!rows_.empty()) choose_.Run(choices_[selected_].id, choices_[selected_].profile);
         return true;
       case ui::VKEY_DOWN:
       case ui::VKEY_UP:
@@ -615,49 +729,14 @@ class SpacePicker : public views::View, public views::TextfieldController {
     rows_[selected_]->Select(false);
     selected_ = index;
     rows_[selected_]->Select(true);
-    search_->GetViewAccessibility().SetActiveDescendant(*rows_[selected_]);
+    GetViewAccessibility().SetActiveDescendant(*rows_[selected_]);
     if (scroll) rows_[selected_]->ScrollViewToVisible();
   }
 
-  void Rebuild() {
-    search_->GetViewAccessibility().ClearActiveDescendant();
-    rows_.clear();
-    visible_ids_.clear();
-    list_->RemoveAllChildViews();
-    const std::u16string query = QuickWindowSpaceQuery(search_->GetText());
-    for (size_t i = 0; i < choices_.size(); ++i) {
-      const auto& choice = choices_[i];
-      if (!QuickWindowSpaceMatches(choice.name, query)) continue;
-      rows_.push_back(list_->AddChildView(std::make_unique<SpacePickerRow>(
-          base::BindRepeating(choose_, choice.id), choice, colors_, i == 0, choice.id == remembered_)));
-      visible_ids_.push_back(choice.id);
-    }
-    if (rows_.empty()) {
-      auto* empty = list_->AddChildView(PickerLabel(u"No matching Spaces", colors_.panel_dim));
-      empty->SetPreferredSize(gfx::Size(1, kPickerRowHeight));
-      empty->SetBorder(views::CreateEmptyBorder(gfx::Insets::VH(0, 8)));
-    } else {
-      selected_ = 0;
-      UpdateSelection(0, false);
-    }
-    scroll_->ScrollToOffset(gfx::PointF());
-    if (forget_) forget_->SetVisible(query.empty());
-    const int displayed = std::clamp(static_cast<int>(rows_.size()), 1, kPickerMaxRows);
-    SetPreferredSize(gfx::Size(kPickerWidth, kPickerHeaderHeight + displayed * kPickerRowHeight + 6 +
-                                             (forget_ && forget_->GetVisible() ? 25 : 0)));
-  }
-
   const std::vector<SpaceChoice> choices_;
-  const std::string remembered_;
   const ChooseSpace choose_;
   const base::RepeatingClosure dismiss_;
-  const ThemeTokens colors_;
-  raw_ptr<views::Textfield> search_;
-  raw_ptr<views::ScrollView> scroll_;
-  raw_ptr<views::View> list_;
-  raw_ptr<views::LabelButton> forget_ = nullptr;
-  std::vector<raw_ptr<SpacePickerRow>> rows_;
-  std::vector<std::string> visible_ids_;
+  std::vector<raw_ptr<SpacePickerRow>> rows_;  // one for each of `choices_`, in its order
   size_t selected_ = 0;
 };
 
@@ -687,10 +766,9 @@ class SpacePickerBubble : public views::BubbleDialogDelegate {
     gfx::Rect bounds = BubbleDialogDelegate::GetBubbleBounds();
     const gfx::Rect anchor = GetAnchorRect();
     if (anchor.IsEmpty()) return bounds;
+    // Just under the Open in Space button, lined up with its far edge (the chevron's).
     const int x = base::i18n::IsRTL() ? anchor.x() : anchor.right() - bounds.width();
-    // The search header takes the place of the split button while open. Its
-    // up arrow receives the next pointer press at the original chevron.
-    bounds.set_origin(gfx::Point(x, anchor.y()));
+    bounds.set_origin(gfx::Point(x, anchor.bottom() + 4));
     bounds.AdjustToFit(display::Screen::Get()->GetDisplayMatching(anchor).work_area());
     return bounds;
   }
@@ -731,11 +809,14 @@ class QuickWindowProfileBadge : public views::Label {
       SetTooltipText(name);
       GetViewAccessibility().SetName(base::StrCat({u"Profile: ", name}));
     }
-    const ThemeTokens tokens = CurrentThemeTokens(profile);
-    if (colors_ != tokens) {
-      colors_ = tokens;
-      SetEnabledColor(colors_.panel_dim);
-      SetBackground(views::CreateRoundedRectBackground(colors_.panel_button, 5));
+    // The toolbar's own colours (they follow the main window's Space, as the toolbar does): its text, quieter, on a light wash of it.
+    if (const ui::ColorProvider* provider = GetColorProvider()) {
+      const BarColors colors = BarColorsFrom(*provider);
+      if (colors != colors_) {
+        colors_ = colors;
+        SetEnabledColor(colors.ink);
+        SetBackground(views::CreateRoundedRectBackground(colors.wash, 5));
+      }
     }
   }
 
@@ -752,7 +833,7 @@ class QuickWindowProfileBadge : public views::Label {
   }
 
   const raw_ptr<BrowserWindowInterface> browser_;
-  ThemeTokens colors_;
+  BarColors colors_;
   PrefChangeRegistrar prefs_;
   base::WeakPtrFactory<QuickWindowProfileBadge> weak_factory_{this};
 };
@@ -875,6 +956,7 @@ class QuickWindowBar : public views::View,
       windows_.Observe(ProfileBrowserCollection::GetForProfile(profile));
       prefs_.Init(profile->GetPrefs());
       prefs_.Add(kWorkspaceRegistryPref, base::BindRepeating(&QuickWindowBar::Refresh, base::Unretained(this)));
+      LoadListedProfiles(profile, base::BindRepeating(&QuickWindowBar::ScheduleRefresh, weak_factory_.GetWeakPtr()));
     }
     BrowserWindowInterface* main = MainWindow(profile);
     TabStripModel* main_tabs = main ? main->GetTabStripModel() : nullptr;
@@ -884,17 +966,20 @@ class QuickWindowBar : public views::View,
       if (main_tabs_) main_tabs_->AddObserver(this);
     }
     const auto choices = SpaceChoices(profile, main);
-    const ThemeTokens colors = CurrentThemeTokens(profile);
-    if (colors != chrome_colors_) {
-      chrome_colors_ = colors;
-      group_->SetBackground(views::CreateRoundedRectBackground(colors.panel, 7));
-      group_->SetBorder(views::CreateRoundedRectBorder(1, 7, colors.panel_line));
-      divider_->SetBackground(views::CreateSolidBackground(colors.panel_line));
-      UpdateChevron();
+    // In the toolbar's colours, as the Profile badge is, so the button follows the Space's theme.
+    if (const ui::ColorProvider* provider = GetColorProvider()) {
+      const BarColors colors = BarColorsFrom(*provider);
+      if (colors != bar_colors_) {
+        bar_colors_ = colors;
+        group_->SetBackground(views::CreateRoundedRectBackground(colors.fill, 7));
+        group_->SetBorder(views::CreateRoundedRectBorder(1, 7, colors.line));
+        divider_->SetBackground(views::CreateSolidBackground(colors.line));
+        UpdateChevron();
+      }
     }
     open_->Update(QuickWindowOpenLabel(choices.empty() ? std::u16string() : choices.front().name),
-                  CurrentShortcutText(browser_, IDC_OPEN_FILE), colors);
-    spaces_->SetEnabled(!choices.empty());
+                  CurrentShortcutText(browser_, IDC_OPEN_FILE), bar_colors_);
+    spaces_->SetEnabled(!choices.empty() || !AllSpaceChoices(profile, main).empty());
   }
 
   // BrowserCollectionObserver and TabStripModelObserver:
@@ -940,35 +1025,43 @@ class QuickWindowBar : public views::View,
       return;
     }
     Profile* profile = browser_->GetProfile();
-    auto choices = SpaceChoices(profile, MainWindow(profile));
+    auto choices = AllSpaceChoices(profile, MainWindow(profile));
     if (choices.empty()) return;
     const std::string site = SiteOf(ShownPage(browser_));
+    std::set<std::string> own_ids;
+    for (const SpaceChoice& choice : choices) if (choice.profile == profile->GetPath()) own_ids.insert(choice.id);
     const std::string remembered = RememberedQuickWindowSpace(RememberOn(profile), SiteSpaces(profile),
-                                                              site, SpaceIds(choices));
+                                                              site, own_ids);
     picker_delegate_ = std::make_unique<SpacePickerBubble>(group_);
     auto* view = picker_delegate_->SetContentsView(std::make_unique<SpacePicker>(
-        profile, std::move(choices), remembered,
+        profile, std::move(choices), remembered, bar_colors_,
         base::BindRepeating(&QuickWindowBar::ChooseSpace, weak_factory_.GetWeakPtr()),
         base::BindRepeating(&QuickWindowBar::ForgetSpace, weak_factory_.GetWeakPtr(), site),
         base::BindRepeating(&QuickWindowBar::DismissPicker, weak_factory_.GetWeakPtr())));
-    picker_delegate_->SetInitiallyFocusedView(view->search());
+    picker_delegate_->SetInitiallyFocusedView(view);
     picker_widget_ = views::BubbleDialogDelegate::CreateBubble(
         picker_delegate_.get(), base::BindOnce(&QuickWindowBar::OnPickerClosed, weak_factory_.GetWeakPtr()));
     if (!picker_widget_) {
       picker_delegate_.reset();
       return;
     }
-    picker_widget_->SetColorModeOverride(chrome_colors_.dark ? ui::ColorProviderKey::ColorMode::kDark
-                                                            : ui::ColorProviderKey::ColorMode::kLight);
+    picker_widget_->SetColorModeOverride(bar_colors_.dark ? ui::ColorProviderKey::ColorMode::kDark
+                                                          : ui::ColorProviderKey::ColorMode::kLight);
     spaces_->GetViewAccessibility().SetIsExpanded();
     UpdateChevron();
     picker_widget_->Show();
-    view->search()->RequestFocus();
+    view->RequestFocus();
   }
 
-  void ChooseSpace(const std::string& id) {
+  void ChooseSpace(const std::string& id, const base::FilePath& profile) {
     DismissPicker();
-    OpenInMainWindowSoon(browser_, id, SpacePick::kChosen);
+    if (profile == browser_->GetProfile()->GetPath()) {
+      OpenInMainWindowSoon(browser_, id, SpacePick::kChosen);
+      return;
+    }
+    // Posted, as a move is: the window closes, and its menu is still on the stack.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+        FROM_HERE, base::BindOnce(&OpenInOtherProfile, browser_->GetWeakPtr(), profile, id));
   }
 
   void ForgetSpace(const std::string& site) {
@@ -985,7 +1078,7 @@ class QuickWindowBar : public views::View,
   void OnPickerClosed(views::Widget::ClosedReason reason) {
     if (reason == views::Widget::ClosedReason::kLostFocus)
       picker_deactivated_ = base::TimeTicks::Now();
-    // Widget close callbacks can run inside a button or Textfield event.
+    // Widget close callbacks can run inside a button or key event.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&QuickWindowBar::FinishPicker, weak_factory_.GetWeakPtr(),
                                  reason == views::Widget::ClosedReason::kEscKeyPressed));
@@ -1002,7 +1095,7 @@ class QuickWindowBar : public views::View,
   void UpdateChevron() {
     spaces_->SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(
         picker_widget_ ? vector_icons::kKeyboardArrowUpIcon : vector_icons::kKeyboardArrowDownIcon,
-        chrome_colors_.panel_text, 16));
+        bar_colors_.text, 16));
   }
 
   const raw_ptr<BrowserWindowInterface> browser_;
@@ -1011,7 +1104,7 @@ class QuickWindowBar : public views::View,
   raw_ptr<OpenSpaceButton> open_ = nullptr;
   raw_ptr<views::ImageButton> spaces_ = nullptr;
   raw_ptr<TabStripModel> main_tabs_ = nullptr;
-  ThemeTokens chrome_colors_;
+  BarColors bar_colors_;
   std::unique_ptr<SpacePickerBubble> picker_delegate_;
   std::unique_ptr<views::Widget> picker_widget_;
   base::TimeTicks picker_deactivated_;
@@ -1362,6 +1455,65 @@ void PaintQuickWindowAddress(gfx::Canvas* canvas, OmniboxViewViews* field, const
   text = gfx::ElideText(text, font, bounds.width(), gfx::ELIDE_HEAD);
   canvas->DrawStringRectWithFlags(text, font, field->GetTextColor(), bounds,
                                   gfx::Canvas::TEXT_ALIGN_CENTER | gfx::Canvas::NO_ELLIPSIS);
+}
+
+namespace {
+// The one press held for Little Crescent's address (there is one mouse).
+struct HeldAddressPress {
+  raw_ptr<views::View> field = nullptr;
+  std::optional<ui::MouseEvent> press;
+  bool replaying = false;  // the press TakeQuickWindowAddressPress gave back is being handled: not held again
+};
+HeldAddressPress& HeldPress() {
+  static base::NoDestructor<HeldAddressPress> held;
+  return *held;
+}
+}  // namespace
+
+bool HoldQuickWindowAddressPress(views::View* field, BrowserWindowInterface* browser, const ui::MouseEvent& event) {
+  HeldAddressPress& held = HeldPress();
+  if (held.replaying) {
+    held.replaying = false;
+    return false;
+  }
+#if BUILDFLAG(IS_MAC)
+  if (!field || field->HasFocus() || !field->GetWidget() || !IsQuickWindow(browser) || !event.IsOnlyLeftMouseButton() ||
+      event.GetClickCount() != 1) {
+    return false;
+  }
+  held.field = field;
+  held.press.emplace(event);
+  return true;
+#else
+  return false;
+#endif
+}
+
+bool QuickWindowAddressDragged(views::View* field, const ui::MouseEvent& event) {
+  HeldAddressPress& held = HeldPress();
+  if (held.field != field || !held.press) return false;
+#if BUILDFLAG(IS_MAC)
+  const gfx::Vector2d moved = event.root_location() - held.press->root_location();
+  if (views::View::ExceededDragThreshold(moved)) {
+    held = HeldAddressPress();
+    // Runs until the button is let go; the release is the window's, so the address is not edited.
+    if (views::Widget* widget = field->GetWidget()) DragWindowWithCurrentEvent(widget->GetNativeWindow(), moved);
+  }
+#endif
+  return true;
+}
+
+std::optional<ui::MouseEvent> TakeQuickWindowAddressPress(views::View* field) {
+  HeldAddressPress& held = HeldPress();
+  if (held.field != field || !held.press) return std::nullopt;
+  std::optional<ui::MouseEvent> press = std::move(held.press);
+  held = HeldAddressPress();
+  held.replaying = true;
+  return press;
+}
+
+void DropQuickWindowAddressPress(views::View* field) {
+  if (HeldPress().field == field) HeldPress() = HeldAddressPress();
 }
 
 bool QuickWindowReservesCommand(BrowserWindowInterface* browser, int command_id) {

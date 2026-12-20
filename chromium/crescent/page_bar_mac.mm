@@ -70,6 +70,18 @@ gfx::Insets QuickWindowTitlebarInsets(gfx::NativeWindow window) {
   return gfx::Insets::TLBR(0, leading ? reserved : 0, 0, leading ? 0 : reserved);
 }
 
+void DragWindowWithCurrentEvent(gfx::NativeWindow window, const gfx::Vector2d& moved) {
+  NSWindow* native = window.GetNativeNSWindow();
+  NSEvent* event = NSApp.currentEvent;
+  if (!native || !event || (event.type != NSEventTypeLeftMouseDown && event.type != NSEventTypeLeftMouseDragged)) return;
+  // The window catches up with the mouse first (screen points rise upwards), so the spot that was pressed stays under it.
+  if (!moved.IsZero()) {
+    NSPoint origin = native.frame.origin;
+    [native setFrameOrigin:NSMakePoint(origin.x + moved.x(), origin.y - moved.y())];
+  }
+  [native performWindowDragWithEvent:event];
+}
+
 void ShowSharePicker(gfx::NativeWindow window, const gfx::Rect& anchor, const std::string& url) {
   NSWindow* native = window.GetNativeNSWindow();
   NSURL* link = [NSURL URLWithString:base::SysUTF8ToNSString(url)];

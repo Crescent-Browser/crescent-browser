@@ -285,6 +285,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     bool create = false, place = false, meta = false, content = false;
     bool record_only = false;  // with `meta`: a Profile group that changes in the record alone (nothing the browser holds differs)
     bool name_synced = false;  // with `meta`: a Profile's name is the browser's from now on (ApplyOptions::adopt_profile_names)
+    bool keep_name = false;    // alone: the same, for a Profile the browser renamed since it was linked; its name stands and nothing is taken
     std::string name, icon, url, title;
     bool url_changed = false, title_changed = false;
     int64_t snooze = 0;
@@ -359,6 +360,15 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       // browser's whatever it has, and the record says so; nothing the browser has under that name was a rename.
       const bool adopting = options.adopt_profile_names && !rec->name_synced;
       if (adopting) {
+        // Unless the browser renamed it since the link (an import into the Profile before the first round, or the person): that is this Mac's own rename, and is sent.
+        // (MatchProfileText leaves such a Profile its own name, and gives any other the Hub's. Read from the snapshot: the publisher's reading of a joined Mac's Profile is the record's.)
+        const auto node = std::find_if(now.nodes.begin(), now.nodes.end(), [&id](const PublishNode& n) { return n.id == id && n.type == "profile"; });
+        const std::string own = node != now.nodes.end() ? node->name : std::string();
+        if (!rec->linked_name.empty() && !own.empty() && !Blank(own) && own != rec->linked_name && own != name) {
+          taken[id].keep_name = true;
+          skip(id, "BROWSER_CHANGED");
+          continue;
+        }
         if (name.empty() || Blank(name)) skip(id, "NO_NAME");
         else if (HasControls(name)) skip(id, "BAD_TEXT");
         else {
@@ -811,6 +821,12 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       change.drop_snooze = before && h.type == "pin" && IsFav(before->parent) && !IsFav(parent);
       plan.record.push_back(std::move(change));
     }
+    if (k.keep_name) {
+      ApplyRecordChange change;
+      change.id = id;
+      change.name_synced = true;
+      plan.record.push_back(std::move(change));
+    }
     if (k.meta) {
       ApplyRecordChange change;
       change.id = id;
@@ -930,8 +946,8 @@ Published RecordAfterApply(const ApplyPlan& plan, const Published& before, const
         entry->second.meta = *change.meta;
         entry->second.seen_meta.clear();
         entry->second.adopt |= 1;
-        if (change.name_synced) entry->second.name_synced = true;
       }
+      if (change.name_synced && entry->second.type == "profile") entry->second.name_synced = true;
       if (change.content) {
         entry->second.content = *change.content;
         entry->second.seen_content.clear();

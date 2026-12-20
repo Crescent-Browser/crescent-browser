@@ -150,6 +150,10 @@ struct Published {
     // by an apply round that first made the browser's name the Hub's (ApplyOptions::adopt_profile_names), never by linking: until then the Profile's text is the Hub's and none of it is
     // sent (LinkBaseline, MatchProfileText), so that a name an older build left different from the Hub's is not sent over it.
     bool name_synced = false;
+    // A joined Mac's Profile (type "profile" only): the browser's own name for it when it was linked, so that the first apply round can tell a rename made here since the link (an import
+    // into the Profile, the person) from a name this Mac only had before it joined. Such a rename stands and is sent (apply.h: ApplyOptions::adopt_profile_names); any other name is
+    // replaced by the Hub's. Empty in a record an earlier build linked: its Profile takes the Hub's name.
+    std::string linked_name;
     // PurgeNow's notes on such a Profile. Once it is seen in the Hub's Trash: since when it counts (ms), and the Hub's last journal number then (what every phone has to have read
     // past); when it last looked (time counts at most kMaxLookGapMs between two looks); since when every condition has held; and, once purged, the journal's number then (the journal
     // is compacted up to there before the Profile is done).
@@ -369,7 +373,10 @@ struct LinkResult {
   bool changed = false;
   size_t seeded = 0;   // entries made
 };
-LinkResult LinkBaseline(const std::string& record_text, const std::string& profile, const PublishSnapshot& snapshot, const std::map<std::string, HubNode>& hub);
+// `own_name`: what the browser called the Profile before MatchProfileText gave the snapshot the Hub's text; kept in the Profile's entry (Published::Entry::linked_name). Without it the
+// entry has none, and the first apply round takes the Hub's name whatever the browser's is.
+LinkResult LinkBaseline(const std::string& record_text, const std::string& profile, const PublishSnapshot& snapshot, const std::map<std::string, HubNode>& hub,
+                        const std::string* own_name = nullptr);
 // What a joined Mac keeps of a Profile's text. Sets the emoji and theme of each node of `snapshot` that is a Profile of `linked` to what the Hub has for it (the joined Mac never writes
 // them). The name too, unless `record` says the Profile's name is this Mac's own to send (its entry is `name_synced`): that node keeps the browser's name. (With no `record` every Profile
 // takes the Hub's name: what linking does.) For a `name_synced` Profile the emoji and theme are the record's, not the Hub's current, so that no later send carries them.
