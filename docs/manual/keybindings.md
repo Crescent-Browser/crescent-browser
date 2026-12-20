@@ -116,6 +116,41 @@ These cannot be bound or turned off, because the system acts on them before Cres
 
 Your system's own settings, or another program, may take other keys; Crescent cannot know those. On Windows, Ctrl+Alt is AltGr on many keyboard layouts: such a line works, with a warning.
 
+### More ways to trigger
+
+A line can also name a sequence of keys, a modifier held alone, a side button of the mouse or a three-finger swipe. The value is what any line takes: a command, one of your own, `""`, or a table with `priority`.
+
+**This version reads and checks these lines, but does not act on them yet.** Nothing changes: the first key of a sequence still does what it did, and so do the mouse buttons and swipes.
+
+```toml
+# keybindings.toml
+[macos]
+"Mod+G A" = "space.previous"               # Mod+G, then A
+"Mod+G S" = "space.next"                   # Mod+G, then S
+"hold:Alt" = "sidebar.toggle"              # hold Alt alone
+"gesture:swipe3_left" = "space.previous"   # a three-finger swipe
+
+[all]
+"mouse:4" = "tab.cycle_previous"           # the mouse's back button
+```
+
+| Trigger | Written | Rules |
+| --- | --- | --- |
+| Sequence | two or three keys with one space between them | The first key is written like any other (it needs `Mod`, `Ctrl` or `Alt`, unless it is a function key). Later keys may be plain. No key in it may be Escape or one the system keeps. Two words that read as one key's name, such as `F 1` or `Right Shift`, are a mistake in one key and never a sequence. At most 100 sequences. macOS only. |
+| Hold | `hold:Alt`, `hold:Ctrl`, `hold:Shift`, `hold:Cmd`, `hold:Fn` | One modifier alone. macOS only. |
+| Mouse | `mouse:4`, `mouse:5` | The back and forward side buttons. |
+| Swipe | `gesture:swipe3_left`, `gesture:swipe3_right`, `gesture:swipe3_up`, `gesture:swipe3_down` | Three fingers. macOS only. |
+
+On Linux and Windows a line that cannot work there is skipped, with the reason. Write those lines under `[macos]` if the file is shared.
+
+**Clashes.** A skipped line is a warning with its line number:
+
+- The same trigger twice in one section: the first counts.
+- One sequence that is the start of another (`Mod+G A` and `Mod+G A B`): the longer one. To switch off a sequence of `[all]` on one computer, write it with `""` in that computer's section.
+- `hold:` with anything but one modifier: `hold works with one modifier key for now`.
+
+**Notes.** `crescent config check` gives each of these lines that it read a note under `keybindings.toml`: `not used yet; this version reads it but does not act on it, so nothing changes`. Notes are not counted as warnings and do not show in **Settings > Advanced**.
+
 ### Mistakes
 
 A wrong line (an unknown command, a key that cannot exist on this computer, a key the system keeps, the same key twice) is skipped on its own and every other line applies. For a key written twice in one section, the first valid line counts, and the other is listed. The problems are listed with their line numbers in `config-status.json`, and the first one in **Settings > Advanced**.
@@ -130,6 +165,7 @@ Each row shows the command's keys and where each comes from: **Default** (Cresce
 
 - **Record a key** and it replaces the command's keys: one line for the new key, and a `""` line for each default or preset key it replaces. Other keys you had written for that command are removed. Who gets the key first is written on the same line, as `{ command = "…", priority = "…" }`, when you choose it.
 - **A key that is in use** is refused, whether a default, the preset or your file gives it, however your file spells it (`Mod+J`, `Cmd+J`). A default key your file turned off is free.
+- **Lines of a sequence or another [trigger](#more-ways-to-trigger)** are never written or removed by Settings, and do not change what it does.
 - **Reset This Shortcut** gives the command its default and preset keys on this computer. It removes the lines of your own section that bind the command, and the `""` lines for its default and preset keys. It **never changes `[all]`**: where a line there would still change the command, it adds a line to your section that says otherwise (`""` for a key that `[all]` adds to the command), so other computers sharing the file keep theirs. If a line of yours gave one of its default keys to another command, that line stays and Settings says so.
 - **Reset All Shortcuts** does that for every command. Lines for your own commands (`user.`) and `preset` stay.
 

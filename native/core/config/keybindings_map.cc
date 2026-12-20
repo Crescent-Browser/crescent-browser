@@ -2,6 +2,7 @@
 #include "native/core/config/keybindings_map.h"
 
 #include <algorithm>
+#include <array>
 #include <map>
 #include <set>
 #include <utility>
@@ -176,201 +177,26 @@ std::string_view DefaultKeys(const CommandInfo& command, Os os) {
   return {};
 }
 
-// Where each part of the file is written, for the warnings.
-class Lines {
- public:
-  Lines(std::string_view text, const internal::Layout& layout) {
-    for (size_t i = 0; i < text.size(); ++i) {
-      if (text[i] == '\n') ends_.push_back(i);
-    }
-    // Headers first: [all."Mod+K"] is where that binding is written.
-    for (const internal::HeaderInfo& header : layout.headers) Note(header.path, header.begin);
-    for (const internal::KeyValInfo& keyval : layout.keyvals) {
-      Path path = keyval.header < 0 ? Path() : layout.headers[static_cast<size_t>(keyval.header)].path;
-      // Only the first two parts matter, so a long header over many keys costs no more.
-      if (path.size() > 2) path.resize(2);
-      for (size_t i = 0; i < keyval.key.size() && path.size() < 2; ++i) path.push_back(keyval.key[i]);
-      Note(path, keyval.line_begin);
-    }
-  }
+// ---- Triggers ----
 
-  // The line of `section`.`key`, or of a top-level `key` when `section` is empty.
-  size_t Of(const std::string& section, const std::string& key) const {
-    if (section.empty()) {
-      const auto found = top_.find(key);
-      return found == top_.end() ? 1 : found->second;
-    }
-    if (const auto found = pairs_.find({section, key}); found != pairs_.end()) return found->second;
-    return Of(std::string(), section);  // written inline: all = { ... }
-  }
+constexpr std::string_view kHoldModifiers[] = {"Alt", "Ctrl", "Shift", "Cmd", "Fn"};
+constexpr std::string_view kMouseButtons[] = {"4", "5"};
+constexpr std::string_view kGestures[] = {"swipe3_left", "swipe3_right", "swipe3_up", "swipe3_down"};
 
- private:
-  void Note(const Path& path, size_t offset) {
-    const size_t line = static_cast<size_t>(std::lower_bound(ends_.begin(), ends_.end(), offset) - ends_.begin()) + 1;
-    if (path.empty()) return;
-    top_.emplace(path[0], line);
-    if (path.size() > 1) pairs_.emplace(std::make_pair(path[0], path[1]), line);
-  }
+// Other names for a modifier, with the one to hold.
+constexpr KeyHint kHoldHints[] = {{"option", "Alt"}, {"opt", "Alt"},     {"control", "Ctrl"}, {"command", "Cmd"},
+                                  {"meta", "Cmd"},   {"super", "Cmd"},   {"win", "Cmd"},      {"mod", "Cmd"}};
 
-  std::vector<size_t> ends_;
-  std::map<std::string, size_t> top_;
-  std::map<std::pair<std::string, std::string>, size_t> pairs_;
-};
+// The switch (KeyTriggerActs), in the order of KeyTriggerKind: chord, sequence, hold, mouse button, gesture. A version that runs a kind turns it on here.
+std::array<bool, 5> g_trigger_acts = {true, false, false, false, false};
 
-struct Warnings {
-  // Kept in the order of the lines they name, so that a long list is cut at the file's end.
-  std::vector<std::pair<size_t, std::string>> found;
-  void Add(size_t line, std::string message) { found.emplace_back(line, "line " + std::to_string(line) + ": " + std::move(message)); }
-  void Finish(KeybindingsResolved& out) {
-    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-    for (auto& [line, message] : found) {
-      if (out.warnings.size() < kMaxKeybindingsWarnings) {
-        out.warnings.push_back(std::move(message));
-      } else {
-        ++out.more_warnings;
-      }
-    }
-  }
-};
-
-std::string GroupList() {
-  std::string out;
-  for (std::string_view group : kCommandGroups) {
-    if (!out.empty()) out += ", ";
-    out += group;
-  }
-  return out;
+// What a chord the system keeps is told.
+std::string Kept(std::string_view written, std::string_view use, Os os) {
+  return Quoted(written) + " " + std::string(use) + " on " + OsName(os) + ", so Crescent can't use it";
 }
 
-// One section's good lines, in the order they are written. `accepted` gets each of them as written; a line that repeats a key is not one.
-std::vector<KeyBinding> ReadSection(const Value& table, const std::string& section, Os os, std::span<const std::string> entry_ids,
-                                    std::span<const std::string> inert_entry_ids, const Lines& lines, Warnings& warnings, std::set<std::string>* accepted = nullptr) {
-  std::vector<KeyBinding> bindings;
-  std::map<KeyChord, std::pair<std::string, size_t>> seen;  // chord -> how and where the line in use is written
-  std::map<KeyChord, size_t> tried;                         // chord -> the first line that names it, good or not
-  // In the order of the lines (a [section."chord"] table may be written after later plain lines).
-  std::vector<std::pair<size_t, size_t>> order;
-  for (size_t i = 0; i < table.size(); ++i) order.emplace_back(lines.Of(section, table.key(i)), i);
-  std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-  if (order.size() > kMaxKeybindingLines) {
-    warnings.Add(order[kMaxKeybindingLines].first,
-                 "[" + section + "] has more than " + std::to_string(kMaxKeybindingLines) + " keys; the rest are ignored");
-    order.resize(kMaxKeybindingLines);
-  }
-  for (const auto& [line, index] : order) {
-    const std::string& written = table.key(index);
-    const Value& value = table.item(index);
-    if (written == "preset" || written == "omit_defaults") {
-      warnings.Add(line, written + " belongs at the top of the file, above the first [section]");
-      continue;
-    }
-    ParsedChord parsed = ParseKeyChord(written, os);
-    if (!parsed.chord) {
-      warnings.Add(line, parsed.problem);
-      continue;
-    }
-    if (const auto use = ReservedKeyUse(*parsed.chord, os)) {
-      warnings.Add(line, Quoted(written) + " " + std::string(*use) + " on " + OsName(os) + ", so Crescent can't use it");
-      continue;
-    }
-    const size_t first_line = tried.emplace(*parsed.chord, line).first->second;
-
-    std::string id;
-    std::optional<CommandPriority> priority;
-    if (value.IsString()) {
-      id = value.string_value();
-    } else if (value.IsTable()) {
-      bool good = true;
-      for (size_t k = 0; k < value.size() && good; ++k) {
-        const std::string& key = value.key(k);
-        const Value& part = value.item(k);
-        if (key == "command" && part.IsString()) {
-          id = part.string_value();
-        } else if (key == "priority" && part.IsString()) {
-          for (CommandPriority candidate : {CommandPriority::kBrowser, CommandPriority::kBoth, CommandPriority::kWebsite}) {
-            if (CommandPriorityName(candidate) == part.string_value()) priority = candidate;
-          }
-          if (!priority) {
-            warnings.Add(line, "priority can't be " + Quoted(part.string_value()) + "; use browser, both or website");
-            good = false;
-          }
-        } else if (key == "command" || key == "priority") {
-          warnings.Add(line, key + " has to be text in quotes");
-          good = false;
-        } else {
-          warnings.Add(line, "unknown key " + Quoted(key) + "; use command and priority");
-          good = false;
-        }
-      }
-      if (good && !value.Find("command")) {
-        warnings.Add(line, Quoted(written) + " needs a command");
-        good = false;
-      }
-      if (!good) continue;
-    } else {
-      warnings.Add(line, Quoted(written) + " takes a command's name in quotes, \"\" to turn the key off, or { command = ..., priority = ... }");
-      continue;
-    }
-
-    KeyBinding binding;
-    binding.chord = std::move(*parsed.chord);
-    binding.line = line;
-    binding.written = written;
-    CommandPriority usual = CommandPriority::kBrowser;
-    if (!id.empty()) {
-      if (const CommandInfo* command = FindCommand(id)) {
-        binding.target = command->is_action ? KeyTarget::kAction : KeyTarget::kCommand;
-        usual = command->priority;
-      } else if (std::ranges::find(entry_ids, id) != entry_ids.end()) {
-        binding.target = KeyTarget::kEntry;
-      } else if (std::ranges::find(inert_entry_ids, id) != inert_entry_ids.end()) {
-        // The entry is there, and no key runs it (a provider). The line is read, says so, and binds nothing.
-        warnings.Add(line, Quoted(id) + " is a provider, which runs only after its alias in the command bar, so this line is not used");
-        continue;
-      } else if (id.starts_with("user.") || id.starts_with("crescent.")) {
-        warnings.Add(line, "commands.jsonc has no entry " + Quoted(id));
-        continue;
-      } else {
-        warnings.Add(line, "unknown command " + Quoted(id) + " (keybindings.reference.toml lists them)");
-        continue;
-      }
-    }
-    binding.id = std::move(id);
-    binding.priority = priority.value_or(usual);
-    const auto [first, added] = seen.emplace(binding.chord, std::make_pair(written, line));
-    if (!added) {
-      warnings.Add(line, Quoted(written) + " is the same key as " + Quoted(first->second.first) + " on line " + std::to_string(first->second.second));
-      continue;
-    }
-    if (accepted) accepted->insert(written);
-    if (first_line != line) {
-      warnings.Add(line, Quoted(written) + " is also written on line " + std::to_string(first_line) + ", which is skipped; this line is used");
-    }
-    // Windows reads Ctrl+Alt as AltGr, which types characters on many layouts. Bound all the same: only the person knows their layout.
-    if (os == Os::kWindows && binding.target != KeyTarget::kNone && (binding.chord.modifiers & kKeyCtrl) && (binding.chord.modifiers & kKeyAlt) &&
-        IsPrintableKey(binding.chord.key)) {
-      warnings.Add(line, Quoted(written) + " uses Ctrl+Alt, which is AltGr on many Windows keyboard layouts and may stop a character from being typed");
-    }
-    bindings.push_back(std::move(binding));
-  }
-  return bindings;
-}
-
-}  // namespace
-
-std::span<const std::string> KeyNames() {
-  static const std::vector<std::string>* const names = [] {
-    auto* list = new std::vector<std::string>();
-    for (char c = 'A'; c <= 'Z'; ++c) list->emplace_back(1, c);
-    for (char c = '0'; c <= '9'; ++c) list->emplace_back(1, c);
-    for (int n = 1; n <= 24; ++n) list->push_back("F" + std::to_string(n));
-    for (std::string_view name : kNamedKeys) list->emplace_back(name);
-    return list;
-  }();
-  return *names;
-}
-
-ParsedChord ParseKeyChord(std::string_view text, Os os) {
+// A chord as written, for one system. `plain_ok`: a key people type with may stand alone (a later stroke of a sequence).
+ParsedChord ReadChord(std::string_view text, Os os, bool plain_ok) {
   ParsedChord result;
   const std::string shown = Quoted(text);
   auto refuse = [&](std::string why) {
@@ -455,11 +281,503 @@ ParsedChord ParseKeyChord(std::string_view text, Os os) {
     return refuse("cannot exist on macOS: Fn changes that key into another one (Fn+Left is Home, for example)");
   }
   const bool held = (modifiers & (kKeyCtrl | kKeyAlt | kKeyMeta | kKeyFn)) != 0;
-  if (!held && IsTextKey(key) && !(key == "Escape" && (modifiers & kKeyShift))) {
+  if (!plain_ok && !held && IsTextKey(key) && !(key == "Escape" && (modifiers & kKeyShift))) {
     return refuse("would take a key that pages use for typing or moving; add Mod, Ctrl or Alt");
   }
   result.chord = KeyChord{modifiers, std::move(key)};
   return result;
+}
+
+// Two words that together name one key or modifier: a side and a modifier, the names of more than one word the reader or people use, and the same ones turned
+// round. All lowercase. "f" with a function key's number, and "num" with a number, are told by OneKeyName.
+constexpr std::string_view kSides[] = {"left", "right"};
+constexpr std::string_view kSidedModifiers[] = {"mod", "cmd", "command", "meta", "win", "super", "ctrl", "control", "alt", "option", "opt", "shift", "fn"};
+constexpr std::string_view kTwoWordNames[] = {
+    "left arrow",    "right arrow",   "up arrow",     "down arrow",   "arrow left", "arrow right", "arrow up",     "arrow down",    "page up",
+    "page down",     "pg up",         "pg dn",        "pg down",      "left bracket", "right bracket", "bracket left", "bracket right", "back space",
+    "back slash",    "back quote",    "semi colon",   "num lock",     "num pad"};
+
+bool OneKeyName(const std::string& first, const std::string& second) {
+  if (std::ranges::find(kTwoWordNames, first + " " + second) != std::end(kTwoWordNames)) return true;
+  auto sided = [](const std::string& side, const std::string& modifier) {
+    return std::ranges::find(kSides, side) != std::end(kSides) && std::ranges::find(kSidedModifiers, modifier) != std::end(kSidedModifiers);
+  };
+  if (sided(first, second) || sided(second, first)) return true;
+  // "F 1" is a function key's name only where the joined name is one: F0 and F25 are not, so "Mod+F 0" stays a sequence.
+  if (first == "f" && std::ranges::any_of(KeyNames(), [&](const std::string& name) { return Lower(name) == "f" + second; })) return true;
+  const bool number = !second.empty() && std::ranges::all_of(second, [](char c) { return c >= '0' && c <= '9'; });
+  return number && (first == "num" || first == "numpad");
+}
+
+// The two words of a spaced line that together name one key ("Right Shift", "F 1"), as written; empty when no two do. Such a line is one chord with a mistake in
+// it and never a sequence: the word that ends one part and the word that starts the next are looked at, whatever modifiers stand before and after them.
+std::string KeyNameInTwoWords(std::string_view text) {
+  std::string_view before;
+  for (std::string_view rest = text;;) {
+    const size_t space = rest.find(' ');
+    const std::string_view part = rest.substr(0, space);
+    if (!part.empty()) {
+      const std::string_view last = before.substr(before.rfind('+') + 1);
+      const std::string_view first = part.substr(0, part.find('+'));
+      if (!before.empty() && OneKeyName(Lower(last), Lower(first))) return std::string(last) + " " + std::string(first);
+      before = part;
+    }
+    if (space == std::string_view::npos) return {};
+    rest.remove_prefix(space + 1);
+  }
+}
+
+// The strokes of a sequence, or none when the text is not written as one. It is written as one only when a key comes first and each part after it is a key, or
+// an attempt at one with a "+" ("Cmd+Nope"), and no two words of it read as one key's name. Anything else with spaces in it is one chord with a mistake, and is
+// told what it always was ("Mod + K", "Mod+Page Up", "Mod+F 1").
+std::vector<std::string_view> SequenceStrokes(std::string_view text, Os os) {
+  std::vector<std::string_view> strokes;
+  // Three strokes of the longest chord are far below this.
+  if (text.size() > 250 || text.find(' ') == std::string_view::npos || !KeyNameInTwoWords(text).empty()) return {};
+  for (std::string_view rest = text;;) {
+    const size_t space = rest.find(' ');
+    const std::string_view stroke = rest.substr(0, space);
+    if (stroke.empty() || stroke.front() == '+' || stroke.back() == '+') return {};
+    const bool attempt = !strokes.empty() && stroke.find('+') != std::string_view::npos;
+    if (!attempt && !ReadChord(stroke, os, /*plain_ok=*/true).chord) return {};
+    strokes.push_back(stroke);
+    if (space == std::string_view::npos) break;
+    rest.remove_prefix(space + 1);
+  }
+  return strokes;
+}
+
+ParsedTrigger ReadSequence(std::string_view text, const std::vector<std::string_view>& strokes, Os os) {
+  ParsedTrigger result;
+  auto refuse = [&](std::string why) {
+    result.problem = Quoted(text) + " " + std::move(why);
+    return result;
+  };
+  if (strokes.size() > kMaxSequenceStrokes) return refuse("has " + std::to_string(strokes.size()) + " keys; a sequence is two or three");
+  KeyTrigger trigger;
+  trigger.kind = KeyTriggerKind::kSequence;
+  for (size_t i = 0; i < strokes.size(); ++i) {
+    ParsedChord parsed = ReadChord(strokes[i], os, /*plain_ok=*/true);
+    if (parsed.chord && parsed.chord->key == "Escape") return refuse("is not a sequence: Escape ends a wait, so no stroke can be Escape");
+    // The first stroke is a chord like any other.
+    if (parsed.chord && i == 0) parsed = ParseKeyChord(strokes[i], os);
+    if (!parsed.chord) return refuse("is not a sequence: " + parsed.problem);
+    if (const auto use = ReservedKeyUse(*parsed.chord, os)) return refuse("is not a sequence: " + Kept(strokes[i], *use, os));
+    trigger.strokes.push_back(std::move(*parsed.chord));
+  }
+  if (os != Os::kMac) return refuse(std::string("cannot be used on ") + OsName(os) + ": sequences work on macOS only for now");
+  result.trigger = std::move(trigger);
+  return result;
+}
+
+KeyTrigger DeviceTrigger(KeyTriggerKind kind, std::string_view device) {
+  KeyTrigger trigger;
+  trigger.kind = kind;
+  trigger.device = std::string(device);
+  return trigger;
+}
+
+ParsedTrigger ReadHold(std::string_view text, std::string_view name, Os os) {
+  ParsedTrigger result;
+  const std::string typed = Lower(name);
+  for (std::string_view modifier : kHoldModifiers) {
+    if (Lower(modifier) != typed) continue;
+    if (os != Os::kMac) {
+      result.problem = Quoted(text) + " cannot be used on " + OsName(os) + ": holding a key works on macOS only";
+    } else {
+      result.trigger = DeviceTrigger(KeyTriggerKind::kHold, modifier);
+    }
+    return result;
+  }
+  for (const KeyHint& hint : kHoldHints) {
+    if (hint.typed == typed) {
+      result.problem = Quoted(text) + " is not a key: write hold:" + std::string(hint.name);
+      return result;
+    }
+  }
+  result.problem = "hold works with one modifier key for now";
+  return result;
+}
+
+ParsedTrigger ReadMouse(std::string_view text, std::string_view name) {
+  ParsedTrigger result;
+  for (std::string_view button : kMouseButtons) {
+    if (button != name) continue;
+    result.trigger = DeviceTrigger(KeyTriggerKind::kMouse, button);
+    return result;
+  }
+  result.problem = Quoted(text) + " is not a button Crescent can use: only mouse:4 (back) and mouse:5 (forward)";
+  return result;
+}
+
+ParsedTrigger ReadGesture(std::string_view text, std::string_view name, Os os) {
+  ParsedTrigger result;
+  const std::string typed = Lower(name);
+  for (std::string_view gesture : kGestures) {
+    if (gesture != typed) continue;
+    if (os != Os::kMac) {
+      result.problem = Quoted(text) + " cannot be used on " + OsName(os) + ": three-finger swipes work on macOS only";
+    } else {
+      result.trigger = DeviceTrigger(KeyTriggerKind::kGesture, gesture);
+    }
+    return result;
+  }
+  result.problem = Quoted(text) + " is not a gesture Crescent knows: use gesture:swipe3_left, swipe3_right, swipe3_up or swipe3_down";
+  return result;
+}
+
+// The command that ships with a chord, or none (the registry gives a key to one command on each system).
+const CommandInfo* ShippedHolder(const KeyChord& chord, Os os) {
+  for (const CommandInfo& command : Commands()) {
+    const std::vector<KeyChord> chords = DefaultKeyChords(command, os);
+    if (std::ranges::find(chords, chord) != chords.end()) return &command;
+  }
+  return nullptr;
+}
+
+KeyTrigger ChordTrigger(const KeyChord& chord) {
+  KeyTrigger trigger;
+  trigger.strokes = {chord};
+  return trigger;
+}
+
+// What a mouse button or a swipe did before a line took it, or empty. A swipe up or down does nothing in the browser.
+std::string_view Replaced(const KeyTrigger& trigger) {
+  if (trigger.kind == KeyTriggerKind::kMouse) return trigger.device == "4" ? "replaces Back on that button" : "replaces Forward on that button";
+  if (trigger.kind != KeyTriggerKind::kGesture) return {};
+  if (trigger.device == "swipe3_left") return "replaces Back on that swipe";
+  if (trigger.device == "swipe3_right") return "replaces Forward on that swipe";
+  return {};
+}
+
+// What a later line says of a trigger replaces an earlier one's, and counts as written where the later one is.
+void Apply(std::map<KeyTrigger, KeyBinding>& file, std::vector<KeyTrigger>& written, std::vector<KeyBinding> bindings) {
+  for (KeyBinding& binding : bindings) {
+    std::erase(written, binding.trigger);
+    written.push_back(binding.trigger);
+    file.insert_or_assign(binding.trigger, std::move(binding));
+  }
+}
+
+// Where each part of the file is written, for the warnings.
+class Lines {
+ public:
+  Lines(std::string_view text, const internal::Layout& layout) {
+    for (size_t i = 0; i < text.size(); ++i) {
+      if (text[i] == '\n') ends_.push_back(i);
+    }
+    // Headers first: [all."Mod+K"] is where that binding is written.
+    for (const internal::HeaderInfo& header : layout.headers) Note(header.path, header.begin);
+    for (const internal::KeyValInfo& keyval : layout.keyvals) {
+      Path path = keyval.header < 0 ? Path() : layout.headers[static_cast<size_t>(keyval.header)].path;
+      // Only the first two parts matter, so a long header over many keys costs no more.
+      if (path.size() > 2) path.resize(2);
+      for (size_t i = 0; i < keyval.key.size() && path.size() < 2; ++i) path.push_back(keyval.key[i]);
+      Note(path, keyval.line_begin);
+    }
+  }
+
+  // The line of `section`.`key`, or of a top-level `key` when `section` is empty.
+  size_t Of(const std::string& section, const std::string& key) const {
+    if (section.empty()) {
+      const auto found = top_.find(key);
+      return found == top_.end() ? 1 : found->second;
+    }
+    if (const auto found = pairs_.find({section, key}); found != pairs_.end()) return found->second;
+    return Of(std::string(), section);  // written inline: all = { ... }
+  }
+
+ private:
+  void Note(const Path& path, size_t offset) {
+    const size_t line = static_cast<size_t>(std::lower_bound(ends_.begin(), ends_.end(), offset) - ends_.begin()) + 1;
+    if (path.empty()) return;
+    top_.emplace(path[0], line);
+    if (path.size() > 1) pairs_.emplace(std::make_pair(path[0], path[1]), line);
+  }
+
+  std::vector<size_t> ends_;
+  std::map<std::string, size_t> top_;
+  std::map<std::pair<std::string, std::string>, size_t> pairs_;
+};
+
+struct Warnings {
+  // Kept in the order of the lines they name, so that a long list is cut at the file's end.
+  std::vector<std::pair<size_t, std::string>> found;
+  std::vector<KeyNote> hints;  // notes about lines that have a warning
+  void Add(size_t line, std::string message) { found.emplace_back(line, "line " + std::to_string(line) + ": " + std::move(message)); }
+  void Finish(KeybindingsResolved& out) {
+    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    for (auto& [line, message] : found) {
+      if (out.warnings.size() < kMaxKeybindingsWarnings) {
+        out.warnings.push_back(std::move(message));
+      } else {
+        ++out.more_warnings;
+      }
+    }
+  }
+};
+
+std::string GroupList() {
+  std::string out;
+  for (std::string_view group : kCommandGroups) {
+    if (!out.empty()) out += ", ";
+    out += group;
+  }
+  return out;
+}
+
+// The kind of trigger a text is written as, right or wrong.
+KeyTriggerKind WrittenKind(std::string_view text, Os os) {
+  const std::string lower = Lower(text);
+  if (lower.starts_with("hold:")) return KeyTriggerKind::kHold;
+  if (lower.starts_with("mouse:")) return KeyTriggerKind::kMouse;
+  if (lower.starts_with("gesture:")) return KeyTriggerKind::kGesture;
+  return SequenceStrokes(text, os).empty() ? KeyTriggerKind::kChord : KeyTriggerKind::kSequence;
+}
+
+// One section's good lines, in the order they are written. `accepted` gets each of them as written; a line that repeats a key is not one.
+std::vector<KeyBinding> ReadSection(const Value& table, const std::string& section, Os os, std::span<const std::string> entry_ids,
+                                    std::span<const std::string> inert_entry_ids, const Lines& lines, Warnings& warnings, std::set<std::string>* accepted = nullptr) {
+  std::vector<KeyBinding> bindings;
+  std::map<KeyTrigger, std::pair<std::string, size_t>> seen;  // trigger -> how and where the line in use is written
+  std::map<KeyTrigger, size_t> tried;                         // trigger -> the first line that names it, good or not
+  // In the order of the lines (a [section."chord"] table may be written after later plain lines).
+  std::vector<std::pair<size_t, size_t>> order;
+  for (size_t i = 0; i < table.size(); ++i) order.emplace_back(lines.Of(section, table.key(i)), i);
+  std::stable_sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+  if (order.size() > kMaxKeybindingLines) {
+    warnings.Add(order[kMaxKeybindingLines].first,
+                 "[" + section + "] has more than " + std::to_string(kMaxKeybindingLines) + " keys; the rest are ignored");
+    order.resize(kMaxKeybindingLines);
+  }
+  for (const auto& [line, index] : order) {
+    const std::string& written = table.key(index);
+    const Value& value = table.item(index);
+    if (written == "preset" || written == "omit_defaults") {
+      warnings.Add(line, written + " belongs at the top of the file, above the first [section]");
+      continue;
+    }
+    ParsedTrigger parsed = ParseKeyTrigger(written, os);
+    if (!parsed.trigger) {
+      warnings.Add(line, parsed.problem);
+      if (WrittenKind(written, os) == KeyTriggerKind::kChord) {
+        if (const std::string name = KeyNameInTwoWords(written); !name.empty()) {
+          warnings.hints.push_back({line, Quoted(name) + " reads as one key, so this cannot be written as a sequence"});
+        }
+      }
+      continue;
+    }
+    const size_t first_line = tried.emplace(*parsed.trigger, line).first->second;
+
+    std::string id;
+    std::optional<CommandPriority> priority;
+    if (value.IsString()) {
+      id = value.string_value();
+    } else if (value.IsTable()) {
+      bool good = true;
+      for (size_t k = 0; k < value.size() && good; ++k) {
+        const std::string& key = value.key(k);
+        const Value& part = value.item(k);
+        if (key == "command" && part.IsString()) {
+          id = part.string_value();
+        } else if (key == "priority" && part.IsString()) {
+          for (CommandPriority candidate : {CommandPriority::kBrowser, CommandPriority::kBoth, CommandPriority::kWebsite}) {
+            if (CommandPriorityName(candidate) == part.string_value()) priority = candidate;
+          }
+          if (!priority) {
+            warnings.Add(line, "priority can't be " + Quoted(part.string_value()) + "; use browser, both or website");
+            good = false;
+          }
+        } else if (key == "command" || key == "priority") {
+          warnings.Add(line, key + " has to be text in quotes");
+          good = false;
+        } else {
+          warnings.Add(line, "unknown key " + Quoted(key) + "; use command and priority");
+          good = false;
+        }
+      }
+      if (good && !value.Find("command")) {
+        warnings.Add(line, Quoted(written) + " needs a command");
+        good = false;
+      }
+      if (!good) continue;
+    } else {
+      warnings.Add(line, Quoted(written) + " takes a command's name in quotes, \"\" to turn the key off, or { command = ..., priority = ... }");
+      continue;
+    }
+
+    KeyBinding binding;
+    binding.trigger = std::move(*parsed.trigger);
+    if (binding.trigger.kind == KeyTriggerKind::kChord) binding.chord = binding.trigger.strokes.front();
+    binding.line = line;
+    binding.written = written;
+    CommandPriority usual = CommandPriority::kBrowser;
+    if (!id.empty()) {
+      if (const CommandInfo* command = FindCommand(id)) {
+        binding.target = command->is_action ? KeyTarget::kAction : KeyTarget::kCommand;
+        usual = command->priority;
+      } else if (std::ranges::find(entry_ids, id) != entry_ids.end()) {
+        binding.target = KeyTarget::kEntry;
+      } else if (std::ranges::find(inert_entry_ids, id) != inert_entry_ids.end()) {
+        // The entry is there, and no key runs it (a provider). The line is read, says so, and binds nothing.
+        warnings.Add(line, Quoted(id) + " is a provider, which runs only after its alias in the command bar, so this line is not used");
+        continue;
+      } else if (id.starts_with("user.") || id.starts_with("crescent.")) {
+        warnings.Add(line, "commands.jsonc has no entry " + Quoted(id));
+        continue;
+      } else {
+        warnings.Add(line, "unknown command " + Quoted(id) + " (keybindings.reference.toml lists them)");
+        continue;
+      }
+    }
+    binding.id = std::move(id);
+    binding.priority = priority.value_or(usual);
+    const auto [first, added] = seen.emplace(binding.trigger, std::make_pair(written, line));
+    if (!added) {
+      warnings.Add(line, Quoted(written) + " is the same key as " + Quoted(first->second.first) + " on line " + std::to_string(first->second.second));
+      continue;
+    }
+    if (accepted && binding.trigger.kind == KeyTriggerKind::kChord) accepted->insert(written);
+    if (first_line != line) {
+      warnings.Add(line, Quoted(written) + " is also written on line " + std::to_string(first_line) + ", which is skipped; this line is used");
+    }
+    // Windows reads Ctrl+Alt as AltGr, which types characters on many layouts. Bound all the same: only the person knows their layout.
+    if (os == Os::kWindows && binding.target != KeyTarget::kNone && (binding.chord.modifiers & kKeyCtrl) && (binding.chord.modifiers & kKeyAlt) &&
+        IsPrintableKey(binding.chord.key)) {
+      warnings.Add(line, Quoted(written) + " uses Ctrl+Alt, which is AltGr on many Windows keyboard layouts and may stop a character from being typed");
+    }
+    bindings.push_back(std::move(binding));
+  }
+  return bindings;
+}
+
+// The triggers of one system's lines ([all]'s, then its own section's) checked against each other. Returns the ones that are not chords, in the order of their
+// lines. `skipped` gets the lines of the sequences the limit or a clash leaves out, each with its trigger: a line of [all] may name the same one. While sequences act, `prefixes` gets the first chords they take, and a line that binds
+// such a chord alone is warned about: the sequence has the chord. `section_lines` are the lines of another system's section while it is checked, else none.
+std::vector<KeyBinding> CheckTriggers(const std::map<KeyTrigger, KeyBinding>& file, const std::vector<KeyTrigger>& written, Os os,
+                                      const std::set<size_t>& section_lines, Warnings& warnings, std::set<std::pair<size_t, KeyTrigger>>& skipped,
+                                      std::map<KeyChord, size_t>& prefixes) {
+  std::vector<KeyBinding> others;
+  for (const KeyTrigger& trigger : written) {
+    if (trigger.kind != KeyTriggerKind::kChord) others.push_back(file.at(trigger));
+  }
+  std::ranges::stable_sort(others, {}, &KeyBinding::line);
+
+  // The limit first, so that only a sequence that can be used skips another. A sequence turned off does not count and clashes with nothing.
+  std::vector<const KeyBinding*> counted;
+  for (const KeyBinding& binding : others) {
+    if (binding.trigger.kind == KeyTriggerKind::kSequence && binding.target != KeyTarget::kNone) counted.push_back(&binding);
+  }
+  if (counted.size() > kMaxKeySequences) {
+    const std::string too_many = "there are more than " + std::to_string(kMaxKeySequences) + " sequences; this one and the ones after it are ignored";
+    warnings.Add(counted[kMaxKeySequences]->line, too_many);
+    // What [all] has alone is not said for another system's section, so the section's first ignored line is said too.
+    for (size_t i = kMaxKeySequences + 1; i < counted.size(); ++i) {
+      if (section_lines.contains(counted[i]->line) && !section_lines.contains(counted[kMaxKeySequences]->line)) {
+        warnings.Add(counted[i]->line, too_many);
+        break;
+      }
+    }
+    for (size_t i = kMaxKeySequences; i < counted.size(); ++i) skipped.emplace(counted[i]->line, counted[i]->trigger);
+    counted.resize(kMaxKeySequences);
+  }
+  // Of two sequences where one is the start of the other, the longer is skipped.
+  for (const KeyBinding* longer : counted) {
+    for (const KeyBinding* shorter : counted) {
+      const std::vector<KeyChord>& a = shorter->trigger.strokes;
+      const std::vector<KeyChord>& b = longer->trigger.strokes;
+      if (a.size() >= b.size() || !std::equal(a.begin(), a.end(), b.begin())) continue;
+      warnings.Add(longer->line, KeyTriggerText(longer->trigger, os) + " starts with the whole sequence on line " + std::to_string(shorter->line) +
+                                     ", so it cannot run " + longer->id);
+      skipped.emplace(longer->line, longer->trigger);
+      break;
+    }
+  }
+
+  std::vector<KeyBinding> used;
+  for (const KeyBinding& binding : others) {
+    if (binding.trigger.kind == KeyTriggerKind::kSequence) {
+      if (binding.target == KeyTarget::kNone || skipped.contains({binding.line, binding.trigger})) continue;
+      if (KeyTriggerActs(KeyTriggerKind::kSequence)) prefixes.emplace(binding.trigger.strokes.front(), binding.line);
+    }
+    used.push_back(binding);
+  }
+  // A sequence takes its first chord: a line that binds that chord alone is skipped.
+  for (const auto& [chord, line] : prefixes) {
+    const auto lone = file.find(ChordTrigger(chord));
+    if (lone == file.end() || lone->second.target == KeyTarget::kNone) continue;
+    warnings.Add(lone->second.line, KeyChordText(chord, os) + " starts the sequence on line " + std::to_string(line) + ", so it cannot run " + lone->second.id + " alone");
+  }
+  return used;
+}
+
+}  // namespace
+
+bool KeyTriggerActs(KeyTriggerKind kind) { return g_trigger_acts[static_cast<size_t>(kind)]; }
+
+bool SetKeyTriggerActsForTesting(KeyTriggerKind kind, bool acts) { return std::exchange(g_trigger_acts[static_cast<size_t>(kind)], acts); }
+
+std::span<const std::string> KeyNames() {
+  static const std::vector<std::string>* const names = [] {
+    auto* list = new std::vector<std::string>();
+    for (char c = 'A'; c <= 'Z'; ++c) list->emplace_back(1, c);
+    for (char c = '0'; c <= '9'; ++c) list->emplace_back(1, c);
+    for (int n = 1; n <= 24; ++n) list->push_back("F" + std::to_string(n));
+    for (std::string_view name : kNamedKeys) list->emplace_back(name);
+    return list;
+  }();
+  return *names;
+}
+
+ParsedChord ParseKeyChord(std::string_view text, Os os) { return ReadChord(text, os, /*plain_ok=*/false); }
+
+std::span<const std::string_view> HoldModifierNames() { return kHoldModifiers; }
+std::span<const std::string_view> MouseButtonNames() { return kMouseButtons; }
+std::span<const std::string_view> GestureNames() { return kGestures; }
+
+ParsedTrigger ParseKeyTrigger(std::string_view text, Os os) {
+  switch (WrittenKind(text, os)) {
+    case KeyTriggerKind::kHold:
+      return ReadHold(text, text.substr(5), os);
+    case KeyTriggerKind::kMouse:
+      return ReadMouse(text, text.substr(6));
+    case KeyTriggerKind::kGesture:
+      return ReadGesture(text, text.substr(8), os);
+    case KeyTriggerKind::kSequence:
+      return ReadSequence(text, SequenceStrokes(text, os), os);
+    case KeyTriggerKind::kChord:
+      break;
+  }
+  ParsedTrigger result;
+  ParsedChord parsed = ParseKeyChord(text, os);
+  if (!parsed.chord) {
+    result.problem = std::move(parsed.problem);
+  } else if (const auto use = ReservedKeyUse(*parsed.chord, os)) {
+    result.problem = Kept(text, *use, os);
+  } else {
+    result.trigger = ChordTrigger(*parsed.chord);
+  }
+  return result;
+}
+
+std::string KeyTriggerText(const KeyTrigger& trigger, Os os) {
+  switch (trigger.kind) {
+    case KeyTriggerKind::kHold:
+      return "hold:" + trigger.device;
+    case KeyTriggerKind::kMouse:
+      return "mouse:" + trigger.device;
+    case KeyTriggerKind::kGesture:
+      return "gesture:" + trigger.device;
+    case KeyTriggerKind::kChord:
+    case KeyTriggerKind::kSequence:
+      break;
+  }
+  std::string out;
+  for (const KeyChord& stroke : trigger.strokes) {
+    if (!out.empty()) out += ' ';
+    out += KeyChordText(stroke, os);
+  }
+  return out;
 }
 
 std::string KeyChordText(const KeyChord& chord, Os os) {
@@ -506,6 +824,13 @@ const KeyBinding* KeybindingsResolved::Find(const KeyChord& chord) const {
   return nullptr;
 }
 
+const KeyBinding* KeybindingsResolved::FindTrigger(const KeyTrigger& trigger) const {
+  for (const KeyBinding& binding : triggers) {
+    if (binding.trigger == trigger) return &binding;
+  }
+  return nullptr;
+}
+
 const ShownKey* KeybindingsResolved::Shown(std::string_view id) const {
   for (const ShownKey& key : shown) {
     if (key.id == id) return &key;
@@ -525,7 +850,11 @@ std::set<std::string> AcceptedKeybindingLines(std::string_view text, std::string
   return accepted;
 }
 
-KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids) {
+namespace {
+
+// ResolveKeybindings. `sequences_take`: a sequence that acts has its first chord.
+KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids,
+                            bool sequences_take) {
   KeybindingsResolved out;
   internal::Layout layout;
   const ParseResult parsed = internal::ParseWithLayout(text, ParseOptions(), &layout);
@@ -564,7 +893,8 @@ KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<c
         }
       }
     } else if (key != "all" && key != "macos" && key != "linux" && key != "windows") {
-      const bool chord = ParseKeyChord(key, os).chord.has_value();
+      // A chord by how it is written, one the system keeps included: what is wrong here is that it is outside a section.
+      const bool chord = ParseKeyChord(key, os).chord.has_value() || ParseKeyTrigger(key, os).trigger.has_value();
       warnings.Add(line, Quoted(key) + (chord ? " is outside a section; put it under [all]"
                                               : " is not part of keybindings.toml; use preset, omit_defaults, [all], [macos], [linux] and [windows]"));
     } else if (!value.IsTable()) {
@@ -572,33 +902,67 @@ KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<c
     }
   }
 
-  // ---- The sections: [all], then this system's, which wins for the same chord. The others are only checked. ----
-  std::map<KeyChord, KeyBinding> file;
-  std::vector<KeyChord> written;  // in the order of the lines, [all]'s first, for the key a command shows
-  auto apply = [&](std::vector<KeyBinding> bindings) {
-    for (KeyBinding& binding : bindings) {
-      std::erase(written, binding.chord);
-      written.push_back(binding.chord);
-      file.insert_or_assign(binding.chord, std::move(binding));
-    }
-  };
+  // ---- The sections: [all], then this system's, which wins for the same trigger. The others are only checked. ----
   struct Section {
     std::string_view name;
     Os os;
   };
   const Section sections[] = {{"all", os}, {"macos", Os::kMac}, {"linux", Os::kLinux}, {"windows", Os::kWindows}};
+  std::map<KeyTrigger, KeyBinding> file;
+  std::vector<KeyTrigger> written;  // in the order of the lines, [all]'s first, for the key a command shows
+  std::vector<std::pair<size_t, KeyTrigger>> waiting;  // lines of a kind the browser does not act on yet: their line and trigger
+  auto apply_here = [&](std::vector<KeyBinding> bindings) {
+    for (const KeyBinding& binding : bindings) {
+      if (!KeyTriggerActs(binding.trigger.kind)) waiting.emplace_back(binding.line, binding.trigger);
+    }
+    Apply(file, written, std::move(bindings));
+  };
   std::vector<KeyBinding> own_bindings;
   for (const Section& section : sections) {
     const Value* table = root.Find(section.name);
     if (!table || !table->IsTable()) continue;
     std::vector<KeyBinding> bindings = ReadSection(*table, std::string(section.name), section.os, entry_ids, inert_entry_ids, lines, warnings);
     if (section.name == "all") {
-      apply(std::move(bindings));
+      apply_here(std::move(bindings));
     } else if (section.name == own) {
       own_bindings = std::move(bindings);
+    } else {
+      // What clashes there is said here too, by that system's rules. Nothing of it is applied. What [all] says there without this section, mistakes and clashes,
+      // is not this system's.
+      std::map<KeyTrigger, KeyBinding> shared, there;
+      std::vector<KeyTrigger> shared_order, order;
+      if (const Value* all = root.Find("all"); all && all->IsTable()) {
+        Warnings unused;
+        Apply(shared, shared_order, ReadSection(*all, "all", section.os, entry_ids, inert_entry_ids, lines, unused));
+        there = shared;
+        order = shared_order;
+      }
+      std::set<size_t> section_lines;
+      for (const KeyBinding& binding : bindings) section_lines.insert(binding.line);
+      Apply(there, order, std::move(bindings));
+      auto clashes = [&section](const std::map<KeyTrigger, KeyBinding>& file_there, const std::vector<KeyTrigger>& written_there,
+                                const std::set<size_t>& lines_there) {
+        Warnings found;
+        std::set<std::pair<size_t, KeyTrigger>> skipped;
+        std::map<KeyChord, size_t> prefixes;
+        CheckTriggers(file_there, written_there, section.os, lines_there, found, skipped, prefixes);
+        return found.found;
+      };
+      const auto of_all = clashes(shared, shared_order, {});
+      for (auto& found : clashes(there, order, section_lines)) {
+        if (std::ranges::find(of_all, found) == of_all.end()) warnings.found.push_back(std::move(found));
+      }
     }
   }
-  apply(std::move(own_bindings));
+  apply_here(std::move(own_bindings));
+
+  // ---- Sequences, holds, buttons and gestures ----
+  std::set<std::pair<size_t, KeyTrigger>> skipped;
+  std::map<KeyChord, size_t> prefixes;  // the first chords sequences take, while they act -> the first such line
+  out.triggers = CheckTriggers(file, written, os, /*section_lines=*/{}, warnings, skipped, prefixes);
+  for (const auto& row : waiting) {
+    if (!skipped.contains(row)) out.notes.push_back({row.first, "not used yet; this version reads it but does not act on it, so nothing changes"});
+  }
 
   // ---- The layers ----
   std::map<KeyChord, KeyBinding> keys;
@@ -609,6 +973,7 @@ KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<c
   auto take = [&keys](KeyChord chord, KeyTarget target, std::string id, CommandPriority priority, KeySource source) {
     KeyBinding binding;
     binding.chord = chord;
+    binding.trigger = ChordTrigger(chord);
     binding.target = target;
     binding.id = std::move(id);
     binding.priority = priority;
@@ -634,14 +999,47 @@ KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<c
       }
     }
   }
-  for (const KeyChord& chord : written) keys.insert_or_assign(chord, file.at(chord));
+  std::vector<KeyChord> written_chords;
+  for (const KeyTrigger& trigger : written) {
+    if (trigger.kind != KeyTriggerKind::kChord) continue;
+    written_chords.push_back(trigger.strokes.front());
+    keys.insert_or_assign(trigger.strokes.front(), file.at(trigger));
+  }
+  // While sequences act, the first chord of one does nothing alone. A default key there is off, which is worth a note.
+  for (const auto& [chord, line] : sequences_take ? prefixes : std::map<KeyChord, size_t>()) {
+    // What the chord did until now: what a line of the file, the preset or a group turned off made of it, else what it ships with.
+    const auto below = keys.find(chord);
+    KeyBinding binding;
+    if (below != keys.end()) {
+      binding.taken_from = below->second.id;
+      binding.taken_from_line = below->second.source == KeySource::kFile;
+    } else if (const CommandInfo* shipped = ShippedHolder(chord, os)) {
+      binding.taken_from = std::string(shipped->id);
+    }
+    // A default or preset key that is now off is worth a note. A line of the file there has its warning, or turns the key off itself.
+    if (const CommandInfo* was = FindCommand(binding.taken_from); was && !binding.taken_from_line) {
+      out.notes.push_back({line, KeyChordText(chord, os) + " no longer runs " + std::string(was->description) + "; it starts a sequence"});
+    }
+    binding.chord = chord;
+    binding.trigger = ChordTrigger(chord);
+    binding.line = line;
+    binding.written = KeyChordText(chord, os);
+    binding.starts_sequence = true;
+    keys.insert_or_assign(chord, std::move(binding));
+  }
+  for (const KeyBinding& binding : out.triggers) {
+    if (!KeyTriggerActs(binding.trigger.kind)) continue;
+    if (const std::string_view replaced = Replaced(binding.trigger); !replaced.empty()) out.notes.push_back({binding.line, std::string(replaced)});
+  }
+  out.notes.insert(out.notes.end(), warnings.hints.begin(), warnings.hints.end());
+  std::ranges::stable_sort(out.notes, {}, &KeyNote::line);
 
   // ---- The key each command shows, and the shipped keys that must be held ----
   std::vector<KeyBinding> held;
   for (const CommandInfo& command : Commands()) {
     if (command.is_action) continue;
     std::optional<KeyChord> mine;
-    for (const std::vector<KeyChord>* order : {&written, &preset_order}) {
+    for (const std::vector<KeyChord>* order : {&written_chords, &preset_order}) {
       for (const KeyChord& chord : *order) {
         const auto found = keys.find(chord);
         if (!mine && found != keys.end() && found->second.id == command.id) mine = chord;
@@ -664,6 +1062,7 @@ KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<c
       if (keys.contains(chord)) continue;
       KeyBinding binding;
       binding.chord = chord;
+      binding.trigger = ChordTrigger(chord);
       binding.target = KeyTarget::kCommand;
       binding.id = std::string(command.id);
       binding.priority = command.priority;
@@ -675,6 +1074,16 @@ KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<c
   for (auto& [chord, binding] : keys) out.keys.push_back(std::move(binding));
   warnings.Finish(out);
   return out;
+}
+
+}  // namespace
+
+KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids) {
+  return Resolve(text, os, entry_ids, inert_entry_ids, /*sequences_take=*/true);
+}
+
+KeybindingsResolved ResolveKeybindingsBeneathSequences(std::string_view text, Os os, std::span<const std::string> entry_ids) {
+  return Resolve(text, os, entry_ids, {}, /*sequences_take=*/false);
 }
 
 std::vector<std::string> KeybindingsClashWarnings(const KeybindingsResolved& resolved, std::span<const SettingsKey> settings, Os os) {

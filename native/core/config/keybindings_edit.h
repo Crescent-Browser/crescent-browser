@@ -12,6 +12,11 @@
 //   * Reset gives the command its shipped and preset keys on this system: this system's lines that bind it, and its "" lines on those keys, go; where a line of
 //     [all] would still change them, a line of this system's section says otherwise ("" for a key [all] adds). A key another command's line takes stays with that
 //     command.
+//   * Lines of sequences and other triggers are never changed, and while sequences do not act (KeyTriggerActs) every change is made as if they were not there.
+//     Once they act, a chord that starts one is the sequence's: recording it or setting its priority is refused and the move leaves a saved choice on it out. Every
+//     change is still made and checked on the file as it reads beneath its sequences (ResolveKeybindingsBeneathSequences), by the same rules, so that it holds when
+//     a sequence goes: a key a sequence took is given up with its command's other keys, and a key Reset gives back while a sequence has it is listed in
+//     `still_taken` under the command a sequence there runs. A change that would not hold there is refused.
 //   * No other command gains, loses or changes a key, except that a key given up goes back to the command it ships with. Where removing a line would hand the
 //     key to a command (by [all], or by a line the browser was ignoring behind it), the line stays and says "" (or the shipped command) instead.
 //   * Every line of the file that was not one the browser took from this system's section, before the change, is still there afterwards byte for byte: where an
@@ -19,6 +24,7 @@
 //   * Comments are never removed: one after a removed line stays on a line of its own. Everything else is byte for byte.
 //   * Every new text is resolved as the browser resolves it and compared with what the change meant, for each key. Anything else (a line past the section's
 //     limit, say) is refused and nothing is written. So is a section written as an inline table, which could only be written again as a whole.
+//     So is a change that would alter which sequences or other triggers act: a removed line can bring one inside the section's limit.
 //
 // C++20, standard library only, no exceptions, no file I/O.
 #pragma once
@@ -48,6 +54,10 @@ struct CommandKey {
 
 // The keys that run `id` on this system, the one menus show first. `resolved` is the file as ResolveKeybindings read it.
 std::vector<CommandKey> KeysInEffect(const KeybindingsResolved& resolved, Os os, std::string_view id);
+
+// Whether the keys of `id` leave its fallback key (MacFallbackKeys) working: it has a key in effect, or a sequence is all that took one from it. Clearing or
+// moving every key of a command turns its fallback off; a sequence on the first chord must not. For the browser, once sequences act.
+bool KeepsFallbackKey(const KeybindingsResolved& resolved, Os os, std::string_view id);
 
 // What a key does with this file: the id it runs, or empty when it was turned off. None when neither the file, its preset nor the shipped keys name it.
 std::optional<std::string> HolderOfKey(const KeybindingsResolved& resolved, Os os, const KeyChord& chord);

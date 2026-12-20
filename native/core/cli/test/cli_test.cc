@@ -457,6 +457,35 @@ void ConfigCheck(const Sandbox& box) {
   Result warning_text = RunCli(box, {"config", "check", "--dir", warned.string()});
   CheckHas(warning_text.out, "warning: appearance.tab_size", "warnings are listed in words too");
 
+  // The other key triggers: a mistake is a warning with its line, in the reader's words; a note is printed under the file and counts for nothing.
+  const fs::path triggers = box.root / "triggers";
+  Write(triggers / "keybindings.toml", "[macos]\n\"Mod+G A\" = \"space.previous\"\n\"mouse:4\" = \"page.find\"\n");
+  Result noted = RunCli(box, {"config", "check", "--json", "--dir", triggers.string()});
+  CheckCode(noted.code, 0, "notes are not errors");
+  const config::Value noted_document = Json(noted.out, "noted");
+  Check(noted_document.GetInteger({"warningCount"}) == 0, "notes are not counted as warnings");
+  CheckEq(noted_document.GetString({"summary", "kind"}).value_or(""), "all_loaded", "nor do they change the summary");
+  const config::Value* noted_file = FileNamed(noted_document, "keybindings.toml");
+  Check(noted_file && FileWarnings(noted_file).empty(), "no warnings");
+  Result noted_text = RunCli(box, {"config", "check", "--dir", triggers.string()});
+  const config::Value* notes = noted_file ? noted_file->Get({"notes"}) : nullptr;
+  const std::string not_yet = "not used yet; this version reads it but does not act on it, so nothing changes";
+  Check(notes && notes->size() == 2 && notes->item(0).string_value() == "line 2: " + not_yet && notes->item(1).string_value() == "line 3: " + not_yet,
+        "a note for each line, in order: " + noted.out);
+  CheckHas(noted_text.out, "note: line 2: " + not_yet, "a note in words");
+  CheckHas(noted_text.out, "note: line 3: " + not_yet, "and the next");
+  CheckNo(noted_text.out, "warning:", "no warning");
+  // A key bound alone beside a sequence that starts with it is in use as it is; what is wrong among the other triggers is a warning.
+  Write(triggers / "keybindings.toml", "[macos]\n\"Mod+G A\" = \"space.previous\"\n\"Mod+G\" = \"tab.search\"\n\"hold:Alt+K\" = \"page.find\"\n\"Mod+G A B\" = \"tab.new\"\n");
+  Result refused = RunCli(box, {"config", "check", "--json", "--dir", triggers.string()});
+  CheckCode(refused.code, 0, "a skipped trigger is a warning");
+  const config::Value refused_document = Json(refused.out, "refused");
+  const std::vector<std::string> said = FileWarnings(FileNamed(refused_document, "keybindings.toml"));
+  Check(said == std::vector<std::string>({"line 4: hold works with one modifier key for now",
+                                          "line 5: Mod+G A B starts with the whole sequence on line 2, so it cannot run tab.new"}),
+        "in the reader's words: " + refused.out);
+  Check(refused_document.GetInteger({"warningCount"}) == 2, "both are counted");
+
   // open, steps and run are checked here.
   const fs::path forms = box.root / "forms";
   Write(forms / "commands.jsonc", "{ \"commands\": [ { \"id\": \"user.page\", \"title\": \"Page\", \"url\": \"https://example.com\" } ] }\n");

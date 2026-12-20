@@ -138,7 +138,10 @@ class Draft {
   const std::string& problem() const { return problem_; }
   bool failed() const { return !problem_.empty(); }
   Os os() const { return os_; }
-  KeybindingsResolved Resolved() const { return ResolveKeybindings(text_, os_, entry_ids_); }
+  // The file as it reads beneath its sequences. Every change is made and checked on this, so that it holds when a sequence goes.
+  KeybindingsResolved Resolved() const { return ResolveKeybindingsBeneathSequences(text_, os_, entry_ids_); }
+  // The file as the browser reads it, which says what chords sequences have.
+  KeybindingsResolved AsRead() const { return ResolveKeybindings(text_, os_, entry_ids_); }
 
   // The id a key runs without any line of the file; empty for none.
   std::string Below(const KeyChord& chord) const { return HolderOfKey(below_, os_, chord).value_or(std::string()); }
@@ -297,6 +300,12 @@ bool OthersKept(const Draft& draft, const std::set<std::string>& ids, const KeyC
   return !now.RunsAnother(ids) || (was.Runs(ids) && draft.IsBelow(chord, now));
 }
 
+// The chord is the first of a sequence in the file: it does nothing alone, and no line of one chord can change that.
+bool StartsSequence(const KeybindingsResolved& resolved, const KeyChord& chord) {
+  const KeyBinding* binding = resolved.Find(chord);
+  return binding && binding->starts_sequence;
+}
+
 // Every change is read back as the browser will read it before it is written: `meant` says whether a key may do what it now does, given what it did.
 template <typename Meant>
 void Verify(Draft& draft, const KeybindingsResolved& before, std::set<KeyChord> also, const Meant& meant) {
@@ -315,6 +324,7 @@ void MoveSaved(Draft& draft, std::vector<SavedKey> saved, std::vector<std::strin
   const Os os = draft.os();
   if (saved.empty()) return;
   const KeybindingsResolved before = draft.Resolved();
+  const KeybindingsResolved read = draft.AsRead();
   std::map<KeyChord, Effect> added;  // what each new line is to do
   std::ranges::sort(saved, {}, &SavedKey::id);
   std::vector<SavedKey> moving;
@@ -327,6 +337,10 @@ void MoveSaved(Draft& draft, std::vector<SavedKey> saved, std::vector<std::strin
     const std::string chord = KeyChordText(*choice.chord, os);
     if (const std::string why = ChordProblem(*choice.chord, os); !why.empty()) {
       skipped.push_back("The key saved in Settings for " + choice.id + " was not moved: " + why);
+      continue;
+    }
+    if (StartsSequence(read, *choice.chord)) {
+      skipped.push_back("The key saved in Settings for " + choice.id + " was not moved: " + chord + " starts a sequence in keybindings.toml");
       continue;
     }
     if (draft.HasLine(*choice.chord)) {
@@ -351,7 +365,13 @@ void MoveSaved(Draft& draft, std::vector<SavedKey> saved, std::vector<std::strin
   for (const SavedKey& choice : moving) {
     for (const KeyChord& chord : draft.ShippedKeys(choice.id)) {
       if (chord == choice.chord || draft.Below(chord) != choice.id || ReservedKeyUse(chord, os)) continue;
-      if (draft.HasLine(chord)) continue;  // the line wins; what that leaves the command is said below
+      // A line wins; what that leaves the command is said below. For a key a sequence has taken, only a line that counts: one of this section, which cannot be
+      // written over, or one the reader takes.
+      if (const KeyBinding* first = read.Find(chord); first && first->starts_sequence) {
+        if (first->taken_from_line || !draft.OwnLines(chord).empty()) continue;
+      } else if (draft.HasLine(chord)) {
+        continue;
+      }
       draft.Set(chord, Value::MakeString(std::string()), {choice.id});
       added[chord] = {std::string()};
     }
@@ -383,6 +403,10 @@ void Record(Draft& draft, const KeybindingsChange& change, KeybindingsChanged& o
     chords.insert(*change.chord);
     if (std::string why = ChordProblem(*change.chord, os); !why.empty()) {
       draft.Refuse(std::move(why));
+      return;
+    }
+    if (StartsSequence(draft.AsRead(), *change.chord)) {
+      draft.Refuse(KeyChordText(*change.chord, os) + " starts a sequence in keybindings.toml; edit the file to use it alone");
       return;
     }
     std::optional<std::string> holder = HolderOfKey(resolved, os, *change.chord);
@@ -421,7 +445,7 @@ void Record(Draft& draft, const KeybindingsChange& change, KeybindingsChanged& o
 
 void Priority(Draft& draft, const KeybindingsChange& change) {
   const KeybindingsResolved before = draft.Resolved();
-  if (!change.chord || !change.priority || HolderOfKey(before, draft.os(), *change.chord) != change.id) {
+  if (!change.chord || !change.priority || HolderOfKey(before, draft.os(), *change.chord) != change.id || StartsSequence(draft.AsRead(), *change.chord)) {
     draft.Refuse("That key no longer runs this command");
     return;
   }
@@ -509,6 +533,19 @@ std::vector<std::string> BoundedNotes(std::vector<std::string> notes) {
   return notes;
 }
 
+// The sequences and other triggers that do something with this text, in the order of their lines, with all that says what each runs. Where a line is written and
+// how are left out: a change may move it.
+std::vector<KeyBinding> ActingTriggers(std::string_view text, Os os, std::span<const std::string> entry_ids) {
+  std::vector<KeyBinding> acting;
+  for (KeyBinding binding : ResolveKeybindings(text, os, entry_ids).triggers) {
+    if (!KeyTriggerActs(binding.trigger.kind)) continue;
+    binding.line = 0;
+    binding.written.clear();
+    acting.push_back(std::move(binding));
+  }
+  return acting;
+}
+
 // Every line of `before` that is not part of a line the browser took from this system's section, as the file was before any edit, is still in `after`, byte for
 // byte and in order. The edits only ever pick lines the browser takes, but an edit can make it take a line it did not (one past the section's limit that a removal
 // brings inside it): this holds for every change, whatever the edits did.
@@ -561,6 +598,10 @@ std::optional<std::string> HolderOfKey(const KeybindingsResolved& resolved, Os o
   const auto found = shipped.find(chord);
   if (found == shipped.end()) return std::nullopt;
   return std::string(found->second);
+}
+
+bool KeepsFallbackKey(const KeybindingsResolved& resolved, Os os, std::string_view id) {
+  return !KeysInEffect(resolved, os, id).empty() || std::ranges::any_of(resolved.keys, [&](const KeyBinding& binding) { return binding.taken_from == id; });
 }
 
 std::vector<CommandKey> KeysInEffect(const KeybindingsResolved& resolved, Os os, std::string_view id) {
@@ -620,12 +661,18 @@ KeybindingsChanged ChangeKeybindings(const std::optional<std::string>& existing,
         break;
       case Kind::kReset: {
         Reset(draft, {change.id});
-        const KeybindingsResolved after = draft.Resolved();
+        const KeybindingsResolved after = draft.AsRead();
         for (const KeyChord& chord : draft.ShippedKeys(change.id)) {
           const KeyBinding* line = after.Find(chord);
-          if (draft.Below(chord) == change.id && line && line->source == KeySource::kFile && !line->id.empty() && line->id != change.id) {
-            out.still_taken.push_back({chord, line->id});
+          if (draft.Below(chord) != change.id || !line || line->source != KeySource::kFile) continue;
+          std::string holder = line->id;
+          if (line->starts_sequence) {  // named by the first command its sequences run
+            const auto sequence = std::ranges::find_if(after.triggers, [&](const KeyBinding& each) {
+              return each.trigger.kind == KeyTriggerKind::kSequence && each.trigger.strokes.front() == chord;
+            });
+            if (sequence != after.triggers.end()) holder = sequence->id;
           }
+          if (!holder.empty() && holder != change.id) out.still_taken.push_back({chord, holder});
         }
         break;
       }
@@ -638,6 +685,8 @@ KeybindingsChanged ChangeKeybindings(const std::optional<std::string>& existing,
     }
   }
   if (!draft.failed() && !KeepsOtherLines(start, draft.text(), os, entry_ids)) draft.Refuse(kCannot);
+  // A removed line can bring a sequence inside the section's limit, which would then take its first chord, a key just written among them.
+  if (!draft.failed() && ActingTriggers(start, os, entry_ids) != ActingTriggers(draft.text(), os, entry_ids)) draft.Refuse(kCannot);
   if (draft.failed()) {
     out.problem = draft.problem();
     return out;

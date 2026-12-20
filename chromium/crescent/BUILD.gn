@@ -1195,6 +1195,8 @@ portable_cpp("config_core") {
     "native/core/config/internal.h",
     "native/core/config/jsonc.cc",
     "native/core/config/jsonc.h",
+    "native/core/config/key_sequence.cc",
+    "native/core/config/key_sequence.h",
     "native/core/config/keybindings_edit.cc",
     "native/core/config/keybindings_edit.h",
     "native/core/config/keybindings_map.cc",

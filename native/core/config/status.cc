@@ -227,6 +227,14 @@ std::string BuildStatusJson(const StatusDocument& document) {
     }
     out += "]";
     if (file.more_warnings > 0) out += ", \"moreWarnings\": " + std::to_string(file.more_warnings);
+    if (!file.notes.empty()) {
+      out += ", \"notes\": [";
+      for (size_t n = 0; n < file.notes.size(); ++n) {
+        if (n > 0) out += ", ";
+        AppendEscaped(&out, file.notes[n]);
+      }
+      out += "]";
+    }
     out += "}";
   }
   out += document.files.empty() ? "]" : "\n  ]";

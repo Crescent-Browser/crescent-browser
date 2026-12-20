@@ -40,6 +40,24 @@ constexpr std::string_view kReferenceHeader =
 # Keys are written as below. Settings > Shortcuts writes your changes into this computer's section of keybindings.toml ([macos], [linux] or
 # [windows]): that file is the one place your shortcuts are kept.
 #
+# A line may also name one of these instead of a key. Crescent checks such lines, but this version does not act on them yet: nothing changes. Sequences,
+# holding a key and swipes are for macOS only, so write them under [macos]:
+#
+#   [macos]
+#   "Mod+G A" = "space.previous"               # press Mod+G, then A
+#   "Mod+G S" = "space.next"
+#   "hold:Alt" = "sidebar.toggle"              # hold Alt alone
+#   "gesture:swipe3_left" = "space.previous"   # a three-finger swipe
+#
+#   [all]
+#   "mouse:4" = "tab.cycle_previous"           # the mouse's back button
+#
+# sequence     two or three keys with one space between them. The first is written like any key; later ones may be plain keys. Escape and the keys the
+#              system keeps cannot be used. At most 100 sequences. After each key Crescent waits 1.5 s for the next.
+# hold:        one modifier alone: hold:Alt, hold:Ctrl, hold:Shift, hold:Cmd or hold:Fn.
+# mouse:       the side buttons over a page: mouse:4 (back) or mouse:5 (forward).
+# gesture:     a three-finger swipe: gesture:swipe3_left, gesture:swipe3_right, gesture:swipe3_up or gesture:swipe3_down.
+#
 # id           the command's name. Ids stay the same from one version to the next.
 # description  what it does.
 # group        commands that belong together. Group names stay the same too.

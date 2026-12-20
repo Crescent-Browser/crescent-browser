@@ -584,6 +584,9 @@ void TestStatus() {
       FileStatus ro = warned[0];
       ro.read_only = true;
       Check(ro != warned[0], "read-only is part of the status");
+      FileStatus noted = warned[0];
+      noted.notes = {"line 2: not used yet"};
+      Check(noted != warned[0], "a change to the notes alone is a different status (observers are told)");
     }
     {  // more warnings than are listed (the 25 unknown keys of a file: 20 listed, 5 left out): the count is the real one, and the list holds real warnings only
       std::vector<FileStatus> many = {a, b, c};
