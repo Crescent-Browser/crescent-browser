@@ -3,11 +3,11 @@
 // and `log`. With --json each prints one line in agent-browser's shape,
 // {"success":true,"data":…} or {"success":false,"error":"…","code":"…"}; the commands of step 1 keep their own shape (cli/README.md).
 #include <algorithm>
-#include <string_view>
 #include <array>
 #include <cstdio>
 #include <ostream>
 #include <random>
+#include <string_view>
 
 #include "native/core/cli/commands.h"
 #include "native/core/cli/control_client.h"
@@ -233,7 +233,7 @@ void PrintNotes(const Json& data, Context& context) {
     };
     if (left_out("site")) context.err << "Sites are left out: showing them needs the grant to read addresses (crescent tabs list --urls asks for it).\n";
     if (left_out("url")) context.err << "Addresses and titles are left out. Add --urls to ask Crescent for them.\n";
-    if (left_out("name")) {
+    if (left_out("folderName")) {
       context.err << "A Live Folder named by its feed is shown as \"Live Folder\": its name needs the grant to read addresses (crescent pins list --urls asks for it).\n";
     }
   }

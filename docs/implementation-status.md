@@ -8,7 +8,7 @@ PR 4.4 of [the plan](plans/v0.2/cli-and-agents.md). A script can now see what is
 - `crescent tabs list`, `spaces list`, `pins list`, `folders list` and `log`, in the browser and in the tool, with `--json`, `--profile`, help, exit codes and a short table.
 - `native/core/control/listing.{h,cc}`: the rules, without Chromium. Which windows count (normal ones of the Profile asked for), how `--space` and `--folder` name things (id, exact name, then without case, else `ambiguous` with the candidates), `--older-than`, what is left out without `tabs.read`, and how a list too long for one reply is cut (`truncated`, `omitted`).
 - Redaction. `url`, `title` and a pin's `name` are put into a reply at one place only, and only when the caller holds `tabs.read`. Nothing asks for it unless the request has `--urls`.
-- A Live Folder's name that is its feed's title is page text too. The folder record keeps the title it was named after (`name_from_feed`), and while the two are the same, a caller without `tabs.read` is told `Live Folder`: in names, paths, `--folder` matching and `ambiguous` candidates, with `name` in `redacted`. A rename needs nothing else. A folder an earlier build named gets the record at its feed's next read.
+- A Live Folder's name that is its feed's title is page text too. The folder record keeps the title it was named after (`name_from_feed`), and while the two are the same, a caller without `tabs.read` is told `Live Folder`: in names, paths, `--folder` matching and `ambiguous` candidates, with `folderName` in `redacted`. A rename needs nothing else. A folder an earlier build named gets the record at its feed's next read.
 - `chromium/crescent/control_browser.cc`: what the Profile holds. Tabs of its normal windows, without a Space's empty state. Pins of every window, those the Profile keeps and those an import has not made yet, in the order the sidebar draws them. Every address goes through `DisplaySpec`.
 - A pin change still waiting to be carried to the other windows is carried once, before anything is read, for `pins list` and `tabs list` only. It adds and closes tabs, and the list of kept pins is brought up to date by it.
 - `log` reads the last 200 lines and passes on only the log's own fields.
@@ -17,8 +17,10 @@ PR 4.4 of [the plan](plans/v0.2/cli-and-agents.md). A script can now see what is
 - `--urls` is new. Without it no request needs `tabs.read`, so no dialog could ever offer it, and "Allow once" (one run of the tool) could never reach a list.
 - `log` also leaves out `site`, the site of a page, without `tabs.read`. With `--profile` it shows that Profile's lines only.
 - `--space` keeps the Favorites, which are in every Space.
+- A folder renamed back to its feed's title, or to a title its feed later takes, counts as the feed's name again at the next feed read, and is hidden.
+- `"folderName"` in `redacted` means a folder name or path in the reply was replaced. A pin's own `name` is page text and goes with `url` and `title`.
 - `folders list` is a flat list, each folder before what it holds, with `depth`, `parent` and `path`. A nested tree could pass the parser's depth limit and could not be cut.
-- A list waits at most five seconds after the browser's start to read the stored grants, then answers without the addresses. `folders list` waits too, for the feed names.
+- While the stored grants are not read yet, each list waits at most five seconds for them, then answers without the addresses. If the Keychain never answers, every list waits that long. `folders list` waits too, for the feed names.
 
 **Known limits.**
 - No test runs `control_browser.cc`: `control_smoke` answers in the browser's place. The live checks below cover it.

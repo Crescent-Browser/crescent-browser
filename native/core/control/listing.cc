@@ -454,10 +454,10 @@ Reply AnswerList(const Request& request, const ListContext& context, const Brows
     // A folder is an item of its own list and a member of the others' items.
     const char* member = request.verb == "folders.list" ? "id" : "folder";
     const bool names = std::ranges::any_of(items, [&hidden, member](const Json& item) {
-      const Json* folder = item.Get(member);
-      return folder && folder->is_string() && hidden.contains(folder->as_string());
+      const Json* entry = item.Get(member);
+      return entry && entry->is_string() && hidden.contains(entry->as_string());
     });
-    if (names) redacted.push_back("name");
+    if (names) redacted.push_back("folderName");
     return Fit(request.id, key, std::move(items), redacted, context.limit, false);
   };
   if (request.verb == "tabs.list") return fit("tabs", Tabs(request, context, facts, windows, placed, space));

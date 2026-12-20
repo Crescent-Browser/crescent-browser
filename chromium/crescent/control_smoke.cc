@@ -2400,7 +2400,7 @@ void ANameFromAFeed() {
   Check(!caller.Greet(world.Token()).empty(), "hello");
   for (const char* verb : {"folders.list", "pins.list", "tabs.list"}) {
     const std::string line = ReplyBytes(caller, ListRequest(verb));
-    Check(!Has(line, "Gazette") && Has(line, "Live Folder/Reviews") && Has(line, "\"name\"]"), std::string(verb) + " without the feed's title: " + line);
+    Check(!Has(line, "Gazette") && Has(line, "Live Folder/Reviews") && Has(line, "\"folderName\"]"), std::string(verb) + " without the feed's title: " + line);
   }
   std::string line = ReplyBytes(caller, ListRequest("folders.list"));
   Check(Has(line, "\"name\":\"Mine\""), "a renamed one shows the person's name: " + line);

@@ -2796,13 +2796,13 @@ void Listing() {
   reply = answer("folders.list", Json::MakeObject(), false);
   line = LineOf(reply);
   CheckEq(Keys(reply, "folders", "path"), "Live Folder,Live Folder/Reviews,Live Folder/Reviews/Old,Docs,Code,Lost,Twin,Twin,A,A/B", "no feed title in a path");
-  Check(Has(line, R"("id":"f-code","name":"Live Folder")") && Has(line, R"("redacted":["name"])") && !Has(line, "Secret"), "nor in a name, and it is said: " + line);
+  Check(Has(line, R"("id":"f-code","name":"Live Folder")") && Has(line, R"("redacted":["folderName"])") && !Has(line, "Secret"), "nor in a name, and it is said: " + line);
   reply = answer("pins.list", Json::MakeObject(), false);
   line = LineOf(reply);
   CheckEq(Keys(reply, "pins", "folderPath"), "-,Live Folder,Live Folder/Reviews/Old,Docs,-", "nor in a pin's folder");
-  Check(Has(line, R"("redacted":["url","title","name"])") && !Has(line, "Secret"), "pins list: " + line);
+  Check(Has(line, R"("redacted":["url","title","folderName"])") && !Has(line, "Secret"), "pins list: " + line);
   line = LineOf(answer("tabs.list", Json::MakeObject(), false));
-  Check(Has(line, R"("folderPath":"Live Folder/Reviews")") && Has(line, R"("redacted":["url","title","name"])") && !Has(line, "Secret"), "nor in a tab's: " + line);
+  Check(Has(line, R"("folderPath":"Live Folder/Reviews")") && Has(line, R"("redacted":["url","title","folderName"])") && !Has(line, "Secret"), "nor in a tab's: " + line);
   line = LineOf(answer("folders.list", Json::MakeObject(), true));
   Check(Has(line, R"("name":"Secret feed")") && Has(line, R"("path":"Secret feed/Reviews")") && !Has(line, "redacted"), "with tabs.read it is told: " + line);
   CheckEq(Keys(answer("pins.list", Object({{"folder", "Secret feed"}}), false), "pins", "id"), "refused: not_found", "not found by the hidden name");
@@ -2814,7 +2814,7 @@ void Listing() {
   line = LineOf(answer("folders.list", Object({{"space", "Home"}}), false));
   Check(!Has(line, "redacted"), "nor a Space without it: " + line);
   line = LineOf(answer("pins.list", Object({{"folder", "f-deep"}}), false));
-  Check(Has(line, R"("redacted":["url","title","name"])"), "a folder inside it has the name in its path: " + line);
+  Check(Has(line, R"("redacted":["url","title","folderName"])"), "a folder inside it has the name in its path: " + line);
   // A feed's title that is another folder's name is not given away by two matches, and two hidden folders are told apart by their ids alone.
   name_from_page("f-code", "Docs");
   CheckEq(Keys(answer("pins.list", Object({{"folder", "Docs"}}), false), "pins", "id"), "p-docs", "the person's folder alone");

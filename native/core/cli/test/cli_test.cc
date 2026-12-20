@@ -3561,10 +3561,10 @@ void ControlLists() {
           "the log");
   CheckHas(run({"log"}, reply(R"("lines":[],"redacted":["site"])")).result.err, "Sites are left out", "the log says what it leaves out");
 
-  ran = run({"folders", "list"}, reply(R"("folders":[{"id":"f1","name":"Live Folder","spaceName":"Work","depth":0}],"redacted":["name"])"));
+  ran = run({"folders", "list"}, reply(R"("folders":[{"id":"f1","name":"Live Folder","spaceName":"Work","depth":0}],"redacted":["folderName"])"));
   CheckHas(ran.result.err, "A Live Folder named by its feed", "a hidden folder name is said");
   Check(ran.result.err.find("Addresses and titles") == std::string::npos, "and nothing else is said to be left out: " + ran.result.err);
-  ran = run({"pins", "list"}, reply(R"("pins":[],"redacted":["url","title","name"])"));
+  ran = run({"pins", "list"}, reply(R"("pins":[],"redacted":["url","title","folderName"])"));
   CheckHas(ran.result.err, "Addresses and titles are left out", "addresses");
   CheckHas(ran.result.err, "A Live Folder named by its feed", "and the folder's name");
 
