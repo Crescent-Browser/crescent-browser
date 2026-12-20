@@ -6,6 +6,7 @@
 #include <fstream>
 #include <iterator>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "native/core/config/loader.h"
@@ -134,16 +135,15 @@ void Reading() {
                                                   if (text == "bad") return std::nullopt;
                                                   return std::string(match == LinkMatch::kSite ? "site:" : "text:") + std::string(text);
                                                 });
-  Check(normalized.rules.size() == 1 && normalized.rules[0].sites == std::vector<std::string>{"site:x"} && normalized.rules[0].contains == "text:y",
+  Check(normalized.rules.size() == 1 && normalized.rules[0].sites == std::vector<std::string>{"site:x"} && normalized.rules[0].contains == "text:Y",
         "the normalizer is used");
   CheckLines(normalized.warnings, {"rule b: \"bad\" isn't a site; write a domain such as github.com"}, "and it can refuse");
   const RulesResolved refused_text = ResolveRules(ParseOrDie("[rule.a]\ncontains = \"q\"\npeek = true\n"),
                                                   [](LinkMatch, std::string_view) -> std::optional<std::string> { return std::nullopt; });
   CheckLines(refused_text.warnings, {"rule a: \"q\" can't be used as text to look for"}, "a text it refuses");
-  // `contains` is folded in every script, with or without a normalizer.
+  // Without one, only ASCII capitals are made small in `contains`.
   const RulesResolved accents = Resolve("[rule.a]\ncontains = \"Caf\xC3\x89\"\npeek = true\n");
-  Check(accents.rules.size() == 1 && accents.rules[0].contains == "caf\xC3\xA9", "a capital that is not ASCII is folded");
-  Check(EvaluateRules(accents, Page("a.com", "a.com/CAF\xC3\x89")).peek && EvaluateRules(accents, Page("a.com", "a.com/caf\xC3\xA9")).peek, "and matches both");
+  Check(accents.rules.size() == 1 && accents.rules[0].contains == "caf\xC3\x89", "contains keeps a capital that is not ASCII");
 }
 
 void Refusals() {
@@ -304,6 +304,9 @@ void Conditions() {
   const RulesResolved title = Resolve("[rule.a]\ntitle = \"r\xC3\xA9sum\xC3\xA9 RFC\"\npeek = true\n");
   Check(matches(title, Page("a.com", "", "My R\xC3\x89SUM\xC3\x89 rfc draft")), "title, whatever the capitals");
   Check(!matches(title, Page("a.com", "", "resume rfc")), "an accent is a letter");
+  // A title ignores capitals in every script, where `contains` does so for A to Z only.
+  const RulesResolved cafe = Resolve("[rule.a]\ntitle = \"caf\xC3\xA9\"\npeek = true\n");
+  Check(matches(cafe, Page("a.com", "", "CAF\xC3\x89")) && matches(cafe, Page("a.com", "", "Caf\xC3\xA9")), "caf\xC3\xA9 in a title, in capitals too");
   const RulesResolved greek = Resolve("[rule.a]\ntitle = \"\xCE\x86\xCE\xBB\xCF\x86\xCE\xB1\"\npeek = true\n");
   Check(matches(greek, Page("a.com", "", "\xCE\xAC\xCE\xBB\xCF\x86\xCE\xB1")) && matches(greek, Page("a.com", "", "\xCE\x86\xCE\x9B\xCE\xA6\xCE\x91")),
         "an accented Greek capital");
@@ -759,10 +762,25 @@ void Links() {
   Kept(links, "", top, "local/rules.toml has a rule with space and the largest order there is; give it a smaller one");
   Check(LinksAsRules(links, "", "[rule.p]\nsite = \"a.com\"\npeek = true\norder = 9223372036854775807\n").ok, "only a rule with space counts");
 
-  // The browser keeps a capital outside ASCII in `contains`; the rule folds it, and reads back as the same route.
+  // A moved `contains` matches the addresses its route matches, no more: capitals are ignored for A to Z only, as links.toml does.
+  const LinksResolved cafe = Routes("[[route]]\ncontains = \"Caf\xC3\xA9\"\nspace = \"Work\"\n");
+  const LinksConversion cafe_out = LinksAsRules(cafe, "", "");
+  const RulesResolved cafe_rules = Resolve(cafe_out.rules_toml);
+  Check(cafe_out.ok && cafe.routes.size() == 1 && cafe_rules.rules.size() == 1, "one route, one rule");
+  for (const auto& [address, expected] : std::vector<std::pair<std::string, bool>>{
+           {"a.com/caf\xC3\xA9", true}, {"a.com/CAF\xC3\xA9", true}, {"a.com/CAF\xC3\x89", false}, {"a.com/caf\xC3\x89", false}}) {
+    Check(ContainsMatches(cafe.routes.front().pattern, address) == expected, "links.toml on " + address);
+    Check(EvaluateRules(cafe_rules, Page("a.com", address)).space.has_value() == expected, "the moved rule on " + address);
+  }
+  // The browser's links.toml normalizer keeps a capital outside ASCII, and so does the rule.
   LinksResolved accent = links;
   accent.routes[1].pattern = "caf\xC3\x89";
-  Check(LinksAsRules(accent, "", "").ok, "a capital outside ASCII");
+  const LinksConversion accent_out = LinksAsRules(accent, "", "");
+  Check(accent_out.ok, "a capital outside ASCII");
+  const RulesResolved accent_rules = Resolve(accent_out.rules_toml);
+  Check(EvaluateRules(accent_rules, Page("a.com", "a.com/CAF\xC3\x89")).space.has_value() &&
+            !EvaluateRules(accent_rules, Page("a.com", "a.com/caf\xC3\xA9")).space.has_value(),
+        "it matches that capital only");
 
   // Two routes where only the second's Space is in the Profile: the second is used, as links.toml uses it.
   const LinksConversion both = LinksAsRules(Routes(Route("a.com", "Gone") + Route("a.com", "Home")), "", "");

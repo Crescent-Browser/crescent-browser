@@ -41,7 +41,7 @@ A rule matches when every condition it writes holds. It needs at least one.
 | Key | Matches |
 | --- | --- |
 | `site` | A website, or a list of up to 10. The page's host is that domain or a subdomain, as in `links.toml`. An IP address matches only itself. |
-| `contains` | Text found in the address's host, path or query. Capitals do not matter, in any alphabet; accents do. At most 200 bytes. |
+| `contains` | Text found in the address's host, path or query. Capitals do not matter for the letters `A` to `Z` only: `café` does not match `CAFÉ`. This is how `links.toml` compares it, so a moved route matches the same addresses. At most 200 bytes. |
 | `title` | Text found in the tab's title. Capitals do not matter, in any alphabet; accents do. At most 200 bytes. |
 | `tagged` | A tag that an earlier rule added. |
 | `profile` | Only this Profile, by its name in **Settings > Profiles**. |
@@ -95,7 +95,6 @@ A later version can move the routes of `links.toml` into `rules.toml`, from **Se
 * Each route becomes a rule, `link-1`, `link-2` and so on. They are rules like the ones you write.
 * They count toward the 200-rule limit. The limit is counted in the order of the file, so in a nearly full file write new rules above them.
 * Their `order` is the largest there is, `9223372036854775807`, with a comment that says why. Every rule you write later ranks above them, unless you change their `order`.
-* A moved `contains` rule also ignores capitals outside A to Z, which `links.toml` does not.
 
 ## This computer only
 

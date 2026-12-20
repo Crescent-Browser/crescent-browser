@@ -43,6 +43,14 @@ struct Problem {
   bool among() const { return kind >= Kind::kLimit; }
 };
 
+std::string AsciiLower(std::string_view text) {
+  std::string out(text);
+  for (char& c : out) {
+    if (c >= 'A' && c <= 'Z') c = static_cast<char>(c + 32);
+  }
+  return out;
+}
+
 // A text value, trimmed: false (with `problem` set) when it is not text, is empty or is longer than `max_bytes`.
 bool ReadText(const Value& value, const char* key, size_t max_bytes, std::string* out, std::string* problem) {
   if (!value.IsString()) {
@@ -181,7 +189,7 @@ bool ReadRule(const Value& table, const PatternNormalizer& normalizer, Rule* rul
       *problem = Quoted(text) + " can't be used as text to look for";
       return false;
     }
-    rule->contains = FoldText(*pattern);
+    rule->contains = std::move(*pattern);
   }
   if (const Value* value = table.Find("title")) {
     std::string text;
@@ -344,7 +352,7 @@ Read ReadRules(const Value& merged, const PatternNormalizer& normalizer) {
   }
   const PatternNormalizer normalize = [&](LinkMatch match, std::string_view text) -> std::optional<std::string> {
     if (normalizer) return normalizer(match, text);
-    if (match == LinkMatch::kContains) return std::string(text);
+    if (match == LinkMatch::kContains) return AsciiLower(text);
     std::string site = FoldName(text);
     if (site.find_first_of(" \t\r\n") != std::string::npos) return std::nullopt;
     return site;
@@ -675,9 +683,9 @@ LinksConversion LinksAsRules(const LinksResolved& links, std::string_view rules_
     for (const FileRoute& route : links.routes) {
       const auto found = used.find("link-" + std::to_string(route.number));
       const Rule* rule = found == used.end() ? nullptr : found->second;
-      // A rule holds `contains` folded, the route as links.toml normalized it.
+      // A rule holds `contains` as links.toml normalized the route.
       const bool same_pattern = rule && (route.match == LinkMatch::kSite ? rule->sites == std::vector<std::string>{route.pattern}
-                                                                         : rule->contains == FoldText(route.pattern));
+                                                                         : rule->contains == route.pattern);
       if (!same_pattern || rule->space != std::optional<std::string>(route.space) || rule->profile != route.profile) {
         return refuse("links.toml route " + std::to_string(route.number) + " cannot be written as a rule that says the same");
       }

@@ -18,7 +18,7 @@
 #
 # Conditions. A rule matches when every condition it has holds, and it needs at least one.
 #   site      a website, or a list of up to 10: "github.com" matches github.com and its subdomains.
-#   contains  text in the address's site, path or query, whatever its capitals. At most 200 bytes.
+#   contains  text in the address's site, path or query; the ASCII capitals A to Z do not matter. At most 200 bytes.
 #   title     text in the tab's title, whatever its capitals. At most 200 bytes.
 #   tagged    a tag that an earlier rule added.
 #   profile   only this Profile (its name as Settings > Profiles shows it).

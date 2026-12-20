@@ -228,7 +228,7 @@ std::string FoldText(std::string_view text) {
 }
 
 bool ContainsMatches(std::string_view text, std::string_view address) {
-  return !text.empty() && FoldText(address).find(text) != std::string::npos;
+  return !text.empty() && AsciiLower(address).find(text) != std::string::npos;
 }
 
 std::string FoldName(std::string_view name) {

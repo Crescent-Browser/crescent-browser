@@ -79,8 +79,7 @@ LinksResolved ResolveLinks(const Value& merged, const PatternNormalizer& normali
 // (RouteHost) would have two dropped, and "example.com.." would match where LinkRouteMatches refuses it. The host is the site or one of its subdomains. An IP
 // address matches only itself: a name that ends in a number is one, as Chromium reads it, and so is a name in [ ].
 bool SiteMatches(std::string_view site, std::string_view host);
-// rules.toml's `contains`. `text` is folded (FoldText). `address` is host + path + query with percent-escapes decoded; its capitals do not matter, in any script.
-// links.toml's own `contains` (LinkRouteMatches) ignores ASCII capitals only, so the two agree on everything but a capital outside ASCII.
+// `text` is normalized (ASCII lowercase). `address` is host + path + query with percent-escapes decoded; its ASCII capitals do not matter.
 bool ContainsMatches(std::string_view text, std::string_view address);
 
 // ---- Names ----
@@ -92,7 +91,7 @@ bool ContainsMatches(std::string_view text, std::string_view address);
 std::string FoldName(std::string_view name);
 // Both fold to the same, non-empty name.
 bool SameName(std::string_view a, std::string_view b);
-// The text rules.toml's `title` and `contains` are compared in: every code point by Unicode's simple case folding (case_fold.h), so capitals do not matter in any
+// The text rules.toml's `title` is compared in: every code point by Unicode's simple case folding (case_fold.h), so capitals do not matter in any
 // script. Nothing is trimmed, and bytes that are not UTF-8 are kept. Names are not compared with this: they keep FoldName.
 std::string FoldText(std::string_view text);
 

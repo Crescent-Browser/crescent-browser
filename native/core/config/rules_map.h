@@ -12,7 +12,7 @@
 //
 // Conditions:
 //   site      a site or a list of up to kMaxRuleSites: the page's host is that domain or a subdomain (links.toml's rule, SiteMatches)
-//   contains  text in the address's host, path or query; capitals do not matter, in any script (FoldText); at most kMaxRuleContainsBytes (ContainsMatches)
+//   contains  text in the address's host, path or query; the ASCII capitals do not matter; at most kMaxRuleContainsBytes (ContainsMatches)
 //   title     text in the tab's title; capitals do not matter, in any script (FoldText); at most kMaxRuleTitleBytes
 //   tagged    a tag that an earlier rule added
 //   profile   only this Profile, by its name (SameName)
@@ -95,7 +95,7 @@ struct Rule {
   int64_t order = 0;
   // Conditions. An empty list or text is a condition the rule does not write.
   std::vector<std::string> sites;  // normalized, no repeats
-  std::string contains;            // normalized, then folded (FoldText)
+  std::string contains;            // normalized; without a normalizer, trimmed and its ASCII capitals made small
   std::string title;               // folded (FoldText)
   std::string tagged;
   std::string profile;             // trimmed, as written
@@ -118,7 +118,7 @@ struct RulesResolved {
 
 // Reads the merged rules.toml (the shipped default overlaid by the person's file; local/rules.toml already laid over it where the caller reads it). Never
 // fails: whatever is wrong becomes a warning, and the rest still applies. `normalizer` is the browser's rule for a site and a `contains` text (link_file_routes.h).
-// Without one, a site is normalized as ResolveLinks does without one, and `contains` is trimmed. Either way `contains` is then folded (FoldText).
+// Without one, a site is normalized as ResolveLinks does without one, and `contains` is trimmed and its ASCII capitals made small.
 RulesResolved ResolveRules(const Value& merged, const PatternNormalizer& normalizer = PatternNormalizer());
 
 // What one file says about itself.
