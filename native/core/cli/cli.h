@@ -106,13 +106,13 @@ struct Context {
   const CommandTable* table = nullptr;
   // For tests only: called with the path of an entry between the moment a command has looked at it and the moment it changes it, so a test can swap the entry in
   // that gap and see that the command does not act on what it looked at.
-  std::function<void(const std::string&)> before_change;
+  std::function<void(const std::string&)> before_change{};
   // For tests only: makes the Nth file system call, or every call on a named path, fail with the errno it returns (see fs.h). Run installs it for the length of the run.
-  fs::FaultHook fs_fault;
+  fs::FaultHook fs_fault{};
   // Set by Run: `--json` was among the arguments, so a mistake in the command line is answered as JSON ({"ok": false, "exitCode", "error"}) on the normal output.
   bool json_errors = false;
-  ControlTimeouts control_timeouts;
-  PeerReader control_peer;
+  ControlTimeouts control_timeouts{};
+  PeerReader control_peer{};
 };
 
 using Handler = std::function<int(const Invocation&, Context&)>;

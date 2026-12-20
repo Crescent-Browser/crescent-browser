@@ -96,11 +96,11 @@ Five commands read and change nothing:
 
 | Command | What it lists | Arguments |
 | --- | --- | --- |
-| `crescent tabs list` | The tabs of the Profile's normal windows: id, the window's number, Space, folder, pinned, Favorite, loaded, muted, when it was last viewed, and its split view. | `--space`, `--today`, `--pinned`, `--older-than`, `--urls` |
-| `crescent spaces list` | The Spaces: id, name, icon, colour, and the windows that show each. | |
-| `crescent pins list` | Favorites and pins in the sidebar's order: id, Space, folder, Favorite, loaded, split view. Pins that are not loaded are listed too. | `--space`, `--folder`, `--urls` |
-| `crescent folders list` | The folders of each Space, as a tree. | `--space` |
-| `crescent log` | The last 200 lines of the script log. | |
+| **`crescent tabs list`** | The tabs of the Profile's normal windows: id, the window's number, Space, folder, pinned, Favorite, loaded, muted, when it was last viewed, and its split view. | `--space`, `--today`, `--pinned`, `--older-than`, `--urls` |
+| **`crescent spaces list`** | The Spaces: id, name, icon, colour, and the windows that show each. | |
+| **`crescent pins list`** | Favorites and pins in the sidebar's order: id, Space, folder, Favorite, loaded, split view. Pins that are not loaded are listed too. | `--space`, `--folder`, `--urls` |
+| **`crescent folders list`** | The folders of each Space, as a tree. | `--space` |
+| **`crescent log`** | The last 200 lines of the script log. | |
 
 Without `--json` each prints a short table. With `--json` it prints every field. All take `--profile`, and list one Profile: the one you name, else the one of the window you used last. A private or Guest window is never listed, nor is a pop-up or app window, such as a Quick Window. With no window at all, name the Profile with `--profile`.
 
