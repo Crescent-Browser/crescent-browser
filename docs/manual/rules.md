@@ -41,7 +41,7 @@ A rule matches when every condition it writes holds. It needs at least one.
 | Key | Matches |
 | --- | --- |
 | `site` | A website, or a list of up to 10. The page's host is that domain or a subdomain, as in `links.toml`. An IP address matches only itself. |
-| `contains` | Text found in the address's host, path or query. The ASCII capitals A to Z do not matter. At most 200 bytes. |
+| `contains` | Text found in the address's host, path or query. Capitals do not matter, in any alphabet; accents do. At most 200 bytes. |
 | `title` | Text found in the tab's title. Capitals do not matter, in any alphabet; accents do. At most 200 bytes. |
 | `tagged` | A tag that an earlier rule added. |
 | `profile` | Only this Profile, by its name in **Settings > Profiles**. |
@@ -78,7 +78,7 @@ pin_to = { space = "Work", folder = ["Reviews", "Mine"] }
 
 A `/` inside a name is written `\/`. TOML does not allow that in double quotes, so write the value in single quotes: `pin_to = 'Work/Input\/Output'`. In the table form a `/` is written as it is.
 
-Names are matched as `links.toml` matches a Space's name: capitals and spaces at the ends do not matter. When two Spaces or folders have the name, the first one in the sidebar is used. Nothing is ever created: if the Space or a folder on the way is not there, the pin goes where it would without the rule, with a message such as `No Space named Work in this Profile` or `Work has no folder Reviews`. A later rule does not take its place.
+Names are matched as `links.toml` matches a Space's name: capitals of Latin, Greek and Cyrillic letters and spaces at the ends do not matter. When two Spaces or folders have the name, the first one in the sidebar is used. Nothing is ever created: if the Space or a folder on the way is not there, the pin goes where it would without the rule, with a message such as `No Space named Work in this Profile` or `Work has no folder Reviews`. A later rule does not take its place.
 
 ## Order
 
@@ -87,6 +87,15 @@ Names are matched as `links.toml` matches a Space's name: capitals and spaces at
 3. For every other action, the first matching rule that sets it wins. A later rule cannot change it. For `space`, a rule that names a Space the Profile does not have is passed over, as in `links.toml`, so a later rule can name another. Its tags and other actions still apply.
 
 For a link from another app the order is: rules that set `space`, then `links.toml`, then the Profile's own rules in Settings. The first match wins.
+
+## Routes moved from links.toml
+
+A later version can move the routes of `links.toml` into `rules.toml`, from **Settings > Links**. This version does not.
+
+* Each route becomes a rule, `link-1`, `link-2` and so on. They are rules like the ones you write.
+* They count toward the 200-rule limit. The limit is counted in the order of the file, so in a nearly full file write new rules above them.
+* Their `order` is the largest there is, `9223372036854775807`, with a comment that says why. Every rule you write later ranks above them, unless you change their `order`.
+* A moved `contains` rule also ignores capitals outside A to Z, which `links.toml` does not.
 
 ## This computer only
 
@@ -98,7 +107,8 @@ A rule with a key that is not listed, a value of the wrong kind, no condition or
 
 Two more messages keep a rule and tell you about it:
 
-* `rule b never sets pin_to: rule a matches the same pages first`. Two rules have the same conditions and set an action differently; the earlier one wins. For `space`, the later one is still used in a Profile that does not have the earlier one's Space.
+* `rule b never sets pin_to: rule a matches the same pages first`. Two rules have the same conditions and set an action differently; the earlier one wins. Nothing is said when a tag added between the two may let the later rule match a page the earlier one did not.
+* `rule b sets space only when the Space Work is missing: rule a matches the same pages first`. The same for `space`: the later rule is used only in a Profile that has no Space of the earlier one's name (here `Work`).
 * `rule x: the title is not known when a link arrives`. The rule has `title` or `tagged`, and its only action is `space`.
 
 A mistake in the file's writing itself (a bracket or a quote that is not closed) means the file cannot be read; the check names the line.

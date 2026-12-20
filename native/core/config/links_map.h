@@ -79,17 +79,22 @@ LinksResolved ResolveLinks(const Value& merged, const PatternNormalizer& normali
 // (RouteHost) would have two dropped, and "example.com.." would match where LinkRouteMatches refuses it. The host is the site or one of its subdomains. An IP
 // address matches only itself: a name that ends in a number is one, as Chromium reads it, and so is a name in [ ].
 bool SiteMatches(std::string_view site, std::string_view host);
-// `text` is normalized (ASCII lowercase). `address` is host + path + query with percent-escapes decoded; its ASCII capitals do not matter.
+// rules.toml's `contains`. `text` is folded (FoldText). `address` is host + path + query with percent-escapes decoded; its capitals do not matter, in any script.
+// links.toml's own `contains` (LinkRouteMatches) ignores ASCII capitals only, so the two agree on everything but a capital outside ASCII.
 bool ContainsMatches(std::string_view text, std::string_view address);
 
 // ---- Names ----
 
-// How a Space's or a Profile's name is compared, and a rules.toml `title`: without the ASCII white space and the no-break spaces at both ends, and without telling
-// capitals from small letters in any script, by Unicode's simple case folding (case_fold.h: one code point to one, so "\u00df" is not "ss"). No Unicode
+// How a Space's or a Profile's name is compared: without the ASCII white space and the no-break spaces at both ends, and without telling these capitals from small
+// letters: A-Z, U+00C0-U+00DE (not U+00D7), the pairs of Latin Extended-A (U+0100-U+017E, but not U+0130 or U+0138; U+0178 folds to U+00FF), Greek U+0391-U+03A9
+// (not U+03A2; U+03C2 final sigma folds to U+03C3) and Cyrillic U+0400-U+042F. Nothing else folds (an accented Greek capital, Armenian, Georgian, ...), and no Unicode
 // normalization form is applied (a letter with a combining accent differs from the one letter). The empty text means "no name".
 std::string FoldName(std::string_view name);
 // Both fold to the same, non-empty name.
 bool SameName(std::string_view a, std::string_view b);
+// The text rules.toml's `title` and `contains` are compared in: every code point by Unicode's simple case folding (case_fold.h), so capitals do not matter in any
+// script. Nothing is trimmed, and bytes that are not UTF-8 are kept. Names are not compared with this: they keep FoldName.
+std::string FoldText(std::string_view text);
 
 // ---- One Profile ----
 

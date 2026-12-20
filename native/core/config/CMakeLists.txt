@@ -22,6 +22,12 @@ target_compile_options(crescent_config_settings_test PRIVATE ${CRESCENT_STRICT} 
 add_test(NAME crescent_config_settings COMMAND crescent_config_settings_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/settings.toml)
 
 # links.toml (issue #279, PR 5a): entries, the cap, name matching and how a file's rules apply to one Profile. The last argument is the shipped default file, which the test parses.
+# The case folding table against the Unicode data it is made from.
+add_executable(crescent_config_case_fold_test ${CMAKE_CURRENT_SOURCE_DIR}/test/case_fold_test.cc)
+target_link_libraries(crescent_config_case_fold_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_case_fold_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_case_fold COMMAND crescent_config_case_fold_test ${CMAKE_CURRENT_SOURCE_DIR}/unicode/CaseFolding.txt)
+
 add_executable(crescent_config_links_test ${CMAKE_CURRENT_SOURCE_DIR}/test/links_map_test.cc)
 target_link_libraries(crescent_config_links_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_links_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})

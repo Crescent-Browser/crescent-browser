@@ -298,20 +298,26 @@ void Names() {
   CheckEq(FoldName("\xC4\x80\xC5\xB8"), "\xC4\x81\xC3\xBF", "Latin Extended-A folds");
   CheckEq(FoldName("\xCE\x91\xCE\x99\xCE\xA3"), "\xCE\xB1\xCE\xB9\xCF\x83", "Greek folds");
   CheckEq(FoldName("\xD0\x94\xD0\x9E\xD0\x9C"), "\xD0\xB4\xD0\xBE\xD0\xBC", "Cyrillic folds");
-  CheckEq(FoldName("\xE6\x97\xA5\xE6\x9C\xAC"), "\xE6\x97\xA5\xE6\x9C\xAC", "a script without capitals is kept as written");
-  // Unicode simple case folding (case_fold.h), in every script.
-  CheckEq(FoldName("\xCE\x86\xCE\x8F"), "\xCE\xAC\xCF\x8E", "accented Greek capitals");
-  CheckEq(FoldName("\xCF\x82\xCE\xA3"), "\xCF\x83\xCF\x83", "the final sigma");
-  CheckEq(FoldName("\xD4\xB1\xE1\xB2\x90\xE1\xB8\x80"), "\xD5\xA1\xE1\x83\x90\xE1\xB8\x81", "Armenian, Georgian, Latin Extended Additional");
-  CheckEq(FoldName("\xF0\x90\x90\x80"), "\xF0\x90\x90\xA8", "past the first 65536");
-  CheckEq(FoldName("\xE2\x84\xAA\xE1\xBA\x9E"), "k\xC3\x9F", "the Kelvin sign is k, and the capital sharp s folds to one letter");
-  CheckEq(FoldName("\xC3\x9F\xC4\xB0\xC4\xB1\xC3\x97"), "\xC3\x9F\xC4\xB0\xC4\xB1\xC3\x97", "sharp s, dotted and dotless i and a sign stay");
-  // In a run that folds every other code point, the ones between stay; the first and the last of a run fold.
-  CheckEq(FoldName("\xC4\x80\xC4\x81\xC4\xAE\xC4\xAF"), "\xC4\x81\xC4\x81\xC4\xAF\xC4\xAF", "pairs");
-  CheckEq(FoldName("\xC3\x80\xC3\x96\xC3\x98\xC3\x9E\xC2\xB5"), "\xC3\xA0\xC3\xB6\xC3\xB8\xC3\xBE\xCE\xBC", "the ends of runs, and the micro sign");
-  Check(SameName("\xCE\x86\xCE\x9B\xCE\xA6\xCE\x91", "\xCE\xAC\xCE\xBB\xCF\x86\xCE\xB1"), "a name with an accent, without case");
+  CheckEq(FoldName("\xE6\x97\xA5\xE6\x9C\xAC"), "\xE6\x97\xA5\xE6\x9C\xAC", "other scripts are kept as written");
   CheckEq(FoldName("a\xFF" "b"), "a\xFF" "b", "bytes that are not UTF-8 are kept");
   CheckEq(FoldName("   "), "", "nothing left is no name");
+  // Names fold only the capitals listed in links_map.h, as they always have: a name or an alias a person has keeps meaning what it meant.
+  CheckEq(FoldName("\xCE\x86"), "\xCE\x86", "an accented Greek capital is not folded in a name");
+  CheckEq(FoldName("\xC2\xB5"), "\xC2\xB5", "the micro sign stays the micro sign");
+  Check(!SameName("\xCE\x86\xCE\xBB\xCF\x86\xCE\xB1", "\xCE\xAC\xCE\xBB\xCF\x86\xCE\xB1"), "two Spaces that differ by such a capital are two");
+  {
+    const std::vector<SpaceName> spaces = {{"first", "\xCE\x86\xCE\xBB\xCF\x86\xCE\xB1"}, {"second", "\xCE\xAC\xCE\xBB\xCF\x86\xCE\xB1"}};
+    const ProfileLinks applied = ApplyToProfile(ResolveLinks(Parse("[[route]]\nsite = \"a.com\"\nspace = \"\xCE\xAC\xCE\xBB\xCF\x86\xCE\xB1\"\n").value).routes,
+                                                "Personal", spaces, {"Personal"});
+    Check(applied.applied.size() == 1 && applied.applied[0].space_id == "second" && applied.warnings.empty(), "a route picks the Space it names");
+  }
+  // rules.toml's text: Unicode simple case folding (case_fold.h), in every script.
+  CheckEq(FoldText("  A \xCE\x86\xCE\x8F"), "  a \xCE\xAC\xCF\x8E", "accented Greek capitals, nothing trimmed");
+  CheckEq(FoldText("\xCF\x82\xCE\xA3\xC2\xB5"), "\xCF\x83\xCF\x83\xCE\xBC", "the final sigma and the micro sign");
+  CheckEq(FoldText("\xD4\xB1\xE1\xB2\x90\xF0\x90\x90\x80"), "\xD5\xA1\xE1\x83\x90\xF0\x90\x90\xA8", "Armenian, Georgian, past the first 65536");
+  CheckEq(FoldText("\xE1\xBF\x93\xE1\xBF\xA3\xEF\xAC\x85"), "\xCE\x90\xCE\xB0\xEF\xAC\x86", "the three that only an S row folds");
+  CheckEq(FoldText("\xC3\x9F\xE1\xBA\x9E\xC4\xB0\xC4\xB1"), "\xC3\x9F\xC3\x9F\xC4\xB0\xC4\xB1", "sharp s is not ss, and the dotted and dotless i stay");
+  CheckEq(FoldText("a\xFF" "B"), "a\xFF" "b", "bytes that are not UTF-8 are kept");
   Check(SameName("Work", " WORK "), "case and edges");
   Check(!SameName("Work", "Work 2"), "different names");
   Check(!SameName("", ""), "no name matches nothing, not even no name");

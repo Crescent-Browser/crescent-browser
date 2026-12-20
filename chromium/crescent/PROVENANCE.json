@@ -3,7 +3,8 @@
   "description": "Provenance of every file under chromium/crescent/, checked by tools/check-provenance.mjs. 'crescent' = original code, MIT header. 'chromium' = derived from a Chromium file (needs 'upstream', optional 'year'), keeps Chromium's notice. 'apache' = derived from Apache-2.0 code. 'third-party' = bundled work with its own license (no header added). Classified on 2026-11-24 by comparing each file with Chromium 157.0.8103.51 (verbatim lines, identifier-insensitive token windows, class and file names) and by reading the git history of each file; no file was found to be copied from or begun as a copy of a Chromium file. The patches listed under 'patches' change Chromium's own files and stay under Chromium's license.",
   "files": {
     "BUILD.gn": {
-      "provenance": "crescent"
+      "provenance": "crescent",
+      "note": "Builds native/core/config/case_fold.cc, a table generated from Unicode 17.0.0 CaseFolding.txt, Copyright (c) 1991-2026 Unicode, Inc., Unicode License v3; the copyright and permission notice is native/core/config/unicode/LICENSE.txt and THIRD_PARTY_NOTICES.md."
     },
     "address_input_policy.cc": {
       "provenance": "crescent"

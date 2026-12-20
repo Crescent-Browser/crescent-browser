@@ -342,6 +342,10 @@ identify sign-in providers, and trademark rights remain with their owners.
 
 `ios/Packages/CrescentCore/Sources/CWebP/` holds unmodified files of libwebp 1.6.0 (revision `68dd1c3040d500f56fe7ffb754b1813fb64b5887` of https://chromium.googlesource.com/webm/libwebp, the revision Chromium ships), Copyright (c) 2010, Google Inc. It is licensed under the BSD 3-Clause License; the licence (`LICENSE`), the patent grant (`PATENTS`) and the authors (`AUTHORS`) are in that folder, and what is vendored and why is in its `README.crescent.md`. The licence is also listed in the app's Settings › Licences.
 
+## Unicode case folding data
+
+`native/core/config/unicode/CaseFolding.txt` is the unmodified `CaseFolding.txt` of Unicode 17.0.0 (https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt), Copyright (c) 1991-2026 Unicode, Inc., under the Unicode License v3. `native/core/config/case_fold.cc`, which the browser and the `crescent` tool compile, is a table generated from it. The copyright and permission notice is in `native/core/config/unicode/LICENSE.txt`.
+
 ## Sync-route and import-source marks
 
 The Welcome screen shows each VPN provider it can set up (Tailscale, ZeroTier, WireGuard, Cloudflare for WARP, NetBird), each browser it can import from (Arc, Chrome, Microsoft Edge, Zen, Firefox) and the eight web apps of its Favorites page (Gmail, Google Calendar, Slack, Notion, GitHub, Figma, Spotify, YouTube) with that product's own mark, so a person can recognise it. They are in `chromium/crescent/onboarding/brands/`, were found with Open Brand Assets (https://github.com/lxf82dev/open-brand-assets, `logos.py`), and are used unmodified. The file-by-file source (a commit where the collection has one, otherwise the retrieval URL) and SHA-256 are in `chromium/crescent/PROVENANCE.json`.

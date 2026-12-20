@@ -12,8 +12,8 @@
 //
 // Conditions:
 //   site      a site or a list of up to kMaxRuleSites: the page's host is that domain or a subdomain (links.toml's rule, SiteMatches)
-//   contains  text in the address's host, path or query; ASCII capitals do not matter; at most kMaxRuleContainsBytes (ContainsMatches)
-//   title     text in the tab's title, ignoring case as FoldName does; at most kMaxRuleTitleBytes
+//   contains  text in the address's host, path or query; capitals do not matter, in any script (FoldText); at most kMaxRuleContainsBytes (ContainsMatches)
+//   title     text in the tab's title; capitals do not matter, in any script (FoldText); at most kMaxRuleTitleBytes
 //   tagged    a tag that an earlier rule added
 //   profile   only this Profile, by its name (SameName)
 // Actions:
@@ -30,8 +30,9 @@
 // A rule that is wrong in any way (a key that does not exist, a value of the wrong type or out of its range, no condition, no action) is ignored on its own,
 // with one warning ("rule figma: ..."; the status line and Settings put "rules.toml: " in front); every other rule still applies. Two rules with the same
 // conditions that set one action differently are not an error: the earlier wins, and the later is told ("rule b never sets pin_to: rule a matches the same
-// pages first"). A rule with `title` or `tagged` whose only action is `space` is kept and is told "the title is not known when a link arrives". The file holds
-// at most kMaxRules rules that read cleanly, counted in the file's order.
+// pages first"; for `space`, "rule b sets space only when the Space Work is missing: rule a matches the same pages first"). A rule with `title` or `tagged`
+// whose only action is `space` is kept and is told "the title is not known when a link arrives". The file holds at most kMaxRules rules that read cleanly,
+// counted in the file's order.
 //
 // local/rules.toml is laid over the shared file by id (OverlayEntries, "rule"): a local rule replaces the shared rule as a whole, and the local file's rules
 // come after the shared ones that remain. CombineRuleFiles says which file each warning belongs to.
@@ -94,8 +95,8 @@ struct Rule {
   int64_t order = 0;
   // Conditions. An empty list or text is a condition the rule does not write.
   std::vector<std::string> sites;  // normalized, no repeats
-  std::string contains;            // normalized (without a normalizer: trimmed, ASCII lowercase)
-  std::string title;               // folded (FoldName)
+  std::string contains;            // normalized, then folded (FoldText)
+  std::string title;               // folded (FoldText)
   std::string tagged;
   std::string profile;             // trimmed, as written
   // Actions.
@@ -117,7 +118,7 @@ struct RulesResolved {
 
 // Reads the merged rules.toml (the shipped default overlaid by the person's file; local/rules.toml already laid over it where the caller reads it). Never
 // fails: whatever is wrong becomes a warning, and the rest still applies. `normalizer` is the browser's rule for a site and a `contains` text (link_file_routes.h).
-// Without one, a site is normalized as ResolveLinks does without one, and `contains` is trimmed and its ASCII capitals made small.
+// Without one, a site is normalized as ResolveLinks does without one, and `contains` is trimmed. Either way `contains` is then folded (FoldText).
 RulesResolved ResolveRules(const Value& merged, const PatternNormalizer& normalizer = PatternNormalizer());
 
 // What one file says about itself.
@@ -208,8 +209,9 @@ struct LinksConversion {
 };
 
 // rules.toml with what `links`'s routes say added to it: one [rule.link-<n>] for each route, n being the route's number in links.toml, in the routes' order.
-// `rules_toml` and `local_rules_toml` are the two files' texts (empty when there is none). The new rules share one `order`, above that of every rule with a
-// `space`, so a link goes where it went: to the rules first, then to the routes in their order. It converts everything or nothing: a route links.toml reports,
+// `rules_toml` and `local_rules_toml` are the two files' texts (empty when there is none). The new rules have the largest `order` there is, with a comment that
+// says so, so every rule written before or after comes before them, as rules.toml comes before links.toml, and they keep the routes' order among themselves.
+// They are ordinary rules: they count toward kMaxRules. It converts everything or nothing: a route links.toml reports,
 // a taken id, the limit of rules or anything else that would change what is in use refuses, with `problem` saying why. Only a caller that has written
 // `rules_toml` may tell the person links.toml can go.
 LinksConversion LinksAsRules(const LinksResolved& links, std::string_view rules_toml, std::string_view local_rules_toml,

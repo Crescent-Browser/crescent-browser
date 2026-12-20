@@ -6,20 +6,32 @@ PR 5.1 of [the plan](plans/v0.2/files-and-rules.md), (f). `rules.toml` can be wr
 
 **What is in it.**
 - `native/core/config/rules_map.{h,cc}`: `ResolveRules`, `CombineRuleFiles` (with `local/rules.toml`), `EvaluateRules`, `ParsePinTarget`, `FindPinPlace` and `LinksAsRules`, with the limits and warnings of the design.
-- `native/core/config/case_fold.{h,cc}`: Unicode simple case folding. `FoldName` uses it, so every name comparison (Spaces, Profiles, command words, a rule's `title`) now ignores capitals in every script, not only Latin, Greek and Cyrillic without accents.
+- `native/core/config/case_fold.{h,cc}`: Unicode simple case folding, generated from `unicode/CaseFolding.txt` (17.0.0) by `unicode/generate_case_fold.py`, and tested against it. Only `rules.toml`'s text conditions use it (`FoldText` in `links_map.cc`).
+
 - The overlay of a `local/` file looks ids up in an index, so two large files cost no more than one pass each.
-- `SiteMatches` and `ContainsMatches` in `links_map.{h,cc}`: `LinkRouteMatches`'s rule on an address's parts, without Chromium.
+- `SiteMatches` and `ContainsMatches` in `links_map.{h,cc}`: `LinkRouteMatches`'s rule on an address's parts, without Chromium; `ContainsMatches` also ignores capitals outside ASCII.
 - `rules.toml` is a known file with a shipped example, so **Copy example**, **Reset…** and migrations take it. `crescent config check` reads it and `local/rules.toml`.
 - The shipped `defaults/rules.toml`, one line in the shipped `links.toml`, `rules.md` in the `crescent` skill, and the manual.
 
+**Which comparison each thing uses.**
+
+| What | Compared by |
+| --- | --- |
+| Space and Profile names (`links.toml`, `rules.toml`, `pin_to`, Live Folders, the command file) | `SameName`: `FoldName`, as before. Capitals of `A`-`Z`, Latin-1, Latin Extended-A, unaccented Greek and Cyrillic. |
+| Command aliases and words, menu search words | `FoldName`, as before |
+| `title` and `contains` of `rules.toml` | `FoldText`: Unicode simple case folding, every script |
+| `contains` of `links.toml` and Settings | ASCII capitals only, as before |
+| `site` everywhere | the host, ASCII capitals |
+
 **Departures and choices.**
+- `contains` in `rules.toml` ignores every capital, where the design says ASCII ones. A converted `contains` route with a letter outside ASCII therefore matches both cases.
 - `space` is not simply first-wins: a rule whose Space the Profile lacks is passed over, as `links.toml` does, so converting `links.toml` keeps its fallbacks. `pin_to` still does not fall through.
-- The conflict warning for `space` stays as written, though in a Profile without the earlier rule's Space the later one is used.
-- The conversion gives its rules an `order` above every `space` rule instead of the routes' own places, so rules keep winning over routes. It takes both files' texts and refuses rather than convert a part.
+- The conflict warning for `space` is not the design's sentence: it reads `rule b sets space only when the Space Work is missing: rule a matches the same pages first`.
+- The conversion gives its rules the largest `order`, with a comment, instead of the routes' own places: every rule, also one written later, ranks above them. They are ordinary rules and count toward the 200. It takes both files' texts and refuses rather than convert a part.
 - A migration may only replace a stock `rules.toml`, never edit it.
 - `profile` counts as a condition: a rule with only `profile` matches every page of that Profile.
 - "the title is not known when a link arrives" is said for `title` and for `tagged`, as the design words it, although a tag an earlier rule gives for the site is known then.
-- The conflict warning is said once for each action that differs, and not when a rule between the two can give the tag the later one asks for to a page that lacked it.
+- The conflict warning is said once for each action that differs, and not when a rule between the two may give the tag the later one asks for to a page that lacked it.
 - The limit of 200 counts rules that read cleanly, in the file's order, not in evaluation order.
 - `pin_to`'s `\/` needs single quotes: TOML has no such escape in double quotes.
 - `FindPinPlace` is more than the design's list of functions. It is where the sentences about a missing Space or folder are.
@@ -29,13 +41,13 @@ PR 5.1 of [the plan](plans/v0.2/files-and-rules.md), (f). `rules.toml` can be wr
 **Known limits.**
 - The running browser reads `rules.toml` as a known file, so `config-status.json` and the Settings line report a file it cannot parse, but not a rule's warnings.
 - `config check` has no GURL: it takes a `site` as written, in small letters.
-- Whether a rule can give a tag anew is judged from what rules write. It does not follow a chain of `tagged` rules, and may then stay quiet about a rule that never wins.
+- Whether a rule can give a tag anew is judged from what rules write, and the warning is given only when it is sure. It does not follow chains of `tagged` rules, and it counts the limit of 16 tags over every earlier rule, so it can stay quiet about a rule that never wins.
 
-**Checked.** ctest (63 of 63); the rules, links, loader, migrations, overlay, commands, menus and CLI tests under AddressSanitizer; Clang with the missing-initializer warnings on (none; GCC is not installed where this was built); `npm test`; `tools/check-provenance.mjs`; and the Python suite (its one known failure, the ad-hoc pipeline test). 151 one-line changes that each break a rule made a test fail. The Chromium build, the smokes and a packaged copy were run on the first commit of this work only, not on the changes after it: name folding (`case_fold.cc` is a new file in the build), the conversion, the `space` fallback, the warnings of the two files, the overlay and the migration rule.
+**Checked.** ctest (64 of 64); the rules, links, case folding, loader, migrations, overlay, commands, menus and CLI tests under AddressSanitizer; Clang with the missing-initializer warnings on (none; GCC is not installed where this was built, so CI's Linux job is its first GCC build); `npm test`; `tools/check-provenance.mjs`; and the Python suite (its one known failure, the ad-hoc pipeline test). 165 one-line changes that each break a rule made a test fail. The Chromium build, the smokes and a packaged copy were run on the first commit of this work; the changes after it were not built in Chromium when this was written.
 
 **For PR 5.2 onwards.**
 - `config_service`: resolve `rules.toml` on the file sequence with `FileRouteNormalizer()` and set the file's warnings from it (today it sets none), add `rules_resolved()`, and read it once at startup as `links.toml` is.
-- `RuleSubject`: `host` is `std::string(url.host())`, **not** `RouteHost(url)` (the core drops the one trailing dot; dropping it twice would match "example.com.."). `address` is `RouteSearchText(url)`. Both are empty unless the address is `http` or `https`. `profile` is the Profile's name, and `spaces` is the names of all its Spaces. `rules_file_smoke` should check `SiteMatches` and `ContainsMatches` against `LinkRouteMatches`, hosts with two trailing dots included, or `LinkRouteMatches` can call them.
+- `RuleSubject`: `host` is `std::string(url.host())`, **not** `RouteHost(url)` (the core drops the one trailing dot; dropping it twice would match "example.com.."). `address` is `RouteSearchText(url)`. Both are empty unless the address is `http` or `https`. `profile` is the Profile's name, and `spaces` is the names of all its Spaces. `rules_file_smoke` should check `SiteMatches` and `ContainsMatches` against `LinkRouteMatches`, hosts with two trailing dots included. `ContainsMatches` differs from it for a capital outside ASCII, on purpose.
 - A link from another app: `EvaluateRules` with an empty `title`. When `space` is set, the Space is the first in the sidebar whose name is `SameName` to it. Do not use `FindPinPlace` for this: there "." is the tab's own Space. When it is not set, `links.toml`, then Settings' rules. The core gives no warning for a Space that is missing; say it as `ApplyToProfile` does for a route.
 - `pin_to`: `FindPinPlace` with the Profile's Spaces and folders in the sidebar's order. A target that is not found is not passed on to a later rule.
 - The conversion: on the file sequence, resolve the person's `links.toml`, read `rules.toml` and `local/rules.toml` (empty text when there is none), and call `LinksAsRules` with `FileRouteNormalizer()`. Only when `ok`, write `rules_toml` as the new `rules.toml` and then set `links.toml` aside. Otherwise show `problem` and change nothing.

@@ -17,8 +17,8 @@
 #            ("https://www.github.com/crescent"); Crescent keeps the site, as Settings does for "Site is".
 #   contains some text. The rule matches any link that has it in its site, path or query ("jira" matches a link to jira.example.org and to example.org/jira/1).
 #            The ASCII capitals A to Z do not matter; any other letter has to be written as in the link.
-#   space    the name of a Space, as the sidebar shows it. Spaces at the ends do not matter, and neither do capitals (accents do).
-#            The name is looked up in each Profile's own Spaces when a link comes in, so renaming, adding or removing a Space changes
+#   space    the name of a Space, as the sidebar shows it. Spaces at the ends do not matter, and neither do capitals of the Latin, Greek and Cyrillic letters (other
+#            writing is compared as written). The name is looked up in each Profile's own Spaces when a link comes in, so renaming, adding or removing a Space changes
 #            the result at once, with no restart. If a Profile has two Spaces with the same name, the first one in its sidebar is used, and Settings > Links says so.
 #   profile  optional. Only this Profile uses the rule (its name as Settings > Profiles shows it). Without it every Profile does.
 #   id       optional. A name for the rule that syncing it between your computers will use later: lowercase letters, digits, "-" and "_", starting with a letter or a
