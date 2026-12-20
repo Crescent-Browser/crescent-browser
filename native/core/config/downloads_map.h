@@ -152,7 +152,7 @@ struct FileIdentity {
 // A folder that exists, as the browser finds it at one moment: its path with every link followed, and its identity.
 struct ResolvedFolder {
   std::string real_path;
-  FileIdentity identity;
+  FileIdentity identity{};
   bool operator==(const ResolvedFolder&) const = default;
 };
 
@@ -165,7 +165,7 @@ struct DownloadPlan {
   std::string skipped;           // why the rule does nothing for this download ("choose a folder for `finance` on this computer"); everything below is then empty
   std::string requested_folder;  // the full path as the rule writes it: what to make, resolve and check. Never where to write. Empty: the rule names no folder
   bool named_place = false;      // the folder is written as {path:name}, so it may be outside the home folder
-  ResolvedFolder destination;    // the checked folder, set by CheckDownloadFolder alone: the only path to create and reserve the file in. Empty until then
+  ResolvedFolder destination{};   // the checked folder, set by CheckDownloadFolder alone: the only path to create and reserve the file in. Empty until then
   std::string file_name;    // the whole new name, with Chromium's extension; empty: the name Chromium chose
   std::string open_with;    // as the rule writes it; ask DecideDownloadOpen when the download is complete
   int clean_after_days = 0; // 0: the file is never cleaned up
@@ -230,8 +230,8 @@ struct DownloadOpenFacts {
   bool programs_allowed = false;      // Run my programs is on
   // The verdicts above are about the file the browser wrote, and something else can be put at its path afterwards. So that file and what is at the path now must be
   // one plain file.
-  FileIdentity written;  // of the file the browser wrote, taken from its own handle, as for AddCleanupRecord
-  FileIdentity at_path;  // of what is at file_path, read with one look that follows no link
+  FileIdentity written{};  // of the file the browser wrote, taken from its own handle, as for AddCleanupRecord
+  FileIdentity at_path{};  // of what is at file_path, read with one look that follows no link
   bool regular = false;  // what that look found is a plain file
   std::string file_path;              // the finished file's full path, as it is on disk: its final name is what is judged
 };
@@ -260,8 +260,8 @@ bool DownloadTypeOpens(std::string_view file_name, bool in_named_app);
 // What the browser keeps about a file a rule with `clean_after_days` placed, read after Crescent's own last write to it (the quarantine mark included).
 struct CleanupRecord {
   std::string path;       // the file's path inside folder.real_path
-  ResolvedFolder folder;  // the folder that holds it: resolved path and identity
-  FileIdentity file;
+  ResolvedFolder folder{};  // the folder that holds it: resolved path and identity
+  FileIdentity file{};
   int64_t size = -1;
   int64_t modified_ns = 0;  // the time of the last write, in nanoseconds since 1970
   // The time of the last change of the file or what is kept about it: st_ctime, which a program cannot set back. On Windows ChangeTime, which a program can set, so
@@ -279,7 +279,7 @@ struct CleanupRecord {
 struct FileFacts {
   bool exists = false;
   bool regular = false;
-  FileIdentity identity;
+  FileIdentity identity{};
   int64_t size = -1;
   int64_t modified_ns = 0;
   int64_t changed_ns = 0;

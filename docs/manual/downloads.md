@@ -123,7 +123,7 @@ It also never opens:
 * a file whose addresses Safe Browsing did not check, for example with Safe Browsing off;
 * a file that came over an insecure connection, even for one step of a redirect;
 * a file that is marked as able to run, or one of a type Crescent would not open by itself;
-* a file that is not the one it downloaded, such as another file put at the same name before it is opened;
+* a file that is not the one it downloaded, such as another file it finds at the same name when it looks, just before opening it;
 * on macOS and Linux, a file whose name ends in a dot or a space;
 * on Windows, a file whose path has a stream or a device name in it;
 * anything from a private or guest window.
