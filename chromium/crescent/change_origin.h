@@ -52,6 +52,13 @@ class ScopedChangeOrigin {
   ChangeOrigin previous_;
 };
 
+// Runs `then` as it would have run under `asked`: for a question put while something was being changed, and answered after that had returned.
+template <typename Then>
+void RunAsAsked(const ChangeOrigin& asked, Then then) {
+  const ScopedChangeOrigin origin(asked.actor, asked.name);
+  then();
+}
+
 }  // namespace crescent
 
 #endif  // CRESCENT_CHANGE_ORIGIN_H_

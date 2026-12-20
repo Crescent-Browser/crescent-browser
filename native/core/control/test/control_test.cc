@@ -3018,10 +3018,8 @@ BrowsingFacts Actable() {
   return facts;
 }
 
-const std::vector<WindowFacts>& ActionWindows() {
-  static const std::vector<WindowFacts> windows = {
-      {"Default", true, true, "9"}, {"Default", true, false, "3"}, {"Default", true, false, "7"}, {"Profile 1", true, false, "13"}};
-  return windows;
+std::vector<WindowFacts> ActionWindows() {
+  return {{"Default", true, true, "9"}, {"Default", true, false, "3"}, {"Default", true, false, "7"}, {"Profile 1", true, false, "13"}};
 }
 
 struct Acted {

@@ -16,6 +16,7 @@
 #include <variant>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -1052,15 +1053,17 @@ void PostFlush(base::TimeDelta delay) {
 }  // namespace
 
 namespace {
-// Windows made to be given the pins (RequestWindowPinsFor) whose fill has not run yet.
-std::set<SessionID>& RequestedWindows() {
-  static base::NoDestructor<std::set<SessionID>> windows;
+// Windows made to be given the pins (RequestWindowPinsFor) whose fill has not run yet, each watched so that one that goes away first leaves nothing here.
+std::map<SessionID, base::CallbackListSubscription>& RequestedWindows() {
+  static base::NoDestructor<std::map<SessionID, base::CallbackListSubscription>> windows;
   return *windows;
 }
 }  // namespace
 
 void RequestWindowPinsFor(BrowserWindowInterface* window) {
-  if (window && !window->GetProfile()->IsOffTheRecord()) RequestedWindows().insert(window->GetSessionID());
+  if (!window || window->GetProfile()->IsOffTheRecord()) return;
+  RequestedWindows()[window->GetSessionID()] = window->RegisterBrowserDidClose(
+      base::BindRepeating([](BrowserWindowInterface* closed) { RequestedWindows().erase(closed->GetSessionID()); }));
 }
 
 void RequestWindowPins(Profile* profile) {

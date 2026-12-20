@@ -2318,16 +2318,17 @@ index e0224615ed..b44c6d5bd0 100644
                bwi))
            .SetActionId(kActionShowDownloadsPage)
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 7a28550f0e..6dfa5daf1f 100644
+index 7a28550..10dc96b 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
-@@ -2,9 +2,33 @@
+@@ -2,9 +2,34 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
 +#include "crescent/space_theme_editor.h"
 +#include "crescent/last_tab_navigation.h"
 +#include "crescent/workspace_commands.h"
++#include "crescent/change_origin.h"
  #include "chrome/browser/ui/browser_command_controller.h"
 +#include "chrome/browser/ui/tabs/crescent_stash.h"
 +
@@ -2355,7 +2356,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #include <string>
  #include <string_view>
  
-@@ -50,6 +74,8 @@
+@@ -50,6 +75,8 @@
  #include "chrome/browser/ui/side_panel/side_panel_entry_id.h"
  #include "chrome/browser/ui/side_panel/side_panel_ui.h"
  #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -2364,7 +2365,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #include "chrome/browser/ui/toolbar/chrome_labs/chrome_labs_utils.h"
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "chrome/browser/ui/views/side_panel/tabs_from_other_devices/tabs_from_other_devices_side_panel_coordinator.h"
-@@ -77,6 +103,8 @@
+@@ -77,6 +104,8 @@
  #include "components/tabs/public/tab_interface.h"
  #include "components/translate/core/browser/translate_manager.h"
  #include "components/zoom/zoom_controller.h"
@@ -2373,7 +2374,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #include "content/public/browser/web_contents.h"
  #include "content/public/common/profiling.h"
  #include "extensions/browser/extension_registrar.h"
-@@ -160,6 +188,253 @@ bool IsLockedForOnTask(BrowserWindowInterface* browser) {
+@@ -160,6 +189,256 @@ bool IsLockedForOnTask(BrowserWindowInterface* browser) {
  }
  #endif  // BUILDFLAG(IS_CHROMEOS)
  
@@ -2550,6 +2551,9 @@ index 7a28550f0e..6dfa5daf1f 100644
 +                    [&](const auto& candidate) { return candidate.get() == member; });
 +              })) {
 +            recorded_splits.insert(*split);
++            // The record is made before the tab strip hears of the close, so the close starts here
++            // (crescent/crescent_stash.h SetClosedBy).
++            for (auto* member : members) crescent::SetClosedBy(member->GetContents(), crescent::CurrentScriptActor());
 +            model->delegate()->CreateHistoricalSplit(*split);
 +          }
 +        }
@@ -2627,7 +2631,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }  // namespace
  
  ///////////////////////////////////////////////////////////////////////////////
-@@ -233,6 +508,13 @@ BrowserCommandController::BrowserCommandController(BrowserWindowInterface* bwi)
+@@ -233,6 +512,13 @@ BrowserCommandController::BrowserCommandController(BrowserWindowInterface* bwi)
    }
  
    profile_pref_registrar_.Init(profile()->GetPrefs());
@@ -2641,7 +2645,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #if BUILDFLAG(IS_LINUX)
    profile_pref_registrar_.Add(
        prefs::kUseCustomChromeFrame,
-@@ -379,6 +661,12 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -379,6 +665,12 @@ bool BrowserCommandController::IsReservedCommandOrKey(
      return false;
    }
  
@@ -2654,7 +2658,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  #if BUILDFLAG(IS_CHROMEOS)
    // On Chrome OS, the top row of keys are mapped to browser actions like
    // back/forward or refresh. We don't want web pages to be able to change the
-@@ -428,7 +716,21 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -428,7 +720,21 @@ bool BrowserCommandController::IsReservedCommandOrKey(
    }
  #endif
  
@@ -2677,7 +2681,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }
  
  void BrowserCommandController::TabStateChanged() {
-@@ -445,6 +747,14 @@ void BrowserCommandController::ContentRestrictionsChanged() {
+@@ -445,6 +751,14 @@ void BrowserCommandController::ContentRestrictionsChanged() {
  }
  
  void BrowserCommandController::FullscreenStateChanged() {
@@ -2692,7 +2696,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    UpdateCommandsForFullscreenMode();
  }
  
-@@ -520,10 +830,70 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
+@@ -520,10 +834,70 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
  // BrowserCommandController, CommandUpdater implementation:
  
  bool BrowserCommandController::SupportsCommand(int id) const {
@@ -2763,7 +2767,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    return command_updater_->IsCommandEnabled(id);
  }
  
-@@ -549,6 +919,12 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+@@ -549,6 +923,12 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
  
    DCHECK(IsCommandEnabled(id)) << "Invalid/disabled command " << id;
  
@@ -2776,7 +2780,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    return command_updater_->ExecuteCommandWithDisposition(
        id, disposition, std::move(context), time_stamp);
  }
-@@ -1422,8 +1798,9 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
+@@ -1422,8 +1802,9 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
    command_updater_->UpdateCommandEnabled(IDC_CHROME_WHATS_NEW, show_main_ui);
  #endif
    command_updater_->UpdateCommandEnabled(IDC_SHARING_HUB, show_main_ui);
@@ -2788,7 +2792,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    command_updater_->UpdateCommandEnabled(IDC_SHOW_APP_MENU, show_main_ui);
    command_updater_->UpdateCommandEnabled(IDC_SHOW_MANAGEMENT_PAGE, true);
  
-@@ -1702,10 +2079,17 @@ void BrowserCommandController::UpdateTabRestoreCommandState() {
+@@ -1702,10 +2083,17 @@ void BrowserCommandController::UpdateTabRestoreCommandState() {
        TabRestoreServiceFactory::GetForProfile(profile());
    // The command is enabled if the service hasn't loaded yet to trigger loading.
    // The command is updated once the load completes.
@@ -2807,7 +2811,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }
  
  void BrowserCommandController::UpdateCheckedState(actions::ActionId action_id,
-@@ -1798,6 +2182,15 @@ void BrowserCommandController::UpdateCommandsForWebContentsFocus() {
+@@ -1798,6 +2186,15 @@ void BrowserCommandController::UpdateCommandsForWebContentsFocus() {
  }
  
  void BrowserCommandController::UpdateCommandsForTabStripStateChanged() {
@@ -2823,7 +2827,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    if (IsInLockedFullscreenMode(/*allow_ontask=*/false)) {
      // Keep tab management commands disabled when in locked fullscreen so users
      // cannot exit this mode. Only relevant for non-web browser scenarios.
-@@ -1960,3 +2353,24 @@ Profile* BrowserCommandController::profile() {
+@@ -1960,3 +2357,24 @@ Profile* BrowserCommandController::profile() {
  }
  
  }  // namespace chrome
@@ -4557,7 +4561,7 @@ new file mode 100644
 index 0000000000..debb0831c4
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.cc
-@@ -0,0 +1,637 @@
+@@ -0,0 +1,653 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -4576,6 +4580,9 @@ index 0000000000..debb0831c4
 +#include "chrome/browser/favicon/favicon_service_factory.h"
 +#include "chrome/browser/history/history_service_factory.h"
 +#include "chrome/browser/sessions/session_restore.h"
++#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
++#include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
++#include "chrome/browser/ui/tabs/tab_close_types_data.h"
 +#include "components/favicon/core/favicon_service.h"
 +#include "components/favicon_base/favicon_types.h"
 +#include "components/history/core/browser/history_service.h"
@@ -4651,6 +4658,13 @@ index 0000000000..debb0831c4
 +int g_import_store_pauses = 0;
 +// Nonzero while a close that was asked for earlier goes on (ScopedCloseContinuation).
 +int g_close_continuations = 0;
++// A close of the page already waits for it: the tab's own, asked and not answered, or its window's.
++bool CloseWaits(content::WebContents* contents) {
++  if (TabCloseTypesData::FromWebContents(contents)) return true;
++  tabs::TabInterface* const tab = tabs::TabInterface::MaybeGetFromContents(contents);
++  BrowserWindowInterface* const window = tab ? tab->GetBrowserWindowInterface() : nullptr;
++  return window && window->capabilities()->IsAttemptingToCloseBrowser() && contents->NeedToFireBeforeUnloadOrUnloadEvents();
++}
 +void Persist(content::WebContents* contents, bool update_store=false) {
 +  auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
 +  // Off-the-record Profiles stay entirely in memory.
@@ -5016,11 +5030,17 @@ index 0000000000..debb0831c4
 +void ForgetArchiveAddress(content::WebContents* contents) { Data(contents)->archive_at = GURL(); }
 +
 +void SetClosedBy(content::WebContents* contents, const std::string& actor) {
-+  if (!g_close_continuations) Data(contents)->closers.TabCloses(actor);
++  if (!g_close_continuations) Data(contents)->closers.TabCloses(actor, CloseWaits(contents));
 +}
 +void SetWindowClosedBy(content::WebContents* contents, const std::string& actor, bool tab_waits) {
-+  if (!g_close_continuations) Data(contents)->closers.WindowCloses(actor, tab_waits);
++  Data(contents)->closers.WindowCloses(actor, tab_waits);
 +}
++void NoteTabEntersWindow(content::WebContents* contents, const std::string& closing_by) {
++  // A page with nothing kept of it has no mark to clear.
++  if (closing_by.empty() && !contents->GetUserData(&kStashDataKey)) return;
++  Data(contents)->closers.EntersWindow(closing_by, TabCloseTypesData::FromWebContents(contents) != nullptr);
++}
++bool CloseContinues() { return g_close_continuations > 0; }
 +void ForgetTabClosedBy(content::WebContents* contents) { Data(contents)->closers.TabCloseOver(); }
 +ScopedCloseContinuation::ScopedCloseContinuation() { ++g_close_continuations; }
 +ScopedCloseContinuation::~ScopedCloseContinuation() { --g_close_continuations; }
@@ -5200,7 +5220,7 @@ new file mode 100644
 index 0000000000..cdf08cc904
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.h
-@@ -0,0 +1,178 @@
+@@ -0,0 +1,183 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -5332,22 +5352,27 @@ index 0000000000..cdf08cc904
 +// page the tab is on.
 +void ForgetArchiveAddress(content::WebContents* contents);
 +// The Archive record says which script or agent closed a page ("script:cli",
-+// "agent:<name>"; nothing for the person). Who began the latest attempt to close
-+// it is noted when that attempt starts, over what an earlier one noted, so one
-+// that is called off, refused or ignored clears nothing (crescent/archive_keys.h
-+// ArchiveClosers). This is the start of a close of the tab; `actor` is empty when
-+// no script is asking.
++// "agent:<name>"; nothing for the person): who began the latest attempt to close
++// it with no close of the page under way (crescent/archive_keys.h
++// ArchiveClosers). This is a request to close the tab; `actor` is empty when no
++// script is asking. It changes nothing when a close already waits for the page.
 +void SetClosedBy(content::WebContents* contents, const std::string& actor);
-+// The start of a close of the tab's window. `tab_waits`: a close of the tab
-+// itself still waits for its page, and keeps its mark.
++// A close of the tab's window begins. `tab_waits`: a close of the tab itself
++// still waits for its page, and keeps its mark.
 +void SetWindowClosedBy(content::WebContents* contents,
 +                       const std::string& actor,
 +                       bool tab_waits);
-+// A close of the tab's window has taken the answer a close of the tab waited
-+// for: that one is over.
++// The tab came into a window strip: no close of it alone is noted any more, and
++// it is part of that window's close when one is under way (`closing_by` is
++// whose, else empty).
++void NoteTabEntersWindow(content::WebContents* contents,
++                         const std::string& closing_by);
++// Another close has taken the answer a close of the tab waited for.
 +void ForgetTabClosedBy(content::WebContents* contents);
++// Whether what is closing now was asked for earlier (ScopedCloseContinuation).
++bool CloseContinues();
 +// While one lives, what closes was asked for earlier (a page that answered, a
-+// confirmation that was given): the two above note nothing.
++// confirmation that was given): no new attempt is noted.
 +class ScopedCloseContinuation {
 + public:
 +  ScopedCloseContinuation();
@@ -6683,7 +6708,7 @@ index 29bb29ba98..e02cfe1a19 100644
  }
  
 diff --git a/chrome/browser/ui/tabs/tab_strip_model.cc b/chrome/browser/ui/tabs/tab_strip_model.cc
-index 8e4d6e5c76..eb824c0a79 100644
+index 8e4d6e5..6c20987 100644
 --- a/chrome/browser/ui/tabs/tab_strip_model.cc
 +++ b/chrome/browser/ui/tabs/tab_strip_model.cc
 @@ -2,8 +2,23 @@
@@ -7160,7 +7185,27 @@ index 8e4d6e5c76..eb824c0a79 100644
    std::vector<tabs::TabHandle> tab_handles_to_close = get_tabs_to_close.Run();
    std::vector<tabs::TabInterface*> tabs_to_close;
    for (tabs::TabHandle handle : tab_handles_to_close) {
-@@ -4252,13 +4499,23 @@ std::vector<int> TabStripModel::GetIndicesForCommand(int index) const {
+@@ -3963,8 +4210,17 @@ void TabStripModel::ExecuteCloseTabsCommand(
+     // The delegate decides whether to close or delete the groups,
+     // potentially prompting the user to decide what action to take.
+     // ExecuteCloseTabs may or may not be called as a result.
+-    delegate_->OnGroupsDestruction(groups_to_delete, std::move(close_callback),
+-                                   delete_groups);
++    // Crescent: the question about a saved group may be answered after this returns: the close is still the asker's
++    // (crescent/change_origin.h RunAsAsked).
++    delegate_->OnGroupsDestruction(
++        groups_to_delete,
++        base::BindOnce(
++            [](const crescent::ChangeOrigin& asked,
++               base::OnceCallback<void()> close) {
++              crescent::RunAsAsked(asked, [&close] { std::move(close).Run(); });
++            },
++            crescent::CurrentChangeOrigin(), std::move(close_callback)),
++        delete_groups);
+   } else {
+     std::move(close_callback).Run();
+   }
+@@ -4252,13 +4508,23 @@ std::vector<int> TabStripModel::GetIndicesForCommand(int index) const {
        std::vector<int> split_indices(index_range.length());
        std::iota(split_indices.begin(), split_indices.end(),
                  static_cast<int>(index_range.start()));
@@ -7185,7 +7230,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  }
  
  std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
-@@ -4276,8 +4533,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
+@@ -4276,8 +4542,11 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
        std::vector<tabs::TabHandle> handles;
        handles.reserve(split_tabs.size());
        for (tabs::TabInterface* split_tab : split_tabs) {
@@ -7197,7 +7242,7 @@ index 8e4d6e5c76..eb824c0a79 100644
        return handles;
      }
      return {context_tab};
-@@ -4290,10 +4550,14 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
+@@ -4290,10 +4559,14 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsForCommand(
    // Callers such as `CommandDuplicate` rely on contiguous split tabs and
    // ascending tabstrip order.
    for (tabs::TabInterface* selected_tab : *this) {
@@ -7213,7 +7258,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    DCHECK(std::ranges::all_of(
        handles, [](tabs::TabHandle handle) { return handle.Get() != nullptr; }));
    return handles;
-@@ -4337,6 +4601,9 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
+@@ -4337,6 +4610,9 @@ std::vector<tabs::TabHandle> TabStripModel::GetTabsClosedByCommand(
      if (tab == invoked_tab || tab->IsPinned()) {
        continue;
      }
@@ -7223,7 +7268,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  
      // If the tab that the context menu command is invoked on is not selected
      // and also in a split, also exclude tabs from that split from being closed.
-@@ -4424,6 +4691,13 @@ int TabStripModel::InsertTabAtImpl(
+@@ -4424,6 +4700,13 @@ int TabStripModel::InsertTabAtImpl(
    // tab. Guard every tab insertion against one ending up in the tab strip.
    CHECK(!tab->GetContents()->IsPrivileged());
  
@@ -7237,7 +7282,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    delegate()->WillAddWebContents(tab->GetContents());
  
    const bool active = (add_types & ADD_ACTIVE) != 0 || empty();
-@@ -4742,9 +5016,24 @@ bool TabStripModel::CloseWebContentses(
+@@ -4742,9 +5025,24 @@ bool TabStripModel::CloseWebContentses(
  }
  
  TabStripSelectionChange TabStripModel::SetSelection(
@@ -7263,7 +7308,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    bool exited_focus = false;
    if (std::optional<tab_groups::TabGroupId> focused_group = GetFocusedGroup();
        focused_group.has_value()) {
-@@ -4862,6 +5151,7 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
+@@ -4862,6 +5160,7 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
    int index = (start_index + count() + delta) % count();
  
    auto is_tab_invalid = [this, &focused_group](int i) {
@@ -7271,7 +7316,7 @@ index 8e4d6e5c76..eb824c0a79 100644
      // Do not select the tab if it is in a collapsed group.
      if (IsTabCollapsed(i)) {
        return true;
-@@ -4882,11 +5172,13 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
+@@ -4882,11 +5181,13 @@ void TabStripModel::SelectRelativeTab(TabRelativeDirection direction,
    }
  }
  
@@ -7288,7 +7333,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    tabs::TabInterface* active_tab = GetTabAtIndex(active_tab_index);
  
    // The range of indices being moved. This will either be the active tab, or
-@@ -4904,6 +5196,11 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
+@@ -4904,6 +5205,11 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
    int neighbor_index = direction == TabRelativeDirection::kNext
                             ? moving_index_range.end()
                             : moving_index_range.start() - 1;
@@ -7300,7 +7345,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    if (ContainsIndex(neighbor_index) &&
        IsTabPinned(moving_index_range.start()) == IsTabPinned(neighbor_index)) {
      int offset = 1;
-@@ -4911,8 +5208,9 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
+@@ -4911,8 +5217,9 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
          neighbor->IsSplit()) {
        offset = GetIndexRangeOfSplit(neighbor->GetSplit().value()).length();
      }
@@ -7312,7 +7357,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    }
  
    std::optional<tab_groups::TabGroupId> current_group =
-@@ -4951,7 +5249,14 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
+@@ -4951,7 +5258,14 @@ void TabStripModel::MoveTabRelative(TabRelativeDirection direction) {
                             : tabs_in_group.start();
          target_group = std::nullopt;
        } else {
@@ -7328,7 +7373,7 @@ index 8e4d6e5c76..eb824c0a79 100644
        }
      }
    }
-@@ -5075,6 +5380,8 @@ split_tabs::SplitTabId TabStripModel::AddToSplitImpl(
+@@ -5075,6 +5389,8 @@ split_tabs::SplitTabId TabStripModel::AddToSplitImpl(
      int pivot_index,
      split_tabs::SplitTabVisualData visual_data,
      SplitTabChange::SplitTabAddReason reason) {
@@ -7337,7 +7382,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    std::vector<tabs::TabInterface*> tabs = {};
    for (int i : indices) {
      tabs::TabInterface* tab = GetTabAtIndex(i);
-@@ -5175,6 +5482,9 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
+@@ -5175,6 +5491,9 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
    split_tabs::SplitTabVisualData split_visual_data =
        *GetSplitData(split_id)->visual_data();
    const bool initial_split_active = split_tab_ptr->IsActivated();
@@ -7347,7 +7392,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  
    // Require that one of the tabs in the split must be active.
    CHECK(std::any_of(tabs_to_split.begin(), tabs_to_split.end(),
-@@ -5205,6 +5515,13 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
+@@ -5205,12 +5524,22 @@ void TabStripModel::UpdateTabInSplitImpl(tabs::TabHandle split_tab,
    RemoveSplitImpl(split_id,
                    SplitTabChange::SplitTabRemoveReason::kSplitTabUpdated);
  
@@ -7361,7 +7406,16 @@ index 8e4d6e5c76..eb824c0a79 100644
    const int update_index = GetIndexOfTab(update_tab_ptr);
    if (update_type == SplitUpdateType::kReplace) {
      const int split_index = GetIndexOfTab(split_tab_ptr);
-@@ -5274,6 +5591,10 @@ void TabStripModel::AddToNewGroupImpl(const std::vector<int>& indices,
+     MoveTabToIndexImpl(update_index, split_index, split_tab_ptr->GetGroup(),
+                        split_tab_ptr->IsPinned(),
+                        /*select_after_move=*/initial_split_active);
++    // Crescent: a close of the pane starts here, past EnsureSpaceSurvivor; a page that asks first is recorded when it
++    // answers (crescent/crescent_stash.h SetClosedBy).
++    crescent::SetClosedBy(split_tab_ptr->GetContents(), crescent::CurrentScriptActor());
+     CloseTabs({split_tab_ptr->GetContents()},
+               TabCloseTypes::CLOSE_USER_GESTURE);
+   } else {
+@@ -5274,6 +5603,10 @@ void TabStripModel::AddToNewGroupImpl(const std::vector<int>& indices,
      return;
    }
  
@@ -7372,7 +7426,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    // Verify that the group id is not being used by any existing group. Group ids
    // are generated randomly but a conflict should be almost impossible in
    // practice.
-@@ -5364,6 +5685,10 @@ void TabStripModel::AddToExistingGroupImpl(const std::vector<int>& indices,
+@@ -5364,6 +5697,10 @@ void TabStripModel::AddToExistingGroupImpl(const std::vector<int>& indices,
    const TabGroup* group_object = group_model_->GetTabGroup(group);
  
    tabs::TabInterface* first_tab_in_group = group_object->GetFirstTab();
@@ -7383,7 +7437,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    CHECK(first_tab_in_group);
    int first_tab_index = GetIndexOfTab(first_tab_in_group);
  
-@@ -5405,6 +5730,18 @@ void TabStripModel::MoveTabsAndSetPropertiesImpl(
+@@ -5405,6 +5742,18 @@ void TabStripModel::MoveTabsAndSetPropertiesImpl(
      return;
    }
  
@@ -7402,7 +7456,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    static constexpr tabs::TabCollection::TypeEnumSet kRetainCollectionTypes = {
        tabs::TabCollection::Type::SPLIT};
    // TabStripCollection::MoveTabsRecursive moves tabs to the destination index
-@@ -5507,6 +5844,21 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
+@@ -5507,6 +5856,21 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
        DetermineNewSelectedIndex(tab_to_remove);
    const bool removed_tab_is_split = tab_to_remove->IsSplit();
    if (removed_tab_is_split) {
@@ -7424,7 +7478,7 @@ index 8e4d6e5c76..eb824c0a79 100644
      next_selected_index = GetIndexOfTab(
          GetSplitData(tab_to_remove->GetSplit().value())->ListTabs()[0]);
      RemoveSplitImpl(tab_to_remove->GetSplit().value(),
-@@ -5514,6 +5866,7 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
+@@ -5514,6 +5878,7 @@ std::unique_ptr<tabs::TabModel> TabStripModel::RemoveTabFromIndexImpl(
    }
  
    if (tab_detach_reason == tabs::TabInterface::DetachReason::kDelete) {
@@ -7432,7 +7486,7 @@ index 8e4d6e5c76..eb824c0a79 100644
      tab_to_remove->DestroyTabFeatures();
    }
  
-@@ -5580,6 +5933,9 @@ void TabStripModel::MoveTabToIndexImpl(
+@@ -5580,6 +5945,9 @@ void TabStripModel::MoveTabToIndexImpl(
    const std::optional<tab_groups::TabGroupId> initial_focused_group =
        GetFocusedGroup();
    tabs::TabInterface* const tab = GetTabAtIndex(initial_index);
@@ -7442,7 +7496,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    const bool initial_pinned_state = tab->IsPinned();
    const std::optional<tab_groups::TabGroupId> initial_group = tab->GetGroup();
  
-@@ -5589,6 +5945,12 @@ void TabStripModel::MoveTabToIndexImpl(
+@@ -5589,6 +5957,12 @@ void TabStripModel::MoveTabToIndexImpl(
      return;
    }
  
@@ -7455,7 +7509,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    MaybeRemoveSplitsForMove(initial_index, final_index, group, pin);
  
    // If the tab still has a split id after MaybeRemoveSplitsForMove, then it
-@@ -5661,6 +6023,12 @@ void TabStripModel::MoveTabsToIndexImpl(
+@@ -5661,6 +6035,12 @@ void TabStripModel::MoveTabsToIndexImpl(
      return;
    }
  
@@ -7468,7 +7522,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    static constexpr tabs::TabCollection::TypeEnumSet kRetainCollectionTypes = {
        tabs::TabCollection::Type::SPLIT, tabs::TabCollection::Type::GROUP};
  
-@@ -6024,6 +6392,7 @@ void TabStripModel::SetTabsPinned(std::vector<int> indices, bool pinned) {
+@@ -6024,6 +6404,7 @@ void TabStripModel::SetTabsPinned(std::vector<int> indices, bool pinned) {
  }
  
  int TabStripModel::SetTabPinnedImpl(int index, bool pinned) {
@@ -7476,7 +7530,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    if (pinned && selection_model_.focused_group().has_value()) {
      had_pinned_tabs_in_focus_session_ = true;
    }
-@@ -6043,6 +6412,7 @@ void TabStripModel::SetSplitPinnedImpl(tabs::SplitTabCollection* split,
+@@ -6043,6 +6424,7 @@ void TabStripModel::SetSplitPinnedImpl(tabs::SplitTabCollection* split,
    static constexpr tabs::TabCollection::TypeEnumSet kRetainCollectionTypes = {
        tabs::TabCollection::Type::SPLIT};
    std::vector<tabs::TabInterface*> tabs = split->GetTabsRecursive();
@@ -7484,7 +7538,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    std::vector<int> tab_indices = {};
    for (size_t index = GetIndexOfTab(tabs[0]); tabs::TabInterface* _ : tabs) {
      tab_indices.push_back(index++);
-@@ -6256,6 +6626,11 @@ void TabStripModel::OnActiveTabChanged(
+@@ -6256,6 +6638,11 @@ void TabStripModel::OnActiveTabChanged(
    const tabs::TabInterface* old_opener = nullptr;
    int reason = selection.reason;
  
@@ -7496,7 +7550,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    if (new_tab->GetGroup()) {
      group_model_->OnTabGroupActivated(*(new_tab->GetGroup()),
                                        base::PassKey<TabStripModel>());
-@@ -6349,6 +6724,13 @@ int TabStripModel::DetermineInsertionIndex(ui::PageTransition transition,
+@@ -6349,6 +6736,13 @@ int TabStripModel::DetermineInsertionIndex(ui::PageTransition transition,
  void TabStripModel::GroupCloseStopped(const tab_groups::TabGroupId& group) {
    delegate_->GroupCloseStopped(group);
  
@@ -7510,7 +7564,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    gfx::Range tabs_in_group = group_model_->GetTabGroup(group)->ListTabs();
    RemoveFromGroup(tabs_in_group.ToIntVector());
  }
-@@ -6398,7 +6780,7 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
+@@ -6398,7 +6792,7 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
      // otherwise a legitimate selection, so it is kept separate from the
      // visibility check below.
      auto is_valid_for_focus = [this, &focused_group](int index) {
@@ -7519,7 +7573,7 @@ index 8e4d6e5c76..eb824c0a79 100644
          return false;
        }
        return !focused_group.has_value() ||
-@@ -6499,6 +6881,20 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
+@@ -6499,6 +6893,20 @@ std::optional<int> TabStripModel::DetermineNewSelectedIndex(
      return new_selected_index;
    }
  
@@ -7540,7 +7594,7 @@ index 8e4d6e5c76..eb824c0a79 100644
    // Otherwise, prefer picking the tab after the last tab in the block.
    const int first_tab_in_block = static_cast<int>(block_tabs.start());
    const int last_tab_in_block = static_cast<int>(block_tabs.end() - 1);
-@@ -6594,11 +6990,31 @@ void TabStripModel::MaybeRemoveSplitsForMove(
+@@ -6594,11 +7002,31 @@ void TabStripModel::MaybeRemoveSplitsForMove(
  
    // If the move is within a split collection there is no need to remove any
    // split.
@@ -7574,7 +7628,7 @@ index 8e4d6e5c76..eb824c0a79 100644
  
    // Remove the split of the origin tab if it is not moving within the
    // split collection.
-@@ -6678,8 +7094,10 @@ void TabStripModel::CreateHistoricalSplitIfClosing(
+@@ -6678,8 +7106,10 @@ void TabStripModel::CreateHistoricalSplitIfClosing(
          split_closing_counts[split_id.value()]++;
        }
      }
@@ -8337,7 +8391,7 @@ index 351ef28..6eecd00 100644
      contents->RemoveUserData(TabCloseTypesData::UserDataKey());
    }
 diff --git a/chrome/browser/ui/unload_controller.cc b/chrome/browser/ui/unload_controller.cc
-index e359e9c..1d3ee2b 100644
+index e359e9c..3d82c8c 100644
 --- a/chrome/browser/ui/unload_controller.cc
 +++ b/chrome/browser/ui/unload_controller.cc
 @@ -4,6 +4,11 @@
@@ -8369,32 +8423,12 @@ index e359e9c..1d3ee2b 100644
  #include "components/sessions/core/session_id.h"
  #include "components/sessions/core/tab_restore_service.h"
  #include "components/tab_groups/tab_group_id.h"
-@@ -93,6 +101,16 @@ std::pair<bool, bool> IsLastWindow(const BrowserWindowInterface* browser) {
-   return {last_window, last_window_for_profile};
- }
- 
-+// Crescent: an attempt to close the window starts. Its tabs' Archive records say who began it, a script or nobody
-+// (crescent/crescent_stash.h SetWindowClosedBy).
-+void NoteWindowCloseAttempt(TabStripModel* strip) {
-+  const std::string actor = crescent::CurrentScriptActor();
-+  for (int i = 0; i < strip->count(); ++i) {
-+    content::WebContents* const contents = strip->GetWebContentsAt(i);
-+    crescent::SetWindowClosedBy(contents, actor, TabCloseTypesData::FromWebContents(contents) != nullptr);
-+  }
-+}
-+
- }  // namespace
- 
- ////////////////////////////////////////////////////////////////////////////////
-@@ -110,12 +128,25 @@ const UnloadController* UnloadController::From(
+@@ -110,12 +118,22 @@ const UnloadController* UnloadController::From(
  }
  
  bool UnloadController::HandleBeforeClose() {
-+  // Crescent: asked while the close is not committed yet, this is an attempt of its own.
-+  if (state_ != State::kBeforeUnloadConfirmed && state_ != State::kRunningUnload &&
-+      state_ != State::kUnloadCompleted) {
-+    NoteWindowCloseAttempt(browser_->GetTabStripModel());
-+  }
++  // Crescent: who asked, for the Archive (a close already under way goes on).
++  NoteCrescentWindowClose();
 +
    // If `force_skip_warning_user_on_close_` is true, then we should immediately
    // return true.
@@ -8412,7 +8446,33 @@ index e359e9c..1d3ee2b 100644
    // If the user needs to see one or more warnings, hold off closing the
    // browser.
    if (MaybeWarnBeforeClosing(base::BindOnce(
-@@ -280,11 +311,28 @@ void UnloadController::BeforeUnloadFired(content::WebContents* web_contents,
+@@ -170,6 +188,25 @@ bool UnloadController::HandleBeforeClose() {
+   return false;
+ }
+ 
++// Crescent: a close of the window is asked for. Unless one is under way already, which goes on, its tabs' Archive records
++// say who asked, a script or nobody (crescent/crescent_stash.h SetWindowClosedBy).
++void UnloadController::NoteCrescentWindowClose() {
++  if (crescent::CloseContinues() ||
++      !crescent_window_close_.Begins(crescent::CurrentScriptActor(), CrescentWindowCloseUnderWay())) {
++    return;
++  }
++  TabStripModel* const strip = browser_->GetTabStripModel();
++  for (int i = 0; i < strip->count(); ++i) {
++    content::WebContents* const contents = strip->GetWebContentsAt(i);
++    crescent::SetWindowClosedBy(contents, crescent_window_close_.actor,
++                                TabCloseTypesData::FromWebContents(contents) != nullptr);
++  }
++}
++
++bool UnloadController::CrescentWindowCloseUnderWay() const {
++  return is_attempting_to_close_browser() || !warn_before_closing_callback_.is_null();
++}
++
+ void UnloadController::OnWindowClosing() {
+   // There may be situations where async tasks, such as
+   // UnloadController::ProcessPendingTabs, may call into OnWindowClosing() after
+@@ -280,11 +317,28 @@ void UnloadController::BeforeUnloadFired(content::WebContents* web_contents,
  }
  
  void UnloadController::CloseContents(content::WebContents* contents) {
@@ -8441,7 +8501,7 @@ index e359e9c..1d3ee2b 100644
    if (CanCloseContents(contents)) {
      chrome::CloseWebContents(browser_, contents, true);
    }
-@@ -435,6 +483,36 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
+@@ -435,6 +489,38 @@ bool UnloadController::RunUnloadEventsHelper(content::WebContents* contents) {
  
  bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
                                           bool proceed) {
@@ -8456,7 +8516,7 @@ index e359e9c..1d3ee2b 100644
 +    // Nor is a pin's address for the Archive kept for a later close, nor how
 +    // this one was asked for: the page's own window.close() later is its own.
 +    crescent::ForgetArchiveAddress(contents);
-+    // Nor does a close of the tab wait any more (a close of its window asks: NoteWindowCloseAttempt).
++    // Nor does a close of the tab wait any more (its window's close asks on its own).
 +    contents->RemoveUserData(TabCloseTypesData::UserDataKey());
 +  }
 +  // Crescent: an answer this window's close waits for is that close's. A close of the tab alone that asked before it is
@@ -8473,12 +8533,14 @@ index e359e9c..1d3ee2b 100644
 +  if (crescent::SplitCloseHeardBeforeUnload(
 +          contents, proceed,
 +          tabs_needing_before_unload_fired_.contains(contents))) {
++    // Crescent: the split view's close has taken the answer: a close of the tab alone that asked before it is over.
++    contents->RemoveUserData(TabCloseTypesData::UserDataKey());
 +    return false;
 +  }
    if (!proceed) {
      DevToolsWindow::OnPageCloseCanceled(contents);
  
-@@ -459,6 +537,9 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
+@@ -459,6 +545,9 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
    if (!is_attempting_to_close_browser()) {
      if (!proceed) {
        contents->SetClosedByUserGesture(false);
@@ -8488,7 +8550,7 @@ index e359e9c..1d3ee2b 100644
      }
      return proceed;
    }
-@@ -466,6 +547,8 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
+@@ -466,6 +555,8 @@ bool UnloadController::BeforeUnloadFired(content::WebContents* contents,
    if (!proceed) {
      CancelWindowClose();
      contents->SetClosedByUserGesture(false);
@@ -8497,17 +8559,17 @@ index e359e9c..1d3ee2b 100644
      return false;
    }
  
-@@ -546,6 +629,9 @@ bool UnloadController::RunBeforeUnloadForShutdown(
+@@ -546,6 +637,9 @@ bool UnloadController::RunBeforeUnloadForShutdown(
      return false;
    }
  
 +  // Crescent: quitting asks the window here first, and closes it without asking again.
-+  NoteWindowCloseAttempt(browser_->GetTabStripModel());
++  NoteCrescentWindowClose();
 +
    on_close_confirmed_ = on_close_confirmed;
    TransitionTo(State::kRunningBeforeUnloadForShutdown);
  
-@@ -631,6 +717,18 @@ void UnloadController::CancelWindowClose() {
+@@ -631,6 +725,18 @@ void UnloadController::CancelWindowClose() {
    base::RepeatingCallback<void(bool)> on_close_confirmed =
        std::move(on_close_confirmed_);
    TransitionTo(State::kIdle);
@@ -8526,7 +8588,17 @@ index e359e9c..1d3ee2b 100644
    if (previous_state == State::kRunningBeforeUnloadForShutdown ||
        previous_state == State::kBeforeUnloadConfirmed) {
      CHECK(!on_close_confirmed.is_null());
-@@ -1018,6 +1116,8 @@ void UnloadController::OnCustomConfirmationClosed(
+@@ -782,6 +888,9 @@ void UnloadController::TransitionTo(State new_state) {
+ }
+ 
+ void UnloadController::TabAttachedImpl(content::WebContents* contents) {
++  // Crescent: nobody is closing a tab that comes into a window, unless the window's own close is under way, which takes
++  // it too (the Archive's record).
++  crescent::NoteTabEntersWindow(contents, crescent_window_close_.Closing(CrescentWindowCloseUnderWay()));
+   // If the tab crashes in the beforeunload or unload handler, it won't be
+   // able to ack. But we know we can close it.
+   web_contents_collection_.StartObserving(contents);
+@@ -1018,6 +1127,8 @@ void UnloadController::OnCustomConfirmationClosed(
                          web_contents.get()) != TabStripModel::kNoTab) {
                    // Retry closing the tab in its current browser. The Actor
                    // confirmation tag is checked by the unload handlers.
@@ -8535,7 +8607,7 @@ index e359e9c..1d3ee2b 100644
                    browser->GetTabStripModel()->CloseWebContents(
                        web_contents.get(), TabCloseTypes::CLOSE_USER_GESTURE);
                  }
-@@ -1190,9 +1290,12 @@ void UnloadController::InProgressDownloadResponse(bool cancel_downloads) {
+@@ -1190,9 +1301,12 @@ void UnloadController::InProgressDownloadResponse(bool cancel_downloads) {
  
  void UnloadController::FinishWarnBeforeClosing(WarnBeforeClosingResult result) {
    switch (result) {
@@ -8549,6 +8621,42 @@ index e359e9c..1d3ee2b 100644
      case WarnBeforeClosingResult::kDoNotClose:
        // Reset UnloadController::is_attempting_to_close_browser_ so that we
        // don't prompt every time any tab is closed. http://crbug.com/40336263
+diff --git a/chrome/browser/ui/unload_controller.h b/chrome/browser/ui/unload_controller.h
+index e8dac60..0124682 100644
+--- a/chrome/browser/ui/unload_controller.h
++++ b/chrome/browser/ui/unload_controller.h
+@@ -17,6 +17,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/download_close_type.h"
+ #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
++#include "crescent/archive_keys.h"
+ #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+ 
+ class TabStripModel;
+@@ -308,6 +309,13 @@ class UnloadController : public WebContentsCollection::Observer,
+   void TabAttachedImpl(content::WebContents* contents);
+   void TabDetachedImpl(content::WebContents* contents);
+ 
++  // Crescent: a close of the window is asked for (HandleBeforeClose, and a quit,
++  // which asks first).
++  void NoteCrescentWindowClose();
++  // Crescent: a close of the window waits: for pages, for a quit, or for the
++  // answer to a warning about downloads.
++  bool CrescentWindowCloseUnderWay() const;
++
+   UnloadListenerSet GetTabsNeedingBeforeUnloadFired() const;
+ 
+   // Processes the next tab that needs it's beforeunload/unload event fired.
+@@ -463,6 +471,9 @@ class UnloadController : public WebContentsCollection::Observer,
+   // shortly (after a PostTask).
+   bool is_delete_scheduled_ = false;
+ 
++  // Crescent: who asked for the window's close, for the Archive.
++  crescent::ArchiveWindowClose crescent_window_close_;
++
+   base::WeakPtrFactory<UnloadController> weak_factory_{this};
+ 
+   // For custom confirmation callbacks, which must stay valid when
 diff --git a/chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.cc b/chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.cc
 index d36e0b20cb..0d12e99303 100644
 --- a/chrome/browser/ui/views/tabs/hovercard/hover_card_anchor_target.cc
