@@ -37,6 +37,29 @@ Join names with `+`, such as `Mod+Shift+T`. The modifiers are `Mod` (Cmd on macO
 
 A key that people type or move the cursor with needs `Mod`, `Cmd`, `Ctrl`, `Alt` or `Fn`; function keys may stand alone. A key the system keeps for itself (on macOS Cmd+Tab, Cmd+Space, Cmd+H, the screenshot keys and a few more; the manual page lists them for each system) cannot be bound: the line is skipped with a warning.
 
+## Other triggers
+
+A line can also name a sequence, a held modifier, a side button or a three-finger swipe. The value is what any line takes.
+
+**This version checks these lines but does not act on them yet.** Nothing changes: no key, button or swipe does anything different. Tell the person that before you write one.
+
+```toml
+# keybindings.toml
+[macos]
+"Mod+G A" = "space.previous"               # Mod+G, then A
+"hold:Alt" = "sidebar.toggle"              # hold Alt alone
+"gesture:swipe3_left" = "space.previous"   # a three-finger swipe
+
+[all]
+"mouse:4" = "tab.cycle_previous"           # the mouse's back button
+```
+
+* A sequence is two or three keys with one space between them. The first needs a modifier, like any key; later ones may be plain (`Mod+G A`). Never Escape or a key the system keeps. At most 100.
+* `hold:` takes one of `Alt`, `Ctrl`, `Shift`, `Cmd`, `Fn`. `mouse:` takes `4` (back) or `5` (forward). `gesture:` takes `swipe3_left`, `swipe3_right`, `swipe3_up` or `swipe3_down`.
+* Sequences, `hold:` and swipes work on macOS only: write them under `[macos]`.
+* Of two sequences where one starts the other, the longer is skipped.
+* `crescent config check` prints `warning:` for a line that is skipped, and `note: … not used yet` for each of these lines that it read.
+
 ## The command names
 
 A command's name is `subject.action`, such as `page.find`, `history.open`, `tab.new`, `space.next` or `command_bar.open`. The names never change from one version to the next. **To find the name of a command, read `keybindings.reference.toml` in the app's `Contents/Resources/defaults/` folder** (read-only): it lists every command with what it does, its group and its default keys. Do not guess a name: an unknown one is skipped with a warning.

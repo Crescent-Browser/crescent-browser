@@ -97,6 +97,12 @@ target_link_libraries(crescent_config_keybindings_edit_test PRIVATE crescent_con
 target_compile_options(crescent_config_keybindings_edit_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_keybindings_edit COMMAND crescent_config_keybindings_edit_test)
 
+# Sequences in use (v0.2 step 5, PR 5.10): the state machine, with the time given to it.
+add_executable(crescent_config_key_sequence_test ${CMAKE_CURRENT_SOURCE_DIR}/test/key_sequence_test.cc)
+target_link_libraries(crescent_config_key_sequence_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_key_sequence_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_key_sequence COMMAND crescent_config_key_sequence_test)
+
 # Named places (v0.2 step 3, PR 3.1): local/paths.toml and {path:}.
 add_executable(crescent_config_places_test ${CMAKE_CURRENT_SOURCE_DIR}/test/places_test.cc)
 target_link_libraries(crescent_config_places_test PRIVATE crescent_config_core)

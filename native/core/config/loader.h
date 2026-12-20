@@ -138,6 +138,7 @@ struct FileStatus {
   std::vector<std::string> warnings;  // what the file-specific code found wrong with a file that parsed: a key that does not exist, a value that is not allowed (settings_map.h)
   bool hard_linked = false;           // the user file has a second name (a link count over 1; the browser's half sets it): Reset and migrations leave it
   bool foreign_owner = false;         // the user file or the config folder belongs to another user (the browser's half sets it; Settings > Shortcuts does not write)
+  std::vector<std::string> notes;     // what is worth knowing about lines that are no mistake (keybindings_map.h, KeyNote): not problems, and not in the status line
 };
 bool operator==(const FileStatus& a, const FileStatus& b);
 inline bool operator!=(const FileStatus& a, const FileStatus& b) { return !(a == b); }

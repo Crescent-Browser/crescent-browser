@@ -1041,6 +1041,255 @@ void EveryCommand() {
   }
 }
 
+// A sequence in the file takes its first chord: Settings neither writes nor removes its lines, and no change of one chord gets the key back.
+// Turns sequences on for one test, as the browser's later version will have them, and puts the switch back.
+class SequencesAct {
+ public:
+  SequencesAct() : was_(SetKeyTriggerActsForTesting(KeyTriggerKind::kSequence, true)) {}
+  ~SequencesAct() { SetKeyTriggerActsForTesting(KeyTriggerKind::kSequence, was_); }
+
+ private:
+  const bool was_;
+};
+
+// The text without the lines that write a sequence.
+std::string WithoutSequences(const std::string& text) {
+  std::string out;
+  for (size_t begin = 0; begin < text.size();) {
+    const size_t newline = text.find('\n', begin);
+    const size_t next = newline == std::string::npos ? text.size() : newline + 1;
+    const std::string line = text.substr(begin, next - begin);
+    if (!line.starts_with("\"Mod+G ")) out += line;
+    begin = next;
+  }
+  return out;
+}
+
+const std::string kSequence = "\"Mod+G A\" = \"space.previous\"\n";
+
+// As the browser is now: every change is made as if the sequence lines were not there.
+void SequencesNotActing() {
+  Check(!KeyTriggerActs(KeyTriggerKind::kSequence), "sequences do not act");
+  const std::string plain = "[macos]\n\"Mod+Alt+K\" = \"tab.new\"\n";
+  const std::string mine = plain + kSequence;
+  KeybindingsChange all;
+  all.kind = Kind::kResetAll;
+  const std::vector<std::pair<std::string, KeybindingsChange>> changes = {
+      {"record a free key", Record("page.find_next", "Mod+Alt+9")},
+      {"record the first chord", Record("page.find", "Mod+G")},
+      {"clear", Record("page.find_next", std::nullopt)},
+      {"reset", Reset("page.find_next")},
+      {"reset all", all},
+      {"move", Move({{"page.find", Chord("Mod+G"), CommandPriority::kBrowser}, {"history.open", Chord("Mod+Alt+9"), CommandPriority::kBrowser}})},
+      {"move off the first chord", Move({{"page.find_next", Chord("Mod+Alt+9"), CommandPriority::kWebsite}})},
+  };
+  for (const auto& [what, change] : changes) {
+    const KeybindingsChanged with = Apply(mine, change);
+    const KeybindingsChanged without = Apply(plain, change);
+    Check(with.ok == without.ok && with.problem == without.problem && with.changed == without.changed && with.skipped == without.skipped &&
+              with.still_taken == without.still_taken && with.taken == without.taken,
+          what + ": the same answer: " + with.problem);
+    Check(!with.changed || (with.text.find(kSequence) != std::string::npos && WithoutSequences(with.text) == without.text), what + ": the same file\n" + with.text);
+  }
+
+  // A saved shortcut on the first chord of a sequence moves into the file like any other, so it is not lost when the browser forgets its own copy.
+  const KeybindingsChanged moved = Apply(mine, Move({{"page.find", Chord("Mod+G"), CommandPriority::kBrowser}}));
+  Check(moved.ok && moved.changed && moved.skipped.empty() && Keys(moved.text, "page.find").find("Mod+G:file") != std::string::npos,
+        "the saved key survives: " + moved.problem + moved.text);
+  Check(Keys(WithoutSequences(moved.text), "page.find").find("Mod+G:file") != std::string::npos, "and is still there without the sequence");
+
+  // A new key for Find Next replaces Cmd+G for good: without the sequence the old key does not come back.
+  const std::string recorded = Applied(mine, Record("page.find_next", "Mod+Alt+9"), "record beside a sequence");
+  Check(Keys(recorded, "page.find_next") == "Mod+Alt+9:file" && Keys(WithoutSequences(recorded), "page.find_next") == "Mod+Alt+9:file",
+        "one key, with the sequence and without: " + recorded);
+}
+
+// As it will be once sequences act: the first chord is the sequence's.
+void SequencesActing() {
+  const SequencesAct acting;
+  const std::string mine = "[macos]\n" + kSequence + "\"Mod+Alt+H B\" = \"space.next\"\n";
+
+  // Recording the first chord is refused with the reason, whatever the command.
+  for (const char* id : {"page.find", "page.find_next"}) {
+    const KeybindingsChanged refused = Apply(mine, Record(id, "Mod+G"));
+    Check(!refused.ok && refused.problem == "Mod+G starts a sequence in keybindings.toml; edit the file to use it alone" && !refused.taken,
+          std::string(id) + ": " + refused.problem);
+  }
+  // Another key for the command that lost it, or none: the old key is given up with a "" line, and does not come back when the sequence goes.
+  const std::string recorded = Applied(mine, Record("page.find_next", "Mod+Alt+9"), "record beside a sequence");
+  Check(recorded.starts_with(mine) && recorded.find("\"Mod+G\" = \"\"") != std::string::npos && Keys(recorded, "page.find_next") == "Mod+Alt+9:file",
+        "the sequence's lines stay: " + recorded);
+  Check(Keys(WithoutSequences(recorded), "page.find_next") == "Mod+Alt+9:file", "without the sequence, one key: " + recorded);
+  const std::string cleared = Applied(mine, Record("page.find_next", std::nullopt), "clear beside a sequence");
+  Check(Keys(WithoutSequences(cleared), "page.find_next").empty(), "cleared for good: " + cleared);
+  // A preset's key too, and only for the command that had it: Mod+D is the chrome preset's Bookmark This Tab, which ships as Pin Tab's.
+  const std::string preset = "preset = \"chrome\"\n[macos]\n\"Mod+D A\" = \"space.next\"\n";
+  const std::string bookmarked = Applied(preset, Record("bookmarks.add_tab", "Mod+Alt+9"), "record beside a sequence on a preset's key");
+  Check(bookmarked.find("\"Mod+D\" = \"\"") != std::string::npos, "the preset's key is given up: " + bookmarked);
+  const std::string pinned = Applied(preset, Record("tab.toggle_pin", "Mod+Alt+9"), "record another command there");
+  Check(pinned.find("\"Mod+D\" = \"\"") == std::string::npos, "a key that was another's stays: " + pinned);
+  // A group turned off leaves nothing to give up, and a line of the file for the key stays as it is.
+  const std::string omitted = Applied("omit_defaults = [\"page\"]\n[macos]\n" + kSequence, Record("page.find_next", "Mod+Alt+9"), "record with the group off");
+  Check(omitted.find("\"Mod+G\" = \"\"") == std::string::npos, "nothing was there: " + omitted);
+  const std::string own = "[macos]\n" + kSequence + "\"Mod+G\" = \"page.find_next\"\n";
+  const std::string over = Applied(own, Record("page.find_next", "Mod+Alt+9"), "record beside a line of the first chord");
+  Check(over.find("\"Mod+G\" = \"\"") != std::string::npos && Keys(WithoutSequences(over), "page.find_next") == "Mod+Alt+9:file",
+        "the line under the sequence is written over: " + over);
+
+  // Reset of the command whose default the sequence took: it works, leaves the key with the sequence and says so.
+  const KeybindingsChanged reset = Apply(mine, Reset("page.find_next"));
+  Check(reset.ok && !reset.changed && reset.still_taken == std::vector<TakenKey>{{Chord("Mod+G"), "space.previous"}}, "reset: " + reset.problem);
+  const std::string with_new = Applied(recorded, Reset("page.find_next"), "reset after record");
+  Check(with_new.find("Mod+Alt+9") == std::string::npos && with_new.find("\"Mod+G\" = \"\"") == std::string::npos && with_new.find(kSequence) != std::string::npos,
+        "the recorded key and the \"\" line go: " + with_new);
+  Check(Apply("[macos]\n\"Mod+G A\" = \"page.find_next\"\n", Reset("page.find_next")).still_taken.empty(), "its own sequence is not another's");
+  KeybindingsChange all;
+  all.kind = Kind::kResetAll;
+  const KeybindingsChanged every = Apply(recorded, all);
+  Check(every.ok && every.text.find(kSequence) != std::string::npos && every.text.find("Mod+Alt+9") == std::string::npos, "Reset All works too: " + every.problem);
+
+  // A lone line under a sequence is what the chord does once the sequence goes, so it is changed like any other.
+  const std::string lone = "[all]\n" + kSequence + "[macos]\n\"Mod+G\" = \"page.find\"\n";
+  const KeybindingsChanged find = Apply(lone, Reset("page.find"));
+  Check(find.ok && find.changed && Keys(WithoutSequences(find.text), "page.find_next") == "Mod+G:default", "Reset of its command removes it: " + find.problem);
+  KeybindingsChange priority;
+  priority.kind = Kind::kPriority;
+  priority.id = "page.find_next";
+  priority.chord = Chord("Mod+G");
+  priority.priority = CommandPriority::kWebsite;
+  Check(Apply(mine, priority).problem == "That key no longer runs this command", "no priority for a chord a sequence has");
+
+  // The move of the saved choices: one on the first chord is left out and listed, and the rest move.
+  const KeybindingsChanged moved = Apply(mine, Move({{"page.find", Chord("Mod+G"), CommandPriority::kBrowser}, {"history.open", Chord("Mod+Alt+9"), CommandPriority::kBrowser}}));
+  Check(moved.ok && moved.changed && Keys(moved.text, "history.open") == "Mod+Alt+9:file" && Keys(moved.text, "page.find") == "Mod+F:default",
+        "the other choice moves: " + moved.problem);
+  Check(moved.skipped == std::vector<std::string>{"The key saved in Settings for page.find was not moved: Mod+G starts a sequence in keybindings.toml"},
+        "and the one on the sequence's key is listed");
+  // A choice elsewhere for the command whose shipped key the sequence took gives that key up too.
+  const KeybindingsChanged off = Apply(mine, Move({{"page.find_next", Chord("Mod+Alt+9"), CommandPriority::kWebsite}}));
+  Check(off.ok && off.changed && off.text.find("\"Mod+G\" = \"\"") != std::string::npos && Keys(off.text, "page.find_next") == "Mod+Alt+9:file" &&
+            Keys(WithoutSequences(off.text), "page.find_next") == "Mod+Alt+9:file",
+        "one key after the move, with the sequence and without: " + off.problem + off.text);
+}
+
+// A line the reader ignores says nothing about a key a sequence took: the "" line is still written, and a line the reader takes stays.
+void SequencesAndOtherLines() {
+  const SequencesAct acting;
+  const std::vector<std::pair<std::string, KeybindingsChange>> changes = {
+      {"record", Record("page.find_next", "Mod+Alt+9")},
+      {"move", Move({{"page.find_next", Chord("Mod+Alt+9"), CommandPriority::kBrowser}})},
+  };
+  for (const auto& [what, change] : changes) {
+    const std::string shared = "[all]\n\"Mod+G\" = \"no.such.command\"\n[macos]\n" + kSequence;
+    const std::string done = Applied(shared, change, what + " beside an ignored line of [all]");
+    Check(done.starts_with(shared) && done.find("\"Mod+G\" = \"\"") != std::string::npos && Keys(WithoutSequences(done), "page.find_next") == "Mod+Alt+9:file",
+          what + ": one key once the sequence goes: " + done);
+    // A line of this section that the reader ignores cannot be written over, so the chord cannot be given up.
+    const std::string ignored = "[macos]\n\"Mod+G\" = \"no.such.command\"\n" + kSequence;
+    const KeybindingsChanged blocked = Apply(ignored, change);
+    if (change.kind == Kind::kRecord) {
+      Check(!blocked.ok && blocked.problem == "Settings can't change this key without changing another command's line in keybindings.toml; edit the file",
+            what + " is refused: " + blocked.problem + blocked.text);
+    } else {
+      Check(blocked.ok && blocked.text.starts_with(ignored) &&
+                blocked.skipped == std::vector<std::string>{"The file's own line for Mod+G is used, so page.find_next also has that key; the choice saved in Settings "
+                                                            "did not include it"},
+            what + " says the key stays: " + blocked.problem + blocked.text);
+    }
+    // Another command's line in [all] is left to it.
+    const std::string theirs = "[all]\n\"Mod+G\" = \"tab.new\"\n[macos]\n" + kSequence;
+    const std::string kept = Applied(theirs, change, what + " beside another command's line");
+    Check(kept.find("\"Mod+G\" = \"\"") == std::string::npos && Keys(WithoutSequences(kept), "tab.new").find("Mod+G:file") != std::string::npos,
+          what + ": it keeps the key: " + kept);
+  }
+}
+
+// A command a line gave the first chord gives it up by the usual rules, so the chord goes back to the command it ships with.
+void SequencesAndGivenKeys() {
+  const SequencesAct acting;
+  const std::string given = "[all]\n\"Mod+G\" = \"tab.new\"\n[macos]\n" + kSequence;
+  const std::vector<std::pair<std::string, KeybindingsChange>> changes = {
+      {"record", Record("tab.new", "Mod+Alt+9")},
+      {"clear", Record("tab.new", std::nullopt)},
+      {"reset", Reset("tab.new")},
+      {"reset of the other", Reset("page.find_next")},
+  };
+  // Beneath the sequence, each change is the one made to the file without it.
+  for (const auto& [what, change] : changes) {
+    const std::string done = Applied(given, change, what + " beside a sequence on a key [all] gave");
+    Check(WithoutSequences(done) == Applied(WithoutSequences(given), change, what + " without the sequence"), what + ": the same lines: " + done);
+  }
+  const std::string recorded = Applied(given, changes.front().second, "record");
+  Check(Keys(WithoutSequences(recorded), "page.find_next") == "Mod+G:file" && Keys(WithoutSequences(recorded), "tab.new") == "Mod+Alt+9:file",
+        "the chord goes back to Find Next: " + recorded);
+  const KeybindingsChanged reset = Apply(given, Reset("page.find_next"));
+  Check(reset.ok && reset.still_taken == std::vector<TakenKey>{{Chord("Mod+G"), "space.previous"}}, "Reset says the sequence has it now: " + reset.problem);
+  const KeybindingsChanged moved = Apply(given, Move({{"tab.new", Chord("Mod+Alt+9"), CommandPriority::kBrowser}}));
+  Check(moved.ok && moved.skipped == std::vector<std::string>{"The file's own line for Mod+G is used, so tab.new also has that key; the choice saved in Settings did "
+                                                             "not include it"},
+        "the move says the key stays: " + moved.problem);
+}
+
+// A sequence hides what a line does with its first chord; a change that would not hold beneath it is refused.
+void SequencesAndTheLineLimit() {
+  // A line taken away brings a sequence inside the limit, and it would take its first chord: here the key being recorded, or another.
+  std::string past = "[macos]\n\"Mod+Alt+9\" = \"\"\n\"Mod+Alt+8\" = \"user.board\"\n";
+  for (size_t i = 0; i < kMaxKeybindingLines - 2; ++i) past += "\"unused" + std::to_string(i) + "\" = \"\"\n";
+  const std::string held = past + "\"Mod+Alt+9 A\" = \"space.previous\"\n";
+  const std::string other = past + "\"Mod+Alt+7 A\" = \"space.previous\"\n";
+  Check(Apply(held, Record("user.board", "Mod+Alt+9")).ok && Apply(other, Record("user.board", std::nullopt)).ok, "as the browser is now, nothing comes to act");
+  const SequencesAct acting;
+  const std::string refused = "Settings can't make this change in keybindings.toml; edit the file";
+  Check(Apply(held, Record("user.board", "Mod+Alt+9")).problem == refused, "the recorded key would do nothing alone");
+  Check(Apply(other, Record("user.board", std::nullopt)).problem == refused, "a sequence would come to act");
+  // The same sequence and command come in from a later line: refused at another priority, and no difference at the same one.
+  auto written_over = [](const std::string& later) {
+    std::string text = "[all]\n\"Mod+G A\" = { command = \"space.next\", priority = \"browser\" }\n[macos]\n\"Mod+Alt+8\" = \"user.board\"\n";
+    for (size_t i = 0; i < kMaxKeybindingLines - 1; ++i) text += "\"unused" + std::to_string(i) + "\" = \"\"\n";
+    return text + later + "\n";
+  };
+  const KeybindingsChange clear = Record("user.board", std::nullopt);
+  Check(Apply(written_over("\"Mod+G A\" = { command = \"space.next\", priority = \"website\" }"), clear).problem == refused, "another priority would come to act");
+  const KeybindingsChanged same = Apply(written_over("\"Cmd+G A\" = { command = \"space.next\", priority = \"browser\" }"), clear);
+  Check(same.ok && same.changed, "the same thing spelled again: " + same.problem);
+  // A line that only moves up is the same sequence.
+  const std::string above = "[macos]\n\"Mod+Alt+8\" = \"user.board\"\n\"Mod+G A\" = \"space.next\"\n";
+  const KeybindingsChanged moved = Apply(above, clear);
+  Check(moved.ok && moved.changed, "a line above a sequence is removed: " + moved.problem);
+  std::string full = "[all]\n" + kSequence + "[macos]\n";
+  for (size_t i = 0; i < kMaxKeybindingLines; ++i) full += "\"unused" + std::to_string(i) + "\" = \"\"\n";
+  const std::string why = "Settings can't make this change in keybindings.toml; edit the file";
+  Check(Apply(full, Record("page.find_next", std::nullopt)).problem == why, "clear past the limit");
+  Check(Apply(full, Move({{"page.find_next", std::nullopt, CommandPriority::kBrowser}})).problem == why, "move past the limit");
+}
+
+// Inspect Element's only key starts a sequence: its fallback on Shift+Cmd+C must go on working, as it does when nothing took a key.
+void SequencesAndTheFallbackKey() {
+  const std::string text = "[macos]\n\"Mod+Alt+C A\" = \"space.next\"\n";
+  const auto keeps = [](const std::string& file) { return KeepsFallbackKey(Resolve(file), Os::kMac, "devtools.inspect"); };
+  Check(keeps("") && keeps(text) && Keys(text, "devtools.inspect") == "Mod+Alt+C:default", "as the browser is now, the key is its own");
+  Check(!keeps("[macos]\n\"Mod+Alt+C\" = \"\"\n"), "turned off by the person, the fallback goes with it");
+  const SequencesAct acting;
+  const KeybindingsResolved resolved = Resolve(text);
+  const KeyBinding* first = resolved.Find(Chord("Mod+Alt+C"));
+  Check(first && first->starts_sequence && first->taken_from == "devtools.inspect" && Keys(text, "devtools.inspect").empty(), "the sequence takes its only key");
+  Check(keeps(text), "and the fallback stays");
+  Check(!keeps("[macos]\n\"Mod+Alt+C\" = \"\"\n\"Mod+Alt+C A\" = \"space.next\"\n") && !keeps("[macos]\n\"Mod+Alt+C\" = \"tab.new\"\n"),
+        "not when the person turned it off or gave it away");
+  Check(keeps("[macos]\n\"Mod+Alt+C\" = \"tab.new\"\n\"Mod+Alt+9\" = \"devtools.inspect\"\n"), "or has another key");
+  // Given away by a line the sequence now silences: it was that command's, not Inspect Element's.
+  const std::string sequence = "\"Mod+Alt+C A\" = \"space.next\"\n";
+  const std::vector<std::pair<std::string, std::string>> given = {
+      {"[macos]\n\"Mod+Alt+C\" = \"tab.new\"\n" + sequence, "tab.new"},
+      {"[all]\n\"Mod+Alt+C\" = \"tab.new\"\n[macos]\n" + sequence, "tab.new"},
+      {"[macos]\n\"Mod+Alt+C\" = \"user.board\"\n" + sequence, "user.board"},
+  };
+  for (const auto& [file, holder] : given) {
+    const KeybindingsResolved theirs = Resolve(file);
+    Check(!keeps(file) && theirs.Find(Chord("Mod+Alt+C"))->taken_from == holder && theirs.Find(Chord("Mod+Alt+C"))->taken_from_line, "it was " + holder + "'s: " + file);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -1071,6 +1320,12 @@ int main() {
   MoveKeepsItsNotes();
   MoveWaitsForAFileItCanRead();
   EveryCommand();
+  SequencesNotActing();
+  SequencesActing();
+  SequencesAndTheFallbackKey();
+  SequencesAndOtherLines();
+  SequencesAndGivenKeys();
+  SequencesAndTheLineLimit();
   std::printf("keybindings_edit: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

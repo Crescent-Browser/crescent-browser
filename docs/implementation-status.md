@@ -1,5 +1,54 @@
 # Implementation status — 2026-11-13
 
+## Key triggers in the core (2026-12-21, v0.2 step 5, branch `v0.2/key-triggers-core`)
+
+PR 5.10 of [the plan](plans/v0.2/files-and-rules.md), item (j). `keybindings.toml` now reads sequences, `hold:`, the mouse's side buttons and three-finger swipes ([manual](manual/keybindings.md#more-ways-to-trigger)). They are parsed, checked and reported, and **change nothing**: no key, button or swipe does anything different, and Settings > Shortcuts works as if the lines were not there.
+
+**What was built.**
+- `ParseKeyTrigger` and `KeyTriggerText` (`keybindings_map.{h,cc}`). A chord still reads through `ParseKeyChord`, so every key that was written before reads as it did.
+- One switch for what acts: `KeyTriggerActs(kind)`, the array `g_trigger_acts` in `keybindings_map.cc`. Only chords are on.
+- `ResolveKeybindings`: chords stay in `keys`; sequences, holds, buttons and swipes are in `triggers`; each of their lines has a "not used yet" note in `notes`. Sequences past 100 and the longer of two that start the same way are warnings, in other systems' sections too. A section is still read to 1,000 lines, counting every kind, so a file does what it did before.
+- The rules for sequences that act, behind the switch and tested both ways: the first chord is taken, a line binding it alone is skipped, a default key there is off with a note, and Settings edits and checks the file as it reads beneath the sequences.
+- `KeySequenceTracker` (`key_sequence.{h,cc}`): the state machine, with the time passed in. It compares the time passed, so any clock value works, and a clock that goes back ends the wait.
+- `crescent config check` prints the notes under `keybindings.toml`, in words and as `notes` in `--json`. They are not warnings. A change to the notes alone is a change of the file's status.
+- `keybindings.reference.toml` describes the new forms. A test holds its names and limits to the reader's.
+- `chromium/crescent/BUILD.gn` lists the two new source files. No other Chromium change and no patch.
+
+**Departures and choices.**
+- `mode:<id>` and `KeyTarget::kMode` are not added: modes are not built. A trigger line takes whatever a chord line takes, so they arrive with modes.
+- Sequences, `hold:` and swipes are refused on Linux and Windows, with the reason: nothing there can deliver them yet. The mouse buttons are read on every system.
+- The switch is per kind, so each later step turns on only what it runs.
+- The limit of 100 is applied before the check for one sequence that starts another. A sequence skipped for that reason does not make room for one past the limit.
+- The notes that a button or swipe replaces Back or Forward are written, and show once that kind acts. They say "swipe", not "button", and a swipe up or down has none.
+- A `""` line clashes with nothing, and a sequence turned off with `""` takes no key.
+- `hold:Mod` is refused with "write hold:Cmd": the plan lists the five modifiers by name.
+- A stroke 1500 ms after the one before is too late.
+
+**Checked.** ctest (65 of 65), the config and tool tests under AddressSanitizer (28 of 28), a build of the whole core with clang's missing-initializer warnings on (none), `npm test`, `tools/check-provenance.mjs`, and the Python suite (its one known failure, the ad-hoc pipeline test). Each rule was broken by a one-line change and a test failed (113 changes). No Chromium build: that is still to run.
+
+**Live checks**, in a `.dev` copy with its own config folder, with `"Mod+G A" = "space.previous"`, `"Mod+Alt+C A" = "space.next"` and `"mouse:4" = "tab.next"` under `[macos]`.
+- Cmd+G still runs Find Next and the menu shows it. Cmd+Option+C still opens Inspect Element, and Shift+Cmd+C does what it did.
+- The mouse's back button still goes back.
+- `crescent config check` prints one "not used yet" note for each of the three lines.
+- In Settings > Shortcuts, record Cmd+Option+9 for Find Next, then delete the three lines: Find Next has only Cmd+Option+9.
+- With a shortcut on Cmd+G saved by an older version and not yet moved: after the move it is in `keybindings.toml` and still works.
+- A file of chords only behaves as before.
+
+**For PR 5.11 to 5.14.**
+- Until a kind is turned on in `g_trigger_acts`, its lines take and change no key. Keep it so.
+- 5.11: `notes` are `{line, text}`; `warnings` still start "line N: " and are cut at 50 (`more_warnings`). `triggers` carry their line and the text as written. Ask `KeyTriggerActs` whether a trigger works. The browser copies `warnings` into `config-status.json`, not `notes`.
+- 5.12 turns sequences on. That brings in the reservation, clash, migration and Reset rules above. In the same change:
+  - **The line limit.** When the other kinds act they keep the single count: a section is read to 1,000 lines, whatever their kind. The same holds for 5.13 and 5.14.
+  - **Fallback key.** `HasKey` (`settings_shortcuts.cc`) must count a key a sequence took (`KeyBinding::taken_from`, `KeepsFallbackKey`). Without it, `"Mod+Alt+C A"` stops Shift+Cmd+C from opening Inspect Element while Copy Clean URL is off.
+  - **Saved shortcuts.** The move leaves out a choice on a first chord, and the browser then forgets its own copy (`ForgetSavedShortcuts`), so only the backup has it. Decide whether that is enough.
+  - **Lines already there.** A line that binds a first chord alone, one Settings wrote or moved while sequences were off included, is skipped with a warning from then on. Settings changes it only along with its command's keys. An upgrade can turn a key off this way: say so in the release notes.
+  - **What Settings writes under a sequence.** Settings edits the file as it reads beneath the sequences, so it can write a line on a first chord, which the reader then warns about ("starts the sequence"). That is the case when a line of `[all]` gave the chord to the command being changed. Decide whether Settings should say so.
+  - Give the tracker `resolved.triggers` whenever the file keymap changes. `ResolveBoundShortcut` can tell "starts a sequence" from `starts_sequence` on the first chord, and feeds that chord to the tracker too. While it waits, swallow auto-repeats and do not feed them or lone modifiers. Call `Reset` when the window or focus changes. Set a timer for `remaining_ms` and call `Expire`. Remove the Fn mark AppKit puts on function and arrow keys, as `FindFileKey` does. `BuildFileKeymap` numbers entries from `keys` only, so an entry that only a sequence runs needs a slot there.
+  - In the manual, add back how a sequence in use behaves (the 1.5 s wait, the notice, Escape), the clash with a key bound alone, the "no longer runs" note, and what Settings refuses.
+- 5.13: turn on the mouse buttons and swipes. Look up `FindTrigger` for `kMouse` ("4", "5") and `kGesture`. A `kNone` binding means the button or swipe does nothing. The manual needs: over a page, only when the Trackpad settings send the swipe to apps, and the "replaces" notes.
+- 5.14: `device` is the modifier's name. The 400 ms is not in the core. If `hold:` is dropped from v0.2, make the reader refuse it.
+- When a kind starts to work, take "does not act on them yet" out of the manual page, the `keybindings.md` skill page and the reference header (`command_registry.cc`, then `tools/keybindings_reference.py`).
+
 ## `downloads.toml`: the rules in the core (2026-12-20, v0.2 step 5, branch `v0.2/downloads-core`)
 
 The download rules of Step 5 of [the plan](plans/v0.2/files-and-rules.md). This is the core only. **The browser does not act on download rules yet** ([manual](manual/downloads.md)).

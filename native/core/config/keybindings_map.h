@@ -14,12 +14,25 @@
 //   [linux]                           # also [macos] and [windows]: this system's section wins over [all] for the same key
 //   "Ctrl+Alt+Q" = "user.board"       # an entry of commands.jsonc
 //
-// The file is keyed by chord. A line binds one key: whatever that key did before, it now does this, and nothing else changes (the command keeps its other
-// keys). The layers, lowest first: the shipped keys (less the groups omit_defaults names), the preset, [all], this system's section. Settings > Shortcuts writes
+//   [macos]                           # more triggers than one chord (ParseKeyTrigger)
+//   "Mod+G A" = "space.previous"      # a sequence: Mod+G, then A (key_sequence.h)
+//   "hold:Alt" = "sidebar.toggle"     # one modifier held alone
+//   "mouse:4" = "tab.cycle_previous"  # the mouse's back button
+//   "gesture:swipe3_left" = "space.previous"
+//
+// The file is keyed by trigger, most often a chord. A line binds one key: whatever that key did before, it now does this, and nothing else changes (the command
+// keeps its other keys). The layers, lowest first: the shipped keys (less the groups omit_defaults names), the preset, [all], this system's section. Settings > Shortcuts writes
 // this file (keybindings_edit.h). Choices it saved before it did so sit above all of these layers until they have moved into the file (the browser applies them;
 // KeybindingsClashWarnings reports where they meet the file).
 //
-// Nothing here fails. A line that is wrong (an unknown command, a chord this system cannot have, a chord the system keeps, the same key twice in one section,
+// Triggers. The browser acts on chords only (KeyTriggerActs): a line of another kind is read, checked and reported, changes nothing, and gets a note that
+// says so. Sequences past the limit are ignored, and of two where one is the start of the other the longer is skipped. Once sequences act, one also takes its
+// first chord: a line that binds that chord alone is skipped, and a default key there is off (a note, not a warning). A line that turns a key or a sequence
+// off ("") clashes with nothing.
+// The chords are in KeybindingsResolved::keys; sequences, holds, mouse buttons and gestures are in ::triggers, so that code that only knows chords never binds
+// one by mistake.
+//
+// Nothing here fails. A line that is wrong (an unknown command, a trigger this system cannot have, a chord the system keeps, the same key twice in one section,
 // a value of the wrong kind) is skipped on its own, with one warning that names its line, and every other line still applies. Text that is not TOML gives no
 // bindings and no warnings: the loader keeps the last good text and reports the parse error (loader.h). The other systems' sections are checked by their own
 // system's rules and never applied.
@@ -43,7 +56,8 @@
 namespace crescent::config {
 
 inline constexpr char kKeybindingsFileName[] = "keybindings.toml";
-// The lines read from one section; the rest are ignored with one warning.
+// The lines read from one section; the rest are ignored with one warning. Every line counts, of whatever kind, so what a file does never depends on which kinds
+// act.
 inline constexpr size_t kMaxKeybindingLines = 1000;
 // How many warnings are kept; the ones left out are counted (KeybindingsResolved::more_warnings).
 inline constexpr size_t kMaxKeybindingsWarnings = 50;
@@ -98,6 +112,49 @@ std::span<const PresetKey> ChromePresetKeys();
 
 // ---- The resolved file ----
 
+// ---- Triggers ----
+
+// What a line's left side names.
+enum class KeyTriggerKind {
+  kChord,     // "Mod+K"
+  kSequence,  // "Mod+G A": two or three strokes, one space between them
+  kHold,      // "hold:Alt": one modifier held alone
+  kMouse,     // "mouse:4", "mouse:5": the side buttons
+  kGesture,   // "gesture:swipe3_left": a three-finger swipe
+};
+
+inline constexpr size_t kMaxSequenceStrokes = 3;
+// Sequences in use; the ones past it are ignored with one warning.
+inline constexpr size_t kMaxKeySequences = 100;
+
+// The names after "hold:", "mouse:" and "gesture:", as KeyTrigger::device holds them.
+std::span<const std::string_view> HoldModifierNames();  // Alt, Ctrl, Shift, Cmd, Fn
+std::span<const std::string_view> MouseButtonNames();   // 4, 5
+std::span<const std::string_view> GestureNames();       // swipe3_left, swipe3_right, swipe3_up, swipe3_down
+
+struct KeyTrigger {
+  KeyTriggerKind kind = KeyTriggerKind::kChord;
+  std::vector<KeyChord> strokes;  // kChord: one; kSequence: two or three; otherwise none
+  std::string device;             // kHold, kMouse, kGesture: the name after the colon; otherwise empty
+  auto operator<=>(const KeyTrigger&) const = default;
+};
+
+// The one switch for what the browser acts on. A chord always. Another kind only once the browser has the code that runs it: until then its lines take no key
+// and change no key.
+bool KeyTriggerActs(KeyTriggerKind kind);
+// For tests of what a later version will do: turns a kind on or off and returns what it was.
+bool SetKeyTriggerActsForTesting(KeyTriggerKind kind, bool acts);
+
+struct ParsedTrigger {
+  std::optional<KeyTrigger> trigger;
+  std::string problem;  // when there is no trigger: why
+};
+// A line's left side, for one system. A chord reads as ParseKeyChord reads it, and a chord the system keeps is refused. A sequence's first stroke is such a
+// chord; a later stroke may also be a key people type with. No stroke is Escape or a key the system keeps. Sequences, holds and gestures work on macOS only.
+ParsedTrigger ParseKeyTrigger(std::string_view text, Os os);
+// The trigger as it is written: "Mod+G A", "hold:Alt", "mouse:4".
+std::string KeyTriggerText(const KeyTrigger& trigger, Os os);
+
 enum class KeyTarget {
   kNone,     // the key does nothing
   kCommand,  // a command of the registry
@@ -113,13 +170,19 @@ enum class KeySource {
 };
 
 struct KeyBinding {
-  KeyChord chord;
+  KeyChord chord;  // empty for a sequence, hold, mouse button or gesture
   KeyTarget target = KeyTarget::kNone;
   std::string id;  // empty for kNone
   CommandPriority priority = CommandPriority::kBrowser;
   KeySource source = KeySource::kFile;
   size_t line = 0;      // kFile: where it is written
-  std::string written;  // kFile: the chord as written
+  std::string written;  // kFile: the chord or trigger as written
+  KeyTrigger trigger;   // of a chord: kChord with that one stroke
+  // In `keys` only, and only while sequences act: this chord is the first of one or more sequences (`triggers`), so alone it does nothing (kNone). `line` is
+  // the first such sequence's, `taken_from` the command the chord ran until then (empty: none), and `taken_from_line` whether a line of the file said so.
+  bool starts_sequence = false;
+  std::string taken_from;
+  bool taken_from_line = false;
   bool operator==(const KeyBinding&) const = default;
 };
 
@@ -131,12 +194,25 @@ struct ShownKey {
   bool operator==(const ShownKey&) const = default;
 };
 
+// Something to know about a line that is no mistake, and is not counted as one.
+struct KeyNote {
+  size_t line = 0;
+  std::string text;  // without the line number
+  bool operator==(const KeyNote&) const = default;
+};
+
 struct KeybindingsResolved {
   std::vector<KeyBinding> keys;  // every key whose meaning differs from the shipped one or has to be held, one for each chord
+  // The sequences, holds, mouse buttons and gestures of the file, without the skipped ones, in the order of their lines, one for each trigger. Whether the
+  // browser acts on one: KeyTriggerActs. A sequence turned off ("") is left out; a hold, button or gesture turned off is here with kNone, since its default
+  // will have to be stopped.
+  std::vector<KeyBinding> triggers;
   std::vector<ShownKey> shown;
   std::vector<std::string> warnings;  // "line 4: ..."
   size_t more_warnings = 0;
+  std::vector<KeyNote> notes;  // in the order of their lines
   const KeyBinding* Find(const KeyChord& chord) const;
+  const KeyBinding* FindTrigger(const KeyTrigger& trigger) const;  // in `triggers`
   const ShownKey* Shown(std::string_view id) const;
   bool operator==(const KeybindingsResolved&) const = default;
 };
@@ -146,9 +222,14 @@ struct KeybindingsResolved {
 // not a binding, so the key does nothing and keeps whatever it did before, and the line says so.
 KeybindingsResolved ResolveKeybindings(std::string_view text, Os os, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids = {});
 
+// The same, with no first chord taken by a sequence: each chord does what it would once the file's sequences were gone. Settings makes and checks its changes on
+// this (keybindings_edit.h).
+KeybindingsResolved ResolveKeybindingsBeneathSequences(std::string_view text, Os os, std::span<const std::string> entry_ids);
+
 // The chords, as written, of the lines of one section ("all", "macos", ...) that ResolveKeybindings takes as bindings.
-// A line that is wrong in any way, that repeats a key an earlier line of the section has in another spelling, or that is past kMaxKeybindingLines, is not among
-// them: Settings never changes or removes such a line (keybindings_edit.h).
+// A line that is wrong in any way, that repeats a key an earlier line of the section has in another spelling, or that is past kMaxKeybindingLines is not among
+// them, and neither is a line of a sequence or another trigger: Settings never changes or removes such a line (keybindings_edit.h). A line that binds alone a
+// chord a sequence starts with is among them: it is what the chord does once the sequence goes.
 std::set<std::string> AcceptedKeybindingLines(std::string_view text, std::string_view section, Os os, std::span<const std::string> entry_ids,
                                               std::span<const std::string> inert_entry_ids = {});
 

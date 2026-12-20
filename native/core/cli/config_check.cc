@@ -235,6 +235,7 @@ LoadedFile LoadFile(const std::string& name, const std::string& config_folder, c
     KeybindingsResolved resolved = ResolveKeybindings(read ? text : std::string(), os, key_ids.runs, key_ids.waits);
     output.status.warnings = resolved.warnings;
     output.status.more_warnings = resolved.more_warnings;
+    for (const KeyNote& note : resolved.notes) output.status.notes.push_back("line " + std::to_string(note.line) + ": " + note.text);
   }
   loaded.merged = std::move(output.merged);
   loaded.origins = std::move(output.command_origins);
@@ -579,6 +580,7 @@ void WriteText(const Report& report, std::ostream& out) {
     out << "\n";
     for (const std::string& warning : file.warnings) out << "      warning: " << shown(warning) << "\n";
     if (file.more_warnings > 0) out << "      warning: and " << file.more_warnings << " more\n";
+    for (const std::string& note : file.notes) out << "      note: " << shown(note) << "\n";
   }
   bool any_user = false;
   for (const ThemeStatus& theme : document.themes) any_user = any_user || theme.user;
