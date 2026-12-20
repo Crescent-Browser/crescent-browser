@@ -244,8 +244,8 @@ struct DownloadOpenDecision {
 
 // Whether a finished download may be opened as a rule's `open_with` says. Refused: a private or guest window; a download that is not complete; a warning of any
 // kind, or none known yet; an address check that did not run; an insecure download, or one with a step that was not secure; a file at the path that is not known to
-// be the plain file the browser wrote; outside Windows, a name that ends in a dot or a space; on Windows, a path with a stream or a device name, or a \\?\ or \\.\
-// one; a file with an execute bit, or with no extension; any type that is not on the list of DownloadTypeOpens; a type Chromium would not open by itself; a program
+// be the plain file the browser wrote; outside Windows, a name that ends in a dot or a space; on Windows, a path with a stream or a device name, or one that starts
+// with \\?\ or \\.\ (a device or long-path form); a file with an execute bit, or with no extension; any type that is not on the list of DownloadTypeOpens; a type Chromium would not open by itself; a program
 // that is not to be had here (Run my programs off, Windows, an unknown {path:name}). The browser asks once, when the download completes, and still holds a program
 // to the ownership rules of program_rules.h before it starts it.
 DownloadOpenDecision DecideDownloadOpen(std::string_view open_with, const DownloadOpenFacts& facts, const PlaceInputs& places);
