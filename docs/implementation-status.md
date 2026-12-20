@@ -1,5 +1,50 @@
 # Implementation status — 2026-11-13
 
+## SuperBoost files, the core (2026-12-21, v0.2 step 6, branch `v0.2/superboost-files`)
+
+PR 4 of [the plan](plans/v0.2/themes-boosts-mods.md), A3. The files of a boost can be read and checked in the core. **The browser does not read `superboosts/` yet, and nothing there is applied.**
+
+**What is in it.**
+- `native/core/config/boost_files.{h,cc}`: folder names, `boost.toml`, host patterns, path globs, match patterns, what a stylesheet loads, boost command ids, and the key of the Scripts switch. The [core README](../native/core/config/README.md) has the rules.
+- A commented example, `defaults/superboosts/mail.google.com/boost.toml`, and its bundle rule in `chromium/crescent/BUILD.gn`. Nothing copies it into a config folder yet.
+- `test/boost_files_test.cc`.
+
+**Departures and choices.**
+- The design gives `paths` and `exclude` to Chromium as `include_globs` and `exclude_globs`. That cannot work. For a user script, Chromium runs on a page that matches a match pattern **or** an include glob, so a glob widens the pages. Chromium's match patterns are no better for a path: they compare it unescaped, fall back to the raw text and let `*` run from the path into the query. So Chromium gets the host only (`https://<host>/*`), and the core decides the path and the query (`BoostPageInScope`).
+- The design says a wrong key is ignored. Where that could run a boost in more places than its file says, the boost applies to no page instead: an unknown key at the top (a misspelled `exclude`), `sites`, `paths`, `exclude` or `enabled` written under a table (a var may not take one of these names in any capitals), `sites` or `paths` with nothing usable or written empty, and an `exclude` that cannot be read whole. A wrong `enabled` turns it off. A later version that adds a key has to raise `v`.
+- A file with `v` above 1 is not loaded.
+- The design gives `paths` and `exclude` as globs of any characters. An address can be written in more than one way, so a glob may hold only `A-Z a-z 0-9 - . _ ~ /` and `*`, with `?`, `=` and `&` for a query. Anything else, `%` and every non-ASCII letter included, is refused with a warning that names it and says to write `*` in its place. A glob is split at its first `?`: the path part is matched to the path, the query part to the query, and `*` does not cross. The escape of an unreserved character is the character; any other escape is a unit of its own that no glob character matches.
+- `*.` before a public suffix is refused. The core asks the caller what a public suffix is. With no check it refuses every `*.` site, saying the browser checks it.
+- `.` and `..` parts of a path are refused, because no address would match them.
+- The design gives no limit for sites, paths, names, commands or vars. The ones chosen are in the core README.
+- An empty `url()` (as written or after it is trimmed) is the page's own address and counts as a load. A relative address and an `@import` of a `data:` address count as loads. So does a custom property that holds a web address, because another rule can load it. A `[vars]` value with any CSS string or `url()` counts, relative or not. So does `var()`, `env()` or `attr()` in a property that takes a resource, so `background: var(--colour)` is code and `background-color: var(--colour)` is data. So does `url(#id)`, unless it is the whole direct value of `filter`, `clip-path`, `marker`, `marker-start`, `marker-mid`, `marker-end`, `fill` or `stroke`: in a mask, or inside `-webkit-cross-fade()` or `image-set()`, it fetches. So does `var()`, `env()` or `attr()` anywhere in a `[vars]` value. A `url()` in a rule the browser would drop is still listed.
+- `[vars]` values go into CSS, so each must be one closed value. One that loads something is listed as a stylesheet's load is.
+- A boost can ask for seven `chrome.crescent` permissions: `folders.read`, `pins.read`, `pins.write`, `spaces.read`, `spaces.switch`, `tabs.open`, `tabs.read`. History, widgets and pages are for mods only. PR 12's table of permissions should take this list over.
+- The example comes with the files. The design names none for this row.
+
+**Open questions of the design.** Question 1 (the folder's name): `superboosts/`, as recommended. Another answer changes `kSuperBoostsFolderName` and the example's path. Question 2 (the Scripts switch): one click for each boost, as recommended. The key and the reason text are built for that. If a script could run because its file is there, they would go unused.
+
+**Known limits.**
+- Only the browser, with Chromium's registry, knows the public suffixes. A tool without it must report a `*.` site as checked by the browser.
+- A page whose path or query is over 32 KiB is in no boost's scope.
+- The core, not Chromium, decides the path and the query, so nothing in the browser may rely on a registered pattern for them: it must call `BoostPageInScope`, which also refuses the Chrome Web Store.
+- IPv6 addresses cannot be sites.
+- `crescent config check` does not read boost folders yet, and there is no `boost check`.
+
+**Checked.** ctest (68 of 68); this test under AddressSanitizer and UndefinedBehaviorSanitizer; Clang with the missing-initializer warnings on (none; GCC is not installed where this was built, so CI's Linux job is its first GCC build); random input against the stylesheet reader and the glob matcher; `npm test`; `tools/check-provenance.mjs`; and the Python suite. 346 one-line changes that each break a rule made a test fail. GN and the Chromium build were not run.
+
+**For the browser half (PR 5 and later).**
+- **PR 5 adds the `crescent config check` warning** for a boost's CSS that loads something (`CheckBoostCss`, `var_loads`, `BoostLoadsText`), with no suffix check (a `*.` site is then reported as "checked by the browser", never accepted).
+- **Say which declaration made a stylesheet count, in Settings and in `config check`.** `CssLoad` has the `property` and the `line`. `background: var(--x)`, and any other shorthand that can take an image, counts as loading; `background-color: var(--x)` does not. For `kVariable` the warning should read like: `style.css line 3: background takes var(), which the page can point at an image. Use background-color, or put the url in the boost's own CSS.` The first fix is for a colour in `background`; other properties have only the second.
+- **PR 5 has to say how a Boost kept in preferences (`chromium/crescent/boost_policy.h`) and a folder SuperBoost for the same host live together, before either is turned on.** The plan does not say.
+- Give `ReadBoostFile` a suffix check that asks Chromium's registry with private registries included: `net::registry_controlled_domains::GetDomainAndRegistry(host, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES).empty()`.
+- Choose the folders with `SelectBoostFolders`, and pass `cut_short` when the listing was cut. Read `boost.toml` with `ReadBoostFile`. When `ok` is false, keep the last good one; do not fall back to the folder's name.
+- **At injection, before anything is applied** (a stylesheet, a zap, a script or a command), **check `enabled` and call `BoostPageInScope(file, host, path, query)`**, with the page's `host()` and GURL's canonical `path()` and `query()`; `config check` uses it too. It is the only thing that decides `paths` and `exclude`, and it refuses the Chrome Web Store whatever the sites say (Chromium's own match would still give a boost on that host). It does not look at `enabled`. Register `BoostMatchPatterns`, which gives the host and `/*` only. It is empty for a boost that is off or not loaded. Register nothing when it is empty, and unregister what was there. Set no `include_globs` and no exclude patterns. Handle a pattern Chromium refuses, such as a bad punycode label.
+- Do not apply a stylesheet for which `CheckBoostCss` sets `problem`, or a script for which `BoostScriptProblem` does. `loads_from_network` and `var_loads` decide whether a boost is data or code. `BoostLoadsText` is the warning's text.
+- `[vars]` reach the page's CSS through `BoostVarsCss`. All boosts share the `--boost-` prefix, so two boosts on one page can use the same name.
+- `BoostMatchesPage` (scheme, site, then `BoostPageInScope`) is for the button, the commands and theme variables. It does not look at `enabled`, so check that before a command or a theme variable reaches a page. The matching is Crescent's own code, with no table or code taken from Chromium.
+- PR 10: keep `BoostScriptsKey` with the switch and show `BoostScriptsOffReason`. Give the `BoostCommandId` values to `ResolveKeybindings` as entry ids.
+
 ## Theme templates, the core (2026-12-21, v0.2 step 6, branch `v0.2/theme-templates-core`)
 
 The second pull request of [the plan](plans/v0.2/themes-boosts-mods.md) (A2). A template's text and a look's colours go in, and the rendered text or one error with its line and column comes out. **The browser does not read `themed/` yet.**

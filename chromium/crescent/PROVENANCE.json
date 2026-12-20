@@ -618,6 +618,9 @@
     "defaults/settings.toml": {
       "provenance": "crescent"
     },
+    "defaults/superboosts/mail.google.com/boost.toml": {
+      "provenance": "crescent"
+    },
     "defaults/themes/afterglow/crescent.toml": {
       "provenance": "crescent"
     },

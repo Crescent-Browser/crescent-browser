@@ -188,3 +188,12 @@ add_executable(crescent_config_durations_test ${CMAKE_CURRENT_SOURCE_DIR}/test/d
 target_link_libraries(crescent_config_durations_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_durations_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_durations COMMAND crescent_config_durations_test)
+
+# SuperBoost folders (v0.2 step 6, PR 4): boost ids, boost.toml, hosts and path globs, what a stylesheet loads, the key of the Scripts switch and command ids. The
+# last argument is the shipped example, which the test parses.
+add_executable(crescent_config_boost_files_test ${CMAKE_CURRENT_SOURCE_DIR}/test/boost_files_test.cc)
+target_link_libraries(crescent_config_boost_files_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_boost_files_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_boost_files COMMAND crescent_config_boost_files_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/superboosts/mail.google.com/boost.toml)
+# Its hostile inputs are what a reader that is not linear would take minutes over.
+set_tests_properties(crescent_config_boost_files PROPERTIES TIMEOUT 120)
