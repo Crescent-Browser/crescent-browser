@@ -2,12 +2,14 @@
 // Tests for downloads.toml (downloads_map.h): each key and limit of a rule with the other tables still applying, every warning word for word, order and the local file,
 // matching, every folder refusal for macOS, Linux and Windows paths, names with hostile values, the plan of one download, the open decision for each danger state and
 // kind of file, the cleanup decision, and the shipped default file (the argument). Nothing here reads or writes a folder of this computer: every path is text.
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
 #include <limits>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "native/core/config/commands_map.h"  // ShownText
