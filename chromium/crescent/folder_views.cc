@@ -78,6 +78,7 @@
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/browser_window/public/desktop_browser_window_capabilities.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/vertical_tab_strip_state_controller.h"
@@ -6213,12 +6214,22 @@ void PlaceAtEndOfOwnPins(tabs::TabInterface* tab) {
 }
 
 
+namespace {
+// Whether the window is asking whether to close, or one of its pages whether to leave: the question is in front until it is answered.
+bool AwaitsCloseAnswer(BrowserWindowInterface* browser) {
+  if (browser->capabilities()->IsAttemptingToCloseBrowser()) return true;
+  return std::ranges::any_of(*browser->GetTabStripModel(), [](tabs::TabInterface* tab) { return tab->GetContents()->GetClosedByUserGesture(); });
+}
+}  // namespace
+
 void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs::TabInterface*>& left, bool also_in_space) {
   if (!browser || !CanUseSpaces(browser)) return;
   auto* strip = browser->GetTabStripModel();
   tabs::TabInterface* active = strip->GetActiveTab();
   // Only a tab in front that is no longer in the Space the window shows (it was moved out of it).
   if (!active || std::ranges::find(left, active) == left.end() || (!also_in_space && IsTabInActiveSpace(browser, active))) return;
+  // After a move, such a window is left as it is: leaving closes the tab or the window, and staying shows the Space of the tab in front.
+  if (!also_in_space && AwaitsCloseAnswer(browser)) return;
   ScopedQuietActivation quiet;
   tabs::TabInterface* next = nullptr;
   const int at = strip->GetIndexOfTab(active);
@@ -6232,9 +6243,17 @@ void KeepSpaceTabInFront(BrowserWindowInterface* browser, const std::vector<tabs
       }
     }
   }
-  if (next) strip->ActivateTabAt(strip->GetIndexOfTab(next));
-  // For pages about to close, the window is kept as a person's own close of its last page keeps it: a blank tab in its Space (a programmatic close would close the window with them).
-  else EnsureSpaceSurvivor(browser, left, also_in_space ? TabCloseKind::kUser : TabCloseKind::kProgrammatic);
+  if (next) {
+    strip->ActivateTabAt(strip->GetIndexOfTab(next));
+    return;
+  }
+  // Nothing awake is left to show. As Move To and Snooze have it, a sleeping pin is not something to show: the Space gets a new tab. For pages about to close, the window is kept as
+  // a person's own close of its last page keeps it (a programmatic close would close the window with them).
+  std::vector<tabs::TabInterface*> gone = left;
+  if (!also_in_space)
+    for (auto* other : *strip)
+      if (IsTabInActiveSpace(browser, other) && IsTabAsleep(other)) gone.push_back(other);
+  EnsureSpaceSurvivor(browser, gone, also_in_space ? TabCloseKind::kUser : TabCloseKind::kProgrammatic);
 }
 
 std::u16string MovePinToSpaceAt(BrowserWindowInterface* window, tabs::TabInterface* tab, const std::string& to_space, const std::string& list,

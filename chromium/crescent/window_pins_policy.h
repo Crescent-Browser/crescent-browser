@@ -121,6 +121,27 @@ inline std::vector<std::vector<std::string>> SplitPanes(const std::vector<PinCop
   return splits;
 }
 
+// The panes to join for a split view a fill noted when it was planned, in their order at the join. `now` is the pins the fill was read from,
+// as they are then, and `held` the Space of each pin the filled window holds outside a split view. Empty unless those panes are still one
+// split view, all in one Space, and the window holds each of them in that Space: joining panes of two Spaces moves one, which is reported as
+// an edit and reaches the other windows.
+inline std::vector<std::string> SplitStillJoined(const std::vector<std::string>& noted, const std::vector<PinCopy>& now,
+                                                 const std::map<std::string, std::string>& held) {
+  for (const std::vector<std::string>& panes : SplitPanes(now)) {
+    if (!std::is_permutation(panes.begin(), panes.end(), noted.begin(), noted.end())) continue;
+    std::set<std::string> spaces;
+    for (const std::string& identity : panes) {
+      const auto mine = held.find(identity);
+      if (mine == held.end()) return {};
+      spaces.insert(mine->second);
+      for (const PinCopy& copy : now)
+        if (copy.identity == identity) spaces.insert(copy.space);
+    }
+    return spaces.size() == 1u ? panes : std::vector<std::string>();
+  }
+  return {};
+}
+
 // ---------------------------------------------------------------- part 2 --
 
 // What a pin is, as every window's copy of it should agree.

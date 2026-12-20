@@ -31,10 +31,20 @@ test('a later batch of copies takes each pin as the Profile keeps it then, not a
   assert.match(pins, /plan\.keeps_order \? nullptr : FullestWindow\(/);
 });
 
-test('a queued report keeps who made the change, for a pass that runs later', () => {
+test('a split view noted when a fill was planned is joined only as it is at the join', () => {
+  assert.match(batch, /SplitStillJoined\(noted, now->unique, held\)/);
+  assert.match(batch, /if \(!tab->IsSplit\(\)\) held\.emplace\(TabArchiveIdentity\(tab->GetContents\(\)\), SpaceForTab\(window\.get\(\), tab\)\);/);
+  assert.match(batch, /if \(plan->from && !plan->from->GetTabStripModel\(\)->closing_all\(\)\) now = CollectPins\(plan->from\.get\(\)\);/);
+  assert.match(pins, /plan->from = from->GetWeakPtr\(\);/);
+});
+
+test('a queued report keeps who made the change, and each pin it gives a window is its maker\'s', () => {
   assert.match(between(pins, 'struct PinNote {', '\n};'), /std::optional<ChangeOrigin> script = ScriptOriginNow\(\);/);
-  assert.match(pass, /if \(note\.script\) origin\.emplace\(note\.script->actor, note\.script->name\);/);
-  assert.match(pass, /if \(const auto it = scripts\.find\(window\); it != scripts\.end\(\)\) plan->script = it->second;/);
+  assert.match(between(pins, 'ChangeOrigin OriginOfNote(', '\n}'), /if \(note\.script\) return \*note\.script;\n\s*return CurrentScriptActor\(\)\.empty\(\) \? CurrentChangeOrigin\(\) : ChangeOrigin\(\);/);
+  assert.match(pass, /const ChangeOrigin asked = OriginOfNote\(note\);\n\s*const ScopedChangeOrigin origin\(asked\.actor, asked\.name\);/);
+  // A fill for each window and maker, so that a script's pin does not make the person's beside it the script's.
+  assert.match(pass, /PinAdds& add = adds\[\{window, CurrentScriptActor\(\)\}\];\n\s*add\.origin = asked;/);
+  assert.match(pass, /plan->origin = add\.origin;/);
 });
 
 test('a window with a copy moved to another Space in front shows another tab, wherever the pass moves the copy', () => {
@@ -44,6 +54,20 @@ test('a window with a copy moved to another Space in front shows another tab, wh
   assert.match(pass, /if \(SpaceForTab\(window, tab\) != was\) \{\s*moved\[window\]\.push_back\(tab\);/);
   const repair = pass.indexOf('\n    KeepSpaceTabInFront(window, left);\n');
   assert.ok(repair > pass.indexOf('AddBatch(window->GetWeakPtr(), plan, 0);'), 'once, after every copy is moved');
+  // It is the change of whoever moved the tab in front.
+  assert.match(pass, /movers\.find\(window->GetTabStripModel\(\)->GetActiveTab\(\)\);\n\s*if \(mover == movers\.end\(\)\) continue;\n\s*const ScopedChangeOrigin origin\(mover->second\.actor, mover->second\.name\);/);
+  assert.equal(pass.match(/movers\.insert_or_assign\(\w+, asked\);/g).length, 2);
   // The control channel leaves this to the pass: it does not walk the strips again.
   assert.doesNotMatch(between(read('control_browser.cc'), 'std::vector<std::string> MoveTabs(', 'control::PinMade AddPin('), /KeepSpaceTabInFront|ForEachCurrentBrowserWindow/);
+});
+
+test('a window left with a moved pin in front never counts a sleeping pin as something to show, and waits out a close question', () => {
+  const repair = between(read('folder_views.cc'), 'void KeepSpaceTabInFront(', '\nstd::u16string MovePinToSpaceAt(');
+  assert.match(repair, /if \(!also_in_space && AwaitsCloseAnswer\(browser\)\) return;/);
+  assert.ok(repair.indexOf('AwaitsCloseAnswer(browser)') < repair.indexOf('ActivateTabAt('), 'asked before anything is activated');
+  assert.match(repair, /if \(IsTabInActiveSpace\(browser, other\) && IsTabAsleep\(other\)\) gone\.push_back\(other\);/);
+  assert.match(repair, /EnsureSpaceSurvivor\(browser, gone, /);
+  const waits = between(read('folder_views.cc'), 'bool AwaitsCloseAnswer(', '\n}');
+  assert.match(waits, /IsAttemptingToCloseBrowser\(\)\) return true;/);
+  assert.match(waits, /GetClosedByUserGesture\(\)/);
 });
