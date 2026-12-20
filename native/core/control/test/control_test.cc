@@ -2763,6 +2763,11 @@ void Listing() {
   Check(Has(LineOf(reply), R"({"id":"f-reviews","name":"Reviews","space":"s-work","spaceName":"Work","parent":"f-code","depth":1,"path":"Code/Reviews"})"),
         "one folder's members: " + LineOf(reply));
   CheckEq(Keys(AnswerList(ListOf("folders.list", Object({{"space", "Home"}})), Context(), facts), "folders", "id"), "f-code-home,f-lost", "--space");
+  // A folder whose parent is gone keeps what it holds, whichever is listed first.
+  BrowsingFacts orphaned = facts;
+  orphaned.folders = {{"f-inner", "Inner", "s-home", "f-lost"}, {"f-lost", "Lost", "s-home", "f-gone"}};
+  reply = AnswerList(ListOf("folders.list"), Context(), orphaned);
+  CheckEq(Keys(reply, "folders", "path"), "Lost,Lost/Inner", "a lost folder and the one inside it");
   // The tree is a flat list: however deep the folders go, the reply can be read back.
   BrowsingFacts deep = facts;
   deep.folders.clear();
