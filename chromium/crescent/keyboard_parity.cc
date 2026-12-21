@@ -308,7 +308,7 @@ void RunKeyboardParityCommand(BrowserWindowInterface* browser, int command) {
   }
 }
 
-bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, std::optional<int> slot) {
   if (!browser || !tab || tab->IsSplit()) return false;
   TabStripModel* model = browser->GetTabStripModel();
   const int index = model->GetIndexOfTab(tab);
@@ -329,6 +329,8 @@ bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
     ++target;
   }
   const int from = model->GetIndexOfWebContents(contents);
+  // A new Favorite dropped into the grid takes the place that was opened for it: the others are first, in order, so its place among them is its slot.
+  if (favorite && slot && *slot >= 0) target = std::min(target, *slot);
   if (from != TabStripModel::kNoTab && from != target)
     model->MoveWebContentsAt(from, target, /*select_after_move=*/false);
   // Let the sidebar re-lay out (Favorites show in every Space).

@@ -26,6 +26,7 @@
 #include "crescent/download_filter_policy.h"
 #include "crescent/download_indicator_policy.h"
 #include "crescent/download_names.h"
+#include "crescent/drag_source_policy.h"
 #include "crescent/floating_sidebar_policy.h"
 #include "crescent/folder_sort_policy.h"
 #include "crescent/hover_intent_policy.h"
@@ -2207,6 +2208,44 @@ void SplitRowMoves() {
   }
   CHECK_EQ(moves, 5232);
   std::cout << "SPLIT_ROW_MOVE_PASS\n";
+}
+
+// A dragged row stays where it is (crescent/drag_source_policy.h): its own place among the rows that stay, and when the dimmed copy of it is drawn.
+void DragSourcePlaces() {
+  using crescent::IsOwnGap;
+  using crescent::OwnGap;
+  using crescent::SourceMarkShown;
+  // Rows that stay at 0, 40, 80 (tops). A row dragged from 40 left the place between the first and the second: gap 1 (one row above it).
+  const std::vector<int> kept = {0, 80, 120};  // (the dragged row, at 40, is not among them)
+  CHECK(!OwnGap(kept, {}));
+  CHECK_EQ(*OwnGap(kept, {40}), 1u);
+  CHECK_EQ(*OwnGap(kept, {-10}), 0u);
+  CHECK_EQ(*OwnGap(kept, {500}), 3u);
+  CHECK_EQ(*OwnGap({}, {40}), 0u);
+  // Several dragged rows from one gap are one place; from two gaps, none.
+  CHECK_EQ(*OwnGap(kept, {40, 60}), 1u);
+  CHECK(!OwnGap(kept, {40, 100}));
+  // Only that gap is the row's own: a drop anywhere else is a move.
+  CHECK(IsOwnGap(kept, {40}, 1));
+  CHECK(!IsOwnGap(kept, {40}, 0));
+  CHECK(!IsOwnGap(kept, {40}, 2));
+  CHECK(!IsOwnGap(kept, {}, 0));
+  // The dimmed place is drawn unless a copy that follows the pointer covers more than half of it (the place 100..134, the copy as tall).
+  CHECK(SourceMarkShown(100, 134, 300, 334));   // far away
+  CHECK(!SourceMarkShown(100, 134, 100, 134));  // exactly over it
+  CHECK(!SourceMarkShown(100, 134, 110, 144));  // 10 px down: 24 of 34 covered
+  CHECK(SourceMarkShown(100, 134, 126, 160));   // 8 of 34 covered
+  CHECK(SourceMarkShown(100, 134, 117, 151));   // exactly half: shown
+  CHECK(!SourceMarkShown(100, 134, 116, 150));  // a pixel more than half
+  CHECK(SourceMarkShown(100, 134, 66, 100));    // just above it
+  // A Today list scrolled so that rows are out of view: the place counted among the rows in view is offset by the rows above them, so the own place is still
+  // the one the row came from. Rows at 0, 36, 72 (two scrolled above the view), the dragged row came from between the second and the third.
+  const std::vector<int> all = {-72, -36, 36, 72};  // the rows that stay (the first two above what shows), the dragged one was at 0
+  CHECK(crescent::IsOwnViewSlot(all, {0}, 2, 0));    // before the first row in view: the dragged row's own place
+  CHECK(!crescent::IsOwnViewSlot(all, {0}, 2, 1));
+  CHECK(!crescent::IsOwnViewSlot(all, {0}, 0, 0));   // (counted from the top of the whole list it would be another place)
+  CHECK(crescent::IsOwnViewSlot({}, {10}, 0, 0));    // the only row of the list
+  std::cout << "DRAG_SOURCE_PASS\n";
 }
 
 void RowDrops() {
@@ -5029,6 +5068,31 @@ void WindowPinsSync() {
       const crescent::FavoritePlace odd{.favorite = true, .split = "s"};
       CHECK_EQ(FavoriteJoinIndex({odd, right, plain}, 2), 2);
     }
+    // A pin dropped into the grid at a slot becomes that Favorite: after the Favorites before it, never inside a split view; a slot past the end,
+    // or none (-1), is the end of the grid.
+    {
+      using crescent::FavoriteJoinIndex;
+      using crescent::FavoriteSlotIndex;
+      const crescent::FavoritePlace plain{}, favorite{.favorite = true}, left{.split = "s"}, right{.split = "s"};
+      const std::vector<crescent::FavoritePlace> grid = {favorite, favorite, favorite, plain, favorite};  // the last is the pin that joins
+      CHECK_EQ(FavoriteSlotIndex(grid, 4, 0), 0);
+      CHECK_EQ(FavoriteSlotIndex(grid, 4, 1), 1);
+      CHECK_EQ(FavoriteSlotIndex(grid, 4, 2), 2);
+      CHECK_EQ(FavoriteSlotIndex(grid, 4, 3), 3);
+      CHECK_EQ(FavoriteSlotIndex(grid, 4, 99), 3);
+      CHECK_EQ(FavoriteSlotIndex(grid, 4, -1), FavoriteJoinIndex(grid, 4));
+      // Two pins that join at slots 1 and 2 keep their order.
+      CHECK_EQ(FavoriteSlotIndex({favorite, favorite, plain, plain}, 2, 1), 1);
+      CHECK_EQ(FavoriteSlotIndex({favorite, favorite, favorite, plain}, 3, 2), 2);
+      // From before the Favorites.
+      CHECK_EQ(FavoriteSlotIndex({plain, favorite, favorite}, 0, 1), 1);
+      CHECK_EQ(FavoriteSlotIndex({plain, favorite, favorite}, 0, 0), 0);
+      // Between a pinned split view's pages is past them.
+      const crescent::FavoritePlace odd{.favorite = true, .split = "s"};
+      CHECK_EQ(FavoriteSlotIndex({odd, odd, favorite, plain}, 3, 1), 2);
+      CHECK_EQ(FavoriteSlotIndex({left, right, plain}, 2, 0), 0);
+      CHECK_EQ(FavoriteSlotIndex({plain}, 0, 0), 0);
+    }
     std::cout << "SPLIT_ROW_PASS\n";
   }
 }
@@ -7002,6 +7066,7 @@ int main() {
   DropZones();
   RowJoins();
   JoinPlaces();
+  DragSourcePlaces();
   RowDrops();
   SplitRowMoves();
   SplitCloses();
