@@ -181,13 +181,18 @@ class Writer {
     if (node.name.empty()) return false;
     if (!node.name_related.empty() || node.name_sources.empty()) return true;
     bool said = false;
+    bool from_contents = false;
     for (const AxNode::NameSource& source : node.name_sources) {
       // A source with nothing in it gave nothing.
       if (!source.has_value) continue;
       said = true;
       if (!source.related.empty()) return true;
       const std::string type = Lower(source.type);
-      if (type == "contents" || type == "placeholder") continue;
+      if (type == "contents") {
+        from_contents = true;
+        continue;
+      }
+      if (type == "placeholder") continue;
       if (type == "attribute") {
         const std::string attribute = Lower(source.attribute);
         if (attribute == "aria-label" || attribute == "title" || attribute == "alt") continue;
@@ -198,6 +203,8 @@ class Writer {
     // What is in an iframe is another document, never entered and no part of its name.
     const std::string role = Lower(node.role);
     if (role == "iframe" || role == "iframepresentational") return false;
+    // A field always has its own editor below it. A name from the field's own aria-label, title, alt or placeholder is not what it holds; one from its contents is.
+    if (Editable(node)) return from_contents;
     return ChildrenBelowEditable(node);
   }
 

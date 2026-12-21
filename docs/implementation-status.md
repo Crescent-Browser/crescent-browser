@@ -54,6 +54,17 @@ Two mutations did not fail the tests, and are not mutations: `cc-number` allowed
 
 The mutations of the earlier rounds that are still valid are in the round 2 section below. They compile as written.
 
+**Live checks, run (2026-12-22)** on the packaged browser of the squashed branch, in one visible window with a throwaway data folder, a person answering the two dialogs (local test pages; `*.test` mapped to 127.0.0.1):
+1. **Name sources:** the tree has the shape `ParseAxTree` reads. A source that gave something carries `value`; one passed over carries `superseded` and no value; `aria-labelledby` and a wrapped `<label>` carry `relatedNodes` (left out, as known). **It found a bug, fixed here:** every field (a textbox, a select, a listbox) has its own inner editor below it, which is editable, so the "an editable below drops the name" rule took away even a field's own `aria-label` or placeholder. Now a node that is itself editable keeps a name from its own `aria-label`, `title`, `alt` or placeholder, and loses one from its contents (which, for a field, is what it holds). The core tests had modelled fields with no editor below them and with names from their contents; they now use the shape the browser gives (`SnapshotNames`, `SnapshotSecrets`), and both one-line mutations of the new rule are caught.
+2. **Frame:** a ref of the snapshot is read on the main frame (`get text @e2` gives "Go").
+3. **Navigations:** a read while a navigation is under way answers `navigation_failed` at once (about 50 ms), and after a navigation that never commits (a 204, slow or not) reads go on.
+4. **Same-document navigations** (`replaceState` every 300 ms) block nothing: 5 of 5 reads.
+5. **A same-site reload** ends a `wait` with `navigation_failed` (4.0 s, when the page reloaded).
+6. **A ref of another document** is `unknown_ref`.
+7. **A read whose caller left** is dropped: the next read is answered at once and right (10-35 ms).
+8. **The site:** with `http://crescent.test` allowed, `b.crescent.test` on another port is read with no new question (13-21 ms); `other.test` asks, and after **Not now** is refused (`site_not_allowed`).
+
+The list as it stood before the run, for reference:
 **Live checks, not done** (they need a browser): (1) `Accessibility.getFullAXTree` has `name.sources` with `type` and `attribute` of the shape `ParseAxTree` reads (`contents`, `attribute` with `aria-label`, `relatedElement`); a name with no sources is dropped. (2) `GetDevToolsFrameToken().ToString()` of the primary main frame is the `frameId` of the tree's root and what `Page.createIsolatedWorld` takes. (3) `DidStartNavigation` of a cross-document navigation in the primary main frame fills `navigations_` and `DidFinishNavigation` empties it, also for a navigation that does not commit (a download, a 204); a same-document navigation (`#hash`, `pushState`) does not block a read. (4) A same-site reload raises `document_` (`PrimaryPageChanged`) and ends a `wait`. (5) `DOM.resolveNode` of a node of another document gives an object whose `ownerDocument` is not `document`, so the function answers `unknown_ref`. (6) Closing a read with a message on its way drops its answer (no call to a reader that is gone). (7) `net::SchemefulSite` gives one site for `https://a.example.com` and `https://b.example.com:8443`, and another for `https://other.example`. (8) A page of over 20,000 elements gives `too_large` without a tree, and a page with an iframe gives its one line.
 
 ## Page reading, round 2: a safer read (2026-12-21, v0.2 step 4, branch `v0.2/page-read`)

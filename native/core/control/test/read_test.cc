@@ -218,6 +218,15 @@ void SnapshotSecrets() {
   search.value = "weather";
   tree.nodes.push_back(search);
   tree.nodes.push_back(Node("9", "textbox", "Empty", {}, 45));
+  // A field is named by its own aria-label here, as a page does; a name from what a field holds is left out (SnapshotNames).
+  for (AxNode& node : tree.nodes) {
+    if (node.role != "textbox" && node.role != "searchbox") continue;
+    AxNode::NameSource label;
+    label.type = "attribute";
+    label.attribute = "aria-label";
+    label.has_value = true;
+    node.name_sources = {label};
+  }
 
   // No value is ever shown, however it was looked at: a control has its line, with whether it holds something.
   const Snapshot none = RenderSnapshot(tree, SnapshotOptions());
@@ -265,18 +274,26 @@ void SnapshotSecrets() {
   // A select: its options, one of which is chosen, are not shown. Nor a list box's.
   AxTree select;
   select.nodes.push_back(Node("1", "RootWebArea", "", {"2", "5"}, 1));
-  select.nodes.push_back(Node("2", "combobox", "Country", {"3", "4"}, 50));
+  AxNode country = Node("2", "combobox", "Country", {"3", "4"}, 50);
+  country.name_sources[0].type = "attribute";  // named by its aria-label, as a page does: a select named by its contents would be named by its choice
+  country.name_sources[0].attribute = "aria-label";
+  select.nodes.push_back(country);
   AxNode first = Node("3", "option", "France", {}, 51);
   first.selected = true;
   select.nodes.push_back(first);
   select.nodes.push_back(Node("4", "option", "Spain", {}, 52));
-  select.nodes.push_back(Node("5", "listbox", "Sizes", {"6"}, 53));
+  AxNode sizes = Node("5", "listbox", "Sizes", {"6"}, 53);
+  sizes.name_sources[0].type = "attribute";
+  sizes.name_sources[0].attribute = "aria-label";
+  select.nodes.push_back(sizes);
   AxNode small = Node("6", "option", "Small", {}, 54);
   small.selected = true;
   select.nodes.push_back(small);
   const Snapshot chosen = RenderSnapshot(select, SnapshotOptions());
   Check(!Has(chosen.text, "France") && !Has(chosen.text, "Spain") && !Has(chosen.text, "Small") && !Has(chosen.text, "[selected]"), "a select's options are not shown: " + chosen.text);
   Check(Has(chosen.text, "combobox \"Country\"") && Has(chosen.text, "listbox \"Sizes\""), "only the controls");
+  select.nodes[1].name_sources[0].type = "contents";
+  Check(!Has(RenderSnapshot(select, SnapshotOptions()).text, "Country"), "a select named by its contents is not named");
 }
 
 void SnapshotNames() {
@@ -352,6 +369,23 @@ void SnapshotNames() {
   Check(Has(shown(own), "textbox \"Email\""), "one named by aria-label keeps it");
   own.nodes[1].name_sources = {source("placeholder")};
   Check(Has(shown(own), "textbox \"Email\""), "or by its placeholder");
+
+  // A field as the tree really gives it: its own editor is below it. That does not take the field's own aria-label or placeholder away; a name from its contents goes.
+  AxTree real;
+  real.nodes.push_back(Node("1", "RootWebArea", "", {"2"}, 1));
+  AxNode search = Node("2", "textbox", "Search box", {"3"}, 10);
+  search.name_sources = {source("attribute", "aria-label")};
+  real.nodes.push_back(search);
+  AxNode editor = Node("3", "generic", "", {}, 11);
+  editor.editable = true;  // Chromium marks a field's inner editor editable
+  real.nodes.push_back(editor);
+  Check(Has(shown(real), "textbox \"Search box\""), "a field with its editor below keeps its own aria-label: " + shown(real));
+  real.nodes[1].name_sources = {source("placeholder")};
+  Check(Has(shown(real), "textbox \"Search box\""), "and its placeholder");
+  real.nodes[1].name_sources = {source("contents")};
+  Check(!Has(shown(real), "Search box"), "but not a name from what it holds: " + shown(real));
+  real.nodes[1].name_sources = {source("attribute", "aria-label"), source("contents")};
+  Check(!Has(shown(real), "Search box"), "nor one that its contents are a part of");
 
   // Text is the text of the page, and names nothing: it is shown whatever its sources.
   AxTree text;
