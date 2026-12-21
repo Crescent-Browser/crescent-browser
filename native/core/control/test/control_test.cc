@@ -4023,7 +4023,9 @@ void SessionGrants() {
 
   {
     GrantGate gate;
-    CheckEq(answer(gate, ask("c1", read), PromptChoice::kOnce, 0, SiteAccess::kRead), std::to_string(ticket) + "+", "allowed for the session");
+    // Read after the answer: which of two arguments is worked out first is up to the compiler.
+    const std::string for_session = answer(gate, ask("c1", read), PromptChoice::kOnce, 0, SiteAccess::kRead);
+    CheckEq(for_session, std::to_string(ticket) + "+", "allowed for the session");
     Check(gate.Holds(ask("c2", read)), "a later run of the same session holds it");
     Check(!gate.Holds(ask("c2", read, "session:2")) && !gate.Holds(ask("c1", read, "")), "another session, or a caller without the secret, does not");
     Check(!gate.Holds(ask("c2", act)), "reading is not control");

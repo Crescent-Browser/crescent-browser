@@ -301,10 +301,10 @@ PR 4.7 of [the plan](plans/v0.2/cli-and-agents.md). A script can now open and mo
 | `control_dispatcher.cc` | `&pending.acted, control::HeldWords(pending.words)` to `&pending.acted, {}` | `tabs mute t1 mutes the tab the session holds` |
 | `control_dispatcher.cc` | `!holder \|\| holder->serial != loaded.serial` to `holder && holder->serial != loaded.serial` | `a load that ends after its session has is not told to it` |
 | `control_dispatcher.cc` | `if (pending.prompted) plan.error = control::CheckAsked(pending.asked_about, plan);` to `if (pending.prompted) plan.error = control::CheckAsked(plan.target, plan);` | `a call that waited behind another acts on no other tab than it was asked about` |
-| `control_dispatcher.cc` | `if (pending.prompted) return Refuse(` to `if (!pending.prompted) return Refuse(` | `read only does not let a script reload` |
+| `control_dispatcher.cc` | `if (pending.prompted) return Refuse(` to `if (!pending.prompted) return Refuse(` | `the second is refused as changed, and is not asked again` |
 | `control_dispatcher.cc` | `CancelSession(profile_dir, name);` to `CancelSession(name, profile_dir);` | `Stop takes the prompt away` |
 | `control_dispatcher.cc` | `stopped.outcome = control::NavigationOutcome::kStopped;` to `stopped.outcome = control::NavigationOutcome::kReplaced;` | `Stop ends a call that waits for its page` |
-| `control_dispatcher.cc` | the `grants_->gate().StopAll();` line taken out | `Stop all takes the prompt away at once` |
+| `control_dispatcher.cc` | the `grants_->gate().StopAll();` line taken out | `Stop all takes away a command's question at once` |
 | `control_dispatcher.cc` | `context.session = pending.of_session;` to `context.session = pending.session;` | `the log names the session` |
 | `control_dispatcher.cc` | `if (adopt) grants_->gate().Spend(allowed); EndSessions(result.ended);` to `if (adopt && !pending.session.empty()) grants_->gate().Spend(allowed); EndSessions(result.ended);` | `the person is asked to hand it over` |
 | `control_dispatcher.cc` | `grants_->gate().EndSessionSite(session->holder(), site);` to `grants_->gate().EndSessionSite(site, site);` | `the person is asked` |
@@ -361,6 +361,8 @@ PR 4.7 of [the plan](plans/v0.2/cli-and-agents.md). A script can now open and mo
 | `control_dispatcher.cc` | `if (std::optional<control::Error> busy = AskBusy(words->second.request)) {` to `if (std::optional<control::Error> busy = AskBusy(words->second.request); busy && words->second.request.id.empty()) {` | `the one behind is busy too, and is not asked` |
 | `control_dispatcher.cc` | `if (std::optional<control::Error> busy = PickerBusy(request)) {  control::Reply refused;` to `if (std::optional<control::Error> busy = PickerBusy(request); busy && request.id.empty()) {  control::Reply refused;` | `an allow given after a picker opened is busy` |
 | `control_dispatcher.cc` | `if (!host_->SplitPickerShowing()) return std::nullopt; return control::SplitPickerBusy(WordsOf(request));` to `if (!host_->SplitPickerShowing() \|\| !request.id.empty()) return std::nullopt; return control::SplitPickerBusy(WordsOf(request));` | `is busy, and nobody is asked` |
+| `control_dispatcher.cc` | ` return Await(std::move(pending)); } std::optional<ScopedChangeOrigin> origin;` to ` return Refuse(std::move(pending), control::GrantRefusal::kChanged); } std::optional<ScopedChangeOrigin> origin;` | `the person is asked about the site it shows now` |
+| `control_dispatcher.cc` | ` pending.asked_about = plan.target;  return Await(std::move(pending));` to ` return Await(std::move(pending));` | `what they allow is for that site and that tab` |
 
 **Live checks (pending: none has been run),** with a local fixture site and no network, in a test copy with its own data folder.
 - `open`, `tab new --label`, `tab`, `tab t1`, `tab close`: the tabs appear behind, in the active Space. A closed id is never given again.

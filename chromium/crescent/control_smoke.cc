@@ -205,6 +205,8 @@ struct HostState {
   std::vector<std::string> navigations;  // "<kind> <live tab>[ <address>]"
   control::NavigationOutcome navigation = control::NavigationOutcome::kLoaded;
   bool hold_loads = false;  // a load does not end until the test says so, or ever
+  base::RepeatingClosure on_navigate;  // run as the host is asked to go to a page, for what takes time or changes things meanwhile
+  base::RepeatingClosure on_looked;    // run as the host is asked what the windows show, before it says
   std::vector<base::OnceCallback<void(control::NavigationResult)>> loads;
   std::vector<std::string> shown_tabs;  // live ids
   std::vector<std::string> held;        // the live tabs the page sessions hold, as last told
@@ -271,6 +273,7 @@ class FakeHost : public crescent::ControlHost {
     return state_->outcome;
   }
   control::BrowsingFacts Browsing(const std::string& profile_dir, bool settle_pins) override {
+    if (state_->on_looked) state_->on_looked.Run();
     state_->settled.push_back(settle_pins);
     state_->read_as.push_back(crescent::CurrentScriptActor());
     const auto found = state_->browsing.find(profile_dir);
@@ -387,6 +390,7 @@ class FakeHost : public crescent::ControlHost {
     std::string what = std::string(kKinds.at(static_cast<size_t>(navigation.kind))) + " " + navigation.live;
     if (!navigation.url.empty()) what += " " + navigation.url;
     state_->navigations.push_back(std::move(what));
+    if (state_->on_navigate) state_->on_navigate.Run();
     if (control::TabFacts* const tab = state_->Live(navigation.live); tab && !navigation.url.empty()) tab->url = navigation.url;
     if (state_->hold_loads) {
       state_->loads.push_back(std::move(done));
@@ -1854,6 +1858,14 @@ void TheQueue() {
             world.host.shown == before,
         "no window: " + Code(nowhere));
   world.host.can_ask = true;
+
+  // Stop all takes away a question that is about no session too, a command's: what waits for an answer is emptied, and the prompt on screen goes.
+  {
+    const std::shared_ptr<Asking> stopped = AskAndWait(world);
+    world.service->StopAllScripts();
+    Check(!world.host.prompt && !world.service->grants().gate().Front(), "Stop all takes away a command's question at once");
+    stopped->Outcome();
+  }
 
   // The channel closing takes the prompt with it.
   const std::shared_ptr<Asking> cut = AskAndWait(world);
@@ -3766,6 +3778,81 @@ void CallsThatWaitForGrants() {
   world.keys->Answer();
 }
 
+// A call the person allowed, whose grant ends before it runs, is refused. Two calls of one script session wait on one question; the first of them takes long.
+void AnAllowThatEndsBeforeTheCallRuns() {
+  World world;
+  world.host.real_tabs = true;
+  world.host.browsing = {{"Default", PageBrowsing()}};
+  world.host.windows = {{"Default", true, false, "7"}};
+  Check(world.Listen(), "listening");
+  Check(Until([&] { return world.service->grants().loaded(); }), "the grants are read");
+  Raw caller(world.SocketFile());
+  Check(!caller.Greet(world.Token()).empty(), "hello");
+  const std::string line = ReplyBytes(caller, PageRequest("tab.new", Args("url", Json("https://w.example/")), std::string(), "pair"));
+  Check(Has(line, "\"sessionKey\":\"secret-1\""), "a session: " + line);
+  const std::string key = "secret-1";
+
+  const std::shared_ptr<Asking> first = AskFor(world, PageRequest("reload", Json::MakeObject(), key, "pair"));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "the person is asked");
+  const std::shared_ptr<Asking> second = AskFor(world, PageRequest("reload", Json::MakeObject(), key, "pair"));
+  Check(Until([&] { return second->held->load(); }), "the second call waits on the same question");
+  // The first call is let through, and the time it takes goes past what a session's allow lasts.
+  bool slow = false;
+  world.host.on_navigate = base::BindLambdaForTesting([&] {
+    if (std::exchange(slow, true)) return;
+    world.clock.Advance(base::Milliseconds(control::kSessionGrantIdleMs));
+  });
+  const size_t moves = world.host.navigations.size();
+  world.host.Press(control::PromptChoice::kOnce, control::SiteAccess::kAct);
+  Check(first->Outcome().empty() && world.host.navigations.size() == moves + 1, "the first goes: " + first->Outcome());
+  const std::string said = second->Outcome();
+  Check(second->result && second->result->error && Has(second->result->error->message, "changed after it was asked for") && world.host.navigations.size() == moves + 1,
+        "the second is refused as changed, and is not asked again: " + said);
+  Check(!world.host.prompt, "with no question left on screen");
+  if (world.host.prompt) world.host.Press(control::PromptChoice::kNotNow);
+  world.host.on_navigate.Reset();
+}
+
+// A call that the grants let through is looked at once more as it runs: when its tab shows another site by then, what it was let through by does not cover
+// it. It goes back to waiting and the person is asked about the site it shows now, and what they allow is for that one.
+void ACallWhoseTabMovedBeforeItRan() {
+  World world;
+  world.host.real_tabs = true;
+  world.host.browsing = {{"Default", PageBrowsing()}};
+  world.host.windows = {{"Default", true, false, "7"}};
+  Check(world.Listen(), "listening");
+  Check(Until([&] { return world.service->grants().loaded(); }), "the grants are read");
+  Raw caller(world.SocketFile());
+  Check(!caller.Greet(world.Token()).empty(), "hello");
+  const std::string line = ReplyBytes(caller, PageRequest("tab.new", Args("url", Json("https://x.example/")), std::string(), "moving"));
+  Check(Has(line, "\"sessionKey\":\"secret-1\""), "a session: " + line);
+  const std::string key = "secret-1";
+  const std::string live = "live-page-" + base::NumberToString(world.host.pages_made);
+
+  // The site is allowed for the session.
+  const std::shared_ptr<Asking> allowing = AskFor(world, PageRequest("reload", Json::MakeObject(), key, "moving"));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "the person is asked about the site");
+  world.host.Press(control::PromptChoice::kOnce, control::SiteAccess::kAct);
+  Check(allowing->Outcome().empty(), "allowed for the session: " + allowing->Outcome());
+
+  // The next call is let through by that, and the tab is on another site when the call is looked at to run.
+  const size_t moves = world.host.navigations.size();
+  const int shown = world.host.shown;
+  int looks = 0;
+  world.host.on_looked = base::BindLambdaForTesting([&] {
+    if (++looks != 2) return;  // the first look is the call's own, as it arrives
+    if (control::TabFacts* const tab = world.host.Live(live)) tab->url = "https://y.example/";
+  });
+  const std::shared_ptr<Asking> moved = AskFor(world, PageRequest("reload", Json::MakeObject(), key, "moving"));
+  Check(Until([&] { return world.host.prompt.has_value(); }), "the person is asked about the site it shows now");
+  Check(world.host.prompt && Has(world.host.prompt->text.title, "https://y.example") && world.host.shown == shown + 1 && world.host.navigations.size() == moves,
+        "and nothing is done on what was allowed for the other");
+  world.host.on_looked.Reset();
+  if (world.host.prompt) world.host.Press(control::PromptChoice::kOnce, control::SiteAccess::kAct);
+  Check(moved->Outcome().empty() && world.host.navigations.size() == moves + 1 && Has(world.host.navigations.back(), "reload " + live),
+        "what they allow is for that site and that tab: " + moved->Outcome());
+}
+
 int main(int argc, char** argv) {
   std::thread([] {
     std::this_thread::sleep_for(std::chrono::seconds(240));
@@ -3812,6 +3899,8 @@ int main(int argc, char** argv) {
   Organising();
   PageSessionVerbs();
   CallsThatWaitForGrants();
+  AnAllowThatEndsBeforeTheCallRuns();
+  ACallWhoseTabMovedBeforeItRan();
 
   io.Stop();
   printf("%d checks, %d failures\n", g_checks, g_failures);
