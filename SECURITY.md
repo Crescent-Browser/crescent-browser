@@ -2,9 +2,9 @@
 
 ## Supported versions
 
-Crescent has not shipped a public release. Until it does, only the `main` branch is
-supported, and fixes land there. After the first release, the latest stable release
-and the current development channel receive security fixes; older builds do not.
+The latest stable release (see the repository's Releases page) and the current
+development channel receive security fixes; older builds do not. Releases update
+themselves inside the browser, and fixes land on the `main` branch first.
 
 Crescent is a Chromium fork. Chromium security fixes reach Crescent when it moves to a
 newer Chromium stable release (`tools/chromium-target.json` records the pinned
