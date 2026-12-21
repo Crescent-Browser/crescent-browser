@@ -48,7 +48,7 @@ const ResolvedSetting* Find(const SettingsResolved& resolved, const char* pref) 
 
 void TheMapItself() {
   g_section = "the map";
-  Check(AllSettings().size() == 24, "24 covered settings");
+  Check(AllSettings().size() == 25, "25 covered settings");
   std::set<std::string> paths, prefs;
   for (const SettingSpec& spec : AllSettings()) {
     Check(paths.insert(SettingPath(spec)).second, "path unique: " + SettingPath(spec));
@@ -86,6 +86,7 @@ void TheMapItself() {
                       {"sidebar.edge_reveal", "crescent.sidebar_edge_reveal"},
                       {"peek.shift_click", "crescent.peek.shift_click"},
                       {"peek.leaving_pins", "crescent.peek.leaving_pins"},
+                      {"peek.new_tabs", "crescent.peek.new_tabs"},
                       {"peek.size", "crescent.peek.size"},
                       {"peek.dim", "crescent.peek.dim"},
                       {"little_crescent.open_links", "crescent.quick_window"},
@@ -120,7 +121,7 @@ void TheMapItself() {
   Check(local.size() == 3 && SettingPath(*local[0]) == "content_blocking.ads_and_trackers" && SettingPath(*local[1]) == "content_blocking.cookie_banners" &&
             SettingPath(*local[2]) == "sync.themes",
         "three Local State settings");
-  Check(SettingsOfScope(SettingScope::kProfile).size() == 21, "21 Profile settings");
+  Check(SettingsOfScope(SettingScope::kProfile).size() == 22, "22 Profile settings");
   for (const SettingSpec& spec : AllSettings())
     Check((spec.scope == SettingScope::kLocalState) == (std::string(spec.section) == "content_blocking" || std::string(spec.section) == "sync"), "scope of " + SettingPath(spec));
 }

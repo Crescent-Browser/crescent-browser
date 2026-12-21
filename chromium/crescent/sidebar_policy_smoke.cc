@@ -2426,6 +2426,45 @@ void Peek() {
     CHECK(crescent::DecideLeavingPinPeek(f) == PeekTrigger::kNone);
   }
 
+  // A link or button that opens a new tab (target=_blank, window.open from a click), from any tab, on any site: a Peek.
+  {
+    const crescent::PeekNewTabFacts page{.foreground_tab = true, .user_gesture = true, .http = true};
+    CHECK(crescent::DecideNewTabPeek(page) == PeekTrigger::kNewTab);
+    auto f = page;
+    f.command_held = true;  // ⌘⇧-click: the person asked for a tab.
+    CHECK(crescent::DecideNewTabPeek(f) == PeekTrigger::kNone);
+    for (bool crescent::PeekNewTabFacts::*need :
+         {&crescent::PeekNewTabFacts::foreground_tab, &crescent::PeekNewTabFacts::user_gesture,
+          &crescent::PeekNewTabFacts::http, &crescent::PeekNewTabFacts::setting}) {
+      f = page;
+      f.*need = false;  // A background tab (⌘-click), no click, not a web page, the setting off.
+      CHECK(crescent::DecideNewTabPeek(f) == PeekTrigger::kNone);
+    }
+  }
+  // Split: beside a Today tab, into a split with room, a copy of a pin's page; a full split has none.
+  CHECK(crescent::PeekSplitFor(false, 0) == crescent::PeekSplitPlace::kBesideSource);
+  CHECK(crescent::PeekSplitFor(false, 2) == crescent::PeekSplitPlace::kIntoSplit);
+  CHECK(crescent::PeekSplitFor(false, 3) == crescent::PeekSplitPlace::kIntoSplit);
+  CHECK(crescent::PeekSplitFor(false, crescent::kMaxSplitPanes) == crescent::PeekSplitPlace::kNone);
+  CHECK(crescent::PeekSplitFor(true, 0) == crescent::PeekSplitPlace::kCopyOfPin);
+  CHECK(crescent::PeekSplitFor(true, 2) == crescent::PeekSplitPlace::kCopyOfPin);  // A pinned split: that pane's page.
+  // The buttons: a column outside the card's top trailing corner, which gives up width when the margin is too narrow.
+  {
+    const gfx::Rect area(0, 0, 1000, 800);
+    const gfx::Rect wide(50, 32, 900, 736);  // 50 left of it: room for the column.
+    CHECK(crescent::PeekCardBesideButtons(wide, area) == wide);
+    const gfx::Rect narrow(24, 20, 952, 760);
+    const gfx::Rect fitted = crescent::PeekCardBesideButtons(narrow, area);
+    CHECK_EQ(area.right() - fitted.right(), crescent::kPeekButtonColumn);
+    CHECK_EQ(fitted.x(), narrow.x());
+    CHECK_EQ(fitted.height(), narrow.height());
+    CHECK(crescent::PeekButtonBounds(fitted, 0) ==
+          gfx::Rect(fitted.right() + crescent::kPeekButtonGap, fitted.y(), crescent::kPeekButtonSize, crescent::kPeekButtonSize));
+    CHECK_EQ(crescent::PeekButtonBounds(fitted, 2).y(),
+             fitted.y() + 2 * (crescent::kPeekButtonSize + crescent::kPeekButtonGap));
+    CHECK_LE(crescent::PeekButtonBounds(fitted, 0).right() + crescent::kPeekButtonGap, area.right());
+    CHECK(crescent::PeekCardBesideButtons(gfx::Rect(0, 0, 10, 10), gfx::Rect(0, 0, 10, 10)).width() == 0);
+  }
   // Sites: the registrable domain, else the host (IPs and localhost differ).
   CHECK_EQ(crescent::PeekSite("mail.Google.com", "google.com"), "google.com");
   CHECK_EQ(crescent::PeekSite("user.github.io", "user.github.io"), "user.github.io");

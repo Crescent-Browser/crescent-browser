@@ -747,6 +747,7 @@ int main(int argc, char** argv) {
   registry->RegisterBooleanPref(crescent::kSidebarEdgeReveal, true);
   registry->RegisterBooleanPref(crescent::kPeekShiftClickPref, true);
   registry->RegisterBooleanPref(crescent::kPeekLeavingPinsPref, true);
+  registry->RegisterBooleanPref(crescent::kPeekNewTabsPref, true);
   registry->RegisterBooleanPref(crescent::kQuickWindowPref, true);
   registry->RegisterListPref(crescent::kLinkRoutesPref);
   registry->RegisterBooleanPref(crescent::kTabSwitcherPref, true);

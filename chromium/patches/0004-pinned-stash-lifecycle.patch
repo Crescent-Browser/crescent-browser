@@ -3571,7 +3571,7 @@ index 7dbf9fb2fd..38eb79c55e 100644
        "//chrome/browser:file_select_helper",
        "//chrome/browser:repost_form_warning_controller",
 diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
-index f36f7bd328..75c450af19 100644
+index f36f7bd328..5fb5d593dc 100644
 --- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 +++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
 @@ -4,6 +4,9 @@
@@ -3612,7 +3612,23 @@ index f36f7bd328..75c450af19 100644
  
    // We can synchronously update commands since they will only change once per
    // navigation, so we don't have to worry about flickering. We do, however,
-@@ -954,6 +971,13 @@ bool BrowserWebContentsDelegate::ShouldFocusLocationBarByDefault(
+@@ -724,6 +741,15 @@ content::WebContents* BrowserWebContentsDelegate::AddNewContents(
+     const blink::mojom::WindowFeatures& window_features,
+     bool user_gesture,
+     bool* was_blocked) {
++  // Crescent: a link or button that opens a new tab opens it in a Peek
++  // (crescent/peek.h), which takes the page as it is: its navigation happens
++  // there.
++  content::WebContents* const crescent_page = new_contents.get();
++  if (crescent::MaybePeekNewContents(&*browser_, source, new_contents,
++                                     target_url, disposition, user_gesture)) {
++    return crescent_page;
++  }
++
+   // Handle a window.open() split tab request. The renderer chooses a tab or
+   // popup disposition as the fallback, and the browser decides whether to
+   // create the split. The renderer doesn't send the request if the user's
+@@ -954,6 +980,13 @@ bool BrowserWebContentsDelegate::ShouldFocusLocationBarByDefault(
      return false;
    }
  

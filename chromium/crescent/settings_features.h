@@ -34,6 +34,8 @@ inline constexpr char kPeekShiftClickPref[] = "crescent.peek.shift_click";
 inline constexpr char kPeekSizePref[] = "crescent.peek.size";  // PeekSize (crescent/peek_policy.h)
 inline constexpr char kPeekDimPref[] = "crescent.peek.dim";    // PeekDim
 inline constexpr char kPeekLeavingPinsPref[] = "crescent.peek.leaving_pins";
+// A link or button that opens a new tab (target=_blank, window.open from a click) opens in Peek, from any tab, as Arc does. On by default.
+inline constexpr char kPeekNewTabsPref[] = "crescent.peek.new_tabs";
 // ⌃Tab shows recent tabs while ⌃ is held (crescent/tab_switcher.h); off:
 // Chromium's own ⌃Tab. On by default, as in Arc.
 inline constexpr char kTabSwitcherPref[] = "crescent.tab_switcher";
@@ -101,7 +103,7 @@ inline SidebarMetrics ReadSidebarMetrics(const PrefService* prefs) {
 inline constexpr const char* kPortableSettingKeys[] = {
     kAutoArchiveHours, kNewDocumentProvider, kAutomaticPiP, kSharedQuotes, kFolderPreviews,
     kSoundEffects, kReorderHaptics, kSidebarEdgeReveal, kPeekShiftClickPref,
-    kPeekLeavingPinsPref, kTabSwitcherPref, kQuickWindowPref, kAppearanceModePref, kHideAiOverviewsPref, kHideAiOtherEnginesPref,
+    kPeekLeavingPinsPref, kPeekNewTabsPref, kTabSwitcherPref, kQuickWindowPref, kAppearanceModePref, kHideAiOverviewsPref, kHideAiOtherEnginesPref,
     kPeekSizePref, kPeekDimPref, kSafeSearchPref, kPrivateEnginePref, kQuickWindowIdlePref, kQuickWindowHotkeyPref, kQuickWindowRememberSitePref,
     kPageFramePref, kFavoriteColumnsPref, kDimUnloadedPref, kTabScalePref, kTabSpacingPref, kSidebarSidePref};
 // The Profile settings settings.toml can set for every Profile (native/core/config/settings_map.h; the file_settings_smoke checks this list against the map; the
@@ -111,7 +113,7 @@ inline constexpr const char* kPortableSettingKeys[] = {
 inline constexpr const char* kFileCoveredSettingKeys[] = {
     kAppearanceModePref, kPageFramePref, kFavoriteColumnsPref, kDimUnloadedPref,
     kTabScalePref, kTabSpacingPref, kSidebarSidePref, kSidebarEdgeReveal,
-    kPeekShiftClickPref, kPeekLeavingPinsPref, kPeekSizePref, kPeekDimPref,
+    kPeekShiftClickPref, kPeekLeavingPinsPref, kPeekNewTabsPref, kPeekSizePref, kPeekDimPref,
     kQuickWindowPref, kQuickWindowIdlePref, kQuickWindowHotkeyPref, kQuickWindowRememberSitePref,
     kSearchSuggestPref, kHideAiOverviewsPref, kHideAiOtherEnginesPref, kSafeSearchPref, kPrivateEnginePref};
 inline bool IsFileCoveredSetting(std::string_view key) {

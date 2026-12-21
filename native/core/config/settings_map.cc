@@ -60,6 +60,7 @@ constexpr SettingSpec kSettings[] = {
     // Peek (Settings > Links).
     {"peek", "shift_click", "crescent.peek.shift_click", SettingKind::kBool, {}, {}},
     {"peek", "leaving_pins", "crescent.peek.leaving_pins", SettingKind::kBool, {}, {}},
+    {"peek", "new_tabs", "crescent.peek.new_tabs", SettingKind::kBool, {}, {}},
     {"peek", "size", "crescent.peek.size", SettingKind::kChoiceInteger, kPeekSizeWords, kPeekSizeNumbers},
     {"peek", "dim", "crescent.peek.dim", SettingKind::kChoiceInteger, kPeekDimWords, kPeekDimNumbers},
     // Little Crescent (Settings > Links).
