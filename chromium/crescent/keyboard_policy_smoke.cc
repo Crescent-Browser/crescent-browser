@@ -117,20 +117,25 @@ void UseBoth() {
 void ReservedKeys() {
   using crescent::ReservedByChoiceOrDefault;
   using crescent::ShortcutPriority;
-  // A command that defaults to browser first (Pin, the sidebar) reserves its key, and one that defaults to use both (Find, Print) does not.
-  CHECK(ReservedByChoiceOrDefault(std::nullopt, /*use_both=*/false, /*browser_first=*/true) == true);
-  CHECK(ReservedByChoiceOrDefault(std::nullopt, /*use_both=*/true, /*browser_first=*/false) == false);
-  // Neither: nothing here says, Chromium's own reserved-key rule decides.
-  CHECK(!ReservedByChoiceOrDefault(std::nullopt, false, false).has_value());
-  // The person's choice wins over either default: website first or use both gives the key back to the page (Sheets' Fill down on Cmd+D), and browser
-  // first reserves one that defaults the other way (Find).
+  // (chosen, defaults to use both, browser first by default, that command can run now)
+  // A command that is browser first by default (Pin, the sidebar) reserves its key, and one that defaults to use both (Find, Print) does not.
+  CHECK(ReservedByChoiceOrDefault(std::nullopt, false, true, true) == true);
+  CHECK(ReservedByChoiceOrDefault(std::nullopt, true, false, true) == false);
+  // Neither, or the default does not apply (docked DevTools has the focus): nothing here says, so Chromium's own reserved-key rule decides.
+  CHECK(!ReservedByChoiceOrDefault(std::nullopt, false, false, true).has_value());
+  // A browser first command that cannot run now (Cmd+S with tabs on top, Capture without a page) leaves its key to the page.
+  CHECK(ReservedByChoiceOrDefault(std::nullopt, false, true, false) == false);
+  // The person's choice wins over any default, DevTools focus and "cannot run" included: website first or use both gives the key back to the page (Sheets' Fill
+  // down on Cmd+D), browser first reserves one that defaults the other way (Find).
   for (const bool browser_first : {false, true}) {
-    CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kWebsite, false, browser_first) == false);
-    CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kBoth, false, browser_first) == false);
-    CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kBrowser, false, browser_first) == true);
+    for (const bool can_run : {false, true}) {
+      CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kWebsite, false, browser_first, can_run) == false);
+      CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kBoth, false, browser_first, can_run) == false);
+      CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kBrowser, false, browser_first, can_run) == true);
+    }
   }
-  CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kBrowser, /*use_both=*/true, false) == true);
-  CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kWebsite, /*use_both=*/true, false) == false);
+  CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kBrowser, /*use_both=*/true, false, true) == true);
+  CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kWebsite, /*use_both=*/true, false, true) == false);
   std::cout << "RESERVED_KEYS_PASS\n";
 }
 

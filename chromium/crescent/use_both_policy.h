@@ -38,13 +38,16 @@ inline std::optional<ShortcutPriority> ParseShortcutPriority(std::string_view na
   return std::nullopt;
 }
 
-// Whether a command's key is the browser's before the page sees it, from what is known of the command alone: `chosen` (Settings, or the line for the key) wins;
-// else Use Both and Chromium's own rule leave it to the page first or the second press; else a command that defaults to browser first reserves it. None: nothing here
-// says, so Chromium's own reserved-key rule decides. The key is the one bound to the command now, so a rebound command carries it and the old key is free.
-inline std::optional<bool> ReservedByChoiceOrDefault(std::optional<ShortcutPriority> chosen, bool defaults_to_use_both, bool defaults_to_browser_first) {
+// Whether a command's key is the browser's before the page sees it: `chosen` (Settings, or the line for the key) wins, everywhere; else Use Both leaves it to the
+// page first (then a second press); else a command that is browser first by default (`browser_first_default`: false while docked DevTools has the focus, whose keys
+// are its own) reserves it, but only while it can run (`browser_first_can_run`: Cmd+S with tabs on top has no sidebar to toggle, so the page keeps the key, as with
+// the Arc-parity keys). None: nothing here says, so Chromium's own reserved-key rule decides. The key is the one bound to the command now, so a rebound command
+// carries the reservation and the old key is free.
+inline std::optional<bool> ReservedByChoiceOrDefault(std::optional<ShortcutPriority> chosen, bool defaults_to_use_both, bool browser_first_default,
+                                                     bool browser_first_can_run) {
   if (chosen) return *chosen == ShortcutPriority::kBrowser;
   if (defaults_to_use_both) return false;
-  if (defaults_to_browser_first) return true;
+  if (browser_first_default) return browser_first_can_run;
   return std::nullopt;
 }
 

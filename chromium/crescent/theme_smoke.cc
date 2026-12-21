@@ -434,12 +434,12 @@ int main() {
     CHECK_EQ(crescent::ParseFavoriteColumns(2), crescent::kDefaultFavoriteColumns);
     CHECK_EQ(crescent::ParseFavoriteColumns(-1), crescent::kDefaultFavoriteColumns);
     CHECK_EQ(crescent::FavoriteColumns(4, false, 216, 4, 32), 4);
-    CHECK_EQ(crescent::FavoriteColumns(6, false, 216, 4, 32), 4);   // capped at four
+    CHECK_EQ(crescent::FavoriteColumns(6, false, 216, 4, 32), 4);   // an old 6: four
     CHECK_EQ(crescent::FavoriteColumns(4, false, 140, 4, 32), 4);   // narrow: tiles keep their minimum
     CHECK_EQ(crescent::FavoriteColumns(4, false, 139, 4, 32), 3);
     CHECK_EQ(crescent::FavoriteColumns(4, false, 20, 4, 32), 1);    // never fewer than one
     CHECK_EQ(crescent::FavoriteColumns(4, true, 216, 4, 32), 1);    // collapsed: one per row
-    CHECK_EQ(crescent::FavoriteColumns(9, false, 216, 4, 32), 4);   // not a choice: the default
+    CHECK_EQ(crescent::FavoriteColumns(9, false, 216, 4, 32), 4);   // above four: four
     CHECK_EQ(crescent::FavoriteColumns(3, false, 0, 4, 32), 3);     // width unknown: as stored
     // What counts as not loaded; a split view's page only when the whole split
     // view is closed.

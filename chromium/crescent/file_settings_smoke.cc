@@ -262,7 +262,7 @@ const char kAllKeys[] =
     "[appearance]\n"
     "mode = \"mono\"          # dark and plain\n"
     "page_frame = \"edge\"\n"
-    "favorite_columns = 3\n"
+    "favorite_columns = 6\n"
     "dim_unloaded = true\n"
     "tab_size = \"compact\"\n"
     "tab_spacing = \"roomy\"\n"
@@ -300,7 +300,7 @@ void WordsReachEveryProfile() {
   for (Profile* p : {&a, &b}) {
     Check(p->String(kMode) == "mono", "mode = mono in both Profiles");
     Check(p->Int(kFrame) == 2, "page_frame = edge");
-    Check(p->Int(kColumns) == 3, "favorite_columns = 3");
+    Check(p->Int(kColumns) == 6, "favorite_columns = 6");
     Check(p->Bool(kDim), "dim_unloaded = true");
     Check(p->Int(kScale) == 0, "tab_size = compact is 0");
     Check(p->Int(kSpacing) == 2, "tab_spacing = roomy is 2");
@@ -335,7 +335,7 @@ void WordsReachEveryProfile() {
       {kScale, "appearance", "tab_size", "\"default\"", 1},    {kScale, "appearance", "tab_size", "\"large\"", 2},
       {kSpacing, "appearance", "tab_spacing", "\"tight\"", 0}, {kSpacing, "appearance", "tab_spacing", "\"default\"", 1},
       {kSide, "sidebar", "side", "\"left\"", 0},               {kColumns, "appearance", "favorite_columns", "3", 3},
-      {kColumns, "appearance", "favorite_columns", "4", 4},
+      {kColumns, "appearance", "favorite_columns", "4", 4},    {kColumns, "appearance", "favorite_columns", "5", 5},
   };
   for (const Case& c : cases) {
     Write(w.Settings(), std::string("[") + c.section + "]\n" + c.name + " = " + c.toml + "\n");
@@ -576,7 +576,7 @@ void BadValuesAreWarnings() {
   Check(a.Modifiable(kScale) && !FileSettings::Get().Row(kScale).in_file, "a rejected key leaves its row the Profile's own");
   const std::vector<std::string> want = {
       "appearance.tab_size can't be \"huge\"; use compact, default or large",
-      "appearance.favorite_columns can't be 7; use 3 or 4",
+      "appearance.favorite_columns can't be 7; use 3, 4, 5 or 6",
       "appearance.dim_unloaded can't be \"yes\"; use true or false",
       "appearance.colour isn't a Crescent setting",
       "elsewhere isn't a Crescent setting",
@@ -742,9 +742,12 @@ void MapMatchesBrowserConstants() {
   Check(!crescent::SidebarOnRight(NumberOf("sidebar", "side", "left")) && crescent::SidebarOnRight(NumberOf("sidebar", "side", "right")), "left and right");
   Check(NumberOf("sidebar", "side", "left") == crescent::kDefaultSidebarSide, "…and left is the default side");
   const config::SettingSpec* columns = config::FindSetting("appearance", "favorite_columns");
-  Check(columns && columns->numbers.size() == crescent::kFavoriteColumnChoices.size() &&
-            std::equal(columns->numbers.begin(), columns->numbers.end(), crescent::kFavoriteColumnChoices.begin()),
-        "favorite_columns allows exactly the browser's choices");
+  // The file allows the choices, and 5 and 6 from before the cap, which the browser reads as 4: a file that has one still applies.
+  Check(columns && std::ranges::all_of(crescent::kFavoriteColumnChoices, [&](int choice) { return std::ranges::find(columns->numbers, choice) != columns->numbers.end(); }),
+        "favorite_columns allows the browser's choices");
+  Check(columns && std::ranges::all_of(columns->numbers, [](int number) { return number <= 6 && number >= 3; }) &&
+            crescent::ParseFavoriteColumns(5) == 4 && crescent::ParseFavoriteColumns(6) == 4,
+        "…and the old 5 and 6, which read as 4");
   // Peek, Little Crescent, search: the words are the browser's own enums and choices.
   Check(NumberOf("peek", "size", "compact") == static_cast<int>(crescent::PeekSize::kCompact) && NumberOf("peek", "size", "standard") == static_cast<int>(crescent::PeekSize::kStandard) &&
             NumberOf("peek", "size", "large") == static_cast<int>(crescent::PeekSize::kLarge), "peek size words are PeekSize");

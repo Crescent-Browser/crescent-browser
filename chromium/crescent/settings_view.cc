@@ -3275,6 +3275,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (pref && pref->GetValue()->is_int()) current = prefs->GetInteger(key);
     if (std::string_view(key) == kAutoArchiveHours)
       current = EffectiveAutoArchiveHours(prefs);
+    // A stored 5 or 6 (from before the cap of four) is shown, and laid out, as 4.
+    if (current && std::string_view(key) == kFavoriteColumnsPref)
+      current = ParseFavoriteColumns(*current);
     std::optional<size_t> selected;
     if (current) {
       auto it = std::ranges::find(values, *current);
