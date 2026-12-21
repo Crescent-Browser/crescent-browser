@@ -25,10 +25,23 @@ changed.
   work and personal browsing.
 - **Peek, split view and Little Crescent:** open a link in a card over your page,
   put two pages side by side, or open a small window for a quick page.
-- **Import from Arc and other Chromium browsers:** bring your Profiles, Spaces, pins,
-  folders and open pages across (Settings → Profiles → Import from Browser…, or during
-  the first-run Welcome). The importer reads the source browser's files read-only,
-  parses them in a sandboxed process and never reads its saved credentials.
+- **Import from your current browser** (Settings → Profiles → Import from Browser…, or
+  during the first-run Welcome). What comes across depends on the browser:
+  - **Arc:** Spaces with their icons and looks, folders, pinned pages, Favorites and the
+    pages that were open. Easels are skipped.
+  - **Chrome, Brave, Edge, Vivaldi, Opera, Dia, Comet and other Chromium browsers:**
+    bookmarks, tabs from the last session, and your extensions, which Crescent lists for
+    you to review (it fetches the current Chrome Web Store package and shows its
+    permissions before installing). Tabs that Dia keeps only in its own tab store can't be
+    imported.
+  - **Zen:** workspaces, pinned tabs and open tabs. **Firefox:** open tabs. Their bookmarks
+    and history stay behind.
+  - **A Crescent export file**, to move a Profile to another Mac or restore it.
+  - Safari and other browsers that aren't based on Chromium or Firefox can't be imported yet.
+
+  The importer reads the source browser's files read-only and parses them in a sandboxed
+  process. Cookies, history and payment data are never read, and saved passwords (from
+  Chromium-family browsers) come across only if you choose to bring them.
 - **Sync across your Macs:** through a Hub on your own Mac (free) or through Crescent
   Cloud (hosted; see [plans](https://crescentbrowser.com/pricing.html)). Your library is
   end-to-end encrypted. Cookies and site storage never sync.
