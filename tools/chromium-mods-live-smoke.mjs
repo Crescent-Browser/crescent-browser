@@ -189,7 +189,8 @@ async function start(profile, load = null) {
     };
     const evaluate = async (expression, userGesture = false) => {
       const value = await page('Runtime.evaluate', {expression, returnByValue: true, awaitPromise: true, userGesture});
-      assert.ok(!value.exceptionDetails, JSON.stringify(value.exceptionDetails).slice(0, 400));
+      // The message is made only when there is an exception: JSON.stringify(undefined) has no slice.
+      if (value.exceptionDetails) throw new Error(JSON.stringify(value.exceptionDetails).slice(0, 400));
       return value.result.value;
     };
     await waitFor(async () => evaluate(`location.href.startsWith('chrome://extensions') && !!(chrome.developerPrivate && chrome.developerPrivate.getExtensionsInfo)`),
@@ -207,7 +208,8 @@ async function start(profile, load = null) {
       extensions: () => evaluate(`chrome.developerPrivate.getExtensionsInfo({includeDisabled: true, includeTerminated: true})
         .then(list => list.map(e => ({id: e.id, name: e.name, state: e.state, location: e.location, path: e.path || '',
           disableReasons: Object.entries(e.disableReasons).filter(([, v]) => v === true).map(([k]) => k),
-          errors: e.runtimeErrors.length + e.manifestErrors.length})))`),
+          errors: e.runtimeErrors.length + e.manifestErrors.length,
+          errorText: [...e.manifestErrors, ...e.runtimeErrors].slice(0, 5).map(x => String(x.message).slice(0, 300) + (x.source ? ' (' + String(x.source).slice(0, 120) + ')' : ''))})))`),
       developerMode: () => evaluate('chrome.developerPrivate.getProfileConfiguration().then(c => c.inDeveloperMode)'),
       setDeveloperMode: async on => {
         await evaluate(`chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode: ${on}}).then(() => true)`);
@@ -241,7 +243,7 @@ async function assertRunning(browser, folder, what) {
   assert.equal(mod.location, 'UNPACKED', what + ': location');
   assert.equal(await realpath(mod.path), await realpath(folder), what + ': path');
   assert.deepEqual(mod.disableReasons, [], what + ': disable reasons');
-  assert.equal(mod.errors, 0, what + ': errors');
+  assert.equal(mod.errors, 0, what + ': errors ' + JSON.stringify(mod.errorText));
   return mod;
 }
 const settle = ms => sleep(ms);
