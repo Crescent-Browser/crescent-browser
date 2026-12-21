@@ -16,9 +16,9 @@ namespace crescent {
 // (Widget::SynthesizeMouseMoveEvent), not from the pointer; it never opens one.
 void SitePreviewHover(views::View* tile, const tabs::TabInterface* tab, bool entered, bool synthesized);
 
-// Whether the site of `tab` (the address it shows) has a hover preview: the tile then opens it instead of showing the tab's hover card
-// (site_preview_policy.h HoverCardShownFor).
-bool SitePreviewAvailable(const tabs::TabInterface* tab);
+// Whether `tab`'s row shows Chromium's hover card when the pointer enters it: not a Favorite whose site (the address it shows) has a hover
+// preview, which the tile opens instead (site_preview_policy.h HoverCardShownFor).
+bool HoverCardShownForTab(const tabs::TabInterface* tab, bool favorite);
 
 // The pointer moved over a Favorites tile. After an ignored synthesized enter,
 // the first real movement starts the hover.
