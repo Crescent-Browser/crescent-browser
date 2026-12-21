@@ -1,0 +1,107 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// The mods service (v0.2 step 7, PR 13): one per regular Profile (a Private or Guest Profile has none, so it never loads a mod). It wires the mods engine
+// (mods_engine.h) to Chromium: the Profile's preferences, Chromium's extension registry and the unpacked-extension installer, and the config service's signal that mods/
+// changed. Everything that decides is in the engine and in native/core/config/mods_state.h.
+//
+// Mods are POSIX only for now: on Windows the factory makes no service.
+#ifndef CRESCENT_MODS_SERVICE_H_
+#define CRESCENT_MODS_SERVICE_H_
+
+#include <memory>
+#include <string>
+
+#include "base/callback_list.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/no_destructor.h"
+#include "base/scoped_observation.h"
+#include "build/build_config.h"
+#include "chrome/browser/profiles/profile_keyed_service_factory.h"
+#include "components/keyed_service/core/keyed_service.h"
+#if !BUILDFLAG(IS_WIN)
+#include "crescent/mods_engine.h"
+#endif
+#include "extensions/browser/extension_registry.h"
+#include "extensions/browser/extension_registry_observer.h"
+
+class Profile;
+
+namespace crescent {
+
+class ModsService;
+class ModsPolicyProvider;
+
+#if !BUILDFLAG(IS_WIN)
+class ModsService : public KeyedService, public ModsHost, public extensions::ExtensionRegistryObserver {
+ public:
+  explicit ModsService(Profile* profile);
+  ModsService(const ModsService&) = delete;
+  ModsService& operator=(const ModsService&) = delete;
+  ~ModsService() override;
+
+  // The service of a regular Profile; null for any other.
+  static ModsService* Get(Profile* profile);
+
+  // Null until Chromium's extension system is ready.
+  ModsEngine* engine() { return engine_.get(); }
+  const ModsEngine* engine() const { return engine_.get(); }
+
+  // ModsHost:
+  Installed Find(const std::string& extension_id) override;
+  void Load(const base::FilePath& path, LoadDone done) override;
+  void Enable(const std::string& extension_id) override;
+  void Disable(const std::string& extension_id) override;
+  void Uninstall(const std::string& extension_id) override;
+
+  // extensions::ExtensionRegistryObserver:
+  void OnExtensionLoaded(content::BrowserContext* browser_context, const extensions::Extension* extension) override;
+  void OnExtensionUnloaded(content::BrowserContext* browser_context, const extensions::Extension* extension, extensions::UnloadedExtensionReason reason) override;
+  void OnExtensionEnabled(content::BrowserContext* browser_context, const extensions::Extension* extension) override;
+  void OnExtensionReloaded(content::BrowserContext* browser_context, const extensions::Extension* extension) override;
+  void OnExtensionUninstalled(content::BrowserContext* browser_context, const extensions::Extension* extension, extensions::UninstallReason reason) override;
+  void OnShutdown(extensions::ExtensionRegistry* registry) override;
+
+  // KeyedService:
+  void Shutdown() override;
+
+ private:
+  void OnExtensionsReady();
+  std::string DisabledBecause(const std::string& extension_id) const;
+  void OnModsChanged();
+  void OnInstallerDone(LoadDone done, const extensions::Extension* extension, const base::FilePath& path, const std::u16string& error);
+
+  raw_ptr<Profile> profile_;
+  raw_ptr<extensions::ExtensionRegistry> registry_;
+  std::unique_ptr<ModsEngine> engine_;
+  // Crescent's management-policy provider: what Chromium asks where it acts (mods_service.cc). Registered in Chromium's ManagementPolicy once the extension system is ready.
+  std::unique_ptr<ModsPolicyProvider> provider_;
+  base::ScopedObservation<extensions::ExtensionRegistry, extensions::ExtensionRegistryObserver> registry_observation_{this};
+  base::CallbackListSubscription mods_subscription_;
+  base::WeakPtrFactory<ModsService> weak_factory_{this};
+};
+#endif  // !BUILDFLAG(IS_WIN)
+
+class ModsServiceFactory : public ProfileKeyedServiceFactory {
+ public:
+  // Null for a Profile that has no mods service (every one that is not regular, and every one on Windows).
+  static ModsService* GetForProfile(Profile* profile);
+  static ModsServiceFactory* GetInstance();
+
+  ModsServiceFactory(const ModsServiceFactory&) = delete;
+  ModsServiceFactory& operator=(const ModsServiceFactory&) = delete;
+
+ private:
+  friend class base::NoDestructor<ModsServiceFactory>;
+  ModsServiceFactory();
+  ~ModsServiceFactory() override;
+
+  // BrowserContextKeyedServiceFactory:
+  std::unique_ptr<KeyedService> BuildServiceInstanceForBrowserContext(content::BrowserContext* context) const override;
+  bool ServiceIsCreatedWithBrowserContext() const override;
+  bool ServiceIsNULLWhileTesting() const override;
+  void RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) override;
+};
+
+}  // namespace crescent
+
+#endif  // CRESCENT_MODS_SERVICE_H_

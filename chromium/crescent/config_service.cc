@@ -45,6 +45,7 @@
 #include "crescent/command_file_entries.h"
 #include "crescent/live_folder_file_entries.h"
 #include "crescent/menu_file_entries.h"
+#include "crescent/mods_folder_stamp.h"
 #include "crescent/file_settings.h"
 #include "crescent/hook_events.h"
 #include "crescent/hook_files.h"
@@ -58,6 +59,7 @@
 #include <native/core/config/keybindings_map.h>
 #include <native/core/config/links_map.h>
 #include <native/core/config/migrations.h>
+#include <native/core/config/mod_manifest.h>
 #include <native/core/config/places.h>
 #include <native/core/config/reset.h>
 #include <native/core/config/settings_map.h>
@@ -125,6 +127,9 @@ constexpr base::TimeDelta kLocalLook = base::Seconds(2);
 // macOS's folder events (FSEvents) can come seconds or minutes after an edit, or never, on a computer whose fseventsd is slow (busy with builds or syncing). So
 // for as long as the service runs, the config files' fingerprints are also looked at this often. Themes and hooks have the folder events only.
 constexpr base::TimeDelta kLook = base::Seconds(1);
+// A mods/ that the stamp could not look at whole (more entries than its budget, or deeper than its walk) cannot say that nothing changed: the mods service is told at most this
+// often, so that it reads the mods it tracks again by name (at most a few hundred folders).
+constexpr base::TimeDelta kPartialModsRecheck = base::Seconds(10);
 #endif
 // Either look is put off while a file it would read was written within the quiet moment (it may be half written), this many times at most.
 constexpr int kUnheardPutOffs = 10;
@@ -935,6 +940,7 @@ struct ConfigService::UpdateBatch {
   bool folder_read_only = false;
   std::optional<config::HooksStatus> hooks;  // only when it differs from what was last told
   std::optional<LoadedThemes> themes;        // likewise
+  bool mods_changed = false;                 // the mods/ folder is not what it was when it was last looked at (never set by the first look: the mods service reads it itself)
 };
 
 // What the file sequence hands back after SaveTheme: the answer, and on success the person's themes as they now read.
@@ -975,6 +981,7 @@ class ConfigService::Worker {
     LookAtHooks();
     batch.hooks = hooks_;
     if (LookAtThemes(/*wait_for_swap=*/true)) batch.themes = themes_;
+    LookAtMods();  // the first look only takes the stamp
     Publish(std::move(batch), /*status_changed=*/true);
     EnsureWatchers();
     recheck_timer_.Start(FROM_HERE, kStartupRecheck, base::BindOnce(&Worker::RetryWatching, base::Unretained(this)));
@@ -2135,7 +2142,8 @@ class ConfigService::Worker {
       batch.themes = themes_;
       status_changed = true;
     }
-    if (!batch.files.empty() || status_changed) Publish(std::move(batch), status_changed);
+    batch.mods_changed = LookAtMods();
+    if (!batch.files.empty() || status_changed || batch.mods_changed) Publish(std::move(batch), status_changed);
     EnsureWatchers();
   }
 
@@ -2245,6 +2253,18 @@ class ConfigService::Worker {
     // An error: that watcher will not call again, so it is made anew by the reload.
     if (error) theme_watchers_.erase(path);
     ScheduleReload();
+  }
+
+  // The mods/ folder as it is now, by its stamp. True when that differs from the last look (the first look is not a difference: the mods service reads mods/ itself at
+  // startup). Only the stamp is taken here; the mods service reads the folder.
+  bool LookAtMods() {
+    if (options_.config_folder.empty() || startup_read_only_) return false;
+    std::string stamp = ModsFolderStamp(options_.config_folder.AppendASCII(config::kModsFolderName));
+    const bool first = !mods_stamp_.has_value();
+    // A stamp of a folder that was not looked at whole cannot say that nothing changed (an edit past its budget leaves it as it was): that is a difference at every look.
+    const bool differs = !first && (*mods_stamp_ != stamp || ModsFolderStampIsPartial(stamp));
+    mods_stamp_ = std::move(stamp);
+    return differs;
   }
 
   // The hooks folder as it is now, with what is known of each hook's last run. True when that differs from before.
@@ -2447,7 +2467,16 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (g_hold_back_looks) return;  // HoldBackLooksForTesting
     if (debounce_timer_.IsRunning()) return;  // a read is coming
-    const bool differs = std::ranges::any_of(FilesRead(), [this](const std::string& name) { return MakeFingerprint(UserPath(name)) != entries_[name].fingerprint; });
+    bool mods_differ = false;
+    if (mods_stamp_.has_value() && !options_.config_folder.empty()) {
+      const std::string now = ModsFolderStamp(options_.config_folder.AppendASCII(config::kModsFolderName));
+      mods_differ = now != *mods_stamp_;
+      if (!mods_differ && ModsFolderStampIsPartial(now) && base::TimeTicks::Now() >= partial_mods_recheck_) {
+        mods_differ = true;
+        partial_mods_recheck_ = base::TimeTicks::Now() + kPartialModsRecheck;
+      }
+    }
+    const bool differs = mods_differ || std::ranges::any_of(FilesRead(), [this](const std::string& name) { return MakeFingerprint(UserPath(name)) != entries_[name].fingerprint; });
     // As for OnUnheard: no watcher's debounce waits for an editor that is saving a file in place, so the look does.
     if (differs && look_put_offs_ < kUnheardPutOffs && JustWritten()) {
       ++look_put_offs_;
@@ -2752,6 +2781,10 @@ class ConfigService::Worker {
   std::optional<config::ThemeSyncReport> theme_sync_;
   std::optional<config::ConfigSyncReport> config_sync_;
   config::HooksStatus hooks_;
+  std::optional<std::string> mods_stamp_;  // ModsFolderStamp at the last look; none before the first
+#if BUILDFLAG(IS_MAC)
+  base::TimeTicks partial_mods_recheck_;   // not before this time is a partial stamp a difference again (Worker::OnLook)
+#endif
   std::map<std::string, config::HookRun> last_hook_runs_;  // by path under hooks/, for this run of the browser
   // The programs the files declare, and the last run of each kind and id, by "<kind>:<id>", for this run of the browser.
   std::vector<config::ProgramEntry> declared_programs_;
@@ -2882,6 +2915,11 @@ void ConfigService::RemoveObserver(ConfigObserver* observer) {
 base::CallbackListSubscription ConfigService::Subscribe(base::RepeatingClosure callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return subscribers_.Add(std::move(callback));
+}
+
+base::CallbackListSubscription ConfigService::SubscribeToMods(base::RepeatingClosure callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return mods_subscribers_.Add(std::move(callback));
 }
 
 const config::FileStatus* ConfigService::status(const std::string& file) const {
@@ -3045,6 +3083,7 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
   folder_read_only_ = batch.folder_read_only;
   if (batch.hooks.has_value()) hooks_ = std::move(*batch.hooks);
   if (batch.themes.has_value()) ApplyThemes(std::move(*batch.themes));
+  const bool mods_changed = batch.mods_changed;
   for (FileUpdate& update : batch.files) {
     // local/layout.toml is listed only while it is there, after its shared file, as `crescent config check` lists it.
     if (update.name == config::kLocalLayoutFileName && update.status.state == config::FileState::kMissing) {
@@ -3082,6 +3121,7 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
     }
   }
   subscribers_.Notify();
+  if (mods_changed) mods_subscribers_.Notify();
 }
 
 // ---- The browser's one service ----

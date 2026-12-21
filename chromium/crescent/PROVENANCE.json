@@ -1188,6 +1188,27 @@
     "menus_file_smoke.cc": {
       "provenance": "crescent"
     },
+    "mods_engine.cc": {
+      "provenance": "crescent"
+    },
+    "mods_engine.h": {
+      "provenance": "crescent"
+    },
+    "mods_folder_stamp.cc": {
+      "provenance": "crescent"
+    },
+    "mods_folder_stamp.h": {
+      "provenance": "crescent"
+    },
+    "mods_service.cc": {
+      "provenance": "crescent"
+    },
+    "mods_service.h": {
+      "provenance": "crescent"
+    },
+    "mods_service_smoke.cc": {
+      "provenance": "crescent"
+    },
     "move_to_panel.cc": {
       "provenance": "crescent"
     },
@@ -2144,6 +2165,12 @@
     "split_widths.h": {
       "provenance": "crescent"
     },
+    "staged_mod_policy.cc": {
+      "provenance": "crescent"
+    },
+    "staged_mod_policy.h": {
+      "provenance": "crescent"
+    },
     "start_page.h": {
       "provenance": "crescent"
     },
@@ -2497,7 +2524,8 @@
       "0011-in-app-updater.patch",
       "0012-onboarding-native.patch",
       "0013-control-channel.patch",
-      "0014-page-sessions.patch"
+      "0014-page-sessions.patch",
+      "0015-mods-load.patch"
     ]
   }
 }

@@ -167,3 +167,13 @@ views frame target, `page_devtools_client.cc` there beside the other control sou
 Windows), and `//crescent:script_marks` to the targets that read the marks. The page bar's
 "A script is using this tab · Stop" is in `chromium/crescent/page_bar.cc`. The exporter does
 not produce this file yet, as for `0012`.
+
+## Mods that load (0015, hand-written, not compiled)
+
+`0015-mods-load.patch` is written by hand, against the stack through `0014`, and touches three files nothing else in the stack touches. It has four hunks, and each is needed:
+
+- `extension_management.cc`, the include and the hook in `ExtensionManagement::IsAllowedByUnpackedDeveloperModePolicy`, which asks `crescent::JudgeStagedExtension` (in `//crescent:staged_mod_policy`, a dependency of `//crescent:core`, which that target already has through `0008`) before anything else. The hook is what lets an authorized staged copy be active **with developer mode off** (Chromium's own rule would disable any unpacked extension then), and it is what refuses a staged extension at Chromium's start, with developer mode on or off, before Crescent's own provider exists. An extension that is not inside any staging folder is not affected: it needs developer mode, as before.
+- `chrome/browser/profiles/BUILD.gn` (the `//crescent:mods_service` dependency) and `chrome_browser_main_extra_parts_profiles.cc` (the include and `ModsServiceFactory::GetInstance()`): the mods service's keyed-service factory exists when the Profile's factories are built.
+
+Everything else is not in the patch. The question Chromium asks **where it acts** is answered by Crescent's `ManagementPolicy::Provider` (`ModsPolicyProvider` in `mods_service.cc`, registered per Profile when the extension system is ready): `UserMayLoad` in the install check, before any preference is written, and `MustRemainDisabled` for an enable, a refresh of the policy and a toggle of developer mode. An extension inside a staging folder (by the shape of its resolved path) is allowed only when the mods engine has a live record for exactly its id, its folder and its generation, and the id is one the engine installed. The record is not used up: while the mod is on, every such question is answered yes. See `docs/implementation-status.md` for the order Chromium asks in, with line numbers. The code is in `chromium/crescent/mods_*` and
+`staged_mod_policy.*`. `git apply --check` passes on the pinned tree's files; the strict Chromium build compiled the patched file.

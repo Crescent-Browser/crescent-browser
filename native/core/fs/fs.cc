@@ -784,6 +784,63 @@ int Folder::Unlink(const std::string& name) const {
   return unlinkat(fd_, name.c_str(), 0) == 0 ? 0 : errno;
 }
 
+int Folder::RemoveFolder(const std::string& name) const {
+  if (const int injected = Injected("rmdir", Entry(name))) return injected;
+  return unlinkat(fd_, name.c_str(), AT_REMOVEDIR) == 0 ? 0 : errno;
+}
+
+int Folder::SetEntryMode(const std::string& name, unsigned mode) const {
+  if (const int injected = Injected("chmod", Entry(name))) return injected;
+  const int fd = openat(fd_, name.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (fd < 0) return errno;
+  struct stat info;
+  int why = 0;
+  if (fstat(fd, &info) != 0) {
+    why = errno;
+  } else if (!S_ISREG(info.st_mode) && !S_ISDIR(info.st_mode)) {
+    why = EINVAL;  // a pipe or a device that took the place: its bits are not ours to set
+  } else if (fchmod(fd, static_cast<mode_t>(mode)) != 0) {
+    why = errno;
+  }
+  close(fd);
+  return why;
+}
+
+int Folder::SetOwnMode(unsigned mode) const {
+  if (const int injected = Injected("chmod", path_)) return injected;
+  return fchmod(fd_, static_cast<mode_t>(mode)) == 0 ? 0 : errno;
+}
+
+int Folder::RenameEntry(const std::string& from, const std::string& to) const {
+  if (const int injected = Injected("rename", Entry(from))) return injected;
+  return renameat(fd_, from.c_str(), fd_, to.c_str()) == 0 ? 0 : errno;
+}
+
+PathKind Folder::StatOfEntry(const std::string& name, EntryStat* stat, int* error) const {
+  SetError(error, 0);
+  *stat = EntryStat();
+  struct stat info;
+  int why = Injected("lstat", Entry(name));
+  if (why == 0 && fstatat(fd_, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) != 0) why = errno;
+  if (why == 0) {
+#if defined(__APPLE__)
+    const struct timespec modified = info.st_mtimespec;
+    const struct timespec changed = info.st_ctimespec;
+#else
+    const struct timespec modified = info.st_mtim;
+    const struct timespec changed = info.st_ctim;
+#endif
+    stat->size = static_cast<unsigned long long>(info.st_size);
+    stat->inode = static_cast<unsigned long long>(info.st_ino);
+    stat->modified_ns = static_cast<long long>(modified.tv_sec) * 1000000000ll + modified.tv_nsec;
+    stat->changed_ns = static_cast<long long>(changed.tv_sec) * 1000000000ll + changed.tv_nsec;
+    return KindFromMode(info.st_mode);
+  }
+  if (IsAbsentErrno(why)) return PathKind::kAbsent;
+  SetError(error, why);
+  return PathKind::kInaccessible;
+}
+
 // Whether `text` is valid UTF-8 (what JSON and a terminal can carry; two different names must not come out the same).
 bool ValidUtf8(const std::string& text) {
   for (size_t i = 0; i < text.size();) {

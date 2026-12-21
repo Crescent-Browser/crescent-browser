@@ -1,7 +1,7 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # mods/
 
-A mod is a folder in `mods/` of the config folder: a Chrome extension's `manifest.json` with a `crescent` key, plus the pages and scripts it names. **A mod is code that runs in the browser. Never turn one on, and never tell the person it is on: only a click in Crescent's own window does, where what the mod asks for is shown first.** **Mods are checked and listed now; the browser does not load them yet.** Say so before you write one.
+A mod is a folder in `mods/` of the config folder: a Chrome extension's `manifest.json` with a `crescent` key, plus the pages and scripts it names. **A mod is code that runs in the browser. Never turn one on, and never tell the person it is on: only a click in Crescent's own window does, where what the mod asks for is shown first.** **Mods are checked and listed, and the browser keeps a copy of each valid one ready, but it loads none: the window where a person turns one on is not there yet.** Say so before you write one.
 
 Three commands work on the folder. None of them writes outside `mods/`, and none turns anything on.
 
@@ -71,4 +71,4 @@ Each line has a code and the key it is about: `MANIFEST` (the file or a key is w
 
 * Do not copy a mod from somewhere else into `mods/` for the person without showing them its `crescent mods validate` output and its permissions.
 * Do not add permissions "just in case", host access, or content scripts when a panel will do.
-* Do not claim a mod is on, loaded or working: this tool cannot know, and the browser does not load mods yet.
+* Do not claim a mod is on, loaded or working: this tool cannot know, and the browser loads none until a person turns it on in Crescent's own window, which is not there yet.

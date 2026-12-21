@@ -250,3 +250,14 @@ target_link_libraries(crescent_config_mod_manifest_test PRIVATE crescent_config_
 target_compile_options(crescent_config_mod_manifest_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_mod_manifest COMMAND crescent_config_mod_manifest_test)
 set_tests_properties(crescent_config_mod_manifest PROPERTIES TIMEOUT 120)
+
+# Mods load (v0.2 step 7, PR 13): the extension id and key a mod has, the path rule for a staged copy, the reader of a mod's folder, the staged copy (made from the bytes that
+# were read and read back), the scan of mods/, and every decision about what runs. POSIX only, like the file layer.
+if(NOT WIN32)
+  add_executable(crescent_config_mods_load_test ${CMAKE_CURRENT_SOURCE_DIR}/test/mods_load_test.cc)
+  target_link_libraries(crescent_config_mods_load_test PRIVATE crescent_config_core)
+  target_sources(crescent_config_mods_load_test PRIVATE $<TARGET_OBJECTS:crescent_fs_faults>)  # with the fault hook
+  target_compile_options(crescent_config_mods_load_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+  add_test(NAME crescent_config_mods_load COMMAND crescent_config_mods_load_test)
+  set_tests_properties(crescent_config_mods_load PROPERTIES TIMEOUT 120)
+endif()

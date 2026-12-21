@@ -317,6 +317,70 @@ int main() {
     // MakeFolder and WriteNewFile refuse what is there, a link included, and never write through one.
     Check(folder.MakeFolder("sub", 0755) == EEXIST && folder.MakeFolder("away", 0755) == EEXIST && folder.MakeFolder("f1", 0755) == EEXIST, "MakeFolder: anything there is EEXIST");
     Check(folder.MakeFolder("fresh", 0755) == 0 && KindOf(held + "/fresh") == PathKind::kFolder, "MakeFolder: a new folder is made");
+    // RemoveFolder takes away an empty folder and nothing else: not a folder with something in it, not a file, not a link.
+    Check(folder.RemoveFolder("fresh") == 0 && KindOf(held + "/fresh") == PathKind::kAbsent, "RemoveFolder: an empty folder goes");
+    Check(folder.RemoveFolder("f1") == ENOTDIR && KindOf(held + "/f1") == PathKind::kFile, "RemoveFolder: a file is not removed");
+    Check(folder.RemoveFolder("away") == ENOTDIR && KindOf(held + "/away") == PathKind::kLink, "RemoveFolder: a link is not removed");
+    Check(folder.RemoveFolder("nothing-here") == ENOENT, "RemoveFolder: nothing there is ENOENT");
+    {
+      const FaultHook fail = [&](const std::string& op, const std::string& path) { return op == "rmdir" && path == held + "/sub" ? EIO : 0; };
+      const ScopedFaults faults(&fail);
+      Check(folder.RemoveFolder("sub") == EIO && KindOf(held + "/sub") == PathKind::kFolder, "RemoveFolder: the fault hook sees rmdir");
+    }
+    // SetEntryMode sets the bits of a file or a folder, never of a link or of what it leads to; the umask does not apply.
+    {
+      Write(held + "/mode-file", "x");
+      Check(mkdir((held + "/mode-folder").c_str(), 0700) == 0 && symlink("mode-file", (held + "/mode-link").c_str()) == 0, "SetEntryMode: the test's entries are made");
+      const mode_t old_mask = umask(0077);
+      Check(folder.SetEntryMode("mode-file", 0444) == 0 && folder.SetEntryMode("mode-folder", 0555) == 0, "SetEntryMode: a file and a folder");
+      umask(old_mask);
+      struct stat info;
+      Check(stat((held + "/mode-file").c_str(), &info) == 0 && (info.st_mode & 07777) == 0444, "SetEntryMode: the file is 0444 whatever the umask was");
+      Check(stat((held + "/mode-folder").c_str(), &info) == 0 && (info.st_mode & 07777) == 0555, "SetEntryMode: the folder is 0555");
+      Check(folder.SetEntryMode("mode-link", 0777) == ELOOP && stat((held + "/mode-file").c_str(), &info) == 0 && (info.st_mode & 07777) == 0444, "SetEntryMode: a link is refused and what it leads to is not changed");
+      Check(folder.SetEntryMode("nothing-here", 0444) == ENOENT, "SetEntryMode: nothing there is ENOENT");
+      Ownership own;
+      Check(folder.OwnershipOfEntry("mode-folder", &own) == PathKind::kFolder && own.mode == 0555, "SetEntryMode: OwnershipOfEntry says so");
+      OpenResult opened_mode = OpenResult::kFailed;
+      const Folder mode_folder = folder.OpenChild("mode-folder", &opened_mode);
+      Check(mode_folder.ok() && mode_folder.SetOwnMode(0700) == 0 && stat((held + "/mode-folder").c_str(), &info) == 0 && (info.st_mode & 07777) == 0700, "SetOwnMode: the very folder that is open");
+      const FaultHook fail = [&](const std::string& op, const std::string& path) { return op == "chmod" && path == held + "/mode-file" ? EIO : 0; };
+      const ScopedFaults faults(&fail);
+      Check(folder.SetEntryMode("mode-file", 0600) == EIO, "SetEntryMode: the fault hook sees chmod");
+    }
+    // RenameEntry renames inside the open folder, with no path looked up.
+    {
+      Write(held + "/from-a", "a");
+      Write(held + "/from-b", "b");
+      Check(folder.RenameEntry("from-a", "to-a") == 0 && KindOf(held + "/from-a") == PathKind::kAbsent && KindOf(held + "/to-a") == PathKind::kFile, "RenameEntry: a file");
+      Check(folder.RenameEntry("from-b", "to-a") == 0, "RenameEntry: a file replaces a file");
+      Check(folder.RenameEntry("nothing-here", "x") == ENOENT, "RenameEntry: nothing there is ENOENT");
+      Check(mkdir((held + "/dir-a").c_str(), 0755) == 0 && mkdir((held + "/dir-b").c_str(), 0755) == 0 && folder.RenameEntry("dir-a", "dir-b") == 0 && KindOf(held + "/dir-a") == PathKind::kAbsent, "RenameEntry: a folder over an empty one");
+      Write(held + "/dir-b/inside", "x");
+      Check(mkdir((held + "/dir-c").c_str(), 0755) == 0 && folder.RenameEntry("dir-c", "dir-b") != 0 && KindOf(held + "/dir-c") == PathKind::kFolder, "RenameEntry: a folder is not put over one that has something in it");
+      const FaultHook fail = [&](const std::string& op, const std::string& path) { return op == "rename" && path == held + "/to-a" ? EXDEV : 0; };
+      const ScopedFaults faults(&fail);
+      Check(folder.RenameEntry("to-a", "to-b") == EXDEV && KindOf(held + "/to-a") == PathKind::kFile, "RenameEntry: the fault hook sees rename");
+    }
+    // StatOfEntry: what a fingerprint is made of.
+    {
+      Write(held + "/stat-file", "abcd");
+      EntryStat stat_a, stat_b;
+      int stat_error = -1;
+      Check(folder.StatOfEntry("stat-file", &stat_a, &stat_error) == PathKind::kFile && stat_error == 0 && stat_a.size == 4 && stat_a.inode != 0 && stat_a.modified_ns > 0 && stat_a.changed_ns > 0, "StatOfEntry: a file's size, inode and times");
+      Check(folder.StatOfEntry("mode-link", &stat_b) == PathKind::kLink, "StatOfEntry: a link is a link, not what it leads to");
+      Check(folder.StatOfEntry("mode-folder", &stat_b) == PathKind::kFolder, "StatOfEntry: a folder");
+      Check(folder.StatOfEntry("nothing-here", &stat_b, &stat_error) == PathKind::kAbsent && stat_error == 0, "StatOfEntry: nothing there is absent");
+      // One nanosecond is seen: the same file, the same size, the same inode.
+      struct timespec times[2] = {{0, UTIME_OMIT}, {0, 0}};
+      times[1].tv_sec = static_cast<time_t>(stat_a.modified_ns / 1000000000ll) - 100;
+      times[1].tv_nsec = 5;
+      Check(utimensat(AT_FDCWD, (held + "/stat-file").c_str(), times, 0) == 0, "StatOfEntry: the test sets a modification time");
+      Check(folder.StatOfEntry("stat-file", &stat_a) == PathKind::kFile, "StatOfEntry: read");
+      times[1].tv_nsec = 6;
+      Check(utimensat(AT_FDCWD, (held + "/stat-file").c_str(), times, 0) == 0 && folder.StatOfEntry("stat-file", &stat_b) == PathKind::kFile, "StatOfEntry: the test sets another");
+      Check(stat_a.size == stat_b.size && stat_a.inode == stat_b.inode && (stat_a.modified_ns != stat_b.modified_ns || stat_a.modified_ns % 1000 == 0), "StatOfEntry: a nanosecond of modification time is told");
+    }
     bool made = true;
     Check(folder.WriteNewFile("away", 0644, "x", &made) == EEXIST && !made, "WriteNewFile: a link at the name is refused");
     Check(folder.WriteNewFile("f1", 0644, "y", &made) == EEXIST && !made, "WriteNewFile: a file at the name is refused");

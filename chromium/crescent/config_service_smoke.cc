@@ -47,6 +47,7 @@
 #include "build/build_config.h"
 #include "crescent/config_service.h"
 #include "crescent/file_settings.h"
+#include "crescent/mods_folder_stamp.h"
 
 #if BUILDFLAG(IS_POSIX)
 #include <fcntl.h>
@@ -463,6 +464,61 @@ void FolderCreatedAfterStart() {
   Check(WaitUntil([&] { return second.folder_exists(); }), "the service learns that it exists");
   Write(v.Config().AppendASCII("links.toml"), "x = 1\n");
   Check(WaitUntil([&] { return StatusOf(second, "links.toml")->state == config::FileState::kOk; }), "a file in the new folder is picked up");
+}
+
+// What the mods service is told (v0.2 step 7, PR 13): a file edited, added or removed under mods/ is news for SubscribeToMods; a first look, a file elsewhere and a change
+// that is not under mods/ are not.
+void ModsFolderSignal() {
+#if BUILDFLAG(IS_POSIX)
+  // Windows has no mods, and its stamp of mods/ is always empty: nothing there is ever news, so there is nothing to see.
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), kDefaultsSettings);
+  Write(w.Config().AppendASCII("mods").AppendASCII("alex.hello").AppendASCII("panel.html"), "<html>one</html>");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  int told = 0;
+  base::CallbackListSubscription subscription = service.SubscribeToMods(base::BindLambdaForTesting([&] { ++told; }));
+  Settle(base::Milliseconds(300));
+  Check(told == 0, "the first look at mods/ is not news");
+  Write(w.Config().AppendASCII("mods").AppendASCII("alex.hello").AppendASCII("panel.html"), "<html>two, a longer file</html>");
+  Check(WaitUntil([&] { return told > 0; }), "a file edited under mods/ tells the mods subscribers");
+  const int after_edit = told;
+  Write(w.Config().AppendASCII("mods").AppendASCII("alex.new").AppendASCII("manifest.json"), "{}");
+  Check(WaitUntil([&] { return told > after_edit; }), "a folder added under mods/ does too");
+  const int after_add = told;
+  base::DeletePathRecursively(w.Config().AppendASCII("mods").AppendASCII("alex.new"));
+  Check(WaitUntil([&] { return told > after_add; }), "and a folder removed");
+  // Something that is not under mods/ is not news for them.
+  Settle(base::Milliseconds(300));
+  const int before_other = told;
+  Write(w.Config().AppendASCII("settings.toml"), "[sidebar]\nwidth = 321\n");
+  Check(WaitUntil([&] { return Int(service.merged("settings.toml"), {"sidebar", "width"}) == 321; }), "a settings edit is read");
+  Settle(base::Milliseconds(300));
+  Check(told == before_other, "and tells the mods subscribers nothing");
+#endif
+}
+
+// A mods/ that the stamp could not look at whole (deeper than its walk goes) cannot say that nothing changed: an edit below the cut leaves its stamp as it was. So the mods
+// subscribers are told at every look, and the mods service reads the mods it tracks again by name.
+void ModsFolderPartialSignal() {
+#if BUILDFLAG(IS_POSIX)
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), kDefaultsSettings);
+  base::FilePath deep = w.Config().AppendASCII("mods").AppendASCII("alex.hello");
+  for (int i = 0; i < 45; ++i) deep = deep.AppendASCII("d");
+  Write(deep.AppendASCII("file.txt"), "one");
+  Check(crescent::ModsFolderStampIsPartial(crescent::ModsFolderStamp(w.Config().AppendASCII("mods"))), "the stamp of a mods/ deeper than its walk is partial");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  int told = 0;
+  base::CallbackListSubscription subscription = service.SubscribeToMods(base::BindLambdaForTesting([&] { ++told; }));
+  Settle(base::Milliseconds(300));
+  const int before_edit = told;
+  Write(deep.AppendASCII("file.txt"), "two, an edit the stamp cannot see");
+  Check(WaitUntil([&] { return told > before_edit; }), "an edit below the cut still tells the mods subscribers: a partial stamp is a difference at every look");
+#endif
 }
 
 void SymlinkTargetEdited() {
@@ -2406,6 +2462,8 @@ int main(int argc, char** argv) {
   TooLargeAndUnreadable();
   FailSoftAndLiveReload();
   FolderCreatedAfterStart();
+  ModsFolderSignal();
+  ModsFolderPartialSignal();
   SymlinkTargetEdited();
   WriteRoundTrip();
   WriteRefusals();
