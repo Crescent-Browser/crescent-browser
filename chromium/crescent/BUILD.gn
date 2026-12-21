@@ -411,6 +411,7 @@ source_set("core") {
     "source_safe_storage.cc",
     "source_safe_storage.h",
     "sidebar_header_policy.h",
+    "sidebar_sticky_header.h",
     "moz_lz4.cc",
     "moz_lz4.h",
     "arc_import.cc",

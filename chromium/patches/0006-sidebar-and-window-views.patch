@@ -4954,14 +4954,20 @@ index 01a6aacbdd..c70e2bd233 100644
    }
  
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
-index 30da598bc5..955e7dd638 100644
+index 30da598bc5..c97556cd5c 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
-@@ -2,9 +2,28 @@
+@@ -2,9 +2,35 @@
  // Use of this source code is governed by a BSD-style license that can be
  // found in the LICENSE file.
  
 +#include "crescent/sidebar_list_scroll.h"
++#include "crescent/sidebar_sticky_header.h"
++#include "crescent/prism_views.h"
++#include "base/auto_reset.h"
++#include "ui/base/class_property.h"
++#include "ui/compositor/layer.h"
++#include "ui/gfx/geometry/transform.h"
 +#include "crescent/workspace_commands.h"
 +#include "crescent/sidebar_header_policy.h"
 +#include "crescent/tab_appearance.h"
@@ -4977,6 +4983,7 @@ index 30da598bc5..955e7dd638 100644
 +#include "components/tabs/public/tab_interface.h"
  #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h"
  
++#include <algorithm>
 +#include <set>
 +#include <string>
 +#include <vector>
@@ -4986,15 +4993,60 @@ index 30da598bc5..955e7dd638 100644
  #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
  #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view_horizontal_layout.h"
  #include "chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.h"
-@@ -14,6 +33,7 @@
+@@ -13,7 +39,9 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
  #include "chrome/browser/ui/views/tabs/common/tab_drag_handler.h"
  #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
++#include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
  #include "chrome/browser/ui/views/tabs/common/tab_view.h"
 +#include "chrome/browser/ui/tabs/crescent_stash.h"
  #include "content/public/browser/navigation_controller.h"
  #include "ui/base/metadata/metadata_impl_macros.h"
  #include "ui/gfx/geometry/rect.h"
-@@ -44,7 +64,7 @@ PinnedTabContainerView::PinnedTabContainerView(
+@@ -34,6 +62,42 @@ CreatePinnedTabContainerViewLayout(TabStripOrientation orientation) {
+   return std::make_unique<PinnedTabContainerViewHorizontalLayout>();
+ }
+ 
++// Crescent: a view moved down with the header kept on top (it is moved back
++// when the header is no longer, or the view no longer of it).
++DEFINE_UI_CLASS_PROPERTY_KEY(bool, kCrescentStickyShifted, false)
++
++// Crescent: behind the header kept on top of the list, the sidebar's backdrop as
++// it is there, so the rows scrolling up under the header are hidden; and the
++// Favorites' drop slots, which the container paints under its rows otherwise.
++// Shown only while the header is kept on top; it then takes the pointer
++// between the header's views, so a click there reaches no row under it.
++class CrescentHeaderBackdrop : public views::View {
++  METADATA_HEADER(CrescentHeaderBackdrop, views::View)
++
++ public:
++  explicit CrescentHeaderBackdrop(const PinnedTabContainerView* container)
++      : container_(container) {
++    SetProperty(views::kViewIgnoredByLayoutKey, true);
++    SetVisible(false);
++    GetViewAccessibility().SetIsIgnored(true);
++    wash_repainted_ = crescent::OnSidebarWashRepainted(base::BindRepeating(
++        &CrescentHeaderBackdrop::WashRepainted, base::Unretained(this)));
++  }
++  void OnPaint(gfx::Canvas* canvas) override {
++    crescent::PaintSidebarWashUnder(this, canvas);
++    container_->CrescentPaintFavoriteSlots(canvas);
++  }
++
++ private:
++  void WashRepainted() {
++    if (GetVisible()) SchedulePaint();
++  }
++  const raw_ptr<const PinnedTabContainerView> container_;
++  base::CallbackListSubscription wash_repainted_;
++};
++BEGIN_METADATA(CrescentHeaderBackdrop)
++END_METADATA
++
+ }  // namespace
+ 
+ PinnedTabContainerView::PinnedTabContainerView(
+@@ -44,7 +108,7 @@ PinnedTabContainerView::PinnedTabContainerView(
            collection_node && collection_node->orientation() ==
                                   TabStripOrientation::kHorizontal
                ? DragAxes::kHorizontalOnly
@@ -5003,7 +5055,7 @@ index 30da598bc5..955e7dd638 100644
            collection_node && collection_node->orientation() ==
                                   TabStripOrientation::kHorizontal
                ? DragLayout::kHorizontal
-@@ -61,6 +81,11 @@ PinnedTabContainerView::PinnedTabContainerView(
+@@ -61,6 +125,11 @@ PinnedTabContainerView::PinnedTabContainerView(
                : TabCollectionAnimatingLayoutManager::AnimationAxis::
                      kHorizontalWrappingVertically,
            /*animate_host_size=*/true))) {
@@ -5015,7 +5067,7 @@ index 30da598bc5..955e7dd638 100644
    collection_node->set_remove_child_from_node(base::BindRepeating(
        &TabCollectionAnimatingLayoutManager::AnimateAndDestroyChildView,
        base::Unretained(base::to_address(layout_manager_))));
-@@ -73,6 +98,10 @@ PinnedTabContainerView::PinnedTabContainerView(
+@@ -73,6 +142,12 @@ PinnedTabContainerView::PinnedTabContainerView(
                       base::Unretained(this)));
  
    if (orientation_ == TabStripOrientation::kVertical) {
@@ -5023,10 +5075,12 @@ index 30da598bc5..955e7dd638 100644
 +        collection_node_->GetController()->GetBrowserView()->browser()));
 +    favorites_hint_ = AddChildView(crescent::CreateFavoritesHint(
 +        collection_node_->GetController()->GetBrowserView()->browser()));
++    crescent_header_backdrop_ =
++        AddChildView(std::make_unique<CrescentHeaderBackdrop>(this));
      auto* state_controller =
          collection_node_->GetController()->GetStateController();
      CHECK(state_controller);
-@@ -95,6 +124,162 @@ PinnedTabContainerView::LayoutManager::PinnedTabContainerView() const {
+@@ -95,6 +170,173 @@ PinnedTabContainerView::LayoutManager::PinnedTabContainerView() const {
    return static_cast<const class PinnedTabContainerView&>(*host_view());
  }
  
@@ -5062,6 +5116,14 @@ index 30da598bc5..955e7dd638 100644
 +void PinnedTabContainerView::OnPaint(gfx::Canvas* canvas) {
 +  // The empty Favorites area is drawn by `favorites_hint_` (Arc's card).
 +  TabCollectionZOrderManager::OnPaint(canvas);
++  // Kept on top of the list, the header's backdrop paints them over the rows.
++  if (!crescent_sticky_.stuck()) {
++    CrescentPaintFavoriteSlots(canvas);
++  }
++}
++
++void PinnedTabContainerView::CrescentPaintFavoriteSlots(
++    gfx::Canvas* canvas) const {
 +  // Crescent: where a drag that brings no tile of its own (a Today tab, a
 +  // folder's row) would put one. A dragged pin is its own tile.
 +  const crescent::FavoritesDrag* const drag = CrescentFavoritesDragState();
@@ -5146,6 +5208,8 @@ index 30da598bc5..955e7dd638 100644
 +  }
 +  gfx::Point point = point_in_screen;
 +  views::View::ConvertPointFromScreen(this, &point);
++  // Kept on top of the list, the grid is drawn lower than it is laid out.
++  point.Offset(0, -crescent_sticky_.header);
 +  changed |= crescent_favorites_drag_->MoveTo(point.x(), point.y(), width());
 +  if (changed) {
 +    InvalidateLayout();
@@ -5173,6 +5237,7 @@ index 30da598bc5..955e7dd638 100644
 +      width() - GetLayoutConstant(
 +                    LayoutConstant::kVerticalTabStripHorizontalPadding),
 +      drag->over_grid));
++  bounds.Offset(0, crescent_sticky_.header);
 +  views::View::ConvertRectToScreen(this, &bounds);
 +  return bounds;
 +}
@@ -5189,7 +5254,7 @@ index 30da598bc5..955e7dd638 100644
  bool PinnedTabContainerView::IsDragging() const {
    if (!collection_node_ || !collection_node_->GetController()) {
      return false;
-@@ -124,6 +309,24 @@ bool PinnedTabContainerView::ShouldSnapToTarget(
+@@ -124,6 +366,24 @@ bool PinnedTabContainerView::ShouldSnapToTarget(
    return views::IsViewClass<SplitTabView>(&child_view);
  }
  
@@ -5214,7 +5279,7 @@ index 30da598bc5..955e7dd638 100644
  bool PinnedTabContainerView::ShouldAnimateLayout() {
    if (!collection_node_) {
      return false;
-@@ -258,7 +461,8 @@ PinnedTabContainerView::GetLinkDropIndexForCollapsed(
+@@ -258,7 +518,8 @@ PinnedTabContainerView::GetLinkDropIndexForCollapsed(
  std::optional<BrowserRootView::DropIndex>
  PinnedTabContainerView::GetLinkDropIndexForExpanded(
      const gfx::Point& loc_in_container) {
@@ -5224,7 +5289,7 @@ index 30da598bc5..955e7dd638 100644
  }
  
  void PinnedTabContainerView::ResetCollectionNode() {
-@@ -270,16 +474,192 @@ void PinnedTabContainerView::OnCollapseStateChanged(
+@@ -270,16 +531,350 @@ void PinnedTabContainerView::OnCollapseStateChanged(
      tabs::VerticalTabStripCollapseState state) {
    // Collapsed state only exists for the vertical orientation.
    CHECK_EQ(orientation_, TabStripOrientation::kVertical);
@@ -5389,6 +5454,7 @@ index 30da598bc5..955e7dd638 100644
 +bool PinnedTabContainerView::CrescentIsOverFavorites(const gfx::Point& point_in_screen) const {
 +  gfx::Point point = point_in_screen;
 +  views::View::ConvertPointFromScreen(this, &point);
++  point.Offset(0, -crescent_sticky_.header);  // The grid as laid out.
 +  if (const crescent::FavoritesDrag* const drag = CrescentFavoritesDragState()) {
 +    return drag->Contains(point.x(), point.y(), width());
 +  }
@@ -5402,6 +5468,163 @@ index 30da598bc5..955e7dd638 100644
 +  return grid_bottom >= 0
 +      ? point.x() >= 0 && point.x() < width() && point.y() >= 0 && point.y() <= grid_bottom + kTabPadding
 +      : crescent::IsInEmptyFavoritesRow(point.x(), point.y(), width(), CrescentEmptyFavoritesRow());
++}
++
++void PinnedTabContainerView::Layout(PassKey) {
++  LayoutSuperclass<TabCollectionZOrderManager>(this);
++  CrescentUpdateStickyHeader();
++}
++
++views::View::Views PinnedTabContainerView::GetChildrenInZOrder() {
++  views::View::Views children =
++      TabCollectionZOrderManager::GetChildrenInZOrder();
++  if (!crescent_sticky_.stuck()) {
++    return children;
++  }
++  views::View::Views rows, header, dragged_header, dragged;
++  for (views::View* child : children) {
++    if (child == crescent_header_backdrop_) continue;
++    const bool is_header = CrescentIsHeaderView(child);
++    const bool is_dragged = IsViewDragging(*child);
++    (is_header ? (is_dragged ? dragged_header : header)
++               : (is_dragged ? dragged : rows))
++        .push_back(child);
++  }
++  views::View::Views ordered = std::move(rows);
++  if (crescent_header_backdrop_) ordered.push_back(crescent_header_backdrop_.get());
++  for (auto* list : {&header, &dragged_header, &dragged}) {
++    ordered.insert(ordered.end(), list->begin(), list->end());
++  }
++  return ordered;
++}
++
++bool PinnedTabContainerView::CrescentIsHeaderView(
++    const views::View* child) const {
++  if (!child->GetVisible() || child == crescent_header_backdrop_) {
++    return false;
++  }
++  if (child == folders_ || child == favorites_hint_) {
++    return true;
++  }
++  const auto* tab = views::AsViewClass<TabView>(child);
++  if (!tab || !tab->IsCrescentFavorite() || crescent::IsSpaceViewHidden(child)) {
++    return false;
++  }
++  // A Favorite being dragged is the grid's while the grid has the drag; out
++  // of it, it follows the pointer, as laid out.
++  if (IsViewDragging(*child)) {
++    const crescent::FavoritesDrag* const drag = CrescentFavoritesDragState();
++    return drag && drag->entered;
++  }
++  return true;
++}
++
++void PinnedTabContainerView::CrescentUpdateStickyHeader() {
++  if (orientation_ != TabStripOrientation::kVertical ||
++      crescent_updating_sticky_) {
++    return;
++  }
++  base::AutoReset<bool> updating(&crescent_updating_sticky_, true);
++  views::ScrollView* const list = crescent::SidebarListScrollOf(this);
++  if (list != crescent_list_.view()) {
++    // A list this header was kept on top of gets its fade back.
++    if (auto* old = views::AsViewClass<views::ScrollView>(crescent_list_.view());
++        old && crescent_sticky_.stuck()) {
++      old->SetOverflowGradientMask(
++          views::ScrollView::GradientDirection::kVertical);
++    }
++    crescent_list_scrolled_ = {};
++    crescent_list_synchronizer_.reset();
++    crescent_list_.SetView(list);
++    if (list) {
++      crescent_list_synchronizer_ = list->EnableScrollSynchronization();
++      crescent_list_scrolled_ =
++          list->AddContentsScrolledCallback(base::BindRepeating(
++              &PinnedTabContainerView::CrescentUpdateStickyHeader,
++              base::Unretained(this)));
++    }
++  }
++  // The pinned box: the strip's scroll view this container is the content of.
++  views::ScrollView* const box =
++      views::ScrollView::GetScrollViewForContents(this);
++  int header_height = 0;
++  for (views::View* child : children()) {
++    if (CrescentIsHeaderView(child)) {
++      header_height = std::max(header_height, child->bounds().bottom());
++    }
++  }
++  crescent::StickyHeaderShift shift;
++  if (list && list->contents() && box && box != list) {
++    // The container's top in what the list scrolls, as it is laid out.
++    gfx::Point top;
++    views::View::ConvertPointToTarget(this, list->contents(), &top);
++    top.Offset(0, -crescent_sticky_.box);
++    const int visible_height = list->GetVisibleRect().height();
++    shift = crescent::StickyHeaderShiftFor(
++        static_cast<int>(list->CurrentOffset().y()) - top.y(), header_height,
++        height(), visible_height);
++    // A row brought into view comes out below the header kept on top.
++    if (auto* list_box =
++            views::AsViewClass<crescent::SidebarListBox>(list->contents())) {
++      list_box->SetStickyHeader(
++          crescent::StickyHeaderShiftFor(1, header_height, height(),
++                                         visible_height)
++                  .stuck()
++              ? gfx::Rect(top.x(), top.y(), width(), header_height)
++              : gfx::Rect());
++    }
++  }
++  const bool was_stuck = crescent_sticky_.stuck();
++  const int was_box = crescent_sticky_.box;
++  crescent_sticky_ = shift;
++  // While kept on top the header is the list's top edge, so the list does not
++  // fade there: cc fades each layer under the fade on its own, and the rows
++  // would show through the faded top of the header.
++  if (list && (shift.stuck() || was_stuck)) {
++    list->SetOverflowGradientMask(
++        shift.stuck() ? views::ScrollView::GradientDirection::kVerticalTrailing
++                      : views::ScrollView::GradientDirection::kVertical);
++  }
++  auto move = [](views::View* view, const gfx::Transform& transform) {
++    if (view->GetTransform() == transform) return;
++    view->SetTransform(transform);
++    // A layer made for the move is not opaque: the views under it show.
++    if (view->layer()) view->layer()->SetFillsBoundsOpaquely(false);
++  };
++  const gfx::Transform down = gfx::Transform::MakeTranslation(0, shift.header);
++  bool membership_changed = was_stuck != shift.stuck();
++  for (views::View* child : children()) {
++    if (child == crescent_header_backdrop_) continue;
++    const bool shifted = child->GetProperty(kCrescentStickyShifted);
++    if (shift.stuck() && CrescentIsHeaderView(child)) {
++      membership_changed |= !shifted;
++      child->SetProperty(kCrescentStickyShifted, true);
++      move(child, down);
++    } else if (shifted) {
++      membership_changed = true;
++      child->ClearProperty(kCrescentStickyShifted);
++      move(child, gfx::Transform());
++    }
++  }
++  if (crescent_header_backdrop_) {
++    crescent_header_backdrop_->SetBoundsRect(
++        gfx::Rect(0, 0, width(), header_height));
++    crescent_header_backdrop_->SetVisible(shift.stuck());
++    move(crescent_header_backdrop_, shift.stuck() ? down : gfx::Transform());
++  }
++  if (box) {
++    move(box, gfx::Transform::MakeTranslation(0, shift.box));
++    // Over the Today box, or back: the strip orders the layers again.
++    if ((was_box > 0) != (shift.box > 0)) {
++      if (auto* strip = views::AsViewClass<TabStripView>(box->parent())) {
++        strip->CrescentReorderLayers();
++      }
++    }
++  }
++  if (membership_changed) {
++    ReorderLayers();
++    SchedulePaint();
++  }
 +}
 +
  views::ScrollView* PinnedTabContainerView::GetScrollViewForContainer() const {
@@ -5418,10 +5641,10 @@ index 30da598bc5..955e7dd638 100644
        const_cast<PinnedTabContainerView*>(this));
  }
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
-index 6dffe5ad70..058d8b99a0 100644
+index 6dffe5ad70..97b5fc33bf 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
-@@ -5,6 +5,10 @@
+@@ -5,6 +5,11 @@
  #ifndef CHROME_BROWSER_UI_VIEWS_TABS_COMMON_PINNED_TAB_CONTAINER_VIEW_H_
  #define CHROME_BROWSER_UI_VIEWS_TABS_COMMON_PINNED_TAB_CONTAINER_VIEW_H_
  
@@ -5429,11 +5652,17 @@ index 6dffe5ad70..058d8b99a0 100644
 +#include <vector>
 +
 +#include "crescent/sidebar_header_policy.h"
++#include "crescent/sidebar_sticky_header.h"
  #include "base/callback_list.h"
  #include "chrome/browser/ui/views/frame/browser_root_view.h"
  #include "chrome/browser/ui/views/tabs/common/dragged_tabs_container.h"
-@@ -15,6 +19,10 @@
+@@ -12,9 +17,15 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_z_order_manager.h"
+ #include "chrome/browser/ui/views/tabs/shared/tab_strip_types.h"
+ #include "ui/base/metadata/metadata_header_macros.h"
++#include "ui/views/controls/scroll_view.h"
  #include "ui/views/layout/layout_manager_base.h"
++#include "ui/views/view_tracker.h"
  #include "ui/views/view.h"
  
 +namespace tabs {
@@ -5443,7 +5672,7 @@ index 6dffe5ad70..058d8b99a0 100644
  class TabCollectionNode;
  
  // The view class that represents the pinned tab region for the
-@@ -32,6 +40,44 @@ class PinnedTabContainerView
+@@ -32,6 +43,44 @@ class PinnedTabContainerView
    PinnedTabContainerView& operator=(const PinnedTabContainerView&) = delete;
    ~PinnedTabContainerView() override;
  
@@ -5488,17 +5717,33 @@ index 6dffe5ad70..058d8b99a0 100644
    class LayoutManager : public views::LayoutManagerBase {
     protected:
      // views::LayoutManagerBase:
-@@ -43,6 +89,9 @@ class PinnedTabContainerView
+@@ -43,6 +92,25 @@ class PinnedTabContainerView
      const class PinnedTabContainerView& PinnedTabContainerView() const;
    };
  
 +  // views::View:
 +  void OnPaint(gfx::Canvas* canvas) override;
++  void Layout(PassKey) override;
++  // Crescent: kept on top of the list, the header is drawn over the rows (and
++  // takes the pointer over them): its backdrop, then its views; a row being
++  // dragged stays above it.
++  views::View::Views GetChildrenInZOrder() override;
++
++  // Crescent: how far the Favorites and the Space title row are moved down to
++  // stay at the top of the sidebar's list, and the pinned box with them
++  // (crescent/sidebar_sticky_header.h).
++  const crescent::StickyHeaderShift& CrescentStickyHeader() const {
++    return crescent_sticky_;
++  }
++  // Crescent: where a drag that brings no tile of its own would put one in the
++  // Favorites grid, painted in the container's coordinates (by the container,
++  // or by the header's backdrop while the header is kept on top).
++  void CrescentPaintFavoriteSlots(gfx::Canvas* canvas) const;
 +
    // TabCollectionAnimatingLayoutManager::Delegate:
    bool IsDragging() const override;
    bool IsViewDragging(const views::View& child_view) const override;
-@@ -58,6 +107,8 @@ class PinnedTabContainerView
+@@ -58,6 +126,8 @@ class PinnedTabContainerView
    friend class PinnedTabContainerViewVerticalLayout;
    friend class PinnedTabContainerViewHorizontalLayout;
  
@@ -5507,7 +5752,7 @@ index 6dffe5ad70..058d8b99a0 100644
    static constexpr int kTabPadding = 4;
  
    // DraggedTabsContainer:
-@@ -82,9 +133,26 @@ class PinnedTabContainerView
+@@ -82,9 +152,39 @@ class PinnedTabContainerView
    std::optional<BrowserRootView::DropIndex> GetLinkDropIndexForExpanded(
        const gfx::Point& loc_in_container);
  
@@ -5526,11 +5771,24 @@ index 6dffe5ad70..058d8b99a0 100644
 +  bool CrescentDragsFavorite(
 +      const std::vector<const views::View*>& dragging) const;
    void ResetCollectionNode();
++  // Crescent: the Favorites' tiles (or their empty card) and the Space's title
++  // row, kept at the top of the list as it scrolls.
++  bool CrescentIsHeaderView(const views::View* child) const;
++  void CrescentUpdateStickyHeader();
    void OnCollapseStateChanged(tabs::VerticalTabStripCollapseState state);
  
 +  raw_ptr<views::View> folders_ = nullptr;
 +  raw_ptr<views::View> favorites_hint_ = nullptr;
 +  std::optional<crescent::FavoritesDrag> crescent_favorites_drag_;
++  // Crescent: the header kept on top (crescent/sidebar_sticky_header.h): its
++  // shift, its backdrop, and the list it follows, scrolled on the main thread.
++  crescent::StickyHeaderShift crescent_sticky_;
++  raw_ptr<views::View> crescent_header_backdrop_ = nullptr;
++  views::ViewTracker crescent_list_;
++  std::unique_ptr<views::ScrollView::ScopedScrollSynchronizer>
++      crescent_list_synchronizer_;
++  base::CallbackListSubscription crescent_list_scrolled_;
++  bool crescent_updating_sticky_ = false;
    const TabStripOrientation orientation_;
    raw_ptr<TabCollectionNode> collection_node_ = nullptr;
    const raw_ref<TabCollectionAnimatingLayoutManager> layout_manager_;
@@ -7905,7 +8163,7 @@ index bc146d9494..44747d80f7 100644
      }
  
 diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
-index 5321afc..3111a6e 100644
+index 5321afcc01..661561403b 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.cc
 @@ -37,6 +37,8 @@
@@ -7917,7 +8175,30 @@ index 5321afc..3111a6e 100644
  #include "chrome/common/pref_names.h"
  #include "components/prefs/pref_service.h"
  #include "components/tabs/public/tab_collection_types.h"
-@@ -410,7 +412,9 @@ void TabStripView::OnChildrenAdded(const tabs::TabCollectionNodes& handles) {
+@@ -315,6 +317,22 @@ void TabStripView::Layout(PassKey) {
+ 
+ views::View::Views TabStripView::GetChildrenInZOrder() {
+   views::View::Views children = views::View::GetChildrenInZOrder();
++  // Crescent: once the Favorites and the Space title kept on top of the
++  // sidebar's list have gone as far down as the pinned box goes, the box goes
++  // down with them over the Today rows scrolling under it, and over the line
++  // between: then it is drawn (and hit) above the rest of the strip
++  // (crescent/sidebar_sticky_header.h). Moved, it has a layer of its own, made
++  // for the move, which puts the layers in this order then: the container
++  // tells it is moved before the box is.
++  if (orientation_ == TabStripOrientation::kVertical &&
++      pinned_tabs_scroll_view_ && pinned_tabs_container_view_ &&
++      pinned_tabs_container_view_->CrescentStickyHeader().box > 0) {
++    auto pinned_it = std::ranges::find(children, pinned_tabs_scroll_view_);
++    if (pinned_it != children.end()) {
++      std::rotate(pinned_it, pinned_it + 1, children.end());
++    }
++    return children;
++  }
+   if (orientation_ == TabStripOrientation::kHorizontal &&
+       ShouldDrawPinnedAboveUnpinned()) {
+     auto pinned_it = std::ranges::find(children, pinned_tabs_scroll_view_);
+@@ -410,7 +428,9 @@ void TabStripView::OnChildrenAdded(const tabs::TabCollectionNodes& handles) {
      }
    }
  
@@ -7928,7 +8209,7 @@ index 5321afc..3111a6e 100644
      ScrollToFitTabs(active_tab, last_new_tab);
    }
  }
-@@ -426,6 +430,11 @@ void TabStripView::OnChildMoved(TabCollectionNode* moved_node) {
+@@ -426,6 +446,11 @@ void TabStripView::OnChildMoved(TabCollectionNode* moved_node) {
        collection_node_->GetController()->GetDragHandler().IsDragging()) {
      return;
    }
@@ -7940,7 +8221,7 @@ index 5321afc..3111a6e 100644
  
    const tabs::TabInterface* active_tab =
        collection_node_->GetController()->GetActiveTab();
-@@ -493,8 +502,10 @@ void TabStripView::OnActiveTabChanged(const tabs::TabInterface* active_tab) {
+@@ -493,8 +518,10 @@ void TabStripView::OnActiveTabChanged(const tabs::TabInterface* active_tab) {
      }
    }
  
@@ -7952,7 +8233,7 @@ index 5321afc..3111a6e 100644
      TabCollectionNode* activated_node =
          collection_node_->GetNodeForHandle(active_tab->GetHandle());
      CHECK(activated_node);
-@@ -839,6 +850,15 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -839,6 +866,15 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
    // Explicitly re-register only as needed.
    scroll_view->RegisterPostLayoutCallback(base::DoNothing());
  
@@ -7968,7 +8249,7 @@ index 5321afc..3111a6e 100644
    // Guard against views being removed from the tree between frames. Dragging a
    // view out of the visible bounds will also trigger a scroll naturally.
    if (!target_views_tracker_ || target_views_tracker_->empty() ||
-@@ -884,8 +904,10 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -884,8 +920,10 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
      if (!target_views_tracker_->AreViewsAtTargetSize()) {
        DisableOverflowVisuals(scroll_view);
        target_views_tracker_->SetOnReachedTargetSizeCallback(
@@ -7980,7 +8261,7 @@ index 5321afc..3111a6e 100644
      } else {
        // Always exit with overflow visuals enabled.
        EnableOverflowVisuals(scroll_view);
-@@ -946,9 +968,10 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
+@@ -946,9 +984,10 @@ void TabStripView::EnsureViewsVisibleInViewportPostLayout(
      // Disable overflow visuals to avoid visual artifacts while scrolling.
      DisableOverflowVisuals(scroll_view);
      scroll_view->ScrollByOffset(scroll_offset);
@@ -10104,3 +10385,18 @@ index 589b77333f..6848edb938 100644
    return GetTooltipText();
  }
  
+diff --git a/chrome/browser/ui/views/tabs/common/tab_strip_view.h b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+index 298578b531..35e9be2a62 100644
+--- a/chrome/browser/ui/views/tabs/common/tab_strip_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_strip_view.h
+@@ -81,6 +81,10 @@ class TabStripView final : public views::View,
+   // views::View:
+   void Layout(PassKey) override;
+   views::View::Views GetChildrenInZOrder() override;
++  // Crescent: the pinned box is moved down over the Today box, or back, with
++  // the sidebar's header kept on top (crescent/sidebar_sticky_header.h): its
++  // layer, which it has for its overflow edges already, goes above theirs.
++  void CrescentReorderLayers() { ReorderLayers(); }
+   void AddedToWidget() override;
+   void RemovedFromWidget() override;
+   void OnMouseEntered(const ui::MouseEvent& event) override;

@@ -35,6 +35,7 @@
 #include "crescent/now_playing_policy.h"
 #include "crescent/page_capture_policy.h"
 #include "crescent/peek_policy.h"
+#include "crescent/sidebar_sticky_header.h"
 #include "crescent/pinned_divider_policy.h"
 #include "crescent/preview_look_policy.h"
 #include "crescent/sidebar_reveal_policy.h"
@@ -2358,6 +2359,34 @@ void RowDrops() {
     CHECK((array == std::vector<std::string>{"A", "C", "B"}));
   }
   std::cout << "ROW_DROPS_PASS\n";
+}
+
+void StickyHeader() {
+  using crescent::StickyHeaderShift;
+  using crescent::StickyHeaderShiftFor;
+  // In view where it is: nothing moves (at the top, and before the list has scrolled past the header's top).
+  CHECK(StickyHeaderShiftFor(0, 120, 400, 800) == StickyHeaderShift{});
+  CHECK(StickyHeaderShiftFor(-30, 120, 400, 800) == StickyHeaderShift{});
+  CHECK(!StickyHeaderShiftFor(0, 120, 400, 800).stuck());
+  // Scrolled 50 past its top: the header goes down 50, inside the pinned box.
+  CHECK((StickyHeaderShiftFor(50, 120, 400, 800) == StickyHeaderShift{50, 0}));
+  CHECK(StickyHeaderShiftFor(50, 120, 400, 800).stuck());
+  // As far as the box's bottom (400 - 120 = 280 under the header), then the box goes down with it.
+  CHECK((StickyHeaderShiftFor(280, 120, 400, 800) == StickyHeaderShift{280, 0}));
+  CHECK((StickyHeaderShiftFor(1000, 120, 400, 800) == StickyHeaderShift{280, 720}));
+  // With no pinned rows the box is the header: only the box moves.
+  CHECK((StickyHeaderShiftFor(60, 120, 120, 800) == StickyHeaderShift{0, 60}));
+  // The two always add up to how far the list is past the header's top: it stays at the list's top.
+  for (int past : {1, 7, 279, 281, 5000}) {
+    const StickyHeaderShift shift = StickyHeaderShiftFor(past, 120, 400, 800);
+    CHECK(shift.header + shift.box == past);
+    CHECK(shift.header >= 0 && shift.header <= 280 && shift.box >= 0);
+  }
+  // A header taller than half the list, or none, scrolls with it.
+  CHECK(StickyHeaderShiftFor(50, 401, 600, 800) == StickyHeaderShift{});
+  CHECK((StickyHeaderShiftFor(50, 400, 600, 800) == StickyHeaderShift{50, 0}));
+  CHECK(StickyHeaderShiftFor(50, 0, 600, 800) == StickyHeaderShift{});
+  std::cout << "STICKY_HEADER_POLICY_PASS\n";
 }
 
 void Peek() {
@@ -6979,6 +7008,7 @@ int main() {
   SidebarKeys();
   SplitRejoins();
   TabsLeftTipRules();
+  StickyHeader();
   Peek();
   TabSwitcher();
   BulkTabs();
