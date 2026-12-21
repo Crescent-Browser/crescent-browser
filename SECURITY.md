@@ -2,9 +2,9 @@
 
 ## Supported versions
 
-Crescent has not shipped a public release. Until it does, only the `main` branch is
-supported, and fixes land there. After the first release, the latest stable release
-and the current development channel receive security fixes; older builds do not.
+The latest stable release (see the repository's Releases page) and the current
+development channel receive security fixes; older builds do not. Releases update
+themselves inside the browser, and fixes land on the `main` branch first.
 
 Crescent is a Chromium fork. Chromium security fixes reach Crescent when it moves to a
 newer Chromium stable release (`tools/chromium-target.json` records the pinned
@@ -30,8 +30,9 @@ In scope:
 - Crescent's own code (`chromium/crescent/`, `chromium/patches/`, `native/`, `tools/`
   that produce or verify builds) and the browser it builds.
 - Data isolation between Profiles and Spaces, the browser importer (it must read
-  source browsers read-only, parse them in a sandboxed process and never read their
-  saved credentials), keychain use, extension install and update paths, updates and
+  source browsers read-only, parse them in a sandboxed process, never read cookies,
+  history or payment data, and read saved passwords only when the person chooses to
+  bring them), keychain use, extension install and update paths, updates and
   release packaging.
 - Network requests Crescent itself makes, and any that send browsing data to a third
   party without the user asking.
