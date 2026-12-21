@@ -272,6 +272,72 @@ Where that would not draw the same window (colours picked over a theme that sets
 
 A theme's name must be new: saving is refused for the name of one of the five themes or of one of yours, ignoring capitals and spaces around it. The name offered is one that is free. Crescent never saves over a folder: an id that is taken gets `-2`, `-3` and so on. It saves nothing when `themes/` already has 64 themes, the most it reads. It does not write when your config folder (or `themes/` in it) is a link, for example one a dotfile manager made, or when this copy of Crescent runs with a data folder of its own and the usual config folder. The dialog then says why.
 
+## Theme variables
+
+Crescent's own pages draw with the colours of your theme. They get them as CSS variables named `--crescent-*`. The empty page that a new tab shows is the first to use them. Pages of Crescent that come later use them too. Web pages never get them.
+
+A page gets the look of the Space its tab is in. A page in a private or Guest window gets the look of the window. The variables change at once when you change the theme, edit its file, change a Space's look or switch Space. The page is not reloaded.
+
+A colour is `#rrggbb`. A colour that you can see through is `rgba(r, g, b, a)`. The values are the ones the window paints with, after Increase contrast and Reduce transparency.
+
+| Variable | Holds |
+| --- | --- |
+| `--crescent-frame` | the window's frame, and the margin around a page |
+| `--crescent-sidebar-top` | the top of the sidebar |
+| `--crescent-sidebar-bottom` | the bottom of the sidebar |
+| `--crescent-sidebar-middle` | the middle of the sidebar. When the sidebar has two colours, it is half way between them |
+| `--crescent-toolbar` | the toolbar |
+| `--crescent-omnibox` | the address field |
+| `--crescent-omnibox-hover` | the address field under the pointer |
+| `--crescent-text` | text on the sidebar and toolbar |
+| `--crescent-text-dim` | quieter text |
+| `--crescent-icon` | icons on the toolbar |
+| `--crescent-separator` | thin lines |
+| `--crescent-page-bar` | the bar above each page |
+| `--crescent-page-bar-text` | the address in that bar |
+| `--crescent-page-bar-dim` | its quieter text |
+| `--crescent-page-bar-hover` | a button in it under the pointer |
+| `--crescent-page-bar-danger` | its warning colour |
+| `--crescent-page-bar-line` | the line under it, with Increase contrast |
+| `--crescent-tab-selected` | the selected tab |
+| `--crescent-tab-selected-text` | its text |
+| `--crescent-tab-hover` | a tab under the pointer |
+| `--crescent-tab-text` | text of a tab |
+| `--crescent-accent` | the accent colour |
+| `--crescent-accent-ink` | text on the accent |
+| `--crescent-panel` | the command bar and toasts |
+| `--crescent-panel-line` | their edge |
+| `--crescent-panel-text` | their text |
+| `--crescent-panel-dim` | their quieter text |
+| `--crescent-panel-selected` | their selected row |
+| `--crescent-panel-selected-text` | its text |
+| `--crescent-panel-button` | their buttons |
+| `--crescent-page-top` | the top of a full page. It is never see-through. If neither your text nor white or black reads at 4.5 to 1 on both ends of the page (a page from white to black), this end is moved a little at a time away from the text until it does; your theme is not changed |
+| `--crescent-page-bottom` | the bottom of a full page. It is never see-through. It is moved in the same way as the top when the text cannot read on it |
+| `--crescent-page-text` | text on a full page. It is never see-through, and it reads well on both ends (at least 4.5 to 1) |
+| `--crescent-page-dim` | quieter text on a full page. It is never see-through, and it reads well on both ends. If your theme's quieter text is see-through, Crescent lays it over the middle of the page first. If it still falls short, the text is white or black, whichever reads better |
+| `--crescent-panel-radius` | how round the panels are, in pixels, such as `12px` |
+| `--crescent-content-radius` | how round the page card is |
+| `--crescent-content-inset` | the margin around the page card |
+| `--crescent-scheme` | `dark` or `light` |
+| `--crescent-theme` | the name of the theme's rules, as a CSS string: `"prism"`, `"afterglow"`, `"lumen"`, `"eclipse"`, `"meridian"` or `"palette"`. A theme of your own says the rules it is built on, not its own name: a theme with `base = "afterglow"` says `"afterglow"` |
+
+A full page should paint with the page colours, not with the sidebar colours, which can be see-through. The empty page does: its two gradient colours are `--crescent-page-top` and `--crescent-page-bottom`.
+
+Crescent's own pages link a file called `theme.css`. It has all of these names with the **default** look's values (Prism, and Lumen for a computer set to light), the same for every Profile and Space, so a page can draw its first frame. It never holds your colours: a file a page asks for does not say who is asking. Your colours reach a page only through the page itself, a moment later, and again each time they change.
+
+```css
+body {
+  background: linear-gradient(var(--crescent-page-top), var(--crescent-page-bottom));
+  color: var(--crescent-page-text);
+  border-radius: var(--crescent-content-radius);
+  color-scheme: var(--crescent-scheme);
+}
+a { color: var(--crescent-accent); }
+```
+
+A variable's name never changes and never means something else. New ones can be added. The theme's own name and the other tokens (`glow`, `seed`, grain and the switches for the panels) are not given to a page, because they only say how Crescent paints its own window.
+
 ## On another computer
 
 A theme stays on the computer it is written on, unless you [sync your themes](#sync-your-themes) or copy its folder yourself. A Profile or Space remembers which rules and name its theme had. Where the theme is missing, it is drawn as the theme of those rules with its default shade (Prism for a palette theme), Crescent says "*name* isn't on this computer", and your choice is kept: put the folder there and it comes back.

@@ -69,6 +69,13 @@ ThemeService::BrowserColorScheme SchemeFor(const ThemeSettings& settings) {
   return ThemeService::BrowserColorScheme::kSystem;
 }
 
+// Whether the computer is set to dark: what an Auto look follows. Not ThemeService's BrowserUsesDarkColors(), which says what the Profile's windows were last told
+// to show: the front window's Lumen (light always) or Prism (dark always) sets that, and a Space of the same Profile that follows the computer would be painted
+// by it, and would miss the computer's own change.
+bool SystemUsesDarkColors() {
+  return ui::OsSettingsProvider::Get().PreferredColorScheme() == ui::NativeTheme::PreferredColorScheme::kDark;
+}
+
 void RefreshProfileWindows(Profile* profile) {
   ui::ColorProviderManager::Get().ResetColorProviderCache();
   GlobalBrowserCollection::GetInstance()->ForEach([profile](BrowserWindowInterface* browser) {
@@ -128,10 +135,21 @@ std::map<base::FilePath, ThemeTokens>& ShownTokens() {
   return *tokens;
 }
 
+// Told whenever a look a Profile can show may have changed: a Space's look previewed, saved or put back, a theme chosen or edited, a Space shown (and the
+// tokens the windows paint with changing, RefreshIfTokensChanged below). It says which Profile and which Space (empty: any Space of the Profile). It is not
+// the same as the windows' tokens changing: a Space that is not in front changes without them (the Spaces page edits the Space of another window). The pages
+// of Crescent's own that draw with the theme variables (crescent/theme_vars_handler.h) send their page the new ones when it is their Space.
+base::RepeatingCallbackList<void(const base::FilePath&, const std::string&)>& ShownLookCallbacks() {
+  static base::NoDestructor<base::RepeatingCallbackList<void(const base::FilePath&, const std::string&)>> callbacks;
+  return *callbacks;
+}
+
 // A Space's look can change what ThemeService never sees (grain, glow,
 // texture, toolbar style, content framing): repaint and relayout the
 // Profile's windows whenever the effective tokens change.
 void RefreshIfTokensChanged(Profile* profile, const ThemeTokens& tokens) {
+  // Said first and whether or not these windows' tokens changed: a Space that is not shown has its own.
+  ShownLookCallbacks().Notify(profile->GetPath(), std::string());
   auto& shown = ShownTokens()[profile->GetPath()];
   if (shown == tokens) return;
   shown = tokens;
@@ -242,7 +260,7 @@ void ApplyShownLook(Profile* profile) {
   const bool seen = std::find(refreshed->begin(), refreshed->end(), seed) != refreshed->end();
   if (!changed && !seen) RefreshProfileWindows(profile);
   if (!seen) refreshed->push_back(seed);
-  RefreshIfTokensChanged(profile, ResolveThemeForDisplay(settings, themes->BrowserUsesDarkColors()));
+  RefreshIfTokensChanged(profile, ResolveThemeForDisplay(settings, SystemUsesDarkColors()));
 }
 }  // namespace
 
@@ -259,6 +277,8 @@ void ApplyCrescentTheme(Profile* profile, BrowserWindowInterface* shown) {
   // its Space's saved look under the unsaved one (crescent/preview_look_policy.h).
   RecordShownSpace(profile, ActivationRecordsShownSpace(Previewing(profile)) ? shown : nullptr);
   ApplyShownLook(profile);
+  // Every Space's page, whatever ApplyShownLook did (it leaves early under an extension or policy theme): a save, a choice of theme and a Space shown end here.
+  ShownLookCallbacks().Notify(profile->GetPath(), std::string());
 }
 
 bool ThemeShownForHooks(Profile* profile, const std::string& space_id, std::string* theme, std::string* colour_mode) {
@@ -309,22 +329,23 @@ void PreviewSpaceLook(BrowserWindowInterface* window, const std::string& space_i
   Profile* profile = window->GetProfile()->GetOriginalProfile();
   PreviewWatch::Start();
   PreviewLooks().Begin(profile->GetPath(), space_id, owner, look);
-  // The Space's card on the Spaces page shows the preview, whether or not a window shows that Space.
+  // The Space's card on the Spaces page shows the preview, whether or not a window shows that Space; so does a page of that Space in a window that is not in front.
   RefreshAllLibrarySpaces();
+  ShownLookCallbacks().Notify(profile->GetPath(), space_id);
   if (!ThemePrefsRegistered(profile->GetPrefs())) return;
   // The window being edited shows this Space. The previewed look goes through the same function a save uses, at once, so
   // every window of the Profile changes backdrop and text together.
   RecordShownSpace(profile, window);
   ApplyShownLook(profile);
   // With an extension or policy theme nothing but the tokens follows.
-  auto* themes = ThemeServiceFactory::GetForProfile(profile);
-  RefreshIfTokensChanged(profile, ResolveThemeForDisplay(EffectiveThemeSettings(profile), themes ? themes->BrowserUsesDarkColors() : true));
+  RefreshIfTokensChanged(profile, ResolveThemeForDisplay(EffectiveThemeSettings(profile), SystemUsesDarkColors()));
 }
 
 void EndSpaceLookPreview(const base::FilePath& profile_path, const std::string& space_id, PreviewOwner owner, bool apply) {
   // Only the editor that holds the preview ends it: an older one closing after a newer one previewed changes nothing.
   if (!PreviewLooks().End(profile_path, space_id, owner)) return;
   RefreshAllLibrarySpaces();
+  ShownLookCallbacks().Notify(profile_path, space_id);
   if (!apply) return;
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   Profile* profile = manager ? manager->GetProfileByPath(profile_path) : nullptr;  // None once the Profile is gone.
@@ -332,8 +353,7 @@ void EndSpaceLookPreview(const base::FilePath& profile_path, const std::string& 
   profile = profile->GetOriginalProfile();
   if (!ThemePrefsRegistered(profile->GetPrefs())) return;
   ApplyShownLook(profile);
-  auto* themes = ThemeServiceFactory::GetForProfile(profile);
-  RefreshIfTokensChanged(profile, ResolveThemeForDisplay(EffectiveThemeSettings(profile), themes ? themes->BrowserUsesDarkColors() : true));
+  RefreshIfTokensChanged(profile, ResolveThemeForDisplay(EffectiveThemeSettings(profile), SystemUsesDarkColors()));
 }
 
 // The theme as painted: adjusted for the Mac's Reduce Transparency and
@@ -348,15 +368,21 @@ ThemeTokens ResolveThemeForDisplay(const ThemeSettings& settings, bool system_da
 ThemeTokens SpaceThemeTokens(Profile* profile, const std::string& space_id) {
   if (!profile) return ResolveThemeForDisplay(ThemeSettings(), true);
   profile = profile->GetOriginalProfile();
-  auto* themes = ThemeServiceFactory::GetForProfile(profile);
-  return ResolveThemeForDisplay(SpaceThemeSettings(profile, space_id), themes ? themes->BrowserUsesDarkColors() : true);
+  return ResolveThemeForDisplay(SpaceThemeSettings(profile, space_id), SystemUsesDarkColors());
 }
 
 ThemeTokens CurrentThemeTokens(Profile* profile) {
   if (!profile) return ResolveThemeForDisplay(ThemeSettings(), true);
   profile = profile->GetOriginalProfile();
-  auto* themes = ThemeServiceFactory::GetForProfile(profile);
-  return ResolveThemeForDisplay(EffectiveThemeSettings(profile), themes ? themes->BrowserUsesDarkColors() : true);
+  return ResolveThemeForDisplay(EffectiveThemeSettings(profile), SystemUsesDarkColors());
+}
+
+void NotifyTabSpacesMayHaveChanged(const base::FilePath& profile_path) {
+  ShownLookCallbacks().Notify(profile_path, std::string());
+}
+
+base::CallbackListSubscription SubscribeShownLookChanged(base::RepeatingCallback<void(const base::FilePath&, const std::string&)> callback) {
+  return ShownLookCallbacks().Add(std::move(callback));
 }
 
 namespace {

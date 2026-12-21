@@ -1,8 +1,10 @@
 /* Copyright 2026 Crescent Authors. MIT License. */
-/* chrome://crescent-start: the empty page. Only the Space's colours (sent by
-   the browser, crescent/start_page_policy.h) show; these are the defaults
-   until then. There is no logo, title, field, shortcut or notice to style. */
-:root{--top:#0b0c12; --bottom:#06070b}
-@media (prefers-color-scheme:light){:root{--top:#f4f3ef;--bottom:#e9e8e3}}
+/* chrome://crescent-start: the empty page. Only the Space's colours show: the
+   page variables of the theme (theme.css and theme_vars.js, sent by the browser,
+   crescent/theme_vars_handler.h). The colours after them are the defaults, used
+   if the variables do not come. There is no logo, title, field, shortcut or
+   notice to style. */
+:root{--top:var(--crescent-page-top,#0b0c12); --bottom:var(--crescent-page-bottom,#06070b)}
+@media (prefers-color-scheme:light){:root{--top:var(--crescent-page-top,#f4f3ef);--bottom:var(--crescent-page-bottom,#e9e8e3)}}
 html{min-height:100%;background:linear-gradient(180deg,var(--top),var(--bottom)) fixed}
 body{margin:0;min-height:100vh}

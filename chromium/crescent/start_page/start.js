@@ -4,36 +4,8 @@
 // command bar for this tab, as it does on any empty page.
 'use strict';
 (() => {
-  // --- chrome.send bridge (WebUIMessageHandler callbacks) ---
-  const pending = new Map();
-  let nextId = 0;
-  window.cr = window.cr || {};
-  window.cr.webUIResponse = (id, ok, value) => {
-    const callback = pending.get(id);
-    if (!callback) return;
-    pending.delete(id);
-    ok ? callback.resolve(value) : callback.reject(value);
-  };
-  const listeners = new Map();
-  window.cr.webUIListenerCallback = (event, ...args) => listeners.get(event)?.(...args);
-  function request(message, ...args) {
-    if (!window.chrome || !chrome.send) return Promise.reject(new Error('Not running as chrome://crescent-start'));
-    const id = `start-${nextId++}`;
-    return new Promise((resolve, reject) => {
-      pending.set(id, {resolve, reject});
-      chrome.send(message, [id, ...args]);
-    });
-  }
-
-  const root = document.documentElement;
-  function show(info) {
-    if (!info) return;
-    const colors = (info.look && info.look.colors) || {};
-    for (const name of ['top', 'bottom']) {
-      if (typeof colors[name] === 'string') root.style.setProperty(`--${name}`, colors[name]);
-    }
-    root.style.colorScheme = info.look && info.look.dark ? 'dark' : 'light';
-  }
+  // The colours and the light or dark of the page are the theme variables (theme_vars.js, crescent/theme_vars_handler.h): --crescent-page-top, --crescent-page-bottom
+  // and the colour scheme, all from the one message of the browser. This script sets none of them.
 
   // `pasted` text isn't completed inline, as the address bar never
   // completes a paste.
@@ -78,6 +50,4 @@
     openBar(cut, true);
   });
 
-  listeners.set('start-page-changed', show);
-  request('startPageReady').then(show, () => {});
 })();

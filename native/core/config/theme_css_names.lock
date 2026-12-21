@@ -1,0 +1,43 @@
+# Copyright 2026 Crescent Authors. MIT License.
+# Every theme variable Crescent has released, with what it holds: `--crescent-*` as theme_css.h writes it, and colour, size, keyword or string.
+# APPEND ONLY. Pages, SuperBoost CSS and mods write these names in their own files: never edit, reorder or delete a line. Add a new variable's line at the end.
+# crescent_config_theme_css (ctest) fails when a line here no longer matches the table, or a variable of the table is not listed.
+--crescent-frame colour
+--crescent-sidebar-top colour
+--crescent-sidebar-bottom colour
+--crescent-sidebar-middle colour
+--crescent-toolbar colour
+--crescent-omnibox colour
+--crescent-omnibox-hover colour
+--crescent-text colour
+--crescent-text-dim colour
+--crescent-icon colour
+--crescent-separator colour
+--crescent-page-bar colour
+--crescent-page-bar-text colour
+--crescent-page-bar-dim colour
+--crescent-page-bar-hover colour
+--crescent-page-bar-danger colour
+--crescent-page-bar-line colour
+--crescent-tab-selected colour
+--crescent-tab-selected-text colour
+--crescent-tab-hover colour
+--crescent-tab-text colour
+--crescent-accent colour
+--crescent-accent-ink colour
+--crescent-panel colour
+--crescent-panel-line colour
+--crescent-panel-text colour
+--crescent-panel-dim colour
+--crescent-panel-selected colour
+--crescent-panel-selected-text colour
+--crescent-panel-button colour
+--crescent-page-top colour
+--crescent-page-bottom colour
+--crescent-page-text colour
+--crescent-page-dim colour
+--crescent-panel-radius size
+--crescent-content-radius size
+--crescent-content-inset size
+--crescent-scheme keyword
+--crescent-theme string

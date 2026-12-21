@@ -2291,6 +2291,9 @@
     "theme_choices.h": {
       "provenance": "crescent"
     },
+    "theme_css_smoke.cc": {
+      "provenance": "crescent"
+    },
     "theme_files.cc": {
       "provenance": "crescent"
     },
@@ -2355,6 +2358,18 @@
       "provenance": "crescent"
     },
     "theme_test_support.h": {
+      "provenance": "crescent"
+    },
+    "theme_vars/theme_vars.js": {
+      "provenance": "crescent"
+    },
+    "theme_vars_handler.cc": {
+      "provenance": "crescent"
+    },
+    "theme_vars_handler.h": {
+      "provenance": "crescent"
+    },
+    "theme_vars_policy.h": {
       "provenance": "crescent"
     },
     "themes.cc": {

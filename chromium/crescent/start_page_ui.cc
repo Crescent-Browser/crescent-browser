@@ -40,6 +40,7 @@
 #include "crescent/prism_views.h"
 #include "crescent/start_page_policy.h"
 #include "crescent/start_page_resources.h"
+#include "crescent/theme_vars_handler.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
 #include "services/network/public/mojom/content_security_policy.mojom.h"
@@ -70,15 +71,22 @@ int MarkSize(std::string_view path) {
 }
 
 bool ShouldHandle(const std::string& path) {
-  return FindResource(path) || MarkSize(path);
+  return FindResource(path) || MarkSize(path) || IsThemeVarsCssPath(path);
 }
 
-void HandleRequest(base::WeakPtr<Profile> profile, const std::string& path,
-                   content::WebUIDataSource::GotDataCallback callback) {
+// What this data source serves at a path is the same for every Profile: it takes none (a request does not say who asks, and another trusted page can load any file
+// or picture here), so nothing of a person's choices, such as the Spectrum or Mono mark, is in one.
+void HandleRequest(const std::string& path, content::WebUIDataSource::GotDataCallback callback) {
+  // theme.css: the --crescent-* variables with fixed values, the same for every Profile and Space. A request for a file does not say who asks (chrome://version
+  // may link this host's stylesheet), so nothing of a person's look is served here; it comes through the page's own handler (crescent/theme_vars_handler.h).
+  if (IsThemeVarsCssPath(path)) {
+    std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(ThemeVarsFallbackCss()));
+    return;
+  }
   if (const int size = MarkSize(path)) {
-    const auto mode = ReadAppearanceMode(profile ? profile->GetPrefs() : nullptr);
+    // The Spectrum mark, whatever the Profile chose: an adaptive mark belongs to the browser's own chrome.
     auto png = gfx::PNGCodec::EncodeBGRASkBitmap(
-        BuildPrismMarkBitmap(mode, size, SK_ColorTRANSPARENT), false);
+        BuildPrismMarkBitmap(AppearanceMode::kSpectrum, size, SK_ColorTRANSPARENT), false);
     std::move(callback).Run(base::MakeRefCounted<base::RefCountedBytes>(
         png.value_or(std::vector<uint8_t>())));
     return;
@@ -96,18 +104,9 @@ base::DictValue LookDict(const StartPageLook& look) {
   return base::DictValue().Set("colors", std::move(colors)).Set("dark", look.dark);
 }
 
-// Only the tab's Space colours: the page has nothing else to say.
+// Only the tab's Space colours: the page has nothing else to say. Which look is the tab's: ThemeTokensForContents (crescent/theme_vars_handler.h).
 base::DictValue PageInfo(content::WebContents* contents) {
-  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
-  Profile* original = profile->GetOriginalProfile();
-  // The tab's own Space: a page in a Space that isn't shown keeps its look.
-  std::string space;
-  auto* tab = tabs::TabInterface::MaybeGetFromContents(contents);
-  auto* browser = tab ? tab->GetBrowserWindowInterface() : nullptr;
-  if (browser && !profile->IsOffTheRecord() && !profile->IsGuestSession() && CanUseSpaces(browser))
-    space = SpaceForTab(browser, tab);
-  const ThemeTokens tokens =
-      space.empty() ? CurrentThemeTokens(original) : SpaceThemeTokens(original, space);
+  const ThemeTokens tokens = ThemeTokensForContents(contents);
   return base::DictValue().Set("look", LookDict(StartPageLookFor(tokens, tokens.accent)));
 }
 
@@ -167,13 +166,14 @@ class StartPageUI : public content::WebUIController {
     auto* profile = Profile::FromWebUI(web_ui);
     auto* source = content::WebUIDataSource::CreateAndAdd(profile, kStartPageHost);
     source->SetRequestFilter(base::BindRepeating(&ShouldHandle),
-                             base::BindRepeating(&HandleRequest, profile->GetWeakPtr()));
+                             base::BindRepeating(&HandleRequest));
     // Everything is local; nothing is fetched from the network, and the page itself draws no pictures.
     source->OverrideContentSecurityPolicy(network::mojom::CSPDirectiveName::ImgSrc, "img-src 'self';");
     source->OverrideContentSecurityPolicy(network::mojom::CSPDirectiveName::FontSrc, "font-src 'none';");
     source->OverrideContentSecurityPolicy(network::mojom::CSPDirectiveName::ConnectSrc,
                                           "connect-src 'none';");
     web_ui->AddMessageHandler(std::make_unique<StartPageHandler>(web_ui->GetWebContents()));
+    AddThemeVariablesHandler(web_ui);
   }
   WEB_UI_CONTROLLER_TYPE_DECL();
 };

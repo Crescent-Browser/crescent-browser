@@ -86,6 +86,13 @@ add_test(NAME crescent_config_theme_template COMMAND crescent_config_theme_templ
 # A scan that goes over a template more than once per brace would take minutes on its largest cases.
 set_tests_properties(crescent_config_theme_template PROPERTIES TIMEOUT 60)
 
+# Theme variables (v0.2 step 6): the fixed names and the lock that keeps them, every variable's text, the middle stop, see-through colours, the block, light and
+# dark, hostile text, and the manual page that lists every name. The arguments are the names lock and the manual's theme page.
+add_executable(crescent_config_theme_css_test ${CMAKE_CURRENT_SOURCE_DIR}/test/theme_css_test.cc)
+target_link_libraries(crescent_config_theme_css_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_theme_css_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_theme_css COMMAND crescent_config_theme_css_test ${CMAKE_CURRENT_SOURCE_DIR}/theme_css_names.lock ${PROJECT_SOURCE_DIR}/docs/manual/themes.md)
+
 # The command registry (issue #282): ids, groups and chords follow the rules. The arguments are the shipped keybindings.reference.toml, which has to be the one it
 # writes (tools/keybindings_reference.py), the list of released ids, and the two browser sources whose commands all need an id.
 add_executable(crescent_config_command_registry_test ${CMAKE_CURRENT_SOURCE_DIR}/test/command_registry_test.cc)
