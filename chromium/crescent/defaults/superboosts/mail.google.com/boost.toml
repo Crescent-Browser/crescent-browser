@@ -1,0 +1,45 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# An example of a SuperBoost's boost.toml. This version of Crescent does not read SuperBoost folders yet: a later version will.
+#
+# Nothing in this folder is applied to any page. A boost of your own is a folder in your config folder, superboosts/<name>/, with any of:
+#   boost.toml  this file (optional)
+#   style.css   your CSS
+#   zap.css     the elements you have zapped
+#   script.js   a script that runs in the page
+# The folder's name is the boost's id: 1 to 64 of a-z, 0-9, "." and "-", starting with a letter or a digit. With no boost.toml, or one without `sites`, the name
+# is also the site, so the smallest boost is a folder named after a site with a style.css in it.
+#
+# A value that is wrong is ignored, with a warning. A mistake never widens a boost: with a key that is not one of those below, or an error in where it runs, it applies
+# to no page until that is put right. Keys of the boost go above the first [table].
+
+v = 1
+name = "Compact Gmail"
+# Off keeps the boost in the folder and applies none of it.
+enabled = true
+
+# Hosts, with no https://, port or path. "*.google.com" covers google.com and its subdomains. Only https pages, unless http = true.
+# Left out: the folder's name. Written but empty: no page.
+sites = ["mail.google.com"]
+# Optional: only these paths. "*" stands for anything. The first "?" ends the path part: "/search?q=*" is the path /search with a query that begins q=. A glob has only letters, digits and - . _ ~ / * ? = & : write * for any other character. Left out: every page of the sites. Written but empty: no page.
+paths = ["/mail/*"]
+# Optional: never these.
+exclude = ["/mail/u/*/popout*"]
+# "top" (left out) or "all".
+frames = "top"
+
+# When script.js runs: "start", "end" or "idle" (left out). CSS is always there from the start.
+run_at = "idle"
+# Where script.js runs: "isolated" (left out), a world of its own, or "main", the page's own.
+world = "isolated"
+# What script.js may ask Crescent for: folders.read, pins.read, pins.write, spaces.read, spaces.switch, tabs.open, tabs.read.
+permissions = ["tabs.open"]
+
+# A command of the boost, listed in the command bar on its pages. `key` is a default that keybindings.toml can change.
+[command.snooze-monday]
+title = "Snooze to Monday"
+key = "Mod+Shift+M"
+
+# Constants: var(--boost-density) in CSS, crescent.vars.density in script.js.
+[vars]
+density = "compact"

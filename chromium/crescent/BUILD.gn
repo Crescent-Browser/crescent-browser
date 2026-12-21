@@ -1177,6 +1177,8 @@ source_set("content_blocking_mirror") {
 portable_cpp("config_core") {
   kind = "source_set"
   sources = [
+    "native/core/config/boost_files.cc",
+    "native/core/config/boost_files.h",
     "native/core/config/case_fold.cc",
     "native/core/config/case_fold.h",
     "native/core/config/command_registry.cc",
@@ -1472,7 +1474,7 @@ if (!is_win) {
   }
 }
 # The shipped defaults, inside the app as Contents/Resources/defaults (read-only; an update replaces them with the app).
-# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, live-folders.toml, rules.toml, downloads.toml, keybindings.reference.toml, migrations, themes):
+# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, live-folders.toml, rules.toml, downloads.toml, keybindings.reference.toml, migrations, superboosts, themes):
 # without it there are no example files and every theme is drawn as one that could not be read.
 # The built-in theme folders (issue #281). List every folder of defaults/themes here.
 crescent_shipped_themes = [ "afterglow", "eclipse", "lumen", "meridian", "prism" ]
@@ -1482,6 +1484,7 @@ if (is_mac) {
     outputs = [ "{{bundle_resources_dir}}/defaults/{{source_file_part}}" ]
     public_deps = [
       ":crescent_cli_bundle",
+      ":crescent_default_boost_example",
       ":crescent_default_hooks",
       ":crescent_default_migrations",
       ":crescent_default_scripts",
@@ -1497,6 +1500,11 @@ if (is_mac) {
       sources = [ "defaults/themes/$theme/crescent.toml" ]
       outputs = [ "{{bundle_resources_dir}}/defaults/themes/$theme/{{source_file_part}}" ]
     }
+  }
+  # An example boost.toml (native/core/config/boost_files.h). Nothing applies it.
+  bundle_data("crescent_default_boost_example") {
+    sources = [ "defaults/superboosts/mail.google.com/boost.toml" ]
+    outputs = [ "{{bundle_resources_dir}}/defaults/superboosts/mail.google.com/{{source_file_part}}" ]
   }
   # Only a note on how hooks work: Crescent ships none.
   bundle_data("crescent_default_hooks") {
