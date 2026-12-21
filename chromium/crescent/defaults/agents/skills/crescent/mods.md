@@ -1,0 +1,74 @@
+<!-- Copyright 2026 Crescent Authors. MIT License. -->
+# mods/
+
+A mod is a folder in `mods/` of the config folder: a Chrome extension's `manifest.json` with a `crescent` key, plus the pages and scripts it names. **A mod is code that runs in the browser. Never turn one on, and never tell the person it is on: only a click in Crescent's own window does, where what the mod asks for is shown first.** **Mods are checked and listed now; the browser does not load them yet.** Say so before you write one.
+
+Three commands work on the folder. None of them writes outside `mods/`, and none turns anything on.
+
+```sh
+crescent mods new alex.pomodoro            # a small working mod, switched off
+crescent mods validate mods/alex.pomodoro  # the browser's own check, with the key of each problem
+crescent mods list                         # every mod in mods/, and whether it can be loaded
+```
+
+Start from `crescent mods new <id>`. The id is `<user>.<name>`, each of 1 to 32 of `a-z`, `0-9` and `-`, and it is also the folder's name. Ids that start with `crescent.` are for the mods Crescent ships; do not use one. `--kind` is `panel` (the default), `sidebar_widget`, `start_page` or `page`. Edit the files it made, then run `crescent mods validate` on the folder after every edit. Exit 0 means no error; a warning means one thing is ignored or odd, so read it.
+
+## manifest.json
+
+This is the file `mods new` makes for a panel, with a permission added.
+
+```json manifest.json
+{
+  "manifest_version": 3,
+  "name": "Pomodoro",
+  "version": "0.1.0",
+  "description": "A timer in the side panel.",
+  "permissions": ["crescent", "sidePanel"],
+  "side_panel": { "default_path": "panel.html" },
+  "crescent": {
+    "v": 1,
+    "id": "alex.pomodoro",
+    "kinds": ["panel"],
+    "entries": {
+      "panel": { "title": "Pomodoro" }
+    },
+    "permissions": ["spaces.read"]
+  }
+}
+```
+
+* The file is strict JSON: no comments, no trailing commas, no repeated key. **Only these keys are allowed at the top, and every other is an error that names it:** `manifest_version` (3), `name`, `version`, `description`, `version_name`, `short_name`, `homepage_url`, `minimum_chrome_version`, `icons`, `permissions`, `optional_permissions`, `host_permissions`, `optional_host_permissions`, `content_scripts`, `content_security_policy` (only `extension_pages`), `background` (`service_worker`, and `type` that is `classic` or `module`), `side_panel`, `action`, `options_ui`, `options_page`, `incognito` (only `"not_allowed"`) and `crescent`. Refused on purpose: `chrome_url_overrides`, `externally_connectable`, `update_url`, `key`, `oauth2`, `sandbox`, `devtools_page`, `chrome_settings_overrides`, `web_accessible_resources`, `commands`, `omnibox`, `declarative_net_request`, `storage` and `file_browser_handlers`, and the permissions `nativeMessaging` and `debugger`. In a content script, `match_about_blank` and `match_origin_as_fallback` are refused too (any value): a mod's scripts run only in frames that have the address of a page that matches. Do not add a key to get around this: say it cannot be done.
+* `permissions` and `optional_permissions` may hold only these names, and every other is an error that names it, "not available to mods yet": `crescent`, `sidePanel`, `storage`, `alarms`, `idle`, `notifications`, `clipboardWrite` and `tabs`. Only `tabs` may be in `optional_permissions`. `contextMenus`, `activeTab`, `webRequest`, `scripting`, `declarativeNetRequest`, `declarativeNetRequestWithHostAccess`, `unlimitedStorage` and `windows` (Chromium treats it as `tabs`) are refused: say it cannot be done, and do not look for another name that does the same. What the person is told: `tabs` "See the addresses, titles and icons of your open tabs, also while they load", `notifications` "Show notifications", `clipboardWrite` "Put text on your clipboard", `idle` "Know when you are away", `alarms` "Run on a timer", `storage` "Keep its own data", `sidePanel` "Show a panel beside your page".
+* A site is named without a port: `https://example.test/*` is fine, and `https://example.test:8443/*` and `https://example.test:*/*` are errors, in `host_permissions`, `optional_host_permissions` and a content script's `matches`.
+* A file with more than one name (a hard link) is an error, and `manifest.json` with one is not read at all.
+* `crescent.v` is 1. A mod with a higher number needs a newer Crescent, and nothing else of it is read. `crescent.id` is the mod's id and must be the folder's name.
+* `kinds` lists what the mod fills, and `entries` has one entry for each. `panel` needs `side_panel.default_path` and the `sidePanel` permission. `sidebar_widget` is a list of lines (`id`, `title`, and `on_click`: `"event"`, `"panel"` or `{ "open": "https://..." }`). `start_page` is `{ "path", "title" }`. `page` is a list of `{ "id", "path", "title" }`.
+* A mod's own code may always use `chrome.crescent.theme.get()` and `theme.onChanged` (a page also gets the theme as `--crescent-*` CSS variables from `crescent-theme.js`). Every other part of `chrome.crescent` needs its permission listed in `crescent.permissions`, or in `crescent.optional_permissions` to be asked for when first used.
+
+| Permission | What the person is told |
+| --- | --- |
+| `spaces.read` | See the names of your Spaces |
+| `tabs.read` | See which tabs are in which Space |
+| `pins.read` | See your pins and Favorites, with their addresses |
+| `folders.read` | See the names of your folders |
+| `tabs.open` | Open pages |
+| `pins.write` | Pin tabs |
+| `spaces.switch` | Switch between your Spaces |
+| `widgets` | Show a line in your sidebar |
+| `pages` | Fill sections of your pages |
+| `history.visited` | See which pages on the sites you name you have visited (optional only, with `history_hosts`) |
+| `history.search` | The same, with their titles (optional only, with `history_hosts`) |
+
+Ask for the fewest. A history permission is only ever optional, names its sites in `crescent.history_hosts` (no `*`, at most 20), and cannot be combined with site access (`host_permissions`, content scripts, `activeTab`), `tabs.open`, `pins.write` or the network permissions: the mod is then kept from sending what it reads anywhere.
+
+## What `validate` says
+
+Each line has a code and the key it is about: `MANIFEST` (the file or a key is wrong), `ID`, `ENTRY` (an entry or a file it names), `PERMISSION`, `REFUSED_KEY`, `FILES` (a link, a program, too many or too large files, a bad file name) and `HISTORY`. Fix the first error and run it again; later ones may go away. Files and folders whose names start with a dot are not part of a mod. A link anywhere in the folder is an error: copy the file instead. A compiled program is an error too.
+
+`--json` gives the same as data (`state`, `problems` with `code`, `key` and `message`, `asks`, `hash`). The hash is what Crescent shows the person and compares on an update, so it changes whenever any file changes.
+
+## What not to do
+
+* Do not copy a mod from somewhere else into `mods/` for the person without showing them its `crescent mods validate` output and its permissions.
+* Do not add permissions "just in case", host access, or content scripts when a panel will do.
+* Do not claim a mod is on, loaded or working: this tool cannot know, and the browser does not load mods yet.

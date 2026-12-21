@@ -10,3 +10,13 @@ if(NOT TARGET crescent_fs_core)
   target_compile_features(crescent_fs_core PUBLIC cxx_std_20)
   target_compile_options(crescent_fs_core PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 endif()
+# The same source with the fault hook (fs::ScopedFaults) compiled in, for the test executables that make calls fail on purpose. It is an object library that those
+# executables name among their own objects, so that it, and not crescent_fs_core's copy (which has no hook), is what they link; no library, and not the `crescent`
+# tool, ever has the hook. FaultsAvailable() tells a test which it got.
+if(NOT TARGET crescent_fs_faults)
+  add_library(crescent_fs_faults OBJECT ${CMAKE_CURRENT_LIST_DIR}/fs.cc)
+  target_include_directories(crescent_fs_faults PUBLIC ${CRESCENT_FS_ROOT})
+  target_compile_features(crescent_fs_faults PUBLIC cxx_std_20)
+  target_compile_definitions(crescent_fs_faults PRIVATE CRESCENT_FS_FAULTS=1)
+  target_compile_options(crescent_fs_faults PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+endif()

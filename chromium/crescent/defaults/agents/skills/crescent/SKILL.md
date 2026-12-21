@@ -35,6 +35,7 @@ Decide what kind of change it is, then read the guide for that file.
 | A sidebar folder that one of the person's programs fills with pages | `live-folders.toml` | [live-folders.md](live-folders.md) |
 | Rules for where downloads go and what they are called (the browser does not apply them yet) | `downloads.toml` | [downloads.md](downloads.md) |
 | New colours or a new look | `themes/<name>/` | [themes.md](themes.md), and the `crescent-make-theme` skill |
+| A mod: a side panel, a sidebar line, a start page or a page of the person's own (checked and listed now, **not loaded by the browser yet**) | `mods/<id>/` | [mods.md](mods.md) |
 | A program to run when something happens (a download finishes, the Space changes) | `hooks/` | [hooks.md](hooks.md) |
 | A folder or a program that exists only on this computer | `local/paths.toml` | [This computer](#this-computer) |
 | A program that a command, a provider or a Live Folder runs (widgets do not run one yet) | `scripts/` | [programs.md](programs.md), [commands.md](commands.md), [live-folders.md](live-folders.md) |

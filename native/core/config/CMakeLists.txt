@@ -235,3 +235,11 @@ target_link_libraries(crescent_config_pages_schedule_test PRIVATE crescent_confi
 target_compile_options(crescent_config_pages_schedule_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_pages_schedule COMMAND crescent_config_pages_schedule_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/pages/pages.example.toml)
 set_tests_properties(crescent_config_pages_schedule PROPERTIES TIMEOUT 300)
+
+# Mods (v0.2 step 7, PR 12): the manifest of a mod and its crescent key, every refusal, the permission table and what it feeds, the conversion into a code item,
+# the files of a new mod and input made to hurt.
+add_executable(crescent_config_mod_manifest_test ${CMAKE_CURRENT_SOURCE_DIR}/test/mod_manifest_test.cc)
+target_link_libraries(crescent_config_mod_manifest_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_mod_manifest_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_mod_manifest COMMAND crescent_config_mod_manifest_test)
+set_tests_properties(crescent_config_mod_manifest PROPERTIES TIMEOUT 120)

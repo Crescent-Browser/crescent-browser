@@ -573,6 +573,9 @@
     "defaults/agents/skills/crescent/menus.md": {
       "provenance": "crescent"
     },
+    "defaults/agents/skills/crescent/mods.md": {
+      "provenance": "crescent"
+    },
     "defaults/agents/skills/crescent/programs.md": {
       "provenance": "crescent"
     },

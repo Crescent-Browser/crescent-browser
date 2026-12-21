@@ -39,6 +39,7 @@
 #include "native/core/fs/fs.h"
 #include "native/core/config/commands_map.h"
 #include "native/core/config/pages_map.h"
+#include "native/core/config/mod_manifest.h"
 #include "native/core/config/downloads_map.h"
 #include "native/core/config/hooks.h"
 #include "native/core/config/jsonc.h"
@@ -1289,6 +1290,13 @@ void CheckExample(const Block& block, const std::string& where) {
   for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "keybindings.toml", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml", "layout.toml", "crescent.toml", "colors.toml", "local/paths.toml"}) {
     if (Has(first, name)) file = name;
   }
+  if (Has(first, "manifest.json")) {
+    // A mod's manifest in a guide: read by the code that reads a mod's, for the id the example uses. Not an error, not a warning.
+    const config::ModParse mod = config::ParseModManifest(block.text.substr(first.size() + 1), "alex.pomodoro");
+    Check(mod.ok && !mod.needs_newer, label + ": the manifest example is a mod");
+    for (const config::ModProblem& problem : mod.problems) Check(false, label + ": the code finds a problem in the manifest example: " + problem.message);
+    return;
+  }
   if (file.empty()) return;  // a shell example, or a fragment
   std::string body = block.text.substr(first.size() + 1);
   const bool jsonc = file == "commands.jsonc";
@@ -1332,6 +1340,494 @@ void CheckExample(const Block& block, const std::string& where) {
   for (const std::string& warning : warnings) Check(false, label + ": the code warns about the example: " + warning);
 }
 
+
+// ---- Mods: validate, list and new ----
+
+std::string FileText(const fs::path& path) { return Read(path); }
+
+void WriteManifest(const fs::path& folder, const std::string& text) { Write(folder / "manifest.json", text); }
+
+const config::Value* ProblemWith(const config::Value& document, const std::string& code, const std::string& key) {
+  const config::Value* problems = document.Get({"problems"});
+  if (!problems) return nullptr;
+  for (size_t i = 0; i < problems->size(); ++i) {
+    if (problems->item(i).GetString({"code"}) == code && problems->item(i).GetString({"key"}) == key) return &problems->item(i);
+  }
+  return nullptr;
+}
+
+void ModsFiles(const Sandbox& box) {
+  g_section = "mods";
+  const fs::path config_folder = box.root / "mods-config";
+  std::error_code ec;
+  fs::remove_all(config_folder, ec);
+  fs::create_directories(config_folder, ec);
+  const std::string dir = config_folder.string();
+  const fs::path mods = config_folder / "mods";
+
+  // new: each kind makes a mod that passes validate with nothing to say, and lists as ready.
+  for (const char* kind : {"panel", "sidebar_widget", "start_page", "page"}) {
+    const std::string id = std::string("alex.") + (std::string(kind) == "sidebar_widget" ? "widget" : std::string(kind) == "start_page" ? "start" : kind);
+    Result made = RunCli(box, {"mods", "new", id, "--kind", kind, "--dir", dir});
+    CheckCode(made.code, 0, std::string("mods new ") + kind);
+    CheckHas(made.out, "Made ", "it says what it made");
+    CheckHas(made.out, "switched off", "and that the mod is off");
+    Check(fs::is_regular_file(mods / id / "manifest.json"), std::string(kind) + " has a manifest");
+    Result checked = RunCli(box, {"mods", "validate", (mods / id).string(), "--json"});
+    CheckCode(checked.code, 0, std::string("validate of a new ") + kind);
+    const config::Value document = Json(checked.out, "validate");
+    Check(document.GetBool({"ok"}) == true && document.GetString({"state"}) == "ok", std::string("the new ") + kind + " is ok");
+    Check(document.GetInteger({"errorCount"}) == 0 && document.GetInteger({"warningCount"}) == 0, std::string("and has nothing to say: ") + checked.out);
+    Check(document.GetString({"id"}) == id, "its id");
+    Check(document.GetString({"hash"}).value_or("").size() == 64, "it has a content hash");
+    Check(document.Get({"kinds"}) && document.Get({"kinds"})->size() == 1 && document.Get({"kinds"})->item(0).string_value() == kind, "its kind");
+    Result text = RunCli(box, {"mods", "validate", (mods / id).string()});
+    CheckCode(text.code, 0, "validate as text");
+    CheckHas(text.out, "Result: ok", "the text ends in ok");
+  }
+  Result listed = RunCli(box, {"mods", "list", "--dir", dir});
+  CheckCode(listed.code, 0, "list");
+  CheckHas(listed.out, "alex.panel", "the panel is listed");
+  CheckHas(listed.out, "4 mods, 4 ready", "four mods, all ready");
+  CheckHas(listed.out, "not in this folder", "it says it cannot tell which are on");
+  const config::Value list_json = Json(RunCli(box, {"mods", "list", "--json", "--dir", dir}).out, "list");
+  Check(list_json.Get({"mods"}) && list_json.Get({"mods"})->size() == 4, "four mods in JSON");
+  Check(list_json.Get({"mods"})->item(0).GetString({"state"}) == "ok" && list_json.Get({"mods"})->item(0).GetString({"origin"}) == "config folder", "state and origin");
+  Check(list_json.Get({"mods"})->item(0).Get({"on"}) == nullptr, "no field says a mod is on");
+
+  // new: the default kind is a panel, and the JSON of a made mod.
+  Result json_made = RunCli(box, {"mods", "new", "alex.second", "--json", "--dir", dir});
+  CheckCode(json_made.code, 0, "new --json");
+  const config::Value made_doc = Json(json_made.out, "new");
+  Check(made_doc.GetString({"kind"}) == "panel" && made_doc.GetBool({"ok"}) == true && made_doc.Get({"files"})->size() == 3, "a panel, three files");
+
+  // new: refusals write nothing.
+  const std::map<std::string, std::string> before = Snapshot(config_folder);
+  CheckCode(RunCli(box, {"mods", "new", "alex.panel", "--dir", dir}).code, 1, "a folder that is there");
+  CheckHas(RunCli(box, {"mods", "new", "alex.panel", "--dir", dir}).err, "already there", "and says so");
+  for (const char* bad : {"Alex.Pomodoro", "alex", "alex.", ".alex.x", "alex.x/../y", "alex.a b", "alex.-x-.y", "crescent.pomodoro", "a.b.c", ""}) {
+    Result refused = RunCli(box, {"mods", "new", bad, "--dir", dir});
+    CheckCode(refused.code, 1, std::string("a refused id: \"") + bad + "\"");
+    CheckHas(refused.err, "No mod was made", std::string("the refusal says nothing was made: \"") + bad + "\"");
+  }
+  CheckCode(RunCli(box, {"mods", "new", "alex.zzz", "--kind", "nope", "--dir", dir}).code, 2, "a kind that is not one");
+  CheckCode(RunCli(box, {"mods", "new", "--dir", dir}).code, 2, "no id");
+  CheckCode(RunCli(box, {"mods", "new", "alex.a", "alex.b", "--dir", dir}).code, 2, "two ids");
+  Check(before == Snapshot(config_folder), "nothing was written by any refusal");
+  Result bad_json = RunCli(box, {"mods", "new", "crescent.x", "--json", "--dir", dir});
+  CheckCode(bad_json.code, 1, "a reserved id as JSON");
+  const config::Value bad_doc = Json(bad_json.out, "refused");
+  Check(bad_doc.GetBool({"ok"}) == false && bad_doc.GetInteger({"exitCode"}) == 1 && Has(bad_doc.GetString({"error"}).value_or(""), "crescent."), "the refusal as JSON");
+
+  // new: something of any kind at the folder's name stops it, and is left as it was.
+  Write(mods / "alex.file", "mine");
+  fs::create_directory_symlink(box.root / "elsewhere", mods / "alex.link");
+  fs::create_directories(mods / "alex.empty", ec);
+  for (const char* name : {"alex.file", "alex.link", "alex.empty"}) CheckCode(RunCli(box, {"mods", "new", name, "--dir", dir}).code, 1, std::string("something is at ") + name);
+  Check(FileText(mods / "alex.file") == "mine" && fs::is_symlink(mods / "alex.link") && fs::is_empty(mods / "alex.empty"), "and is as it was");
+  fs::remove(mods / "alex.file");
+  fs::remove(mods / "alex.link");
+  fs::remove(mods / "alex.empty");
+
+  // new: the config folder has to be there. A missing one is not made.
+  const std::string missing = (box.root / "no-such-config").string();
+  CheckCode(RunCli(box, {"mods", "new", "alex.x", "--dir", missing}).code, 3, "new: no config folder");
+  CheckCode(RunCli(box, {"mods", "list", "--dir", missing}).code, 3, "list: no config folder");
+  Check(!fs::exists(missing), "and it was not made");
+  const config::Value no_folder = Json(RunCli(box, {"mods", "list", "--json", "--dir", missing}).out, "no folder");
+  Check(no_folder.GetBool({"ok"}) == false && no_folder.GetInteger({"exitCode"}) == 3, "list --json says so");
+  Write(box.root / "a-file", "x");
+  CheckCode(RunCli(box, {"mods", "new", "alex.x", "--dir", (box.root / "a-file").string()}).code, 3, "a config folder that is a file");
+  // The folder is found as config check finds it: from HOME when nothing else says.
+  const fs::path empty_home = box.root / "mods-empty-home";
+  fs::create_directories(empty_home, ec);
+  Result from_home = RunWith(box, {"mods", "list"}, {{"HOME", empty_home.string()}}, box.defaults.string());
+  CheckCode(from_home.code, 3, "a HOME without a config folder");
+  Result from_env = RunWith(box, {"mods", "list"}, {{"HOME", box.home.string()}, {"CRESCENT_CONFIG_DIR", dir}}, box.defaults.string());
+  CheckCode(from_env.code, 0, "CRESCENT_CONFIG_DIR is used");
+  // mods/ made as a link is not followed.
+  const fs::path linked = box.root / "mods-linked";
+  fs::create_directories(linked, ec);
+  fs::create_directory_symlink(box.root / "elsewhere", linked / "mods");
+  CheckCode(RunCli(box, {"mods", "new", "alex.x", "--dir", linked.string()}).code, 1, "mods/ is a link");
+  Check(!fs::exists(box.root / "elsewhere" / "alex.x"), "nothing was made behind the link");
+  // A config folder without mods/ gets one.
+  const fs::path bare = box.root / "mods-bare";
+  fs::create_directories(bare, ec);
+  CheckHas(RunCli(box, {"mods", "list", "--dir", bare.string()}).out, "none", "no mods/ is no mods");
+  CheckCode(RunCli(box, {"mods", "new", "alex.x", "--dir", bare.string()}).code, 0, "mods/ is made");
+  Check(fs::is_regular_file(bare / "mods" / "alex.x" / "manifest.json"), "with the mod in it");
+
+  // validate: what the browser would say, with the key, and nothing written.
+  const fs::path bad = mods / "alex.broken";
+  WriteManifest(bad, R"({"manifest_version": 3, "name": "B", "version": "1", "permissions": ["nativeMessaging"], "crescent": {"v": 1, "id": "alex.other", "kinds": ["panel"], "entries": {}}})");
+  Write(bad / ".hidden", "x");
+  for (const char* name : {"config", "HEAD", "index"}) Write(bad / ".git" / name, "x");
+  fs::create_symlink("/etc/hosts", bad / "link");
+  const std::map<std::string, std::string> snap = Snapshot(bad);
+  Result broken = RunCli(box, {"mods", "validate", bad.string(), "--json"});
+  CheckCode(broken.code, 1, "a broken mod");
+  const config::Value broken_doc = Json(broken.out, "broken");
+  Check(broken_doc.GetBool({"ok"}) == false && broken_doc.GetString({"state"}) == "problem", "not ok");
+  Check(ProblemWith(broken_doc, "ID", "crescent.id") != nullptr, "the id is not the folder's: " + broken.out);
+  Check(ProblemWith(broken_doc, "FILES", "link") != nullptr, "a link is an error");
+  Check(broken_doc.GetInteger({"hiddenEntries"}) == 2, "two hidden entries: a hidden folder is one, and is not looked into");
+  Check(broken_doc.GetInteger({"errorCount"}) >= 3, "several errors at once");
+  Check(snap == Snapshot(bad), "validate wrote nothing");
+  Result broken_text = RunCli(box, {"mods", "validate", bad.string()});
+  CheckHas(broken_text.out, "ERROR   ID crescent.id", "the text names the key");
+  CheckHas(broken_text.out, "Result: ", "and ends in a result");
+  CheckNo(broken_text.out, "Content hash", "no hash for a mod that is not valid");
+  Result listed_bad = RunCli(box, {"mods", "list", "--dir", dir});
+  CheckCode(listed_bad.code, 0, "list with a broken mod still lists");
+  CheckHas(listed_bad.out, "alex.broken", "the broken mod is listed");
+  CheckHas(listed_bad.out, "can't be loaded", "as one that cannot be loaded");
+  Check(listed_bad.out.find("4 mods, 4 ready") == std::string::npos, "and is not counted ready");
+  const config::Value list_bad = Json(RunCli(box, {"mods", "list", "--json", "--dir", dir}).out, "list bad");
+  size_t problems = 0;
+  for (size_t i = 0; i < list_bad.Get({"mods"})->size(); ++i) problems += list_bad.Get({"mods"})->item(i).GetString({"state"}) == "problem" ? 1 : 0;
+  Check(problems == 1, "one mod is a problem");
+  fs::remove_all(bad);
+
+  // validate: a newer format, a missing folder, a file, a link, no argument.
+  const fs::path newer = mods / "alex.newer";
+  WriteManifest(newer, R"({"manifest_version": 3, "name": "N", "version": "1", "crescent": {"v": 2, "something": "new"}})");
+  Result newer_run = RunCli(box, {"mods", "validate", newer.string(), "--json"});
+  CheckCode(newer_run.code, 1, "a newer mod");
+  const config::Value newer_doc = Json(newer_run.out, "newer");
+  Check(newer_doc.GetString({"state"}) == "needs_newer" && newer_doc.GetBool({"ok"}) == false, "needs a newer Crescent");
+  CheckHas(RunCli(box, {"mods", "list", "--dir", dir}).out, "needs a newer Crescent", "list says so");
+  fs::remove_all(newer);
+  CheckCode(RunCli(box, {"mods", "validate", (mods / "alex.nothing").string()}).code, 1, "no such folder");
+  CheckCode(RunCli(box, {"mods", "validate", (mods / "alex.nothing").string(), "--json"}).code, 1, "no such folder as JSON");
+  Write(mods / "alex.afile", "x");
+  CheckHas(RunCli(box, {"mods", "validate", (mods / "alex.afile").string()}).out, "is not a folder", "a file is not a mod");
+  fs::create_directory_symlink(mods / "alex.panel", mods / "alex.linked");
+  Result linked_run = RunCli(box, {"mods", "validate", (mods / "alex.linked").string()});
+  CheckCode(linked_run.code, 1, "a link to a mod");
+  CheckHas(linked_run.out, "is a link", "is not followed");
+  CheckCode(RunCli(box, {"mods", "validate"}).code, 2, "no folder given");
+  const config::Value usage = Json(RunCli(box, {"mods", "validate", "--json"}).out, "usage");
+  Check(usage.GetBool({"ok"}) == false && usage.GetInteger({"exitCode"}) == 2, "a usage mistake as JSON");
+  // A trailing slash and a folder renamed to another id.
+  CheckCode(RunCli(box, {"mods", "validate", (mods / "alex.panel").string() + "/"}).code, 0, "a trailing slash");
+  fs::copy(mods / "alex.panel", box.root / "alex.copy", fs::copy_options::recursive, ec);
+  Result renamed = RunCli(box, {"mods", "validate", (box.root / "alex.copy").string(), "--json"});
+  CheckCode(renamed.code, 1, "a folder that is not named for its id");
+  Check(ProblemWith(Json(renamed.out, "renamed"), "ID", "crescent.id") != nullptr, "the id is named");
+  fs::remove_all(box.root / "alex.copy");
+
+  // list: names that are not mods' ids are skipped with a reason, hidden ones in silence, and files are not mods.
+  fs::create_directories(mods / "Not_A_Mod", ec);
+  fs::create_directories(mods / "crescent.shipped", ec);
+  fs::create_directories(mods / ".hidden", ec);
+  fs::remove(mods / "alex.linked");
+  Result skipping = RunCli(box, {"mods", "list", "--dir", dir});
+  CheckCode(skipping.code, 0, "list with skipped names");
+  CheckHas(skipping.out, "Skipped Not_A_Mod", "a name that is not an id");
+  CheckHas(skipping.out, "Skipped crescent.shipped", "a reserved id");
+  CheckNo(skipping.out, ".hidden", "a hidden folder is not mentioned");
+  const config::Value skipped_doc = Json(RunCli(box, {"mods", "list", "--json", "--dir", dir}).out, "skipped");
+  Check(skipped_doc.Get({"skipped"}) && skipped_doc.Get({"skipped"})->size() >= 2, "skipped names in JSON");
+  fs::remove_all(mods / "Not_A_Mod");
+  fs::remove_all(mods / "crescent.shipped");
+  fs::remove_all(mods / ".hidden");
+  fs::remove(mods / "alex.afile");
+
+  // list: a link and a file named like ids are listed as what they cannot be, and mods/ as a file is a problem.
+  fs::create_directory_symlink(box.root / "elsewhere", mods / "alex.away");
+  Write(mods / "alex.plain", "x");
+  Result odd = RunCli(box, {"mods", "list", "--dir", dir});
+  CheckCode(odd.code, 0, "list with a link and a file");
+  CheckHas(odd.out, "it is a link", "a link is not loaded");
+  CheckHas(odd.out, "it is not a folder", "a file is not a mod");
+  fs::remove(mods / "alex.away");
+  fs::remove(mods / "alex.plain");
+  const fs::path file_mods = box.root / "mods-file";
+  Write(file_mods / "mods", "x");
+  Result mods_file = RunCli(box, {"mods", "list", "--dir", file_mods.string()});
+  CheckCode(mods_file.code, 1, "mods/ is a file");
+  CheckHas(mods_file.out, "is not a folder", "and says so");
+
+  // validate and list never turn anything on or say a mod is on.
+  CheckNo(RunCli(box, {"mods", "validate", (mods / "alex.panel").string(), "--json"}).out, "\"enabled\"", "validate has no field for on");
+
+  // validate: limits of the folder. More than 2000 files are refused once, and the walk stops.
+  const fs::path many = box.root / "alex.many";
+  fs::create_directories(many, ec);
+  WriteManifest(many, FileText(mods / "alex.panel" / "manifest.json"));  // its id is not "alex.many": that is one more error, and not the one looked for
+  Write(many / "panel.html", "<p>x</p>");
+  for (int i = 0; i < 2010; ++i) Write(many / "files" / ("f" + std::to_string(i) + ".txt"), "x");
+  Result flooded = RunCli(box, {"mods", "validate", many.string(), "--json"});
+  CheckCode(flooded.code, 1, "more than 2000 files");
+  CheckHas(flooded.out, "\"code\": \"FILES\"", "a FILES problem");
+  CheckHas(flooded.out, "the mod has 2001 files; the limit is 2000", "that names the limit, and the walk stopped at the first file over it");
+  fs::remove_all(many);
+  // A hard link and a compiled program are refused, as the browser refuses them.
+  const fs::path wrong = box.root / "alex.wrong";
+  fs::create_directories(wrong, ec);
+  WriteManifest(wrong, FileText(mods / "alex.panel" / "manifest.json"));
+  Write(wrong / "panel.html", "<p>x</p>");
+  Write(wrong / "tool", std::string("\x7f" "ELF") + std::string(100, 'x'));
+  Write(wrong / "a.txt", "x");
+  fs::create_hard_link(wrong / "a.txt", wrong / "b.txt", ec);
+  Result bad_files = RunCli(box, {"mods", "validate", wrong.string()});
+  CheckCode(bad_files.code, 1, "a program and a hard link");
+  CheckHas(bad_files.out, "tool", "the program is named");
+  CheckHas(bad_files.out, "“a.txt” is a hard link", "and a hard link");
+  fs::remove_all(wrong);
+  // A hard link alone is enough.
+  const fs::path linked_files = box.root / "alex.hard";
+  fs::create_directories(linked_files, ec);
+  WriteManifest(linked_files, FileText(mods / "alex.panel" / "manifest.json"));
+  Write(linked_files / "panel.html", "<p>x</p>");
+  Write(linked_files / "a.txt", "x");
+  fs::create_hard_link(linked_files / "a.txt", linked_files / "b.txt", ec);
+  Result hard = RunCli(box, {"mods", "validate", linked_files.string(), "--json"});
+  Check(ProblemWith(Json(hard.out, "hard"), "FILES", "b.txt") != nullptr, "a hard link is a FILES problem: " + hard.out);
+  fs::remove_all(linked_files);
+
+  // validate: a warning is not an error.
+  const fs::path warned = mods / "alex.warned";
+  fs::create_directories(warned, ec);
+  Write(warned / "panel.html", "<p>x</p>");
+  WriteManifest(warned, R"({"manifest_version": 3, "name": "W", "version": "1", "permissions": ["crescent", "sidePanel"], "side_panel": {"default_path": "panel.html"},
+    "content_scripts": [{"matches": ["https://example.com/*"], "js": ["c.js"], "oddity": 1}],
+    "crescent": {"v": 1, "id": "alex.warned", "kinds": ["panel"], "entries": {"panel": {"title": "W"}}, "permissions": []}})");
+  Write(warned / "c.js", "1;");
+  Result warned_run = RunCli(box, {"mods", "validate", warned.string(), "--json"});
+  const config::Value warned_doc = Json(warned_run.out, "warned");
+  CheckCode(warned_run.code, 0, "a warning does not fail it: " + warned_run.out);
+  Check(warned_doc.GetInteger({"warningCount"}) >= 1 && warned_doc.GetInteger({"errorCount"}) == 0, "one warning, no error");
+  Check(warned_doc.Get({"asks"}) && warned_doc.Get({"asks"})->size() >= 2, "what it asks for is listed");
+  Result warned_text = RunCli(box, {"mods", "validate", warned.string()});
+  CheckHas(warned_text.out, "warning ", "the text says warning");
+  CheckHas(warned_text.out, "When it is turned on it can:", "and what it can do");
+  fs::remove_all(warned);
+
+
+  // list: a link at mods/ is refused whole. What it leads to is not looked at, and nothing in it is listed.
+  {
+    const fs::path link_config = box.root / "mods-link-config";
+    const fs::path real_mods = box.root / "mods-link-target";
+    fs::remove_all(link_config, ec);
+    fs::create_directories(link_config, ec);
+    fs::copy(mods / "alex.panel", real_mods / "alex.panel", fs::copy_options::recursive, ec);
+    fs::create_directory_symlink(real_mods, link_config / "mods");
+    Result through = RunCli(box, {"mods", "list", "--json", "--dir", link_config.string()});
+    CheckCode(through.code, 1, "list: a link at mods/ is a problem");
+    const config::Value through_doc = Json(through.out, "list through a link");
+    Check(through_doc.Get({"mods"}) && through_doc.Get({"mods"})->size() == 0, "and no mod behind it is listed");
+    CheckHas(through.out, "is a link", "and the link is said");
+    Result through_text = RunCli(box, {"mods", "list", "--dir", link_config.string()});
+    CheckNo(through_text.out, "alex.panel", "the text does not list it either");
+    CheckCode(RunCli(box, {"mods", "new", "alex.x", "--dir", link_config.string()}).code, 1, "new: a link at mods/ is refused");
+    Check(!fs::exists(real_mods / "alex.x"), "and nothing was made behind it");
+  }
+
+  // new: the parents are held. A path swapped for a link while the files are written does not send them elsewhere.
+  {
+    const fs::path swap_config = box.root / "mods-swap-config";
+    const fs::path outside = box.root / "mods-swap-outside";
+    fs::remove_all(swap_config, ec);
+    fs::remove_all(outside, ec);
+    fs::create_directories(swap_config / "mods", ec);
+    fs::create_directories(outside, ec);
+    bool swapped = false;
+    crescent::fs::FaultHook swap = [&](const std::string& op, const std::string& path) {
+      if (!swapped && op == "open" && path.size() > 14 && path.substr(path.size() - 14) == "/manifest.json") {
+        swapped = true;
+        fs::rename(swap_config / "mods", swap_config / "mods-held");
+        fs::create_directory_symlink(outside, swap_config / "mods");
+      }
+      return 0;
+    };
+    Result raced = RunWith(box, {"mods", "new", "alex.race", "--dir", swap_config.string()}, {{"HOME", box.home.string()}}, box.defaults.string(), nullptr, swap);
+    Check(swapped, "new: the swap happened while the files were being written");
+    CheckCode(raced.code, 0, "new: and the mod was made");
+    Check(fs::is_empty(outside), "new: nothing was written where the path led after the swap");
+    Check(fs::is_regular_file(swap_config / "mods-held" / "alex.race" / "manifest.json") && fs::is_regular_file(swap_config / "mods-held" / "alex.race" / "panel.html"), "new: every file is in the folder that was opened");
+  }
+  // new: the new folder is made, never opened by a name that may have become a link.
+  {
+    const fs::path swap_config = box.root / "mods-swap-config2";
+    const fs::path outside = box.root / "mods-swap-outside2";
+    fs::remove_all(swap_config, ec);
+    fs::remove_all(outside, ec);
+    fs::create_directories(swap_config / "mods", ec);
+    fs::create_directories(outside, ec);
+    bool swapped = false;
+    crescent::fs::FaultHook swap = [&](const std::string& op, const std::string& path) {
+      if (!swapped && op == "open" && path.size() > 11 && path.substr(path.size() - 11) == "/alex.race2") {
+        swapped = true;
+        fs::rename(swap_config / "mods" / "alex.race2", swap_config / "mods" / "alex.race2-held");
+        fs::create_directory_symlink(outside, swap_config / "mods" / "alex.race2");
+      }
+      return 0;
+    };
+    Result raced = RunWith(box, {"mods", "new", "alex.race2", "--dir", swap_config.string()}, {{"HOME", box.home.string()}}, box.defaults.string(), nullptr, swap);
+    Check(swapped, "new: the new folder was swapped for a link");
+    CheckCode(raced.code, 1, "new: and the mod was refused, not written behind the link");
+    Check(fs::is_empty(outside), "new: nothing is behind the link");
+  }
+  // validate: a folder swapped for a link between the look and the open is not entered.
+  {
+    const fs::path swap_mod = box.root / "alex.swap";
+    const fs::path outside = box.root / "mods-validate-outside";
+    fs::remove_all(swap_mod, ec);
+    fs::remove_all(outside, ec);
+    fs::create_directories(swap_mod / "sub", ec);
+    fs::create_directories(outside, ec);
+    WriteManifest(swap_mod, FileText(mods / "alex.panel" / "manifest.json"));
+    Write(swap_mod / "panel.html", "<p>x</p>");
+    Write(swap_mod / "sub" / "a.txt", "x");
+    Write(outside / "secret.txt", "secret");
+    bool swapped = false;
+    crescent::fs::FaultHook swap = [&](const std::string& op, const std::string& path) {
+      if (!swapped && op == "open" && path.size() > 4 && path.substr(path.size() - 4) == "/sub") {
+        swapped = true;
+        fs::rename(swap_mod / "sub", swap_mod / "sub-held");
+        fs::create_directory_symlink(outside, swap_mod / "sub");
+      }
+      return 0;
+    };
+    Result raced = RunWith(box, {"mods", "validate", swap_mod.string(), "--json"}, {{"HOME", box.home.string()}}, box.defaults.string(), nullptr, swap);
+    Check(swapped, "validate: the folder was swapped for a link");
+    CheckNo(raced.out, "secret.txt", "validate: what the link led to was not looked at");
+    CheckHas(raced.out, "\"code\": \"FILES\"", "validate: the swapped folder is a problem of the mod");
+    CheckCode(raced.code, 1, "validate: and it fails");
+    fs::remove_all(swap_mod, ec);
+    // The same for a file swapped for a link: it is never read through.
+    fs::create_directories(swap_mod, ec);
+    WriteManifest(swap_mod, FileText(mods / "alex.panel" / "manifest.json"));
+    Write(swap_mod / "panel.html", "<p>x</p>");
+    swapped = false;
+    crescent::fs::FaultHook swap_file = [&](const std::string& op, const std::string& path) {
+      if (!swapped && op == "open" && path.size() > 11 && path.substr(path.size() - 11) == "/panel.html") {
+        swapped = true;
+        fs::remove(swap_mod / "panel.html");
+        fs::create_symlink(outside / "secret.txt", swap_mod / "panel.html");
+      }
+      return 0;
+    };
+    Result raced_file = RunWith(box, {"mods", "validate", swap_mod.string()}, {{"HOME", box.home.string()}}, box.defaults.string(), nullptr, swap_file);
+    Check(swapped, "validate: the file was swapped for a link");
+    CheckCode(raced_file.code, 1, "validate: and the read through it was refused");
+    CheckNo(raced_file.out, "secret", "validate: nothing of what it led to is shown");
+    fs::remove_all(swap_mod, ec);
+  }
+
+  // validate: every entry counts against a budget, hidden ones and folders too, and the folder is not read past it.
+  {
+    const fs::path crowded = box.root / "alex.crowded";
+    fs::remove_all(crowded, ec);
+    fs::create_directories(crowded, ec);
+    WriteManifest(crowded, FileText(mods / "alex.panel" / "manifest.json"));
+    Write(crowded / "panel.html", "<p>x</p>");
+    for (int i = 0; i < 6000; ++i) Write(crowded / (".d" + std::to_string(i)), "");
+    size_t reads = 0;
+    crescent::fs::FaultHook count = [&](const std::string& op, const std::string&) {
+      if (op == "readdir") ++reads;
+      return 0;
+    };
+    Result flood = RunWith(box, {"mods", "validate", crowded.string(), "--json"}, {{"HOME", box.home.string()}}, box.defaults.string(), nullptr, count);
+    CheckCode(flood.code, 1, "validate: a folder of dot files");
+    CheckHas(flood.out, "more than 5000 entries", "validate: says the budget ran out");
+    Check(reads <= 5000 + 8, "validate: the folder was read no further than the budget: " + std::to_string(reads) + " reads");
+    const config::Value flood_doc = Json(flood.out, "crowded");
+    Check(flood_doc.GetString({"id"}) == "alex.crowded" || flood_doc.GetString({"name"}) == "Panel x" || flood_doc.GetString({"state"}).has_value(), "validate: still reports");
+    Check(flood_doc.GetInteger({"hiddenEntries"}).value_or(0) <= 5000, "validate: no more hidden entries were kept than the budget: " + std::to_string(flood_doc.GetInteger({"hiddenEntries"}).value_or(-1)));
+    Check(flood_doc.Get({"fsProblems"}) && flood_doc.Get({"fsProblems"})->size() == 1, "validate: said once");
+    // Just under, it is fine.
+    fs::remove_all(crowded, ec);
+    fs::create_directories(crowded, ec);
+    WriteManifest(crowded, FileText(mods / "alex.panel" / "manifest.json"));
+    Write(crowded / "panel.html", "<p>x</p>");
+    for (int i = 0; i < 4990; ++i) Write(crowded / (".d" + std::to_string(i)), "");
+    CheckCode(RunCli(box, {"mods", "validate", crowded.string()}).code, 1, "validate: under the budget it reads (the id is not the folder's, so it still fails)");
+    CheckNo(RunCli(box, {"mods", "validate", crowded.string()}).out, "looking stopped", "validate: under the budget it is not stopped");
+    // Folders count too.
+    fs::remove_all(crowded, ec);
+    fs::create_directories(crowded, ec);
+    WriteManifest(crowded, FileText(mods / "alex.panel" / "manifest.json"));
+    Write(crowded / "panel.html", "<p>x</p>");
+    for (int i = 0; i < 5100; ++i) fs::create_directories(crowded / ("d" + std::to_string(i)), ec);
+    Result folders = RunCli(box, {"mods", "validate", crowded.string()});
+    CheckCode(folders.code, 1, "validate: a folder of folders");
+    CheckHas(folders.out, "looking stopped", "validate: stopped");
+    // The listing is bounded the same way, and list says which mod it was.
+    fs::remove_all(box.root / "mods-crowded-config", ec);
+    fs::create_directories(box.root / "mods-crowded-config" / "mods", ec);
+    fs::copy(crowded, box.root / "mods-crowded-config" / "mods" / "alex.crowded", fs::copy_options::recursive, ec);
+    Result crowded_list = RunCli(box, {"mods", "list", "--dir", (box.root / "mods-crowded-config").string()});
+    CheckCode(crowded_list.code, 1, "list: a mod over the budget is a problem");
+    CheckHas(crowded_list.out, "alex.crowded", "list: and is named");
+    CheckHas(crowded_list.out, "looking stopped", "list: with why");
+    fs::remove_all(crowded, ec);
+  }
+
+
+  // validate: 60 warnings and then one error is a mod that fails, with every count in the answer, whatever the list had room for.
+  {
+    const fs::path flooded_mod = mods / "alex.noisy";
+    fs::remove_all(flooded_mod, ec);
+    std::string keys;
+    for (int i = 0; i < 60; ++i) keys += ", \"k" + std::to_string(i) + "\": 1";
+    Write(flooded_mod / "panel.html", "<p>x</p>");
+    WriteManifest(flooded_mod, R"({"manifest_version": 3, "name": "N", "version": "1", "permissions": ["crescent", "sidePanel"], "side_panel": {"default_path": "panel.html"},
+      "content_scripts": [{"matches": ["https://a.com/*"])" + keys + R"(}],
+      "crescent": {"v": 1, "id": "alex.noisy", "kinds": ["panel"], "entries": {"panel": {}}, "permissions": []}})");
+    Result noisy = RunCli(box, {"mods", "validate", flooded_mod.string(), "--json"});
+    CheckCode(noisy.code, 1, "validate: 60 warnings, then an error: exit 1");
+    const config::Value noisy_doc = Json(noisy.out, "noisy");
+    Check(noisy_doc.GetBool({"ok"}) == false && noisy_doc.GetString({"state"}) == "problem", "validate: not ok");
+    Check(noisy_doc.GetInteger({"errorCount"}) == 1 && noisy_doc.GetInteger({"warningCount"}) == 60, "validate: the counts are of every problem: " + noisy.out.substr(0, 300));
+    Check(noisy_doc.Get({"problems"}) && noisy_doc.Get({"problems"})->size() == 50 && noisy_doc.GetInteger({"moreProblems"}) == 11, "validate: fifty are listed and eleven are not");
+    Check(ProblemWith(noisy_doc, "ENTRY", "crescent.entries.panel.title") == nullptr, "validate: the error is not in the list, and it still counts");
+    CheckHas(RunCli(box, {"mods", "validate", flooded_mod.string()}).out, "Result: 1 error, 60 warnings", "validate: the text says so");
+    Result noisy_list = RunCli(box, {"mods", "list", "--json", "--dir", dir});
+    Check(Has(noisy_list.out, "\"id\": \"alex.noisy\", \"state\": \"problem\""), "list: the mod is a problem, not ready");
+    // The same mod with its error mended has only warnings: exit 0.
+    WriteManifest(flooded_mod, FileText(flooded_mod / "manifest.json").replace(FileText(flooded_mod / "manifest.json").find("\"entries\": {\"panel\": {}}"), 24, "\"entries\": {\"panel\": {\"title\": \"N\"}}"));
+    Result mended = RunCli(box, {"mods", "validate", flooded_mod.string(), "--json"});
+    CheckCode(mended.code, 0, "validate: only warnings: exit 0 " + mended.out.substr(0, 200));
+    fs::remove_all(flooded_mod, ec);
+  }
+
+
+  // The budget is of the whole folder, not of each part of it: hidden entries below a folder count, and what comes after a big folder is not read past the end.
+  {
+    const fs::path deep = box.root / "alex.deep";
+    fs::remove_all(deep, ec);
+    fs::create_directories(deep / "a", ec);
+    fs::create_directories(deep / "b", ec);
+    WriteManifest(deep, FileText(mods / "alex.panel" / "manifest.json"));
+    Write(deep / "panel.html", "<p>x</p>");
+    // Hidden entries are not looked into, so they are only visited when their folder is read: two folders of 3,000 are 6,000 entries.
+    for (int i = 0; i < 3000; ++i) Write(deep / "a" / (".n" + std::to_string(i)), "");
+    for (int i = 0; i < 3000; ++i) Write(deep / "b" / (".n" + std::to_string(i)), "");
+    Result two = RunCli(box, {"mods", "validate", deep.string(), "--json"});
+    CheckHas(two.out, "more than 5000 entries", "validate: hidden entries of two folders add up");
+    fs::remove_all(deep, ec);
+    // A big folder first, and then many more entries beside it: the walk stops in the list of the top folder, not after it.
+    fs::create_directories(deep / "a", ec);
+    WriteManifest(deep, FileText(mods / "alex.panel" / "manifest.json"));
+    Write(deep / "panel.html", "<p>x</p>");
+    for (int i = 0; i < 4900; ++i) Write(deep / "a" / (".n" + std::to_string(i)), "");
+    for (int i = 0; i < 300; ++i) Write(deep / ("b" + std::to_string(i)), "");
+    Result beside = RunCli(box, {"mods", "validate", deep.string(), "--json"});
+    CheckHas(beside.out, "more than 5000 entries", "validate: what comes after a big folder is not read past the budget");
+    fs::remove_all(deep, ec);
+  }
+
+  // help for each verb says what it does and lists its exit codes.
+  for (const char* verb : {"validate", "list", "new"}) {
+    Result help = RunCli(box, {"mods", verb, "--help"});
+    CheckCode(help.code, 0, std::string("mods ") + verb + " --help");
+    CheckHas(help.out, "Exit codes:", "the exit codes are listed");
+  }
+  CheckHas(RunCli(box, {"mods", "--help"}).out, "mods new", "the group's help lists the verbs");
+}
 
 // ---- Review round 4: six smaller fixes, each as a test ----
 
@@ -1655,6 +2151,415 @@ void Sweep(const Sandbox& box, const std::string& what, const std::function<fs::
       one(n, ENOENT);
       one(n, ENOTDIR);
     }
+  }
+}
+
+// ---- Mods, review round 3: reads that grow, hard links, the config folder held, failures that are not dropped, one budget ----
+
+bool EndsWith(const std::string& text, const std::string& tail) { return text.size() >= tail.size() && text.compare(text.size() - tail.size(), tail.size(), tail) == 0; }
+
+size_t EntriesUnder(const fs::path& folder) {
+  size_t count = 0;
+  std::error_code ec;
+  for (fs::recursive_directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) ++count;
+  return count;
+}
+
+void Round3Mods(const Sandbox& box) {
+  g_section = "mods round 3";
+  std::error_code ec;
+  Check(crescent::fs::FaultsAvailable(), "the fault hook is compiled in (CRESCENT_FS_FAULTS): without it none of the faults below happen");
+  const fs::path config = box.root / "mods3-config";
+  fs::remove_all(config, ec);
+  fs::create_directories(config / "mods", ec);
+  const std::string dir = config.string();
+  CheckCode(RunCli(box, {"mods", "new", "alex.panel", "--dir", dir}).code, 0, "a mod to work with");
+  const fs::path good = config / "mods" / "alex.panel";
+  const std::string good_manifest = FileText(good / "manifest.json");
+  const std::string good_panel = FileText(good / "panel.html");
+  const std::string home = box.home.string();
+  const auto run = [&](const std::vector<std::string>& args, crescent::fs::FaultHook hook) {
+    return RunWith(box, args, {{"HOME", home}}, box.defaults.string(), nullptr, std::move(hook));
+  };
+  CheckCode(RunCli(box, {"mods", "validate", good.string()}).code, 0, "and it is good");
+
+  // A file that grows after its size was taken is not read whole, so nothing is made of it: no hash, no preview, an error, in validate and in list.
+  {
+    bool grown = false;
+    crescent::fs::FaultHook grow_manifest = [&](const std::string& op, const std::string& path) {
+      if (!grown && op == "read" && EndsWith(path, "/manifest.json")) {
+        grown = true;
+        Write(good / "manifest.json", good_manifest + std::string(300 * 1024, ' '));
+      }
+      return 0;
+    };
+    const Result result = run({"mods", "validate", good.string(), "--json"}, grow_manifest);
+    Check(grown, "the manifest grew while it was read");
+    CheckCode(result.code, 1, "validate: a manifest that grew past its limit while it was read fails");
+    CheckHas(result.out, "changed while it was read", "validate: and says so");
+    CheckHas(result.out, "\"hash\": null", "validate: no hash");
+    CheckHas(result.out, "\"asks\": []", "validate: no preview");
+    CheckHas(result.out, "\"files\": null", "validate: no file count");
+    CheckHas(result.out, "\"state\": \"problem\"", "validate: and its state is a problem");
+    Write(good / "manifest.json", good_manifest);
+    grown = false;
+    const Result listed = run({"mods", "list", "--json", "--dir", dir}, grow_manifest);
+    Check(grown, "list: the manifest grew while it was read");
+    CheckCode(listed.code, 1, "list: fails");
+    CheckHas(listed.out, "changed while it was read", "list: and says so");
+    CheckHas(listed.out, "\"state\": \"problem\"", "list: the mod is a problem");
+    CheckHas(listed.out, "\"hash\": null", "list: with no hash");
+    Write(good / "manifest.json", good_manifest);
+
+    grown = false;
+    crescent::fs::FaultHook grow_file = [&](const std::string& op, const std::string& path) {
+      if (!grown && op == "read" && EndsWith(path, "/panel.html")) {
+        grown = true;
+        Write(good / "panel.html", std::string(21 * 1024 * 1024, 'x'));
+      }
+      return 0;
+    };
+    const Result file = run({"mods", "validate", good.string(), "--json"}, grow_file);
+    Check(grown, "a file grew while it was read");
+    CheckCode(file.code, 1, "validate: a file that grew past the mod's limit while it was read fails");
+    CheckHas(file.out, "changed while it was read", "validate: and says so");
+    CheckHas(file.out, "\"hash\": null", "validate: no hash for it either");
+    CheckHas(file.out, "\"asks\": []", "validate: nor a preview");
+    // Too large to begin with.
+    const Result large = RunCli(box, {"mods", "validate", good.string(), "--json"});
+    CheckCode(large.code, 1, "validate: a file over the limit fails");
+    CheckHas(large.out, "is too large", "validate: and says so");
+    CheckHas(large.out, "\"hash\": null", "validate: with no hash");
+    Write(good / "panel.html", good_panel);
+    Write(good / "manifest.json", good_manifest + std::string(300 * 1024, ' '));
+    const Result big_manifest = RunCli(box, {"mods", "validate", good.string(), "--json"});
+    CheckCode(big_manifest.code, 1, "validate: a manifest over its limit fails");
+    CheckHas(big_manifest.out, "is larger than", "validate: and says so");
+    CheckHas(big_manifest.out, "\"hash\": null", "validate: with no hash");
+    Write(good / "manifest.json", good_manifest);
+    CheckCode(RunCli(box, {"mods", "validate", good.string()}).code, 0, "mended, it is good again");
+  }
+
+  // A folder that changes while it is read is not read: an entry that is gone before it is looked at or opened, a short read, a file that changed during its read.
+  {
+    Write(good / "sub" / "x.txt", "x");
+    const auto incomplete = [&](const std::string& what, const std::string& op, const std::string& suffix, const std::function<void()>& change) {
+      bool done = false;
+      crescent::fs::FaultHook hook = [&](const std::string& call, const std::string& path) {
+        if (!done && call == op && EndsWith(path, suffix)) {
+          done = true;
+          change();
+        }
+        return 0;
+      };
+      const Result json = run({"mods", "validate", good.string(), "--json"}, hook);
+      Check(done, what + ": the change happened");
+      CheckCode(json.code, 1, what + ": validate fails");
+      CheckNo(json.out, "\"fsProblems\": []", what + ": with a problem of the file system");
+      CheckHas(json.out, "\"state\": \"problem\"", what + ": the state is a problem");
+      CheckHas(json.out, "\"hash\": null", what + ": no hash");
+      CheckHas(json.out, "\"asks\": []", what + ": no preview");
+      CheckHas(json.out, "\"files\": null", what + ": no file count");
+      Write(good / "panel.html", good_panel);
+      Write(good / "sub" / "x.txt", "x");
+      CheckCode(RunCli(box, {"mods", "validate", good.string()}).code, 0, what + ": restored, it is good");
+    };
+    incomplete("a file gone before it is looked at", "lstat", "/panel.html", [&] { fs::remove(good / "panel.html"); });
+    incomplete("a file gone before it is opened", "open", "/panel.html", [&] { fs::remove(good / "panel.html"); });
+    incomplete("a folder gone before it is looked at", "lstat", "/sub", [&] { fs::remove_all(good / "sub"); });
+    incomplete("a folder gone before it is opened", "open", "/sub", [&] { fs::remove_all(good / "sub"); });
+    incomplete("a short read", "read", "/panel.html", [&] { fs::resize_file(good / "panel.html", 3); });
+    incomplete("a file that grew a little", "read", "/panel.html", [&] { Write(good / "panel.html", good_panel + "<!-- more -->"); });
+    const struct timespec old_time[2] = {{1000, 0}, {1000, 0}};
+    Check(utimensat(AT_FDCWD, (good / "panel.html").c_str(), old_time, 0) == 0, "the panel has an old modification time");
+    incomplete("a file rewritten with the same size", "read", "/panel.html", [&] { std::string same = good_panel; same[0] = same[0] == 'x' ? 'y' : 'x'; Write(good / "panel.html", same); });
+    // The same mod under list.
+    bool gone = false;
+    const Result listed = run({"mods", "list", "--json", "--dir", dir}, [&](const std::string& op, const std::string& path) {
+      if (!gone && op == "lstat" && EndsWith(path, "/panel.html")) {
+        gone = true;
+        fs::remove(good / "panel.html");
+      }
+      return 0;
+    });
+    Check(gone, "list: a file gone before it is looked at");
+    // A mod that is listed and then gone, before it is looked at or opened.
+    for (const char* op : {"lstat", "open"}) {
+      fs::copy(good, config / "mods" / "alex.gone", fs::copy_options::recursive, ec);
+      Write(config / "mods" / "alex.gone" / "manifest.json", good_manifest);
+      bool vanished = false;
+      const Result listed_gone = run({"mods", "list", "--json", "--dir", dir}, [&](const std::string& call, const std::string& path) {
+        if (!vanished && call == op && EndsWith(path, "/mods/alex.gone")) {
+          vanished = true;
+          fs::remove_all(config / "mods" / "alex.gone");
+        }
+        return 0;
+      });
+      Check(vanished, std::string("list: a mod gone before ") + (std::string(op) == "lstat" ? "it is looked at" : "it is opened"));
+      CheckCode(listed_gone.code, 1, std::string("list: fails (") + op + ")");
+      CheckHas(listed_gone.out, "was in the list of mods and is gone", std::string("list: and says so (") + op + ")");
+      fs::remove_all(config / "mods" / "alex.gone", ec);
+    }
+    CheckCode(listed.code, 1, "list: fails");
+    CheckHas(listed.out, "\"state\": \"problem\"", "list: the mod is a problem");
+    CheckHas(listed.out, "\"hash\": null", "list: with no hash");
+    Write(good / "panel.html", good_panel);
+    fs::remove_all(good / "sub", ec);
+  }
+
+  // A manifest with a second name is refused before a byte of it is read: nothing in it shows, not its name.
+  {
+    const fs::path outside = box.root / "mods3-outside";
+    const fs::path linked = box.root / "mods3-linked" / "alex.panel";
+    fs::remove_all(outside, ec);
+    fs::remove_all(box.root / "mods3-linked", ec);
+    fs::create_directories(outside, ec);
+    fs::create_directories(linked, ec);
+    std::string leaked = good_manifest;
+    leaked.replace(leaked.find("\"name\": \""), 9, "\"name\": \"Leaked Outside Name ");
+    Write(outside / "manifest.json", leaked);
+    fs::create_hard_link(outside / "manifest.json", linked / "manifest.json", ec);
+    Check(!ec, "a hard link to a file outside the mod was made");
+    Write(linked / "panel.html", good_panel);
+    size_t manifest_reads = 0;
+    crescent::fs::FaultHook count = [&](const std::string& op, const std::string& path) {
+      if (op == "read" && EndsWith(path, "/manifest.json")) ++manifest_reads;
+      return 0;
+    };
+    const Result result = run({"mods", "validate", linked.string(), "--json"}, count);
+    CheckCode(result.code, 1, "validate: a hard-linked manifest fails");
+    CheckNo(result.out, "Leaked", "validate: nothing of it is shown, not its name");
+    CheckHas(result.out, "\"name\": null", "validate: the name is null");
+    CheckHas(result.out, "more than one name", "validate: and the reason is said");
+    CheckHas(result.out, "\"fsProblems\": []", "validate: it is a problem of the mod, not of the file system");
+    CheckHas(result.out, "\"state\": \"problem\"", "validate: a problem");
+    Check(manifest_reads == 0, "validate: not a byte of it was read: " + std::to_string(manifest_reads) + " reads");
+    CheckNo(run({"mods", "validate", linked.string()}, nullptr).out, "Leaked", "validate: the text shows nothing of it either");
+    // The same under list.
+    fs::create_directories(box.root / "mods3-linked-config" / "mods", ec);
+    fs::remove_all(box.root / "mods3-linked-config" / "mods" / "alex.panel", ec);
+    fs::create_directories(box.root / "mods3-linked-config" / "mods" / "alex.panel", ec);
+    fs::create_hard_link(outside / "manifest.json", box.root / "mods3-linked-config" / "mods" / "alex.panel" / "manifest.json", ec);
+    const Result listed = RunCli(box, {"mods", "list", "--json", "--dir", (box.root / "mods3-linked-config").string()});
+    CheckNo(listed.out, "Leaked", "list: nothing of it is shown");
+    CheckHas(listed.out, "\"state\": \"problem\"", "list: the mod is a problem");
+    // A hard-linked file other than the manifest is not read either.
+    fs::remove_all(linked, ec);
+    fs::create_directories(linked, ec);
+    Write(linked / "manifest.json", good_manifest);
+    Write(outside / "panel.html", "<p>outside</p>");
+    fs::create_hard_link(outside / "panel.html", linked / "panel.html", ec);
+    size_t panel_reads = 0;
+    crescent::fs::FaultHook count_panel = [&](const std::string& op, const std::string& path) {
+      if (op == "read" && EndsWith(path, "/panel.html")) ++panel_reads;
+      return 0;
+    };
+    const Result file = run({"mods", "validate", linked.string(), "--json"}, count_panel);
+    CheckCode(file.code, 1, "validate: a hard-linked file fails");
+    CheckHas(file.out, "is a hard link", "validate: and the reason is said");
+    CheckHas(file.out, "\"fsProblems\": []", "validate: it is a problem of the mod, not of the file system");
+    Check(panel_reads == 0, "validate: not a byte of it was read");
+  }
+
+  // The config folder is opened once. Swapping it for a link after that does not send list or new anywhere else.
+  {
+    const fs::path root = box.root / "mods3-root";
+    const fs::path held = box.root / "mods3-root-held";
+    const fs::path evil = box.root / "mods3-root-evil";
+    for (const char* verb : {"list", "new"}) {
+      fs::remove_all(root, ec);
+      fs::remove_all(held, ec);
+      fs::remove_all(evil, ec);
+      fs::create_directories(root / "mods", ec);
+      fs::copy(good, root / "mods" / "alex.panel", fs::copy_options::recursive, ec);
+      fs::create_directories(evil / "mods", ec);
+      fs::copy(good, evil / "mods" / "alex.panel", fs::copy_options::recursive, ec);
+      std::string other = good_manifest;
+      other.replace(other.find("alex.panel"), 10, "alex.evil");
+      Write(evil / "mods" / "alex.panel" / "manifest.json", other);
+      bool swapped = false;
+      crescent::fs::FaultHook swap = [&](const std::string& op, const std::string& path) {
+        if (!swapped && op == "open" && path == (root / "mods").string()) {
+          swapped = true;
+          fs::rename(root, held);
+          fs::create_directory_symlink(evil, root);
+        }
+        return 0;
+      };
+      const std::vector<std::string> args = std::string(verb) == "list" ? std::vector<std::string>{"mods", "list", "--json", "--dir", root.string()}
+                                                                        : std::vector<std::string>{"mods", "new", "alex.fresh", "--dir", root.string()};
+      const Result result = run(args, swap);
+      Check(swapped, std::string(verb) + ": the config folder was swapped for a link after it was opened");
+      if (std::string(verb) == "list") {
+        CheckCode(result.code, 0, "list: and it still lists the folder that was opened");
+        CheckHas(result.out, "alex.panel", "list: the mod of the folder that was opened");
+        CheckNo(result.out, "alex.evil", "list: and nothing of what the path led to");
+        CheckHas(result.out, "\"state\": \"ok\"", "list: it is read from the folder that was opened (the evil one's id does not match its folder)");
+      } else {
+        CheckCode(result.code, 0, "new: the mod was made");
+        Check(fs::is_regular_file(held / "mods" / "alex.fresh" / "manifest.json"), "new: in the folder that was opened");
+        Check(!fs::exists(evil / "mods" / "alex.fresh"), "new: and not in the one the path led to");
+      }
+    }
+    // A link as the config folder itself is followed once (a dotfile manager's), and everything is then done in the folder it led to.
+    fs::remove_all(root, ec);
+    fs::remove_all(evil, ec);
+    fs::create_directories(evil / "mods", ec);
+    fs::copy(good, evil / "mods" / "alex.panel", fs::copy_options::recursive, ec);
+    fs::create_directory_symlink(evil, root);
+    const Result linked = RunCli(box, {"mods", "list", "--json", "--dir", root.string()});
+    CheckCode(linked.code, 0, "list: a link as the config folder works");
+    CheckHas(linked.out, "alex.panel", "list: and lists what it leads to");
+    const Result made = RunCli(box, {"mods", "new", "alex.fresh", "--dir", root.string()});
+    CheckCode(made.code, 0, "new: and for new");
+    Check(fs::is_regular_file(evil / "mods" / "alex.fresh" / "manifest.json"), "new: the mod is made in the folder it leads to");
+    // The same link swapped for another after it was opened is not followed again.
+    {
+      const fs::path other = box.root / "mods3-root-other";
+      fs::remove_all(other, ec);
+      fs::create_directories(other / "mods", ec);
+      bool swapped = false;
+      crescent::fs::FaultHook swap_link = [&](const std::string& op, const std::string& path) {
+        if (!swapped && op == "open" && path == (root / "mods").string()) {
+          swapped = true;
+          fs::remove(root);
+          fs::create_directory_symlink(other, root);
+        }
+        return 0;
+      };
+      const Result swapped_new = run({"mods", "new", "alex.second", "--dir", root.string()}, swap_link);
+      Check(swapped, "new: the link was pointed elsewhere after it was opened");
+      CheckCode(swapped_new.code, 0, "new: and the mod was made");
+      Check(fs::is_regular_file(evil / "mods" / "alex.second" / "manifest.json") && !fs::exists(other / "mods" / "alex.second"), "new: in the folder that was opened, not the one the link leads to now");
+    }
+    // A link that leads nowhere is not a folder.
+    fs::remove(root, ec);
+    fs::create_directory_symlink(box.root / "mods3-nowhere", root);
+    CheckCode(RunCli(box, {"mods", "list", "--dir", root.string()}).code, 3, "list: a link to nowhere is no config folder");
+    // A config folder that cannot be searched (read, but not entered) is refused as it always was, from the descriptor that was opened; and so is a failure of that question.
+    {
+      const fs::path closed = box.root / "mods3-closed";
+      fs::remove_all(closed, ec);
+      fs::create_directories(closed / "mods", ec);
+      if (geteuid() != 0) {
+        fs::permissions(closed, fs::perms::owner_read, ec);
+        const Result denied = RunCli(box, {"mods", "list", "--dir", closed.string()});
+        CheckCode(denied.code, 3, "list: a config folder that cannot be searched");
+        CheckHas(denied.out, "permission denied", "list: says so");
+        CheckCode(RunCli(box, {"mods", "new", "alex.x", "--dir", closed.string()}).code, 3, "new: the same");
+        fs::permissions(closed, fs::perms::owner_all, ec);
+      }
+      const Result failed = run({"mods", "list", "--dir", closed.string()}, FailNth("access", "", 1, EIO));
+      CheckCode(failed.code, 3, "list: a failure to ask for access to the config folder");
+      CheckHas(failed.out, "Input/output error", "list: says why");
+      fs::remove_all(closed, ec);
+    }
+    // A link above it is followed, as everywhere.
+    fs::remove_all(root, ec);
+    fs::create_directory_symlink(box.root, box.root / "mods3-root-parent");
+    const Result above = RunCli(box, {"mods", "list", "--dir", (box.root / "mods3-root-parent" / "mods3-config").string()});
+    CheckCode(above.code, 0, "list: a link above the config folder is followed");
+    fs::remove(box.root / "mods3-root-parent", ec);
+  }
+
+  // A failure of the file system is a failure, not "it is not a folder" and not "ok".
+  {
+    const Result clean = RunCli(box, {"mods", "list", "--json", "--dir", dir});
+    CheckCode(clean.code, 0, "list: the clean run");
+    const Result looked = run({"mods", "list", "--json", "--dir", dir}, FailNth("lstat", "/mods/alex.panel", 1, EIO));
+    CheckCode(looked.code, 1, "list: a mod that could not be looked at fails the listing");
+    CheckHas(looked.out, "could not be looked at: Input/output error", "list: with the reason");
+    CheckNo(looked.out, "it is not a folder", "list: and is not called a thing that is not a folder");
+    CheckHas(looked.out, "\"state\": \"problem\"", "list: its state is a problem");
+    const Result opened = run({"mods", "list", "--json", "--dir", dir}, FailNth("open", "/mods/alex.panel", 1, EACCES));
+    CheckCode(opened.code, 1, "list: a mod that could not be opened fails the listing");
+    CheckHas(opened.out, "could not be opened: Permission denied", "list: with the reason");
+    CheckHas(opened.out, "\"state\": \"problem\"", "list: its state is a problem");
+    CheckHas(run({"mods", "list", "--dir", dir}, FailNth("open", "/mods/alex.panel", 1, EACCES)).out, "can't be loaded: ", "list: the text says it can't be loaded");
+    const Result inside = run({"mods", "validate", good.string(), "--json"}, FailNth("lstat", "/panel.html", 1, EIO));
+    CheckCode(inside.code, 1, "validate: a file that could not be looked at fails");
+    CheckHas(inside.out, "could not be looked at: Input/output error", "validate: with the reason");
+    CheckHas(inside.out, "\"state\": \"problem\"", "validate: and the state is not ok beside it");
+    CheckNo(inside.out, "\"state\": \"ok\"", "validate: never ok");
+    CheckHas(inside.out, "\"hash\": null", "validate: no hash");
+    CheckHas(inside.out, "\"asks\": []", "validate: no preview");
+    const Result unread = run({"mods", "validate", good.string(), "--json"}, FailNth("read", "/panel.html", 1, EIO));
+    CheckCode(unread.code, 1, "validate: a file that could not be read fails");
+    CheckHas(unread.out, "\"state\": \"problem\"", "validate: the state is a problem");
+    CheckHas(unread.out, "\"hash\": null", "validate: no hash");
+  }
+
+  // Every call of a run failing in turn: no fault is dropped, and a failed reading never has a hash, a preview or the state "ok".
+  {
+    const fs::path swept = box.root / "mods3-sweep";
+    fs::remove_all(swept, ec);
+    fs::create_directories(swept / "mods", ec);
+    fs::copy(good, swept / "mods" / "alex.panel", fs::copy_options::recursive, ec);
+    Write(swept / "mods" / "alex.panel" / "sub" / "extra.txt", "x");
+    for (const std::vector<std::string>& args : {std::vector<std::string>{"mods", "validate", (swept / "mods" / "alex.panel").string(), "--json"},
+                                                std::vector<std::string>{"mods", "list", "--json", "--dir", swept.string()}}) {
+      auto calls = std::make_shared<std::vector<std::pair<std::string, std::string>>>();
+      const Result clean = run(args, [calls](const std::string& op, const std::string& path) {
+        calls->push_back({op, path});
+        return 0;
+      });
+      CheckCode(clean.code, 0, "sweep " + args[1] + ": the clean run");
+      Check(calls->size() > 10, "sweep " + args[1] + ": calls were counted");
+      for (size_t n = 1; n <= calls->size(); ++n) {
+        const std::string label = "sweep " + args[1] + ": call " + std::to_string(n) + " (" + (*calls)[n - 1].first + " " + (*calls)[n - 1].second + ") failing";
+        const Result failed = run(args, FailNth("", "", static_cast<int>(n), EIO));
+        // Either the same answer (a question that was asked again and answered) or a failure.
+        Check(failed.out == clean.out || failed.code != 0, label + ": a fault was dropped: exit " + std::to_string(failed.code));
+        if (failed.code != 0 && Has(failed.out, "\"fsProblems\": [\"")) {
+          Check(!Has(failed.out, "\"state\": \"ok\"") || args[1] == "list", label + ": a problem of the file system beside an ok state");
+        }
+        if (failed.code != 0 && args[1] == "validate" && Has(failed.out, "\"fsProblems\": [\"")) {
+          Check(Has(failed.out, "\"hash\": null") && Has(failed.out, "\"asks\": []") && Has(failed.out, "\"state\": \"problem\""), label + ": an incomplete reading has a hash, a preview or an ok state: " + failed.out.substr(0, 300));
+        }
+      }
+    }
+  }
+
+  // The budget is one for the whole folder, charged as the names are listed.
+  {
+    const fs::path wide = box.root / "mods3-wide" / "alex.panel";
+    fs::remove_all(box.root / "mods3-wide", ec);
+    fs::create_directories(wide, ec);
+    fs::copy(good, wide, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+    // Wide folders nested along the first of the sorted names: each used to be listed with the whole budget in hand.
+    fs::path level = wide;
+    for (const char* name : {"-1", "-2", "-3"}) {
+      level /= name;
+      fs::create_directories(level, ec);
+      for (int i = 0; i < 3000; ++i) Write(level / (".x" + std::to_string(i)), "");
+    }
+    size_t reads = 0;
+    const Result nested = run({"mods", "validate", wide.string(), "--json"}, [&](const std::string& op, const std::string&) {
+      if (op == "readdir") ++reads;
+      return 0;
+    });
+    CheckCode(nested.code, 1, "validate: wide folders nested along the first sorted name");
+    CheckHas(nested.out, "more than 5000 entries", "validate: say the budget ran out");
+    Check(reads <= 5000 + 30, "validate: the folders were read no further than one budget: " + std::to_string(reads) + " reads");
+    CheckHas(nested.out, "\"hash\": null", "validate: and give no hash");
+  }
+  {
+    // An empty folder that is the 5,000th entry is no entry too many; a folder with something in it is.
+    const fs::path exact = box.root / "mods3-exact" / "alex.panel";
+    fs::remove_all(box.root / "mods3-exact", ec);
+    fs::create_directories(exact, ec);
+    fs::copy(good, exact, fs::copy_options::recursive | fs::copy_options::overwrite_existing, ec);
+    const size_t have = EntriesUnder(exact);
+    for (size_t i = have; i < 4999; ++i) Write(exact / (".d" + std::to_string(i)), "");
+    fs::create_directories(exact / "zz", ec);
+    Check(EntriesUnder(exact) == 5000, "the folder has exactly 5000 entries: " + std::to_string(EntriesUnder(exact)));
+    const Result fits = RunCli(box, {"mods", "validate", exact.string(), "--json"});
+    CheckNo(fits.out, "looking stopped", "validate: an empty folder as the 5000th entry fits");
+    CheckCode(fits.code, 0, "validate: and the mod is fine: " + fits.out.substr(0, 300));
+    Write(exact / "zz" / ".h", "");
+    const Result over = RunCli(box, {"mods", "validate", exact.string(), "--json"});
+    CheckHas(over.out, "looking stopped", "validate: with one more entry inside it, it is over");
+    CheckCode(over.code, 1, "validate: and fails");
   }
 }
 
@@ -4889,6 +5794,7 @@ int main(int argc, char** argv) {
   DownloadsFiles(box);
   LayoutFiles(box);
   PagesFiles(box);
+  ModsFiles(box);
   Skills(box);
   OldLinks(box);
   Changes(box);
@@ -4902,6 +5808,7 @@ int main(int argc, char** argv) {
   JsonFailures(box);
   ShippedSkills(box);
   Round4(box);
+  Round3Mods(box);
   Round5(box);
   Round6(box);
   Round7(box);

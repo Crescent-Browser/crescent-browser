@@ -26,13 +26,14 @@
 // C++20, standard library only, no exceptions.
 #pragma once
 
-#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
+
+#include "native/core/config/mod_permissions.h"
 
 namespace crescent::config {
 
@@ -49,8 +50,8 @@ inline constexpr size_t kMaxCodeNameBytes = 255;  // one part of a path
 inline constexpr size_t kMaxModFiles = 2000;
 inline constexpr uint64_t kMaxModBytes = 20u * 1024u * 1024u;  // all of a mod's files together
 inline constexpr uint64_t kMaxBoostTomlBytes = 64u * 1024u;
-inline constexpr uint64_t kMaxBoostCssBytes = 256u * 1024u;
-inline constexpr uint64_t kMaxBoostScriptBytes = 512u * 1024u;
+inline constexpr uint64_t kMaxCodeBoostCssBytes = 256u * 1024u;
+inline constexpr uint64_t kMaxCodeBoostScriptBytes = 512u * 1024u;
 inline constexpr uint64_t kMaxScriptBytes = 20u * 1024u * 1024u;  // a script or a hook
 inline constexpr size_t kMaxScriptIdBytes = 128;                  // a script's name, and each name of a hook: "<kind>.<id>" is one folder name in quarantine
 inline constexpr size_t kMaxContentScripts = 50;                  // the declarations of a mod's content_scripts
@@ -252,25 +253,8 @@ CodeChange CompareCodeItems(const CodeItem* approved, const CodeItem& next);
 
 // ---- What the prompt says ----
 
-// The permissions of chrome.crescent and their sentences (B2), in the order the prompt lists them. The two history sentences name the mod's history_hosts where
-// %s stands.
-struct CrescentPermission {
-  std::string_view name;
-  std::string_view sentence;
-};
-inline constexpr auto kCrescentPermissions = std::to_array<CrescentPermission>({
-    {"spaces.read", "See the names of your Spaces"},
-    {"tabs.read", "See which tabs are in which Space"},
-    {"pins.read", "See your pins and Favorites, with their addresses"},
-    {"folders.read", "See the names of your folders"},
-    {"tabs.open", "Open pages"},
-    {"pins.write", "Pin tabs"},
-    {"spaces.switch", "Switch between your Spaces"},
-    {"widgets", "Show a line in your sidebar"},
-    {"pages", "Fill sections of your pages"},
-    {"history.visited", "See which pages on %s you have visited"},
-    {"history.search", "See the pages on %s you have visited, with their titles"},
-});
+// The permissions of chrome.crescent, their sentences and the rest of what is known about each (B2) are in mod_permissions.h: kCrescentPermissions, in the order
+// the prompt lists them. The two history sentences name the mod's history_hosts where %s stands.
 
 enum class CodeAskKind {
   kSite,      // a boost's site

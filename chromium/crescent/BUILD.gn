@@ -1179,13 +1179,18 @@ portable_cpp("config_core") {
   sources = [
     "native/core/config/boost_files.cc",
     "native/core/config/boost_files.h",
+    "native/core/config/canonical_json.cc",
+    "native/core/config/canonical_json.h",
     "native/core/config/case_fold.cc",
     "native/core/config/case_fold.h",
+    "native/core/config/code_item.cc",
+    "native/core/config/code_item.h",
     "native/core/config/command_registry.cc",
     "native/core/config/command_registry.h",
     "native/core/config/command_registry_table.h",
     "native/core/config/commands_map.cc",
     "native/core/config/commands_map.h",
+    "native/core/config/default_ignorable_table.h",
     "native/core/config/downloads_map.cc",
     "native/core/config/downloads_map.h",
     "native/core/config/durations.h",
@@ -1215,6 +1220,10 @@ portable_cpp("config_core") {
     "native/core/config/menus_map.h",
     "native/core/config/migrations.cc",
     "native/core/config/migrations.h",
+    "native/core/config/mod_manifest.cc",
+    "native/core/config/mod_manifest.h",
+    "native/core/config/mod_permissions.h",
+    "native/core/config/normalization_table.h",
     "native/core/config/numeric.cc",
     "native/core/config/parser.cc",
     "native/core/config/pages_map.cc",
@@ -1255,6 +1264,8 @@ portable_cpp("config_core") {
     "native/core/config/toml.h",
     "native/core/config/toml_lines.cc",
     "native/core/config/toml_lines.h",
+    "native/core/config/unicode_normalize.cc",
+    "native/core/config/unicode_normalize.h",
     "native/core/config/value.cc",
     "native/core/config/write.cc",
   ]
@@ -1362,6 +1373,11 @@ if (!is_win) {
     kind = "source_set"
     sources = [ "native/core/fs/fs.cc", "native/core/fs/fs.h" ]
     public_configs = [ ":sync_include" ]
+    # The fault hook (fs::ScopedFaults) is for the smokes, so a development or smoke build carries it (inert unless a test installs one) and an official build, which is
+    # what a release has to be (docs/releases.md, tools/check_args_preset.py), has none: there fs::ScopedFaults does nothing and FaultsAvailable() is false.
+    if (!is_official_build) {
+      defines = [ "CRESCENT_FS_FAULTS" ]
+    }
   }
   # What the browser's sync files added to the layer (ctest crescent_fs): the read of a file of ours, the number of a file's names, the fault hook on both.
   portable_cpp("fs_smoke") {
@@ -1369,6 +1385,9 @@ if (!is_win) {
     testonly = true
     sources = [ "native/core/fs/test/fs_test.cc" ]
     deps = [ ":fs_core" ]
+    if (is_official_build) {
+      defines = [ "CRESCENT_FS_EXPECT_NO_FAULTS" ]  # an official build has no hook: the smoke then checks that, and makes no call fail
+    }
   }
 }
 # ---- The control channel (native/core/control, tested by CMake; docs/plans/v0.2/cli-and-agents.md): the wire format, the verbs and their capabilities, the script log's
@@ -1475,6 +1494,7 @@ if (!is_win) {
       "native/core/cli/config_check.cc",
       "native/core/cli/control_client.cc",
       "native/core/cli/control_client.h",
+      "native/core/cli/mods.cc",
       "native/core/cli/skills.cc",
       "native/core/cli/verbs_browser.cc",
     ]
@@ -1561,6 +1581,7 @@ if (is_mac) {
       "defaults/agents/skills/crescent/links.md",
       "defaults/agents/skills/crescent/live-folders.md",
       "defaults/agents/skills/crescent/menus.md",
+      "defaults/agents/skills/crescent/mods.md",
       "defaults/agents/skills/crescent/programs.md",
       "defaults/agents/skills/crescent/rules.md",
       "defaults/agents/skills/crescent/settings.md",

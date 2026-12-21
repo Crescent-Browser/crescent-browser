@@ -12,6 +12,11 @@ int RunCommands(const Invocation& invocation, Context& context);
 // `crescent config check [--json] [--dir <folder>]` (config_check.cc).
 int RunConfigCheck(const Invocation& invocation, Context& context);
 
+// `crescent mods validate <folder> [--json]`, `mods list [--json] [--dir <folder>]` and `mods new <id> [--kind <kind>] [--json] [--dir <folder>]` (mods.cc).
+int RunModsValidate(const Invocation& invocation, Context& context);
+int RunModsList(const Invocation& invocation, Context& context);
+int RunModsNew(const Invocation& invocation, Context& context);
+
 // `crescent skills install|status|remove` (skills.cc).
 int RunSkillsInstall(const Invocation& invocation, Context& context);
 int RunSkillsStatus(const Invocation& invocation, Context& context);
