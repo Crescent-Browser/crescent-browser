@@ -160,6 +160,7 @@ void ControlService::OnPrepared(uint64_t generation, ControlPrepared prepared) {
   options.token = token_;
   options.clock = options_.clock;
   options.own_user_for_testing = options_.own_user_for_testing;
+  options.stops = stops_;
   const scoped_refptr<base::SequencedTaskRunner> ui = base::SequencedTaskRunner::GetCurrentDefault();
   options.callbacks.hello = base::BindPostTask(ui, base::BindRepeating(&ControlService::Hello, weak_.GetWeakPtr()));
   // With the listener's number: a request that was on its way when the channel closed must raise no prompt.
@@ -199,7 +200,8 @@ void ControlService::Hello(base::OnceCallback<void(control::HelloData)> reply) {
 
 void ControlService::Request(uint64_t generation, ControlCall call, base::OnceCallback<void(std::string)> reply) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (generation != generation_) return;
+  // A request posted before Stop all was pressed acts on nothing, though it arrives after.
+  if (generation != generation_ || call.stops != stops_->count()) return;
   dispatcher_->Dispatch(std::move(call), std::move(reply));
 }
 
@@ -207,6 +209,25 @@ void ControlService::Closed(uint64_t generation, std::string connection) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (generation != generation_) return;
   dispatcher_->ConnectionClosed(connection);
+}
+
+void ControlService::StopTab(const std::string& live, const std::string& site) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  dispatcher_->StopTab(live, site);
+}
+
+void ControlService::PrivateWindowAdded() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  dispatcher_->PrivateWindowAdded();
+}
+
+void ControlService::StopAllScripts() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // Here first, at once: what a connection from before has already posted is dropped when it arrives, a reply that is on its way to one is not sent, and
+  // what waits or loads is dropped now. The connections close on their own thread.
+  stops_->Stop();
+  if (!listener_.is_null()) listener_.AsyncCall(&ControlListener::CloseConnections);
+  dispatcher_->StopSessions();
 }
 
 void ControlService::ReadRecentLog(base::OnceCallback<void(std::vector<std::string>)> done) {

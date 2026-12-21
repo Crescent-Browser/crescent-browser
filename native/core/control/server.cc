@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "native/core/control/server.h"
 
+#include <algorithm>
 #include <array>
 #include <exception>
 
@@ -9,6 +10,7 @@
 #include "native/core/control/capabilities.h"
 #include "native/core/control/command_classes.h"
 #include "native/core/control/listing.h"
+#include "native/core/control/page_verbs.h"
 #include "native/core/fs/fs.h"
 
 namespace crescent::control {
@@ -25,8 +27,6 @@ struct Arrives {
 // The verbs of the table that have no handler yet, and the PR of the design's plan (section 6) that brings each. ctest fails when a verb is neither answered nor
 // here (`instances` is the tool's own and has its own words below).
 constexpr auto kArrives = std::to_array<Arrives>({
-    {"open", "4.7"},           {"back", "4.7"},           {"forward", "4.7"},        {"reload", "4.7"},         {"close", "4.7"},
-    {"tab.list", "4.7"},       {"tab.new", "4.7"},        {"tab.select", "4.7"},     {"tab.close", "4.7"},      {"tab.adopt", "4.7"},
     {"snapshot", "4.8"},       {"wait", "4.8"},           {"get.text", "4.8"},       {"get.value", "4.8"},      {"get.attr", "4.8"},
     {"get.title", "4.8"},      {"get.url", "4.8"},        {"get.count", "4.8"},      {"get.html", "4.8"},       {"get.box", "4.8"},
     {"get.styles", "4.8"},     {"is.visible", "4.8"},     {"is.enabled", "4.8"},     {"is.checked", "4.8"},
@@ -40,7 +40,9 @@ constexpr auto kArrives = std::to_array<Arrives>({
 constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "config.reload", "commands.list", "commands.run", "tabs.list",
                                                             "spaces.list", "pins.list", "folders.list", "tabs.open", "tabs.close",
                                                             "tabs.archive", "tabs.mute", "spaces.new", "spaces.switch", "tabs.move", "pins.add",
-                                                            "pin", "pins.move", "folders.new", "folders.move"});
+                                                            "pin", "pins.move", "folders.new", "folders.move", "open", "back", "forward",
+                                                            "reload", "close", "tab.list", "tab.new", "tab.select", "tab.close",
+                                                            "tab.adopt"});
 
 std::string Words(const Verb& verb) { return std::string(verb.words); }
 
@@ -196,6 +198,10 @@ std::string FrontProfile(std::span<const WindowFacts> by_activation) {
   return std::string();
 }
 
+bool PrivateWindowOpen(std::span<const WindowFacts> windows) {
+  return std::ranges::any_of(windows, [](const WindowFacts& window) { return window.private_or_guest && !window.minimized; });
+}
+
 // ---- The window of `commands run` ----
 
 WindowChoice ChooseWindow(const std::optional<std::string>& wanted, bool profile_named, const std::string& profile_dir,
@@ -235,8 +241,14 @@ std::optional<Error> RunError(RunOutcome outcome, std::string_view id) {
       return MakeError(ErrorCode::kCommandNotRunnable, "This Crescent cannot run " + std::string(id) + " from a script.");
     case RunOutcome::kDisabled:
       return MakeError(ErrorCode::kCommandDisabled, std::string(id) + " is not available in that window now.");
+    case RunOutcome::kBusy:
+      return SplitPickerBusy(id);
   }
   return std::nullopt;
+}
+
+Error SplitPickerBusy(std::string_view what) {
+  return MakeError(ErrorCode::kBusy, "A split view's page picker is open in one of the windows. Finish or close it, then run " + std::string(what) + " again.");
 }
 
 const WindowFacts* ChoosePromptWindow(const std::string& wanted, const std::string& profile_dir, std::span<const WindowFacts> by_activation) {
@@ -302,6 +314,13 @@ Error GrantError(const Verb& verb, std::string_view capability, GrantRefusal why
       prompt = "denied";
       said = "you chose Not now.";
       break;
+    case GrantRefusal::kStopped:
+      prompt = "denied";
+      said = "you pressed Stop. Nothing was done.";
+      break;
+    case GrantRefusal::kChanged:
+      said = "what has to be allowed changed after it was asked for. Nothing was done: run it again.";
+      break;
     case GrantRefusal::kResting:
       prompt = "denied";
       said = "you chose Not now less than ten minutes ago, so Crescent does not ask again yet. Settings > Advanced > Scripts can allow it.";
@@ -313,8 +332,16 @@ Error GrantError(const Verb& verb, std::string_view capability, GrantRefusal why
       said = "Crescent has no normal window to ask you in. Open a window, then run it again.";
       break;
   }
-  Error error = MakeError(ErrorCode::kGrantRequired,
-                          "\"" + Words(verb) + "\" needs the grant " + std::string(capability) + ": " + std::string(said));
+  // A site's grant has a code of its own, which names the site.
+  const std::optional<Capability> parsed = ParseCapability(capability);
+  const bool site = parsed && !parsed->site.empty();
+  // A tab to hand over has a grant of its own, named by a number that means nothing to the person, and Settings cannot give it.
+  const bool tab = parsed && !parsed->tab.empty();
+  if (tab && why == GrantRefusal::kResting) said = "you chose Not now less than ten minutes ago, so Crescent does not ask again yet.";
+  Error error = MakeError(site ? ErrorCode::kSiteNotAllowed : ErrorCode::kGrantRequired,
+                          "\"" + Words(verb) + "\" needs " + (tab ? std::string("your permission to use that tab") : "the grant " + std::string(capability)) + ": " +
+                              std::string(said));
+  if (site) error.site = parsed->site;
   error.grant = std::string(capability);
   error.prompt = std::string(prompt);
   return error;
@@ -357,6 +384,7 @@ std::optional<Error> CheckRequest(const Request& request, std::span<const Profil
   // Nor before what is asked for makes sense.
   if (std::optional<Error> error = CheckListArgs(request)) return error;
   if (std::optional<Error> error = CheckActionArgs(request)) return error;
+  if (std::optional<Error> error = CheckPageArgs(request)) return error;
   if (verb->name != "commands.run") {
     // A list asked for with its addresses needs the grant to read them, and is asked like anything that needs one.
     *capability = AsksForAddresses(request) ? "tabs.read" : verb->capability;
@@ -368,13 +396,25 @@ std::optional<Error> CheckRequest(const Request& request, std::span<const Profil
   if (!command_class) return MakeError(ErrorCode::kUnknownCommand, "No command has that id. `crescent commands list` lists them.");
   const std::optional<std::string_view> needed = CapabilityForCommand(id);
   if (!needed) return MakeError(ErrorCode::kNeverAllowed, "No script may run " + id + ". `crescent commands list` shows each command's class.");
+  // Closing is the script's own tabs' business (tab close, tabs close), never a command's: the browser's handlers would take a tab out of a split view, or a
+  // whole group or window, with nobody asked. Split views are the person's: a command that makes or changes one opens pickers and drops panes the script
+  // cannot see.
+  if (NotForScriptsToRun(id)) return NotForScripts(id);
   *capability = *needed;
   return std::nullopt;
 }
 
+Error NotForScripts(std::string_view id) {
+  if (ChangesSplits(id)) return MakeError(ErrorCode::kNotForScripts, "This command works on split views. Scripts do not run it.");
+  return MakeError(ErrorCode::kNotForScripts, "This command closes tabs. Scripts close tabs with tab close or tabs close.");
+}
+
 std::string_view VerdictFor(std::string_view error_code) {
   if (error_code.empty()) return "ok";
-  if (error_code == ErrorCodeName(ErrorCode::kGrantRequired) || error_code == ErrorCodeName(ErrorCode::kNeverAllowed)) return "denied";
+  if (error_code == ErrorCodeName(ErrorCode::kGrantRequired) || error_code == ErrorCodeName(ErrorCode::kSiteNotAllowed) ||
+      error_code == ErrorCodeName(ErrorCode::kNeverAllowed) || error_code == ErrorCodeName(ErrorCode::kNotForScripts)) {
+    return "denied";
+  }
   return "error";
 }
 

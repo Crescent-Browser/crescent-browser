@@ -7,23 +7,59 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <sys/types.h>
 
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/files/file_descriptor_watcher_posix.h"
 #include "base/files/scoped_file.h"
 #include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/ref_counted.h"
+#include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/sequence_checker.h"
+#include "base/synchronization/lock.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "native/core/control/server.h"
 
 namespace crescent {
+
+// How often Stop all has run. The UI thread counts; the listener's thread reads it when it takes a connection, and sends through it. Looking at the count and
+// giving bytes to a socket are one step under the lock that counting takes: once Stop() has returned, a connection taken before it sends nothing more.
+class ControlStops : public base::RefCountedThreadSafe<ControlStops> {
+ public:
+  struct Sent {
+    ssize_t length = 0;  // what send() said
+    int error = 0;       // errno, when `length` is negative
+  };
+
+  ControlStops();
+  ControlStops(const ControlStops&) = delete;
+  ControlStops& operator=(const ControlStops&) = delete;
+
+  uint64_t count() const { return count_.load(); }
+  // Counts a Stop all. A send that is under way ends first; it does not block, the sockets being non-blocking.
+  void Stop();
+  // send(2) for a connection taken at count `taken`. Nothing, and nothing is sent, when Stop all has run since.
+  std::optional<Sent> Send(uint64_t taken, int fd, std::string_view bytes, int flags);
+  // A test's: run between the look at the count and the send, on the thread that sends.
+  void set_before_send_for_testing(base::RepeatingClosure hook);
+
+ private:
+  friend class base::RefCountedThreadSafe<ControlStops>;
+  ~ControlStops();
+
+  std::atomic<uint64_t> count_{0};
+  base::Lock lock_;
+  base::RepeatingClosure before_send_;  // under `lock_`
+};
 
 // One line of a connection that said hello, with what is known about who sent it.
 struct ControlCall {
@@ -43,6 +79,7 @@ struct ControlCall {
   int64_t starter_pid = 0;
   std::optional<std::string> chat;  // as the hello gave it
   std::string connection;           // this connection's id: what an "Allow once" belongs to. Never logged.
+  uint64_t stops = 0;               // how often Stop all had run when the connection was accepted
   // Says that the request is held for the person, with the progress line to send now. From then on the connection is also watched while the reply is awaited:
   // a client that ends its side has given up, and the connection closes. Run at most once, on the connection's thread or posted to it.
   base::RepeatingCallback<void(std::string)> hold;
@@ -82,7 +119,7 @@ class ControlConnection {
     virtual ~Owner() = default;
   };
 
-  ControlConnection(base::ScopedFD fd, std::string token, ControlCallbacks callbacks, ControlWaits waits, Owner* owner);
+  ControlConnection(base::ScopedFD fd, std::string token, ControlCallbacks callbacks, ControlWaits waits, Owner* owner, scoped_refptr<ControlStops> stops);
   ControlConnection(const ControlConnection&) = delete;
   ControlConnection& operator=(const ControlConnection&) = delete;
   ~ControlConnection();
@@ -91,6 +128,8 @@ class ControlConnection {
   void Close();
   bool closed() const { return !fd_.is_valid(); }
   bool said_hello() const { return said_hello_; }
+  // Stop all has run since the connection was taken: it gets nothing more, and is closed.
+  bool stopped() const { return stops_->count() != about_.stops; }
 
  private:
   void Watch();
@@ -110,6 +149,7 @@ class ControlConnection {
   const ControlCallbacks callbacks_;
   const ControlWaits waits_;
   const raw_ptr<Owner> owner_;
+  const scoped_refptr<ControlStops> stops_;
 
   ControlCall about_;  // who this is, filled at the hello; `line` is set for each request
   control::LineBuffer in_;

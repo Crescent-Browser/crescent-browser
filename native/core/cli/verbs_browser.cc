@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The commands that talk about the running browser: `status`, `instances`, `commands run`, the lists (`tabs list`, `spaces list`, `pins list`, `folders list`),
 // `log` and the actions (`tabs open`, `close`, `archive`, `mute` and `move`, `spaces new` and `switch`, `pins add` and `move`, `pin`, `folders new` and
-// `move`). With --json each prints one line in agent-browser's shape,
+// `move`), and the page session verbs in agent-browser's words (`open`, `back`, `forward`, `reload`, `close` and `tab …`). With --json each prints one line in agent-browser's shape,
 // {"success":true,"data":…} or {"success":false,"error":"…","code":"…"}; the commands of step 1 keep their own shape (cli/README.md).
 #include <algorithm>
 #include <array>
@@ -15,6 +15,7 @@
 #include "native/core/cli/control_client.h"
 #include "native/core/control/actions.h"
 #include "native/core/control/listing.h"
+#include "native/core/control/page_verbs.h"
 #include "native/core/control/script_log.h"
 #include "native/core/fs/fs.h"
 
@@ -27,6 +28,19 @@ namespace {
 namespace fs = crescent::fs;
 using control::ErrorCode;
 using control::Json;
+
+// Where the secret of a page session is kept between runs: never an argument, which other programs can read.
+constexpr const char* kSessionKeyVariable = "CRESCENT_SESSION_KEY";
+// Longer than any key the browser makes: anything else in the variable is not one.
+constexpr size_t kMaxSessionKey = 128;
+
+// The line a shell takes to keep the key, when it is of the form the browser makes (so that nothing else gets into a line that may be run).
+std::string ExportLine(const std::string& key) {
+  const bool plain = !key.empty() && key.size() <= kMaxSessionKey && std::ranges::all_of(key, [](char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '-' || c == '_';
+  });
+  return plain ? "export " + std::string(kSessionKeyVariable) + "=" + key : std::string();
+}
 
 void PrintLine(const Json& value, Context& context) {
   std::string out;
@@ -68,7 +82,7 @@ int Fail(const std::string& route, const control::Error& error, const control::I
     envelope.Set("error", error.message);
     envelope.Set("code", error.code);
     const Json fields = control::ErrorJson(error);
-    for (const char* key : {"grant", "prompt", "site", "candidates"}) {
+    for (const char* key : {"grant", "prompt", "site", "candidates", "sessionKey"}) {
       if (const Json* value = fields.Get(key)) envelope.Set(key, *value);
     }
     if (running) envelope.Set("instances", InstancesJson(running->alive));
@@ -84,6 +98,7 @@ int Fail(const std::string& route, const control::Error& error, const control::I
       const std::string space = member("space");
       context.err << "  " << member("id") << "  " << member("name") << (space.empty() ? "" : "  (Space " + space + ")") << "\n";
     }
+    if (const std::string line = ExportLine(error.session_key); !line.empty()) context.err << "The session was started all the same:\n" << line << "\n";
     if (running) {
       if (!running->error.empty()) context.err << fs::ShownName(running->error) << "\n";
       context.err << (running->alive.empty() ? "No running Crescent was found.\n" : "Running:\n");
@@ -135,6 +150,8 @@ std::optional<int> Ask(const std::string& route, control::Request& request, cons
   request.id = "1";
   request.profile = profile;
   request.cause = *cause;
+  request.session = invocation.Option("session").value_or("default");
+  if (const std::optional<std::string> key = context.env.Var(kSessionKeyVariable); key && key->size() <= kMaxSessionKey) request.session_key = *key;
 
   call.error = browser.error;
   if (browser.endpoint) {
@@ -366,6 +383,16 @@ int RunPerTab(const char* route, control::Request& request, const char* key, con
   const bool refused = std::ranges::any_of(tabs->items(), [](const Json& tab) { return Member(tab, "result") == "refused"; });
   std::vector<std::vector<std::string>> rows = {{"ID", "RESULT", "WHY"}};
   for (const Json& tab : tabs->items()) rows.push_back({Cell(Member(tab, "id")), Cell(Member(tab, "result")), Cell(Member(tab, "why"), 100)});
+  // A tab that was not closed because it is in a split view: a script never closes one. It is no failure.
+  const Json* left = call.data.Get("tabsLeft");
+  if (left && left->is_array()) {
+    for (const Json& tab : left->items()) {
+      const std::string reason = Member(tab, "reason");
+      if (reason == "split_view") rows.push_back({Cell(Member(tab, "id")), "left_open", "It is in a split view, so it was left open."});
+      if (reason == "pinned") rows.push_back({Cell(Member(tab, "id")), "left_open", "It is a pin, so it was left open."});
+      if (reason == "would_ask") rows.push_back({Cell(Member(tab, "id")), "left_open", "Its page asks before it is left, so it was left open: close it in Crescent."});
+    }
+  }
   if (invocation.Flag("json")) {
     Succeed(std::move(call.data), context);
   } else {
@@ -484,7 +511,7 @@ int RunPin(const Invocation& invocation, Context& context) {
   control::Request request;
   request.verb = "pin";
   request.args = Json::MakeObject();
-  request.args.Set("tab", invocation.positionals.front());
+  if (!invocation.positionals.empty()) request.args.Set("tab", invocation.positionals.front());
   TakeOptions({"folder"}, invocation, request);
   return RunPerTab("pin", request, "tabs", invocation, context);
 }
@@ -536,6 +563,186 @@ int RunFoldersMove(const Invocation& invocation, Context& context) {
   const bool unchanged = Member(call.data, "result") == "unchanged";
   context.out << (unchanged ? "The folder " : "Moved the folder ") << Said(call, "id") << (unchanged ? " is there already" : "") << " (Profile "
               << Said(call, "profile") << ").\n";
+  return kExitOk;
+}
+
+// ---- Page sessions ----
+
+namespace {
+
+// An address as agent-browser takes it: "example.com" and "localhost:3000" are https. A word with a scheme of its own is left as written, for the browser to
+// refuse when it is not one a script may open.
+std::string WholeAddress(const std::string& typed) {
+  if (typed.find("://") != std::string::npos || typed.starts_with("about:")) return typed;
+  const size_t colon = typed.find(':');
+  const bool port = colon != std::string::npos && colon + 1 < typed.size() && typed[colon + 1] >= '0' && typed[colon + 1] <= '9';
+  if (colon != std::string::npos && colon < typed.find_first_of("/?#") && !port) return typed;
+  return "https://" + typed;
+}
+
+// Sends one page verb. Returns the exit code when there is no answer to print.
+std::optional<int> Page(const std::string& route, control::Request& request, const Invocation& invocation, Context& context, CallResult& call) {
+  if (request.args.is_null()) request.args = Json::MakeObject();
+  request.session = invocation.Option("session").value_or("default");
+  // Said here, before any browser is looked for: the browser would refuse the same.
+  if (const std::optional<control::Error> wrong = control::CheckPageArgs(request)) return Fail(route, *wrong, nullptr, invocation, context);
+  Browser browser;
+  return Ask(route, request, invocation, context, browser, call);
+}
+
+// The address and title, when the reply holds them: it does for a caller who may read them.
+void PrintPage(const CallResult& call, Context& context) {
+  if (const std::string title = Member(call.data, "title"); !title.empty()) context.out << "  " << fs::ShownName(title) << "\n";
+  if (const std::string url = Member(call.data, "url"); !url.empty()) context.out << "  " << fs::ShownName(url) << "\n";
+}
+
+// The secret of a session this call started, as a line the caller's shell can run.
+void PrintKey(const CallResult& call, Context& context) {
+  const std::string line = ExportLine(Member(call.data, "sessionKey"));
+  if (line.empty()) return;
+  context.err << "A session was started. Run this line, so that a site you allow for the session stays allowed for your next commands:\n";
+  context.out << line << "\n";
+}
+
+// `open`, `back`, `forward` and `reload`: a tab that loaded.
+int RunLoad(const char* route, control::Request& request, const Invocation& invocation, Context& context) {
+  CallResult call;
+  if (const std::optional<int> failed = Page(route, request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  const Json* loaded = call.data.is_object() ? call.data.Get("loaded") : nullptr;
+  const bool still = loaded && loaded->is_bool() && !loaded->as_bool();
+  context.out << "Tab " << Said(call, "tab") << (still ? " is still loading." : " loaded.") << "\n";
+  PrintPage(call, context);
+  PrintKey(call, context);
+  return kExitOk;
+}
+
+int RunMove(const char* route, const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = route;
+  request.args = Json::MakeObject();
+  return RunLoad(route, request, invocation, context);
+}
+
+}  // namespace
+
+int RunOpen(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "open";
+  request.args = Json::MakeObject();
+  request.args.Set("url", WholeAddress(invocation.positionals.front()));
+  if (invocation.Flag("focus")) request.args.Set("focus", true);
+  return RunLoad("open", request, invocation, context);
+}
+int RunBack(const Invocation& invocation, Context& context) { return RunMove("back", invocation, context); }
+int RunForward(const Invocation& invocation, Context& context) { return RunMove("forward", invocation, context); }
+int RunReload(const Invocation& invocation, Context& context) { return RunMove("reload", invocation, context); }
+
+// The tabs `close --tabs` left open for one reason ("split_view", "pinned" or "would_ask"), as "t2, t3"; empty when none.
+std::string LeftFor(const Json& data, std::string_view reason) {
+  const Json* tabs = data.is_object() ? data.Get("tabsLeft") : nullptr;
+  std::string names;
+  if (!tabs || !tabs->is_array()) return names;
+  for (const Json& tab : tabs->items()) {
+    const std::string name = Member(tab, "tab");
+    if (!name.empty() && Member(tab, "reason") == reason) names += (names.empty() ? "" : ", ") + fs::ShownName(name);
+  }
+  return names;
+}
+
+int RunClose(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "close";
+  request.args = Json::MakeObject();
+  if (invocation.Flag("tabs")) request.args.Set("tabs", true);
+  CallResult call;
+  if (const std::optional<int> failed = Page("close", request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  if (!Set(call.data, "closed")) {
+    context.out << "There was no session.\n";
+    return kExitOk;
+  }
+  context.out << "Closed the session. Tabs closed: " << Said(call, "tabsClosed") << ".";
+  if (const std::string left = LeftFor(call.data, "split_view"); !left.empty()) context.out << " Left open, in a split view: " << left << ".";
+  if (const std::string left = LeftFor(call.data, "pinned"); !left.empty()) context.out << " Left open, pinned: " << left << ".";
+  if (const std::string left = LeftFor(call.data, "would_ask"); !left.empty()) context.out << " Left open, the page asks before it is left: " << left << ".";
+  context.out << "\n";
+  return kExitOk;
+}
+
+// `crescent tab`: the list, or with a word the tab to make active.
+int RunTab(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.args = Json::MakeObject();
+  CallResult call;
+  if (!invocation.positionals.empty()) {
+    request.verb = "tab.select";
+    request.args.Set("tab", invocation.positionals.front());
+    if (const std::optional<int> failed = Page("tab", request, invocation, context, call)) return *failed;
+    if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+    context.out << "Tab " << Said(call, "tab") << " is active.\n";
+    PrintPage(call, context);
+    return kExitOk;
+  }
+  request.verb = "tab.list";
+  if (const std::optional<int> failed = Page("tab", request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  const Json* tabs = call.data.is_object() ? call.data.Get("tabs") : nullptr;
+  if (!tabs || !tabs->is_array()) {
+    return Fail("tab", control::MakeError(ErrorCode::kInternal, "The browser's reply holds no list."), nullptr, invocation, context);
+  }
+  if (tabs->items().empty()) {
+    context.out << "The session has no tab.\n";
+    return kExitOk;
+  }
+  std::vector<std::vector<std::string>> rows = {{"TAB", "LABEL", "ACTIVE", "FROM", "TITLE", "URL"}};
+  for (const Json& tab : tabs->items()) {
+    rows.push_back({Cell(Member(tab, "tab")), Cell(Member(tab, "label")), Set(tab, "active") ? "active" : "", Set(tab, "opened") ? "opened" : "adopted",
+                    Cell(Member(tab, "title")), Cell(Member(tab, "url"))});
+  }
+  PrintTable(rows, context);
+  return kExitOk;
+}
+
+int RunTabNew(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "tab.new";
+  request.args = Json::MakeObject();
+  if (!invocation.positionals.empty()) request.args.Set("url", WholeAddress(invocation.positionals.front()));
+  TakeOptions({"label"}, invocation, request);
+  if (invocation.Flag("focus")) request.args.Set("focus", true);
+  CallResult call;
+  if (const std::optional<int> failed = Page("tab new", request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  context.out << "Opened tab " << Said(call, "tab") << ".\n";
+  PrintPage(call, context);
+  PrintKey(call, context);
+  return kExitOk;
+}
+
+int RunTabClose(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "tab.close";
+  request.args = Json::MakeObject();
+  if (!invocation.positionals.empty()) request.args.Set("tab", invocation.positionals.front());
+  CallResult call;
+  if (const std::optional<int> failed = Page("tab close", request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  context.out << "Closed tab " << Said(call, "closed") << ".\n";
+  return kExitOk;
+}
+
+int RunTabAdopt(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "tab.adopt";
+  request.args = Json::MakeObject();
+  request.args.Set("tab", invocation.positionals.front());
+  CallResult call;
+  if (const std::optional<int> failed = Page("tab adopt", request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  context.out << "The session has that tab as " << Said(call, "tab") << ".\n";
+  PrintPage(call, context);
+  PrintKey(call, context);
   return kExitOk;
 }
 

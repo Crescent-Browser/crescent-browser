@@ -219,10 +219,14 @@ void ControlGrants::WhenLoaded(base::OnceClosure done) {
   Load();
 }
 
-ControlGrants::Settled ControlGrants::Answer(const command::Actor& by, uint64_t ticket, control::PromptChoice choice, int64_t now_ms) {
+ControlGrants::Settled ControlGrants::Answer(const command::Actor& by,
+                                             uint64_t ticket,
+                                             control::PromptChoice choice,
+                                             int64_t now_ms,
+                                             control::SiteAccess access) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const std::string before = gate_.stored().Serialize();
-  Settled settled = gate_.Answer(by, ticket, choice, now_ms, Now());
+  Settled settled = gate_.Answer(by, ticket, choice, now_ms, Now(), access);
   if (gate_.stored().Serialize() != before) Save(/*removed=*/false);
   Changed();
   return settled;

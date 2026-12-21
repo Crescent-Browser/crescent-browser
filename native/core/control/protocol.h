@@ -47,8 +47,8 @@ enum class ErrorCode {
   kGrantRequired, kNeverAllowed,                                                                            // permission
   kProfileNotOpen, kNoWindow, kPrivateWindow,                                                               // target
   kNotFound, kAmbiguous, kNotArchivable, kLastSpace, kInvalidName, kLimitReached,                           // Crescent's own things
-  kUnknownCommand, kCommandNotRunnable, kCommandDisabled,                                                   // commands run
-  kUnknownRef, kTabGone, kTabLocked, kSiteNotAllowed, kNotEditable, kReadOnly, kDisabled, kNotCheckable,    // pages
+  kUnknownCommand, kCommandNotRunnable, kCommandDisabled, kNotForScripts, kBusy,                                       // commands run
+  kUnknownRef, kTabGone, kTabLocked, kTabInSplit, kTabPinned, kTabWouldAsk, kSiteNotAllowed, kNotEditable, kReadOnly, kDisabled, kNotCheckable,    // pages
   kOptionNotFound, kNotMultiple, kMalformedValue, kTimeout, kNavigationFailed, kSecretField, kEvalNotAllowed, kUnsupported,
   kInternal,
 };
@@ -76,6 +76,8 @@ struct Error {
   std::string prompt;  // "shown", "queued", "timed_out", "denied" or "blocked"
   std::string site;
   Json candidates;     // null when there are none
+  // The secret of a page session that this failed request started (a page that did not load): it is given once, in the reply that starts it.
+  std::string session_key;
 };
 Error MakeError(ErrorCode code, std::string message);
 
@@ -97,6 +99,7 @@ struct Request {
   Json args = Json::MakeObject();
   std::optional<std::string> profile;  // target.profile: a Profile's name or directory
   std::string session = "default";
+  std::string session_key;  // the page session's secret, when the caller has it: what its site grants are held by. Never logged
   std::string cause;  // one id for one run of a script, so the log groups its calls
   bool wait = true;   // hold the request while a prompt is open
 };

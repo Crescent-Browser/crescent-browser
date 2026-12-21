@@ -32,6 +32,7 @@ struct LogContext {
   std::optional<std::string> chat;  // as the hello gave it, "<chat id>:<secret>": only the id is kept
   std::string profile;              // the Profile's directory
   std::string tab;                  // "t2" or a tab's id
+  std::string session;              // the name of the page session the request is about; empty with none. Never its secret.
   // The whole ids of what was acted on, as the browser holds them. Empty: the id-shaped words of the request's "ids" are recorded instead.
   std::vector<std::string> ids;
   std::string page_address;         // the address of the page the verb acted on: only its site is kept

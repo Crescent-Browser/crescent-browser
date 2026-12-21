@@ -148,7 +148,7 @@ UTF-8, one JSON object per line, no embedded newlines. A request line is at most
 {"success":false,"error":"Reading tab addresses needs your OK in Crescent.","code":"grant_required","grant":"tabs.read"}
 ```
 
-**U:** the `success`/`data`/`error` envelope is from memory of agent-browser's README. The two pages fetched for this design document `code` on failures and fields such as `data.result` and `refsValid`, but not the envelope itself. PR 4.7 pins it with fixtures recorded from a real agent-browser (section 6).
+**U:** the `success`/`data`/`error` envelope is from memory of agent-browser's README. The two pages fetched for this design document `code` on failures and fields such as `data.result` and `refsValid`, but not the envelope itself. PR 4.7 writes it as described here and pins it with the tool's tests (section 6). No recording of a real agent-browser is in the repository, so it is still unconfirmed.
 
 ### 2.5 Errors
 
@@ -159,11 +159,12 @@ Exit codes: `0` done, `1` the verb failed, `2` wrong usage (prints help, runs no
 | `not_running`, `connect_failed`, `bad_token`, `version_mismatch` | channel |
 | `connection_lost` (exit 1) | channel: the connection closed after the request was sent, so the browser may have acted |
 | `bad_request`, `unknown_verb`, `bad_args`, `too_large` | shape |
-| `grant_required` (with `grant`, and `prompt`: `shown`, `queued`, `timed_out`, `denied`, `blocked`), `never_allowed` | permission |
+| `grant_required` (with `grant`, and `prompt`: `shown`, `queued`, `timed_out`, `denied`, `blocked`), `never_allowed`, `not_for_scripts` (a command that closes tabs, unpins one, or works on split views) | permission |
 | `profile_not_open`, `no_window`, `private_window` | target |
 | `not_found`, `ambiguous` (with `candidates`), `not_archivable`, `last_space`, `invalid_name`, `limit_reached` | Crescent's own things |
 | `unknown_command`, `command_not_runnable`, `command_disabled` | `commands run` |
-| `unknown_ref`, `tab_gone`, `tab_locked`, `site_not_allowed` (with `site`), `not_editable`, `read_only`, `disabled`, `not_checkable`, `option_not_found`, `not_multiple`, `malformed_value`, `timeout`, `navigation_failed`, `secret_field`, `eval_not_allowed`, `unsupported` | pages. The names agent-browser documents are used as they are (**F** its commands page: `tab_gone`, `tab_locked`, `not_editable`, `read_only`, `disabled`, `malformed_value`, `not_checkable`, `option_not_found`, `ambiguous`, `not_multiple`) |
+| `busy` (a split view's picker is open in a window) | every verb that changes anything |
+| `unknown_ref`, `tab_gone`, `tab_locked`, `tab_in_split`, `tab_pinned`, `tab_would_ask`, `site_not_allowed` (with `site`), `not_editable`, `read_only`, `disabled`, `not_checkable`, `option_not_found`, `not_multiple`, `malformed_value`, `timeout`, `navigation_failed`, `secret_field`, `eval_not_allowed`, `unsupported` | pages. The names agent-browser documents are used as they are (**F** its commands page: `tab_gone`, `tab_locked`, `not_editable`, `read_only`, `disabled`, `malformed_value`, `not_checkable`, `option_not_found`, `ambiguous`, `not_multiple`) |
 | `internal` | a bug; the message carries an id that is also in the log |
 
 A message is one plain sentence saying what to do next. A refusal always names the exact grant (**F** issue #280: "A refused call returns a JSON error that names the exact grant").
@@ -198,6 +199,7 @@ Each write a verb makes runs inside `ScopedChangeOrigin(ChangeActor::kScript, "c
 | `commands.safe` | `commands run` for ids of class `safe` (section 3.4) | granted |
 | `tabs.read` | tab and pin addresses and titles | **prompt** |
 | `tabs.close` | close, archive: anything the person had open, a tab a session adopted too | **prompt** |
+| `tabs.adopt:<tab>` | `tab adopt <id\|active>`: a page session is given that one tab | **prompt**, asked each time, never stored |
 | `organize` | move tabs, pins and folders; mute | **prompt** |
 | `commands.all` | `commands run` for ids of class `ask` | **prompt** |
 | `page.read:<site>` | `snapshot`, `get`, `is`, `wait`, `screenshot` on that site in the person's Profile | **prompt**, per site and Profile |
@@ -232,7 +234,8 @@ Profile: Personal
 - **Page grants** (`page.read:<site>`, `page.act:<site>`), from PR 4.7 on. The button reads **Allow for this script session**, with a line under it saying when it ends.
   - The grant belongs to a page session and is keyed by a secret that the browser makes when the session starts. The secret is given only in that reply, printed as an `export` line. It is never in argv or in the script log.
   - It covers that session, that site and that Profile. It ends when the session closes, on **Stop** or **Stop all scripts**, at quit, after 15 minutes without use, or after 4 hours at most.
-  - A caller without the secret gets a grant for its one connection.
+  - The tool prints it as `export CRESCENT_SESSION_KEY=…` and sends it back from that variable. It is never an argument.
+  - A caller without the secret gets a grant for its one connection, and the button reads **Allow once**.
   - The browser makes no hard check of the caller's terminal session. The log records the pid and the session.
 - One prompt at a time, at most three waiting; the rest get `grant_required` with `prompt: "blocked"`. After **Not now**, the same grant is not asked again for ten minutes of this launch; Settings shows it under "Asked and refused" with an Allow button. Closing the prompt or its window counts as **Not now**. A prompt that nobody answers for 60 seconds goes away, and that is not a refusal. This holds for a request sent with `wait: false` too, which is answered at once with `prompt: "shown"`, or `"queued"` when its question is not on screen yet. A request that needs a grant while the stored grants are still being read (macOS may be asking for the keychain's password) waits at most the same 60 seconds, `wait: false` included, and is then refused with `prompt: "timed_out"`. When there is no normal window to ask in, the request is refused and no window is opened.
 - The prompt has no verb, is not a web page, and is not in any tab a page session can attach to. It is not reachable through the socket.
@@ -344,7 +347,7 @@ Every verb takes `--json`, `--profile`, and prints a short table without `--json
 | --- | --- | --- | --- | --- |
 | `tabs list [--space S] [--today] [--pinned] [--older-than 7d] [--urls]` | Tabs of the Profile: id, window, Space, folder, pinned, favorite, loaded, muted, last viewed, split; `url`, `title` and a pin's `name` only with `tabs.read` (else `"redacted":["url","title"]`). Nothing asks for that unless `--urls` is given: without it no request could bring up the question | `structure.read` (+ `tabs.read`) | none | `TabStripModel` of each normal window; `TabSpace`, `TabFolder`, `TabViewedMs` (**F** `crescent_stash.h`) |
 | `tabs open <url> [--space S] [--background] [--window new]` | A new Today tab. `http`, `https` only | `open` | like `tab.new`, without the Command Bar | `chrome::AddTabAt` (**F** `chrome/browser/ui/browser_tabstrip.h:45`), then `SetTabSpace` |
-| `tabs close <id…>` | What Cmd+W does to each: a Today tab goes to the Archive, a pin unloads and stays | `tabs.close` | `tab.archive` | `TabStripModel::CloseWebContentsAt` with the user-gesture close type |
+| `tabs close <id…>` | What Cmd+W does to each: a Today tab goes to the Archive; a pin, a tab in a split view and a page that asks before it is left are left open | `tabs.close` | `tab.archive` | `TabStripModel::CloseWebContentsAt` with the user-gesture close type |
 | `tabs archive <id…>` | The same, but refuses pins, Favorites and split panes (`not_archivable`), so a clean-up script cannot unload pins by mistake | `tabs.close` | `tab.archive` | `CanBulkArchiveTab` (**F** `bulk_tabs.h:104`) |
 | `tabs move <id…> --space S [--folder F] [--pin]` | Move to a Space, optionally into a folder as pins | `organize` | none (the Move to panel) | `MoveTabsTo(tabs, MoveTarget{space, folder, pin})` (**F** `workspace_commands.h:307-316`) |
 | `tabs mute <id…> [--off]` | Mute or unmute | `organize` | none | `SetTabAudioMuted` (**F** `chrome/browser/ui/tabs/tab_muted_utils.h:34`) |
@@ -372,7 +375,7 @@ The registry holds 126 ids, from `page.reload` to `browsing_data.clear` and `app
 | Class | Examples | Needs |
 | --- | --- | --- |
 | `safe` | `sidebar.toggle`, `space.next`, `split.create`, `zoom.in`, `page.reload`, `settings.open`, `archive.show` | `commands.safe` |
-| `ask` | `tab.archive`, `today.clear`, `window.close`, `tab_group.close`, `tab.toggle_pin`, `url.copy_clean` and the other copy commands (they write the clipboard), `downloads.open` (it shows file names and where they came from) | `commands.all` |
+| `ask` | `url.copy_clean` and the other copy commands (they write the clipboard), `downloads.open` (it shows file names and where they came from). `tab.archive`, `today.clear`, `window.close`, `tab_group.close`, `split.close_pane` and `tab.toggle_pin` (unpinning closes the copy of the pin that is a pane in another window) are class `ask` too, but a script may not run them: `not_for_scripts`, since scripts close tabs with `tab close` or `tabs close`. Every `split.*` command is `not_for_scripts` too, whatever its class: split views are the person's | `commands.all` |
 | `never` | `app.quit`, `browsing_data.clear`, `profile.show_menu`, `devtools.*`, `page.save_as`, `page.print*`, `file.open`, `window.new_private` | refused: `never_allowed` |
 
 Commands with no number (actions such as `split.add_left`; **F** number 0 in `command_registry.h`) run through `RunCommandById` (`command_bar.cc`), the same code a `run` entry of the config folder uses. PR 4.3 built this with `commands run`.
@@ -404,7 +407,7 @@ Facts about agent-browser's syntax come from its README and commands page, read 
 
 **Differences a script may notice,** all stricter:
 
-- `open` navigates the session's active tab, as in agent-browser. With no tab yet, it opens one as `t1`. It never takes over a tab the person has open.
+- `open` navigates the session's active tab, as in agent-browser. With no tab yet, it opens one as `t1`. It never takes over a tab the person has open. When the active tab is one the person handed over, `open` needs `page.act` for the site it shows.
 - `close` ends the session and detaches. It closes the tabs the session opened only with `--tabs`. That and `tab close` of such a tab need only `open`; `tab close` of an adopted tab needs `tabs.close`. The verb table holds `tabs.close` for `tab close`; the session code lowers it to `open` for a tab the session opened.
 - Refs stop working after any change of the main document, back and forward included (`unknown_ref`, and `refsValid: false`). agent-browser keeps them when Chrome restores a cached document.
 - Cross-site frames are shown as one line, not entered.
@@ -440,13 +443,15 @@ Asked by: crescent · started from Terminal (pid 4312) · tab "Pull requests"
 
 It could read whatever you can see on github.com while you are signed in.
 
-   ( ) Read only          see the page, take pictures of it
+   (•) Read only          see the page, take pictures of it
    ( ) Read and control   also click, type and submit
 
-                 [ Not now ]   [ Allow this time ]   [ Allow until I quit ]
+     [ Allow until I quit ]   [ Allow for this script session ]   [ Not now ]
 ```
 
 - There is no "Always allow" for a site in step 4 (an open question below).
+- **Read only** is chosen to begin with. When a verb that acts was asked for and **Read only** is allowed, reading is granted and the verb is refused.
+- The middle button reads **Allow once** for a caller without the session's secret (section 2.6).
 - When a controlled tab goes to a site that was not allowed (the script clicked a link), the page loads as usual, but page verbs on it return `site_not_allowed` with the site, and the prompt is shown for that site.
 - A frame from another site is one line in the snapshot (`- iframe "payment-frame" [ref=e3]`) and is not entered.
 - Private windows are never used.
@@ -457,7 +462,7 @@ It could read whatever you can see on github.com while you are signed in.
 | --- | --- |
 | The tab's row in the sidebar | a small script mark, in the place the audio mark uses |
 | The page | a thin accent border while a session is attached (Chromium has the same idea for its own actor, `chrome/browser/actor/ui/actor_border_view_controller.h`, **F**, which Crescent does not use) |
-| The page bar | "A script is using this tab · **Stop**". Stop detaches the session from the tab and ends its "this time" grant for the site. That grant outlasts one call only if "this time" does (open question 18) |
+| The page bar | "A script is using this tab · **Stop**". Stop takes the tab from the session and ends what was allowed for its site, for the session and for single runs |
 | The sidebar footer | "1 script connected" while any client has a session; its menu has **Stop all scripts**, which closes every connection and session |
 | Settings › Advanced › Scripts | the activity list |
 
@@ -481,6 +486,8 @@ The person's own typing and clicking are never blocked. A throwaway session's wi
 | `content::WebContentsObserver::PrimaryPageChanged` | drops refs on navigation |
 | `WebContents::IncrementCapturerCount` (**F** `content/public/browser/web_contents.h:927`) | keeps a background tab drawing while a session reads or pictures it |
 | `Profile::OTRProfileID::CreateUniqueForDevTools` | throwaway sessions |
+
+**Built so far** (PR 4.7): `PageDevToolsClient` subclasses `DevToolsAgentHostClient` directly, not `SimpleDevToolsProtocolClient`, and the list (`native/core/control/page_rules.cc`) is empty, because no verb sends a method yet.
 
 **The fixed list of protocol methods** (`kPageCdpMethods`; all **F** in `third_party/blink/public/devtools_protocol/domains/*.pdl` or `js_protocol.pdl`):
 
@@ -576,7 +583,7 @@ Each is at most about 1,500 changed lines, into `next/v0.2`, branch `v0.2/<topic
 | 4.4 | `v0.2/control-read` | `tabs list`, `spaces list`, `pins list`, `folders list`, with redaction and `--urls` to ask for the addresses; `log` | live: two windows, two Profiles, a private window is absent; without `tabs.read` no address appears anywhere in the reply (a test greps the bytes) |
 | 4.5 | `v0.2/control-tabs` | `tabs open/close/archive/mute`, `spaces new/switch` (`commands run` moved to 4.3) | live: a pin survives `close`, `archive` refuses it; Archive records name a script |
 | 4.6 | `v0.2/control-pins` | `pins add/move`, `pin --folder`, `folders new/move`, `tabs move` | live: a pin added with one window open appears in a second window; names with clashes give `ambiguous`; the Hub publishes the change once |
-| 4.7 | `v0.2/page-sessions` | `PageSessions`, `PageDevToolsClient`, `tab`, `tab new`, `tab tN`, `tab close`, `tab adopt`, `open`, `back`, `forward`, `reload`, `close`, the site prompt, the indicators | unit: the method list is exactly the allowed one; `MayAttachToURL` table. Live against a local fixture site (no network): ids never reused, an unadopted tab cannot be touched, Stop detaches. Fixtures recorded from agent-browser pin the JSON envelope |
+| 4.7 | `v0.2/page-sessions` | `PageSessions`, `PageDevToolsClient`, `tab`, `tab new`, `tab tN`, `tab close`, `tab adopt`, `open`, `back`, `forward`, `reload`, `close`, the site prompt, the indicators | unit: the method list is exactly the allowed one; `MayAttachToURL` table. Live against a local fixture site (no network): ids never reused, an unadopted tab cannot be touched, Stop detaches. The JSON envelope is pinned by the tool's tests, written from section 4: no recordings of agent-browser are in the repository |
 | 4.8 | `v0.2/page-read` | `snapshot`, `-i`, refs, `get`, `is`, `wait` | ctest: snapshot text from recorded trees; live: refs die on navigation; password values never appear; a cross-site frame is one line |
 | 4.9 | `v0.2/page-act` | `click`, `dblclick`, `fill`, `type`, `press`, `hover`, `focus`, `select`, `check`, `uncheck`, `scroll`, `scrollintoview`, `find` | live: each verb and each documented error code on fixture pages; a background tab still works |
 | 4.10 | `v0.2/page-isolated` | `--isolated` sessions, `eval` there, `screenshot`, autofill off in controlled tabs | live: `eval` is refused in the real Profile; a saved password is not filled in a controlled tab (test Profile with a mock keychain); the throwaway session leaves no file behind |

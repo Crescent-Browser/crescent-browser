@@ -156,3 +156,14 @@ and `//crescent:control_browser_public` for the caller. Nothing is added on Wind
 code is in `chromium/crescent/control_*`. The exporter does not produce this file yet, as
 for `0012`.
 
+
+## Page sessions (0014, hand-written, not compiled)
+
+`0014-page-sessions.patch` is written by hand, against the stack through `0013`. It shows
+what the control channel's page sessions hold: a mark on the tab's sidebar row, in the sound
+mark's place; an accent border around the held page, with the page inset by its width; and
+a row at the foot of the sidebar with **Stop all scripts**. It adds `script_row.cc` to the
+views frame target, `page_devtools_client.cc` there beside the other control sources (not on
+Windows), and `//crescent:script_marks` to the targets that read the marks. The page bar's
+"A script is using this tab · Stop" is in `chromium/crescent/page_bar.cc`. The exporter does
+not produce this file yet, as for `0012`.

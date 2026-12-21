@@ -202,6 +202,7 @@ class PageBar : public views::AccessiblePaneView,
   void UpdateAddress();
   void UpdateShield();
   void BlockingSettingsChanged();
+  void ScriptMarksChanged();
   void UpdateNavigationButtons();
   void BindPageActions();
   void UpdateSurface();
@@ -231,6 +232,7 @@ class PageBar : public views::AccessiblePaneView,
 
   raw_ptr<PageBarButton> toggle_ = nullptr;
   raw_ptr<PageBarChip> private_ = nullptr;
+  raw_ptr<PageBarChip> script_ = nullptr;  // Stop, while a script holds the page.
   raw_ptr<PageBarButton> back_ = nullptr;
   raw_ptr<PageBarButton> forward_ = nullptr;
   raw_ptr<PageBarButton> reload_ = nullptr;
@@ -272,6 +274,7 @@ class PageBar : public views::AccessiblePaneView,
 
   base::CallbackListSubscription attached_;
   base::CallbackListSubscription detached_;
+  base::CallbackListSubscription script_changed_;
   base::WeakPtrFactory<PageBar> weak_{this};
 };
 

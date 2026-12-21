@@ -94,7 +94,13 @@ class ControlGrants {
   const control::GrantGate& gate() const { return gate_; }
 
   // The person's acts. Each does nothing for an actor that is not the person.
-  Settled Answer(const command::Actor& by, uint64_t ticket, control::PromptChoice choice, int64_t now_ms);
+  Settled Answer(const command::Actor& by,
+                 uint64_t ticket,
+                 control::PromptChoice choice,
+                 int64_t now_ms,
+                 control::SiteAccess access = control::SiteAccess::kAsAsked);
+  // For a change made on the gate that Settings shows, such as a page session's grant that ended.
+  void NotifyChanged() { Changed(); }
   bool Remove(const command::Actor& by, const std::string& actor, const std::string& capability, const std::string& profile);
   // Settings' Allow of something refused. The requests it lets go are told to the settled callback.
   bool AllowRefused(const command::Actor& by, const std::string& actor, const std::string& capability, const std::string& profile);

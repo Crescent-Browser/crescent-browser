@@ -62,7 +62,7 @@ std::map<std::string, NamedTab> ById(const std::vector<const WindowTabs*>& windo
       NamedTab& named = tabs[FoldAscii(tab.id)];
       if (named.id.empty()) named.id = tab.id;
       named.copies.push_back(
-          {window->id, tab.pinned, tab.favorite, !tab.split.empty(), tab.group, tab.group_tabs, tab.space, tab.folder, tab.live_row, window_at, tab_at});
+          {window->id, tab.pinned, tab.favorite, tab.split, tab.group, tab.group_tabs, tab.space, tab.folder, tab.live_row, window_at, tab_at, tab.live});
     }
   }
   return tabs;
@@ -70,46 +70,20 @@ std::map<std::string, NamedTab> ById(const std::vector<const WindowTabs*>& windo
 
 std::string Numbered(size_t count, std::string_view what) { return std::to_string(count) + " " + std::string(what); }
 
-// What `tabs close` or `tabs archive` came to for one tab, from what became of each of its copies.
-Json Closed(const NamedTab& tab, bool archive, ActionHost& host) {
-  Json windows = Json::MakeArray();
-  size_t closed = 0, unloaded = 0, kept = 0, waiting = 0;
-  for (const TabCopy& copy : tab.copies) {
-    switch (host.CloseTab(copy.window, tab.id)) {
-      case CloseOutcome::kClosed: ++closed; break;
-      case CloseOutcome::kUnloaded: ++unloaded; break;
-      case CloseOutcome::kKeptLoaded: ++kept; break;
-      case CloseOutcome::kWaiting: ++waiting; break;
-      case CloseOutcome::kGone: continue;
+// Closes each copy of each tab: none is in a split view (CheckNotInSplit).
+void CloseEach(const std::vector<NamedTab>& tabs, ActionHost& host, ActionLog* log) {
+  for (const NamedTab& tab : tabs) {
+    for (const TabCopy& copy : tab.copies) {
+      const CloseOutcome outcome = host.CloseTab(copy.window, TabRef{tab.id, copy.live});
+      log->closes.push_back(CloseCall{tab.id, copy.window, copy.live, std::string(), outcome});
     }
-    windows.Push(copy.window);
   }
-  Json item = Json::MakeObject();
-  item.Set("id", tab.id);
-  // The one a person has to know of comes first.
-  if (waiting) {
-    item.Set("result", "waiting");
-    // Said so that it is true of a page that only has something to run first, too.
-    item.Set("why", "The page, or one it shares a split view with, is being asked before it is left. If you are asked, agree in Crescent for the close to go on.");
-  } else if (closed) {
-    item.Set("result", archive ? "archived" : "closed");
-  } else if (unloaded) {
-    item.Set("result", "unloaded");
-  } else if (kept) {
-    item.Set("result", "kept_loaded");
-    item.Set("why", "It is a pin that stays loaded, such as one you keep loaded, so it was only left.");
-  } else {
-    item.Set("result", "refused");
-    item.Set("why", "It was closed before this could be done.");
-  }
-  item.Set("windows", std::move(windows));
-  return item;
 }
 
 Json Muted(const NamedTab& tab, bool muted, ActionHost& host) {
   Json windows = Json::MakeArray();
   for (const TabCopy& copy : tab.copies) {
-    if (host.MuteTab(copy.window, tab.id, muted)) windows.Push(copy.window);
+    if (host.MuteTab(copy.window, TabRef{tab.id, copy.live}, muted)) windows.Push(copy.window);
   }
   Json item = Json::MakeObject();
   item.Set("id", tab.id);
@@ -124,14 +98,23 @@ Json Muted(const NamedTab& tab, bool muted, ActionHost& host) {
 }
 
 // `tabs close`, `tabs archive` and `tabs mute`: every id is found, and found fit, before anything is done.
-Reply OnTabs(const Request& request, const ListContext& context, const std::vector<const WindowTabs*>& windows, ActionHost& host, ActionLog* log) {
+Reply OnTabs(const Request& request, const ListContext& context, const std::vector<const WindowTabs*>& windows, ActionHost& host, ActionLog* log,
+             const std::map<std::string, std::string>& held) {
   if (windows.empty()) return Refusal(request.id, MakeError(ErrorCode::kNoWindow, "That Profile has no window, so it has no tab to act on."));
   std::vector<std::string> wanted;
   for (const Json& id : request.args.Get("ids")->items()) wanted.push_back(id.as_string());
-  const NamedTabs named = FindTabs(wanted, windows);
+  const NamedTabs named = FindTabs(wanted, windows, held);
   if (named.error) return Refusal(request.id, *named.error);
   for (const NamedTab& tab : named.tabs) log->ids.push_back(tab.id);
   const bool archive = request.verb == "tabs.archive";
+  // A script never closes a tab of a split view, and archiving one is closing it.
+  if (request.verb != "tabs.mute") {
+    if (std::optional<Error> refused = CheckNotInSplit(named.tabs)) return Refusal(request.id, std::move(*refused));
+  }
+  // Nor does a script close a pin that its session holds, by the session's word for it (`tabs archive` has its own refusal of every pin).
+  if (request.verb == "tabs.close") {
+    if (std::optional<Error> refused = CheckHeldNotPinned(named.tabs, held)) return Refusal(request.id, std::move(*refused));
+  }
   if (archive) {
     if (std::optional<Error> refused = CheckArchivable(named.tabs)) return Refusal(request.id, std::move(*refused));
   }
@@ -139,12 +122,16 @@ Reply OnTabs(const Request& request, const ListContext& context, const std::vect
     if (std::optional<Error> refused = CheckGroupsKept(named.tabs)) return Refusal(request.id, std::move(*refused));
   }
   Json items = Json::MakeArray();
-  for (const NamedTab& tab : named.tabs) {
-    items.Push(request.verb == "tabs.mute" ? Muted(tab, !BoolArg(request, "off"), host) : Closed(tab, archive, host));
+  if (request.verb == "tabs.mute") {
+    for (const NamedTab& tab : named.tabs) items.Push(Muted(tab, !BoolArg(request, "off"), host));
+  } else {
+    CloseEach(named.tabs, host, log);
+    items = ClosedTabs(log->closes, archive);
   }
   Json data = Json::MakeObject();
   data.Set("profile", context.profile_dir);
   data.Set("tabs", std::move(items));
+  if (Json left = LeftOpenTabs(log->closes); !left.items().empty()) data.Set("tabsLeft", std::move(left));
   return Done(request.id, std::move(data));
 }
 
@@ -169,6 +156,8 @@ Reply OpenATab(const Request& request, const ListContext& context, const std::st
       return Refusal(request.id, MakeError(ErrorCode::kNoWindow, "Crescent could not open a tab there: the window closed, or that Profile takes no window now."));
     case OpenResult::kNotLoaded:
       return Refusal(request.id, MakeError(ErrorCode::kNavigationFailed, "Crescent could not start loading that address, so no tab was opened."));
+    case OpenResult::kBusy:
+      return Refusal(request.id, SplitPickerBusy("tabs open"));
   }
   log->tab = opened.id;
   log->ids.push_back(opened.id);
@@ -267,9 +256,11 @@ Json Moved(const std::vector<NamedTab>& tabs, const Place& place, ActionHost& ho
   std::set<std::string> done;
   for (size_t first = 0; first < moving.size();) {
     const std::string& window = moving[first]->copies.front().window;
-    std::vector<std::string> ids;
-    for (; first < moving.size() && moving[first]->copies.front().window == window; ++first) ids.push_back(moving[first]->id);
-    for (std::string& id : host.MoveTabs(window, ids, place.space, place.folder, place.pin)) done.insert(std::move(id));
+    std::vector<TabRef> tabs_there;
+    for (; first < moving.size() && moving[first]->copies.front().window == window; ++first) {
+      tabs_there.push_back({moving[first]->id, moving[first]->copies.front().live});
+    }
+    for (std::string& id : host.MoveTabs(window, tabs_there, place.space, place.folder, place.pin)) done.insert(std::move(id));
   }
   Json items = Json::MakeArray();
   for (const NamedTab& tab : tabs) {
@@ -311,13 +302,23 @@ Match FolderAsked(const std::string& wanted, const std::string& space, const Lis
 }
 
 Reply MoveTheTabs(const Request& request, const ListContext& context, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows,
-                  ActionHost& host, ActionLog* log) {
+                  ActionHost& host, ActionLog* log, const std::map<std::string, std::string>& held) {
   if (windows.empty()) return Refusal(request.id, MakeError(ErrorCode::kNoWindow, "That Profile has no window, so it has no tab to move."));
   std::vector<std::string> wanted;
   for (const Json& id : request.args.Get("ids")->items()) wanted.push_back(id.as_string());
-  const NamedTabs named = FindTabs(wanted, windows);
+  const NamedTabs named = FindTabs(wanted, windows, held);
   if (named.error) return Refusal(request.id, *named.error);
   for (const NamedTab& tab : named.tabs) log->ids.push_back(tab.id);
+  // A pin is one thing in every window, and moving it moves every copy. A session's "t2" is one copy of one, so it does not name the pin here.
+  for (const std::string& word : wanted) {
+    const auto live = held.find(FoldAscii(word));
+    if (live == held.end()) continue;
+    for (const NamedTab& tab : named.tabs) {
+      if (std::ranges::none_of(tab.copies, [&live](const TabCopy& copy) { return copy.live == live->second && copy.pinned; })) continue;
+      return Refusal(request.id, BadRequest(word + " is a pin, which is the same in every window. `crescent tabs move` takes its id, " + tab.id + ", not " + word +
+                                            ". Nothing was done."));
+    }
+  }
   Match space = MatchSpace(*StringArg(request, "space"), facts, windows, context.fold);
   if (space.error) return Refusal(request.id, std::move(*space.error));
   Place place{space.id, std::string(), BoolArg(request, "pin")};
@@ -376,9 +377,9 @@ Reply MoveAPin(const Request& request, const ListContext& context, const Browsin
 }
 
 Reply PinATab(const Request& request, const ListContext& context, const BrowsingFacts& facts, const std::vector<const WindowTabs*>& windows, ActionHost& host,
-              ActionLog* log) {
+              ActionLog* log, const std::map<std::string, std::string>& held) {
   if (windows.empty()) return Refusal(request.id, MakeError(ErrorCode::kNoWindow, "That Profile has no window, so it has no tab to pin."));
-  const NamedTabs named = FindTabs({*StringArg(request, "tab")}, windows);
+  const NamedTabs named = FindTabs({*StringArg(request, "tab")}, windows, held);
   if (named.error) return Refusal(request.id, *named.error);
   const NamedTab& tab = named.tabs.front();
   log->ids.push_back(tab.id);
@@ -602,8 +603,6 @@ std::optional<Error> CheckActionArgs(const Request& request) {
   if (request.verb == "pins.add" && BoolArg(request, "favorite") && (StringArg(request, "space") || StringArg(request, "folder"))) {
     return BadRequest("A Favorite is in every Space and in no folder: leave out --space and --folder, or --favorite.");
   }
-  // Which tab, until page sessions bring one of their own.
-  if (request.verb == "pin" && !StringArg(request, "tab")) return BadRequest("pin needs the tab: its id, or `active`.");
   if (request.verb == "pins.move" && !StringArg(request, "space") && !StringArg(request, "folder")) {
     return BadRequest("pins move needs --space, --folder or both.");
   }
@@ -624,7 +623,59 @@ std::optional<WindowChoice> ChooseRequestWindow(const Request& request,
   return choice;
 }
 
-NamedTabs FindTabs(const std::vector<std::string>& wanted, const std::vector<const WindowTabs*>& windows) {
+Json ClosedTabs(const std::vector<CloseCall>& closes, bool archive) {
+  std::vector<std::string> order;
+  std::map<std::string, std::vector<const CloseCall*>> of;
+  for (const CloseCall& close : closes) {
+    if (!of.contains(close.id)) order.push_back(close.id);
+    of[close.id].push_back(&close);
+  }
+  Json items = Json::MakeArray();
+  for (const std::string& id : order) {
+    Json windows = Json::MakeArray();
+    size_t closed = 0, left_open = 0;
+    for (const CloseCall* close : of.at(id)) {
+      switch (close->outcome) {
+        case CloseOutcome::kInSplit:
+        case CloseOutcome::kPinned:
+        case CloseOutcome::kWouldAsk: ++left_open; continue;
+        case CloseOutcome::kClosed: ++closed; break;
+        case CloseOutcome::kGone: continue;
+      }
+      windows.Push(close->window);
+    }
+    // A tab that was left open says so under `tabsLeft` (LeftOpenTabs), not here.
+    if (left_open && !closed) continue;
+    Json item = Json::MakeObject();
+    item.Set("id", id);
+    // The one a person has to know of comes first.
+    if (closed) {
+      item.Set("result", archive ? "archived" : "closed");
+    } else {
+      item.Set("result", "refused");
+      item.Set("why", "It was closed before this could be done.");
+    }
+    item.Set("windows", std::move(windows));
+    items.Push(std::move(item));
+  }
+  return items;
+}
+
+Json LeftOpenTabs(const std::vector<CloseCall>& closes) {
+  Json items = Json::MakeArray();
+  std::set<std::string> said;
+  for (const CloseCall& close : closes) {
+    const bool left = close.outcome == CloseOutcome::kInSplit || close.outcome == CloseOutcome::kPinned || close.outcome == CloseOutcome::kWouldAsk;
+    if (!left || !said.insert(close.id).second) continue;
+    Json item = Json::MakeObject();
+    item.Set("id", close.id);
+    item.Set("reason", close.outcome == CloseOutcome::kPinned ? "pinned" : close.outcome == CloseOutcome::kWouldAsk ? "would_ask" : "split_view");
+    items.Push(std::move(item));
+  }
+  return items;
+}
+
+NamedTabs FindTabs(const std::vector<std::string>& wanted, const std::vector<const WindowTabs*>& windows, const std::map<std::string, std::string>& held) {
   NamedTabs out;
   const auto fail = [&out](Error error) {
     out.tabs.clear();
@@ -639,10 +690,32 @@ NamedTabs FindTabs(const std::vector<std::string>& wanted, const std::vector<con
     }
   }
   std::set<std::string> asked;  // a word given again is not looked for again
-  std::set<std::string> taken;  // nor a tab named two ways taken twice
+  std::map<std::string, size_t> taken;  // nor a tab named two ways taken twice: its place in out.tabs
+  std::set<std::string> whole_tabs;      // those taken with every copy
   for (const std::string& one : wanted) {
     const std::string lower = FoldAscii(one);
     if (!asked.insert(lower).second) continue;
+    if (const auto live = held.find(lower); live != held.end()) {
+      std::optional<std::pair<std::string, NamedTab>> found;
+      for (const auto& [folded, named] : tabs) {
+        for (const TabCopy& copy : named.copies) {
+          if (copy.live == live->second) found = {folded, NamedTab{named.id, {copy}}};
+        }
+      }
+      if (!found) {
+        return fail(MakeError(ErrorCode::kTabGone,
+                              "\"" + crescent::fs::DisplayName(one) + "\" is not in a window now: it closed, or is being moved. Nothing was done."));
+      }
+      const auto [at, added] = taken.try_emplace(found->first, out.tabs.size());
+      if (added) {
+        out.tabs.push_back(std::move(found->second));
+      } else if (!whole_tabs.contains(found->first)) {
+        std::vector<TabCopy>& copies = out.tabs[at->second].copies;
+        copies.push_back(std::move(found->second.copies.front()));
+        std::ranges::sort(copies, {}, [](const TabCopy& copy) { return std::pair(copy.window_at, copy.tab_at); });
+      }
+      continue;
+    }
     std::vector<std::map<std::string, NamedTab>::const_iterator> found;
     if (lower == "active") {
       if (const auto tab = tabs.find(active); tab != tabs.end()) found.push_back(tab);
@@ -669,9 +742,44 @@ NamedTabs FindTabs(const std::vector<std::string>& wanted, const std::vector<con
       }
       return fail(std::move(error));
     }
-    if (taken.insert(found.front()->first).second) out.tabs.push_back(found.front()->second);
+    // Every copy of it, though one was named by itself before.
+    const auto [at, added] = taken.try_emplace(found.front()->first, out.tabs.size());
+    if (added) {
+      out.tabs.push_back(found.front()->second);
+    } else {
+      out.tabs[at->second] = found.front()->second;
+    }
+    whole_tabs.insert(found.front()->first);
   }
   return out;
+}
+
+Error WouldAskError() {
+  return MakeError(ErrorCode::kTabWouldAsk, "This tab's page asks before it is left, and a script does not answer that. Close the tab in Crescent yourself.");
+}
+
+Error PinnedError() {
+  return MakeError(ErrorCode::kTabPinned, "This tab is a pin. A script does not close a pin: close it in Crescent, or take it out of the pins first.");
+}
+
+Error InSplitError() {
+  return MakeError(ErrorCode::kTabInSplit, "This tab is in a split view. Take it out of the split view, or close the split view yourself.");
+}
+
+std::optional<Error> CheckHeldNotPinned(const std::vector<NamedTab>& tabs, const std::map<std::string, std::string>& held) {
+  std::set<std::string_view> lives;
+  for (const auto& [word, live] : held) lives.insert(live);
+  for (const NamedTab& tab : tabs) {
+    if (std::ranges::any_of(tab.copies, [&](const TabCopy& copy) { return copy.pinned && lives.contains(copy.live); })) return PinnedError();
+  }
+  return std::nullopt;
+}
+
+std::optional<Error> CheckNotInSplit(const std::vector<NamedTab>& tabs) {
+  for (const NamedTab& tab : tabs) {
+    if (std::ranges::any_of(tab.copies, [](const TabCopy& copy) { return !copy.split.empty(); })) return InSplitError();
+  }
+  return std::nullopt;
 }
 
 std::optional<Error> CheckGroupsKept(const std::vector<NamedTab>& tabs) {
@@ -693,10 +801,20 @@ std::optional<Error> CheckGroupsKept(const std::vector<NamedTab>& tabs) {
   return std::nullopt;
 }
 
+std::optional<Error> CheckGroupsKept(const std::vector<std::string>& lives, const std::vector<const WindowTabs*>& windows) {
+  std::vector<NamedTab> tabs;
+  for (const auto& [folded, named] : ById(windows)) {
+    for (const TabCopy& copy : named.copies) {
+      if (std::ranges::find(lives, copy.live) != lives.end()) tabs.push_back({named.id, {copy}});
+    }
+  }
+  return CheckGroupsKept(tabs);
+}
+
 std::optional<Error> CheckArchivable(const std::vector<NamedTab>& tabs) {
   for (const NamedTab& tab : tabs) {
     for (const TabCopy& copy : tab.copies) {
-      const char* what = copy.favorite ? "a Favorite" : copy.pinned ? "a pin" : copy.split ? "a pane of a split view" : nullptr;
+      const char* what = copy.favorite ? "a Favorite" : copy.pinned ? "a pin" : !copy.split.empty() ? "a pane of a split view" : nullptr;
       if (!what) continue;
       return MakeError(ErrorCode::kNotArchivable, tab.id + " is " + what +
                                                       ". tabs archive takes only Today tabs that are in no split view. Nothing was done. "
@@ -710,7 +828,7 @@ std::optional<Error> CheckMovable(const std::vector<NamedTab>& tabs) {
   for (const NamedTab& tab : tabs) {
     for (const TabCopy& copy : tab.copies) {
       const char* what = copy.favorite        ? "a Favorite"
-                         : copy.split         ? "a pane of a split view"
+                         : !copy.split.empty() ? "a pane of a split view"
                          : !copy.group.empty() ? "in a tab group"
                          : copy.live_row      ? "an item of a Live Folder"
                                               : nullptr;
@@ -734,7 +852,8 @@ Reply RunAction(const Request& request,
                 const std::string& window,
                 const BrowsingFacts& facts,
                 ActionHost& host,
-                ActionLog* log) {
+                ActionLog* log,
+                const std::map<std::string, std::string>& held) {
   if (std::optional<Error> error = CheckArgs(request.verb, request.args)) return Refusal(request.id, std::move(*error));
   if (std::optional<Error> error = CheckActionArgs(request)) return Refusal(request.id, std::move(*error));
   if (context.profile_dir.empty()) {
@@ -743,12 +862,12 @@ Reply RunAction(const Request& request,
   // Only the normal windows of this Profile: a private window and another Profile are never acted in.
   const std::vector<const WindowTabs*> windows = ScriptWindows(facts, context.profile_dir);
   if (request.verb == "tabs.close" || request.verb == "tabs.archive" || request.verb == "tabs.mute") {
-    return OnTabs(request, context, windows, host, log);
+    return OnTabs(request, context, windows, host, log, held);
   }
   if (request.verb == "tabs.open") return OpenATab(request, context, window, facts, windows, host, log);
-  if (request.verb == "tabs.move") return MoveTheTabs(request, context, facts, windows, host, log);
+  if (request.verb == "tabs.move") return MoveTheTabs(request, context, facts, windows, host, log, held);
   if (request.verb == "pins.add") return AddAPin(request, context, facts, windows, host, log);
-  if (request.verb == "pin") return PinATab(request, context, facts, windows, host, log);
+  if (request.verb == "pin") return PinATab(request, context, facts, windows, host, log, held);
   if (request.verb == "pins.move") return MoveAPin(request, context, facts, windows, host, log);
   if (request.verb == "folders.new") return NewFolder(request, context, facts, windows, host, log);
   if (request.verb == "folders.move") return MoveAFolder(request, context, facts, host, log);

@@ -1,0 +1,80 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/script_marks.h"
+
+#include <utility>
+
+#include "base/no_destructor.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_user_data.h"
+
+namespace crescent {
+
+namespace {
+
+// On the pages a script holds: it goes with the page.
+class ScriptPageMark : public content::WebContentsUserData<ScriptPageMark> {
+ public:
+  ~ScriptPageMark() override = default;
+
+ private:
+  friend class content::WebContentsUserData<ScriptPageMark>;
+  explicit ScriptPageMark(content::WebContents* page) : content::WebContentsUserData<ScriptPageMark>(*page) {}
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(ScriptPageMark);
+
+struct Marks {
+  size_t sessions = 0;
+  base::RepeatingClosureList changed;
+  ScriptStops stops;
+};
+
+Marks& TheMarks() {
+  static base::NoDestructor<Marks> marks;
+  return *marks;
+}
+
+}  // namespace
+
+ScriptStops::ScriptStops() = default;
+ScriptStops::ScriptStops(const ScriptStops&) = default;
+ScriptStops& ScriptStops::operator=(const ScriptStops&) = default;
+ScriptStops::~ScriptStops() = default;
+
+bool IsScriptPage(content::WebContents* page) { return page && ScriptPageMark::FromWebContents(page); }
+
+size_t ScriptSessionCount() { return TheMarks().sessions; }
+
+base::CallbackListSubscription AddScriptMarksChanged(base::RepeatingClosure changed) { return TheMarks().changed.Add(std::move(changed)); }
+
+void StopScriptPage(content::WebContents* page) {
+  // A copy: stopping changes what is marked, and may replace these.
+  const base::RepeatingCallback<void(content::WebContents*)> stop = TheMarks().stops.page;
+  if (stop && page) stop.Run(page);
+}
+
+void StopAllScripts() {
+  const base::RepeatingClosure stop = TheMarks().stops.all;
+  if (stop) stop.Run();
+}
+
+void SetScriptPage(content::WebContents* page, bool held) {
+  if (!page || IsScriptPage(page) == held) return;
+  if (held) {
+    ScriptPageMark::CreateForWebContents(page);
+  } else {
+    page->RemoveUserData(ScriptPageMark::UserDataKey());
+  }
+  TheMarks().changed.Notify();
+}
+
+void SetScriptSessionCount(size_t sessions) {
+  if (TheMarks().sessions == sessions) return;
+  TheMarks().sessions = sessions;
+  TheMarks().changed.Notify();
+}
+
+void SetScriptStops(ScriptStops stops) { TheMarks().stops = std::move(stops); }
+
+}  // namespace crescent

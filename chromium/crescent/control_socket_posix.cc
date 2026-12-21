@@ -60,7 +60,7 @@ base::ScopedFD AcceptFrom(int server) {
 
 bool ControlPeerAllowed(uid_t own_user, const net::UnixDomainServerSocket::Credentials& peer) { return peer.user_id == own_user; }
 
-ControlListener::Options::Options() = default;
+ControlListener::Options::Options() : stops(base::MakeRefCounted<ControlStops>()) {}
 ControlListener::Options::Options(const Options&) = default;
 ControlListener::Options::~Options() = default;
 
@@ -146,7 +146,7 @@ void ControlListener::Accept() {
   Sweep();
   // Over eight, the connection is closed at once, as fd goes out of scope.
   if (open_connections() < control::kMaxConnections) {
-    connections_.push_back(std::make_unique<ControlConnection>(std::move(fd), options_.token, options_.callbacks, options_.waits, this));
+    connections_.push_back(std::make_unique<ControlConnection>(std::move(fd), options_.token, options_.callbacks, options_.waits, this, options_.stops));
     connections_.back()->Start();
   }
 }
@@ -192,6 +192,14 @@ void ControlListener::CheckLockout() {
   if (why.empty()) return;
   LOG(ERROR) << "Crescent control: " << why;
   reopen_timer_.Start(FROM_HERE, base::Milliseconds(control::kWrongTokenClosedMs), this, &ControlListener::CheckLockout);
+}
+
+void ControlListener::CloseConnections() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // A connection that closes is swept from a task of its own, so the list stays as it is here.
+  for (const std::unique_ptr<ControlConnection>& connection : connections_) {
+    if (connection->stopped()) connection->Close();
+  }
 }
 
 void ControlListener::Closed() {

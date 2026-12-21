@@ -1471,6 +1471,12 @@
     "page_capture_policy.h": {
       "provenance": "crescent"
     },
+    "page_devtools_client.cc": {
+      "provenance": "crescent"
+    },
+    "page_devtools_client.h": {
+      "provenance": "crescent"
+    },
     "page_frame.h": {
       "provenance": "crescent"
     },
@@ -1721,6 +1727,18 @@
       "provenance": "crescent"
     },
     "saved_profile_icon.h": {
+      "provenance": "crescent"
+    },
+    "script_marks.cc": {
+      "provenance": "crescent"
+    },
+    "script_marks.h": {
+      "provenance": "crescent"
+    },
+    "script_row.cc": {
+      "provenance": "crescent"
+    },
+    "script_row.h": {
       "provenance": "crescent"
     },
     "script_runner.cc": {
@@ -2454,7 +2472,8 @@
       "0010-desktop-hub-client.patch",
       "0011-in-app-updater.patch",
       "0012-onboarding-native.patch",
-      "0013-control-channel.patch"
+      "0013-control-channel.patch",
+      "0014-page-sessions.patch"
     ]
   }
 }

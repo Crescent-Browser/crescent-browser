@@ -128,6 +128,8 @@ struct Command {
   Handler run;
   // With --json this command prints agent-browser's shape ({"success", "data" or "error" and "code"}), usage mistakes included.
   bool envelope = false;
+  // Other first words for a one-word route, as agent-browser has them ("goto" for "open"): not listed as commands of their own.
+  std::vector<std::string> aliases = {};
 };
 
 class CommandTable {
