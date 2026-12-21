@@ -39,6 +39,7 @@ constexpr const char* kTabSpacingWords[] = {"tight", "default", "roomy"};
 constexpr int kTabSpacingNumbers[] = {0, 1, 2};
 constexpr const char* kSideWords[] = {"left", "right"};
 constexpr int kSideNumbers[] = {0, 1};
+// 5 and 6 were choices before the owner capped the row at four: a file that has them still reads, and the browser reads them as 4 (ParseFavoriteColumns).
 constexpr int kFavoriteColumnNumbers[] = {3, 4, 5, 6};
 constexpr const char* kPeekSizeWords[] = {"compact", "standard", "large"};  // Compact, Standard, Large
 constexpr int kPeekSizeNumbers[] = {0, 1, 2};

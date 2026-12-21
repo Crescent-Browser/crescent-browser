@@ -124,6 +124,20 @@ void CheckEveryCardGivesTheDesktopPageRoom() {
   }
 }
 
+// Chromium's hover card is shown on every row but a Favorite whose site has a preview.
+void CheckAPreviewReplacesTheHoverCard() {
+  for (const char* favorite : {"https://mail.google.com/mail/u/1/", "https://github.com/org/repo", "https://linear.app/x"}) {
+    const bool has = SitePreviewFor(GURL(favorite)).has_value();
+    CHECK(has);
+    CHECK(!crescent::HoverCardShownFor(/*favorite=*/true, has));
+    CHECK(crescent::HoverCardShownFor(/*favorite=*/false, has));  // a pinned or Today row of the same site keeps its card
+  }
+  const bool none = SitePreviewFor(GURL("https://example.com/")).has_value();
+  CHECK(!none);
+  CHECK(crescent::HoverCardShownFor(/*favorite=*/true, none));  // a Favorite with no preview keeps its card
+  CHECK(crescent::HoverCardShownFor(/*favorite=*/false, none));
+}
+
 }  // namespace
 
 int main() {
@@ -133,6 +147,7 @@ int main() {
   CheckOutlookKeepsTheMailbox();
   CheckTheOtherAppsAreAsTheyWere();
   CheckEveryCardGivesTheDesktopPageRoom();
+  CheckAPreviewReplacesTheHoverCard();
   std::cout << "SITE_PREVIEW_ADDRESSES_PASS\n";
   return 0;
 }

@@ -19,7 +19,7 @@ def tab():
     mark('tab-load'); print(click_name(pid, wid, 'p0000s0 Bench pin - Pinned')['steps'][0].get('ok')); time.sleep(4)
 def preview():
     mark('preview-hover'); move(300, 600); time.sleep(0.5); move(77, 123); time.sleep(0.3); move(79, 125); time.sleep(4)
-    desktop_shot(SHOTS + '/%s_preview.png' % name)
+    print('other windows:', windows_shot(pid, wid, SHOTS + '/%s_preview.png' % name))
     move(900, 700); time.sleep(1)
 if order == 'tab-first': tab(); preview()
 else: preview(); tab()

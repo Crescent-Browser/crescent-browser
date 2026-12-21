@@ -97,7 +97,7 @@ void CheckLeavingRestoresWithSlack() {
 }
 void CheckADropKeepsTheSize() {
   // What the area showed is what the grid is once the drop is made.
-  for (int columns : {3, 4, 5, 6}) {
+  for (int columns : {3, 4}) {
     for (int favorites = 0; favorites <= 13; ++favorites) {
       FavoritesDrag drag = StartFavoritesDrag(favorites, 1, 0, columns);
       const int after = crescent::FavoriteGridHeight(favorites + 1, columns);
@@ -350,7 +350,7 @@ void CheckTilesShareTheWidth() {
   CHECK(FavoriteTileAt(4, 5, 4, full) == (FavoriteTile{0, 48, 55, 44}));
   CHECK_EQ(FavoriteTileAt(5, 6, 4, full).width, FavoriteTileAt(1, 6, 4, full).width);
   CHECK_EQ(FavoriteTileAt(5, 6, 4, full).x, FavoriteTileAt(1, 6, 4, full).x);
-  // A different number of columns (Settings can choose 3 to 6), and nonsense, are as wide as they can be.
+  // A different number of columns (Settings can choose 3 or 4), and nonsense, are as wide as they can be.
   CHECK_EQ(crescent::FavoriteColumnsFor(7, 3), 3);
   CHECK_EQ(crescent::FavoriteColumnsFor(2, 3), 2);
   CHECK_EQ(crescent::FavoriteColumnsFor(0, 4), 1);

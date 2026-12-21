@@ -6,6 +6,7 @@
 
 #include "base/functional/bind.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/devtools/devtools_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/toasts/api/toast_id.h"
 #include "chrome/browser/ui/toasts/toast_controller.h"
@@ -41,6 +42,16 @@ ShortcutPriority KeyShortcutPriority(BrowserWindowInterface* browser, int comman
 
 UseBothController::UseBothController(BrowserView* view) : view_(view) {}
 UseBothController::~UseBothController() = default;
+
+bool DevToolsFrontEndHasFocus(BrowserWindowInterface* browser) {
+  BrowserView* view = browser ? BrowserView::GetBrowserViewForBrowser(browser) : nullptr;
+  content::WebContents* contents = view ? view->GetActiveWebContents() : nullptr;
+  if (!contents) return false;
+  DevToolsWindow* devtools = DevToolsWindow::GetInstanceForInspectedWebContents(contents);
+  if (!devtools || !devtools->IsDocked()) return false;
+  content::RenderWidgetHostView* page = contents->GetRenderWidgetHostView();
+  return !page || !page->HasFocus();
+}
 
 UseBothContext UseBothController::CurrentContext() const {
   content::WebContents* contents = view_->GetActiveWebContents();

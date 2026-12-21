@@ -167,7 +167,7 @@ file (the shipped default overlaid by the user's file) and returns every key tha
 | --- | --- | --- | --- | --- |
 | `[appearance] mode` | `"spectrum"`, `"mono"` | `crescent.appearance.mode` | Profile | the same word |
 | `[appearance] page_frame` | `"rounded"`, `"square"`, `"edge"` | `crescent.appearance.page_frame` | Profile | 0, 1, 2 |
-| `[appearance] favorite_columns` | `3`, `4`, `5`, `6` | `crescent.appearance.favorite_columns` | Profile | the number |
+| `[appearance] favorite_columns` | `3`, `4` (`5` and `6`, from before the cap of four, still read, as `4`) | `crescent.appearance.favorite_columns` | Profile | the number |
 | `[appearance] dim_unloaded` | `true`, `false` | `crescent.appearance.dim_unloaded` | Profile | bool |
 | `[appearance] tab_size` | `"compact"`, `"default"`, `"large"` | `crescent.appearance.tab_scale` | Profile | 0, 1, 2 |
 | `[appearance] tab_spacing` | `"tight"`, `"default"`, `"roomy"` | `crescent.appearance.tab_spacing` | Profile | 0, 1, 2 |

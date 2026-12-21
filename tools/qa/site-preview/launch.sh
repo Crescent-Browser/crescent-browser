@@ -4,7 +4,7 @@
 APPDIR=$1; NAME=$2; PORT=$3; FAV=$4; URLS=$5; shift 5
 P=${QA_PROFILES:-$HOME/crescent-qa/favdot-profiles}/$NAME; rm -rf $P; mkdir -p $P
 if [[ -n "$PREFS" ]]; then mkdir -p $P/Default; printf '%s' "$PREFS" > $P/Default/Preferences; elif [[ -n "$THEME" ]]; then mkdir -p $P/Default; printf '{"crescent":{"theme":{"id":"%s"%s}}}' "$THEME" "${THEME_OPTIONS:-}" > $P/Default/Preferences; fi
-RULES="MAP mail.google.com 127.0.0.1:8443, MAP calendar.google.com 127.0.0.1:8443, MAP github.com 127.0.0.1:8443, MAP outlook.office.com 127.0.0.1:8443, MAP www.notion.so 127.0.0.1:8443, MAP linear.app 127.0.0.1:8443, MAP www.figma.com 127.0.0.1:8443, MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"
+RULES="MAP mail.google.com 127.0.0.1:8443, MAP calendar.google.com 127.0.0.1:8443, MAP github.com 127.0.0.1:8443, MAP outlook.office.com 127.0.0.1:8443, MAP www.notion.so 127.0.0.1:8443, MAP linear.app 127.0.0.1:8443, MAP www.figma.com 127.0.0.1:8443, MAP news.example 127.0.0.1:8443, MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost"
 # Offline by default: every other name is not found. NOMAP=1 goes to the real network (public, signed-out pages only).
 EXTRA=("--host-resolver-rules=${RULES}" --ignore-certificate-errors)
 [[ -n "$NOMAP" ]] && EXTRA=()

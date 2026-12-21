@@ -3159,8 +3159,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }
     Choice(sidebar, u"Tab size", kTabScalePref, {u"Compact", u"Default", u"Large"}, {0, 1, 2}, /*resettable=*/true);
     Choice(sidebar, u"Tab spacing", kTabSpacingPref, {u"Tight", u"Default", u"Roomy"}, {0, 1, 2}, /*resettable=*/true);
-    Choice(sidebar, u"Favorites per row", kFavoriteColumnsPref, {u"3", u"4", u"5", u"6"},
-           {kFavoriteColumnChoices[0], kFavoriteColumnChoices[1], kFavoriteColumnChoices[2], kFavoriteColumnChoices[3]},
+    Choice(sidebar, u"Favorites per row", kFavoriteColumnsPref, {u"3", u"4"},
+           {kFavoriteColumnChoices[0], kFavoriteColumnChoices[1]},
            /*resettable=*/true);
     Bool(sidebar, u"Dim tabs that aren’t loaded", ProfilePrefs(), kDimUnloadedPref, /*resettable=*/true);
     Label(sidebar, u"A pinned page that hasn’t been opened this session, and a tab put to sleep, are drawn dimmer until you open them.", true);
@@ -3275,6 +3275,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (pref && pref->GetValue()->is_int()) current = prefs->GetInteger(key);
     if (std::string_view(key) == kAutoArchiveHours)
       current = EffectiveAutoArchiveHours(prefs);
+    // A stored 5 or 6 (from before the cap of four) is shown, and laid out, as 4.
+    if (current && std::string_view(key) == kFavoriteColumnsPref)
+      current = ParseFavoriteColumns(*current);
     std::optional<size_t> selected;
     if (current) {
       auto it = std::ranges::find(values, *current);

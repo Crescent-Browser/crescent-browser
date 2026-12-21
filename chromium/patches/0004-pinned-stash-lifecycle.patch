@@ -2649,19 +2649,29 @@ index 7a28550f0e..6dfa5daf1f 100644
  #if BUILDFLAG(IS_CHROMEOS)
    // On Chrome OS, the top row of keys are mapped to browser actions like
    // back/forward or refresh. We don't want web pages to be able to change the
-@@ -428,7 +716,21 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+@@ -428,7 +716,31 @@ bool BrowserCommandController::IsReservedCommandOrKey(
    }
  #endif
  
 -  return IsReservedCommand(command_id);
 +  if (browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
 +    // Only "browser first" reserves the key. "Use both" and "website first"
-+    // let the page see it first (see crescent/use_both.h).
-+    if (const auto saved =
-+            crescent::ChosenShortcutPriority(command_id, event)) {
-+      return *saved == crescent::ShortcutPriority::kBrowser;
++    // let the page see it first (see crescent/use_both.h). The person's own
++    // choice wins; else Crescent's own commands (Pin, the sidebar ...) are
++    // browser first by default, Find and Print use both
++    // (crescent/settings_shortcuts.h).
++    // Not while docked DevTools has the focus: it forwards its keys to this
++    // window, and ⌘S there is the Sources panel's. A browser first command that
++    // cannot run now (⌘S with tabs on top, Capture without a page) leaves its
++    // key to the page, as the Arc-parity keys do.
++    const bool browser_first = crescent::DefaultsToBrowserFirst(command_id);
++    if (const auto reserved = crescent::ReservedByChoiceOrDefault(
++            crescent::ChosenShortcutPriority(command_id, event),
++            crescent::DefaultsToUseBoth(command_id), browser_first,
++            browser_first && crescent::DevToolsFrontEndHasFocus(browser_),
++            browser_first && IsCommandEnabled(command_id))) {
++      return *reserved;
 +    }
-+    if (crescent::DefaultsToUseBoth(command_id)) return false;
 +  }
 +
 +  // Arc-parity keys (Ctrl+1–9, Ctrl+Shift splits, Opt+Cmd arrows) reach the
@@ -2672,7 +2682,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }
  
  void BrowserCommandController::TabStateChanged() {
-@@ -445,6 +747,14 @@ void BrowserCommandController::ContentRestrictionsChanged() {
+@@ -445,6 +757,14 @@ void BrowserCommandController::ContentRestrictionsChanged() {
  }
  
  void BrowserCommandController::FullscreenStateChanged() {
@@ -2687,7 +2697,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    UpdateCommandsForFullscreenMode();
  }
  
-@@ -520,10 +830,70 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
+@@ -520,10 +840,70 @@ void BrowserCommandController::ShowCustomizeChromeSidePanel(
  // BrowserCommandController, CommandUpdater implementation:
  
  bool BrowserCommandController::SupportsCommand(int id) const {
@@ -2758,7 +2768,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    return command_updater_->IsCommandEnabled(id);
  }
  
-@@ -549,6 +919,12 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
+@@ -549,6 +929,12 @@ bool BrowserCommandController::ExecuteCommandWithDispositionAndContext(
  
    DCHECK(IsCommandEnabled(id)) << "Invalid/disabled command " << id;
  
@@ -2771,7 +2781,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    return command_updater_->ExecuteCommandWithDisposition(
        id, disposition, std::move(context), time_stamp);
  }
-@@ -1422,8 +1798,9 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
+@@ -1422,8 +1808,9 @@ void BrowserCommandController::UpdateCommandsForFullscreenMode() {
    command_updater_->UpdateCommandEnabled(IDC_CHROME_WHATS_NEW, show_main_ui);
  #endif
    command_updater_->UpdateCommandEnabled(IDC_SHARING_HUB, show_main_ui);
@@ -2783,7 +2793,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    command_updater_->UpdateCommandEnabled(IDC_SHOW_APP_MENU, show_main_ui);
    command_updater_->UpdateCommandEnabled(IDC_SHOW_MANAGEMENT_PAGE, true);
  
-@@ -1702,10 +2079,17 @@ void BrowserCommandController::UpdateTabRestoreCommandState() {
+@@ -1702,10 +2089,17 @@ void BrowserCommandController::UpdateTabRestoreCommandState() {
        TabRestoreServiceFactory::GetForProfile(profile());
    // The command is enabled if the service hasn't loaded yet to trigger loading.
    // The command is updated once the load completes.
@@ -2802,7 +2812,7 @@ index 7a28550f0e..6dfa5daf1f 100644
  }
  
  void BrowserCommandController::UpdateCheckedState(actions::ActionId action_id,
-@@ -1798,6 +2182,15 @@ void BrowserCommandController::UpdateCommandsForWebContentsFocus() {
+@@ -1798,6 +2192,15 @@ void BrowserCommandController::UpdateCommandsForWebContentsFocus() {
  }
  
  void BrowserCommandController::UpdateCommandsForTabStripStateChanged() {
@@ -2818,7 +2828,7 @@ index 7a28550f0e..6dfa5daf1f 100644
    if (IsInLockedFullscreenMode(/*allow_ontask=*/false)) {
      // Keep tab management commands disabled when in locked fullscreen so users
      // cannot exit this mode. Only relevant for non-web browser scenarios.
-@@ -1960,3 +2353,24 @@ Profile* BrowserCommandController::profile() {
+@@ -1960,3 +2363,24 @@ Profile* BrowserCommandController::profile() {
  }
  
  }  // namespace chrome

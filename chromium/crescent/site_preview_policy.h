@@ -141,6 +141,11 @@ inline std::optional<SitePreview> SitePreviewFor(const GURL& url) {
   return std::nullopt;
 }
 
+// Whether Chromium's hover card (the box with the page's title and host) opens when the pointer enters a row: not on a Favorite whose site has a
+// preview, which shows the preview instead, as Arc does (the card used to sit over the preview's corner). Every other row, and a Favorite with no
+// preview, keep their card.
+inline constexpr bool HoverCardShownFor(bool favorite, bool site_has_preview) { return !(favorite && site_has_preview); }
+
 // Whether a preview kept loaded still shows the app it was made for, so hovering again may show it: nothing has been
 // loaded yet, or the page is of the preview's own site, or of the site its first load ended on (the app's own redirect,
 // to sign in or to a new address). A page it moved on to since is dropped, never shown again under the Favorite.

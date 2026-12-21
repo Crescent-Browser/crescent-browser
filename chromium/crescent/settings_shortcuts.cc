@@ -62,6 +62,13 @@ struct SavedChoices {
   std::vector<ShortcutOverride> valid;
   std::vector<std::string> unreadable;  // what each of the others was saved for
 };
+// What the commands that are browser first by default were before that: Pin, Collapse Sidebar, Duplicate, New Split View and Capture Area were Website first and the
+// sidebar toggle was Use both. A Settings choice saved with exactly that priority is the old default, written down when the person only rebound the key, so it
+// is not a choice: the command stays browser first. A priority that differs from the old default is a real choice and stays.
+std::optional<ShortcutPriority> PriorityBeforeBrowserFirst(int command) {
+  if (!DefaultsToBrowserFirst(command)) return std::nullopt;
+  return command == kToggleSidebarCommand ? ShortcutPriority::kBoth : ShortcutPriority::kWebsite;
+}
 // None when the whole of it is not something this version reads: damaged, or saved by a later version.
 std::optional<SavedChoices> ReadSavedChoices(PrefService* prefs) {
   SavedChoices result;
@@ -89,6 +96,7 @@ std::optional<SavedChoices> ReadSavedChoices(PrefService* prefs) {
       priority = ParseShortcutPriority(*name);
     }
     if (!code || !modifiers || !priority || *code < 0 || *code > 255 || (*modifiers & ~kModifiers)) return std::nullopt;
+    if (priority == PriorityBeforeBrowserFirst(command)) priority = ShortcutPriority::kBrowser;
     std::optional<ui::Accelerator> accelerator;
     if (*code != ui::VKEY_UNKNOWN) {
       accelerator.emplace(static_cast<ui::KeyboardCode>(*code), *modifiers);
@@ -196,7 +204,11 @@ void SetShortcutOverrideForTesting(PrefService* prefs, int command,
   prefs->SetDict(kShortcutOverrides, std::move(saved));
 }
 bool DefaultsToUseBoth(int command) {
-  return command == kToggleSidebarCommand || command == IDC_FIND || command == IDC_PRINT;
+  return command == IDC_FIND || command == IDC_PRINT;
+}
+bool DefaultsToBrowserFirst(int command) {
+  return command == IDC_WINDOW_PIN_TAB || command == kToggleSidebarCommand || command == IDC_TOGGLE_VERTICAL_TABS_COLLAPSE || command == IDC_DUPLICATE_TAB ||
+         command == IDC_NEW_SPLIT_TAB || command == IDC_SHARING_HUB_SCREENSHOT;
 }
 std::optional<ShortcutPriority> SavedShortcutPriority(PrefService* prefs, int command) {
   const auto keys = ReadShortcutOverrides(prefs);

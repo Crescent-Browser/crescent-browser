@@ -742,9 +742,12 @@ void MapMatchesBrowserConstants() {
   Check(!crescent::SidebarOnRight(NumberOf("sidebar", "side", "left")) && crescent::SidebarOnRight(NumberOf("sidebar", "side", "right")), "left and right");
   Check(NumberOf("sidebar", "side", "left") == crescent::kDefaultSidebarSide, "…and left is the default side");
   const config::SettingSpec* columns = config::FindSetting("appearance", "favorite_columns");
-  Check(columns && columns->numbers.size() == crescent::kFavoriteColumnChoices.size() &&
-            std::equal(columns->numbers.begin(), columns->numbers.end(), crescent::kFavoriteColumnChoices.begin()),
-        "favorite_columns allows exactly the browser's choices");
+  // The file allows the choices, and 5 and 6 from before the cap, which the browser reads as 4: a file that has one still applies.
+  Check(columns && std::ranges::all_of(crescent::kFavoriteColumnChoices, [&](int choice) { return std::ranges::find(columns->numbers, choice) != columns->numbers.end(); }),
+        "favorite_columns allows the browser's choices");
+  Check(columns && std::ranges::all_of(columns->numbers, [](int number) { return number <= 6 && number >= 3; }) &&
+            crescent::ParseFavoriteColumns(5) == 4 && crescent::ParseFavoriteColumns(6) == 4,
+        "…and the old 5 and 6, which read as 4");
   // Peek, Little Crescent, search: the words are the browser's own enums and choices.
   Check(NumberOf("peek", "size", "compact") == static_cast<int>(crescent::PeekSize::kCompact) && NumberOf("peek", "size", "standard") == static_cast<int>(crescent::PeekSize::kStandard) &&
             NumberOf("peek", "size", "large") == static_cast<int>(crescent::PeekSize::kLarge), "peek size words are PeekSize");
