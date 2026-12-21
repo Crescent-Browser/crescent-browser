@@ -2224,7 +2224,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       // settings.toml's state (a link, a mistake, a different file) changes what a row it sets may do, even when no preference changes.
       if (auto* service = ConfigService::Get(); service && !file_settings_subscription_)
         file_settings_subscription_ = service->Subscribe(base::BindRepeating(&SettingsView::QueueFileSettingsRefresh, weak_.GetWeakPtr()));
-      profile_pref_changes_.Observe(profile->GetPrefs(), {kNewDocumentProvider, kConfluenceCreateURL, kAutomaticPiP, kSharedQuotes, kFolderPreviews, kSoundEffects, kReorderHaptics, kSidebarEdgeReveal, kPeekShiftClickPref, kPeekLeavingPinsPref, kPeekSizePref, kPeekDimPref, kTabSwitcherPref, kQuickWindowPref, kQuickWindowIdlePref, kQuickWindowHotkeyPref, kQuickWindowRememberSitePref, kQuickWindowSiteSpacesPref, kLinkRoutesPref, prefs::kRestoreOnStartup, kPageFramePref, kFavoriteColumnsPref, kDimUnloadedPref, kTabScalePref, kTabSpacingPref, kSidebarSidePref, kHideAiOverviewsPref}, changed);
+      profile_pref_changes_.Observe(profile->GetPrefs(), {kNewDocumentProvider, kConfluenceCreateURL, kAutomaticPiP, kSharedQuotes, kFolderPreviews, kSoundEffects, kReorderHaptics, kSidebarEdgeReveal, kPeekShiftClickPref, kPeekLeavingPinsPref, kPeekNewTabsPref, kPeekSizePref, kPeekDimPref, kTabSwitcherPref, kQuickWindowPref, kQuickWindowIdlePref, kQuickWindowHotkeyPref, kQuickWindowRememberSitePref, kQuickWindowSiteSpacesPref, kLinkRoutesPref, prefs::kRestoreOnStartup, kPageFramePref, kFavoriteColumnsPref, kDimUnloadedPref, kTabScalePref, kTabSpacingPref, kSidebarSidePref, kHideAiOverviewsPref}, changed);
       profile_pref_changes_.Observe(profile->GetPrefs(), {kAppearanceModePref, kThemePref, kThemeOptionsPref},
           base::BindRepeating(&SettingsView::ThemeChanged, weak_.GetWeakPtr()));
       // The card of blocking follows the blocker loading or unloading (it loads a moment after the Profile starts).
@@ -3644,6 +3644,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     auto* peek = Card();
     Bool(peek, u"Shift-click a link to open it in Peek", prefs, kPeekShiftClickPref);
     Bool(peek, u"Open links that leave a pinned tab’s site in Peek", prefs, kPeekLeavingPinsPref);
+    Bool(peek, u"Open links and buttons that open a new tab in Peek", prefs, kPeekNewTabsPref);
     Choice(peek, u"Peek size", kPeekSizePref, {u"Compact", u"Standard", u"Large"},
            {static_cast<int>(PeekSize::kCompact), static_cast<int>(PeekSize::kStandard), static_cast<int>(PeekSize::kLarge)});
     Choice(peek, u"Dim the page behind", kPeekDimPref, {u"Off", u"Light", u"Standard", u"Strong"},

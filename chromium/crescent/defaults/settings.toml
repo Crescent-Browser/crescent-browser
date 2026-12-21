@@ -55,6 +55,9 @@
 # Open a link that leaves a pinned tab's site in Peek. Allowed: true or false.
 # leaving_pins = true
 
+# Open a link or button that opens a new tab (from any tab) in Peek. Allowed: true or false.
+# new_tabs = true
+
 # How big the Peek card is. Allowed: "compact", "standard" or "large".
 # size = "standard"
 

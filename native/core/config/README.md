@@ -175,6 +175,7 @@ file (the shipped default overlaid by the user's file) and returns every key tha
 | `[sidebar] edge_reveal` | `true`, `false` | `crescent.sidebar_edge_reveal` | Profile | bool |
 | `[peek] shift_click` | `true`, `false` | `crescent.peek.shift_click` | Profile | bool |
 | `[peek] leaving_pins` | `true`, `false` | `crescent.peek.leaving_pins` | Profile | bool |
+| `[peek] new_tabs` | `true`, `false` | `crescent.peek.new_tabs` | Profile | bool |
 | `[peek] size` | `"compact"`, `"standard"`, `"large"` | `crescent.peek.size` | Profile | 0, 1, 2 |
 | `[peek] dim` | `"off"`, `"light"`, `"standard"`, `"strong"` | `crescent.peek.dim` | Profile | 0, 1, 2, 3 |
 | `[little_crescent] open_links` | `true`, `false` | `crescent.quick_window` | Profile | bool |

@@ -1,13 +1,15 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Arc's Peek (research/crest/peek-design.md): a link opens in a card over
-// the page, tied to the tab it came from; ⌘O makes it a tab without a
-// reload, ⌘W or Esc closes it. Which links open one is in peek_policy.h.
+// the page, tied to the tab it came from. Its round buttons: Expand (⌘O) makes
+// it a tab without a reload, Split puts it beside its source in a split view,
+// Close (⌘W, or Esc) closes it. Which links open one is in peek_policy.h.
 // Compiled with the browser view; the hooks are in patches 0004, 0006 and 0007.
 #pragma once
 
 #include <memory>
 
 #include "base/functional/callback.h"
+#include "ui/base/window_open_disposition.h"
 
 class BrowserWindowInterface;
 class GURL;
@@ -45,6 +47,15 @@ bool OpenPeekWithPanel(BrowserWindowInterface* browser, const GURL& url, PeekPan
 // True when it did; the caller then returns `source`.
 bool MaybeOpenPeek(BrowserWindowInterface* browser, content::WebContents* source,
                    const content::OpenURLParams& params);
+
+// BrowserWebContentsDelegate::AddNewContents: a link or button that opens a new
+// tab (a target=_blank link, window.open from a click), from any tab, opens in a
+// Peek, as Arc does (DecideNewTabPeek in peek_policy.h).
+// True when it did: `new_contents` was moved into the Peek, which shows it as it
+// loads, and the caller returns without adding a tab.
+bool MaybePeekNewContents(BrowserWindowInterface* browser, content::WebContents* source,
+                          std::unique_ptr<content::WebContents>& new_contents, const GURL& target_url,
+                          WindowOpenDisposition disposition, bool user_gesture);
 
 // CreateAndAddChromeThrottlesForNavigation: a pin's or Favorite's link to
 // another site opens a Peek instead of navigating the pin.

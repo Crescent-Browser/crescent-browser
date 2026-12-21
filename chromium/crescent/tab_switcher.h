@@ -17,5 +17,7 @@ bool HandleTabSwitcherCommand(BrowserWindowInterface* browser, bool forward);
 // Whether ⌃ is held now (crescent/tab_switcher_mac.mm on macOS; elsewhere
 // false, so a press switches at once).
 bool IsControlKeyHeld();
+// Whether ⌘ is held now (macOS; elsewhere false): a page a pin opens on its own goes to a tab, not a Peek (crescent/peek_policy.h).
+bool IsCommandKeyHeld();
 
 }  // namespace crescent

@@ -73,6 +73,9 @@ namespace crescent {
 bool IsControlKeyHeld() {
   return false;
 }
+bool IsCommandKeyHeld() {
+  return false;
+}
 #endif
 
 namespace {
