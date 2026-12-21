@@ -31,12 +31,10 @@ inline bool IsOwnGap(const std::vector<int>& kept_tops, const std::vector<int>& 
   return own && *own == gap;
 }
 
-// Whether the dimmed copy of a dragged row's place is drawn with the pointer at `y`: not while the copy that follows the pointer is over it (it
-// covers the place, and both would be drawn on each other). `top`, `bottom`: the place; `pointer_y`: the pointer; `grab_y`: how far below the top
-// of the copy the pointer holds it; `height`: the copy's height. The copy covers the place when it overlaps more than half of it.
-inline bool SourceMarkShown(int top, int bottom, int pointer_y, int grab_y, int height) {
-  const int copy_top = pointer_y - grab_y;
-  const int overlap = std::min(bottom, copy_top + height) - std::max(top, copy_top);
+// Whether the dimmed copy of a dragged row's place is drawn: not while a copy that follows the pointer covers it (it would be drawn on it). `top`,
+// `bottom`: the place; `copy_top`, `copy_bottom`: one of the copies, as it shows now. The copy covers the place when it overlaps more than half of it.
+inline bool SourceMarkShown(int top, int bottom, int copy_top, int copy_bottom) {
+  const int overlap = std::min(bottom, copy_bottom) - std::max(top, copy_top);
   return overlap * 2 <= bottom - top;
 }
 

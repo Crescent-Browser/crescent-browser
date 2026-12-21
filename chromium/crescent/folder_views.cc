@@ -4372,14 +4372,12 @@ struct HeldDragSource {
 };
 struct HeldDragSources {
   std::vector<std::unique_ptr<HeldDragSource>> items;
-  std::optional<int> grab_y;  // How far below the top of the held row's place the pointer is holding the copy (read at the first move).
-  int copy_height = 0;
 };
 HeldDragSources& DragSources() {
   static base::NoDestructor<HeldDragSources> sources;
   return *sources;
 }
-std::vector<gfx::Rect> UpdateDragSources(views::View* region, const gfx::Point& pointer);  // (defined with the list's scroll helpers)
+std::vector<gfx::Rect> UpdateDragSources(views::View* region);  // (defined with the list's scroll helpers)
 
 // The marks are gone (the drag is over, or begins again).
 void ReleaseDragSources() {
@@ -4577,7 +4575,7 @@ void HideDropMark() {
 void ShowFavoritesDrop(views::View* region, const gfx::Point& point_in_screen, const std::vector<tabs::TabInterface*>& dragged,
                        base::FunctionRef<bool(const views::View&)> dragging) {
   HideDropMark();
-  UpdateDragSources(region, point_in_screen);
+  UpdateDragSources(region);
   views::View* panel = region ? region->GetViewByID(kFoldersPanelID) : nullptr;
   auto* pinned = panel ? views::AsViewClass<PinnedTabContainerView>(panel->parent()) : nullptr;
   const std::optional<gfx::Rect> slot = pinned ? pinned->CrescentFavoritesDropTile() : std::nullopt;
@@ -4729,51 +4727,36 @@ gfx::Rect ShownInScreen(views::View* view) {
 }
 
 // Moves the marks to where their places are now (the list may have scrolled), and returns each place on screen, whole. Called on each move of a
-// drag by the line and after each scroll of it: a bounds change of a few views, no layout.
-std::vector<gfx::Rect> UpdateDragSources(views::View* region, const gfx::Point& pointer) {
+// drag by the line and after each scroll of it: a bounds change of a few views, no layout. A mark is not drawn where a copy that follows the pointer is
+// (the dragged views, as they show now, transformed under the pointer; the ones drawn nowhere are not copies).
+std::vector<gfx::Rect> UpdateDragSources(views::View* region) {
   std::vector<gfx::Rect> places;
   HeldDragSources& held = DragSources();
   if (!region || held.items.empty()) return places;
-  // The copy that follows the pointer is held where the first row was pressed; read once, at the first move.
-  const auto screen_of = [region](HeldDragSource& item) -> std::optional<gfx::Rect> {
-    views::View* parent = item.parent.view();
-    if (!parent) return std::nullopt;
-    gfx::Rect place = views::View::ConvertRectToTarget(parent, region, item.slot);
-    views::View::ConvertRectToScreen(region, &place);
-    return place;
-  };
-  if (!held.grab_y) {
-    for (const auto& item : held.items) {
-      const auto place = screen_of(*item);
-      if (place && place->y() <= pointer.y() && pointer.y() < place->bottom()) {
-        held.grab_y = pointer.y() - place->y();
-        held.copy_height = place->height();
-        break;
-      }
-    }
-    if (!held.grab_y) {
-      const auto place = screen_of(*held.items.front());
-      held.grab_y = place ? std::clamp(pointer.y() - place->y(), 0, place->height()) : 0;
-      held.copy_height = place ? place->height() : 0;
-    }
-  }
+  std::vector<gfx::Rect> copies;
+  for (const auto& item : held.items)
+    if (views::View* source = item->source.view(); source && source->GetVisible()) copies.push_back(source->GetBoundsInScreen());
   for (const auto& item : held.items) {
     auto* mark = static_cast<SidebarDragSource*>(item->mark.view());
-    const auto place = screen_of(*item);
-    if (!mark || !place) continue;
-    places.push_back(*place);
-    // Only what shows of the list, and not under the copy.
-    gfx::Rect shown = *place;
+    views::View* parent = item->parent.view();
+    if (!mark || !parent) continue;
+    gfx::Rect place = views::View::ConvertRectToTarget(parent, region, item->slot);
+    views::View::ConvertRectToScreen(region, &place);
+    places.push_back(place);
+    // Only what shows of the list, and not under a copy.
+    gfx::Rect shown = place;
     if (views::View* source = item->source.view())
       if (views::ScrollView* scroll = ScrollAncestor(source)) shown.Intersect(scroll->GetBoundsInScreen());
-    const bool drawn = !shown.IsEmpty() && SourceMarkShown(place->y(), place->bottom(), pointer.y(), *held.grab_y, held.copy_height);
+    bool drawn = !shown.IsEmpty();
+    for (const gfx::Rect& copy : copies)
+      drawn = drawn && (copy.x() >= place.right() || copy.right() <= place.x() || SourceMarkShown(place.y(), place.bottom(), copy.y(), copy.bottom()));
     if (mark->GetVisible() != drawn) mark->SetVisible(drawn);
     if (!drawn) continue;
     gfx::Point origin = shown.origin();
     views::View::ConvertPointFromScreen(region, &origin);
     const gfx::Rect bounds(origin, shown.size());
     if (mark->bounds() != bounds) mark->SetBoundsRect(bounds);
-    mark->SetRow(gfx::Rect(place->x() - shown.x(), place->y() - shown.y(), place->width(), place->height()));
+    mark->SetRow(gfx::Rect(place.x() - shown.x(), place.y() - shown.y(), place.width(), place.height()));
   }
   return places;
 }
@@ -5987,7 +5970,7 @@ SidebarDropTarget UpdateTabsDrop(views::View* region, const gfx::Point& point_in
   RowDragSubject subject;
   subject.pages = dragged;
   // The rows' own places stay showing, dimmed (BeginDragSources); a drop back into them is no change and shows no line.
-  subject.sources = UpdateDragSources(region, point_in_screen);
+  subject.sources = UpdateDragSources(region);
   RowDragTarget target = ResolveRowDragTarget(browser, sidebar, panel, subject, dragging, point_in_screen);
   // Over the Favorites grid it is the strip's own drag that says what happens (GetTabDragTarget: the grid's slot, the tile and the drop): this one
   // shows no mark there, never an outline round the grid.

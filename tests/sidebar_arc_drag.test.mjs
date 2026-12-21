@@ -39,8 +39,8 @@ test('a row dragged stays in its place, faded, on every drag: the pin drag and t
   assert.match(folders, /item->slot = view->bounds\(\);/, 'the place is read as the drag begins, before the views are given the drag layout');
   assert.match(body(folders, 'void EndSidebarDrop() {'), /ReleaseDragSources\(\);/, 'a drop and a cancel take the marks away');
   const update = body(folders, 'SidebarDropTarget UpdateTabsDrop(');
-  assert.match(update, /subject\.sources = UpdateDragSources\(region, point_in_screen\);/, 'the marks follow the list as it scrolls (each move and each scroll)');
-  const marks = body(folders, 'std::vector<gfx::Rect> UpdateDragSources(views::View* region, const gfx::Point& pointer) {');
+  assert.match(update, /subject\.sources = UpdateDragSources\(region\);/, 'the marks follow the list as it scrolls (each move and each scroll)');
+  const marks = body(folders, 'std::vector<gfx::Rect> UpdateDragSources(views::View* region) {');
   assert.doesNotMatch(marks, /InvalidateLayout|Layout\(|SetPaintToLayer/, 'no layout on a move');
   assert.match(marks, /SourceMarkShown\(/, 'not drawn under the copy that follows the pointer');
 });

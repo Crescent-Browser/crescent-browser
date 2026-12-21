@@ -2230,12 +2230,14 @@ void DragSourcePlaces() {
   CHECK(!IsOwnGap(kept, {40}, 0));
   CHECK(!IsOwnGap(kept, {40}, 2));
   CHECK(!IsOwnGap(kept, {}, 0));
-  // The dimmed place is drawn unless the copy covers more than half of it (the place 100..134, the copy 34 tall held 10 below its top).
-  CHECK(SourceMarkShown(100, 134, 300, 10, 34));                 // far away
-  CHECK(!SourceMarkShown(100, 134, 110, 10, 34));                // exactly over it
-  CHECK(!SourceMarkShown(100, 134, 120, 10, 34));                // 10 px down: 24 of 34 covered
-  CHECK(SourceMarkShown(100, 134, 134 + 10 - 8, 10, 34));        // the copy's top at 126: 8 px of 34 covered
-  CHECK(SourceMarkShown(100, 134, 100 - 34 + 10, 10, 34));       // just above it
+  // The dimmed place is drawn unless a copy that follows the pointer covers more than half of it (the place 100..134, the copy as tall).
+  CHECK(SourceMarkShown(100, 134, 300, 334));   // far away
+  CHECK(!SourceMarkShown(100, 134, 100, 134));  // exactly over it
+  CHECK(!SourceMarkShown(100, 134, 110, 144));  // 10 px down: 24 of 34 covered
+  CHECK(SourceMarkShown(100, 134, 126, 160));   // 8 of 34 covered
+  CHECK(SourceMarkShown(100, 134, 117, 151));   // exactly half: shown
+  CHECK(!SourceMarkShown(100, 134, 116, 150));  // a pixel more than half
+  CHECK(SourceMarkShown(100, 134, 66, 100));    // just above it
   std::cout << "DRAG_SOURCE_PASS\n";
 }
 
