@@ -28,6 +28,7 @@
 #include "crescent/command_bar.h"
 #include "crescent/folder_registry.h"
 #include "crescent/onboarding.h"
+#include "crescent/quick_window.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/link_copy.h"
 #include "crescent/split_layout.h"
@@ -204,6 +205,9 @@ bool CanRunKeyboardParityCommand(BrowserWindowInterface* browser,
       return CanUseArchive(browser);
     case kToggleSiteBlockingCommand:
       return CanToggleSiteBlocking(browser);
+    case kNewLittleCrescentWindowCommand:
+      // As the global hotkey does: a Quick Window on the Start Page, for this window's Profile (not a Private one).
+      return browser->GetProfile() && !browser->GetProfile()->IsOffTheRecord() && CanOpenQuickWindow(browser->GetProfile());
     case kToggleFavoriteCommand: {
       auto* tab = browser->GetTabStripModel()->GetActiveTab();
       return browser->GetType() == BrowserWindowInterface::TYPE_NORMAL && tab &&
@@ -294,6 +298,9 @@ void RunKeyboardParityCommand(BrowserWindowInterface* browser, int command) {
       return;
     case kToggleSiteBlockingCommand:
       ToggleSiteBlocking(browser);
+      return;
+    case kNewLittleCrescentWindowCommand:
+      OpenQuickWindowFromHotkey(browser->GetProfile());
       return;
     case kToggleFavoriteCommand:
       ToggleFavorite(browser, browser->GetTabStripModel()->GetActiveTab());

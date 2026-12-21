@@ -36,6 +36,8 @@ inline constexpr int kSeparateSplitCommand = 2158;
 inline constexpr int kBlankWindowCommand = 2159;           // Ctrl+Cmd+N
 inline constexpr int kGoToSpaceFirstCommand = 2160;        // Ctrl+1 … Ctrl+9
 inline constexpr int kGoToSpaceLastCommand = 2168;
+// A Little Crescent window on the Start Page (Arc's New Little Arc Window, File menu), Opt+Cmd+N.
+inline constexpr int kNewLittleCrescentWindowCommand = 2169;
 inline constexpr int kFocusSplitPaneFirstCommand = 2170;   // Ctrl+Shift+1 … 4
 inline constexpr int kFocusSplitPaneLastCommand = 2173;
 inline constexpr int kCollapseAllFoldersCommand = 2174;
@@ -43,7 +45,7 @@ inline constexpr int kExpandAllFoldersCommand = 2175;
 inline constexpr int kViewArchiveCommand = 2176;
 // Arc Favorites: add/remove the active tab (Tab menu).
 inline constexpr int kToggleFavoriteCommand = 2177;
-// All Snoozed: the Library's list of every pin asleep now. No default key. (Outside the contiguous range below, which has no id left but 2169, and runs with it: 2178 to 2181 are other
+// All Snoozed: the Library's list of every pin asleep now. No default key. (Outside the contiguous range below, which has no id left, and runs with it: 2178 to 2181 are other
 // commands; 2182 is free.)
 inline constexpr int kViewAllSnoozedCommand = 2182;
 // Blocking ads, trackers and cookie banners on the page's site: off if it is on, on if it is off (the shield's switch, from the command bar). No default key.
@@ -60,7 +62,7 @@ inline bool IsKeybindingTargetId(int command) {
   return (command >= kAddLeftSplitKeyId && command <= kGettingStartedKeyId) || (command >= kFirstEntryKeyId && command <= kLastEntryKeyId);
 }
 inline bool IsKeyboardParityCommand(int command) {
-  return (command >= kCommandBarCommand && command <= kToggleFavoriteCommand && command != 2169) || command == kViewAllSnoozedCommand ||
+  return (command >= kCommandBarCommand && command <= kToggleFavoriteCommand) || command == kViewAllSnoozedCommand ||
          command == kToggleSiteBlockingCommand || IsKeybindingTargetId(command);
 }
 inline bool IsCrescentWindowCommand(int command) {
