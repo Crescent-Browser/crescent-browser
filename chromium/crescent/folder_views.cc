@@ -4399,7 +4399,7 @@ std::vector<tabs::TabInterface*> DraggedViewPages(views::View* view) {
     pages.push_back(const_cast<tabs::TabInterface*>(tab_view->GetTabInterface()));
   } else {
     for (views::View* pane : view->children())
-      if (auto* tab_view = views::AsViewClass<TabView>(pane)) pages.push_back(const_cast<tabs::TabInterface*>(tab_view->GetTabInterface()));
+      if (auto* pane_view = views::AsViewClass<TabView>(pane)) pages.push_back(const_cast<tabs::TabInterface*>(pane_view->GetTabInterface()));
   }
   std::erase(pages, nullptr);
   return pages;
@@ -4735,7 +4735,7 @@ std::vector<gfx::Rect> UpdateDragSources(views::View* region, const gfx::Point& 
   HeldDragSources& held = DragSources();
   if (!region || held.items.empty()) return places;
   // The copy that follows the pointer is held where the first row was pressed; read once, at the first move.
-  const auto screen_of = [region](const HeldDragSource& item) -> std::optional<gfx::Rect> {
+  const auto screen_of = [region](HeldDragSource& item) -> std::optional<gfx::Rect> {
     views::View* parent = item.parent.view();
     if (!parent) return std::nullopt;
     gfx::Rect place = views::View::ConvertRectToTarget(parent, region, item.slot);
