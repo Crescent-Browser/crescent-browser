@@ -12,9 +12,9 @@
 //                                       turned on in, is neither installed nor enabled with developer mode off and on; the same extension outside any
 //                                       `Crescent Mods` folder, loaded the same way, is loaded (the control).
 //   uninstallBySomeoneElseIsKept        live check 8: an uninstall of the mod's extension takes its id out of `crescent.mods_installed`, and the engine does not
-//                                       load it again, neither at once nor after the next start. It is driven with chrome.management.uninstall from the
-//                                       extensions page; Chromium asks for a click on a native dialog for that, which a headless run cannot give. When that
-//                                       is what happens the check is reported as "not run" (exit code 2), never as passed.
+//                                       load it again, neither at once nor after the next start. The extensions page's Remove asks for a click on a native
+//                                       dialog, which a headless run cannot give, so the extension removes itself (chrome.management.uninstallSelf from a page
+//                                       of its own): an uninstall the engine did not make, through the same ExtensionRegistrar path and observers.
 //   editChangesTheMod                   the design of the round (no number in the list): a mod's source file changes while the browser runs: the extension is no
 //                                       longer enabled, and the Profile's record is off with `changed` set to the new hash and `approved` kept.
 // Not reachable here: 9 (a real refusal by Chromium needs a policy or an extension state this harness cannot make without a product change), 10 (the read-only
@@ -26,7 +26,7 @@
 //
 // Which API shows the extensions: chrome.developerPrivate of a chrome://extensions page (getExtensionsInfo, getProfileConfiguration, updateProfileConfiguration,
 // onItemStateChanged). It is what that page itself uses, it shows state, location, path, disable reasons and errors in one answer, and it has the events.
-// chrome.management is used only for the uninstall, because that is the call the page makes.
+// chrome.management is used only for the uninstall, from a page of the mod's own extension.
 //
 // Why the Profile's `crescent.mods` is written before the first start, and nothing else: a person turns a mod on in Crescent's own window, and that window is not
 // there yet. What that click makes is the engine's own record, `{on: true, approved: <hash the person was shown>, grant: <hash of the permission set>}`, in the
@@ -39,7 +39,7 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {execFile} from 'node:child_process';
-import {access, appendFile, mkdir, mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
+import {access, appendFile, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, resolve} from 'node:path';
 import {promisify} from 'node:util';
@@ -142,6 +142,9 @@ async function makeModProfile(name) {
 }
 
 async function preferences(profile) { return JSON.parse(await readFile(resolve(profile.dataFolder, 'Preferences'), 'utf8')); }
+// Developer mode is a protected setting: Chromium keeps it in Secure Preferences, with a checksum (a value put in Preferences by hand is dropped at the start).
+const developerModeOnDisk = async profile =>
+  JSON.parse(await readFile(resolve(profile.dataFolder, 'Secure Preferences'), 'utf8').catch(() => '{}')).extensions?.ui?.developer_mode === true;
 // The file is written when the browser quits (or some seconds after a change), so a read waits for what it expects.
 const preferencesWhen = (profile, accept, description) => waitFor(async () => {
   const prefs = await preferences(profile);
@@ -200,7 +203,7 @@ async function start(profile, load = null) {
       const api = chrome.developerPrivate;
       const events = [];
       api.onItemStateChanged.addListener(e => events.push({type: e.event_type, id: e.item_id}));
-      window.__smoke = {events, uninstall: null};
+      window.__smoke = {events};
       return true;
     })()`);
     Object.assign(browser, {
@@ -209,21 +212,24 @@ async function start(profile, load = null) {
         .then(list => list.map(e => ({id: e.id, name: e.name, state: e.state, location: e.location, path: e.path || '',
           disableReasons: Object.entries(e.disableReasons).filter(([, v]) => v === true).map(([k]) => k),
           errors: e.runtimeErrors.length + e.manifestErrors.length,
-          errorText: [...e.manifestErrors, ...e.runtimeErrors].slice(0, 5).map(x => String(x.message).slice(0, 300) + (x.source ? ' (' + String(x.source).slice(0, 120) + ')' : ''))})))`),
+          errorText: [...e.manifestErrors, ...e.runtimeErrors].slice(0, 50).map(x => String(x.message).slice(0, 300) + (x.source ? ' (' + String(x.source).slice(0, 120) + ')' : ''))})))`),
       developerMode: () => evaluate('chrome.developerPrivate.getProfileConfiguration().then(c => c.inDeveloperMode)'),
       setDeveloperMode: async on => {
         await evaluate(`chrome.developerPrivate.updateProfileConfiguration({inDeveloperMode: ${on}}).then(() => true)`);
         await waitFor(async () => (await browser.developerMode()) === on, 'developer mode did not become ' + on);
       },
       events: () => evaluate('window.__smoke.events.slice()'),
-      // Starts the uninstall the extensions page makes (it asks for a confirmation, and without a click nothing more happens); does not wait.
-      requestUninstall: id => evaluate(`(() => {
-        window.__smoke.uninstall = 'pending';
-        chrome.management.uninstall(${JSON.stringify(id)}, {showConfirmDialog: false})
-          .then(() => { window.__smoke.uninstall = 'done'; }, e => { window.__smoke.uninstall = 'error: ' + e.message; });
-        return true;
-      })()`, true),
-      uninstallState: () => evaluate('window.__smoke.uninstall'),
+      // The extension removes itself from a page of its own (chrome.management.uninstallSelf asks nothing when told not to). It is an uninstall the engine
+      // did not make, through the same path as the extensions page's Remove: ExtensionRegistrar::UninstallExtension and its observers.
+      uninstallSelf: async (id, pagePath) => {
+        const {targetId: own} = await send('Target.createTarget', {url: 'chrome-extension://' + id + '/' + pagePath});
+        const {sessionId: ownSession} = await send('Target.attachToTarget', {targetId: own, flatten: true});
+        const ready = await waitFor(async () => (await send('Runtime.evaluate', {expression: `location.href.startsWith('chrome-extension://') && !!chrome.management`,
+          returnByValue: true}, ownSession)).result.value, 'The mod\'s page did not open');
+        // The page goes away with the extension, so the call is started and not waited for.
+        await send('Runtime.evaluate', {expression: `chrome.management.uninstallSelf({showConfirmDialog: false}); true`, returnByValue: true}, ownSession);
+        return ready;
+      },
     });
     return browser;
   } catch (error) {
@@ -233,6 +239,11 @@ async function start(profile, load = null) {
   }
 }
 
+const KNOWN_WARNINGS = [
+  "Unrecognized manifest key 'crescent'.",
+  "Permission 'crescent' is unknown",
+  "'externally_connectable' specifies neither 'matches' nor 'ids'",
+];
 const find = (list, id) => list.find(e => e.id === id);
 // The mod's extension is in the list, enabled, unpacked, from the folder given, with nothing wrong with it.
 async function assertRunning(browser, folder, what) {
@@ -243,7 +254,10 @@ async function assertRunning(browser, folder, what) {
   assert.equal(mod.location, 'UNPACKED', what + ': location');
   assert.equal(await realpath(mod.path), await realpath(folder), what + ': path');
   assert.deepEqual(mod.disableReasons, [], what + ': disable reasons');
-  assert.equal(mod.errors, 0, what + ': errors ' + JSON.stringify(mod.errorText));
+  // Chromium records the staged manifest's warnings when developer mode is on or the mod is reloaded. Two are known until chrome.crescent is registered
+  // (the `crescent` key and permission), and one stays: the staged copy lists nobody in externally_connectable on purpose. Anything else fails.
+  const unknown = mod.errorText.filter(text => !KNOWN_WARNINGS.some(known => text.startsWith(known)));
+  assert.deepEqual(unknown, [], what + ': errors ' + JSON.stringify(mod.errorText));
   return mod;
 }
 const settle = ms => sleep(ms);
@@ -335,13 +349,12 @@ try {
         return {path: mod.path, events};
       });
       await check('uninstallBySomeoneElseIsKept', async () => {
-        await browser.requestUninstall(EXTENSION);
-        const gone = await waitFor(async () => !find(await browser.extensions(), EXTENSION), 'gone', 12000).catch(() => false);
-        if (!gone) {
-          throw new NotRun('The uninstall did not happen in 12 s (the page\'s call says: ' + await browser.uninstallState() + '). chrome.management.uninstall and ' +
-            'developerPrivate.removeMultipleExtensions both ask on a native dialog and only a click answers it; the auto-confirm of that dialog is a hook of ' +
-            'Chromium\'s own tests, so a headless run cannot uninstall.');
-        }
+        // The extensions page's Remove (chrome.management.uninstall, developerPrivate.removeMultipleExtensions) asks on a native dialog that only a click
+        // answers, so the extension removes itself from one of its pages instead.
+        const page = (await readdir(one.staged)).find(name => name.endsWith('.html'));
+        assert.ok(page, 'The staged mod has no page to open');
+        await browser.uninstallSelf(EXTENSION, page);
+        await waitFor(async () => !find(await browser.extensions(), EXTENSION), 'The mod was not uninstalled', 15000);
         uninstalled = true;
         // A rescan the engine must not read as an on-state change: a file written with the bytes it has.
         await writeFile(resolve(one.source, 'manifest.json'), await readFile(resolve(one.source, 'manifest.json')));
@@ -434,8 +447,9 @@ try {
         assert.ok(!e.path || !(await realpath(e.path).catch(() => '')).startsWith(await realpath(profile.staging)),
           'An extension from Crescent Mods is installed: ' + JSON.stringify(e));
       }
-      await access(staged);  // still there: it was refused, not removed
-      return {installed: false, controlLoaded: true, controlState: loaded[0].state};
+      // The engine owns Crescent Mods: a folder there that is not a mod's live copy may be swept away. Either way it was not installed.
+      const keptOnDisk = await access(staged).then(() => true, () => false);
+      return {installed: false, keptOnDisk, controlLoaded: true, controlState: loaded[0].state};
     } finally {
       await quit(browser);
     }
@@ -445,11 +459,15 @@ try {
     const withDeveloperModeOff = await refused(off, false);
     assert.ok(!(await preferences(off)).crescent?.mods_installed || Object.keys((await preferences(off)).crescent.mods_installed).length === 0,
       'The engine remembered an extension that is not a mod');
-    // Developer mode is turned on through the extensions API in its own run, then the Profile is started again with the extension in place.
+    // Developer mode is turned on through the extensions API in its own run, then the Profile is started again with the extension in place. The browser writes
+    // the change some seconds after it is made (more on a busy computer), so that run is quit only once the file has it: a slow close cannot lose it.
     const on = await makeProfile('plain-on');
     const first = await start(on);
-    try { await first.setDeveloperMode(true); } finally { await quit(first); }
-    await preferencesWhen(on, p => p.extensions?.ui?.developer_mode === true, 'Developer mode was not kept');
+    try {
+      await first.setDeveloperMode(true);
+      await waitFor(async () => await developerModeOnDisk(on), 'Developer mode was not written', 45000);
+    } finally { await quit(first); }
+    await waitFor(async () => await developerModeOnDisk(on), 'Developer mode was not kept', 15000);
     const withDeveloperModeOn = await refused(on, true);
     return {developerModeOff: withDeveloperModeOff, developerModeOn: withDeveloperModeOn,
       note: 'In the developer-mode-on Profile a browser had been started once, with no mod and no extension, to turn developer mode on.'};
