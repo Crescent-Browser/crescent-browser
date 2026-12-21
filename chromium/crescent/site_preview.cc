@@ -27,10 +27,7 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
-#include "content/public/browser/page.h"
 #include "content/public/browser/reload_type.h"
-#include "content/public/browser/host_zoom_map.h"
-#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_delegate.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -114,6 +111,13 @@ class PreviewDelegate : public content::WebContentsDelegate {
   }
   base::WeakPtr<PreviewDelegate> AsWeakPtr() { return weak_.GetWeakPtr(); }
 
+  // The page is drawn at `factor` of its size so a desktop layout fits the card. It is this WebContents' own zoom level, asked for by
+  // content for every page, loading ones included (unlike HostZoomMap's temporary level, which a pending main-frame navigation ignores, so
+  // each new page would lay out first at the site's saved zoom and then again). The site's saved zoom is not written, and the saved zoom of
+  // the person's own tabs of the same site does not apply here.
+  void set_zoom_factor(double factor) { zoom_level_ = blink::ZoomFactorToZoomLevel(factor); }
+  std::optional<double> GetOverrideZoomLevel(content::WebContents*) override { return zoom_level_; }
+
   // Posted: the preview that reports the click is unloaded by opening it.
   void Clicked(PreviewClick click) {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
@@ -189,6 +193,7 @@ class PreviewDelegate : public content::WebContentsDelegate {
   base::WeakPtr<tabs::TabInterface> favorite_;
   base::RepeatingClosure close_;
   Drop drop_;
+  std::optional<double> zoom_level_;
   std::unique_ptr<content::WebContents> opened_;
   base::OneShotTimer opened_wait_;
   base::WeakPtrFactory<PreviewDelegate> weak_{this};
@@ -256,28 +261,6 @@ class FirstLanding : public content::WebContentsObserver {
   GURL url_;
 };
 
-// Draws the app's desktop page small enough for the card: a zoom level of this preview's own page (the temporary level HostZoomMap keeps for
-// one frame), set again on every main frame the page gets, since moving between sites (to a sign-in page and back) gives it a new one. It is
-// never the host's saved zoom (SetZoomLevelForHost), so the zoom of the person's own tabs of the same site is neither changed nor read.
-class PreviewZoom : public content::WebContentsObserver {
- public:
-  PreviewZoom(content::WebContents* contents, double zoom_factor)
-      : content::WebContentsObserver(contents), level_(blink::ZoomFactorToZoomLevel(zoom_factor)) {
-    Apply(contents->GetPrimaryMainFrame());
-  }
-  void RenderFrameCreated(content::RenderFrameHost* frame) override { Apply(frame); }
-  void RenderFrameHostChanged(content::RenderFrameHost*, content::RenderFrameHost* new_host) override { Apply(new_host); }
-  void PrimaryPageChanged(content::Page& page) override { Apply(&page.GetMainDocument()); }
-
- private:
-  void Apply(content::RenderFrameHost* frame) {
-    if (!frame || !frame->IsInPrimaryMainFrame()) return;
-    if (content::HostZoomMap* map = content::HostZoomMap::GetForWebContents(web_contents()))
-      map->SetTemporaryZoomLevel(frame->GetGlobalId(), level_);
-  }
-  const double level_;
-};
-
 // A preview stays loaded for a short while after it closes (kHiddenPreviewLifetime from when it closed, each on its own
 // clock; site_preview_policy.h), so hovering again shows it at once (as in Arc). Dropped before their Profile goes away.
 struct WarmPreview {
@@ -288,7 +271,6 @@ struct WarmPreview {
   base::TimeTicks hidden_since;  // When it last closed; null while it is on screen or not yet shown.
   std::unique_ptr<FirstLanding> landing;
   std::unique_ptr<PreviewMoves> moves;
-  std::unique_ptr<PreviewZoom> zoom;
 };
 
 // Arc's round "+" over the preview's corner.
@@ -505,8 +487,8 @@ class PreviewController : public ProfileObserver {
     PreviewMark::CreateForWebContents(warm.contents.get(), warm.delegate->AsWeakPtr(), /*opened=*/false);
     // The page is the app's desktop page, as the Profile's own tabs get it: nothing about the browser's identity is overridden (not the user
     // agent, not its client hints), so the site sees the same browser its cookies were made for. A phone's identity with the computer's
-    // session made Google ask for the password again ("verify it's you"). The card is sized for the desktop layout (PreviewZoom).
-    warm.zoom = std::make_unique<PreviewZoom>(warm.contents.get(), site.zoom_factor);
+    // session made Google ask for the password again ("verify it's you"). The card is sized for the desktop layout (the delegate's zoom).
+    warm.delegate->set_zoom_factor(site.zoom_factor);
     content::NavigationController::LoadURLParams load(url);
     load.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
     warm.contents->GetController().LoadURLWithParams(load);

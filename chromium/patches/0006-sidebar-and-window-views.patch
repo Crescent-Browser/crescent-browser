@@ -8475,10 +8475,10 @@ index c2e402b..c269f36 100644
  
  #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_TAB_STRIP_VIEW_LAYOUT_H_
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index f1cb02ee40..8cf4b5a34a 100644
+index f1cb02ee40..e09f6cb6b9 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
-@@ -4,6 +4,19 @@
+@@ -4,10 +4,24 @@
  
  #include "chrome/browser/ui/views/tabs/common/tab_view.h"
  
@@ -8498,7 +8498,12 @@ index f1cb02ee40..8cf4b5a34a 100644
  #include <optional>
  #include <string>
  
-@@ -62,6 +75,7 @@
+ #include "base/check_deref.h"
++#include "base/functional/bind.h"
+ #include "base/functional/callback_helpers.h"
+ #include "base/memory/raw_ref.h"
+ #include "base/metrics/histogram_functions.h"
+@@ -62,6 +76,7 @@
  #include "chrome/grit/theme_resources.h"
  #include "components/contextual_tasks/public/features.h"
  #include "components/tab_groups/tab_group_id.h"
@@ -8506,7 +8511,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  #include "components/tabs/public/tab_alert.h"
  #include "components/tabs/public/tab_collection_types.h"
  #include "components/tabs/public/tab_interface.h"
-@@ -75,16 +89,25 @@
+@@ -75,16 +90,25 @@
  #include "ui/base/models/list_selection_model.h"
  #include "ui/base/theme_provider.h"
  #include "ui/base/ui_base_features.h"
@@ -8532,7 +8537,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  #include "ui/views/accessibility/view_accessibility.h"
  #include "ui/views/background.h"
  #include "ui/views/border.h"
-@@ -144,6 +167,13 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
+@@ -144,6 +168,13 @@ std::unique_ptr<TabView::LayoutManager> CreateTabViewLayout(
    }
    return std::make_unique<TabViewHorizontalLayout>();
  }
@@ -8546,7 +8551,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  }  // namespace
  
  class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
-@@ -208,7 +238,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -208,7 +239,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
      const auto* split_view =
          views::AsViewClass<SplitTabView>(tab_view_->parent());
      if (!split_view || !split_view->collection_node()) {
@@ -8556,7 +8561,7 @@ index f1cb02ee40..8cf4b5a34a 100644
      }
      const auto children = split_view->collection_node()->GetDirectChildren();
      if (children.size() < 2) {
-@@ -225,7 +256,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -225,7 +257,8 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
      const auto* split_view =
          views::AsViewClass<SplitTabView>(tab_view_->parent());
      if (!split_view || !split_view->collection_node()) {
@@ -8566,7 +8571,7 @@ index f1cb02ee40..8cf4b5a34a 100644
      }
      const auto children = split_view->collection_node()->GetDirectChildren();
      if (children.size() < 2) {
-@@ -279,7 +311,12 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
+@@ -279,7 +312,12 @@ class TabStyleViewDelegateImpl : public TabStyleViewDelegate {
    bool IsPinned() const override { return tab_view_->pinned_; }
  
    bool ShouldPaintTabBackgroundColor() const override {
@@ -8580,7 +8585,7 @@ index f1cb02ee40..8cf4b5a34a 100644
    }
  
    int GetStrokeThickness() const override {
-@@ -358,6 +395,8 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -358,6 +396,8 @@ TabView::TabView(TabCollectionNode* collection_node)
    set_context_menu_controller(this);
  
    // Add accessibility and focus ring
@@ -8589,7 +8594,7 @@ index f1cb02ee40..8cf4b5a34a 100644
    SetFocusBehavior(FocusBehavior::ACCESSIBLE_ONLY);
    views::FocusRing::Install(this);
    auto* focus_ring = views::FocusRing::Get(this);
-@@ -397,6 +436,21 @@ TabView::TabView(TabCollectionNode* collection_node)
+@@ -397,6 +437,21 @@ TabView::TabView(TabCollectionNode* collection_node)
              &TabView::OnCollapseStateChanged, base::Unretained(this)));
    }
    close_button_observation_.Observe(close_button_);
@@ -8611,7 +8616,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  }
  
  TabView::~TabView() = default;
-@@ -542,7 +596,7 @@ bool TabView::IsHoverAnimationActive() const {
+@@ -542,7 +597,7 @@ bool TabView::IsHoverAnimationActive() const {
  
  std::optional<SkColor> TabView::GetBackgroundColor() {
    if (active_ || IsHoverAnimationActive() ||
@@ -8620,7 +8625,7 @@ index f1cb02ee40..8cf4b5a34a 100644
      return tab_styling()->CalculateTargetColors().background_color;
    }
    return std::nullopt;
-@@ -577,9 +631,13 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -577,9 +632,13 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
        orientation_ == TabStripOrientation::kVertical
            ? views::LayoutOrientation::kVertical
            : views::LayoutOrientation::kHorizontal;
@@ -8635,7 +8640,7 @@ index f1cb02ee40..8cf4b5a34a 100644
      switch (*direction) {
        case event_utils::ExtendSelectionDirection::kPrevious:
          collection_node_->GetController()->ExtendSelectionPrevious(
-@@ -593,7 +651,10 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -593,7 +652,10 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
      return true;
    }
  
@@ -8647,7 +8652,7 @@ index f1cb02ee40..8cf4b5a34a 100644
      collection_node_->GetController()->SelectTab(GetTabInterface(),
                                                   GetGestureDetail(event));
      return true;
-@@ -631,7 +692,7 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
+@@ -631,7 +693,7 @@ bool TabView::OnKeyPressed(const ui::KeyEvent& event) {
  bool TabView::OnKeyReleased(const ui::KeyEvent& event) {
    CHECK(collection_node_);
  
@@ -8656,7 +8661,7 @@ index f1cb02ee40..8cf4b5a34a 100644
      collection_node_->GetController()->SelectTab(GetTabInterface(),
                                                   GetGestureDetail(event));
      return true;
-@@ -696,7 +757,16 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -696,7 +758,16 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
    auto* controller = collection_node_->GetController();
    base::WeakPtr<TabView> self = weak_ptr_factory_.GetWeakPtr();
    if (event.IsOnlyMiddleMouseButton()) {
@@ -8674,7 +8679,7 @@ index f1cb02ee40..8cf4b5a34a 100644
        controller->CloseTab(GetTabInterface(), CloseTabSource::kFromMouse);
      }
    } else if (event.IsOnlyLeftMouseButton() &&
-@@ -715,6 +785,9 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
+@@ -715,6 +786,9 @@ void TabView::OnMouseReleased(const ui::MouseEvent& event) {
  }
  
  void TabView::OnMouseMoved(const ui::MouseEvent& event) {
@@ -8684,7 +8689,7 @@ index f1cb02ee40..8cf4b5a34a 100644
    // Hover state is handled by the parent if it is split.
    if (split_) {
      return;
-@@ -731,7 +804,10 @@ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
+@@ -731,7 +805,10 @@ void TabView::OnMouseMoved(const ui::MouseEvent& event) {
  
  void TabView::OnMouseEntered(const ui::MouseEvent& event) {
    CHECK(collection_node_);
@@ -8695,7 +8700,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  
    // Hover state is handled by the parent if it is split.
    if (split_) {
-@@ -748,6 +824,17 @@ void TabView::OnMouseEntered(const ui::MouseEvent& event) {
+@@ -748,6 +825,17 @@ void TabView::OnMouseEntered(const ui::MouseEvent& event) {
  
  void TabView::OnMouseExited(const ui::MouseEvent& event) {
    CHECK(collection_node_);
@@ -8713,7 +8718,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  
    // Hover state is handled by the parent if it is split.
    if (split_) {
-@@ -859,13 +946,56 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
+@@ -859,13 +947,58 @@ void TabView::PaintChildren(const views::PaintInfo& info) {
  void TabView::OnPaint(gfx::Canvas* canvas) {
    // Split pinned tabs have a merged background that is rendered in
    // `SplitTabView`.
@@ -8738,21 +8743,23 @@ index f1cb02ee40..8cf4b5a34a 100644
 +  }
  
    views::View::OnPaint(canvas);
-+  if (crescent_alpha_ != 255) {
-+    canvas->Restore();
-+  }
-+  // Crescent: a Favorites tile's attention dot, red, by the tile's bottom-right corner and clear of the favicon
-+  // (crescent/attention_dot.h); its icon draws none. Other rows' dots are drawn by their icon.
-+  if (icon_->CrescentTileWantsDot()) {
++  // Crescent: a Favorites tile's attention dot, red, a little out from its favicon's bottom-right corner
++  // (crescent/attention_dot.h); its icon draws none. Other rows' dots are drawn by their icon. Inside the layer
++  // above, so a tile that isn't loaded dims it with the rest.
++  if (icon_->CrescentTileAttention() &&
++      crescent::ShowsAttentionDot(true, icon_->GetShowingLoadingAnimation(), icon_->CrescentIconIsCrashed())) {
 +    const crescent::AttentionDot dot = crescent::FavoriteTileDot(width(), height(), base::i18n::IsRTL());
 +    cc::PaintFlags ring_flags;
 +    ring_flags.setAntiAlias(true);
-+    ring_flags.setColor(crescent_attention_ring_);
++    ring_flags.setColor(CrescentAttentionRing());
 +    canvas->DrawCircle(gfx::PointF(dot.x, dot.y), dot.Outer(), ring_flags);
 +    cc::PaintFlags dot_flags;
 +    dot_flags.setAntiAlias(true);
 +    dot_flags.setColor(crescent_attention_dot_);
 +    canvas->DrawCircle(gfx::PointF(dot.x, dot.y), dot.radius, dot_flags);
++  }
++  if (crescent_alpha_ != 255) {
++    canvas->Restore();
 +  }
 +  // Crescent: a tab on its own under the pointer, as a split view's row or
 +  // handle is highlighted (crescent/split_row.h), as clear on a dimmed tab.
@@ -8771,7 +8778,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  }
  
  void TabView::AddedToWidget() {
-@@ -913,6 +1043,7 @@ void TabView::OnFocus() {
+@@ -913,6 +1046,7 @@ void TabView::OnFocus() {
    }
    UpdateHoverCard(this, HoverCardUpdateType::kFocus);
    InvalidateLayout();
@@ -8779,7 +8786,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  }
  
  void TabView::OnBlur() {
-@@ -930,6 +1061,7 @@ void TabView::OnBlur() {
+@@ -930,6 +1064,7 @@ void TabView::OnBlur() {
      }
    }
    InvalidateLayout();
@@ -8787,7 +8794,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  }
  
  gfx::Size TabView::GetMinimumSize() const {
-@@ -938,6 +1070,11 @@ gfx::Size TabView::GetMinimumSize() const {
+@@ -938,6 +1073,11 @@ gfx::Size TabView::GetMinimumSize() const {
        return gfx::Size(tab_styling()->tab_style()->GetPinnedWidth(split_),
                         tab_styling()->tab_style()->GetStandardHeight());
      }
@@ -8799,7 +8806,7 @@ index f1cb02ee40..8cf4b5a34a 100644
      const int min_width =
          active_ ? tab_styling()->tab_style()->GetMinimumActiveWidth(split_)
                  : tab_styling()->tab_style()->GetMinimumInactiveWidth();
-@@ -950,6 +1087,13 @@ gfx::Size TabView::GetMinimumSize() const {
+@@ -950,6 +1090,13 @@ gfx::Size TabView::GetMinimumSize() const {
  void TabView::OnBoundsChanged(const gfx::Rect& previous_bounds) {
    if (orientation_ == TabStripOrientation::kVertical) {
      SetClipPath(GetPath());
@@ -8813,7 +8820,7 @@ index f1cb02ee40..8cf4b5a34a 100644
    }
  }
  
-@@ -963,12 +1107,14 @@ void TabView::UpdateParentLayer() {
+@@ -963,12 +1110,14 @@ void TabView::UpdateParentLayer() {
  void TabView::OnViewFocused(views::View* observed_view) {
    if (observed_view == close_button_) {
      InvalidateLayout();
@@ -8828,7 +8835,7 @@ index f1cb02ee40..8cf4b5a34a 100644
    }
  }
  
-@@ -1066,7 +1212,9 @@ views::BubbleBorder::Arrow TabView::GetAnchorPosition() const {
+@@ -1066,7 +1215,9 @@ views::BubbleBorder::Arrow TabView::GetAnchorPosition() const {
    if (orientation_ == TabStripOrientation::kHorizontal) {
      return views::BubbleBorder::Arrow::TOP_LEFT;
    }
@@ -8839,7 +8846,7 @@ index f1cb02ee40..8cf4b5a34a 100644
      return views::BubbleBorder::Arrow::TOP_LEFT;
    }
    return views::BubbleBorder::Arrow::LEFT_TOP;
-@@ -1173,6 +1321,17 @@ void TabView::OnTabStateChanged() {
+@@ -1173,6 +1324,17 @@ void TabView::OnTabStateChanged() {
    alert_indicator_->UpdateEnabledForMuteToggle();
    UpdateZOrder();
    InvalidateLayout();
@@ -8857,7 +8864,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  }
  
  void TabView::UpdateZOrder() {
-@@ -1214,6 +1373,15 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
+@@ -1214,6 +1376,15 @@ void TabView::OnTabDataChanged(TabChangeType change_type,
      layout_manager()->OnShouldDisplayFaviconChanged();
    }
    UpdateTabData(data);
@@ -8873,7 +8880,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  }
  
  void TabView::SetSelection(bool selected) {
-@@ -1244,8 +1412,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
+@@ -1244,8 +1415,15 @@ void TabView::UpdateTabData(const tabs::TabData& data) {
                        !tab->IsActivated() && tab->IsBlocked());
    icon_->SetAttention(TabIcon::AttentionType::kTabWantsAttentionStatus,
                        tab_data_.needs_attention);
@@ -8890,7 +8897,7 @@ index f1cb02ee40..8cf4b5a34a 100644
    SetHoverCardDataFrom(tab_data_);
  }
  
-@@ -1271,7 +1446,14 @@ void TabView::UpdateBorder() {
+@@ -1271,7 +1449,14 @@ void TabView::UpdateBorder() {
      return;
    }
  
@@ -8906,7 +8913,7 @@ index f1cb02ee40..8cf4b5a34a 100644
      if (split_) {
        // Insets for border handled by the `SplitTabView`.
        SetBorder(views::CreateEmptyBorder(gfx::Insets(GetLayoutConstant(
-@@ -1295,14 +1477,49 @@ void TabView::UpdateColors() {
+@@ -1295,14 +1480,49 @@ void TabView::UpdateColors() {
          ThemeProperties::SHOULD_FILL_BACKGROUND_TAB_COLOR);
    }
    TabStyle::TabColors colors = tab_styling()->CalculateTargetColors();
@@ -8957,7 +8964,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  }
  
  void TabView::UpdateContrastRatioValues() {
-@@ -1314,8 +1531,138 @@ void TabView::UpdateContrastRatioValues() {
+@@ -1314,8 +1534,138 @@ void TabView::UpdateContrastRatioValues() {
    radial_highlight_opacity_ = radial_highlight_opacity;
  }
  
@@ -9096,7 +9103,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  
    if (active_) {
      base::RecordAction(base::UserMetricsAction("CloseTab_Active"));
-@@ -1430,6 +1777,74 @@ bool TabView::IsInExpandOnHover(int width) const {
+@@ -1430,6 +1780,79 @@ bool TabView::IsInExpandOnHover(int width) const {
    return collapsed_ && width > CollapsedWidth();
  }
  
@@ -9110,29 +9117,34 @@ index f1cb02ee40..8cf4b5a34a 100644
 +         crescent::IsFavorite(const_cast<tabs::TabInterface*>(tab)->GetContents());
 +}
 +
++SkColor TabView::CrescentAttentionRing() {
++  // The colour painted behind the dot: the row's own fill (selected, hovered, a Favorite's tile) over the frame, which is what a row with no
++  // fill of its own shows. Asked at paint time, so it follows the pointer's fade.
++  const ui::ColorProvider* provider = GetColorProvider();
++  const SkColor frame = provider ? provider->GetColor(ui::kColorFrameActive) : SK_ColorBLACK;
++  return color_utils::GetResultingPaintColor(GetBackgroundColor().value_or(frame), frame);
++}
++
 +void TabView::CrescentSyncAttention() {
 +  // The horizontal strip keeps Chromium's indicator.
 +  if (orientation_ != TabStripOrientation::kVertical || !icon_) {
 +    return;
 +  }
-+  // The dot is red whichever theme, a little brighter on a dark sidebar; its ring is the row's own colour, over the frame's where the
-+  // row has none of its own.
++  // The dot is red whichever theme, a little brighter on a dark sidebar.
 +  const ui::ColorProvider* provider = GetColorProvider();
 +  if (!provider) {
 +    return;
 +  }
-+  const SkColor frame = provider->GetColor(ui::kColorFrameActive);
-+  crescent_attention_dot_ = crescent::AttentionRedFor(color_utils::IsDark(frame));
-+  crescent_attention_ring_ = color_utils::GetResultingPaintColor(
-+      tab_styling()->CalculateTargetColors().background_color, frame);
++  crescent_attention_dot_ = crescent::AttentionRedFor(color_utils::IsDark(provider->GetColor(ui::kColorFrameActive)));
 +  const bool tile = IsCrescentFavorite();
 +  icon_->SetCrescentAttention(tile ? TabIcon::CrescentAttentionStyle::kTile : TabIcon::CrescentAttentionStyle::kDot,
-+                              crescent_attention_dot_, crescent_attention_ring_);
++                              crescent_attention_dot_,
++                              base::BindRepeating(&TabView::CrescentAttentionRing, base::Unretained(this)));
 +  // A tile paints the dot itself, so a change of what it wants (or of its colours) is a repaint of the tile.
 +  if (tile || crescent_tile_dot_shown_) {
 +    SchedulePaint();
 +  }
-+  crescent_tile_dot_shown_ = tile && icon_->CrescentTileWantsDot();
++  crescent_tile_dot_shown_ = tile && icon_->CrescentTileAttention();
 +}
 +
 +bool TabView::CrescentHasPinRowButton() const {
@@ -9171,7 +9183,7 @@ index f1cb02ee40..8cf4b5a34a 100644
  const tabs::TabInterface* TabView::GetTabInterface() const {
    if (!collection_node_) {
      return nullptr;
-@@ -1444,6 +1859,13 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
+@@ -1444,6 +1867,13 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
      return;
    }
  
@@ -9186,7 +9198,7 @@ index f1cb02ee40..8cf4b5a34a 100644
            collection_node_->GetController()->GetHoverCardController()) {
      hover_card_controller->UpdateHoverCard(target, hover_card_update_type);
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.h b/chrome/browser/ui/views/tabs/common/tab_view.h
-index 32e63b5b49..4c893588fe 100644
+index 32e63b5b49..543aedc87d 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.h
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.h
 @@ -12,6 +12,7 @@
@@ -9270,8 +9282,8 @@ index 32e63b5b49..4c893588fe 100644
 +  bool crescent_border_favorite_ = false;
 +  // Crescent: the sidebar's attention dot (crescent/attention_dot.h): its colours, and whether a Favorites tile drew it last.
 +  void CrescentSyncAttention();
++  SkColor CrescentAttentionRing();
 +  SkColor crescent_attention_dot_ = SK_ColorRED;
-+  SkColor crescent_attention_ring_ = SK_ColorTRANSPARENT;
 +  bool crescent_tile_dot_shown_ = false;
    bool hovered_ = false;
    bool split_ = false;
@@ -9826,10 +9838,21 @@ index d0e6a244aa..f72c9167d7 100644
    return delegate_->GetContextMenuAccelerator(command_id, accelerator);
  }
 diff --git a/chrome/browser/ui/views/tabs/tab/tab_icon.cc b/chrome/browser/ui/views/tabs/tab/tab_icon.cc
-index 63c5e6a47e..cb8dcbe752 100644
+index 63c5e6a47e..db8d8a56c7 100644
 --- a/chrome/browser/ui/views/tabs/tab/tab_icon.cc
 +++ b/chrome/browser/ui/views/tabs/tab/tab_icon.cc
-@@ -232,6 +232,9 @@ void TabIcon::OnPaint(gfx::Canvas* canvas) {
+@@ -82,6 +82,10 @@ class TabIcon::CrashAnimation : public gfx::LinearAnimation,
+       target_->hiding_fraction_ = 1.0 - (state - 0.5) * 2.0;
+     }
+     target_->SchedulePaint();
++    // Crescent: a tile that draws the dot itself drops it when the crashed icon takes over.
++    if (target_->crescent_attention_style_ == CrescentAttentionStyle::kTile && target_->parent()) {
++      target_->parent()->SchedulePaint();
++    }
+   }
+ 
+  private:
+@@ -232,6 +236,9 @@ void TabIcon::OnPaint(gfx::Canvas* canvas) {
      return;
    }
  
@@ -9839,7 +9862,7 @@ index 63c5e6a47e..cb8dcbe752 100644
    gfx::Rect icon_bounds(
        GetMirroredXWithWidthInView(contents_bounds.x(), gfx::kFaviconSize),
        contents_bounds.y() +
-@@ -252,6 +255,9 @@ void TabIcon::OnPaint(gfx::Canvas* canvas) {
+@@ -252,6 +259,9 @@ void TabIcon::OnPaint(gfx::Canvas* canvas) {
    if (GetShowingLoadingAnimation()) {
      PaintLoadingAnimation(canvas, icon_bounds);
    }
@@ -9849,7 +9872,7 @@ index 63c5e6a47e..cb8dcbe752 100644
  }
  
  void TabIcon::OnBoundsChanged(const gfx::Rect& previous_bounds) {
-@@ -282,6 +288,29 @@ void TabIcon::PaintAttentionIndicatorAndIcon(gfx::Canvas* canvas,
+@@ -282,6 +292,29 @@ void TabIcon::PaintAttentionIndicatorAndIcon(gfx::Canvas* canvas,
                                               const gfx::Rect& bounds) {
    TRACE_EVENT0("views", "TabIcon::PaintAttentionIndicatorAndIcon");
  
@@ -9866,7 +9889,7 @@ index 63c5e6a47e..cb8dcbe752 100644
 +                               bounds.y() + gfx::kFaviconSize - kCornerInset);
 +      cc::PaintFlags ring_flags;
 +      ring_flags.setAntiAlias(true);
-+      ring_flags.setColor(crescent_attention_ring_);
++      ring_flags.setColor(crescent_attention_ring_ ? crescent_attention_ring_.Run() : SK_ColorTRANSPARENT);
 +      canvas->DrawCircle(center, kDotRadius + kRingWidth, ring_flags);
 +      cc::PaintFlags dot_flags;
 +      dot_flags.setAntiAlias(true);
@@ -9880,10 +9903,18 @@ index 63c5e6a47e..cb8dcbe752 100644
        bounds.x() + (base::i18n::IsRTL() ? 0 : gfx::kFaviconSize),
        bounds.y() + gfx::kFaviconSize);
 diff --git a/chrome/browser/ui/views/tabs/tab/tab_icon.h b/chrome/browser/ui/views/tabs/tab/tab_icon.h
-index 72c3247817..4858f84339 100644
+index 72c3247817..968c53804f 100644
 --- a/chrome/browser/ui/views/tabs/tab/tab_icon.h
 +++ b/chrome/browser/ui/views/tabs/tab/tab_icon.h
-@@ -19,6 +19,7 @@
+@@ -5,6 +5,7 @@
+ #ifndef CHROME_BROWSER_UI_VIEWS_TABS_TAB_TAB_ICON_H_
+ #define CHROME_BROWSER_UI_VIEWS_TABS_TAB_TAB_ICON_H_
+ 
++#include "base/functional/callback.h"
+ #include "base/gtest_prod_util.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/time/time.h"
+@@ -19,6 +20,7 @@
  #include "ui/gfx/image/image_skia.h"
  #include "ui/gfx/paint_throbber.h"
  #include "ui/views/animation/animation_delegate_views.h"
@@ -9891,7 +9922,7 @@ index 72c3247817..4858f84339 100644
  #include "ui/views/view.h"
  
  namespace base {
-@@ -43,6 +44,32 @@ class TabIcon : public views::View, public views::AnimationDelegateViews {
+@@ -43,6 +45,33 @@ class TabIcon : public views::View, public views::AnimationDelegateViews {
    METADATA_HEADER(TabIcon, views::View)
  
   public:
@@ -9907,31 +9938,32 @@ index 72c3247817..4858f84339 100644
 +  // is a red dot with a thin ring over the favicon's bottom-right corner, the favicon whole; kTile paints no indicator, because a Favorites
 +  // tile draws the dot itself, clear of the favicon (TabView, crescent/attention_dot.h).
 +  enum class CrescentAttentionStyle : uint8_t { kStock, kDot, kTile };
-+  void SetCrescentAttention(CrescentAttentionStyle style, SkColor dot, SkColor ring) {
-+    if (crescent_attention_style_ != style || crescent_attention_dot_ != dot || crescent_attention_ring_ != ring) {
++  // `ring` is asked at paint time, so the ring follows the colour painted behind the icon as it fades with the pointer.
++  void SetCrescentAttention(CrescentAttentionStyle style, SkColor dot, base::RepeatingCallback<SkColor()> ring) {
++    crescent_attention_ring_ = std::move(ring);
++    if (crescent_attention_style_ != style || crescent_attention_dot_ != dot) {
 +      crescent_attention_style_ = style;
 +      crescent_attention_dot_ = dot;
-+      crescent_attention_ring_ = ring;
 +      SchedulePaint();
 +    }
 +  }
-+  // Whether the dot a kTile icon leaves to its tile is wanted now.
-+  bool CrescentTileWantsDot() const {
-+    return crescent_attention_style_ == CrescentAttentionStyle::kTile && GetShowingAttentionIndicator() &&
-+           !GetShowingLoadingAnimation() && !should_display_crashed_favicon_;
++  // What a kTile icon tells its tile, which draws the dot when crescent::ShowsAttentionDot (crescent/attention_dot.h) says so.
++  bool CrescentTileAttention() const {
++    return crescent_attention_style_ == CrescentAttentionStyle::kTile && GetShowingAttentionIndicator();
 +  }
++  bool CrescentIconIsCrashed() const { return should_display_crashed_favicon_; }
 +
    // Attention indicator types (use as a bitmask). There is only one visual
    // representation, but the state of each of these is tracked separately and
    // the indicator is shown as long as one is enabled.
-@@ -104,6 +131,10 @@ class TabIcon : public views::View, public views::AnimationDelegateViews {
+@@ -104,6 +133,10 @@ class TabIcon : public views::View, public views::AnimationDelegateViews {
  
    // views::View:
    void OnPaint(gfx::Canvas* canvas) override;
 +  uint8_t crescent_alpha_ = 255;
 +  CrescentAttentionStyle crescent_attention_style_ = CrescentAttentionStyle::kStock;
 +  SkColor crescent_attention_dot_ = SK_ColorRED;
-+  SkColor crescent_attention_ring_ = SK_ColorTRANSPARENT;
++  base::RepeatingCallback<SkColor()> crescent_attention_ring_;
    void OnBoundsChanged(const gfx::Rect& previous_bounds) override;
    views::PaintInfo::ScaleType GetPaintScaleType() const override;
    void OnThemeChanged() override;

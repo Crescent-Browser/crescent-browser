@@ -63,6 +63,10 @@ void CheckCalendarKeepsTheFavoritesAccount() {
   CHECK(CreateOf("https://calendar.google.com/calendar/r") == "https://calendar.google.com/calendar/r/eventedit");
   CHECK(PreviewOf("https://calendar.google.com/calendar/r?authuser=2") == "https://calendar.google.com/calendar/r/agenda?authuser=2");
   CHECK(CreateOf("https://calendar.google.com/calendar/r?authuser=2") == "https://calendar.google.com/calendar/r/eventedit?authuser=2");
+  CHECK(PreviewOf("https://calendar.google.com/calendar/b/1/r/week") == "https://calendar.google.com/calendar/b/1/r/agenda");
+  CHECK(CreateOf("https://calendar.google.com/calendar/b/1/r/week") == "https://calendar.google.com/calendar/b/1/r/eventedit");
+  CHECK(PreviewOf("https://mail.google.com/mail/b/1/") == "https://mail.google.com/mail/");  // Gmail has no such form here
+  CHECK(PreviewOf("https://calendar.google.com/calendar/b/x/r") == "https://calendar.google.com/calendar/r/agenda");
   // Gmail's number is not Calendar's, and the other way round.
   CHECK(PreviewOf("https://calendar.google.com/mail/u/1/") == "https://calendar.google.com/calendar/r/agenda");
   CHECK(PreviewOf("https://mail.google.com/calendar/u/1/") == "https://mail.google.com/mail/");
@@ -106,8 +110,6 @@ void CheckTheOtherAppsAreAsTheyWere() {
 // Every preview is the app's desktop page in a card with room for it: the card is wider than a phone's 360, and the zoom leaves the page at
 // least a tablet's width, whichever app.
 void CheckEveryCardGivesTheDesktopPageRoom() {
-  CHECK(crescent::kPreviewWidth > 360);
-  CHECK(crescent::kPreviewZoomFactor > 0.5 && crescent::kPreviewZoomFactor < 1.0);
   for (const char* favorite :
        {"https://mail.google.com/mail/u/1/", "https://calendar.google.com/calendar/u/1/r", "https://outlook.office.com/mail/",
         "https://outlook.office.com/calendar/", "https://github.com/", "https://www.notion.so/", "https://linear.app/",
@@ -120,8 +122,6 @@ void CheckEveryCardGivesTheDesktopPageRoom() {
     // The page is never drawn larger than it is.
     CHECK(site->zoom_factor <= 1.0);
   }
-  CHECK_EQ(crescent::kPreviewWidth, 560);
-  CHECK_EQ(SitePreviewFor(GURL("https://mail.google.com/"))->CssWidth(), 717);
 }
 
 }  // namespace

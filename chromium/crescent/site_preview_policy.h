@@ -20,7 +20,7 @@ namespace crescent {
 // How big the card is and how small the page is drawn in it. A preview is the app's own desktop page, as one of the Space's tabs gets it: the
 // same user agent and client hints (see Warm() in site_preview.cc: nothing is overridden, as a mobile identity makes Google ask for the
 // password again). A desktop page does not fit 360 points, so the card is wider and the page is drawn at `zoom_factor` of its size (the card's
-// own, temporary zoom: never the site's saved zoom), which gives it `width / zoom_factor` CSS pixels, about what a tablet shows.
+// own zoom level, from its delegate: the site's saved zoom neither applies to it nor is written), which gives it `width / zoom_factor` CSS pixels, about what a tablet shows.
 inline constexpr int kPreviewWidth = 560;
 inline constexpr int kPreviewHeight = 640;
 inline constexpr double kPreviewZoomFactor = 0.78;
@@ -81,8 +81,12 @@ struct GoogleAccount {
 inline GoogleAccount GoogleAccountOf(const GURL& url, std::string_view product_path) {
   GoogleAccount account;
   const std::string number = NumberAfter(url.path(), std::string(product_path) + "u/");
+  // Calendar also has "/calendar/b/N/", the address of a calendar of a business account.
+  const std::string business = product_path == "/calendar/" ? NumberAfter(url.path(), "/calendar/b/") : std::string();
   if (!number.empty()) {
     account.path = "u/" + number + "/";
+  } else if (!business.empty()) {
+    account.path = "b/" + business + "/";
   } else if (const std::string user = AuthUserOf(url.query()); !user.empty()) {
     account.query = "authuser=" + user;
   }

@@ -1,104 +1,104 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Where the attention dot of a Favorites tile goes and what colour it is (attention_dot.h). Standard library only: it also builds with
+// Where the attention dot of a Favorites tile goes, what colour it is and when it shows (attention_dot.h). Standard library only: the block between
+// the markers is also run by tools/check-policy-smokes.sh, and the file builds alone with
 //   clang++ -std=c++20 -Wall -Wextra -Wshadow -I chromium chromium/crescent/attention_dot_smoke.cc
-#include <cstdio>
-#include <cstdlib>
+#include <stdio.h>
+
+#include <algorithm>
+#include <string>
 
 #include "crescent/attention_dot.h"
 
-#define CHECK_DOT(condition)                                                    \
-  do {                                                                          \
-    if (!(condition)) {                                                         \
-      std::fprintf(stderr, "FAILED %s:%d: %s\n", __FILE__, __LINE__, #condition); \
-      std::exit(1);                                                             \
-    }                                                                           \
-  } while (0)
-
 namespace {
+int g_checks = 0, g_failures = 0;
+void Check(bool ok, const std::string& what) {
+  ++g_checks;
+  if (!ok) {
+    ++g_failures;
+    fprintf(stderr, "FAIL %s\n", what.c_str());
+  }
+}
 
+// BEGIN attention-dot-smoke
 using crescent::AttentionDot;
 using crescent::FavoriteTileDot;
 
 // Inside the tile, ring included.
-bool Inside(const AttentionDot& dot, int width, int height) {
+bool DotInside(const AttentionDot& dot, int width, int height) {
   return dot.x - dot.Outer() >= 0 && dot.x + dot.Outer() <= width && dot.y - dot.Outer() >= 0 && dot.y + dot.Outer() <= height;
 }
 
-void CheckTheRedIsTheSystemRed() {
-  CHECK_DOT(crescent::kAttentionRed == 0xFFFF3B30u);
-  CHECK_DOT(crescent::AttentionRedFor(false) == 0xFFFF3B30u);
-  CHECK_DOT(crescent::AttentionRedFor(true) == 0xFFFF453Au);
-  // Fully opaque and red whichever the sidebar: red high, green and blue low.
+void DotRed() {
+  // #FF3B30 on a light sidebar, a little brighter on a dark one: opaque, and red whichever.
+  Check(crescent::AttentionRedFor(false) == 0xFFFF3B30u, "light red");
+  Check(crescent::AttentionRedFor(true) == 0xFFFF453Au, "dark red");
   for (const bool dark : {false, true}) {
     const uint32_t c = crescent::AttentionRedFor(dark);
-    CHECK_DOT((c >> 24) == 0xFF);
-    CHECK_DOT(((c >> 16) & 0xFF) == 0xFF);
-    CHECK_DOT(((c >> 8) & 0xFF) < 0x50 && (c & 0xFF) < 0x40);
+    Check((c >> 24) == 0xFF && ((c >> 16) & 0xFF) == 0xFF && ((c >> 8) & 0xFF) < 0x50 && (c & 0xFF) < 0x40, "opaque and red");
   }
 }
 
-// A 232 wide sidebar's tiles of the Arc grid (4 to a row: 55 wide, 3: 75, 2: 114, 1: 232), 44 tall.
-void CheckTheDotSitsByTheBottomRightCorner() {
+// A 232 wide sidebar's tiles, 44 tall: 55 wide in the four-column grid, 75 with three, 114 with two, and the whole 232 for a lone Favorite.
+void DotApartFromTheFavicon() {
   for (const int width : {55, 74, 75, 114, 232}) {
     const AttentionDot dot = FavoriteTileDot(width, 44, false);
-    CHECK_DOT(Inside(dot, width, 44));
-    CHECK_DOT(dot.x > width * 0.75f);  // in the right part,
-    CHECK_DOT(dot.y > 44 * 0.75f);     // and the bottom part, of the tile
-    // Clear of the favicon (16 px, centred): the ring starts right of its right edge.
-    CHECK_DOT(dot.x - dot.Outer() >= width / 2.0f + 8);
-    CHECK_DOT(dot.radius == 4.0f && dot.ring == 1.5f);
+    const std::string at = " in a " + std::to_string(width) + " wide tile";
+    Check(DotInside(dot, width, 44), "inside" + at);
+    // The favicon is 16 wide, centred: the dot is out from its bottom-right corner by the same distance in any tile, so a wide tile's dot is not
+    // far from its icon, and it is clear of the icon (its ring starts right of the favicon's right edge, or below its bottom edge).
+    const float right = width / 2.0f + 8, bottom = 44 / 2.0f + 8;
+    Check(dot.x - right == crescent::kTileDotOutRight, "a fixed distance out from the favicon's right edge" + at);
+    Check(dot.y - bottom == crescent::kTileDotOutDown, "and from its bottom edge" + at);
+    Check(dot.x - dot.Outer() > right || dot.y - dot.Outer() > bottom, "clear of the favicon" + at);
+    Check(dot.x - right <= 12, "close to the favicon, not the tile's corner" + at);
   }
-  // The dot is not bunched against the edge: at least its ring and a pixel or so from it.
-  const AttentionDot dot = FavoriteTileDot(55, 44, false);
-  CHECK_DOT(dot.x + dot.Outer() <= 55 - 3);
-  CHECK_DOT(dot.y + dot.Outer() <= 44 - 3);
-  // The same in a tile of any size: the dot does not move away from its corner as the tile grows.
-  CHECK_DOT(FavoriteTileDot(232, 44, false).x == 232 - crescent::kTileDotEdge);
-  CHECK_DOT(FavoriteTileDot(232, 44, false).y == 44 - crescent::kTileDotEdge);
+  // On a four-column tile that is by the tile's own corner.
+  const AttentionDot four = FavoriteTileDot(55, 44, false);
+  Check(55 - four.x < 12 && 44 - four.y < 12, "four columns: by the corner");
 }
 
-void CheckANarrowTileKeepsTheDotInside() {
-  // Six columns of a 232 wide sidebar are about 36 wide; the dot may touch the favicon there but is never cut off.
-  for (int width = 20; width <= 400; ++width) {
-    for (const int height : {30, 44, 60}) {
+void DotNarrowTile() {
+  // Six columns of a 232 wide sidebar are about 36 wide, and a collapsed sidebar's tile is narrower still: the dot may touch the favicon there but is
+  // never cut off, in either direction.
+  for (int width = 14; width <= 400; ++width) {
+    for (const int height : {20, 30, 44, 60}) {
       for (const bool rtl : {false, true}) {
-        if (width < 2 * (crescent::kTileDotRadius + crescent::kTileDotRing) + 1) continue;
-        const AttentionDot dot = FavoriteTileDot(width, height, rtl);
-        CHECK_DOT(Inside(dot, width, height));
+        if (width < 2 * (crescent::kTileDotRadius + crescent::kTileDotRing) || height < 2 * (crescent::kTileDotRadius + crescent::kTileDotRing)) continue;
+        Check(DotInside(FavoriteTileDot(width, height, rtl), width, height), "inside " + std::to_string(width) + " x " + std::to_string(height));
       }
     }
   }
-  // Nonsense sizes give a dot at the origin's side, not an out-of-range one.
-  const AttentionDot none = FavoriteTileDot(0, 0, false);
-  CHECK_DOT(none.radius == 4.0f);
-  CHECK_DOT(FavoriteTileDot(-5, -5, true).radius == 4.0f);
+  // Nonsense sizes give a dot, not a crash.
+  Check(FavoriteTileDot(0, 0, false).radius > 0 && FavoriteTileDot(-5, -5, true).radius > 0, "nonsense sizes");
 }
 
-void CheckARightToLeftSidebarMirrorsTheDot() {
+void DotRightToLeft() {
   for (const int width : {40, 55, 114, 232}) {
     const AttentionDot left_to_right = FavoriteTileDot(width, 44, false);
     const AttentionDot right_to_left = FavoriteTileDot(width, 44, true);
-    CHECK_DOT(right_to_left.x == width - left_to_right.x);
-    CHECK_DOT(right_to_left.y == left_to_right.y);
-    CHECK_DOT(Inside(right_to_left, width, 44));
+    Check(right_to_left.x == width - left_to_right.x && right_to_left.y == left_to_right.y, "mirrored");
+    Check(DotInside(right_to_left, width, 44), "still inside");
   }
 }
 
-void CheckLoadingShowsNoDot() {
-  CHECK_DOT(crescent::ShowsAttentionDot(true, false));
-  CHECK_DOT(!crescent::ShowsAttentionDot(true, true));
-  CHECK_DOT(!crescent::ShowsAttentionDot(false, false));
-  CHECK_DOT(!crescent::ShowsAttentionDot(false, true));
+void DotShows() {
+  Check(crescent::ShowsAttentionDot(true, false, false), "wanted: shown");
+  Check(!crescent::ShowsAttentionDot(false, false, false), "not wanted: none");
+  Check(!crescent::ShowsAttentionDot(true, true, false), "none while loading");
+  Check(!crescent::ShowsAttentionDot(true, false, true), "none over a crashed page's icon");
+  Check(!crescent::ShowsAttentionDot(true, true, true), "none loading and crashed");
 }
+// END attention-dot-smoke
 
 }  // namespace
 
 int main() {
-  CheckTheRedIsTheSystemRed();
-  CheckTheDotSitsByTheBottomRightCorner();
-  CheckANarrowTileKeepsTheDotInside();
-  CheckARightToLeftSidebarMirrorsTheDot();
-  CheckLoadingShowsNoDot();
-  std::puts("ATTENTION_DOT_PASS");
-  return 0;
+  DotRed();
+  DotApartFromTheFavicon();
+  DotNarrowTile();
+  DotRightToLeft();
+  DotShows();
+  if (g_failures == 0) puts("ATTENTION_DOT_PASS");
+  printf("%d checks, %d failures\n", g_checks, g_failures);
+  return g_failures ? 1 : 0;
 }
