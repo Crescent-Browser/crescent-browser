@@ -133,6 +133,7 @@ action("start_page_resources") {
     "start_page/start.html",
     "start_page/start.css",
     "start_page/start.js",
+    "theme_vars/theme_vars.js",  # the theme variables (theme_vars_handler.h), shared by every page of Crescent's own that uses them
   ]
   outputs = [ "$target_gen_dir/start_page_resources.h" ]
   args = rebase_path(outputs, root_build_dir) + [ "--namespace=start_page" ] +
@@ -263,15 +264,37 @@ executable("download_choices_smoke") {
 }
 # The page bar above every page: the pure rules and the declarations other
 # targets call. Definitions are compiled into
-# //chrome/browser/ui/views/frame:browser_view.
+# //chrome/browser/ui/views/frame:browser_view. The theme variables' declarations (the handler's, in theme_vars_handler.cc, is compiled there too) are listed
+# here with the empty page's, which was their first user. The handler's header names no type of the themes (ThemeTokens is forward declared), so it needs no
+# path to them. Its policy header, which does, is :theme_vars_policy, reached through :sidebar_commands (browser_view has both); the empty page's own headers
+# are :start_page_policy, here because page_bar.cc reads them.
 source_set("page_bar_public") {
-  public = [ "page_bar.h", "page_bar_policy.h", "start_page.h" ]
-  public_deps = [ "//base", "//components/browser_apis/ui_controllers/toolbar:mojom_data_model_shared", "//components/prefs", "//components/tabs:enum", "//components/url_formatter", "//ui/gfx/geometry", "//url" ]
+  public = [ "page_bar.h", "page_bar_policy.h", "theme_vars_handler.h" ]
+  public_deps = [ ":start_page_policy", "//base", "//components/browser_apis/ui_controllers/toolbar:mojom_data_model_shared", "//components/prefs", "//components/tabs:enum", "//components/url_formatter", "//ui/gfx/geometry", "//url" ]
+}
+# Small targets for headers many others include, each with the targets its own includes name, so a target that includes one has a path to it and nothing else
+# comes along: url_display.h (an address as the person reads it), the start page's address and setting (start_page.h, start_page_urls.h), what the empty page
+# reads of a look (start_page_policy.h) and the theme variables' table from a look's tokens (theme_vars_policy.h).
+source_set("url_display") {
+  public = [ "url_display.h" ]
+  public_deps = [ "//base", "//url" ]
+}
+source_set("start_page_core") {
+  public = [ "start_page.h", "start_page_urls.h" ]
+  public_deps = [ "//base", "//components/prefs", "//url" ]
+}
+source_set("start_page_policy") {
+  public = [ "start_page_policy.h" ]
+  public_deps = [ ":start_page_core", ":themes", ":url_display", "//base", "//url" ]
+}
+source_set("theme_vars_policy") {
+  public = [ "theme_vars_policy.h" ]
+  public_deps = [ ":config_core", ":start_page_policy", ":themes", "//base" ]
 }
 executable("page_bar_policy_smoke") {
   testonly = true
-  sources = [ "page_bar_policy.h", "page_bar_policy_smoke.cc", "start_page.h", "start_page_policy.h" ]
-  deps = [ ":theme_test_support", ":themes", "//base", "//base:i18n", "//components/browser_apis/ui_controllers/toolbar:mojom_data_model_shared", "//components/prefs", "//components/tabs:enum", "//components/url_formatter", "//ui/gfx/geometry", "//url" ]
+  sources = [ "page_bar_policy.h", "page_bar_policy_smoke.cc" ]
+  deps = [ ":start_page_policy", ":theme_test_support", ":themes", "//base", "//base:i18n", "//components/browser_apis/ui_controllers/toolbar:mojom_data_model_shared", "//components/prefs", "//components/tabs:enum", "//components/url_formatter", "//ui/gfx/geometry", "//url" ]
 }
 # Shortcut bubbles on icon buttons: the pure rules and the declarations other
 # targets call. Definitions are compiled into
@@ -292,7 +315,9 @@ source_set("sidebar_reveal_policy") {
 }
 source_set("sidebar_commands") {
   public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "theme_popover_policy.h", "scroll_hint_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h" ]
-  public_deps = [ ":sidebar_reveal_policy", "//base", "//chrome/app:command_ids" ]  # last_tab_navigation.h includes sidebar_reveal_policy.h
+  # last_tab_navigation.h includes sidebar_reveal_policy.h; bulk_tabs.h url_display.h; space_create_policy.h start_page_urls.h; browser_view compiles theme_vars_handler.cc, which includes
+  # theme_vars_policy.h, and gets its path there (no patch changes)
+  public_deps = [ ":sidebar_reveal_policy", ":start_page_core", ":theme_vars_policy", ":url_display", "//base", "//chrome/app:command_ids" ]
   public_configs = [ ":sync_include" ]  # command_registry.h includes <native/core/config/...>
 }
 
@@ -428,7 +453,7 @@ source_set("core") {
   if (is_mac) {
     sources += [ "source_safe_storage_mac.mm" ]
   }
-  public_deps = [ "//base", "//base:i18n", "//third_party/icu", "//url", "//components/sessions", "//crypto" ]
+  public_deps = [ ":url_display", "//base", "//base:i18n", "//third_party/icu", "//url", "//components/sessions", "//crypto" ]
   include_dirs = [ "." ]
 }
 
@@ -551,7 +576,7 @@ executable("keychain_retry_smoke") {
 executable("snapshot_policy_smoke") {
   testonly = true
   sources = [ "snapshot_policy.h", "snapshot_policy_smoke.cc" ]
-  deps = [ "//base", "//url" ]
+  deps = [ ":url_display", "//base", "//url" ]
 }
 # Archived tabs are kept for 60 days (issue #345): the age rule and the pages an import brought. Pure, no Chromium types.
 executable("archive_expiry_smoke") {
@@ -577,7 +602,7 @@ source_set("snapshot_pdf_reader") {
   sources = [ "snapshot_pdf_reader.cc", "snapshot_pdf_reader.h" ]
   configs += [ ":pdfium_includes" ]
   public_deps = [ "//base", "//skia" ]
-  deps = [ "//third_party/pdfium", "//url" ]
+  deps = [ ":url_display", "//third_party/pdfium", "//url" ]
   visibility = [ ":snapshot_pdf_service", ":snapshot_pdf_smoke" ]
 }
 source_set("snapshot_pdf_service") {
@@ -593,8 +618,8 @@ executable("snapshot_pdf_smoke") {
 }
 executable("sidebar_policy_smoke") {
   testonly = true
-  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_filter_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "live_row_policy.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "start_page.h", "start_page_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_refresh_policy.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h", "sidebar_policy_smoke.cc" ]
-  deps = [ ":sidebar_reveal_policy", ":theme_test_support", ":themes", "//base", "//base:i18n", "//net", "//services/data_decoder/public/cpp:safe_xml_parser", "//third_party/icu",
+  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_filter_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "live_row_policy.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_refresh_policy.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h", "sidebar_policy_smoke.cc" ]
+  deps = [ ":sidebar_reveal_policy", ":start_page_policy", ":url_display", ":theme_test_support", ":themes", "//base", "//base:i18n", "//net", "//services/data_decoder/public/cpp:safe_xml_parser", "//third_party/icu",
            "//ui/gfx/geometry", "//url" ]
 }
 
@@ -630,6 +655,7 @@ executable("archive_record_smoke") {
   testonly = true
   sources = [ "archive_expiry_history.h", "archive_expiry_policy.h", "archive_keys.h", "archive_record_smoke.cc", "split_layout.h", "split_rejoin.h" ]
   deps = [
+    ":start_page_core",
     "//base",
     "//base/test:test_support",
     "//components/os_crypt/async/browser",
@@ -649,6 +675,7 @@ executable("archive_sequence_smoke") {
   testonly = true
   sources = [ "archive_keys.h", "archive_policy.h", "archive_sequence_smoke.cc", "split_layout.h", "split_row.h" ]
   deps = [
+    ":url_display",
     "//base",
     "//base:i18n",
     "//base/test:test_support",
@@ -701,7 +728,7 @@ executable("import_smoke") {
 
 source_set("link_copy") {
   public = [ "link_copy.h" ]
-  public_deps = [ "//base", "//url" ]
+  public_deps = [ ":url_display", "//base", "//url" ]
 }
 executable("link_copy_smoke") {
   testonly = true
@@ -773,6 +800,13 @@ executable("theme_save_smoke") {
   sources = [ "look_history.h", "onboarding_spaces.h", "theme_save.h", "theme_save_smoke.cc" ]
   deps = [ ":config_service", ":theme_files", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
+# Theme variables (--crescent-*): every shipped look, light and dark, with and without see-through, as the browser sends them to a page. The page itself is
+# tools/chromium-theme-css-smoke.mjs.
+executable("theme_css_smoke") {
+  testonly = true
+  sources = [ "theme_css_smoke.cc", "theme_vars_handler.h" ]
+  deps = [ ":config_core", ":start_page_policy", ":theme_test_support", ":theme_vars_policy", ":themes", "//base", "//base:i18n", "//components/prefs", "//url" ]
+}
 # Live theme reload and Follow Omarchy: the browser's own start and watchers over temporary folders.
 executable("theme_live_smoke") {
   testonly = true
@@ -789,7 +823,7 @@ source_set("prism") {
 source_set("workspace_prefs") {
   sources = [ "settings_pref_observations.cc", "settings_profile_counts.cc" ]
   public = [ "workspace_prefs.h", "space_move_row.h", "space_row_order_policy.h", "replica_slots_prefs.h", "snapshot_policy.h", "settings_policy.h", "app_icon_catalog.h", "settings_icon_policy.h", "settings_actions.h", "settings_pref_observations.h", "settings_features.h", "settings_profile_counts.h", "crescent_export.h", "archive_export.h", "boost_policy.h", "boost_store.h" ]
-  public_deps = [ ":appearance", ":command_bar_rank", ":cloud_account_policy", ":themes", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
+  public_deps = [ ":appearance", ":command_bar_rank", ":cloud_account_policy", ":start_page_core", ":themes", ":url_display", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
 }
 
 # The registry's default keys in Chromium's accelerator tables (issue #282): linked by the three files that hold those tables.
@@ -1048,7 +1082,7 @@ source_set("profile_delete_public") {
 executable("profile_delete_smoke") {
   testonly = true
   sources = [ "profile_delete_smoke.cc", "snapshot_policy.h" ]
-  deps = [ ":core", ":profile_delete_policy", "//base", "//base:i18n", "//url" ]
+  deps = [ ":core", ":profile_delete_policy", ":url_display", "//base", "//base:i18n", "//url" ]
 }
 # Snooze over sync: the browser's collector and apply choices against the real publisher, the real apply planner and the core's Hub (docs/plans/all-snoozed-list.md).
 # Deleting a Profile through the host's path against the core's Hub: a stale snapshot of a moved Space, a deletion called off with no window, a Profile never sent.
@@ -1253,6 +1287,8 @@ portable_cpp("config_core") {
     "native/core/config/status.cc",
     "native/core/config/templates.cc",
     "native/core/config/templates.h",
+    "native/core/config/theme_css.cc",
+    "native/core/config/theme_css.h",
     "native/core/config/theme_files.cc",
     "native/core/config/theme_files.h",
     "native/core/config/theme_palette.cc",
@@ -1662,8 +1698,8 @@ executable("phone_sync_snooze_smoke") {
 # (other_computers_policy.h; the views, other_computers.cc, are compiled with the browser view).
 executable("other_computers_smoke") {
   testonly = true
-  sources = [ "other_computers_smoke.cc", "other_computers_policy.h", "url_display.h" ]
-  deps = [ ":phone_sync_collect", ":sync_core", "//base", "//base:i18n", "//url" ]
+  sources = [ "other_computers_smoke.cc", "other_computers_policy.h" ]
+  deps = [ ":phone_sync_collect", ":sync_core", ":url_display", "//base", "//base:i18n", "//url" ]
 }
 # Which peers the Hub serves and which addresses go into a pairing code.
 source_set("sync_network") {

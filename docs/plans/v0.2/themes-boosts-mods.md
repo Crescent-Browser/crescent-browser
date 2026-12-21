@@ -92,7 +92,7 @@ Added on the owner's request, 2026-12-13: "allow user to also customize the them
 5. **Where else it shows.**
    - The `crescent-make-theme` skill and `docs/manual/themes.md` list the keys.
    - `crescent config check` validates them through the same theme reader, with no separate code.
-   - A1 exports `--crescent-bar-outline` and `--crescent-bar-line-1` to `-3`, so a page or mod can match the bar.
+   - A1 exports `--crescent-bar-outline` and `--crescent-bar-line-1` to `-3`, so a page or mod can match the bar. **They come with this part, not with A1's first list of 39 names:** the tokens they say (`bar_outline`, `bar_line_colors`) do not exist until A0 builds them. A0 adds the four names to `native/core/config/theme_css_names.lock` (append only), to the core's table and to the adapter in `theme_vars_policy.h`, in the same change. The page script checks only the shape of a name (digits allowed), so it needs no change, and a test holds every name of the lock to that shape.
 
 ### Not in this part
 
@@ -148,7 +148,7 @@ Names are a contract: a name is never removed or given another meaning within ve
 
 | Reader | How | Live update |
 | --- | --- | --- |
-| Internal pages (`chrome://crescent-start`, the page renderer of B4, later web UIs) | A shared `ThemeVariablesHandler` (`chromium/crescent/theme_vars_handler.{h,cc}`): a `content::WebUIMessageHandler` and `content::WebContentsObserver`. The page's `theme_vars.js` (one shared file, embedded with each page's resources) asks `crescentThemeReady` and sets each variable on `:root`. Each data source also serves `theme.css` with the Profile's current tokens, linked in `<head>`, so the first paint has colours before the message is answered | `OnColorProviderChanged` and `OnVisibilityChanged` fire `crescent-theme-changed`, exactly where `start-page-changed` fires today |
+| Internal pages (`chrome://crescent-start`, the page renderer of B4, later web UIs) | A shared `ThemeVariablesHandler` (`chromium/crescent/theme_vars_handler.{h,cc}`): a `content::WebUIMessageHandler` and `content::WebContentsObserver`. The page's `theme_vars.js` (one shared file, embedded with each page's resources) asks `crescentThemeReady` and sets each variable on `:root`. Each data source also serves `theme.css`, linked in `<head>`: a **fixed** file, the default look's values, the same text for every Profile and Space (a request filter sees only the path, so any trusted page could load it and read a person's colours). It gives the first paint colours before the message is answered. Live values, the Space's look and the colours of the Profile, come only through the page's message handler, which sends them to that page's own contents; a later page never serves them at a path | `OnColorProviderChanged` and `OnVisibilityChanged` fire `crescent-theme-changed`, exactly where `start-page-changed` fires today |
 | The start page | The same handler. `start.js` keeps its two colours as aliases of `--crescent-page-top` and `--crescent-page-bottom`, so its look does not change | the same |
 | Mods (extension pages: panels, pages) | `chrome.crescent.theme.get()` returns `{version, scheme, variables}`; no permission beyond `crescent`. `crescent mods new` puts a 30-line `crescent-theme.js` in the mod that applies them to `:root` | `chrome.crescent.theme.onChanged` |
 | SuperBoosts (web pages) | A `:root{…}` block inserted as a user-origin stylesheet, only into pages a switched-on boost matches (A3). A page with no boost never sees a variable | re-inserted by the browser into open boosted tabs when the tab's Space look changes |
@@ -166,7 +166,7 @@ Names are a contract: a name is never removed or given another meaning within ve
 ### Risks
 
 - A `ThemeTokens` field renamed later would rename a variable. The completeness test plus a locked list of names (`theme_css_names.lock`, append only, as `command_ids.lock` is) prevents it.
-- The first paint of a page in a Space that is not the Profile's current one may show the wrong colours for one frame (the served `theme.css` cannot know the tab). Accepted; the message corrects it.
+- The first paint of a page in a Space that is not the Profile's current one may show the wrong colours for one frame (the served `theme.css` is the fixed default look and knows no tab). Accepted; the message corrects it.
 
 ## A2. Templates
 

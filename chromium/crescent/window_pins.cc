@@ -1,4 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/prism_views.h"
 #include "crescent/profile_delete_policy.h"
 #include "base/trace_event/trace_event.h"
 #include "crescent/safe_mode.h"
@@ -1782,6 +1783,8 @@ void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
   if (!profile || profile->IsOffTheRecord()) return;
   ++g_generation;
+  // A tab given another Space by SetTabSpace ends here: the pages that show their Space's look look again (crescent/prism_views.h).
+  if (kind == PinChangeKind::kEdit) NotifyTabSpacesMayHaveChanged(profile->GetOriginalProfile()->GetPath());
   const std::string identity = TabArchiveIdentity(contents);
   if (identity.empty()) return;
   QueuePinReport(Notes(), PinNote{profile->GetWeakPtr(), contents->GetWeakPtr(), FactsOf(contents, identity), kind},

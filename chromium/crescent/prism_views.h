@@ -4,7 +4,9 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include "base/callback_list.h"
 #include "base/files/file_path.h"
+#include "base/functional/callback.h"
 #include "crescent/preview_look_policy.h"
 class BrowserView;
 class BrowserWindowInterface;
@@ -67,6 +69,15 @@ PreviewOwner NewPreviewOwner();
 ThemeTokens CurrentThemeTokens(Profile* profile);
 // The tokens `space_id` of `profile` paints with, shown or not.
 ThemeTokens SpaceThemeTokens(Profile* profile, const std::string& space_id);
+// Runs `callback` (Profile folder, Space id) whenever a look that Profile can show may have changed: a Space's look previewed, saved or put back, a theme
+// chosen or edited, the tokens the windows paint with changing. The Space is empty when any Space of the Profile may be affected. It also says so for a Space
+// that is not in front, which the windows' own tokens do not. Pages of Crescent's own that draw with the theme variables (theme_vars_handler.h) use it. UI thread;
+// the subscription ends the calls.
+base::CallbackListSubscription SubscribeShownLookChanged(base::RepeatingCallback<void(const base::FilePath&, const std::string&)> callback);
+// Tells the pages that draw with the theme variables that a Profile's tabs may have changed Space (SetTabSpace ends in NotifyPinChanged, window_pins.cc, which calls
+// this): Move to Space, Delete with Move and a drag to another Space move no window to another Space, so none of the windows' own changes says it. Each page sends its
+// look again only if it is not the one it has.
+void NotifyTabSpacesMayHaveChanged(const base::FilePath& profile_path);
 // The theme as painted, adjusted for Reduce Transparency and Increase Contrast.
 ThemeTokens ResolveThemeForDisplay(const ThemeSettings& settings, bool system_dark);
 // Layout hooks for the browser view (windows with page bars; `browser_view` is
