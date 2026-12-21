@@ -71,7 +71,7 @@ A key that people type or move with needs `Mod`, `Cmd`, `Ctrl`, `Alt` or `Fn`; f
 
 ### Who gets the key first
 
-A website may use the same key. A plain line gives the command its usual rule (the `priority` in `keybindings.reference.toml`). `{ command = "…", priority = "browser" }` gives Crescent the key; `"website"` lets the page have it first; `"both"` gives it to the page, and a second press runs the command.
+A website may use the same key. A plain line gives the command its usual rule (the `priority` in `keybindings.reference.toml`): Crescent's own window, tab, sidebar, Space, split and Little Crescent commands (Pin / Unpin Tab and Show / Hide Sidebar included) are `"browser"` first, so a web app such as Google Sheets or Docs never takes ⌘D or ⌘S from them; Find and Print are `"both"`; the page-level ones (reload, zoom, Back, Save As, DevTools) are `"website"` first. `{ command = "…", priority = "browser" }` gives Crescent the key; `"website"` lets the page have it first; `"both"` gives it to the page, and a second press runs the command.
 
 ### Your own commands
 

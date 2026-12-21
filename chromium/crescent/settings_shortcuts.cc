@@ -196,7 +196,11 @@ void SetShortcutOverrideForTesting(PrefService* prefs, int command,
   prefs->SetDict(kShortcutOverrides, std::move(saved));
 }
 bool DefaultsToUseBoth(int command) {
-  return command == kToggleSidebarCommand || command == IDC_FIND || command == IDC_PRINT;
+  return command == IDC_FIND || command == IDC_PRINT;
+}
+bool DefaultsToBrowserFirst(int command) {
+  return command == IDC_WINDOW_PIN_TAB || command == kToggleSidebarCommand || command == IDC_TOGGLE_VERTICAL_TABS_COLLAPSE || command == IDC_DUPLICATE_TAB ||
+         command == IDC_NEW_SPLIT_TAB || command == IDC_SHARING_HUB_SCREENSHOT;
 }
 std::optional<ShortcutPriority> SavedShortcutPriority(PrefService* prefs, int command) {
   const auto keys = ReadShortcutOverrides(prefs);

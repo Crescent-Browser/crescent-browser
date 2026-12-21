@@ -73,6 +73,21 @@ PAGE = """<!doctype html><html><head><meta charset=utf-8><title>%(title)s</title
  fetch('/probe?'+new URLSearchParams({w:innerWidth,h:innerHeight,ua:navigator.userAgent,mobile:d?d.mobile:'?'}));
 </script></body></html>"""
 
+KEYS = """<!doctype html><html><head><meta charset=utf-8><title>keys page</title></head><body>
+<h1>Swallows Cmd+D, Cmd+S, Cmd+Shift+C and Cmd+F, as Sheets and Docs do</h1><pre id=log>(no key seen yet)</pre><input id=f autofocus>
+<script>
+ const seen=[]; document.getElementById('f').focus();
+ addEventListener('keydown', e => {
+   if (!e.metaKey) return;
+   const name=(e.shiftKey?'shift+':'')+e.key.toLowerCase();
+   if (['d','s','f','c'].includes(e.key.toLowerCase())) {
+     e.preventDefault(); seen.push(name);
+     document.getElementById('log').textContent='page saw: '+seen.join(', ');
+     fetch('/keylog?'+encodeURIComponent(name));
+   }
+ }, true);
+</script></body></html>"""
+
 class H(http.server.BaseHTTPRequestHandler):
     protocol_version = 'HTTP/1.1'
     def log_message(self, *a): pass
@@ -84,7 +99,9 @@ class H(http.server.BaseHTTPRequestHandler):
         with open(LOG, 'a') as f: f.write(json.dumps(rec) + '\n')
         if u.path == '/favicon.png':
             body = png(urllib.parse.parse_qs(u.query).get('h', [host])[0]); ctype = 'image/png'
-        elif u.path in ('/probe', '/__mark'):
+        elif u.path == '/keys':
+            body = KEYS.encode(); ctype = 'text/html; charset=utf-8'
+        elif u.path in ('/probe', '/__mark', '/keylog'):
             body = b'ok'; ctype = 'text/plain'
         else:
             color = '#%02x%02x%02x' % COLORS.get(host, ((0x80,0x80,0x80),'G'))[0]

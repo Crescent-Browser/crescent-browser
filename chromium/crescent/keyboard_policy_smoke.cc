@@ -2,6 +2,7 @@
 // Notice timing and text, and "Use Both" shortcut routing: pure policies,
 // checked without a browser.
 #include <iostream>
+#include <optional>
 
 #include "base/check.h"
 #include "base/check_op.h"
@@ -112,8 +113,30 @@ void UseBoth() {
 
 }  // namespace
 
+// Whether a command's key is the browser's before the page sees it: the person's choice, else the command's default.
+void ReservedKeys() {
+  using crescent::ReservedByChoiceOrDefault;
+  using crescent::ShortcutPriority;
+  // A command that defaults to browser first (Pin, the sidebar) reserves its key, and one that defaults to use both (Find, Print) does not.
+  CHECK(ReservedByChoiceOrDefault(std::nullopt, /*use_both=*/false, /*browser_first=*/true) == true);
+  CHECK(ReservedByChoiceOrDefault(std::nullopt, /*use_both=*/true, /*browser_first=*/false) == false);
+  // Neither: nothing here says, Chromium's own reserved-key rule decides.
+  CHECK(!ReservedByChoiceOrDefault(std::nullopt, false, false).has_value());
+  // The person's choice wins over either default: website first or use both gives the key back to the page (Sheets' Fill down on Cmd+D), and browser
+  // first reserves one that defaults the other way (Find).
+  for (const bool browser_first : {false, true}) {
+    CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kWebsite, false, browser_first) == false);
+    CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kBoth, false, browser_first) == false);
+    CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kBrowser, false, browser_first) == true);
+  }
+  CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kBrowser, /*use_both=*/true, false) == true);
+  CHECK(ReservedByChoiceOrDefault(ShortcutPriority::kWebsite, /*use_both=*/true, false) == false);
+  std::cout << "RESERVED_KEYS_PASS\n";
+}
+
 int main() {
   Notices();
+  ReservedKeys();
   UseBoth();
   return 0;
 }

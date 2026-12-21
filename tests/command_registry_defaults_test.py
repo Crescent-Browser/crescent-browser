@@ -358,12 +358,15 @@ class Sources(unittest.TestCase):
         shortcuts = (ROOT / 'chromium/crescent/settings_shortcuts.cc').read_text()
         both = re.search(r'bool DefaultsToUseBoth\(int command\) \{(.*?)\n\}', shortcuts, re.S).group(1)
         both = set(re.findall(r'command == (\w+)', both))
-        self.assertEqual(len(both), 3)
+        self.assertEqual(both, {'IDC_FIND', 'IDC_PRINT'})
+        first = re.search(r'bool DefaultsToBrowserFirst\(int command\) \{(.*?)\n\}', shortcuts, re.S).group(1)
+        first = set(re.findall(r'command == (\w+)', first))
+        self.assertEqual(len(first), 6)
         for entry in registry():
             target = entry['target']
             if target in both:
                 expected = 'kBoth'
-            elif entry['kind'] == 'ACTION' or target.startswith('k') or target in reserved:
+            elif target in first or entry['kind'] == 'ACTION' or target.startswith('k') or target in reserved:
                 expected = 'kBrowser'
             else:
                 expected = 'kWebsite'

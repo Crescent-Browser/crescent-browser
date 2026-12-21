@@ -38,6 +38,16 @@ inline std::optional<ShortcutPriority> ParseShortcutPriority(std::string_view na
   return std::nullopt;
 }
 
+// Whether a command's key is the browser's before the page sees it, from what is known of the command alone: `chosen` (Settings, or the line for the key) wins;
+// else Use Both and Chromium's own rule leave it to the page first or the second press; else a command that defaults to browser first reserves it. None: nothing here
+// says, so Chromium's own reserved-key rule decides. The key is the one bound to the command now, so a rebound command carries it and the old key is free.
+inline std::optional<bool> ReservedByChoiceOrDefault(std::optional<ShortcutPriority> chosen, bool defaults_to_use_both, bool defaults_to_browser_first) {
+  if (chosen) return *chosen == ShortcutPriority::kBrowser;
+  if (defaults_to_use_both) return false;
+  if (defaults_to_browser_first) return true;
+  return std::nullopt;
+}
+
 // Who gets a key that a line of keybindings.toml has a priority for. `usual` is the browser's rule for the command, `line` the line's priority. The rule
 // stays where the browser claims the command for now (a Peek's ⌘W, a Quick Window's ⌘O), in windows that are not ordinary ones, in fullscreen and
 // without a line.

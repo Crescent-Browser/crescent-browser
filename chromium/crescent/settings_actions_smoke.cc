@@ -1098,9 +1098,32 @@ int main(int argc, char** argv) {
     find->Set("browserPriority", true);
     prefs->SetDict(crescent::kShortcutOverrides, std::move(mixed));
     CHECK(crescent::ReadShortcutOverrides(prefs.get()) && crescent::ReadShortcutOverrides(prefs.get())->empty());
-    CHECK(crescent::DefaultsToUseBoth(crescent::kToggleSidebarCommand));
+    // Find and Print use both; the sidebar toggle no longer does (Docs and Figma keep Cmd+S otherwise): it, Pin and the other Crescent commands are browser first.
+    CHECK(!crescent::DefaultsToUseBoth(crescent::kToggleSidebarCommand));
     CHECK(crescent::DefaultsToUseBoth(IDC_FIND) && crescent::DefaultsToUseBoth(IDC_PRINT));
     CHECK(!crescent::DefaultsToUseBoth(IDC_CLOSE_TAB) && !crescent::DefaultsToUseBoth(IDC_NEW_TAB));
+    for (const int command : {IDC_WINDOW_PIN_TAB, crescent::kToggleSidebarCommand, IDC_TOGGLE_VERTICAL_TABS_COLLAPSE, IDC_DUPLICATE_TAB, IDC_NEW_SPLIT_TAB,
+                              IDC_SHARING_HUB_SCREENSHOT}) {
+      CHECK(crescent::DefaultsToBrowserFirst(command));
+      CHECK(!crescent::DefaultsToUseBoth(command));
+    }
+    // Page-level commands keep their rule, so web apps keep their keys.
+    for (const int command : {IDC_FIND, IDC_FIND_NEXT, IDC_PRINT, IDC_SAVE_PAGE, IDC_RELOAD, IDC_ZOOM_PLUS, IDC_BACK, IDC_FORWARD, IDC_DEV_TOOLS, IDC_VIEW_SOURCE})
+      CHECK(!crescent::DefaultsToBrowserFirst(command));
+    // A saved choice for Pin is read back as the person's own, which wins over the default (crescent::ReservedByChoiceOrDefault).
+    save(IDC_WINDOW_PIN_TAB, std::nullopt, crescent::ShortcutPriority::kWebsite);
+    CHECK(crescent::SavedShortcutPriority(prefs.get(), IDC_WINDOW_PIN_TAB) == crescent::ShortcutPriority::kWebsite);
+    CHECK(crescent::ReservedByChoiceOrDefault(crescent::SavedShortcutPriority(prefs.get(), IDC_WINDOW_PIN_TAB), false,
+                                              crescent::DefaultsToBrowserFirst(IDC_WINDOW_PIN_TAB)) == false);
+    // Pin rebound to another key keeps its choice and its default: the reservation follows the command, so the new key is reserved and Cmd+D, which no
+    // longer runs Pin, is the page's.
+    forget();
+    save(IDC_WINDOW_PIN_TAB, ui::Accelerator(ui::VKEY_P, ui::EF_PLATFORM_ACCELERATOR | ui::EF_SHIFT_DOWN), crescent::ShortcutPriority::kBrowser);
+    const auto rebound = crescent::ReadShortcutOverrides(prefs.get());
+    CHECK(rebound && rebound->size() == 1 && rebound->front().accelerator && rebound->front().accelerator->key_code() == ui::VKEY_P);
+    CHECK(crescent::ResolveShortcut(*rebound, pin, IDC_WINDOW_PIN_TAB).command == std::nullopt);
+    CHECK(crescent::ResolveShortcut(*rebound, ui::Accelerator(ui::VKEY_P, ui::EF_PLATFORM_ACCELERATOR | ui::EF_SHIFT_DOWN), std::nullopt).command == IDC_WINDOW_PIN_TAB);
+    CHECK(crescent::ReservedByChoiceOrDefault(crescent::SavedShortcutPriority(prefs.get(), IDC_WINDOW_PIN_TAB), false, true) == true);
     forget();
   }
   std::cout << "SHORTCUT_PRIORITY_MIGRATION_PASS\n";
