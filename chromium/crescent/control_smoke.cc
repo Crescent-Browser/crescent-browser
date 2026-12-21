@@ -3402,9 +3402,9 @@ void PageSessionVerbs() {
     Check(Until([&] { return behind->held->load(); }), "the call behind the hand-over waits");
     const size_t reloads_before = world.host.navigations.size();
     world.service->PrivateWindowAdded();
+    // At once, as the call returns, with no loop run since: a timer that puts the next question later must not be what shows it.
+    Check(world.host.prompt && Has(world.host.prompt->text.title, "https://pw.example"), "the question behind it is shown once the hand-over goes");
     Check(asking->Outcome() == "private_window", "the hand-over is refused: " + asking->Outcome());
-    Check(Until([&] { return world.host.prompt.has_value(); }, base::Seconds(3)) && Has(world.host.prompt->text.title, "https://pw.example"),
-          "the question behind it is shown once the hand-over goes");
     if (world.host.prompt) world.host.Press(control::PromptChoice::kOnce, control::SiteAccess::kAct);
     Check(behind->Outcome().empty() && world.host.navigations.size() == reloads_before + 1, "and can be answered: " + behind->Outcome());
     reply(PageRequest("close", Json::MakeObject(), std::string(), "behind-adopt"));
