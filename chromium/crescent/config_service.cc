@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <bit>
 #include <iterator>
 #include <optional>
 #include <set>
@@ -118,6 +119,8 @@ constexpr base::TimeDelta kSwapWait = base::Seconds(1);
 // kUnheardQuickLooks of those every kWatchRetry. That first call says only that the replay is over, not that later events come quickly (kLook).
 constexpr base::TimeDelta kUnheardLook = base::Seconds(1);
 constexpr int kUnheardQuickLooks = 60;
+// A local/ that is a link or a junction is looked at this often (Worker::OnLocalLook): no watcher can be relied on to see where it leads change.
+constexpr base::TimeDelta kLocalLook = base::Seconds(2);
 #if BUILDFLAG(IS_MAC)
 // macOS's folder events (FSEvents) can come seconds or minutes after an edit, or never, on a computer whose fseventsd is slow (busy with builds or syncing). So
 // for as long as the service runs, the config files' fingerprints are also looked at this often. Themes and hooks have the folder events only.
@@ -132,6 +135,35 @@ std::atomic<bool> g_hold_back_watchers{false};  // ConfigService::HoldBackWatche
 std::atomic<int> g_unheard_watchers{0};  // ConfigService::AllWatchersHeardForTesting
 std::atomic<int> g_unheard_reloads{0};   // ConfigService::UnheardReloadsForTesting
 std::atomic<bool> g_hold_back_looks{false};  // ConfigService::HoldBackLooksForTesting
+std::atomic<bool> g_hold_back_local_look{false};  // ConfigService::HoldBackLocalLookForTesting
+std::atomic<int> g_local_watches{0};              // ConfigService::LocalWatchesForTesting
+std::atomic<int> g_local_watch_events{0};         // ConfigService::LocalWatchEventsForTesting
+std::atomic<int> g_local_watch_tries{0};          // ConfigService::LocalWatchTriesForTesting
+std::atomic<bool> g_fail_local_watch{false};      // ConfigService::FailLocalWatchForTesting
+std::atomic<int> g_local_watch_retries{0};        // ConfigService::LocalWatchRetriesForTesting
+std::atomic<int> g_local_look_reloads{0};         // ConfigService::LocalLookReloadsForTesting
+std::atomic<int> g_local_looks{0};                // ConfigService::LocalLooksForTesting
+std::atomic<bool> g_fail_local_reads{false};      // ConfigService::FailLocalReadsForTesting
+std::atomic<bool> g_hide_change_times{false};     // ConfigService::HideChangeTimesForTesting
+std::atomic<bool> g_fail_local_lookups{false};    // ConfigService::FailLocalLookupsForTesting
+
+// What ConfigService::AfterNextReadsForTesting is to run, once, in the next reload's gap between its reads and the tidying that follows.
+base::Lock& AfterReadsLock() {
+  static base::NoDestructor<base::Lock> lock;
+  return *lock;
+}
+base::OnceClosure& AfterReadsHook() {
+  static base::NoDestructor<base::OnceClosure> hook;
+  return *hook;
+}
+void RunAfterReadsHook() {
+  base::OnceClosure hook;
+  {
+    base::AutoLock hold(AfterReadsLock());
+    hook = std::move(AfterReadsHook());
+  }
+  if (hook) std::move(hook).Run();
+}
 
 // A platform watcher that knows whether it has been heard from (kUnheardLook).
 class HeardWatcher {
@@ -193,14 +225,26 @@ struct Fingerprint {
   bool is_link = false;
   Kind kind = Kind::kRegular;
   int64_t size = 0;
-  int64_t modified_ns = 0;
+  int64_t modified = 0;  // the write time as the system keeps it: nanoseconds since 1970 here, ticks of 100 ns since 1601 on Windows (never converted)
   int64_t changed_ns = 0;  // the inode's change time: moves with a rename over the file, a chmod, a link swap
   uint64_t inode = 0;
+  uint64_t inode_high = 0;  // Windows: the other half of the 128-bit id that ReFS needs
   uint64_t device = 0;
   uint64_t names = 1;  // the link count: over 1 for a file with a hard link somewhere
   base::FilePath link_target;
+  bool folder_unreachable = false;  // nothing was found because the folder around the file leads nowhere, so nothing is known of the file
+  bool lookup_failed = false;  // the lookup failed for a reason that says nothing of the file (an I/O error, a lock): it may be what it was, and is looked at again
   bool operator==(const Fingerprint&) const = default;
 };
+
+// What the file system knows a file or folder by: its volume and file number, 128 bits wide where the system gives that (ReFS needs it).
+struct FileIdentity {
+  uint64_t volume = 0;
+  uint64_t low = 0;
+  uint64_t high = 0;
+  bool operator==(const FileIdentity&) const = default;
+};
+using FolderIdentity = FileIdentity;
 
 // A second name for the same file, kept by somebody else (a dotfile manager that uses hard links): replacing the file would leave them with the old one.
 bool HardLinked(const Fingerprint& f) { return f.presence == Presence::kPresent && !f.is_link && f.kind == Kind::kRegular && f.names > 1; }
@@ -233,10 +277,64 @@ Presence AbsentOrProblem(const base::FilePath& folder) {
   }
   return Presence::kAbsent;
 }
+
+// Whether a failed lookup (errno) says nothing of the file. Only these mean there is nothing there, or that what is there leads nowhere: ENOENT and ENOTDIR for
+// a name that is not there, ELOOP for links that lead round in a circle. An I/O error or any other is no word on the file, and the file is looked at again.
+bool LookupFailedForNow(int error) { return error != ENOENT && error != ENOTDIR && error != ELOOP; }
 #elif BUILDFLAG(IS_WIN)
 // What a failed lookup says (GetLastError, right after it): only these two mean there is nothing of that name. Anything else, a denied lookup first, says
 // nothing about the file.
 bool NotFound(DWORD error) { return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND; }
+
+// Whether a failed lookup says nothing of the file: not a name that is not there, and not a link that cannot be resolved. A lock, a denied lookup or an I/O error is no word on it.
+bool LookupFailedForNow(DWORD error) { return !NotFound(error) && error != ERROR_CANT_RESOLVE_FILENAME; }
+
+// A handle on the folder `path` leads to, through every junction and symbolic link; invalid when it leads to none.
+// When it cannot be opened, `error` (if given) is why.
+base::win::ScopedHandle OpenFolder(const base::FilePath& path, DWORD* error = nullptr) {
+  base::win::ScopedHandle handle(::CreateFileW(path.value().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                               OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+  if (error) *error = handle.is_valid() ? 0 : ::GetLastError();
+  BY_HANDLE_FILE_INFORMATION information;
+  if (handle.is_valid() && (!::GetFileInformationByHandle(handle.Get(), &information) || !(information.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY))) {
+    handle.Close();
+  }
+  return handle;
+}
+
+// What `handle` is known by: the 128-bit file id where the call works, else the 64-bit index that `information` holds.
+FileIdentity IdentityOf(HANDLE handle, const BY_HANDLE_FILE_INFORMATION& information) {
+  FILE_ID_INFO id;
+  if (::GetFileInformationByHandleEx(handle, FileIdInfo, &id, sizeof(id))) {
+    struct Halves {
+      uint64_t low;
+      uint64_t high;
+    };
+    const Halves halves = std::bit_cast<Halves>(id.FileId);  // FILE_ID_128 is 16 bytes
+    return {id.VolumeSerialNumber, halves.low, halves.high};
+  }
+  return {information.dwVolumeSerialNumber, (static_cast<uint64_t>(information.nFileIndexHigh) << 32) | information.nFileIndexLow, 0};
+}
+
+// The write time in ticks of 100 ns since 1601, as the system keeps it: no conversion, which would overflow for a time in microseconds multiplied to nanoseconds.
+int64_t TicksOf(const FILETIME& written) { return static_cast<int64_t>((static_cast<uint64_t>(written.dwHighDateTime) << 32) | written.dwLowDateTime); }
+
+// As on POSIX: a folder that is a junction or a link to nowhere (the disk behind it is gone), that is not a folder, or that cannot be looked at, is a problem
+// and not a deletion. A folder that is simply not made yet is not. A junction's own attributes say it is a folder, so it is opened through.
+Presence AbsentOrProblem(const base::FilePath& folder) {
+  for (base::FilePath p = folder; !p.empty(); p = p.DirName()) {
+    const DWORD attributes = ::GetFileAttributesW(p.value().c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+      if (!NotFound(::GetLastError())) return Presence::kUnreadable;
+      if (p.DirName() == p) break;
+      continue;
+    }
+    if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) return Presence::kUnreadable;
+    if ((attributes & FILE_ATTRIBUTE_REPARSE_POINT) && !OpenFolder(p).is_valid()) return Presence::kUnreadable;
+    return Presence::kAbsent;
+  }
+  return Presence::kAbsent;
+}
 #endif
 
 // `path`'s own folder, not the config root: local/paths.toml lives under local/, and a local/ that points at a volume which is not there must not look like a deleted file.
@@ -246,7 +344,12 @@ Fingerprint MakeFingerprint(const base::FilePath& path) {
   base::stat_wrapper_t link_info;
   if (base::File::Lstat(path, &link_info) != 0) {
     const int error = errno;
-    fingerprint.presence = (error == ENOENT || error == ENOTDIR) ? AbsentOrProblem(path.DirName()) : Presence::kUnreadable;
+    // The folder is asked about apart from the file: however the lookup failed (a local/ that links to itself fails it with ELOOP), a folder that leads
+    // nowhere says nothing of the file.
+    const bool nothing = error == ENOENT || error == ENOTDIR;
+    fingerprint.folder_unreachable = AbsentOrProblem(path.DirName()) == Presence::kUnreadable;  // whatever `error` says
+    fingerprint.presence = !fingerprint.folder_unreachable && nothing ? Presence::kAbsent : Presence::kUnreadable;
+    fingerprint.lookup_failed = LookupFailedForNow(error);
     return fingerprint;
   }
   fingerprint.is_link = S_ISLNK(link_info.st_mode);
@@ -255,52 +358,121 @@ Fingerprint MakeFingerprint(const base::FilePath& path) {
     base::ReadSymbolicLink(path, &fingerprint.link_target);
     if (base::File::Stat(path, &info) != 0) {  // follows the link: it points nowhere (or at something we may not look at)
       fingerprint.presence = Presence::kUnreadable;
+      fingerprint.lookup_failed = LookupFailedForNow(errno);
       return fingerprint;
     }
   }
   fingerprint.presence = Presence::kPresent;
   fingerprint.kind = S_ISREG(info.st_mode) ? Kind::kRegular : S_ISDIR(info.st_mode) ? Kind::kDirectory : Kind::kOther;
   fingerprint.size = info.st_size;
-  fingerprint.modified_ns = ModifiedNs(info);
-  fingerprint.changed_ns = ChangedNs(info);
+  fingerprint.modified = ModifiedNs(info);
+  fingerprint.changed_ns = g_hide_change_times ? 0 : ChangedNs(info);
   fingerprint.inode = info.st_ino;
   fingerprint.device = static_cast<uint64_t>(info.st_dev);
   fingerprint.names = static_cast<uint64_t>(info.st_nlink);
 #elif BUILDFLAG(IS_WIN)
   WIN32_FILE_ATTRIBUTE_DATA looked;
   if (!::GetFileAttributesExW(path.value().c_str(), GetFileExInfoStandard, &looked)) {
-    fingerprint.presence = Presence::kUnreadable;
-    if (!NotFound(::GetLastError())) return fingerprint;
     // Absent only when the folder around the file is a folder, or is not made yet. For local/paths.toml that folder is local/, not the config root.
-    const base::FilePath parent = path.DirName();
-    const DWORD around = ::GetFileAttributesW(parent.value().c_str());
-    if (around == INVALID_FILE_ATTRIBUTES ? NotFound(::GetLastError()) : (around & FILE_ATTRIBUTE_DIRECTORY) != 0) fingerprint.presence = Presence::kAbsent;
+    const DWORD error = ::GetLastError();
+    const bool nothing = NotFound(error);
+    fingerprint.folder_unreachable = AbsentOrProblem(path.DirName()) == Presence::kUnreadable;
+    fingerprint.presence = !fingerprint.folder_unreachable && nothing ? Presence::kAbsent : Presence::kUnreadable;
+    fingerprint.lookup_failed = LookupFailedForNow(error);
     return fingerprint;
   }
-  base::File::Info info;
-  if (!base::GetFileInfo(path, &info)) {
-    fingerprint.presence = Presence::kUnreadable;
-    return fingerprint;
-  }
-  fingerprint.presence = Presence::kPresent;
-  fingerprint.kind = info.is_directory ? Kind::kDirectory : Kind::kRegular;
-  fingerprint.size = info.size;
-  fingerprint.modified_ns = info.last_modified.ToDeltaSinceWindowsEpoch().InMicroseconds() * 1000;
-  // A link (any reparse point) and a second name are read from the file itself, not from what it points to.
+  // The file itself is asked about first: whether it is a link (any reparse point), and how many names it has.
   base::win::ScopedHandle handle(::CreateFileW(path.value().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                                OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
   BY_HANDLE_FILE_INFORMATION by_handle;
-  if (!handle.IsValid() || !::GetFileInformationByHandle(handle.Get(), &by_handle)) {
+  if (!handle.is_valid() || !::GetFileInformationByHandle(handle.Get(), &by_handle)) {
     fingerprint.presence = Presence::kUnreadable;
+    fingerprint.lookup_failed = LookupFailedForNow(::GetLastError());
     return fingerprint;
   }
   fingerprint.is_link = (by_handle.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT) != 0;
   fingerprint.names = by_handle.nNumberOfLinks;
-  fingerprint.inode = (static_cast<uint64_t>(by_handle.nFileIndexHigh) << 32) | by_handle.nFileIndexLow;
-  fingerprint.device = by_handle.dwVolumeSerialNumber;
+  if (fingerprint.is_link) {
+    // As on POSIX, what is fingerprinted is what is read: the kind, size, write time and identity of what the link leads to. A link to nowhere can't be read.
+    handle.Set(::CreateFileW(path.value().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                             FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+    if (!handle.is_valid() || !::GetFileInformationByHandle(handle.Get(), &by_handle)) {
+      fingerprint.presence = Presence::kUnreadable;
+      fingerprint.lookup_failed = LookupFailedForNow(::GetLastError());
+      return fingerprint;
+    }
+  }
+  fingerprint.presence = Presence::kPresent;
+  fingerprint.kind = (by_handle.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) ? Kind::kDirectory : Kind::kRegular;
+  fingerprint.size = static_cast<int64_t>((static_cast<uint64_t>(by_handle.nFileSizeHigh) << 32) | by_handle.nFileSizeLow);
+  fingerprint.modified = TicksOf(by_handle.ftLastWriteTime);
+  const FileIdentity identity = IdentityOf(handle.Get(), by_handle);
+  fingerprint.device = identity.volume;
+  fingerprint.inode = identity.low;
+  fingerprint.inode_high = identity.high;
 #endif
   return fingerprint;
 }
+
+// Whether two fingerprints are of the same place, whatever has been written there since: the same kind of thing, a link or not, leading to the same target and the
+// same file. The size and the times are left out on purpose (the look at a linked local/ reads the text for those).
+bool SameShape(const Fingerprint& a, const Fingerprint& b) {
+  return a.presence == b.presence && a.kind == b.kind && a.is_link == b.is_link && a.link_target == b.link_target && a.device == b.device && a.inode == b.inode &&
+         a.inode_high == b.inode_high && a.folder_unreachable == b.folder_unreachable;
+}
+
+// Which folder `folder` leads to, through every symbolic link and junction on the way, by what the file system knows it by; zeros when it leads to none. `unsure` is
+// set when the lookup failed for a reason that says nothing of where it leads (an I/O error of a network share): the zeros are then no answer.
+FolderIdentity FollowedFolder(const base::FilePath& folder, bool* unsure) {
+#if BUILDFLAG(IS_POSIX)
+  base::stat_wrapper_t info;
+  if (base::File::Stat(folder, &info) != 0) {
+    *unsure = LookupFailedForNow(errno);
+    return {};
+  }
+  if (!S_ISDIR(info.st_mode)) return {};
+  return {static_cast<uint64_t>(info.st_dev), static_cast<uint64_t>(info.st_ino), 0};
+#elif BUILDFLAG(IS_WIN)
+  DWORD error = 0;
+  const base::win::ScopedHandle handle = OpenFolder(folder, &error);
+  if (!handle.is_valid()) {
+    *unsure = error != 0 && LookupFailedForNow(error);
+    return {};
+  }
+  BY_HANDLE_FILE_INFORMATION information;
+  if (!::GetFileInformationByHandle(handle.Get(), &information)) {
+    *unsure = LookupFailedForNow(::GetLastError());
+    return {};
+  }
+  return IdentityOf(handle.Get(), information);
+#endif
+}
+
+// Whether `path` is a symbolic link or a junction. `unsure` is set when the lookup failed for a reason that says nothing of it, and the answer is then none.
+bool IsLinkChecked(const base::FilePath& path, bool* unsure) {
+#if BUILDFLAG(IS_POSIX)
+  base::stat_wrapper_t info;
+  if (base::File::Lstat(path, &info) != 0) {
+    *unsure = LookupFailedForNow(errno);
+    return false;
+  }
+  return S_ISLNK(info.st_mode);
+#elif BUILDFLAG(IS_WIN)
+  if (::GetFileAttributesW(path.value().c_str()) == INVALID_FILE_ATTRIBUTES) {
+    *unsure = LookupFailedForNow(::GetLastError());
+    return false;
+  }
+  return base::IsLink(path);
+#endif
+}
+
+#if !BUILDFLAG(IS_WIN)
+// The path of the directory `folder` leads to, every link resolved, for the watcher; empty when it leads to none.
+base::FilePath FinalDirectory(const base::FilePath& folder) {
+  const base::FilePath target = base::MakeAbsoluteFilePath(folder);
+  return base::DirectoryExists(target) ? target : base::FilePath();
+}
+#endif
 
 // Whether something is there that belongs to another user. On Windows also true for one whose owner cannot be read.
 bool OwnedByAnother(const base::FilePath& path) {
@@ -310,7 +482,7 @@ bool OwnedByAnother(const base::FilePath& path) {
 #elif BUILDFLAG(IS_WIN)
   base::win::ScopedHandle file(::CreateFileW(path.value().c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                                              FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-  if (!file.IsValid()) return base::PathExists(path);
+  if (!file.is_valid()) return base::PathExists(path);
   PSID owner = nullptr;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   if (::GetSecurityInfo(file.Get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor) != ERROR_SUCCESS) return true;
@@ -753,6 +925,7 @@ struct ConfigService::FileUpdate {
   std::optional<config::KeybindingsResolved> keys;   // keybindings.toml only, likewise
   std::optional<config::MenusResolved> menus;        // menus.toml only, likewise
   std::optional<config::LiveFoldersResolved> live;   // live-folders.toml only, likewise
+  std::optional<config::LayoutResolved> layout;      // layout.toml only, likewise
 };
 
 struct ConfigService::UpdateBatch {
@@ -793,10 +966,12 @@ class ConfigService::Worker {
     folder_read_only_ = !FolderWritable();
     // Watching comes first: a file edited while the first load runs is then seen as a change (each file's fingerprint is taken before it is read), not lost.
     StartWatching();
+    NoteFollowedFolder();
+    UpdateLocalFolderWatcher();
     UpdateBatch batch;
     batch.folder_exists = folder_exists_;
     for (const std::string& name : LoadOrder()) LoadOne(name);
-    for (const char* name : config::kKnownFiles) batch.files.push_back(MakeUpdate(name));
+    for (const char* name : config::kKnownFiles) AddUpdate(&batch, name);
     LookAtHooks();
     batch.hooks = hooks_;
     if (LookAtThemes(/*wait_for_swap=*/true)) batch.themes = themes_;
@@ -915,6 +1090,15 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     OnTargetEvent(file, base::FilePath(), /*error=*/true);
   }
+
+  // Tests only: the watcher of a linked local/ folder reports that it will not call again.
+  void SimulateLocalWatcherError() {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (local_watcher_) OnLocalWatchEvent(base::FilePath(), /*error=*/true);
+  }
+
+  // Tests only: one look at a linked local/, now, whatever HoldBackLocalLookForTesting says.
+  void LookAtLocalNow() { LookAtLocal(); }
 
   ConfigWriteResult Write(std::string file, config::Path path, std::optional<config::Value> value) {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
@@ -1195,8 +1379,13 @@ class ConfigService::Worker {
     std::string keys_text;  // keybindings.toml only: the last text that parsed (the warnings name its lines), empty when there is no file
     std::optional<config::MenusResolved> menus;  // menus.toml only, from `merged` and commands.jsonc's ids
     std::optional<config::LiveFoldersResolved> live;  // live-folders.toml only, from `merged`
+    std::optional<config::LayoutResolved> layout;  // layout.toml only, from `merged` and commands.jsonc's ids
+    std::map<std::string, std::string> places_in_force;  // local/paths.toml only, from `merged`
     Fingerprint fingerprint;
-    std::unique_ptr<base::FilePathWatcher> target_watcher;
+    // What the last load of this file actually used: how the read ended, and a hash of the text (the look at a linked local/ compares these with a new read).
+    config::UserRead::Kind read_kind = config::UserRead::Kind::kMissing;
+    std::string content_hash;
+    std::unique_ptr<HeardWatcher> target_watcher;
     base::FilePath watched_target;
   };
 
@@ -1371,13 +1560,26 @@ class ConfigService::Worker {
     return result;
   }
 
-  // Every file, commands.jsonc first: keybindings.toml and menus.toml may name its entries.
+  // Every known file, what others name first: local/paths.toml (the place of a widget's program) and commands.jsonc (keybindings.toml, menus.toml and layout.toml may
+  // name its entries).
   static std::vector<std::string> LoadOrder() {
-    std::vector<std::string> order = {config::kCommandsFileName};
+    std::vector<std::string> order = {config::kPathsFileName, config::kCommandsFileName};
     for (const char* name : config::kKnownFiles) {
-      if (order.front() != name) order.push_back(name);
+      if (std::ranges::count(order, std::string(name)) == 0) order.push_back(name);
     }
     return order;
+  }
+
+  // Every file that is read and watched: the known ones, and local/layout.toml, which is read with layout.toml.
+  static std::vector<std::string> FilesRead() {
+    std::vector<std::string> names(std::begin(config::kKnownFiles), std::end(config::kKnownFiles));
+    names.emplace_back(config::kLocalLayoutFileName);
+    return names;
+  }
+
+  bool LocalLayoutChanged() {
+    const base::FilePath path = UserPath(config::kLocalLayoutFileName);
+    return !path.empty() && MakeFingerprint(path) != entries_[config::kLocalLayoutFileName].fingerprint;
   }
 
   // The ids of commands.jsonc's entries, in the two lists keybindings.toml is read with. A key runs an entry only when the browser runs it from a key
@@ -1398,6 +1600,8 @@ class ConfigService::Worker {
     // ...and a row of menus.toml.
     const config::FileStatus menus_before = entries_[config::kMenusFileName].status;
     const bool menus_changed = changed && file == config::kCommandsFileName && LoadOne(config::kMenusFileName);
+    // ...and a widget's click or the place of its program.
+    const bool layout_changed = changed && (file == config::kCommandsFileName || file == config::kPathsFileName) && LoadOne(config::kLayoutFileName);
     const bool exists = FolderExists();
     const bool linked = FolderLinked();
     const bool read_only = !FolderWritable();
@@ -1408,10 +1612,12 @@ class ConfigService::Worker {
     if (changed || folder_changed) {
       UpdateBatch batch;
       batch.folder_exists = exists;
-      if (changed) batch.files.push_back(MakeUpdate(file));
+      if (changed) AddUpdate(&batch, file);
       if (keys_changed) batch.files.push_back(MakeUpdate(config::kKeybindingsFileName));
       if (menus_changed) batch.files.push_back(MakeUpdate(config::kMenusFileName));
-      Publish(std::move(batch), folder_changed || entries_[file].status != before ||
+      if (layout_changed) AddUpdate(&batch, config::kLayoutFileName);
+      // The widgets are listed under `programs` from what was read, so any change of it may change the status document.
+      Publish(std::move(batch), folder_changed || entries_[file].status != before || file == config::kLayoutFileName || layout_changed ||
                                     (keys_changed && entries_[config::kKeybindingsFileName].status != keys_before) ||
                                     (menus_changed && entries_[config::kMenusFileName].status != menus_before));
     }
@@ -1664,20 +1870,55 @@ class ConfigService::Worker {
 
   FileUpdate MakeUpdate(const std::string& name) {
     const Entry& entry = entries_[name];
-    return FileUpdate{name, entry.merged, entry.status, entry.links, entry.commands, entry.keys, entry.menus, entry.live};
+    return FileUpdate{name, entry.merged, entry.status, entry.links, entry.commands, entry.keys, entry.menus, entry.live, entry.layout};
   }
 
-  // Reads one file and keeps what it found. Returns true when the merged value or the state is different from before (or this is its first load).
-  bool LoadOne(const std::string& name) {
-    Entry& entry = entries_[name];
+  // A file's update, and after layout.toml's the one of local/layout.toml when there is something to say of it.
+  void AddUpdate(UpdateBatch* batch, const std::string& name) {
+    batch->files.push_back(MakeUpdate(name));
+    if (name == config::kLayoutFileName && std::exchange(local_layout_news_, false)) batch->files.push_back(MakeUpdate(config::kLocalLayoutFileName));
+  }
+
+  // One file as read: its layer, with what the browser knows of the file on disk, before anything is made of its values.
+  struct FileRead {
+    config::LayerOutput output;
+    Fingerprint fingerprint;
+    std::string text;  // keybindings.toml only
+    std::string content_hash;
+    config::UserRead::Kind read_kind = config::UserRead::Kind::kMissing;
+  };
+
+  // Whether a read says nothing of the file: the lookup failed for a reason that is no word on it, or the file is a regular file that is there and could not be read
+  // (it is locked, or an error). What is found of a folder, a pipe, a link to nowhere or a file that is gone is said, and stays.
+  static bool ReadFailedForNow(const Fingerprint& fingerprint, const config::UserRead& read) {
+    return fingerprint.lookup_failed ||
+           (read.kind == config::UserRead::Kind::kUnreadable && fingerprint.presence == Presence::kPresent && fingerprint.kind == Kind::kRegular);
+  }
+
+  // How a file is read for a load: what the loader is given of it.
+  config::UserRead ReadForLoad(const std::string& name, const Entry& entry, const base::FilePath& path, const Fingerprint& fingerprint) {
+    if (FailsLocalRead(name)) return FailedRead(fingerprint);
+    // A local/ that cannot be reached (a volume that is not mounted) says nothing of whether it holds local/layout.toml: local/paths.toml reports the folder,
+    // once. Only a local/layout.toml that has been seen keeps its own status and last good layer.
+    const bool seen = entry.loaded && entry.status.state != config::FileState::kMissing;
+    if (name != config::kLocalLayoutFileName || seen || !fingerprint.folder_unreachable) return ReadUserFile(path, fingerprint);
+    return config::UserRead();
+  }
+
+  FileRead ReadOne(const std::string& name, Entry* entry) {
     const base::FilePath path = UserPath(name);
     Fingerprint fingerprint;
     config::UserRead read;
     if (!path.empty()) {
       fingerprint = MakeFingerprint(path);  // taken before the read: an edit during the read shows up as a difference next time
-      if (!startup_read_only_) UpdateTargetWatcher(name, &entry, fingerprint.is_link);  // before the read too, so that an edit of a link's target during it is not missed
-      read = ReadUserFile(path, fingerprint);
+      if (!startup_read_only_) UpdateTargetWatcher(name, entry, fingerprint.is_link);  // before the read too, so that an edit of a link's target during it is not missed
+      read = ReadForLoad(name, *entry, path, fingerprint);
+      // A look at a linked local/ that found this file different (LocalFileDiffers) is answered once the file has been read, or found to be another kind of thing. A
+      // read that failed for now answers nothing: the flag stays, and the file is read again by the next load whatever its fingerprint says.
+      if (!ReadFailedForNow(fingerprint, read)) distrusted_.erase(name);
     }
+    const config::UserRead::Kind read_kind = read.kind;
+    const std::string content_hash = read.kind == config::UserRead::Kind::kContent ? base::SHA1HashString(read.text) : std::string();
     const Defaults defaults = ReadDefaults(name);
     config::LayerInput input;
     input.name = name;
@@ -1685,20 +1926,75 @@ class ConfigService::Worker {
     input.defaults_unreadable = defaults.unreadable;
     const std::string text = name == config::kKeybindingsFileName ? read.text : std::string();
     input.user = std::move(read);
-    input.last_good_user = entry.last_good_user.has_value() ? &*entry.last_good_user : nullptr;
+    input.last_good_user = entry->last_good_user.has_value() ? &*entry->last_good_user : nullptr;
     config::LayerOutput output = config::LoadLayer(input);
 
     // What the loader's portable half cannot know: whether the browser may change the file, and, for settings.toml, what is wrong with the keys of a file that
     // parsed (a key that does not exist, a value that is not allowed). Both are part of the status, so observers hear when either changes.
     output.status.hard_linked = !path.empty() && HardLinked(fingerprint);
+    output.status.folder_unreachable =
+        name == config::kLocalLayoutFileName && fingerprint.folder_unreachable && output.status.state == config::FileState::kUnreadable;
     output.status.foreign_owner = !path.empty() && (OwnedByAnother(options_.config_folder) || OwnedByAnother(path));
     output.status.read_only = !path.empty() && !fingerprint.is_link && fingerprint.presence == Presence::kPresent && fingerprint.kind == Kind::kRegular &&
                               !base::PathIsWritable(path);
+    return FileRead{std::move(output), fingerprint, text, content_hash, read_kind};
+  }
+
+  // Keeps what was read of one file, and logs what is newly wrong with it. True when its merged value or its status is different from before, or on its first load.
+  bool Keep(const std::string& name, Entry* entry, FileRead file) {
+    config::LayerOutput& output = file.output;
+    // local/layout.toml's order says which of two widgets of one `order` comes first, so a swap there is a change of its value.
+    const bool same = name == config::kLocalLayoutFileName ? config::EquivalentInOrder(output.merged, entry->merged) : config::Equivalent(output.merged, entry->merged);
+    const bool changed = !entry->loaded || output.status != entry->status || !same;
+    // A problem is logged once, when it appears or changes: a file that stays broken through many reloads says nothing more.
+    if (!startup_read_only_ && IsProblem(output.status) && (!entry->loaded || output.status != entry->status)) {
+      const config::StatusLine line = config::SummarizeStatus({output.status});
+      LOG(WARNING) << "Crescent config: " << line.text << "; the previous good values stay";
+    }
+    if (!startup_read_only_ && !output.status.warnings.empty() && (!entry->loaded || output.status.warnings != entry->status.warnings)) {
+      // A warning about a line of keybindings.toml says itself whether the line is used.
+      LOG(WARNING) << "Crescent config: " << name << ": " << output.status.warnings.front()
+                   << (name == config::kCommandsFileName      ? "; that entry is ignored"
+                    : name == config::kKeybindingsFileName ? ""
+                    : name == config::kLayoutFileName || name == config::kLocalLayoutFileName ? ""
+                    : name == config::kMenusFileName       ? "; that menu line is ignored"
+                    : name == config::kLiveFoldersFileName ? "; that live folder is ignored"
+                                                           : "; that key is ignored");
+    }
+    entry->loaded = true;
+    entry->last_good_user = std::move(output.user_layer);
+    entry->status = std::move(output.status);
+    entry->merged = std::move(output.merged);
+    entry->fingerprint = file.fingerprint;
+    entry->read_kind = file.read_kind;
+    entry->content_hash = std::move(file.content_hash);
+    return changed;
+  }
+
+  // The places a widget's program may be named by, as the runner takes them: this computer's home and local/paths.toml. A name that is in neither stays inert.
+  config::CommandContext WidgetPlaces() {
+    config::CommandContext places;
+    places.windows = CurrentOs() == config::Os::kWindows;
+    places.home = CommandHomeFolder();
+    if (!options_.config_folder.empty()) places.config_folder = options_.config_folder.AsUTF8Unsafe();
+    places.paths = config::ResolvePaths(entries_[config::kPathsFileName].merged, CurrentOs()).paths;
+    return places;
+  }
+
+  // Reads one file and keeps what it found. Returns true when the merged value or the state is different from before (or this is its first load). layout.toml is read
+  // with local/layout.toml, and either's change is its own.
+  bool LoadOne(const std::string& name) {
+    Entry& entry = entries_[name];
+    FileRead file = ReadOne(name, &entry);
+    config::LayerOutput& output = file.output;
+    std::optional<FileRead> local_layout;
     std::optional<config::LinksResolved> links;
     std::optional<config::CommandsResolved> commands;
     std::optional<config::KeybindingsResolved> keys;
     std::optional<config::MenusResolved> menus;
     std::optional<config::LiveFoldersResolved> live;
+    std::optional<config::LayoutResolved> layout;
+    std::map<std::string, std::string> places_in_force;
     std::string keys_text;
     if (name == config::kSettingsFileName) {
       config::SettingsResolved resolved = config::ResolveSettings(output.merged);
@@ -1727,7 +2023,7 @@ class ConfigService::Worker {
       // Resolved from the text, not the merged value: the warnings name lines. A file that no longer reads keeps its last good text.
       const config::FileState state = output.status.state;
       if (state == config::FileState::kOk || state == config::FileState::kSymlink) {
-        keys_text = text;
+        keys_text = file.text;
       } else if (state != config::FileState::kMissing) {
         keys_text = entry.keys_text;
       }
@@ -1751,39 +2047,45 @@ class ConfigService::Worker {
       output.status.warnings = resolved.warnings;
       output.status.more_warnings = resolved.more_warnings;
       live = std::move(resolved);
+    } else if (name == config::kLayoutFileName) {
+      // The widgets are one layout of two files (CombineLayoutFiles): local/layout.toml is read with this one, keeps its own last good layer and has its own status.
+      // Each table is checked on its own. A click may name an entry of commands.jsonc, and a program a place of local/paths.toml: both are read before this file.
+      local_layout = ReadOne(config::kLocalLayoutFileName, &entries_[config::kLocalLayoutFileName]);
+      const config::CommandKeyIds key_ids = CommandEntryKeyIds();
+      const config::CommandContext places = WidgetPlaces();
+      config::CombinedLayout combined = config::CombineLayoutFiles(output.merged, local_layout->output.merged, key_ids.runs, key_ids.waits, &places);
+      output.status.warnings = std::move(combined.shared.warnings);
+      output.status.more_warnings = combined.shared.more_warnings;
+      local_layout->output.status.warnings = std::move(combined.local.warnings);
+      local_layout->output.status.more_warnings = combined.local.more_warnings;
+      layout = std::move(combined.resolved);
     } else if (name == config::kPathsFileName) {
       // The same check `config check` runs. A name such as Finance is a warning here too, or the browser would say every file loaded.
       config::PathsResolved resolved = config::ResolvePaths(output.merged, CurrentOs());
       output.status.warnings = std::move(resolved.warnings);
       output.status.more_warnings = resolved.more_warnings;
+      // Past the cap, the order of the file says which names are in force, which the merged value's comparison does not.
+      places_in_force.insert(resolved.paths.begin(), resolved.paths.end());
     }
-    const bool changed =
-        !entry.loaded || output.status != entry.status || !config::Equivalent(output.merged, entry.merged) || keys != entry.keys || menus != entry.menus || live != entry.live;
-    // A problem is logged once, when it appears or changes: a file that stays broken through many reloads says nothing more.
-    if (!startup_read_only_ && IsProblem(output.status) && (!entry.loaded || output.status != entry.status)) {
-      const config::StatusLine line = config::SummarizeStatus({output.status});
-      LOG(WARNING) << "Crescent config: " << line.text << "; the previous good values stay";
+    const bool resolved_changed = keys != entry.keys || menus != entry.menus || live != entry.live || layout != entry.layout ||
+                                  places_in_force != entry.places_in_force;
+    bool changed = Keep(name, &entry, std::move(file)) || resolved_changed;
+    if (local_layout) {
+      Entry& local = entries_[config::kLocalLayoutFileName];
+      const bool was_there = local.loaded && local.status.state != config::FileState::kMissing;
+      const bool local_changed = Keep(config::kLocalLayoutFileName, &local, std::move(*local_layout));
+      // The UI is told only of a file that is there, or was: a folder without local/layout.toml says nothing of it.
+      local_layout_news_ = local_layout_news_ || (local_changed && (was_there || local.status.state != config::FileState::kMissing));
+      changed = changed || local_changed;
     }
-    if (!startup_read_only_ && !output.status.warnings.empty() && (!entry.loaded || output.status.warnings != entry.status.warnings)) {
-      // A warning about a line of keybindings.toml says itself whether the line is used.
-      LOG(WARNING) << "Crescent config: " << name << ": " << output.status.warnings.front()
-                   << (name == config::kCommandsFileName      ? "; that entry is ignored"
-                    : name == config::kKeybindingsFileName ? ""
-                    : name == config::kMenusFileName       ? "; that menu line is ignored"
-                    : name == config::kLiveFoldersFileName ? "; that live folder is ignored"
-                                                           : "; that key is ignored");
-    }
-    entry.loaded = true;
-    entry.last_good_user = std::move(output.user_layer);
-    entry.status = std::move(output.status);
-    entry.merged = std::move(output.merged);
     entry.links = std::move(links);
     entry.commands = std::move(commands);
     entry.keys = std::move(keys);
     entry.keys_text = std::move(keys_text);
     entry.menus = std::move(menus);
     entry.live = std::move(live);
-    entry.fingerprint = fingerprint;
+    entry.layout = std::move(layout);
+    entry.places_in_force = std::move(places_in_force);
     return changed;
   }
 
@@ -1793,19 +2095,29 @@ class ConfigService::Worker {
     UpdateBatch batch;
     bool status_changed = exists != folder_exists_;
     std::set<std::string> changed;
+    NoteFollowedFolder();
+    UpdateLocalFolderWatcher();
     for (const std::string& name : LoadOrder()) {
       Entry& entry = entries_[name];
       const base::FilePath path = UserPath(name);
-      const bool entries_changed = (name == config::kKeybindingsFileName || name == config::kMenusFileName) && changed.contains(config::kCommandsFileName);
-      if (only_changed && entry.loaded && !entries_changed && (path.empty() || MakeFingerprint(path) == entry.fingerprint)) continue;
+      const bool entries_changed = (name == config::kKeybindingsFileName || name == config::kMenusFileName || name == config::kLayoutFileName) &&
+                                   changed.contains(config::kCommandsFileName);
+      // layout.toml is also read again for a place of local/paths.toml, and for local/layout.toml, which is read with it.
+      const bool layout_stale = name == config::kLayoutFileName && (changed.contains(config::kPathsFileName) || LocalLayoutChanged());
+      // A file behind a linked local/ that a look found different from what was read (LocalFileDiffers): its fingerprint may be what it was. The look kept no text:
+      // this read is of the file as it is now, and the flag is cleared by the read that answers it (ReadOne).
+      const bool distrusted = distrusted_.contains(name) || (name == config::kLayoutFileName && distrusted_.contains(config::kLocalLayoutFileName));
+      if (only_changed && entry.loaded && !entries_changed && !layout_stale && !distrusted && (path.empty() || MakeFingerprint(path) == entry.fingerprint)) continue;
       const config::FileStatus before = entry.status;
       if (LoadOne(name)) {
         changed.insert(name);
-        status_changed = status_changed || entry.status != before;
+        // The widgets are listed under `programs` from the file's own entry: any change of it may change the status document.
+        status_changed = status_changed || entry.status != before || name == config::kLayoutFileName;
       }
     }
+    RunAfterReadsHook();
     for (const char* name : config::kKnownFiles) {
-      if (changed.contains(name)) batch.files.push_back(MakeUpdate(name));
+      if (changed.contains(name)) AddUpdate(&batch, name);
     }
     folder_exists_ = exists;
     batch.folder_exists = exists;
@@ -2022,9 +2334,18 @@ class ConfigService::Worker {
         }
       }
       document.files.push_back(std::move(status));
+      // local/layout.toml is listed after its shared file, when it is there.
+      if (std::string_view(name) == config::kLayoutFileName) {
+        const Entry& local = entries_[config::kLocalLayoutFileName];
+        if (local.loaded && local.status.state != config::FileState::kMissing) document.files.push_back(local.status);
+      }
     }
     document.hooks = hooks_;
     document.programs = declared_programs_;
+    // The widgets of layout.toml and local/layout.toml, from the files as they were last read: nothing runs one, so no other code declares them. "widget" sorts after every declared kind.
+    if (const std::optional<config::LayoutResolved>& layout = entries_[config::kLayoutFileName].layout) {
+      for (config::ProgramEntry& program : config::LayoutProgramEntries(*layout)) document.programs.push_back(std::move(program));
+    }
     for (config::ProgramEntry& program : document.programs) {
       // The real path of the file the entry names, worked out now (this sequence may block): a link to a folder can be pointed elsewhere while the written path stays the
       // same, and a run belongs to the file it was. Empty when it cannot be worked out, and then no run is shown.
@@ -2061,12 +2382,13 @@ class ConfigService::Worker {
   void EnsureWatchers() {
     if (!folder_watcher_) StartWatching();
     bool missing = false;
-    for (const char* known : config::kKnownFiles) {
+    for (const std::string& known : FilesRead()) {
       Entry& entry = entries_[known];
       if (!entry.status.symlink) continue;
       UpdateTargetWatcher(known, &entry, /*is_link=*/true);
       missing = missing || !entry.target_watcher;
     }
+    UpdateLocalFolderWatcher();  // a watch of it that failed is tried again by its own timer (RetryLocalWatchLater)
     if (missing && !retry_timer_.IsRunning()) {
       retry_timer_.Start(FROM_HERE, kWatchRetry, base::BindOnce(&Worker::RetryWatching, base::Unretained(this)));
     }
@@ -2125,7 +2447,7 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (g_hold_back_looks) return;  // HoldBackLooksForTesting
     if (debounce_timer_.IsRunning()) return;  // a read is coming
-    const bool differs = std::ranges::any_of(config::kKnownFiles, [this](const char* name) { return MakeFingerprint(UserPath(name)) != entries_[name].fingerprint; });
+    const bool differs = std::ranges::any_of(FilesRead(), [this](const std::string& name) { return MakeFingerprint(UserPath(name)) != entries_[name].fingerprint; });
     // As for OnUnheard: no watcher's debounce waits for an editor that is saving a file in place, so the look does.
     if (differs && look_put_offs_ < kUnheardPutOffs && JustWritten()) {
       ++look_put_offs_;
@@ -2151,7 +2473,7 @@ class ConfigService::Worker {
     };
     if (!options_.omarchy_folder.empty() && theme_written(options_.omarchy_folder.AppendASCII("current").AppendASCII("theme"))) return true;
     if (options_.config_folder.empty()) return false;
-    for (const char* name : config::kKnownFiles) {
+    for (const std::string& name : FilesRead()) {
       if (written(UserPath(name))) return true;
     }
     base::FileEnumerator themes(options_.config_folder.AppendASCII(config::kThemesFolderName), /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
@@ -2222,6 +2544,150 @@ class ConfigService::Worker {
     Reload(/*only_changed=*/true);
   }
 
+  // A local/ that is a link or a junction. Where it leads can change with no event anywhere a watcher looks (a link further along is pointed elsewhere, a junction
+  // is swapped for another), so for as long as it is one it is looked at every kLocalLook (OnLocalLook): that look is what the config folder's promise rests on.
+  // Outside Windows a watcher of the folder it leads to makes the usual edit quicker, and watches that folder alone: local/ may lead anywhere, the folder above
+  // included. On Windows there is none: the platform's watcher always hears the whole tree below, and a busy folder there would set off read after read.
+  // Called before the files are read and again after, so that a link pointed elsewhere during the read is watched, and looked at, anew.
+  void UpdateLocalFolderWatcher() {
+    if (options_.config_folder.empty() || startup_read_only_) return;
+    const base::FilePath local = options_.config_folder.AppendASCII("local");
+    const LocalFolder found = LookAtLocalFolder();
+    if (found.unsure) return;  // the timer and the watch go on as they were
+    const bool linked = found.linked;
+    if (!linked) {
+      local_look_timer_.Stop();
+    } else if (!local_look_timer_.IsRunning()) {
+      local_look_timer_.Start(FROM_HERE, kLocalLook, base::BindRepeating(&Worker::OnLocalLook, base::Unretained(this)));
+    }
+#if !BUILDFLAG(IS_WIN)
+    const base::FilePath target = linked ? FinalDirectory(local) : base::FilePath();
+    if (local_watcher_ && target == local_watched_) return;
+    local_watcher_.reset();
+    local_watched_.clear();
+    // No link, one to nowhere, or a watch that failed and is not to be tried again yet.
+    if (target.empty() || local_rearm_timer_.IsRunning()) return;
+    auto watcher = std::make_unique<HeardWatcher>();
+    ++g_local_watch_tries;
+    if (g_fail_local_watch || !watcher->Watch(target, base::FilePathWatcher::Type::kNonRecursive,
+                                              base::BindRepeating(&Worker::OnLocalWatchEvent, base::Unretained(this)))) {
+      RetryLocalWatchLater();  // as after a watch that reports an error
+      return;
+    }
+    local_watcher_ = std::move(watcher);
+    local_watched_ = target;
+    ++g_local_watches;
+#endif
+  }
+
+  // The folder a linked local/ leads to, as the reads that follow will find it: what the look at local/ compares with. Taken only by a load that reads the files
+  // (before it does, so that a link pointed elsewhere during the read is seen by the next look), never by the tidying that follows: a junction that dangles after the
+  // reads must still be a difference to the next look.
+  void NoteFollowedFolder() {
+    if (options_.config_folder.empty() || startup_read_only_) return;
+    const LocalFolder found = LookAtLocalFolder();
+    if (found.unsure) return;  // what was known stays
+    local_followed_ = found.linked ? found.followed : FolderIdentity();
+  }
+
+  // What local/ itself is now: a link or not, and the folder it leads to. A lookup that fails for a reason that says nothing (an I/O error of a share) is `unsure`:
+  // nothing is known then, and what was known stays (the timer goes on, the folder identity is kept, no read is asked for).
+  struct LocalFolder {
+    bool unsure = false;
+    bool linked = false;
+    FolderIdentity followed;
+  };
+  LocalFolder LookAtLocalFolder() const {
+    LocalFolder found;
+    if (g_fail_local_lookups) {  // ConfigService::FailLocalLookupsForTesting
+      found.unsure = true;
+      return found;
+    }
+    const base::FilePath local = options_.config_folder.AppendASCII("local");
+    found.linked = IsLinkChecked(local, &found.unsure);
+    if (found.linked) found.followed = FollowedFolder(local, &found.unsure);
+    return found;
+  }
+
+  // The watch of a linked local/ could not be set up, or has said it will not call again. It is tried again kWatchRetry later and no sooner, however many reads
+  // come between: a failure that lasts would otherwise repeat at their pace. The retry sets up the watch and reads nothing; the look at local/ does that.
+  void RetryLocalWatchLater() {
+    local_rearm_timer_.Start(FROM_HERE, kWatchRetry, base::BindOnce(&Worker::UpdateLocalFolderWatcher, base::Unretained(this)));
+    ++g_local_watch_retries;
+  }
+
+  void OnLocalWatchEvent(const base::FilePath& path, bool error) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    ++g_local_watch_events;
+    if (error) {
+      local_watcher_.reset();
+      local_watched_.clear();
+      RetryLocalWatchLater();
+    }
+    ScheduleReload();
+  }
+
+  // A read that fails as a locked file does (ConfigService::FailLocalReadsForTesting), for the two files that are read through local/.
+  static bool FailsLocalRead(const std::string& name) { return g_fail_local_reads && (name == config::kPathsFileName || name == config::kLocalLayoutFileName); }
+  // A lookup that fails as an I/O error does (ConfigService::FailLocalLookupsForTesting), for the same two files, in the look at a linked local/ only.
+  static bool FailsLocalLookup(const std::string& name) { return g_fail_local_lookups && (name == config::kPathsFileName || name == config::kLocalLayoutFileName); }
+  static Fingerprint FailedLookup() {
+    Fingerprint fingerprint;
+    fingerprint.presence = Presence::kUnreadable;
+    fingerprint.lookup_failed = true;
+    return fingerprint;
+  }
+  static config::UserRead FailedRead(const Fingerprint& fingerprint) {
+    config::UserRead read;
+    read.kind = config::UserRead::Kind::kUnreadable;
+    read.symlink = fingerprint.is_link;
+    return read;
+  }
+
+  // Whether a file read through a linked local/ is now something other than what was last read from it. If so it is flagged (distrusted_): the next load, whoever
+  // asks for it, reads it as it is then, whatever its fingerprint says, and clears the flag when that read answers. The look keeps no text. Three cases:
+  //  - Nothing can be said of the file for now: the lookup failed for a reason that is no word on it, or the file is there and cannot be read (it is locked, or an
+  //    error). No difference; the next look tries again.
+  //  - The place changed: the file is gone, is a folder or another thing that is not a file, is a link now or no more, leads elsewhere, or is another file. That is
+  //    a difference whatever can or cannot be read of it, and the load shows what it finds.
+  //  - The text changed: it is read as the last load read it (the same read, the same size cap) and compared with what that load used. No write time, size or
+  //    change time is looked at, since a file saved in place within the file system's clock tick keeps all three.
+  bool LocalFileDiffers(const char* name) {
+    Entry& entry = entries_[name];
+    const base::FilePath path = UserPath(name);
+    if (path.empty()) return false;
+    const Fingerprint fingerprint = FailsLocalLookup(name) ? FailedLookup() : MakeFingerprint(path);
+    if (fingerprint.lookup_failed) return false;
+    const config::UserRead read = ReadForLoad(name, entry, path, fingerprint);
+    if (SameShape(fingerprint, entry.fingerprint)) {
+      if (ReadFailedForNow(fingerprint, read)) return false;
+      const std::string hash = read.kind == config::UserRead::Kind::kContent ? base::SHA1HashString(read.text) : std::string();
+      if (read.kind == entry.read_kind && hash == entry.content_hash) return false;
+    }
+    distrusted_.insert(name);
+    return true;
+  }
+
+  // A look at a linked local/: which folder it leads to now, and the two files read from it. Anything different from what was last read is a reload, as a watcher's
+  // event is. Both files are looked at, at every look and whether or not a read is already waiting: a file that changes at every look cannot hide another's change.
+  // A lookup of local/ that fails for a reason that says nothing is no difference. ConfigService::LookAtLocalForTesting runs it when a test says.
+  void LookAtLocal() {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    ++g_local_looks;
+    const bool paths_differ = LocalFileDiffers(config::kPathsFileName);
+    const bool layout_differs = LocalFileDiffers(config::kLocalLayoutFileName);
+    const LocalFolder found = LookAtLocalFolder();
+    const bool moved = !found.unsure && (!found.linked || found.followed != local_followed_);
+    if (!paths_differ && !layout_differs && !moved) return;
+    ++g_local_look_reloads;
+    ScheduleReload();
+  }
+
+  void OnLocalLook() {
+    if (g_hold_back_local_look) return;  // HoldBackLocalLookForTesting
+    LookAtLocal();
+  }
+
   // A symbolic link's target may live anywhere (a dotfiles repository), where the folder's watcher does not look.
   void UpdateTargetWatcher(const std::string& name, Entry* entry, bool is_link) {
     if (!is_link) {
@@ -2231,7 +2697,9 @@ class ConfigService::Worker {
     }
     const base::FilePath path = UserPath(name);
     base::FilePath target = base::MakeAbsoluteFilePath(path);
+#if BUILDFLAG(IS_POSIX)
     if (target.empty()) target = base::ReadSymbolicLinkAbsolute(path).value_or(base::FilePath());
+#endif
     if (target.empty()) {
       entry->target_watcher.reset();
       entry->watched_target.clear();
@@ -2248,7 +2716,7 @@ class ConfigService::Worker {
       return;
     }
 #endif
-    auto watcher = std::make_unique<base::FilePathWatcher>();
+    auto watcher = std::make_unique<HeardWatcher>();
     if (watcher->Watch(target, base::FilePathWatcher::Type::kNonRecursive, base::BindRepeating(&Worker::OnTargetEvent, base::Unretained(this), name))) {
       entry->target_watcher = std::move(watcher);
       entry->watched_target = target;
@@ -2269,6 +2737,7 @@ class ConfigService::Worker {
   LinkRetryWaits link_waits_;
   base::OneShotTimer link_timer_;
   std::map<std::string, Entry> entries_;
+  bool local_layout_news_ = false;  // local/layout.toml changed and the UI has not been told (AddUpdate)
   bool folder_exists_ = false;
   bool folder_linked_ = false;
   bool folder_read_only_ = false;  // a new file could not be made in the folder (FolderWritable)
@@ -2290,6 +2759,12 @@ class ConfigService::Worker {
   std::map<std::string, config::ProgramLastRun> last_program_runs_;
   std::map<base::FilePath, std::unique_ptr<HeardWatcher>> hook_watchers_;  // by the target of a linked hooks folder
   std::unique_ptr<HeardWatcher> folder_watcher_;
+  std::unique_ptr<HeardWatcher> local_watcher_;  // of the folder a linked local/ leads to; never one on Windows
+  base::FilePath local_watched_;                 // that folder, while it is watched
+  std::set<std::string> distrusted_;             // files to read at the next load whatever their fingerprints say, until a read answers (LocalFileDiffers)
+  FolderIdentity local_followed_;                // the folder a linked local/ led to when the files were last read
+  base::OneShotTimer local_rearm_timer_;         // while it runs, the watch of a linked local/ that failed is not tried again
+  base::RepeatingTimer local_look_timer_;        // kLocalLook, while local/ is a link
   base::OneShotTimer debounce_timer_;
   base::OneShotTimer retry_timer_;
   base::OneShotTimer recheck_timer_;
@@ -2382,6 +2857,16 @@ void ConfigService::ReportHookRun(const std::string& path, const config::HookRun
 void ConfigService::SimulateTargetWatcherErrorForTesting(const std::string& file) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   worker_.AsyncCall(&Worker::SimulateTargetWatcherError).WithArgs(file);
+}
+
+void ConfigService::SimulateLocalWatcherErrorForTesting() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::SimulateLocalWatcherError);
+}
+
+void ConfigService::LookAtLocalForTesting(base::OnceClosure done) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::LookAtLocalNow).Then(std::move(done));
 }
 
 void ConfigService::AddObserver(ConfigObserver* observer) {
@@ -2505,6 +2990,45 @@ int ConfigService::UnheardReloadsForTesting() { return g_unheard_reloads.load();
 void ConfigService::HoldBackLooksForTesting(bool held) { g_hold_back_looks = held; }
 
 // static
+void ConfigService::HoldBackLocalLookForTesting(bool held) { g_hold_back_local_look = held; }
+
+// static
+int ConfigService::LocalWatchesForTesting() { return g_local_watches.load(); }
+
+// static
+int ConfigService::LocalWatchRetriesForTesting() { return g_local_watch_retries.load(); }
+
+// static
+int ConfigService::LocalLookReloadsForTesting() { return g_local_look_reloads.load(); }
+
+// static
+int ConfigService::LocalLooksForTesting() { return g_local_looks.load(); }
+
+// static
+void ConfigService::FailLocalReadsForTesting(bool fail) { g_fail_local_reads = fail; }
+
+// static
+void ConfigService::FailLocalLookupsForTesting(bool fail) { g_fail_local_lookups = fail; }
+
+// static
+void ConfigService::HideChangeTimesForTesting(bool hidden) { g_hide_change_times = hidden; }
+
+// static
+void ConfigService::AfterNextReadsForTesting(base::OnceClosure hook) {
+  base::AutoLock hold(AfterReadsLock());
+  AfterReadsHook() = std::move(hook);
+}
+
+// static
+int ConfigService::LocalWatchTriesForTesting() { return g_local_watch_tries.load(); }
+
+// static
+void ConfigService::FailLocalWatchForTesting(bool fail) { g_fail_local_watch = fail; }
+
+// static
+int ConfigService::LocalWatchEventsForTesting() { return g_local_watch_events.load(); }
+
+// static
 std::vector<config::MigrationResult> ConfigService::RunMigrations(const ConfigServiceOptions& options) {
   Worker worker(options, base::DoNothing());
   return worker.RunMigrations();
@@ -2522,6 +3046,12 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
   if (batch.hooks.has_value()) hooks_ = std::move(*batch.hooks);
   if (batch.themes.has_value()) ApplyThemes(std::move(*batch.themes));
   for (FileUpdate& update : batch.files) {
+    // local/layout.toml is listed only while it is there, after its shared file, as `crescent config check` lists it.
+    if (update.name == config::kLocalLayoutFileName && update.status.state == config::FileState::kMissing) {
+      std::erase_if(statuses_, [&update](const config::FileStatus& status) { return status.name == update.name; });
+      merged_.erase(update.name);
+      continue;
+    }
     bool found = false;
     for (config::FileStatus& status : statuses_) {
       if (status.name == update.name) {
@@ -2529,7 +3059,14 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
         found = true;
       }
     }
-    if (!found) statuses_.push_back(update.status);
+    if (!found) {
+      auto at = statuses_.end();
+      if (update.name == config::kLocalLayoutFileName) {
+        at = std::ranges::find(statuses_, std::string(config::kLayoutFileName), &config::FileStatus::name);
+        if (at != statuses_.end()) ++at;
+      }
+      statuses_.insert(at, update.status);
+    }
     merged_[update.name] = update.merged;
     // Moved: the observers below read only the file's name, value and status.
     if (update.links.has_value()) links_ = std::move(update.links);
@@ -2537,6 +3074,7 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
     if (update.keys.has_value()) keys_ = std::move(update.keys);
     if (update.menus.has_value()) menus_ = std::move(update.menus);
     if (update.live.has_value()) live_folders_ = std::move(update.live);
+    if (update.layout.has_value()) layout_ = std::move(update.layout);
   }
   for (ConfigObserver& observer : observers_) {
     for (const FileUpdate& update : batch.files) {

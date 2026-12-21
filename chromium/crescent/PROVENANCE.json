@@ -597,6 +597,9 @@
     "defaults/keybindings.reference.toml": {
       "provenance": "crescent"
     },
+    "defaults/layout.toml": {
+      "provenance": "crescent"
+    },
     "defaults/links.toml": {
       "provenance": "crescent"
     },

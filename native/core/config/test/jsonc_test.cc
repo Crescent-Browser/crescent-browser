@@ -421,6 +421,20 @@ void ArrayRoot() {
   Check(!ParseJsonc("[\"\xFF\"]", array_root).ok, "invalid UTF-8 inside a list is refused");
 }
 
+// ParseOptions::json_strict, for what a program prints: RFC 8259 and nothing more, and a null member is kept.
+void Strict() {
+  g_section = "strict";
+  ParseOptions strict;
+  strict.json_strict = true;
+  const ParseResult kept = ParseJsonc("{\"a\": null, \"b\": [null], \"c\": 1}", strict);
+  Check(kept.ok && kept.value.size() == 3 && kept.value.Find("a") && kept.value.Find("a")->IsNull() && kept.value.Find("b")->item(0).IsNull(), "a null member is kept");
+  Check(ParseJsonc("{\"a\": null}").value.Find("a") == nullptr, "and left out without the option");
+  for (const char* text : {"", "  ", "// x\n{}", "{} // x", "{/* x */}", "{\"a\": 1,}", "{\"a\": [1,]}"}) {
+    Check(!ParseJsonc(text, strict).ok, std::string("strict refuses: ") + text);
+    Check(ParseJsonc(text).ok, std::string("and JSON with comments reads it: ") + text);
+  }
+}
+
 }  // namespace
 
 int main() {
@@ -439,6 +453,7 @@ int main() {
   Values();
   Other();
   ArrayRoot();
+  Strict();
   std::printf("jsonc_test: %d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

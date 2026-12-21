@@ -20,6 +20,9 @@
 // whose value is null is left out as if it were not written ("title": null is the same as no title), and a null list item stays in the list as Value::MakeNull(), for
 // the code that reads the list to refuse that one item (the file's other items still count).
 //
+// ParseOptions::json_strict is for what a program prints rather than what a person writes: no comment, no comma after the last item, no empty text, and a null object
+// member is kept as Value::MakeNull() instead of being left out.
+//
 // Pure, C++20, standard library only, no exceptions, no file I/O, no locale-dependent calls (numbers go through the same locale-free conversion as TOML's).
 #pragma once
 

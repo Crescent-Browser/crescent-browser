@@ -39,8 +39,8 @@ bool Has(const std::string& text, const std::string& part) { return text.find(pa
 
 void TestTable() {
   g_section = "table";
-  Check(kExampleFileCount == 7, "seven files have an example");
-  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml"}) {
+  Check(kExampleFileCount == 8, "eight files have an example");
+  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml", "layout.toml"}) {
     Check(HasExample(name), std::string(name) + " is one of the files with an example");
   }
   for (const char* name : kExampleFiles) {

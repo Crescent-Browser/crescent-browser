@@ -728,6 +728,10 @@ void TestValueModel() {
   Case();
   Check(Equivalent(MustParse("a = 1\nb = 2\n"), MustParse("b = 2\na = 1\n")), "tables compare without order");
   Check(!Equivalent(MustParse("a = [1,2]"), MustParse("a = [2,1]")), "arrays compare with order");
+  Check(EquivalentInOrder(MustParse("[t.a]\nx = 1\n[t.b]\ny = [{p = 1, q = 2}]\n"), MustParse("[t.a]\nx = 1\n[t.b]\ny = [{p = 1, q = 2}]\n")), "the same order");
+  Check(!EquivalentInOrder(MustParse("[t.a]\nx = 1\n[t.b]\nx = 1\n"), MustParse("[t.b]\nx = 1\n[t.a]\nx = 1\n")), "swapped tables are a change in order");
+  Check(!EquivalentInOrder(MustParse("y = [{p = 1, q = 2}]"), MustParse("y = [{q = 2, p = 1}]")), "and so are swapped keys inside a list");
+  Check(!EquivalentInOrder(MustParse("a = 1"), MustParse("a = 2")), "another value is not equivalent in any order");
   Check(!Equivalent(MustParse("a = 1"), MustParse("a = 1.0")), "int and float differ");
   Check(Equivalent(MustParse("a = nan"), MustParse("a = +nan")) && !Equivalent(MustParse("a = nan"), MustParse("a = -nan")) &&
             !Equivalent(MustParse("a = 0.0"), MustParse("a = -0.0")),

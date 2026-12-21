@@ -183,6 +183,12 @@ target_link_libraries(crescent_config_downloads_test PRIVATE crescent_config_cor
 target_compile_options(crescent_config_downloads_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_downloads COMMAND crescent_config_downloads_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/downloads.toml)
 
+# layout.toml (v0.2 step 5, PR 5.7): the widget declarations and limits, local/layout.toml, what a widget's program prints (hostile output included) and the places the file is registered. The last argument is the shipped default file, which the test parses.
+add_executable(crescent_config_layout_test ${CMAKE_CURRENT_SOURCE_DIR}/test/layout_map_test.cc)
+target_link_libraries(crescent_config_layout_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_layout_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_layout COMMAND crescent_config_layout_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/layout.toml)
+
 # "10m", "2h": the length of time a file may name (v0.2 step 3, PR 3.8).
 add_executable(crescent_config_durations_test ${CMAKE_CURRENT_SOURCE_DIR}/test/durations_test.cc)
 target_link_libraries(crescent_config_durations_test PRIVATE crescent_config_core)

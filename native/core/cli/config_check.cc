@@ -22,6 +22,7 @@
 #include "native/core/config/live_folders_map.h"
 #include "native/core/config/menus_map.h"
 #include "native/core/config/keybindings_map.h"
+#include "native/core/config/layout_map.h"
 #include "native/core/config/links_map.h"
 #include "native/core/config/loader.h"
 #include "native/core/config/places.h"
@@ -149,6 +150,9 @@ Defaults ReadDefaults(const std::string& folder, const std::string& name) {
 struct LoadedFile {
   FileStatus status;
   std::string fs_problem;  // the file system would not say (could this file be written?): a problem of its own, never a guess
+  // The folder around the file leads nowhere (a local/ on a volume that is not mounted, or that links to itself) or cannot be looked at, so nothing is known of the
+  // file: config_service.cc's Fingerprint::folder_unreachable. The folder is asked about apart from the file: a failure of the file alone is the file's own problem.
+  bool folder_unreachable = false;
   CommandKeyIds key_ids;  // commands.jsonc: the ids of the entries that read cleanly, before the local file is laid over: the ones a key runs, and the ones it does not yet
   Value merged;
   std::vector<CommandOrigin> origins;
@@ -179,8 +183,9 @@ LoadedFile LoadFile(const std::string& name, const std::string& config_folder, c
   PathKind kind = PathKind::kAbsent;
   input.user = ReadUser(path, &kind);
   const std::string text = name == kKeybindingsFileName ? input.user.text : std::string();
-  LayerOutput output = LoadLayer(input);
   LoadedFile loaded;
+  loaded.folder_unreachable = input.user.kind == UserRead::Kind::kUnreadable && (kind == PathKind::kAbsent || kind == PathKind::kInaccessible) && !ParentSaysMissing(path);
+  LayerOutput output = LoadLayer(input);
   int write_error = 0;
   output.status.read_only = (kind == PathKind::kFile || kind == PathKind::kFolder || kind == PathKind::kOther) && !IsWritable(path, &write_error);
   if (write_error != 0) loaded.fs_problem = path + " could not be checked for writing: " + ErrnoText(write_error);
@@ -223,6 +228,11 @@ LoadedFile LoadFile(const std::string& name, const std::string& config_folder, c
       places.paths = commands->paths;
     }
     DownloadsResolved resolved = ResolveDownloads(output.merged, PatternNormalizer(), commands != nullptr ? &places : nullptr);
+    output.status.warnings = std::move(resolved.warnings);
+    output.status.more_warnings = resolved.more_warnings;
+  } else if (resolved_name == kLayoutFileName) {
+    // A widget's click may name an entry of commands.jsonc, read before this file.
+    LayoutResolved resolved = ResolveLayout(output.merged, key_ids.runs, key_ids.waits, commands);
     output.status.warnings = std::move(resolved.warnings);
     output.status.more_warnings = resolved.more_warnings;
   } else if (resolved_name == kPathsFileName) {
@@ -317,6 +327,15 @@ void CombineDownloads(LoadedFile* shared, LoadedFile* local) {
       ++file->status.more_warnings;
     }
   }
+}
+
+// The shared layout.toml and local/layout.toml, read together by the one rule in CombineLayoutFiles (layout_map.h).
+void CombineLayout(LoadedFile* shared, LoadedFile* local, const CommandKeyIds& key_ids, const CommandContext* commands) {
+  CombinedLayout combined = CombineLayoutFiles(shared->merged, local->merged, key_ids.runs, key_ids.waits, commands);
+  shared->status.warnings = std::move(combined.shared.warnings);
+  shared->status.more_warnings = combined.shared.more_warnings;
+  local->status.warnings = std::move(combined.local.warnings);
+  local->status.more_warnings = combined.local.more_warnings;
 }
 
 // ---- The themes ----
@@ -719,6 +738,7 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
     command_context.config_folder = document.folder;
     LoadedFile paths_loaded = LoadFile(kPathsFileName, document.folder, report.defaults_folder, env.os, {});
     command_context.paths = ResolvePaths(paths_loaded.merged, env.os).paths;
+    const bool local_folder_said = paths_loaded.folder_unreachable;  // by local/paths.toml, which is always listed
     std::map<std::string, FileStatus> by_name;
     CommandKeyIds key_ids;
     std::vector<std::string> order = {kCommandsFileName};
@@ -726,20 +746,25 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
       if (std::string(known) != kCommandsFileName) order.push_back(known);
     }
     for (const std::string& name : order) {
-      // The program of a Live Folder is read like the program of a command: a {path:name} is checked against the places of this computer. So are a download rule's.
-      const CommandContext* commands = name == kCommandsFileName || name == kLiveFoldersFileName || name == kDownloadsFileName ? &command_context : nullptr;
+      // The programs of a Live Folder and of a widget are read like the program of a command: a {path:name} is checked against the places of this computer. So are a
+      // download rule's.
+      const CommandContext* commands =
+          name == kCommandsFileName || name == kLiveFoldersFileName || name == kDownloadsFileName || name == kLayoutFileName ? &command_context : nullptr;
       LoadedFile loaded = name == kPathsFileName ? std::move(paths_loaded) : LoadFile(name, document.folder, report.defaults_folder, env.os, key_ids, nullptr, commands);
       if (!loaded.fs_problem.empty()) fs_problems.push_back(loaded.fs_problem);
       if (HasLocalOverlay(name)) {
-        // No shipped default. A missing local file is not listed, so a folder without one reads as it did before.
+        // No shipped default. A missing local file is not listed, so a folder without one reads as it did before. Nor is local/layout.toml behind a local/ that
+        // cannot be reached and that local/paths.toml has said: the browser keeps a status of its own for local/layout.toml only once it has seen it.
         const std::vector<std::string>* shipped = name == kCommandsFileName ? &loaded.shipped_command_ids : nullptr;
         LoadedFile local = LoadFile(LocalFileName(name), document.folder, "", env.os, {}, shipped, commands);
-        if (local.status.state != FileState::kMissing) {
+        const bool said_already = name == kLayoutFileName && local.folder_unreachable && local_folder_said;
+        if (local.status.state != FileState::kMissing && !said_already) {
           if (!local.fs_problem.empty()) fs_problems.push_back(local.fs_problem);
           if (name == kCommandsFileName) CombineCommands(&loaded, &local, &key_ids, commands);
           else if (name == kMenusFileName) CombineMenus(&loaded, &local, key_ids);
           else if (name == kRulesFileName) CombineRules(&loaded, &local);
           else if (name == kDownloadsFileName) CombineDownloads(&loaded, &local);
+          else if (name == kLayoutFileName) CombineLayout(&loaded, &local, key_ids, commands);
           const std::string local_name = local.status.name;
           by_name[local_name] = std::move(local.status);
         } else if (name == kCommandsFileName) {

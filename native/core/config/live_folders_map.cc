@@ -85,88 +85,19 @@ std::string CleanTitle(std::string_view text) {
 
 // ---- The entries ----
 
-// What may follow argv[0]: plain text, no placeholder at all. (argv[0] takes a leading {path:name}, as FillArguments says.)
-TemplateAllow LiveRunAllow() { return TemplateAllow(); }
-
-// The scanner's sentence, with a name the person wrote shown as every warning shows it.
-std::string TemplateSentence(const FilledArgs& filled) {
-  switch (filled.kind) {
-    case TemplateProblemKind::kNotAPlaceholder: return "{" + ShownText(filled.name) + "} is not a placeholder";
-    case TemplateProblemKind::kNotHere: return "{" + ShownText(filled.name) + "} is not a placeholder here; the arguments of run are plain text";
-    case TemplateProblemKind::kPlaceName: return "{" + ShownText(filled.name) + "} is not a place name";
-    case TemplateProblemKind::kNone:
-    case TemplateProblemKind::kHostBrace:
-    case TemplateProblemKind::kStrayClose:
-    case TemplateProblemKind::kUnclosed:
-    case TemplateProblemKind::kSecret:
-    case TemplateProblemKind::kPlaceAtStart: break;
-  }
-  return filled.problem;
-}
-
-// A text key: false (with `problem` set) when it is there and not a good text; true with `*present` false when it is not there.
-bool ReadText(const Value& table, const char* key, size_t max_bytes, std::string* out, bool* present, std::string* problem) {
-  *present = false;
-  const Value* value = table.Find(key);
-  if (value == nullptr) return true;
-  if (!value->IsString()) {
-    *problem = std::string(key) + " must be text in quotes";
-    return false;
-  }
-  const std::string_view trimmed = TrimTitleText(value->string_value());
-  if (trimmed.empty()) {
-    *problem = std::string(key) + " is empty";
-    return false;
-  }
-  if (trimmed.size() > max_bytes) {
-    *problem = std::string(key) + " is longer than " + std::to_string(max_bytes) + " bytes";
-    return false;
-  }
-  if (HasControlCharacter(trimmed)) {
-    *problem = std::string(key) + " has a line break or another control character";
-    return false;
-  }
-  *present = true;
-  *out = std::string(trimmed);
-  return true;
-}
-
-// `run`: a list of 1 to kMaxTemplateArgs arguments in quotes; the first is the program.
+// `run`: a list of 1 to kMaxTemplateArgs arguments in quotes; the first is the program (ReadProgramList).
 bool ReadRun(const Value& list, const CommandContext* context, LiveFolderEntry* entry, std::string* warn, std::string* problem) {
-  if (!list.IsArray()) {
-    *problem = "run must be a list of arguments in quotes, such as [\"scripts/prs-to-review\"]";
+  ProgramListRead run = ReadProgramList(list, "run", "scripts/prs-to-review", context);
+  if (!run.ok) {
+    *problem = run.problem;
     return false;
   }
-  if (list.size() == 0) {
-    *problem = "run needs a program";
-    return false;
-  }
-  std::vector<std::string> words;
-  for (size_t i = 0; i < list.size(); ++i) {
-    if (!list.item(i).IsString()) {
-      *problem = "run must be a list of arguments in quotes";
-      return false;
-    }
-    words.push_back(list.item(i).string_value());
-  }
-  // The program is trimmed once, here, and every check reads the bytes that are kept. An argument is kept as it was written.
-  words[0] = std::string(TrimBlank(words[0]));
-  const FilledArgs filled = FillArguments(words, TemplateValues(), LiveRunAllow());
-  if (!filled.ok) {
-    *problem = TemplateSentence(filled);
-    return false;
-  }
-  const ProgramNameRead program = ReadProgramName(words[0], context);
-  if (!program.ok) {
-    *problem = program.problem;
-    return false;
-  }
-  entry->local_only = program.local_only;
-  entry->inert = program.inert;
-  entry->inert_code = program.inert_code;
-  entry->status = program.status;
-  *warn = program.warn;
-  entry->argv = std::move(words);
+  entry->local_only = run.local_only;
+  entry->inert = run.inert;
+  entry->inert_code = run.inert_code;
+  entry->status = run.status;
+  *warn = run.warn;
+  entry->argv = std::move(run.argv);
   return true;
 }
 
@@ -257,7 +188,7 @@ LiveFoldersResolved ResolveLiveFolders(const Value& merged, const CommandContext
     entry.id = id;
     std::string problem;
     bool present = false;
-    if (!ReadText(table, "name", kMaxLiveFolderNameBytes, &entry.name, &present, &problem)) {
+    if (!ReadTitleKey(table, "name", kMaxLiveFolderNameBytes, &entry.name, &present, &problem)) {
       warn(problem);
       continue;
     }
@@ -265,7 +196,7 @@ LiveFoldersResolved ResolveLiveFolders(const Value& merged, const CommandContext
       warn("needs a name, the folder's name: name = \"Review\"");
       continue;
     }
-    if (!ReadText(table, "space", kMaxLiveSpaceNameBytes, &entry.space, &present, &problem)) {
+    if (!ReadTitleKey(table, "space", kMaxLiveSpaceNameBytes, &entry.space, &present, &problem)) {
       warn(problem);
       continue;
     }
@@ -273,7 +204,7 @@ LiveFoldersResolved ResolveLiveFolders(const Value& merged, const CommandContext
       warn("needs a space, the name of a Space: space = \"Work\"");
       continue;
     }
-    if (!ReadText(table, "profile", kMaxLiveSpaceNameBytes, &entry.profile, &present, &problem)) {
+    if (!ReadTitleKey(table, "profile", kMaxLiveSpaceNameBytes, &entry.profile, &present, &problem)) {
       warn(problem);
       continue;
     }

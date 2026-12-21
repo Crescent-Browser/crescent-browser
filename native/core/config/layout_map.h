@@ -1,0 +1,154 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// layout.toml (v0.2 step 5, PR 5.7): the declaration of widget slots. The portable half: reading the `[widget.<id>]` tables, their limits and order, and reading what a
+// widget's program prints. Nothing is drawn and nothing runs until Step 7. Design: docs/plans/v0.2/files-and-rules.md, (i) Widget slots.
+//
+//   [widget.prs]
+//   slot = "sidebar.top"                     # or "sidebar.bottom"
+//   title = "Pull requests"                  # optional
+//   exec = ["scripts/open-prs"]              # the program and its arguments: no shell, no placeholders in the arguments
+//   interval = "5m"                          # 30s to 24h; default 5m
+//   on_click = "https://github.com/pulls"    # optional: an http or https address, or a command's id
+//   order = 10                               # optional, lower first
+//
+// The id is the table's name ([a-z0-9][a-z0-9_-]{0,47}, entry_id.h). `slot` and `exec` are needed. `slot` is "sidebar.top" (above the tabs) or "sidebar.bottom" (above the
+// footer). `title` is the accessibility name and the tooltip's first line, with the rules of a command's title. `exec` is read as a Live Folder's `run` is
+// (ReadProgramList): argv[0] is scripts/<name>, ~/..., a place or a full path, and only a leading {path:name} is a placeholder; here no argument may hold a NUL.
+// `on_click` is an http or https address with a host (IsPlainWebAddress, provider_rows.h, at most kMaxLiveItemUrlBytes, and no placeholder), or the id of a command of
+// the registry or of an entry of commands.jsonc. `order` is a whole number (default 0,
+// lower first), then the file's order. `hidden = true` keeps a widget from being drawn; it is what a mode writes (PR 5.8). A table that holds `hidden = true` and nothing
+// else is no widget: it hides the widget of the same id, and so does such a table of local/layout.toml for a widget of the shared file.
+//
+// A table that is wrong in any way is ignored on its own, with one warning ("widget.prs: interval must be from 30s to 24h"; the status line and Settings put
+// "layout.toml: " in front), and every other table still applies. The file as a whole never fails. Anything at the top of the file but `widget` is refused:
+// "layout.toml only declares widgets". At most kMaxWidgets widgets, kMaxWidgetsPerSlot in a slot, counted in the file's order among the tables that read cleanly.
+// local/layout.toml is laid over the shared file by id (OverlayEntries, "widget": a local table replaces the shared one with the same id as a whole). Each widget says
+// which of the two files declared it (WidgetEntry::file).
+//
+// What the program of a widget prints (ReadWidgetOutput), for Step 7: the first 8 KiB of it. If, after trimming, it starts with "{", it is JSON with `text` (required, at
+// most 200 bytes), `tooltip` (at most 1,000 bytes, on one line: a line break at an end is not trimmed away) and `class` (one word of [a-z0-9-]{1,32}; "ok",
+// "warning", "critical" and "muted" are known and others are ignored). The JSON is RFC 8259 and nothing more, and a member written as null is refused like any other
+// value of the wrong type. Otherwise the first line is the text, whatever the later lines hold. The character rules are those of command titles: UTF-8, no control
+// character, line separator or bidirectional control. Only spaces that are UTF-8 as they stand are trimmed.
+//
+// Pure, C++20, standard library only, no exceptions, no file I/O.
+#pragma once
+
+#include <cstddef>
+#include <cstdint>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "native/core/config/commands_map.h"
+#include "native/core/config/entry_id.h"
+#include "native/core/config/program_status.h"
+#include "native/core/config/toml.h"
+
+namespace crescent::config {
+
+// The file this reads (loader.h's kKnownFiles has it too), and this computer's overlay of it (LocalFileName).
+inline constexpr char kLayoutFileName[] = "layout.toml";
+inline constexpr char kLocalLayoutFileName[] = "local/layout.toml";
+
+inline constexpr size_t kMaxWidgets = 12;
+inline constexpr size_t kMaxWidgetsPerSlot = 6;
+inline constexpr size_t kMaxLayoutWarnings = 20;
+inline constexpr size_t kMaxWidgetTitleBytes = kMaxCommandTitleBytes;
+inline constexpr int64_t kMinWidgetIntervalSeconds = 30;
+inline constexpr int64_t kMaxWidgetIntervalSeconds = 24 * 60 * 60;
+inline constexpr int64_t kDefaultWidgetIntervalSeconds = 5 * 60;
+inline constexpr char kWidgetEntryKeys[] = "slot, title, exec, interval, on_click, order and hidden";
+inline constexpr char kLayoutOnlyWidgets[] = "layout.toml only declares widgets";
+// Why a declared widget does not run, as `programs` in config-status.json says it.
+inline constexpr char kWidgetsNotDrawnReason[] = "widgets are drawn from Step 7";
+
+enum class WidgetSlot { kSidebarTop, kSidebarBottom };
+const char* WidgetSlotName(WidgetSlot slot);  // "sidebar.top", "sidebar.bottom"
+
+// What a click on a widget does.
+enum class WidgetClick {
+  kNone,     // nothing
+  kAddress,  // opens the page at `on_click`
+  kCommand,  // runs the command or the entry of commands.jsonc whose id is `on_click`
+};
+
+// One `[widget.<id>]` table that reads cleanly.
+struct WidgetEntry {
+  std::string id;
+  std::string file = kLayoutFileName;  // the file that declared it: kLayoutFileName or kLocalLayoutFileName
+  WidgetSlot slot = WidgetSlot::kSidebarTop;
+  std::string title;              // trimmed; empty when not written
+  std::vector<std::string> argv;  // the program and its arguments, as written
+  int64_t interval_seconds = kDefaultWidgetIntervalSeconds;
+  WidgetClick click = WidgetClick::kNone;
+  std::string on_click;  // the address (trimmed) or the id; empty for kNone
+  int64_t order = 0;
+  bool hidden = false;
+  bool local_only = false;  // the program is a full path: it works on this computer only
+  bool inert = false;       // the program is {path:name} and this computer has no such place: the entry waits (it is not a mistake)
+  std::string inert_code;   // kInertNoPath when inert, else empty
+  std::string status;       // for an inert entry: "choose a folder for `finance` on this computer"
+  bool operator==(const WidgetEntry&) const = default;
+};
+
+struct LayoutResolved {
+  std::vector<WidgetEntry> widgets;   // by `order`, then the file's order; both slots together; hidden ones included
+  std::vector<std::string> hides;     // the ids of the tables that hold `hidden = true` and nothing else, in the file's order
+  std::vector<std::string> warnings;  // one line per problem, in the order the file is read, at most kMaxLayoutWarnings
+  size_t more_warnings = 0;           // how many more problems there were than are listed
+  const WidgetEntry* Find(std::string_view id) const;
+  bool operator==(const LayoutResolved&) const = default;
+};
+
+// Reads the merged layout.toml (the shipped default overlaid by the person's file; local/layout.toml already laid over it where the caller reads it). Never fails.
+// `entry_ids` are the ids of the entries of commands.jsonc that a key runs, and `inert_entry_ids` those of the entries that read cleanly and that no key runs (a
+// provider): CommandKeyIds. A widget whose `on_click` names a provider is kept, with no click and a warning. `context` is the one commands.jsonc reads its programs with:
+// without it a {path:name} is inert with no warning, and with `check_places` it is a warning too.
+LayoutResolved ResolveLayout(const Value& merged, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids = {},
+                             const CommandContext* context = nullptr);
+
+// What one file says about itself.
+struct LayoutFileWarnings {
+  std::vector<std::string> warnings;
+  size_t more_warnings = 0;
+};
+
+// layout.toml and local/layout.toml read together. `resolved` is the effective layout, each widget with the file that declared it. A problem of the file or of one table judged on its own is said by the file that
+// writes it (a shared table that the local file replaces still says its own: another computer reads it). The limits are judged on the effective layout and said by the
+// file that holds the widget that is left out. `shared` and `local` are the merged values of the two files (the local one has no shipped default).
+struct CombinedLayout {
+  LayoutResolved resolved;
+  LayoutFileWarnings shared;
+  LayoutFileWarnings local;
+};
+CombinedLayout CombineLayoutFiles(const Value& shared, const Value& local, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids = {},
+                                  const CommandContext* context = nullptr);
+
+// The widgets as `programs` in config-status.json lists them (program_status.h), in `resolved`'s order: each with kWidgetsNotDrawnReason, as nothing runs one yet.
+std::vector<ProgramEntry> LayoutProgramEntries(const LayoutResolved& file);
+
+// ---- What a widget's program prints ----
+
+inline constexpr size_t kMaxWidgetOutputBytes = 8 * 1024;
+inline constexpr size_t kMaxWidgetTextBytes = 200;
+inline constexpr size_t kMaxWidgetTooltipBytes = 1000;
+inline constexpr size_t kMaxWidgetClassBytes = 32;
+
+// The class a widget is drawn with. kNone: no `class`, or a word Crescent does not know.
+enum class WidgetClass { kNone, kOk, kWarning, kCritical, kMuted };
+
+struct WidgetOutput {
+  bool ok = false;
+  std::string text;     // trimmed, not empty, at most kMaxWidgetTextBytes
+  std::string tooltip;  // trimmed, at most kMaxWidgetTooltipBytes; empty when there is none
+  WidgetClass mark = WidgetClass::kNone;
+  std::string problem;  // when !ok: "printed nothing", "printed a text longer than 200 bytes"
+  bool operator==(const WidgetOutput&) const = default;
+};
+
+// Reads the standard output of a widget's program that ran to its end within its limits with exit code 0 (ScriptResult::ok()). Only the first kMaxWidgetOutputBytes
+// are looked at. The JSON form is strict JSON (ParseOptions::json_strict), and keys other than `text`, `tooltip` and `class` are ignored.
+WidgetOutput ReadWidgetOutput(std::string_view output);
+
+}  // namespace crescent::config

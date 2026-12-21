@@ -135,7 +135,7 @@ A run fails when the program exits with a code that is not 0, takes more than 30
 
 ## `local/live-folders.toml`
 
-`local/live-folders.toml` is another file of the same shape for this computer only. A table there replaces the shared table with the same id as a whole. `crescent config check` reads it. **The browser does not read it yet**, as it does not read the other `local/` files.
+`local/live-folders.toml` is another file of the same shape for this computer only. A table there replaces the shared table with the same id as a whole. `crescent config check` reads it. **The browser does not read it yet.**
 
 ## Limits
 
