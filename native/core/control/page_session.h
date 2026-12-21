@@ -19,6 +19,8 @@
 #include <utility>
 #include <vector>
 
+#include "native/core/control/snapshot_text.h"
+
 namespace crescent::control {
 
 // Sessions of one Profile at once.
@@ -42,6 +44,12 @@ struct SessionTab {
   std::string identity;  // its archive id, which the actions take and which other copies of a pin share
   std::string label;     // may be empty
   bool opened = false;   // the session opened it; else the person handed it over
+  // The refs of the tab's last snapshot (docs/plans/v0.2/cli-and-agents.md, section 4.2). They end, all of them, with the document: a new one in the tab's main
+  // frame, a navigation that brings back a cached one included (DropRefs). A new snapshot replaces them. Their numbers are never given twice in the run of the
+  // browser, to this tab or any other (PageSessions::next_ref), so a ref of another tab or session is not in this tab's list.
+  std::vector<SnapshotRef> refs;
+  // Which document the tab has, as far as refs go: it changes whenever they end. A read that began under one does not keep its refs under another.
+  uint64_t document = 1;
 };
 
 // Why a session let go of a tab, which a later call that names it by its number is told.
@@ -122,11 +130,22 @@ class PageSessions {
   size_t size() const { return sessions_.size(); }
   // Every tab any session holds: the ones a script is using.
   std::vector<HeldTab> Controlled() const;
+  // The tab a session holds with this live id, or null.
+  SessionTab* TabOf(std::string_view live);
+  const SessionTab* TabOf(std::string_view live) const;
+  // The tab has a new document: its refs end. False when no session holds it.
+  bool DropRefs(std::string_view live);
+  // The number of the next ref any snapshot gives. One count for the whole run of the browser: no number is given twice, to any tab of any session.
+  uint64_t next_ref() const { return next_ref_; }
+  void SkipRefs(uint64_t count) { next_ref_ += count; }
+  // Whether this session still holds the tab, and the tab still has this document.
+  bool Holds(std::string_view live, uint64_t session, uint64_t document) const;
 
  private:
   using Key = std::pair<std::string, std::string>;  // Profile directory, name
   std::map<Key, PageSession> sessions_;
   uint64_t last_serial_ = 0;
+  uint64_t next_ref_ = 1;
 };
 
 }  // namespace crescent::control

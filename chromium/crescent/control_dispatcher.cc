@@ -78,6 +78,10 @@ ControlDispatcher::Navigating::Navigating() = default;
 ControlDispatcher::Navigating::Navigating(Navigating&&) = default;
 ControlDispatcher::Navigating::~Navigating() = default;
 
+ControlDispatcher::Reading::Reading() = default;
+ControlDispatcher::Reading::Reading(Reading&&) = default;
+ControlDispatcher::Reading::~Reading() = default;
+
 ControlDispatcher::ControlDispatcher(ControlHost* host,
                                      ControlGrants* grants,
                                      base::WeakPtr<ConfigService> config,
@@ -497,6 +501,9 @@ void ControlDispatcher::ConnectionClosed(const std::string& connection) {
     at = navigating_.erase(at);
   }
   for (Navigating& one : left) Finish(std::move(one.pending), std::move(one.reply));
+  // A read changes nothing: with nobody to tell, it is over.
+  CancelReads([&connection](const Reading& reading) { return reading.pending.call.connection == connection; },
+              control::MakeError(control::ErrorCode::kConnectionLost, "The caller went away before the page was read."));
   for (const uint64_t ticket : grants_->gate().CloseConnection(connection)) {
     asks_.erase(ticket);
     const auto held = waiting_.find(ticket);
@@ -519,6 +526,7 @@ void ControlDispatcher::DropAll() {
   std::map<uint64_t, Navigating> loads;
   loads.swap(navigating_);
   for (auto& [ticket, one] : loads) Finish(std::move(one.pending), std::move(one.reply));
+  CancelReads([](const Reading&) { return true; }, control::MakeError(control::ErrorCode::kConnectionLost, "The channel closed before the page was read."));
   pages_.EndAll();  // CloseAll() has ended what they were allowed
   ShowSessions();
   ShowNext();
@@ -751,6 +759,7 @@ void ControlDispatcher::RunPage(Pending pending) {
   if (adopt) grants_->gate().Spend(allowed);
   EndSessions(result.ended);
   ShowSessions();
+  if (result.read && result.reply.ok) return StartRead(std::move(pending), std::move(result.reply), std::move(*result.read));
   if (!result.reply.ok || !result.navigate) return Finish(std::move(pending), std::move(result.reply));
 
   const uint64_t ticket = ++last_ticket_;
@@ -769,6 +778,8 @@ void ControlDispatcher::Navigated(uint64_t ticket, control::NavigationResult res
   if (found == navigating_.end()) return;  // its connection closed
   Navigating loaded = std::move(found->second);
   navigating_.erase(found);
+  // The page was asked to go somewhere: what a snapshot held of the one it was on ends here, whatever the browser says of its documents.
+  pages_.DropRefs(loaded.live);
   const std::optional<control::PageTabFacts> now = host_->PageTab(loaded.pending.profile_dir, loaded.live);
   // What the page did is the session's to hear only while the tab is there and still its own.
   const control::PageSession* const holder = pages_.HolderOf(loaded.live);
@@ -781,6 +792,71 @@ void ControlDispatcher::Navigated(uint64_t ticket, control::NavigationResult res
   if (now) loaded.pending.acted.page_address = now->url;
   control::Reply answer = control::FinishNavigation(std::move(loaded.reply), result, ReadsFor(loaded.pending), &loaded.pending.acted);
   Finish(std::move(loaded.pending), std::move(answer));
+}
+
+void ControlDispatcher::StartRead(Pending pending, control::Reply reply, control::ReadJob job) {
+  const uint64_t ticket = ++last_ticket_;
+  base::WeakPtr<ControlDispatcher> weak = weak_.GetWeakPtr();
+  // A client that leaves while its page is read has given up: its connection is watched until the reply, and its close cancels the read (ConnectionClosed).
+  if (pending.call.hold) pending.call.hold.Run(std::string());
+  // The log keeps the site that was allowed as the call began, not where the page goes while it is read.
+  if (!job.site.empty()) pending.acted.page_address = job.site;
+  // Whether the session still holds the tab with the document the read began in: asked before each step of the read.
+  if (!job.live.empty()) {
+    job.document_holds = [weak, live = job.live, session = job.session, document = job.document] {
+      const ControlDispatcher* const self = weak.get();
+      return self && self->HoldsDocument(live, session, document);
+    };
+  }
+  Reading reading;
+  reading.pending = std::move(pending);
+  reading.reply = std::move(reply);
+  reading.job = job;
+  Reading& held = reading_.emplace(ticket, std::move(reading)).first->second;
+  // The reader says nothing during Start, so the entry is there when it does.
+  held.reader = control::PageReader::Start(*host_, *host_, std::move(job), [weak, ticket](control::ReadOutcome outcome) {
+    if (ControlDispatcher* const self = weak.get()) self->Read(ticket, std::move(outcome));
+  });
+}
+
+void ControlDispatcher::Read(uint64_t ticket, control::ReadOutcome outcome) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const auto found = reading_.find(ticket);
+  if (found == reading_.end()) return;  // stopped, or its connection closed
+  Reading done = std::move(found->second);
+  reading_.erase(found);
+  const std::optional<control::PageTabFacts> now = done.job.live.empty() ? std::nullopt : host_->PageTab(done.pending.profile_dir, done.job.live);
+  // The log keeps the site that was allowed (set when the read began), whatever address the tab has now.
+  control::Reply answer = control::FinishRead(std::move(done.reply), std::move(outcome), done.job, pages_, now ? &now->site : nullptr);
+  Finish(std::move(done.pending), std::move(answer));
+}
+
+bool ControlDispatcher::HoldsDocument(const std::string& live, uint64_t session, uint64_t document) const {
+  return pages_.Holds(live, session, document);
+}
+
+void ControlDispatcher::CancelReads(const std::function<bool(const Reading&)>& which, const control::Error& error) {
+  std::vector<Reading> stopped;
+  for (auto at = reading_.begin(); at != reading_.end();) {
+    if (!which(at->second)) {
+      ++at;
+      continue;
+    }
+    stopped.push_back(std::move(at->second));
+    at = reading_.erase(at);
+  }
+  for (Reading& one : stopped) {
+    if (one.reader) one.reader->Cancel();
+    control::Reply answer;
+    answer.id = one.pending.call.line.id;
+    answer.error = error;
+    Finish(std::move(one.pending), std::move(answer));
+  }
+}
+
+void ControlDispatcher::NewDocument(const std::string& live) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  pages_.DropRefs(live);
 }
 
 std::optional<control::Error> ControlDispatcher::UseSessions(Pending& pending) {
@@ -899,6 +975,7 @@ void ControlDispatcher::CancelSession(const std::string& profile_dir, const std:
     at = navigating_.erase(at);
   }
   for (Pending& pending : refused) Refuse(std::move(pending), control::GrantRefusal::kStopped);
+  CancelReads([&](const Reading& reading) { return of_it(reading.pending); }, control::MakeError(control::ErrorCode::kTabGone, "The tab was taken from the script. Nothing more was read."));
   for (Navigating& one : loads) {
     control::NavigationResult stopped;
     stopped.outcome = control::NavigationOutcome::kStopped;
@@ -924,6 +1001,7 @@ void ControlDispatcher::StopSessions() {
   for (auto& [ticket, pending] : loading) Abandon(std::move(pending));
   for (auto& [ticket, pending] : held) Abandon(std::move(pending));
   for (auto& [ticket, one] : loads) Finish(std::move(one.pending), std::move(one.reply));
+  CancelReads([](const Reading&) { return true; }, control::MakeError(control::ErrorCode::kTabGone, "The scripts were stopped. Nothing more was read."));
   EndSessions(pages_.EndAll());
   ShowSessions();
   ShowNext();

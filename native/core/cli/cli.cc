@@ -32,7 +32,7 @@ std::string Pad(const std::string& text, size_t width) { return text + std::stri
 // "--dir <folder>", "--json", "<name>"
 std::string ArgSpelling(const Arg& arg) {
   switch (arg.kind) {
-    case Arg::Kind::kFlag: return "--" + arg.name;
+    case Arg::Kind::kFlag: return (arg.short_name != '\0' ? std::string("-") + arg.short_name + ", " : std::string()) + "--" + arg.name;
     case Arg::Kind::kOption: return "--" + arg.name + " <" + arg.value + ">";
     case Arg::Kind::kPositional: return "<" + arg.name + ">" + (arg.repeatable ? "..." : "");
   }
@@ -354,6 +354,16 @@ int Run(const std::vector<std::string>& args, const CommandTable& table, Context
       continue;
     }
     if (token.size() > 1 && token[0] == '-') {
+      // A one-letter flag.
+      if (token.size() == 2 && token[1] != '-') {
+        const Arg* flag = nullptr;
+        for (const Arg& candidate : command->args) {
+          if (candidate.kind == Arg::Kind::kFlag && candidate.short_name == token[1]) flag = &candidate;
+        }
+        if (!flag) return UsageError(*command, "unknown option \"" + token + "\"", context);
+        invocation.flags.insert(flag->name);
+        continue;
+      }
       if (token.size() < 3 || token[1] != '-') return UsageError(*command, "unknown option \"" + token + "\"", context);
       const size_t equals = token.find('=');
       const std::string name = token.substr(2, equals == std::string::npos ? std::string::npos : equals - 2);
@@ -760,6 +770,48 @@ CommandTable DefaultCommands() {
   add_page("tab adopt", "Ask to use a tab you have open",
            {{"id", Arg::Kind::kPositional, "", "The tab: its id from `tabs list`, its first 8 characters or more, or \"active\".", true}},
            {{"crescent tab adopt active", "Crescent asks you whether the script may use the tab you see."}}, "The session has the tab.", RunTabAdopt);
+
+  // ---- Reading the page, in agent-browser's words ----
+  const char* const read_done = "It was read.";
+  const char* const read_failed =
+      "The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, "
+      "or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed.";
+  const auto add_page_read = [&](const char* route, const char* summary, std::vector<Arg> args, std::vector<Example> examples, const char* done, Handler run) {
+    args.push_back(session);
+    add_action(route, summary, std::move(args), std::move(examples), done, read_failed, wrong_use, std::move(run));
+  };
+  const Arg element{"selector", Arg::Kind::kPositional, "", "A CSS selector, or a ref such as @e3 from `snapshot`.", true};
+  const Example ref_example{"crescent get text @e3", "The text of the element the last snapshot called e3."};
+  add_page_read("snapshot", "Show the page as a tree, with refs for what a script may act on",
+           {{"interactive", Arg::Kind::kFlag, "", "Only what a script may act on, one to a line.", false, false, false, 'i'}},
+           {{"crescent snapshot", "The page as a tree. Crescent asks you about the site first."}, {"crescent snapshot -i", "Only its links, buttons and fields, as @e1, @e2 …"}},
+           "The tree was printed.", RunSnapshot);
+  add_page_read("get text", "Read an element's text", {element}, {{"crescent get text h1", "The text of the first h1."}, ref_example}, read_done, RunGetText);
+  add_page_read("get html", "Not in this version of Crescent: it answers `unsupported`", {{"selector", Arg::Kind::kPositional, "", "Not used: the command is not in this version.", false}},
+           {{"crescent get html", "Says that it is not in this version."}}, read_done, RunGetHtml);
+  add_page_read("get value", "Read a field's value; a field that holds a secret gives none", {element}, {{"crescent get value \"input[name=q]\"", "What is typed in the search field."}},
+           read_done, RunGetValue);
+  add_page_read("get attr", "Read an element's attribute",
+           {element, {"name", Arg::Kind::kPositional, "", "The attribute: letters, digits, - _ . and :.", true}}, {{"crescent get attr a href", "Where the first link goes."}},
+           read_done, RunGetAttr);
+  add_page_read("get title", "Read the page's title", {}, {{"crescent get title", "The tab's title."}}, read_done, RunGetTitle);
+  add_page_read("get url", "Read the page's address", {}, {{"crescent get url", "The tab's address."}}, read_done, RunGetUrl);
+  add_page_read("get count", "Count the elements a CSS selector matches", {{"selector", Arg::Kind::kPositional, "", "A CSS selector.", true}},
+           {{"crescent get count \"li.item\"", "How many list items there are."}}, read_done, RunGetCount);
+  add_page_read("get box", "Read where an element is, in pixels from the page's corner", {element}, {{"crescent get box @e2", "x, y, width and height."}}, read_done, RunGetBox);
+  add_page_read("is visible", "Say whether an element is visible; false when there is none", {element}, {{"crescent is visible \"#banner\"", "true or false."}},
+           read_done, RunIsVisible);
+  add_page_read("is enabled", "Say whether an element is enabled", {element}, {{"crescent is enabled @e5", "true or false."}}, read_done, RunIsEnabled);
+  add_page_read("is checked", "Say whether a box is ticked", {element}, {{"crescent is checked \"#agree\"", "true or false."}}, read_done, RunIsChecked);
+  add_page_read("wait", "Wait for an element, a time, some text, an address or a load state",
+           {{"for", Arg::Kind::kPositional, "", "An element (a CSS selector or a ref) to show, or a number of milliseconds to wait."},
+            {"text", Arg::Kind::kOption, "text", "Wait until the page shows this text."},
+            {"url", Arg::Kind::kOption, "pattern", "Wait until the tab's address matches: ** is any run, * a run with no /."},
+            {"load", Arg::Kind::kOption, "state", "Wait for load or domcontentloaded. networkidle is not in this version."},
+            {"timeout", Arg::Kind::kOption, "ms", "Give up after this many milliseconds (at most 60000); 25000 without it."}},
+           {{"crescent wait \"#results\"", "Until the element shows."}, {"crescent wait 500", "Half a second."}, {"crescent wait --text Done", "Until the page says Done."},
+            {"crescent wait --load load", "Until the page has loaded."}},
+           "What was waited for happened.", RunWait);
   return table;
 }
 

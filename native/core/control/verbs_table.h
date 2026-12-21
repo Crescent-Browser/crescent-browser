@@ -68,9 +68,9 @@ CRESCENT_VERB("uncheck", "uncheck", kWrite, "page.act", "", "", "Untick a box", 
 CRESCENT_VERB("scroll", "scroll", kWrite, "page.act", "", "", "Scroll the page", Args(Need("direction", kString), May("px", kInt)))
 CRESCENT_VERB("scrollintoview", "scrollintoview", kWrite, "page.act", "", "", "Scroll an element into view", Args(Need("selector", kString)))
 CRESCENT_VERB("wait", "wait", kRead, "page.read", "", "", "Wait for an element, a time or a load",
-              Args(May("selector", kString), May("ms", kInt), May("text", kString), May("url", kString), May("load", kString)))
+              Args(May("selector", kString), May("ms", kInt), May("text", kString), May("url", kString), May("load", kString), May("timeout", kInt)))
 CRESCENT_VERB("get.text", "get text", kRead, "page.read", "", "", "Read an element's text", Args(Need("selector", kString)))
-CRESCENT_VERB("get.html", "get html", kRead, "page.read", "", "", "Read an element's HTML", Args(Need("selector", kString)))
+CRESCENT_VERB("get.html", "get html", kRead, "page.read", "", "", "Not in this version: answers unsupported", Args(May("selector", kString)))
 CRESCENT_VERB("get.value", "get value", kRead, "page.read", "", "", "Read a field's value", Args(Need("selector", kString)))
 CRESCENT_VERB("get.attr", "get attr", kRead, "page.read", "", "", "Read an element's attribute", Args(Need("selector", kString), Need("name", kString)))
 CRESCENT_VERB("get.title", "get title", kRead, "page.read", "", "", "Read the page's title", Args())

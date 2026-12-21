@@ -11,8 +11,8 @@
 
 namespace crescent::control {
 
-// Every protocol method a page session sends, and no other. It is EMPTY: opening and going back, forward and reloading use the browser's own navigation, and no
-// verb reads a page or acts on it yet. The verbs that do add their methods here, and to the test's copy of this list.
+// Every protocol method a page session sends, and no other. Opening and going back, forward and reloading use the browser's own navigation and send none. The
+// read verbs (page_reader.h) send the ones listed; the verbs that act add theirs here, and to the test's copy of this list.
 std::span<const std::string_view> PageCdpMethods();
 bool IsAllowedPageCdpMethod(std::string_view method);
 

@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdio>
+#include <functional>
 #include <initializer_list>
 #include <ostream>
 #include <random>
@@ -15,6 +16,7 @@
 #include "native/core/cli/control_client.h"
 #include "native/core/control/actions.h"
 #include "native/core/control/listing.h"
+#include "native/core/control/page_read.h"
 #include "native/core/control/page_verbs.h"
 #include "native/core/control/script_log.h"
 #include "native/core/fs/fs.h"
@@ -744,6 +746,165 @@ int RunTabAdopt(const Invocation& invocation, Context& context) {
   PrintPage(call, context);
   PrintKey(call, context);
   return kExitOk;
+}
+
+// ---- Reading a page ----
+
+namespace {
+
+// What a page gave, made safe for a terminal. Line breaks and tabs stay. Every other control character, the C1 controls and the marks that turn text around are
+// written out, so that a page cannot write to the terminal or make a line read as another.
+std::string ForTerminal(const std::string& text) {
+  std::string out;
+  out.reserve(text.size());
+  char hex[8];
+  for (size_t i = 0; i < text.size(); ++i) {
+    const unsigned char byte = static_cast<unsigned char>(text[i]);
+    const unsigned char next = i + 1 < text.size() ? static_cast<unsigned char>(text[i + 1]) : 0;
+    const unsigned char after = i + 2 < text.size() ? static_cast<unsigned char>(text[i + 2]) : 0;
+    const bool c1 = byte == 0xC2 && next >= 0x80 && next <= 0x9F;
+    const bool turns = byte == 0xE2 && ((next == 0x80 && ((after >= 0xAA && after <= 0xAE) || after == 0x8E || after == 0x8F)) || (next == 0x81 && after >= 0xA6 && after <= 0xA9));
+    if ((byte < 0x20 && byte != '\n' && byte != '\t') || byte == 0x7F) {
+      std::snprintf(hex, sizeof(hex), "\\x%02x", byte);
+      out += hex;
+    } else if (c1 || turns) {
+      std::snprintf(hex, sizeof(hex), "\\x%02x", byte);
+      out += hex;
+      std::snprintf(hex, sizeof(hex), "\\x%02x", next);
+      out += hex;
+      if (turns) {
+        std::snprintf(hex, sizeof(hex), "\\x%02x", after);
+        out += hex;
+        ++i;
+      }
+      ++i;
+    } else {
+      out += text[i];
+    }
+  }
+  return out;
+}
+
+// Sends one read verb and prints what came back: the envelope with --json, else `print`.
+int RunRead(const char* route, control::Request& request, const Invocation& invocation, Context& context, const std::function<void(const Json&, Context&)>& print) {
+  CallResult call;
+  if (const std::optional<int> failed = Page(route, request, invocation, context, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  print(call.data, context);
+  return kExitOk;
+}
+
+control::Request ReadRequest(const char* verb, const Invocation& invocation) {
+  control::Request request;
+  request.verb = verb;
+  request.args = Json::MakeObject();
+  if (!invocation.positionals.empty()) request.args.Set("selector", invocation.positionals.front());
+  return request;
+}
+
+// A text of the page, then a line to say when it was cut.
+void PrintText(const Json& data, const char* key, Context& context) {
+  const Json* value = data.is_object() ? data.Get(key) : nullptr;
+  if (value && value->is_string()) context.out << ForTerminal(value->as_string()) << "\n";
+  if (Set(data, "truncated")) context.err << "The page had more than this: it was cut.\n";
+}
+
+int RunText(const char* route, const char* verb, const char* key, const Invocation& invocation, Context& context) {
+  control::Request request = ReadRequest(verb, invocation);
+  return RunRead(route, request, invocation, context, [key](const Json& data, Context& to) { PrintText(data, key, to); });
+}
+
+int RunTruth(const char* route, const char* verb, const char* key, const Invocation& invocation, Context& context) {
+  control::Request request = ReadRequest(verb, invocation);
+  return RunRead(route, request, invocation, context, [key](const Json& data, Context& to) { to.out << (Set(data, key) ? "true" : "false") << "\n"; });
+}
+
+// All digits: a number of milliseconds.
+bool IsNumber(const std::string& word) { return !word.empty() && std::ranges::all_of(word, [](char c) { return c >= '0' && c <= '9'; }); }
+// At most this many digits are read as a number: a longer one is too large for any limit, and the browser says so.
+constexpr size_t kMostDigits = 12;
+int64_t Millis(const std::string& word) { return std::stoll(word.size() > kMostDigits ? std::string(kMostDigits, '9') : word); }
+
+}  // namespace
+
+int RunSnapshot(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "snapshot";
+  request.args = Json::MakeObject();
+  if (invocation.Flag("interactive")) request.args.Set("interactive", true);
+  return RunRead("snapshot", request, invocation, context, [](const Json& data, Context& to) {
+    const Json* tree = data.is_object() ? data.Get("snapshot") : nullptr;
+    const std::string text = tree && tree->is_string() ? ForTerminal(tree->as_string()) : std::string();
+    if (text.empty()) {
+      to.err << "The page shows nothing a snapshot lists.\n";
+    } else {
+      to.out << text;
+    }
+    if (Set(data, "truncated")) to.err << "The page has more than this: the snapshot was cut.\n";
+  });
+}
+
+int RunGetText(const Invocation& invocation, Context& context) { return RunText("get text", "get.text", "text", invocation, context); }
+// Not in this version: said here, and by the browser if it is asked.
+int RunGetHtml(const Invocation& invocation, Context& context) {
+  return Fail("get html", control::MakeError(control::ErrorCode::kUnsupported, "get html is not in this version of Crescent."), nullptr, invocation, context);
+}
+int RunGetValue(const Invocation& invocation, Context& context) { return RunText("get value", "get.value", "value", invocation, context); }
+int RunGetTitle(const Invocation& invocation, Context& context) { return RunText("get title", "get.title", "title", invocation, context); }
+int RunGetUrl(const Invocation& invocation, Context& context) { return RunText("get url", "get.url", "url", invocation, context); }
+
+int RunGetAttr(const Invocation& invocation, Context& context) {
+  control::Request request = ReadRequest("get.attr", invocation);
+  if (invocation.positionals.size() > 1) request.args.Set("name", invocation.positionals[1]);
+  return RunRead("get attr", request, invocation, context, [](const Json& data, Context& to) { PrintText(data, "value", to); });
+}
+
+int RunGetCount(const Invocation& invocation, Context& context) {
+  control::Request request = ReadRequest("get.count", invocation);
+  return RunRead("get count", request, invocation, context, [](const Json& data, Context& to) { to.out << Member(data, "count") << "\n"; });
+}
+
+int RunGetBox(const Invocation& invocation, Context& context) {
+  control::Request request = ReadRequest("get.box", invocation);
+  return RunRead("get box", request, invocation, context, [](const Json& data, Context& to) {
+    to.out << "x=" << Member(data, "x") << " y=" << Member(data, "y") << " width=" << Member(data, "width") << " height=" << Member(data, "height") << "\n";
+  });
+}
+
+int RunIsVisible(const Invocation& invocation, Context& context) { return RunTruth("is visible", "is.visible", "visible", invocation, context); }
+int RunIsEnabled(const Invocation& invocation, Context& context) { return RunTruth("is enabled", "is.enabled", "enabled", invocation, context); }
+int RunIsChecked(const Invocation& invocation, Context& context) { return RunTruth("is checked", "is.checked", "checked", invocation, context); }
+
+int RunWait(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "wait";
+  request.args = Json::MakeObject();
+  int64_t extra = control::kWaitDefaultMs;
+  if (!invocation.positionals.empty()) {
+    const std::string& word = invocation.positionals.front();
+    if (IsNumber(word)) {
+      request.args.Set("ms", Millis(word));
+      extra = Millis(word);
+    } else {
+      request.args.Set("selector", word);
+    }
+  }
+  TakeOptions({"text", "url", "load"}, invocation, request);
+  if (const std::optional<std::string> timeout = invocation.Option("timeout")) {
+    if (!IsNumber(*timeout)) {
+      return Fail("wait", control::MakeError(ErrorCode::kBadArgs, "--timeout is a number of milliseconds."), nullptr, invocation, context);
+    }
+    request.args.Set("timeout", Millis(*timeout));
+    extra = Millis(*timeout);
+  }
+  // The browser may take this long to answer, besides the time a person takes to answer a prompt.
+  const int saved = context.control_timeouts.reply_ms;
+  context.control_timeouts.reply_ms = saved + static_cast<int>(std::min<int64_t>(extra, control::kWaitMaxMs)) + 2000;
+  const int code = RunRead("wait", request, invocation, context, [](const Json& data, Context& to) {
+    to.out << "Done: " << fs::ShownName(Member(data, "waited")) << " after " << Member(data, "ms") << " ms.\n";
+  });
+  context.control_timeouts.reply_ms = saved;
+  return code;
 }
 
 int RunCommandsRun(const Invocation& invocation, Context& context) {

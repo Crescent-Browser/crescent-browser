@@ -216,6 +216,11 @@ void ControlService::StopTab(const std::string& live, const std::string& site) {
   dispatcher_->StopTab(live, site);
 }
 
+void ControlService::NewDocument(const std::string& live) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  dispatcher_->NewDocument(live);
+}
+
 void ControlService::PrivateWindowAdded() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   dispatcher_->PrivateWindowAdded();

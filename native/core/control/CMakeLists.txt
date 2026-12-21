@@ -4,7 +4,7 @@
 # build with the command-line tool. chromium/crescent/BUILD.gn builds the same sources (control_core). Compiled with exceptions on: the sync core's JSON parser
 # throws, and every throw is caught here.
 set(CRESCENT_STRICT $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall$<SEMICOLON>-Wextra$<SEMICOLON>-Werror>$<$<CXX_COMPILER_ID:MSVC>:/W3>)
-set(CRESCENT_CONTROL_SOURCES actions.cc protocol.cc verbs.cc capabilities.cc command_classes.cc grants.cc grants_file.cc grants_item.cc script_log.cc listing.cc page_rules.cc page_session.cc page_verbs.cc run_dir.cc server.cc server_files.cc)
+set(CRESCENT_CONTROL_SOURCES actions.cc protocol.cc verbs.cc capabilities.cc command_classes.cc grants.cc grants_file.cc grants_item.cc script_log.cc listing.cc page_read.cc page_reader.cc page_rules.cc page_session.cc page_verbs.cc snapshot_text.cc run_dir.cc server.cc server_files.cc)
 list(TRANSFORM CRESCENT_CONTROL_SOURCES PREPEND ${CMAKE_CURRENT_SOURCE_DIR}/)
 add_library(crescent_control_core STATIC ${CRESCENT_CONTROL_SOURCES})
 target_link_libraries(crescent_control_core PUBLIC crescent_sync_core crescent_config_core crescent_fs_core)
@@ -24,3 +24,21 @@ if(TARGET crescent_sync_test_crypto)
   target_compile_definitions(crescent_control_test PRIVATE CRESCENT_CONTROL_TEST_CRYPTO=1)
 endif()
 add_test(NAME crescent_control COMMAND crescent_control_test ${PROJECT_SOURCE_DIR}/native/core/config/command_ids.lock ${CMAKE_CURRENT_SOURCE_DIR}/verbs.lock)
+
+# The verbs that read a page: a snapshot's text from recorded trees, the functions that run in the page, and the reader against a port that answers from a script.
+add_executable(crescent_read_test ${CMAKE_CURRENT_SOURCE_DIR}/test/read_test.cc)
+target_link_libraries(crescent_read_test PRIVATE crescent_control_core)
+target_compile_options(crescent_read_test PRIVATE ${CRESCENT_STRICT})
+add_test(NAME crescent_read COMMAND crescent_read_test)
+
+# The functions themselves, run against a stub of a page with Node (skipped where there is none): what they refuse, and what they stop at.
+find_program(CRESCENT_NODE node)
+if(CRESCENT_NODE)
+  add_executable(crescent_dump_read_functions ${CMAKE_CURRENT_SOURCE_DIR}/test/dump_functions.cc)
+  target_link_libraries(crescent_dump_read_functions PRIVATE crescent_control_core)
+  target_compile_options(crescent_dump_read_functions PRIVATE ${CRESCENT_STRICT})
+  add_test(NAME crescent_read_functions
+           COMMAND ${CMAKE_COMMAND} -DDUMP=$<TARGET_FILE:crescent_dump_read_functions> -DNODE=${CRESCENT_NODE}
+                   -DTEST=${CMAKE_CURRENT_SOURCE_DIR}/test/read_functions_test.cjs -DOUT=${CMAKE_CURRENT_BINARY_DIR}/read_functions.json
+                   -P ${CMAKE_CURRENT_SOURCE_DIR}/test/run_read_functions.cmake)
+endif()

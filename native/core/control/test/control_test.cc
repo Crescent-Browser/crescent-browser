@@ -290,7 +290,7 @@ void Errors() {
   const std::map<std::string, int> expected = {
       {"not_running", 3},       {"connect_failed", 3},  {"bad_token", 3},           {"version_mismatch", 5}, {"bad_request", 1},      {"unknown_verb", 2},
       {"connection_lost", 1},
-      {"bad_args", 2},          {"too_large", 1},       {"grant_required", 4},      {"never_allowed", 4},    {"profile_not_open", 1}, {"no_window", 1},
+      {"bad_args", 2},          {"bad_selector", 2},    {"too_large", 1},       {"grant_required", 4},      {"never_allowed", 4},    {"profile_not_open", 1}, {"no_window", 1},
       {"private_window", 1},    {"not_found", 1},       {"ambiguous", 1},           {"not_archivable", 1},   {"last_space", 1},       {"invalid_name", 1},
       {"limit_reached", 1},     {"unknown_command", 1}, {"command_not_runnable", 4}, {"command_disabled", 1}, {"unknown_ref", 1},     {"tab_gone", 1},
       {"tab_locked", 1},        {"tab_in_split", 1},      {"tab_pinned", 1},      {"tab_would_ask", 1},      {"not_for_scripts", 4},      {"busy", 1},      {"site_not_allowed", 4}, {"not_editable", 1},       {"read_only", 1},        {"disabled", 1},         {"not_checkable", 1},
@@ -927,6 +927,14 @@ void LogLines() {
   request.verb = "wait";
   request.args = Object({{"url", "https://other.example/**"}});
   Check(Has(LogLine(context, request), "\"site\":\"https://github.com\""), "a pattern to wait for is not where the verb was");
+
+  // What a read looks for is not logged: not the selector or the reference, the attribute, the text waited for, nor the address pattern.
+  for (const char* verb : {"get.text", "get.attr", "get.count", "is.visible", "wait", "snapshot"}) {
+    request.verb = verb;
+    request.args = Object({{"selector", "#" + secret}, {"name", secret}, {"text", secret}, {"url", "https://" + secret + ".example/**"}});
+    const std::string line = LogLine(context, request);
+    Check(!Has(line, "SECRET") && Has(line, std::string("\"verb\":\"") + verb + "\""), std::string(verb) + ": the verb is logged, and what it looks for is not");
+  }
 
   // No argument of any verb reaches the line, whatever it holds.
   for (const Verb& verb : Verbs()) {
@@ -1775,7 +1783,9 @@ void Dispatch() {
                                          "tabs.mute", "spaces.new",  "spaces.switch", "tabs.move",    "pins.add",     "pin",
                                          "pins.move", "folders.new", "folders.move", "open",          "back",         "forward",
                                          "reload",    "close",       "tab.list",      "tab.new",       "tab.select",   "tab.close",
-                                         "tab.adopt"};
+                                         "tab.adopt",   "snapshot",   "wait",          "get.text",      "get.html",    "get.value",
+                                         "get.attr",  "get.title",   "get.url",       "get.count",     "get.box",     "is.visible",
+                                         "is.enabled", "is.checked"};
     Check(answered == built.contains(name), name + ": answered");
     if (name == "instances") {
       Check(NotBuiltYet(verb).code == "unsupported" && !ArrivesInPr(name), "instances is the tool's");
@@ -3886,11 +3896,11 @@ namespace {
 
 void PageRuleTables() {
   g_section = "page rules";
-  // The one list of protocol methods, spelled out again here: it is empty until a verb reads a page or acts on it.
-  const std::vector<std::string_view> allowed = {};
+  // The one list of protocol methods, spelled out again here: what the read verbs of 4.8 send, and nothing else. A verb that acts on a page (4.9) adds its own.
+  const std::vector<std::string_view> allowed = {"Accessibility.getFullAXTree", "DOM.resolveNode", "Page.createIsolatedWorld", "Runtime.callFunctionOn", "Runtime.releaseObjectGroup"};
   const std::span<const std::string_view> methods = PageCdpMethods();
   Check(std::vector<std::string_view>(methods.begin(), methods.end()) == allowed, "the protocol methods are exactly the allowed ones");
-  for (const char* method : {"Page.navigate", "Runtime.evaluate", "Runtime.enable", "Network.getAllCookies", "Target.attachToTarget", ""}) {
+  for (const char* method : {"Page.navigate", "Runtime.evaluate", "Runtime.enable", "Network.getAllCookies", "Target.attachToTarget", "Page.enable", "Page.getFrameTree", "Page.setLifecycleEventsEnabled", ""}) {
     Check(!IsAllowedPageCdpMethod(method), std::string("not sent: ") + method);
   }
 
@@ -4319,7 +4329,9 @@ Paged Page(FakePages& host, PageSessions& sessions, const std::string& verb, con
 void PageVerbs() {
   g_section = "page verbs";
   for (const Verb& verb : Verbs()) {
-    const std::set<std::string_view> page = {"open", "back", "forward", "reload", "close", "tab.list", "tab.new", "tab.select", "tab.close", "tab.adopt"};
+    const std::set<std::string_view> page = {"open",       "back",     "forward",  "reload",    "close",     "tab.list",   "tab.new",    "tab.select",
+                                             "tab.close",  "tab.adopt", "snapshot", "wait",      "get.text",  "get.html",   "get.value",  "get.attr",
+                                             "get.title",  "get.url",   "get.count", "get.box",  "is.visible", "is.enabled", "is.checked"};
     Check(IsPageVerb(verb.name) == page.contains(verb.name), std::string(verb.name) + ": whether it is a page verb");
   }
   Check(FindVerb("tab.adopt")->capability == "tabs.adopt", "handing a tab over is asked for by its own capability");
@@ -4458,7 +4470,7 @@ void PageVerbs() {
     opened.id = "1";
     opened.ok = true;
     opened.data = Object({{"tab", "t1"}, {"sessionKey", "secret-1"}});
-    PageTabFacts now{"https://example.com/done", "Done", "https://example.com", true};
+    PageTabFacts now{"https://example.com/done", "Done", "https://example.com", true, true, "MAIN"};
     ActionLog log;
     PageReads none;
     Reply done = FinishNavigation(opened, {NavigationOutcome::kLoaded, "", now}, none, &log);
@@ -4533,6 +4545,166 @@ void PageVerbs() {
 }
 
 // A session holds a live tab: not its archive id, which a restored tab and every copy of a pin share.
+// What the verbs that read a page need, and what they hand back to be asked of the page (4.8). The page itself is read_test.cc's.
+void ReadVerbs() {
+  g_section = "read verbs";
+  const std::string site = "https://example.com";
+  const auto open_tab = [](FakePages& host, PageSessions& sessions) {
+    Page(host, sessions, "open", Object({{"url", "https://example.com/a"}}));
+    return std::string("3/new-1");
+  };
+  FakePages host;
+  PageSessions sessions;
+  CheckEq(Planned(host, sessions, "snapshot", Json::MakeObject()).error ? Planned(host, sessions, "snapshot", Json::MakeObject()).error->code : "", "not_found", "no tab to read");
+  CheckEq(Page(host, sessions, "get.url", Json::MakeObject()).code(), "not_found", "nor to ask the address of");
+  const std::string live = open_tab(host, sessions);
+  host.urls["new-1"] = "https://example.com/a";
+
+  for (const char* verb : {"snapshot", "get.title", "get.url", "wait"}) {
+    const PagePlan plan = Planned(host, sessions, verb, std::string(verb) == "wait" ? Object({{"text", "x"}}) : Json::MakeObject());
+    CheckEq(plan.capability, "page.read:" + site, std::string(verb) + " needs the site's read grant");
+    CheckEq(plan.target.live, live, "of the session's tab");
+    CheckEq(plan.target.site, site, "and says whose site");
+  }
+  for (const char* verb : {"get.text", "get.value", "get.count", "get.box", "is.visible", "is.enabled", "is.checked"}) {
+    CheckEq(Planned(host, sessions, verb, Object({{"selector", "h1"}})).capability, "page.read:" + site, std::string(verb) + " needs the site's read grant");
+  }
+  {  // get html is not in this version: said before anyone is asked
+    const PagePlan html = Planned(host, sessions, "get.html", Object({{"selector", "h1"}}));
+    Check(html.error && html.error->code == "unsupported" && html.capability == "open", "get html is refused before anything is asked");
+    Check(html.error && html.error->message.find("not in this version") != std::string::npos, "and says it is not in this version");
+  }
+  CheckEq(Planned(host, sessions, "get.attr", Object({{"selector", "a"}, {"name", "href"}})).capability, "page.read:" + site, "get attr");
+
+  // The table says the same: every read verb needs the page's read grant, none the person's whole-browser ones.
+  for (const char* verb : {"snapshot", "wait", "get.text", "get.html", "get.value", "get.attr", "get.title", "get.url", "get.count", "get.box", "is.visible", "is.enabled", "is.checked"}) {
+    const Verb* const found = FindVerb(verb);
+    Check(found != nullptr && found->kind == VerbKind::kRead && found->capability == "page.read", std::string(verb) + ": the table's capability is page.read");
+  }
+
+  // The job that a run hands back.
+  Paged snap = Page(host, sessions, "snapshot", Object({{"interactive", true}}));
+  Check(snap.code().empty() && snap.result.read && !snap.result.navigate, "a snapshot is a job for the reader");
+  const ReadJob& job = *snap.result.read;
+  Check(job.verb == "snapshot" && job.interactive && job.live == live && job.profile_dir == "Default" && job.session == sessions.Find("Default", "default")->serial &&
+            job.document == sessions.TabOf(live)->document,
+        "that names the call, the tab, the session and the document");
+  Check(snap.result.reply.ok, "its reply starts ok: the data comes when the page has answered");
+  CheckEq(snap.log.tab, "t1", "the log has the tab");
+  CheckEq(snap.log.page_address, "https://example.com/a", "and the page's address, of which the log keeps the site");
+  Check(!Page(host, sessions, "snapshot", Json::MakeObject()).result.read->interactive, "-i is off unless asked");
+
+  Paged text = Page(host, sessions, "get.text", Object({{"selector", "#a b"}}));
+  Check(text.result.read && text.result.read->selector.kind == Selector::Kind::kCss && text.result.read->selector.css == "#a b" && !text.result.read->ref, "a CSS selector");
+  Paged attr = Page(host, sessions, "get.attr", Object({{"selector", "a"}, {"name", "href"}}));
+  CheckEq(attr.result.read->name, "href", "an attribute's name");
+  Paged waits = Page(host, sessions, "wait", Object({{"text", "Done"}, {"timeout", 5000}}));
+  Check(waits.result.read->text == "Done" && waits.result.read->timeout_ms == 5000 && waits.result.read->ms == -1, "wait for text, with a time limit");
+  Check(Page(host, sessions, "wait", Object({{"url", "**/x"}})).result.read->timeout_ms == kWaitDefaultMs, "which has a default");
+  Check(Page(host, sessions, "wait", Object({{"load", "load"}})).result.read->load == "load", "a load state");
+
+  // A pause needs no page, no tab, and no grant but the first one.
+  {
+    FakePages bare;
+    PageSessions none;
+    const PagePlan plan = Planned(bare, none, "wait", Object({{"ms", 500}}));
+    Check(!plan.error && plan.capability == "open" && plan.target.live.empty(), "wait for a time needs no tab and only `open`");
+    Paged run = Page(bare, none, "wait", Object({{"ms", 500}}));
+    Check(run.result.read && run.result.read->ms == 500 && run.result.read->live.empty(), "and is a job with no tab");
+    CheckEq(Page(bare, none, "wait", Object({{"text", "x"}})).code(), "not_found", "any other wait needs the tab");
+  }
+
+  // Refs: of this tab's last snapshot only. A ref that is not there is said before anyone is asked.
+  SessionTab* const tab = sessions.TabOf(live);
+  tab->refs = {SnapshotRef{3, 40, "link"}, SnapshotRef{4, 41, "button"}};
+  sessions.SkipRefs(4);
+  const PagePlan by_ref = Planned(host, sessions, "get.text", Object({{"selector", "@e4"}}));
+  Check(!by_ref.error && by_ref.ref && by_ref.ref->backend == 41 && by_ref.document == tab->document && by_ref.capability == "page.read:" + site, "a ref of the last snapshot");
+  Paged ref_run = Page(host, sessions, "get.text", Object({{"selector", "@e4"}}));
+  Check(ref_run.result.read && ref_run.result.read->ref && ref_run.result.read->ref->number == 4 && ref_run.result.read->selector.kind == Selector::Kind::kRef, "is in the job");
+  const PagePlan old = Planned(host, sessions, "get.text", Object({{"selector", "@e1"}}));
+  Check(old.error && old.error->code == "unknown_ref" && old.capability == "open", "one of an earlier snapshot is unknown, and nothing is asked");
+  CheckEq(Planned(host, sessions, "is.visible", Object({{"selector", "@e9"}})).error->code, "unknown_ref", "so is one that never was");
+  Check(sessions.DropRefs(live), "the page has a new document");
+  CheckEq(Planned(host, sessions, "get.text", Object({{"selector", "@e4"}})).error->code, "unknown_ref", "its refs are gone");
+  CheckEq(Page(host, sessions, "get.text", Object({{"selector", "h1"}})).code(), "", "a selector is not");
+
+  // Another session's tab is not this one's, and its refs are not either.
+  CheckEq(Page(host, sessions, "snapshot", Json::MakeObject(), "", false, "other").code(), "not_found", "a session with no tab has nothing to read");
+  tab->refs = {SnapshotRef{9, 1, "link"}};
+  CheckEq(Page(host, sessions, "get.text", Object({{"selector", "@e9"}}), "", false, "other").code(), "not_found", "and no ref of another's");
+
+  // What may not be read.
+  host.unattachable.insert("new-1");
+  CheckEq(Planned(host, sessions, "snapshot", Json::MakeObject()).error->code, "unsupported", "a page no script may use");
+  host.unattachable.clear();
+  host.unloaded.insert(live);
+  CheckEq(Planned(host, sessions, "snapshot", Json::MakeObject()).error->code, "navigation_failed", "a tab that has no page");
+  CheckEq(Planned(host, sessions, "get.url", Json::MakeObject()).error ? "error" : "", "", "but its address can be asked for");
+  host.unloaded.clear();
+  host.urls["new-1"] = "chrome://settings";
+  CheckEq(Planned(host, sessions, "get.text", Object({{"selector", "h1"}})).error->code, "unsupported", "the browser's own page");
+  host.urls["new-1"] = "https://example.com/a";
+  host.Take(live);
+  CheckEq(Planned(host, sessions, "snapshot", Json::MakeObject()).error->code, "tab_gone", "a tab that was closed");
+
+  // A tab in a private window is never read, whoever holds it.
+  {
+    FakePages hosted;
+    PageSessions held;
+    PageSession* session = held.Start("Default", "default", "k", 0);
+    held.Add(*session, "9/" + std::string(kPrivate), kPrivate, "", false);
+    held.Activate(*session, "9/" + std::string(kPrivate));
+    CheckEq(Planned(hosted, held, "snapshot", Json::MakeObject()).error->code, "tab_gone", "a private window's tab is gone to a script");
+    CheckEq(Planned(hosted, held, "get.title", Json::MakeObject()).error->code, "tab_gone", "whatever the read");
+  }
+
+  // Arguments.
+  const auto args_code = [](const std::string& verb, const Json& args) {
+    Request request = ListOf(verb, args);
+    const std::optional<Error> error = CheckPageArgs(request);
+    return error ? error->code : std::string();
+  };
+  CheckEq(args_code("get.text", Object({{"selector", ""}})), "bad_args", "an empty selector");
+  CheckEq(args_code("wait", Json::MakeObject()), "bad_args", "wait for nothing");
+  CheckEq(args_code("wait", Object({{"ms", 10}})), "", "wait for a time");
+  CheckEq(args_code("wait", Object({{"url", "**/done"}})), "", "wait for an address: a pattern is no address to open");
+  CheckEq(args_code("wait", Object({{"url", "javascript:alert(1)"}})), "", "which is only matched, never opened");
+  CheckEq(args_code("get.count", Object({{"selector", "input:valid"}})), "bad_selector", "a selector that could show what was typed is refused");
+}
+
+// A ref is of one session, one tab and one document, and a number is never given twice in a browser run.
+void RefsAreOwned() {
+  g_section = "refs";
+  FakePages host;
+  PageSessions sessions;
+  Page(host, sessions, "open", Object({{"url", "https://example.com/a"}}));
+  Page(host, sessions, "open", Object({{"url", "https://example.com/b"}}), "", false, "other");
+  const PageSession* mine = sessions.Find("Default", "default");
+  const PageSession* theirs = sessions.Find("Default", "other");
+  Check(mine && theirs && !mine->tabs.empty() && !theirs->tabs.empty(), "two sessions, a tab each");
+  if (!mine || !theirs || mine->tabs.empty() || theirs->tabs.empty()) return;
+  const std::string first = mine->tabs[0].live, second = theirs->tabs[0].live;
+  Check(first != second, "two tabs");
+  SessionTab* const one = sessions.TabOf(first);
+  SessionTab* const two = sessions.TabOf(second);
+  // Each snapshot takes the next numbers of the one counter.
+  const uint64_t a = sessions.next_ref();
+  one->refs = {SnapshotRef{a, 10, "link"}, SnapshotRef{a + 1, 11, "button"}};
+  sessions.SkipRefs(2);
+  const uint64_t b = sessions.next_ref();
+  two->refs = {SnapshotRef{b, 10, "link"}};
+  sessions.SkipRefs(1);
+  Check(a == 1 && b == 3, "the first snapshots of two tabs have different numbers");
+  const std::string ref_a = "@e" + std::to_string(a), ref_b = "@e" + std::to_string(b);
+  Check(!Planned(host, sessions, "get.text", Object({{"selector", ref_a}})).error, "a tab's own ref");
+  CheckEq(Planned(host, sessions, "get.text", Object({{"selector", ref_b}})).error->code, "unknown_ref", "one of another session's tab is none");
+  CheckEq(Page(host, sessions, "get.text", Object({{"selector", ref_a}}), "", false, "other").code(), "unknown_ref", "nor is the other way");
+  sessions.DropRefs(first);
+  CheckEq(Planned(host, sessions, "get.text", Object({{"selector", ref_a}})).error->code, "unknown_ref", "one of a document that was left is none");
+  Check(sessions.next_ref() == 4, "and the numbers it had are not given again");
+}
+
 void LiveTabs() {
   g_section = "live tabs";
   {
@@ -5482,6 +5654,8 @@ int main(int argc, char** argv) {
   SessionState();
   SessionGrants();
   PageVerbs();
+  ReadVerbs();
+  RefsAreOwned();
   LiveTabs();
   AskedTargets();
   LoadWatching();

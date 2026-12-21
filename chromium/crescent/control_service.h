@@ -110,6 +110,8 @@ class ControlService {
   // The person's Stop on a tab, and Stop all scripts (section 4.4): the second ends every session and closes every connection.
   void StopTab(const std::string& live, const std::string& site);
   void StopAllScripts();
+  // A tab's page has another document: the refs of its last snapshot end (section 4.2).
+  void NewDocument(const std::string& live);
   // A private or Guest browser was added: a question on screen about handing over a tab goes away (`private_window`).
   void PrivateWindowAdded();
 

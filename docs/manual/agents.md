@@ -97,6 +97,7 @@ With it on, a program of your own user can ask the browser these things:
 | `tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `spaces new`, `spaces switch` | Opens, closes or mutes tabs, and makes or shows Spaces. See [Changing tabs and Spaces](#changing-tabs-and-spaces). |
 | `tabs move`, `pins add`, `pin`, `pins move`, `folders new`, `folders move` | Moves tabs and pins, adds pins, and makes or moves folders. See [Pins, folders and moves](#pins-folders-and-moves). |
 | `open`, `back`, `forward`, `reload`, `close`, `tab list`, `tab new`, `tab select`, `tab close`, `tab adopt` | Opens and moves tabs of a script's own. See [Page sessions](#page-sessions). |
+| `snapshot`, `get text`, `get html`, `get value`, `get attr`, `get title`, `get url`, `get count`, `get box`, `is visible`, `is enabled`, `is checked`, `wait` | Reads a page in a tab of a script's own. See [Reading a page](#reading-a-page). |
 | `log` | Gives the recent lines of the script log. |
 
 The tool has a command for each of these but `config reload` and `commands list`, which are requests on the channel only; the tool gets commands for them in a later step. `crescent commands` on its own is something else: it lists what the tool itself can do.
@@ -226,7 +227,7 @@ A pin has a copy in each window of the Profile, all with one id. The move is mad
 
 ### Page sessions
 
-A **page session** is a set of tabs that a script works in. It is how a script opens pages and moves through them without touching the tabs you use. In this version a session only opens and moves pages. It reads nothing from a page and does nothing on it; those come later.
+A **page session** is a set of tabs that a script works in. It is how a script opens pages and moves through them without touching the tabs you use. A session opens pages, moves through them and reads them (see [Reading a page](#reading-a-page)). It does nothing on a page yet: clicking and typing come later. There is no `eval`, and there will not be one.
 
 | Command | What it does | Permission |
 | --- | --- | --- |
@@ -302,6 +303,49 @@ While a session holds a tab:
 * the foot of the sidebar says how many scripts are connected, such as **1 script connected**, with **Stop all scripts** in its menu.
 
 **Stop** takes the tab away from its session and ends what you allowed that session on the tab's site. A command of that session that is waiting for your answer or for its page ends, and the question goes away. A page's own **Leave site?** question stays on screen, and your answer to it still closes or keeps the tab. **Stop all scripts** ends every session and closes every connection; a request already on its way does nothing, and no reply that had not gone is sent. It also ends what you allowed for one run or for a session. What you allowed **until you quit** stays: a new command can use it without asking again. Quit Crescent to end it.
+
+### Reading a page
+
+A script reads a page with `snapshot`, `get`, `is` and `wait`, in the active tab of its session (`crescent tab <tN>` makes another tab the active one). They read; they never click, type or change the page. Each needs **Read only** of the page's site at least (see [Allowing a site](#allowing-a-site)). A tab whose site you have not allowed makes Crescent ask, as for `reload`; if you say **Not now**, the command ends with `site_not_allowed`.
+
+| Command | What it gives |
+| --- | --- |
+| **`crescent snapshot`** `[-i]` | The page as a tree of text, one line for each thing on it, with a reference such as `@e3` on each thing a script may name later. `-i` (`--interactive`) lists only the things you can act on, such as links, buttons and fields. |
+| **`crescent get text <what>`** | The text of an element. |
+| **`crescent get html`** | Not in this version of Crescent. It answers `unsupported`, with or without a selector, and nothing is asked of the page. |
+| **`crescent get value <what>`** | What a plain field holds: a text area, a menu, or an input for text, a search, an email, an address, a phone number, a number, a range, a date or time, or a colour. Nothing else, and never a secret (see below). |
+| **`crescent get attr <what> <name>`** | One attribute of an element, from the list below. Any other name is `unsupported`. |
+| **`crescent get title`**, **`get url`** | The tab's title and address. |
+| **`crescent get count <selector>`** | How many elements match a CSS selector. It stops at 10 000 and then says `10000+`. |
+| **`crescent get box <what>`** | Where an element is: `x`, `y`, `width` and `height`, in CSS pixels. |
+| **`crescent is visible\|enabled\|checked <what>`** | `true` or `false`. |
+| **`crescent wait <what>`**, **`wait <ms>`**, **`wait --text T`**, **`wait --url GLOB`**, **`wait --load load\|domcontentloaded`** `[--timeout MS]` | Waits until an element shows up, a time has passed, the text is on the page, the tab's address matches, or the page has loaded. |
+
+`<what>` is a reference from the last snapshot of that tab (`@e3`) or a CSS selector (`h1`, `#name`). `get count` takes only a selector. All take `--session`, `--profile` and `--json`.
+
+**References.** A snapshot gives each thing a reference, `@e1`, `@e2` and so on. A reference belongs to one snapshot of one tab of one session, in one document. A new snapshot of the tab replaces the old references; a page that goes to another address or is loaded again ends them. A number is used once in a run of Crescent: no tab and no session is ever given a number that another had, so a script cannot act on the wrong element by mistake. A reference that is not the tab's current one, or that another tab or another session was given, is refused with `unknown_ref` (exit code 1), before anyone is asked. Take a new snapshot after the page changes. A reference whose element has left the page is also `unknown_ref`.
+
+**What is never shown.** A snapshot never shows what a person typed. For a field (an input, a text area, a menu, or anything that can be edited, with what is inside it), it shows its role and its name, and `[filled]` when it holds something, but never the value. What is typed into a field is not in `get text` either.
+
+**Names.** A snapshot shows a thing's name only when every place the name comes from is one that Crescent knows to be plain: the thing's own `aria-label`, `title`, `alt` or `placeholder`, or its text. A name that comes from another element (a `<label>`, `aria-labelledby`), from a place Crescent does not know, or from a page that does not say where, is left out, and so is the name of anything that has a field inside it.
+
+**What a selector may be.** A selector is read by Crescent, not passed on. It may have: a tag, `#id`, `.class` and `*`; an attribute from the list below, alone or compared with `=`, `~=`, `|=`, `^=`, `$=` or `*=` (a value is a word or in quotes, and may end with ` i`); the joins space, `>`, `+` and `~`; several selectors with `,`; and the pseudo-classes `:checked`, `:disabled`, `:enabled`, `:first-child`, `:last-child`, `:only-child`, `:first-of-type`, `:last-of-type`, `:nth-child()` and `:nth-of-type()` (with a number, `2n+1`, `odd` or `even`). Anything else is `bad_selector` (exit code 2), before anything is sent: a comment, a backslash, a namespace, any other pseudo-class or pseudo-element, `:not`, `:is`, `:where`, `:has`, and a selector over 512 bytes.
+
+**What an attribute may be.** `id`, `class`, `name`, `type`, `role`, `href`, `src`, `alt`, `title`, `lang`, `dir`, `for`, `target`, `rel`, `width`, `height`, `colspan`, `rowspan`, `placeholder`, `disabled`, `checked`, `required`, `readonly`, `hidden`, `tabindex`, and `aria-*` except `aria-valuenow`, `aria-valuetext` and `aria-describedby`. It is the same list for `get attr` and for a selector, on every element.
+
+**`get value`.** It reads the controls named above, in one step that checks the field and reads it. It says `secret_field` when the field's `autocomplete` has a word other than: `on`, `off`, `email`, `url`, `tel`, `name`, `given-name`, `family-name`, `country`, `postal-code`, `address-…`, `organization`, `language`, `bday` and `sex`; or when its name, its id or its `autocomplete` holds `pass`, `pwd`, `pin`, `otp`, `code`, `token`, `secret`, `key`, `auth`, `card`, `cc`, `cvv`, `cvc`, `iban`, `ssn` or `account`. A field that is edited as rich text, a password, a hidden field and any other kind of control are not read. The log records the verb, the tab and the site, and none of the text, selector, address or reference a script asked about.
+
+**Frames.** Crescent never reads inside a frame, of the page's origin or of another. A frame is one line, such as `- iframe "Ads" [ref=e2]`, and nothing in it is read, named or given a reference, by any command. A reference stays in the page's own document: one whose element is in another document is `unknown_ref`.
+
+**The site and the page.** What a script reads is of the site you allowed, in the document it was asked of. The site is the scheme and the registered domain: `https://a.example.com` and `https://b.example.com:8443` are one site, and `https://other.example` is another and needs its own answer. If the tab goes to another site while the command is under way, the command ends with `site_not_allowed`, and nothing it read is given; run it again to be asked about the new site. If the tab has another document, also when it is the same page loaded again, a command ends with `navigation_failed` (or `unknown_ref` for a reference), and so does a `wait`, except `wait --url`, which waits for the tab's address. A page that is in the middle of going to another document is not read: the command ends with `navigation_failed`, and nothing is sent to it. The log names the site that was allowed, not where the tab went.
+
+**Long pages.** A snapshot is cut at 2 MiB and a line at 400 bytes, and `get text` at 1 MiB. A reply that was cut has `"truncated": true`, and the tool says so. A page with more than 20 000 elements is too large to read: the command answers `too_large` ("The page is too large to read.") without asking for the tree. So does a page that tells the browser more than 8 MiB in one answer. Each look into the page stops after a number of elements and 250 milliseconds; a text that was cut says so, and `get value` gives an error. When the person who runs the command goes away, the read stops at once.
+
+**Known limits of this version.** `get html` is not there. Frames are never read. A snapshot shows no value of a field, only `[filled]`. A thing wrapped in its `<label>`, or named by `aria-labelledby`, has no name in a snapshot. `get value` also refuses a field whose name has `code`, `key`, `pin` or `account` in it, such as `postal-code`, though it holds nothing secret. A selector cannot use an attribute value without quotes that is not a word (`[colspan="2"]` works, `[colspan=2]` does not). `wait --load networkidle` is not there.
+
+**`wait`.** Gives up after `--timeout` milliseconds (25 000 by default, at most 60 000) with `timeout` (exit code 1). `wait <ms>` just waits that long, up to 60 000, and needs no tab and no site. A `wait` for an element, text or load ends with `navigation_failed` if the tab has another document than the one it began on. The reply says what was waited for (`waited`) and how long it took (`ms`).
+
+**What is replied.** `snapshot` replies `snapshot` (the text), `refs` (each reference and its role) and `refsValid`. `get` replies the one thing it read (`text`, `value`, `title`, `url`, `count`, or `x`, `y`, `width` and `height`), and `is` replies `visible`, `enabled` or `checked`. `is visible` of an element that is not there is `false`; the others, and `get`, say `not_found`. A CSS selector that is not one is `bad_args`, and one outside the grammar above is `bad_selector`. A tab that is not on the web (a Crescent page, `about:blank`, a file) is `unsupported`, and one that is not loaded yet, such as a tab waiting in the background, is `navigation_failed` except for `get url` and `get title`. A tab that goes away while it is read, or that you take back with **Stop**, ends the command with `tab_gone`.
 
 ### When Crescent asks you
 
@@ -608,6 +652,84 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `tab adopt` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `tab adopt` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `tab adopt` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `snapshot` | 0 | The tree was printed. |
+| `snapshot` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `snapshot` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `snapshot` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `snapshot` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `snapshot` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `get text` | 0 | It was read. |
+| `get text` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `get text` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `get text` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `get text` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `get text` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `get html` | 0 | It was read. |
+| `get html` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `get html` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `get html` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `get html` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `get html` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `get value` | 0 | It was read. |
+| `get value` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `get value` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `get value` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `get value` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `get value` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `get attr` | 0 | It was read. |
+| `get attr` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `get attr` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `get attr` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `get attr` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `get attr` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `get title` | 0 | It was read. |
+| `get title` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `get title` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `get title` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `get title` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `get title` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `get url` | 0 | It was read. |
+| `get url` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `get url` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `get url` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `get url` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `get url` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `get count` | 0 | It was read. |
+| `get count` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `get count` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `get count` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `get count` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `get count` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `get box` | 0 | It was read. |
+| `get box` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `get box` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `get box` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `get box` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `get box` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `is visible` | 0 | It was read. |
+| `is visible` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `is visible` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `is visible` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `is visible` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `is visible` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `is enabled` | 0 | It was read. |
+| `is enabled` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `is enabled` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `is enabled` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `is enabled` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `is enabled` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `is checked` | 0 | It was read. |
+| `is checked` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `is checked` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `is checked` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `is checked` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `is checked` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `wait` | 0 | What was waited for happened. |
+| `wait` | 1 | The browser answered with an error (no tab in the session, a ref that is gone, an element that is not there, a field that holds a secret, a wait that ran out, or a page that went away), its reply could not be used, it did not answer in time, or it closed the connection first. Nothing on the page was changed. |
+| `wait` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `wait` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `wait` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `wait` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `config check` | 0 | Every file loaded. Warnings are listed but do not change the code. |
 | `config check` | 1 | A file, a theme (your own, or the one Follow Omarchy offers), a page or `pages.toml` has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at. |
 | `config check` | 2 | The command was used wrongly. |
