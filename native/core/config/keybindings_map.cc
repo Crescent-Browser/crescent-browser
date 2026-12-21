@@ -155,6 +155,8 @@ constexpr PresetKey kChromePreset[] = {
     {"Mod+Alt+Up", "window.focus_previous_region", true, false, false},
     {"Mod+Shift+2", "", true, false, false},
     {"Mod+E", "", true, false, false},
+    // Little Crescent took Add Split View's key on macOS (Arc's New Little Arc Window).
+    {"Mod+Alt+N", "split.create", true, false, false},
     // Inspect Element's key while Mod+Shift+C is Copy Clean URL: Windows has no Ctrl+Alt, which is AltGr there.
     {"Mod+Alt+C", "", false, true, false},
     {"Mod+Shift+4", "", false, false, true},

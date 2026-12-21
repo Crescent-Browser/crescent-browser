@@ -425,7 +425,7 @@ id = "split.create"
 description = "Add Split View"
 group = "splits"
 priority = "website"
-macos = ["Mod+Alt+N"]
+macos = []
 linux = ["Alt+Shift+N"]
 windows = ["Alt+Shift+N"]
 
@@ -579,6 +579,15 @@ description = "Blank Window"
 group = "windows"
 priority = "browser"
 macos = ["Mod+Ctrl+N"]
+linux = []
+windows = []
+
+[[command]]
+id = "window.new_little"
+description = "New Little Crescent Window"
+group = "windows"
+priority = "browser"
+macos = ["Mod+Alt+N"]
 linux = []
 windows = []
 

@@ -128,3 +128,4 @@ task_manager.open IDC_TASK_MANAGER_SHORTCUT
 welcome.open welcome
 guide.open getting_started
 bookmarks.add_tab IDC_BOOKMARK_THIS_TAB
+window.new_little kNewLittleCrescentWindowCommand

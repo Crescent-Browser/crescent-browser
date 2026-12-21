@@ -99,8 +99,8 @@ void UseRegistryAccelerators(std::vector<Mapping>& table, config::Os os = kKeySy
 inline constexpr std::string_view kMacMenuKeyCommands[] = {
     "command_bar.open", "command_bar.open_current_url",
     "tab.archive", "tab.reopen_closed", "tab.toggle_pin", "tab.cycle_next", "tab.cycle_previous", "tab.search", "today.clear",
-    "split.create", "sidebar.toggle", "sidebar.toggle_collapse",
-    "window.new", "window.new_private", "window.close", "window.minimize", "window.toggle_fullscreen", "window.toggle_fullscreen_toolbar",
+    "sidebar.toggle", "sidebar.toggle_collapse",
+    "window.new", "window.new_private", "window.new_blank", "window.new_little", "window.close", "window.minimize", "window.toggle_fullscreen", "window.toggle_fullscreen_toolbar",
     "page.back", "page.forward", "page.reload", "page.reload_bypassing_cache", "page.stop", "page.go_home", "address_bar.search", "file.open",
     "page.find", "page.find_next", "page.find_previous", "page.print", "page.print_system_dialog", "page.save_as", "zoom.in", "zoom.out", "zoom.reset",
     "url.copy_clean", "url.copy_markdown", "url.copy_quote", "url.email",
