@@ -335,7 +335,7 @@ PR 4.7 of [the plan](plans/v0.2/cli-and-agents.md). A script can now open and mo
 | `page_verbs.cc` | `if (!left.empty()) {  // Not closed, and the session no longer holds them: each says why.` to `if (left.empty()) {  // Not closed, and the session no longer holds them: each says why.` | `close --tabs says which tab it left` |
 | `control_dispatcher.cc` | `if (words.request.verb == "tab.adopt") adopts.push_back(ticket);` to `if (words.request.verb == "tabs.adopt") adopts.push_back(ticket);` | `a private window added takes the question away` |
 | `control_dispatcher.cc` | the `for (const uint64_t ticket : adopts) RefuseAsk(ticket, control::PrivateWindowError());` line taken out | `a private window added takes the question away` |
-| `control_dispatcher.cc` | `ShowNext(); } void ControlDispatcher::Answered(` to `} void ControlDispatcher::Answered(` | `a private window added takes the question away` |
+| `control_dispatcher.cc` | `ShowNext(); } void ControlDispatcher::Answered(` to `} void ControlDispatcher::Answered(` | `the question behind it is shown once the hand-over goes` |
 | `control_service.cc` | the `dispatcher_->PrivateWindowAdded();` line taken out | `a private window added takes the question away` |
 | `server.cc` | `if (NotForScriptsToRun(id)) return NotForScripts(id);` to `if (NotForScriptsToRun(id) && id.empty()) return NotForScripts(id);` | `is not for scripts` |
 | `command_classes.cc` | `{"split.close_pane", kAsk, kCloses},` to `{"split.close_pane", kAsk, kKeeps},` | `is not for scripts` |

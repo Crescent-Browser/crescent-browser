@@ -3394,6 +3394,22 @@ void PageSessionVerbs() {
     Check(!held(today), "and nothing was handed over");
     rest();
   }
+  // A question that waits behind the hand-over is put once that goes: the person is asked about it, and can answer.
+  {
+    reply(PageRequest("tab.new", Args("url", Json("https://pw.example/")), std::string(), "behind-adopt"));
+    asking = ask(PageRequest("tab.adopt", Args("tab", Json("active")), key));
+    const std::shared_ptr<Asking> behind = AskFor(world, PageRequest("reload", Json::MakeObject(), std::string(), "behind-adopt"));
+    Check(Until([&] { return behind->held->load(); }), "the call behind the hand-over waits");
+    const size_t reloads_before = world.host.navigations.size();
+    world.service->PrivateWindowAdded();
+    Check(asking->Outcome() == "private_window", "the hand-over is refused: " + asking->Outcome());
+    Check(Until([&] { return world.host.prompt.has_value(); }, base::Seconds(3)) && Has(world.host.prompt->text.title, "https://pw.example"),
+          "the question behind it is shown once the hand-over goes");
+    if (world.host.prompt) world.host.Press(control::PromptChoice::kOnce, control::SiteAccess::kAct);
+    Check(behind->Outcome().empty() && world.host.navigations.size() == reloads_before + 1, "and can be answered: " + behind->Outcome());
+    reply(PageRequest("close", Json::MakeObject(), std::string(), "behind-adopt"));
+    rest();
+  }
   asking = ask(PageRequest("tab.adopt", Args("tab", Json("active")), key));
   world.host.Press(control::PromptChoice::kOnce);
   Check(asking->Outcome().empty() && held(today), "handed over: " + asking->Outcome());
