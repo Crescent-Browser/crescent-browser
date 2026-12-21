@@ -23,8 +23,8 @@ shot(pid, wid, SHOTS + '/%s_sources.png' % name)
 before = shown(); press(['cmd', 's']); in_devtools = shown()
 print('focus in DevTools: DevTools saw %s; sidebar before=%s after Cmd+S=%s -> %s' % (cdp.evaluate(port, 'devtools://', 'JSON.stringify(window.__keys)'), before, in_devtools, 'PASS (kept)' if in_devtools == before else 'toggled'))
 if in_devtools != before: press(['cmd', 's'])
-click_xy(pid, wid, 400, 500, 'foreground'); time.sleep(1)     # the page
+click_xy(pid, wid, 324, 236, 'foreground'); time.sleep(1)     # the page's input field
 before = shown(); press(['cmd', 's']); in_page = shown()
-print('focus in the page: sidebar before=%s after Cmd+S=%s -> %s' % (before, in_page, 'PASS (toggled)' if in_page != before else 'not toggled'))
+print('DevTools has seen', cdp.evaluate(port, 'devtools://', 'JSON.stringify(window.__keys)'), 'in all; focus in the page: sidebar before=%s after Cmd+S=%s -> %s' % (before, in_page, 'PASS (toggled)' if in_page != before else 'not toggled'))
 shot(pid, wid, SHOTS + '/%s_after.png' % name)
 subprocess.run([TOOLS + '/quit.sh', port, str(pid)])
