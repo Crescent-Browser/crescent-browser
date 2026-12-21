@@ -1115,12 +1115,12 @@ int main(int argc, char** argv) {
                                                  crescent::DefaultsToBrowserFirst(*command), /*browser_first_can_run=*/true).value_or(false);
     };
     const ui::Accelerator sidebar(ui::VKEY_S, ui::EF_PLATFORM_ACCELERATOR);
-    const ui::Accelerator find(ui::VKEY_F, ui::EF_PLATFORM_ACCELERATOR);
+    const ui::Accelerator find_key(ui::VKEY_F, ui::EF_PLATFORM_ACCELERATOR);
     const ui::Accelerator pin_moved(ui::VKEY_P, ui::EF_PLATFORM_ACCELERATOR | ui::EF_SHIFT_DOWN);
     forget();
     CHECK(reserved(pin, IDC_WINDOW_PIN_TAB));                          // Cmd+D is Pin's, not Sheets'
     CHECK(reserved(sidebar, crescent::kToggleSidebarCommand));         // Cmd+S is the sidebar's, not Docs'
-    CHECK(!reserved(find, IDC_FIND));                                  // Find is use both: the page first
+    CHECK(!reserved(find_key, IDC_FIND));                                  // Find is use both: the page first
     // Pin saved by an older build with only its key rebound (it wrote the then-default, Website first, down with the key): the old default is not a choice, so Pin
     // stays browser first on its new key. The sidebar toggle likewise (its old default was Use both). A priority that is not the old default is a real choice.
     save(IDC_WINDOW_PIN_TAB, pin_moved, crescent::ShortcutPriority::kWebsite);

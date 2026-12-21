@@ -23,7 +23,9 @@ def windows_shot(label):
         p = SHOTS + '/%s_w%d.png' % (label, w['window_id'])
         shot(pid, w['window_id'], p)
         try:
-            img.paste(Image.open(p).convert('RGB'), (int(w['bounds']['x'] - ox), int(w['bounds']['y'] - oy)))
+            part = Image.open(p).convert('RGB')
+            part = part.resize((int(w['bounds']['width']), int(w['bounds']['height'])))  # the capture may be at another scale than points
+            img.paste(part, (int(w['bounds']['x'] - ox), int(w['bounds']['y'] - oy)))
         except Exception as e: print('paste', e)
         os.remove(p)
     img.save(SHOTS + '/%s.png' % label); os.remove(base)
