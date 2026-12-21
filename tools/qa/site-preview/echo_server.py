@@ -100,7 +100,7 @@ class H(http.server.BaseHTTPRequestHandler):
         self.wfile.write(body)
 
 srv = http.server.ThreadingHTTPServer(('127.0.0.1', PORT), H)
-ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(CERT, KEY)
+ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.minimum_version = ssl.TLSVersion.TLSv1_2; ctx.load_cert_chain(CERT, KEY)
 srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
 print('echo server on', PORT, flush=True)
 srv.serve_forever()
