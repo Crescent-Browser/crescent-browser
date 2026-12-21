@@ -20,6 +20,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <functional>
 #include <initializer_list>
 #include <map>
 #include <memory>
@@ -82,6 +83,7 @@
 #include "native/core/control/grants_file.h"
 #include "native/core/control/grants_item.h"
 #include "native/core/control/listing.h"
+#include "native/core/control/page_reader.h"
 #include "native/core/control/page_rules.h"
 #include "native/core/control/page_verbs.h"
 #include "native/core/control/run_dir.h"
@@ -214,6 +216,20 @@ struct HostState {
   // What the browser says of every close, when the test wants one that the tabs' facts would not give.
   std::optional<control::CloseOutcome> close_outcome;
   bool split_picker = false;  // a window shows the picker of a new split pane
+  // For the read verbs: what a page is asked through the protocol, answered by the test. Each is "<live tab> <method>".
+  std::vector<std::string> cdp_sent;
+  base::RepeatingCallback<control::CdpReply(const std::string& live, const std::string& method, const Json& params)> cdp_answer;
+  bool hold_cdp = false;  // the answers wait until the test lets them go
+  std::vector<base::OnceClosure> held_cdp;
+  // The page's documents, by tab: a read is bound to the one there is when it opens, and nothing is sent to another. A test that loads another document in a
+  // tab raises its number.
+  std::map<std::string, uint64_t> documents;
+  bool navigating = false;                             // a navigation to another document is under way in every tab
+  std::map<uint64_t, std::pair<std::string, uint64_t>> reads;  // the open reads: the tab, and the document each is bound to
+  uint64_t last_read = 0;
+  size_t opens = 0;                                    // how many times a read was opened
+  size_t moved_sends = 0;                              // sends that were not made, because the page had another document
+  std::vector<uint64_t> closed_reads;                  // in the order they were closed
 
   // The listed tab with this id in the window with this number, in any Profile's facts.
   control::TabFacts* Listed(const std::string& window, const std::string& id) {
@@ -240,6 +256,14 @@ struct HostState {
     return nullptr;
   }
 };
+
+// What a closed read waited for is not answered.
+void RunCdpReply(HostState* state, uint64_t read, std::function<void(control::CdpReply)> done, control::CdpReply reply) {
+  if (state->reads.contains(read)) done(std::move(reply));
+}
+void RunCdpTask(std::function<void()> task) {
+  task();
+}
 
 // Two Profiles: one that is open and in front, and one that is loaded only when the test says so.
 class FakeHost : public crescent::ControlHost {
@@ -371,7 +395,8 @@ class FakeHost : public crescent::ControlHost {
                                      tab.title,
                                      control::NormalizeSite(tab.url).value_or(std::string()),
                                      control::MayAttachToPage(tab.url, false, none),
-                                     true};
+                                     true,
+                                     "MAIN"};
       }
     }
     return std::nullopt;
@@ -401,6 +426,46 @@ class FakeHost : public crescent::ControlHost {
     result.page = PageTab(navigation.profile_dir, navigation.live);  // as it is when the load ends
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(done), std::move(result)));
   }
+  // control::CdpPort: a read is bound to a tab's document, and a message for another document is not sent. A tab that is no longer there is gone, and the rest is
+  // answered by the test, never during the call. What a closed read waits for is dropped.
+  uint64_t Open(const std::string& profile_dir, const std::string& live) override {
+    ++state_->opens;
+    if (!state_->Live(live) || state_->navigating) return 0;
+    state_->reads.emplace(++state_->last_read, std::make_pair(live, state_->documents[live]));
+    return state_->last_read;
+  }
+  void Send(uint64_t read, const std::string& method, control::Json params, std::function<void(control::CdpReply)> done) override {
+    control::CdpReply reply;
+    const auto bound = state_->reads.find(read);
+    if (bound == state_->reads.end() || !state_->Live(bound->second.first)) {
+      reply.gone = true;
+    } else if (bound->second.second != state_->documents[bound->second.first] || state_->navigating) {
+      reply.moved = true;
+      ++state_->moved_sends;
+    } else {
+      const std::string& live = bound->second.first;
+      state_->cdp_sent.push_back(live + " " + method);
+      if (!control::IsAllowedPageCdpMethod(method)) {
+        reply.error = "Not allowed.";
+      } else if (state_->cdp_answer) {
+        reply = state_->cdp_answer.Run(live, method, params);
+      }
+    }
+    base::OnceClosure answer = base::BindOnce(&RunCdpReply, state_.get(), read, std::move(done), std::move(reply));
+    if (state_->hold_cdp) {
+      state_->held_cdp.push_back(std::move(answer));
+      return;
+    }
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(answer));
+  }
+  void Close(uint64_t read) override {
+    state_->closed_reads.push_back(read);
+    state_->reads.erase(read);
+  }
+  void After(int64_t ms, std::function<void()> task) override {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&RunCdpTask, std::move(task)), base::Milliseconds(ms));
+  }
+  int64_t NowMs() override { return (base::TimeTicks::Now() - base::TimeTicks()).InMilliseconds(); }
   void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions) override {
     state_->held.clear();
     for (const control::HeldTab& tab : tabs) state_->held.push_back(tab.live);
@@ -1073,8 +1138,8 @@ void Refusals() {
   element.Set("selector", "@e1");
   const cli::CallResult moves = Call(world, "click", element);
   Check(Code(moves) == "unsupported" && world.host.shown == 0, "nobody is asked to allow what has no handler: " + Code(moves));
-  const cli::CallResult later = Call(world, "snapshot");
-  Check(Code(later) == "unsupported" && later.error->message.find("PR 4.8") != std::string::npos, "a verb that comes later: " + Code(later));
+  const cli::CallResult later = Call(world, "get.html");
+  Check(Code(later) == "unsupported" && later.error->message.find("not in this version") != std::string::npos, "a verb that is not in this version: " + Code(later));
   Check(Code(Call(world, "no.such")) == "unknown_verb", "an unknown verb");
   Json extra = Json::MakeObject();
   extra.Set("extra", true);
@@ -1474,7 +1539,7 @@ void TheLog() {
   Check(world.LogLines() == 0, "a hello alone, or none, writes nothing");
   Check(!Call(world, "status").error, "one");
   Check(world.LogLines() == 1, "one line, written before the reply");
-  Call(world, "snapshot");
+  Call(world, "get.html");
   Call(world, "no.such");
   Check(world.LogLines() == 3, "a line for each request, a refused one too");
   Raw caller(world.SocketFile());
@@ -3744,6 +3809,505 @@ void PageSessionVerbs() {
         "no private window and no other Profile was touched");
 }
 
+// ---- Reading a page ----
+
+control::CdpReply Answered(const std::string& result) {
+  control::CdpReply reply;
+  reply.ok = true;
+  reply.result = crescent::sync::ParseJson(result);
+  return reply;
+}
+
+// What the page of these tests says to the protocol: a heading, a link, a field with a name in it, and a password field.
+struct ReadPage {
+  bool has_text = false;
+  std::string state = "complete";
+  bool huge = false;       // more elements than a page may have to be read
+  bool many = false;       // a selector that finds more than the count may say
+};
+
+// Each name says where it comes from, as the page's own tree does: the names that are shown are of a known safe kind (the text itself, or an attribute that
+// is plain text), and a field's name is from its aria-label.
+constexpr char kReadTree[] = R"({"nodes":[
+  {"nodeId":"1","ignored":false,"role":{"type":"role","value":"RootWebArea"},"name":{"type":"computedString","value":"Example","sources":[{"type":"contents","value":{"type":"computedString","value":"Example"}}]},"childIds":["2","3","4","5"],"backendDOMNodeId":1,"frameId":"MAIN"},
+  {"nodeId":"2","ignored":false,"role":{"type":"role","value":"heading"},"name":{"type":"computedString","value":"Example Domain","sources":[{"type":"contents","value":{"type":"computedString","value":"Example Domain"}}]},"childIds":[],"backendDOMNodeId":10,"frameId":"MAIN"},
+  {"nodeId":"3","ignored":false,"role":{"type":"role","value":"link"},"name":{"type":"computedString","value":"More information","sources":[{"type":"contents","value":{"type":"computedString","value":"More information"}}]},"childIds":[],"backendDOMNodeId":11,"frameId":"MAIN"},
+  {"nodeId":"4","ignored":false,"role":{"type":"role","value":"textbox"},"name":{"type":"computedString","value":"Name","sources":[{"type":"attribute","attribute":"aria-label","value":{"type":"computedString","value":"Name"}}]},"value":{"type":"string","value":"alice"},"childIds":[],"backendDOMNodeId":12,"frameId":"MAIN"},
+  {"nodeId":"5","ignored":false,"role":{"type":"role","value":"textbox"},"name":{"type":"computedString","value":"Password","sources":[{"type":"labelfor","value":{"type":"computedString","value":"Password"},"nativeSource":"labelfor"}]},"value":{"type":"string","value":"hunter2-secret"},"childIds":[],"backendDOMNodeId":13,"frameId":"MAIN"}]})";
+
+control::CdpReply AnswerRead(const ReadPage& page, const std::string& method, const Json& params) {
+  if (method == "Page.createIsolatedWorld") return Answered(R"({"executionContextId":7})");
+  if (method == "Accessibility.getFullAXTree") return Answered(kReadTree);
+  if (method == "DOM.resolveNode") {
+    const Json* backend = params.Get("backendNodeId");
+    return Answered(R"({"object":{"type":"object","subtype":"node","objectId":"obj-)" + base::NumberToString(backend ? backend->as_int() : 0) + R"("}})");
+  }
+  if (method != "Runtime.callFunctionOn") return Answered("{}");
+  const Json* declaration = params.Get("functionDeclaration");
+  std::string name;
+  if (declaration && declaration->is_string()) {
+    for (const control::ReadFunction& function : control::ReadFunctions()) {
+      if (declaration->as_string() == function.source) name = std::string(function.name);
+    }
+  }
+  const auto value = [](const std::string& type, const std::string& json) {
+    return Answered(R"({"result":{"type":")" + type + R"(","value":)" + json + "}}");
+  };
+  if (name == "find_one") {
+    const Json* arguments = params.Get("arguments");
+    const Json* first = arguments && !arguments->items().empty() ? arguments->items().front().Get("value") : nullptr;
+    if (first && first->is_string() && first->as_string() == "#gone") return Answered(R"({"result":{"type":"object","subtype":"null","value":null}})");
+    if (first && first->is_string() && first->as_string() == "#password") return Answered(R"({"result":{"type":"object","subtype":"node","objectId":"obj-password"}})");
+    return Answered(R"({"result":{"type":"object","subtype":"node","objectId":"obj-found"}})");
+  }
+  if (name == "count_nodes") return value("object", page.huge ? R"({"n":20001,"over":true})" : R"({"n":5,"over":false})");
+  if (name == "count") return value("object", page.many ? R"({"n":10000,"more":true})" : R"({"n":3,"more":false})");
+  if (name == "text") return value("object", R"({"text":"Example Domain","cut":false})");
+  // The function that reads a value checks the field and reads it in one call: a secret field answers that it is one, and no value.
+  if (name == "value") {
+    const Json* object = params.Get("objectId");
+    if (object && object->is_string() && object->as_string() == "obj-password") return value("object", R"({"secret":true})");
+    return value("object", R"({"value":"alice"})");
+  }
+  // An attribute that can hold what a person typed is refused by the function itself.
+  if (name == "attr") {
+    const Json* arguments = params.Get("arguments");
+    const Json* asked = arguments && !arguments->items().empty() ? arguments->items().front().Get("value") : nullptr;
+    if (asked && asked->is_string() && asked->as_string() == "value") return value("object", R"({"refused":true})");
+    return value("object", R"({"value":"/more"})");
+  }
+  if (name == "box") return value("object", R"({"x":1,"y":2,"width":30,"height":40})");
+  if (name == "visible" || name == "checked") return value("object", R"({"v":true})");
+  if (name == "enabled") return value("object", R"({"v":false})");
+  if (name == "ready_state") return value("string", "\"" + page.state + "\"");
+  if (name == "body_has_text") return value("boolean", page.has_text ? "true" : "false");
+  control::CdpReply failed;
+  failed.error = "No such function.";
+  return failed;
+}
+
+Json DataOfLine(const std::string& line) {
+  const control::Parsed<control::ServerLine> parsed = control::ParseServerLine(line);
+  return parsed && !parsed.value->is_event ? parsed.value->reply.data : Json();
+}
+
+// The number of the first reference of a snapshot that names this role, as "e3".
+std::string RefOfRole(const Json& snapshot, const std::string& role) {
+  const Json* refs = Member(snapshot, "refs");
+  if (!refs || !refs->is_object()) return std::string();
+  for (const Json::Member& ref : refs->members()) {
+    if (Text(ref.second, "role") == role) return ref.first;
+  }
+  return std::string();
+}
+
+void PageReadVerbs() {
+  World world;
+  world.host.real_tabs = true;
+  world.host.other_open = true;
+  world.host.browsing = {{"Default", PageBrowsing()}, {"Profile 1", PageBrowsing()}};
+  world.host.windows = {{"Default", true, false, "7"}, {"Default", true, false, "9"}};
+  ReadPage page;
+  world.host.cdp_answer = base::BindLambdaForTesting(
+      [&page](const std::string& live, const std::string& method, const Json& params) { return AnswerRead(page, method, params); });
+  Check(world.Listen(), "listening");
+  auto caller = std::make_unique<Raw>(world.SocketFile());
+  Check(!caller->Greet(world.Token()).empty(), "hello");
+  const auto reply = [&caller](const control::Request& request) { return ReplyBytes(*caller, request); };
+  const auto ask = [&world](control::Request request) {
+    std::shared_ptr<Asking> asking = AskFor(world, std::move(request));
+    Check(Until([&] { return world.host.prompt.has_value(); }), "the person is asked");
+    return asking;
+  };
+  const auto rest = [&world] { world.clock.Advance(base::Milliseconds(control::kRefusalRestMs)); };
+  const auto sent_to = [&world](const std::string& live) {
+    return std::ranges::count_if(world.host.cdp_sent, [&live](const std::string& what) { return what.starts_with(live + " "); });
+  };
+  const auto get = [&](const std::string& verb, const std::string& selector, const std::string& key) {
+    return reply(PageRequest(verb, Args("selector", Json(selector)), key));
+  };
+
+  std::string line = reply(PageRequest("open", Args("url", Json("https://a.example/one"))));
+  Check(Has(line, "\"tab\":\"t1\"") && Has(line, "\"sessionKey\":\"secret-1\""), "a session with a tab: " + line);
+  const std::string key = "secret-1";
+  const std::string live = "live-page-1";
+
+  // Reading a page needs its site, and Read only is enough. Nothing is asked of the page before the answer.
+  std::shared_ptr<Asking> asking = ask(PageRequest("get.text", Args("selector", Json("h1")), key));
+  if (!world.host.prompt) return;
+  Check(Has(world.host.prompt->text.title, "https://a.example") && world.host.cdp_sent.empty(), "the site is asked for, and the page is not asked anything yet: " + world.host.prompt->text.title);
+  world.host.Press(control::PromptChoice::kNotNow);
+  Check(asking->Outcome() == "site_not_allowed" && world.host.cdp_sent.empty(), "Not now: nothing is read: " + asking->Outcome());
+  rest();
+  asking = ask(PageRequest("get.text", Args("selector", Json("h1")), key));
+  world.host.Press(control::PromptChoice::kOnce, control::SiteAccess::kRead);
+  Check(asking->Outcome().empty() && asking->result && Text(asking->result->data, "text") == "Example Domain", "Read only reads: " + asking->Outcome());
+  const int shown = world.host.shown;
+
+  // Every verb, through the page.
+  // get html is not in this version: it says so, and nothing is asked of anyone or of the page.
+  {
+    const size_t before = world.host.cdp_sent.size();
+    line = get("get.html", "h1", key);
+    Check(Has(line, "\"code\":\"unsupported\"") && Has(line, "not in this version") && !Has(line, "Example Domain") && world.host.cdp_sent.size() == before && world.host.shown == shown,
+          "get html: " + line);
+  }
+  line = get("get.value", "#name", key);
+  Check(Has(line, "\"value\":\"alice\""), "get value: " + line);
+  line = get("get.value", "#password", key);
+  Check(Has(line, "\"code\":\"secret_field\"") && !Has(line, "alice"), "get value of a secret field: " + line);
+  Json refused_attribute = Args("selector", Json("a"));
+  refused_attribute.Set("name", "value");
+  line = reply(PageRequest("get.attr", refused_attribute, key));
+  Check(Has(line, "\"code\":\"unsupported\"") && !Has(line, "/more"), "get attr of value: " + line);
+  Json attribute = Args("selector", Json("a"));
+  attribute.Set("name", "href");
+  line = reply(PageRequest("get.attr", attribute, key));
+  Check(Has(line, "\"value\":\"/more\""), "get attr: " + line);
+  line = reply(PageRequest("get.title", Json::MakeObject(), key));
+  Check(Has(line, "\"title\":\"Title of page-1\""), "get title: " + line);
+  line = reply(PageRequest("get.url", Json::MakeObject(), key));
+  Check(Has(line, "\"url\":\"https://a.example/one\""), "get url: " + line);
+  line = get("get.count", "li", key);
+  Check(Has(line, "\"count\":3"), "get count: " + line);
+  line = get("get.box", "h1", key);
+  Check(Has(line, "\"width\":30") && Has(line, "\"height\":40"), "get box: " + line);
+  line = get("is.visible", "h1", key);
+  Check(Has(line, "\"visible\":true"), "is visible: " + line);
+  line = get("is.enabled", "h1", key);
+  Check(Has(line, "\"enabled\":false"), "is enabled: " + line);
+  line = get("is.checked", "h1", key);
+  Check(Has(line, "\"checked\":true"), "is checked: " + line);
+  line = get("get.text", "#gone", key);
+  Check(Has(line, "\"code\":\"not_found\""), "an element that is not there: " + line);
+  Check(world.host.shown == shown, "none of them asked again");
+
+  // Only what the allow-list names is ever sent, and Runtime.enable never.
+  for (const std::string& what : world.host.cdp_sent) {
+    const std::string method = what.substr(what.find(' ') + 1);
+    Check(control::IsAllowedPageCdpMethod(method) && method != "Runtime.enable", "sent only what is allowed: " + what);
+  }
+
+  // A selector is parsed against a short grammar, and what is not in it is refused before anyone or the page is asked.
+  {
+    const size_t before = world.host.cdp_sent.size();
+    for (const char* refused : {"[value=x]", "input[VALUE^=a]", "[data-x]", "a[href=/x]", "input:placeholder-shown", "input:valid", ":autofill", "input:-webkit-autofill", "div:has(input)",
+                                "a:not(b)", ":is(a,b)", ":where(a)", "li:nth-child(2 of a)", "a\\62", "a/**/b", "svg|a", "a::before", "a:hover"}) {
+      line = get("get.text", refused, key);
+      Check(Has(line, "\"code\":\"bad_selector\""), std::string("a selector outside the grammar: ") + refused + ": " + line);
+    }
+    line = get("get.text", "a" + std::string(600, 'b'), key);
+    Check(Has(line, "\"code\":\"bad_selector\""), "one that is too long: " + line);
+    line = get("get.count", "input:user-valid", key);
+    Check(Has(line, "\"code\":\"bad_selector\""), "a count of one: " + line);
+    line = get("is.visible", "input:in-range", key);
+    Check(Has(line, "\"code\":\"bad_selector\""), "is: " + line);
+    line = reply(PageRequest("wait", Args("selector", Json("input:out-of-range")), key));
+    Check(Has(line, "\"code\":\"bad_selector\""), "wait: " + line);
+    Check(world.host.cdp_sent.size() == before && world.host.shown == shown, "and nothing was sent to the page, or asked");
+    for (const char* allowed : {"input:checked", "a[href^=\"http\" i]", "ul > li:nth-child(2n+1)", "h1 + p, #a .b ~ *", "li:last-of-type"}) {
+      line = get("get.count", allowed, key);
+      Check(!Has(line, "bad_selector"), std::string("a selector in the grammar: ") + allowed + ": " + line);
+    }
+  }
+  // An attribute that is not on the list is refused, whatever the element.
+  {
+    const size_t before = world.host.cdp_sent.size();
+    for (const char* name : {"value", "data-token", "aria-valuenow", "aria-describedby", "onclick", "style"}) {
+      Json asked = Args("selector", Json("a"));
+      asked.Set("name", name);
+      line = reply(PageRequest("get.attr", asked, key));
+      Check(Has(line, "\"code\":\"unsupported\""), std::string("an attribute off the list: ") + name + ": " + line);
+    }
+    Check(world.host.cdp_sent.size() == before, "and the page was not asked");
+  }
+  // get html, with or without a selector: not in this version.
+  {
+    const size_t before = world.host.cdp_sent.size();
+    line = reply(PageRequest("get.html", Json::MakeObject(), key));
+    Check(Has(line, "\"code\":\"unsupported\"") && world.host.cdp_sent.size() == before, "a bare get html: " + line);
+  }
+  // A page with more elements than may be read is not read: the tree is not asked for.
+  {
+    page.huge = true;
+    const size_t before = world.host.cdp_sent.size();
+    line = reply(PageRequest("snapshot", Json::MakeObject(), key));
+    Check(Has(line, "\"code\":\"too_large\"") && !Has(line, "Example Domain"), "a page that is too large: " + line);
+    Check(std::ranges::none_of(world.host.cdp_sent.begin() + static_cast<std::ptrdiff_t>(before), world.host.cdp_sent.end(),
+                               [](const std::string& what) { return Has(what, "Accessibility.getFullAXTree"); }),
+          "and the tree was not asked for");
+    page.huge = false;
+  }
+  // A count is cut where it would be slow, and says so.
+  {
+    page.many = true;
+    line = get("get.count", "li", key);
+    Check(Has(line, "\"count\":\"10000+\""), "a count that is cut: " + line);
+    page.many = false;
+  }
+
+  // A snapshot: no field's value is in it, only that it was filled.
+  line = reply(PageRequest("snapshot", Json::MakeObject(), key));
+  Json snapshot = DataOfLine(line);
+  const std::string tree = Text(snapshot, "snapshot");
+  Check(Has(tree, "Example Domain") && Has(tree, "More information") && Has(tree, "[filled]") && !Has(line, "alice") && !Has(line, "hunter2"), "a snapshot, with no value in it: " + line);
+  Check(Truth(snapshot, "refsValid") && !RefOfRole(snapshot, "link").empty(), "with references: " + line);
+  const std::string link = RefOfRole(snapshot, "link");
+  line = get("get.text", "@" + link, key);
+  Check(Has(line, "\"text\":\"Example Domain\""), "a reference reads: " + line);
+
+  // The snapshot is of this tab: another tab of the session, and another session, have no such reference.
+  line = reply(PageRequest("tab.new", Args("url", Json("https://a.example/two")), key));
+  Check(Has(line, "\"tab\":\"t2\""), "another tab: " + line);
+  size_t asked_of_the_page = world.host.cdp_sent.size();
+  line = get("get.text", "@" + link, key);
+  Check(Has(line, "\"code\":\"unknown_ref\"") && world.host.cdp_sent.size() == asked_of_the_page, "the other tab does not know it: " + line);
+  // The first snapshot of the other tab is numbered on from the first tab's: no number is given to two tabs.
+  line = reply(PageRequest("snapshot", Json::MakeObject(), key));
+  const std::string second_link = RefOfRole(DataOfLine(line), "link");
+  Check(!second_link.empty() && second_link != link, "the other tab's first snapshot has other numbers: " + line);
+  line = reply(PageRequest("tab.select", Args("tab", Json("t1")), key));
+  line = get("get.text", "@" + link, key);
+  Check(Has(line, "\"text\":"), "and the first one still does: " + line);
+  line = reply(PageRequest("open", Args("url", Json("https://a.example/other")), std::string(), "another"));
+  const std::string other_key = Text(DataOfLine(line), "sessionKey");
+  Check(!other_key.empty(), "another session: " + line);
+  asked_of_the_page = world.host.cdp_sent.size();
+  line = reply(PageRequest("get.text", Args("selector", Json("@" + link)), other_key, "another"));
+  Check(Has(line, "\"code\":\"unknown_ref\"") && !world.host.prompt && world.host.cdp_sent.size() == asked_of_the_page,
+        "another session's reference is none, before anyone is asked: " + line);
+  reply(PageRequest("close", Args("tabs", Json(true)), other_key, "another"));
+
+  // A reference does not outlive its page, and a number is not used for another element.
+  world.service->NewDocument(live);
+  asked_of_the_page = world.host.cdp_sent.size();
+  line = get("get.text", "@" + link, key);
+  Check(Has(line, "\"code\":\"unknown_ref\"") && world.host.cdp_sent.size() == asked_of_the_page, "a new document ends it: " + line);
+  line = reply(PageRequest("snapshot", Json::MakeObject(), key));
+  snapshot = DataOfLine(line);
+  Check(RefOfRole(snapshot, "link") != link && !RefOfRole(snapshot, "link").empty(), "the next snapshot numbers on: " + line);
+  line = get("get.text", "@" + link, key);
+  Check(Has(line, "\"code\":\"unknown_ref\""), "the old number stays unknown: " + line);
+  // Going to another page does the same, whatever the browser says.
+  const std::string newer = RefOfRole(snapshot, "link");
+  reply(PageRequest("open", Args("url", Json("https://a.example/three")), key));
+  line = get("get.text", "@" + newer, key);
+  Check(Has(line, "\"code\":\"unknown_ref\""), "moving the tab ends it: " + line);
+
+  // A wait that does not end in time is a timeout, and one that does says what it waited for.
+  Json waiting = Args("text", Json("Never shown"));
+  waiting.Set("timeout", 300);
+  line = reply(PageRequest("wait", waiting, key));
+  Check(Has(line, "\"code\":\"timeout\""), "wait for text that never comes: " + line);
+  page.has_text = true;
+  line = reply(PageRequest("wait", waiting, key));
+  Check(Has(line, "\"waited\":\"text\""), "wait for text that is there: " + line);
+  Json loading = Args("load", Json("load"));
+  loading.Set("timeout", 300);
+  line = reply(PageRequest("wait", loading, key));
+  Check(Has(line, "\"waited\":\"load\""), "wait for the load: " + line);
+  // A wait for the network to be idle is not in this version: it says so, and nothing is sent.
+  {
+    const size_t before = world.host.cdp_sent.size();
+    line = reply(PageRequest("wait", Args("load", Json("networkidle")), key));
+    Check(Has(line, "\"code\":\"unsupported\"") && world.host.cdp_sent.size() == before, "wait for idle is not in this version: " + line);
+  }
+
+  // The log names the verbs and no page text, selector or address.
+  const std::string log = Read(world.LogFile());
+  Check(Has(log, "\"verb\":\"snapshot\"") && Has(log, "\"verb\":\"get.text\"") && Has(log, "\"verb\":\"wait\""), "the log names the read verbs: " + log);
+  Check(Has(log, "\"site\":\"https://a.example\""), "the log names the site: " + log);
+  for (const char* secret : {"Example Domain", "More information", "alice", "hunter2", "#gone", "Never shown", "/more", key.c_str()}) {
+    Check(!Has(log, secret), std::string("and not ") + secret);
+  }
+
+  // A tab in a private window is never touched.
+  Check(sent_to("live-" + std::string(kPrivateTab)) == 0, "nothing is asked of a private window's page");
+  line = reply(PageRequest("tab.adopt", Args("tab", Json(std::string(kPrivateTab))), key));
+  Check(Has(line, "\"code\":\"not_found\"") && sent_to("live-" + std::string(kPrivateTab)) == 0, "and it cannot be handed over to read: " + line);
+
+  // The connection closes while the page is being read: the read ends, and what the page says later does nothing.
+  {
+    world.host.hold_cdp = true;
+    auto other = std::make_unique<Raw>(world.SocketFile());
+    Check(!other->Greet(world.Token()).empty(), "a second connection");
+    std::string sent;
+    control::Serialize(PageRequest("get.text", Args("selector", Json("h1")), key), &sent);
+    Check(other->Write(sent + "\n"), "sent");
+    Check(Until([&] { return !world.host.held_cdp.empty(); }), "the page is being read");
+    other.reset();
+    Settle();
+    const size_t sent_when_closed = world.host.cdp_sent.size();
+    world.host.hold_cdp = false;
+    std::vector<base::OnceClosure> late = std::move(world.host.held_cdp);
+    world.host.held_cdp.clear();
+    for (base::OnceClosure& answer : late) std::move(answer).Run();
+    Settle();
+    Check(world.host.cdp_sent.size() == sent_when_closed && world.host.reads.empty(), "a read whose connection closed asks the page nothing more, and is closed");
+    Check(Has(reply(PageRequest("get.title", Json::MakeObject(), key)), "\"title\""), "the first connection goes on");
+  }
+
+  // A wait that polls, whose caller leaves: nothing more is asked of the page, though no answer was held back and the person is not asked about anything.
+  {
+    page.has_text = false;
+    auto other = std::make_unique<Raw>(world.SocketFile());
+    Check(!other->Greet(world.Token()).empty(), "a connection that waits");
+    Json patient = Args("text", Json("Never shown"));
+    patient.Set("timeout", 20000);
+    std::string sent;
+    control::Serialize(PageRequest("wait", patient, key), &sent);
+    Check(other->Write(sent + "\n"), "sent");
+    const size_t at_start = world.host.cdp_sent.size();
+    Check(Until([&] { return world.host.cdp_sent.size() > at_start + 3; }), "the page is polled");
+    other.reset();
+    Settle(base::Milliseconds(600));
+    const size_t at_close = world.host.cdp_sent.size();
+    Settle(base::Milliseconds(1200));
+    Check(world.host.cdp_sent.size() == at_close && world.host.reads.empty(), "a wait whose caller left stops asking the page, and is closed");
+  }
+
+  // The tab goes to another site while a wait is under way: it ends there, and the log says the site that was allowed.
+  {
+    const auto waits_logged = [&world] {
+      const std::string text = Read(world.LogFile());
+      size_t count = 0;
+      for (size_t at = text.find("\"verb\":\"wait\""); at != std::string::npos; at = text.find("\"verb\":\"wait\"", at + 1)) ++count;
+      return count;
+    };
+    const size_t logged = waits_logged();
+    control::TabFacts* const tab = world.host.Live(live);
+    Check(tab != nullptr, "the tab is listed");
+    if (tab) {
+      const std::string was = tab->url;
+      world.host.hold_cdp = true;
+      Json patient = Args("text", Json("Never shown"));
+      patient.Set("timeout", 20000);
+      const std::shared_ptr<Asking> watching = AskFor(world, PageRequest("wait", patient, key));
+      Check(Until([&] { return !world.host.held_cdp.empty(); }), "the wait is asking the page");
+      tab->url = "https://b.example/elsewhere";
+      world.host.hold_cdp = false;
+      std::vector<base::OnceClosure> late = std::move(world.host.held_cdp);
+      world.host.held_cdp.clear();
+      for (base::OnceClosure& answer : late) std::move(answer).Run();
+      Check(watching->Outcome() == "site_not_allowed", "the wait ends at the other site: " + watching->Outcome());
+      const size_t sent_at_end = world.host.cdp_sent.size();
+      Settle(base::Milliseconds(600));
+      Check(world.host.cdp_sent.size() == sent_at_end && world.host.reads.empty(), "and the page of the other site is not asked");
+      Check(Until([&] { return waits_logged() > logged; }), "the call is logged");
+      const std::string after = Read(world.LogFile());
+      Check(Has(after, "\"site\":\"https://a.example\"") && !Has(after, "b.example"), "with the site that was allowed, not where the tab went: " + after);
+      tab->url = was;
+    }
+  }
+
+  // The page has another document while it is read: what was read is not given, and the page is not asked more.
+  {
+    world.host.hold_cdp = true;
+    const std::shared_ptr<Asking> replaced = AskFor(world, PageRequest("get.text", Args("selector", Json("h1")), key));
+    Check(Until([&] { return !world.host.held_cdp.empty(); }), "the page is being read, and is replaced");
+    world.service->NewDocument(live);
+    const size_t sent_at_replace = world.host.cdp_sent.size();
+    world.host.hold_cdp = false;
+    std::vector<base::OnceClosure> late = std::move(world.host.held_cdp);
+    world.host.held_cdp.clear();
+    for (base::OnceClosure& answer : late) std::move(answer).Run();
+    Check(replaced->Outcome() == "navigation_failed", "a read of a page that was replaced is not given: " + replaced->Outcome());
+    Settle();
+    const auto asked_since = [&world](size_t from) {
+      return std::ranges::count_if(world.host.cdp_sent.begin() + static_cast<std::ptrdiff_t>(from), world.host.cdp_sent.end(),
+                                   [](const std::string& what) { return !what.ends_with("Runtime.releaseObjectGroup"); });
+    };
+    Check(asked_since(sent_at_replace) == 0, "and the new page is not asked for it");
+  }
+
+  // A wait is for the document it began on: the same site, loaded again, ends it at once.
+  {
+    page.has_text = false;
+    world.host.hold_cdp = true;
+    Json slow_wait = Args("text", Json("Never shown"));
+    slow_wait.Set("timeout", 20000);
+    const std::shared_ptr<Asking> reloading = AskFor(world, PageRequest("wait", slow_wait, key));
+    Check(Until([&] { return !world.host.held_cdp.empty(); }), "the wait is asking the page");
+    world.service->NewDocument(live);
+    ++world.host.documents[live];
+    world.host.hold_cdp = false;
+    std::vector<base::OnceClosure> late = std::move(world.host.held_cdp);
+    world.host.held_cdp.clear();
+    for (base::OnceClosure& answer : late) std::move(answer).Run();
+    Check(reloading->Outcome() == "navigation_failed", "a reload of the same site ends the wait: " + reloading->Outcome());
+    const size_t sent_at_end = world.host.cdp_sent.size();
+    Settle(base::Milliseconds(600));
+    Check(world.host.cdp_sent.size() == sent_at_end && world.host.reads.empty(), "and the new document is not asked, and the read is closed");
+  }
+
+  // The client sends for a read only while the tab has the document the read began on: the page changes between two steps, and the browser is not told yet.
+  {
+    world.host.hold_cdp = true;
+    const std::shared_ptr<Asking> between = AskFor(world, PageRequest("get.text", Args("selector", Json("h1")), key));
+    Check(Until([&] { return !world.host.held_cdp.empty(); }), "the page is being read");
+    ++world.host.documents[live];
+    const size_t sent_at_change = world.host.cdp_sent.size();
+    const size_t moved_before = world.host.moved_sends;
+    world.host.hold_cdp = false;
+    std::vector<base::OnceClosure> late = std::move(world.host.held_cdp);
+    world.host.held_cdp.clear();
+    for (base::OnceClosure& answer : late) std::move(answer).Run();
+    Check(between->Outcome() == "navigation_failed", "the next step finds another document: " + between->Outcome());
+    Check(world.host.cdp_sent.size() == sent_at_change && world.host.moved_sends > moved_before, "and was not sent");
+    Check(std::ranges::find(world.host.closed_reads, world.host.last_read) != world.host.closed_reads.end() && world.host.reads.empty(), "the read was closed");
+  }
+
+  // A navigation to another document under way: nothing is read, nothing is sent.
+  {
+    world.host.navigating = true;
+    const size_t before = world.host.cdp_sent.size();
+    line = get("get.text", "h1", key);
+    Check(Has(line, "\"code\":\"navigation_failed\"") && world.host.cdp_sent.size() == before, "a page that is going elsewhere is not read: " + line);
+    world.host.navigating = false;
+  }
+
+  // The tab goes to another address of the same site while a read is under way: it goes on. (To another site, it ends: above.)
+  {
+    control::TabFacts* const tab = world.host.Live(live);
+    Check(tab != nullptr, "the tab is listed");
+    if (tab) {
+      const std::string was = tab->url;
+      world.host.hold_cdp = true;
+      const std::shared_ptr<Asking> going = AskFor(world, PageRequest("get.text", Args("selector", Json("h1")), key));
+      Check(Until([&] { return !world.host.held_cdp.empty(); }), "the page is being read");
+      tab->url = "https://a.example/another/path";
+      world.host.hold_cdp = false;
+      std::vector<base::OnceClosure> late = std::move(world.host.held_cdp);
+      world.host.held_cdp.clear();
+      for (base::OnceClosure& answer : late) std::move(answer).Run();
+      Check(going->Outcome().empty(), "the same site, the same document: the read goes on: " + going->Outcome());
+      tab->url = was;
+    }
+  }
+
+  // Stop on the tab while it is read: the call ends, and what the page says later does nothing.
+  {
+    world.host.hold_cdp = true;
+    const std::shared_ptr<Asking> reading = AskFor(world, PageRequest("snapshot", Json::MakeObject(), key));
+    Check(Until([&] { return !world.host.held_cdp.empty(); }), "the page is being read");
+    world.service->StopTab(live, "https://a.example");
+    Check(reading->Outcome() == "tab_gone", "Stop ends the read: " + reading->Outcome());
+    const size_t sent_when_stopped = world.host.cdp_sent.size();
+    world.host.hold_cdp = false;
+    std::vector<base::OnceClosure> late = std::move(world.host.held_cdp);
+    world.host.held_cdp.clear();
+    for (base::OnceClosure& answer : late) std::move(answer).Run();
+    Settle();
+    Check(world.host.cdp_sent.size() == sent_when_stopped && world.host.reads.empty(), "a read that was stopped asks the page nothing more, and is closed");
+  }
+  // And Stop takes what was allowed with it.
+  rest();
+  line = reply(PageRequest("open", Args("url", Json("https://a.example/four")), key));
+  asking = ask(PageRequest("get.title", Json::MakeObject(), key));
+  world.host.Press(control::PromptChoice::kNotNow);
+  Check(asking->Outcome() == "site_not_allowed", "the site is asked for again after Stop: " + asking->Outcome());
+}
+
 // A call that waits for the stored grants is of the session and the tab it was sent for: it makes no session anew, and goes to no other tab.
 void CallsThatWaitForGrants() {
   World world;
@@ -3914,6 +4478,7 @@ int main(int argc, char** argv) {
   Actions();
   Organising();
   PageSessionVerbs();
+  PageReadVerbs();
   CallsThatWaitForGrants();
   AnAllowThatEndsBeforeTheCallRuns();
   ACallWhoseTabMovedBeforeItRan();

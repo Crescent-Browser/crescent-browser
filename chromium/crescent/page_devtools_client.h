@@ -1,25 +1,34 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The DevTools client a page session holds on each of its tabs (docs/plans/v0.2/cli-and-agents.md, section 4.6), in the browser's own process: no port, no
-// pipe, no other client. What it may send and where it may attach are native/core/control/page_rules.h's: this only asks. Compiled into
-// chrome/browser/ui/views/frame (patch 0014), macOS and Linux. UI thread.
+// pipe, no other client. What it may send and where it may attach are native/core/control/page_rules.h's: this only asks. It matches each reply to the
+// message it answers, always from a task of its own, never during a call; and it says when the tab has another document, so that the refs of the last
+// snapshot end. A read is opened on the tab's committed main-frame document, and a message is sent for it only while that is still the document and no
+// navigation to another is under way. Compiled into chrome/browser/ui/views/frame (patch 0014), macOS and Linux. UI thread.
 #ifndef CRESCENT_PAGE_DEVTOOLS_CLIENT_H_
 #define CRESCENT_PAGE_DEVTOOLS_CLIENT_H_
 
 #include <stdint.h>
 
+#include <map>
+#include <set>
+#include <string>
 #include <string_view>
+#include <utility>
 
 #include "base/containers/span.h"
+#include "base/functional/callback.h"
 #include "base/memory/scoped_refptr.h"
-#include "base/values.h"
+#include "base/memory/weak_ptr.h"
 #include "content/public/browser/devtools_agent_host_client.h"
 #include "content/public/browser/web_contents_observer.h"
+#include "native/core/control/page_reader.h"
 
 class GURL;
 
 namespace content {
 class DevToolsAgentHost;
 class NavigationHandle;
+class Page;
 class WebContents;
 }  // namespace content
 
@@ -31,14 +40,24 @@ bool MayScriptPage(const GURL& url, bool webui);
 
 class PageDevToolsClient : public content::DevToolsAgentHostClient, public content::WebContentsObserver {
  public:
-  // Attaches at once when the page may be attached to, else after a navigation that arrives at one that may.
-  explicit PageDevToolsClient(content::WebContents* page);
+  using Reply = base::OnceCallback<void(control::CdpReply)>;
+
+  // Attaches at once when the page may be attached to, else after a navigation that arrives at one that may. `new_document` runs whenever the tab's main
+  // frame has another document (a navigation that committed, a page restored from the cache).
+  PageDevToolsClient(content::WebContents* page, base::RepeatingClosure new_document);
   PageDevToolsClient(const PageDevToolsClient&) = delete;
   PageDevToolsClient& operator=(const PageDevToolsClient&) = delete;
   ~PageDevToolsClient() override;
 
-  // Sends one protocol method. False, with nothing sent, for a method that is not on the list (page_rules.h) or with nothing attached.
-  bool Send(std::string_view method, base::DictValue params);
+  // Binds a read to the main frame's committed document, as it is now. 0 when nothing is attached, or a navigation to another document is under way in the
+  // primary main frame.
+  uint64_t Open();
+  // Sends one protocol method, with these parameters, for a read. `done` runs once, from a task of its own, with what the page answered; or, with nothing sent,
+  // when the method is not on the list (page_rules.h), when the tab has another document than the read's or is going to one (`moved`), or when nothing is
+  // attached or the read is not open (then the tab is gone).
+  void Send(uint64_t read, std::string_view method, const control::Json& params, Reply done);
+  // The read is over: what it still waits for is dropped at once, and nothing answers it later.
+  void Close(uint64_t read);
 
   // content::DevToolsAgentHostClient:
   void DispatchProtocolMessage(content::DevToolsAgentHost* host, base::span<const uint8_t> message) override;
@@ -50,13 +69,27 @@ class PageDevToolsClient : public content::DevToolsAgentHostClient, public conte
   bool AllowUnsafeOperations() override;
 
   // content::WebContentsObserver:
+  void DidStartNavigation(content::NavigationHandle* navigation) override;
   void DidFinishNavigation(content::NavigationHandle* navigation) override;
+  void PrimaryPageChanged(content::Page& page) override;
 
  private:
   void Attach();
+  // Everything that waits for an answer gets "the tab is gone".
+  void AnswerAllGone();
+  // Posts the answer of a message to the read that sent it, unless the read was closed by then, or is gone with the client.
+  static void Deliver(base::WeakPtr<PageDevToolsClient> client, uint64_t read, Reply done, control::CdpReply reply);
+  void Post(uint64_t read, Reply done, control::CdpReply reply);
 
   scoped_refptr<content::DevToolsAgentHost> host_;  // null while not attached
   int last_id_ = 0;
+  std::map<int, std::pair<uint64_t, Reply>> waiting_;  // by message: the read that sent it, and where its answer goes
+  uint64_t document_ = 1;                // the committed main-frame document: another one each time the primary page changes
+  std::set<int64_t> navigations_;        // the navigations to another document that began in the primary main frame and have not ended
+  uint64_t last_read_ = 0;
+  std::map<uint64_t, uint64_t> reads_;   // the open reads, and the document each is bound to
+  base::RepeatingClosure new_document_;
+  base::WeakPtrFactory<PageDevToolsClient> weak_{this};
 };
 
 }  // namespace crescent

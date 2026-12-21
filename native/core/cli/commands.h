@@ -63,6 +63,21 @@ int RunTabNew(const Invocation& invocation, Context& context);
 int RunTabClose(const Invocation& invocation, Context& context);
 int RunTabAdopt(const Invocation& invocation, Context& context);
 
+// The verbs that read a page: `crescent snapshot`, `get …`, `is …` and `wait` (verbs_browser.cc).
+int RunSnapshot(const Invocation& invocation, Context& context);
+int RunGetText(const Invocation& invocation, Context& context);
+int RunGetHtml(const Invocation& invocation, Context& context);
+int RunGetValue(const Invocation& invocation, Context& context);
+int RunGetAttr(const Invocation& invocation, Context& context);
+int RunGetTitle(const Invocation& invocation, Context& context);
+int RunGetUrl(const Invocation& invocation, Context& context);
+int RunGetCount(const Invocation& invocation, Context& context);
+int RunGetBox(const Invocation& invocation, Context& context);
+int RunIsVisible(const Invocation& invocation, Context& context);
+int RunIsEnabled(const Invocation& invocation, Context& context);
+int RunIsChecked(const Invocation& invocation, Context& context);
+int RunWait(const Invocation& invocation, Context& context);
+
 // A link that looks like one of Crescent's but is not this app's: a retired skill, an older or moved app. Only ever reported.
 struct OldLink {
   std::string name;

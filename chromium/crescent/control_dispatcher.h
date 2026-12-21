@@ -5,7 +5,8 @@
 //
 // The verbs so far: status, config reload, commands list, commands run, the four lists (tabs, spaces, pins and folders: native/core/control/listing.h), log,
 // and the actions on tabs, Spaces, pins and folders (tabs open, close, archive, mute and move, spaces new and switch, pins add and move, pin, folders new and
-// move: native/core/control/actions.h), and the page sessions (open, back, forward, reload, close and tab: native/core/control/page_verbs.h). Another verb of
+// move: native/core/control/actions.h), the page sessions (open, back, forward, reload, close and tab: native/core/control/page_verbs.h) and the reads of a page
+// (snapshot, get, is and wait: native/core/control/page_read.h and page_reader.h). Another verb of
 // the table is refused with `unsupported`, and nobody is asked to allow it.
 //
 // The page sessions live here, for as long as the channel is open. A page verb is planned (what it needs, from what its tab shows), allowed, planned again, run,
@@ -15,6 +16,7 @@
 
 #include <stdint.h>
 
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -34,6 +36,7 @@
 #include "native/core/control/actions.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/listing.h"
+#include "native/core/control/page_reader.h"
 #include "native/core/control/page_session.h"
 #include "native/core/control/page_verbs.h"
 #include "native/core/control/script_log.h"
@@ -50,9 +53,9 @@ enum class PromptShown {
   kNoWindow,  // there is no window to ask in
 };
 
-// What the dispatcher asks the browser around it, so that a test can answer in its place. What the actions change is control::ActionHost's, and what the page
-// verbs look at is control::PageHost's.
-class ControlHost : public control::ActionHost, public control::PageHost {
+// What the dispatcher asks the browser around it, so that a test can answer in its place. What the actions change is control::ActionHost's, what the page
+// verbs look at is control::PageHost's, and what the read verbs ask of a page (the protocol, the page's events and the time) is control::CdpPort's.
+class ControlHost : public control::ActionHost, public control::PageHost, public control::CdpPort {
  public:
   ~ControlHost() override = default;
   // Every Profile of the data folder: whether it is loaded, and whether it is the one a script acts in when it names none.
@@ -127,6 +130,9 @@ class ControlDispatcher {
   // Stop all scripts: everything that waits or loads is dropped and every session ends, before this returns. Closing the connections, and dropping what they
   // had already posted, is the listener's (ControlService).
   void StopSessions();
+  // The tab's page has another document now (a navigation that committed in its main frame, a page restored from the cache, a page that took the place of
+  // another): the refs of its last snapshot end (section 4.2). `live` is the tab's TabFacts::live. Nothing for a tab no session holds.
+  void NewDocument(const std::string& live);
   // A private or Guest browser was added, in any Profile: a question about handing over a tab, on screen or waiting, is taken away and answered
   // `private_window`. Nothing for a window that is restored from the Dock later.
   void PrivateWindowAdded();
@@ -195,6 +201,17 @@ class ControlDispatcher {
     uint64_t serial = 0;  // and the session that had it then
   };
 
+  // A request whose page is being read: its reply is made, and finished (control::FinishRead) when the page has answered.
+  struct Reading {
+    Reading();
+    Reading(Reading&&);
+    ~Reading();
+    Pending pending;
+    control::Reply reply;
+    control::ReadJob job;
+    std::shared_ptr<control::PageReader> reader;
+  };
+
   // Waits until the stored grants are read, then looks at the request's grant.
   void Await(Pending pending);
   // Looks at the grant of the request that waits under `ticket` for the grants to be read.
@@ -205,6 +222,14 @@ class ControlDispatcher {
   control::PagePlan PlanPage(Pending& pending, const control::BrowsingFacts& facts);
   void RunPage(Pending pending);
   void Navigated(uint64_t ticket, control::NavigationResult result);
+  // Asks the page for what a read verb wants; `Read` ends the call when it has answered.
+  void StartRead(Pending pending, control::Reply reply, control::ReadJob job);
+  void Read(uint64_t ticket, control::ReadOutcome outcome);
+  // Whether this session still holds the tab with this document (control::PageSessions::Holds): what a read asks before each of its steps.
+  bool HoldsDocument(const std::string& live, uint64_t session, uint64_t document) const;
+  // What is read of the page of this session's tabs, or of any session, is dropped: the reader stops, and the call is answered with `error`. The log has
+  // each one, as for any call that ends.
+  void CancelReads(const std::function<bool(const Reading&)>& which, const control::Error& error);
   // Stop: what of this session waits for the person, or for its page, is over.
   void CancelSession(const std::string& profile_dir, const std::string& name);
   // A session's "t2" in the words of an action, and `pin` without a tab (control::UseSessionTabs).
@@ -260,6 +285,7 @@ class ControlDispatcher {
   std::map<uint64_t, Pending> waiting_;  // held for the person
   std::map<uint64_t, Words> asks_;
   std::map<uint64_t, Navigating> navigating_;
+  std::map<uint64_t, Reading> reading_;
   control::PageSessions pages_;
   base::RepeatingTimer sweep_;
 

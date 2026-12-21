@@ -5511,6 +5511,148 @@ void ControlPages() {
   CheckHas(RunControl(root.path, {"open", "--help"}).out, "Usage: crescent open <url> [--focus] [--session <name>]", "the usage of open");
 }
 
+// The verbs that read a page: what each sends, what it prints, and its exit codes.
+void ControlReads() {
+  g_section = "reads";
+  ShortFolder root;
+  Check(!root.path.empty(), "a temporary folder");
+  const std::string data = root.path + "/data";
+  const Launch launch = Launched(root.path, data);
+  const auto reply = [](const std::string& members) { return "{\"v\":1,\"id\":\"1\",\"ok\":true,\"data\":{" + members + "}}"; };
+  const auto refused = [](const std::string& error) { return "{\"v\":1,\"id\":\"1\",\"ok\":false,\"error\":" + error + "}"; };
+  struct Ran {
+    Result result;
+    std::string sent;
+  };
+  const auto run = [&](std::vector<std::string> args, const std::string& answer) {
+    FakeBrowser browser(launch.socket, Answering({answer}));
+    args.insert(args.end(), {"--user-data-dir", data});
+    Ran ran;
+    ran.result = RunControl(root.path, args);
+    const std::vector<std::string> seen = browser.Stop();
+    ran.sent = "nothing";
+    if (seen.size() == 2) {
+      if (const control::Parsed<control::Request> request = control::ParseRequest(seen[1])) {
+        std::string out;
+        control::WriteJson(request.value->args, &out);
+        ran.sent = request.value->verb + " " + out + " @" + request.value->session;
+      }
+    }
+    return ran;
+  };
+
+  // snapshot
+  const std::string tree = reply(R"("snapshot":"- heading \"Hi\" [ref=e1] [level=1]\n- link \"More\" [ref=e2]\n","refs":{"e1":{"role":"heading"},"e2":{"role":"link"}},"refsValid":true)");
+  Ran ran = run({"snapshot"}, tree);
+  CheckCode(ran.result.code, 0, "snapshot: " + ran.result.err);
+  CheckEq(ran.sent, "snapshot {} @default", "a snapshot sends no argument");
+  CheckEq(ran.result.out, "- heading \"Hi\" [ref=e1] [level=1]\n- link \"More\" [ref=e2]\n", "and prints the tree as it is");
+  CheckEq(run({"snapshot", "-i"}, tree).sent, R"(snapshot {"interactive":true} @default)", "-i");
+  CheckEq(run({"snapshot", "--interactive", "--session", "work"}, tree).sent, R"(snapshot {"interactive":true} @work)", "--interactive, in a session");
+  ran = run({"snapshot", "--json"}, tree);
+  CheckHas(ran.result.out, R"({"success":true,"data":{"snapshot":"- heading)", "--json gives the envelope");
+  CheckHas(ran.result.out, R"("refs":{"e1":{"role":"heading"})", "with the refs");
+  ran = run({"snapshot"}, reply(R"("snapshot":"- link \"A\u001b[2J\" [ref=e1]\n- text: a\u202eb\n- text: x\u009by\n","refs":{},"refsValid":true)"));
+  CheckNo(ran.result.out, "\x1b", "a page cannot write to the terminal");
+  CheckNo(ran.result.out, "\xE2\x80\xAE", "nor turn a line around");
+  CheckNo(ran.result.out, "\xC2\x9B", "nor use a C1 control");
+  CheckHas(ran.result.out, "\\x1b", "what it wrote is shown");
+  CheckHas(ran.result.out, "- text:", "and its lines are kept");
+  ran = run({"snapshot"}, reply(R"("snapshot":"- link \"A\" [ref=e1]\n","refs":{},"refsValid":true,"truncated":true)"));
+  CheckHas(ran.result.err, "cut", "a snapshot that was cut says so, apart from the tree");
+  CheckNo(ran.result.out, "cut", "and not in it");
+  CheckHas(run({"snapshot"}, reply(R"("snapshot":"","refs":{},"refsValid":true)")).result.err, "nothing", "an empty tree says so");
+  CheckCode(run({"snapshot", "-x"}, tree).result.code, 2, "an unknown short option");
+  CheckHas(RunControl(root.path, {"snapshot", "--help"}).out, "-i, --interactive", "the help has the short form");
+  CheckHas(RunControl(root.path, {"snapshot", "--help"}).out, "Usage: crescent snapshot [-i, --interactive]", "in its usage");
+
+  // get
+  ran = run({"get", "text", "h1"}, reply(R"("text":"Example Domain")"));
+  CheckEq(ran.sent, R"(get.text {"selector":"h1"} @default)", "get text");
+  CheckEq(ran.result.out, "Example Domain\n", "its text");
+  CheckEq(run({"get", "text", "@e3"}, reply(R"("text":"x")")).sent, R"(get.text {"selector":"@e3"} @default)", "of a ref");
+  ran = run({"get", "text", "main"}, reply(R"("text":"a\u001b[31mb\nc","truncated":true)"));
+  CheckNo(ran.result.out, "\x1b", "page text is made safe");
+  CheckHas(ran.result.out, "\nc\n", "its line breaks stay");
+  CheckHas(ran.result.err, "cut", "and a cut text says so");
+  // get html is not in this version: the tool says so itself, and asks the browser nothing.
+  ran = run({"get", "html", "main"}, reply(R"("html":"<p>x</p>")"));
+  CheckEq(ran.sent, "nothing", "get html is not sent");
+  CheckCode(ran.result.code, 1, "and fails");
+  CheckHas(ran.result.err, "not in this version", "with a sentence that says why");
+  CheckHas(ran.result.err, "unsupported", "and the code");
+  CheckHas(run({"get", "html", "main", "--json"}, reply("")).result.out, R"("code":"unsupported")", "--json has the code");
+  ran = run({"get", "html"}, reply(R"("html":"<p>x</p>")"));
+  CheckEq(ran.sent, "nothing", "a bare get html is not sent either");
+  CheckCode(ran.result.code, 1, "and it is unsupported, not a wrong use");
+  CheckHas(ran.result.err, "unsupported", "with the code");
+  CheckCode(run({"get", "text", "[value=x]"}, refused(R"({"code":"bad_selector","message":"No."})")).result.code, 2, "bad_selector is a wrong use");
+  CheckEq(run({"get", "value", "#q"}, reply(R"("value":"hello")")).sent, R"(get.value {"selector":"#q"} @default)", "get value");
+  ran = run({"get", "attr", "a", "href"}, reply(R"("value":"/x")"));
+  CheckEq(ran.sent, R"(get.attr {"selector":"a","name":"href"} @default)", "get attr sends the selector and the name");
+  CheckEq(ran.result.out, "/x\n", "and prints it");
+  CheckEq(run({"get", "attr", "a", "href"}, reply(R"("value":null)")).result.out, "", "an attribute that is not there prints nothing");
+  CheckEq(run({"get", "title"}, reply(R"("title":"A page")")).result.out, "A page\n", "get title");
+  CheckEq(run({"get", "url"}, reply(R"("url":"https://example.com/")")).result.out, "https://example.com/\n", "get url");
+  CheckEq(run({"get", "title"}, reply(R"("title":"A page")")).sent, "get.title {} @default", "which sends no selector");
+  CheckEq(run({"get", "count", "li"}, reply(R"("count":3)")).result.out, "3\n", "get count");
+  CheckEq(run({"get", "count", "li"}, reply(R"("count":0)")).result.out, "0\n", "even none");
+  CheckEq(run({"get", "box", "@e2"}, reply(R"("x":1,"y":2,"width":30,"height":40)")).result.out, "x=1 y=2 width=30 height=40\n", "get box");
+  CheckEq(run({"is", "visible", "#a"}, reply(R"("visible":true)")).result.out, "true\n", "is visible");
+  CheckEq(run({"is", "visible", "#a"}, reply(R"("visible":false)")).result.out, "false\n", "or not");
+  CheckEq(run({"is", "enabled", "#a"}, reply(R"("enabled":false)")).sent, R"(is.enabled {"selector":"#a"} @default)", "is enabled");
+  CheckEq(run({"is", "checked", "#a"}, reply(R"("checked":true)")).result.out, "true\n", "is checked");
+  CheckHas(run({"get", "text", "h1", "--json"}, reply(R"("text":"x")")).result.out, R"({"success":true,"data":{"text":"x"}})", "--json is the envelope");
+
+  // wait
+  ran = run({"wait", "500"}, reply(R"("waited":"time","ms":500)"));
+  CheckEq(ran.sent, R"(wait {"ms":500} @default)", "wait for a time");
+  CheckEq(ran.result.out, "Done: time after 500 ms.\n", "and says it is done");
+  CheckEq(run({"wait", "#results"}, reply(R"("waited":"element","ms":120)")).sent, R"(wait {"selector":"#results"} @default)", "wait for an element");
+  CheckEq(run({"wait", "@e4"}, reply(R"("waited":"element","ms":1)")).sent, R"(wait {"selector":"@e4"} @default)", "or a ref");
+  CheckEq(run({"wait", "--text", "Done", "--timeout", "5000"}, reply(R"("waited":"text","ms":9)")).sent, R"(wait {"text":"Done","timeout":5000} @default)", "text, with a limit");
+  CheckEq(run({"wait", "--url", "**/done"}, reply(R"("waited":"url","ms":9)")).sent, R"(wait {"url":"**/done"} @default)", "an address");
+  CheckEq(run({"wait", "--load", "load"}, reply(R"("waited":"load","ms":9)")).sent, R"(wait {"load":"load"} @default)", "a load state");
+  CheckEq(run({"wait", "--load", "domcontentloaded"}, reply(R"("waited":"domcontentloaded","ms":9)")).sent, R"(wait {"load":"domcontentloaded"} @default)", "another");
+  CheckEq(run({"wait", "9999999999999999999999"}, reply(R"("waited":"time","ms":9)")).sent, "nothing", "a number too large is refused before any browser is asked");
+
+  // Errors: their exit codes, and nothing of the page in them.
+  CheckCode(run({"get", "text", "h1"}, refused(R"({"code":"not_found","message":"No element matches that selector."})")).result.code, 1, "not_found");
+  CheckCode(run({"get", "text", "@e9"}, refused(R"({"code":"unknown_ref","message":"@e9 is gone."})")).result.code, 1, "unknown_ref");
+  CheckCode(run({"get", "value", "#pw"}, refused(R"({"code":"secret_field","message":"That field holds a secret."})")).result.code, 1, "secret_field");
+  CheckCode(run({"wait", "#a"}, refused(R"({"code":"timeout","message":"The element did not show up."})")).result.code, 1, "timeout");
+  CheckCode(run({"snapshot"}, refused(R"({"code":"site_not_allowed","message":"Not allowed.","site":"https://example.com"})")).result.code, 4, "site_not_allowed");
+  CheckCode(run({"snapshot"}, refused(R"({"code":"tab_gone","message":"The tab is gone."})")).result.code, 1, "tab_gone");
+  ran = run({"get", "text", "h1", "--json"}, refused(R"({"code":"site_not_allowed","message":"Not allowed.","site":"https://example.com"})"));
+  CheckHas(ran.result.out, R"("success":false)", "a refusal as the envelope");
+  CheckHas(ran.result.out, R"("site":"https://example.com")", "with the site");
+
+  // Wrong use: said without asking any browser.
+  const auto wrong = [&](std::vector<std::string> args) {
+    args.insert(args.end(), {"--user-data-dir", root.path + "/other"});
+    return RunControl(root.path, args);
+  };
+  CheckCode(wrong({"wait"}).code, 2, "wait for nothing");
+  CheckCode(wrong({"wait", "500", "--text", "x"}).code, 2, "two things");
+  CheckCode(wrong({"wait", "70000"}).code, 2, "longer than the limit");
+  CheckCode(wrong({"wait", "#a", "--timeout", "x"}).code, 2, "a limit that is no number");
+  CheckCode(wrong({"wait", "#a", "--timeout", "0"}).code, 2, "or none");
+  CheckCode(wrong({"wait", "--load", "done"}).code, 2, "a load state that is none");
+  CheckCode(wrong({"get", "count", "@e1"}).code, 2, "count takes no ref");
+  CheckCode(wrong({"get", "text", "@e0"}).code, 2, "a ref that is none");
+  CheckCode(wrong({"get", "text", ""}).code, 2, "an empty selector");
+  CheckCode(wrong({"get", "attr", "a", "bad name"}).code, 2, "an attribute that is no name");
+  CheckCode(wrong({"get", "text"}).code, 2, "no selector");
+  CheckCode(wrong({"get", "title", "x"}).code, 2, "get title takes no word");
+  CheckCode(wrong({"is", "visible"}).code, 2, "is visible takes one");
+  CheckCode(wrong({"snapshot", "x"}).code, 2, "snapshot takes no word");
+  CheckCode(wrong({"snapshot"}).code, 3, "used rightly, with no browser");
+  CheckCode(wrong({"get", "text", "h1", "--session", "a b"}).code, 2, "a session's name");
+  Result bad = wrong({"get", "text", "h1\nh2", "--json"});
+  CheckHas(bad.out, R"("code":"bad_args")", "bad_args in the envelope");
+  CheckNo(bad.out, "h2", "the selector is not repeated");
+}
+
 // The read verbs: what each command sends, its table, its notes and its exit codes.
 void ControlLists() {
   g_section = "lists";
@@ -5819,6 +5961,7 @@ int main(int argc, char** argv) {
   ControlLists();
   ControlActions();
   ControlPages();
+  ControlReads();
   ControlInstances();
   ControlBundle();
   std::error_code ec;

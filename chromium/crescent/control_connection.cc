@@ -305,6 +305,8 @@ void ControlConnection::Held(std::string event) {
   if (end_of_input_) return Close();
   held_ = true;
   Watch();
+  // No line: the request is only to be watched (a read of a page that may take a while).
+  if (event.empty()) return;
   out_ += event;
   out_.push_back('\n');
   Flush();

@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <array>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -83,6 +84,7 @@
 #include "crescent/workspace_prefs.h"
 #include "crescent/workspace_registry.h"
 #include "native/core/control/capabilities.h"
+#include "native/core/control/page_reader.h"
 #include "native/core/control/page_verbs.h"
 #include "native/core/control/run_dir.h"
 #include "net/base/net_errors.h"
@@ -644,6 +646,15 @@ void PageLoad::WebContentsDestroyed() {
   Finish(control::NavigationOutcome::kGone);
 }
 
+void RunTask(std::function<void()> task) {
+  task();
+}
+
+// A held tab has another document: what a session knows of its last snapshot ends.
+void TellNewDocument(std::string live) {
+  if (ControlService* const service = ControlService::OfBrowser()) service->NewDocument(live);
+}
+
 class BrowserControlHost : public ControlHost, public TabStripModelObserver, public BrowserCollectionObserver {
  public:
   BrowserControlHost();
@@ -996,6 +1007,8 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     facts.site = PageSiteOf(page);
     facts.attachable = MayScriptPage(GURL(facts.url), page->GetWebUI() != nullptr);
     facts.loaded = IsLoadedTab(held.tab);
+    // The id the DevTools protocol gives the primary main frame, which is what `Page.createIsolatedWorld` names.
+    if (content::RenderFrameHost* const frame = page->GetPrimaryMainFrame()) facts.frame = frame->GetDevToolsFrameToken().ToString();
     return facts;
   }
 
@@ -1089,6 +1102,55 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     }
   }
 
+  // control::CdpPort: what the read verbs ask of a page. Only a tab a session holds, in a Profile's window, whose page is attached to. A read is bound to the
+  // tab's committed document when it opens, and the tab's client sends for it only while that is still the document.
+  uint64_t Open(const std::string& profile_dir, const std::string& live) override {
+    const ReachedTab held = FindLiveIn(profile_dir, live);
+    PageDevToolsClient* const client = held.tab && IsHeld(held.tab) ? ClientOf(held.tab->GetContents()) : nullptr;
+    if (!client) return 0;
+    const uint64_t opened = client->Open();
+    if (opened == 0) return 0;
+    reads_.emplace(++last_read_, std::make_pair(client->web_contents(), opened));
+    return last_read_;
+  }
+
+  void Send(uint64_t read, const std::string& method, control::Json params, std::function<void(control::CdpReply)> done) override {
+    const auto found = reads_.find(read);
+    PageDevToolsClient* const client = found == reads_.end() ? nullptr : ClientOf(found->second.first);
+    if (!client) {
+      control::CdpReply gone;
+      gone.gone = true;
+      gone.error = "The tab is gone.";
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&HandBackIfOpen, weak_.GetWeakPtr(), read, std::move(done), std::move(gone)));
+      return;
+    }
+    client->Send(found->second.second, method, params, base::BindOnce(&HandBackIfOpen, weak_.GetWeakPtr(), read, std::move(done)));
+  }
+
+  // The answer goes to the reader only while its read is open here: a read that was closed hears nothing, whatever was on its way.
+  static void HandBackIfOpen(base::WeakPtr<BrowserControlHost> host, uint64_t read, std::function<void(control::CdpReply)> to, control::CdpReply reply) {
+    if (host && host->reads_.contains(read)) to(std::move(reply));
+  }
+
+  void Close(uint64_t read) override {
+    const auto found = reads_.find(read);
+    if (found == reads_.end()) return;
+    // The page may be gone, and its client with it.
+    if (PageDevToolsClient* const client = ClientOf(found->second.first)) client->Close(found->second.second);
+    reads_.erase(found);
+  }
+
+  void After(int64_t ms, std::function<void()> task) override {
+    base::OnceClosure run = base::BindOnce(&RunTask, std::move(task));
+    if (ms <= 0) {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(run));
+    } else {
+      base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, std::move(run), base::Milliseconds(ms));
+    }
+  }
+
+  int64_t NowMs() override { return (base::TimeTicks::Now() - base::TimeTicks()).InMilliseconds(); }
+
   void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions) override {
     held_.clear();
     for (const control::HeldTab& tab : tabs) held_.emplace(tab.profile_dir, tab.live);
@@ -1121,6 +1183,8 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
       }
       SetScriptPage(replace->old_contents, false);
       SetScriptPage(replace->new_contents, true);
+      // Another page in the tab: what a snapshot of the old one held no longer stands for anything.
+      TellNewDocument(LiveOf(replace->tab));
     } else if (change.type() == TabStripModelChange::kInserted) {
       for (const TabStripModelChange::ContentsWithIndex& inserted : change.GetInsert()->contents) {
         if (inserted.tab) SetScriptPage(inserted.contents, IsHeld(inserted.tab));
@@ -1166,11 +1230,11 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
   void Mark() {
     std::vector<std::unique_ptr<PageDevToolsClient>> attached;
     std::set<std::pair<std::string, std::string>> seen;
-    const auto attach = [this, &attached](content::WebContents* page) {
+    const auto attach = [this, &attached](content::WebContents* page, const std::string& live) {
       const auto kept = std::ranges::find_if(clients_, [page](const std::unique_ptr<PageDevToolsClient>& client) {
         return client && client->web_contents() == page;
       });
-      attached.push_back(kept == clients_.end() ? std::make_unique<PageDevToolsClient>(page) : std::move(*kept));
+      attached.push_back(kept == clients_.end() ? std::make_unique<PageDevToolsClient>(page, base::BindRepeating(&TellNewDocument, live)) : std::move(*kept));
     };
     ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
       if (!browser->GetProfile()->IsRegularProfile()) return true;
@@ -1182,7 +1246,7 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
         SetScriptPage(page, is_held);
         if (!is_held) continue;
         seen.emplace(dir, LiveOf(tab));
-        if (IsLoadedTab(tab)) attach(page);
+        if (IsLoadedTab(tab)) attach(page, LiveOf(tab));
       }
       return true;
     });
@@ -1191,10 +1255,23 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
       if (seen.contains({dir, live}) || !TabAway(dir, live)) continue;
       content::WebContents* const page = TabOfLive(live)->GetContents();
       SetScriptPage(page, true);
-      attach(page);
+      attach(page, live);
     }
     // What is no longer held is let go of here.
     clients_ = std::move(attached);
+    // A read of a page that is let go of has no page now: it is answered "gone" until the reader closes it.
+    for (auto& open : reads_) {
+      content::WebContents* const page = open.second.first;
+      if (std::ranges::none_of(clients_, [page](const std::unique_ptr<PageDevToolsClient>& client) { return client && client->web_contents() == page; })) open.second.first = nullptr;
+    }
+  }
+
+  // The attached client of this page, when a session holds its tab.
+  PageDevToolsClient* ClientOf(content::WebContents* page) const {
+    for (const std::unique_ptr<PageDevToolsClient>& client : clients_) {
+      if (client && client->web_contents() == page) return client.get();
+    }
+    return nullptr;
   }
 
   std::unique_ptr<ControlPrompt> prompt_;
@@ -1203,6 +1280,9 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
   bool refresh_posted_ = false;
   std::vector<std::unique_ptr<PageLoad>> loads_;
   std::vector<std::unique_ptr<PageDevToolsClient>> clients_;  // of the tabs the sessions hold that are loaded
+  // The reads that are open: the page, and the client's own number for the read.
+  std::map<uint64_t, std::pair<raw_ptr<content::WebContents>, uint64_t>> reads_;
+  uint64_t last_read_ = 0;
   std::string opened_live_;        // the tab OpenTab made last, and its load's navigation
   int64_t opened_navigation_ = 0;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> browsers_{this};

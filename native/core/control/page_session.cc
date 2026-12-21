@@ -102,7 +102,13 @@ PageSession* PageSessions::Start(const std::string& profile_dir, const std::stri
 uint64_t PageSessions::Add(PageSession& session, const std::string& live, const std::string& identity, const std::string& label, bool opened) {
   if (live.empty() || HolderOf(live)) return 0;
   const uint64_t number = session.next++;
-  session.tabs.push_back({number, live, identity, label, opened});
+  SessionTab tab;
+  tab.number = number;
+  tab.live = live;
+  tab.identity = identity;
+  tab.label = label;
+  tab.opened = opened;
+  session.tabs.push_back(std::move(tab));
   session.ending = false;
   if (!session.Active()) session.active = live;
   return number;
@@ -172,6 +178,34 @@ std::vector<std::string> PageSessions::Prune(std::string_view profile_dir, const
     return true;
   });
   return ended;
+}
+
+SessionTab* PageSessions::TabOf(std::string_view live) {
+  for (auto& [key, session] : sessions_) {
+    for (SessionTab& tab : session.tabs) {
+      if (tab.live == live) return &tab;
+    }
+  }
+  return nullptr;
+}
+
+const SessionTab* PageSessions::TabOf(std::string_view live) const {
+  const PageSession* const holder = HolderOf(live);
+  return holder ? holder->ByLive(live) : nullptr;
+}
+
+bool PageSessions::DropRefs(std::string_view live) {
+  SessionTab* const tab = TabOf(live);
+  if (!tab) return false;
+  tab->refs.clear();
+  ++tab->document;
+  return true;
+}
+
+bool PageSessions::Holds(std::string_view live, uint64_t session, uint64_t document) const {
+  const PageSession* const holder = HolderOf(live);
+  const SessionTab* const tab = TabOf(live);
+  return holder && tab && holder->serial == session && tab->document == document;
 }
 
 std::vector<HeldTab> PageSessions::Controlled() const {

@@ -1,5 +1,203 @@
 # Implementation status — 2026-11-13
 
+## Page reading, round 3: allow-lists, and fail closed (2026-12-21, v0.2 step 4, branch `v0.2/page-read`)
+
+The rule of this round: where a read can be told what to touch, list what is allowed and refuse the rest. A block-list is a list of what someone thought of. The manual ("Reading a page") and the plan (row 4.8, "Decided in 4.8, round 3" and "Known limits of v0.2") say the same as this section.
+
+**Decisions, each with its test.**
+
+| # | Decision | Where | Test |
+| --- | --- | --- | --- |
+| 1 | A selector is parsed against a grammar (types, `#id`, `.class`, `*`, attribute selectors on a readable attribute with `=`, `~=`, `|=`, `^=`, `$=`, `*=` and ` i`, four combinators, `,`, eight plain pseudo-classes, `:nth-child()` and `:nth-of-type()` with `An+B`, `odd`, `even`). Comments, escapes, namespaces, other pseudo-classes and pseudo-elements, functional pseudo-classes and over 512 bytes are `bad_selector`. One parser for every verb. | `page_read.cc` `SelectorParser`, `RefusedSelector` | `SelectorsAndArgs` in `read_test.cc`: a table of every allowed form (it must pass) and of every refused form (it must be refused), smoke: the same through the wire |
+| 2 | One attribute list for every element, for `get attr` and for attribute selectors: 25 names and `aria-*` but `aria-valuenow`, `aria-valuetext`, `aria-describedby`. | `IsReadableAttribute`, the `attr` function | `SelectorsAndArgs`, `read_functions_test.cjs` (the `attr` function run on many tags), smoke "an attribute off the list" |
+| 3 | `get value` is allowed for `textarea`, `select` and `input` of 13 types. `secret_field` for an `autocomplete` token that is not on the list, and for a name, id or autocomplete with one of 16 words in it. | `value` function | `read_functions_test.cjs` (each type, each token, each word) |
+| 4 | A name is shown only when every source is `contents`, `placeholder`, or an `attribute` of `aria-label`, `title` or `alt`; no source is a related element; no editable below. Unknown kinds, no `sources`, and nothing said are unsafe. | `snapshot_text.cc` `NameUnsafe` | `SnapshotNames`, `ParsingTrees` |
+| 5 | Every wait is bound to its document (a same-site reload ends it with `navigation_failed`), except `wait --url`. `wait --load networkidle` is `unsupported`; `Page.enable`, `Page.setLifecycleEventsEnabled` and the lifecycle events are gone. | `page_reader.cc` `Changed`, `page_read.cc` `FinishRead`, `CheckReadArgs` | `Binding`, `Guards`, `Finishing`, control and cli tests; smoke "a reload of the same site ends the wait" |
+| 6 | Delivery is bound at the port: `Open` binds a read to the tab's document and says 0 when a navigation is under way; `Send` sends only for that document and answers `moved` otherwise; `releaseObjectGroup` goes the same way, and only if the read made objects on the document it is still on; every ending, a failure too, goes through the final check. | `CdpPort` (`page_reader.h`), `PageReader::Bind`, `Finish`, `ReleaseObjects`; `PageDevToolsClient::Open/Send/Close` | `Binding` (a fake port that keeps documents), smoke "the next step finds another document" and "a page that is going elsewhere is not read" |
+| 7 | A function that takes a node checks `this.ownerDocument === document`, else `{stale:true}`, which is `unknown_ref`. The main frame's id is the browser's (`PageTabFacts::frame`, from the primary main frame's DevTools id). `Page.getFrameTree` is gone. | `CRESCENT_OWN_DOCUMENT`, `PageTab` in `control_browser.cc` | `read_functions_test.cjs`, `Binding` ("a node whose document is not the page's"), `Functions` |
+| 8 | A bounded count of elements (20,001) runs before `getFullAXTree`; over 20,000 is `too_large` and the tree is not asked for. Each function has 50,000 visits and 250 ms. `get count` stops at 10,000 and says `10000+`. | `count_nodes`, `count`, `CRESCENT_TEXT_WALK` | `read_functions_test.cjs` (fake clock), `Binding`, smoke "a page that is too large", "a count that is cut" |
+| 9 | A cancel closes the read at once: the client drops its pending callbacks, and releases first. | `PageReader::Cancel`, `PageDevToolsClient::Close` | `Binding`, `Readers`, smoke "a read whose connection closed asks the page nothing more, and is closed" |
+| 10 | A bare `get html` is `unsupported`, not a usage error. The site is `net::SchemefulSite` in the browser: sibling subdomains and other ports share a grant, another registrable domain needs its own. | `cli.cc`, `PageSiteOf` | `cli_test.cc`; the two transitions in `Binding` (same site, another path: goes on; another site: ends before anything is sent) and in the smoke |
+
+**Corrections to earlier sections.** "Scheme plus registrable domain" in round 2 was read as `NormalizeSite` (scheme, host, port); that is wrong for the browser, which uses `net::SchemefulSite` (`PageSiteOf` in `control_browser.cc`). The core compares the strings the browser gives it, so its tests use fake facts, and the browser's own answer for a pair of addresses is a live check. A `wait` is no longer "held to the site only": see 5. The allow-list is five methods, not eight.
+
+**Checks.** All 75 core tests pass (`crescent_read`: 1100 checks; `crescent_read_functions`: 545 checks, the page functions run under Node against a stub of the page, skipped where there is no `node`; `crescent_control`; `crescent_cli`), and the read, control and cli tests pass under AddressSanitizer. A build with `-Wmissing-field-initializers -Wmissing-designated-field-initializers` has no warning in `native/core/control` or `native/core/cli`.
+
+**Core mutation checks** (one line broken, the named test fails, line restored):
+
+| Broken | Fails |
+| --- | --- |
+| `page_read.cc`: `:hover` is let through the pseudo-class check / the 512-byte limit is 51,200 / an attribute selector need not be on the list / the CSS-escape check is off | `crescent_read` (each) |
+| `page_read.cc`: the second number of `:nth-child(2n+B)` may be of any length / the argument may be anything before `)` | `crescent_read` (each; the first needed two refused forms added to the table) |
+| `page_read.cc`: `aria-describedby` is readable (`IsReadableAttribute`) | `crescent_read` |
+| `page_read.cc`: `rel` is dropped from the list / `aria-describedby` is not refused in the `attr` function | `crescent_read_functions`, `crescent_read` (each) |
+| `page_read.cc` (`value`): `password` is a type that may be read / `username` is an autocomplete that may be read | `crescent_read_functions` (each) |
+| `page_read.cc` (`value`): `account` is not a word of a credential / every kind of input may be read | `crescent_read` / `crescent_read_functions`, `crescent_read` |
+| `page_read.cc`: the `ownerDocument` check is gone | `crescent_read_functions`, `crescent_read` |
+| `page_read.cc`: the visit budget, the time budget, the `count_nodes` cap or the `count` cap is made much larger | `crescent_read_functions` (each) |
+| `snapshot_text.cc`: a name through a related element is shown / any kind of source is safe / no editable is looked for below / `title` is not a safe attribute | `crescent_read` (each) |
+| `snapshot_text.cc`: a tree with no `name.sources` is trusted (both of the lines that refuse it; each alone is caught by the other) | `crescent_read` |
+| `page_reader.cc`: a wait is held to the site only / the browser's main frame changing is not noticed / `Open` returning 0 is not looked at / a failure is not put through the final check / the object group is let go of without a look at the document / the read is not closed when it ends / a cancel does not close it / a page over 20,000 elements is asked for its tree | `crescent_read` (each) |
+| `page_read.cc` and `page_reader.cc`: both lines that refuse `wait --load networkidle` | `crescent_read` |
+| `page_read.cc` `FinishRead`: a `wait` is held to the site only | `crescent_read` |
+| `page_rules.cc`: `Page.enable` is on the list | `crescent_control` |
+
+Two mutations did not fail the tests, and are not mutations: `cc-number` allowed as an autocomplete is still refused, because `cc` is a word of the name rule, so the two rules carry it between them; and a button as a control gives the same `{value:null}` as any other tag.
+
+**Chromium side, uncompiled** (written without a Chromium build; strict rules followed by reading: no raw pointer or reference members, no designated initializers, no unused functions, no shadowing, out-of-line constructors for the classes that hold callbacks). `PageDevToolsClient` and `BrowserControlHost` are not in the smoke (it has a fake host), so what they do is a live check. The smoke runs the dispatcher, the reader and the core through the fake host, which keeps documents and reads as the client does. Mutations of the dispatcher that the new smoke blocks catch:
+
+| File | Old | New | Smoke check that fails |
+| --- | --- | --- | --- |
+| `control_dispatcher.cc`, `HoldsDocument` | `  return pages_.Holds(live, session, document);` | `  return true;` | "a reload of the same site ends the wait", "and the new page is not asked for it" |
+| `control_dispatcher.cc`, `NewDocument` | `  pages_.DropRefs(live);` | `  static_cast<void>(live);` | "a new document ends it" |
+| `control_dispatcher.cc`, `StartRead` | `  if (pending.call.hold) pending.call.hold.Run(std::string());` | `  static_cast<void>(pending.call.hold);` | "a wait whose caller left stops asking the page, and is closed" |
+
+The mutations of the earlier rounds that are still valid are in the round 2 section below. They compile as written.
+
+**Live checks, not done** (they need a browser): (1) `Accessibility.getFullAXTree` has `name.sources` with `type` and `attribute` of the shape `ParseAxTree` reads (`contents`, `attribute` with `aria-label`, `relatedElement`); a name with no sources is dropped. (2) `GetDevToolsFrameToken().ToString()` of the primary main frame is the `frameId` of the tree's root and what `Page.createIsolatedWorld` takes. (3) `DidStartNavigation` of a cross-document navigation in the primary main frame fills `navigations_` and `DidFinishNavigation` empties it, also for a navigation that does not commit (a download, a 204); a same-document navigation (`#hash`, `pushState`) does not block a read. (4) A same-site reload raises `document_` (`PrimaryPageChanged`) and ends a `wait`. (5) `DOM.resolveNode` of a node of another document gives an object whose `ownerDocument` is not `document`, so the function answers `unknown_ref`. (6) Closing a read with a message on its way drops its answer (no call to a reader that is gone). (7) `net::SchemefulSite` gives one site for `https://a.example.com` and `https://b.example.com:8443`, and another for `https://other.example`. (8) A page of over 20,000 elements gives `too_large` without a tree, and a page with an iframe gives its one line.
+
+## Page reading, round 2: a safer read (2026-12-21, v0.2 step 4, branch `v0.2/page-read`)
+
+*Round 3 above replaces parts of this: selectors, attributes, `get value` and names are allow-lists; a wait is held to its document; `networkidle`, `Page.enable`, `Page.getFrameTree` and `Page.setLifecycleEventsEnabled` are gone; the allow-list is five methods; the site is the schemeful site.*
+
+A review of the first version of 4.8 found that a read could be handed to the wrong site or the wrong document, that a ref could belong to another tab, that a huge page could use the browser's memory, and that the values of fields could be read in more ways than the manual said. This round cuts what could not be made safe in time and fixes the rest. The manual ("Reading a page") and the plan (row 4.8, "Known limits of v0.2") say the same.
+
+**Cut for v0.2** (each is a known limit, not a bug):
+1. `get html` is not in this version. The tool answers `unsupported` ("get html is not in this version of Crescent.") without connecting; the browser's plan answers the same before anyone is asked; the reader refuses it too. No page function copies markup.
+2. No child frame is ever entered, same-origin or not. Every iframe is one line (`- iframe "Ads" [ref=e2]`) and nothing from inside is read, named or matched by any verb. The same-origin path, the per-frame lists and the `Page.getFrameTree` frames beyond the main one are gone.
+3. A snapshot never shows the value of an editable control (input, textarea, select, anything editable, and what is inside it): its role and name, and `[filled]` when the tree says it holds something.
+4. `get value` checks and reads in one `Runtime.callFunctionOn` (a fixed function, isolated world). `secret_field` for: a password, a hidden input, a contenteditable, and any `autocomplete` token that is `current-password`, `new-password`, `one-time-code`, `webauthn`, `username`, `cc-*` or `transaction-*`, or a name or id that reads as a password, token, card, PIN and the like. The old `is_secret` function is gone.
+5. Editable contents are in no `get text` or `wait --text` (the walk skips input, textarea, select, option and contenteditable) and in no name in a snapshot: a name whose AX `name.sources` reach an editable control (by `relatedElement` or `contents`), or that cannot be told, is left out.
+6. Selectors that can probe values are `bad_selector` (a new code, exit code 2) before anything is sent, for `get text|value|attr|box|count`, `is` and `wait` with a selector: an attribute selector naming `value` (any case, namespace, operator or CSS escape), `:placeholder-shown`, `:valid`, `:invalid`, `:in-range`, `:out-of-range`, `:user-valid`, `:user-invalid`, `:autofill`, `:-webkit-autofill` and `:has(`. Also refused: `:blank` and any `:-internal-*`. `:checked`, `:disabled`, `:enabled` stay.
+7. `get attr` refuses `value`, `srcdoc`, `aria-valuenow` and `aria-valuetext`, and of an input, textarea or select anything but `type`, `name`, `id`, `placeholder`, `role`, `disabled`, `checked`, `required`, `readonly` and `aria-*` (`unsupported`).
+
+**Fixes.**
+- **F1, a read is bound to a site and a document.** `ReadJob` has the site that was allowed and `document_holds`. `PageReader::Guard` checks both before every protocol call, every poll and every look at the tab's facts, and again before it answers. Another site: `site_not_allowed`, naming that site and the grant it would need (no prompt state: the person was not asked); the page of the other site is not asked to let go of anything. Another document: `navigation_failed`, or `unknown_ref` for a ref. `FinishRead` checks both once more from the browser's own facts. Tests: `Guards` and `Finishing` in `read_test.cc`; smoke "the wait ends at the other site" and "a read of a page that was replaced".
+- **F2, refs.** One counter for the run (`PageSessions::next_ref`, `SkipRefs`), so two tabs' first snapshots differ; a ref belongs to a session, a tab and a document, and any other is `unknown_ref` before anyone is asked. Tests: `RefsAreOwned` in `control_test.cc`; smoke "the other tab's first snapshot has other numbers".
+- **F3, bounds.** A DevTools message over 8 MiB (`kMaxCdpMessage`) is not parsed; the call it answers gets "The page is too large to read." (`too_large`). The walk has a budget of 20 000 nodes (with a "cut" line), one shared visit budget (100 000) with no per-frame list, and the AX tree parser stops at 50 000 nodes. Tests: `SnapshotBudgets`, reader too-large test.
+- **F4, caller leaves.** The dispatcher asks the connection to watch the socket while a read is under way (`call.hold` with no line); a close cancels the read, which unlistens, retires its callbacks and releases its objects. Each read has its own object group (`crescent-N`). Tests: `Guards` (two groups); smoke "a wait whose caller left stops asking the page".
+- **F5, the log's site.** The log has the site that was allowed as the call began (`job.site`), not the address after a redirect. Smoke: "with the site that was allowed, not where the tab went".
+
+**Departures from the review's words.**
+- "Scheme plus registrable domain" is read as "the site as the grant names it": the core has no public-suffix list, so the site is `NormalizeSite`'s (scheme, host, non-default port), as for every grant.
+- A `wait` is held to the site, not to the document: it waits for what a page will have, so it goes on across documents unless it names a ref.
+- `site_not_allowed` from a read carries `site` and `grant` but no prompt state.
+- Also refused for `get attr`: `aria-valuenow`, `aria-valuetext`. Also refused as selectors: `:blank`, `:-internal-*`. `username` is a credential for `get value`.
+
+**Checks.** All 74 core tests pass (`crescent_read`: 745 checks, `crescent_control`, `crescent_cli`), and the read, control and cli tests pass under AddressSanitizer. A build with `-Wmissing-field-initializers -Wmissing-designated-field-initializers` has no warning in `native/core/control` or `native/core/cli`. The four page functions that matter (`value`, `attr`, `text`, `body_has_text`) were also run once under Node with stubs for the page: the secret rules, the refused attributes and the walk gave the expected answers. That harness is not in the repo.
+
+**Core mutation checks** (one line broken, the named test fails, line restored):
+
+| Broken | Fails |
+| --- | --- |
+| `snapshot_text.cc`: `Editable` ignores the node's `editable` property | `crescent_read` |
+| `snapshot_text.cc`: `Editable` ignores the roles | `crescent_read` |
+| `snapshot_text.cc`: a name that may hold a value is kept | `crescent_read` |
+| `snapshot_text.cc`: iframe children are entered (both `MayEnter` and the walk's `!is_frame`; either alone is caught by the other, which is why two lines carry the rule) | `crescent_read` |
+| `snapshot_text.cc`: the node budget is huge | `crescent_read` |
+| `page_read.cc`: the attribute name `value` is not matched / `:has` / `:placeholder-shown` are off the list | `crescent_read` (each) |
+| `page_read.cc`: `SkipRefs` is not called | `crescent_read` |
+| `page_read.cc`: `FinishRead` does not compare the site | `crescent_read` |
+| `page_reader.cc`: `Changed` does not compare the site / does not ask `document_holds` / the final check in `Finish` is off / one object group for all | `crescent_read` (each) |
+| `page_verbs.cc`: `get.html` is planned | `crescent_control` |
+| `page_read.cc` (page function `value`): `current-password` misspelled / (`attr`) `value` not refused / (`text`) contenteditable not skipped | `crescent_read` (each) |
+| `protocol.cc`: `bad_selector` is not usage | `crescent_control`, `crescent_read`, `crescent_cli` |
+
+**Chromium side, uncompiled** (written without a Chromium build, as before; strict rules followed by reading: no indexed arrays, no shadowing, no new statics). Mutations (each compiles; the smoke check that must then fail is named):
+
+| File | Old | New | Smoke check that fails |
+| --- | --- | --- | --- |
+| `control_dispatcher.cc`, `Read` | `  // The log keeps the site that was allowed (set when the read began), whatever address the tab has now.` | `  if (now) done.pending.acted.page_address = now->url;` | "with the site that was allowed, not where the tab went" |
+| `control_dispatcher.cc`, `StartRead` | `  if (pending.call.hold) pending.call.hold.Run(std::string());` | `  static_cast<void>(pending.call.hold);` | "a wait whose caller left stops asking the page" |
+| `control_dispatcher.cc`, `HoldsDocument` | `  return pages_.Holds(live, session, document);` | `  return true;` | "and the new page is not asked for it" |
+| `control_dispatcher.cc`, `StartRead` | `  if (!job.site.empty()) pending.acted.page_address = job.site;` | `  static_cast<void>(job.site);` | none: `plan.address` already has the site at dispatch, so this line only makes the rule explicit |
+| `control_connection.cc`, `Held` | `  if (event.empty()) return;` | `  static_cast<void>(event);` | expected: an empty progress line reaches the tool, so reads after the first fail (not known without a run) |
+| `control_dispatcher.cc`, `Navigated` | `  pages_.DropRefs(loaded.live);` | `  static_cast<void>(loaded.live);` | "moving the tab ends it" |
+| `control_dispatcher.cc`, `NewDocument` | `  pages_.DropRefs(live);` | `  static_cast<void>(live);` | "a new document ends it" |
+| `control_dispatcher.cc`, `CancelSession` | `return of_it(reading.pending); }, control::MakeError(control::ErrorCode::kTabGone, "The tab was taken` | `return of_it(reading.pending) && false; }, control::MakeError(control::ErrorCode::kTabGone, "The tab was taken` | "Stop ends the read" |
+| `control_dispatcher.cc`, `ConnectionClosed` | `return reading.pending.call.connection == connection; },` | `return false && reading.pending.call.connection == connection; },` | "a read whose connection closed asks the page nothing more" |
+
+The 8 MiB refusal in `page_devtools_client.cc` has no smoke: the smoke's host replaces the DevTools client. It is a live check.
+
+**Live checks that remain** (a person with a build; in addition to those of the first version that still apply):
+- `Accessibility.getFullAXTree` gives `name.sources` (with `type`, `superseded`, `value.relatedNodes` or `attributeValue.relatedNodes`) and an `editable` property on editable nodes, and `frameId` on the roots of frames: the names and the editable rules above depend on them. If `name.sources` is missing, every name of a node with an editable child is dropped (safe, not pretty).
+- A page whose single DevTools answer is over 8 MiB (a very large AX tree): the call ends with "The page is too large to read.", and the browser's memory does not grow by the tree.
+- A snapshot of a page with a form: no value anywhere, `[filled]` on fields that hold something, a label that was made from a field's value is left out, a `contenteditable` region has no text under it.
+- `get count` and `is` with each refused selector say `bad_selector` and the page is not asked.
+- Close the terminal during `wait --text` on a page that never has it: the browser stops polling at once, and **Stop** still works.
+- Two scripts reading at once release their own objects (watch with DevTools: no leaked object group after both end).
+- A tab that goes to another site during a `wait`: `site_not_allowed` and a new prompt on the next run.
+
+## Page reading, first version: snapshot, get, is and wait (2026-12-21, v0.2 step 4, branch `v0.2/page-read`)
+
+*Rounds 2 and 3 above replace parts of this: the allow-list is five methods (not eight), `wait --load networkidle` is not in this version, and a wait ends when the tab has another document.*
+
+Row 4.8 of [the plan](plans/v0.2/cli-and-agents.md). A script can read a page in a tab of its page session: `crescent snapshot [-i]`, `get text|value|attr|title|url|count|box` (`get html` answers `unsupported`), `is visible|enabled|checked` and `wait`, with `--session` and `--json`. Nothing acts on the page (that is 4.9) and there is no `eval`. The manual has the rules ("Reading a page" in `docs/manual/agents.md`).
+
+**What is built.**
+- `native/core/control/snapshot_text.{h,cc}`: the accessibility tree as a plain struct (`AxTree`, `ParseAxTree`) and `RenderSnapshot`: the lines, `-i`, the refs, that no frame is entered, that no value of an editable control shows, and the cuts. No Chromium.
+- `native/core/control/page_read.{h,cc}`: selectors and `@e` refs (`ParseSelector`), the arguments of each read verb (`CheckReadArgs`), `UrlMatches` for `wait --url`, the fixed functions that run in the page (`ReadFunctions`), and `FinishRead`, which turns what the reader found into the reply and the tab's new refs.
+- `native/core/control/page_reader.{h,cc}`: `PageReader`, one read, step by step through a `CdpPort` (send one method, listen to events, `After`, `NowMs`). The browser gives the port; the tests give a fake that answers from recorded replies.
+- `page_rules.cc`: the allow-list is now eight methods: `Accessibility.getFullAXTree`, `DOM.resolveNode`, `Page.createIsolatedWorld`, `Page.enable`, `Page.getFrameTree`, `Page.setLifecycleEventsEnabled`, `Runtime.callFunctionOn` and `Runtime.releaseObjectGroup`. `Runtime.enable` is never sent. The page functions run in an isolated world, and a selector or text reaches them as an argument, never inside their text.
+- `page_session.{h,cc}`: a `SessionTab` holds its refs and the number of the page's document; `PageSessions` has the one counter of ref numbers. `PageSessions::DropRefs` ends the refs and bumps the document.
+- `page_verbs.{h,cc}`, `server.cc`, `verbs_table.h`: the read verbs plan like `reload`, with `page.read:<site>`; a ref the tab does not hold is `unknown_ref` before anyone is asked. `wait` takes `timeout`. `wait <ms>` needs only the `open` capability and no tab.
+- The tool (`native/core/cli`): the commands above, with the exit-code rows in the manual. The router takes one short option, `-i`. A reply is printed with control characters, C1 characters and bidi marks written out.
+- The browser (`chromium/crescent`): `PageDevToolsClient::Send`, `Listen`, `Unlisten` and the match of replies by id; `ControlHost` is also the reader's `CdpPort`; `ControlDispatcher` starts a read, ends it with its connection, with **Stop** and with its session, and ends a tab's refs when its document changes (`PrimaryPageChanged`, a tab replaced, and any navigation the dispatcher itself finished). The `control_core` sources in `BUILD.gn` list the three new files.
+
+**Checks.** `crescent_read` (617 checks): snapshot text from recorded trees, cuts, secrets, frames, selectors and arguments, `UrlMatches`, a lint of every page function, and every step of the reader against a fake port (flows, retries of `wait`, cancel, never during Start). `crescent_control` (6466): the verbs table and lock rows, the answered set, the allow-list written out again, the read verbs' plans and capabilities, `FinishRead` and `DropRefs`, and that what a read looks for is not in the log. `crescent_cli`: arguments, output, exit codes and the envelope of each command. All 74 core tests pass; the read, control and cli tests also pass under AddressSanitizer, and a build with `-Wmissing-field-initializers -Wmissing-designated-field-initializers` has no warning in `native/core/control` or `native/core/cli`.
+
+**Core mutation checks** (one line broken, the named test fails, line restored):
+
+| Broken | Fails |
+| --- | --- |
+| `page_session.cc`: `DropRefs` does not bump the document | `crescent_read` |
+| `page_read.cc`: `options.first_ref = sessions.next_ref();` becomes `= 1;` | `crescent_read` |
+| `page_verbs.cc`: the `unknown_ref` refusal in the plan is `if (false)` | `crescent_control` |
+| `page_rules.cc`: `Runtime.enable` added to the allow-list | `crescent_control` |
+| `verbs_table.h`: `get.text` needs `open` instead of `page.read` | `crescent_control` |
+| `page_reader.cc`: a `wait` that runs out of time says `internal` | `crescent_read` |
+| `page_reader.cc`: a secret field's value is refused as `not_found`, not `secret_field` | `crescent_read` |
+
+**Chromium side, uncompiled.** Everything in `chromium/crescent` here was written without a Chromium build: `page_devtools_client`, `control_dispatcher`, `control_service`, `control_browser` and `control_smoke`. The strict rules were followed by reading (no indexed arrays, no shadowing, `raw_ptr`, out-of-line constructors for classes with members), and the first build may still find something. `control_smoke` has a new `PageReadVerbs` test and a protocol port on `FakeHost`. Mutations for it (each compiles; the check that must then fail is named):
+
+| File and line | Old | New | Smoke check that fails |
+| --- | --- | --- | --- |
+| `control_dispatcher.cc`, `Navigated` | `  pages_.DropRefs(loaded.live);` | `  static_cast<void>(loaded.live);` | "moving the tab ends it" |
+| `control_dispatcher.cc`, `NewDocument` | `  pages_.DropRefs(live);` | `  static_cast<void>(live);` | "a new document ends it" |
+| `control_dispatcher.cc`, the tab's cancel in `CancelSession` (`CancelReads(... of_it ...)`) | `return of_it(reading.pending); }, control::MakeError(control::ErrorCode::kTabGone, "The tab was taken` | `return of_it(reading.pending) && false; }, control::MakeError(control::ErrorCode::kTabGone, "The tab was taken` | "Stop ends the read" |
+| `control_dispatcher.cc`, `ConnectionClosed` | `return reading.pending.call.connection == connection; },` | `return false && reading.pending.call.connection == connection; },` | "a read whose connection closed asks the page nothing more" |
+
+**Departures.**
+- **Ref numbers are not reused in a run of the browser.** agent-browser starts at `e1` for each snapshot. Here one counter (`PageSessions::next_ref`) keeps counting for every tab of every session, so a script holding an old `@e1` gets `unknown_ref` instead of another element. `snapshot`'s reply carries `refsValid`.
+- **No frame is entered, whatever its origin** (round 2). Every iframe is one line.
+- **No editable control's value is shown, nor its contents** (round 2): its role, its name and `[filled]`.
+- **Cuts:** 400 bytes for a line, 2 MiB for a snapshot, 20 000 nodes, 1 MiB for `get text`, a depth of 400. The plan names none.
+- **`wait` has `--timeout`** (25 000 ms by default, at most 60 000) and `wait <ms>` is 0 to 60 000. Load states other than `networkidle` are read by polling `document.readyState` every 100 ms, so a page that navigates meanwhile is polled in its new document. A `wait` for a selector, text, address or load that meets a page that is being replaced goes on until its time is up.
+- **`get title` and `get url`** are answered from what the browser knows of the tab (not from the page), but still need `page.read`.
+- **`snapshot` takes `-i` only**: no `-c`, `-d` or `--selector` (the plan does not list them). `get.styles` stays in the "arrives in 4.8" set of `server.cc` for 4.9 or later: it is not in the verbs table.
+- A tab that is not on the web (`MayAttachToPage` is false) is `unsupported`; a tab that is not loaded is `navigation_failed`, except for `get url` and `get title`. `wait --url` is a glob and is not checked as an address.
+- Every dispatcher navigation also ends the tab's refs when it finishes, besides the browser's own document change, so a page the browser replaced by an event this did not see cannot leave a ref alive after `open`, `back`, `forward` or `reload`.
+
+**Live checks no smoke reaches** (a person with a build, and a page of each kind):
+- Superseded by round 2 below: frames are never entered, and a snapshot shows no value. What remains is that a page with an iframe, same-origin or not, has the iframe as one line and nothing from inside it; a login form's password field is `secret_field` for `get value`, and neither a value nor a selector is in the script log.
+- Refs die on navigation: `snapshot`, click a link by hand, `get text @e2` gives `unknown_ref`. Also after a reload, after back from the back cache, and after `open` of another address.
+- `wait --load networkidle` on a page that is already quiet ends at once (`Page.enable` and `Page.setLifecycleEventsEnabled` replay `networkIdle`); `wait --load load` and `domcontentloaded` on a slow page.
+- `Page.createIsolatedWorld` with the same name twice (a `wait` makes one every 100 ms): the world is reused or replaced, and nothing builds up.
+- `DOM.resolveNode` works without `DOM.enable`; `Runtime.callFunctionOn` with only `executionContextId` runs with the world's global as `this`; `Runtime.releaseObjectGroup` works without `Runtime.enable`; `Page.getFrameTree` has `securityOrigin`.
+- DevTools opened by hand on a held tab still works while a script reads, and a read does not show in a page's own console or change what it can see (no `Runtime.enable`).
+- A very large page (a long article, a table of a few thousand rows): the snapshot is cut at 2 MiB, the call answers in a few seconds, and Crescent stays responsive.
+- **Stop** and **Stop all scripts** while a snapshot or `wait` is under way end the call with `tab_gone`; closing the terminal does too.
+- A private window with a held-looking tab, another Profile's tab and a tab of a Crescent page (`crescent://`): nothing is read, nothing is asked of them.
+- The first read of a site asks (Read only is enough); a second session's read of the same site asks again.
+- `PrimaryPageChanged` runs for a reload, for a back-cache restore and for a prerender that is activated; replies and events never arrive during the call that asked for them.
+
+**For PR 4.9 onwards.**
+- A click, fill or type goes through the same port (`CdpPort::Send`) and the same list: add each method to `kPageCdpMethods` and to the lists in `control_test.cc` and `read_test.cc`. Use `@e` refs and `ParseSelector` as they are; an action on a ref checks the document number as `FinishRead` does.
+- An action changes the page, so it must end the tab's refs when it can (`PageSessions::DropRefs`) and say so in its reply, as `refsValid` does for a snapshot.
+- Page functions are fixed texts (`page_read.cc`) and the test checks each word of them. A function that acts needs the same lint and a place in that list.
+- `get.styles` is still in `kArrives`; it is not a verb of the table.
+- Keeping a background tab drawing, pop-ups that become session tabs, `--isolated` and `eval` are still not built.
+
 ## Theme variables (2026-12-21, v0.2 step 1, branch `v0.2/theme-vars`)
 
 Row 1 of [the plan](plans/v0.2/themes-boosts-mods.md) (A1). A theme's look becomes `--crescent-*` CSS variables. Crescent's own pages get the variables of the window's Space and keep them current when the theme or the Space changes. **The start page is the only page that uses them so far.** SuperBoost CSS, pages (row 21) and mods can write the same names; nothing of that is built here.

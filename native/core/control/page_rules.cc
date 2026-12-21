@@ -11,7 +11,15 @@ namespace crescent::control {
 
 namespace {
 
-constexpr std::array<std::string_view, 0> kPageCdpMethods{};
+// Alphabetical. The read verbs of PR 4.8 need these and no others; the verbs that act (4.9) add theirs. Every one is called from page_reader.cc, and the test
+// in control_test.cc and read_test.cc spells the list out again.
+constexpr auto kPageCdpMethods = std::to_array<std::string_view>({
+    "Accessibility.getFullAXTree",       // snapshot
+    "DOM.resolveNode",                   // a ref, or an element found by a selector, as an object of the isolated world
+    "Page.createIsolatedWorld",          // where the fixed functions run
+    "Runtime.callFunctionOn",            // the fixed functions of page_read.cc
+    "Runtime.releaseObjectGroup",        // lets go of the objects a read made
+});
 
 // An origin as NormalizeSite writes it, taken apart.
 struct Origin {

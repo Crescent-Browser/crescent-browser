@@ -27,9 +27,7 @@ struct Arrives {
 // The verbs of the table that have no handler yet, and the PR of the design's plan (section 6) that brings each. ctest fails when a verb is neither answered nor
 // here (`instances` is the tool's own and has its own words below).
 constexpr auto kArrives = std::to_array<Arrives>({
-    {"snapshot", "4.8"},       {"wait", "4.8"},           {"get.text", "4.8"},       {"get.value", "4.8"},      {"get.attr", "4.8"},
-    {"get.title", "4.8"},      {"get.url", "4.8"},        {"get.count", "4.8"},      {"get.html", "4.8"},       {"get.box", "4.8"},
-    {"get.styles", "4.8"},     {"is.visible", "4.8"},     {"is.enabled", "4.8"},     {"is.checked", "4.8"},
+    {"get.styles", "4.8"},
     {"click", "4.9"},          {"dblclick", "4.9"},       {"fill", "4.9"},           {"type", "4.9"},           {"press", "4.9"},
     {"hover", "4.9"},          {"focus", "4.9"},          {"select", "4.9"},         {"check", "4.9"},          {"uncheck", "4.9"},
     {"scroll", "4.9"},         {"scrollintoview", "4.9"}, {"find.role", "4.9"},      {"find.text", "4.9"},      {"find.label", "4.9"},
@@ -42,7 +40,9 @@ constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "co
                                                             "tabs.archive", "tabs.mute", "spaces.new", "spaces.switch", "tabs.move", "pins.add",
                                                             "pin", "pins.move", "folders.new", "folders.move", "open", "back", "forward",
                                                             "reload", "close", "tab.list", "tab.new", "tab.select", "tab.close",
-                                                            "tab.adopt"});
+                                                            "tab.adopt", "snapshot", "wait", "get.text", "get.html", "get.value",
+                                                            "get.attr", "get.title", "get.url", "get.count", "get.box", "is.visible",
+                                                            "is.enabled", "is.checked"});
 
 std::string Words(const Verb& verb) { return std::string(verb.words); }
 

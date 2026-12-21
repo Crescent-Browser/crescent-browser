@@ -59,6 +59,7 @@ constexpr auto kCodeNames = std::to_array<CodeName>({
     {ErrorCode::kSecretField, "secret_field"},
     {ErrorCode::kEvalNotAllowed, "eval_not_allowed"},
     {ErrorCode::kUnsupported, "unsupported"},
+    {ErrorCode::kBadSelector, "bad_selector"},
     {ErrorCode::kInternal, "internal"},
 });
 
@@ -274,6 +275,7 @@ int ExitCodeFor(ErrorCode code) {
       return kExitVersion;
     case ErrorCode::kUnknownVerb:
     case ErrorCode::kBadArgs:
+    case ErrorCode::kBadSelector:
       return kExitWrongUsage;
     case ErrorCode::kGrantRequired:
     case ErrorCode::kNeverAllowed:

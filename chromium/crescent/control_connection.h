@@ -80,8 +80,9 @@ struct ControlCall {
   std::optional<std::string> chat;  // as the hello gave it
   std::string connection;           // this connection's id: what an "Allow once" belongs to. Never logged.
   uint64_t stops = 0;               // how often Stop all had run when the connection was accepted
-  // Says that the request is held for the person, with the progress line to send now. From then on the connection is also watched while the reply is awaited:
-  // a client that ends its side has given up, and the connection closes. Run at most once, on the connection's thread or posted to it.
+  // Says that the request is held, with the progress line to send now (none when it is empty). From then on the connection is also watched while the reply is
+  // awaited: a client that ends its side has given up, and the connection closes. Held for the person's answer, and while a read of a page is under way. May be run
+  // again, on the connection's thread or posted to it.
   base::RepeatingCallback<void(std::string)> hold;
 };
 

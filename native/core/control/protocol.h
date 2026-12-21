@@ -50,6 +50,7 @@ enum class ErrorCode {
   kUnknownCommand, kCommandNotRunnable, kCommandDisabled, kNotForScripts, kBusy,                                       // commands run
   kUnknownRef, kTabGone, kTabLocked, kTabInSplit, kTabPinned, kTabWouldAsk, kSiteNotAllowed, kNotEditable, kReadOnly, kDisabled, kNotCheckable,    // pages
   kOptionNotFound, kNotMultiple, kMalformedValue, kTimeout, kNavigationFailed, kSecretField, kEvalNotAllowed, kUnsupported,
+  kBadSelector,  // a CSS selector a script may not use (it could tell what was typed into a field)
   kInternal,
 };
 std::string_view ErrorCodeName(ErrorCode code);

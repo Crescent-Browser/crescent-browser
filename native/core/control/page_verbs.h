@@ -20,6 +20,7 @@
 
 #include "native/core/control/actions.h"
 #include "native/core/control/listing.h"
+#include "native/core/control/page_read.h"
 #include "native/core/control/page_session.h"
 #include "native/core/control/protocol.h"
 
@@ -29,9 +30,10 @@ namespace crescent::control {
 struct PageTabFacts {
   std::string url;
   std::string title;
-  std::string site;         // scheme and registrable domain, as NormalizeSite writes it; empty when it is not a web page
+  std::string site;         // the schemeful site: scheme and registrable domain (net::SchemefulSite), so sibling subdomains and other ports are one site; empty when it is not a web page
   bool attachable = false;  // MayAttachToPage (page_rules.h)
   bool loaded = true;       // it has its page: not unloaded, discarded or waiting to be opened
+  std::string frame;        // the DevTools id of the primary main frame, as the browser has it; empty when it has none
 };
 
 // A tab is named by TabFacts::live, and found in whichever window it is in now.
@@ -148,9 +150,9 @@ class LoadWatch {
   std::set<int64_t> early_started_;  // and started
 };
 
-// Which page verb this is, or not one.
+// Which page verb this is, or not one: the verbs of 4.1 to 4.3, and the reads of 4.8 (IsReadVerb).
 bool IsPageVerb(std::string_view verb);
-// What is wrong with a page verb's arguments beyond their types (bad_args): the session's name, a label, an address. Nothing for any other verb.
+// What is wrong with a page verb's arguments beyond their types (bad_args): the session's name, a label, an address, a selector (CheckReadArgs). Nothing for any other verb.
 std::optional<Error> CheckPageArgs(const Request& request);
 
 // What a call is about: taken when the person is asked, and compared before anything is done, or their answer recorded.
@@ -173,6 +175,9 @@ struct PagePlan {
   std::string tab;         // "t2", for the log
   std::string address;     // what that tab shows, for the log
   std::string title;       // and its title, for the prompt
+  // A read about a ref: what the ref stands for in the tab's last snapshot, and the document it was taken from (SessionTab::document).
+  std::optional<SnapshotRef> ref;
+  uint64_t document = 0;
 };
 // What refuses a call the person was asked about, planned again as `now`, or nothing. That it would now act on something else than they were asked about comes
 // before whatever else is wrong with it: a tab that left a web page is gone from them, and not a page that cannot be used.
@@ -198,6 +203,7 @@ struct PageReads {
 struct PageResult {
   Reply reply;
   std::optional<PageNavigation> navigate;
+  std::optional<ReadJob> read;  // a read verb: the caller asks the page (PageReader), and ends the call with FinishRead
   std::vector<std::string> ended;  // the holders of sessions that ended: their grants go
 };
 // Does what `plan`, which holds no error and is allowed, says.

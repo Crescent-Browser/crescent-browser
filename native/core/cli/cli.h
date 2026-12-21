@@ -44,6 +44,8 @@ struct Arg {
   // An option that may be given again: the values are kept, joined with commas. Any other option given twice is a usage error. On a command's last positional:
   // it takes every word left (`<id>...`).
   bool repeatable = false;
+  // A flag that has a one-letter form too (`-i` for `--interactive`); written like agent-browser's. Only a flag has one.
+  char short_name = '\0';
 };
 
 struct Example {
