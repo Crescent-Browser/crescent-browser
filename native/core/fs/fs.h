@@ -152,6 +152,9 @@ class Folder {
   std::optional<std::string> ReadLink(const std::string& name, int* error = nullptr) const;
   // Every entry name, in byte order. *error is not 0 when the folder could not be listed whole.
   std::vector<std::string> Names(int* error) const;
+  // The first `limit` names the folder gives (not the first in name order: a folder is read in the order it gives its entries), sorted. `*more` (when not null) is true when
+  // there was at least one more, which is not read; so a folder of any size costs at most limit + 1 reads.
+  std::vector<std::string> NamesUpTo(size_t limit, bool* more, int* error) const;
   // Each returns 0 or the errno. Symlink refuses to replace anything: it fails with EEXIST.
   int Symlink(const std::string& target, const std::string& name) const;
   // Sets the permission bits of a link itself (not of what it points to). Where the system has no such thing (Linux), that is not an error: 0.

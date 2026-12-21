@@ -7,6 +7,7 @@
 #include <memory>
 
 #include "native/core/config/internal.h"
+#include "native/core/config/toml_lines.h"
 
 namespace crescent::config::internal {
 namespace {
@@ -83,6 +84,9 @@ class Parser {
 
  private:
   // ---- errors ----
+  // How a message names a key: by its name when it is a plain word, or by "a key" when the caller asked for no key to be named (ParseOptions::name_keys).
+  std::string KeyText(const std::string& key) const { return opt_.name_keys ? KeyForMessage(key) : std::string("a key"); }
+
   bool Fail(size_t offset, std::string message) {
     if (!failed_) { failed_ = true; error_offset_ = offset; error_message_ = std::move(message); }
     return false;
@@ -206,7 +210,7 @@ class Parser {
         e->child->depth = cur->depth + 1;
         e->child->origin = Origin::kImplicit;
       } else if (!e->child) {
-        return Fail(at, "\"" + parts[i] + "\" is a value, not a table");
+        return Fail(at, KeyText(parts[i]) + " is a value, not a table");
       }
       cur = e->child.get();
       if (cur->aot) {
@@ -224,13 +228,13 @@ class Parser {
         e->child->depth = cur->depth + 1;
         e->child->origin = Origin::kExplicit;
       } else if (!e->child) {
-        return Fail(at, "\"" + last + "\" is already defined as a value");
+        return Fail(at, KeyText(last) + " is already defined as a value");
       } else if (e->child->aot) {
-        return Fail(at, "\"" + last + "\" is an array of tables");
+        return Fail(at, KeyText(last) + " is an array of tables");
       } else if (e->child->origin == Origin::kImplicit) {
         e->child->origin = Origin::kExplicit;
       } else {
-        return Fail(at, "table \"" + last + "\" is defined twice");
+        return Fail(at, (opt_.name_keys ? "table " + KeyText(last) : std::string("a table")) + " is defined twice");
       }
       cur = e->child.get();
     } else {
@@ -241,7 +245,7 @@ class Parser {
         e->child->aot = true;
         e->child->depth = cur->depth + 1;
       } else if (!e->child || !e->child->aot) {
-        return Fail(at, "\"" + last + "\" is already defined and is not an array of tables");
+        return Fail(at, KeyText(last) + " is already defined and is not an array of tables");
       }
       auto element = std::make_unique<Node>();
       element->depth = e->child->depth + 1;
@@ -306,11 +310,11 @@ class Parser {
         e->child->depth = cur->depth + 1;
         e->child->origin = Origin::kDotted;
       } else if (!e->child || e->child->aot || e->child->origin != Origin::kDotted) {
-        return Fail(at, "\"" + parts[i] + "\" is already defined and cannot be extended with a dotted key");
+        return Fail(at, KeyText(parts[i]) + " is already defined and cannot be extended with a dotted key");
       }
       cur = e->child.get();
     }
-    if (cur->Find(parts.back())) return Fail(at, "key \"" + parts.back() + "\" is defined twice");
+    if (cur->Find(parts.back())) return Fail(at, (opt_.name_keys && IsPlainKey(parts.back()) ? "key " + KeyForMessage(parts.back()) : KeyText(parts.back())) + " is defined twice");
     cur->Add(parts.back())->leaf = std::move(value);
     return true;
   }

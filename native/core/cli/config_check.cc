@@ -10,6 +10,8 @@
 // the shortcuts saved in Settings (a line of keybindings.toml that one of them keeps from doing anything), and the browser's URL parser (a site or a `contains` it
 // refuses). Those warnings are in config-status.json, in the browser's data folder, once the browser has read the file.
 #include <algorithm>
+#include <array>
+#include <cerrno>
 #include <map>
 #include <ostream>
 #include <set>
@@ -25,6 +27,8 @@
 #include "native/core/config/layout_map.h"
 #include "native/core/config/links_map.h"
 #include "native/core/config/loader.h"
+#include "native/core/config/pages_map.h"
+#include "native/core/config/pages_schedule.h"
 #include "native/core/config/places.h"
 #include "native/core/config/rules_map.h"
 #include "native/core/config/settings_map.h"
@@ -529,6 +533,271 @@ std::string StateText(const FileStatus& file) {
   return "";
 }
 
+// ---- Pages: pages.toml and pages/<name>/page.toml ----
+
+struct PageStatus {
+  std::string id;  // the folder's name, which is a page id (it was checked before the folder was read)
+  bool ok = false;
+  std::string error;
+  size_t error_line = 0;
+  size_t error_column = 0;
+  size_t sections = 0;
+  std::string needs;  // what the page loads or runs, in counts (PageNeedsSummary); empty when nothing
+  std::vector<std::string> warnings;
+  size_t more_warnings = 0;
+};
+
+struct PagesStatus {
+  bool schedule_present = false;
+  bool schedule_ok = false;
+  std::string schedule_error;
+  size_t schedule_error_line = 0;
+  size_t schedule_error_column = 0;
+  bool tz_named = false;       // tz names a zone (else "local"); the name itself is never shown
+  bool default_named = false;  // default names a page or a mod's start page (else Crescent's own); the name itself is never shown
+  size_t entries = 0;
+  std::vector<std::string> schedule_warnings;
+  size_t schedule_more_warnings = 0;
+  std::string folder_error;                 // pages/ could not be listed
+  std::vector<PageStatus> pages;            // in byte order of the id
+  std::vector<PageFolderSkip> skipped;      // folders in pages/ that are not read, with the reason
+  std::vector<std::string> unread_pages;    // page ids left out only because at most 16 pages are read
+  bool listing_cut_short = false;           // pages/ has more entries than were looked at
+  bool Any() const { return schedule_present || !folder_error.empty() || !pages.empty() || !skipped.empty(); }
+  size_t WarningCount() const {
+    size_t count = schedule_warnings.size() + schedule_more_warnings + skipped.size();
+    for (const PageStatus& page : pages) count += page.warnings.size() + page.more_warnings;
+    return count;
+  }
+};
+
+// Whether this computer has a zone of that name. Where no zone database is found at all, every name of the right shape is taken: the check then says nothing it does not know.
+bool ZoneKnownHere(std::string_view name) {
+  static constexpr std::array<std::string_view, 3> kRoots = {"/usr/share/zoneinfo", "/var/db/timezone/zoneinfo", "/usr/share/lib/zoneinfo"};
+  bool any_root = false;
+  for (const std::string_view root : kRoots) {
+    if (FollowedKindOf(std::string(root)) != PathKind::kFolder) continue;
+    any_root = true;
+    if (FollowedKindOf(Join(std::string(root), std::string(name))) == PathKind::kFile) return true;
+  }
+  return !any_root;
+}
+
+// Why a file of a page could not be read, when it is a link (never followed) or has more than one name.
+std::string OwnReadWhy(int error) {
+  if (error == ELOOP) return " (it is a link, which is not followed)";
+  if (error == 0) return " (it must be a file with one name)";
+  return " (" + ErrnoText(error) + ")";
+}
+
+std::string PositionedError(const std::string& error, size_t line, size_t column) {
+  if (line == 0) return error;
+  return "line " + std::to_string(line) + ", column " + std::to_string(column) + ": " + error;
+}
+
+void ReadPagesFolder(const std::string& config_folder, PagesStatus* status, std::vector<std::string>* notes) {
+  // pages.toml is read from the config folder's descriptor and never through a link or a second name, as a page's own files are: a link would take its reading to a file
+  // that is not the person's pages.toml. The config folder itself may be a link (it is the folder the person named).
+  std::string text;
+  ReadOutcome schedule_read = ReadOutcome::kAbsent;
+  int schedule_errno = 0;
+  {
+    OpenResult config_result = OpenResult::kOk;
+    size_t config_failed_at = 0;
+    int config_error = 0;
+    const Folder config = Folder::OpenBelow(config_folder, {}, false, &config_result, &config_failed_at, 0755, &config_error);
+    if (config_result == OpenResult::kOk) {
+      Ownership owner;
+      schedule_read = config.ReadOwnFile(kPagesFileName, kMaxPagesFileBytes, &text, &schedule_errno, &owner);
+    } else if (config_result != OpenResult::kMissing && config_result != OpenResult::kNotFolder) {
+      // A folder that is not there, or is a file, is said elsewhere. One that could not be opened for another reason is why pages.toml could not be looked at.
+      schedule_read = ReadOutcome::kFailed;
+      schedule_errno = config_error;
+    }
+  }
+  std::vector<std::pair<std::string, std::string>> named;
+  if (schedule_read != ReadOutcome::kAbsent) {
+    status->schedule_present = true;
+    if (schedule_read != ReadOutcome::kOk) {
+      status->schedule_error = schedule_read == ReadOutcome::kTooLarge ? std::string(kPagesFileName) + " is larger than 64 KiB" : std::string(kPagesFileName) + " cannot be read" + OwnReadWhy(schedule_errno);
+    } else {
+      const PagesSchedule schedule = ReadPagesFile(text, &ZoneKnownHere);
+      status->schedule_ok = schedule.ok;
+      status->schedule_error = schedule.error;
+      status->schedule_error_line = schedule.error_line;
+      status->schedule_error_column = schedule.error_column;
+      status->tz_named = schedule.tz != kLocalZone;
+      status->default_named = !schedule.default_page.empty();
+      status->entries = schedule.entries.size();
+      status->schedule_warnings = schedule.warnings;
+      status->schedule_more_warnings = schedule.more_warnings;
+      if (schedule.ok) {
+        for (const OpenEntry& entry : schedule.entries) named.emplace_back(entry.page, entry.Label());
+        named.emplace_back(schedule.default_page, "default");
+      }
+    }
+  }
+
+  // The pages folder, the page folders and their files are read below descriptors that were opened without following a link, so a link cannot take a page's reading
+  // out of the config folder (to another folder's page.toml, or to a file of the person's that is not a page's).
+  OpenResult pages_result = OpenResult::kOk;
+  size_t failed_at = 0;
+  int pages_error = 0;
+  Folder pages = Folder::OpenBelow(config_folder, {kPagesFolderName}, false, &pages_result, &failed_at, 0755, &pages_error);
+  if (pages_result == OpenResult::kMissing || pages_result == OpenResult::kNotFolder) {
+    // No pages folder (or a file where it would be): no pages.
+  } else if (pages_result == OpenResult::kLink) {
+    status->folder_error = "your pages folder is a link, which is not followed: a page is read from the folder itself";
+    return;
+  } else if (pages_result != OpenResult::kOk) {
+    status->folder_error = "your pages folder can't be read (" + ErrnoText(pages_error) + ")";
+    return;
+  } else {
+    // The listing stops after kMaxPageFolderEntries names, so a folder of a million entries costs that many reads, not a million.
+    int names_error = 0;
+    bool cut_short = false;
+    const std::vector<std::string> entries = pages.NamesUpTo(kMaxPageFolderEntries, &cut_short, &names_error);
+    if (names_error != 0) {
+      status->folder_error = "your pages folder can't be read (" + ErrnoText(names_error) + ")";
+      return;
+    }
+    std::vector<std::string> folders;
+    std::vector<size_t> positions;
+    std::vector<PageFolderSkip> links;
+    for (size_t i = 0; i < entries.size(); ++i) {
+      const std::string& name = entries[i];
+      int kind_error = 0;
+      const PathKind kind = pages.Kind(name, &kind_error);
+      // A name that is not a page id is never shown (it is text the person did not write for this): the entry is told by its place in the listing.
+      const std::string shown_name = IsPageId(name) ? name : std::string();
+      if (kind == PathKind::kFolder) {
+        folders.push_back(name);
+        positions.push_back(i + 1);
+      } else if (kind == PathKind::kLink) {
+        if (name.rfind('.', 0) != 0) links.push_back({shown_name, i + 1, "a link is not followed: a page is a folder of its own"});
+      } else if (kind == PathKind::kInaccessible) {
+        links.push_back({shown_name, i + 1, "cannot be looked at (" + ErrnoText(kind_error) + ")"});
+      }
+    }
+    PageFolders chosen = SelectPageFolders(std::move(folders), cut_short, std::move(positions));
+    status->skipped = std::move(chosen.skipped);
+    status->unread_pages = std::move(chosen.unread);
+    status->listing_cut_short = cut_short;
+    for (PageFolderSkip& skip : links) status->skipped.push_back(std::move(skip));
+    for (const std::string& id : chosen.read) {
+      PageStatus page;
+      page.id = id;
+      OpenResult open_result = OpenResult::kOk;
+      int open_error = 0;
+      Folder folder = Folder::OpenBelow(config_folder, {kPagesFolderName, id}, false, &open_result, &failed_at, 0755, &open_error);
+      PageFile file;
+      std::string page_text;
+      if (open_result != OpenResult::kOk) {
+        file.id = id;
+        file.error = open_result == OpenResult::kLink ? "the folder is a link, which is not followed" : "the folder cannot be opened (" + ErrnoText(open_error) + ")";
+      } else {
+        int read_error = 0;
+        Ownership owner;
+        const ReadOutcome read = folder.ReadOwnFile(kPageFileName, kMaxPageFileBytes, &page_text, &read_error, &owner);
+        std::optional<std::string_view> source;
+        if (read == ReadOutcome::kOk) source = page_text;
+        file = ReadPageFile(id, source);
+        if (read != ReadOutcome::kOk && read != ReadOutcome::kAbsent) {
+          file = PageFile();
+          file.id = id;
+          file.error = read == ReadOutcome::kTooLarge ? std::string(kPageFileName) + " is larger than 64 KiB" : std::string(kPageFileName) + " cannot be read" + OwnReadWhy(read_error);
+        }
+      }
+      page.ok = file.ok;
+      page.error = file.error;
+      page.error_line = file.error_line;
+      page.error_column = file.error_column;
+      page.sections = file.sections.size();
+      page.warnings = file.warnings;
+      page.more_warnings = file.more_warnings;
+      if (file.ok) {
+        page.needs = PageNeedsSummary(PageNeedsOf(file));
+        // An html section's file is read here, with the same check the browser makes before it shows it.
+        for (const PageSection& section : file.sections) {
+          if (section.kind != SectionKind::kHtml) continue;
+          std::string html;
+          int html_error = 0;
+          Ownership owner;
+          const ReadOutcome html_read = folder.ReadOwnFile(section.file, kMaxPageHtmlBytes, &html, &html_error, &owner);
+          std::string why;
+          // The section is told by its number and the file by "its html file": neither the id nor the file's name is text this report repeats.
+          if (html_read == ReadOutcome::kAbsent) why = "its html file is not in the page's folder";
+          else if (html_read == ReadOutcome::kTooLarge) why = "its html file is larger than 256 KiB";
+          else if (html_read != ReadOutcome::kOk) why = "its html file cannot be read" + OwnReadWhy(html_error);
+          else if (const std::string checked = CheckHtmlSection(html); !checked.empty()) why = "its html file " + checked;
+          if (why.empty()) continue;
+          if (page.warnings.size() < kMaxPageWarnings) page.warnings.push_back("section " + std::to_string(section.number) + ": " + why);
+          else ++page.more_warnings;
+        }
+      }
+      status->pages.push_back(std::move(page));
+    }
+  }
+  // A schedule that names a page that is not here: not an error (the page may be on its way), but it is said, once for each page.
+  std::set<std::string> said;
+  for (const auto& [page, label] : named) {
+    if (page.empty() || page.rfind("mod:", 0) == 0) continue;
+    const auto found = std::find_if(status->pages.begin(), status->pages.end(), [&](const PageStatus& candidate) { return candidate.id == page; });
+    if (found != status->pages.end() && found->ok) continue;
+    if (!said.insert(page).second) continue;
+    // The page's name is not repeated: it is a value in pages.toml, and the entry is told by its place in the file.
+    std::string why = "did not load";
+    if (found == status->pages.end()) {
+      if (std::ranges::find(status->unread_pages, page) != status->unread_pages.end()) why = "is skipped because at most " + std::to_string(kMaxPages) + " pages are read";
+      else if (status->listing_cut_short) why = "was not found in the " + std::to_string(kMaxPageFolderEntries) + " entries of pages/ that were looked at, which are not all of them";
+      else why = "is not in pages/";
+    }
+    notes->push_back(std::string(kPagesFileName) + ": " + label + " opens a page that " + why + ", so it is skipped");
+  }
+}
+
+std::string JsonStringList(const std::vector<std::string>& items) {
+  std::string out = "[";
+  for (size_t i = 0; i < items.size(); ++i) out += (i ? ", " : "") + JsonString(items[i]);
+  return out + "]";
+}
+
+std::string BuildPagesJson(const PagesStatus& pages) {
+  std::string out = "{\n    \"schedule\": ";
+  if (!pages.schedule_present) {
+    out += "null";
+  } else {
+    out += "{\"state\": " + JsonString(pages.schedule_ok ? "ok" : "error");
+    out += ", \"error\": " + (pages.schedule_error.empty() ? std::string("null") : JsonString(pages.schedule_error));
+    out += ", \"line\": " + (pages.schedule_error_line ? std::to_string(pages.schedule_error_line) : std::string("null"));
+    out += ", \"column\": " + (pages.schedule_error_line ? std::to_string(pages.schedule_error_column) : std::string("null"));
+    out += ", \"tz\": " + (pages.schedule_ok ? JsonString(pages.tz_named ? "named" : "local") : std::string("null"));
+    out += ", \"default\": " + (pages.schedule_ok ? JsonString(pages.default_named ? "page" : "start") : std::string("null"));
+    out += ", \"entries\": " + std::to_string(pages.entries);
+    out += ", \"warnings\": " + JsonStringList(pages.schedule_warnings) + ", \"moreWarnings\": " + std::to_string(pages.schedule_more_warnings) + "}";
+  }
+  out += ",\n    \"folderError\": " + (pages.folder_error.empty() ? std::string("null") : JsonString(pages.folder_error));
+  out += ",\n    \"pages\": [";
+  for (size_t i = 0; i < pages.pages.size(); ++i) {
+    const PageStatus& page = pages.pages[i];
+    out += std::string(i ? ",\n      " : "\n      ") + "{\"id\": " + JsonString(page.id) + ", \"state\": " + JsonString(page.ok ? "ok" : "error");
+    out += ", \"error\": " + (page.error.empty() ? std::string("null") : JsonString(page.error));
+    out += ", \"line\": " + (page.error_line ? std::to_string(page.error_line) : std::string("null"));
+    out += ", \"column\": " + (page.error_line ? std::to_string(page.error_column) : std::string("null"));
+    out += ", \"sections\": " + std::to_string(page.sections) + ", \"needs\": " + JsonString(page.needs);
+    out += ", \"warnings\": " + JsonStringList(page.warnings) + ", \"moreWarnings\": " + std::to_string(page.more_warnings) + "}";
+  }
+  out += pages.pages.empty() ? "]" : "\n    ]";
+  out += ",\n    \"skipped\": [";
+  for (size_t i = 0; i < pages.skipped.size(); ++i) {
+    const PageFolderSkip& skip = pages.skipped[i];
+    out += (i ? ", " : "") + std::string("{\"name\": ") + (skip.name.empty() ? std::string("null") : JsonString(skip.name)) + ", \"position\": " + (skip.position ? std::to_string(skip.position) : std::string("null")) +
+           ", \"reason\": " + JsonString(skip.reason) + "}";
+  }
+  out += "]\n  }";
+  return out;
+}
+
 bool IsFileProblem(const FileStatus& file) {
   return file.state == FileState::kError || file.state == FileState::kUnreadable || file.state == FileState::kTooLarge;
 }
@@ -544,6 +813,7 @@ struct Report {
   size_t warning_count = 0;
   StatusLine summary;
   std::vector<std::string> notes;
+  PagesStatus pages;
 };
 
 const char* SummaryKind(StatusLine::Kind kind) {
@@ -568,7 +838,8 @@ std::string BuildJson(const Report& report) {
   out += ",\n  \"defaultsFolder\": " + (report.defaults_folder.empty() ? std::string("null") : JsonString(report.defaults_folder));
   std::string status = BuildStatusJson(report.document);
   while (!status.empty() && status.back() == '\n') status.pop_back();
-  out += ",\n  \"status\": " + Indented(status, "  ") + "\n}\n";
+  out += ",\n  \"status\": " + Indented(status, "  ");
+  out += ",\n  \"pages\": " + BuildPagesJson(report.pages) + "\n}\n";
   return out;
 }
 
@@ -619,6 +890,29 @@ void WriteText(const Report& report, std::ostream& out) {
     } else if (!theme.user && !theme.error.empty()) {
       out << "\nCrescent's own " << shown(theme.id) << " theme could not be read: " << theme.error << "\n";
     }
+  }
+  if (report.pages.Any()) {
+    const PagesStatus& pages = report.pages;
+    out << "\nPages\n";
+    const auto warnings_of = [&](const std::vector<std::string>& warnings, size_t more) {
+      for (const std::string& warning : warnings) out << "      warning: " << shown(warning) << "\n";
+      if (more > 0) out << "      warning: and " << more << " more\n";
+    };
+    if (pages.schedule_present) {
+      if (pages.schedule_ok) out << "  " << kPagesFileName << "  ok (" << pages.entries << (pages.entries == 1 ? " entry" : " entries") << ", " << (pages.tz_named ? "a named time zone" : "local time") << ")\n";
+      else out << "  " << kPagesFileName << "  ERROR: " << shown(PositionedError(pages.schedule_error, pages.schedule_error_line, pages.schedule_error_column)) << "\n";
+      warnings_of(pages.schedule_warnings, pages.schedule_more_warnings);
+    }
+    if (!pages.folder_error.empty()) out << "  pages/  ERROR: " << shown(pages.folder_error) << "\n";
+    for (const PageStatus& page : pages.pages) {
+      if (page.ok) {
+        out << "  " << page.id << "  ok (" << page.sections << (page.sections == 1 ? " section" : " sections") << (page.needs.empty() ? std::string() : "; " + shown(page.needs)) << ")\n";
+      } else {
+        out << "  " << page.id << "  ERROR: " << shown(PositionedError(page.error, page.error_line, page.error_column)) << "\n";
+      }
+      warnings_of(page.warnings, page.more_warnings);
+    }
+    for (const PageFolderSkip& skip : pages.skipped) out << "  " << PageFolderSkipLabel(skip) << "  skipped: " << shown(skip.reason) << "\n";
   }
   if (!report.fs_problems.empty()) out << "\nCould not be checked\n";
   for (const std::string& line : report.fs_problems) out << "  " << shown(line) << "\n";
@@ -787,7 +1081,27 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
     for (ThemeStatus& theme : ReadUserThemeFolders(document.folder, shipped_files)) document.themes.push_back(std::move(theme));
     ReadOmarchy(env, shipped_files, &document.themes, &report.notes);
 
+    ReadPagesFolder(document.folder, &report.pages, &report.notes);
+
     report.summary = SummarizeStatus(document.files, document.themes);
+    // Pages and pages.toml are files of the folder too: a folder with only those is not "no files", and their warnings are the summary when nothing before them is.
+    if (report.pages.Any() && (report.summary.kind == StatusLine::Kind::kNoFiles || report.summary.kind == StatusLine::Kind::kAllLoaded)) {
+      const PagesStatus& pages = report.pages;
+      const size_t count = pages.WarningCount();
+      std::string first;
+      if (!pages.schedule_warnings.empty()) first = std::string(kPagesFileName) + ": " + pages.schedule_warnings.front();
+      for (const PageStatus& page : pages.pages) {
+        if (first.empty() && !page.warnings.empty()) first = "pages/" + page.id + ": " + page.warnings.front();
+      }
+      if (first.empty() && !pages.skipped.empty()) first = "pages/" + (pages.skipped.front().name.empty() ? std::string() : pages.skipped.front().name + ": ") + pages.skipped.front().reason;
+      if (count > 0 && !first.empty()) {
+        report.summary.kind = StatusLine::Kind::kWarning;
+        report.summary.text = first + (count > 1 ? " (and " + std::to_string(count - 1) + " more)" : std::string());
+      } else {
+        report.summary.kind = StatusLine::Kind::kAllLoaded;
+        report.summary.text = "All config files loaded";
+      }
+    }
     for (const FileStatus& file : document.files) {
       if (IsFileProblem(file)) report.problems.push_back(SummarizeStatus({file}).text);
       if (!file.defaults_error.empty()) report.problems.push_back("Crescent's own defaults could not be read (" + file.name + ")");
@@ -798,6 +1112,15 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
         report.problems.push_back(theme.user ? FindUserThemeProblem({theme}).text : ThemeProblemLine({theme}));
       }
       report.warning_count += theme.warnings.size() + theme.more_warnings;
+    }
+    {
+      const PagesStatus& pages = report.pages;
+      if (pages.schedule_present && !pages.schedule_ok) report.problems.push_back(std::string(kPagesFileName) + ": " + PositionedError(pages.schedule_error, pages.schedule_error_line, pages.schedule_error_column));
+      if (!pages.folder_error.empty()) report.problems.push_back(pages.folder_error);
+      for (const PageStatus& page : pages.pages) {
+        if (!page.ok) report.problems.push_back("pages/" + page.id + ": " + PositionedError(page.error, page.error_line, page.error_column));
+      }
+      report.warning_count += pages.WarningCount();
     }
     for (const std::string& line : fs_problems) report.problems.push_back(line);
     if (report.defaults_folder.empty() && located.error.empty()) report.problems.push_back("Crescent's shipped defaults were not found, so the themes that come with Crescent could not be read");

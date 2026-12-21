@@ -109,6 +109,8 @@ struct ParseOptions {
                                 // millions of tiny items cannot take the memory of the browser
   bool json_array_root = false; // ParseJsonc only: the top level may also be one [ ] list, and the result is then that list. Off, a top-level list is refused, as it
                                 // is in commands.jsonc. The TOML parser ignores it. Nothing else in either parser changes
+  bool name_keys = true;        // TOML only: an error about a key says which key when it is a plain word. Off, it says "a key" and nothing of what was written, for a
+                                // reader whose messages may be pasted where a key could be a secret (the page files). Nothing else changes
   bool json_strict = false;     // ParseJsonc only, for what a program prints: RFC 8259 and nothing more (no comment, no comma after the last item, no empty text), and an
                                 // object member whose value is null is kept, as Value::MakeNull(), for the reader's type checks to refuse
 };

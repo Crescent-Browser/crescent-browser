@@ -1,0 +1,27 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# An example of pages.toml, which says which of your pages opens when. This version of Crescent does not read it yet: a later version will. It is called
+# pages.example.toml here so that nothing takes it for yours; yours is pages.toml in your config folder.
+#
+# The first [[open]] entry that matches wins. Write every entry as [[open]]: that is the only form. An entry left out of the file because of a mistake is not used, with a
+# warning. If "open" is written in any other form (such as [open.morning]), the whole file is not read.
+
+tz = "local"        # "local" (this computer's own clock), or a name such as "Europe/London"
+default = ""        # the page when nothing matches; "" is Crescent's own start page
+
+[[open]]
+page = "morning"    # a page's id (the folder in pages/)
+days = "mon-fri"    # a day, a range such as mon-fri or fri-mon, "daily", or a list: ["mon", "wed-fri"]. Left out: every day
+from = "06:00"      # 24-hour HH:MM, in quotes. Included
+to = "11:00"        # Not included. A "to" before "from" runs past midnight, on the day it starts
+
+[[open]]
+page = "weekend"
+days = "sat-sun"
+
+[[open]]
+page = "mod:alex.dashboard"   # a mod's start page
+days = ["mon", "wed"]
+from = "22:00"
+to = "02:00"                  # until 02:00 on the next day
+on = ["new_tab"]              # "launch" and "new_tab". Left out: both

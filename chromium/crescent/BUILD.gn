@@ -1217,6 +1217,10 @@ portable_cpp("config_core") {
     "native/core/config/migrations.h",
     "native/core/config/numeric.cc",
     "native/core/config/parser.cc",
+    "native/core/config/pages_map.cc",
+    "native/core/config/pages_map.h",
+    "native/core/config/pages_schedule.cc",
+    "native/core/config/pages_schedule.h",
     "native/core/config/places.cc",
     "native/core/config/places.h",
     "native/core/config/program_queue.cc",
@@ -1249,6 +1253,8 @@ portable_cpp("config_core") {
     "native/core/config/theme_template.cc",
     "native/core/config/theme_template.h",
     "native/core/config/toml.h",
+    "native/core/config/toml_lines.cc",
+    "native/core/config/toml_lines.h",
     "native/core/config/value.cc",
     "native/core/config/write.cc",
   ]
@@ -1490,7 +1496,7 @@ if (!is_win) {
   }
 }
 # The shipped defaults, inside the app as Contents/Resources/defaults (read-only; an update replaces them with the app).
-# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, live-folders.toml, rules.toml, downloads.toml, layout.toml, keybindings.reference.toml, migrations, superboosts, themes):
+# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, menus.toml, live-folders.toml, rules.toml, downloads.toml, layout.toml, keybindings.reference.toml, migrations, pages, superboosts, themes):
 # without it there are no example files and every theme is drawn as one that could not be read.
 # The built-in theme folders (issue #281). List every folder of defaults/themes here.
 crescent_shipped_themes = [ "afterglow", "eclipse", "lumen", "meridian", "prism" ]
@@ -1503,6 +1509,7 @@ if (is_mac) {
       ":crescent_default_boost_example",
       ":crescent_default_hooks",
       ":crescent_default_migrations",
+      ":crescent_default_pages",
       ":crescent_default_scripts",
       ":crescent_default_skill_crescent",
       ":crescent_default_skill_make_theme",
@@ -1521,6 +1528,16 @@ if (is_mac) {
   bundle_data("crescent_default_boost_example") {
     sources = [ "defaults/superboosts/mail.google.com/boost.toml" ]
     outputs = [ "{{bundle_resources_dir}}/defaults/superboosts/mail.google.com/{{source_file_part}}" ]
+  }
+  # An example page and an example pages.toml (native/core/config/pages_map.h, pages_schedule.h). Nothing draws or schedules them.
+  bundle_data("crescent_default_pages") {
+    sources = [ "defaults/pages/morning/page.toml" ]
+    outputs = [ "{{bundle_resources_dir}}/defaults/pages/morning/{{source_file_part}}" ]
+    public_deps = [ ":crescent_default_pages_schedule" ]
+  }
+  bundle_data("crescent_default_pages_schedule") {
+    sources = [ "defaults/pages/pages.example.toml" ]
+    outputs = [ "{{bundle_resources_dir}}/defaults/pages/{{source_file_part}}" ]
   }
   # Only a note on how hooks work: Crescent ships none.
   bundle_data("crescent_default_hooks") {

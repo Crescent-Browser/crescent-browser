@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <cstring>
+#include <limits>
 
 namespace crescent::fs {
 
@@ -622,9 +623,12 @@ std::optional<std::string> Folder::ReadLink(const std::string& name, int* error)
   return std::nullopt;
 }
 
-std::vector<std::string> Folder::Names(int* error) const {
+std::vector<std::string> Folder::Names(int* error) const { return NamesUpTo(std::numeric_limits<size_t>::max(), nullptr, error); }
+
+std::vector<std::string> Folder::NamesUpTo(size_t limit, bool* more, int* error) const {
   std::vector<std::string> names;
   *error = 0;
+  if (more != nullptr) *more = false;
   if (const int injected = Injected("opendir", path_)) {
     *error = injected;
     return names;
@@ -649,7 +653,13 @@ std::vector<std::string> Folder::Names(int* error) const {
       break;
     }
     const std::string name(entry->d_name);
-    if (name != "." && name != "..") names.push_back(name);
+    if (name == "." || name == "..") continue;
+    // The one past the limit says there is more, and nothing after it is read: a folder of a million entries costs `limit` of them.
+    if (names.size() >= limit) {
+      if (more != nullptr) *more = true;
+      break;
+    }
+    names.push_back(name);
   }
   closedir(folder);
   std::sort(names.begin(), names.end());

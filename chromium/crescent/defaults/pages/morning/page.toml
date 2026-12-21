@@ -1,0 +1,59 @@
+# Copyright 2026 Crescent Authors. MIT License.
+#
+# An example of one of your own pages. This version of Crescent does not read pages yet: a later version will. Nothing in this folder is drawn or fetched.
+#
+# A page is a folder in your config folder, pages/<name>/, with a page.toml in it. The folder's name is the page's id: 1 to 32 of a-z, 0-9 and -, not starting with
+# "-". A page is made of sections. Each [[section]] has an id, a kind and the keys of that kind. A section with a mistake is left out, with a warning, and the page
+# is still drawn.
+#
+#   kind        keys
+#   unwatched   feed, show (1 to 10), refresh    the newest items of a feed that are not in your history
+#   feed        feed, show (1 to 50), refresh    an RSS, Atom or JSON feed
+#   calendar    ics, days (1 to 14), refresh     an iCalendar address; {secret:NAME} keeps it out of this file
+#   quotes      symbols, source, refresh         rows from a script ("script:quotes") or a mod ("mod:alex.stocks"); Crescent has no quote source of its own
+#   script      run, every (30s to 24h)          what a file in scripts/ prints
+#   html        file                             a file in this folder, as plain HTML with no script (write one next to this file, such as note.html)
+#   mod         mod                              a mod fills it
+# Any section may have a title.
+
+v = 1
+title = "Morning"
+columns = 2         # 1 to 3
+refresh = "15m"     # 5m to 24h: how often a section that fetches is refreshed, unless it has its own
+
+[[section]]
+id = "pint"
+kind = "unwatched"
+title = "Cheeky Pint"
+feed = "https://www.youtube.com/feeds/videos.xml?channel_id=UCexample"
+show = 1
+
+[[section]]
+id = "stocks"
+kind = "quotes"
+symbols = ["AAPL", "NVDA", "TSM"]
+source = "script:quotes"
+
+[[section]]
+id = "today"
+kind = "calendar"
+ics = "{secret:CALENDAR_ICS}"
+days = 1
+
+[[section]]
+id = "hn"
+kind = "feed"
+title = "Hacker News"
+feed = "https://news.ycombinator.com/rss"
+show = 5
+
+[[section]]
+id = "ci"
+kind = "script"
+run = "ci-status"
+every = "5m"
+
+[[section]]
+id = "focus"
+kind = "mod"
+mod = "alex.pomodoro"
