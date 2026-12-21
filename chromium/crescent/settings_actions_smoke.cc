@@ -1112,7 +1112,7 @@ int main(int argc, char** argv) {
       const auto command = crescent::ResolveShortcut(saved ? *saved : std::vector<crescent::ShortcutOverride>(), pressed, shipped).command;
       if (!command) return false;
       return crescent::ReservedByChoiceOrDefault(crescent::SavedShortcutPriority(prefs.get(), *command), crescent::DefaultsToUseBoth(*command),
-                                                 crescent::DefaultsToBrowserFirst(*command), /*browser_first_can_run=*/true).value_or(false);
+                                                 crescent::DefaultsToBrowserFirst(*command), /*devtools_focused=*/false, /*can_run=*/true).value_or(false);
     };
     const ui::Accelerator sidebar(ui::VKEY_S, ui::EF_PLATFORM_ACCELERATOR);
     const ui::Accelerator find_key(ui::VKEY_F, ui::EF_PLATFORM_ACCELERATOR);

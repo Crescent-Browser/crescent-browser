@@ -33,9 +33,8 @@ test('TabView does not ask for a hover card from the pointer on a Favorite with 
 
 test('the browser first default is wired into IsReservedCommandOrKey with the DevTools and can-run guards', () => {
   const code = added('chromium/patches/0004-pinned-stash-lifecycle.patch', 'chrome/browser/ui/browser_command_controller.cc');
-  assert.match(code, /crescent::DefaultsToBrowserFirst\(command_id\) &&\s*!crescent::DevToolsFrontEndHasFocus\(browser_\)/, 'docked DevTools keeps its keys');
-  assert.match(code, /crescent::ReservedByChoiceOrDefault\(\s*crescent::ChosenShortcutPriority\(command_id, event\),\s*crescent::DefaultsToUseBoth\(command_id\), browser_first,\s*browser_first && IsCommandEnabled\(command_id\)\)/,
-               'the saved choice first, then use both, then a browser first command that can run');
+  assert.match(code, /crescent::ReservedByChoiceOrDefault\(\s*crescent::ChosenShortcutPriority\(command_id, event\),\s*crescent::DefaultsToUseBoth\(command_id\), browser_first,\s*browser_first && crescent::DevToolsFrontEndHasFocus\(browser_\),\s*browser_first && IsCommandEnabled\(command_id\)\)/,
+               'the saved choice first, then use both, then a browser first command, not under docked DevTools focus, and only while it can run');
   assert.ok(!/DefaultsToUseBoth\(command_id\)\) return false;/.test(code), 'the old use-both early return is gone');
 });
 

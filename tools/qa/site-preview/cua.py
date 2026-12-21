@@ -21,8 +21,8 @@ def click_name(pid, wid, name, role=None):
     step = {'click': dict({'name': name}, **({'role': role} if role else {}))}
     r = call('run_steps', {'steps': [step], 'pid': pid, 'window_id': wid})
     return {k: r.get(k) for k in ('executed', 'failed_step', 'steps', 'error')}
-def click_xy(pid, wid, x, y):
-    return call('run_steps', {'steps': [{'click': {'x': x, 'y': y}}], 'pid': pid, 'window_id': wid}).get('executed')
+def click_xy(pid, wid, x, y, mode='background'):
+    return call('run_steps', {'steps': [{'click': {'x': x, 'y': y}}], 'pid': pid, 'window_id': wid, 'delivery_mode': mode}).get('executed')
 def move(x, y):
     return call('move_cursor', {'x': x, 'y': y, 'scope': 'desktop', 'delivery_mode': 'foreground'})
 def tree(pid, wid, query=None, max_elements=120):

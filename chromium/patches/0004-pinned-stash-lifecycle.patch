@@ -2664,11 +2664,11 @@ index 7a28550f0e..6dfa5daf1f 100644
 +    // window, and ⌘S there is the Sources panel's. A browser first command that
 +    // cannot run now (⌘S with tabs on top, Capture without a page) leaves its
 +    // key to the page, as the Arc-parity keys do.
-+    const bool browser_first = crescent::DefaultsToBrowserFirst(command_id) &&
-+                               !crescent::DevToolsFrontEndHasFocus(browser_);
++    const bool browser_first = crescent::DefaultsToBrowserFirst(command_id);
 +    if (const auto reserved = crescent::ReservedByChoiceOrDefault(
 +            crescent::ChosenShortcutPriority(command_id, event),
 +            crescent::DefaultsToUseBoth(command_id), browser_first,
++            browser_first && crescent::DevToolsFrontEndHasFocus(browser_),
 +            browser_first && IsCommandEnabled(command_id))) {
 +      return *reserved;
 +    }
