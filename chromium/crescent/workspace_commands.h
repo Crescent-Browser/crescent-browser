@@ -393,6 +393,9 @@ void ShowFavoritesDrop(views::View* region, const gfx::Point& point_in_screen, c
 // The dragged rows keep their places showing, dimmed, while a drag by the line (DropsByLine) carries the tabs' own views under the pointer: called
 // once as the drag starts with the strip's dragged views (a tab's, or a split view's), at their places in the list.
 void BeginDragSources(views::View* region, const std::vector<views::View*>& dragged);
+// Told by the sidebar's layouts: the place a layout gave the dragged `view`, in its parent's coordinates (a drag by the line keeps the places of the rows it
+// drags, which the dimmed marks follow). Nothing while no drag holds marks.
+void NoteDraggedSlot(const views::View* view, const gfx::Rect& slot);
 // The line or outline of a drop is not shown (the pointer is over something that has its own mark).
 void HideDropMark();
 void EndSidebarDrop();

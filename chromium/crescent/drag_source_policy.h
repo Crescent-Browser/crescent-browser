@@ -31,6 +31,13 @@ inline bool IsOwnGap(const std::vector<int>& kept_tops, const std::vector<int>& 
   return own && *own == gap;
 }
 
+// The same for the rows of a list that shows only part of its rows: `kept_tops` are the tops of all the rows that stay (in view or not), `rows_above_view`
+// how many of them are above what shows, and `slot` the place counted among the rows in view (what InsertionSlotAt answers). A list with no row that
+// stays has one place.
+inline bool IsOwnViewSlot(const std::vector<int>& kept_tops, const std::vector<int>& source_tops, size_t rows_above_view, size_t slot) {
+  return IsOwnGap(kept_tops, source_tops, rows_above_view + slot);
+}
+
 // Whether the dimmed copy of a dragged row's place is drawn: not while a copy that follows the pointer covers it (it would be drawn on it). `top`,
 // `bottom`: the place; `copy_top`, `copy_bottom`: one of the copies, as it shows now. The copy covers the place when it overlaps more than half of it.
 inline bool SourceMarkShown(int top, int bottom, int copy_top, int copy_bottom) {

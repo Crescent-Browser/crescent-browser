@@ -1,9 +1,11 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include <iostream>
+#include <vector>
 #include "base/at_exit.h"
 #include "base/check.h"
 #include "base/check_op.h"
 #include "crescent/sidebar_header_policy.h"
+#include "crescent/split_row.h"
 #include "crescent/site_preview_policy.h"
 namespace {
 // The Favorites area during a drag. In these, 240 is the sidebar's width, four
@@ -414,6 +416,40 @@ void CheckTilesShareTheWidth() {
   CHECK(!held.DraggedTileRect(0, full));  // the pointer is in the grid's rows: the tile follows it
   held.MoveTo(10, 50, 240);  // just below the one row, still in the area
   CHECK(held.DraggedTileRect(0, full) == (FavoriteTile{0, 0, 232, 44}));
+  // A mixed drag (a Favorite and two Today tabs, over 4 Favorites): the cells are those of the grid as laid out, the dragged Favorite's tile included.
+  FavoritesDrag mixed = StartFavoritesDrag(4, 3, 1, 4);
+  CHECK_EQ(mixed.others, 3);
+  CHECK_EQ(mixed.dropped, 6);
+  CHECK_EQ(mixed.brings, 2);
+  mixed.MoveTo(10, 10, 240);
+  CHECK(mixed.entered);
+  mixed.FollowGap(full - 2, 60, full);  // second row, last column: no further than the end of the tiles there
+  CHECK_EQ(mixed.gap, 4);
+  // The slot the layout opens agrees with where the tile lands in the model: tiles before it keep their slots, the others shift by the new tiles, and
+  // the tile dropped at `gap` becomes the `gap`th Favorite.
+  for (int favorites = 0; favorites <= 6; ++favorites) {
+    for (int gap = 0; gap <= favorites; ++gap) {
+      std::vector<crescent::FavoritePlace> pins(static_cast<size_t>(favorites), crescent::FavoritePlace{.favorite = true});
+      pins.push_back({});  // the pin that joins, last among the pins
+      const int moving = favorites;
+      const int to = crescent::FavoriteSlotIndex(pins, moving, gap);
+      CHECK_EQ(to, gap);
+      for (int j = 0; j < favorites; ++j) CHECK_EQ(crescent::FavoriteLayoutSlot(j, gap, 1), j < gap ? j : j + 1);
+      CHECK_EQ(crescent::FavoriteLayoutSlot(gap, -1, 1), gap);  // no gap: the slots are the indexes
+    }
+  }
+  // A grid that grows a row under the drag (4 Favorites and a fifth coming) keeps its cells: the second row's first cell is slot 4, whatever the gap.
+  FavoritesDrag grows = StartFavoritesDrag(4, 1, 0, 4);
+  grows.MoveTo(100, 20, 240);
+  grows.FollowGap(5, 20, full);
+  CHECK_EQ(grows.gap, 0);
+  grows.MoveTo(100, 50, 240);  // the second row, which the held grid already has
+  grows.FollowGap(5, 52, full);
+  CHECK_EQ(grows.gap, 4);
+  grows.FollowGap(5, 20, full);
+  CHECK_EQ(grows.gap, 0);
+  grows.FollowGap(5, 52, full);
+  CHECK_EQ(grows.gap, 4);
   std::cout << "FAVORITES_TILES_PASS\n";
 }
 }  // namespace

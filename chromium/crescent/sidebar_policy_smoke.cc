@@ -2238,6 +2238,13 @@ void DragSourcePlaces() {
   CHECK(SourceMarkShown(100, 134, 117, 151));   // exactly half: shown
   CHECK(!SourceMarkShown(100, 134, 116, 150));  // a pixel more than half
   CHECK(SourceMarkShown(100, 134, 66, 100));    // just above it
+  // A Today list scrolled so that rows are out of view: the place counted among the rows in view is offset by the rows above them, so the own place is still
+  // the one the row came from. Rows at 0, 36, 72 (two scrolled above the view), the dragged row came from between the second and the third.
+  const std::vector<int> all = {-72, -36, 36, 72};  // the rows that stay (the first two above what shows), the dragged one was at 0
+  CHECK(crescent::IsOwnViewSlot(all, {0}, 2, 0));    // before the first row in view: the dragged row's own place
+  CHECK(!crescent::IsOwnViewSlot(all, {0}, 2, 1));
+  CHECK(!crescent::IsOwnViewSlot(all, {0}, 0, 0));   // (counted from the top of the whole list it would be another place)
+  CHECK(crescent::IsOwnViewSlot({}, {10}, 0, 0));    // the only row of the list
   std::cout << "DRAG_SOURCE_PASS\n";
 }
 

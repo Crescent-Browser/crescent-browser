@@ -63,6 +63,11 @@ inline constexpr FavoriteTile FavoriteTileAt(int slot, int count, int max_column
   const int right = static_cast<int>(unit * (slot_in_row + 1) / columns) - kFavoriteTileGap;
   return {left, (std::max(0, slot) / columns) * (kFavoriteTileHeight + kFavoriteTileGap), std::max(0, right - left), kFavoriteTileHeight};
 }
+// Where the tile that is `index`th among those already in the grid (reading order, the drag's new tiles not counted) sits in the grid the layout makes
+// when a drag opens `new_tiles` slots from `gap` on (-1: none): from the gap on, the tiles make room.
+inline constexpr int FavoriteLayoutSlot(int index, int gap, int new_tiles) {
+  return gap >= 0 && index >= gap ? index + new_tiles : index;
+}
 // The slot of a grid of `count` tiles that the point (`x`, `y`, in the grid's own coordinates, left to right) is in: the tile that holds it, or the
 // nearest one past an edge. At most `last_slot` (a dragged tile goes no further than the end of the tiles that stay).
 inline constexpr int FavoriteSlotAt(int count, int max_columns, int full_width, int last_slot, int x, int y) {
@@ -127,7 +132,9 @@ struct FavoritesDrag {
   // among the grid as it would be (the tiles that stay and the new ones), no further than the end of the tiles that stay. The cells do not depend on
   // where the gap is, so a gap that opens under the pointer does not move the answer. True when the slot changed.
   constexpr bool FollowGap(int x, int y, int full_width) {
-    const int slot = entered && brings > 0 ? FavoriteSlotAt(others + brings, columns, full_width, others, x, y) : -1;
+    // The grid as the layout has it: every tile of the drop (the Favorites that stay, any dragged along with the new ones, and the new ones), with the
+    // slot no further than the end of the tiles already there.
+    const int slot = entered && brings > 0 ? FavoriteSlotAt(dropped, columns, full_width, dropped - brings, x, y) : -1;
     const bool changed = slot != gap;
     gap = slot;
     return changed;

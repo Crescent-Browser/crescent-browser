@@ -47,8 +47,7 @@ test('a row dragged stays in its place, faded, on every drag: the pin drag and t
 
 test('dropping a row back onto its own place shows no line, in Today and among the pinned rows', () => {
   const resolve = body(folders, 'RowDragTarget ResolveRowDragTarget(');
-  assert.match(resolve, /own_gap = OwnGap\(kept, source_tops\);/);
-  assert.match(resolve, /rows_above_view \+ slot == \*own_gap\)\) return RowDragTarget\(\);/);
+  assert.match(resolve, /IsOwnViewSlot\(kept_tops, source_tops, rows_above_view, slot\)\) return RowDragTarget\(\);/, 'counted over all the rows, in view or not');
   assert.match(resolve, /IsOwnGap\(kept, source_tops, gap\)\) return RowDragTarget\(\);/);
   assert.match(read('chromium/crescent/drag_source_policy.h'), /inline std::optional<size_t> OwnGap\(/);
 });
@@ -78,17 +77,42 @@ test('over the Favorites grid the copy is a favicon tile the size of the grid\'s
 test('the grid opens a slot at the pointer, its tiles making room, and the drop puts the Favorite there', () => {
   const container = added('chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc');
   assert.match(container, /crescent_favorites_drag_->FollowGap\(\s*GetMirroredXInView\(point\.x\(\)\), point\.y\(\), CrescentFavoriteFullWidth\(\)\);/);
-  assert.match(container, /const int first = drag->gap >= 0 \? drag->gap/, 'the dashed slot is at the gap');
+  assert.match(container, /drag->gap >= 0\s*\? drag->gap/, 'the dashed slot is at the gap');
   assert.doesNotMatch(container, /IsDraggingPinnedTabs\(\)\) \{\s*return;/, 'a pin dragged by the line brings a tile of its own too');
   const layout = added('chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc');
   assert.match(layout, /const bool stretched = favorites_pass && !collapsed;/, 'a collapsed sidebar keeps its one column');
-  assert.match(layout, /if \(gap_slot >= 0 && slot >= gap_slot\) slot \+= new_tiles;/, 'the tiles from the gap on make room');
-  assert.match(layout, /crescent::FavoriteTileAt\(slot, grid_tiles, columns, full_width\)/);
+  assert.match(layout, /crescent::FavoriteLayoutSlot\(tiles_placed\+\+, gap_slot, new_tiles\)/, 'the tiles from the gap on make room');
+  assert.match(layout, /grid_tiles, columns, full_width\)/);
   const handler = added('chrome/browser/ui/views/tabs/common/tab_drag_handler.cc');
   assert.match(handler, /crescent::FavoriteSlotIndex\(\s*pins, index, favorite_slot < 0 \? -1 : favorite_slot \+ placed\)/);
   assert.match(handler, /std::exchange\(crescent_pending_favorite_slot_, -1\)/);
   assert.match(folders, /ToggleFavorite\(browser, tab, target\.favorite_slot >= 0 \? std::optional<int>\(target\.favorite_slot\) : std::nullopt\);/);
   assert.match(read('chromium/crescent/keyboard_parity.cc'), /if \(favorite && slot && \*slot >= 0\) target = std::min\(target, \*slot\);/);
+});
+
+test('the marks follow the rows\' laid-out places, not the places they had when the drag began', () => {
+  // The layouts tell where a dragged row's place is now (a grid that grows, a tab that opens above); the marks are moved once that layout is done.
+  const pinned = added('chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc');
+  assert.match(pinned, /crescent::NoteDraggedSlot\(child, gfx::Rect\(x, y, bounds\.width\(\), bounds\.height\(\)\)\);/);
+  assert.match(added('chrome/browser/ui/views/tabs/common/unpinned_tab_container_view_vertical_layout.cc'), /crescent::NoteDraggedSlot\(child, gfx::Rect\(x, height, bounds\.width\(\), bounds\.height\(\)\)\);/);
+  const note = body(folders, 'void NoteDraggedSlot(');
+  assert.match(note, /PostTask\(FROM_HERE, base::BindOnce\(&RefreshDragSources\)\)/, 'never inside the layout that asked');
+  assert.match(body(folders, 'std::vector<gfx::Rect> UpdateDragSources(views::View* region) {'), /held\.slots\.find\(item->source\.view\(\)\)/);
+  assert.match(body(folders, 'std::vector<gfx::Rect> UpdateDragSources(views::View* region) {'), /parent->GetMirroredRect\(slot\)/, 'right to left');
+  // Under the list, so the copy in the list is above a mark where they overlap.
+  assert.match(body(folders, 'void BeginDragSources('), /host->ReorderChildView\(mark, static_cast<int>\(\*at\)\);/);
+});
+
+test('the tile stays through the list\'s scrolls, goes with a tear-off, and a collapsed sidebar shows a tile and a one-column slot', () => {
+  const update = body(folders, 'SidebarDropTarget UpdateTabsDrop(');
+  assert.match(update, /pinned->CrescentFavoritesDropTile\(\)\) \{\s*ShowFavoritesDrop\(region, point_in_screen, dragged, dragging\);\s*return out;/, 'a scroll under the pointer over the grid');
+  assert.match(added('chrome/browser/ui/views/tabs/common/tab_drag_handler.cc'), /CrescentEndFavoritesDrag\(\);\s*\/\/ The marks, the tile and the hidden copies are this window's[^\n]*\n\s*crescent::EndSidebarDrop\(\);/);
+  const container = added('chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc');
+  assert.match(container, /return CrescentFollowCollapsedFavorites\(point_in_screen, dragged\);/);
+  assert.match(container, /std::optional<gfx::Rect> PinnedTabContainerView::CrescentCollapsedSlot\(\) const/);
+  assert.match(added('chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc'), /if \(hole_at >= 0 && collapsed_placed\+\+ == hole_at\) y \+= hole_height \+ kTabPadding;/);
+  // A tile that is hidden is taken off its sidebar, not left there.
+  assert.match(body(folders, 'void ShowFavoriteTile('), /old->RemoveChildViewT\(tile\);/);
 });
 
 test('the rules are unit-tested', () => {
@@ -98,4 +122,7 @@ test('the rules are unit-tested', () => {
   const smoke = read('chromium/crescent/sidebar_policy_smoke.cc');
   assert.match(smoke, /DRAG_SOURCE_PASS/);
   assert.match(smoke, /FavoriteSlotIndex\(grid, 4, 2\), 2/);
+  assert.match(smoke, /IsOwnViewSlot\(all, \{0\}, 2, 0\)/, 'a scrolled Today list');
+  assert.match(header, /FavoriteLayoutSlot\(j, gap, 1\)/, 'the layout shift agrees with the model');
+  assert.match(header, /mixed\.gap, 4/, 'a Favorite dragged along with Today tabs');
 });
