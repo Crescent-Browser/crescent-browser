@@ -5,11 +5,13 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
 #include <string>
+#include <vector>
 
 #include "native/core/fs/fs.h"
 
@@ -214,6 +216,45 @@ int main() {
       const ScopedFaults faults(&hook);
       Check(WriteNewFile(root + "/denied", 0600, "abc", &made) == EACCES && !made && KindOf(root + "/denied") == PathKind::kAbsent, "write: a failed open makes nothing");
     }
+  }
+
+  // A listing that stops: NamesUpTo reads at most limit + 1 names of a folder, however many it holds.
+  {
+    const std::string many = root + "/many";
+    Check(mkdir(many.c_str(), 0755) == 0, "names: a folder was made");
+    for (int i = 0; i < 12; ++i) Write(many + "/f" + std::string(i < 10 ? "0" : "") + std::to_string(i), "x");
+    OpenResult result = OpenResult::kFailed;
+    Folder opened = Folder::OpenBelow(many, {}, false, &result, nullptr, 0755, &error);
+    Check(result == OpenResult::kOk, "names: the folder opens");
+    bool more = true;
+    std::vector<std::string> names = opened.NamesUpTo(5, &more, &error);
+    Check(error == 0 && more && names.size() == 5 && std::is_sorted(names.begin(), names.end()), "names: five of twelve, sorted, and more is said");
+    names = opened.NamesUpTo(12, &more, &error);
+    Check(error == 0 && !more && names.size() == 12, "names: exactly the number held is not more");
+    names = opened.NamesUpTo(13, &more, &error);
+    Check(!more && names.size() == 12, "names: a limit above the number held");
+    names = opened.NamesUpTo(0, &more, &error);
+    Check(more && names.empty(), "names: a limit of none");
+    names = opened.NamesUpTo(11, nullptr, &error);
+    Check(error == 0 && names.size() == 11, "names: more may be left out");
+    Check(opened.Names(&error).size() == 12 && error == 0, "names: Names is every name");
+    // The reads: with a limit of 5, the 5 names, the one more, "." and ".." (a system may give them anywhere), and no more.
+    int reads = 0;
+    const FaultHook count = [&](const std::string& op, const std::string& path) {
+      if (op == "readdir" && path == many) ++reads;
+      return 0;
+    };
+    {
+      const ScopedFaults faults(&count);
+      opened.NamesUpTo(5, &more, &error);
+    }
+    Check(reads > 0 && reads <= 5 + 1 + 2, "names: the reads stop after the limit: " + std::to_string(reads));
+    reads = 0;
+    {
+      const ScopedFaults faults(&count);
+      opened.Names(&error);
+    }
+    Check(reads >= 12, "names: and Names reads them all: " + std::to_string(reads));
   }
 
   const std::string command = "rm -rf '" + root + "'";

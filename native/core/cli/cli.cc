@@ -455,7 +455,7 @@ CommandTable DefaultCommands() {
              {{"crescent config check", "Check ~/.config/crescent (or where CRESCENT_CONFIG_DIR points) and say what is wrong, with line and column."},
               {"crescent config check --json --dir /tmp/crescent-test", "The same for a test folder, as JSON."}},
              {{0, "Every file loaded. Warnings are listed but do not change the code."},
-              {1, "A file or a theme (your own, or the one Follow Omarchy offers) has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at."},
+              {1, "A file, a theme (your own, or the one Follow Omarchy offers), a page or `pages.toml` has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at."},
               {2, "The command was used wrongly."},
               {3, "There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read."}},
              RunConfigCheck});

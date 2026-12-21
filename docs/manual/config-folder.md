@@ -163,6 +163,56 @@ Your own keyboard shortcuts, one line for each key:
 
 [Keyboard shortcuts](keybindings.md#your-own-file) describes the whole file: sections for each system, the key names, presets, and the keys the system keeps. **Settings > Shortcuts** shows these keys and writes its changes here, into this computer's own section ([how](keybindings.md#the-file-and-settings--shortcuts)).
 
+### pages/ and pages.toml
+
+Your own pages, one folder each: `pages/<name>/page.toml`. A page is a few sections on one screen, such as the newest video of a channel you follow, a few prices, a calendar or a page of your own. `pages.toml` says which page opens when.
+
+**This version of Crescent does not show pages yet.** It only checks the files. Run `crescent config check`: it reads `pages.toml` and every `page.toml`, says what is wrong with the line and column, and says in counts what each page would load from the web and what it would run. What it says about your pages and `pages.toml` never repeats a title, an address, a name, a key or a value you wrote; it gives the line and column instead. The rest of the report does not promise that: other files' messages can name a key, and the report starts with the path of your config folder. Read it before you paste it. Nothing is fetched and nothing is run.
+
+A page:
+
+```toml
+# pages/morning/page.toml
+title = "Morning"
+columns = 2           # 1 to 3
+refresh = "15m"       # 5 minutes to 24 hours
+
+[[section]]
+id = "pint"
+kind = "unwatched"    # new videos of a channel that you have not watched
+feed = "https://www.youtube.com/@example"
+show = 1
+```
+
+* The folder's name is the page's name: 1 to 32 of `a-z`, `0-9` and `-`. At most 16 pages are read, out of the first 256 entries of `pages/`. A folder that is skipped for its name is told by its place in `pages/`, not by its name.
+* A page has up to 24 sections. Each has an `id` that is its own on that page and a `kind`: `unwatched`, `quotes`, `calendar`, `feed`, `script`, `html` or `mod`. The file `defaults/pages/morning/page.toml` in the app shows every kind and key.
+* Web addresses must be `https`. An address of a computer on your own network, or one written as numbers, is not allowed.
+* A section that has a mistake is left out, and `config check` says why. The rest of the page still works. A file that does not parse is not read at all.
+
+When pages open:
+
+```toml
+# pages.toml
+tz = "local"          # or a name such as "Europe/London"
+default = ""          # the page when nothing matches. "" is Crescent's own start page
+
+[[open]]
+page = "morning"
+days = "mon-fri"      # "daily", "sat", "fri-mon", or a list: ["mon", "wed-fri"]
+from = "06:00"        # in quotes. Included
+to = "11:00"          # not included. A `to` before `from` runs past midnight
+on = ["new_tab"]      # "launch", "new_tab". Left out: both
+```
+
+* The first entry that matches wins.
+* Write each entry as `[[open]]`. That is the only form. If `open` is anything else (`[open]`, `[open.<name>]` tables, a number, or a mix of the two forms), the whole file is rejected, and `config check` says so. When Crescent reads `pages.toml`, it keeps using the schedule it had until you fix the file.
+* `pages.toml` must be a file of its own with one name. A link to a file, or a second name for one, is not read. Your config folder itself may be a link.
+* A web address of `localhost`, or a name under it, is not allowed.
+* The clock is the one of the time zone. When the clocks change, an hour that does not exist matches nothing, and an hour that happens twice matches both times.
+* An entry with any mistake is left out, and `config check` says why. It is never kept with the wrong key ignored, so a misspelled `from` does not turn a morning rule into an all-day one.
+* A private window and safe mode always show Crescent's own start page.
+* `defaults/pages/pages.example.toml` in the app is an example.
+
 ### hooks/
 
 Your own programs, run when something happens. See [Hooks](#hooks) below.

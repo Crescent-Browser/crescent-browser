@@ -20,7 +20,7 @@ import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / 'native/core/config'
-SOURCES = ('command_registry.cc', 'value.cc', 'numeric.cc', 'parser.cc', 'serialize.cc', 'test/command_registry_test.cc')
+SOURCES = ('command_registry.cc', 'value.cc', 'numeric.cc', 'parser.cc', 'toml_lines.cc', 'serialize.cc', 'test/command_registry_test.cc')
 OUTPUT = ROOT / 'chromium/crescent/defaults/keybindings.reference.toml'
 # What the check reads besides the file, as ctest passes it (CMakeLists.txt).
 CHECKED = (CORE / 'command_ids.lock', ROOT / 'chromium/crescent/sidebar_commands.h', ROOT / 'chromium/crescent/command_bar.cc')

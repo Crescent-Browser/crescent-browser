@@ -612,6 +612,12 @@
     "defaults/migrations/README": {
       "provenance": "crescent"
     },
+    "defaults/pages/morning/page.toml": {
+      "provenance": "crescent"
+    },
+    "defaults/pages/pages.example.toml": {
+      "provenance": "crescent"
+    },
     "defaults/rules.toml": {
       "provenance": "crescent"
     },

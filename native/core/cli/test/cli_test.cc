@@ -38,6 +38,7 @@
 #include "native/core/cli/control_client.h"
 #include "native/core/fs/fs.h"
 #include "native/core/config/commands_map.h"
+#include "native/core/config/pages_map.h"
 #include "native/core/config/downloads_map.h"
 #include "native/core/config/hooks.h"
 #include "native/core/config/jsonc.h"
@@ -2828,6 +2829,452 @@ void DownloadsFiles(const Sandbox& box) {
 
 // layout.toml (v0.2 step 5, PR 5.7): each widget is read on its own, a click may name an entry of commands.jsonc, and local/layout.toml is laid over the shared file by
 // id. The limits are judged on the two together and said by the file that holds the widget that is left out.
+// pages.toml and pages/<name>/page.toml: read by the same code the browser will use, with the line and column of what does not parse.
+void PagesFiles(const Sandbox& box) {
+  g_section = "pages";
+  const std::string page_text =
+      "v = 1\ntitle = \"Morning\"\ncolumns = 2\n\n[[section]]\nid = \"pint\"\nkind = \"unwatched\"\nfeed = \"https://www.youtube.com/@example\"\nshow = 1\n\n"
+      "[[section]]\nid = \"notes\"\nkind = \"html\"\nfile = \"notes.html\"\n";
+  const auto pages_of = [&](const std::string& out, const std::string& what) { return Json(out, what); };
+  const auto page_named = [](const config::Value& document, const std::string& id) -> const config::Value* {
+    const config::Value* list = At(document, {"pages", "pages"});
+    for (size_t i = 0; list && i < list->size(); ++i) {
+      if (list->item(i).GetString({"id"}) == id) return &list->item(i);
+    }
+    return nullptr;
+  };
+
+  // No pages at all: nothing is said, and the JSON has a pages member that is empty.
+  const fs::path none = box.root / "pages-none";
+  Write(none / "settings.toml", "[appearance]\ntab_size = \"compact\"\n");
+  Result none_run = RunCli(box, {"config", "check", "--json", "--dir", none.string()});
+  CheckCode(none_run.code, 0, "a folder with no pages");
+  const config::Value none_document = pages_of(none_run.out, "no pages");
+  Check(At(none_document, {"pages"}) != nullptr && !none_document.GetString({"pages", "schedule", "state"}).has_value(), "no pages.toml: the schedule is null");
+  Check(At(none_document, {"pages", "pages"}) && At(none_document, {"pages", "pages"})->size() == 0, "and no pages");
+  Check(At(none_document, {"pages", "skipped"}) && At(none_document, {"pages", "skipped"})->size() == 0, "and none skipped");
+  CheckNo(RunCli(box, {"config", "check", "--dir", none.string()}).out, "Pages", "the text says nothing of pages");
+
+  // A good page and a good schedule.
+  const fs::path good = box.root / "pages-good";
+  Write(good / "pages" / "morning" / "page.toml", page_text);
+  Write(good / "pages" / "morning" / "notes.html", "<p>Hello</p>\n");
+  Write(good / "pages.toml", "tz = \"UTC\"\ndefault = \"morning\"\n\n[[open]]\npage = \"morning\"\ndays = \"mon-fri\"\nfrom = \"06:00\"\nto = \"11:00\"\n");
+  const std::map<std::string, std::string> before = Snapshot(good);
+  Result good_run = RunCli(box, {"config", "check", "--json", "--dir", good.string()});
+  CheckCode(good_run.code, 0, "good pages");
+  const config::Value good_document = pages_of(good_run.out, "good pages");
+  CheckEq(good_document.GetString({"pages", "schedule", "state"}).value_or(""), "ok", "pages.toml is ok");
+  CheckEq(good_document.GetString({"pages", "schedule", "tz"}).value_or(""), "named", "its zone is a name, and the name is not printed");
+  CheckEq(good_document.GetString({"pages", "schedule", "default"}).value_or(""), "page", "its default is a page, and the name is not printed");
+  Check(good_document.GetInteger({"pages", "schedule", "entries"}) == 1, "one entry");
+  const config::Value* morning = page_named(good_document, "morning");
+  Check(morning && morning->GetString({"state"}) == "ok", "the page is ok");
+  Check(morning && morning->Get({"title"}) == nullptr, "its title is not printed");
+  CheckNo(good_run.out, "Morning", "nor anywhere else");
+  Check(morning && morning->GetInteger({"sections"}) == 2, "its sections");
+  Check(morning && morning->GetString({"needs"}).value_or("") == "loads from 1 host; compares feeds with your history on this computer; shows 1 html file", "what it loads is said, in counts");
+  CheckNo(good_run.out, "youtube", "no host is named");
+  Check(morning && morning->Get({"warnings"}) && morning->Get({"warnings"})->size() == 0, "no warnings");
+  Check(good_document.GetInteger({"warningCount"}) == 0, "warningCount is 0");
+  Check(At(good_document, {"problems"}) && At(good_document, {"problems"})->size() == 0, "no problems");
+  Check(before == Snapshot(good), "nothing in the folder changed");
+  Result good_text = RunCli(box, {"config", "check", "--dir", good.string()});
+  CheckHas(good_text.out, "Pages", "the text has a Pages block");
+  CheckHas(good_text.out, "pages.toml  ok (1 entry, a named time zone)", "it says the schedule");
+  CheckHas(good_text.out, "morning  ok (2 sections; loads from 1 host; compares feeds with your history on this computer; shows 1 html file)", "and the page");
+
+  // A page that does not parse: exit 1, and the place of the mistake.
+  const fs::path broken = box.root / "pages-broken";
+  Write(broken / "pages" / "good" / "page.toml", "v = 1\n");
+  Write(broken / "pages" / "broken" / "page.toml", "v = 1\n[[section]\nid = \"x\"\n");
+  Result broken_run = RunCli(box, {"config", "check", "--json", "--dir", broken.string()});
+  CheckCode(broken_run.code, 1, "a page that does not parse");
+  const config::Value broken_document = pages_of(broken_run.out, "broken page");
+  const config::Value* bad = page_named(broken_document, "broken");
+  Check(bad && bad->GetString({"state"}) == "error", "it is an error");
+  Check(bad && bad->GetInteger({"line"}) == 2 && bad->GetInteger({"column"}) == 11, "with its line and column");
+  const config::Value* fine = page_named(broken_document, "good");
+  Check(fine && fine->GetString({"state"}) == "ok", "the other page still reads");
+  const config::Value* broken_problems = At(broken_document, {"problems"});
+  bool names_the_place = false;
+  for (size_t i = 0; broken_problems && i < broken_problems->size(); ++i) names_the_place = names_the_place || broken_problems->item(i).string_value() == "pages/broken: line 2, column 11: expected ]]";
+  Check(names_the_place, "the problem names the page, the line and the column");
+  Result broken_text = RunCli(box, {"config", "check", "--dir", broken.string()});
+  CheckHas(broken_text.out, "broken  ERROR: line 2, column 11: expected ]]", "the text says it too");
+  CheckHas(broken_text.out, "Result: pages/broken: line 2, column 11", "and the result starts from it");
+
+  // pages.toml that does not parse, and one that is for a later version.
+  const fs::path bad_schedule = box.root / "pages-bad-schedule";
+  Write(bad_schedule / "pages.toml", "tz = \"UTC\"\n[[open]\n");
+  Result bad_schedule_run = RunCli(box, {"config", "check", "--json", "--dir", bad_schedule.string()});
+  CheckCode(bad_schedule_run.code, 1, "a pages.toml that does not parse");
+  const config::Value bad_schedule_document = pages_of(bad_schedule_run.out, "bad schedule");
+  CheckEq(bad_schedule_document.GetString({"pages", "schedule", "state"}).value_or(""), "error", "its state");
+  Check(bad_schedule_document.GetInteger({"pages", "schedule", "line"}) == 2, "its line");
+  Check(bad_schedule_document.GetInteger({"pages", "schedule", "column"}).has_value(), "and its column");
+  CheckHas(RunCli(box, {"config", "check", "--dir", bad_schedule.string()}).out, "pages.toml  ERROR: line 2, column ", "the text says where");
+  Write(bad_schedule / "pages.toml", "v = 2\n");
+  CheckCode(RunCli(box, {"config", "check", "--dir", bad_schedule.string()}).code, 0, "a pages.toml has no version: a v is an unknown key, a warning");
+  CheckHas(RunCli(box, {"config", "check", "--dir", bad_schedule.string()}).out, "an unknown key", "says so");
+  Write(bad_schedule / "pages.toml", std::string(70 * 1024, '#') + "\n");
+  CheckHas(RunCli(box, {"config", "check", "--dir", bad_schedule.string()}).out, "larger than 64 KiB", "a pages.toml over 64 KiB is refused");
+
+  // Warnings: a section that is wrong, an entry that is wrong, a time zone this computer does not know, an html file that is not there or is not text.
+  const fs::path warned = box.root / "pages-warned";
+  Write(warned / "pages" / "week" / "page.toml",
+        "[[section]]\nid = \"a\"\nkind = \"feed\"\nfeed = \"http://insecure.example.com/rss\"\n\n[[section]]\nid = \"gone\"\nkind = \"html\"\nfile = \"gone.html\"\n\n"
+        "[[section]]\nid = \"nul\"\nkind = \"html\"\nfile = \"nul.html\"\n");
+  Write(warned / "pages" / "week" / "nul.html", std::string("a\0b", 3));
+  Write(warned / "pages.toml", "tz = \"Nowhere/Land\"\n\n[[open]]\npage = \"week\"\nfrom = \"6:00\"\n");
+  Result warned_run = RunCli(box, {"config", "check", "--json", "--dir", warned.string()});
+  CheckCode(warned_run.code, 0, "warnings are not an error");
+  const config::Value warned_document = pages_of(warned_run.out, "warned");
+  Check(warned_document.GetInteger({"warningCount"}) == 5, "five warnings: " + std::to_string(warned_document.GetInteger({"warningCount"}).value_or(-1)));
+  const config::Value* week = page_named(warned_document, "week");
+  Check(week && week->GetString({"state"}) == "ok" && week->GetInteger({"sections"}) == 2, "the page loads with the section that is wrong left out");
+  Result warned_text = RunCli(box, {"config", "check", "--dir", warned.string()});
+  CheckHas(warned_text.out, "is not a time zone this computer knows", "an unknown zone is a warning");
+  CheckHas(warned_text.out, "section 2: its html file is not in the page's folder", "a missing html file is a warning, told by the section's number");
+  CheckHas(warned_text.out, "section 3: its html file has a NUL character", "an html file that is not text is a warning");
+  CheckNo(warned_text.out, "gone.html", "no file name is repeated");
+  CheckNo(warned_run.out, "nul.html", "in the JSON either");
+  CheckHas(warned_text.out, "open #1: from must be a time of day", "a wrong entry is a warning");
+  CheckHas(warned_text.out, "feed", "and the section's own");
+
+  // A schedule that names a page that is not there, or that did not load: a note, and the entry stays.
+  const fs::path missing = box.root / "pages-missing";
+  Write(missing / "pages" / "broken" / "page.toml", "v = 9\n");
+  Write(missing / "pages.toml", "default = \"gone\"\n[[open]]\npage = \"broken\"\n[[open]]\npage = \"mod:alex.dashboard\"\n[[open]]\npage = \"\"\n");
+  Result missing_run = RunCli(box, {"config", "check", "--json", "--dir", missing.string()});
+  const config::Value missing_document = pages_of(missing_run.out, "missing");
+  const config::Value* notes = At(missing_document, {"notes"});
+  bool said_gone = false, said_broken = false, said_mod = false;
+  for (size_t i = 0; notes && i < notes->size(); ++i) {
+    const std::string note = notes->item(i).string_value();
+    said_gone = said_gone || (Has(note, "default opens a page that is not in pages/"));
+    said_broken = said_broken || (Has(note, "open #1 opens a page that did not load"));
+    Check(!Has(note, "gone") && !Has(note, "broken"), "a note does not name the page: " + note);
+    said_mod = said_mod || Has(note, "alex.dashboard");
+  }
+  Check(said_gone, "a default that is not in pages/ is noted");
+  Check(said_broken, "an entry for a page that did not load is noted");
+  Check(!said_mod, "a mod's page is not judged here");
+
+  // Folders that are not read: a name that is not an id, and more than 16 pages.
+  const fs::path many = box.root / "pages-many";
+  for (int i = 0; i < 18; ++i) Write(many / "pages" / ("p" + std::string(i < 10 ? "0" : "") + std::to_string(i)) / "page.toml", "v = 1\n");
+  Write(many / "pages" / "Not A Page" / "page.toml", "v = 1\n");
+  Result many_run = RunCli(box, {"config", "check", "--json", "--dir", many.string()});
+  CheckCode(many_run.code, 0, "skipped folders are not errors");
+  const config::Value many_document = pages_of(many_run.out, "many");
+  Check(At(many_document, {"pages", "pages"}) && At(many_document, {"pages", "pages"})->size() == 16, "16 pages are read");
+  Check(At(many_document, {"pages", "skipped"}) && At(many_document, {"pages", "skipped"})->size() == 3, "three folders are skipped, with reasons");
+  Check(many_document.GetInteger({"warningCount"}) == 3, "and counted as warnings");
+  CheckHas(RunCli(box, {"config", "check", "--dir", many.string()}).out, "skipped:", "the text says so");
+
+  // A page.toml that is not there, or is a folder.
+  const fs::path empty_page = box.root / "pages-empty-folder";
+  fs::create_directories(empty_page / "pages" / "hollow");
+  Write(empty_page / "pages" / "huge" / "page.toml", std::string(70 * 1024, '#') + "\n");
+  Result empty_run = RunCli(box, {"config", "check", "--json", "--dir", empty_page.string()});
+  CheckCode(empty_run.code, 1, "a page with no page.toml, and one that is too large");
+  const config::Value empty_document = pages_of(empty_run.out, "empty");
+  Check(page_named(empty_document, "hollow") && Has(page_named(empty_document, "hollow")->GetString({"error"}).value_or(""), "no page.toml"), "no page.toml is said");
+  Check(page_named(empty_document, "huge") && Has(page_named(empty_document, "huge")->GetString({"error"}).value_or(""), "larger than 64 KiB"), "a page.toml over 64 KiB is said");
+
+  // pages/ that is a file: no pages, and no error.
+  const fs::path file_folder = box.root / "pages-a-file";
+  Write(file_folder / "pages", "not a folder\n");
+  CheckCode(RunCli(box, {"config", "check", "--dir", file_folder.string()}).code, 0, "pages as a file is not a folder of pages");
+
+  // Hostile: a pages.toml of the wrong kind of file (a folder), and invalid UTF-8.
+  const fs::path hostile = box.root / "pages-hostile";
+  fs::create_directories(hostile / "pages.toml");
+  Write(hostile / "pages" / "bytes" / "page.toml", std::string("title = \"\xff\xfe\"\n"));
+  Result hostile_run = RunCli(box, {"config", "check", "--json", "--dir", hostile.string()});
+  CheckCode(hostile_run.code, 1, "a pages.toml that is a folder, and a page with invalid UTF-8");
+  const config::Value hostile_document = pages_of(hostile_run.out, "hostile");
+  CheckEq(hostile_document.GetString({"pages", "schedule", "state"}).value_or(""), "error", "a pages.toml that cannot be read is an error");
+  Check(page_named(hostile_document, "bytes") && page_named(hostile_document, "bytes")->GetString({"state"}) == "error", "a page that is not UTF-8 is an error");
+
+  // Links never take a page's reading out of the config folder.
+  const fs::path outside = box.root / "pages-outside";
+  Write(outside / "page.toml", "title = \"OUTSIDE-TITLE\"\n[[section]]\nid = \"n\"\nkind = \"html\"\nfile = \"note.html\"\n");
+  Write(outside / "note.html", "<p>outside</p>\n");
+  Write(outside / "stolen.html", "<p>stolen</p>\n");
+  const fs::path linked = box.root / "pages-linked";
+  fs::create_directories(linked / "pages");
+  std::error_code link_error;
+  fs::create_directory_symlink(outside, linked / "pages" / "morning", link_error);
+  Check(!link_error, "a link was made for the test: " + link_error.message());
+  Result linked_run = RunCli(box, {"config", "check", "--json", "--dir", linked.string()});
+  CheckNo(linked_run.out, "OUTSIDE-TITLE", "a linked page folder: the outside page's title is not shown");
+  CheckNo(linked_run.out, "pages/morning\"", "and the link is not read as a page");
+  const config::Value linked_document = pages_of(linked_run.out, "linked");
+  Check(page_named(linked_document, "morning") == nullptr, "a linked page folder is not a page");
+  Check(At(linked_document, {"pages", "skipped"}) && At(linked_document, {"pages", "skipped"})->size() == 1 &&
+            Has(At(linked_document, {"pages", "skipped"})->item(0).GetString({"reason"}).value_or(""), "a link is not followed"),
+        "it is listed as skipped, with the reason");
+  CheckEq(At(linked_document, {"pages", "skipped"})->item(0).GetString({"name"}).value_or(""), "morning", "named, because its name is a page id");
+  CheckCode(linked_run.code, 0, "a skipped link is a warning, not an error");
+  CheckHas(RunCli(box, {"config", "check", "--dir", linked.string()}).out, "a link is not followed", "the text says it too");
+  // A page folder of the person's own, with page.toml, note.html and a second file linked from outside.
+  const fs::path files = box.root / "pages-linked-files";
+  Write(files / "pages" / "own" / "page.toml", "[[section]]\nid = \"n\"\nkind = \"html\"\nfile = \"note.html\"\n\n[[section]]\nid = \"m\"\nkind = \"html\"\nfile = \"own.html\"\n");
+  Write(files / "pages" / "own" / "own.html", "<p>mine</p>\n");
+  fs::create_symlink(outside / "note.html", files / "pages" / "own" / "note.html", link_error);
+  Check(!link_error, "a linked html file was made for the test");
+  Result files_run = RunCli(box, {"config", "check", "--json", "--dir", files.string()});
+  CheckCode(files_run.code, 0, "a linked html file is a warning");
+  const config::Value files_document = pages_of(files_run.out, "linked files");
+  const config::Value* own = page_named(files_document, "own");
+  bool said_link = false;
+  const config::Value* own_warnings = own ? own->Get({"warnings"}) : nullptr;
+  for (size_t i = 0; own_warnings && i < own_warnings->size(); ++i) said_link = said_link || (Has(own_warnings->item(i).string_value(), "section 1: its html file cannot be read") && Has(own_warnings->item(i).string_value(), "a link, which is not followed"));
+  Check(own && own->GetString({"state"}) == "ok" && own_warnings && own_warnings->size() == 1 && said_link, "a linked html file does not pass the file check: " + (own_warnings && own_warnings->size() ? own_warnings->item(0).string_value() : std::string("no warning")));
+  CheckNo(files_run.out, "outside", "and nothing of it is shown");
+  // A linked page.toml, and a linked pages folder.
+  const fs::path toml_link = box.root / "pages-linked-toml";
+  fs::create_directories(toml_link / "pages" / "own");
+  fs::create_symlink(outside / "page.toml", toml_link / "pages" / "own" / "page.toml", link_error);
+  Result toml_run = RunCli(box, {"config", "check", "--json", "--dir", toml_link.string()});
+  CheckCode(toml_run.code, 1, "a linked page.toml is not read, and is an error");
+  CheckNo(toml_run.out, "OUTSIDE-TITLE", "the outside title is not shown");
+  CheckHas(toml_run.out, "a link, which is not followed", "the reason is said");
+  const fs::path folder_link = box.root / "pages-folder-link";
+  fs::create_directories(folder_link);
+  fs::create_directory_symlink(box.root / "pages-linked-files" / "pages", folder_link / "pages", link_error);
+  Result folder_link_run = RunCli(box, {"config", "check", "--json", "--dir", folder_link.string()});
+  CheckCode(folder_link_run.code, 1, "a linked pages folder is not followed, and is a problem");
+  CheckHas(folder_link_run.out, "your pages folder is a link, which is not followed", "the problem says so");
+  CheckNo(folder_link_run.out, "\"id\": \"own\"", "and the page behind it is not read");
+  // The config folder itself may be a link: that is the person's own choice, and it is followed.
+  const fs::path folder_via_link = box.root / "config-via-link";
+  fs::create_directory_symlink(files, folder_via_link, link_error);
+  Result via_run = RunCli(box, {"config", "check", "--json", "--dir", folder_via_link.string()});
+  Check(page_named(pages_of(via_run.out, "via link"), "own") != nullptr, "a config folder that is a link is followed, as before");
+  // A hard link to a file (more than one name) is not read either.
+  const fs::path hard = box.root / "pages-hard";
+  Write(hard / "pages" / "own" / "page.toml", "title = \"mine\"\n");
+  fs::create_hard_link(hard / "pages" / "own" / "page.toml", hard / "pages-copy.toml", link_error);
+  Result hard_run = RunCli(box, {"config", "check", "--json", "--dir", hard.string()});
+  CheckCode(hard_run.code, 1, "a page.toml with two names is an error");
+  CheckHas(hard_run.out, "a file with one name", "and says so");
+
+  // A value is never repeated: not in the text, not in the JSON.
+  const fs::path quiet = box.root / "pages-quiet";
+  Write(quiet / "pages.toml", "tz = \"https://e.test/?token=abc\"\ndefault = \"https://e.test/?token=abc\"\n\"https://e.test/?token=abc\" = 1\n[[open]]\npage = \"a\"\ndays = \"https://e.test/?token=abc\"\non = [\"https://e.test/?token=abc\"]\n\"https://e.test/?token=abc\" = 2\n");
+  Write(quiet / "pages" / "p" / "page.toml", "\"https://e.test/?token=abc\" = 1\n[[section]]\nid = \"a\"\nkind = \"feed\"\nfeed = \"http://e.test/?token=abc\"\n[[section]]\nid = \"b\"\nkind = \"quotes\"\nsymbols = [\"https://e.test/?token=abc\"]\nsource = \"script:q\"\n");
+  Write(quiet / "pages" / "q" / "page.toml", "\"https://e.test/?token=abc\" = 1\n\"https://e.test/?token=abc\" = 2\n");
+  Result token_json = RunCli(box, {"config", "check", "--json", "--dir", quiet.string()});
+  Result token_text = RunCli(box, {"config", "check", "--dir", quiet.string()});
+  CheckNo(token_json.out, "token", "no token in the JSON");
+  CheckNo(token_text.out, "token", "no token in the text");
+  CheckNo(token_json.out, "e.test", "no address in the JSON");
+  CheckNo(token_text.out, "e.test", "no address in the text");
+  CheckHas(token_text.out, "(line ", "but the place is said");
+  CheckCode(token_text.code, 1, "the page that does not parse is an error");
+
+  // One form in pages.toml: [[open]]. Any other shape of open is an error (and the last good schedule stays, which is the browser's side), with the place of it.
+  const fs::path mixed = box.root / "pages-mixed";
+  Write(mixed / "pages.toml", "[[open]]\npage = \"morning\"\n[open.weekend]\npage = \"weekend\"\n");
+  Result mixed_run = RunCli(box, {"config", "check", "--json", "--dir", mixed.string()});
+  CheckCode(mixed_run.code, 1, "[[open]] and then [open.<name>]");
+  CheckEq(pages_of(mixed_run.out, "mixed").GetString({"pages", "schedule", "state"}).value_or(""), "error", "is an error, not a schedule with no entries");
+  Check(pages_of(mixed_run.out, "mixed").GetInteger({"pages", "schedule", "line"}) == 3, "at the second form");
+  CheckHas(mixed_run.out, "it keeps using the schedule it had", "and says what happens");
+  for (const char* text : {"[open.weekend]\npage = \"weekend\"\n[[open]]\npage = \"morning\"\n", "[open.weekend]\npage = \"weekend\"\n[open.work]\npage = \"work\"\n", "[open]\npage = \"a\"\n[open.weekend]\npage = \"weekend\"\n",
+                           "open = {page = \"a\"}\n", "open = 5\n", "open = [1]\n"}) {
+    Write(mixed / "pages.toml", text);
+    CheckCode(RunCli(box, {"config", "check", "--dir", mixed.string()}).code, 1, std::string("another form of open is an error: ") + text);
+    CheckEq(pages_of(RunCli(box, {"config", "check", "--json", "--dir", mixed.string()}).out, "refused").GetString({"pages", "schedule", "state"}).value_or(""), "error", std::string("and its state is error: ") + text);
+  }
+  Write(mixed / "pages.toml", "[[open]]\npage = \"a\"\n[[open]]\npage = \"b\"\n");
+  CheckCode(RunCli(box, {"config", "check", "--dir", mixed.string()}).code, 0, "[[open]] alone is fine");
+
+  // pages.toml is not read through a link or a second name, as a page's files are not: the file behind a link is not shown, its text is not either.
+  const fs::path schedule_outside = box.root / "pages-schedule-outside";
+  Write(schedule_outside / "elsewhere.toml", "default = \"private-project\"\n[[open]]\npage = \"private-project\"\n");
+  const fs::path schedule_link = box.root / "pages-schedule-link";
+  fs::create_directories(schedule_link);
+  fs::create_symlink(schedule_outside / "elsewhere.toml", schedule_link / "pages.toml", link_error);
+  Check(!link_error, "a linked pages.toml was made for the test");
+  Result link_json = RunCli(box, {"config", "check", "--json", "--dir", schedule_link.string()});
+  Result link_text = RunCli(box, {"config", "check", "--dir", schedule_link.string()});
+  CheckCode(link_json.code, 1, "a linked pages.toml is an error");
+  CheckEq(pages_of(link_json.out, "linked schedule").GetString({"pages", "schedule", "state"}).value_or(""), "error", "its state");
+  CheckHas(link_json.out, "a link, which is not followed", "and the reason");
+  CheckHas(link_text.out, "a link, which is not followed", "in the text too");
+  CheckNo(link_json.out, "private-project", "the outside file's value is not in the JSON");
+  CheckNo(link_text.out, "private-project", "nor in the text");
+  CheckEq(std::to_string(pages_of(link_json.out, "linked schedule").GetInteger({"pages", "schedule", "entries"}).value_or(-1)), "0", "and no entry was read");
+  const fs::path schedule_hard = box.root / "pages-schedule-hard";
+  fs::create_directories(schedule_hard);
+  fs::create_hard_link(schedule_outside / "elsewhere.toml", schedule_hard / "pages.toml", link_error);
+  Check(!link_error, "a hard-linked pages.toml was made for the test");
+  Result hard_json = RunCli(box, {"config", "check", "--json", "--dir", schedule_hard.string()});
+  Result hard_text = RunCli(box, {"config", "check", "--dir", schedule_hard.string()});
+  CheckCode(hard_json.code, 1, "a pages.toml with two names is an error");
+  CheckHas(hard_json.out, "a file with one name", "and the reason");
+  CheckHas(hard_text.out, "a file with one name", "in the text too");
+  CheckNo(hard_json.out, "private-project", "its value is not in the JSON");
+  CheckNo(hard_text.out, "private-project", "nor in the text");
+  // The config folder itself may be a link: a person's own choice, followed.
+  const fs::path schedule_good = box.root / "pages-schedule-good";
+  Write(schedule_good / "pages.toml", "[[open]]\npage = \"a\"\n");
+  const fs::path schedule_folder_link = box.root / "pages-schedule-folder-link";
+  fs::create_directory_symlink(schedule_good, schedule_folder_link, link_error);
+  Result folder_link_schedule = RunCli(box, {"config", "check", "--json", "--dir", schedule_folder_link.string()});
+  CheckEq(pages_of(folder_link_schedule.out, "folder link").GetString({"pages", "schedule", "state"}).value_or(""), "ok", "a config folder that is a link still gives its pages.toml");
+
+  // Nothing the person wrote is repeated: not a version, a file name, a title, a host, a script, a mod, a folder name, a zone, a page name, or a section's id.
+  const fs::path quiet_all = box.root / "pages-quiet-all";
+  Write(quiet_all / "pages.toml", "tz = \"token=abc/Zone\"\ndefault = \"tokenpage\"\n[[open]]\npage = \"tokenpage\"\n[[open]]\npage = \"pv\"\n[[open]]\npage = \"ph\"\n");
+  Write(quiet_all / "pages" / "pv" / "page.toml", "v = 8675309\n");
+  Write(quiet_all / "pages" / "ph" / "page.toml",
+        "title = \"token=abc\"\n[[section]]\nid = \"token_id\"\nkind = \"html\"\nfile = \"token_abc.html\"\n[[section]]\nid = \"f\"\nkind = \"feed\"\nfeed = \"https://token-host.example/x\"\n"
+        "[[section]]\nid = \"s\"\nkind = \"script\"\nrun = \"token-run\"\n[[section]]\nid = \"m\"\nkind = \"mod\"\nmod = \"alex.token\"\n[[section]]\nid = \"q\"\nkind = \"html\"\nfile = \"token_two.html\"\n");
+  Write(quiet_all / "pages" / "ph" / "token_two.html", std::string("a\0b", 3));
+  Write(quiet_all / "pages" / "token=abc" / "page.toml", "v = 1\n");
+  fs::create_directory_symlink(outside, quiet_all / "pages" / "token=link", link_error);
+  Check(!link_error, "a linked folder with a token for a name was made");
+  Result all_json = RunCli(box, {"config", "check", "--json", "--dir", quiet_all.string()});
+  Result all_text = RunCli(box, {"config", "check", "--dir", quiet_all.string()});
+  for (const char* word : {"token", "8675309", "abc", "alex", "example", "private-project"}) {
+    CheckNo(all_json.out, word, std::string("no \"") + word + "\" in the JSON");
+    CheckNo(all_text.out, word, std::string("no \"") + word + "\" in the text");
+  }
+  const config::Value all_document = pages_of(all_json.out, "quiet all");
+  CheckEq(std::to_string(At(all_document, {"pages", "skipped"}) ? At(all_document, {"pages", "skipped"})->size() : 99), "2", "two folders skipped by name");
+  const config::Value* first_skip = At(all_document, {"pages", "skipped"}) ? &At(all_document, {"pages", "skipped"})->item(0) : nullptr;
+  Check(first_skip && first_skip->Get({"name"}) == nullptr && first_skip->GetInteger({"position"}).has_value(), "a name that is not an id is null and the place is given");
+  CheckHas(all_text.out, "entry ", "the text tells a folder by its place");
+  CheckHas(all_text.out, "section 1: its html file is not in the page's folder", "the section is told by its number");
+  CheckHas(all_text.out, "later version of Crescent", "the version error is there, without the value");
+  CheckHas(all_text.out, "opens a page that", "the notes are there, without the name");
+
+  // A key the person wrote is never named, plain or quoted, unknown or given twice, in either file, in the text, in the JSON, in the problems and in the summary.
+  const char* const key_cases[][2] = {
+      {"private_token = 1\n", "private_token = 1\n"},
+      {"\"private_token\" = 1\n", "\"private_token\" = 1\n"},
+      {"private_token = 1\nprivate_token = 2\n", "private_token = 1\nprivate_token = 2\n"},
+      {"\"private_token\" = 1\n\"private_token\" = 2\n", "\"private_token\" = 1\n\"private_token\" = 2\n"},
+      {"[private_token]\n[private_token]\n", "[private_token]\n[private_token]\n"},
+      {"[[open]]\npage = \"a\"\nprivate_token = 1\n", "[[section]]\nid = \"a\"\nkind = \"feed\"\nfeed = \"https://example.com/\"\nprivate_token = 1\n"},
+      {"[[open]]\npage = \"a\"\n\"private_token\" = 1\n\"private_token\" = 2\n", "[[section]]\nid = \"a\"\nkind = \"feed\"\nfeed = \"https://example.com/\"\n\"private_token\" = 1\n\"private_token\" = 2\n"},
+  };
+  int key_case = 0;
+  for (const auto& pair : key_cases) {
+    const fs::path keys = box.root / ("pages-keys-" + std::to_string(key_case++));
+    Write(keys / "pages.toml", pair[0]);
+    Write(keys / "pages" / "pk" / "page.toml", pair[1]);
+    const Result keys_json = RunCli(box, {"config", "check", "--json", "--dir", keys.string()});
+    const Result keys_text = RunCli(box, {"config", "check", "--dir", keys.string()});
+    CheckNo(keys_json.out, "private_token", "no key in the JSON: " + std::string(pair[0]) + " / " + pair[1]);
+    CheckNo(keys_text.out, "private_token", "no key in the text: " + std::string(pair[0]) + " / " + pair[1]);
+    CheckNo(keys_json.out, "_token", "no part of it either, in the JSON");
+    CheckHas(keys_text.out, "line ", "the place is said: " + std::string(pair[0]));
+  }
+  {
+    const fs::path keys = box.root / "pages-keys-said";
+    Write(keys / "pages.toml", "private_token = 1\n");
+    Write(keys / "pages" / "pk" / "page.toml", "private_token = 1\n");
+    const Result said = RunCli(box, {"config", "check", "--dir", keys.string()});
+    CheckHas(said.out, "an unknown key; pages.toml takes tz, default and the entries [[open]] (line 1, column 1)", "pages.toml says an unknown key");
+    CheckHas(said.out, "an unknown key; a page takes v, title, columns, refresh and [[section]] (line 1, column 1)", "page.toml says it too");
+    CheckHas(said.out, "Result: pages.toml: an unknown key", "and the summary");
+    Write(keys / "pages.toml", "a = 1\na = 2\n");
+    Write(keys / "pages" / "pk" / "page.toml", "b = 1\nb = 2\n");
+    const Result twice = RunCli(box, {"config", "check", "--json", "--dir", keys.string()});
+    CheckCode(twice.code, 1, "a key given twice is an error");
+    CheckHas(twice.out, "line 2, column 1: a key is defined twice", "said without the key, in both files");
+    CheckHas(twice.out, "pages/pk: line 2, column 1: a key is defined twice", "and in the problems");
+  }
+  // A rejected pages.toml says so, and does not say that anything was kept.
+  {
+    const fs::path rejected = box.root / "pages-rejected";
+    Write(rejected / "pages.toml", "open = 5\n");
+    const Result rejected_text = RunCli(box, {"config", "check", "--dir", rejected.string()});
+    CheckCode(rejected_text.code, 1, "a rejected pages.toml is an error");
+    CheckHas(rejected_text.out, "The whole file is rejected; when Crescent reads pages.toml, it keeps using the schedule it had until this is fixed", "it says plainly that the file is rejected");
+    CheckNo(rejected_text.out, "stays", "and does not claim anything was kept");
+  }
+  // A page that the limit of 16 left out is said to be skipped for it, and is not called missing.
+  {
+    const fs::path limited = box.root / "pages-limited";
+    for (int i = 1; i <= 17; ++i) Write(limited / "pages" / ("p" + std::string(i < 10 ? "0" : "") + std::to_string(i)) / "page.toml", "v = 1\n");
+    Write(limited / "pages.toml", "default = \"p17\"\n[[open]]\npage = \"p01\"\n[[open]]\npage = \"nothere\"\n");
+    const Result limited_json = RunCli(box, {"config", "check", "--json", "--dir", limited.string()});
+    const config::Value limited_document = pages_of(limited_json.out, "limited");
+    bool said_limit = false, said_missing = false, wrong = false;
+    const config::Value* limited_notes = At(limited_document, {"notes"});
+    for (size_t i = 0; limited_notes && i < limited_notes->size(); ++i) {
+      const std::string note = limited_notes->item(i).string_value();
+      said_limit = said_limit || (Has(note, "default opens a page that is skipped because at most 16 pages are read"));
+      said_missing = said_missing || (Has(note, "open #2 opens a page that is not in pages/"));
+      wrong = wrong || Has(note, "default opens a page that is not in pages/");
+    }
+    Check(said_limit, "a page left out by the limit is said to be skipped because of it");
+    Check(said_missing && !wrong, "and one that is not there is still said to be missing");
+    // pages/ with more entries than are looked at: the page may be among those that were not.
+    const fs::path cut = box.root / "pages-limited-cut";
+    for (int i = 0; i < 300; ++i) Write(cut / "pages" / ("d" + std::to_string(1000 + i)) / "page.toml", "v = 1\n");
+    Write(cut / "pages.toml", "default = \"zzz\"\n");
+    const Result cut_text = RunCli(box, {"config", "check", "--dir", cut.string()});
+    CheckHas(cut_text.out, "default opens a page that was not found in the 256 entries of pages/ that were looked at, which are not all of them", "a page that may be among the entries not looked at");
+  }
+
+  // The listing of pages/ is bounded: a folder of many entries costs about the limit in reads, and the rest is said to be left.
+  const fs::path big = box.root / "pages-big";
+  for (int i = 0; i < 400; ++i) Write(big / "pages" / ("d" + std::to_string(1000 + i)) / "page.toml", "v = 1\n");
+  auto readdirs = std::make_shared<int>(0);
+  const std::string big_pages = (big / "pages").string();
+  Result big_run = RunFaulty(box, box.home, {"config", "check", "--json", "--dir", big.string()}, [readdirs, big_pages](const std::string& op, const std::string& path) {
+    if (op == "readdir" && path == big_pages) ++*readdirs;
+    return 0;
+  });
+  Check(*readdirs > 0 && *readdirs <= static_cast<int>(config::kMaxPageFolderEntries) + 3, "400 entries cost " + std::to_string(*readdirs) + " reads of pages/, not 400");
+  CheckCode(big_run.code, 0, "a big pages/ is a warning");
+  CheckHas(big_run.out, "more than 256 entries", "and it says that not all were looked at");
+  Check(At(pages_of(big_run.out, "big"), {"pages", "pages"}) && At(pages_of(big_run.out, "big"), {"pages", "pages"})->size() == 16, "16 pages are read");
+
+  // The summary counts pages: a folder with only pages is not "no files".
+  const fs::path only_schedule = box.root / "pages-only-schedule";
+  Write(only_schedule / "pages.toml", "tz = \"UTC\"\n");
+  const config::Value only_schedule_document = pages_of(RunCli(box, {"config", "check", "--json", "--dir", only_schedule.string()}).out, "only schedule");
+  CheckEq(only_schedule_document.GetString({"summary", "kind"}).value_or(""), "all_loaded", "a valid pages.toml alone: the summary's kind");
+  CheckEq(only_schedule_document.GetString({"summary", "text"}).value_or(""), "All config files loaded", "and its text");
+  const fs::path only_page = box.root / "pages-only-page";
+  Write(only_page / "pages" / "a" / "page.toml", "title = \"A\"\n");
+  const config::Value only_page_document = pages_of(RunCli(box, {"config", "check", "--json", "--dir", only_page.string()}).out, "only page");
+  CheckEq(only_page_document.GetString({"summary", "kind"}).value_or(""), "all_loaded", "a page alone: the summary's kind");
+  CheckHas(RunCli(box, {"config", "check", "--dir", only_page.string()}).out, "Result: All config files loaded", "and the text's result");
+  const fs::path only_warning = box.root / "pages-only-warning";
+  Write(only_warning / "pages" / "a" / "page.toml", "title = \"A\"\nodd = 1\n");
+  const config::Value only_warning_document = pages_of(RunCli(box, {"config", "check", "--json", "--dir", only_warning.string()}).out, "only warning");
+  CheckEq(only_warning_document.GetString({"summary", "kind"}).value_or(""), "warning", "a page with a warning alone: the summary is a warning");
+  CheckHas(only_warning_document.GetString({"summary", "text"}).value_or(""), "pages/a: an unknown key", "and says which");
+  const fs::path warned_schedule = box.root / "pages-warned-schedule";
+  Write(warned_schedule / "pages.toml", "odd = 1\nodd2 = 2\n");
+  const config::Value warned_schedule_document = pages_of(RunCli(box, {"config", "check", "--json", "--dir", warned_schedule.string()}).out, "warned schedule");
+  CheckEq(warned_schedule_document.GetString({"summary", "kind"}).value_or(""), "warning", "a pages.toml with warnings: the summary is a warning");
+  CheckHas(warned_schedule_document.GetString({"summary", "text"}).value_or(""), "pages.toml: an unknown key", "naming the file");
+  CheckHas(warned_schedule_document.GetString({"summary", "text"}).value_or(""), "(and 1 more)", "and how many more");
+  const fs::path only_skipped = box.root / "pages-only-skipped";
+  fs::create_directories(only_skipped / "pages" / "Not A Page");
+  CheckEq(pages_of(RunCli(box, {"config", "check", "--json", "--dir", only_skipped.string()}).out, "only skipped").GetString({"summary", "kind"}).value_or(""), "warning", "a skipped folder alone: a warning");
+  // A file that comes first still decides the summary.
+  const fs::path with_settings = box.root / "pages-with-settings";
+  Write(with_settings / "settings.toml", "[appearance]\ntab_size = \"compact\"\n");
+  Write(with_settings / "pages" / "a" / "page.toml", "title = \"A\"\n");
+  CheckEq(pages_of(RunCli(box, {"config", "check", "--json", "--dir", with_settings.string()}).out, "with settings").GetString({"summary", "kind"}).value_or(""), "all_loaded", "settings and a page: all loaded");
+  // An empty folder is still "no files yet".
+  const fs::path nothing = box.root / "pages-nothing";
+  fs::create_directories(nothing / "pages");
+  CheckEq(pages_of(RunCli(box, {"config", "check", "--json", "--dir", nothing.string()}).out, "nothing").GetString({"summary", "kind"}).value_or(""), "no_files", "an empty pages folder is no files");
+}
+
 void LayoutFiles(const Sandbox& box) {
   g_section = "layout";
   const fs::path folder = box.root / "layout-files";
@@ -4441,6 +4888,7 @@ int main(int argc, char** argv) {
   RulesFiles(box);
   DownloadsFiles(box);
   LayoutFiles(box);
+  PagesFiles(box);
   Skills(box);
   OldLinks(box);
   Changes(box);

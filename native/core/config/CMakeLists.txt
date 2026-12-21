@@ -218,3 +218,20 @@ target_link_libraries(crescent_config_code_item_test PRIVATE crescent_config_cor
 target_compile_options(crescent_config_code_item_test PRIVATE ${CRESCENT_STRICT})
 add_test(NAME crescent_config_code_item COMMAND crescent_config_code_item_test ${CMAKE_CURRENT_SOURCE_DIR}/test/code_item_vectors.json ${PROJECT_SOURCE_DIR}/packages/protocol/vectors/canonical-json.json)
 set_tests_properties(crescent_config_code_item PROPERTIES TIMEOUT 120)
+
+# Your own pages (v0.2 step 7, row 19): page ids and folders, page.toml and every kind of section with its keys, limits and warnings, the addresses a section may fetch, what a
+# page needs, the HTML check, what a script prints and a mod sets, and hostile input. The last argument is the shipped example page, which the test parses.
+add_executable(crescent_config_pages_test ${CMAKE_CURRENT_SOURCE_DIR}/test/pages_map_test.cc)
+target_link_libraries(crescent_config_pages_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_pages_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_pages COMMAND crescent_config_pages_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/pages/morning/page.toml)
+set_tests_properties(crescent_config_pages PROPERTIES TIMEOUT 120)
+
+# pages.toml and the schedule (v0.2 step 7, row 19): dates and weekdays, zone names and zone data, every key of an entry with its wrong values, which page opens when over day
+# boundaries, weekdays, past midnight, overlaps, skipped pages, launch and new tab, daylight saving in both directions, "when it next changes" against a minute-by-minute
+# search, and hostile input. The last argument is the shipped example, which the test parses.
+add_executable(crescent_config_pages_schedule_test ${CMAKE_CURRENT_SOURCE_DIR}/test/pages_schedule_test.cc)
+target_link_libraries(crescent_config_pages_schedule_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_pages_schedule_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_pages_schedule COMMAND crescent_config_pages_schedule_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/pages/pages.example.toml)
+set_tests_properties(crescent_config_pages_schedule PROPERTIES TIMEOUT 300)
