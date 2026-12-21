@@ -52,6 +52,7 @@ crescent tabs list            # the tabs; also spaces list, pins list and folder
 crescent tabs open https://example.com/   # also tabs close, archive and mute
 crescent spaces switch Work   # also spaces new
 crescent pins add https://example.com/    # also tabs move, pin, pins move, folders new and move
+crescent open example.com                 # a tab for a script; also back, forward, reload, tab and close
 crescent log                  # what scripts have done
 ```
 
@@ -79,6 +80,7 @@ With it on, a program of your own user can ask the browser these things:
 | `tabs list`, `spaces list`, `pins list`, `folders list` | Lists the Profile's tabs, Spaces, pins or folders. See [Listing what you have](#listing-what-you-have). |
 | `tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `spaces new`, `spaces switch` | Opens, closes or mutes tabs, and makes or shows Spaces. See [Changing tabs and Spaces](#changing-tabs-and-spaces). |
 | `tabs move`, `pins add`, `pin`, `pins move`, `folders new`, `folders move` | Moves tabs and pins, adds pins, and makes or moves folders. See [Pins, folders and moves](#pins-folders-and-moves). |
+| `open`, `back`, `forward`, `reload`, `close`, `tab list`, `tab new`, `tab select`, `tab close`, `tab adopt` | Opens and moves tabs of a script's own. See [Page sessions](#page-sessions). |
 | `log` | Gives the recent lines of the script log. |
 
 The tool has a command for each of these but `config reload` and `commands list`, which are requests on the channel only; the tool gets commands for them in a later step. `crescent commands` on its own is something else: it lists what the tool itself can do.
@@ -90,8 +92,10 @@ Every other request is refused with `unsupported`: it is not built yet, and nobo
 `commands run` takes the id of a command, such as `tab.new`. Its class says what it needs:
 
 - `safe`: nothing, every script may run it. Examples: `tab.new`, `sidebar.toggle`, `page.reload`, `zoom.in`.
-- `ask`: your permission, since it acts on what you have open or writes the clipboard. Examples: `tab.archive`, `today.clear`, `tab.toggle_pin`, `url.copy_clean`.
+- `ask`: your permission, since it acts on what you have open or writes the clipboard. Examples: `url.copy_clean`, `downloads.open`.
 - `never`: no script may run it, and you are not asked (`never_allowed`). Examples: `app.quit`, `browsing_data.clear`, `profile.show_menu`.
+
+A command that closes tabs is refused whatever its class (`not_for_scripts`), and you are not asked: "This command closes tabs. Scripts close tabs with tab close or tabs close." That is every command that closes, archives, unloads or discards a tab, or closes a tab group or a window: `tab.archive`, `today.clear`, `tab_group.close`, `split.close_pane` and `window.close`, and `tab.toggle_pin`, since unpinning a pin closes its copy that is a pane of a split view in another window. Every `split.*` command is refused the same way (`not_for_scripts`: "This command works on split views. Scripts do not run it."). `app.quit` is never allowed to a script. Your own keys and menus run them as before. While any window shows the picker of a new split pane, every request that changes anything answers `busy`: opening a tab or a window, closing, moving, selecting, handing over, `commands run` and the rest of the writes. It is refused before anyone is asked and again just before it runs, and a question that waits is not shown over the picker: the request is answered `busy` instead. A tab or a window that a script opens or brings to the front takes a window's focus, and a picker that loses it is dropped with its blank pane. A read that would ask you, such as `tabs list --urls` without the grant to read addresses, answers `busy` too, because the question would take the focus from the picker. Lists, `status` and `log` that need no question still answer. Finish or close the picker first. One limit: if you open a picker while a script's question is already on screen, the command is refused as `busy` when you answer it. Another: `back`, `forward` and `reload` on a page with unsaved changes can bring up the page's own **Leave site?** question later, and if you have opened a picker by then, that question can still close it. `commands list` still gives their class, which says what they would need.
 
 It runs in the front window of the Profile. `--window <number>` names a window by the number that an earlier run gave. A private or Guest window is never used. An id that no command has gives `unknown_command`; a command that cannot run in that window now gives `command_disabled`.
 
@@ -138,23 +142,23 @@ All of them act in one Profile: the one you name with `--profile`, else the Prof
 
 **Naming a tab.** An `<id>` is the id `tabs list` gives, its first 8 characters or more, or `active`: the selected tab of the front window. When more than one tab's id begins with what you gave, the command fails with `ambiguous` and lists them. Every id is checked before anything is done: if one is unknown, ambiguous or not allowed, **nothing is done** and the reply names it.
 
-**What `close` and `archive` do to each kind of tab.**
+**What `close` and `archive` do to each kind of tab.** A script never closes a tab that is in a split view. Take it out of the split view, or close the split view yourself.
 
 | The tab | `tabs close` | `tabs archive` |
 | --- | --- | --- |
 | A Today tab | Goes to the Archive. | Goes to the Archive. |
-| A pin or a Favorite | Unloads and stays. One you keep loaded is only left. | Refused (`not_archivable`). |
-| A pane of a split view in Today | That pane closes. | Refused. |
-| A pane of a pinned split view | The whole split view unloads and stays pinned. | Refused. |
+| A pin or a Favorite | Left open, in `tabsLeft` with the reason `pinned`. | Refused (`not_archivable`). |
+| A tab in a split view, in Today or pinned | Refused (`tab_in_split`). | Refused (`tab_in_split`). |
+| A tab whose page asks before it is left | Left open, in `tabsLeft` with the reason `would_ask`. | The same. |
 | The last tab of a tab group | Refused (`not_archivable`). | Refused. |
 
-So a script that cleans up with `archive` cannot unload your pins by mistake. A pinned tab with no saved address closes like a Today tab.
+A script never closes or unloads a pin, however it names the tab (by its id, by `active`, or as a session's tab), and whichever copy it is: the open one, or the one that waits unloaded in another window. A pinned tab with no saved address is a pin too.
 
 **Tab groups.** A group whose last tab closes is deleted, and a saved or shared group goes with it. Crescent asks you before that; a script cannot answer for you. So a request that would leave any tab group with no tab is refused, and nothing is done. Close that tab in Crescent. A group with other tabs left loses only the tabs you name.
 
-**A pin in several windows.** Each window of a Profile has its own copy of a pin, and all the copies have one id. `close` does ⌘W to **every** copy, so the pin unloads in every window. `mute` and `mute --off` set **every** copy. `archive` refuses the pin, so no copy changes.
+**A pin in several windows.** Each window of a Profile has its own copy of a pin, and all the copies have one id. `close` leaves every copy as it is. `mute` and `mute --off` set **every** copy. `archive` refuses the pin, so no copy changes.
 
-**What is replied.** For each tab, its `id`, the `windows` where something was done and a `result`: `closed`, `archived`, `unloaded`, `kept_loaded`, `muted`, `unmuted`, `waiting` or `refused`. `waiting` means the page, or one it shares a split view with, is being asked before it is left. If you are asked, the close goes on only once you agree in Crescent; if the page asks nothing, it goes on by itself a moment later. In a pinned split view no page unloads until every page that would has agreed, so naming a page you keep loaded also gives `waiting` while another is asked. `refused` has a `why`, and the command then ends with 1.
+**What is replied.** For each tab, its `id`, the `windows` where something was done and a `result`: `closed`, `archived`, `muted`, `unmuted` or `refused`. A close is over when the reply comes: a script's close never waits. A tab that was not closed is listed under `tabsLeft` with `id` and a `reason`: `split_view` (a pane of a split view), `pinned` (a pin, whoever holds it) or `would_ask` (its page asks before it is left, or has something to run first; close it in Crescent yourself). `refused` has a `why`, and the command then ends with 1.
 
 **The Archive.** A tab that a script closes or archives goes to the Archive like one you close. Its record says that a script did it (`script:cli`). The Archive page does not show this yet.
 
@@ -204,6 +208,85 @@ A pin has a copy in each window of the Profile, all with one id. The move is mad
 
 **What is replied.** `tabs move` and `pin` reply `tabs`, and `pins move` replies `pins`: for each, its `id`, a `result` (`moved`, `pinned`, `unchanged` or `refused`), the `window` where it was done, and `why` for the last two. `refused` means Crescent could not do it, for example because the tab closed meanwhile, and the command then ends with 1. `pins add` and `folders new` reply the new `id`, and `folders move` replies `moved` or `unchanged`. No reply holds a title or a folder's name. The candidates of `ambiguous` call a Live Folder named by its feed `Live Folder` unless you allowed reading addresses.
 
+### Page sessions
+
+A **page session** is a set of tabs that a script works in. It is how a script opens pages and moves through them without touching the tabs you use. In this version a session only opens and moves pages. It reads nothing from a page and does nothing on it; those come later.
+
+| Command | What it does | Permission |
+| --- | --- | --- |
+| **`crescent open <url>`** (also `goto`, `navigate`) `[--focus]` | Loads the address in the session's active tab. With no tab, opens the first one. | None for a new tab or a tab the session opened. A tab you handed over needs **Read and control** of the site it shows. |
+| **`crescent back`**, **`forward`**, **`reload`** | Moves the session's active tab. | **Read and control** of the site it shows. |
+| **`crescent tab`** | Lists the session's tabs. | None. |
+| **`crescent tab new [url]`** `[--label L] [--focus]` | Opens another tab and makes it the active one. | None. |
+| **`crescent tab <tN\|label>`** | Makes that tab the active one. | None. |
+| **`crescent tab close [tN\|label]`** | Closes a tab, the active one by default. | None for a tab the session opened. A tab you handed over needs `tabs.close`. |
+| **`crescent tab adopt <id\|active>`** | Hands the session a tab you have open. | Crescent asks you every time. |
+| **`crescent close`** `[--tabs]` | Ends the session. With `--tabs` it first closes the tabs the session opened. | None. |
+
+All take `--session <name>` (the default name is `default`), `--profile` and `--json`. A name is 1 to 64 letters, digits, `.`, `-` and `_`.
+
+**Which tabs a session may touch.** Only the tabs it opened, and the ones you handed over with `tab adopt`. A tab belongs to one session at a time (`tab_locked`). A private or Guest window, a pop-up or app window and another Profile are never used.
+
+**One tab, not one address or one pin.** A session holds the very tab it opened or you handed over, also after you move it to another window and after it is unloaded. Once that tab is closed it is gone for the session: a tab you restore is a new one, with no number. A pin has a copy in each window, and a session holds only the one you were asked about.
+
+**Tab ids.** The tabs of a session are `t1`, `t2`, and so on. A number is never given twice in a session: after you close `t2`, the next tab is `t3`, and naming `t2` gives `tab_gone`. So does naming a tab you took back with **Stop**, or one that a close left open; the message says which. After a session ends (**Stop all scripts**, `crescent close`, an hour with no call, quit), a new session of the same name starts again at `t1`. A tab may also have a label (`--label docs`): it starts with a letter, holds letters, digits, `-` and `_`, and is not like `t1`. `tabs close`, `tabs archive`, `tabs mute`, `tabs move` and `pin` also take a session's `t1`, with `--session`. `pin` with no tab pins the session's active one. A `t1` stands for that one tab: another copy of the same pin is left alone, which the pin's id would not do. `pins move` moves a pin in every window, so it takes the pin's id and refuses a `t1`. For the same reason `tabs move` refuses a `t1` that is a pin: give it the pin's id, which the refusal names.
+
+**Where the tabs are.** They are ordinary Today tabs of the window you used last. They open behind the tab you are looking at. `--focus` shows the tab and brings its window forward. You can close, move or pin them like any other tab. A tab you close leaves the session. A page that opens a new window or tab does not add it to the session.
+
+**Addresses.** `open` and `tab new` take `http` and `https` addresses, and `about:blank`. The tool puts `https://` before an address with no scheme, such as `example.com` or `localhost:3000`.
+
+**What is replied.** The `tab` id, and `"loaded": true` when the page finished loading. After about 25 seconds the command stops waiting and replies `"loaded": false`. The `url` and `title` are in the reply only when you have allowed reading them: by `tabs.read`, or by allowing the page's site. They are of the page you asked for, so a reply sent before that page is there has neither. A page that does not load gives `navigation_failed` and stays in the session; so does a load that another navigation replaces, or that is stopped, before a page is there. Once the page asked for is there, only that page decides the answer. If another takes its place before it has loaded (a redirect by script, a link you click), the reply says `"loaded": false`, with the address and title of the page asked for. A crashed or discarded page gives it too, and so does a `reload` that would send a form again: Crescent asks you, and the command does not wait. `back` or `forward` with nowhere to go gives the same code. A `back` or `forward` that moves only a frame inside the page, or that does not start, replies `"loaded": false` with no address or title, also when the frame has arrived. So does one that is given up before it commits, whatever the browser says of it, because the browser may start that step again as another kind (a page from the back cache that would not restore, a step in the same document that needs a new one): Crescent does not follow what comes next, and never answers with an error. A command whose session no longer has the tab when the page arrives gets `tab_gone`.
+
+**Closing.** A script's close never waits. As it runs, Crescent looks at the tab again: if the tab is in a split view, is a pin (whoever holds it, and however the call named it: also the copy that waits unloaded), has a page that asks before it is left (or has an unload handler to run), or is in a window that is itself closing and waits on a page, nothing is done to it. A tab of a window that is closing answers as a page that would ask does: `tab_would_ask`, or `would_ask` under `tabsLeft`. Any other tab leaves the strip in that same moment. A page that would ask is refused: `tab close` answers `tab_would_ask` ("This tab's page asks before it is left, and a script does not answer that. Close the tab in Crescent yourself."), and the session keeps the tab. `tabs close` and `tabs archive` leave it open and list it under `tabsLeft` with the reason `would_ask`. `close --tabs` leaves it too, lists it under `tabsLeft` with that reason and lets the session go of it. A script never closes a pin that its session holds. `tab close` of one is refused (`tab_pinned`): "This tab is a pin. A script does not close a pin: close it in Crescent, or take it out of the pins first." So is `tabs close t2` of it, but `tabs close` first asks for your allow to close tabs, as it always does, and refuses the pin only after you give it. `close --tabs` closes the session's other tabs and leaves each pin open; the session lets it go, and the reply lists it in `tabsLeft` with the reason `pinned`. `tabs close` of a pin, named by its id or by `active`, leaves it open and lists it under `tabsLeft` with the reason `pinned`. A script never closes a tab that is in a split view. `tab close` of one is refused (`tab_in_split`): "This tab is in a split view. Take it out of the split view, or close the split view yourself." `close --tabs` closes the session's other tabs and leaves each tab that is in a split view open; the session lets it go, and the reply lists it in `tabsLeft` with the reason `split_view`. A tab that is a pane when `close --tabs` runs is left, also when it was not one when you opened it. `tab close` and `close --tabs` are refused too when they would take every tab of a tab group. A tab that goes on its own before the reply, not by this close, is not said to have been closed by it: `tab close` answers `tab_gone`. A tab that joins a split view or is pinned between the first look and the close is looked at again as the close runs: it is not closed, the session keeps it, and `tab close` answers `tab_in_split` or `tab_pinned`; `tabs close` lists it under `tabsLeft`, and `close --tabs` lists it there and lets the session go of it.
+
+**When a session ends.** On `crescent close`, after an hour with no call, when you press **Stop all scripts**, when you turn the channel off, and when you quit. Ending a session ends what you allowed it. A dialog still waiting to be answered for it goes away, and that command says `tab_gone`. So does a command still waiting while Crescent reads what you allowed; it does not start the session again. Such a command also says `tab_gone`, and does nothing, if its session moves to another tab before it can run. The tabs stay open unless you asked for `--tabs`. A Profile has at most four sessions.
+
+**The session's key.** The reply that starts a session also carries a secret, its key. The tool prints it as a line to run:
+
+```sh
+export CRESCENT_SESSION_KEY=…
+```
+
+With `--json` it is the field `sessionKey`. Set it in the shell that goes on using the session. It matters for one thing: **Allow for this script session** lasts across runs of the tool only for a caller that shows the key. Without it, what you allow lasts for that one run. The key is never put in a command line or in the script log. It does not protect the tabs.
+
+**A session's name is not a secret.** Two scripts that use the same name share that session's tabs. Every program that holds the channel's key is trusted to do what needs no permission. A tab you hand over and control of a site still need your permission: it is kept for the session's key, or given for one run with **Allow once** without it.
+
+#### Allowing a site
+
+A script needs your permission to control what a page does, even in a tab it opened itself. Permission is for one **site**: the scheme and the registrable domain, so `https://example.com` covers `https://docs.example.com`, and not `http://example.com`. Crescent asks when a script first needs it. The dialog names the site and the tab, and has two choices:
+
+* **Read only: see the page, take pictures of it** (`page.read`), selected to begin with;
+* **Read and control: also click, type and submit** (`page.act`).
+
+A command that needs **Read and control**, such as `reload`, is still refused if you allow **Read only**.
+
+| Button | What it allows |
+| --- | --- |
+| **Allow until I quit** | Every script, on this site, until you quit Crescent. |
+| **Allow for this script session** | This session, until it closes, you press Stop, 15 minutes pass with no use, or 4 hours pass. A caller that did not show the session's key is offered **Allow once** instead. |
+| **Not now** (the default) | Nothing. Crescent does not ask for the same thing again for ten minutes. |
+
+**Allow once** is for one run of the tool and for the session it was asked about.
+
+There is no **Always allow** for a site. A script that is refused gets `site_not_allowed` (exit code 4) with the `site`. If a tab the script controls goes to another site, the next command that acts on it asks for that site.
+
+What you answer is about the tab you were asked about. If, while the dialog is open, the session moves to another tab, or that tab closes or goes to another site (or the session ends, which takes the dialog away), the command does nothing and says so (`tab_gone`), and your answer is not kept: run it again.
+
+#### Handing a tab over
+
+`crescent tab adopt active` asks you whether the script may use the tab you are looking at. The dialog shows its title. **Let it use this tab** hands it over for this session; nothing is remembered. It does not allow the site: acting on the page still asks. For a pin, `active` means the copy in the window in front, and an id means a loaded copy in the window you used last. While a private or Guest window of any Profile is open and not minimized, `tab adopt` is refused (`private_window`) and nothing asks you. That holds whether the script says `active` or names a tab, whether or not the session holds that tab already, and whether the window is in front or behind: what you are looking at may be in that window, and Crescent does not guess. Minimize or close the window to hand a tab over. If a private or Guest window opens while the question is on screen, or while other questions wait, the question goes away and the call is refused the same way. A private window that you restore from the Dock while the question is on screen does not take it away: answer **Not now**. Only a web page can be handed over, not Crescent's own pages, an extension's page, a file, or Crescent's account pages.
+
+#### What you see, and how to stop it
+
+While a session holds a tab:
+
+* the tab's row in the sidebar shows a script mark, where the sound mark is (a tab that plays sound shows the sound mark);
+* the page has a border in the accent colour;
+* the bar above the page says **A script is using this tab · Stop**;
+* the foot of the sidebar says how many scripts are connected, such as **1 script connected**, with **Stop all scripts** in its menu.
+
+**Stop** takes the tab away from its session and ends what you allowed that session on the tab's site. A command of that session that is waiting for your answer or for its page ends, and the question goes away. A page's own **Leave site?** question stays on screen, and your answer to it still closes or keeps the tab. **Stop all scripts** ends every session and closes every connection; a request already on its way does nothing, and no reply that had not gone is sent. It also ends what you allowed for one run or for a session. What you allowed **until you quit** stays: a new command can use it without asking again. Quit Crescent to end it.
+
 ### When Crescent asks you
 
 When a script asks for something that needs your permission, Crescent asks you in its window. The dialog says:
@@ -215,7 +298,7 @@ When a script asks for something that needs your permission, Crescent asks you i
 
 It opens in a window of the Profile the request is for, one that is on screen before a minimized one. A command is asked about in the window it will run in. A window that already has a dialog or a sheet open is not covered with another: the question waits until that one closes. The tool prints `Waiting for you to allow this in Crescent…` and waits up to a minute.
 
-The buttons, from left to right:
+A site and a tab have dialogs of their own, described under [Allowing a site](#allowing-a-site) and [Handing a tab over](#handing-a-tab-over). For everything else, the buttons, from left to right:
 
 | Button | What it allows |
 | --- | --- |
@@ -282,7 +365,7 @@ A folder or path must be written in full. One of these that is set and cannot be
 
 The tool finds a browser through small private files: the folder `Crescent Control` in the browser's data folder, and a run folder in your temporary folder (`$XDG_RUNTIME_DIR/crescent` on Linux). Those folders must be yours with mode 0700 and the files 0600. The tool does not use a file that is open to others, that belongs to another user or that is a link. It connects only to a socket named after the browser's process, in a folder of yours with mode 0700 that is itself no link (links in the folders above it are followed), and it sends the launch's token only when your own user (on macOS and Linux, that very process) is listening there. It is that last check, of who is listening, that keeps the token from other users. Beside the socket, the browser's small `<process id>.json` must name the same data folder as the `endpoint.json` that was read, or the tool reports `not_running` and sends nothing: after a crash the process id can go to another copy of Crescent. So `CRESCENT_CONTROL_ENDPOINT` must be the file where the browser wrote it, not a copy of it. That folder is where the browser said it listens, so a script that cron or ssh started reaches the browser even when its `XDG_RUNTIME_DIR` differs. `crescent instances` lists only the browsers in the run folder of the shell it runs in.
 
-A script can retry after exit code 3: the request reached no browser. It must not simply retry after `connection_lost` or `timeout` (exit code 1): the browser may have done what was asked, so check first. `never_allowed`, `command_not_runnable` and `eval_not_allowed` end with 4, like a missing grant: asking again does not help.
+A script can retry after exit code 3: the request reached no browser. It must not simply retry after `connection_lost` or `timeout` (exit code 1): the browser may have done what was asked, so check first. `never_allowed`, `not_for_scripts`, `command_not_runnable` and `eval_not_allowed` end with 4, like a missing grant: asking again does not help.
 
 Set `CRESCENT_CAUSE` to give several runs one id in the browser's script log (at most 64 letters, digits, `.`, `:`, `-` or `_`). Without it each run has its own. It only groups lines of the log: it never carries a permission from one run to another.
 
@@ -342,7 +425,7 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `commands run` | 1 | The browser answered with an error (no such id or window, or the command is not available there now), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
 | `commands run` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
 | `commands run` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
-| `commands run` | 4 | The browser refused: a grant is missing or was denied, no script may run this command, or this Crescent cannot run it from a script. |
+| `commands run` | 4 | The browser refused: a grant is missing or was denied, no script may run this command (one that closes tabs is such a command), or this Crescent cannot run it from a script. |
 | `commands run` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `status` | 0 | The browser answered. |
 | `status` | 1 | The browser answered with an error, its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
@@ -389,14 +472,14 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `tabs open` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `tabs open` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `tabs open` | 5 | The tool and the running browser speak different versions of the protocol. |
-| `tabs close` | 0 | Each tab was closed or unloaded, or is waiting for its page. |
-| `tabs close` | 1 | Nothing was done to any tab (an id names none or more than one, there is no window, or a tab group would be left with no tab), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tabs close` | 0 | Each tab was closed, or left open with the reason (a page that asks before it is left is never waited for). |
+| `tabs close` | 1 | Nothing was done to any tab (an id names none or more than one, there is no window, a tab is in a split view, or a tab group would be left with no tab), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
 | `tabs close` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
 | `tabs close` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `tabs close` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `tabs close` | 5 | The tool and the running browser speak different versions of the protocol. |
-| `tabs archive` | 0 | Each tab was archived, or is waiting for its page. |
-| `tabs archive` | 1 | Nothing was done to any tab (an id names none or more than one, or a pin, a Favorite, a split pane or the last tab of a tab group), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tabs archive` | 0 | Each tab was archived, or left open with the reason. |
+| `tabs archive` | 1 | Nothing was done to any tab (an id names none or more than one, or a pin, a Favorite, a tab in a split view or the last tab of a tab group), something was refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
 | `tabs archive` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
 | `tabs archive` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `tabs archive` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
@@ -455,6 +538,60 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `folders move` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
 | `folders move` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
 | `folders move` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `open` | 0 | The page loaded, or is still loading. |
+| `open` | 1 | The browser answered with an error (no tab in the session, a page that did not load, no window, or too many sessions), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `open` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `open` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `open` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `open` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `back` | 0 | The page loaded, or is still loading. |
+| `back` | 1 | The browser answered with an error (no tab in the session, a page that did not load, no window, or too many sessions), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `back` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `back` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `back` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `back` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `forward` | 0 | The page loaded, or is still loading. |
+| `forward` | 1 | The browser answered with an error (no tab in the session, a page that did not load, no window, or too many sessions), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `forward` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `forward` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `forward` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `forward` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `reload` | 0 | The page loaded, or is still loading. |
+| `reload` | 1 | The browser answered with an error (no tab in the session, a page that did not load, no window, or too many sessions), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `reload` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `reload` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `reload` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `reload` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `close` | 0 | The session ended, or there was none. |
+| `close` | 1 | The browser answered with an error (no tab in the session, a page that did not load, no window, or too many sessions), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `close` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `close` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `close` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `close` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `tab` | 0 | The list was printed, or the tab is active. |
+| `tab` | 1 | The browser answered with an error (no tab in the session, a page that did not load, no window, or too many sessions), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tab` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `tab` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `tab` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `tab` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `tab new` | 0 | The tab was opened. |
+| `tab new` | 1 | The browser answered with an error (no tab in the session, a page that did not load, no window, or too many sessions), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tab new` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `tab new` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `tab new` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `tab new` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `tab close` | 0 | The tab was closed. |
+| `tab close` | 1 | The browser answered with an error (no tab in the session, a page that did not load, no window, or too many sessions), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tab close` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `tab close` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `tab close` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `tab close` | 5 | The tool and the running browser speak different versions of the protocol. |
+| `tab adopt` | 0 | The session has the tab. |
+| `tab adopt` | 1 | The browser answered with an error (no tab in the session, a page that did not load, no window, or too many sessions), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted. |
+| `tab adopt` | 2 | The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used. |
+| `tab adopt` | 3 | No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first. |
+| `tab adopt` | 4 | The browser refused: a grant is missing or was denied, or no script may do this. |
+| `tab adopt` | 5 | The tool and the running browser speak different versions of the protocol. |
 | `config check` | 0 | Every file loaded. Warnings are listed but do not change the code. |
 | `config check` | 1 | A file or a theme (your own, or the one Follow Omarchy offers) has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at. |
 | `config check` | 2 | The command was used wrongly. |

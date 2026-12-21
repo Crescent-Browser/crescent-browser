@@ -130,6 +130,9 @@ int UnknownCommand(const CommandTable& table, const std::vector<std::string>& wo
 const Command* CommandTable::Find(const std::string& route) const {
   for (const Command& command : commands_) {
     if (command.route == route) return &command;
+    for (const std::string& alias : command.aliases) {
+      if (alias == route) return &command;
+    }
   }
   return nullptr;
 }
@@ -436,12 +439,12 @@ CommandTable DefaultCommands() {
               {"user-data-dir", Arg::Kind::kOption, "path", "Ask the browser of this data folder (a full path)."},
               {"profile", Arg::Kind::kOption, "name", "Run it in a window of this Profile, by name or directory."}},
              {{"crescent commands run tab.new", "Open a new tab in the front window."},
-              {"crescent commands run tab.toggle_pin --json", "A command that acts on what you have open: Crescent asks you first."}},
+              {"crescent commands run url.copy_clean --json", "A command that acts on what you have open: Crescent asks you first."}},
              {{0, "The command ran."},
               {1, "The browser answered with an error (no such id or window, or the command is not available there now), its reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted."},
               {2, "The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used."},
               {3, "No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first."},
-              {4, "The browser refused: a grant is missing or was denied, no script may run this command, or this Crescent cannot run it from a script."},
+              {4, "The browser refused: a grant is missing or was denied, no script may run this command (one that closes tabs is such a command), or this Crescent cannot run it from a script."},
               {5, "The tool and the running browser speak different versions of the protocol."}},
              RunCommandsRun,
              /*envelope=*/true});
@@ -551,7 +554,7 @@ CommandTable DefaultCommands() {
 
   // The actions: each has --json, --user-data-dir and --profile after its own arguments.
   const auto add_action = [&table](const char* route, const char* summary, std::vector<Arg> args, std::vector<Example> examples, const char* done,
-                                   const char* failed, const char* wrong, Handler run) {
+                                   const char* failed, const char* wrong, Handler run, std::vector<std::string> aliases = {}) {
     args.push_back({"json", Arg::Kind::kFlag, "", "Print one line of JSON: success, then data or error and code."});
     args.push_back({"user-data-dir", Arg::Kind::kOption, "path", "Ask the browser of this data folder (a full path)."});
     args.push_back({"profile", Arg::Kind::kOption, "name", "Act in this Profile, by name or directory."});
@@ -566,15 +569,16 @@ CommandTable DefaultCommands() {
                 {4, "The browser refused: a grant is missing or was denied, or no script may do this."},
                 {5, "The tool and the running browser speak different versions of the protocol."}},
                run,
-               /*envelope=*/true});
+               /*envelope=*/true,
+               std::move(aliases)});
   };
   const char* const wrong_use = "The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used.";
-  const Arg ids{"id", Arg::Kind::kPositional, "", "The tabs: each an id from `tabs list`, its first 8 characters or more, or \"active\".", true, false, true};
+  const Arg ids{"id", Arg::Kind::kPositional, "", "The tabs: each an id from `tabs list`, its first 8 characters or more, \"active\", or a session's t1.", true, false, true};
   const char* const some_tabs_failed =
       "Nothing was done to any tab (an id names none or more than one, or there is no window), something was refused, the reply could not be used, it did not "
       "answer in time, or it closed the connection after it got the request, so it may have acted.";
   const char* const close_failed =
-      "Nothing was done to any tab (an id names none or more than one, there is no window, or a tab group would be left with no tab), something was refused, the "
+      "Nothing was done to any tab (an id names none or more than one, there is no window, a tab is in a split view, or a tab group would be left with no tab), something was refused, the "
       "reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted.";
   add_action("tabs open", "Open an http or https address in a new Today tab",
              {{"url", Arg::Kind::kPositional, "", "The address, written in full, such as https://example.com/.", true},
@@ -589,16 +593,17 @@ CommandTable DefaultCommands() {
              "The command was used wrongly or the address is not http or https, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds "
              "something that cannot be used.",
              RunTabsOpen);
-  add_action("tabs close", "Do to tabs what Cmd+W does: a Today tab goes to the Archive, a pin unloads and stays", {ids},
+  const Arg of_session{"session", Arg::Kind::kOption, "name", "The script session whose tab ids (t1, t2) may be given; \"default\" without it."};
+  add_action("tabs close", "Do to tabs what Cmd+W does: a Today tab goes to the Archive; a pin, a tab in a split view, or a tab whose page asks before it is left, is left open", {ids, of_session},
              {{"crescent tabs close active", "Close the tab you see."}, {"crescent tabs close 0f3a9c2e 77b1d0aa --json", "Two tabs, by their ids."}},
-             "Each tab was closed or unloaded, or is waiting for its page.", close_failed, wrong_use, RunTabsClose);
-  add_action("tabs archive", "Send Today tabs to the Archive; a pin, a Favorite or a split pane is refused", {ids},
+             "Each tab was closed, or left open with the reason (a page that asks before it is left is never waited for).", close_failed, wrong_use, RunTabsClose);
+  add_action("tabs archive", "Send Today tabs to the Archive; a pin, a Favorite or a tab in a split view is refused", {ids, of_session},
              {{"crescent tabs archive 0f3a9c2e 77b1d0aa", "Two Today tabs, or neither if one of them is a pin."}},
-             "Each tab was archived, or is waiting for its page.",
-             "Nothing was done to any tab (an id names none or more than one, or a pin, a Favorite, a split pane or the last tab of a tab group), something was "
+             "Each tab was archived, or left open with the reason.",
+             "Nothing was done to any tab (an id names none or more than one, or a pin, a Favorite, a tab in a split view or the last tab of a tab group), something was "
              "refused, the reply could not be used, it did not answer in time, or it closed the connection after it got the request, so it may have acted.",
              wrong_use, RunTabsArchive);
-  add_action("tabs mute", "Mute tabs, or unmute them with --off", {ids, {"off", Arg::Kind::kFlag, "", "Unmute them."}},
+  add_action("tabs mute", "Mute tabs, or unmute them with --off", {ids, {"off", Arg::Kind::kFlag, "", "Unmute them."}, of_session},
              {{"crescent tabs mute active", "Mute the tab you see."}, {"crescent tabs mute 0f3a9c2e --off", "Unmute one tab."}},
              "Each tab was muted or unmuted.", some_tabs_failed, wrong_use, RunTabsMute);
   add_action("spaces new", "Make a Space",
@@ -632,7 +637,8 @@ CommandTable DefaultCommands() {
              {ids,
               {"space", Arg::Kind::kOption, "space", "The Space to move them to: its name, its id or \"active\".", true},
               into,
-              {"pin", Arg::Kind::kFlag, "", "Pin them there."}},
+              {"pin", Arg::Kind::kFlag, "", "Pin them there."},
+              of_session},
              {{"crescent tabs move active --space Home", "The tab you see goes to the Space Home."},
               {"crescent tabs move 0f3a9c2e 77b1d0aa --space Work --folder Code/Reviews", "Two tabs become pins of one folder."}},
              "Each tab was moved, or was there already.", move_failed, wrong_move, RunTabsMove);
@@ -659,8 +665,9 @@ CommandTable DefaultCommands() {
              "CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used.",
              RunPinsMove);
   add_action("pin", "Pin an open tab, into a folder when asked",
-             {{"tab", Arg::Kind::kPositional, "", "The tab: its id from `tabs list`, its first 8 characters or more, or \"active\".", true},
-              {"folder", Arg::Kind::kOption, "folder", "A folder of the tab's Space: its path or id."}},
+             {{"tab", Arg::Kind::kPositional, "", "The tab: its id from `tabs list`, its first 8 characters or more, \"active\", or a session's t1. The session's active tab without it."},
+              {"folder", Arg::Kind::kOption, "folder", "A folder of the tab's Space: its path or id."},
+              of_session},
              {{"crescent pin active", "Pin the tab you see."}, {"crescent pin 0f3a9c2e --folder Code/Reviews", "Pin a tab into a folder."}},
              "The tab was pinned, or was a pin already.", move_failed,
              "The command was used wrongly or asks what it does not do (to pin a split pane or a tab of a tab group, or to put a pin or a Favorite in a folder), "
@@ -684,6 +691,42 @@ CommandTable DefaultCommands() {
              "The command was used wrongly, or puts a folder into itself, into one it holds or into another Space, or CRESCENT_USER_DATA_DIR, "
              "CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used.",
              RunFoldersMove);
+
+  // ---- Page sessions, in agent-browser's words ----
+  const Arg session{"session", Arg::Kind::kOption, "name", "The script session to use; \"default\" without it."};
+  const char* const page_failed =
+      "The browser answered with an error (no tab in the session, a page that did not load, no window, or too many sessions), its reply could not be used, it did "
+      "not answer in time, or it closed the connection after it got the request, so it may have acted.";
+  const auto add_page = [&](const char* route, const char* summary, std::vector<Arg> args, std::vector<Example> examples, const char* done, Handler run,
+                            std::vector<std::string> aliases = {}) {
+    args.push_back(session);
+    add_action(route, summary, std::move(args), std::move(examples), done, page_failed, wrong_use, std::move(run), std::move(aliases));
+  };
+  const Arg focus{"focus", Arg::Kind::kFlag, "", "Show the tab. Without it a script's tabs stay behind yours."};
+  add_page("open", "Show an address in the session's tab, opening one when it has none",
+           {{"url", Arg::Kind::kPositional, "", "The address; \"example.com\" means https://example.com.", true}, focus},
+           {{"crescent open example.com", "The session's tab, or a new one behind yours, loads the page."}}, "The page loaded, or is still loading.", RunOpen, {"goto", "navigate"});
+  add_page("back", "Go back in the session's tab", {}, {{"crescent back", "The page before. Crescent asks you about the site first."}},
+           "The page loaded, or is still loading.", RunBack);
+  add_page("forward", "Go forward in the session's tab", {}, {{"crescent forward", "The page after."}}, "The page loaded, or is still loading.", RunForward);
+  add_page("reload", "Reload the session's tab", {}, {{"crescent reload", "Load the page again."}}, "The page loaded, or is still loading.", RunReload);
+  add_page("close", "End the session", {{"tabs", Arg::Kind::kFlag, "", "Also close the tabs the session opened. Tabs you handed over stay, and so does any pin, any tab in a split view and any tab whose page asks before it is left."}},
+           {{"crescent close", "The session ends and its tabs stay open."}, {"crescent close --tabs", "The tabs it opened go to the Archive too."}},
+           "The session ended, or there was none.", RunClose);
+  add_page("tab", "List the session's tabs, or make one active", {{"tab", Arg::Kind::kPositional, "", "A tab's id, such as t2, or its label."}},
+           {{"crescent tab", "The session's tabs."}, {"crescent tab docs", "The tab labelled docs is the one the next commands use."}},
+           "The list was printed, or the tab is active.", RunTab);
+  add_page("tab new", "Open a new tab of the session",
+           {{"url", Arg::Kind::kPositional, "", "The address; a blank page without it."},
+            {"label", Arg::Kind::kOption, "label", "A name for the tab: a letter, then letters, digits, - and _."},
+            focus},
+           {{"crescent tab new example.com --label docs", "A second tab of the session, called docs."}}, "The tab was opened.", RunTabNew);
+  add_page("tab close", "Close a tab of the session; a pin, a tab in a split view or a page that asks before it is left is refused", {{"tab", Arg::Kind::kPositional, "", "A tab's id or label; the active tab without it."}},
+           {{"crescent tab close t2", "A tab the session opened. One you handed over is asked for first."}},
+           "The tab was closed.", RunTabClose);
+  add_page("tab adopt", "Ask to use a tab you have open",
+           {{"id", Arg::Kind::kPositional, "", "The tab: its id from `tabs list`, its first 8 characters or more, or \"active\".", true}},
+           {{"crescent tab adopt active", "Crescent asks you whether the script may use the tab you see."}}, "The session has the tab.", RunTabAdopt);
   return table;
 }
 

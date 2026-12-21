@@ -47,6 +47,17 @@ int RunPin(const Invocation& invocation, Context& context);
 int RunFoldersNew(const Invocation& invocation, Context& context);
 int RunFoldersMove(const Invocation& invocation, Context& context);
 
+// The page session verbs: `crescent open <url>`, `back`, `forward`, `reload`, `close`, `tab`, `tab new`, `tab close` and `tab adopt` (verbs_browser.cc).
+int RunOpen(const Invocation& invocation, Context& context);
+int RunBack(const Invocation& invocation, Context& context);
+int RunForward(const Invocation& invocation, Context& context);
+int RunReload(const Invocation& invocation, Context& context);
+int RunClose(const Invocation& invocation, Context& context);
+int RunTab(const Invocation& invocation, Context& context);
+int RunTabNew(const Invocation& invocation, Context& context);
+int RunTabClose(const Invocation& invocation, Context& context);
+int RunTabAdopt(const Invocation& invocation, Context& context);
+
 // A link that looks like one of Crescent's but is not this app's: a retired skill, an older or moved app. Only ever reported.
 struct OldLink {
   std::string name;

@@ -94,5 +94,6 @@ CRESCENT_VERB("tab.select", "tab", kWrite, "open", "", "", "Make a session tab t
 // The strict value, so that a dispatcher that checks the row's capability asks before closing anything the person had open. The session code lowers it to open
 // only for a tab the session itself opened (CapabilityToCloseSessionTab, verbs.h).
 CRESCENT_VERB("tab.close", "tab close", kWrite, "tabs.close", "", "node.move", "Close a tab of the session; one the person had open needs tabs.close", Args(May("tab", kString)))
-CRESCENT_VERB("tab.adopt", "tab adopt", kWrite, "page.read", "", "", "Ask to use a tab the person has open", Args(Need("tab", kString)))
+// Asked for each tab, whatever else is granted: the person hands a tab over.
+CRESCENT_VERB("tab.adopt", "tab adopt", kWrite, "tabs.adopt", "", "", "Ask to use a tab the person has open", Args(Need("tab", kString)))
 CRESCENT_VERB("eval", "eval", kWrite, "page.isolated", "", "", "Run a script in a throwaway session", Args(Need("script", kString)))

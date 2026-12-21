@@ -46,6 +46,7 @@ class ControlListener : public ControlConnection::Owner {
     ControlWaits waits;
     raw_ptr<const base::TickClock> clock = nullptr;  // for the lockout; null uses the system's
     std::optional<uid_t> own_user_for_testing;       // who may connect; else this process's own user
+    scoped_refptr<ControlStops> stops;               // Stop all's count, the service's own; one of its own for a listener without
   };
 
   explicit ControlListener(Options options);
@@ -58,6 +59,8 @@ class ControlListener : public ControlConnection::Owner {
   std::string Listen();
   // Opens the socket again when the time it was closed for is over. A timer calls it; a test with a clock of its own calls it itself.
   void CheckLockout();
+  // Closes every connection taken before Stop all was last pressed. The socket goes on listening, and one that was waiting to be taken then is taken as new.
+  void CloseConnections();
 
   // For tests.
   bool accepting() const { return server_.is_valid(); }

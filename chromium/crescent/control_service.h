@@ -107,6 +107,12 @@ class ControlService {
   // Listening, with the files published.
   bool listening() const { return state_ == State::kListening; }
 
+  // The person's Stop on a tab, and Stop all scripts (section 4.4): the second ends every session and closes every connection.
+  void StopTab(const std::string& live, const std::string& site);
+  void StopAllScripts();
+  // A private or Guest browser was added: a question on screen about handing over a tab goes away (`private_window`).
+  void PrivateWindowAdded();
+
   // For Settings: what is granted and refused, and the recent lines of the script log.
   ControlGrants& grants() { return *grants_; }
   void ReadRecentLog(base::OnceCallback<void(std::vector<std::string>)> done);
@@ -136,6 +142,8 @@ class ControlService {
   ControlOptions options_;
   State state_ = State::kOff;
   uint64_t generation_ = 0;  // of the listener: an answer for an older one is dropped
+  // How often Stop all has run: a request of a connection from before the last one is dropped, and it is sent nothing more.
+  const scoped_refptr<ControlStops> stops_ = base::MakeRefCounted<ControlStops>();
   std::string token_;
   std::string socket_path_;
   std::string started_at_;

@@ -125,6 +125,8 @@ struct WindowFacts {
 };
 // The Profile of the first window of `by_activation` (the most recently used first) that a script may act in; empty when there is none.
 std::string FrontProfile(std::span<const WindowFacts> by_activation);
+// Whether any private or Guest window of any Profile is open and not minimized, whichever is in front: a Guest window can be raised without being activated.
+bool PrivateWindowOpen(std::span<const WindowFacts> windows);
 
 struct WindowChoice {
   std::string id;
@@ -147,9 +149,12 @@ enum class RunOutcome {
   kNoWindow,     // the window went
   kNotRunnable,  // this Crescent has no way to run it from here
   kDisabled,     // it is not available in that window now
+  kBusy,         // a blank split picker shows in a window: another command would discard its pane
 };
-// Nothing for kRan; else no_window, command_not_runnable or command_disabled.
+// Nothing for kRan; else no_window, command_not_runnable, command_disabled or busy.
 std::optional<Error> RunError(RunOutcome outcome, std::string_view id);
+// What a request that changes anything answers while a window shows a split pane's picker: busy. `what` is the request in words ("tabs open", or a command's id).
+Error SplitPickerBusy(std::string_view what);
 // What `commands run` answers: {"id","window","profile"}.
 Json CommandRunData(std::string_view id, std::string_view window, std::string_view profile_dir);
 
@@ -162,6 +167,8 @@ enum class GrantRefusal {
   kTimedOut,  // nobody answered in time
   kNotRead,   // what is allowed was not read in time: the system has not given the key
   kDenied,    // "Not now", just now
+  kStopped,   // the person pressed Stop while the request waited
+  kChanged,   // what has to be allowed is no longer what was: the tab shows another site, or the grant went
   kResting,   // "Not now" less than ten minutes ago: not asked again
   kFull,      // a prompt is open and three more wait
   kNoWindow,  // there is no normal window to ask in
@@ -178,6 +185,8 @@ bool BrowserAnswers(std::string_view verb);
 std::optional<std::string_view> ArrivesInPr(std::string_view verb);
 // The `unsupported` refusal of a verb of the table that has no handler yet: it names that PR.
 Error NotBuiltYet(const Verb& verb);
+// The refusal of a `commands run` of a command that closes tabs or works on split views (command_classes.h NotForScriptsToRun): `not_for_scripts`.
+Error NotForScripts(std::string_view id);
 
 // The checks a request gets before its grant is looked at, in order: the verb is in the table (unknown_verb), its arguments (bad_args), the target Profile,
 // whether there is a handler, and whether any grant could allow it (for `commands run`: unknown_command, never_allowed). Nothing when the grant may now be

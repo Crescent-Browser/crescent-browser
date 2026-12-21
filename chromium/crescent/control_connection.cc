@@ -130,6 +130,29 @@ Starter StarterOf(int64_t pid) {
 
 }  // namespace
 
+ControlStops::ControlStops() = default;
+ControlStops::~ControlStops() = default;
+
+void ControlStops::Stop() {
+  const base::AutoLock no_send_under_way(lock_);
+  count_.fetch_add(1);
+}
+
+std::optional<ControlStops::Sent> ControlStops::Send(uint64_t taken, int fd, std::string_view bytes, int flags) {
+  const base::AutoLock no_stop_until_sent(lock_);
+  if (count_.load() != taken) return std::nullopt;
+  if (before_send_) before_send_.Run();
+  Sent sent;
+  sent.length = HANDLE_EINTR(send(fd, bytes.data(), bytes.size(), flags));
+  if (sent.length < 0) sent.error = errno;
+  return sent;
+}
+
+void ControlStops::set_before_send_for_testing(base::RepeatingClosure hook) {
+  const base::AutoLock no_send_under_way(lock_);
+  before_send_ = std::move(hook);
+}
+
 ControlCall::ControlCall() = default;
 ControlCall::ControlCall(const ControlCall&) = default;
 ControlCall::ControlCall(ControlCall&&) = default;
@@ -140,8 +163,14 @@ ControlCallbacks::ControlCallbacks() = default;
 ControlCallbacks::ControlCallbacks(const ControlCallbacks&) = default;
 ControlCallbacks::~ControlCallbacks() = default;
 
-ControlConnection::ControlConnection(base::ScopedFD fd, std::string token, ControlCallbacks callbacks, ControlWaits waits, Owner* owner)
-    : fd_(std::move(fd)), token_(std::move(token)), callbacks_(std::move(callbacks)), waits_(waits), owner_(owner), chunk_(kChunk) {
+ControlConnection::ControlConnection(base::ScopedFD fd,
+                                     std::string token,
+                                     ControlCallbacks callbacks,
+                                     ControlWaits waits,
+                                     Owner* owner,
+                                     scoped_refptr<ControlStops> stops)
+    : fd_(std::move(fd)), token_(std::move(token)), callbacks_(std::move(callbacks)), waits_(waits), owner_(owner), stops_(std::move(stops)), chunk_(kChunk) {
+  about_.stops = stops_->count();
   if (const std::optional<control::Peer> peer = control::PeerOf(fd_.get())) about_.pid = peer->pid;
   about_.exe = ProgramOf(about_.pid);
   // Now, while the caller is still there to have a parent.
@@ -301,8 +330,11 @@ void ControlConnection::Flush() {
 #else
     constexpr int kSendFlags = MSG_NOSIGNAL;
 #endif
-    const ssize_t length = HANDLE_EINTR(send(fd_.get(), rest.data(), rest.size(), kSendFlags));
-    if (length < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+    const std::optional<ControlStops::Sent> sent = stops_->Send(about_.stops, fd_.get(), rest, kSendFlags);
+    // Pressed Stop all: a reply that was on its way is not sent, though the call to close has not arrived.
+    if (!sent) return Close();
+    const ssize_t length = sent->length;
+    if (length < 0 && (sent->error == EAGAIN || sent->error == EWOULDBLOCK)) {
       if (!write_watcher_) {
         write_watcher_ = base::FileDescriptorWatcher::WatchWritable(fd_.get(), base::BindRepeating(&ControlConnection::Flush, weak_.GetWeakPtr()));
       }

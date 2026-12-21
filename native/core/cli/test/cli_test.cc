@@ -3762,20 +3762,20 @@ void ControlCommandsRun() {
   {
     FakeBrowser browser(launch.socket, Answering({R"({"v":1,"id":"1","event":"prompt_shown","data":{"grant":"commands.all"}})",
                                                   R"({"v":1,"id":"1","ok":false,"error":{"code":"grant_required","message":"Not allowed.","grant":"commands.all","prompt":"denied"}})"}));
-    Result result = RunControl(root.path, {"commands", "run", "tab.toggle_pin", "--user-data-dir", data});
+    Result result = RunControl(root.path, {"commands", "run", "url.copy_clean", "--user-data-dir", data});
     CheckCode(result.code, 4, "refused after the prompt");
     CheckHas(result.err, "Waiting for you to allow this in Crescent…\n", "says it is waiting");
     CheckHas(result.err, "crescent commands run: Not allowed. (grant_required)", "names the command");
     CheckEq(result.out, "", "nothing on the output");
   }
   for (const auto& [code, exit] : std::vector<std::pair<std::string, int>>{
-           {"never_allowed", 4}, {"command_not_runnable", 4}, {"unknown_command", 1}, {"command_disabled", 1}, {"no_window", 1}}) {
+           {"never_allowed", 4}, {"not_for_scripts", 4}, {"command_not_runnable", 4}, {"unknown_command", 1}, {"command_disabled", 1}, {"no_window", 1}}) {
     FakeBrowser browser(launch.socket, Answering({R"({"v":1,"id":"1","ok":false,"error":{"code":")" + code + R"(","message":"No."}})"}));
     CheckCode(RunControl(root.path, {"commands", "run", "tab.new", "--user-data-dir", data}).code, exit, code);
   }
 
   CheckCode(RunControl(root.path, {"commands", "run", "--user-data-dir", data}).code, 2, "no id");
-  CheckCode(RunControl(root.path, {"commands", "run", "tab.new", "tab.toggle_pin", "--user-data-dir", data}).code, 2, "two ids");
+  CheckCode(RunControl(root.path, {"commands", "run", "tab.new", "url.copy_clean", "--user-data-dir", data}).code, 2, "two ids");
   CheckCode(RunControl(root.path, {"commands", "run", "tab.new", "--profile", "", "--user-data-dir", data}).code, 2, "an empty Profile");
   CheckCode(RunControl(root.path, {"commands"}).code, 0, "`commands` alone still lists the commands");
 
@@ -3833,15 +3833,32 @@ void ControlActions() {
 
   // tabs close, archive and mute.
   const std::string closed = reply(R"("profile":"Default","tabs":[{"id":"aaaa1111","result":"closed","windows":["7"]},)"
-                                   R"({"id":"bbbb2222","result":"waiting","why":"The page asks before it is left.","windows":["7","9"]}])");
+                                   R"({"id":"bbbb2222","result":"closed","windows":["7","9"]}])");
   ran = run({"tabs", "close", "aaaa1111", "bbbb2222", "active"}, closed);
   CheckCode(ran.result.code, 0, "tabs close: " + ran.result.err);
   CheckEq(ran.sent, R"(tabs.close {"ids":["aaaa1111","bbbb2222","active"]})", "every id, in order");
   CheckEq(ran.result.out,
-          "ID        RESULT   WHY\n"
-          "aaaa1111  closed   \n"
-          "bbbb2222  waiting  The page asks before it is left.\n",
+          "ID        RESULT\n"
+          "aaaa1111  closed\n"
+          "bbbb2222  closed\n",
           "what became of each");
+  // One that joined a split view as the call ran is not closed: it is listed with why, and that is no failure.
+  ran = run({"tabs", "close", "aaaa1111", "bbbb2222"},
+            reply(R"("profile":"Default","tabs":[{"id":"aaaa1111","result":"closed","windows":["7"]}],"tabsLeft":[{"id":"bbbb2222","reason":"split_view"}])"));
+  CheckCode(ran.result.code, 0, "tabs close with one left open: " + ran.result.err);
+  CheckEq(ran.result.out,
+          "ID        RESULT     WHY\n"
+          "aaaa1111  closed     \n"
+          "bbbb2222  left_open  It is in a split view, so it was left open.\n",
+          "the one in a split view is listed, with why");
+  ran = run({"tabs", "close", "aaaa1111", "bbbb2222"},
+            reply(R"("profile":"Default","tabs":[{"id":"aaaa1111","result":"closed","windows":["7"]}],"tabsLeft":[{"id":"bbbb2222","reason":"pinned"}])"));
+  CheckCode(ran.result.code, 0, "tabs close with a pin left open: " + ran.result.err);
+  CheckHas(ran.result.out, "bbbb2222  left_open  It is a pin, so it was left open.\n", "a pin is listed, with why");
+  ran = run({"tabs", "close", "aaaa1111", "bbbb2222"},
+            reply(R"("profile":"Default","tabs":[{"id":"aaaa1111","result":"closed","windows":["7"]}],"tabsLeft":[{"id":"bbbb2222","reason":"would_ask"}])"));
+  CheckCode(ran.result.code, 0, "tabs close with a page that would ask: " + ran.result.err);
+  CheckHas(ran.result.out, "bbbb2222  left_open  Its page asks before it is left, so it was left open: close it in Crescent.\n", "a page that would ask is listed, with why");
   const std::string one_refused = reply(R"("tabs":[{"id":"a","result":"archived"},{"id":"b","result":"refused","why":"It was \u001bclosed."}])");
   ran = run({"tabs", "archive", "aaaa1111"}, one_refused);
   CheckCode(ran.result.code, 1, "a refused tab is a failure");
@@ -3966,7 +3983,7 @@ void ControlActions() {
   CheckCode(wrong({"tabs", "move", "--space", "Work"}).code, 2, "tabs move with no id");
   CheckCode(wrong({"pins", "move", "cccc3333"}).code, 2, "pins move saying nowhere");
   CheckCode(wrong({"pins", "move", "cccc3333", "dddd4444", "--space", "Work"}).code, 2, "one pin");
-  CheckCode(wrong({"pin"}).code, 2, "pin with no tab");
+  CheckCode(wrong({"pin"}).code, 3, "pin with no tab is the session's: the browser says whether it has one");
   CheckCode(wrong({"folders", "new"}).code, 2, "a folder with no name");
   CheckCode(wrong({"folders", "move", "Reading"}).code, 2, "folders move with no --parent");
   for (const char* address : {"javascript:alert(1)", "file:///etc/passwd", "nowhere.invalid"}) {
@@ -3980,8 +3997,166 @@ void ControlActions() {
 
   // The help says that the ids may be several.
   const Result help = RunControl(root.path, {"tabs", "close", "--help"});
-  CheckHas(help.out, "Usage: crescent tabs close <id>... [--json]", "the usage");
+  CheckHas(help.out, "Usage: crescent tabs close <id>... [--session <name>] [--json]", "the usage");
   CheckHas(RunControl(root.path, {"spaces", "switch", "--help"}).out, "<space> [--window <number>]", "one Space");
+}
+
+// The page session verbs: agent-browser's words, what each sends, what it says, the session's key and the exit codes.
+void ControlPages() {
+  g_section = "pages";
+  ShortFolder root;
+  Check(!root.path.empty(), "a temporary folder");
+  const std::string data = root.path + "/data";
+  const Launch launch = Launched(root.path, data);
+  const auto reply = [](const std::string& members) { return "{\"v\":1,\"id\":\"1\",\"ok\":true,\"data\":{" + members + "}}"; };
+  const auto refused = [](const std::string& error) { return "{\"v\":1,\"id\":\"1\",\"ok\":false,\"error\":" + error + "}"; };
+  struct Ran {
+    Result result;
+    std::string sent;  // the verb, its arguments, its session and the key it showed, or "nothing"
+  };
+  const auto run = [&](std::vector<std::string> args, const std::string& answer, std::map<std::string, std::string> vars = {}) {
+    FakeBrowser browser(launch.socket, Answering({answer}));
+    args.insert(args.end(), {"--user-data-dir", data});
+    Ran ran;
+    ran.result = RunControl(root.path, args, std::move(vars));
+    const std::vector<std::string> seen = browser.Stop();
+    ran.sent = "nothing";
+    if (seen.size() == 2) {
+      if (const control::Parsed<control::Request> request = control::ParseRequest(seen[1])) {
+        std::string out;
+        control::WriteJson(request.value->args, &out);
+        ran.sent = request.value->verb + " " + out + " @" + request.value->session +
+                   (request.value->session_key.empty() ? "" : " key=" + request.value->session_key);
+      }
+    }
+    return ran;
+  };
+
+  // open, with agent-browser's other words for it, and the address as agent-browser takes it.
+  const std::string loaded = reply(R"("tab":"t1","loaded":true)");
+  Ran ran = run({"open", "https://example.com/a"}, loaded);
+  CheckCode(ran.result.code, 0, "open: " + ran.result.err);
+  CheckEq(ran.sent, R"(open {"url":"https://example.com/a"} @default)", "the address and the default session");
+  CheckEq(ran.result.out, "Tab t1 loaded.\n", "loaded");
+  CheckEq(run({"goto", "example.com"}, loaded).sent, R"(open {"url":"https://example.com"} @default)", "goto, and an address with no scheme");
+  CheckEq(run({"navigate", "localhost:3000/a", "--focus", "--session", "work"}, loaded).sent, R"(open {"url":"https://localhost:3000/a","focus":true} @work)",
+          "navigate, a port, --focus and --session");
+  CheckEq(run({"open", "http://127.0.0.1:8000/"}, loaded).sent, R"(open {"url":"http://127.0.0.1:8000/"} @default)", "a scheme is kept");
+  CheckEq(run({"open", "about:blank"}, loaded).sent, R"(open {"url":"about:blank"} @default)", "the blank page");
+  ran = run({"open", "example.com"}, reply(R"("tab":"t2","loaded":false,"url":"https://example.com/\u001b[2J","title":"A\u001bB")"));
+  CheckHas(ran.result.out, "Tab t2 is still loading.", "a page that is slow");
+  CheckHas(ran.result.out, "  https://example.com/", "the address when the browser gives it");
+  CheckNo(ran.result.out, "\x1b", "the page's title and address as text only");
+
+  // back, forward, reload.
+  for (const char* verb : {"back", "forward", "reload"}) {
+    ran = run({verb}, loaded);
+    CheckCode(ran.result.code, 0, std::string(verb) + ": " + ran.result.err);
+    CheckEq(ran.sent, std::string(verb) + " {} @default", std::string("what ") + verb + " sends");
+  }
+
+  // The key of a new session: a line to run, and with --json a field. The tool shows it to the browser from the environment only.
+  const std::string started = reply(R"("tab":"t1","loaded":true,"sessionKey":"abc123DEF")");
+  ran = run({"open", "example.com"}, started);
+  CheckEq(ran.result.out, "Tab t1 loaded.\nexport CRESCENT_SESSION_KEY=abc123DEF\n", "the line to run");
+  CheckHas(ran.result.err, "A session was started.", "and what it is for");
+  ran = run({"open", "example.com", "--json"}, started);
+  CheckEq(ran.result.out, "{\"success\":true,\"data\":{\"tab\":\"t1\",\"loaded\":true,\"sessionKey\":\"abc123DEF\"}}\n", "the envelope holds the key");
+  CheckEq(run({"reload"}, loaded, {{"CRESCENT_SESSION_KEY", "abc123DEF"}}).sent, "reload {} @default key=abc123DEF", "the key goes with the request");
+  CheckEq(run({"reload"}, loaded, {{"CRESCENT_SESSION_KEY", std::string(129, 'k')}}).sent, "reload {} @default", "something too long is no key");
+  // A reply cannot put anything else in a line that may be run.
+  ran = run({"open", "example.com"}, reply(R"("tab":"t1","loaded":true,"sessionKey":"a; rm -rf ~")"));
+  CheckNo(ran.result.out, "export", "no line for a key that is not one");
+  // A page that did not load keeps the session it started, and says how to use it.
+  const std::string not_loaded = refused(R"({"code":"navigation_failed","message":"The page did not load.","sessionKey":"abc123DEF"})");
+  ran = run({"open", "example.com"}, not_loaded);
+  CheckCode(ran.result.code, 1, "a page that did not load");
+  CheckHas(ran.result.err, "export CRESCENT_SESSION_KEY=abc123DEF\n", "the key is not lost");
+  ran = run({"open", "example.com", "--json"}, not_loaded);
+  CheckHas(ran.result.out, R"("code":"navigation_failed")", "the code");
+  CheckHas(ran.result.out, R"("sessionKey":"abc123DEF")", "and the key");
+
+  // Refusals.
+  const std::string no_site = refused(R"({"code":"site_not_allowed","message":"No.","grant":"page.act:https://example.com","site":"https://example.com","prompt":"denied"})");
+  ran = run({"reload", "--json"}, no_site);
+  CheckCode(ran.result.code, 4, "a site that is not allowed");
+  CheckHas(ran.result.out, R"("success":false)", "the envelope of a failure");
+  CheckHas(ran.result.out, R"("site":"https://example.com")", "names the site");
+  CheckCode(run({"tab", "t2"}, refused(R"({"code":"tab_gone","message":"Closed."})")).result.code, 1, "tab_gone");
+  CheckCode(run({"tab", "adopt", "active"}, refused(R"({"code":"tab_locked","message":"Held."})")).result.code, 1, "tab_locked");
+  CheckCode(run({"tab", "adopt", "active"}, refused(R"({"code":"never_allowed","message":"Not a web page."})")).result.code, 4, "never_allowed");
+
+  // tab, tab <t>, tab new, tab close, tab adopt and close.
+  ran = run({"tab"}, reply(R"("tabs":[{"tab":"t1","active":false,"opened":true,"url":"https://a.example/","title":"A"},)"
+                           R"({"tab":"t2","label":"docs","active":true,"opened":false}])"));
+  CheckCode(ran.result.code, 0, "tab: " + ran.result.err);
+  CheckEq(ran.sent, "tab.list {} @default", "the list");
+  CheckHas(ran.result.out, "t1", "the first tab");
+  CheckHas(ran.result.out, "opened", "that the session opened it");
+  CheckHas(ran.result.out, "docs", "the label of the second");
+  CheckHas(ran.result.out, "adopted", "that it was handed over");
+  CheckEq(run({"tab"}, reply(R"("tabs":[])")).result.out, "The session has no tab.\n", "no tab");
+  CheckCode(run({"tab"}, reply(R"("other":1)")).result.code, 1, "a reply with no list");
+  ran = run({"tab", "docs"}, reply(R"("tab":"t2")"));
+  CheckEq(ran.sent, R"(tab.select {"tab":"docs"} @default)", "tab <label>");
+  CheckEq(ran.result.out, "Tab t2 is active.\n", "active");
+  ran = run({"tab", "new"}, reply(R"("tab":"t3","total":3)"));
+  CheckEq(ran.sent, "tab.new {} @default", "a blank tab");
+  CheckEq(ran.result.out, "Opened tab t3.\n", "opened");
+  CheckEq(run({"tab", "new", "example.com", "--label", "docs", "--focus"}, reply(R"("tab":"t3","label":"docs","total":3)")).sent,
+          R"(tab.new {"url":"https://example.com","label":"docs","focus":true} @default)", "every argument of tab new");
+  ran = run({"tab", "close"}, reply(R"("closed":"t3","total":2)"));
+  CheckEq(ran.sent, "tab.close {} @default", "the active tab");
+  CheckEq(ran.result.out, "Closed tab t3.\n", "closed");
+  ran = run({"tab", "close", "t1"}, reply(R"("closed":"t1","total":2)"));
+  CheckEq(ran.sent, R"(tab.close {"tab":"t1"} @default)", "a named tab");
+  ran = run({"tab", "adopt", "0f3a9c2e"}, reply(R"("tab":"t4","sessionKey":"k-1_x")"));
+  CheckEq(ran.sent, R"(tab.adopt {"tab":"0f3a9c2e"} @default)", "the tab to hand over");
+  CheckHas(ran.result.out, "The session has that tab as t4.\n", "handed over");
+  CheckHas(ran.result.out, "export CRESCENT_SESSION_KEY=k-1_x\n", "and the key of the session it started");
+  ran = run({"close"}, reply(R"("closed":true,"tabsClosed":0)"));
+  CheckEq(ran.sent, "close {} @default", "close");
+  CheckEq(ran.result.out, "Closed the session. Tabs closed: 0.\n", "the session ended");
+  CheckEq(run({"close", "--tabs", "--session", "work"}, reply(R"("closed":true,"tabsClosed":2)")).sent, R"(close {"tabs":true} @work)", "--tabs");
+  CheckEq(run({"close"}, reply(R"("closed":false,"tabsClosed":0)")).result.out, "There was no session.\n", "none");
+  CheckEq(run({"close", "--tabs"}, reply(R"("closed":true,"tabsClosed":1,"tabsLeft":[{"tab":"t2","reason":"would_ask"}])")).result.out,
+          "Closed the session. Tabs closed: 1. Left open, the page asks before it is left: t2.\n", "a page that would ask is left open and named");
+  CheckEq(run({"close", "--tabs"}, reply(R"("closed":true,"tabsClosed":1,"tabsLeft":[{"tab":"t2","reason":"split_view"},{"tab":"t3","reason":"split_view"}])")).result.out,
+          "Closed the session. Tabs closed: 1. Left open, in a split view: t2, t3.\n", "tabs in a split view are left open and named");
+  CheckEq(run({"close", "--tabs"}, reply(R"("closed":true,"tabsClosed":1,"tabsLeft":[{"tab":"t2","reason":"split_view"},{"tab":"t3","reason":"pinned"}])")).result.out,
+          "Closed the session. Tabs closed: 1. Left open, in a split view: t2. Left open, pinned: t3.\n", "pins are left open and named, apart from the split views");
+  CheckCode(run({"tab", "close", "t2"}, refused(R"({"code":"tab_in_split","message":"This tab is in a split view."})")).result.code, 1, "tab_in_split");
+  CheckCode(run({"tab", "close", "t2"}, refused(R"({"code":"tab_pinned","message":"This tab is a pin."})")).result.code, 1, "tab_pinned");
+  CheckCode(run({"tab", "close", "t2"}, refused(R"({"code":"tab_would_ask","message":"This tab's page asks before it is left."})")).result.code, 1, "tab_would_ask");
+  CheckCode(run({"commands", "run", "tab.new"}, refused(R"({"code":"busy","message":"A split view's page picker is open."})")).result.code, 1, "busy");
+
+  // The actions take a session's tab ids.
+  const std::string done = reply(R"("tabs":[{"id":"a","result":"closed"}])");
+  CheckEq(run({"tabs", "close", "t1", "--session", "work"}, done).sent, R"(tabs.close {"ids":["t1"]} @work)", "tabs close t1 in a session");
+  CheckEq(run({"pin", "--session", "work"}, reply(R"("tabs":[{"id":"a","result":"pinned"}])")).sent, "pin {} @work", "pin the session's active tab");
+
+  // Wrong use: said without asking any browser. There is none for this folder, so code 3 would mean one was looked for.
+  const auto wrong = [&](std::vector<std::string> args) {
+    args.insert(args.end(), {"--user-data-dir", root.path + "/other"});
+    return RunControl(root.path, args);
+  };
+  for (const char* address : {"javascript:alert(1)", "file:///etc/passwd", "data:text/html,x", "chrome://settings"}) {
+    const Result result = wrong({"open", address, "--json"});
+    CheckCode(result.code, 2, std::string("open ") + address);
+    CheckHas(result.out, R"("code":"bad_args")", std::string("bad_args: ") + address);
+    CheckNo(result.out, address, "the address is not repeated");
+  }
+  CheckCode(wrong({"tab", "new", "file:///etc/passwd"}).code, 2, "tab new takes no file");
+  CheckCode(wrong({"tab", "new", "--label", "t2"}).code, 2, "a label like a tab id");
+  CheckCode(wrong({"tab", "new", "--label", "2x"}).code, 2, "a label starts with a letter");
+  CheckCode(wrong({"open", "example.com", "--session", "a b"}).code, 2, "a session's name");
+  CheckCode(wrong({"open"}).code, 2, "no address");
+  CheckCode(wrong({"tab", "adopt"}).code, 2, "adopt needs the tab");
+  CheckCode(wrong({"back", "t1"}).code, 2, "back takes no word");
+  CheckCode(wrong({"close", "t1"}).code, 2, "close takes no word");
+  CheckCode(wrong({"reload"}).code, 3, "used rightly, with no browser");
+
+  CheckHas(RunControl(root.path, {"open", "--help"}).out, "Usage: crescent open <url> [--focus] [--session <name>]", "the usage of open");
 }
 
 // The read verbs: what each command sends, its table, its notes and its exit codes.
@@ -4288,6 +4463,7 @@ int main(int argc, char** argv) {
   ControlCommandsRun();
   ControlLists();
   ControlActions();
+  ControlPages();
   ControlInstances();
   ControlBundle();
   std::error_code ec;

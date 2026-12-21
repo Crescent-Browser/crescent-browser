@@ -1,0 +1,304 @@
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -572,6 +572,7 @@ source_set("vertical_tab_strip_region_view") {
+     "//chrome/browser/ui/views/tabs/common:impl",
+     "//chrome/browser/ui/views/tabs/organizer",
+     "//chrome/browser/ui/web_applications",
++    "//crescent:script_marks",
+     "//ui/base/dragdrop:types",
+     "//ui/compositor",
+     "//ui/display",
+@@ -772,13 +773,16 @@ source_set("browser_view") {
+   }
+   # Crescent: the control channel in the browser (crescent/control_browser.h). macOS and Linux, like its portable half.
+   if (!is_win) {
+-    sources += [ "//crescent/control_browser.cc", "//crescent/control_prompt.cc" ]
++    sources += [ "//crescent/control_browser.cc", "//crescent/control_prompt.cc", "//crescent/page_devtools_client.cc" ]
+   }
++  # Crescent: the sidebar footer's row while a script has a page session (crescent/script_row.h); it is never there where the channel isn't built.
++  sources += [ "//crescent/script_row.cc" ]
+   if (!is_mac) {
+     sources += [ "//crescent/change_origin.cc" ]  # macOS has it above, with the Hub client. Windows too: closes ask it who is acting
+   }
+   public_deps = [ ":browser_view_header" ]
+   deps = [
++    "//crescent:script_marks",
+     "//crescent:sidebar_reveal_policy",
+     "//crescent:updater_public",
+     "//crescent:updater_resources",
+@@ -798,6 +802,7 @@ source_set("browser_view") {
+     "//chrome/browser/prefs:util",
+     "//chrome/browser/favicon",
+     "//chrome/browser/image_editor",
++    "//chrome/browser/ui:browser_tab_strip_tracker",
+     "//chrome/browser/ui:tab_ui_helper",
+     "//crescent:download_choices",
+     "//crescent:download_count",
+@@ -3331,6 +3336,7 @@ source_set("contents_container_view_impl") {
+   public_deps = [ ":contents_container_view" ]
+   deps = [
+     "//crescent:page_bar_public",
++    "//crescent:script_marks",
+     ":browser_view_header",
+     ":contents_capture_border_view",
+     ":contents_container_outline",
+diff --git a/chrome/browser/ui/views/frame/contents_container_view.cc b/chrome/browser/ui/views/frame/contents_container_view.cc
+--- a/chrome/browser/ui/views/frame/contents_container_view.cc
++++ b/chrome/browser/ui/views/frame/contents_container_view.cc
+@@ -8,6 +8,7 @@
+ #include <optional>
+ #include <utility>
+ 
++#include "base/functional/bind.h"
+ #include "base/i18n/rtl.h"
+ #include "chrome/browser/actor/ui/actor_overlay_web_view.h"
+ #include "chrome/browser/devtools/devtools_contents_resizing_strategy.h"
+@@ -34,10 +35,12 @@
+ #include "chrome/common/chrome_features.h"
+ #include "crescent/page_bar.h"
+ #include "crescent/page_bar_policy.h"
++#include "crescent/script_marks.h"
+ #include "components/search/ntp_features.h"
+ #include "content/public/browser/web_contents.h"
+ #include "ui/accessibility/accessibility_features.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
++#include "ui/color/color_id.h"
+ #include "ui/compositor/layer.h"
+ #include "ui/gfx/geometry/insets.h"
+ #include "ui/gfx/geometry/rect.h"
+@@ -166,6 +169,28 @@ ContentsContainerView::ContentsContainerView(BrowserView* browser_view)
+   // capture border stays last (crescent/page_bar.h).
+   if (browser_view->browser()->GetType() ==
+       BrowserWindowInterface::Type::TYPE_NORMAL) {
++    // A script's border, below the bar. A layer of its own, as the bar has.
++    crescent_script_border_ = AddChildView(std::make_unique<views::View>());
++    crescent_script_border_->SetBorder(views::CreateSolidBorder(
++        crescent::kScriptBorderThickness, ui::kColorSysPrimary));
++    crescent_script_border_->SetPaintToLayer();
++    crescent_script_border_->layer()->SetFillsBoundsOpaquely(false);
++    crescent_script_border_->SetCanProcessEventsWithinSubtree(false);
++    crescent_script_border_->SetVisible(false);
++    const auto relayout = base::BindRepeating(
++        [](ContentsContainerView* view) { view->InvalidateLayout(); },
++        base::Unretained(this));
++    crescent_script_marks_ = crescent::AddScriptMarksChanged(relayout);
++    const auto page_changed = base::BindRepeating(
++        [](ContentsContainerView* view, views::WebView*) {
++          view->InvalidateLayout();
++        },
++        base::Unretained(this));
++    crescent_page_attached_ =
++        contents_view_->AddWebContentsAttachedCallback(page_changed);
++    crescent_page_detached_ =
++        contents_view_->AddWebContentsDetachedCallback(page_changed);
++
+     crescent_page_bar_ = AddChildView(
+         crescent::CreatePageBar(browser_view, contents_view_));
+   }
+@@ -461,9 +486,17 @@ gfx::Rect ContentsContainerView::CrescentContentBounds() const {
+   if (crescent_page_bar_ && crescent_page_bar_->GetVisible()) {
+     bounds.Inset(gfx::Insets::TLBR(crescent::kPageBarHeight, 0, 0, 0));
+   }
++  if (CrescentScriptHeld()) {
++    bounds.Inset(gfx::Insets(crescent::kScriptBorderThickness));
++  }
+   return bounds;
+ }
+ 
++bool ContentsContainerView::CrescentScriptHeld() const {
++  return crescent_script_border_ &&
++         crescent::IsScriptPage(contents_view_->web_contents());
++}
++
+ gfx::Rect ContentsContainerView::GetContentsViewBounds() const {
+   gfx::Rect contents_view_bounds = contents_view_->bounds();
+   if (new_tab_footer_view_ && new_tab_footer_view_->GetVisible()) {
+@@ -544,6 +577,16 @@ views::ProposedLayout ContentsContainerView::CalculateProposedLayout(
+           gfx::Insets::TLBR(crescent::kPageBarHeight, 0, 0, 0));
+     }
+   }
++  // Crescent: a script's border takes the edge; everything below sits inside it.
++  if (crescent_script_border_) {
++    const bool held = CrescentScriptHeld();
++    layouts.child_layouts.emplace_back(crescent_script_border_.get(), held,
++                                       full_contents_bounds);
++    if (held) {
++      full_contents_bounds.Inset(
++          gfx::Insets(crescent::kScriptBorderThickness));
++    }
++  }
+   gfx::Rect devtools_bounds;
+   // The area contents excluding devtools is drawn (ie |contents_view_|,
+   // |new_tab_footer_view_|, etc).
+diff --git a/chrome/browser/ui/views/frame/contents_container_view.h b/chrome/browser/ui/views/frame/contents_container_view.h
+--- a/chrome/browser/ui/views/frame/contents_container_view.h
++++ b/chrome/browser/ui/views/frame/contents_container_view.h
+@@ -8,6 +8,7 @@
+ #include <memory>
+ #include <optional>
+ 
++#include "base/callback_list.h"
+ #include "base/memory/raw_ptr.h"
+ #include "base/scoped_observation.h"
+ #include "chrome/browser/devtools/devtools_contents_resizing_strategy.h"
+@@ -159,6 +160,8 @@ class ContentsContainerView : public views::View,
+   void SetBorderRoundedCornersFrom(const gfx::RoundedCornersF& corner_radii);
+   // Crescent: the container's contents below its page bar.
+   gfx::Rect CrescentContentBounds() const;
++  // Crescent: whether a script holds this pane's page (crescent/script_marks.h), so it has a border.
++  bool CrescentScriptHeld() const;
+ 
+   // views::View:
+   void ChildVisibilityChanged(View* child) override;
+@@ -179,6 +182,13 @@ class ContentsContainerView : public views::View,
+   // Crescent: see crescent_page_bar().
+   raw_ptr<views::View> crescent_page_bar_ = nullptr;
+ 
++  // Crescent: the border of a page that a script holds, in normal windows. The
++  // page is inset by its width: a web page covers anything painted over it.
++  raw_ptr<views::View> crescent_script_border_ = nullptr;
++  base::CallbackListSubscription crescent_script_marks_;
++  base::CallbackListSubscription crescent_page_attached_;
++  base::CallbackListSubscription crescent_page_detached_;
++
+   // An invisible view used to anchor tab toasts to the top of the contents
+   // view, while being before the contents view in the focus order.
+   raw_ptr<views::View> toast_anchor_view_ = nullptr;
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -8,6 +8,7 @@
+ #include "crescent/now_playing.h"
+ #include "crescent/prism_views.h"
+ #include "crescent/profile_handoff.h"
++#include "crescent/script_row.h"
+ #include "crescent/sidebar_commands.h"
+ #include "crescent/sidebar_list_scroll.h"
+ #include "crescent/tab_appearance.h"
+@@ -225,6 +226,10 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   content_area_view_->AddChildView(crescent::updater::CreateUpdateRow(browser_view->browser()))
+       ->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, region_horizontal_padding, 0,
+                                                           region_horizontal_padding));
++  // Crescent: "1 script connected", with Stop all scripts, only while a script has a page session (crescent/script_row.h).
++  content_area_view_->AddChildView(crescent::CreateScriptRow())
++      ->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, region_horizontal_padding, 0,
++                                                          region_horizontal_padding));
+   content_area_view_->AddChildView(crescent::CreateSidebarFolderActions(browser_view->browser()));
+ 
+   // Views that go into the content area above
+diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/views/tabs/common/BUILD.gn
+--- a/chrome/browser/ui/views/tabs/common/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
+@@ -102,9 +102,11 @@ source_set("impl") {
+   ]
+ 
+   deps = [
++    "//crescent:script_marks",
+     "//crescent:shortcut_tooltip_public",
+     "//crescent:sidebar_commands",
+     "//crescent:sidebar_reveal_policy",
++    "//components/vector_icons",
+     "//base:i18n",
+     "//cc/paint",
+     "//chrome/app/theme:theme_resources",
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_view.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
+@@ -6,7 +6,12 @@
+ 
+ #include "chrome/browser/profiles/profile.h"
+ #include "chrome/browser/ui/tabs/crescent_stash.h"
++#include "components/vector_icons/vector_icons.h"
++#include "crescent/script_marks.h"
+ #include "crescent/shortcut_tooltip.h"
++#include "ui/base/models/image_model.h"
++#include "ui/color/color_id.h"
++#include "ui/views/controls/image_view.h"
+ #include "crescent/sidebar_hover_cards.h"
+ #include "crescent/sidebar_keys.h"
+ #include "crescent/site_preview.h"
+@@ -379,6 +384,14 @@ TabView::TabView(TabCollectionNode* collection_node)
+ 
+   title_->SetProperty(views::kElementIdentifierKey, kVerticalTabTitleElementId);
+   SetProperty(views::kElementIdentifierKey, kTabElementId);
++  // Crescent: a sidebar row's script mark stands where its sound mark does; the layout shows one of them.
++  if (orientation_ == TabStripOrientation::kVertical) {
++    crescent_script_mark_ = AddChildView(std::make_unique<views::ImageView>());
++    crescent_script_mark_->SetImage(ui::ImageModel::FromVectorIcon(vector_icons::kCodeIcon, ui::kColorSysPrimary, 16));
++    crescent_script_mark_->SetTooltipText(u"A script is using this tab");
++    crescent_script_marks_ = crescent::AddScriptMarksChanged(base::BindRepeating(
++        [](TabView* view) { view->InvalidateLayout(); }, base::Unretained(this)));
++  }
+   // Layout manager must be set after child views are created because the
+   // vertical layout stores pointers to those children.
+   SetLayoutManager(CreateTabViewLayout(orientation_));
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view.h b/chrome/browser/ui/views/tabs/common/tab_view.h
+--- a/chrome/browser/ui/views/tabs/common/tab_view.h
++++ b/chrome/browser/ui/views/tabs/common/tab_view.h
+@@ -47,6 +47,10 @@ namespace glic {
+ class TabUnderlineView;
+ }  // namespace glic
+ 
++namespace views {
++class ImageView;
++}  // namespace views
++
+ // The view class for the tab. It is responsible for painting the
+ // tab background and displaying the favicon, title, alert indicators and close
+ // button. It handles data changed event and view hierarchy changes to updates
+@@ -279,6 +283,9 @@ class TabView : public views::View,
+   base::CallbackListSubscription ax_name_changed_subscription_;
+   base::CallbackListSubscription tab_data_changed_subscription_;
+   base::CallbackListSubscription crescent_close_state_subscription_;
++  // Crescent: the mark of a tab that a script holds (crescent/script_marks.h); sidebar rows only.
++  raw_ptr<views::ImageView> crescent_script_mark_ = nullptr;
++  base::CallbackListSubscription crescent_script_marks_;
+ 
+   tabs::TabData tab_data_;
+   bool active_ = false;
+diff --git a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+--- a/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/tab_view_vertical_layout.cc
+@@ -15,7 +15,10 @@
+ #include "chrome/browser/ui/views/tabs/tab/tab_icon.h"
+ #include "chrome/browser/ui/views/tabs/tab/tab_title.h"
+ #include "chrome/browser/ui/views/tabs/tab_style_views.h"
++#include "components/tabs/public/tab_interface.h"
++#include "ui/views/controls/image_view.h"
+ #include "ui/views/view_utils.h"
++#include "crescent/script_marks.h"
+ #include "crescent/split_row.h"
+ 
+ namespace {
+@@ -47,6 +50,13 @@ void TabViewVerticalLayout::OnInstalled(views::View* host) {
+       TabChildConfig(TabView().title_, kTitleMinWidth, kDefaultPadding,
+                      /*align_leading=*/true,
+                      /*expand=*/true)};
++  if (TabView().crescent_script_mark_) {
++    // Crescent: right after the sound mark, in its place.
++    tab_children_configs_.insert(tab_children_configs_.begin() + 2,
++                                 TabChildConfig(TabView().crescent_script_mark_, kIconDesignWidth, kDefaultPadding,
++                                                /*align_leading=*/false,
++                                                /*expand=*/false));
++  }
+ }
+ 
+ views::ProposedLayout TabViewVerticalLayout::CalculateProposedLayout(
+@@ -216,5 +226,16 @@ bool TabViewVerticalLayout::IsChildVisible(const views::View* child_view,
+     return TabView().active_ || hovered_or_focused;
+   }
+ 
++  if (child_view == TabView().crescent_script_mark_) {
++    // Crescent: a sound or capture mark comes first, and a row that is one icon keeps it.
++    const bool one_icon_row =
++        TabView().IsCrescentFavorite() ||
++        (TabView().collapsed_ && !TabView().IsInExpandOnHover(width));
++    auto* tab = const_cast<tabs::TabInterface*>(TabView().GetTabInterface());
++    return !one_icon_row && tab &&
++           !IsChildVisible(TabView().alert_indicator_, width) &&
++           crescent::IsScriptPage(tab->GetContents());
++  }
++
+   NOTREACHED() << "Unknown tab child view";
+ }

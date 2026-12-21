@@ -5,7 +5,11 @@
 //
 // The verbs so far: status, config reload, commands list, commands run, the four lists (tabs, spaces, pins and folders: native/core/control/listing.h), log,
 // and the actions on tabs, Spaces, pins and folders (tabs open, close, archive, mute and move, spaces new and switch, pins add and move, pin, folders new and
-// move: native/core/control/actions.h). Another verb of the table is refused with `unsupported`, and nobody is asked to allow it.
+// move: native/core/control/actions.h), and the page sessions (open, back, forward, reload, close and tab: native/core/control/page_verbs.h). Another verb of
+// the table is refused with `unsupported`, and nobody is asked to allow it.
+//
+// The page sessions live here, for as long as the channel is open. A page verb is planned (what it needs, from what its tab shows), allowed, planned again, run,
+// and answered once its page has loaded. What the person is asked about is checked again before their answer is recorded.
 #ifndef CRESCENT_CONTROL_DISPATCHER_H_
 #define CRESCENT_CONTROL_DISPATCHER_H_
 
@@ -30,6 +34,8 @@
 #include "native/core/control/actions.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/listing.h"
+#include "native/core/control/page_session.h"
+#include "native/core/control/page_verbs.h"
 #include "native/core/control/script_log.h"
 #include "native/core/control/server.h"
 
@@ -44,8 +50,9 @@ enum class PromptShown {
   kNoWindow,  // there is no window to ask in
 };
 
-// What the dispatcher asks the browser around it, so that a test can answer in its place. What the actions change is control::ActionHost's.
-class ControlHost : public control::ActionHost {
+// What the dispatcher asks the browser around it, so that a test can answer in its place. What the actions change is control::ActionHost's, and what the page
+// verbs look at is control::PageHost's.
+class ControlHost : public control::ActionHost, public control::PageHost {
  public:
   ~ControlHost() override = default;
   // Every Profile of the data folder: whether it is loaded, and whether it is the one a script acts in when it names none.
@@ -55,20 +62,27 @@ class ControlHost : public control::ActionHost {
   // Shows the prompt in a normal window that is neither private nor Guest: the one numbered `window` when the request acts in one, else the best of them
   // (control::ChoosePromptWindow). No window is opened for it, and it is not put behind another dialog. Unless the result is kShown, `answered` is dropped;
   // else it runs at most once and never during this call, with the button pressed, or "Not now" for a dialog that went without one. It does not run after
-  // ClosePrompt().
+  // ClosePrompt(). `access` is what was picked in a site's prompt (PromptText::access), kAsAsked for any other.
   virtual PromptShown ShowPrompt(const std::string& profile_dir,
                                  const std::string& window,
                                  control::PromptText text,
                                  std::vector<control::PromptChoice> choices,
-                                 base::OnceCallback<void(control::PromptChoice)> answered) = 0;
+                                 base::OnceCallback<void(control::PromptChoice, control::SiteAccess)> answered) = 0;
   // Takes the prompt away unanswered.
   virtual void ClosePrompt() = 0;
-  // Runs the command with this id in the window with this number.
+  // Whether any window shows the picker of a new split pane, whose blank page is discarded when anything else takes the bar's place or the window's focus.
+  virtual bool SplitPickerShowing() = 0;
+  // Runs the command with this id in the window with this number. Not while SplitPickerShowing(): kBusy.
   virtual control::RunOutcome RunCommand(const std::string& window, const std::string& id) = 0;
   // What the read verbs list of the Profile in this directory: its Spaces, folders and pins, and the tabs of its normal windows, the most recently used window
   // first. Nothing for a Profile that is not loaded. With `settle_pins`, for a reply that lists pins or tabs, a change to a pin that is still to be carried to
   // the other windows is carried before anything is read.
   virtual control::BrowsingFacts Browsing(const std::string& profile_dir, bool settle_pins) = 0;
+  // Loads, or waits for the load of, the tab a page verb names. `done` runs once, later, and never during this call.
+  virtual void Navigate(control::PageNavigation navigation, base::OnceCallback<void(control::NavigationResult)> done) = 0;
+  // Told whenever the page sessions may have changed: the tabs they hold, and how many sessions there are. The browser lets go of what is no longer held,
+  // and marks what is.
+  virtual void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions) = 0;
 };
 
 class ControlDispatcher {
@@ -105,15 +119,46 @@ class ControlDispatcher {
   // The channel is closing: the same for every connection.
   void DropAll();
 
+  // ---- The person's Stop (section 4.4) ----
+
+  // Stop on a tab: the session that holds it lets it go, what it was allowed on `site`, the tab's, ends, and what of it waits for the person or for a page
+  // is refused. `live` is the tab's TabFacts::live. Nothing for a tab no session holds.
+  void StopTab(const std::string& live, const std::string& site);
+  // Stop all scripts: everything that waits or loads is dropped and every session ends, before this returns. Closing the connections, and dropping what they
+  // had already posted, is the listener's (ControlService).
+  void StopSessions();
+  // A private or Guest browser was added, in any Profile: a question about handing over a tab, on screen or waiting, is taken away and answered
+  // `private_window`. Nothing for a window that is restored from the Dock later.
+  void PrivateWindowAdded();
+
  private:
+  // Takes an ask away, on screen or waiting, and answers what waited on it with `error`.
+  void RefuseAsk(uint64_t ticket, control::Error error);
+  // Busy, for a request that changes anything while any window shows a split pane's picker: what it does could take a window's focus, and a picker that loses
+  // it discards its pane. Nothing for a read, or when no picker shows.
+  std::optional<control::Error> PickerBusy(const control::Request& request);
+  // Busy, for a request that is about to ask the person, whatever it is: the question is a dialog of a window, and it takes the focus from a picker. Nothing
+  // when no picker shows.
+  std::optional<control::Error> AskBusy(const control::Request& request);
+  // The request in words for a refusal: a command's id, else the verb's name as the CLI writes it.
+  static std::string WordsOf(const control::Request& request);
   struct Pending {
     Pending();
     Pending(Pending&&);
+    Pending& operator=(Pending&&);
     ~Pending();
     ControlCall call;
     std::string profile_dir;
     std::string capability;
     std::string window;  // the one the request acts in, chosen before any grant (control::ChooseRequestWindow)
+    std::string session;  // of a page verb: control::PageSession::holder(), when the caller showed the session's secret
+    std::string about;    // of a page verb: the holder of the session it is about, shown or not
+    std::string title;    // of the tab a page verb is about, for the prompt
+    std::string of_session;  // the name of the page session the request is about; empty with none
+    control::PageTarget asked_about;  // of a page verb: its session and tab as they were when it was planned
+    std::vector<control::SessionWord> words;  // of an action: the tabs its "t2"s stood for then
+    bool prompted = false;  // it waited for the person
+    bool waited = false;    // for the stored grants, during which a session can end or move to another tab
     control::ActionLog acted;  // what an action named or opened, for the log
     std::string asked;   // how the prompt ended, for the log; empty when the request waited on none
     bool not_loaded = false;  // refused because the stored grants were not read in time
@@ -130,12 +175,49 @@ class ControlDispatcher {
     control::PromptFacts facts;
     std::string profile_dir;
     std::string window;  // of commands run: the prompt is asked there
+    std::string of_session;  // Pending::of_session
+    // What it was asked about, as Pending has it, to be looked at again when the person answers.
+    control::Request request;
+    control::PageTarget asked_about;
+    std::vector<control::SessionWord> words;
     // How long the ask is held, the same for a client that waits and one that does not: the one prompt is nobody's to keep.
     std::unique_ptr<base::OneShotTimer> timer;
   };
 
+  // A request whose page is loading: its reply is made, and finished when the page has loaded.
+  struct Navigating {
+    Navigating();
+    Navigating(Navigating&&);
+    ~Navigating();
+    Pending pending;
+    control::Reply reply;
+    std::string live;  // the tab that loads
+    uint64_t serial = 0;  // and the session that had it then
+  };
+
+  // Waits until the stored grants are read, then looks at the request's grant.
+  void Await(Pending pending);
   // Looks at the grant of the request that waits under `ticket` for the grants to be read.
   void Authorize(uint64_t ticket);
+  // ---- Page sessions ----
+  // The Profile as it is now, after the sessions that ran out ended and the tabs that were closed left theirs.
+  control::BrowsingFacts Look(const std::string& profile_dir);
+  control::PagePlan PlanPage(Pending& pending, const control::BrowsingFacts& facts);
+  void RunPage(Pending pending);
+  void Navigated(uint64_t ticket, control::NavigationResult result);
+  // Stop: what of this session waits for the person, or for its page, is over.
+  void CancelSession(const std::string& profile_dir, const std::string& name);
+  // A session's "t2" in the words of an action, and `pin` without a tab (control::UseSessionTabs).
+  std::optional<control::Error> UseSessions(Pending& pending);
+  // What these sessions were allowed ends, and what of theirs waited for the person is refused.
+  void EndSessions(const std::vector<std::string>& holders);
+  // Tells the browser what the sessions hold now.
+  void ShowSessions();
+  // From time to time, while there is a session: the ones that ran out end.
+  void SweepIdle();
+  control::Ask AskFor(const Pending& pending) const;
+  // What a page verb's reply may show this request's caller.
+  control::PageReads ReadsFor(const Pending& pending) const;
   // The grants were not read in time: the request is refused, whether it would wait or not.
   void NotRead(uint64_t ticket);
   void Run(Pending pending);
@@ -151,7 +233,9 @@ class ControlDispatcher {
   void ShowNext();
   // The name of the Profile in this directory, or the directory.
   std::string ProfileName(const std::string& dir);
-  void Answered(uint64_t ticket, control::PromptChoice choice);
+  void Answered(uint64_t ticket, control::PromptChoice choice, control::SiteAccess access);
+  // Why what the person is asked about is not what their answer would be about now, or nothing.
+  std::optional<control::Error> Stale(uint64_t ticket);
   void TimedOut(uint64_t ticket);
   // Runs or refuses the held requests an answer decided.
   void Settle(control::PromptChoice choice, const std::vector<control::GrantGate::Settled>& settled);
@@ -175,6 +259,9 @@ class ControlDispatcher {
   std::map<uint64_t, Pending> loading_;  // until the grants have been read
   std::map<uint64_t, Pending> waiting_;  // held for the person
   std::map<uint64_t, Words> asks_;
+  std::map<uint64_t, Navigating> navigating_;
+  control::PageSessions pages_;
+  base::RepeatingTimer sweep_;
 
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<ControlDispatcher> weak_{this};

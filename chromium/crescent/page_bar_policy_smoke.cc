@@ -107,6 +107,27 @@ void Tiers() {
     CHECK_EQ(warned.warning_text, width >= 300);
   }
 
+  // Stop for a script never goes; in a narrow bar its words do, and at the last "Stop" itself, which leaves its icon.
+  const PageBarRequest scripted{.script_width = 220, .stop_width = 46};
+  for (int width : {40, 120, 250, 469, 470, 900}) {
+    const PageBarPlan held = At(width, scripted);
+    CHECK(held.script);
+    CHECK_EQ(held.script_text, width >= 470);
+  }
+  CHECK(!At(900).script);
+  CHECK(!At(83, scripted).script_word && At(84, scripted).script_word && At(83, scripted).site);
+  // At a split pane's least, Stop, the security warning and the capture icon lie side by side.
+  const PageBarRequest crowded_script{.width = kPageBarPaneFloor - 2 * kPageBarSplitPaneBorder,
+                                      .script_width = 220,
+                                      .stop_width = 46,
+                                      .warning = true,
+                                      .capture = true};
+  const PageBarPlan side_by_side = PlanPageBar(crowded_script);
+  CHECK(side_by_side.script && !side_by_side.script_text && !side_by_side.script_word && side_by_side.warning && side_by_side.capture);
+  CHECK(PageBarFits(crowded_script, side_by_side));
+  // Its room comes out of what the other parts have.
+  CHECK(At(280).back && !At(180, scripted).back && At(181, scripted).back);
+
   // Copy Quote is temporary and outranks Forward and Reload.
   CHECK(At(240, {.quote = true}).quote && !At(240, {.quote = true}).forward && At(240).forward);
   CHECK(At(215, {.quote = true}).quote && !At(215, {.quote = true}).reload && At(215).reload);
@@ -266,7 +287,7 @@ void Captures() {
 void Fitting() {
   constexpr int kSlot = kPageBarButton + kPageBarGap;
   int plans = 0;
-  for (int state = 0; state < (1 << 9); ++state) {
+  for (int state = 0; state < (1 << 10); ++state) {
     for (int width = 0; width <= 700; ++width) {
       PageBarRequest r;
       r.width = width;
@@ -280,16 +301,19 @@ void Fitting() {
       r.icons = state & 128 ? 3 : 0;
       r.icons_width = state & 128 ? 150 : 0;  // Wider than three buttons: an icon with words.
       r.shield = state & 256;                 // The blocking shield.
+      r.script_width = state & 512 ? 220 : 0;  // A script holds the page.
+      r.stop_width = state & 512 ? 46 : 0;
       PageBarPlan plan = PlanPageBar(r);
       CHECK_EQ(plan.warning, r.warning);
       if (!r.warning) CHECK_EQ(plan.capture, r.capture);
       const int kept = 2 * kPageBarPadding + r.leading + (r.warning ? kSlot + kPageBarGap : 0) +
-                       (r.capture ? kSlot : 0) + (r.private_width ? kSlot : 0);
+                       (r.capture ? kSlot : 0) + (r.private_width ? kSlot : 0) + (r.script_width ? kSlot : 0);
       if (width < kept) continue;
       ++plans;
       CHECK(PageBarFits(r, plan));
       CHECK_EQ(plan.capture, r.capture);
       CHECK_EQ(plan.private_label, r.private_width > 0);
+      CHECK_EQ(plan.script, r.script_width > 0);
       while (GivePageAddressRoom(plan)) CHECK(PageBarFits(r, plan));
     }
   }

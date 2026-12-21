@@ -30,11 +30,14 @@ enum class CommandByIdResult {
   kRan,
   kNotRunnable,  // this Crescent has no way to run that id
   kDisabled,     // not available in this window now
+  kBusy,         // a blank split picker shows in this window: another command would discard its pane
 };
 // Runs the command `id` in `browser`, a normal window that is not closing: what a commands.toml entry and `crescent commands run` do.
 CommandByIdResult RunCommandById(BrowserWindowInterface* browser, std::string_view id);
 // True while this window shows its (single) command bar.
 bool IsCommandBarOpen(BrowserWindowInterface* browser);
+// True while this window shows the picker of a new split pane, whose blank page is discarded if anything else takes the bar's place.
+bool IsBlankSplitPickerShowing(BrowserWindowInterface* browser);
 // A new split pane beside `tab` (before it, or after), with the command bar
 // open on it; Esc takes it away again. Nothing beside a pinned page or in a
 // split that is full.

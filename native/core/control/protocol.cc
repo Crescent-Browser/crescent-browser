@@ -38,9 +38,14 @@ constexpr auto kCodeNames = std::to_array<CodeName>({
     {ErrorCode::kUnknownCommand, "unknown_command"},
     {ErrorCode::kCommandNotRunnable, "command_not_runnable"},
     {ErrorCode::kCommandDisabled, "command_disabled"},
+    {ErrorCode::kNotForScripts, "not_for_scripts"},
+    {ErrorCode::kBusy, "busy"},
     {ErrorCode::kUnknownRef, "unknown_ref"},
     {ErrorCode::kTabGone, "tab_gone"},
     {ErrorCode::kTabLocked, "tab_locked"},
+    {ErrorCode::kTabInSplit, "tab_in_split"},
+    {ErrorCode::kTabPinned, "tab_pinned"},
+    {ErrorCode::kTabWouldAsk, "tab_would_ask"},
     {ErrorCode::kSiteNotAllowed, "site_not_allowed"},
     {ErrorCode::kNotEditable, "not_editable"},
     {ErrorCode::kReadOnly, "read_only"},
@@ -175,6 +180,7 @@ bool ReadError(const Json& object, Error* error, std::string* why) {
   fields.String("grant", &error->grant, false);
   fields.String("prompt", &error->prompt, false);
   fields.String("site", &error->site, false);
+  fields.String("sessionKey", &error->session_key, false);
   if (const Json* candidates = fields.Array("candidates", false)) error->candidates = *candidates;
   if (!fields.ok()) *why = fields.why();
   return fields.ok();
@@ -273,6 +279,7 @@ int ExitCodeFor(ErrorCode code) {
     case ErrorCode::kNeverAllowed:
     case ErrorCode::kSiteNotAllowed:
     case ErrorCode::kCommandNotRunnable:
+    case ErrorCode::kNotForScripts:
     case ErrorCode::kEvalNotAllowed:
       return kExitRefused;
     default:
@@ -329,6 +336,7 @@ Parsed<Request> ParseRequest(std::string_view line, VersionRange versions) {
     if (!inner.ok()) return Refuse<Request>(ErrorCode::kBadRequest, inner.why());
   }
   fields.String("session", &request.session, false);
+  fields.String("sessionKey", &request.session_key, false);
   fields.String("cause", &request.cause, false);
   fields.Bool("wait", &request.wait, false);
   if (!fields.ok()) return Refuse<Request>(ErrorCode::kBadRequest, fields.why());
@@ -423,6 +431,7 @@ bool Serialize(const Request& request, std::string* line, ErrorCode* why) {
     message.Set("target", std::move(target));
   }
   message.Set("session", request.session);
+  if (!request.session_key.empty()) message.Set("sessionKey", request.session_key);
   message.Set("cause", request.cause);
   message.Set("wait", request.wait);
   return Finish(message, kMaxRequestLine, line, why);
@@ -477,6 +486,7 @@ Json ErrorJson(const Error& error) {
   if (!error.grant.empty()) out.Set("grant", error.grant);
   if (!error.prompt.empty()) out.Set("prompt", error.prompt);
   if (!error.site.empty()) out.Set("site", error.site);
+  if (!error.session_key.empty()) out.Set("sessionKey", error.session_key);
   if (error.candidates.is_array()) out.Set("candidates", error.candidates);
   return out;
 }

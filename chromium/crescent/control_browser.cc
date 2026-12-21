@@ -17,10 +17,17 @@
 #include "base/environment.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
+#include "base/process/kill.h"
+#include "base/rand_util.h"
+#include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "base/uuid.h"
 #include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
@@ -28,14 +35,20 @@
 #include "chrome/browser/profiles/profile_attributes_entry.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#include "chrome/browser/ui/browser_tab_strip_tracker.h"
+#include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
 #include "chrome/browser/ui/tabs/tab_muted_utils.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_delegate.h"
+#include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
+#include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "components/prefs/pref_service.h"
 #include "components/sessions/core/session_id.h"
@@ -47,7 +60,11 @@
 #include "content/public/browser/browser_task_traits.h"
 #include "content/public/browser/browser_thread.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/reload_type.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
 #include "crescent/browser_import.h"
 #include "crescent/command_bar.h"
 #include "crescent/config_service.h"
@@ -56,15 +73,20 @@
 #include "crescent/folder_registry.h"
 #include "crescent/imported_state.h"
 #include "crescent/keep_loaded.h"
+#include "crescent/page_devtools_client.h"
 #include "crescent/pin_state.h"
+#include "crescent/script_marks.h"
 #include "crescent/space_menu.h"
-#include "crescent/split_close.h"
 #include "crescent/url_display.h"
 #include "crescent/window_pins.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_prefs.h"
 #include "crescent/workspace_registry.h"
+#include "native/core/control/capabilities.h"
+#include "native/core/control/page_verbs.h"
 #include "native/core/control/run_dir.h"
+#include "net/base/net_errors.h"
+#include "net/base/schemeful_site.h"
 #include "ui/base/base_window.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
 #include "ui/base/page_transition_types.h"
@@ -129,6 +151,10 @@ std::string SplitOf(tabs::TabInterface* tab) {
 // Whether the tab has a row of its own: not a Space's empty state, and not a pin that is being removed.
 bool IsListedTab(tabs::TabInterface* tab) { return !IsSpaceFiller(tab) && !IsPinClosing(tab->GetContents()); }
 
+// TabFacts::live: the tab's handle. It is the tab's while the tab exists, through a move to another window and through an unload or a discard, which
+// replace the page inside it, and no later tab gets it.
+std::string LiveOf(tabs::TabInterface* tab) { return base::NumberToString(tab->GetHandle().raw_value()); }
+
 std::vector<control::SpaceFacts> SpacesOf(const base::DictValue& registry) {
   std::vector<control::SpaceFacts> spaces;
   if (registry.empty() || !IsValidWorkspaceRegistry(registry)) return spaces;
@@ -158,6 +184,7 @@ control::WindowTabs WindowTabsOf(BrowserWindowInterface* window) {
     content::WebContents* const contents = tab->GetContents();
     control::TabFacts facts;
     facts.id = TabArchiveIdentity(contents);
+    facts.live = LiveOf(tab);
     facts.pinned = tab->IsPinned();
     facts.favorite = facts.pinned && IsFavorite(contents);
     if (!facts.favorite) facts.space = SpaceForTab(window, tab);
@@ -377,6 +404,38 @@ tabs::TabInterface* ListedTabOf(BrowserWindowInterface* window, const std::strin
   return nullptr;
 }
 
+// The tab a page session holds, in the window it is in now; nothing when it closed, or is where no script may reach it.
+struct ReachedTab {
+  raw_ptr<BrowserWindowInterface> window = nullptr;
+  raw_ptr<tabs::TabInterface> tab = nullptr;
+};
+// The tab with this handle, in a window or on its way between two.
+tabs::TabInterface* TabOfLive(const std::string& live) {
+  int value = 0;
+  return base::StringToInt(live, &value) ? tabs::TabHandle(value).Get() : nullptr;
+}
+
+ReachedTab FindLive(const std::string& live) {
+  tabs::TabInterface* const tab = TabOfLive(live);
+  if (!tab || !IsListedTab(tab)) return {};
+  BrowserWindowInterface* const window = tab->GetBrowserWindowInterface();
+  if (!window || !IsOpenNormalWindow(window) || !window->GetProfile()->IsRegularProfile()) return {};
+  return {window, tab};
+}
+
+// The same, only when it is the Profile's in this directory: what is looked at later is never taken from another.
+ReachedTab FindLiveIn(const std::string& profile_dir, const std::string& live) {
+  const ReachedTab held = FindLive(live);
+  return held.window && DirOf(held.window->GetProfile()) == profile_dir ? held : ReachedTab();
+}
+
+// The tab an action names: the live tab itself when the call was about one, else the window's tab with that archive id.
+tabs::TabInterface* NamedTabOf(BrowserWindowInterface* window, const control::TabRef& ref) {
+  if (ref.live.empty()) return ListedTabOf(window, ref.id);
+  const ReachedTab held = FindLive(ref.live);
+  return held.window == window && TabArchiveIdentity(held.tab->GetContents()) == ref.id ? held.tab.get() : nullptr;
+}
+
 // A new window of the Profile, not shown yet, and not yet asking for the Profile's pins (RequestWindowPinsFor).
 BrowserWindowInterface* NewWindow(const std::string& profile_dir) {
   Profile* const profile = LoadedProfile(profile_dir);
@@ -400,8 +459,198 @@ Profile* WritableProfile(const std::string& profile_dir) {
   return prefs && HasWritableWorkspaceRegistry(prefs) && HasWritableSidebarFolders(prefs) ? profile : nullptr;
 }
 
-class BrowserControlHost : public ControlHost {
+// ---- What the page session verbs do ----
+
+// How long a page verb waits for its page: the reply then says that it is still loading.
+constexpr base::TimeDelta kPageLoadWait = base::Seconds(25);
+
+std::string PageAddressOf(content::WebContents* page) {
+  // A page that is not loaded stands in for the address it was saved at; a new tab's first load has committed nothing yet.
+  const GURL saved = SavedURL(page);
+  if (IsStashed(page) && saved.is_valid()) return DisplaySpec(saved);
+  const GURL& committed = page->GetLastCommittedURL();
+  return DisplaySpec(committed.is_empty() ? page->GetVisibleURL() : committed);
+}
+
+// Scheme and registrable domain, the site a grant names; empty for what is not a web page.
+std::string PageSiteOf(content::WebContents* page) {
+  const GURL url(PageAddressOf(page));
+  if (!url.SchemeIsHTTPOrHTTPS()) return std::string();
+  return control::NormalizeSite(net::SchemefulSite(url).Serialize()).value_or(std::string());
+}
+
+void PostNavigationResult(base::OnceCallback<void(control::NavigationResult)> done,
+                          control::NavigationOutcome outcome,
+                          std::string error,
+                          std::optional<control::PageTabFacts> page = std::nullopt) {
+  control::NavigationResult result;
+  result.outcome = outcome;
+  result.error = std::move(error);
+  result.page = std::move(page);
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(done), std::move(result)));
+}
+
+// One load a page verb waits for. Which events are its load's is control::LoadWatch's to say. `done` runs once, from a posted task, so never while the load
+// is being started.
+class PageLoad : public content::WebContentsObserver {
  public:
+  PageLoad(content::WebContents* page, std::string live, base::OnceCallback<void(control::NavigationResult)> done);
+  PageLoad(const PageLoad&) = delete;
+  PageLoad& operator=(const PageLoad&) = delete;
+  ~PageLoad() override;
+
+  bool finished() const { return !done_; }
+  void Finish(control::NavigationOutcome outcome);
+  // The page is not going to load, for a reason the browser has no error for.
+  void Fail(std::string why);
+  // The navigation asked for (control::LoadWatch::Expect and ExpectReload), or a page that is there already (Loaded).
+  void Expect(int64_t id, bool started);
+  void Loaded() { watch_.Loaded(); }
+  void ExpectReload() { watch_.ExpectReload(); }
+  // A step in history (control::LoadWatch::ExpectHistory).
+  void ExpectHistory() { watch_.ExpectHistory(); }
+  // Nothing of a page is told after this (control::LoadWatch::ExpectFrame), so what was kept of the one that is leaving goes.
+  void ExpectFrame() {
+    shown_.reset();
+    watch_.ExpectFrame();
+  }
+
+  // content::WebContentsObserver:
+  void DidStartNavigation(content::NavigationHandle* navigation) override;
+  void DidFinishNavigation(content::NavigationHandle* navigation) override;
+  void DidStopLoading() override;
+  void DidFinishLoad(content::RenderFrameHost* frame, const GURL& url) override;
+  void TitleWasSet(content::NavigationEntry* entry) override;
+  void BeforeFormRepostWarningShow() override;
+  void BeforeUnloadDialogCancelled() override;
+  void PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) override;
+  void AboutToBeDiscarded(content::WebContents* new_contents) override;
+  void WebContentsDestroyed() override;
+
+ private:
+  void End(std::optional<control::NavigationOutcome> outcome);
+  // Keeps what the tab shows, while that is the page asked for: the reply tells of it, and not of what comes after.
+  void Remember();
+
+  control::LoadWatch watch_;
+  const std::string live_;  // the tab whose page this is
+  std::string error_;  // of the navigation that failed last
+  std::optional<control::PageTabFacts> shown_;
+  base::OnceCallback<void(control::NavigationResult)> done_;
+  base::OneShotTimer wait_;
+};
+
+PageLoad::PageLoad(content::WebContents* page, std::string live, base::OnceCallback<void(control::NavigationResult)> done)
+    : content::WebContentsObserver(page), live_(std::move(live)), done_(std::move(done)) {
+  wait_.Start(FROM_HERE, kPageLoadWait, base::BindOnce(&PageLoad::Finish, base::Unretained(this), control::NavigationOutcome::kStillLoading));
+}
+
+PageLoad::~PageLoad() = default;
+
+void PageLoad::Finish(control::NavigationOutcome outcome) {
+  if (!done_) return;
+  // What loaded is told of only while the tab still has that page.
+  if (outcome == control::NavigationOutcome::kLoaded || outcome == control::NavigationOutcome::kStillLoading) {
+    tabs::TabInterface* const tab = TabOfLive(live_);
+    if (!tab) {
+      outcome = control::NavigationOutcome::kGone;
+    } else if (tab->GetContents() != web_contents()) {
+      outcome = control::NavigationOutcome::kFailed;
+      error_ = "The page was replaced";
+    }
+  }
+  Remember();
+  wait_.Stop();
+  Observe(nullptr);
+  PostNavigationResult(std::move(done_), outcome, outcome == control::NavigationOutcome::kFailed ? error_ : std::string(), std::move(shown_));
+}
+
+void PageLoad::Fail(std::string why) {
+  error_ = std::move(why);
+  Finish(control::NavigationOutcome::kFailed);
+}
+
+void PageLoad::End(std::optional<control::NavigationOutcome> outcome) {
+  if (outcome) Finish(*outcome);
+}
+
+void PageLoad::Expect(int64_t id, bool started) {
+  End(watch_.Expect(id, started));
+}
+
+void PageLoad::Remember() {
+  content::WebContents* const page = web_contents();
+  if (!page || !watch_.Shows()) return;
+  control::PageTabFacts facts;
+  facts.url = PageAddressOf(page);
+  facts.title = base::UTF16ToUTF8(page->GetTitle());
+  facts.site = PageSiteOf(page);
+  shown_ = std::move(facts);
+}
+
+void PageLoad::DidStartNavigation(content::NavigationHandle* navigation) {
+  if (!navigation->IsInPrimaryMainFrame()) return;
+  // The page that is here may be on its way out.
+  Remember();
+  End(watch_.Started(navigation->GetNavigationId(), navigation->IsRendererInitiated(), navigation->GetReloadType() != content::ReloadType::NONE));
+}
+
+void PageLoad::DidFinishNavigation(content::NavigationHandle* navigation) {
+  if (!navigation->IsInPrimaryMainFrame()) return;
+  const net::Error code = navigation->GetNetErrorCode();
+  const bool ok = navigation->HasCommitted() && !navigation->IsErrorPage();
+  if (!ok) error_ = net::ErrorToShortString(code);
+  // Neither of these has to start and stop loading.
+  const bool at_once = ok && (navigation->IsSameDocument() || navigation->IsServedFromBackForwardCache());
+  const std::optional<control::NavigationOutcome> outcome =
+      watch_.Finished(navigation->GetNavigationId(), ok, at_once, watch_.GivenUp(navigation->HasCommitted(), code == net::ERR_ABORTED),
+                      navigation->HasCommitted() && !navigation->IsSameDocument());
+  Remember();
+  End(outcome);
+}
+
+void PageLoad::DidFinishLoad(content::RenderFrameHost* frame, const GURL& url) {
+  if (frame->IsInPrimaryMainFrame()) End(watch_.DocumentLoaded());
+}
+
+void PageLoad::TitleWasSet(content::NavigationEntry* entry) {
+  Remember();
+}
+
+void PageLoad::DidStopLoading() {
+  End(watch_.Stopped());
+}
+
+void PageLoad::BeforeFormRepostWarningShow() {
+  End(watch_.AsksFirst());
+}
+
+void PageLoad::BeforeUnloadDialogCancelled() {
+  End(watch_.Stayed());
+}
+
+void PageLoad::PrimaryMainFrameRenderProcessGone(base::TerminationStatus status) {
+  Fail("The page crashed");
+}
+
+void PageLoad::AboutToBeDiscarded(content::WebContents* new_contents) {
+  Fail("The page was discarded");
+}
+
+void PageLoad::WebContentsDestroyed() {
+  // A tab that is still there had its page replaced.
+  tabs::TabInterface* const tab = TabOfLive(live_);
+  if (tab && tab->GetContents() != web_contents()) return Fail("The page was replaced");
+  Finish(control::NavigationOutcome::kGone);
+}
+
+class BrowserControlHost : public ControlHost, public TabStripModelObserver, public BrowserCollectionObserver {
+ public:
+  BrowserControlHost();
+  BrowserControlHost(const BrowserControlHost&) = delete;
+  BrowserControlHost& operator=(const BrowserControlHost&) = delete;
+  ~BrowserControlHost() override;
+
   std::vector<control::ProfileFacts> Profiles() override {
     std::vector<control::ProfileFacts> profiles;
     ProfileManager* const manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
@@ -424,7 +673,10 @@ class BrowserControlHost : public ControlHost {
     std::vector<control::WindowFacts> windows;
     ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&windows](BrowserWindowInterface* browser) {
       Profile* const profile = browser->GetProfile();
-      windows.push_back({DirOf(profile), IsOpenNormalWindow(browser), !profile->IsRegularProfile(), NumberOf(browser)});
+      control::WindowFacts facts{DirOf(profile), IsOpenNormalWindow(browser), !profile->IsRegularProfile(), NumberOf(browser)};
+      // A private or Guest window counts while it is on screen.
+      facts.minimized = browser->GetWindow() && browser->GetWindow()->IsMinimized();
+      windows.push_back(std::move(facts));
       return true;
     });
     return windows;
@@ -434,7 +686,7 @@ class BrowserControlHost : public ControlHost {
                          const std::string& window,
                          control::PromptText text,
                          std::vector<control::PromptChoice> choices,
-                         base::OnceCallback<void(control::PromptChoice)> answered) override {
+                         base::OnceCallback<void(control::PromptChoice, control::SiteAccess)> answered) override {
     prompt_.reset();
     std::vector<control::WindowFacts> windows = Windows();
     for (control::WindowFacts& facts : windows) {
@@ -454,9 +706,21 @@ class BrowserControlHost : public ControlHost {
 
   void ClosePrompt() override { prompt_.reset(); }
 
+  bool SplitPickerShowing() override {
+    bool showing = false;
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&showing](BrowserWindowInterface* browser) {
+      showing = IsBlankSplitPickerShowing(browser);
+      return !showing;
+    });
+    return showing;
+  }
+
   control::RunOutcome RunCommand(const std::string& window, const std::string& id) override {
     BrowserWindowInterface* const found = WindowForScript(window);
     if (!found) return control::RunOutcome::kNoWindow;
+    // Looked at again as the command runs, in every window: a command made for one window (a new window, a switch) can take another window's focus, and a
+    // picker that loses it discards its blank pane.
+    if (SplitPickerShowing()) return control::RunOutcome::kBusy;
     const CommandByIdResult result = RunCommandById(found, id);
     switch (result) {
       case CommandByIdResult::kRan:
@@ -465,6 +729,8 @@ class BrowserControlHost : public ControlHost {
         return control::RunOutcome::kNotRunnable;
       case CommandByIdResult::kDisabled:
         return control::RunOutcome::kDisabled;
+      case CommandByIdResult::kBusy:
+        return control::RunOutcome::kBusy;
     }
     return control::RunOutcome::kNotRunnable;
   }
@@ -474,9 +740,11 @@ class BrowserControlHost : public ControlHost {
                              const std::string& space,
                              const std::string& url,
                              bool background) override {
-    const auto failed = [](control::OpenResult result) { return control::OpenedTab{result, std::string(), std::string(), std::string()}; };
-    const GURL address(url);  // the dispatcher has refused what is not one to open
-    if (!address.is_valid() || !address.SchemeIsHTTPOrHTTPS()) return failed(control::OpenResult::kNotLoaded);
+    const auto failed = [](control::OpenResult result) { return control::OpenedTab{result, std::string(), std::string(), std::string(), std::string()}; };
+    // Looked at again as the tab opens: a new window, or a tab brought to the front, takes a window's focus, and a picker that loses it discards its pane.
+    if (SplitPickerShowing()) return failed(control::OpenResult::kBusy);
+    const GURL address(url);  // the dispatcher has refused what is not one to open; a page session's empty tab is about:blank
+    if (!address.is_valid() || !(address.SchemeIsHTTPOrHTTPS() || address.IsAboutBlank())) return failed(control::OpenResult::kNotLoaded);
     const bool made = window.empty();
     BrowserWindowInterface* const browser = made ? NewWindow(profile_dir) : WindowForScript(window);
     if (!browser || DirOf(browser->GetProfile()) != profile_dir) return failed(control::OpenResult::kNoWindow);
@@ -491,7 +759,8 @@ class BrowserControlHost : public ControlHost {
     strip->InsertWebContentsAt(strip->IndexOfFirstNonPinnedTab(), std::move(contents), made ? AddTabTypes::ADD_ACTIVE : AddTabTypes::ADD_NONE);
     content::NavigationController::LoadURLParams load(address);
     load.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-    if (!page->GetController().LoadURLWithParamsForResult(load).has_value()) {
+    const auto started = page->GetController().LoadURLWithParamsForResult(load);
+    if (!started.has_value()) {
       strip->CloseWebContents(page, TabCloseTypes::CLOSE_NONE);
       if (made) browser->GetWindow()->Close();  // it was never shown
       return failed(control::OpenResult::kNotLoaded);
@@ -508,33 +777,35 @@ class BrowserControlHost : public ControlHost {
         browser->GetWindow()->Show();
       }
     }
-    return control::OpenedTab{control::OpenResult::kOpened, TabArchiveIdentity(page), NumberOf(browser), DisplaySpec(address)};
+    tabs::TabInterface* const tab = tabs::TabInterface::MaybeGetFromContents(page);
+    const std::string live = tab ? LiveOf(tab) : std::string();
+    // For the wait that follows at once (Navigate).
+    opened_live_ = live;
+    opened_navigation_ = started.value() ? started.value()->GetNavigationId() : 0;
+    return control::OpenedTab{control::OpenResult::kOpened, TabArchiveIdentity(page), NumberOf(browser), DisplaySpec(address), live};
   }
 
-  control::CloseOutcome CloseTab(const std::string& window, const std::string& id) override {
+  control::CloseOutcome CloseTab(const std::string& window, const control::TabRef& ref) override {
     BrowserWindowInterface* const browser = WindowForScript(window);
-    tabs::TabInterface* const tab = browser ? ListedTabOf(browser, id) : nullptr;
-    if (!tab) return control::CloseOutcome::kGone;
-    TabStripModel* const strip = browser->GetTabStripModel();
-    content::WebContents* const contents = tab->GetContents();
-    const PageClose how = PageCloseFor(tab->IsPinned(), tab->IsSplit(), !SavedURL(contents).is_empty());
-    // A pinned split view is closed in posted tasks, so nothing has happened on return: what the close does is asked of it now.
-    std::optional<SplitCloseReport> split;
-    if (how == PageClose::kUnloadSplit) split = PinnedSplitCloseReport(tab);
-    const base::WeakPtr<tabs::TabInterface> left = tab->GetWeakPtr();
-    // As ⌘W: a page that asks before it is left still asks, and a pin unloads.
-    strip->CloseWebContents(contents, TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
-    if (!left || strip->GetIndexOfTab(left.get()) == TabStripModel::kNoTab) return control::CloseOutcome::kClosed;
-    if (how == PageClose::kClose) return control::CloseOutcome::kWaiting;
-    if (split == SplitCloseReport::kAsking) return control::CloseOutcome::kWaiting;
-    if (!IsLoadedTab(left.get())) return control::CloseOutcome::kUnloaded;
-    if (split) return *split == SplitCloseReport::kUnloaded ? control::CloseOutcome::kUnloaded : control::CloseOutcome::kKeptLoaded;
-    return IsKeptLoaded(left->GetContents()) ? control::CloseOutcome::kKeptLoaded : control::CloseOutcome::kWaiting;
+    tabs::TabInterface* const tab = browser ? NamedTabOf(browser, ref) : nullptr;
+    return tab ? CloseAsCommandW(browser, tab) : control::CloseOutcome::kGone;
   }
 
-  bool MuteTab(const std::string& window, const std::string& id, bool muted) override {
+  control::CloseOutcome ClosePageTab(const std::string& live) override {
+    BrowserWindowInterface* window = nullptr;
+    tabs::TabInterface* tab = nullptr;
+    // Not held through the close, which may destroy the tab.
+    {
+      const ReachedTab held = FindLive(live);
+      window = held.window;
+      tab = held.tab;
+    }
+    return tab ? CloseAsCommandW(window, tab) : control::CloseOutcome::kGone;
+  }
+
+  bool MuteTab(const std::string& window, const control::TabRef& ref, bool muted) override {
     BrowserWindowInterface* const browser = WindowForScript(window);
-    tabs::TabInterface* const tab = browser ? ListedTabOf(browser, id) : nullptr;
+    tabs::TabInterface* const tab = browser ? NamedTabOf(browser, ref) : nullptr;
     if (!tab) return false;
     SetTabAudioMuted(tab->GetContents(), muted, TabMutedReason::kAudioIndicator, std::string());
     return true;
@@ -573,7 +844,7 @@ class BrowserControlHost : public ControlHost {
   }
 
   std::vector<std::string> MoveTabs(const std::string& window,
-                                    const std::vector<std::string>& ids,
+                                    const std::vector<control::TabRef>& refs,
                                     const std::string& space,
                                     const std::string& folder,
                                     bool pin) override {
@@ -590,10 +861,12 @@ class BrowserControlHost : public ControlHost {
     std::map<std::string, base::WeakPtr<tabs::TabInterface>> moving;
     std::set<std::string> pinned_after;
     bool only_pins = true;  // of those shown
-    for (const std::string& id : ids) {
+    for (const control::TabRef& ref : refs) {
+      const std::string& id = ref.id;
       const auto found = listed.find(id);
       if (found == listed.end()) continue;
-      tabs::TabInterface* const tab = found->second;
+      tabs::TabInterface* const tab = ref.live.empty() ? found->second : NamedTabOf(browser, ref);
+      if (!tab) continue;
       moving.emplace(id, tab->GetWeakPtr());
       if (pin || tab->IsPinned()) pinned_after.insert(id);
       if (CanMoveTabToSpace(tab)) {
@@ -713,9 +986,243 @@ class BrowserControlHost : public ControlHost {
 
   control::BrowsingFacts Browsing(const std::string& profile_dir, bool settle_pins) override { return BrowsingOf(profile_dir, settle_pins); }
 
+  std::optional<control::PageTabFacts> PageTab(const std::string& profile_dir, const std::string& live) override {
+    const ReachedTab held = FindLiveIn(profile_dir, live);
+    if (!held.tab) return std::nullopt;
+    content::WebContents* const page = held.tab->GetContents();
+    control::PageTabFacts facts;
+    facts.url = PageAddressOf(page);
+    facts.title = base::UTF16ToUTF8(page->GetTitle());
+    facts.site = PageSiteOf(page);
+    facts.attachable = MayScriptPage(GURL(facts.url), page->GetWebUI() != nullptr);
+    facts.loaded = IsLoadedTab(held.tab);
+    return facts;
+  }
+
+  bool TabAway(const std::string& profile_dir, const std::string& live) override {
+    tabs::TabInterface* const tab = TabOfLive(live);
+    if (!tab || !tab->GetProfile()->IsRegularProfile() || DirOf(tab->GetProfile()) != profile_dir) return false;
+    bool in_a_window = false;
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
+      in_a_window = browser->GetTabStripModel()->GetIndexOfTab(tab) != TabStripModel::kNoTab;
+      return !in_a_window;
+    });
+    return !in_a_window;
+  }
+
+  std::string NewSessionKey() override {
+    std::array<uint8_t, 32> bytes;
+    base::RandBytes(bytes);
+    return base::HexEncode(bytes);
+  }
+
+  void ShowTab(const std::string& live) override {
+    const ReachedTab held = FindLive(live);
+    if (!held.tab) return;
+    TabStripModel* const strip = held.window->GetTabStripModel();
+    strip->ActivateTabAt(strip->GetIndexOfTab(held.tab));
+    if (CanUseSpaces(held.window)) RefreshSpaces(held.window, true);
+    held.window->GetWindow()->Show();
+  }
+
+  void Navigate(control::PageNavigation navigation, base::OnceCallback<void(control::NavigationResult)> done) override {
+    std::erase_if(loads_, [](const std::unique_ptr<PageLoad>& load) { return load->finished(); });
+    const ReachedTab held = FindLiveIn(navigation.profile_dir, navigation.live);
+    if (!held.tab) return PostNavigationResult(std::move(done), control::NavigationOutcome::kGone, std::string());
+    content::WebContents* const page = held.tab->GetContents();
+    content::NavigationController& controller = page->GetController();
+    using Kind = control::PageNavigation::Kind;
+    const Kind kind = navigation.kind;
+    if (kind != Kind::kWait && (IsStashed(page) || IsPinUnloaded(held.tab))) {
+      return PostNavigationResult(std::move(done), control::NavigationOutcome::kFailed, "The tab is not loaded");
+    }
+    if ((kind == Kind::kBack && !controller.CanGoBack()) || (kind == Kind::kForward && !controller.CanGoForward())) {
+      return PostNavigationResult(std::move(done), control::NavigationOutcome::kNoHistory, std::string());
+    }
+    loads_.push_back(std::make_unique<PageLoad>(page, navigation.live, std::move(done)));
+    PageLoad* const load = loads_.back().get();
+    // A step in history: the main frame's navigation among those it started, or none when only a frame moves.
+    const auto main_frame = [](const content::NavigationController::WeakNavigationHandleVector& handles) -> int64_t {
+      for (const base::WeakPtr<content::NavigationHandle>& handle : handles) {
+        if (handle && handle->IsInPrimaryMainFrame()) return handle->GetNavigationId();
+      }
+      return 0;
+    };
+    switch (kind) {
+      case Kind::kLoad: {
+        content::NavigationController::LoadURLParams params{GURL(navigation.url)};
+        params.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
+        const auto started = controller.LoadURLWithParamsForResult(params);
+        if (!started.has_value()) {
+          load->Finish(control::NavigationOutcome::kFailed);
+        } else {
+          load->Expect(started.value() ? started.value()->GetNavigationId() : 0, /*started=*/false);
+        }
+        break;
+      }
+      // Known limit: `back`, `forward` and `reload` on a page with unsaved changes can bring Chromium's own "Leave site?" dialog up later, after this call
+      // and after the busy checks. If the person has opened a split picker by then, the dialog takes the window's focus, and the picker still drops its blank pane.
+      case Kind::kBack:
+      case Kind::kForward: {
+        load->ExpectHistory();
+        const int64_t id = main_frame(kind == Kind::kBack ? controller.GoBack() : controller.GoForward());
+        if (id) {
+          load->Expect(id, /*started=*/false);
+        } else {
+          load->ExpectFrame();
+        }
+        break;
+      }
+      case Kind::kReload:
+        load->ExpectReload();
+        controller.Reload(content::ReloadType::NORMAL, /*check_for_repost=*/true);
+        break;
+      case Kind::kWait:
+        // A new tab: its load was started when it was made. Its page may be there already.
+        if (!page->IsLoading() && !page->GetLastCommittedURL().is_empty()) {
+          load->Loaded();
+          load->Finish(control::NavigationOutcome::kLoaded);
+        } else {
+          load->Expect(opened_live_ == navigation.live ? opened_navigation_ : 0, /*started=*/true);
+        }
+        break;
+    }
+  }
+
+  void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions) override {
+    held_.clear();
+    for (const control::HeldTab& tab : tabs) held_.emplace(tab.profile_dir, tab.live);
+    // From the first session on, a held tab that is moved, or given another page, keeps its mark at once.
+    if (!held_.empty() && !tracker_) {
+      tracker_ = std::make_unique<BrowserTabStripTracker>(this, nullptr);
+      tracker_->Init();
+    }
+    Mark();
+    SetScriptSessionCount(sessions);
+  }
+
+  // BrowserCollectionObserver: a private or Guest browser added while a question about handing over a tab is up takes the question away. A window that is
+  // restored from the Dock later is not looked at.
+  void OnBrowserCreated(BrowserWindowInterface* browser) override {
+    if (browser->GetProfile()->IsRegularProfile()) return;
+    if (ControlService* const service = ControlService::OfBrowser()) service->PrivateWindowAdded();
+  }
+
+  // TabStripModelObserver:
+  void OnTabStripModelChanged(TabStripModel* strip, const TabStripModelChange& change, const TabStripSelectionChange& selection) override {
+    // With no session only a tab coming in is looked at: one that was between two windows when the last session ended still shows its mark.
+    if (held_.empty() && change.type() != TabStripModelChange::kInserted) return;
+    if (change.type() == TabStripModelChange::kReplaced) {
+      // A discard or a swap puts another page in the tab: the mark goes with the tab, and what waited for the old page is over.
+      const TabStripModelChange::Replace* const replace = change.GetReplace();
+      if (!replace->tab || !IsHeld(replace->tab)) return;
+      for (const std::unique_ptr<PageLoad>& load : loads_) {
+        if (!load->finished() && load->web_contents() == replace->old_contents) load->Fail("The page was replaced");
+      }
+      SetScriptPage(replace->old_contents, false);
+      SetScriptPage(replace->new_contents, true);
+    } else if (change.type() == TabStripModelChange::kInserted) {
+      for (const TabStripModelChange::ContentsWithIndex& inserted : change.GetInsert()->contents) {
+        if (inserted.tab) SetScriptPage(inserted.contents, IsHeld(inserted.tab));
+      }
+    } else if (change.type() != TabStripModelChange::kRemoved) {
+      return;
+    }
+    // What is attached to the pages is brought up to date from a task of its own.
+    if (std::exchange(refresh_posted_, true)) return;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&BrowserControlHost::Refresh, weak_.GetWeakPtr()));
+  }
+
  private:
+  // Closes a tab of `browser` as ⌘W would, and says what became of it, all within this call: a script's close never waits. The tab is looked at again here, as
+  // the close is about to run, whoever holds it and however the caller named it, and nothing is done to a pane of a split view, to a pin (the open copy of one,
+  // or the copy that waits unloaded), to a tab whose page asks before it is left or has an unload handler to run, or to a tab of a window that is itself
+  // closing and waits on one of its pages. Such a close would end later, after the page or the person had changed the tab.
+  control::CloseOutcome CloseAsCommandW(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+    TabStripModel* const strip = browser->GetTabStripModel();
+    content::WebContents* const contents = tab->GetContents();
+    if (tab->IsSplit()) return control::CloseOutcome::kInSplit;
+    if (tab->IsPinned()) return control::CloseOutcome::kPinned;
+    // The window is on its way out (UnloadController::is_attempting_to_close_browser): a tab taken from it now would not be in what is saved for restore.
+    if (UnloadController::From(browser)->is_attempting_to_close_browser()) return control::CloseOutcome::kWouldAsk;
+    // The strip's own test for a close that goes on later (TabStripModel::ShouldRunUnloadListenerBeforeClosing).
+    if (contents->NeedToFireBeforeUnloadOrUnloadEvents() || strip->delegate()->ShouldRunUnloadListenerBeforeClosing(contents)) return control::CloseOutcome::kWouldAsk;
+    const base::WeakPtr<tabs::TabInterface> left = tab->GetWeakPtr();
+    // As ⌘W: the tab leaves the strip in this task.
+    strip->CloseWebContents(contents, TabCloseTypes::CLOSE_USER_GESTURE | TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
+    if (!left || strip->GetIndexOfTab(left.get()) == TabStripModel::kNoTab) return control::CloseOutcome::kClosed;
+    // Still there: the browser did not close it, and none is left under way for a script to follow.
+    return control::CloseOutcome::kWouldAsk;
+  }
+
+  bool IsHeld(tabs::TabInterface* tab) const { return held_.contains({DirOf(tab->GetProfile()), LiveOf(tab)}); }
+
+  void Refresh() {
+    refresh_posted_ = false;
+    Mark();
+  }
+
+  // Marks the pages of the held tabs, and attaches to the loaded ones.
+  void Mark() {
+    std::vector<std::unique_ptr<PageDevToolsClient>> attached;
+    std::set<std::pair<std::string, std::string>> seen;
+    const auto attach = [this, &attached](content::WebContents* page) {
+      const auto kept = std::ranges::find_if(clients_, [page](const std::unique_ptr<PageDevToolsClient>& client) {
+        return client && client->web_contents() == page;
+      });
+      attached.push_back(kept == clients_.end() ? std::make_unique<PageDevToolsClient>(page) : std::move(*kept));
+    };
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
+      if (!browser->GetProfile()->IsRegularProfile()) return true;
+      const std::string dir = DirOf(browser->GetProfile());
+      for (tabs::TabInterface* tab : *browser->GetTabStripModel()) {
+        content::WebContents* const page = tab->GetContents();
+        // The one tab the session holds, of its own Profile: never another copy of a pin.
+        const bool is_held = IsHeld(tab);
+        SetScriptPage(page, is_held);
+        if (!is_held) continue;
+        seen.emplace(dir, LiveOf(tab));
+        if (IsLoadedTab(tab)) attach(page);
+      }
+      return true;
+    });
+    // A tab the person is dragging is in no window, and still held: its page keeps what it has.
+    for (const auto& [dir, live] : held_) {
+      if (seen.contains({dir, live}) || !TabAway(dir, live)) continue;
+      content::WebContents* const page = TabOfLive(live)->GetContents();
+      SetScriptPage(page, true);
+      attach(page);
+    }
+    // What is no longer held is let go of here.
+    clients_ = std::move(attached);
+  }
+
   std::unique_ptr<ControlPrompt> prompt_;
+  std::set<std::pair<std::string, std::string>> held_;  // Profile directory and tab, of the sessions
+  std::unique_ptr<BrowserTabStripTracker> tracker_;
+  bool refresh_posted_ = false;
+  std::vector<std::unique_ptr<PageLoad>> loads_;
+  std::vector<std::unique_ptr<PageDevToolsClient>> clients_;  // of the tabs the sessions hold that are loaded
+  std::string opened_live_;        // the tab OpenTab made last, and its load's navigation
+  int64_t opened_navigation_ = 0;
+  base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> browsers_{this};
+  base::WeakPtrFactory<BrowserControlHost> weak_{this};
 };
+
+BrowserControlHost::BrowserControlHost() {
+  if (GlobalBrowserCollection* const browsers = GlobalBrowserCollection::GetInstance()) browsers_.Observe(browsers);
+}
+BrowserControlHost::~BrowserControlHost() = default;
+
+// The person's Stop on a page, and Stop all scripts (script_marks.h).
+void StopScriptsOnPage(content::WebContents* page) {
+  tabs::TabInterface* const tab = tabs::TabInterface::MaybeGetFromContents(page);
+  if (ControlService* const service = ControlService::OfBrowser(); service && tab) service->StopTab(LiveOf(tab), PageSiteOf(page));
+}
+
+void StopEveryScript() {
+  if (ControlService* const service = ControlService::OfBrowser()) service->StopAllScripts();
+}
 
 // The run folder of this login session, from what the tool itself asks (native/core/cli/main.cc), so that `crescent instances` looks where this browser is.
 base::FilePath RunFolder() {
@@ -759,11 +1266,16 @@ void StartControlService(const base::FilePath& user_data_dir) {
 #endif
   BrowserControlService() = std::make_unique<ControlService>(std::move(options));
   ControlService::SetOfBrowser(BrowserControlService().get());
+  ScriptStops stops;
+  stops.page = base::BindRepeating(&StopScriptsOnPage);
+  stops.all = base::BindRepeating(&StopEveryScript);
+  SetScriptStops(std::move(stops));
   BrowserControlService()->Start();
 }
 
 void StopControlService() {
   if (!BrowserControlService()) return;
+  SetScriptStops(ScriptStops());
   ControlService::SetOfBrowser(nullptr);
   BrowserControlService()->Stop();
   BrowserControlService().reset();

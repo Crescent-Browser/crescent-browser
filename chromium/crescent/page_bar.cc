@@ -67,6 +67,7 @@
 #include "crescent/content_blocking_site.h"
 #include "crescent/keyboard_parity.h"
 #include "crescent/prism_views.h"
+#include "crescent/script_marks.h"
 #include "crescent/shortcut_tooltip.h"
 #include "crescent/split_row.h"
 #include "crescent/sidebar_commands.h"
@@ -151,6 +152,9 @@ constexpr gfx::VectorIcon kShieldSlashedIcon(kShieldSlashedReps, 1, "CrescentShi
 constexpr int kIconSize = 16;
 constexpr int kAddressPadding = 6;
 constexpr int kChipHeight = 24;
+// The chip of a page that a script holds; in a narrow bar the second alone, and in the narrowest its icon.
+constexpr char16_t kScriptWords[] = u"A script is using this tab \u00b7 Stop";
+constexpr char16_t kScriptStop[] = u"Stop";
 
 gfx::Rect ButtonBounds(int x, int height) {
   return gfx::Rect(x, (height - kPageBarButton) / 2, kPageBarButton, kPageBarButton);
@@ -363,6 +367,13 @@ PageBar::PageBar(BrowserView* browser_view, ContentsWebView* page) : browser_vie
   private_->SetFocusBehavior(FocusBehavior::NEVER);
   private_->SetName(u"Private window");
   private_->GetViewAccessibility().SetRole(ax::mojom::Role::kStaticText);
+  // While a script holds the page (crescent/script_marks.h): pressing it is Stop.
+  script_ = AddChildView(std::make_unique<PageBarChip>(
+      base::BindRepeating([](PageBar* bar, const ui::Event&) { StopScriptPage(bar->page()); }, base::Unretained(this))));
+  script_->SetName(u"A script is using this tab. Stop");
+  script_->SetTooltipText(kScriptWords);
+  script_->SetVisible(false);
+  script_changed_ = AddScriptMarksChanged(base::BindRepeating(&PageBar::ScriptMarksChanged, base::Unretained(this)));
 
   link_ = AddChildView(std::make_unique<PageBarButton>(
       this, base::BindRepeating([](PageBar* bar, const ui::Event&) { bar->CopyLink(); }, base::Unretained(this)),
@@ -730,6 +741,10 @@ PageBarRequest PageBar::Request() const {
   request.closable = ClosesPage();
   request.toggle = role_.toggle;
   request.private_width = role_.private_label ? private_->FullWidth(u"Private") + kPageBarGap : 0;
+  if (IsScriptPage(page())) {
+    request.script_width = script_->FullWidth(kScriptWords) + kPageBarGap;
+    request.stop_width = script_->FullWidth(kScriptStop) + kPageBarGap;
+  }
   request.quote = quote_;
   request.warning = Warning() != PageWarning::kNone;
   request.capture = PageBarNeedsCaptureIcon(CaptureAlert(), CameraIconShown());
@@ -780,6 +795,16 @@ void PageBar::Layout(PassKey) {
     private_->Update(kIncognitoIcon, u"Private", plan.private_text, colors_.text, colors_.hover);
     const int w = plan.private_text ? private_->FullWidth(u"Private") : kPageBarButton;
     private_->SetBounds(x, icon_y, w, kChipHeight);
+    x += w + kPageBarGap;
+  }
+  script_->SetVisible(plan.script);
+  if (plan.script) {
+    const bool worded = plan.script_text || plan.script_word;
+    const std::u16string words = plan.script_text ? kScriptWords : kScriptStop;
+    // Alone, the icon says what pressing it does.
+    script_->Update(worded ? vector_icons::kCodeIcon : vector_icons::kStopCircleIcon, words, worded, colors_.text, colors_.hover);
+    const int w = worded ? script_->FullWidth(words) : kPageBarButton;
+    script_->SetBounds(x, icon_y, w, kChipHeight);
     x += w + kPageBarGap;
   }
   const int leading_end = x;
@@ -1123,6 +1148,11 @@ void PageBar::UpdateShield() {
 
 void PageBar::BlockingSettingsChanged() {
   UpdateShield();
+}
+
+void PageBar::ScriptMarksChanged() {
+  InvalidateLayout();
+  SchedulePaint();
 }
 
 void PageBar::CloseBlockingBubble() {

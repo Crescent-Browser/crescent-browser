@@ -3277,9 +3277,11 @@ WEB_CONTENTS_USER_DATA_KEY_IMPL(BlankPaneMark);
 void OpenSplitPane(BrowserWindowInterface* browser, bool left) {
   auto* host = HostFor(browser, true);
   auto* model = browser->GetTabStripModel();
-  auto* active = model->GetActiveTab();
-  if (!host || !active) return;
+  if (!host) return;
+  // Closing a bar that shows may discard the blank pane it was opened for, which can be the active tab: the active tab is looked at after.
   if (auto* open = host->bar()) open->Close(false);
+  auto* active = model->GetActiveTab();
+  if (!active) return;
   // Crescent keeps pins out of splits (NewSplitTab would copy the pinned
   // state onto the new pane): a pinned page gets the plain Cmd+T bar.
   if (active->IsPinned()) {
@@ -3326,16 +3328,17 @@ void OpenPaneInSplit(BrowserWindowInterface* browser, tabs::TabInterface* tab, b
   auto origin = tab->GetWeakPtr();
   if (auto* open = host->bar()) open->Close(false);
   auto* model = browser->GetTabStripModel();
-  if (!origin || !tab->IsSplit()) return;
-  const split_tabs::SplitTabId split = *tab->GetSplit();
+  // `tab` may be the pane the bar was showing for, and gone now: only `origin` is looked at.
+  if (!origin || !origin->IsSplit()) return;
+  const split_tabs::SplitTabId split = *origin->GetSplit();
   std::vector<tabs::TabInterface*> members = model->GetSplitData(split)->ListTabs();
   if (members.size() >= static_cast<size_t>(kMaxSplitPanes)) return;
   split_tabs::SplitTabVisualData visual = *model->GetSplitData(split)->visual_data();
   std::vector<double> widths = SavedSplitWidths(browser, members);
   if (widths.empty() && members.size() == 2) widths = {visual.split_ratio(), 1.0 - visual.split_ratio()};
-  const auto position = std::ranges::find(members, tab) - members.begin();
+  const auto position = std::ranges::find(members, origin.get()) - members.begin();
   const int at = static_cast<int>(position) + (before ? 0 : 1);
-  const auto group = model->GetTabGroupForTab(model->GetIndexOfTab(tab));
+  const auto group = model->GetTabGroupForTab(model->GetIndexOfTab(origin.get()));
   model->RemoveSplit(split);
   const int index = model->GetIndexOfTab(members.front()) + at;
   model->delegate()->AddTabAt(GURL(url::kAboutBlankURL), index, /*foreground=*/true, group, /*pinned=*/false);
@@ -3498,6 +3501,11 @@ bool IsCommandBarOpen(BrowserWindowInterface* browser) {
   return IsNormalWindow(browser) && OpenBar(browser);
 }
 
+bool IsBlankSplitPickerShowing(BrowserWindowInterface* browser) {
+  const CommandBar* const open = IsNormalWindow(browser) ? OpenBar(browser) : nullptr;
+  return open && open->mode() == Mode::kSplitPane;
+}
+
 bool IsCrescentBlankPane(content::WebContents* contents) {
   auto* mark = contents ? BlankPaneMark::FromWebContents(contents) : nullptr;
   return mark && mark->valid();
@@ -3560,6 +3568,8 @@ class WindowCommandHost final : public CommandActionsHost {
         return "cannot be run by this version";
       case CommandByIdResult::kDisabled:
         return "is not available now";
+      case CommandByIdResult::kBusy:
+        return "cannot run: a split view's page picker is open";
     }
     return std::string();
   }
@@ -3791,6 +3801,8 @@ void OpenCommandBarForStartPage(content::WebContents* contents, const std::u16st
 CommandByIdResult RunCommandById(BrowserWindowInterface* browser, std::string_view id) {
   const std::optional<RegisteredTarget> target = RegisteredTargetOf(id);
   if (!target) return CommandByIdResult::kNotRunnable;
+  // Whatever runs now would close the bar, and a bar that shows a new split pane's picker takes the pane's blank page with it.
+  if (IsBlankSplitPickerShowing(browser)) return CommandByIdResult::kBusy;
   if (target->command == kSplitRightCommandBarCommand) {
     if (!CanRunCommandBarCommand(browser, kSplitRightCommandBarCommand)) return CommandByIdResult::kDisabled;
     OpenSplitPane(browser, target->left);

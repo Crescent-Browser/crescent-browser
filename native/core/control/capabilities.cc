@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <exception>
+#include <utility>
 
 #include "native/core/control/protocol.h"
 
@@ -23,6 +24,7 @@ constexpr auto kCapabilities = std::to_array<CapabilityInfo>({
     {"commands.safe", kGranted, false, "commands run for ids of class safe"},
     {"tabs.read", kPrompt, false, "the addresses and titles of tabs and pins"},
     {"tabs.close", kPrompt, false, "close and archive tabs the person had open"},
+    {"tabs.adopt", kPrompt, false, "hand one tab the person has open to a page session"},
     {"organize", kPrompt, false, "move tabs, pins and folders; mute"},
     {"commands.all", kPrompt, false, "commands run for ids of class ask"},
     {"page.read", kPrompt, true, "see a site's pages and take pictures of them"},
@@ -105,9 +107,15 @@ const CapabilityInfo* FindCapability(std::string_view name) {
 std::optional<Capability> ParseCapability(std::string_view text) {
   const size_t colon = text.find(':');
   const CapabilityInfo* info = FindCapability(text.substr(0, colon));
-  if (!info || info->per_site != (colon != std::string_view::npos)) return std::nullopt;
-  Capability capability{std::string(info->name), std::string()};
-  if (info->per_site) {
+  const bool per_tab = info && info->name == kAdoptCapability;
+  if (!info || (info->per_site || per_tab) != (colon != std::string_view::npos)) return std::nullopt;
+  Capability capability{std::string(info->name), std::string(), std::string()};
+  if (per_tab) {
+    const std::string_view tab = text.substr(colon + 1);
+    const auto plain = [](char c) { return IsLowerOrDigit(c) || (c >= 'A' && c <= 'Z') || c == '-' || c == '_'; };
+    if (tab.empty() || tab.size() > kMaxCapabilityTab || !std::all_of(tab.begin(), tab.end(), plain)) return std::nullopt;
+    capability.tab = std::string(tab);
+  } else if (info->per_site) {
     const std::string_view site = text.substr(colon + 1);
     const std::optional<std::string> normalized = NormalizeSite(site);
     if (!normalized || *normalized != site) return std::nullopt;
@@ -163,7 +171,26 @@ bool IsNeverAllowed(std::string_view id) {
 
 std::span<const std::string_view> UnsupportedPageWords() { return kUnsupportedWords; }
 
-bool ScopeOffered(const Capability& capability, GrantScope scope) { return scope != GrantScope::kAlways || capability.site.empty(); }
+bool ScopeOffered(const Capability& capability, GrantScope scope) {
+  if (!capability.tab.empty()) return scope == GrantScope::kThisTime;
+  return scope != GrantScope::kAlways || capability.site.empty();
+}
+
+Grant::Grant() = default;
+Grant::Grant(std::string actor, std::string cap, std::string profile, std::string since)
+    : actor(std::move(actor)), cap(std::move(cap)), profile(std::move(profile)), since(std::move(since)) {}
+Grant::Grant(const Grant&) = default;
+Grant& Grant::operator=(const Grant&) = default;
+Grant::Grant(Grant&&) = default;
+Grant& Grant::operator=(Grant&&) = default;
+Grant::~Grant() = default;
+
+GrantTable::GrantTable() = default;
+GrantTable::GrantTable(const GrantTable&) = default;
+GrantTable& GrantTable::operator=(const GrantTable&) = default;
+GrantTable::GrantTable(GrantTable&&) = default;
+GrantTable& GrantTable::operator=(GrantTable&&) = default;
+GrantTable::~GrantTable() = default;
 
 bool MayEditGrants(const command::Actor& by) { return by.type == command::ActorType::kUser; }
 

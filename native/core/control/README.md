@@ -2,7 +2,7 @@
 
 How a program on the same computer talks to a running Crescent. The design is Part A of [docs/plans/v0.2/cli-and-agents.md](../../../docs/plans/v0.2/cli-and-agents.md). This folder is C++20 with POSIX calls and no Chromium: the `crescent` tool uses it now and the browser will use the same code. CMake builds it on macOS and Linux (`crescent_control_core`), and `chromium/crescent/BUILD.gn` builds it as `control_core`. Windows is left out.
 
-The browser's half is in `chromium/crescent/control_*`: the service, the listener, one connection, the dispatcher and the smoke (`control_smoke`). The rules it follows that need no Chromium are in `server.h` and `server_files.h` here. The grants' rules are in `grants.h`; the browser keeps them in `control_grants.*` (smoked in `control_smoke`) and asks with `control_prompt.*`. Of the verbs that act, `commands run`, `config reload`, `tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `tabs move`, `spaces new`, `spaces switch`, `pins add`, `pin`, `pins move`, `folders new` and `folders move` have handlers; the lists and `log` are read.
+The browser's half is in `chromium/crescent/control_*`: the service, the listener, one connection, the dispatcher and the smoke (`control_smoke`). The rules it follows that need no Chromium are in `server.h` and `server_files.h` here. The grants' rules are in `grants.h`; the browser keeps them in `control_grants.*` (smoked in `control_smoke`) and asks with `control_prompt.*`. Of the verbs that act, `commands run`, `config reload`, `tabs open`, `tabs close`, `tabs archive`, `tabs mute`, `tabs move`, `spaces new`, `spaces switch`, `pins add`, `pin`, `pins move`, `folders new` and `folders move` have handlers, as have the page session verbs (`open`, `back`, `forward`, `reload`, `close` and `tab …`); the lists and `log` are read.
 
 ## Files
 
@@ -17,6 +17,9 @@ The browser's half is in `chromium/crescent/control_*`: the service, the listene
 * `script_log.h`, `script_log.cc`: one line of the script log, redacted.
 * `listing.h`, `listing.cc`: what `tabs list`, `spaces list`, `pins list`, `folders list` and `log` answer: which windows count, how a Space or folder is named, what is left out without `tabs.read` (a folder name a feed gave among it), and how a long list is cut.
 * `actions.h`, `actions.cc`: what the verbs that change tabs, Spaces, pins and folders do: which addresses may be opened or pinned, how a tab is named by its id and a folder by its path, what is not moved, that every id is checked before anything is done, and the replies. What the browser has to do for them is `ActionHost`.
+* `page_session.h`, `page_session.cc`: the page sessions: their names, tab ids and labels, which tab a session holds, and when it ends.
+* `page_verbs.h`, `page_verbs.cc`: what the page session verbs do: which tab a call is about, what it needs allowed, and the replies. What the browser has to do for them is `PageHost`.
+* `page_rules.h`, `page_rules.cc`: the one list of protocol methods a session may send (empty so far) and the addresses it may attach to.
 * `run_dir.h`, `run_dir.cc`: the run folder, the endpoint and instance files, and which browser a call is for.
 * `server.h`, `server.cc`: the browser's rules: lines and their limit, the hello and the wrong-token lockout, which Profile a request is for, the capability a request needs, the window a request acts in, and the answers of `status`, `config reload`, `commands list` and `commands run`.
 * `server_files.h`, `server_files.cc`: the files the browser writes: the private folders, `<pid>.json` and `endpoint.json`, their removal at quit and after a crash, and the script log with its rotation.
@@ -28,7 +31,7 @@ The browser's half is in `chromium/crescent/control_*`: the service, the listene
 * A request line is at most 1 MiB and a reply line at most 32 MiB, without the newline.
 * The JSON is `native/core/sync/json.h`, which has no fractions or exponents. A verb that returns sizes or a script's result must send whole numbers or strings.
 * The token is compared in constant time (`TokenMatches`).
-* The reply to a hello carries `connection`, an id of that connection. "Allow this time" belongs to it, never to `cause`, which the client chooses and the script log shows. It is never logged and never printed.
+* The reply to a hello carries `connection`, an id of that connection. "Allow once" belongs to it, never to `cause`, which the client chooses and the script log shows. It is never logged and never printed.
 * Every reply to a request carries the request's `id`, a refusal too.
 * A client keeps its side of the connection open until it has the reply. One that ends its sending side while its request is held for the person is treated as gone: the connection closes and the question is taken away. So `nc -N`, which half-closes after its input, loses such a request.
 

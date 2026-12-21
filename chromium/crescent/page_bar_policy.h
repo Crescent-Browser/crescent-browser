@@ -100,6 +100,8 @@ struct PageBarRequest {
   bool closable = false;     // A pane with its own close button (crescent/split_row.h SplitPageShowsClose).
   bool toggle = false;       // The sidebar toggle (first bar, sidebar hidden).
   int private_width = 0;     // The "Private" label with its text; 0 when none.
+  int script_width = 0;      // "A script is using this tab · Stop" (crescent/script_marks.h); 0 when no script holds the page.
+  int stop_width = 0;        // The same chip with "Stop" alone.
   bool quote = false;        // Text is selected: Copy Quote.
   bool warning = false;      // Not secure or dangerous.
   bool capture = false;      // The bar must say its page is recording or shared.
@@ -112,6 +114,9 @@ struct PageBarPlan {
   bool toggle = false;
   bool private_label = false;  // Stays while there is room for anything.
   bool private_text = false;  // Otherwise the label is its icon only.
+  bool script = false;        // Stop for a script that holds the page; like a warning, it never goes.
+  bool script_text = false;   // With all its words.
+  bool script_word = false;   // Else with "Stop" alone; without either, its icon alone.
   bool back = false;
   bool forward = false;
   bool reload = false;
@@ -150,6 +155,7 @@ inline int PageBarUsedWidth(const PageBarRequest& r, const PageBarPlan& p) {
                       p.split_button + p.close;
   int used = 2 * kPageBarPadding + r.leading + buttons * kSlot;
   if (p.private_label) used += p.private_text ? r.private_width : kSlot;
+  if (p.script) used += p.script_text ? r.script_width : p.script_word ? r.stop_width : kSlot;
   if (p.icons) used += r.icons_width;
   return used;
 }
@@ -168,6 +174,12 @@ inline PageBarPlan PlanPageBar(const PageBarRequest& r) {
     plan.private_label = true;
     plan.private_text = width - r.private_width >= kPageBarIconsWidth;
     width -= plan.private_text ? r.private_width : kSlot;
+  }
+  if (r.script_width > 0) {
+    plan.script = true;
+    plan.script_word = true;
+    plan.script_text = width - r.script_width >= kPageBarIconsWidth;
+    width -= plan.script_text ? r.script_width : r.stop_width;
   }
   // Copy Quote is temporary and outranks Forward and Reload, which leave one
   // button's width earlier while it shows.
@@ -193,7 +205,7 @@ inline PageBarPlan PlanPageBar(const PageBarRequest& r) {
   // something, in a row too narrow for any floor (the sidebar's row still
   // shows the recording).
   for (bool* part : {&plan.icons, &plan.shield, &plan.forward, &plan.reload, &plan.split_button, &plan.back, &plan.quote,
-                     &plan.close, &plan.private_text, &plan.toggle, &plan.site, &plan.private_label,
+                     &plan.close, &plan.script_text, &plan.private_text, &plan.script_word, &plan.toggle, &plan.site, &plan.private_label,
                      plan.warning ? &plan.capture : nullptr}) {
     if (PageBarFits(r, plan)) break;
     if (part) *part = false;

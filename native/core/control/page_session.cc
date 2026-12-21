@@ -1,0 +1,185 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "native/core/control/page_session.h"
+
+#include <algorithm>
+
+namespace crescent::control {
+
+namespace {
+
+bool IsLetter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+bool IsDigit(char c) { return c >= '0' && c <= '9'; }
+// The form "t<digits>", whatever the digits.
+bool LooksLikeTabId(std::string_view text) { return text.size() > 1 && text.front() == 't' && std::all_of(text.begin() + 1, text.end(), IsDigit); }
+
+}  // namespace
+
+bool IsSessionName(std::string_view name) {
+  if (name.empty() || name.size() > kMaxSessionName) return false;
+  return std::all_of(name.begin(), name.end(), [](char c) { return IsLetter(c) || IsDigit(c) || c == '.' || c == '-' || c == '_'; });
+}
+
+bool IsTabLabel(std::string_view label) {
+  if (label.empty() || label.size() > kMaxTabLabel || !IsLetter(label.front()) || LooksLikeTabId(label)) return false;
+  return std::all_of(label.begin(), label.end(), [](char c) { return IsLetter(c) || IsDigit(c) || c == '-' || c == '_'; });
+}
+
+std::optional<uint64_t> ParseTabNumber(std::string_view text) {
+  // Eighteen digits fit a uint64_t with room to spare.
+  if (!LooksLikeTabId(text) || text[1] == '0' || text.size() > 19) return std::nullopt;
+  uint64_t number = 0;
+  for (const char c : text.substr(1)) number = number * 10 + static_cast<uint64_t>(c - '0');
+  return number;
+}
+
+std::string TabIdOf(uint64_t number) { return "t" + std::to_string(number); }
+
+PageSession::PageSession() = default;
+PageSession::PageSession(const PageSession&) = default;
+PageSession& PageSession::operator=(const PageSession&) = default;
+PageSession::PageSession(PageSession&&) = default;
+PageSession& PageSession::operator=(PageSession&&) = default;
+PageSession::~PageSession() = default;
+
+const SessionTab* PageSession::Find(std::string_view word) const {
+  const std::optional<uint64_t> number = ParseTabNumber(word);
+  for (const SessionTab& tab : tabs) {
+    if (number ? tab.number == *number : !word.empty() && tab.label == word) return &tab;
+  }
+  return nullptr;
+}
+
+const SessionTab* PageSession::ByLive(std::string_view live) const {
+  for (const SessionTab& tab : tabs) {
+    if (tab.live == live) return &tab;
+  }
+  return nullptr;
+}
+
+const SessionTab* PageSession::ByIdentity(std::string_view identity) const {
+  for (const SessionTab& tab : tabs) {
+    if (tab.identity == identity) return &tab;
+  }
+  return nullptr;
+}
+
+PageSessions::PageSessions() = default;
+PageSessions::~PageSessions() = default;
+
+PageSession* PageSessions::Find(std::string_view profile_dir, std::string_view name) {
+  const auto found = sessions_.find(Key(profile_dir, name));
+  return found == sessions_.end() ? nullptr : &found->second;
+}
+
+const PageSession* PageSessions::Find(std::string_view profile_dir, std::string_view name) const {
+  const auto found = sessions_.find(Key(profile_dir, name));
+  return found == sessions_.end() ? nullptr : &found->second;
+}
+
+size_t PageSessions::CountOf(std::string_view profile_dir) const {
+  return static_cast<size_t>(std::ranges::count_if(sessions_, [profile_dir](const auto& item) { return item.first.first == profile_dir; }));
+}
+
+const PageSession* PageSessions::HolderOf(std::string_view live) const {
+  for (const auto& [key, session] : sessions_) {
+    if (session.ByLive(live)) return &session;
+  }
+  return nullptr;
+}
+
+PageSession* PageSessions::Start(const std::string& profile_dir, const std::string& name, const std::string& key, int64_t now_ms) {
+  if (PageSession* found = Find(profile_dir, name)) return found;
+  if (CountOf(profile_dir) >= kMaxSessionsPerProfile) return nullptr;
+  PageSession& session = sessions_[Key(profile_dir, name)];
+  session.profile_dir = profile_dir;
+  session.name = name;
+  session.serial = ++last_serial_;
+  session.key = key;
+  session.used_ms = now_ms;
+  return &session;
+}
+
+uint64_t PageSessions::Add(PageSession& session, const std::string& live, const std::string& identity, const std::string& label, bool opened) {
+  if (live.empty() || HolderOf(live)) return 0;
+  const uint64_t number = session.next++;
+  session.tabs.push_back({number, live, identity, label, opened});
+  session.ending = false;
+  if (!session.Active()) session.active = live;
+  return number;
+}
+
+bool PageSessions::Activate(PageSession& session, std::string_view live) {
+  if (!session.ByLive(live)) return false;
+  session.active = std::string(live);
+  return true;
+}
+
+bool PageSessions::Remove(std::string_view live, LetGo why) {
+  for (auto& [key, session] : sessions_) {
+    if (const SessionTab* tab = session.ByLive(live); tab && why != LetGo::kClosed) session.let_go.emplace(tab->number, why);
+    if (std::erase_if(session.tabs, [live](const SessionTab& tab) { return tab.live == live; }) == 0) continue;
+    if (session.active == live) session.active = session.tabs.empty() ? std::string() : session.tabs.back().live;
+    return true;
+  }
+  return false;
+}
+
+std::string PageSessions::Release(std::string_view live, LetGo why) {
+  const PageSession* const holder = HolderOf(live);
+  if (!holder) return std::string();
+  const Key key(holder->profile_dir, holder->name);
+  Remove(live, why);
+  const PageSession& session = sessions_.at(key);
+  return session.ending && session.tabs.empty() ? End(key.first, key.second) : std::string();
+}
+
+std::string PageSessions::End(std::string_view profile_dir, std::string_view name) {
+  const auto found = sessions_.find(Key(profile_dir, name));
+  if (found == sessions_.end()) return std::string();
+  std::string holder = found->second.holder();
+  sessions_.erase(found);
+  return holder;
+}
+
+std::vector<std::string> PageSessions::Expire(int64_t now_ms) {
+  std::vector<std::string> ended;
+  std::erase_if(sessions_, [&](const auto& item) {
+    if (now_ms - item.second.used_ms < kSessionIdleMs) return false;
+    ended.push_back(item.second.holder());
+    return true;
+  });
+  return ended;
+}
+
+std::vector<std::string> PageSessions::EndAll() {
+  std::vector<std::string> ended;
+  for (const auto& [key, session] : sessions_) ended.push_back(session.holder());
+  sessions_.clear();
+  return ended;
+}
+
+std::vector<std::string> PageSessions::Prune(std::string_view profile_dir, const std::map<std::string, std::string>& present) {
+  for (auto& [key, session] : sessions_) {
+    if (key.first != profile_dir) continue;
+    std::erase_if(session.tabs, [&present](const SessionTab& tab) { return !present.contains(tab.live); });
+    for (SessionTab& tab : session.tabs) tab.identity = present.at(tab.live);
+    if (!session.active.empty() && !session.Active()) session.active = session.tabs.empty() ? std::string() : session.tabs.back().live;
+  }
+  std::vector<std::string> ended;
+  std::erase_if(sessions_, [&](const auto& item) {
+    if (item.first.first != profile_dir || !item.second.ending || !item.second.tabs.empty()) return false;
+    ended.push_back(item.second.holder());
+    return true;
+  });
+  return ended;
+}
+
+std::vector<HeldTab> PageSessions::Controlled() const {
+  std::vector<HeldTab> held;
+  for (const auto& [key, session] : sessions_) {
+    for (const SessionTab& tab : session.tabs) held.push_back({key.first, tab.live});
+  }
+  return held;
+}
+
+}  // namespace crescent::control

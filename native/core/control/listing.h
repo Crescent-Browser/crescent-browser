@@ -43,6 +43,9 @@ inline constexpr char kHiddenFolderName[] = "Live Folder";
 // url, title and name come from a page: a reply holds them only with tabs.read. The browser gives an address without a user name or password.
 struct TabFacts {
   std::string id;
+  // This tab for as long as it exists: never used again in this launch, the same after a move between windows or an unload, and another for each copy of a
+  // pin. What a page session holds (page_session.h).
+  std::string live{};
   std::string space;   // empty for a Favorite, which is in every Space
   std::string folder;  // empty outside a folder
   std::string split;   // one id for the panes of one split; empty outside a split
@@ -88,6 +91,8 @@ struct BrowsingFacts {
   std::vector<FolderFacts> folders;  // siblings in the sidebar's order
   std::vector<WindowTabs> windows;   // the most recently used first
   std::vector<PinFacts> pins;        // in the sidebar's order
+  // A private or Guest window of any Profile is open and not minimized (PrivateWindowOpen). Neither kind is in `windows`.
+  bool private_window_open = false;
 };
 
 // ---- Arguments ----

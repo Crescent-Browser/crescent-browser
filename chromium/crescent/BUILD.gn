@@ -1385,6 +1385,12 @@ if (!is_win) {
       "native/core/control/grants_item.h",
       "native/core/control/listing.cc",
       "native/core/control/listing.h",
+      "native/core/control/page_rules.cc",
+      "native/core/control/page_rules.h",
+      "native/core/control/page_session.cc",
+      "native/core/control/page_session.h",
+      "native/core/control/page_verbs.cc",
+      "native/core/control/page_verbs.h",
       "native/core/control/protocol.cc",
       "native/core/control/protocol.h",
       "native/core/control/run_dir.cc",
@@ -1436,6 +1442,14 @@ if (!is_win) {
       "//net",
     ]
   }
+}
+# What the windows show of page sessions (script_marks.h), read by the sidebar, the page's border, the page bar and the footer row (patch 0014), and written by the
+# control channel. It is built everywhere, the channel or not. script_row.cc is compiled into //chrome/browser/ui/views/frame:browser_view.
+source_set("script_marks") {
+  public = [ "script_marks.h", "script_row.h" ]
+  sources = [ "script_marks.cc" ]
+  public_deps = [ "//base" ]
+  deps = [ "//content/public/browser" ]
 }
 # Where the browser starts and stops it (crescent/control_browser.cc, compiled into chrome/browser/ui/views/frame by patch 0013).
 source_set("control_browser_public") {

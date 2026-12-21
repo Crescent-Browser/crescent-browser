@@ -10,7 +10,9 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -32,6 +34,9 @@
 #include "native/core/control/grants_file.h"
 #include "native/core/control/grants_item.h"
 #include "native/core/control/listing.h"
+#include "native/core/control/page_rules.h"
+#include "native/core/control/page_session.h"
+#include "native/core/control/page_verbs.h"
 #include "native/core/control/protocol.h"
 #include "native/core/control/run_dir.h"
 #include "native/core/control/script_log.h"
@@ -288,7 +293,7 @@ void Errors() {
       {"bad_args", 2},          {"too_large", 1},       {"grant_required", 4},      {"never_allowed", 4},    {"profile_not_open", 1}, {"no_window", 1},
       {"private_window", 1},    {"not_found", 1},       {"ambiguous", 1},           {"not_archivable", 1},   {"last_space", 1},       {"invalid_name", 1},
       {"limit_reached", 1},     {"unknown_command", 1}, {"command_not_runnable", 4}, {"command_disabled", 1}, {"unknown_ref", 1},     {"tab_gone", 1},
-      {"tab_locked", 1},        {"site_not_allowed", 4}, {"not_editable", 1},       {"read_only", 1},        {"disabled", 1},         {"not_checkable", 1},
+      {"tab_locked", 1},        {"tab_in_split", 1},      {"tab_pinned", 1},      {"tab_would_ask", 1},      {"not_for_scripts", 4},      {"busy", 1},      {"site_not_allowed", 4}, {"not_editable", 1},       {"read_only", 1},        {"disabled", 1},         {"not_checkable", 1},
       {"option_not_found", 1},  {"not_multiple", 1},    {"malformed_value", 1},     {"timeout", 1},          {"navigation_failed", 1}, {"secret_field", 1},
       {"eval_not_allowed", 4},  {"unsupported", 1},     {"internal", 1},
   };
@@ -412,7 +417,7 @@ void CapabilityRules() {
       {"status", {kGranted, false}},       {"config.reload", {kGranted, false}}, {"structure.read", {kGranted, false}}, {"open", {kGranted, false}},
       {"spaces.write", {kGranted, false}}, {"pins.add", {kGranted, false}},      {"commands.safe", {kGranted, false}},  {"tabs.read", {kPrompt, false}},
       {"tabs.close", {kPrompt, false}},    {"organize", {kPrompt, false}},       {"commands.all", {kPrompt, false}},    {"page.read", {kPrompt, true}},
-      {"page.act", {kPrompt, true}},       {"page.isolated", {kGranted, false}},
+      {"page.act", {kPrompt, true}},       {"page.isolated", {kGranted, false}},    {"tabs.adopt", {kPrompt, false}},
   };
   Check(Capabilities().size() == expected.size(), "the capabilities are the design's");
   for (const CapabilityInfo& capability : Capabilities()) {
@@ -512,8 +517,8 @@ void Grants() {
   Check(!table.Remove(person, "script:chat", "tabs.read", ""), "there is no such grant");
   Check(table.Remove(person, "script:cli", "tabs.read", "") && table.grants().empty(), "the person removes it");
 
-  const Capability plain{"tabs.read", ""};
-  const Capability site{"page.act", "https://github.com"};
+  const Capability plain{"tabs.read", "", ""};
+  const Capability site{"page.act", "https://github.com", ""};
   for (const GrantScope scope : {GrantScope::kThisTime, GrantScope::kUntilQuit}) {
     Check(ScopeOffered(plain, scope) && ScopeOffered(site, scope), "this time and until quit are offered for both");
   }
@@ -534,7 +539,7 @@ void Gate() {
   const command::Actor person{command::ActorType::kUser, "prompt"};
   const command::Actor script{command::ActorType::kScript, "cli"};
   const auto ask = [](const std::string& connection, const std::string& capability, const std::string& profile = "Default", const std::string& actor = "script:cli") {
-    return Ask{actor, connection, capability, profile};
+    return Ask{actor, connection, capability, profile, std::string(), std::string()};
   };
 
   {
@@ -702,8 +707,8 @@ void Prompts() {
     for (const PromptChoice choice : PromptChoices(capability)) out += std::string(ChoiceLabel(choice)) + ";";
     return out;
   };
-  CheckEq(labels({"tabs.close", ""}), "Always allow;Allow all scripts until I quit;Allow once;Not now;", "the buttons left to right, the default last");
-  CheckEq(labels({"page.act", "https://github.com"}), "Allow all scripts until I quit;Allow once;Not now;", "a site has no Always");
+  CheckEq(labels({"tabs.close", "", ""}), "Always allow;Allow all scripts until I quit;Allow once;Not now;", "the buttons left to right, the default last");
+  CheckEq(labels({"page.act", "https://github.com", ""}), "Allow all scripts until I quit;Allow once;Not now;", "a site has no Always");
   Check(ChoiceTakesInput(PromptChoice::kNotNow, 0), "Not now at once");
   for (const PromptChoice allow : {PromptChoice::kOnce, PromptChoice::kUntilQuit, PromptChoice::kAlways}) {
     Check(!ChoiceTakesInput(allow, 0) && !ChoiceTakesInput(allow, kPromptGuardMs - 1) && ChoiceTakesInput(allow, kPromptGuardMs), "an allow waits half a second");
@@ -795,10 +800,10 @@ void Prompts() {
   Check(StarterByName("").empty() && StarterByName("Terminal") == "a program known only by the name it gives, \"Terminal\"", "a name alone says so");
   Check(!StarterByName(std::string(500, 'n')).starts_with("/") && !Has(StarterByName(std::string(500, 'n')), std::string(65, 'n')), "and is cut");
   Check(Has(joined(DescribePrompt(FactsFor("page.read:https://github.com"))), "on this site, in this Profile"), "a site's last line");
-  CheckEq(DescribePrompt(FactsFor("page.read:https://github.com")).title, "Allow a script to read pages on https://github.com?", "a site's title");
+  CheckEq(DescribePrompt(FactsFor("page.read:https://github.com")).title, "A script wants to use pages on https://github.com", "a site's title");
   for (const CapabilityInfo& info : Capabilities()) {
     if (info.fallback == CapabilityDefault::kGranted) continue;
-    const std::string name = std::string(info.name) + (info.per_site ? ":https://github.com" : "");
+    const std::string name = std::string(info.name) + (info.per_site ? ":https://github.com" : info.name == kAdoptCapability ? ":tab-1" : "");
     Check(!CapabilityTitle(name).empty() && CapabilityTitle(name) != name && !DescribePrompt(FactsFor(name)).lines.empty(), name + " has its words");
   }
 }
@@ -833,13 +838,41 @@ void Classes(const std::string& lock_path) {
   }
   Check(released > 100, "command_ids.lock was read: " + std::to_string(released));
   for (const crescent::config::CommandInfo& info : crescent::config::Commands()) Check(ClassOf(info.id).has_value(), std::string(info.id) + ": has a class");
+  // Every command that closes tabs says so, and a script may not run it. The table makes each row choose; this walks every command by what it is called, so
+  // a close command that was marked as keeping tabs is found too. What is left out is named, with why.
+  {
+    const std::set<std::string> keeps = {
+        "tab.reopen_closed",   // brings a closed tab back
+        "archive.show",        // shows the Archive
+        "tab.toggle_favorite", // removes a tab from the Favorites, where it stays open
+        "browsing_data.clear"  // clears history and site data, and closes no tab
+    };
+    // tab.toggle_pin: unpinning a pin whose copy in another window is a pane of a split view closes that copy.
+    const std::set<std::string> closes = {"tab.archive", "today.clear", "tab_group.close", "split.close_pane", "window.close", "app.quit", "tab.toggle_pin"};
+    const std::set<std::string> splits = {"split.create",        "split.add_right",     "split.add_left",      "split.next_pane",     "split.previous_pane",
+                                          "split.focus_pane_1",  "split.focus_pane_2",  "split.focus_pane_3",  "split.focus_pane_4",  "split.separate"};
+    for (const crescent::config::CommandInfo& info : crescent::config::Commands()) {
+      std::string words = std::string(info.id) + " " + std::string(info.description);
+      for (char& c : words) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+      const bool sounds = std::ranges::any_of(std::array<const char*, 9>{"close", "archive", "clear", "quit", "exit", "discard", "unload", "delete", "remove"},
+                                              [&words](const char* word) { return words.find(word) != std::string::npos; });
+      if (sounds && !keeps.contains(std::string(info.id))) Check(ClosesTabs(info.id), std::string(info.id) + ": its name says it closes something, so the table says it closes tabs");
+      Check(ClosesTabs(info.id) == closes.contains(std::string(info.id)), std::string(info.id) + ": the commands that close tabs");
+      // Every split.* command works on split views, and none but split.close_pane (which closes) is anything else.
+      const bool split_id = std::string_view(info.id).starts_with("split.");
+      Check(ChangesSplits(info.id) == splits.contains(std::string(info.id)) && (!split_id || ChangesSplits(info.id) || ClosesTabs(info.id)),
+            std::string(info.id) + ": the commands that work on split views");
+    }
+    for (const std::string& id : keeps) Check(!ClosesTabs(id) && !ChangesSplits(id), id + ": keeps tabs");
+    Check(!ClosesTabs("app.explode"), "an id that is not there closes nothing");
+  }
 
   for (const char* never : {"app.quit", "browsing_data.clear", "profile.show_menu", "devtools.open", "devtools.toggle", "devtools.open_console", "devtools.inspect",
                             "page.view_source", "page.save_as", "page.print", "page.print_system_dialog", "file.open", "window.new_private", "history.open",
                             "site.toggle_blocking", "welcome.open", "app.show_menu"}) {
     Check(ClassOf(never) == CommandClass::kNever && !CapabilityForCommand(never), std::string(never) + " is never run");
   }
-  for (const char* ask : {"tab.archive", "today.clear", "window.close", "tab_group.close", "tab.toggle_pin", "url.copy_clean", "url.copy_markdown", "url.copy_quote"}) {
+  for (const char* ask : {"tab.archive", "today.clear", "window.close", "tab_group.close", "url.copy_clean", "url.copy_markdown", "url.copy_quote"}) {
     Check(ClassOf(ask) == CommandClass::kAsk && CapabilityForCommand(ask) == "commands.all", std::string(ask) + " asks");
   }
   for (const char* safe : {"sidebar.toggle", "space.next", "split.create", "zoom.in", "page.reload", "settings.open", "archive.show"}) {
@@ -1695,16 +1728,31 @@ void Dispatch() {
   CheckEq(code(check("status", Object({{"extra", true}}))), "bad_args", "an argument it does not take");
   CheckEq(code(check("tabs.close", Object({{"extra", true}}))), "bad_args", "the arguments before the grant");
   CheckEq(code(check("status", Json::MakeObject(), "Nobody")), "not_found", "a Profile that is not there");
-  const Checked moves = check("back", Json::MakeObject());
+  const Checked moves = check("click", Object({{"selector", "@e1"}}));
   Check(code(moves) == "unsupported" && moves.capability.empty(), "nobody is asked to allow what has no handler");
-  const Checked later = check("open", Object({{"url", "https://example.com"}}));
-  Check(code(later) == "unsupported" && Has(later.error->message, "PR 4.7"), "a granted verb with no handler yet");
+  const Checked later = check("eval", Object({{"script", "1"}}));
+  Check(code(later) == "unsupported" && Has(later.error->message, "PR 4.10"), "a granted verb with no handler yet");
 
   // commands run: the command's class decides.
   const Checked safe = check("commands.run", Object({{"id", "tab.new"}}));
   Check(ClassOf("tab.new") == CommandClass::kSafe && !safe.error && safe.capability == "commands.safe", "a safe command needs commands.safe");
-  const Checked asks = check("commands.run", Object({{"id", "window.close"}}));
-  Check(ClassOf("window.close") == CommandClass::kAsk && !asks.error && asks.capability == "commands.all", "an ask command needs commands.all");
+  const Checked asks = check("commands.run", Object({{"id", "url.copy_clean"}}));
+  Check(ClassOf("url.copy_clean") == CommandClass::kAsk && !asks.error && asks.capability == "commands.all", "an ask command needs commands.all");
+  // A command that closes tabs is refused, whatever its class, before anyone is asked.
+  for (const char* closes : {"window.close", "tab.archive", "today.clear", "tab_group.close", "split.close_pane"}) {
+    const Checked refused = check("commands.run", Object({{"id", closes}}));
+    Check(ClassOf(closes) == CommandClass::kAsk && code(refused) == "not_for_scripts" && refused.capability.empty() &&
+              refused.error->message == "This command closes tabs. Scripts close tabs with tab close or tabs close.",
+          std::string(closes) + ": not for scripts: " + code(refused));
+  }
+  // A command that works on split views is refused the same way, with its own words.
+  for (const char* splitting : {"split.create", "split.add_right", "split.add_left", "split.next_pane", "split.previous_pane", "split.focus_pane_1", "split.focus_pane_4", "split.separate"}) {
+    const Checked refused = check("commands.run", Object({{"id", splitting}}));
+    Check(code(refused) == "not_for_scripts" && refused.capability.empty() && refused.error->message == "This command works on split views. Scripts do not run it.",
+          std::string(splitting) + ": not for scripts: " + code(refused));
+  }
+  CheckEq(code(check("commands.run", Object({{"id", "tab.toggle_pin"}}))), "not_for_scripts", "unpinning can close a copy, so a pin is not toggled by a script");
+  Check(code(check("commands.run", Object({{"id", "app.quit"}}))) == "never_allowed", "a never command that closes is never_allowed first");
   const Checked never = check("commands.run", Object({{"id", "app.quit"}}));
   Check(ClassOf("app.quit") == CommandClass::kNever && code(never) == "never_allowed" && Has(never.error->message, "app.quit"), "a never command");
   CheckEq(code(check("commands.run", Object({{"id", "no.such.command"}}))), "unknown_command", "no such command");
@@ -1713,7 +1761,8 @@ void Dispatch() {
   for (const CommandClassEntry& entry : CommandClasses()) {
     const Checked one = check("commands.run", Object({{"id", std::string(entry.id).c_str()}}));
     const std::string want = entry.command_class == CommandClass::kSafe ? "commands.safe" : entry.command_class == CommandClass::kAsk ? "commands.all" : "";
-    Check(one.capability == want && code(one) == (want.empty() ? "never_allowed" : ""), std::string(entry.id) + ": run by its class");
+    const std::string refused = want.empty() ? "never_allowed" : entry.tabs != TabEffect::kKeeps ? "not_for_scripts" : "";
+    Check(one.capability == (refused.empty() ? want : std::string()) && code(one) == refused, std::string(entry.id) + ": run by its class");
   }
 
   // Every verb of the table: a capability, and either a handler or the PR that brings one.
@@ -1724,7 +1773,9 @@ void Dispatch() {
     const std::set<std::string> built = {"status",    "log",         "config.reload", "commands.list", "commands.run", "tabs.list",
                                          "spaces.list", "pins.list", "folders.list",  "tabs.open",     "tabs.close",   "tabs.archive",
                                          "tabs.mute", "spaces.new",  "spaces.switch", "tabs.move",    "pins.add",     "pin",
-                                         "pins.move", "folders.new", "folders.move"};
+                                         "pins.move", "folders.new", "folders.move", "open",          "back",         "forward",
+                                         "reload",    "close",       "tab.list",      "tab.new",       "tab.select",   "tab.close",
+                                         "tab.adopt"};
     Check(answered == built.contains(name), name + ": answered");
     if (name == "instances") {
       Check(NotBuiltYet(verb).code == "unsupported" && !ArrivesInPr(name), "instances is the tool's");
@@ -1753,11 +1804,14 @@ void Dispatch() {
   CheckEq(RunError(RunOutcome::kNoWindow, "tab.new")->code, "no_window", "the window went");
   CheckEq(RunError(RunOutcome::kNotRunnable, "tab.new")->code, "command_not_runnable", "no way to run it");
   CheckEq(RunError(RunOutcome::kDisabled, "tab.new")->code, "command_disabled", "not available now");
+  CheckEq(RunError(RunOutcome::kBusy, "tab.new")->code, "busy", "a split picker is open in that window");
+  CheckEq(SplitPickerBusy("tabs open").code, "busy", "what changes anything is busy while a picker shows");
+  Check(Has(SplitPickerBusy("tabs open").message, "one of the windows") && Has(SplitPickerBusy("tabs open").message, "tabs open"), "and says which, and what to do");
   std::string ran;
   Check(WriteJson(CommandRunData("tab.new", "7", "Default"), &ran), "the answer is written");
   CheckEq(ran, R"({"id":"tab.new","window":"7","profile":"Default"})", "what commands run answers");
 
-  Check(VerdictFor("") == "ok" && VerdictFor("grant_required") == "denied" && VerdictFor("never_allowed") == "denied" && VerdictFor("bad_args") == "error",
+  Check(VerdictFor("") == "ok" && VerdictFor("grant_required") == "denied" && VerdictFor("never_allowed") == "denied" && VerdictFor("not_for_scripts") == "denied" && VerdictFor("bad_args") == "error",
         "the log's verdicts");
 }
 
@@ -2442,6 +2496,19 @@ void PromptWindows() {
     return found ? found->id : std::string("none");
   };
   CheckEq(chosen("", "Work", {window("1", "Default"), window("2", "Work", true)}), "2", "the target Profile comes first, minimized or not");
+  {
+    // A private or Guest window of any Profile that is on screen, in front or not.
+    WindowFacts hidden = window("5", "Work");
+    hidden.private_or_guest = true;
+    Check(PrivateWindowOpen(std::vector<WindowFacts>{hidden, window("1", "Default")}), "another Profile's private or Guest window in front");
+    Check(PrivateWindowOpen(std::vector<WindowFacts>{window("1", "Default"), hidden}), "one behind: a Guest window can be raised without being activated");
+    WindowFacts away = hidden;
+    away.minimized = true;
+    Check(!PrivateWindowOpen(std::vector<WindowFacts>{window("1", "Default"), away}), "a minimized one is not on screen");
+    Check(PrivateWindowOpen(std::vector<WindowFacts>{away, window("1", "Default"), hidden}), "another one is");
+    Check(!PrivateWindowOpen(std::vector<WindowFacts>{window("1", "Default", /*minimized=*/true)}), "a minimized normal window is no private one");
+    Check(!PrivateWindowOpen(std::vector<WindowFacts>()), "no window");
+  }
   CheckEq(chosen("", "Work", {window("1", "Default"), window("2", "Work", true, true)}), "2", "busy or not");
   CheckEq(chosen("", "Work", {window("1", "Work", true), window("2", "Work")}), "2", "then one on screen");
   CheckEq(chosen("", "Work", {window("1", "Work", false, true), window("2", "Work")}), "2", "then one with no dialog of its own");
@@ -2949,13 +3016,15 @@ struct FakeActions : ActionHost {
     if (opens != OpenResult::kOpened) return {opens, "", "", ""};
     return {OpenResult::kOpened, "abcd0000-new", window.empty() ? "21" : window, url};
   }
-  CloseOutcome CloseTab(const std::string& window, const std::string& id) override {
-    calls.push_back("close " + window + " " + id.substr(0, 4));
-    const auto found = closes.find(window + " " + id);
+  CloseOutcome CloseTab(const std::string& window, const TabRef& tab) override {
+    calls.push_back("close " + window + " " + tab.id.substr(0, 4));
+    lives.push_back(tab.live);
+    const auto found = closes.find(window + " " + tab.id);
     return found == closes.end() ? CloseOutcome::kClosed : found->second;
   }
-  bool MuteTab(const std::string& window, const std::string& id, bool muted) override {
-    calls.push_back(std::string(muted ? "mute " : "unmute ") + window + " " + id.substr(0, 4));
+  bool MuteTab(const std::string& window, const TabRef& tab, bool muted) override {
+    calls.push_back(std::string(muted ? "mute " : "unmute ") + window + " " + tab.id.substr(0, 4));
+    lives.push_back(tab.live);
     return !gone.contains(window);
   }
   SpaceMade CreateSpace(const std::string& profile_dir, const std::string& name) override {
@@ -2966,13 +3035,14 @@ struct FakeActions : ActionHost {
     calls.push_back("switch " + window + " " + space);
     return switches;
   }
-  std::vector<std::string> MoveTabs(const std::string& window, const std::vector<std::string>& ids, const std::string& space, const std::string& folder,
+  std::vector<std::string> MoveTabs(const std::string& window, const std::vector<TabRef>& tabs, const std::string& space, const std::string& folder,
                                     bool pin) override {
     std::string call = "move " + window + " ";
     std::vector<std::string> done;
-    for (const std::string& id : ids) {
-      call += (id == ids.front() ? "" : ",") + id.substr(0, 4);
-      if (!stays.contains(id)) done.push_back(id);
+    for (const TabRef& tab : tabs) {
+      call += (tab.id == tabs.front().id ? "" : ",") + tab.id.substr(0, 4);
+      lives.push_back(tab.live);
+      if (!stays.contains(tab.id)) done.push_back(tab.id);
     }
     calls.push_back(call + " " + space + " [" + folder + "] " + (pin ? "pin" : "as-is"));
     return done;
@@ -3000,6 +3070,7 @@ struct FakeActions : ActionHost {
   }
 
   std::vector<std::string> calls;
+  std::vector<std::string> lives;  // the live id of each tab asked for
   std::map<std::string, CloseOutcome> closes;  // "<window> <id>"
   std::set<std::string> gone;                  // windows whose tab is not there any more
   SpaceMade made{SpaceResult::kMade, "s-new"};
@@ -3145,7 +3216,7 @@ void Actions() {
     std::string out;
     for (const NamedTab& tab : named.tabs) {
       out += (out.empty() ? "" : " ") + tab.id.substr(0, 4) + ":";
-      for (const TabCopy& copy : tab.copies) out += copy.window + std::string(copy.pinned ? "p" : "") + (copy.favorite ? "f" : "") + (copy.split ? "s" : "");
+      for (const TabCopy& copy : tab.copies) out += copy.window + std::string(copy.pinned ? "p" : "") + (copy.favorite ? "f" : "") + (copy.split.empty() ? "" : "s");
     }
     return out;
   };
@@ -3212,10 +3283,11 @@ void Actions() {
   FakeActions host;
   Acted acted = Act(host, "tabs.close", Ids({kSecond, kPin}));
   CheckEq(host.Calls(), "close 7 eeee; close 3 bbbb; close 7 bbbb", "each tab, and each copy of a pin, in order");
-  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kUnloaded}, {std::string("7 ") + kPin, CloseOutcome::kUnloaded}};
+  // The browser leaves a pin open, in every window: the Today tab is closed, and the pin is named under tabsLeft.
+  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kPinned}, {std::string("7 ") + kPin, CloseOutcome::kPinned}};
   acted = Act(host, "tabs.close", Ids({kSecond, kPin}));
-  CheckEq(Keys(acted.reply, "tabs", "result"), "closed,unloaded", "a Today tab is closed and a pin unloaded: " + acted.line);
-  CheckHas(acted.line, std::string(R"({"id":")") + kPin + R"(","result":"unloaded","windows":["3","7"]})", "with the windows of its copies");
+  CheckEq(Keys(acted.reply, "tabs", "result"), "closed", "a Today tab is closed, and the pin is not among the tabs: " + acted.line);
+  CheckHas(acted.line, std::string(R"("tabsLeft":[{"id":")") + kPin + R"(","reason":"pinned"}])", "it is named, once, with why: " + acted.line);
   CheckEq(Joined(acted.log.ids), std::string(kSecond) + "," + kPin, "the log gets the whole ids");
   Check(!Has(acted.line, "secret") && !Has(acted.line, "Secret"), "a reply holds no address and no title: " + acted.line);
   host.Calls();
@@ -3230,39 +3302,56 @@ void Actions() {
   Check(acted.reply.ok && host.Calls() == "close 13 9999", "which is acted on when it is the target: " + acted.line);
   CheckHas(acted.line, "\"profile\":\"Profile 1\"", "and named");
 
-  host.closes = {{std::string("7 ") + kSecond, CloseOutcome::kWaiting},
-                 {std::string("3 ") + kPin, CloseOutcome::kKeptLoaded},
-                 {std::string("7 ") + kPin, CloseOutcome::kKeptLoaded},
+  host.closes = {{std::string("7 ") + kSecond, CloseOutcome::kWouldAsk},
+                 {std::string("3 ") + kPin, CloseOutcome::kPinned},
+                 {std::string("7 ") + kPin, CloseOutcome::kPinned},
                  {std::string("3 ") + kToday, CloseOutcome::kGone}};
   acted = Act(host, "tabs.close", Ids({kSecond, kPin, kToday}));
-  CheckEq(Keys(acted.reply, "tabs", "result"), "waiting,kept_loaded,refused", "what came of each: " + acted.line);
-  Check(Has(acted.line, "is being asked before it is left") && Has(acted.line, "split view") && Has(acted.line, "keep loaded") && Has(acted.line, "closed before"), "and why: " + acted.line);
-  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kWaiting}, {std::string("7 ") + kPin, CloseOutcome::kUnloaded}};
+  CheckEq(Keys(acted.reply, "tabs", "result"), "refused", "what came of each: " + acted.line);
+  Check(Has(acted.line, "closed before") && !Has(acted.line, "waiting"), "and why: " + acted.line);
+  CheckHas(acted.line, std::string(R"({"id":")") + kSecond + R"(","reason":"would_ask"})", "a page that would ask is left open, and named with why: " + acted.line);
+  CheckHas(acted.line, std::string(R"({"id":")") + kPin + R"(","reason":"pinned"})", "and so is the pin: " + acted.line);
+  // One copy whose page would ask, and one that is pinned: the tab is left, and named.
+  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kWouldAsk}, {std::string("7 ") + kPin, CloseOutcome::kPinned}};
   acted = Act(host, "tabs.close", Ids({kPin}));
-  CheckEq(Keys(acted.reply, "tabs", "result"), "waiting", "one copy that waits is the tab's answer");
-  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kWaiting}};
+  Check(acted.reply.ok && Keys(acted.reply, "tabs", "result").empty(), "no copy closed: " + acted.line);
+  CheckHas(acted.line, R"("reason":"would_ask")", "and it is named: " + acted.line);
+  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kWouldAsk}, {std::string("7 ") + kPin, CloseOutcome::kWouldAsk}};
   acted = Act(host, "tabs.close", Ids({kPin}));
-  CheckEq(Keys(acted.reply, "tabs", "result"), "waiting", "also beside a copy that closed");
-  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kGone}, {std::string("7 ") + kPin, CloseOutcome::kUnloaded}};
+  Check(acted.reply.ok && Keys(acted.reply, "tabs", "result").empty() && Has(acted.line, R"("reason":"would_ask")"), "with nothing closed, only tabsLeft says so: " + acted.line);
+  host.closes = {{std::string("7 ") + kSecond, CloseOutcome::kWouldAsk}};
+  acted = Act(host, "tabs.archive", Ids({kSecond}));
+  Check(acted.reply.ok && Keys(acted.reply, "tabs", "result").empty() && Has(acted.line, R"("reason":"would_ask")"), "tabs archive is the same: " + acted.line);
+  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kGone}, {std::string("7 ") + kPin, CloseOutcome::kPinned}};
   acted = Act(host, "tabs.close", Ids({kPin}));
-  CheckHas(acted.line, R"("result":"unloaded","windows":["7"])", "a copy that went is not counted");
+  CheckHas(acted.line, R"("reason":"pinned")", "a copy that went is not counted, and the other is named: " + acted.line);
+  Check(!Has(acted.line, "refused"), "it is not said to be refused: " + acted.line);
+  // A tab that joined a split view since it was looked at is not closed. It is not among the tabs closed, and `tabsLeft` says why.
+  host.closes = {{std::string("3 ") + kToday, CloseOutcome::kInSplit}};
+  acted = Act(host, "tabs.close", Ids({kSecond, kToday}));
+  Check(acted.reply.ok && Keys(acted.reply, "tabs", "result") == "closed", "the other tab is closed: " + acted.line);
+  CheckHas(acted.line, std::string(R"("tabsLeft":[{"id":")") + kToday + R"(","reason":"split_view"}])", "and the one in a split view is named, with why: " + acted.line);
+  Check(!Has(acted.line, "refused"), "it is not said to be refused: " + acted.line);
+  host.closes = {{std::string("3 ") + kPin, CloseOutcome::kInSplit}, {std::string("7 ") + kPin, CloseOutcome::kPinned}};
+  acted = Act(host, "tabs.close", Ids({kPin}));
+  CheckHas(acted.line, R"("reason":"split_view")", "a pin with a copy in a split view is named once, with the first reason: " + acted.line);
   host.closes.clear();
   host.Calls();
 
   acted = Act(host, "tabs.archive", Ids({kSecond, kToday}));
   CheckEq(Keys(acted.reply, "tabs", "result"), "archived,archived", "Today tabs are archived: " + acted.line);
   CheckEq(host.Calls(), "close 7 eeee; close 3 aaaa", "by the same close");
-  for (const auto& [id, what] : {std::pair<const char*, const char*>{kPin, "is a pin"}, {kFavorite, "is a Favorite"}, {kPane, "a pane of a split view"}}) {
+  for (const auto& [id, what] : {std::pair<const char*, const char*>{kPin, "is a pin"}, {kFavorite, "is a Favorite"}}) {
     acted = Act(host, "tabs.archive", Ids({kSecond, id}));
     Check(!acted.reply.ok && acted.reply.error.code == "not_archivable" && Has(acted.reply.error.message, id) && Has(acted.reply.error.message, what),
           std::string("tabs archive refuses what ") + what + ": " + acted.line);
     CheckEq(host.Calls(), "", "and does nothing, to the Today tab before it too");
     CheckEq(Joined(acted.log.ids), std::string(kSecond) + "," + id, "the log says what was asked");
   }
-  host.closes = {{std::string("3 ") + kPane, CloseOutcome::kClosed}};
-  acted = Act(host, "tabs.close", Ids({kPane}));
-  CheckEq(Keys(acted.reply, "tabs", "result"), "closed", "tabs close takes a pane, as Cmd+W does");
-  host.Calls();
+  for (const char* verb : {"tabs.close", "tabs.archive"}) {
+    acted = Act(host, verb, Ids({kSecond, kPane}));
+    Check(!acted.reply.ok && acted.reply.error.code == "tab_in_split" && host.Calls().empty(), std::string(verb) + " refuses a pane of a split view: " + acted.line);
+  }
 
   g_section = "actions: mute";
   acted = Act(host, "tabs.mute", Ids({kPin, kSecond}));
@@ -3323,6 +3412,9 @@ void Actions() {
   acted = Act(host, "tabs.open", open({}), "3");
   Check(acted.reply.error.code == "navigation_failed" && acted.log.tab.empty() && acted.log.ids.empty() && !Has(acted.line, "secret"),
         "an address the browser does not start to load is no success: " + acted.line);
+  host.opens = OpenResult::kBusy;
+  acted = Act(host, "tabs.open", open({}), "3");
+  Check(acted.reply.error.code == "busy" && acted.log.tab.empty() && acted.log.ids.empty(), "a picker that opened as the tab was to open: " + acted.line);
   host.opens = OpenResult::kOpened;
   host.Calls();
 
@@ -3457,7 +3549,7 @@ void Organising() {
   CheckEq(checked("pins.add", Object({{"url", address}, {"favorite", true}, {"space", "Work"}})), "bad_args", "a Favorite has no Space to be given");
   CheckEq(checked("pins.add", Object({{"url", address}, {"favorite", true}, {"folder", "Code"}})), "bad_args", "nor a folder");
   CheckEq(checked("pins.add", Object({{"url", address}, {"favorite", false}, {"space", "Work"}})), "pins.add", "unless it is not one");
-  CheckEq(checked("pin", Json::MakeObject()), "bad_args", "pin names its tab");
+  CheckEq(checked("pin", Json::MakeObject()), "organize", "pin without a tab is the session's: looked for when it runs");
   CheckEq(checked("pins.move", Object({{"id", kPin}})), "bad_args", "pins move says where");
 
   FakeActions host;
@@ -3788,6 +3880,1561 @@ void Organising() {
   Check(!Has(LogLine(context, ListOf("commands.run", Object({{"id", "deadbeef"}}))), "\"ids\""), "a command's id is no tab's");
 }
 
+namespace {
+
+// ---- Page sessions ----
+
+void PageRuleTables() {
+  g_section = "page rules";
+  // The one list of protocol methods, spelled out again here: it is empty until a verb reads a page or acts on it.
+  const std::vector<std::string_view> allowed = {};
+  const std::span<const std::string_view> methods = PageCdpMethods();
+  Check(std::vector<std::string_view>(methods.begin(), methods.end()) == allowed, "the protocol methods are exactly the allowed ones");
+  for (const char* method : {"Page.navigate", "Runtime.evaluate", "Runtime.enable", "Network.getAllCookies", "Target.attachToTarget", ""}) {
+    Check(!IsAllowedPageCdpMethod(method), std::string("not sent: ") + method);
+  }
+
+  const std::vector<std::string> origins = {"https://accounts.example.com"};
+  const PageRefusals refused{origins, 8787};
+  struct Row {
+    const char* address;
+    bool webui;
+    bool may;
+  };
+  const Row rows[] = {
+      {"https://example.com/a?b#c", false, true},
+      {"http://example.com:8787/", false, true},  // the Hub's port on a site far away is just a port
+      {"http://localhost:3000/", false, true},
+      {"http://127.0.0.1:3000/", false, true},
+      {"http://[::1]:3000/", false, true},
+      {"https://example.com/", true, false},  // the browser's own page, whatever it says
+      {"chrome://settings/passwords", false, false},
+      {"chrome-untrusted://anything", false, false},
+      {"chrome-extension://abcdefgh/popup.html", false, false},
+      {"devtools://devtools/bundled/inspector.html", false, false},
+      {"file:///etc/hosts", false, false},
+      {"data:text/html,hello", false, false},
+      {"blob:https://example.com/1234", false, false},
+      {"filesystem:https://example.com/t/a", false, false},
+      {"view-source:https://example.com/", false, false},
+      {"about:blank", false, false},
+      {"ftp://example.com/", false, false},
+      {"javascript:alert(1)", false, false},
+      {"", false, false},
+      {"https://accounts.example.com/sign-in", false, false},
+      {"http://accounts.example.com/", false, false},
+      {"https://accounts.example.com:8443/", false, false},
+      {"https://accounts.example.com./", false, false},
+      {"https://user@ACCOUNTS.example.com/", false, false},
+      {"https://accounts.example.com.other.net/", false, true},
+      {"http://localhost:8787/v2/vault", false, false},
+      {"http://127.0.0.1:8787/", false, false},
+      {"http://[::1]:8787/", false, false},
+      {"http://10.0.0.1:8787/", false, false},
+      {"http://172.16.0.1:8787/", false, false},
+      {"http://172.32.0.1:8787/", false, true},
+      {"http://192.168.0.1:8787/", false, false},
+      {"http://169.254.0.1:8787/", false, false},
+      {"http://100.64.0.1:8787/", false, false},
+      {"http://100.128.0.1:8787/", false, true},
+      {"http://computer.local:8787/", false, false},
+      {"http://app.localhost:8787/", false, false},
+  };
+  for (const Row& row : rows) Check(MayAttachToPage(row.address, row.webui, refused) == row.may, std::string("may attach: ") + row.address);
+  Check(MayAttachToPage("http://localhost:8787/", false, PageRefusals{origins, 0}), "with no Hub the port is any other");
+
+  for (const char* good : {"default", "a.b-c_1", "1"}) Check(IsSessionName(good), std::string("a session name: ") + good);
+  for (const std::string& bad : {std::string(), std::string("a b"), std::string("a/b"), std::string(65, 'a')}) Check(!IsSessionName(bad), "not a session name: " + bad);
+  for (const char* good : {"docs", "A-1_b", "t", "tab", "t1x"}) Check(IsTabLabel(good), std::string("a label: ") + good);
+  for (const std::string& bad : {std::string(), std::string("1a"), std::string("-a"), std::string("_a"), std::string("a b"), std::string("a.b"), std::string("t1"),
+                                 std::string("t0"), std::string("t007"), std::string(65, 'a')}) {
+    Check(!IsTabLabel(bad), "not a label: " + bad);
+  }
+  Check(ParseTabNumber("t1") == 1u && ParseTabNumber("t42") == 42u, "a tab's number");
+  for (const char* bad : {"t", "t0", "t01", "1", "T1", "t1 ", "tx", "t99999999999999999999"}) Check(!ParseTabNumber(bad), std::string("no tab id: ") + bad);
+  CheckEq(TabIdOf(7), "t7", "a tab's id");
+}
+
+void SessionState() {
+  g_section = "page sessions";
+  PageSessions sessions;
+  PageSession* session = sessions.Start("Default", "default", "key-1", 1000);
+  Check(session && sessions.Start("Default", "default", "key-2", 2000) == session && session->key == "key-1", "one session of a name, with its first key");
+  Check(sessions.Add(*session, "a", "A", "", true) == 1 && sessions.Add(*session, "b", "B", "docs", true) == 2, "t1, t2");
+  Check(session->active == "a", "the first tab is the active one");
+  Check(sessions.Add(*session, "a", "A", "", true) == 0 && sessions.Add(*session, "", "A", "", true) == 0, "a tab is held once, and only a live one");
+  Check(sessions.Activate(*session, "b") && !sessions.Activate(*session, "zz") && session->active == "b", "only its own tab is made active");
+  Check(session->Find("t2") && session->Find("docs") == session->Find("t2") && !session->Find("t3") && !session->Find(""), "by id or label");
+  Check(sessions.Remove("b") && !sessions.Remove("b") && session->active == "a", "removing the active tab leaves another active");
+  Check(sessions.Add(*session, "c", "C", "", false) == 3, "a number is never given again");
+  Check(sessions.Remove("a") && sessions.Remove("c") && session->active.empty() && sessions.Add(*session, "d", "D", "", true) == 4, "nor after every tab went");
+
+  PageSession* other = sessions.Start("Default", "two", "key-2", 1000);
+  Check(other && sessions.Add(*other, "d", "D", "", false) == 0, "a tab of one session is not another's");
+  Check(sessions.HolderOf("d") == session && !sessions.HolderOf("zz"), "who holds a tab");
+  Check(sessions.Start("Default", "three", "k", 1000) && sessions.Start("Default", "four", "k", 1000), "four sessions");
+  Check(!sessions.Start("Default", "five", "k", 1000), "and no fifth");
+  Check(sessions.Start("Profile 1", "five", "k", 1000) && sessions.CountOf("Default") == kMaxSessionsPerProfile && sessions.size() == 5, "counted by Profile");
+
+  const std::string first = session->holder();
+  CheckEq(sessions.End("Default", "default"), first, "the holder of an ended session");
+  CheckEq(sessions.End("Default", "default"), "", "ended once");
+  PageSession* again = sessions.Start("Default", "default", "key-3", 2000);
+  Check(again && again->holder() != first && again->key == "key-3" && again->tabs.empty(), "a new session is another holder");
+
+  sessions.Add(*again, "e", "E", "", true);
+  sessions.Add(*again, "f", "F", "", true);
+  sessions.Activate(*again, "f");
+  sessions.Prune("Default", {{"e", "E2"}});
+  Check(again->tabs.size() == 1 && again->active == "e", "a tab the person closed is dropped");
+  Check(again->ByLive("e") && again->ByIdentity("E2") && !again->ByIdentity("E"), "the archive id is the one the tab has now");
+  sessions.Prune("Profile 1", {});
+  Check(again->tabs.size() == 1, "another Profile's windows say nothing of it");
+
+  Check(sessions.Expire(1000 + kSessionIdleMs - 1).empty(), "not before the hour");
+  Check(sessions.Expire(1000 + kSessionIdleMs).size() == 4 && sessions.size() == 1, "an hour without a call ends a session");
+  Check(sessions.Controlled().size() == 1 && sessions.Controlled()[0].live == "e" && sessions.Controlled()[0].profile_dir == "Default", "the tabs in use, by Profile");
+  Check(sessions.EndAll().size() == 1 && sessions.size() == 0, "all end");
+}
+
+void SessionGrants() {
+  g_section = "session grants";
+  using Entry = GrantGate::Entry;
+  const command::Actor person{command::ActorType::kUser, "prompt"};
+  const std::string read = "page.read:https://github.com";
+  const std::string act = "page.act:https://github.com";
+  const std::string adopt_one = "tabs.adopt:4f2a-tab";
+  const auto ask = [](const std::string& connection, const std::string& capability, const std::string& session = "session:1") {
+    return Ask{"script:cli", connection, capability, "Default", session, session};
+  };
+  uint64_t ticket = 0;
+  const auto answer = [&](GrantGate& gate, const Ask& asked, PromptChoice choice, int64_t now, SiteAccess access = SiteAccess::kAsAsked) {
+    Check(gate.Enter(++ticket, asked, now) == Entry::kHeld, "held: " + asked.capability);
+    return Settled(gate.Answer(person, ticket, choice, now, "then", access));
+  };
+
+  const Capability site{"page.act", "https://github.com", ""};
+  CheckEq(std::string(ChoiceLabel(PromptChoice::kOnce, site, true)), "Allow for this script session", "with the session's secret");
+  CheckEq(std::string(ChoiceLabel(PromptChoice::kOnce, site, false)), "Allow once", "without it");
+  CheckEq(std::string(ChoiceLabel(PromptChoice::kUntilQuit, site, true)), "Allow until I quit", "a site's until-quit button");
+  CheckEq(std::string(ChoiceLabel(PromptChoice::kNotNow, site, true)), "Not now", "Not now");
+  CheckEq(std::string(ChoiceLabel(PromptChoice::kUntilQuit, {"tabs.close", "", ""}, false)), "Allow all scripts until I quit", "any other keeps its words");
+  CheckEq(std::string(ChoiceLabel(PromptChoice::kOnce, {"tabs.adopt", "", "abc"}, false)), "Let it use this tab", "a tab's button");
+
+  {
+    GrantGate gate;
+    CheckEq(answer(gate, ask("c1", read), PromptChoice::kOnce, 0, SiteAccess::kRead), std::to_string(ticket) + "+", "allowed for the session");
+    Check(gate.Holds(ask("c2", read)), "a later run of the same session holds it");
+    Check(!gate.Holds(ask("c2", read, "session:2")) && !gate.Holds(ask("c1", read, "")), "another session, or a caller without the secret, does not");
+    Check(!gate.Holds(ask("c2", act)), "reading is not control");
+    Check(!gate.Holds({"script:cli", "c2", read, "Profile 1", "session:1"}), "nor another Profile");
+    Check(!gate.Holds(ask("c2", "page.read:https://example.com")), "nor another site");
+    const std::vector<GrantGate::Held> listed = gate.Granted();
+    Check(listed.size() == 1 && listed[0].scope == GrantScope::kThisTime && listed[0].capability == read, "Settings lists it");
+    CheckEq(std::string(LastsLabel(GrantScope::kThisTime, true)), "For one script session", "and says how long");
+    Check(gate.Remove(person, "script:cli", read, "Default") && !gate.Holds(ask("c2", read)), "and removes it");
+  }
+  {
+    GrantGate gate;
+    answer(gate, ask("c1", read), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    Check(gate.Holds(ask("c2", act)) && gate.Holds(ask("c2", read)), "control covers reading");
+  }
+  {
+    // Reading only, when control was asked for.
+    GrantGate gate;
+    Check(gate.Enter(100, ask("c1", act), 0) == Entry::kHeld && gate.Enter(101, ask("c2", read), 0) == Entry::kHeld, "two asks wait");
+    CheckEq(Settled(gate.Answer(person, 100, PromptChoice::kUntilQuit, 0, "then", SiteAccess::kRead)), "101+ 100-", "reading is given and control refused");
+    Check(gate.Holds(ask("c9", read, "")) && !gate.Holds(ask("c9", act, "")), "for every script until quit");
+    Check(gate.Enter(102, ask("c3", act), 1000) == Entry::kResting, "and control is not asked again for a while");
+  }
+  {
+    GrantGate gate;
+    answer(gate, ask("c1", act, ""), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    Check(gate.Holds(ask("c1", act, "")) && !gate.Holds(ask("c2", act, "")), "without the secret, one connection");
+    Check(gate.Granted().empty(), "which is not listed");
+  }
+  {
+    GrantGate gate;
+    answer(gate, ask("c1", act), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    Check(gate.Enter(200, ask("c2", act), kSessionGrantIdleMs - 1) == Entry::kAllowed, "used within 15 minutes");
+    Check(gate.Enter(201, ask("c3", act), 2 * kSessionGrantIdleMs - 2) == Entry::kAllowed, "and again, 15 minutes from the last use");
+    gate.Expire(3 * kSessionGrantIdleMs - 2);
+    Check(!gate.Holds(ask("c4", act)), "15 minutes unused ends it");
+  }
+  {
+    GrantGate gate;
+    answer(gate, ask("c1", act), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    for (int64_t now = 0; now < kSessionGrantMaxMs; now += kSessionGrantIdleMs / 2) Check(gate.Enter(++ticket, ask("c2", act), now) == Entry::kAllowed, "in use");
+    gate.Expire(kSessionGrantMaxMs);
+    Check(!gate.Holds(ask("c2", act)), "four hours at most");
+  }
+  {
+    GrantGate gate;
+    answer(gate, ask("c1", act), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    answer(gate, ask("c1", "page.act:https://example.com"), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    answer(gate, ask("c1", act, "session:2"), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    gate.EndSessionSite("session:1", "https://github.com");
+    Check(!gate.Holds(ask("c2", act)) && gate.Holds(ask("c2", "page.act:https://example.com")) && gate.Holds(ask("c2", act, "session:2")),
+          "Stop ends that session's grant of that site");
+    Check(gate.Enter(300, ask("c5", "page.read:https://other.com"), 0) == Entry::kHeld, "one waits");
+    Check(gate.EndSession("session:1") == std::vector<uint64_t>{300}, "its asks go with the session");
+    Check(!gate.Holds(ask("c2", "page.act:https://example.com")) && gate.Holds(ask("c2", act, "session:2")), "and its grants, no other's");
+    Check(gate.EndSession("").empty() && gate.Holds(ask("c2", act, "session:2")), "no holder is no session");
+    gate.CloseAll();
+    Check(!gate.Holds(ask("c2", act, "session:2")), "the channel closing ends every one");
+  }
+  {
+    // A site's "once" is for the session that was asked about, and ends with it: the same connection driving another holds nothing.
+    GrantGate gate;
+    const auto of = [&](const std::string& capability, const std::string& about) {
+      return Ask{"script:cli", "c1", capability, "Default", std::string(), about};
+    };
+    answer(gate, of(act, "session:1"), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    answer(gate, of("tabs.read", "session:1"), PromptChoice::kOnce, 0);
+    Check(gate.Holds(of(act, "session:1")) && !gate.Holds(of(act, "session:2")) && !gate.Holds(of(act, "")), "another session on the same connection does not hold it");
+    gate.EndSession("session:1");
+    Check(!gate.Holds(of(act, "session:1")), "and it ends with its session");
+    Check(gate.Holds(of("tabs.read", "session:2")), "a grant that names no site is the connection's");
+  }
+  {
+    // Asked about a site for a session whose secret was not shown, and the session ends while the question waits: the question goes, and nobody rests for it.
+    GrantGate gate;
+    const auto keyless = [&](const std::string& connection, const std::string& about) {
+      return Ask{"script:cli", connection, act, "Default", std::string(), about};
+    };
+    Check(gate.Enter(500, keyless("c1", "session:1"), 0) == Entry::kHeld && gate.Enter(501, keyless("c2", "session:2"), 0) == Entry::kHeld, "two wait");
+    Check(gate.EndSession("session:1") == std::vector<uint64_t>{500}, "the ended session's question goes with it");
+    Check(gate.Front() && gate.Front()->ticket == 501, "and the next one is asked");
+    Check(gate.Answer(person, 500, PromptChoice::kNotNow, 1, "t").empty(), "a late Not now to the one that went does nothing");
+    Check(gate.Enter(502, keyless("c3", "session:3"), 2) == Entry::kHeld, "so no other session rests for it");
+  }
+  {
+    // Stop takes back the site's "once" grants that were asked for that session, and no other's.
+    GrantGate gate;
+    const auto once = [&](const std::string& connection, const std::string& capability, const std::string& about, const std::string& profile = "Default") {
+      return Ask{"script:cli", connection, capability, profile, std::string(), about};
+    };
+    answer(gate, once("c1", act, "session:1"), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    answer(gate, once("c2", "page.act:https://example.com", "session:1"), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    answer(gate, once("c3", act, "session:2", "Profile 1"), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    answer(gate, once("c4", act, "session:3"), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    gate.EndSessionSite("session:1", "https://github.com");
+    Check(!gate.Holds(once("c1", act, "session:1")) && gate.Holds(once("c2", "page.act:https://example.com", "session:1")), "Stop ends the one-run grants of that site");
+    Check(gate.Holds(once("c3", act, "session:2", "Profile 1")), "not another Profile's");
+    Check(gate.Holds(once("c4", act, "session:3")), "nor another session's");
+  }
+  {
+    // Stop all ends what lasts one run or one session at once, with no connection closing.
+    GrantGate gate;
+    answer(gate, ask("c1", act, ""), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    answer(gate, ask("c2", "page.act:https://example.com"), PromptChoice::kOnce, 0, SiteAccess::kAct);
+    answer(gate, ask("c3", "page.act:https://other.example", ""), PromptChoice::kUntilQuit, 0, SiteAccess::kAct);
+    gate.StopAll();
+    Check(!gate.Holds(ask("c1", act, "")), "the one-run grant is gone");
+    Check(!gate.Holds(ask("c2", "page.act:https://example.com")), "and the session's");
+    Check(gate.Holds(ask("c4", "page.act:https://other.example", "")), "what the person allowed until quit stays");
+  }
+  {
+    GrantGate gate;
+    answer(gate, ask("c1", adopt_one), PromptChoice::kOnce, 0);
+    answer(gate, ask("c2", adopt_one), PromptChoice::kOnce, 0);
+    gate.Spend(ask("c1", "tabs.adopt:other"));
+    Check(gate.Holds(ask("c1", adopt_one)), "spending another allowance takes nothing");
+    gate.Spend(ask("c1", adopt_one));
+    Check(!gate.Holds(ask("c1", adopt_one)) && gate.Holds(ask("c2", adopt_one)), "spent: that run's alone is gone");
+    Check(gate.Enter(350, ask("c1", adopt_one), 1) == Entry::kHeld, "so it is asked again");
+  }
+
+  // A tab handed over: asked each time, never kept beyond the request.
+  const std::string adopt = "tabs.adopt:4f2a-tab";
+  const std::optional<Capability> parsed = ParseCapability(adopt);
+  Check(parsed && parsed->name == "tabs.adopt" && parsed->tab == "4f2a-tab" && parsed->site.empty(), "a tab's capability");
+  for (const char* bad : {"tabs.adopt", "tabs.adopt:", "tabs.adopt:a b", "tabs.adopt:https://x.com"}) Check(!ParseCapability(bad), std::string("no capability: ") + bad);
+  Check(PromptChoices(*parsed) == std::vector<PromptChoice>{PromptChoice::kOnce, PromptChoice::kNotNow}, "Let it use this tab, or Not now");
+  GrantTable table;
+  Check(!table.Add(person, {"script:cli", adopt, "", ""}), "never stored");
+  {
+    GrantGate gate;
+    answer(gate, ask("c1", adopt), PromptChoice::kOnce, 0);
+    Check(gate.Holds(ask("c1", adopt)) && !gate.Holds(ask("c2", adopt)), "for that run alone, session or not");
+    Check(!gate.Holds(ask("c1", "tabs.adopt:other")), "and that tab alone");
+  }
+  {
+    GrantGate gate;
+    answer(gate, ask("c1", adopt), PromptChoice::kNotNow, 0);
+    Check(gate.Enter(400, ask("c2", adopt), 1) == Entry::kResting, "not asked again for a while");
+    Check(gate.AllowRefused(person, "script:cli", adopt, "", "then").has_value() && gate.Granted().empty() && !gate.Holds(ask("c2", adopt)),
+          "Settings' Allow forgets the refusal and grants nothing");
+    Check(gate.Enter(401, ask("c2", adopt), 2) == Entry::kHeld, "so it is asked again");
+  }
+
+  PromptFacts facts;
+  facts.capability = act;
+  facts.client = "crescent";
+  facts.tab_title = "Pull\nrequests";
+  facts.session = true;
+  PromptText text = DescribePrompt(facts);
+  Check(text.access.size() == 2 && text.access[0].starts_with("Read only") && text.access[1].starts_with("Read and control"), "the two choices");
+  Check(text.buttons == std::vector<std::string>{"Allow until I quit", "Allow for this script session", "Not now"}, "a site's buttons");
+  Check(Has(text.lines.back(), "after 15 minutes without use or after 4 hours"), "and when the session's ends");
+  Check(std::any_of(text.lines.begin(), text.lines.end(), [](const std::string& line) { return line.starts_with("Tab: \"Pull") && !Has(line, "\n"); }), "the tab, shown safely");
+  facts.session = false;
+  text = DescribePrompt(facts);
+  Check(text.buttons[1] == "Allow once" && Has(text.lines.back(), "\"Allow once\" is for this one run"), "without the secret");
+  facts.capability = adopt;
+  text = DescribePrompt(facts);
+  CheckEq(text.title, "Let a script use this tab?", "the adopt question");
+  Check(text.access.empty() && text.buttons == std::vector<std::string>{"Let it use this tab", "Not now"}, "with no choice of access");
+
+  const Error refused = GrantError(*FindVerb("reload"), act, GrantRefusal::kDenied);
+  Check(refused.code == "site_not_allowed" && refused.site == "https://github.com" && refused.grant == act && refused.prompt == "denied", "a site's refusal");
+  Check(VerdictFor("site_not_allowed") == "denied" && ExitCodeForName("site_not_allowed") == kExitRefused, "is a refusal");
+}
+
+// The browser of the page verbs: its tabs are those of `facts`, which opening and closing change.
+struct FakePages : FakeActions, PageHost {
+  BrowsingFacts facts = Actable();
+  std::map<std::string, std::string> urls;
+  std::set<std::string> unattachable;
+  std::set<std::string> unloaded;  // live ids without their page
+  std::map<std::string, TabFacts> away;     // tabs being dragged, by live id
+  std::vector<std::string> shown;
+  int made = 0;
+  int keys = 0;
+
+  // A live id of its own for each copy in each window: "3/<id>".
+  FakePages() {
+    for (WindowTabs& window : facts.windows) {
+      for (TabFacts& tab : window.tabs) {
+        tab.live = window.id + "/" + tab.id;
+        urls[tab.id] = "https://github.com/pulls";
+      }
+    }
+  }
+  static std::string Live(const std::string& id) { return "3/" + id; }
+  TabFacts* Find(const std::string& live, std::string* window = nullptr) {
+    for (WindowTabs& each : facts.windows) {
+      for (TabFacts& tab : each.tabs) {
+        if (tab.live != live) continue;
+        if (window) *window = each.id;
+        return &tab;
+      }
+    }
+    return nullptr;
+  }
+  OpenedTab OpenTab(const std::string& profile_dir, const std::string& window, const std::string& space, const std::string& url, bool background) override {
+    calls.push_back("open " + profile_dir + " [" + window + "] [" + space + "] " + url + (background ? " behind" : ""));
+    if (opens != OpenResult::kOpened) return {opens, "", "", ""};
+    const std::string id = "new-" + std::to_string(++made);
+    for (WindowTabs& each : facts.windows) {
+      if (each.id != window) continue;
+      TabFacts tab;
+      tab.id = id;
+      tab.live = window + "/" + id;
+      tab.loaded = true;
+      each.tabs.push_back(tab);
+    }
+    urls[id] = url;
+    return {OpenResult::kOpened, id, window, url, window + "/" + id};
+  }
+  CloseOutcome ClosePageTab(const std::string& live) override {
+    std::string window;
+    const TabFacts* const tab = Find(live, &window);
+    if (!tab) return CloseOutcome::kGone;
+    const std::string id = tab->id;
+    const CloseOutcome outcome = FakeActions::CloseTab(window, {id, live});
+    if (outcome == CloseOutcome::kClosed) Take(live);
+    return outcome;
+  }
+  // The tab goes, as when the person closes it.
+  void Take(const std::string& live) {
+    for (WindowTabs& each : facts.windows) std::erase_if(each.tabs, [&live](const TabFacts& tab) { return tab.live == live; });
+  }
+  // The person takes the tab out of its window to drag it, and lets it go in `window`.
+  void Drag(const std::string& live) {
+    away.emplace(live, *Find(live));
+    Take(live);
+  }
+  void Drop(const std::string& live, const std::string& window) {
+    for (WindowTabs& each : facts.windows) {
+      if (each.id == window) each.tabs.push_back(away.at(live));
+    }
+    away.erase(live);
+  }
+  bool TabAway(const std::string& profile_dir, const std::string& live) override { return profile_dir == "Default" && away.contains(live); }
+  std::optional<PageTabFacts> PageTab(const std::string& profile_dir, const std::string& live) override {
+    std::string window;
+    const TabFacts* const tab = Find(live, &window);
+    if (!tab || std::ranges::none_of(facts.windows, [&](const WindowTabs& each) { return each.id == window && each.profile_dir == profile_dir; })) {
+      return std::nullopt;
+    }
+    PageTabFacts out;
+    out.url = urls[tab->id];
+    out.title = "Title of " + tab->id;
+    const std::optional<std::string> site = NormalizeSite(out.url);
+    out.site = site.value_or(std::string());
+    out.attachable = site && !unattachable.contains(tab->id);
+    out.loaded = !unloaded.contains(live);
+    return out;
+  }
+  std::string NewSessionKey() override { return "secret-" + std::to_string(++keys); }
+  void ShowTab(const std::string& live) override { shown.push_back(live); }
+};
+
+struct Paged {
+  PagePlan plan;
+  PageResult result;
+  ActionLog log;
+  std::string code() const { return plan.error ? plan.error->code : result.reply.ok ? std::string() : result.reply.error.code; }
+  std::string data() const { return LineOf(result.reply); }
+};
+
+// What a call of the default session would need, without running it.
+PagePlan Planned(FakePages& host, const PageSessions& sessions, const std::string& verb, const Json& args) {
+  Request request = ListOf(verb, args);
+  return PlanPageVerb(request, "Default", host.facts, sessions, host);
+}
+
+// Plans and, when nothing refuses it, runs: as the dispatcher does once the plan's capability is held.
+Paged Page(FakePages& host, PageSessions& sessions, const std::string& verb, const Json& args, const std::string& key = std::string(), bool may_read = false,
+           const std::string& session = "default", int64_t now = 1000) {
+  Request request;
+  request.id = "1";
+  request.verb = verb;
+  request.args = args;
+  request.session = session;
+  request.session_key = key;
+  Paged paged;
+  SweepSessions(sessions, "Default", host.facts, host, now);
+  paged.plan = PlanPageVerb(request, "Default", host.facts, sessions, host);
+  if (paged.plan.error) return paged;
+  PageReads reads;
+  reads.tabs = may_read;
+  paged.result = RunPageVerb(request, paged.plan, "Default", host.facts, sessions, host, host, reads, now, &paged.log);
+  return paged;
+}
+
+void PageVerbs() {
+  g_section = "page verbs";
+  for (const Verb& verb : Verbs()) {
+    const std::set<std::string_view> page = {"open", "back", "forward", "reload", "close", "tab.list", "tab.new", "tab.select", "tab.close", "tab.adopt"};
+    Check(IsPageVerb(verb.name) == page.contains(verb.name), std::string(verb.name) + ": whether it is a page verb");
+  }
+  Check(FindVerb("tab.adopt")->capability == "tabs.adopt", "handing a tab over is asked for by its own capability");
+  const auto args_code = [](const std::string& verb, const Json& args, const std::string& session = "default") {
+    Request request = ListOf(verb, args);
+    request.session = session;
+    const std::optional<Error> error = CheckPageArgs(request);
+    return error ? error->code : std::string();
+  };
+  CheckEq(args_code("open", Object({{"url", "https://example.com"}})), "", "an address");
+  CheckEq(args_code("open", Object({{"url", "about:blank"}})), "", "the blank page");
+  for (const char* bad : {"chrome://settings", "file:///etc/hosts", "javascript:alert(1)", "example.com"}) {
+    CheckEq(args_code("open", Object({{"url", bad}})), "bad_args", std::string("open does not take ") + bad);
+    CheckEq(args_code("tab.new", Object({{"url", bad}})), "bad_args", std::string("nor tab new ") + bad);
+  }
+  CheckEq(args_code("tab.new", Object({{"label", "t3"}})), "bad_args", "a label like an id");
+  CheckEq(args_code("tab.list", Json::MakeObject(), "a b"), "bad_args", "a session's name");
+  CheckEq(args_code("status", Json::MakeObject(), "a b"), "", "which other verbs do not use");
+
+  {
+    FakePages host;
+    PageSessions sessions;
+    Check(Page(host, sessions, "tab.list", Json::MakeObject()).data().find("\"tabs\":[]") != std::string::npos && sessions.size() == 0, "listing starts no session");
+    Paged first = Page(host, sessions, "open", Object({{"url", "https://example.com/a?q=secret"}}));
+    Check(first.plan.capability == "open" && first.code().empty(), "open with no tab needs only open");
+    CheckHas(first.data(), "\"tab\":\"t1\"", "the first tab is t1");
+    CheckHas(first.data(), "\"sessionKey\":\"secret-1\"", "the reply that starts a session gives its secret");
+    CheckEq(Joined(host.calls), "open Default [3] [] https://example.com/a?q=secret behind", "behind, in the window used last");
+    Check(first.result.navigate && first.result.navigate->kind == PageNavigation::Kind::kWait, "and waits for the load");
+    CheckEq(first.log.tab, "t1", "the log's tab");
+    CheckEq(first.log.page_address, "https://example.com/a?q=secret", "and address, of which it keeps the site");
+
+    Paged second = Page(host, sessions, "open", Object({{"url", "https://example.org/"}, {"focus", true}}));
+    CheckHas(second.data(), "\"tab\":\"t1\"", "open goes to the active tab");
+    Check(!Has(second.data(), "sessionKey"), "the secret is given once");
+    Check(second.result.navigate && second.result.navigate->kind == PageNavigation::Kind::kLoad && second.result.navigate->url == "https://example.org/" &&
+              second.result.navigate->live == "3/new-1",
+          "by loading it there");
+    CheckEq(Joined(host.shown), "3/new-1", "--focus shows the tab");
+
+    Paged added = Page(host, sessions, "tab.new", Object({{"url", "https://docs.example.com/"}, {"label", "docs"}}));
+    CheckHas(added.data(), "\"tab\":\"t2\"", "tab new");
+    CheckHas(added.data(), "\"total\":2", "two tabs");
+    CheckEq(Page(host, sessions, "tab.new", Object({{"label", "docs"}})).code(), "bad_args", "a label once");
+    host.opens = OpenResult::kBusy;
+    CheckEq(Page(host, sessions, "tab.new", Object({{"url", "https://docs.example.com/"}, {"focus", true}})).code(), "busy", "tab new --focus while a picker shows");
+    host.opens = OpenResult::kOpened;
+    Paged blank = Page(host, sessions, "tab.new", Json::MakeObject());
+    Check(blank.code().empty() && !blank.result.navigate, "a tab with no address loads nothing to wait for");
+    CheckHas(host.calls.back(), "about:blank", "the blank page");
+
+    const std::string listed = Page(host, sessions, "tab.list", Json::MakeObject()).data();
+    CheckHas(listed, "\"label\":\"docs\"", "labels are listed");
+    Check(!Has(listed, "url") && !Has(listed, "Title of"), "no address or title without the grant");
+    CheckHas(Page(host, sessions, "tab.list", Json::MakeObject(), "", true).data(), "\"title\":\"Title of new-2\"", "with tabs.read, both");
+
+    CheckHas(Page(host, sessions, "tab.select", Object({{"tab", "docs"}})).data(), "\"tab\":\"t2\"", "by label");
+    CheckEq(sessions.Find("Default", "default")->active, "3/new-2", "is made active");
+    Paged closed = Page(host, sessions, "tab.close", Object({{"tab", "t2"}}));
+    Check(closed.plan.capability == "open" && closed.code().empty(), "closing a tab the session opened needs only open");
+    CheckEq(Page(host, sessions, "tab.select", Object({{"tab", "t2"}})).code(), "tab_gone", "a closed tab's id is gone");
+    CheckEq(Page(host, sessions, "tab.select", Object({{"tab", "t9"}})).code(), "not_found", "one never given is not found");
+    CheckHas(Page(host, sessions, "tab.new", Json::MakeObject()).data(), "\"tab\":\"t4\"", "and is never given again");
+
+    host.Take("3/new-1");  // the person closes it
+    CheckEq(Page(host, sessions, "tab.select", Object({{"tab", "t1"}})).code(), "tab_gone", "a tab the person closed");
+
+    const PageSession* session = sessions.Find("Default", "default");
+    Check(Page(host, sessions, "tab.list", Json::MakeObject(), session->key).plan.holder == session->holder(), "the secret names the session");
+    Check(Page(host, sessions, "tab.list", Json::MakeObject(), "secret-9").plan.holder.empty() && Page(host, sessions, "tab.list", Json::MakeObject()).plan.holder.empty(),
+          "a wrong one, or none, does not");
+  }
+
+  {
+    FakePages host;
+    PageSessions sessions;
+    CheckEq(Page(host, sessions, "back", Json::MakeObject()).code(), "not_found", "back with no tab");
+    CheckEq(Page(host, sessions, "tab.close", Json::MakeObject()).code(), "not_found", "tab close with no tab");
+    CheckEq(Page(host, sessions, "close", Json::MakeObject()).code(), "", "close with no session");
+
+    // Only a tab the person hands over, of a window a script may use.
+    CheckEq(Page(host, sessions, "tab.adopt", Object({{"tab", kPrivate}})).code(), "not_found", "a private window's tab is not there");
+    CheckEq(Page(host, sessions, "tab.adopt", Object({{"tab", kElsewhere}})).code(), "not_found", "nor another Profile's");
+    Paged asked = Page(host, sessions, "tab.adopt", Object({{"tab", "active"}}));
+    CheckEq(asked.plan.capability, "tabs.adopt:" + FakePages::Live(kToday), "adopting is asked for, tab by tab");
+    CheckHas(asked.data(), "\"tab\":\"t1\"", "and gives the next number");
+    CheckEq(Page(host, sessions, "tab.adopt", Object({{"tab", kToday}})).plan.capability, "open", "a tab the session has is not asked for again");
+    CheckEq(Page(host, sessions, "tab.adopt", Object({{"tab", kToday}}), "", false, "two").code(), "tab_locked", "another session's tab");
+    host.unattachable.insert(kPin);
+    CheckEq(Page(host, sessions, "tab.adopt", Object({{"tab", kPin}})).code(), "never_allowed", "a page no script may use");
+
+    CheckEq(Planned(host, sessions, "tab.close", Json::MakeObject()).capability, "tabs.close", "closing an adopted tab needs tabs.close");
+    CheckEq(Planned(host, sessions, "open", Object({{"url", "https://example.com"}})).capability, "page.act:https://github.com",
+            "going elsewhere in an adopted tab needs control of its site");
+    for (const char* verb : {"back", "forward", "reload"}) {
+      const Paged moved = Page(host, sessions, verb, Json::MakeObject());
+      CheckEq(moved.plan.capability, "page.act:https://github.com", std::string(verb) + " needs control of the site");
+      Check(moved.result.navigate && moved.result.navigate->live == FakePages::Live(kToday), std::string(verb) + " moves the active tab");
+    }
+    host.urls[kToday] = "https://elsewhere.example/";
+    CheckEq(Page(host, sessions, "reload", Json::MakeObject()).plan.capability, "page.act:https://elsewhere.example", "the site the tab is on now");
+    host.urls[kToday] = "about:blank";
+    CheckEq(Page(host, sessions, "reload", Json::MakeObject()).code(), "unsupported", "no web page to control");
+    host.urls[kToday] = "https://github.com/";
+
+    Page(host, sessions, "tab.new", Object({{"url", "https://example.com"}}));
+    host.calls.clear();
+    const Paged ended = Page(host, sessions, "close", Object({{"tabs", true}}));
+    CheckHas(ended.data(), "\"tabsClosed\":1", "close --tabs closes what the session opened");
+    CheckEq(Joined(host.calls), "close 3 new-", "and leaves the tab the person handed over");
+    Check(ended.result.ended.size() == 1 && sessions.size() == 0, "and the session ends");
+  }
+
+  {
+    FakePages host;
+    PageSessions sessions;
+    Page(host, sessions, "tab.new", Json::MakeObject());
+    host.calls.clear();
+    Page(host, sessions, "close", Json::MakeObject());
+    Check(host.calls.empty(), "close leaves the tabs without --tabs");
+
+    for (const char* name : {"a", "b", "c", "d"}) CheckEq(Page(host, sessions, "tab.new", Json::MakeObject(), "", false, name).code(), "", "a session");
+    host.calls.clear();
+    CheckEq(Page(host, sessions, "tab.new", Json::MakeObject(), "", false, "e").code(), "limit_reached", "no fifth session");
+    CheckEq(Page(host, sessions, "tab.adopt", Object({{"tab", "active"}}), "", false, "e").code(), "limit_reached", "nor by adopting");
+    Check(host.calls.empty(), "and nothing is opened for it");
+    CheckEq(Page(host, sessions, "tab.new", Json::MakeObject(), "", false, "e", 1000 + kSessionIdleMs).code(), "", "until the others ran out");
+
+    host.facts.windows.clear();
+    CheckEq(Page(host, sessions, "tab.new", Json::MakeObject(), "", false, "f").code(), "no_window", "no window to open it in");
+  }
+
+  {
+    // The load's end.
+    Reply opened;
+    opened.id = "1";
+    opened.ok = true;
+    opened.data = Object({{"tab", "t1"}, {"sessionKey", "secret-1"}});
+    PageTabFacts now{"https://example.com/done", "Done", "https://example.com", true};
+    ActionLog log;
+    PageReads none;
+    Reply done = FinishNavigation(opened, {NavigationOutcome::kLoaded, "", now}, none, &log);
+    Check(done.ok && Has(LineOf(done), "\"loaded\":true") && !Has(LineOf(done), "Done"), "loaded, and nothing of the page without a grant");
+    CheckEq(log.page_address, "https://example.com/done", "the log has where it went");
+    PageReads site;
+    site.site = [](const std::string& of) { return of == "https://example.com"; };
+    Check(Has(LineOf(FinishNavigation(opened, {NavigationOutcome::kStillLoading, "", now}, site, &log)), "\"title\":\"Done\""), "page.read of the site shows it");
+    CheckHas(LineOf(FinishNavigation(opened, {NavigationOutcome::kStillLoading, "", now}, site, &log)), "\"loaded\":false", "still loading");
+    const Reply failed = FinishNavigation(opened, {NavigationOutcome::kFailed, "ERR_NAME_NOT_RESOLVED", now}, none, &log);
+    Check(!failed.ok && failed.error.code == "navigation_failed" && Has(failed.error.message, "ERR_NAME_NOT_RESOLVED"), "a page that did not load");
+    CheckHas(LineOf(failed), "\"sessionKey\":\"secret-1\"", "the new session's secret is not lost with it");
+    CheckEq(FinishNavigation(opened, {NavigationOutcome::kNoHistory, "", now}, none, &log).error.code, "navigation_failed", "nowhere to go back to");
+    CheckEq(FinishNavigation(opened, {NavigationOutcome::kGone, ""}, none, &log).error.code, "tab_gone", "closed while loading");
+  }
+
+  {
+    // The actions that take a session's tab.
+    PageSessions sessions;
+    PageSession* session = sessions.Start("Default", "default", "k", 0);
+    sessions.Add(*session, FakePages::Live(kToday), kToday, "", true);
+    sessions.Add(*session, FakePages::Live(kPin), kPin, "", false);
+    std::vector<SessionWord> taken;
+    const auto use = [&](const std::string& verb, const Json& args, bool* opened, const std::string& name = "default") {
+      Request request = ListOf(verb, args);
+      request.session = name;
+      const std::optional<Error> error = UseSessionTabs(request, "Default", sessions, opened, &taken);
+      return error ? error->code : LineOf(Reply{1, "", true, request.args, {}});
+    };
+    const auto words = [&taken] {
+      std::string out;
+      for (const SessionWord& word : taken) out += (out.empty() ? "" : " ") + word.word + "=" + word.live;
+      return out;
+    };
+    bool opened = false;
+    CheckHas(use("pin", Json::MakeObject(), &opened), "\"tab\":\"t1\"", "pin takes the active tab");
+    CheckEq(words(), "t1=" + FakePages::Live(kToday), "as that live tab");
+    Check(opened, "which the session opened");
+    use("pin", Object({{"tab", "t2"}}), &opened);
+    CheckEq(words(), "t2=" + FakePages::Live(kPin), "or the tab named");
+    Check(!opened, "which the person handed over");
+    CheckHas(use("pin", Object({{"tab", kTwin}}), &opened), kTwin, "an id of Crescent's is left as it is");
+    Check(!opened && taken.empty(), "and is not the session's");
+    CheckEq(use("pin", Json::MakeObject(), &opened, "none"), "bad_args", "pin with no tab anywhere");
+    CheckEq(use("pin", Object({{"tab", "t9"}}), &opened), "not_found", "a number the session has not given");
+    const std::string closing = use("tabs.close", Object({{"ids", List({"t1", "active"})}}), &opened);
+    CheckHas(closing, "[\"t1\",\"active\"]", "the words stay as they are");
+    CheckEq(words(), "t1=" + FakePages::Live(kToday), "and t1 is that live tab");
+    CheckEq(use("tabs.mute", Object({{"ids", List({"t1"})}}), &opened, "none"), "not_found", "another session's number means nothing");
+    CheckHas(use("tabs.open", Object({{"url", "https://example.com"}}), &opened), "example.com", "other verbs are left alone");
+    CheckEq(use("pins.move", Object({{"id", "t2"}, {"space", "Home"}}), &opened), "bad_args", "pins move takes a pin's id, not a session's tab");
+    CheckHas(use("pins.move", Object({{"id", kPin}, {"space", "Home"}}), &opened), kPin, "a pin's id as before");
+
+    // The words are looked at again when the person has answered.
+    use("tabs.close", Object({{"ids", List({"t1", "t2"})}}), &opened);
+    const std::vector<SessionWord> asked = taken;
+    const auto check = [&sessions, &asked] {
+      const std::optional<Error> error = CheckSessionTabs(asked, "Default", "default", sessions);
+      return error ? error->code : std::string();
+    };
+    CheckEq(check(), "", "the same tabs");
+    sessions.Remove(FakePages::Live(kPin));
+    CheckEq(check(), "tab_gone", "one the session let go of");
+    sessions.Add(*sessions.Find("Default", "default"), FakePages::Live(kPin), kPin, "", false);
+    CheckEq(check(), "tab_gone", "and took again: another number");
+    sessions.End("Default", "default");
+    PageSession* other = sessions.Start("Default", "default", "k2", 0);
+    sessions.Add(*other, FakePages::Live(kToday), kToday, "", true);
+    sessions.Add(*other, FakePages::Live(kPin), kPin, "", false);
+    CheckEq(check(), "tab_gone", "another session of the name");
+  }
+}
+
+// A session holds a live tab: not its archive id, which a restored tab and every copy of a pin share.
+void LiveTabs() {
+  g_section = "live tabs";
+  {
+    FakePages host;
+    PageSessions sessions;
+    Page(host, sessions, "tab.adopt", Object({{"tab", kPin}}));
+    const PageSession* session = sessions.Find("Default", "default");
+    Check(session && sessions.HolderOf("3/" + std::string(kPin)) == session && !sessions.HolderOf("7/" + std::string(kPin)), "one copy of a pin is held, no other");
+    Check(sessions.Controlled().size() == 1 && sessions.Controlled()[0].live == "3/" + std::string(kPin), "and only that one is marked");
+    CheckEq(Page(host, sessions, "tab.adopt", Object({{"tab", kPin}})).plan.capability, "open", "the session's copy is not asked for again");
+    Paged other = Page(host, sessions, "tab.adopt", Object({{"tab", kPin}}), "", false, "two");
+    CheckEq(other.code(), "tab_locked", "the copy asked for by id is the loaded one, which is held");
+  }
+  {
+    FakePages host;
+    PageSessions sessions;
+    Page(host, sessions, "tab.new", Object({{"url", "https://example.com"}}));
+    // The tab moves to the other window: the same tab.
+    TabFacts moved = *host.Find("3/new-1");
+    host.Take("3/new-1");
+    for (WindowTabs& window : host.facts.windows) {
+      if (window.id == "7") window.tabs.push_back(moved);
+    }
+    const Paged shown = Page(host, sessions, "tab.select", Object({{"tab", "t1"}}), "", true);
+    Check(shown.code().empty() && shown.plan.window == "7", "a tab that moved is found where it is");
+    CheckHas(shown.data(), "Title of new-1", "and described from there");
+    // It closes, and is restored: the same archive id, another tab.
+    host.Take("3/new-1");
+    TabFacts restored = moved;
+    restored.live = "99";
+    host.facts.windows.front().tabs.push_back(restored);
+    CheckEq(Page(host, sessions, "tab.select", Object({{"tab", "t1"}})).code(), "tab_gone", "a closed tab that is restored has no number");
+    Check(sessions.Find("Default", "default")->tabs.empty() && sessions.Controlled().empty(), "and nothing holds it");
+  }
+  {
+    // Which copy of a pin is taken: a loaded one, then the one the session has; "active" is the one in front of the person.
+    FakePages host;
+    PageSessions sessions;
+    const std::string front = "3/" + std::string(kPin), behind = "7/" + std::string(kPin);
+    host.Find(front)->loaded = false;
+    host.Find(behind)->loaded = true;
+    Page(host, sessions, "tab.adopt", Object({{"tab", kPin}}));
+    Check(sessions.HolderOf(behind) && !sessions.HolderOf(front), "a loaded copy comes before one that is not");
+    host.Find(front)->loaded = true;
+    const PagePlan again = Planned(host, sessions, "tab.adopt", Object({{"tab", kPin}}));
+    Check(again.capability == "open" && again.target.live == behind, "the session's own copy comes first");
+    for (TabFacts& tab : host.facts.windows.front().tabs) tab.active = tab.id == kPin;
+    CheckEq(Planned(host, sessions, "tab.adopt", Object({{"tab", "active"}})).capability, "tabs.adopt:" + front, "active is the copy in front, which is asked for");
+  }
+  {
+    // A number that is held no more: what the call that names it is told depends on how the session let go of it.
+    FakePages host;
+    PageSessions sessions;
+    const auto said = [&](const std::string& tab) {
+      const PagePlan plan = Planned(host, sessions, "tab.select", Object({{"tab", tab}}));
+      return plan.error ? plan.error->code + " " + plan.error->message : std::string();
+    };
+    for (int i = 0; i < 5; ++i) Page(host, sessions, "tab.new", Json::MakeObject());
+    // The person takes t1 back.
+    sessions.Remove("3/new-1", LetGo::kTakenBack);
+    CheckEq(said("t1"), "tab_gone You took t1 back from this session.", "taken back with Stop, and still open");
+    // The person closes t2.
+    host.Take("3/new-2");
+    SweepSessions(sessions, "Default", host.facts, host, 1000);
+    CheckEq(said("t2"), "tab_gone t2 was closed.", "closed by the person");
+    // The script closes t3, which goes.
+    Page(host, sessions, "tab.close", Object({{"tab", "t3"}}));
+    CheckEq(said("t3"), "tab_gone t3 was closed.", "closed by the script");
+    // t5's page would ask before it is left: nothing is done, and the session holds the tab still.
+    host.closes["3 new-5"] = CloseOutcome::kWouldAsk;
+    CheckEq(Page(host, sessions, "tab.close", Object({{"tab", "t5"}})).code(), "tab_would_ask", "a page that would ask is not closed");
+    CheckEq(said("t5"), "", "and the session holds its tab still");
+    CheckEq(said("t9").substr(0, 9), "not_found", "a number never given");
+  }
+  {
+    // A tab that closes is closed.
+    FakePages host;
+    PageSessions sessions;
+    const auto said = [&](const std::string& tab) {
+      const PagePlan plan = Planned(host, sessions, "tab.select", Object({{"tab", tab}}));
+      return plan.error ? plan.error->message : std::string();
+    };
+    Page(host, sessions, "tab.new", Json::MakeObject());
+    Page(host, sessions, "tab.new", Json::MakeObject());
+    Page(host, sessions, "tab.new", Json::MakeObject());
+    Page(host, sessions, "tab.close", Object({{"tab", "t1"}}));
+    CheckEq(said("t1"), "t1 was closed.", "gone at once");
+  }
+  {
+    // While a private or Guest window is on screen nothing is adopted, whichever way the tab is named, and whether the session holds it or not.
+    FakePages host;
+    PageSessions sessions;
+    Page(host, sessions, "tab.adopt", Object({{"tab", kPin}}));
+    host.facts.private_window_open = true;
+    const char* const message = "A private or Guest window is open, so a script cannot adopt a tab now. Close it or minimize it, then try again.";
+    const PagePlan active = Planned(host, sessions, "tab.adopt", Object({{"tab", "active"}}));
+    Check(active.error && active.error->code == "private_window", "active: nothing to hand over");
+    CheckEq(active.error ? active.error->message : std::string(), message, "and why");
+    const PagePlan other = Planned(host, sessions, "tab.adopt", Object({{"tab", kFavorite}}));
+    Check(other.error && other.error->code == "private_window", "a tab named by its id too");
+    const PagePlan held = Planned(host, sessions, "tab.adopt", Object({{"tab", kPin}}));
+    Check(held.error && held.error->code == "private_window", "and one the session holds already");
+    const PagePlan nowhere = Planned(host, sessions, "tab.adopt", Object({{"tab", "no-such-tab"}}));
+    Check(nowhere.error && nowhere.error->code == "private_window", "before the tab is looked for");
+    host.facts.private_window_open = false;
+    Check(!Planned(host, sessions, "tab.adopt", Object({{"tab", kFavorite}})).error, "with none open it is asked for");
+  }
+  {
+    // One tab whose page would ask before it is left: nothing is done, and the session keeps it.
+    FakePages host;
+    PageSessions sessions;
+    Page(host, sessions, "tab.new", Json::MakeObject());
+    host.closes["3 new-1"] = CloseOutcome::kWouldAsk;
+    const Paged closing = Page(host, sessions, "tab.close", Json::MakeObject());
+    CheckEq(closing.code(), "tab_would_ask", "tab close says the person must close it");
+    CheckHas(closing.result.reply.error.message, "Close the tab in Crescent yourself", "and what to do");
+    const PageSession* session = sessions.Find("Default", "default");
+    Check(session && session->tabs.size() == 1 && session->tabs[0].live == "3/new-1" && closing.result.ended.empty(), "the session holds the tab still");
+  }
+  {
+    // `close --tabs` leaves a page that would ask, names it with the reason, and the session ends with it let go.
+    FakePages host;
+    PageSessions sessions;
+    Page(host, sessions, "tab.new", Json::MakeObject());
+    Page(host, sessions, "tab.new", Json::MakeObject());
+    Page(host, sessions, "tab.adopt", Object({{"tab", "active"}}));
+    host.closes["3 new-1"] = CloseOutcome::kWouldAsk;
+    const Paged closing = Page(host, sessions, "close", Object({{"tabs", true}}));
+    CheckHas(closing.data(), "\"closed\":true", "the session is over");
+    CheckHas(closing.data(), "\"tabsClosed\":1", "one closed");
+    CheckHas(closing.data(), "{\"tab\":\"t1\",\"reason\":\"would_ask\"}", "and the one that would ask is named with why");
+    Check(!Has(closing.data(), "tabsWaiting") && sessions.size() == 0 && closing.result.ended.size() == 1, "the session ends, and nothing waits");
+  }
+}
+
+// What is compared between asking the person and doing it.
+void AskedTargets() {
+  g_section = "asked targets";
+  const auto code = [](const PageTarget& asked, const PageTarget& now) {
+    const std::optional<Error> error = CheckSameTarget(asked, now);
+    return error ? error->code : std::string();
+  };
+  CheckEq(code({1, "a"}, {1, "a"}), "", "the same");
+  CheckEq(code({1, "a"}, {1, "b"}), "tab_gone", "another tab");
+  CheckEq(code({1, "a"}, {1, ""}), "tab_gone", "no tab any more");
+  CheckEq(code({1, "a"}, {2, "a"}), "tab_gone", "another session of the name");
+  CheckEq(code({1, "a"}, {0, "a"}), "tab_gone", "the session ended");
+  CheckEq(code({0, "a"}, {2, "a"}), "tab_gone", "a session of the name was started since");
+  CheckEq(code({0, "a"}, {0, "a"}), "", "still no session");
+  CheckEq(code({1, ""}, {1, "c"}), "tab_gone", "the session got a tab since");
+  CheckEq(code({1, "a", "https://a.example"}, {1, "a", "https://b.example"}), "tab_gone", "the tab shows another site");
+  CheckEq(code({1, "a", ""}, {1, "a", "https://b.example"}), "tab_gone", "or a site where it showed none");
+
+  FakePages host;
+  PageSessions sessions;
+  Page(host, sessions, "tab.new", Object({{"url", "https://example.com"}}));
+  const PagePlan asked = Planned(host, sessions, "reload", Json::MakeObject());
+  Page(host, sessions, "tab.new", Object({{"url", "https://example.com/other"}}));
+  Page(host, sessions, "tab.select", Object({{"tab", "t2"}}));
+  const PagePlan now = Planned(host, sessions, "reload", Json::MakeObject());
+  CheckEq(now.capability, asked.capability, "the same site, so the same grant");
+  CheckEq(code(asked.target, now.target), "tab_gone", "and yet another tab");
+
+  // A tab to hand over is named in words: its grant's number stays in the field a program reads.
+  const Error adopt = GrantError(*FindVerb("tab.adopt"), "tabs.adopt:2", GrantRefusal::kDenied);
+  CheckEq(adopt.message, "\"tab adopt\" needs your permission to use that tab: you chose Not now.", "no tab number in what is said");
+  CheckEq(adopt.grant, "tabs.adopt:2", "which the program still gets");
+  Check(GrantError(*FindVerb("tab.adopt"), "tabs.adopt:2", GrantRefusal::kResting).message.find("Settings") == std::string::npos,
+        "Settings cannot allow a tab, and is not offered");
+  const Error stopped = GrantError(*FindVerb("reload"), "page.act:https://github.com", GrantRefusal::kStopped);
+  Check(stopped.code == "site_not_allowed" && stopped.prompt == "denied" && Has(stopped.message, "Stop"), "refused by Stop");
+  const Error changed = GrantError(*FindVerb("reload"), "page.act:https://github.com", GrantRefusal::kChanged);
+  Check(changed.code == "site_not_allowed" && changed.prompt == "blocked" && Has(changed.message, "changed"), "refused since what was asked changed");
+}
+
+// The one navigation a page verb follows.
+void LoadWatching() {
+  g_section = "load watching";
+  using O = NavigationOutcome;
+  const auto is = [](std::optional<O> got, O want) { return got && *got == want; };
+  {
+    LoadWatch watch;
+    Check(!watch.Expect(2, true), "asked");
+    Check(!watch.Stopped(), "the end of another load is not its end");
+    Check(!watch.Finished(1, true, false, false, true) && !watch.Finished(1, false, false, false, false), "nor is another navigation's");
+    Check(!watch.Stopped(), "still");
+    Check(!watch.Finished(2, true, false, false, true), "committed, still loading");
+    Check(is(watch.Stopped(), O::kLoaded), "loaded");
+  }
+  {
+    LoadWatch watch;
+    watch.Expect(2, true);
+    watch.Finished(2, true, false, false, true);
+    Check(!watch.Started(3, false, false) && is(watch.Stopped(), O::kLoaded), "a navigation that only begins, once ours is there, ends nothing");
+  }
+  {
+    LoadWatch watch;
+    watch.Expect(2, true);
+    watch.Finished(2, true, false, false, true);
+    Check(!watch.Started(3, true, false) && is(watch.Stopped(), O::kLoaded), "nor does one of the page's");
+  }
+  {
+    LoadWatch watch;
+    Check(!watch.Started(2, false, false), "started before its id was known");
+    watch.Expect(2, false);
+    Check(!watch.Started(3, false, false), "so another beside it does not end it");
+  }
+  {
+    LoadWatch watch;
+    watch.Expect(2, false);
+    Check(is(watch.Started(3, false, false), O::kReplaced), "another before ours started");
+    LoadWatch running;
+    running.Expect(2, true);
+    Check(!running.Started(3, false, false), "another beside ours, which may still arrive");
+    Check(is(running.Finished(2, false, false, true, false), O::kReplaced), "and was given up");
+  }
+  {
+    LoadWatch watch;
+    watch.Expect(2, true);
+    Check(is(watch.Finished(2, false, false, false, false), O::kFailed), "refused by the network");
+    LoadWatch at_once;
+    at_once.Expect(4, true);
+    Check(is(at_once.Finished(4, true, true, false, true), O::kLoaded), "the same document");
+    LoadWatch early;
+    Check(!early.Finished(5, false, false, false, false), "ended before its id was known");
+    Check(is(early.Expect(5, false), O::kFailed), "and told then");
+  }
+  {
+    LoadWatch watch;
+    watch.ExpectReload();
+    Check(!watch.Started(7, false, false) && !watch.Finished(7, true, true, false, true), "another navigation is not the reload");
+    Check(!watch.Started(8, true, true) && !watch.Started(9, false, true), "the browser's reload is");
+    Check(!watch.Finished(8, false, false, false, false) && !watch.Finished(9, true, false, false, true), "followed by its id");
+    Check(is(watch.Stopped(), O::kLoaded), "loaded");
+  }
+  {
+    LoadWatch watch;
+    watch.Expect(0, false);
+    Check(!watch.Started(3, false, false) && is(watch.Stopped(), O::kLoaded), "with nothing to follow, the end of the load");
+  }
+  Reply opened;
+  opened.id = "1";
+  opened.ok = true;
+  opened.data = Object({{"tab", "t1"}});
+  ActionLog log;
+  const Reply replaced = FinishNavigation(opened, {O::kReplaced, ""}, PageReads(), &log);
+  Check(!replaced.ok && replaced.error.code == "navigation_failed" && Has(replaced.error.message, "took its place"), "what a replaced load says");
+  opened.data = Object({{"tab", "t1"}, {"sessionKey", "secret-1"}});
+  const Reply stopped = FinishNavigation(opened, {O::kStopped, ""}, PageReads(), &log);
+  Check(!stopped.ok && stopped.error.code == "tab_gone" && Has(stopped.error.message, "Stop") && stopped.error.session_key == "secret-1",
+        "what a load says when Stop was pressed, with the key of a session it started");
+}
+
+// A grant in use stays, and the log says which session.
+void SessionUse() {
+  g_section = "session grants in use";
+  const command::Actor person{command::ActorType::kUser, "prompt"};
+  const Ask act{"script:cli", "c1", "page.act:https://github.com", "Default", "session:1", "session:1"};
+  const Ask read{"script:cli", "c2", "page.read:https://github.com", "Default", "session:1", "session:1"};
+  GrantGate gate;
+  gate.Enter(1, act, 0);
+  gate.Answer(person, 1, PromptChoice::kOnce, 0, "then", SiteAccess::kAct);
+  Check(gate.Use(read, kSessionGrantIdleMs - 1), "a read, 14 minutes on");
+  Check(gate.Use(read, 2 * kSessionGrantIdleMs - 2), "starts the idle time again");
+  Check(gate.Holds(act), "for what carries it");
+  Check(!gate.Use(act, 3 * kSessionGrantIdleMs - 2) && !gate.Holds(act), "15 minutes unused ends it, at the next use");
+
+  gate.Enter(2, act, 0);
+  gate.Answer(person, 2, PromptChoice::kUntilQuit, 0, "then", SiteAccess::kAct);
+  gate.Enter(3, {"script:cli", "c3", "page.act:https://example.com", "Default", "", ""}, 0);
+  gate.Enter(4, {"script:cli", "c4", "tabs.adopt:7", "Default", "", ""}, 0);
+  Check(gate.StopAll() == std::vector<uint64_t>{3, 4} && !gate.Front(), "Stop all drops every ask");
+  Check(gate.Holds(act), "and no grant that lasts until quit");
+
+  LogContext context;
+  context.at = "2026-12-20T00:00:00.000Z";
+  context.tab = "t1";
+  context.session = "work";
+  context.verdict = "ok";
+  Request request;
+  request.verb = "reload";
+  request.session = "work";
+  request.session_key = "0123456789abcdef";
+  CheckHas(LogLine(context, request), "\"session\":\"work\"", "the log names the session");
+  context.session = request.session_key;
+  Check(!Has(LogLine(context, request), request.session_key), "never its secret");
+  context.session = "not a name";
+  Check(!Has(LogLine(context, request), "\"session\""), "nor what is no name");
+  context.session.clear();
+  Check(!Has(LogLine(context, request), "\"session\""), "and none without one");
+}
+
+// An action that names a session's tabs, run as the dispatcher runs it.
+Acted ActHeld(FakePages& host, PageSessions& sessions, const std::string& verb, const Json& args) {
+  Request request = ListOf(verb, args);
+  ListContext context = Context(false);
+  context.profile_dir = "Default";
+  Acted acted;
+  bool opened = false;
+  std::vector<SessionWord> taken;
+  if (std::optional<Error> error = UseSessionTabs(request, "Default", sessions, &opened, &taken)) {
+    acted.reply.error = std::move(*error);
+  } else {
+    acted.reply = RunAction(request, context, "", host.facts, host, &acted.log, HeldWords(taken));
+    NoteCloses(sessions, acted.log);
+  }
+  acted.line = LineOf(acted.reply);
+  return acted;
+}
+
+// A session's "t1" in an action is that live tab, and no other copy.
+void HeldWordsInActions() {
+  g_section = "a session's tab in an action";
+  const std::string front = FakePages::Live(kPin), behind = "7/" + std::string(kPin);
+  {
+    FakePages host;
+    PageSessions sessions;
+    Page(host, sessions, "tab.adopt", Object({{"tab", kPin}}));
+    host.Calls();
+    ActHeld(host, sessions, "tabs.mute", Object({{"ids", List({"t1"})}}));
+    CheckEq(host.Calls(), "mute 3 bbbb", "one copy is muted");
+    CheckEq(Joined(host.lives), front, "the live tab held");
+    ActHeld(host, sessions, "tabs.mute", Object({{"ids", List({kPin})}}));
+    CheckEq(host.Calls(), "mute 3 bbbb; mute 7 bbbb", "a pin's own id is every copy, as before");
+    ActHeld(host, sessions, "tabs.mute", Object({{"ids", List({"t1", kPin})}}));
+    CheckEq(host.Calls(), "mute 3 bbbb; mute 7 bbbb", "with t1 before it, every copy");
+    ActHeld(host, sessions, "tabs.mute", Object({{"ids", List({kPin, "t1"})}}));
+    CheckEq(host.Calls(), "mute 3 bbbb; mute 7 bbbb", "with t1 after it too");
+    sessions.Add(*sessions.Find("Default", "default"), behind, kPin, "", false);
+    ActHeld(host, sessions, "tabs.mute", Object({{"ids", List({"t2", "t1"})}}));
+    CheckEq(host.Calls(), "mute 3 bbbb; mute 7 bbbb", "two copies the session holds are both, the front one first");
+    Check(Has(ActHeld(host, sessions, "pins.move", Object({{"id", "t1"}, {"space", "Home"}})).reply.error.message, "pin's id") && host.calls.empty(),
+          "pins move says it takes a pin's id");
+    // Nor does tabs move take it: the pin is open in both windows, and moving one copy would move both.
+    const Acted moved = ActHeld(host, sessions, "tabs.move", Object({{"ids", List({"t1"})}, {"space", "Home"}}));
+    Check(moved.reply.error.code == "bad_args" && Has(moved.reply.error.message, kPin) && host.calls.empty(), "tabs move says to use the pin's id: " + moved.line);
+    CheckEq(ActHeld(host, sessions, "tabs.move", Object({{"ids", List({kPin, "t1"})}, {"space", "Home"}})).reply.error.code, "bad_args",
+            "named beside the id too");
+    Check(host.calls.empty() && ActHeld(host, sessions, "tabs.move", Object({{"ids", List({kPin})}, {"space", "Home"}})).reply.ok,
+          "the pin's own id moves it");
+    CheckHas(host.Calls(), "move 3 bbbb", "as the person's move does");
+    sessions.Remove(behind);
+    host.calls.clear();
+    host.lives.clear();
+    // A script does not close a pin its session holds, by the session's word for it: nothing is done, and the other copy is not touched either.
+    const Acted refused_pin = ActHeld(host, sessions, "tabs.close", Object({{"ids", List({"t1"})}}));
+    CheckEq(refused_pin.reply.error.code, "tab_pinned", "tabs close t1 of a pin is refused");
+    CheckEq(host.Calls(), "", "and nothing is closed");
+    ActHeld(host, sessions, "tabs.close", Object({{"ids", List({kPin})}}));
+    CheckEq(host.Calls(), "close 3 bbbb; close 7 bbbb", "the pin's own id still closes every copy, as before");
+  }
+  {
+    // The tab closes and is restored while the person is asked: the same archive id, another tab.
+    FakePages host;
+    PageSessions sessions;
+    Page(host, sessions, "tab.adopt", Object({{"tab", kPin}}));
+    host.Calls();
+    host.Find(front)->live = "99";
+    CheckEq(ActHeld(host, sessions, "tabs.close", Object({{"ids", List({"t1"})}})).reply.error.code, "tab_gone", "the restored tab is not t1");
+    CheckEq(host.Calls(), "", "and nothing is done to it");
+  }
+  {
+    FakePages host;
+    PageSessions sessions;
+    Page(host, sessions, "tab.new", Object({{"url", "https://example.com"}}));
+    host.Calls();
+    host.lives.clear();
+    ActHeld(host, sessions, "pin", Object({{"tab", "t1"}}));
+    Check(Has(host.Calls(), "move 3 new-") && Joined(host.lives) == "3/new-1", "pin pins that live tab: " + Joined(host.lives));
+  }
+}
+
+// What consent was given about includes the site the tab showed.
+void AskedSites() {
+  g_section = "asked sites";
+  FakePages host;
+  PageSessions sessions;
+  Page(host, sessions, "tab.adopt", Object({{"tab", kToday}}));
+  for (const char* verb : {"tab.close", "open"}) {
+    const Json args = std::string(verb) == "open" ? Object({{"url", "https://example.com"}}) : Json::MakeObject();
+    host.urls[kToday] = "https://github.com/pulls";
+    const PagePlan asked = Planned(host, sessions, verb, args);
+    host.urls[kToday] = "https://other.example/";
+    const PagePlan now = Planned(host, sessions, verb, args);
+    const std::optional<Error> error = CheckSameTarget(asked.target, now.target);
+    Check(error && Has(error->message, "another site"), std::string(verb) + ": the tab went to another site while the person was asked");
+  }
+  {
+    // A reload asked about on a web page, and the tab has left the web: that what was asked about is gone comes before what else is wrong with the call.
+    host.urls[kToday] = "https://github.com/pulls";
+    const PagePlan asked = Planned(host, sessions, "reload", Json::MakeObject());
+    host.urls[kToday] = "about:blank";
+    const PagePlan now = Planned(host, sessions, "reload", Json::MakeObject());
+    const std::optional<Error> error = CheckAsked(asked.target, now);
+    Check(now.error && now.error->code == "unsupported" && error && error->code == "tab_gone", "a tab that left the web while the person was asked");
+    Check(!CheckAsked(asked.target, asked), "the same tab on the same site goes on");
+    PagePlan locked = asked;
+    locked.error = MakeError(ErrorCode::kTabLocked, "locked");
+    Check(CheckAsked(asked.target, locked) && CheckAsked(asked.target, locked)->code == "tab_locked", "with what else is wrong said");
+    PagePlan none;
+    none.error = MakeError(ErrorCode::kTabGone, "being moved");
+    Check(CheckAsked(asked.target, none) && CheckAsked(asked.target, none)->message == "being moved", "a plan that found no tab says why itself");
+    host.urls[kToday] = "https://other.example/";
+  }
+  {
+    // A call that waited only for what is stored to be read acts on the session and the tab it was sent for.
+    const PagePlan asked = Planned(host, sessions, "open", Object({{"url", "https://example.com"}}));
+    Check(!CheckWaited(asked.target, asked), "nothing changed");
+    PagePlan now = asked;
+    now.target.live = "3/elsewhere";
+    CheckEq(CheckWaited(asked.target, now) ? CheckWaited(asked.target, now)->message : "", "The session's tab changed while the call waited. Nothing was done.",
+            "another tab of the session");
+    now.target.session = 0;
+    CheckEq(CheckWaited(asked.target, now) ? CheckWaited(asked.target, now)->message : "", "The session this was asked for has ended. Nothing was done.",
+            "no session any more");
+    Check(!CheckWaited(PageTarget(), asked), "a call sent with no session takes the one there is");
+    PagePlan none = asked;
+    none.target.live.clear();
+    none.error = MakeError(ErrorCode::kTabGone, "being moved");
+    Check(CheckWaited(asked.target, none) && CheckWaited(asked.target, none)->message == "being moved", "a plan that found no tab says why itself");
+  }
+  {
+    // `tab adopt` of an id is waiting for the person and the tab is closed: it is gone, not unknown.
+    FakePages closed;
+    PageSessions none;
+    const PagePlan asked = Planned(closed, none, "tab.adopt", Object({{"tab", kPin}}));
+    closed.Take(asked.target.live);
+    closed.Take("7/" + std::string(kPin));
+    const PagePlan now = Planned(closed, none, "tab.adopt", Object({{"tab", kPin}}));
+    CheckEq(now.error ? now.error->code : "", "not_found", "nothing by that id");
+    CheckEq(CheckAsked(asked.target, now) ? CheckAsked(asked.target, now)->code : "", "tab_gone", "the one asked about is gone");
+    CheckEq(CheckAsked(PageTarget(), now) ? CheckAsked(PageTarget(), now)->code : "", "not_found", "with no tab asked about, it is just not there");
+  }
+  const PagePlan bare = Planned(host, sessions, "tab.close", Json::MakeObject());
+  Check(bare.holder.empty() && bare.about == sessions.Find("Default", "default")->holder(), "which session it is about, its secret shown or not");
+  {
+    // `tab adopt active` is waiting, and the tab in front is now one another session holds: what was asked about is another tab.
+    FakePages front;
+    PageSessions held;
+    Page(front, held, "tab.adopt", Object({{"tab", kPin}}), "", false, "two");
+    const auto show = [&front](const std::string& id) {
+      for (TabFacts& tab : front.facts.windows.front().tabs) tab.active = tab.id == id;
+    };
+    show(kToday);
+    const PagePlan asked = Planned(front, held, "tab.adopt", Object({{"tab", "active"}}));
+    show(kPin);
+    const PagePlan now = Planned(front, held, "tab.adopt", Object({{"tab", "active"}}));
+    const std::optional<Error> error = CheckAsked(asked.target, now);
+    Check(now.error && now.error->code == "tab_locked" && error && error->code == "tab_gone", "a stale approval says the tab asked about is not the one");
+    // The very tab asked about, taken meanwhile by the other session, is said to be that session's.
+    show(kToday);
+    Page(front, held, "tab.adopt", Object({{"tab", kToday}}), "", false, "two");
+    const PagePlan taken = Planned(front, held, "tab.adopt", Object({{"tab", "active"}}));
+    Check(CheckAsked(asked.target, taken) && CheckAsked(asked.target, taken)->code == "tab_locked", "the tab asked about was taken");
+  }
+}
+
+// Closes: once for a split view, told and released by what came of them, and never a tab group's last tab.
+void ClosingTabs() {
+  g_section = "closes";
+  const auto two = [](FakePages& host, PageSessions& sessions) {
+    Page(host, sessions, "tab.new", Json::MakeObject());
+    Page(host, sessions, "tab.new", Json::MakeObject());
+    host.Calls();
+  };
+  const auto split = [](FakePages& host, const std::set<std::string>& ids) {
+    for (TabFacts& tab : host.facts.windows.front().tabs) {
+      if (!ids.contains(tab.id)) continue;
+      tab.pinned = true;
+      tab.split = "split-pinned";
+    }
+  };
+  const Json with_tabs = Object({{"tabs", true}});
+  Request closing = ListOf("close", with_tabs);
+  {
+    // Pages that would ask before they are left: `close --tabs` closes none, names both, and the session ends with them let go.
+    FakePages host;
+    PageSessions sessions;
+    two(host, sessions);
+    host.closes["3 new-1"] = host.closes["3 new-2"] = CloseOutcome::kWouldAsk;
+    const Paged closed = Page(host, sessions, "close", with_tabs);
+    CheckHas(closed.data(), "{\"tab\":\"t1\",\"reason\":\"would_ask\"}", "the first is named");
+    CheckHas(closed.data(), "{\"tab\":\"t2\",\"reason\":\"would_ask\"}", "and the second");
+    Check(sessions.Controlled().empty() && sessions.size() == 0 && closed.result.ended.size() == 1, "the session lets both go and ends");
+    // `tabs close` of a held tab that would ask: the tab is not closed, and the session still holds it.
+    FakePages again;
+    PageSessions held;
+    Page(again, held, "tab.new", Object({{"url", "https://github.com/pulls"}}));
+    again.closes["3 new-1"] = CloseOutcome::kWouldAsk;
+    const Acted by_id = ActHeld(again, held, "tabs.close", Object({{"ids", List({"t1"})}}));
+    Check(by_id.reply.ok && Has(by_id.line, "\"reason\":\"would_ask\"") && !Has(by_id.line, "\"result\"") && held.Controlled().size() == 1,
+          "tabs close names it with the reason, and the session holds it still: " + by_id.line);
+  }
+  // A tab of a session on a web page, which may be handed to another.
+  const auto web_tabs = [](FakePages& host, PageSessions& sessions, int count) {
+    for (int i = 0; i < count; ++i) Page(host, sessions, "tab.new", Object({{"url", "https://github.com/pulls"}}));
+  };
+  {
+    FakePages host;
+    PageSessions sessions;
+    Page(host, sessions, "tab.adopt", Object({{"tab", kPin}}));
+    host.closes["3 " + std::string(kPin)] = CloseOutcome::kPinned;
+    CheckEq(ActHeld(host, sessions, "tabs.close", Object({{"ids", List({"t1"})}})).reply.error.code, "tab_pinned", "a held pin is not closed by the session's word for it");
+    Check(sessions.Controlled().size() == 1, "and the session still holds it");
+    ActHeld(host, sessions, "tabs.close", Object({{"ids", List({kPin})}}));
+    Check(sessions.Controlled().size() == 1, "tabs close of the pin by its id leaves it open, and the session still holds it");
+  }
+  const std::string in_split = "This tab is in a split view. Take it out of the split view, or close the split view yourself.";
+  {
+    // A script never closes a tab of a split view, pinned or not, one it opened or one it was handed.
+    for (const bool pinned : {true, false}) {
+      FakePages host;
+      PageSessions sessions;
+      web_tabs(host, sessions, 2);
+      for (TabFacts& tab : host.facts.windows.front().tabs) {
+        if (tab.id != "new-1") continue;
+        tab.pinned = pinned;
+        tab.split = "split-a";
+      }
+      host.Calls();
+      const PagePlan plan = Planned(host, sessions, "tab.close", Object({{"tab", "t1"}}));
+      CheckEq(plan.error ? plan.error->code + " " + plan.error->message : std::string("none"), "tab_in_split " + in_split, "tab close of a pane, planned");
+      Paged closed = Page(host, sessions, "tab.close", Object({{"tab", "t1"}}));
+      CheckEq(closed.code(), "tab_in_split", "and refused when it runs");
+      CheckEq(host.Calls(), "", "nothing is closed");
+      Check(sessions.Controlled().size() == 2, "and the session is as it was");
+      CheckEq(Planned(host, sessions, "tab.close", Object({{"tab", "t2"}})).error ? "refused" : "planned", "planned", "the tab beside it, outside the split view, closes");
+    }
+  }
+  {
+    // A tab handed over is the same.
+    FakePages host;
+    PageSessions sessions;
+    split(host, {kPin, kFavorite});
+    Page(host, sessions, "tab.adopt", Object({{"tab", kPin}}));
+    host.Calls();
+    const PagePlan plan = Planned(host, sessions, "tab.close", Object({{"tab", "t1"}}));
+    Check(plan.error && plan.error->code == "tab_in_split", "a handed-over pane: tab close is refused before anyone is asked");
+    CheckEq(host.Calls(), "", "and nothing is closed");
+  }
+  {
+    // `tabs close` and `tabs archive` of a pane, by its id or by a session's t1: nothing is done, also to the tabs named with it.
+    FakePages host;
+    PageSessions sessions;
+    split(host, {kPin, kFavorite});
+    Page(host, sessions, "tab.adopt", Object({{"tab", kPin}}));
+    host.Calls();
+    for (const char* verb : {"tabs.close", "tabs.archive"}) {
+      const Acted named = ActHeld(host, sessions, verb, Object({{"ids", List({"t1"})}}));
+      CheckEq(named.reply.error.code + " " + named.reply.error.message, "tab_in_split " + in_split, std::string(verb) + " of a session's pane");
+      const Acted by_id = ActHeld(host, sessions, verb, Object({{"ids", List({kToday, kFavorite})}}));
+      CheckEq(by_id.reply.error.code, "tab_in_split", std::string(verb) + " of a pane by its id, with a tab beside it that is no pane's");
+      CheckEq(host.Calls(), "", "nothing is closed, the tab outside the split view neither");
+    }
+    const Acted muted = ActHeld(host, sessions, "tabs.mute", Object({{"ids", List({"t1"})}}));
+    Check(muted.reply.ok, "tabs mute still takes a pane");
+    // Not a pane: the other refusal stays.
+    const Acted pin = ActHeld(host, sessions, "tabs.archive", Object({{"ids", List({kToday, "t1"})}}));
+    CheckEq(pin.reply.error.code, "tab_in_split", "a pane is refused before it is asked whether the tab is archivable");
+  }
+  {
+    // A tab that joined a split view after the call looked at it: `tab close` says so, closes nothing and the session keeps the tab.
+    FakePages host;
+    PageSessions sessions;
+    web_tabs(host, sessions, 2);
+    host.closes["3 new-1"] = CloseOutcome::kInSplit;
+    host.Calls();
+    const Paged late = Page(host, sessions, "tab.close", Object({{"tab", "t1"}}));
+    CheckEq(late.code(), "tab_in_split", "tab close of a tab that joined a split view meanwhile");
+    Check(sessions.Controlled().size() == 2 && late.result.ended.empty(), "the session still holds it, and none is closing");
+    CheckEq(sessions.HolderOf(FakePages::Live("new-1")) ? "held" : "free", "held", "the tab is the session's still");
+  }
+  {
+    // `tabs close A B`, and B joins a split view as it runs: A is closed, B stays held and is named under tabsLeft.
+    FakePages host;
+    PageSessions sessions;
+    web_tabs(host, sessions, 2);
+    host.closes["3 new-2"] = CloseOutcome::kInSplit;
+    host.Calls();
+    const Acted both = ActHeld(host, sessions, "tabs.close", Object({{"ids", List({"t1", "t2"})}}));
+    Check(both.reply.ok, "tabs close is done: " + both.line);
+    CheckEq(Keys(both.reply, "tabs", "result"), "closed", "A is closed, and only A is among the tabs");
+    CheckHas(both.line, "\"tabsLeft\":[{\"id\":\"", "B is named under tabsLeft");
+    CheckHas(both.line, "\"reason\":\"split_view\"", "with the reason");
+    CheckEq(sessions.HolderOf(FakePages::Live("new-1")) ? "held" : "free", "free", "A is let go of");
+    CheckEq(sessions.HolderOf(FakePages::Live("new-2")) ? "held" : "free", "held", "B is still the session's");
+  }
+  {
+    // `close --tabs`, and one tab joins a split view as it runs: it is left like the ones that were in one, and released.
+    FakePages host;
+    PageSessions sessions;
+    web_tabs(host, sessions, 2);
+    host.closes["3 new-2"] = CloseOutcome::kInSplit;
+    host.Calls();
+    const Paged all = Page(host, sessions, "close", with_tabs);
+    CheckEq(all.code(), "", "close --tabs is done");
+    CheckHas(all.data(), "\"tabsClosed\":1", "one tab is closed");
+    CheckHas(all.data(), "\"tabsLeft\":[{\"tab\":\"t2\",\"reason\":\"split_view\"}]", "the other is left, and why");
+    Check(sessions.size() == 0 && all.result.ended.size() == 1, "the session ends");
+    CheckEq(sessions.HolderOf(FakePages::Live("new-2")) ? "held" : "free", "free", "and the tab is let go");
+  }
+  {
+    // A tab the session was handed that is a pane is named too, as one it opened is.
+    FakePages host;
+    PageSessions sessions;
+    split(host, {kPin, kFavorite});
+    Page(host, sessions, "tab.adopt", Object({{"tab", kPin}}));
+    host.Calls();
+    const Paged all = Page(host, sessions, "close", with_tabs);
+    CheckEq(all.code(), "", "close --tabs is done");
+    CheckEq(host.Calls(), "", "nothing is closed");
+    CheckHas(all.data(), "\"tabsLeft\":[{\"tab\":\"t1\",\"reason\":\"split_view\"}]", "a handed-over pane is named under tabsLeft");
+    CheckEq(sessions.HolderOf(FakePages::Live(kPin)) ? "held" : "free", "free", "and let go");
+    // The session held nothing else: it ends with its last tab, and the reply says so.
+    Check(Has(all.data(), "\"closed\":true") && sessions.size() == 0 && all.result.ended.size() == 1, "the session ends with the last tab it held");
+  }
+  {
+    // A script does not close a pin its session holds: `tab close` says so, and `close --tabs` leaves it, as it does a pane.
+    FakePages host;
+    PageSessions sessions;
+    web_tabs(host, sessions, 3);
+    for (TabFacts& tab : host.facts.windows.front().tabs) {
+      if (tab.id == "new-1") tab.pinned = true;
+    }
+    host.Calls();
+    const PagePlan plan = Planned(host, sessions, "tab.close", Object({{"tab", "t1"}}));
+    CheckEq(plan.error ? plan.error->code : std::string("none"), "tab_pinned", "tab close of a pin is refused before anyone is asked");
+    CheckEq(Page(host, sessions, "tab.close", Object({{"tab", "t1"}})).code(), "tab_pinned", "and when it runs");
+    CheckEq(host.Calls(), "", "nothing is closed");
+    Check(sessions.Controlled().size() == 3, "and the session is as it was");
+    CheckEq(Planned(host, sessions, "tab.close", Object({{"tab", "t2"}})).error ? "refused" : "planned", "planned", "the tab beside it closes");
+    const Paged all = Page(host, sessions, "close", with_tabs);
+    CheckEq(all.code(), "", "close --tabs is done");
+    CheckHas(all.data(), "\"tabsClosed\":2", "the two that are no pin are closed");
+    CheckHas(all.data(), "\"tabsLeft\":[{\"tab\":\"t1\",\"reason\":\"pinned\"}]", "the pin is named, with why");
+    Check(sessions.size() == 0 && all.result.ended.size() == 1, "and the session lets it go and ends");
+    CheckEq(sessions.HolderOf(FakePages::Live("new-1")) ? "held" : "free", "free", "the pin is the session's no more");
+  }
+  {
+    // Pinned after the call looked at it: `tab close` says so and the session keeps it; `close --tabs` leaves it with the reason.
+    FakePages host;
+    PageSessions sessions;
+    web_tabs(host, sessions, 2);
+    host.closes["3 new-1"] = CloseOutcome::kPinned;
+    const Paged late = Page(host, sessions, "tab.close", Object({{"tab", "t1"}}));
+    CheckEq(late.code(), "tab_pinned", "tab close of a tab pinned meanwhile");
+    Check(sessions.Controlled().size() == 2 && late.result.ended.empty(), "the session keeps it, and none is closing");
+    const Paged all = Page(host, sessions, "close", with_tabs);
+    CheckHas(all.data(), "\"tabsLeft\":[{\"tab\":\"t1\",\"reason\":\"pinned\"}]", "close --tabs names it, with the reason");
+    CheckHas(all.data(), "\"tabsClosed\":1", "and closes the other");
+    Check(sessions.size() == 0, "the session ends");
+  }
+  {
+    // `tabs close active`: the browser looks at the tab it finds, and a pin is left open and named, whatever the call named.
+    FakeActions host;
+    host.closes = {{std::string("3 ") + kToday, CloseOutcome::kPinned}};
+    const Acted acted = Act(host, "tabs.close", Ids({"active"}));
+    CheckHas(acted.line, std::string(R"("tabsLeft":[{"id":")") + kToday + R"(","reason":"pinned"}])", "the active tab, a pin, is left open and named: " + acted.line);
+  }
+  {
+    // `tabs close` of two tabs where one was pinned meanwhile: closed, and named under tabsLeft with the reason.
+    FakeActions host;
+    host.closes = {{std::string("3 ") + kToday, CloseOutcome::kPinned}};
+    const Acted acted = Act(host, "tabs.close", Ids({kSecond, kToday}));
+    CheckEq(Keys(acted.reply, "tabs", "result"), "closed", "the other tab is closed: " + acted.line);
+    CheckHas(acted.line, std::string(R"("tabsLeft":[{"id":")") + kToday + R"(","reason":"pinned"}])", "and the pin is named: " + acted.line);
+  }
+  {
+    // `close --tabs` closes what is outside a split view and leaves the rest open, released like a pin that stays loaded.
+    FakePages host;
+    PageSessions sessions;
+    Page(host, sessions, "tab.adopt", Object({{"tab", kPin}}));
+    web_tabs(host, sessions, 3);
+    for (TabFacts& tab : host.facts.windows.front().tabs) {
+      if (tab.id != "new-1" && tab.id != "new-2") continue;
+      tab.pinned = tab.id == "new-1";
+      tab.split = "split-a";
+    }
+    host.Calls();
+    Paged all = Page(host, sessions, "close", with_tabs);
+    CheckEq(all.code(), "", "close --tabs is done");
+    CheckEq(host.Calls(), "close 3 new-", "it closes the one tab outside the split view");
+    CheckHas(all.data(), "\"tabsClosed\":1", "and counts it");
+    CheckHas(all.data(), "\"tabsLeft\":[{\"tab\":\"t1\",\"reason\":\"pinned\"},{\"tab\":\"t2\",\"reason\":\"split_view\"},{\"tab\":\"t3\",\"reason\":\"split_view\"}]", "and says which it left, and why");
+    Check(Has(all.data(), "\"closed\":true") && sessions.size() == 0 && all.result.ended.size() == 1, "the session ends, and holds none of them");
+    CheckEq(sessions.HolderOf(FakePages::Live("new-1")) ? "held" : "free", "free", "a tab it left is the session's no more");
+    CheckEq(sessions.HolderOf(FakePages::Live(kPin)) ? "held" : "free", "free", "nor is the one it was handed");
+  }
+  {
+    // Only tabs in a split view: nothing is closed, and the session still ends.
+    FakePages host;
+    PageSessions sessions;
+    web_tabs(host, sessions, 2);
+    for (TabFacts& tab : host.facts.windows.front().tabs) {
+      if (tab.id == "new-1" || tab.id == "new-2") tab.split = "split-a";
+    }
+    host.Calls();
+    Paged all = Page(host, sessions, "close", with_tabs);
+    CheckEq(all.code(), "", "done");
+    CheckEq(host.Calls(), "", "nothing is closed");
+    Check(Has(all.data(), "\"tabsClosed\":0") && Has(all.data(), "\"tabsLeft\"") && sessions.size() == 0, "the session ends and says what it left");
+    // The same call again finds no session.
+    CheckEq(Page(host, sessions, "close", with_tabs).code(), "", "and a second close is as for none");
+  }
+  {
+    // A tab group goes with its last tab.
+    FakePages host;
+    PageSessions sessions;
+    two(host, sessions);
+    for (TabFacts& tab : host.facts.windows.front().tabs) {
+      if (tab.id == "new-1" || tab.id == "new-2") {
+        tab.group = "g";
+        tab.group_tabs = 2;
+      }
+    }
+    CheckEq(Page(host, sessions, "close", with_tabs).code(), "not_archivable", "close --tabs does not delete a tab group");
+    CheckEq(host.Calls(), "", "and closes nothing");
+    CheckEq(Planned(host, sessions, "tab.close", Object({{"tab", "t1"}})).capability, "open", "one tab of the two may close");
+    for (TabFacts& tab : host.facts.windows.front().tabs) tab.group_tabs = 1;
+    const PagePlan last = Planned(host, sessions, "tab.close", Object({{"tab", "t1"}}));
+    Check(last.error && last.error->code == "not_archivable", "tab close does not take a group's last tab");
+  }
+}
+
+// A tab is its session's through a drag, when it is in no window.
+void DraggedTabs() {
+  g_section = "a tab being dragged";
+  FakePages host;
+  PageSessions sessions;
+  const Paged made = Page(host, sessions, "tab.new", Object({{"url", "https://example.com"}}));
+  Check(made.result.navigate && made.result.navigate->profile_dir == "Default", "a load names its Profile");
+  host.Drag("3/new-1");
+  Page(host, sessions, "tab.list", Json::MakeObject());
+  Check(sessions.Controlled().size() == 1, "it is still held, and marked");
+  const PagePlan select = Planned(host, sessions, "tab.select", Object({{"tab", "t1"}}));
+  Check(select.error && Has(select.error->message, "being moved"), "a call about it says why not");
+  CheckEq(Page(host, sessions, "close", Object({{"tabs", true}})).code(), "tab_locked", "close --tabs does not leave it behind");
+  host.Drop("3/new-1", "7");
+  const Paged shown = Page(host, sessions, "tab.select", Object({{"tab", "t1"}}));
+  Check(shown.code().empty() && shown.plan.window == "7", "and it is found where it was dropped");
+  const Paged reloaded = Page(host, sessions, "reload", Json::MakeObject());
+  Check(reloaded.result.navigate && reloaded.result.navigate->profile_dir == "Default", "as is a reload");
+}
+
+// The one navigation followed, and what else ends the wait for it.
+void LoadEnds() {
+  g_section = "load ends";
+  using O = NavigationOutcome;
+  const auto is = [](std::optional<O> got, O want) { return got && *got == want; };
+  const auto committed = [](LoadWatch& watch) {
+    watch.Expect(2, true);
+    watch.Finished(2, true, false, false, true);
+  };
+  // A click while the page asked for still loads: the next page decides nothing, whether it loads or not.
+  for (const bool ok : {true, false}) {
+    LoadWatch watch;
+    committed(watch);
+    Check(!watch.Started(3, true, false) && is(watch.Finished(3, ok, false, false, true), O::kStillLoading) && !watch.Shows(),
+          "another page took its place before it loaded: the call ends with the one asked for, not loaded");
+  }
+  {
+    // A step in history that is given up without committing may be one the browser starts again: the call is not about what follows, and says no more than a
+    // frame's step does. It is never an error.
+    LoadWatch watch;
+    watch.ExpectHistory();
+    Check(!watch.Expect(7, false), "the step begins");
+    Check(!watch.Finished(7, false, false, true, false) && !watch.Shows(), "it is given up: nothing is said of it, and not of a page");
+    Check(!watch.Finished(8, true, true, false, false), "a step in the same document that follows ends nothing");
+    Check(is(watch.Finished(9, true, false, false, true), O::kStillLoading) && !watch.Shows(), "the document that takes its place ends the call, not loaded");
+  }
+  {
+    LoadWatch watch;
+    watch.ExpectHistory();
+    watch.Expect(7, false);
+    watch.Finished(7, false, false, true, false);
+    Check(is(watch.Stopped(), O::kStillLoading), "or the tab stops loading: not loaded either");
+  }
+  {
+    // The same given up before it was followed.
+    LoadWatch watch;
+    watch.ExpectHistory();
+    watch.Finished(7, false, false, true, false);
+    Check(!watch.Expect(7, false) && !watch.Shows(), "ended before the call knew its id: the same");
+    Check(is(watch.Stopped(), O::kStillLoading), "and the call ends not loaded");
+  }
+  {
+    // A page's own step that fails for a network reason is still a failure, and a step that commits in the same document is still loaded.
+    LoadWatch failed;
+    failed.ExpectHistory();
+    failed.Expect(7, false);
+    Check(is(failed.Finished(7, false, false, false, false), O::kFailed), "a page the network refused, committed as an error page: failed");
+    LoadWatch same;
+    same.ExpectHistory();
+    same.Expect(7, false);
+    Check(is(same.Finished(7, true, true, false, false), O::kLoaded) && same.Shows(), "a step in the same document that commits: loaded");
+    // What the browser counts as given up: a step in history that did not commit, whatever the network said of it (net::OK too), never one that committed.
+    Check(failed.GivenUp(false, false) && failed.GivenUp(false, true) && !failed.GivenUp(true, false) && !failed.GivenUp(true, true),
+          "a step in history that did not commit is given up, whatever its error");
+    const LoadWatch plain;
+    Check(!plain.GivenUp(false, false) && plain.GivenUp(false, true) && !plain.GivenUp(true, false), "another kind is given up only when it was aborted");
+    // A step that is not in history is replaced as it was.
+    LoadWatch other;
+    other.Expect(7, false);
+    Check(is(other.Finished(7, false, false, true, false), O::kReplaced), "another kind of navigation given up is replaced, as before");
+  }
+  {
+    // A step in a frame's history has no navigation of the tab's to follow: the document it was asked in is the one it is about.
+    LoadWatch watch;
+    watch.ExpectFrame();
+    Check(!watch.Shows(), "what the tab shows is not told of");
+    Check(!watch.Finished(5, true, true, false, false), "a change within that document ends nothing");
+    Check(is(watch.Finished(6, true, false, false, true), O::kStillLoading) && !watch.Shows(), "another document taking its place ends the call, not loaded");
+  }
+  {
+    // Whether the frame moved, failed or was given up, the tab stopping says nothing of it.
+    LoadWatch watch;
+    watch.ExpectFrame();
+    Check(!watch.DocumentLoaded(), "the document's own load is not the step's");
+    Check(is(watch.Stopped(), O::kStillLoading) && !watch.Shows(), "the step ends, not loaded, and of no page");
+  }
+  {
+    // A load the browser gave no id for is not ended by its own page arriving.
+    LoadWatch watch;
+    watch.Expect(0, true);
+    Check(!watch.Finished(6, true, false, false, true), "its page arrives");
+    Check(is(watch.Stopped(), O::kLoaded), "and loads");
+  }
+  {
+    LoadWatch watch;
+    committed(watch);
+    watch.Started(3, true, false);
+    Check(!watch.Finished(3, false, false, true, false) && watch.Shows() && is(watch.Stopped(), O::kLoaded), "one given up leaves the page that was there");
+  }
+  {
+    // A step within the document, then its load event, with another navigation still on its way.
+    LoadWatch watch;
+    Check(!watch.DocumentLoaded(), "the document before ours is not ours");
+    committed(watch);
+    Check(!watch.Finished(3, true, true, false, false), "a step within the page is not its load");
+    watch.Started(4, true, false);
+    Check(is(watch.DocumentLoaded(), O::kLoaded), "its load event is");
+  }
+  {
+    LoadWatch watch;
+    committed(watch);
+    Check(!watch.AsksFirst(), "a later reload that asks is not this call's");
+  }
+  {
+    LoadWatch watch;
+    watch.Expect(2, true);
+    Check(!watch.Finished(3, true, false, false, true) && !watch.Shows(), "a document that commits before ours is there ends nothing");
+  }
+  {
+    // What may be told of the tab: nothing until the page asked for is there.
+    LoadWatch watch;
+    watch.Expect(2, false);
+    Check(!watch.Shows(), "the tab still shows the page it is leaving");
+    watch.Started(2, false, false);
+    Check(!watch.Shows(), "also while the new one is on its way, however long that takes");
+    watch.Finished(2, true, false, false, true);
+    Check(watch.Shows(), "once it is there, it is what the tab shows");
+    LoadWatch at_once;
+    at_once.Expect(2, true);
+    at_once.Finished(2, true, true, false, false);
+    Check(at_once.Shows(), "a step within the page is there at once");
+    LoadWatch failed;
+    failed.Expect(2, true);
+    failed.Finished(2, false, false, false, true);
+    Check(!failed.Shows(), "an error page is not the page asked for");
+    LoadWatch frame;
+    frame.Expect(0, false);
+    Check(frame.Shows(), "a step in a frame's history leaves the page asked about");
+    LoadWatch made;
+    made.Loaded();
+    Check(made.Shows(), "a new tab that had loaded already shows its page");
+  }
+  {
+    LoadWatch watch;
+    watch.Expect(2, true);
+    watch.Started(3, true, false);
+    Check(!watch.Finished(3, false, false, false, false), "one begun before ours committed is not part of it");
+  }
+  {
+    LoadWatch watch;
+    watch.ExpectReload();
+    Check(is(watch.AsksFirst(), O::kAsked), "a form that would be sent again ends the wait");
+    LoadWatch stayed;
+    stayed.ExpectReload();
+    Check(is(stayed.Stayed(), O::kReplaced), "as does staying on a page that asks");
+    LoadWatch started;
+    started.Expect(2, true);
+    Check(!started.Stayed(), "which is nothing to a load that has started");
+  }
+  Reply opened;
+  opened.id = "1";
+  opened.ok = true;
+  opened.data = Object({{"tab", "t1"}});
+  ActionLog log;
+  CheckHas(FinishNavigation(opened, {O::kAsked, ""}, PageReads(), &log).error.message, "form", "what that says");
+  CheckEq(FinishNavigation(opened, {O::kReleased, ""}, PageReads(), &log).error.code, "tab_gone", "the session let the tab go");
+}
+
+}  // namespace
+
 int main(int argc, char** argv) {
   if (argc != 3) {
     std::fprintf(stderr, "usage: control_test <command_ids.lock> <verbs.lock>\n");
@@ -3829,6 +5476,19 @@ int main(int argc, char** argv) {
   GrantsFiles();
   PromptWindows();
   PrivateReads();
+  PageRuleTables();
+  SessionState();
+  SessionGrants();
+  PageVerbs();
+  LiveTabs();
+  AskedTargets();
+  LoadWatching();
+  SessionUse();
+  HeldWordsInActions();
+  AskedSites();
+  ClosingTabs();
+  DraggedTabs();
+  LoadEnds();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

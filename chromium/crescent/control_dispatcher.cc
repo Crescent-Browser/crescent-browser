@@ -11,9 +11,11 @@
 #include "base/strings/stringprintf.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/bind_post_task.h"
+#include "base/task/sequenced_task_runner.h"
 #include "base/time/default_tick_clock.h"
 #include "crescent/change_origin.h"
 #include "crescent/config_service.h"
+#include "native/core/control/command_classes.h"
 #include "url/gurl.h"
 #include "url/url_constants.h"
 
@@ -25,12 +27,25 @@ namespace {
 constexpr base::TimeDelta kBusyRetry = base::Milliseconds(200);
 // How long a list or `log`, which anybody may read, waits to learn whether the caller also holds tabs.read.
 constexpr base::TimeDelta kReadGrantsWait = base::Seconds(5);
+// How often the page sessions that ran out are looked for, while there is one.
+constexpr base::TimeDelta kSessionSweep = base::Minutes(1);
+constexpr std::string_view kBlankPage = "about:blank";
 
 // Whether the reply to this verb holds more for a caller with tabs.read.
 bool ShowsMoreWithGrant(const std::string& verb) {
   // For pins.add and folders.new that is also a feed's name for a folder, which tells them what --folder and --parent find.
   return verb == "tabs.list" || verb == "pins.list" || verb == "folders.list" || verb == "log" || verb == "tabs.open" || verb == "pins.add" ||
-         verb == "folders.new";
+         verb == "folders.new" || (control::IsPageVerb(verb) && verb != "close" && verb != "tab.close");
+}
+
+// The words of a verb whose address Chromium must read, for the refusal; empty for one that takes none to load.
+std::string_view LoadsAddress(const control::Request& request) {
+  if (request.verb == "tabs.open") return "tabs open";
+  if (request.verb == "pins.add") return "pins add";
+  if (request.verb != "open" && request.verb != "tab.new") return std::string_view();
+  const control::Json* url = request.args.is_object() ? request.args.Get("url") : nullptr;
+  if (!url || url->as_string() == kBlankPage) return std::string_view();
+  return request.verb == "open" ? "open" : "tab new";
 }
 
 bool GrantedToAll(const std::string& capability) {
@@ -52,11 +67,16 @@ std::string LogTime() {
 
 ControlDispatcher::Pending::Pending() = default;
 ControlDispatcher::Pending::Pending(Pending&&) = default;
+ControlDispatcher::Pending& ControlDispatcher::Pending::operator=(Pending&&) = default;
 ControlDispatcher::Pending::~Pending() = default;
 
 ControlDispatcher::Words::Words() = default;
 ControlDispatcher::Words::Words(Words&&) = default;
 ControlDispatcher::Words::~Words() = default;
+
+ControlDispatcher::Navigating::Navigating() = default;
+ControlDispatcher::Navigating::Navigating(Navigating&&) = default;
+ControlDispatcher::Navigating::~Navigating() = default;
 
 ControlDispatcher::ControlDispatcher(ControlHost* host,
                                      ControlGrants* grants,
@@ -105,13 +125,17 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
     answer.error = std::move(*refused);
     return Finish(std::move(pending), std::move(answer));
   }
+  if (std::optional<control::Error> refused = UseSessions(pending)) {
+    answer.error = std::move(*refused);
+    return Finish(std::move(pending), std::move(answer));
+  }
   // Chromium's own reading of the address, before a window is looked for: a port it cannot hold, or more text once written out than an address may have, is the
   // caller's mistake and not a window that is missing.
-  if (request.verb == "tabs.open" || request.verb == "pins.add") {
+  if (const std::string_view words = LoadsAddress(request); !words.empty()) {
     const control::Json* url = request.args.Get("url");  // a string: CheckRequest saw to it
     const GURL address(url ? url->as_string() : std::string());
     if (!address.is_valid() || !address.SchemeIsHTTPOrHTTPS() || address.spec().size() > url::kMaxURLChars) {
-      answer.error = control::BadAddress(request.verb == "tabs.open" ? "tabs open" : "pins add");
+      answer.error = control::BadAddress(words);
       return Finish(std::move(pending), std::move(answer));
     }
     if (request.verb == "pins.add") {
@@ -134,10 +158,40 @@ void ControlDispatcher::Dispatch(ControlCall call, base::OnceCallback<void(std::
     pending.window = std::move(choice->id);
     pending.profile_dir = std::move(choice->profile_dir);
   }
+  // While any window shows a split pane's picker, what changes anything is refused before anyone is asked. Run and ShowNext look again.
+  if (std::optional<control::Error> busy = PickerBusy(request)) {
+    answer.error = std::move(*busy);
+    return Finish(std::move(pending), std::move(answer));
+  }
+  // What a page verb needs is what its tab shows now.
+  if (control::IsPageVerb(request.verb)) {
+    pending.of_session = request.session;
+    const control::BrowsingFacts facts = Look(pending.profile_dir);
+    control::PagePlan plan = PlanPage(pending, facts);
+    if (plan.error) {
+      answer.error = std::move(*plan.error);
+      return Finish(std::move(pending), std::move(answer));
+    }
+    pending.asked_about = plan.target;
+  }
+  // A request that would ask the person, a read as much as a write (a list with its addresses), is busy too: the question is a dialog of the window, and it
+  // takes the focus from the picker. What the stored grants already allow still answers. ShowNext looks again, for grants not read yet.
+  if (!GrantedToAll(pending.capability) && grants_->loaded() && !grants_->gate().Holds(AskFor(pending))) {
+    if (std::optional<control::Error> busy = AskBusy(request)) {
+      answer.error = std::move(*busy);
+      return Finish(std::move(pending), std::move(answer));
+    }
+  }
   const bool granted_to_all = GrantedToAll(pending.capability);
   // A list shows addresses, or a feed's name for a folder, to a caller who holds tabs.read, so what is stored is read first. Nothing is asked for that.
   if (granted_to_all && (grants_->loaded() || !ShowsMoreWithGrant(request.verb))) return Run(std::move(pending));
+  Await(std::move(pending));
+}
+
+void ControlDispatcher::Await(Pending pending) {
+  const bool granted_to_all = GrantedToAll(pending.capability);
   const uint64_t ticket = ++last_ticket_;
+  pending.waited = true;
   if (!grants_->loaded()) {
     pending.load_timer = std::make_unique<base::OneShotTimer>();
     pending.load_timer->Start(FROM_HERE, granted_to_all ? std::min(hold_, kReadGrantsWait) : hold_,
@@ -155,7 +209,7 @@ void ControlDispatcher::Authorize(uint64_t ticket) {
   loading_.erase(found);
   pending.load_timer.reset();
   // Every caller of this channel is the person's own scripts: a chat's secret is not verified yet.
-  const control::Ask ask{"script:cli", pending.call.connection, pending.capability, pending.profile_dir};
+  const control::Ask ask = AskFor(pending);
   switch (grants_->gate().Enter(ticket, ask, NowMs())) {
     case control::GrantGate::Entry::kAllowed:
       return Run(std::move(pending));
@@ -172,8 +226,13 @@ void ControlDispatcher::Authorize(uint64_t ticket) {
     case control::GrantGate::Entry::kHeld:
       break;
   }
+  pending.prompted = true;
   const control::Request request = *pending.call.line.request;
   Words words;
+  words.of_session = pending.of_session;
+  words.request = request;
+  words.asked_about = pending.asked_about;
+  words.words = pending.words;
   words.profile_dir = pending.profile_dir;
   words.window = pending.window;
   words.facts.capability = pending.capability;
@@ -184,6 +243,8 @@ void ControlDispatcher::Authorize(uint64_t ticket) {
   words.facts.starter = pending.call.starter;
   words.facts.starter_pid = pending.call.starter_pid;
   words.facts.profile = ProfileName(pending.profile_dir);
+  words.facts.tab_title = pending.title;
+  words.facts.session = !pending.session.empty();
   if (request.verb == "commands.run") {
     words.facts.command = request.args.Get("id")->as_string();
     // The window is worth naming when it is not the only one.
@@ -246,6 +307,19 @@ void ControlDispatcher::ShowNext() {
     const uint64_t ticket = front->ticket;
     const std::optional<control::Capability> capability = control::ParseCapability(front->ask.capability);
     const auto words = asks_.find(ticket);
+    // A picker may have opened while this one waited, for the grants or in the queue: the prompt would be a modal over it, and the focus it takes would discard
+    // the picker's pane. Whatever the request is, read or write, it is not asked.
+    if (words != asks_.end()) {
+      if (std::optional<control::Error> busy = AskBusy(words->second.request)) {
+        RefuseAsk(ticket, std::move(*busy));
+        continue;
+      }
+    }
+    // A tab is handed over by who looks at it: while a private or Guest window is on screen nothing is asked, and the call says why.
+    if (words != asks_.end() && words->second.request.verb == "tab.adopt" && control::PrivateWindowOpen(host_->Windows())) {
+      RefuseAsk(ticket, control::PrivateWindowError());
+      continue;
+    }
     if (capability && words != asks_.end()) {
       switch (host_->ShowPrompt(words->second.profile_dir, words->second.window, control::DescribePrompt(words->second.facts),
                                 control::PromptChoices(*capability),
@@ -272,14 +346,96 @@ void ControlDispatcher::ShowNext() {
   }
 }
 
-void ControlDispatcher::Answered(uint64_t ticket, control::PromptChoice choice) {
+std::optional<control::Error> ControlDispatcher::PickerBusy(const control::Request& request) {
+  const control::Verb* verb = control::FindVerb(request.verb);
+  if (!verb || verb->kind != control::VerbKind::kWrite || !host_->SplitPickerShowing()) return std::nullopt;
+  return control::SplitPickerBusy(WordsOf(request));
+}
+
+std::optional<control::Error> ControlDispatcher::AskBusy(const control::Request& request) {
+  if (!host_->SplitPickerShowing()) return std::nullopt;
+  return control::SplitPickerBusy(WordsOf(request));
+}
+
+std::string ControlDispatcher::WordsOf(const control::Request& request) {
+  const control::Json* id = request.verb == "commands.run" ? request.args.Get("id") : nullptr;
+  if (id && id->is_string()) return id->as_string();
+  const control::Verb* verb = control::FindVerb(request.verb);
+  return verb ? std::string(verb->words) : request.verb;
+}
+
+void ControlDispatcher::RefuseAsk(uint64_t ticket, control::Error error) {
+  grants_->gate().Withdraw(ticket);
+  asks_.erase(ticket);
+  const auto held = waiting_.find(ticket);
+  if (held == waiting_.end()) return;  // a client that would not wait has had its answer
+  Pending pending = std::move(held->second);
+  waiting_.erase(held);
+  control::Reply answer;
+  answer.id = pending.call.line.id;
+  answer.error = std::move(error);
+  Finish(std::move(pending), std::move(answer));
+}
+
+void ControlDispatcher::PrivateWindowAdded() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  std::vector<uint64_t> adopts;
+  for (const auto& [ticket, words] : asks_) {
+    if (words.request.verb == "tab.adopt") adopts.push_back(ticket);
+  }
+  if (adopts.empty()) return;
+  for (const uint64_t ticket : adopts) RefuseAsk(ticket, control::PrivateWindowError());
+  // The one on screen, if it was one of these, is taken down here, and the next question put.
+  ShowNext();
+}
+
+void ControlDispatcher::Answered(uint64_t ticket, control::PromptChoice choice, control::SiteAccess access) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (ticket != showing_) return;
   showing_ = 0;
+  // An allow about what has changed is not recorded, so what is refused for it spends nothing.
+  if (choice != control::PromptChoice::kNotNow) {
+    std::optional<control::Error> stale = Stale(ticket);
+    // The look may have ended the session, which refused the ask.
+    if (!asks_.contains(ticket)) return ShowNext();
+    if (stale) {
+      grants_->gate().Withdraw(ticket);
+      asks_.erase(ticket);
+      if (const auto held = waiting_.find(ticket); held != waiting_.end()) {
+        Pending pending = std::move(held->second);
+        waiting_.erase(held);
+        pending.asked = stale->code;
+        control::Reply answer;
+        answer.id = pending.call.line.id;
+        answer.error = std::move(*stale);
+        Finish(std::move(pending), std::move(answer));
+      }
+      return ShowNext();
+    }
+  }
   // The dialog is the browser's own, so this is the person.
-  const std::vector<control::GrantGate::Settled> settled = grants_->Answer({command::ActorType::kUser, "prompt"}, ticket, choice, NowMs());
+  const std::vector<control::GrantGate::Settled> settled = grants_->Answer({command::ActorType::kUser, "prompt"}, ticket, choice, NowMs(), access);
   Settle(choice, settled);
   ShowNext();
+}
+
+std::optional<control::Error> ControlDispatcher::Stale(uint64_t ticket) {
+  const auto found = asks_.find(ticket);
+  if (found == asks_.end()) return std::nullopt;
+  // Copies: looking may end sessions, and their asks with them.
+  const control::Request request = found->second.request;
+  const std::string profile_dir = found->second.profile_dir;
+  const std::string name = found->second.of_session;
+  const control::PageTarget asked = found->second.asked_about;
+  const std::vector<control::SessionWord> words = found->second.words;
+  if (control::IsPageVerb(request.verb)) {
+    const control::BrowsingFacts facts = Look(profile_dir);
+    const control::PagePlan plan = control::PlanPageVerb(request, profile_dir, facts, pages_, *host_);
+    return control::CheckAsked(asked, plan);
+  }
+  if (words.empty()) return std::nullopt;
+  Look(profile_dir);
+  return control::CheckSessionTabs(words, profile_dir, name, pages_);
 }
 
 void ControlDispatcher::Released(std::vector<control::GrantGate::Settled> settled) {
@@ -303,7 +459,10 @@ void ControlDispatcher::Settle(control::PromptChoice choice, const std::vector<c
   }
   for (auto& [pending, ran] : decided) {
     if (ran) {
-      pending.asked = std::string(allowed);
+      const std::optional<control::Capability> capability = control::ParseCapability(pending.capability);
+      // A site's "once" for a caller that showed its session's secret is the session's.
+      const bool for_session = choice == control::PromptChoice::kOnce && !pending.session.empty() && capability && !capability->site.empty();
+      pending.asked = for_session ? std::string("allowed_session") : std::string(allowed);
       Run(std::move(pending));
     } else {
       Refuse(std::move(pending), control::GrantRefusal::kDenied);
@@ -327,6 +486,17 @@ void ControlDispatcher::TimedOut(uint64_t ticket) {
 void ControlDispatcher::ConnectionClosed(const std::string& connection) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   std::erase_if(loading_, [&connection](const auto& item) { return item.second.call.connection == connection; });
+  // A page that is loading goes on: what was done is logged, and nobody is left to read the reply.
+  std::vector<Navigating> left;
+  for (auto at = navigating_.begin(); at != navigating_.end();) {
+    if (at->second.pending.call.connection != connection) {
+      ++at;
+      continue;
+    }
+    left.push_back(std::move(at->second));
+    at = navigating_.erase(at);
+  }
+  for (Navigating& one : left) Finish(std::move(one.pending), std::move(one.reply));
   for (const uint64_t ticket : grants_->gate().CloseConnection(connection)) {
     asks_.erase(ticket);
     const auto held = waiting_.find(ticket);
@@ -346,6 +516,11 @@ void ControlDispatcher::DropAll() {
   std::map<uint64_t, Pending> held;
   held.swap(waiting_);
   for (auto& [ticket, pending] : held) Abandon(std::move(pending));
+  std::map<uint64_t, Navigating> loads;
+  loads.swap(navigating_);
+  for (auto& [ticket, one] : loads) Finish(std::move(one.pending), std::move(one.reply));
+  pages_.EndAll();  // CloseAll() has ended what they were allowed
+  ShowSessions();
   ShowNext();
 }
 
@@ -359,18 +534,39 @@ void ControlDispatcher::Abandon(Pending pending) {
 
 void ControlDispatcher::Run(Pending pending) {
   const control::Request& request = *pending.call.line.request;
+  // Just before the host acts: a picker may have opened since the request was looked at, while it waited for the grants or for the person.
+  if (std::optional<control::Error> busy = PickerBusy(request)) {
+    control::Reply refused;
+    refused.id = pending.call.line.id;
+    refused.error = std::move(*busy);
+    return Finish(std::move(pending), std::move(refused));
+  }
+  if (control::IsPageVerb(request.verb)) return RunPage(std::move(pending));
   const control::Verb* verb = control::FindVerb(request.verb);
   control::Reply answer;
   answer.id = pending.call.line.id;
   // What an action acts on is read first, as the person's: a pin change of theirs that is still to be carried to the other windows is not the script's.
   std::optional<control::BrowsingFacts> facts;
-  if (control::IsAction(request.verb)) facts = host_->Browsing(pending.profile_dir, /*settle_pins=*/true);
+  if (control::IsAction(request.verb) && pending.words.empty()) {
+    facts = host_->Browsing(pending.profile_dir, /*settle_pins=*/true);
+  } else if (control::IsAction(request.verb)) {
+    facts = Look(pending.profile_dir);
+    // The words still stand for the tabs they did when the call was looked at.
+    if (std::optional<control::Error> gone = control::CheckSessionTabs(pending.words, pending.profile_dir, pending.of_session, pages_)) {
+      answer.error = std::move(*gone);
+      return Finish(std::move(pending), std::move(answer));
+    }
+  }
   // What a script changes is tagged as a script's (change_origin.h), so that what tells the person's gestures apart sees it.
   std::optional<ScopedChangeOrigin> origin;
   if (verb->kind == control::VerbKind::kWrite) origin.emplace(ChangeActor::kScript, "cli");
 
   if (facts) {
-    answer = control::RunAction(request, ListContextFor(pending), pending.window, *facts, *host_, &pending.acted);
+    const bool sessions = pages_.size() > 0;
+    answer = control::RunAction(request, ListContextFor(pending), pending.window, *facts, *host_, &pending.acted, control::HeldWords(pending.words));
+    // With no session too: what is over now is applied now, and not to a session that holds the tab by the time the rest is.
+    EndSessions(control::NoteCloses(pages_, pending.acted));
+    if (sessions) ShowSessions();
   } else if (request.verb == "status") {
     answer.ok = true;
     answer.data = control::StatusData(version_, host_->Profiles());
@@ -385,7 +581,10 @@ void ControlDispatcher::Run(Pending pending) {
     answer.data = control::CommandsListData();
   } else if (request.verb == "commands.run") {
     const std::string id = request.args.Get("id")->as_string();
-    if (std::optional<control::Error> failed = control::RunError(host_->RunCommand(pending.window, id), id)) {
+    // The core refuses these before anyone is asked, and this does not trust that it was asked: no script closes a tab by running a command.
+    if (control::NotForScriptsToRun(id)) {
+      answer.error = control::NotForScripts(id);
+    } else if (std::optional<control::Error> failed = control::RunError(host_->RunCommand(pending.window, id), id)) {
       answer.error = std::move(*failed);
     } else {
       answer.ok = true;
@@ -418,7 +617,9 @@ control::ListContext ControlDispatcher::ListContextFor(const Pending& pending) c
   control::ListContext context;
   context.profile_dir = pending.profile_dir;
   // Held, never asked for here: without it the addresses and titles are left out.
-  context.may_read = grants_->gate().Holds({"script:cli", pending.call.connection, "tabs.read", pending.profile_dir});
+  control::Ask read = AskFor(pending);
+  read.capability = "tabs.read";
+  context.may_read = grants_->gate().Holds(read);
   context.now_ms = base::Time::Now().InMillisecondsSinceUnixEpoch();
   context.limit = reply_limit_;
   context.fold = &Fold;
@@ -459,7 +660,9 @@ void ControlDispatcher::Finish(Pending pending, control::Reply answer) {
   context.chat = pending.call.chat;
   context.profile = pending.profile_dir;
   context.tab = pending.acted.tab;
+  context.session = pending.of_session;
   context.ids = pending.acted.ids;
+  context.page_address = pending.acted.page_address;
   if (pending.not_loaded) {
     context.verdict = control::kNotLoadedVerdict;
     context.code = code;
@@ -474,6 +677,256 @@ void ControlDispatcher::Finish(Pending pending, control::Reply answer) {
   context.ms = (base::TimeTicks::Now() - pending.started).InMilliseconds();
   // The reply goes once the line is in the log. A line that was no request is logged as the verb "unknown".
   log_.Run(std::move(context), pending.call.line.request.value_or(control::Request()), base::BindOnce(std::move(pending.reply), std::move(line)));
+}
+
+control::Ask ControlDispatcher::AskFor(const Pending& pending) const {
+  // Every caller of this channel is the person's own scripts: a chat's secret is not verified yet.
+  return control::Ask{"script:cli", pending.call.connection, pending.capability, pending.profile_dir, pending.session, pending.about};
+}
+
+control::PageReads ControlDispatcher::ReadsFor(const Pending& pending) const {
+  control::Ask ask = AskFor(pending);
+  control::PageReads reads;
+  ask.capability = "tabs.read";
+  reads.tabs = grants_->gate().Use(ask, NowMs());
+  // A site's grant that shows something is in use: its idle time starts again.
+  reads.site = [gate = &grants_->gate(), ask, now = NowMs()](const std::string& site) mutable {
+    ask.capability = "page.read:" + site;
+    return gate->Use(ask, now);
+  };
+  return reads;
+}
+
+control::BrowsingFacts ControlDispatcher::Look(const std::string& profile_dir) {
+  control::BrowsingFacts facts = host_->Browsing(profile_dir, /*settle_pins=*/true);
+  // Across every Profile, and whichever window is in front: a Guest window can be raised without being activated.
+  facts.private_window_open = control::PrivateWindowOpen(host_->Windows());
+  EndSessions(control::SweepSessions(pages_, profile_dir, facts, *host_, NowMs()));
+  ShowSessions();
+  return facts;
+}
+
+control::PagePlan ControlDispatcher::PlanPage(Pending& pending, const control::BrowsingFacts& facts) {
+  control::PagePlan plan = control::PlanPageVerb(*pending.call.line.request, pending.profile_dir, facts, pages_, *host_);
+  pending.capability = plan.capability;
+  pending.session = plan.holder;
+  pending.about = plan.about;
+  pending.title = plan.title;
+  pending.acted.tab = plan.tab;
+  pending.acted.page_address = plan.address;
+  return plan;
+}
+
+void ControlDispatcher::RunPage(Pending pending) {
+  const control::Request& request = *pending.call.line.request;
+  const control::BrowsingFacts facts = Look(pending.profile_dir);
+  // What the person was asked for, when they were.
+  const control::Ask allowed = AskFor(pending);
+  const bool adopt = request.verb == "tab.adopt";
+  control::PagePlan plan = PlanPage(pending, facts);
+  control::Reply answer;
+  answer.id = pending.call.line.id;
+  // The person answered about one tab of one session: nothing is done to another.
+  if (pending.prompted) plan.error = control::CheckAsked(pending.asked_about, plan);
+  // And one that only waited for the stored grants acts on the session and tab it was sent for.
+  else if (pending.waited) plan.error = control::CheckWaited(pending.asked_about, plan);
+  if (plan.error) {
+    if (adopt) grants_->gate().Spend(allowed);
+    answer.error = std::move(*plan.error);
+    return Finish(std::move(pending), std::move(answer));
+  }
+  // What it needs now is still allowed: the tab may show another site, and a grant may have ended.
+  if (!GrantedToAll(pending.capability) && !grants_->gate().Use(AskFor(pending), NowMs())) {
+    if (adopt) grants_->gate().Spend(allowed);
+    if (pending.prompted) return Refuse(std::move(pending), control::GrantRefusal::kChanged);
+    pending.asked_about = plan.target;
+    return Await(std::move(pending));
+  }
+
+  std::optional<ScopedChangeOrigin> origin;
+  if (control::FindVerb(request.verb)->kind == control::VerbKind::kWrite) origin.emplace(ChangeActor::kScript, "cli");
+  control::PageResult result =
+      control::RunPageVerb(request, plan, pending.profile_dir, facts, pages_, *host_, *host_, ReadsFor(pending), NowMs(), &pending.acted);
+  // A tab is handed over once for each time the person allows it.
+  if (adopt) grants_->gate().Spend(allowed);
+  EndSessions(result.ended);
+  ShowSessions();
+  if (!result.reply.ok || !result.navigate) return Finish(std::move(pending), std::move(result.reply));
+
+  const uint64_t ticket = ++last_ticket_;
+  Navigating loading;
+  loading.pending = std::move(pending);
+  loading.reply = std::move(result.reply);
+  loading.live = result.navigate->live;
+  if (const control::PageSession* const holder = pages_.HolderOf(loading.live)) loading.serial = holder->serial;
+  navigating_.emplace(ticket, std::move(loading));
+  host_->Navigate(std::move(*result.navigate), base::BindPostTaskToCurrentDefault(base::BindOnce(&ControlDispatcher::Navigated, weak_.GetWeakPtr(), ticket)));
+}
+
+void ControlDispatcher::Navigated(uint64_t ticket, control::NavigationResult result) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const auto found = navigating_.find(ticket);
+  if (found == navigating_.end()) return;  // its connection closed
+  Navigating loaded = std::move(found->second);
+  navigating_.erase(found);
+  const std::optional<control::PageTabFacts> now = host_->PageTab(loaded.pending.profile_dir, loaded.live);
+  // What the page did is the session's to hear only while the tab is there and still its own.
+  const control::PageSession* const holder = pages_.HolderOf(loaded.live);
+  if (!now && !host_->TabAway(loaded.pending.profile_dir, loaded.live)) {
+    result.outcome = control::NavigationOutcome::kGone;
+  } else if (!holder || holder->serial != loaded.serial) {
+    result.outcome = control::NavigationOutcome::kReleased;
+  }
+  // The log says where the tab is when no page came with the result; the reply describes only the page that did.
+  if (now) loaded.pending.acted.page_address = now->url;
+  control::Reply answer = control::FinishNavigation(std::move(loaded.reply), result, ReadsFor(loaded.pending), &loaded.pending.acted);
+  Finish(std::move(loaded.pending), std::move(answer));
+}
+
+std::optional<control::Error> ControlDispatcher::UseSessions(Pending& pending) {
+  control::Request& request = *pending.call.line.request;
+  if (request.verb != "pin" && request.verb != "pins.move" && !request.verb.starts_with("tabs.")) return std::nullopt;
+  if (pages_.size()) Look(pending.profile_dir);
+  bool opened = false;
+  if (std::optional<control::Error> error = control::UseSessionTabs(request, pending.profile_dir, pages_, &opened, &pending.words)) return error;
+  if (!pending.words.empty()) pending.of_session = request.session;
+  // Pinning a tab the session opened itself needs no more than adding a pin does.
+  if (opened) pending.capability = std::string(control::CapabilityToPinTab(true));
+  return std::nullopt;
+}
+
+void ControlDispatcher::EndSessions(const std::vector<std::string>& holders) {
+  std::vector<Pending> refused;
+  bool asks_gone = false;
+  for (const std::string& holder : holders) {
+    // What still waits for the stored grants would be planned again once they are read, and make the session anew.
+    for (auto at = loading_.begin(); at != loading_.end();) {
+      if (at->second.about != holder) {
+        ++at;
+        continue;
+      }
+      refused.push_back(std::move(at->second));
+      at = loading_.erase(at);
+    }
+    for (const uint64_t ticket : grants_->gate().EndSession(holder)) {
+      asks_gone |= asks_.erase(ticket) > 0;
+      const auto held = waiting_.find(ticket);
+      if (held == waiting_.end()) continue;
+      refused.push_back(std::move(held->second));
+      waiting_.erase(held);
+    }
+  }
+  if (!holders.empty()) grants_->NotifyChanged();
+  // The question on screen may be one that went, also one no client waits on: it is taken down, and the next one is put. In a task of its own, as this runs
+  // inside the looks of an answer.
+  if (asks_gone) {
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&ControlDispatcher::ShowNext, weak_.GetWeakPtr()));
+  }
+  for (Pending& pending : refused) {
+    control::Reply answer;
+    answer.id = pending.call.line.id;
+    answer.error = control::MakeError(control::ErrorCode::kTabGone, "The session this was asked for has ended. Nothing was done.");
+    pending.asked = answer.error.code;
+    Finish(std::move(pending), std::move(answer));
+  }
+}
+
+void ControlDispatcher::ShowSessions() {
+  host_->ShowSessions(pages_.Controlled(), pages_.size());
+  if (!pages_.size()) {
+    sweep_.Stop();
+  } else if (!sweep_.IsRunning()) {
+    sweep_.Start(FROM_HERE, kSessionSweep, base::BindRepeating(&ControlDispatcher::SweepIdle, weak_.GetWeakPtr()));
+  }
+}
+
+void ControlDispatcher::SweepIdle() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  grants_->gate().Expire(NowMs());
+  EndSessions(pages_.Expire(NowMs()));
+  ShowSessions();
+  ShowNext();
+}
+
+void ControlDispatcher::StopTab(const std::string& live, const std::string& site) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const control::PageSession* const session = pages_.HolderOf(live);
+  if (!session) return;
+  const std::string profile_dir = session->profile_dir;
+  const std::string name = session->name;
+  if (!site.empty()) {
+    grants_->gate().EndSessionSite(session->holder(), site);
+    grants_->NotifyChanged();
+  }
+  pages_.Remove(live, control::LetGo::kTakenBack);
+  CancelSession(profile_dir, name);
+  ShowSessions();
+  ShowNext();
+}
+
+void ControlDispatcher::CancelSession(const std::string& profile_dir, const std::string& name) {
+  const auto of_it = [&](const Pending& pending) { return pending.profile_dir == profile_dir && pending.of_session == name; };
+  // All are taken out before any is answered.
+  std::vector<Pending> refused;
+  for (auto at = loading_.begin(); at != loading_.end();) {
+    if (!of_it(at->second)) {
+      ++at;
+      continue;
+    }
+    refused.push_back(std::move(at->second));
+    at = loading_.erase(at);
+  }
+  // By what was asked, so that the prompt of a client that would not wait goes too.
+  for (auto at = asks_.begin(); at != asks_.end();) {
+    if (at->second.profile_dir != profile_dir || at->second.of_session != name) {
+      ++at;
+      continue;
+    }
+    grants_->gate().Withdraw(at->first);
+    if (const auto held = waiting_.find(at->first); held != waiting_.end()) {
+      refused.push_back(std::move(held->second));
+      waiting_.erase(held);
+    }
+    at = asks_.erase(at);
+  }
+  std::vector<Navigating> loads;
+  for (auto at = navigating_.begin(); at != navigating_.end();) {
+    if (!of_it(at->second.pending)) {
+      ++at;
+      continue;
+    }
+    loads.push_back(std::move(at->second));
+    at = navigating_.erase(at);
+  }
+  for (Pending& pending : refused) Refuse(std::move(pending), control::GrantRefusal::kStopped);
+  for (Navigating& one : loads) {
+    control::NavigationResult stopped;
+    stopped.outcome = control::NavigationOutcome::kStopped;
+    control::Reply answer =
+        control::FinishNavigation(std::move(one.reply), stopped, control::PageReads(), &one.pending.acted);
+    Finish(std::move(one.pending), std::move(answer));
+  }
+}
+
+void ControlDispatcher::StopSessions() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // Now, not when the connections have closed: an answer or a page's end that is on its way finds nothing to act for.
+  std::map<uint64_t, Pending> loading;
+  loading.swap(loading_);
+  asks_.clear();
+  // What was allowed once or for a session ends here, with what waits to be asked. "Until I quit" is the person's, for the launch.
+  grants_->gate().StopAll();
+  grants_->NotifyChanged();
+  std::map<uint64_t, Pending> held;
+  held.swap(waiting_);
+  std::map<uint64_t, Navigating> loads;
+  loads.swap(navigating_);
+  for (auto& [ticket, pending] : loading) Abandon(std::move(pending));
+  for (auto& [ticket, pending] : held) Abandon(std::move(pending));
+  for (auto& [ticket, one] : loads) Finish(std::move(one.pending), std::move(one.reply));
+  EndSessions(pages_.EndAll());
+  ShowSessions();
+  ShowNext();
 }
 
 }  // namespace crescent

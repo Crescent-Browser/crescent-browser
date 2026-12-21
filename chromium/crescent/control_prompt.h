@@ -27,9 +27,11 @@ class ControlPromptView;
 
 class ControlPrompt {
  public:
-  using Answered = base::OnceCallback<void(control::PromptChoice)>;
+  using Answered = base::OnceCallback<void(control::PromptChoice, control::SiteAccess)>;
 
-  // Shows the dialog over `window`. `answered` runs at most once, with the button pressed, or "Not now" for a dialog that goes without one.
+  // Shows the dialog over `window`. `answered` runs at most once, with the button pressed, or "Not now" for a dialog that goes without one. `choices` are the
+  // buttons, with the words of PromptText::buttons. A site's prompt has the two choices of PromptText::access above them, the first selected, and `answered`
+  // says which was picked; for any other it says kAsAsked.
   static std::unique_ptr<ControlPrompt> Show(BrowserWindowInterface* window,
                                              const control::PromptText& text,
                                              const std::vector<control::PromptChoice>& choices,
