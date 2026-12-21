@@ -10,13 +10,13 @@
 // has no verb for it and cannot say which mods are on.
 #include <algorithm>
 #include <cerrno>
-#include <deque>
 #include <ostream>
 
 #include "native/core/cli/cli.h"
 #include "native/core/cli/commands.h"
 #include "native/core/config/code_item.h"
 #include "native/core/config/loader.h"
+#include "native/core/config/mod_folder_read.h"
 #include "native/core/config/mod_manifest.h"
 #include "native/core/fs/fs.h"
 
@@ -27,165 +27,6 @@ using namespace crescent::fs;
 namespace {
 
 using namespace crescent::config;
-
-constexpr int kMaxFolderDepth = 32;
-
-// ---- Reading a mod's folder ----
-
-std::string SizeText(uint64_t bytes) {
-  if (bytes < 1024) return std::to_string(bytes) + " bytes";
-  if (bytes < 1024 * 1024) return std::to_string((bytes + 512) / 1024) + " KB";
-  return std::to_string((bytes + 512 * 1024) / (1024 * 1024)) + " MB";
-}
-
-struct FolderRead {
-  std::deque<std::string> storage;  // the bytes the views in `files` point into
-  std::vector<CodeFileInput> files;
-  std::vector<std::string> fs_problems;  // what the file system would not say: a path and a reason
-  uint64_t bytes = 0;
-  size_t counted = 0;  // files and links that are not hidden
-  size_t visited = 0;  // every entry looked at: files, folders and hidden ones, against kMaxModEntriesVisited
-  bool stopped = false;
-};
-
-CodeFileInput EmptyInput(const std::string& path, CodeFileType type) {
-  CodeFileInput input;
-  input.path = path;
-  input.type = type;
-  input.sha256 = std::string(64, '0');
-  return input;
-}
-
-void Walk(const Folder& dir, const std::string& relative, int depth, FolderRead* out);
-
-// A reading of a folder that the file system would not give whole is no reading: whatever it came to, it has no hash and no item (so no preview), and it is not ok.
-void DropIfIncomplete(const FolderRead& read, ModReading* reading) {
-  if (read.fs_problems.empty()) return;
-  reading->ok = false;
-  reading->hash.clear();
-  reading->item.reset();
-}
-
-void OutOfEntries(FolderRead* out) {
-  if (!out->stopped) {
-    out->fs_problems.push_back("the folder has more than " + std::to_string(kMaxModEntriesVisited) + " entries (files, folders and hidden ones count); looking stopped");
-  }
-  out->stopped = true;
-}
-
-// One entry of `dir`. Everything is asked of the open folder by the entry's name, never by a path, so what was looked at is what is opened.
-void Visit(const Folder& dir, const std::string& relative, const std::string& name, int depth, FolderRead* out) {
-  const std::string path = relative.empty() ? name : relative + "/" + name;
-  // A hidden entry is added as it is, without being read, so ReadModFolder can count it.
-  if (name.starts_with('.')) {
-    out->files.push_back(EmptyInput(path, CodeFileType::kRegular));
-    return;
-  }
-  int error = 0;
-  const PathKind kind = dir.Kind(name, &error);
-  const std::string shown = relative.empty() ? name : path;
-  // Listed, and then gone: the folder is not what was listed, so what was read of it is not the mod.
-  if (kind == PathKind::kAbsent) {
-    out->fs_problems.push_back(shown + " was in the folder's list and is gone: the folder changed while it was read");
-    return;
-  }
-  if (kind == PathKind::kInaccessible) {
-    out->fs_problems.push_back(shown + " could not be looked at: " + ErrnoText(error));
-    return;
-  }
-  if (kind == PathKind::kFolder) {
-    if (depth >= kMaxFolderDepth) {
-      out->files.push_back(EmptyInput(path, CodeFileType::kOther));
-      ++out->counted;
-      return;
-    }
-    OpenResult opened = OpenResult::kFailed;
-    Folder child = dir.OpenChild(name, &opened, &error);
-    if (child.ok()) {
-      Walk(child, path, depth + 1, out);
-    } else if (opened == OpenResult::kLink || opened == OpenResult::kNotFolder) {
-      // Something else took the folder's place since it was looked at: it is no folder of the mod's.
-      out->files.push_back(EmptyInput(path, opened == OpenResult::kLink ? CodeFileType::kSymbolicLink : CodeFileType::kOther));
-      ++out->counted;
-    } else if (opened == OpenResult::kMissing) {
-      out->fs_problems.push_back(shown + " was in the folder's list and is gone: the folder changed while it was read");
-    } else {
-      out->fs_problems.push_back(shown + " could not be opened: " + ErrnoText(error));
-    }
-    return;
-  }
-  if (++out->counted > kMaxModFiles) {
-    out->stopped = true;
-    out->files.push_back(EmptyInput(path, CodeFileType::kRegular));
-    return;
-  }
-  if (kind == PathKind::kLink || kind == PathKind::kOther) {
-    out->files.push_back(EmptyInput(path, kind == PathKind::kLink ? CodeFileType::kSymbolicLink : CodeFileType::kOther));
-    return;
-  }
-  // An ordinary file. The manifest is read up to a little past its limit, so that a file that is larger is told apart; the rest up to what is left of the mod's bytes.
-  const bool is_manifest = path == kModManifestFileName;
-  const uint64_t left = out->bytes >= kMaxModBytes ? 0 : kMaxModBytes - out->bytes;
-  const size_t most = is_manifest ? kMaxModManifestBytes + 1 : static_cast<size_t>(left) + 1;
-  std::string text;
-  int read_error = 0;
-  unsigned long links = 0;
-  unsigned long long size = 0;
-  const ReadOutcome read = dir.ReadEntry(name, most, &text, &read_error, &links, &size);
-  if (read == ReadOutcome::kAbsent) {
-    out->fs_problems.push_back(shown + " was in the folder's list and is gone: the folder changed while it was read");
-    return;
-  }
-  // Whatever happens below, the file is in the list (with none of its bytes unless they were all read), so that nothing says it is missing; and whenever there is a
-  // problem of the file system, the reading is incomplete and gives no hash.
-  CodeFileInput input = EmptyInput(path, CodeFileType::kRegular);
-  input.hard_linked = links > 1;
-  if (read == ReadOutcome::kOk) {
-    out->bytes += text.size();
-    if (!is_manifest && out->bytes > kMaxModBytes) out->stopped = true;
-    out->storage.push_back(std::move(text));
-    input.bytes = std::string_view(out->storage.back());
-  } else if (read == ReadOutcome::kNotRegular && links > 1) {
-    // A file with another name was refused before any of it was read: the item says it is a hard link.
-  } else if (read == ReadOutcome::kTooLarge) {
-    // Too large by its size, or grown past the limit while it was read (its size is then what it was): either way it was not read whole, and nothing is made of it.
-    if (size > most) {
-      out->fs_problems.push_back(shown + (is_manifest ? " is larger than " + SizeText(kMaxModManifestBytes) : " is too large: the files of a mod add up to at most " + SizeText(kMaxModBytes)));
-    } else {
-      out->fs_problems.push_back(shown + " changed while it was read: it grew past the limit, so it was not read");
-    }
-    out->stopped = true;
-  } else {
-    out->fs_problems.push_back(shown + " could not be read" + (read_error != 0 ? ": " + ErrnoText(read_error) : std::string(": it is not an ordinary file any more")));
-  }
-  out->files.push_back(std::move(input));
-}
-
-// Reads `dir` (and, below it, every folder that is not hidden) into `out`. The walk stops once there are more files than a mod may have, more bytes, or more entries
-// of any kind than kMaxModEntriesVisited: the item or the problem says so, and nothing more is read, listed or kept.
-void Walk(const Folder& dir, const std::string& relative, int depth, FolderRead* out) {
-  // The manifest is looked at first, so that a folder with too many entries still says what its manifest says. It is charged to the budget by the listing below.
-  const bool top = relative.empty();
-  if (top && dir.Kind(kModManifestFileName) != PathKind::kAbsent) Visit(dir, relative, kModManifestFileName, depth, out);
-  if (out->stopped) return;
-  // The names of every folder are charged to the one budget as they are listed, and no folder is asked for more than what is left of it (and one more, to learn that
-  // there are more): the names held at any time stay near the limit however the folders nest, and a folder that is empty is no entry too many.
-  const size_t room = out->visited >= kMaxModEntriesVisited ? 0 : kMaxModEntriesVisited - out->visited;
-  bool cut_short = false;
-  int error = 0;
-  const std::vector<std::string> names = dir.NamesUpTo(room, &cut_short, &error);
-  if (error != 0) {
-    out->fs_problems.push_back((relative.empty() ? std::string("the folder") : relative) + " could not be listed: " + ErrnoText(error));
-    return;
-  }
-  out->visited += names.size();
-  for (const std::string& name : names) {
-    if (out->stopped) return;
-    if (top && name == kModManifestFileName) continue;
-    Visit(dir, relative, name, depth, out);
-  }
-  if (cut_short) OutOfEntries(out);
-}
 
 // ---- The words ----
 
@@ -322,8 +163,8 @@ int RunModsValidate(const Invocation& invocation, Context& context) {
     }
   }
 
-  FolderRead read;
-  Walk(root, std::string(), 0, &read);
+  ModFolderFiles read;
+  ReadFolderFiles(root, &read);
   ModFolderInput input;
   input.folder_name = FolderNameOf(path);
   input.files = read.files;
@@ -442,44 +283,12 @@ int RunModsList(const Invocation& invocation, Context& context) {
   const ModFolders chosen = SelectModFolders(std::move(names), cut_short);
   std::vector<ListedMod> listed;
   for (const std::string& id : chosen.read) {
+    ModDiskRead read = ReadModFromDisk(mods_folder, id, mods);
     ListedMod mod;
     mod.folder = id;
-    int kind_error = 0;
-    const PathKind kind = mods_folder.Kind(id, &kind_error);
-    if (kind == PathKind::kInaccessible) {
-      // The file system would not say what it is: an error of the listing, not a folder that is "not a mod".
-      mod.fs_problems.push_back(Join(mods, id) + " could not be looked at: " + ErrnoText(kind_error));
-    } else if (kind == PathKind::kAbsent) {
-      mod.fs_problems.push_back(Join(mods, id) + " was in the list of mods and is gone: the folder changed while it was read");
-    } else if (kind == PathKind::kLink) {
-      mod.not_read = "it is a link, which is not loaded";
-    } else if (kind != PathKind::kFolder) {
-      mod.not_read = "it is not a folder";
-    } else {
-      OpenResult child_result = OpenResult::kFailed;
-      int child_error = 0;
-      const Folder child = mods_folder.OpenChild(id, &child_result, &child_error);
-      if (!child.ok()) {
-        if (child_result == OpenResult::kLink) {
-          mod.not_read = "it is a link, which is not loaded";
-        } else if (child_result == OpenResult::kNotFolder) {
-          mod.not_read = "it is not a folder";
-        } else if (child_result == OpenResult::kMissing) {
-          mod.fs_problems.push_back(Join(mods, id) + " was in the list of mods and is gone: the folder changed while it was read");
-        } else {
-          mod.fs_problems.push_back(Join(mods, id) + " could not be opened: " + ErrnoText(child_error));
-        }
-      } else {
-        FolderRead read;
-        Walk(child, std::string(), 0, &read);
-        ModFolderInput input;
-        input.folder_name = id;
-        input.files = read.files;
-        mod.reading = ReadModFolder(input);
-        DropIfIncomplete(read, &mod.reading);
-        mod.fs_problems = std::move(read.fs_problems);
-      }
-    }
+    mod.not_read = std::move(read.not_read);
+    mod.fs_problems = std::move(read.fs_problems);
+    mod.reading = std::move(read.reading);
     listed.push_back(std::move(mod));
   }
   const auto is_ok = [](const ListedMod& mod) { return mod.not_read.empty() && mod.fs_problems.empty() && mod.reading.ok; };

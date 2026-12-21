@@ -21,7 +21,7 @@ namespace crescent::fs {
 
 // ---- Faults, for tests ----
 
-// Called before each file system call with the call's name ("lstat", "stat", "open", "read", "opendir", "readdir", "readlink", "symlink", "unlink", "chmod", "access",
+// Called before each file system call with the call's name ("lstat", "stat", "open", "read", "opendir", "readdir", "readlink", "symlink", "unlink", "rmdir", "chmod", "access",
 // "realpath", "mkdir", "openat", "fstatat", "rename", "fstat", and, for WriteNewFile, "write" before each write(2) and "fsync" before the flush) and its path (an entry of an open folder is the folder's path joined with the entry's name). Returns 0 to let the call
 // happen, or an errno to make it fail with.
 using FaultHook = std::function<int(const std::string& op, const std::string& path)>;
@@ -126,6 +126,14 @@ FolderAccess ProbeFolder(const std::string& path, int* error = nullptr);
 // the call.
 enum class OpenResult { kOk, kMissing, kLink, kNotFolder, kDenied, kFailed };
 
+// What a stat says of an entry that a fingerprint of a folder is made of.
+struct EntryStat {
+  unsigned long long size = 0;
+  unsigned long long inode = 0;
+  long long modified_ns = 0;  // nanoseconds since the epoch
+  long long changed_ns = 0;
+};
+
 class Folder {
  public:
   Folder() = default;
@@ -184,6 +192,19 @@ class Folder {
   // Sets the permission bits of a link itself (not of what it points to). Where the system has no such thing (Linux), that is not an error: 0.
   int SetLinkMode(const std::string& name, unsigned mode) const;
   int Unlink(const std::string& name) const;
+  // Removes the empty folder `name` of this folder (unlinkat with AT_REMOVEDIR); a link or a file there is not removed (ENOTDIR). The fault hook sees "rmdir".
+  int RemoveFolder(const std::string& name) const;
+  // Sets the permission bits (07777) of the file or folder `name` of this folder, never of a link (the entry is opened with O_NOFOLLOW: a link fails with ELOOP). Returns 0 or
+  // the errno. The umask does not apply. The fault hook sees "chmod".
+  int SetEntryMode(const std::string& name, unsigned mode) const;
+  // Sets the permission bits of this very folder (fchmod on the open descriptor). Returns 0 or the errno. The fault hook sees "chmod".
+  int SetOwnMode(unsigned mode) const;
+  // Renames the entry `from` of this folder to `to`, also of this folder (renameat): no path is looked up, so a link put above this folder after it was opened leads nowhere. A
+  // folder is replaced only when it is empty. Returns 0 or the errno. The fault hook sees "rename" with the path of `from`.
+  int RenameEntry(const std::string& from, const std::string& to) const;
+  // What the entry `name` of this folder is, without following a link, with what a change of it would change: its size, its inode, and its modification and change times to the
+  // nanosecond (where the file system keeps them). kInaccessible, with the errno in *error, when it could not be looked at.
+  PathKind StatOfEntry(const std::string& name, EntryStat* stat, int* error = nullptr) const;
 
  private:
   Folder(int fd, std::string path) : fd_(fd), path_(std::move(path)) {}

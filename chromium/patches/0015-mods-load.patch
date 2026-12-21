@@ -1,0 +1,58 @@
+diff --git a/chrome/browser/extensions/extension_management.cc b/chrome/browser/extensions/extension_management.cc
+--- a/chrome/browser/extensions/extension_management.cc
++++ b/chrome/browser/extensions/extension_management.cc
+@@ -48,6 +48,7 @@
+ #include "components/pref_registry/pref_registry_syncable.h"
+ #include "components/prefs/pref_service.h"
+ #include "content/public/common/content_switches.h"
++#include "crescent/staged_mod_policy.h"
+ #include "extensions/browser/blocklist_extension_prefs.h"
+ #include "extensions/browser/cws_info_service.h"
+ #include "extensions/browser/extension_prefs.h"
+@@ -456,6 +457,16 @@ bool ExtensionManagement::IsAllowedByUnpackedDeveloperModePolicy(
+   if (g_allow_unpacked_without_developer_mode_for_testing) {
+     return true;
+   }
++  // Crescent: an extension inside a mod staging folder may be active only while Crescent's mods engine has a live record for exactly it (crescent/staged_mod_policy.h), with
++  // developer mode on or off; this also refuses one at Chromium's start, before Crescent's own provider exists. Nothing else gains the exception.
++  switch (crescent::JudgeStagedExtension(profile_->GetOriginalProfile()->GetPath(), extension.path(), extension.id())) {
++    case crescent::StagedModVerdict::kAuthorized:
++      return true;
++    case crescent::StagedModVerdict::kRefused:
++      return false;
++    case crescent::StagedModVerdict::kNotStaged:
++      break;
++  }
+   if (!extension.is_extension()) {
+     return true;
+   }
+diff --git a/chrome/browser/profiles/BUILD.gn b/chrome/browser/profiles/BUILD.gn
+--- a/chrome/browser/profiles/BUILD.gn
++++ b/chrome/browser/profiles/BUILD.gn
+@@ -1071,6 +1071,7 @@ source_set("profiles_extra_parts_impl") {
+     deps += [
+       "//chrome/browser/extensions/keyed_services:keyed_service_factories",
+       "//chrome/browser/ui/webui/omnibox_internals/aim_eligibility_extension",
++      "//crescent:mods_service",
+       "//extensions/browser",
+     ]
+     if (enable_webui_ntp) {
+diff --git a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc b/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
+--- a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
++++ b/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
+@@ -562,6 +562,7 @@
+ #include "chrome/browser/sync_file_system/sync_file_system_service_factory.h"
+ #include "chrome/browser/ui/web_applications/web_app_metrics_factory.h"
+ #include "chrome/browser/web_applications/web_app_provider_factory.h"
++#include "crescent/mods_service.h"
+ #include "components/webapps/isolated_web_apps/reading/response_reader_registry_factory.h"  // nogncheck
+ #include "components/webapps/isolated_web_apps/url_loading/url_loader_factory.h"  // nogncheck
+ 
+@@ -925,6 +926,7 @@ void ChromeBrowserMainExtraPartsProfiles::
+   ContextualSearchServiceFactory::GetInstance();
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+   controlled_frame::ControlledFrameMediaPermissionCacheFactory::GetInstance();
++  crescent::ModsServiceFactory::GetInstance();
+ #endif
+   CookieSettingsFactory::GetInstance();
+ #if !BUILDFLAG(IS_ANDROID)
