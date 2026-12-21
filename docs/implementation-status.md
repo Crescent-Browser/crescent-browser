@@ -1,5 +1,14 @@
 # Implementation status — 2026-11-13
 
+## Drags like Arc's: the row stays, the Favorites open a slot, the grid is four columns (2026-12-21, branch `desktop/arc-drag-ux`)
+
+Owner compared the sidebar with Arc. Design in `docs/sidebar-rows-design.md` §21; rules in `drag_source_policy.h` and `sidebar_header_policy.h`.
+
+- **The dragged row stays where it is.** Pin drags (a folder's pin, a folder, a snoozed row) and the Spaces page's rows already kept the row itself in its place, faded (35%), with a copy following the pointer and the one insertion line. The tabs Chromium drags (loose pins, Today's tabs, split views, a selection) are drawn by the strip's own views under the pointer, which left an empty gap: each dragged row's place now shows a dimmed mark (`SidebarDragSource`), read as the drag begins and moved with the list as it scrolls; it is not drawn while the copy covers it. Dropping rows back onto their own place shows no line (`OwnGap`) and changes nothing.
+- **Over the Favorites grid** the copy is a square favicon tile of the grid's tile size following the pointer (`SidebarFavoriteTile`; the real dragged views are made transparent, never moved), and the grid opens a slot at the place under the pointer, the tiles from there on making room (`FavoritesDrag::FollowGap`, the pinned vertical layout). The drop puts the Favorite at that slot (`FavoriteSlotIndex`). The outline round the whole grid, and the row-shaped copy, are gone. Folders and split views keep their refusal and row copy.
+- **The grid** is at most `columns` (default four) to a row; fewer tiles share the full width evenly (1: all of it, 2: halves, 3: thirds), four or more are four equal columns (`FavoriteTileAt`). Tiles stay favicon-only. A collapsed sidebar keeps its one column. Settings › Appearance › Favorites per row (3 to 6) still sets the most per row.
+- **Tests:** `FAVORITES_TILES_PASS` (`sidebar_header_smoke`), `DRAG_SOURCE_PASS` and the `FavoriteSlotIndex` checks (`sidebar_policy_smoke`), `tests/sidebar_arc_drag.test.mjs` for the wiring.
+
 ## Closing a window keeps its Today tabs (2026-12-19, branch `today/keep-tabs-on-window-close`)
 
 Closing a window used to drop its Today tabs: pins are the Profile's, Today tabs lived only in their window.
