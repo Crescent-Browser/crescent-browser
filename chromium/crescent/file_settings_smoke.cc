@@ -262,7 +262,7 @@ const char kAllKeys[] =
     "[appearance]\n"
     "mode = \"mono\"          # dark and plain\n"
     "page_frame = \"edge\"\n"
-    "favorite_columns = 6\n"
+    "favorite_columns = 3\n"
     "dim_unloaded = true\n"
     "tab_size = \"compact\"\n"
     "tab_spacing = \"roomy\"\n"
@@ -300,7 +300,7 @@ void WordsReachEveryProfile() {
   for (Profile* p : {&a, &b}) {
     Check(p->String(kMode) == "mono", "mode = mono in both Profiles");
     Check(p->Int(kFrame) == 2, "page_frame = edge");
-    Check(p->Int(kColumns) == 6, "favorite_columns = 6");
+    Check(p->Int(kColumns) == 3, "favorite_columns = 3");
     Check(p->Bool(kDim), "dim_unloaded = true");
     Check(p->Int(kScale) == 0, "tab_size = compact is 0");
     Check(p->Int(kSpacing) == 2, "tab_spacing = roomy is 2");
@@ -335,7 +335,7 @@ void WordsReachEveryProfile() {
       {kScale, "appearance", "tab_size", "\"default\"", 1},    {kScale, "appearance", "tab_size", "\"large\"", 2},
       {kSpacing, "appearance", "tab_spacing", "\"tight\"", 0}, {kSpacing, "appearance", "tab_spacing", "\"default\"", 1},
       {kSide, "sidebar", "side", "\"left\"", 0},               {kColumns, "appearance", "favorite_columns", "3", 3},
-      {kColumns, "appearance", "favorite_columns", "4", 4},    {kColumns, "appearance", "favorite_columns", "5", 5},
+      {kColumns, "appearance", "favorite_columns", "4", 4},
   };
   for (const Case& c : cases) {
     Write(w.Settings(), std::string("[") + c.section + "]\n" + c.name + " = " + c.toml + "\n");
@@ -576,7 +576,7 @@ void BadValuesAreWarnings() {
   Check(a.Modifiable(kScale) && !FileSettings::Get().Row(kScale).in_file, "a rejected key leaves its row the Profile's own");
   const std::vector<std::string> want = {
       "appearance.tab_size can't be \"huge\"; use compact, default or large",
-      "appearance.favorite_columns can't be 7; use 3, 4, 5 or 6",
+      "appearance.favorite_columns can't be 7; use 3 or 4",
       "appearance.dim_unloaded can't be \"yes\"; use true or false",
       "appearance.colour isn't a Crescent setting",
       "elsewhere isn't a Crescent setting",

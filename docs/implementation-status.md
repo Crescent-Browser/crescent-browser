@@ -9,6 +9,11 @@ Owner compared the sidebar with Arc. Design in `docs/sidebar-rows-design.md` §2
 - **The grid** is at most `columns` (default four) to a row; fewer tiles share the full width evenly (1: all of it, 2: halves, 3: thirds), four or more are four equal columns (`FavoriteTileAt`). Tiles stay favicon-only. A collapsed sidebar keeps its one column. Settings › Appearance › Favorites per row (3 to 6) still sets the most per row.
 - **Tests:** `FAVORITES_TILES_PASS` (`sidebar_header_smoke`), `DRAG_SOURCE_PASS` and the `FavoriteSlotIndex` checks (`sidebar_policy_smoke`), `tests/sidebar_arc_drag.test.mjs` for the wiring.
 
+## A Favorite with a preview shows no hover card; Favorites are at most four to a row (2026-12-21, branch `desktop/preview-no-hover-card`)
+
+- **No hover card over a preview.** Chromium's tab hover card (title and host) sat over the corner of a Favorite's hover preview. As in Arc, a Favorite whose site has a preview (`SitePreviewFor` has a value) is given no card from the pointer (`HoverCardShownFor` in `site_preview_policy.h`, called from `TabView::UpdateHoverCard`; one open for another row goes). Favorites with no preview, pinned rows and Today rows keep theirs, and a card from keyboard focus is as before. Test: `site_preview_smoke`.
+- **Four to a row at most.** Settings › Appearance › Favorites per row offers 3 or 4 (4 is the default); `settings.toml` `favorite_columns` allows the same. A stored 5 or 6 (or anything larger) reads as 4 (`ParseFavoriteColumns`), so existing Profiles show 4, and an export from an older build holding 5 or 6 is not restored. Fewer than four tiles still share the row evenly; six Favorites wrap 4 + 2. Tests: `theme_smoke`, `file_settings_smoke`, `settings_actions_smoke`, `sidebar_header_smoke`, the native `settings_map_test`.
+
 ## Closing a window keeps its Today tabs (2026-12-19, branch `today/keep-tabs-on-window-close`)
 
 Closing a window used to drop its Today tabs: pins are the Profile's, Today tabs lived only in their window.
@@ -1881,7 +1886,7 @@ as what they look like and names the colours of the look.
 Appearance, part 2 (port plan later backlog: Appearance expansion, 2026-11-23; the Crest study's
 Appearance row), `crescent/tab_appearance.h`: Settings › Appearance gains a Sidebar section, per
 Profile.
-- Favorites per row (`crescent.appearance.favorite_columns`): 3, 4, 5 or 6 (4 as before). The
+- Favorites per row (`crescent.appearance.favorite_columns`): 3, 4, 5 or 6 (4 as before); since 2026-12-21 only 3 or 4 (see the note at the top). The
   grid fits the number to the sidebar, never making a tile smaller than the vertical tab minimum,
   so 6 in a narrow sidebar shows fewer; a collapsed sidebar stays one per row. A stored value that
   isn't a choice is the default. A change lays out every window of the Profile at once (the

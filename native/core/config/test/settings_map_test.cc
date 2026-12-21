@@ -109,7 +109,7 @@ void TheMapItself() {
   CheckEq(AllowedValues(*FindSetting("sidebar", "side")), "left or right", "two words");
   CheckEq(AllowedValues(*FindSetting("appearance", "mode")), "spectrum or mono", "mode words");
   CheckEq(AllowedValues(*FindSetting("appearance", "page_frame")), "rounded, square or edge", "frame words");
-  CheckEq(AllowedValues(*FindSetting("appearance", "favorite_columns")), "3, 4, 5 or 6", "numbers");
+  CheckEq(AllowedValues(*FindSetting("appearance", "favorite_columns")), "3 or 4", "numbers");
   CheckEq(AllowedValues(*FindSetting("appearance", "dim_unloaded")), "true or false", "bool");
   CheckEq(AllowedValues(*FindSetting("peek", "size")), "compact, standard or large", "peek size words");
   CheckEq(AllowedValues(*FindSetting("peek", "dim")), "off, light, standard or strong", "peek dim words");
@@ -136,7 +136,7 @@ void WordsToPrefsAndBack() {
       {"appearance", "page_frame", "\"square\"", PrefValue::Integer(1)},
       {"appearance", "page_frame", "\"edge\"", PrefValue::Integer(2)},
       {"appearance", "favorite_columns", "3", PrefValue::Integer(3)},
-      {"appearance", "favorite_columns", "6", PrefValue::Integer(6)},
+      {"appearance", "favorite_columns", "4", PrefValue::Integer(4)},
       {"appearance", "dim_unloaded", "true", PrefValue::Bool(true)},
       {"appearance", "dim_unloaded", "false", PrefValue::Bool(false)},
       {"appearance", "tab_size", "\"compact\"", PrefValue::Integer(0)},
@@ -199,7 +199,7 @@ void WrongValues() {
       {"appearance", "mode", "\"Mono\""},       {"appearance", "mode", "\"dark\""},        {"appearance", "mode", "1"},
       {"appearance", "mode", "true"},           {"appearance", "mode", "\"\""},
       {"appearance", "page_frame", "1"},        {"appearance", "page_frame", "\"Rounded card\""}, {"appearance", "page_frame", "\"card\""},
-      {"appearance", "favorite_columns", "2"},  {"appearance", "favorite_columns", "7"},   {"appearance", "favorite_columns", "\"4\""},
+      {"appearance", "favorite_columns", "2"},  {"appearance", "favorite_columns", "5"},  {"appearance", "favorite_columns", "6"},  {"appearance", "favorite_columns", "7"},   {"appearance", "favorite_columns", "\"4\""},
       {"appearance", "favorite_columns", "4.0"},{"appearance", "favorite_columns", "-4"},  {"appearance", "favorite_columns", "9223372036854775807"},
       {"appearance", "dim_unloaded", "\"true\""},{"appearance", "dim_unloaded", "1"},      {"appearance", "dim_unloaded", "\"yes\""},
       {"appearance", "tab_size", "\"huge\""},   {"appearance", "tab_size", "1"},           {"appearance", "tab_size", "[\"compact\"]"},
@@ -250,7 +250,7 @@ void Resolving() {
   g_section = "resolve";
   {  // everything, in two ways of writing tables
     SettingsResolved r = ResolveSettings(ParseOrDie(
-        "[appearance]\nmode = \"mono\"\npage_frame = \"edge\"\nfavorite_columns = 5\ndim_unloaded = true\ntab_size = \"large\"\ntab_spacing = \"roomy\"\n"
+        "[appearance]\nmode = \"mono\"\npage_frame = \"edge\"\nfavorite_columns = 3\ndim_unloaded = true\ntab_size = \"large\"\ntab_spacing = \"roomy\"\n"
         "[sidebar]\nside = \"right\"\nedge_reveal = false\n"));
     Check(r.warnings.empty(), "no warnings");
     Check(r.settings.size() == 8, "eight settings");
@@ -260,7 +260,7 @@ void Resolving() {
     };
     expect("crescent.appearance.mode", PrefValue::String("mono"));
     expect("crescent.appearance.page_frame", PrefValue::Integer(2));
-    expect("crescent.appearance.favorite_columns", PrefValue::Integer(5));
+    expect("crescent.appearance.favorite_columns", PrefValue::Integer(3));
     expect("crescent.appearance.dim_unloaded", PrefValue::Bool(true));
     expect("crescent.appearance.tab_scale", PrefValue::Integer(2));
     expect("crescent.appearance.tab_spacing", PrefValue::Integer(2));
@@ -321,7 +321,7 @@ void Resolving() {
     Check(r.settings.empty(), "nothing applies");
     const std::vector<std::string> want = {
         "appearance.dim_unloaded can't be \"yes\"; use true or false",
-        "appearance.favorite_columns can't be 9; use 3, 4, 5 or 6",
+        "appearance.favorite_columns can't be 9; use 3 or 4",
         "appearance.mode can't be 3; use spectrum or mono",
         "appearance.page_frame can't be a list; use rounded, square or edge",
         "appearance.tab_size can't be a table; use compact, default or large",

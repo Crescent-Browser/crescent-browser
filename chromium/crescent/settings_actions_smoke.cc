@@ -1673,7 +1673,7 @@ int main(int argc, char** argv) {
     source_look->SetInteger(crescent::kSidebarSidePref, 1);
     source_look->SetInteger(crescent::kTabScalePref, 0);
     source_look->SetInteger(crescent::kTabSpacingPref, 2);
-    source_look->SetInteger(crescent::kFavoriteColumnsPref, 6);
+    source_look->SetInteger(crescent::kFavoriteColumnsPref, 3);
     source_look->SetInteger(crescent::kPageFramePref, 2);
     source_look->SetBoolean(crescent::kDimUnloadedPref, true);
     const base::DictValue carried = crescent::ExportOrganizationSettings(source_look.get());
@@ -1685,7 +1685,7 @@ int main(int argc, char** argv) {
     CHECK_EQ(target_look->GetInteger(crescent::kSidebarSidePref), 1);
     CHECK_EQ(target_look->GetInteger(crescent::kTabScalePref), 0);
     CHECK_EQ(target_look->GetInteger(crescent::kTabSpacingPref), 2);
-    CHECK_EQ(target_look->GetInteger(crescent::kFavoriteColumnsPref), 6);
+    CHECK_EQ(target_look->GetInteger(crescent::kFavoriteColumnsPref), 3);
     CHECK_EQ(target_look->GetInteger(crescent::kPageFramePref), 2);
     CHECK(target_look->GetBoolean(crescent::kDimUnloadedPref));
     // A value that is not one of the choices is not restored.
@@ -1697,7 +1697,12 @@ int main(int argc, char** argv) {
     bad_look.Set(crescent::kPageFramePref, 9);
     CHECK_EQ(crescent::ImportOrganizationSettings(target_look.get(), bad_look), 0u);
     CHECK_EQ(target_look->GetInteger(crescent::kSidebarSidePref), 1);
-    CHECK_EQ(target_look->GetInteger(crescent::kFavoriteColumnsPref), 6);
+    CHECK_EQ(target_look->GetInteger(crescent::kFavoriteColumnsPref), 3);
+    // Five or six, which an older build could choose, is not restored either: more than four to a row is gone.
+    base::DictValue old_look;
+    old_look.Set(crescent::kFavoriteColumnsPref, 6);
+    CHECK_EQ(crescent::ImportOrganizationSettings(target_look.get(), old_look), 0u);
+    CHECK_EQ(target_look->GetInteger(crescent::kFavoriteColumnsPref), 3);
     std::cout << "APPEARANCE_EXPORT_PASS\n";
   }
 
