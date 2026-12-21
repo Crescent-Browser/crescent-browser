@@ -1208,7 +1208,7 @@ void Widening() {
   cfg::CodeItemInput api = Mod();
   const cfg::CodeItem without = Item(api);
   api.permissions.chrome = {"crescent"};
-  Equal(Lines(cfg::DescribeCodeItem(&without, Item(api)).asks), {"+ Browser permission: crescent"}, "added");
+  Equal(Lines(cfg::DescribeCodeItem(&without, Item(api)).asks), {"+ Use Crescent's API for mods"}, "added");
   Equal(Lines(cfg::DescribeCodeItem(nullptr, Item(api)).asks), {}, "not in a first version");
   const cfg::CodeItem with = Item(api);
   Equal(Lines(cfg::DescribeCodeItem(&with, with).asks), {}, "nor when it stays");
@@ -1235,8 +1235,8 @@ void Prompt() {
   Equal(prompt.kind_text, "A mod", "the kind");
   Equal(prompt.size_text, "2 files, 3 bytes", "the size");
   Equal(prompt.runs_inside, "", "no sites");
-  Equal(Lines(prompt.asks), {"See the names of your Spaces", "Switch between your Spaces", "Show a line in your sidebar", "Browser permission: sidePanel",
-                             "Browser permission: storage"},
+  Equal(Lines(prompt.asks), {"See the names of your Spaces", "Switch between your Spaces", "Show a line in your sidebar", "Show a panel beside your page",
+                             "Keep its own data"},
         "a first version asks, in the table's order, with nothing marked new");
   Equal(Lines(prompt.no_longer), {}, "and drops nothing");
   Equal(FileLines(prompt.files), {"manifest.json: 2 bytes", "worker.js: 1 byte"}, "a first version shows every file");
@@ -1248,7 +1248,7 @@ void Prompt() {
   prompt = cfg::DescribeCodeItem(&approved, next);
   Equal(Lines(prompt.asks),
         {"+ later: See which pages on a site you choose you have visited, may ask for later", "See the names of your Spaces", "Switch between your Spaces",
-         "Show a line in your sidebar", "Browser permission: sidePanel", "Browser permission: storage"},
+         "Show a line in your sidebar", "Show a panel beside your page", "Keep its own data"},
         "a new optional permission is marked, and comes first");
   Check(prompt.asks.size() == 6 && prompt.asks[0].is_new && prompt.asks[0].later, "and comes first");
   Equal(FileLines(prompt.files), {"manifest.json: changed, 2 bytes to 1.0 KB", "new.js: new file, 912 bytes"}, "a later version shows what changed");
@@ -1260,7 +1260,7 @@ void Prompt() {
   less.permissions.chrome = {};
   prompt = cfg::DescribeCodeItem(&approved, Item(less));
   Equal(Lines(prompt.asks), {"See the names of your Spaces"}, "what stays");
-  Equal(Lines(prompt.no_longer), {"Switch between your Spaces", "Show a line in your sidebar", "Browser permission: sidePanel", "Browser permission: storage"},
+  Equal(Lines(prompt.no_longer), {"Switch between your Spaces", "Show a line in your sidebar", "Show a panel beside your page", "Keep its own data"},
         "what is dropped");
   Equal(FileLines(prompt.files), {"worker.js: can now run as a program"}, "an exec bit alone");
   const cfg::CodeItem runs = Item(less);
@@ -1277,16 +1277,16 @@ void Prompt() {
   required.permissions.crescent = {"tabs.read"};
   required.permissions.chrome = {"tabs"};
   const cfg::CodeItem as_optional = Item(optional), as_required = Item(required);
-  Equal(Lines(cfg::DescribeCodeItem(&as_optional, as_required).asks), {"+ See which tabs are in which Space", "+ Browser permission: tabs"}, "now required");
+  Equal(Lines(cfg::DescribeCodeItem(&as_optional, as_required).asks), {"+ See which tabs are in which Space", "+ See the addresses, titles and icons of your open tabs, also while they load"}, "now required");
   Equal(Lines(cfg::DescribeCodeItem(&as_required, as_optional).asks),
-        {"+ later: See which tabs are in which Space, may ask for later", "+ later: Browser permission: tabs, may ask for later"}, "now optional");
+        {"+ later: See which tabs are in which Space, may ask for later", "+ later: See the addresses, titles and icons of your open tabs, also while they load, may ask for later"}, "now optional");
   Equal(Lines(cfg::DescribeCodeItem(&as_required, as_optional).no_longer), {}, "nothing dropped");
 
   // Each declaration has its line.
   cfg::CodeItemInput twice = required;
   twice.permissions.optional = {"tabs.read"};
   Equal(Lines(cfg::DescribeCodeItem(nullptr, Item(twice)).asks),
-        {"See which tabs are in which Space", "Browser permission: tabs", "later: See which tabs are in which Space, may ask for later"}, "both said");
+        {"See which tabs are in which Space", "See the addresses, titles and icons of your open tabs, also while they load", "later: See which tabs are in which Space, may ask for later"}, "both said");
 
   // Every permission of the table, with history hosts, and one this Crescent does not know.
   cfg::CodeItemInput all = Mod();
@@ -2180,6 +2180,22 @@ void HostGrants() {
 
 // ---- A path pattern that a longer one lies inside ----
 
+// A mod may not name a port (mod_manifest.h), but the comparison is shared with other kinds of item and keeps one: another string is another grant, a gain either way.
+void PortsKeptApart() {
+  const std::vector<std::string> grants = {"https://example.test/*", "https://example.test:*/*", "https://example.test:443/*", "https://example.test:8443/*", "https://example.test:8444/*"};
+  for (const std::string& from : grants) {
+    for (const std::string& to : grants) {
+      cfg::CodeItemInput before = Mod();
+      before.permissions.hosts = {from};
+      cfg::CodeItemInput after = Mod();
+      after.permissions.hosts = {to};
+      const cfg::CodeItem first = Item(before), second = Item(after);
+      const cfg::CodeChange change = cfg::CompareCodeItems(&first, second);
+      Check(change.permissions_grew == (from != to), "the port in " + from + " to " + to + (from != to ? " is a gain" : " is no gain"));
+    }
+  }
+}
+
 void Containment() {
   using In = cfg::CodeItemInput;
   cfg::CodeItemInput base = Boost();
@@ -2299,9 +2315,9 @@ void Followups() {
   Equal(Lines(cfg::DescribeCodeItem(&required_item, optional_item).no_longer), {}, "nothing is dropped when it only became optional");
   Equal(Lines(cfg::DescribeCodeItem(&optional_item, required_item).no_longer), {}, "nor when it only became required");
   Equal(Lines(cfg::DescribeCodeItem(&required_item, Item(Mod())).no_longer),
-        {"See the names of your Spaces", "No longer lists site permission https://A.com/y", "Browser permission: storage"}, "but is when it goes");
+        {"See the names of your Spaces", "No longer lists site permission https://A.com/y", "Keep its own data"}, "but is when it goes");
   Equal(Lines(cfg::DescribeCodeItem(&optional_item, Item(Mod())).no_longer),
-        {"later: See the names of your Spaces, may ask for later", "later: Browser permission: storage, may ask for later",
+        {"later: See the names of your Spaces, may ask for later", "later: Keep its own data, may ask for later",
          "later: No longer lists optional site permission https://A.com/x"},
         "an optional declaration that goes");
 
@@ -2451,6 +2467,7 @@ int main(int argc, char** argv) {
   Invisible();
   ContentScripts();
   HostGrants();
+  PortsKeptApart();
   Containment();
   Patterns();
   Crowd();

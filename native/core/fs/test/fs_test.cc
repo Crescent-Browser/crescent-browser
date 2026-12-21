@@ -2,6 +2,7 @@
 // What the file layer gained when the browser's sync files began to share it (the rest of it is tested through the command-line tool, ctest `crescent_cli`): the read of a file
 // that is ours (a link at the end is an error, a file with two names is not a regular file, absent is only ENOENT or ENOTDIR), the number of names a look at a file reports,
 // and the fault hook on both. Run from a temporary folder of its own.
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -41,6 +43,14 @@ int main() {
   const char* made = mkdtemp(pattern.data());
   if (!made) return 2;
   const std::string root(made);
+  // The tests of faults mean nothing without the hook: fail at once, not by passing for want of any fault.
+#ifdef CRESCENT_FS_EXPECT_NO_FAULTS
+  // An official build has no hook: say so, and stop, since every check below makes a call fail.
+  Check(!FaultsAvailable(), "an official build has no fault hook");
+  std::printf("%d checks, %d failures\n", g_checks, g_failures);
+  return g_failures == 0 ? 0 : 1;
+#endif
+  Check(FaultsAvailable(), "the fault hook is compiled in (CRESCENT_FS_FAULTS)");
   const std::string file = root + "/marker", link = root + "/link", hard = root + "/hard", folder = root + "/folder";
   Write(file, "abc\n");
   Check(symlink("marker", link.c_str()) == 0 && ::link(file.c_str(), hard.c_str()) == 0 && mkdir(folder.c_str(), 0755) == 0, "the test's folder was made");
@@ -255,6 +265,156 @@ int main() {
       opened.Names(&error);
     }
     Check(reads >= 12, "names: and Names reads them all: " + std::to_string(reads));
+  }
+
+  // The calls of an open folder that a code folder is read and made with: nothing is looked up by path name again.
+  {
+    const std::string held = root + "/code-held", other = root + "/code-other", moved = root + "/code-moved";
+    Check(mkdir(held.c_str(), 0755) == 0 && mkdir(other.c_str(), 0755) == 0, "held: two folders were made");
+    for (int i = 0; i < 10; ++i) Write(held + "/f" + std::to_string(i), "x");
+    OpenResult opened = OpenResult::kFailed;
+    int error = 0;
+    Folder folder = Folder::Open(held, &opened, &error);
+    Check(folder.ok() && opened == OpenResult::kOk, "held: the folder is open");
+    // A link at the end is refused by Open, and followed once when asked to: what is held is then the folder it led to, whatever the link leads to afterwards.
+    {
+      const std::string via = root + "/code-via";
+      Check(symlink(held.c_str(), via.c_str()) == 0, "held: a link to the folder");
+      OpenResult linked = OpenResult::kOk;
+      Check(!Folder::Open(via, &linked, &error).ok() && linked == OpenResult::kLink, "Open: a link at the end is not followed");
+      Folder followed = Folder::Open(via, &linked, &error, /*follow_link=*/true);
+      Check(followed.ok() && linked == OpenResult::kOk && followed.Kind("f1") == PathKind::kFile, "Open: with follow_link it is, and the folder is the one it led to");
+      Check(unlink(via.c_str()) == 0 && symlink(other.c_str(), via.c_str()) == 0, "held: the link now leads elsewhere");
+      Check(followed.Kind("f1") == PathKind::kFile, "Open: what is held is still the first folder");
+      Check(unlink(via.c_str()) == 0 && symlink((root + "/code-nowhere").c_str(), via.c_str()) == 0, "held: a link to nowhere");
+      Check(!Folder::Open(via, &linked, &error, true).ok() && linked == OpenResult::kMissing, "Open: a link to nowhere is missing");
+      unlink(via.c_str());
+    }
+    bool cut = false;
+    std::vector<std::string> some = folder.NamesUpTo(4, &cut, &error);
+    Check(some.size() == 4 && cut && error == 0, "NamesUpTo: four of ten names, and it says there were more");
+    std::vector<std::string> all = folder.NamesUpTo(10, &cut, &error);
+    Check(all.size() == 10 && !cut && all.front() == "f0", "NamesUpTo: exactly the number there are is not cut short, and the names are in byte order");
+    Check(folder.NamesUpTo(0, &cut, &error).empty() && cut, "NamesUpTo: a limit of none reads none");
+    {
+      int reads = 0;
+      const FaultHook hook = [&](const std::string& op, const std::string&) {
+        if (op == "readdir") ++reads;
+        return 0;
+      };
+      const ScopedFaults faults(&hook);
+      folder.NamesUpTo(3, &cut, &error);
+      Check(reads <= 6, "NamesUpTo: the folder is read no further than the limit needs: " + std::to_string(reads) + " reads");
+    }
+    // Children are opened without following a link.
+    Check(mkdir((held + "/sub").c_str(), 0755) == 0 && symlink(other.c_str(), (held + "/away").c_str()) == 0, "held: a folder and a link were made");
+    Folder sub = folder.OpenChild("sub", &opened, &error);
+    Check(sub.ok() && opened == OpenResult::kOk, "OpenChild: a folder opens");
+    Folder away = folder.OpenChild("away", &opened, &error);
+    Check(!away.ok() && opened == OpenResult::kLink, "OpenChild: a link is a link, and is not followed");
+    Check(!folder.OpenChild("f1", &opened, &error).ok() && opened == OpenResult::kNotFolder, "OpenChild: a file is not a folder");
+    Check(!folder.OpenChild("nothing", &opened, &error).ok() && opened == OpenResult::kMissing, "OpenChild: nothing is missing");
+    // MakeFolder and WriteNewFile refuse what is there, a link included, and never write through one.
+    Check(folder.MakeFolder("sub", 0755) == EEXIST && folder.MakeFolder("away", 0755) == EEXIST && folder.MakeFolder("f1", 0755) == EEXIST, "MakeFolder: anything there is EEXIST");
+    Check(folder.MakeFolder("fresh", 0755) == 0 && KindOf(held + "/fresh") == PathKind::kFolder, "MakeFolder: a new folder is made");
+    bool made = true;
+    Check(folder.WriteNewFile("away", 0644, "x", &made) == EEXIST && !made, "WriteNewFile: a link at the name is refused");
+    Check(folder.WriteNewFile("f1", 0644, "y", &made) == EEXIST && !made, "WriteNewFile: a file at the name is refused");
+    Check(symlink((other + "/target").c_str(), (held + "/dangling").c_str()) == 0 && folder.WriteNewFile("dangling", 0644, "x", &made) == EEXIST && KindOf(other + "/target") == PathKind::kAbsent,
+          "WriteNewFile: a link to nowhere is not made into a file behind it");
+    Check(folder.WriteNewFile("new.txt", 0644, "hello", &made) == 0 && made, "WriteNewFile: a new file is written");
+    std::string text;
+    Check(ReadRegularFile(held + "/new.txt", 20, &text) == ReadOutcome::kOk && text == "hello", "WriteNewFile: with what was given");
+    // The folder that was opened is the folder written to, whatever is at its path now.
+    Check(rename(held.c_str(), moved.c_str()) == 0 && symlink(other.c_str(), held.c_str()) == 0, "held: the path now leads to another folder");
+    Check(folder.WriteNewFile("after.txt", 0644, "z", &made) == 0 && KindOf(moved + "/after.txt") == PathKind::kFile && KindOf(other + "/after.txt") == PathKind::kAbsent,
+          "WriteNewFile: the write went to the folder that was opened, not to the one the path leads to");
+    Folder swapped_sub = folder.OpenChild("sub", &opened, &error);
+    Check(swapped_sub.ok() && swapped_sub.WriteNewFile("deep.txt", 0644, "z", &made) == 0 && KindOf(moved + "/sub/deep.txt") == PathKind::kFile, "OpenChild: nor does a child follow the path");
+    // ReadEntry: names, size, and a link is an error.
+    Write(moved + "/two", "abcdef");
+    Check(::link((moved + "/two").c_str(), (moved + "/two-b").c_str()) == 0, "held: a file with two names");
+    unsigned long links = 0;
+    unsigned long long size = 0;
+    int reads = 0;
+    const FaultHook count_reads = [&](const std::string& op, const std::string&) {
+      if (op == "read") ++reads;
+      return 0;
+    };
+    {
+      const ScopedFaults faults(&count_reads);
+      text = "stale";
+      Check(folder.ReadEntry("two", 100, &text, &error, &links, &size) == ReadOutcome::kNotRegular && text.empty() && links == 2 && size == 6,
+            "ReadEntry: a file with two names is refused, and says it has two and how large it is");
+      Check(reads == 0, "ReadEntry: and not a byte of it was read");
+    }
+    Check(folder.ReadEntry("two", 3, &text, &error, &links, &size) == ReadOutcome::kNotRegular && links == 2, "ReadEntry: a file with two names is refused before its size is");
+    Check(unlink((moved + "/two-b").c_str()) == 0, "held: one name is removed");
+    Check(folder.ReadEntry("two", 100, &text, &error, &links, &size) == ReadOutcome::kOk && text == "abcdef" && links == 1 && size == 6, "ReadEntry: with one name it is read");
+    Check(folder.ReadEntry("two", 3, &text, &error, &links, &size) == ReadOutcome::kTooLarge && text.empty() && links == 1 && size == 6, "ReadEntry: a file that is too large still says how large");
+    // A file that grows after its size was taken is too large, with what it was and no bytes.
+    {
+      const FaultHook grow = [&](const std::string& op, const std::string& path) {
+        if (op == "read" && path == held + "/two") {
+          Write(moved + "/two", std::string(300, 'x'));
+        }
+        return 0;
+      };
+      const ScopedFaults faults(&grow);
+      text = "stale";
+      links = 0;
+      size = 0;
+      Check(folder.ReadEntry("two", 100, &text, &error, &links, &size) == ReadOutcome::kTooLarge && text.empty() && size == 6,
+            "ReadEntry: a file that grew past the limit while it was read is too large, with the size it had and no bytes");
+    }
+    // A read that does not end as it began is no read: fewer bytes than fstat said (a short read, an early end), more, or the same count with another modification time.
+    {
+      Write(moved + "/two", "abcdef");
+      const auto changes = [&](const std::string& what, const std::function<void()>& change) {
+        Write(moved + "/two", "abcdef");
+        const struct timespec old_time[2] = {{1000, 0}, {1000, 0}};
+        Check(utimensat(AT_FDCWD, (moved + "/two").c_str(), old_time, 0) == 0, what + ": the file has an old modification time");
+        bool done = false;
+        const FaultHook hook = [&](const std::string& op, const std::string& path) {
+          if (!done && op == "read" && path == held + "/two") {
+            done = true;
+            change();
+          }
+          return 0;
+        };
+        const ScopedFaults faults(&hook);
+        text = "stale";
+        error = 0;
+        Check(folder.ReadEntry("two", 100, &text, &error, &links, &size) == ReadOutcome::kFailed && error == kChangedWhileRead && text.empty() && done,
+              what + ": the file changed while it was read, and nothing is given");
+        Check(ErrnoText(kChangedWhileRead).find("changed while it was read") != std::string::npos, what + ": and the words say so");
+      };
+      changes("a short read (truncated)", [&] { Check(truncate((moved + "/two").c_str(), 2) == 0, "truncated"); });
+      changes("an early end (emptied)", [&] { Check(truncate((moved + "/two").c_str(), 0) == 0, "emptied"); });
+      // Only the size tells these from an unchanged file: the modification time is put back.
+      changes("a short read that leaves the modification time alone", [&] {
+        Check(truncate((moved + "/two").c_str(), 2) == 0, "truncated");
+        const struct timespec old_again[2] = {{1000, 0}, {1000, 0}};
+        Check(utimensat(AT_FDCWD, (moved + "/two").c_str(), old_again, 0) == 0, "and the time put back");
+      });
+      changes("more bytes than fstat said", [&] { Write(moved + "/two", "abcdefghi"); });
+      changes("the same size and another modification time", [&] { Write(moved + "/two", "ghijkl"); });
+      Write(moved + "/two", "abcdef");
+      Check(folder.ReadEntry("two", 100, &text, &error, &links, &size) == ReadOutcome::kOk && text == "abcdef" && error == 0, "ReadEntry: unchanged, it is read");
+      // A failed second fstat is a failure.
+      int fstats = 0;
+      const FaultHook second = [&](const std::string& op, const std::string& path) {
+        if (op == "fstat" && path == held + "/two" && ++fstats == 2) return EIO;
+        return 0;
+      };
+      const ScopedFaults faults(&second);
+      Check(folder.ReadEntry("two", 100, &text, &error, &links, &size) == ReadOutcome::kFailed && error == EIO && text.empty(), "ReadEntry: a second fstat that fails is a failure");
+    }
+    Check(folder.ReadEntry("f1", 100, &text, &error, &links, &size) == ReadOutcome::kOk && links == 1, "ReadEntry: one name");
+    Check(folder.ReadEntry("away", 100, &text, &error, &links, &size) == ReadOutcome::kFailed && error != 0 && links == 0, "ReadEntry: a link is an error and never read through");
+    Check(folder.ReadEntry("sub", 100, &text, &error, &links, &size) == ReadOutcome::kNotRegular && links == 0, "ReadEntry: a folder is not a regular file");
+    Check(folder.ReadEntry("nothing", 100, &text, &error, &links, &size) == ReadOutcome::kAbsent, "ReadEntry: nothing is absent");
+    unlink(held.c_str());
   }
 
   const std::string command = "rm -rf '" + root + "'";

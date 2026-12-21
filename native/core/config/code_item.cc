@@ -223,7 +223,7 @@ void CheckFile(CodeKind kind, const std::string& id, const CodeFileInput& file, 
         problems.File(file.path, "is not one of a SuperBoost's files");
         return;
       }
-      const uint64_t limit = file.path == "boost.toml" ? kMaxBoostTomlBytes : file.path == kBoostScript ? kMaxBoostScriptBytes : kMaxBoostCssBytes;
+      const uint64_t limit = file.path == "boost.toml" ? kMaxBoostTomlBytes : file.path == kBoostScript ? kMaxCodeBoostScriptBytes : kMaxCodeBoostCssBytes;
       if (size > limit) problems.File(file.path, "is larger than " + std::to_string(limit / 1024) + " KB");
       if (binary) problems.File(file.path, "is a compiled program");
       return;
@@ -942,8 +942,7 @@ std::string ScriptOptions(const ContentScript& script, bool name_world) {
 
 // One of the permissions whose sentence names the history hosts.
 bool IsHistoryPermission(std::string_view name) {
-  return std::any_of(std::begin(kCrescentPermissions), std::end(kCrescentPermissions),
-                     [&](const CrescentPermission& p) { return p.name == name && p.sentence.find("%s") != std::string_view::npos; });
+  return std::any_of(std::begin(kCrescentPermissions), std::end(kCrescentPermissions), [&](const CrescentPermission& p) { return p.name == name && p.needs_sites; });
 }
 
 bool HoldsHistoryPermission(const CodePermissions& permissions) {
@@ -991,7 +990,9 @@ void BrowserAsks(const std::vector<std::string>& held, const std::vector<std::st
     // "crescent" lets a mod use chrome.crescent at all, and its own permissions say what it does: it is a line of its own only when a later version adds it.
     const bool fresh = gained && Has(*gained, name);
     if (name == "crescent" && !fresh) continue;
-    Ask(out, CodeAskKind::kBrowser, name, "Browser permission: " + Whole(name), later, fresh);
+    // A permission a mod may hold has its own sentence (mod_permissions.h); any other (a hook's, or one a newer Crescent allows) is said by its name.
+    const ChromiumPermission* known = FindChromiumPermission(name);
+    Ask(out, CodeAskKind::kBrowser, name, known ? std::string(known->sentence) : "Browser permission: " + Whole(name), later, fresh);
   }
 }
 

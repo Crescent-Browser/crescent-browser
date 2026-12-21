@@ -16,6 +16,7 @@ target_compile_options(crescent_control_core PRIVATE ${CRESCENT_STRICT})
 # released command ids and verb names.
 add_executable(crescent_control_test ${CMAKE_CURRENT_SOURCE_DIR}/test/control_test.cc)
 target_link_libraries(crescent_control_test PRIVATE crescent_control_core crescent_command_core)
+target_sources(crescent_control_test PRIVATE $<TARGET_OBJECTS:crescent_fs_faults>)  # with the fault hook
 target_compile_options(crescent_control_test PRIVATE ${CRESCENT_STRICT})
 # The sealed grants file needs real crypto: the sync core's test provider, where OpenSSL 3 is found.
 if(TARGET crescent_sync_test_crypto)

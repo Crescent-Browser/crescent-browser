@@ -12,11 +12,13 @@
 #include <algorithm>
 #include <cstring>
 #include <limits>
+#include <utility>
 
 namespace crescent::fs {
 
 namespace {
 
+#ifdef CRESCENT_FS_FAULTS
 const FaultHook* g_hook = nullptr;
 
 // 0, or the errno a test wants this call to fail with.
@@ -24,6 +26,10 @@ int Injected(const char* op, const std::string& path) {
   if (!g_hook || !*g_hook) return 0;
   return (*g_hook)(op, path);
 }
+#else
+// A release build has no hook: this is a constant the compiler removes every call of.
+constexpr int Injected(const char*, const std::string&) { return 0; }
+#endif
 
 bool IsAbsentErrno(int code) { return code == ENOENT || code == ENOTDIR; }
 
@@ -70,17 +76,33 @@ int Enumerate(const std::string& path, const std::function<bool(const std::strin
 
 }  // namespace
 
+#ifdef CRESCENT_FS_FAULTS
+bool FaultsAvailable() { return true; }
 ScopedFaults::ScopedFaults(const FaultHook* hook) : before_(g_hook) { g_hook = hook; }
 ScopedFaults::~ScopedFaults() { g_hook = before_; }
+#else
+bool FaultsAvailable() { return false; }
+ScopedFaults::ScopedFaults(const FaultHook*) {}
+ScopedFaults::~ScopedFaults() = default;
+#endif
 
-std::string ErrnoText(int code) { return std::strerror(code); }
+std::string ErrnoText(int code) { return code == kChangedWhileRead ? "the file changed while it was read" : std::strerror(code); }
 
 namespace {
+
+// The modification time of a file, to the nanosecond the system keeps.
+std::pair<long long, long> ModifiedAt(const struct stat& info) {
+#if defined(__APPLE__)
+  return {static_cast<long long>(info.st_mtimespec.tv_sec), static_cast<long>(info.st_mtimespec.tv_nsec)};
+#else
+  return {static_cast<long long>(info.st_mtim.tv_sec), static_cast<long>(info.st_mtim.tv_nsec)};
+#endif
+}
 
 // `own`: the file itself, never what a link leads to (O_NOFOLLOW), and with one name only (a hard link is another path to bytes that may be someone else's).
 // With a `folder` descriptor the file is its entry `name` and `path` only names it (for errors and the fault hook).
 ReadOutcome ReadFile(const std::string& path, size_t max_bytes, std::string* out, int* error, bool own, Ownership* ownership = nullptr, int folder = AT_FDCWD,
-                     const char* name = nullptr) {
+                     const char* name = nullptr, unsigned long* hard_links = nullptr, unsigned long long* size = nullptr) {
   out->clear();
   SetError(error, 0);
   int fd = -1;
@@ -109,6 +131,11 @@ ReadOutcome ReadFile(const std::string& path, size_t max_bytes, std::string* out
     return ReadOutcome::kFailed;
   }
   if (ownership) *ownership = {static_cast<unsigned>(info.st_mode & 07777), static_cast<unsigned long>(info.st_uid), false};
+  // Asked for the facts, the caller gets them even when the file is then refused.
+  if (S_ISREG(info.st_mode)) {
+    if (hard_links) *hard_links = static_cast<unsigned long>(info.st_nlink);
+    if (size) *size = info.st_size < 0 ? 0 : static_cast<unsigned long long>(info.st_size);
+  }
   if (!S_ISREG(info.st_mode) || (own && info.st_nlink != 1)) {
     close(fd);
     return ReadOutcome::kNotRegular;
@@ -139,6 +166,27 @@ ReadOutcome ReadFile(const std::string& path, size_t max_bytes, std::string* out
     if (text.size() > max_bytes) {
       close(fd);
       return ReadOutcome::kTooLarge;
+    }
+  }
+  // A strict read (ReadEntry, which asks for the size): what was read is the file as it was at fstat, or it is no answer. Fewer bytes (a short read, an early end) or
+  // more than fstat said, and a second fstat of the same descriptor that differs in size, modification time or identity, mean the file changed while it was read.
+  if (size != nullptr) {
+    struct stat after;
+    if (const int injected = Injected("fstat", path)) {
+      close(fd);
+      SetError(error, injected);
+      return ReadOutcome::kFailed;
+    }
+    if (fstat(fd, &after) != 0) {
+      SetError(error, errno);
+      close(fd);
+      return ReadOutcome::kFailed;
+    }
+    if (static_cast<unsigned long long>(info.st_size) != text.size() || after.st_size != info.st_size || after.st_ino != info.st_ino || after.st_dev != info.st_dev ||
+        ModifiedAt(after) != ModifiedAt(info)) {
+      close(fd);
+      SetError(error, kChangedWhileRead);
+      return ReadOutcome::kFailed;
     }
   }
   close(fd);
@@ -264,10 +312,13 @@ int Rename(const std::string& from, const std::string& to) {
   return rename(from.c_str(), to.c_str()) == 0 ? 0 : errno;
 }
 
-int WriteNewFile(const std::string& path, unsigned mode, const std::string& text, bool* made) {
+namespace {
+
+// `name` is the file's name in the folder `folder` (AT_FDCWD: a path); `path` only names it for the fault hook.
+int WriteNew(int folder, const char* name, const std::string& path, unsigned mode, const std::string& text, bool* made) {
   if (made) *made = false;
   if (const int injected = Injected("open", path)) return injected;
-  const int fd = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, static_cast<mode_t>(mode));
+  const int fd = openat(folder, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, static_cast<mode_t>(mode));
   if (fd < 0) return errno;
   if (made) *made = true;
   int result = 0;
@@ -296,6 +347,10 @@ int WriteNewFile(const std::string& path, unsigned mode, const std::string& text
   if (close(fd) != 0 && result == 0) result = errno;
   return result;
 }
+
+}  // namespace
+
+int WriteNewFile(const std::string& path, unsigned mode, const std::string& text, bool* made) { return WriteNew(AT_FDCWD, path.c_str(), path, mode, text, made); }
 
 PathKind KindOf(const std::string& path, int* error, unsigned long* hard_links) {
   SetError(error, 0);
@@ -449,6 +504,12 @@ Folder::~Folder() {
   if (fd_ >= 0) close(fd_);
 }
 
+int Folder::Access() const {
+  if (const int injected = Injected("access", path_)) return injected;
+  if (faccessat(fd_, ".", R_OK | X_OK, 0) == 0) return 0;
+  return errno;
+}
+
 std::string Folder::Entry(const std::string& name) const { return Join(path_, name); }
 
 Folder Folder::OpenBelow(const std::string& base, const std::vector<std::string>& components, bool create, OpenResult* result, size_t* failed_at, unsigned mode,
@@ -525,7 +586,7 @@ Folder Folder::OpenBelow(const std::string& base, const std::vector<std::string>
   return Folder(fd, here);
 }
 
-Folder Folder::Open(const std::string& path, OpenResult* result, int* error) {
+Folder Folder::Open(const std::string& path, OpenResult* result, int* error, bool follow_link) {
   *result = OpenResult::kFailed;
   SetError(error, 0);
   // With a slash after it, a link would be followed.
@@ -535,7 +596,7 @@ Folder Folder::Open(const std::string& path, OpenResult* result, int* error) {
   int why = Injected("open", trimmed);
   if (why == 0) {
     do {
-      fd = open(trimmed.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      fd = open(trimmed.c_str(), O_RDONLY | O_DIRECTORY | (follow_link ? 0 : O_NOFOLLOW) | O_CLOEXEC);
       why = fd < 0 ? errno : 0;
     } while (fd < 0 && why == EINTR);
   }
@@ -664,6 +725,46 @@ std::vector<std::string> Folder::NamesUpTo(size_t limit, bool* more, int* error)
   closedir(folder);
   std::sort(names.begin(), names.end());
   return names;
+}
+
+Folder Folder::OpenChild(const std::string& name, OpenResult* result, int* error) const {
+  *result = OpenResult::kFailed;
+  SetError(error, 0);
+  int fd = -1;
+  int why = Injected("open", Entry(name));
+  if (why == 0) {
+    do {
+      fd = openat(fd_, name.c_str(), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+      why = fd < 0 ? errno : 0;
+    } while (fd < 0 && why == EINTR);
+  }
+  if (fd >= 0) {
+    *result = OpenResult::kOk;
+    return Folder(fd, Entry(name));
+  }
+  SetError(error, why);
+  struct stat info;
+  if ((why == ENOTDIR || why == ELOOP) && fstatat(fd_, name.c_str(), &info, AT_SYMLINK_NOFOLLOW) == 0) {
+    *result = S_ISLNK(info.st_mode) ? OpenResult::kLink : OpenResult::kNotFolder;
+  } else if (IsAbsentErrno(why)) {
+    *result = OpenResult::kMissing;
+  } else if (why == EACCES || why == EPERM) {
+    *result = OpenResult::kDenied;
+  }
+  return Folder();
+}
+
+int Folder::MakeFolder(const std::string& name, unsigned mode) const {
+  if (const int injected = Injected("mkdir", Entry(name))) return injected;
+  return mkdirat(fd_, name.c_str(), static_cast<mode_t>(mode)) == 0 ? 0 : errno;
+}
+
+int Folder::WriteNewFile(const std::string& name, unsigned mode, const std::string& text, bool* made) const { return WriteNew(fd_, name.c_str(), Entry(name), mode, text, made); }
+
+ReadOutcome Folder::ReadEntry(const std::string& name, size_t max_bytes, std::string* out, int* error, unsigned long* hard_links, unsigned long long* size) const {
+  *hard_links = 0;
+  *size = 0;
+  return ReadFile(Entry(name), max_bytes, out, error, /*own=*/true, nullptr, fd_, name.c_str(), hard_links, size);
 }
 
 int Folder::Symlink(const std::string& target, const std::string& name) const {

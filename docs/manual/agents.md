@@ -40,6 +40,22 @@ With `--json` the output has these top-level members: `version`, `command`, `ok`
 
 Two things the tool cannot check, because only the running browser knows them: whether a link rule's site pattern is one the browser accepts, and whether a shortcut clashes with one you set in Settings. The browser still reports those in `config-status.json`. Hooks are not checked by the tool either.
 
+## Checking and starting a mod
+
+```sh
+crescent mods validate ~/.config/crescent/mods/alex.pomodoro
+crescent mods list
+crescent mods new alex.pomodoro
+```
+
+A mod is a folder in `mods/` of your config folder, with a `manifest.json` that has a `crescent` key. These three commands work on that folder. None of them turns a mod on, and none can: a mod is off until a person turns it on in Crescent, where what it asks for is shown first.
+
+`crescent mods validate <folder>` reads the folder the way the browser does (the same keys, the same limits, the same refusals) and says what is wrong, naming the key. It also says what the mod can do when it is on, what it asks for later, how many files it has, and its content hash. It changes nothing. The folder can be anywhere, not only in `mods/`, but its name must be the mod's id. Files and folders whose names start with a dot are not part of a mod; they are counted and left out. A link anywhere in the folder is an error, and a link at `mods/` itself is refused by `list` and by `new`: nothing behind it is looked at or written. Every entry looked at counts, hidden ones and folders too, against one budget for the whole folder, and `validate` stops with an error once a mod's folder has more than 5,000 entries. A file that cannot be read whole (it is too large, it grew while it was read, or the file system fails) is an error, and then there is no hash and no preview: `state` is `problem`. A file with more than one name (a hard link) is an error and is not read; for `manifest.json` that means nothing in it is shown. The config folder is opened once (a link to it, such as a dotfile manager's, is followed then), and `mods/` and everything below it are never reached through a link. Any key of `manifest.json` that a mod may not use is an error that names it, and so is any permission of Chromium's that is not on the short list in `mods.md` (`windows` and the other aliases and unknown names included), `match_about_blank` and `match_origin_as_fallback` in a content script, and a port in a site (`host_permissions`, `optional_host_permissions` and content-script `matches`); the list is in the `mods.md` page of the `crescent` skill. `--json` prints `version`, `command`, `ok`, `exitCode`, `folder`, `state` (`ok`, `needs_newer` or `problem`), `id`, `name`, `modVersion`, `kinds`, `files`, `hiddenEntries`, `hash`, `asks`, `errorCount`, `warningCount`, `moreProblems`, `problems` (each with `code`, `severity`, `key` and `message`) and `fsProblems`. The codes are `MANIFEST`, `ID`, `ENTRY`, `PERMISSION`, `REFUSED_KEY`, `FILES` and `HISTORY`.
+
+`crescent mods list` lists the folders in `mods/` with each one's state: its name, version and kinds when it can be loaded, or the first thing wrong with it. Folders whose names are not a mod's id, and ids that start with `crescent.` (those are for the mods Crescent ships), are listed as skipped with the reason. It takes `--dir <folder>` for another config folder and `--json`. It does not say which mods are on, because the browser keeps that in the Profile, not in the config folder.
+
+`crescent mods new <id>` makes `mods/<id>` with a small working mod that passes `mods validate`: a `manifest.json`, the page it names and `crescent-theme.js`, which gives the page Crescent's colours as CSS variables. `--kind` is `panel` (the default), `sidebar_widget`, `start_page` or `page`. It refuses an id that is not allowed, an id that starts with `crescent.`, and a folder that is already there, whatever is in it, and writes nothing then.
+
 ## The running browser
 
 Some commands are about a Crescent that is running:
@@ -596,6 +612,17 @@ Every command ends with one of these codes. A command that does not exist ends w
 | `config check` | 1 | A file, a theme (your own, or the one Follow Omarchy offers), a page or `pages.toml` has an error, something in the config folder could not be looked at, or Crescent's shipped defaults were not found or could not be looked at. |
 | `config check` | 2 | The command was used wrongly. |
 | `config check` | 3 | There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read. |
+| `mods validate` | 0 | The mod passes every check. Warnings are listed but do not change the code. |
+| `mods validate` | 1 | The mod has an error, needs a newer Crescent, or its folder could not be read. |
+| `mods validate` | 2 | The command was used wrongly. |
+| `mods list` | 0 | The mods were listed. |
+| `mods list` | 1 | Something in mods/ could not be looked at. |
+| `mods list` | 2 | The command was used wrongly. |
+| `mods list` | 3 | There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read. |
+| `mods new` | 0 | The folder was made. |
+| `mods new` | 1 | Nothing was made: the id is not allowed, the folder is already there, or it could not be written. |
+| `mods new` | 2 | The command was used wrongly, or --kind is not one of the four. |
+| `mods new` | 3 | There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read. |
 | `skills install` | 0 | Every skill is linked, or was already. |
 | `skills install` | 1 | Something was not done: a link could not be made, something of yours is already under a skill's name (it is left alone and listed), an old Crescent link was found (it is listed, never removed), an agent's folder or an entry in it could not be used or read, a new link could not be read back (it is taken away again), or this program's own place could not be found out, or Crescent's skills were not found or could not all be read. |
 | `skills install` | 2 | The command was used wrongly. |

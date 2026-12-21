@@ -7,7 +7,8 @@
 // POSIX only (macOS and Linux; neither the tool nor this layer is built for Windows). It mirrors what the browser's half does for the config folder
 // (chromium/crescent/read_regular_file.*), so that a file that loads in the browser loads here, and a pipe or a link to nowhere is told apart without waiting on it.
 //
-// For tests, a fault hook (see ScopedFaults) can make the Nth call, or every call on a named path, fail with an errno of the test's choice.
+// For tests, a fault hook (see ScopedFaults) can make the Nth call, or every call on a named path, fail with an errno of the test's choice. The hook is compiled in
+// only where CRESCENT_FS_FAULTS is defined, which is the CMake object library crescent_fs_faults (carried only by the fs, cli and control test executables) and the GN fs_core of a build that is not an official one (an inert hook, for the smokes). A release is an official build, and the plain CMake library and the `crescent` tool have none, so there every call to it is gone.
 #pragma once
 
 #include <cstddef>
@@ -25,7 +26,10 @@ namespace crescent::fs {
 // happen, or an errno to make it fail with.
 using FaultHook = std::function<int(const std::string& op, const std::string& path)>;
 
-// While one of these lives, the hook (which must outlive it) sees every call. Run makes one from Context::fs_fault.
+// While one of these lives, the hook (which must outlive it) sees every call. Run makes one from Context::fs_fault. Without CRESCENT_FS_FAULTS it does nothing, and
+// FaultsAvailable() says so, so that a test of faults can stop at once instead of passing for want of any.
+bool FaultsAvailable();
+
 class ScopedFaults {
  public:
   explicit ScopedFaults(const FaultHook* hook);
@@ -34,11 +38,13 @@ class ScopedFaults {
   ScopedFaults& operator=(const ScopedFaults&) = delete;
 
  private:
-  const FaultHook* before_ = nullptr;
+  [[maybe_unused]] const FaultHook* before_ = nullptr;
 };
 
 // The words for an errno ("Permission denied").
 std::string ErrnoText(int code);
+// Not an errno: what ReadEntry puts in *error (with kFailed) for a file that is not what fstat said when its read ended. ErrnoText says it in words.
+inline constexpr int kChangedWhileRead = 1 << 20;
 
 // ---- Reading a file ----
 
@@ -134,10 +140,15 @@ class Folder {
   // The errno of a failure is in *error (when given).
   static Folder OpenBelow(const std::string& base, const std::vector<std::string>& components, bool create, OpenResult* result, size_t* failed_at,
                           unsigned mode = 0755, int* error = nullptr);
-  // Opens the folder at `path` itself: a link there is not followed (kLink), whatever trailing slashes are written. Links above it are followed.
-  static Folder Open(const std::string& path, OpenResult* result, int* error = nullptr);
+  // Opens the folder at `path` itself: a link there is not followed (kLink), whatever trailing slashes are written. Links above it are followed. With
+  // `follow_link` a link at the end is followed too, for a folder that a person chose and may keep elsewhere (a dotfile manager's link): it is then opened once, and
+  // everything after that is asked of the open descriptor, so what it leads to afterwards does not matter.
+  static Folder Open(const std::string& path, OpenResult* result, int* error = nullptr, bool follow_link = false);
 
   bool ok() const { return fd_ >= 0; }
+  // 0, or the errno, when this folder (the very one that is open) cannot be read and looked into by this process: opening it for reading is not enough, a folder without
+  // the search permission lists its names but cannot be looked into. The same question ProbeFolder asks of a path, asked of the descriptor.
+  int Access() const;
   // Who owns this folder and its bits, taken with fstat from the open descriptor: of the very folder the other calls look in. False, with the errno in *error.
   bool Own(Ownership* ownership, int* error = nullptr) const;
   // Kind (below) with the owner and the bits of the entry, which are filled only when it could be looked at.
@@ -155,6 +166,19 @@ class Folder {
   // The first `limit` names the folder gives (not the first in name order: a folder is read in the order it gives its entries), sorted. `*more` (when not null) is true when
   // there was at least one more, which is not read; so a folder of any size costs at most limit + 1 reads.
   std::vector<std::string> NamesUpTo(size_t limit, bool* more, int* error) const;
+  // Opens the folder `name` of this folder (openat), never following a link: one there gives kLink, a file kNotFolder. *error (when given) is the errno.
+  Folder OpenChild(const std::string& name, OpenResult* result, int* error = nullptr) const;
+  // Makes the folder `name` (mkdirat). Returns 0 or the errno; EEXIST when anything is there already, a link included.
+  int MakeFolder(const std::string& name, unsigned mode) const;
+  // fs::WriteNewFile for an entry of this folder: openat with O_CREAT, O_EXCL and O_NOFOLLOW. Returns 0 or the errno; *made as WriteNewFile says.
+  int WriteNewFile(const std::string& name, unsigned mode, const std::string& text, bool* made = nullptr) const;
+  // Reads the regular file `name` of this folder, never through a link (O_NOFOLLOW), from the descriptor it fstat-ed. *hard_links says how many names the file has and
+  // *size its size, both set as soon as the file is known to be a regular one (also for kNotRegular and kTooLarge). A file with more names than one is refused before a
+  // byte of it is read (kNotRegular, *hard_links above 1): another name may lead to bytes that are someone else's. kNotRegular too for anything else, a link included
+  // (that is an error here, as for ReadOwnFile, unless it is not there at all: kAbsent). The read is strict: the bytes must be as many as fstat said, and a second fstat of
+  // the same descriptor must say the same size, modification time and identity, else the file changed while it was read: kFailed with *error kChangedWhileRead, no bytes. kTooLarge is a file that is over the limit by its size, or that grew over it
+  // while it was read (then *size is what it was before, and the bytes are not given): either way the file is not read whole.
+  ReadOutcome ReadEntry(const std::string& name, size_t max_bytes, std::string* out, int* error, unsigned long* hard_links, unsigned long long* size) const;
   // Each returns 0 or the errno. Symlink refuses to replace anything: it fails with EEXIST.
   int Symlink(const std::string& target, const std::string& name) const;
   // Sets the permission bits of a link itself (not of what it points to). Where the system has no such thing (Linux), that is not an error: 0.
