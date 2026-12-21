@@ -8673,7 +8673,7 @@ index c2e402b..c269f36 100644
  
  #endif  // CHROME_BROWSER_UI_VIEWS_TABS_COMMON_TAB_STRIP_VIEW_LAYOUT_H_
 diff --git a/chrome/browser/ui/views/tabs/common/tab_view.cc b/chrome/browser/ui/views/tabs/common/tab_view.cc
-index f1cb02ee40..e09f6cb6b9 100644
+index f1cb02ee40..63b2961793 100644
 --- a/chrome/browser/ui/views/tabs/common/tab_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/tab_view.cc
 @@ -4,10 +4,24 @@
@@ -9381,7 +9381,7 @@ index f1cb02ee40..e09f6cb6b9 100644
  const tabs::TabInterface* TabView::GetTabInterface() const {
    if (!collection_node_) {
      return nullptr;
-@@ -1444,6 +1867,13 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
+@@ -1444,6 +1867,20 @@ void TabView::UpdateHoverCard(HoverCardAnchorTarget* target,
      return;
    }
  
@@ -9389,6 +9389,13 @@ index f1cb02ee40..e09f6cb6b9 100644
 +  // (crescent/sidebar_hover_cards.h). Putting a card away is never refused.
 +  if (target && hover_card_update_type != HoverCardUpdateType::kTabDataChanged &&
 +      !crescent::SidebarHoverCards().Allows(hover_card_update_type == HoverCardUpdateType::kHover)) {
++    target = nullptr;
++  }
++  // Crescent: a Favorite whose site has a hover preview shows the preview, not a card (Arc's): none is asked for from the pointer, and one
++  // already showing for another row goes (crescent/site_preview_policy.h HoverCardShownFor).
++  if (target && hover_card_update_type == HoverCardUpdateType::kHover &&
++      !crescent::HoverCardShownFor(IsCrescentFavorite(),
++                                   crescent::SitePreviewAvailable(GetTabInterface()))) {
 +    target = nullptr;
 +  }
 +

@@ -555,6 +555,11 @@ void SitePreviewHover(views::View* tile, const tabs::TabInterface* tab, bool ent
   PreviewController::Get().Hover(tile, tab, entered, synthesized);
 }
 
+bool SitePreviewAvailable(const tabs::TabInterface* tab) {
+  content::WebContents* contents = tab ? const_cast<tabs::TabInterface*>(tab)->GetContents() : nullptr;
+  return contents && SitePreviewFor(contents->GetVisibleURL()).has_value();
+}
+
 void SitePreviewMoved(views::View* tile, const tabs::TabInterface* tab, bool synthesized) {
   PreviewController::Get().Moved(tile, tab, synthesized);
 }
