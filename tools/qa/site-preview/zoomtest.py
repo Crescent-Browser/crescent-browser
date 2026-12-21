@@ -18,7 +18,7 @@ for _ in range(3):   # Cmd-= three times: 110, 125, 150 per cent, saved for mail
 time.sleep(1)
 print('real tab after zoom:', cdp.evaluate(port, 'u/1/#inbox', 'JSON.stringify({w:innerWidth,dpr:devicePixelRatio})'))
 mark('preview-hover'); move(300, 600); time.sleep(0.5); move(77, 123); time.sleep(0.3); move(79, 125); time.sleep(5)
-desktop_shot(SHOTS + '/%s_preview.png' % name)
+print('other windows:', windows_shot(pid, wid, SHOTS + '/%s_preview.png' % name))
 print('preview:', cdp.evaluate(port, 'u/1/', 'JSON.stringify({w:innerWidth,dpr:devicePixelRatio,title:document.title,url:location.href})') )
 print('real tab after preview:', cdp.evaluate(port, 'u/1/#inbox', 'JSON.stringify({w:innerWidth,dpr:devicePixelRatio})'))
 move(900, 700); time.sleep(1)

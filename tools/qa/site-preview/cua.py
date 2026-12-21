@@ -15,8 +15,6 @@ def main_window(pid):
     return ws[0]
 def shot(pid, wid, out):
     call('get_window_state', {'pid': pid, 'window_id': wid, 'include_accessibility_tree': False, 'screenshot_out_file': out})
-def desktop_shot(out):
-    return call('get_desktop_state', {'screenshot_out_file': out, 'max_image_dimension': 2000})
 def click_name(pid, wid, name, role=None):
     step = {'click': dict({'name': name}, **({'role': role} if role else {}))}
     r = call('run_steps', {'steps': [step], 'pid': pid, 'window_id': wid})
@@ -29,3 +27,23 @@ def tree(pid, wid, query=None, max_elements=120):
     a = {'pid': pid, 'window_id': wid, 'max_elements': max_elements, 'timeout_ms': 3000}
     if query: a['query'] = query
     return call('get_window_state', a)
+
+def windows_shot(pid, main_wid, out):
+    """The app's own windows only (never the whole desktop, which shows the person's files): the main window's capture with the capture of each other window of the app
+    (a hover preview, a hover card) pasted where it is. Returns the sizes of the other windows."""
+    from PIL import Image
+    main = [w for w in windows(pid) if w['window_id'] == main_wid][0]
+    base = out + '.main.png'
+    shot(pid, main_wid, base)
+    img = Image.open(base).convert('RGB')
+    others = [w for w in windows(pid) if w['window_id'] != main_wid and w['bounds']['width'] > 60 and w['bounds']['height'] > 40]
+    for w in others:
+        part = out + '.w%d.png' % w['window_id']
+        shot(pid, w['window_id'], part)
+        try:
+            img.paste(Image.open(part).convert('RGB').resize((int(w['bounds']['width']), int(w['bounds']['height']))),
+                      (int(w['bounds']['x'] - main['bounds']['x']), int(w['bounds']['y'] - main['bounds']['y'])))
+        finally:
+            os.remove(part)
+    img.save(out); os.remove(base)
+    return [(w['bounds']['width'], w['bounds']['height']) for w in others]

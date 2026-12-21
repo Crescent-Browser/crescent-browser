@@ -22,6 +22,6 @@ click_name(pid, wid, 'Appearance'); time.sleep(2)
 r = call('get_window_state', {'pid': pid, 'window_id': wid, 'query': 'Favorites per row', 'max_elements': 30, 'timeout_ms': 3000})
 print([l.strip() for l in r.get('tree_markdown', '').split('\n') if 'avorites' in l or 'AXPopUp' in l][:6])
 print('control value:', [l.strip() for l in r.get('tree_markdown', '').split('\n') if 'PopUp' in l])
-call('scroll', {'pid': pid, 'window_id': wid, 'direction': 'down', 'amount': 6}); time.sleep(1)
+call('set_window_frame', {'pid': pid, 'window_id': wid, 'x': 200, 'y': 20, 'width': 780, 'height': 1000}); time.sleep(2)  # tall enough for the whole page
 shot(pid, wid, SHOTS + '/%s_settings.png' % name)
 subprocess.run([TOOLS + '/quit.sh', port, str(pid)])
