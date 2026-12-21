@@ -26,6 +26,7 @@
 #include "crescent/download_filter_policy.h"
 #include "crescent/download_indicator_policy.h"
 #include "crescent/download_names.h"
+#include "crescent/drag_source_policy.h"
 #include "crescent/floating_sidebar_policy.h"
 #include "crescent/folder_sort_policy.h"
 #include "crescent/hover_intent_policy.h"
@@ -2207,6 +2208,35 @@ void SplitRowMoves() {
   }
   CHECK_EQ(moves, 5232);
   std::cout << "SPLIT_ROW_MOVE_PASS\n";
+}
+
+// A dragged row stays where it is (crescent/drag_source_policy.h): its own place among the rows that stay, and when the dimmed copy of it is drawn.
+void DragSourcePlaces() {
+  using crescent::IsOwnGap;
+  using crescent::OwnGap;
+  using crescent::SourceMarkShown;
+  // Rows that stay at 0, 40, 80 (tops). A row dragged from 40 left the place between the first and the second: gap 1 (one row above it).
+  const std::vector<int> kept = {0, 80, 120};  // (the dragged row, at 40, is not among them)
+  CHECK(!OwnGap(kept, {}));
+  CHECK_EQ(*OwnGap(kept, {40}), 1u);
+  CHECK_EQ(*OwnGap(kept, {-10}), 0u);
+  CHECK_EQ(*OwnGap(kept, {500}), 3u);
+  CHECK_EQ(*OwnGap({}, {40}), 0u);
+  // Several dragged rows from one gap are one place; from two gaps, none.
+  CHECK_EQ(*OwnGap(kept, {40, 60}), 1u);
+  CHECK(!OwnGap(kept, {40, 100}));
+  // Only that gap is the row's own: a drop anywhere else is a move.
+  CHECK(IsOwnGap(kept, {40}, 1));
+  CHECK(!IsOwnGap(kept, {40}, 0));
+  CHECK(!IsOwnGap(kept, {40}, 2));
+  CHECK(!IsOwnGap(kept, {}, 0));
+  // The dimmed place is drawn unless the copy covers more than half of it (the place 100..134, the copy 34 tall held 10 below its top).
+  CHECK(SourceMarkShown(100, 134, 300, 10, 34));                 // far away
+  CHECK(!SourceMarkShown(100, 134, 110, 10, 34));                // exactly over it
+  CHECK(!SourceMarkShown(100, 134, 120, 10, 34));                // 10 px down: 24 of 34 covered
+  CHECK(SourceMarkShown(100, 134, 134 + 10 - 8, 10, 34));        // the copy's top at 126: 8 px of 34 covered
+  CHECK(SourceMarkShown(100, 134, 100 - 34 + 10, 10, 34));       // just above it
+  std::cout << "DRAG_SOURCE_PASS\n";
 }
 
 void RowDrops() {
@@ -5029,6 +5059,31 @@ void WindowPinsSync() {
       const crescent::FavoritePlace odd{.favorite = true, .split = "s"};
       CHECK_EQ(FavoriteJoinIndex({odd, right, plain}, 2), 2);
     }
+    // A pin dropped into the grid at a slot becomes that Favorite: after the Favorites before it, never inside a split view; a slot past the end,
+    // or none (-1), is the end of the grid.
+    {
+      using crescent::FavoriteJoinIndex;
+      using crescent::FavoriteSlotIndex;
+      const crescent::FavoritePlace plain{}, favorite{.favorite = true}, left{.split = "s"}, right{.split = "s"};
+      const std::vector<crescent::FavoritePlace> grid = {favorite, favorite, favorite, plain, favorite};  // the last is the pin that joins
+      CHECK_EQ(FavoriteSlotIndex(grid, 4, 0), 0);
+      CHECK_EQ(FavoriteSlotIndex(grid, 4, 1), 1);
+      CHECK_EQ(FavoriteSlotIndex(grid, 4, 2), 2);
+      CHECK_EQ(FavoriteSlotIndex(grid, 4, 3), 3);
+      CHECK_EQ(FavoriteSlotIndex(grid, 4, 99), 3);
+      CHECK_EQ(FavoriteSlotIndex(grid, 4, -1), FavoriteJoinIndex(grid, 4));
+      // Two pins that join at slots 1 and 2 keep their order.
+      CHECK_EQ(FavoriteSlotIndex({favorite, favorite, plain, plain}, 2, 1), 1);
+      CHECK_EQ(FavoriteSlotIndex({favorite, favorite, favorite, plain}, 3, 2), 2);
+      // From before the Favorites.
+      CHECK_EQ(FavoriteSlotIndex({plain, favorite, favorite}, 0, 1), 1);
+      CHECK_EQ(FavoriteSlotIndex({plain, favorite, favorite}, 0, 0), 0);
+      // Between a pinned split view's pages is past them.
+      const crescent::FavoritePlace odd{.favorite = true, .split = "s"};
+      CHECK_EQ(FavoriteSlotIndex({odd, odd, favorite, plain}, 3, 1), 2);
+      CHECK_EQ(FavoriteSlotIndex({left, right, plain}, 2, 0), 0);
+      CHECK_EQ(FavoriteSlotIndex({plain}, 0, 0), 0);
+    }
     std::cout << "SPLIT_ROW_PASS\n";
   }
 }
@@ -7002,6 +7057,7 @@ int main() {
   DropZones();
   RowJoins();
   JoinPlaces();
+  DragSourcePlaces();
   RowDrops();
   SplitRowMoves();
   SplitCloses();

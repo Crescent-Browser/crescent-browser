@@ -73,7 +73,7 @@ test('patch 0006 shows the line from the strip\'s drag target and applies it onc
   assert.match(region, /by_line = drag_handler_->CrescentDropsByLine\(\);/);
   assert.match(region, /crescent_drop = drag_handler_->CrescentUpdateDropLine\(point_in_screen\);/);
   assert.match(region, /crescent_drop = crescent::UpdateSidebarDrop\(/, 'a drag Chromium moves keeps the old zones');
-  assert.match(region, /if \(by_line\) \{[\s\S]{0,300}CrescentSetPendingSection\(\s*over_favorites \? std::optional<bool>\(true\) : std::nullopt, over_favorites\);/);
+  assert.match(region, /if \(by_line\) \{[\s\S]{0,300}CrescentSetPendingSection\(\s*over_favorites \? std::optional<bool>\(true\) : std::nullopt, over_favorites,\s*over_favorites \? GetPinnedTabsContainer\(\)->CrescentFavoritesDropSlot\(\) : -1\);/);
   const handler = added('chrome/browser/ui/views/tabs/common/tab_drag_handler.cc');
   assert.match(handler, /crescent::UpdateTabsDrop\(\s*&tab_strip_region_view_\.get\(\), point_in_screen, CrescentDraggedTabs\(\),/);
   assert.match(handler, /crescent_pending_plan_ = drop\.plan;/);

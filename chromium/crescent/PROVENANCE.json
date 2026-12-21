@@ -522,6 +522,9 @@
     "download_warning_views.h": {
       "provenance": "crescent"
     },
+    "drag_source_policy.h": {
+      "provenance": "crescent"
+    },
     "extension_import_plan.cc": {
       "provenance": "crescent"
     },

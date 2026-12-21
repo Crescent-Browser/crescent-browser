@@ -319,6 +319,21 @@ inline int FavoriteJoinIndex(const std::vector<FavoritePlace>& pins, int moving)
   return PlaceOutsideSplits(splits, after);
 }
 
+// The same for a pin dropped into the Favorites grid at `slot`: it becomes the `slot`th Favorite (0 first), after the `slot` other Favorites that
+// come first, and before the rest; a `slot` past the last Favorite (or none, below 0) is the end of the grid, as FavoriteJoinIndex has it.
+inline int FavoriteSlotIndex(const std::vector<FavoritePlace>& pins, int moving, int slot) {
+  if (slot < 0) return FavoriteJoinIndex(pins, moving);
+  std::vector<std::string> splits;  // of the others, in order
+  int after = 0;
+  int favorites = 0;
+  for (int i = 0; i < static_cast<int>(pins.size()); ++i) {
+    if (i == moving) continue;
+    splits.push_back(pins[i].split);
+    if (pins[i].favorite && ++favorites <= slot) after = static_cast<int>(splits.size());
+  }
+  return PlaceOutsideSplits(splits, after);
+}
+
 // A split view's close buttons act on one press. The first press of a double
 // click may put another close button under the pointer ("−" becomes "×", the
 // next page or row moves up), so the presses after it do nothing on a split

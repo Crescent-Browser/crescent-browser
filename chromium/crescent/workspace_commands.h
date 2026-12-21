@@ -384,6 +384,17 @@ SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point
 // Today. Nothing for a split view, which this drag leaves where it is.
 void ShowSectionDrop(views::View* region, std::optional<bool> pinned, bool favorite,
                      const std::vector<tabs::TabInterface*>& dragged);
+// The drop of `dragged` tabs on the Favorites grid, with the pointer at `point_in_screen` over it: the grid has opened a slot at the place they would
+// take (PinnedTabContainerView, by the strip's own drag), and the copy under the pointer is a tile the size of the grid's with the favicon alone, where
+// a row would be (the dragged views are made transparent, never moved, as under the join preview). No outline round the grid. Tabs that are Favorites
+// already are the grid's own tiles: nothing is added for them. Ended by EndSidebarDrop, or the next UpdateTabsDrop / ShowSectionDrop.
+void ShowFavoritesDrop(views::View* region, const gfx::Point& point_in_screen, const std::vector<tabs::TabInterface*>& dragged,
+                       base::FunctionRef<bool(const views::View&)> dragging);
+// The dragged rows keep their places showing, dimmed, while a drag by the line (DropsByLine) carries the tabs' own views under the pointer: called
+// once as the drag starts with the strip's dragged views (a tab's, or a split view's), at their places in the list.
+void BeginDragSources(views::View* region, const std::vector<views::View*>& dragged);
+// The line or outline of a drop is not shown (the pointer is over something that has its own mark).
+void HideDropMark();
 void EndSidebarDrop();
 // A drag has begun in the sidebar of the window `in_window` is in (a tab drag, the line drag, Chromium's live drag, a folder pin's or a folder's
 // ghost): the tab hover card that shows, or waits to open, is put away, and none opens until the returned scope is gone and the pointer has moved

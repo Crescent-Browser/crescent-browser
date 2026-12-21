@@ -130,6 +130,7 @@
 #include "crescent/keyboard_parity.h"
 #include "crescent/sidebar_row_drop.h"
 #include "crescent/sidebar_header_policy.h"
+#include "crescent/drag_source_policy.h"
 #include "crescent/split_close.h"
 #include "crescent/clear_today.h"
 #include "crescent/command_bar.h"
@@ -3993,6 +3994,89 @@ views::ViewTracker& ShownDropIndicator() {
   return *tracker;
 }
 
+// What a row dragged over the Favorites grid turns into, as in Arc: a square tile with only the favicon, the size of the grid's tiles, which follows
+// the pointer while the grid opens a slot for it (PinnedTabContainerView::CrescentFavoritesDropTile). Never a row, never an outline round the grid.
+// Layer-backed and ignored by layout: moving it is a layer move.
+class SidebarFavoriteTile : public views::View {
+  METADATA_HEADER(SidebarFavoriteTile, views::View)
+
+ public:
+  SidebarFavoriteTile() {
+    SetPaintToLayer();
+    layer()->SetFillsBoundsOpaquely(false);
+    layer()->SetOpacity(kShownOpacity);
+    SetCanProcessEventsWithinSubtree(false);
+    SetProperty(views::kViewIgnoredByLayoutKey, true);
+    GetViewAccessibility().SetIsIgnored(true);
+  }
+  // `key` names what the icon is of (a tab's handle): it is read again only when that changes.
+  int key() const { return key_; }
+  void SetIcon(int key, const ui::ImageModel& icon) {
+    key_ = key;
+    icon_ = icon;
+    SchedulePaint();
+  }
+  void OnPaint(gfx::Canvas* canvas) override {
+    const auto* colors = GetColorProvider();
+    if (!colors) return;
+    gfx::RectF bounds(GetLocalBounds());
+    bounds.Inset(1);
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setColor(colors->GetColor(kColorTabBackgroundActiveFrameActive));
+    canvas->DrawRoundRect(bounds, 10, flags);
+    flags.setStyle(cc::PaintFlags::kStroke_Style);
+    flags.setStrokeWidth(1);
+    flags.setColor(SkColorSetA(colors->GetColor(kColorTabForegroundActiveFrameActive), 40));
+    canvas->DrawRoundRect(bounds, 10, flags);
+    if (icon_.IsEmpty()) return;
+    const gfx::ImageSkia icon = icon_.Rasterize(colors);
+    if (!icon.isNull())
+      canvas->DrawImageInt(icon, 0, 0, icon.width(), icon.height(), (width() - kIconSize) / 2, (height() - kIconSize) / 2, kIconSize,
+                           kIconSize, /*filter=*/true);
+  }
+
+ private:
+  static constexpr float kShownOpacity = 0.94f;
+  static constexpr int kIconSize = 16;
+  int key_ = 0;
+  ui::ImageModel icon_;
+};
+BEGIN_METADATA(SidebarFavoriteTile)
+END_METADATA
+
+views::ViewTracker& ShownFavoriteTile() {
+  static base::NoDestructor<views::ViewTracker> tracker;
+  return *tracker;
+}
+
+// The tile is not shown (the pointer left the grid, or the drag is over).
+void HideFavoriteTile() {
+  if (views::View* tile = ShownFavoriteTile().view()) tile->SetVisible(false);
+}
+
+// Shows the tile of `size` centred on `point_in_screen`, inside `region`. `icon` is asked once per `key`, when the tile is first shown for it.
+void ShowFavoriteTile(views::View* region, const gfx::Point& point_in_screen, const gfx::Size& size, int key,
+                      base::FunctionRef<ui::ImageModel()> icon) {
+  auto* tile = static_cast<SidebarFavoriteTile*>(ShownFavoriteTile().view());
+  if (tile && tile->parent() != region) {
+    tile->SetVisible(false);
+    tile = nullptr;
+  }
+  if (!tile) {
+    tile = region->AddChildView(std::make_unique<SidebarFavoriteTile>());
+    ShownFavoriteTile().SetView(tile);
+  }
+  if (tile->key() != key || !tile->GetVisible()) tile->SetIcon(key, icon());
+  gfx::Point at = point_in_screen;
+  views::View::ConvertPointFromScreen(region, &at);
+  gfx::Rect bounds(at.x() - size.width() / 2, at.y() - size.height() / 2, size.width(), size.height());
+  bounds.AdjustToFit(region->GetLocalBounds());
+  region->ReorderChildView(tile, region->children().size());
+  if (tile->bounds() != bounds) tile->SetBoundsRect(bounds);
+  tile->SetVisible(true);
+}
+
 // The dragged row's own preview and the join preview (kJoin, kFull) are never shown together: over a row's middle the row is drawn as the drop would
 // leave it, with the dragged page in it, so a copy of the dragged row under the pointer would only show a sliver of itself round the preview. A tab
 // drag draws the strip's own views, dragged, under the pointer: while the join preview shows they are made transparent (their layer's opacity, which
@@ -4137,21 +4221,6 @@ void ShowDropIndicator(views::View* region, const SidebarDropZone* zone, Browser
   indicator->SetVisible(true);
 }
 
-// What a drop into the Favorites outlines, on screen: the grid the area is
-// sized to while it has the drag, else the tiles or the empty card.
-gfx::Rect FavoritesOutline(views::View* container) {
-  if (auto* pinned = views::AsViewClass<PinnedTabContainerView>(container))
-    if (const auto held = pinned->CrescentFavoritesDropBounds()) return *held;
-  gfx::Rect grid;
-  for (views::View* child : container->children()) {
-    if (!child->GetVisible()) continue;
-    auto* tab_view = views::AsViewClass<TabView>(child);
-    if ((tab_view && tab_view->IsCrescentFavorite() && !IsSpaceViewHidden(child)) ||
-        views::IsViewClass<FavoritesHint>(child))
-      grid.Union(child->GetBoundsInScreen());
-  }
-  return grid;
-}
 }  // namespace
 
 std::optional<SidebarFolderBlock> FolderBlockOf(const views::View& view) {
@@ -4241,6 +4310,101 @@ tabs::TabInterface* JoinAnchorAt(const JoinPreview& preview, int place) {
   if (place < 0 || static_cast<size_t>(place) >= preview.pages.size()) return nullptr;
   return tabs::TabHandle(preview.pages[static_cast<size_t>(place)].handle).Get();
 }
+
+// The dragged row's own place, kept showing while it is dragged (as Arc does): the strip's views for a dragged tab are drawn under the pointer, and
+// the place they came from is an empty gap in the list, so a dimmed copy of the row is drawn there instead (the Spaces page's and the pin drags' rows
+// stay where they are, faded, themselves). One per dragged row, on the sidebar, ignored by layout and by events: moved with the list as it scrolls
+// (UpdateDragSources), and gone when the drag ends (EndSidebarDrop). It is not drawn while the copy that follows the pointer covers it.
+class SidebarDragSource : public views::View {
+  METADATA_HEADER(SidebarDragSource, views::View)
+
+ public:
+  SidebarDragSource(const ui::ImageModel& icon, const std::u16string& title) : icon_(icon), title_(title) {
+    SetPaintToLayer();
+    layer()->SetFillsBoundsOpaquely(false);
+    SetCanProcessEventsWithinSubtree(false);
+    SetProperty(views::kViewIgnoredByLayoutKey, true);
+    GetViewAccessibility().SetIsIgnored(true);
+  }
+  // `row`: the whole place, in this view's coordinates (this view covers only what shows of it).
+  void SetRow(const gfx::Rect& row) {
+    if (row_ == row) return;
+    row_ = row;
+    SchedulePaint();
+  }
+  void OnPaint(gfx::Canvas* canvas) override {
+    const auto* colors = GetColorProvider();
+    if (!colors || row_.IsEmpty()) return;
+    const SkColor ink = colors->GetColor(kColorTabForegroundActiveFrameActive);
+    gfx::RectF bounds(row_);
+    bounds.Inset(1);
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setColor(SkColorSetA(ink, 22));
+    canvas->DrawRoundRect(bounds, 8, flags);
+    const bool rtl = base::i18n::IsRTL();
+    const int icon_x = rtl ? row_.right() - 12 - kIconSize : row_.x() + 12;
+    if (!icon_.IsEmpty()) {
+      const gfx::ImageSkia icon = icon_.Rasterize(colors);
+      if (!icon.isNull())
+        canvas->DrawImageInt(icon, 0, 0, icon.width(), icon.height(), icon_x, row_.y() + (row_.height() - kIconSize) / 2, kIconSize,
+                             kIconSize, /*filter=*/true);
+    }
+    const int text_from = rtl ? row_.x() + 10 : icon_x + kIconSize + 6;
+    const int text_to = rtl ? icon_x - 6 : row_.right() - 10;
+    canvas->DrawStringRectWithFlags(title_, gfx::FontList(), SkColorSetA(ink, 110),
+                                    gfx::Rect(text_from, row_.y(), std::max(0, text_to - text_from), row_.height()),
+                                    rtl ? gfx::Canvas::TEXT_ALIGN_RIGHT : gfx::Canvas::TEXT_ALIGN_LEFT);
+  }
+
+ private:
+  static constexpr int kIconSize = 16;
+  ui::ImageModel icon_;
+  std::u16string title_;
+  gfx::Rect row_;
+};
+BEGIN_METADATA(SidebarDragSource)
+END_METADATA
+
+struct HeldDragSource {
+  views::ViewTracker mark, source, parent;
+  gfx::Rect slot;  // The place, in `parent`'s coordinates, as it was when the drag began.
+};
+struct HeldDragSources {
+  std::vector<std::unique_ptr<HeldDragSource>> items;
+  std::optional<int> grab_y;  // How far below the top of the held row's place the pointer is holding the copy (read at the first move).
+  int copy_height = 0;
+};
+HeldDragSources& DragSources() {
+  static base::NoDestructor<HeldDragSources> sources;
+  return *sources;
+}
+std::vector<gfx::Rect> UpdateDragSources(views::View* region, const gfx::Point& pointer);  // (defined with the list's scroll helpers)
+
+// The marks are gone (the drag is over, or begins again).
+void ReleaseDragSources() {
+  HeldDragSources& held = DragSources();
+  for (const auto& item : held.items) {
+    views::View* mark = item->mark.view();
+    views::View* parent = mark ? mark->parent() : nullptr;
+    if (parent && parent->life_cycle_state() == views::View::LifeCycleState::kAlive) parent->RemoveChildViewT(mark);
+  }
+  held = HeldDragSources();
+}
+
+// The pages a dragged strip view stands for: a tab's, or a split view's.
+std::vector<tabs::TabInterface*> DraggedViewPages(views::View* view) {
+  std::vector<tabs::TabInterface*> pages;
+  if (auto* tab_view = views::AsViewClass<TabView>(view)) {
+    pages.push_back(const_cast<tabs::TabInterface*>(tab_view->GetTabInterface()));
+  } else {
+    for (views::View* pane : view->children())
+      if (auto* tab_view = views::AsViewClass<TabView>(pane)) pages.push_back(const_cast<tabs::TabInterface*>(tab_view->GetTabInterface()));
+  }
+  std::erase(pages, nullptr);
+  return pages;
+}
+
 }  // namespace
 
 // The rows a dragged page can join by a drop onto their middle: loose rows,
@@ -4384,9 +4548,59 @@ SidebarDropTarget UpdateSidebarDrop(views::View* region, const gfx::Point& point
   return target;
 }
 
+void BeginDragSources(views::View* region, const std::vector<views::View*>& dragged) {
+  ReleaseDragSources();
+  if (!region) return;
+  HeldDragSources& held = DragSources();
+  for (views::View* view : dragged) {
+    views::View* parent = view ? view->parent() : nullptr;
+    if (!parent || !view->GetVisible() || view->bounds().IsEmpty()) continue;
+    const std::vector<tabs::TabInterface*> pages = DraggedViewPages(view);
+    if (pages.empty()) continue;
+    std::u16string title;
+    for (tabs::TabInterface* page : pages) title += (title.empty() ? u"" : u" | ") + PageName(page);
+    auto* mark = region->AddChildView(std::make_unique<SidebarDragSource>(IconOfPage(region, pages.front()), title));
+    mark->SetVisible(false);
+    auto item = std::make_unique<HeldDragSource>();
+    item->mark.SetView(mark);
+    item->source.SetView(view);
+    item->parent.SetView(parent);
+    item->slot = view->bounds();
+    held.items.push_back(std::move(item));
+  }
+}
+
+void HideDropMark() {
+  if (auto* indicator = static_cast<SidebarDropIndicator*>(ShownDropIndicator().view())) indicator->Hide();
+}
+
+void ShowFavoritesDrop(views::View* region, const gfx::Point& point_in_screen, const std::vector<tabs::TabInterface*>& dragged,
+                       base::FunctionRef<bool(const views::View&)> dragging) {
+  HideDropMark();
+  UpdateDragSources(region, point_in_screen);
+  views::View* panel = region ? region->GetViewByID(kFoldersPanelID) : nullptr;
+  auto* pinned = panel ? views::AsViewClass<PinnedTabContainerView>(panel->parent()) : nullptr;
+  const std::optional<gfx::Rect> slot = pinned ? pinned->CrescentFavoritesDropTile() : std::nullopt;
+  // A Favorite dragged is its own tile in the grid; a split view is never one.
+  const bool brings_tile = std::ranges::any_of(dragged, [](tabs::TabInterface* tab) { return tab && !IsFavorite(tab->GetContents()); }) &&
+                           std::ranges::none_of(dragged, [](tabs::TabInterface* tab) { return !tab || tab->IsSplit(); });
+  if (!slot || !brings_tile) {
+    HideFavoriteTile();
+    SetDraggedPreviewHidden(region, dragging, false);
+    return;
+  }
+  // The row under the pointer gives way to the tile: the dragged views are made transparent (as under the join preview), never moved.
+  SetDraggedPreviewHidden(region, dragging, true);
+  tabs::TabInterface* first = dragged.front();
+  ShowFavoriteTile(region, point_in_screen, slot->size(), first->GetHandle().raw_value(),
+                   [&] { return IconOfPage(region, first); });
+}
+
 void EndSidebarDrop() {
   if (auto* indicator = static_cast<SidebarDropIndicator*>(ShownDropIndicator().view())) indicator->Hide();
   ShownDropIndicator().SetView(nullptr);
+  HideFavoriteTile();
+  ReleaseDragSources();
   ReleaseDraggedPreviews();
 }
 
@@ -4481,6 +4695,8 @@ struct RowDragTarget {
   JoinMark join_mark;                                // kJoin: the row's preview and the place shown.
   base::WeakPtr<tabs::TabInterface> before, after;   // kToday: the neighbours, if any.
   std::string space;                                 // kSpace.
+  std::optional<gfx::Rect> favorite_tile;            // kFavorites: the slot the grid opens for the row (screen); the row's preview is a tile that size.
+  int favorite_slot = -1;                            // kFavorites: the place in the grid it takes (0 first); -1: the end.
   std::u16string refusal;                            // Why it can't drop here.
   std::optional<SidebarDropZone> outline;
   std::optional<gfx::Rect> line;                     // Screen; the line runs through its middle.
@@ -4510,6 +4726,56 @@ gfx::Rect ShownInScreen(views::View* view) {
   gfx::Rect rect = view->GetBoundsInScreen();
   if (auto* scroll = ScrollAncestor(view)) rect.Intersect(scroll->GetBoundsInScreen());
   return rect;
+}
+
+// Moves the marks to where their places are now (the list may have scrolled), and returns each place on screen, whole. Called on each move of a
+// drag by the line and after each scroll of it: a bounds change of a few views, no layout.
+std::vector<gfx::Rect> UpdateDragSources(views::View* region, const gfx::Point& pointer) {
+  std::vector<gfx::Rect> places;
+  HeldDragSources& held = DragSources();
+  if (!region || held.items.empty()) return places;
+  // The copy that follows the pointer is held where the first row was pressed; read once, at the first move.
+  const auto screen_of = [region](const HeldDragSource& item) -> std::optional<gfx::Rect> {
+    views::View* parent = item.parent.view();
+    if (!parent) return std::nullopt;
+    gfx::Rect place = views::View::ConvertRectToTarget(parent, region, item.slot);
+    views::View::ConvertRectToScreen(region, &place);
+    return place;
+  };
+  if (!held.grab_y) {
+    for (const auto& item : held.items) {
+      const auto place = screen_of(*item);
+      if (place && place->y() <= pointer.y() && pointer.y() < place->bottom()) {
+        held.grab_y = pointer.y() - place->y();
+        held.copy_height = place->height();
+        break;
+      }
+    }
+    if (!held.grab_y) {
+      const auto place = screen_of(*held.items.front());
+      held.grab_y = place ? std::clamp(pointer.y() - place->y(), 0, place->height()) : 0;
+      held.copy_height = place ? place->height() : 0;
+    }
+  }
+  for (const auto& item : held.items) {
+    auto* mark = static_cast<SidebarDragSource*>(item->mark.view());
+    const auto place = screen_of(*item);
+    if (!mark || !place) continue;
+    places.push_back(*place);
+    // Only what shows of the list, and not under the copy.
+    gfx::Rect shown = *place;
+    if (views::View* source = item->source.view())
+      if (views::ScrollView* scroll = ScrollAncestor(source)) shown.Intersect(scroll->GetBoundsInScreen());
+    const bool drawn = !shown.IsEmpty() && SourceMarkShown(place->y(), place->bottom(), pointer.y(), *held.grab_y, held.copy_height);
+    if (mark->GetVisible() != drawn) mark->SetVisible(drawn);
+    if (!drawn) continue;
+    gfx::Point origin = shown.origin();
+    views::View::ConvertPointFromScreen(region, &origin);
+    const gfx::Rect bounds(origin, shown.size());
+    if (mark->bounds() != bounds) mark->SetBoundsRect(bounds);
+    mark->SetRow(gfx::Rect(place->x() - shown.x(), place->y() - shown.y(), place->width(), place->height()));
+  }
+  return places;
 }
 
 // The tab a strip row stands for: the tab, or a split's first pane.
@@ -4900,7 +5166,7 @@ void ApplyRowDrop(base::WeakPtr<BrowserWindowInterface> window, base::WeakPtr<ta
       }
       return;
     case RowDragTarget::Kind::kFavorites:
-      if (tab) ToggleFavorite(browser, tab);
+      if (tab) ToggleFavorite(browser, tab, target.favorite_slot >= 0 ? std::optional<int>(target.favorite_slot) : std::nullopt);
       return;
     case RowDragTarget::Kind::kJoin:
       if (tab && target.join) JoinRow(tab, target.join.get(), target.join_before.get());
@@ -4975,6 +5241,7 @@ struct RowDragSubject {
   std::string from_list;                  // The list a dragged row of the pinned section came from ("" the top level).
   std::set<std::string> ids;              // The dragged rows' ids in their lists (a pin's identity, or a folder's id): a drop on one stays still.
   bool follows_favorites = false;         // A row drag settles the Favorites area by the pointer; a tab drag has done so already.
+  std::vector<gfx::Rect> sources;         // The places (screen) the dragged tabs' rows came from, which stay showing: dropping them back there is no change.
 };
 
 // Where the rows `subject` drags would land with the pointer at `point` (screen): the Space icon, the Favorites, a row of Today, or a place among
@@ -5011,8 +5278,9 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
   // The Favorites grid (or its empty card).
   if (pinned && pinned->CrescentIsOverFavorites(point)) {
     target.kind = RowDragTarget::Kind::kFavorites;
-    const gfx::Rect grid = FavoritesOutline(container);
-    if (!grid.IsEmpty()) target.outline = SidebarDropZone{SidebarDropKind::kFolder, grid, 0, 0, "favorites"};
+    // The grid opens a slot at the place and the row turns into a tile that size: no outline round the grid.
+    target.favorite_tile = pinned->CrescentFavoritesDropTile();
+    target.favorite_slot = pinned->CrescentFavoritesDropSlot();
     if (folder) target.refusal = u"Folders can't be Favorites";
     if (split) target.refusal = u"Split views can't be Favorites";
     return target;
@@ -5029,6 +5297,17 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
     AppendTodayRows(today, rows, dragging);
     SortTodayRows(rows);
     const bool no_rows = rows.empty();  // (not just none in view: a list scrolled past its rows has no line)
+    // The dragged tabs' own place among the rows that stay (counted over all of them, in view or not): a drop there changes nothing, so no line shows.
+    std::optional<size_t> own_gap;
+    {
+      std::vector<int> kept, source_tops;
+      for (const TodayRow& row : rows) kept.push_back(row.whole.y());
+      for (const gfx::Rect& source : subject.sources)
+        if (source.CenterPoint().y() >= today_bounds.y() && source.CenterPoint().y() < today_bounds.bottom()) source_tops.push_back(source.y());
+      // Only when every dragged row came from Today.
+      if (source_tops.size() == subject.sources.size()) own_gap = OwnGap(kept, source_tops);
+    }
+    size_t rows_above_view = 0;  // The rows that stay above what shows of the list.
     bool hidden_below = false;
     if (list) {
       const gfx::Rect shown = list->GetBoundsInScreen();
@@ -5038,6 +5317,7 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
         hidden_below = hidden_below || row.rect.bottom() > shown.bottom();
         row.rect.Intersect(shown);
         if (!row.rect.IsEmpty()) visible.push_back(std::move(row));
+        else if (visible.empty()) ++rows_above_view;
       }
       rows = std::move(visible);
     }
@@ -5070,6 +5350,8 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
       }
       break;
     }
+    // Where the row came from: it stays there, and nothing shows.
+    if (own_gap && (no_rows ? *own_gap == 0 : !rows.empty() && rows_above_view + slot == *own_gap)) return RowDragTarget();
     if (slot < rows.size()) found.before = rows[slot].first->GetWeakPtr();
     else if (!rows.empty()) found.after = rows.back().last->GetWeakPtr();
     if (!rows.empty()) found.line = InsertionLineFor(rects, slot);
@@ -5103,6 +5385,21 @@ RowDragTarget ResolveRowDragTarget(BrowserWindowInterface* browser, views::View*
       target.place = *RowDropPlace(rows.rows, drop);
       // Just after the row before it: the slot it already holds.
       if (target.place.list == subject.from_list && subject.ids.contains(target.place.before)) return RowDragTarget();
+      // Tabs dragged from the top level of the pinned rows (their places stay showing) dropped back into the gap they came from: no change.
+      if (target.place.list.empty() && !subject.sources.empty() && !target.place.first) {
+        std::vector<int> kept, source_tops;
+        std::optional<size_t> at;
+        for (const SidebarRow& row : rows.rows) {
+          if (!row.list.empty() || row.depth != 0) continue;
+          if (!target.place.before.empty() && !at && row.id == target.place.before) at = kept.size();
+          kept.push_back(row.rect.y());
+        }
+        const gfx::Rect pinned_area = container->GetBoundsInScreen();
+        for (const gfx::Rect& source : subject.sources)
+          if (pinned_area.Contains(source.CenterPoint())) source_tops.push_back(source.y());
+        const size_t gap = target.place.before.empty() ? kept.size() : at.value_or(kept.size() + 1);
+        if (source_tops.size() == subject.sources.size() && IsOwnGap(kept, source_tops, gap)) return RowDragTarget();
+      }
       // A split view of Today stays among Today's rows.
       if (split && from_today) target.refusal = u"Split views stay in Today";
       // A folder in a rule's order can't be rearranged by hand; the tab can still be dropped in from elsewhere.
@@ -5288,7 +5585,8 @@ class SidebarRowDrag : public ui::EventObserver {
     hover_hold_ = HoldHoverCardsForDrag(region);
     panel->HoldRows();
     const auto& image = source->GetImageModel(views::Button::STATE_NORMAL);
-    auto* ghost = region->AddChildView(std::make_unique<SidebarRowGhost>(image ? *image : ui::ImageModel(), text));
+    icon_ = image ? *image : ui::ImageModel();
+    auto* ghost = region->AddChildView(std::make_unique<SidebarRowGhost>(icon_, text));
     ghost_.SetView(ghost);
     gfx::Point origin;
     views::View::ConvertPointToTarget(row, region, &origin);
@@ -5337,7 +5635,14 @@ class SidebarRowDrag : public ui::EventObserver {
     const bool full = target_.outline && target_.outline->kind == SidebarDropKind::kFull;
     if (ghost->SetReason(full ? std::u16string() : target_.refusal)) MoveGhost();
     // Over a row's middle the join preview shows the row with the dragged page in it: the copy is not shown with it.
-    ghost->SetPreviewHidden(target_.kind == RowDragTarget::Kind::kJoin && target_.outline.has_value());
+    // Over the Favorites grid the copy is a tile that size (the favicon alone) and the grid has opened its slot: the row is not shown there.
+    const bool to_favorites = target_.kind == RowDragTarget::Kind::kFavorites && target_.refusal.empty() && target_.favorite_tile.has_value();
+    ghost->SetPreviewHidden((target_.kind == RowDragTarget::Kind::kJoin && target_.outline.has_value()) || to_favorites);
+    if (to_favorites) {
+      ShowFavoriteTile(region, last_, target_.favorite_tile->size(), 1, [this] { return icon_; });
+    } else {
+      HideFavoriteTile();
+    }
     ShowRowDragTarget(region, target_, browser);
   }
 
@@ -5387,6 +5692,7 @@ class SidebarRowDrag : public ui::EventObserver {
   const std::string id_;                   // Its id in that list.
   const gfx::Point grab_;                  // Where the row was pressed.
   views::ViewTracker source_, region_, panel_, ghost_, scrolling_;
+  ui::ImageModel icon_;  // The row's icon: what the tile it turns into over the Favorites shows.
   int ghost_x_ = 0;
   int ghost_width_ = 0;
   gfx::Point last_;
@@ -5583,6 +5889,7 @@ std::unique_ptr<HoverCardDragScope> HoldHoverCardsForDrag(views::View* in_window
 
 void ShowSectionDrop(views::View* region, std::optional<bool> pinned, bool favorite,
                      const std::vector<tabs::TabInterface*>& dragged) {
+  if (!favorite) HideFavoriteTile();
   views::Widget* widget = region ? region->GetWidget() : nullptr;
   BrowserView* browser_view = widget ? BrowserView::GetBrowserViewForNativeWindow(widget->GetNativeWindow()) : nullptr;
   BrowserWindowInterface* browser = browser_view ? browser_view->browser() : nullptr;
@@ -5603,13 +5910,8 @@ void ShowSectionDrop(views::View* region, std::optional<bool> pinned, bool favor
     return;
   }
   if (!container) return;
-  if (favorite) {
-    const gfx::Rect grid = FavoritesOutline(container);
-    if (grid.IsEmpty()) return;
-    const SidebarDropZone zone{SidebarDropKind::kFolder, grid, 0, 0, "favorites"};
-    ShowDropIndicator(region, &zone, browser);
-    return;
-  }
+  // The Favorites show their drop as a tile and a slot in the grid, not as a mark here (ShowFavoritesDrop).
+  if (favorite) return;
   if (!CanUseFolders(browser)) return;
   // Pinned, it follows every pin, before the folders that sit after them all.
   const std::string next = TabArchiveIdentity(dragged.front()->GetContents());
@@ -5684,7 +5986,13 @@ SidebarDropTarget UpdateTabsDrop(views::View* region, const gfx::Point& point_in
   }
   RowDragSubject subject;
   subject.pages = dragged;
-  const RowDragTarget target = ResolveRowDragTarget(browser, sidebar, panel, subject, dragging, point_in_screen);
+  // The rows' own places stay showing, dimmed (BeginDragSources); a drop back into them is no change and shows no line.
+  subject.sources = UpdateDragSources(region, point_in_screen);
+  RowDragTarget target = ResolveRowDragTarget(browser, sidebar, panel, subject, dragging, point_in_screen);
+  // Over the Favorites grid it is the strip's own drag that says what happens (GetTabDragTarget: the grid's slot, the tile and the drop): this one
+  // shows no mark there, never an outline round the grid.
+  if (target.kind == RowDragTarget::Kind::kFavorites) target = RowDragTarget();
+  HideFavoriteTile();
   ShowRowDragTarget(region, target, browser);
   // Over a row's middle the join preview shows the row with the dragged page in it: the tabs drawn under the pointer are not shown with it.
   SetDraggedPreviewHidden(region, dragging, target.kind == RowDragTarget::Kind::kJoin && target.outline.has_value());

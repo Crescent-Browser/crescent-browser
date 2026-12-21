@@ -39,6 +39,47 @@ struct FavoriteTilePlace {
   int x = 0;
   int y = 0;
 };
+
+// The grid as Arc lays it out: at most `max_columns` tiles to a row. A grid of fewer tiles than that is one row whose tiles share the whole width
+// evenly (one tile: all of it, two: halves, three: thirds); with `max_columns` tiles or more it is `max_columns` equal columns and more rows. The
+// tiles show the favicon only, whatever their width.
+inline constexpr int FavoriteColumnsFor(int count, int max_columns) {
+  return std::clamp(count, 1, std::max(1, max_columns));
+}
+struct FavoriteTile {
+  int x = 0;
+  int y = 0;
+  int width = 0;
+  int height = kFavoriteTileHeight;
+  constexpr bool operator==(const FavoriteTile&) const = default;
+};
+// The `slot`th tile (reading order) of a grid of `count` tiles that has `full_width` to spread: column edges are rounded from the whole width, so the
+// columns differ by at most one pixel and the last one ends exactly at `full_width`.
+inline constexpr FavoriteTile FavoriteTileAt(int slot, int count, int max_columns, int full_width) {
+  const int columns = FavoriteColumnsFor(count, max_columns);
+  const int slot_in_row = std::max(0, slot) % columns;
+  const long long unit = std::max(0, full_width) + kFavoriteTileGap;
+  const int left = static_cast<int>(unit * slot_in_row / columns);
+  const int right = static_cast<int>(unit * (slot_in_row + 1) / columns) - kFavoriteTileGap;
+  return {left, (std::max(0, slot) / columns) * (kFavoriteTileHeight + kFavoriteTileGap), std::max(0, right - left), kFavoriteTileHeight};
+}
+// The slot of a grid of `count` tiles that the point (`x`, `y`, in the grid's own coordinates, left to right) is in: the tile that holds it, or the
+// nearest one past an edge. At most `last_slot` (a dragged tile goes no further than the end of the tiles that stay).
+inline constexpr int FavoriteSlotAt(int count, int max_columns, int full_width, int last_slot, int x, int y) {
+  const int columns = FavoriteColumnsFor(count, max_columns);
+  const int rows = std::max(1, (std::max(1, count) + columns - 1) / columns);
+  const int row = y < 0 ? 0 : std::min(rows - 1, y / (kFavoriteTileHeight + kFavoriteTileGap));
+  int column = columns - 1;
+  for (int c = 0; c < columns; ++c) {
+    const FavoriteTile tile = FavoriteTileAt(c, count, max_columns, full_width);
+    // The gap after a tile belongs to it.
+    if (x < tile.x + tile.width + kFavoriteTileGap) {
+      column = c;
+      break;
+    }
+  }
+  return std::clamp(row * columns + column, 0, std::max(0, last_slot));
+}
 // The Favorites area while tabs are dragged. It is settled once, from what the
 // drag holds, and never from what the area shows: otherwise a drag resizes it,
 // tests the pointer against the new size and resizes it back, on every move.
@@ -53,6 +94,8 @@ struct FavoritesDrag {
   int enter_above = 0;   // A pointer above this y comes in,
   int stay_above = 0;    // and one that is in stays while above this one.
   bool entered = false;
+  int brings = 0;        // Tiles the drag brings of its own to the grid (rows that are not Favorites yet).
+  int gap = -1;          // While it is in the area: the slot those tiles would take (the tiles from it on make room); -1 none.
   int pointer_y = 0;     // Where the drag last was.
   // The closed card came back for this drag: it covers rows a drag may start
   // on, so the area takes the pointer only once it has moved up toward the
@@ -77,7 +120,17 @@ struct FavoritesDrag {
     const bool was = entered;
     entered = Contains(x, y, width);
     pointer_y = y;
+    if (!entered) gap = -1;
     return entered != was;
+  }
+  // The slot the tiles the drag brings would take, with the pointer at (`x`, `y`) in the area, given `full_width` for the grid: the tile it is over
+  // among the grid as it would be (the tiles that stay and the new ones), no further than the end of the tiles that stay. The cells do not depend on
+  // where the gap is, so a gap that opens under the pointer does not move the answer. True when the slot changed.
+  constexpr bool FollowGap(int x, int y, int full_width) {
+    const int slot = entered && brings > 0 ? FavoriteSlotAt(others + brings, columns, full_width, others, x, y) : -1;
+    const bool changed = slot != gap;
+    gap = slot;
+    return changed;
   }
   constexpr int GridHeight() const { return entered ? over_grid : away_grid; }
   // The height the area shows.
@@ -100,6 +153,11 @@ struct FavoritesDrag {
   constexpr std::optional<FavoriteTilePlace> DraggedTile(int slot, int tile_width) const {
     if (!entered || pointer_y < over_grid) return std::nullopt;
     return Slot(slot, tile_width);
+  }
+  // Where the dragged Favorite's tile is held (DraggedTile), with its width as the grid of the held drag gives it.
+  constexpr std::optional<FavoriteTile> DraggedTileRect(int slot, int full_width) const {
+    if (!DraggedTile(slot, 0)) return std::nullopt;
+    return FavoriteTileAt(slot, dropped, columns, full_width);
   }
   // The first of the dashed tiles, with `favorites` Favorites there now: one
   // that closed during the drag leaves no hole before them.
@@ -142,6 +200,7 @@ inline constexpr FavoritesDrag StartFavoritesDrag(int favorites, int dragged, in
   drag.columns = std::max(1, columns);
   drag.others = std::max(0, favorites - dragged_favorites);
   drag.dropped = drag.others + dragged;
+  drag.brings = std::max(0, dragged - dragged_favorites);
   // The only Favorite, dragged out, keeps its row until the drag ends: the card
   // would push everything under the pointer down.
   drag.away_grid = FavoriteGridHeight(drag.others ? drag.others : std::min(1, dragged_favorites), columns);

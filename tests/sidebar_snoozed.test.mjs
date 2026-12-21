@@ -77,7 +77,7 @@ test('nothing is dropped into the Snoozed section: no line, no outline, a refusa
 
 test('the join preview and the dragged row\'s own preview exclude each other, on every drag path, and the drag\'s end puts them back', () => {
   // The folder pin's (and a snoozed row's) ghost.
-  assert.match(folders, /ghost->SetPreviewHidden\(target_\.kind == RowDragTarget::Kind::kJoin && target_\.outline\.has_value\(\)\);/);
+  assert.match(folders, /ghost->SetPreviewHidden\(\(target_\.kind == RowDragTarget::Kind::kJoin && target_\.outline\.has_value\(\)\) \|\| to_favorites\);/);
   assert.match(folders, /void SetPreviewHidden\(bool hidden\) \{ layer\(\)->SetOpacity\(hidden \? 0\.f : kShownOpacity\); \}/, 'by layer opacity: no relayout');
   // The strip's dragged views, by the line and in Chromium's live drag.
   assert.match(folders, /SetDraggedPreviewHidden\(region, dragging, target\.kind == RowDragTarget::Kind::kJoin && target\.outline\.has_value\(\)\);/);

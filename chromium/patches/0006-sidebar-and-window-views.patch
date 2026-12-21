@@ -509,7 +509,7 @@ index 7dde6850a6..78463525f1 100644
  std::unique_ptr<ExpandOnHoverLock> BaseTabStripRegionView::GetExpandOnHoverLock(
      ExpandOnHoverLockType lock_type) {
    return nullptr;
-@@ -500,13 +514,93 @@ TabDragTarget* BaseTabStripRegionView::GetTabDragTarget(
+@@ -500,13 +514,106 @@ TabDragTarget* BaseTabStripRegionView::GetTabDragTarget(
      return nullptr;
    }
    gfx::Rect tab_strip_draggable_bounds = GetTabStripDraggableBounds();
@@ -531,7 +531,8 @@ index 7dde6850a6..78463525f1 100644
 +                : drag_handler_->CrescentDraggedTabs());
 +    by_line = drag_handler_->CrescentDropsByLine();
 +    if (over_favorites) {
-+      crescent::EndSidebarDrop();
++      // (the grid's own mark, below: the slot, and the tile that follows the pointer)
++      crescent::HideDropMark();
 +    } else if (by_line) {
 +      // The one insertion line (or outline) at the closest place under the
 +      // pointer: the rows stay where they are and the drop lands there.
@@ -562,9 +563,12 @@ index 7dde6850a6..78463525f1 100644
 +    // Favorites grid is a section of its own: dropped over it, the tabs
 +    // become Favorites.
 +    drag_handler_->CrescentSetPendingSection(
-+        over_favorites ? std::optional<bool>(true) : std::nullopt, over_favorites);
++        over_favorites ? std::optional<bool>(true) : std::nullopt, over_favorites,
++        over_favorites ? GetPinnedTabsContainer()->CrescentFavoritesDropSlot() : -1);
 +    if (over_favorites) {
-+      crescent::ShowSectionDrop(this, true, true, drag_handler_->CrescentDraggedTabs());
++      crescent::ShowFavoritesDrop(
++          this, point_in_screen, drag_handler_->CrescentDraggedTabs(),
++          [this](const views::View& view) { return drag_handler_->IsViewDragging(view); });
 +    }
 +  } else if (orientation() == TabStripOrientation::kVertical &&
 +      drag_handler_->IsDragging() && GetUnpinnedTabsContainer() &&
@@ -590,16 +594,25 @@ index 7dde6850a6..78463525f1 100644
 +        !crescent_drop.join.empty() || crescent_drop.full) {
 +      section.reset();
 +    }
-+    drag_handler_->CrescentSetPendingSection(section, favorite);
++    drag_handler_->CrescentSetPendingSection(
++        section, favorite,
++        favorite ? GetPinnedTabsContainer()->CrescentFavoritesDropSlot() : -1);
 +    // A dragged pin the Favorites area has is a Favorite already: nothing is
-+    // pending for it, but it gets the same outline.
++    // pending for it, and its own tile is the mark.
 +    if (drag_handler_->IsDraggingPinnedTabs() && on_favorites &&
-+        GetPinnedTabsContainer()->CrescentFavoritesDropBounds()) {
++        GetPinnedTabsContainer()->CrescentFavoritesDropTile()) {
 +      section = true;
 +      favorite = true;
 +    }
-+    // The line where such a drop lands.
-+    crescent::ShowSectionDrop(this, section, favorite, drag_handler_->CrescentDraggedTabs());
++    // The slot and the tile (the Favorites), or the line, where such a drop
++    // lands.
++    if (favorite) {
++      crescent::ShowFavoritesDrop(
++          this, point_in_screen, drag_handler_->CrescentDraggedTabs(),
++          [this](const views::View& view) { return drag_handler_->IsViewDragging(view); });
++    } else {
++      crescent::ShowSectionDrop(this, section, false, drag_handler_->CrescentDraggedTabs());
++    }
 +  }
    if (drag_handler_->IsDraggingPinnedTabs()) {
      return &GetPinnedTabsContainer()->GetTabDragTarget(point_in_screen);
@@ -5080,7 +5093,7 @@ index 30da598bc5..c97556cd5c 100644
      auto* state_controller =
          collection_node_->GetController()->GetStateController();
      CHECK(state_controller);
-@@ -95,6 +170,173 @@ PinnedTabContainerView::LayoutManager::PinnedTabContainerView() const {
+@@ -95,6 +170,204 @@ PinnedTabContainerView::LayoutManager::PinnedTabContainerView() const {
    return static_cast<const class PinnedTabContainerView&>(*host_view());
  }
  
@@ -5124,21 +5137,25 @@ index 30da598bc5..c97556cd5c 100644
 +
 +void PinnedTabContainerView::CrescentPaintFavoriteSlots(
 +    gfx::Canvas* canvas) const {
-+  // Crescent: where a drag that brings no tile of its own (a Today tab, a
-+  // folder's row) would put one. A dragged pin is its own tile.
++  // Crescent: where a drag that brings tiles of its own (a Today tab, a pin
++  // dragged by the line, a folder's row) would put them: the slots the grid
++  // has opened, at the place the pointer is over. A Favorite dragged, or a pin
++  // that became one as it came in, is its own tile.
 +  const crescent::FavoritesDrag* const drag = CrescentFavoritesDragState();
-+  if (!drag || !drag->entered || !GetColorProvider() ||
-+      GetDragHandler().IsDraggingPinnedTabs()) {
++  const int brings = CrescentNewFavoriteTiles();
++  if (!drag || !drag->entered || !brings || !GetColorProvider()) {
 +    return;
 +  }
-+  const int tile = CrescentFavoriteTileWidth(drag->columns);
 +  const SkColor ink = GetColorProvider()->GetColor(kColorToolbarButtonIcon);
 +  const SkScalar dashes[] = {5, 4};
-+  const int first = drag->FirstNewSlot(CrescentFavoriteCount());
-+  for (int i = first; i < first + drag->dropped - drag->others; ++i) {
-+    const crescent::FavoriteTilePlace place = drag->Slot(i, tile);
-+    gfx::RectF bounds(GetMirroredRect(gfx::Rect(
-+        place.x, place.y, tile, crescent::kFavoriteTileHeight)));
++  const int first = drag->gap >= 0 ? drag->gap
++                                   : drag->FirstNewSlot(CrescentFavoriteCount());
++  for (int i = first; i < first + brings; ++i) {
++    const crescent::FavoriteTile tile = crescent::FavoriteTileAt(
++        i, CrescentFavoriteCount() + brings, drag->columns,
++        CrescentFavoriteFullWidth());
++    gfx::RectF bounds(GetMirroredRect(
++        gfx::Rect(tile.x, tile.y, tile.width, tile.height)));
 +    bounds.Inset(1);
 +    cc::PaintFlags flags;
 +    flags.setAntiAlias(true);
@@ -5152,13 +5169,29 @@ index 30da598bc5..c97556cd5c 100644
 +  }
 +}
 +
-+int PinnedTabContainerView::CrescentFavoriteTileWidth(int columns) const {
-+  return std::max(
-+      GetLayoutConstant(LayoutConstant::kVerticalTabMinWidth),
-+      (width() -
-+       GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding) -
-+       crescent::kFavoriteTileGap * (columns - 1)) /
-+          columns);
++int PinnedTabContainerView::CrescentFavoriteFullWidth() const {
++  return width() -
++         GetLayoutConstant(LayoutConstant::kVerticalTabStripHorizontalPadding);
++}
++
++int PinnedTabContainerView::CrescentNewFavoriteTiles() const {
++  const crescent::FavoritesDrag* const drag = CrescentFavoritesDragState();
++  if (!drag || !drag->entered) return 0;
++  // A drag of tabs: those that are not Favorites yet bring a tile each (a pin
++  // dragged in is made one as it enters, and is the grid's own tile then).
++  const std::vector<tabs::TabInterface*> dragged =
++      GetDragHandler().CrescentDraggedTabs();
++  if (dragged.empty()) return drag->brings;  // A row the sidebar drags itself.
++  int tiles = 0;
++  for (tabs::TabInterface* tab : dragged) {
++    tiles += tab && !tab->IsSplit() && !crescent::IsFavorite(tab->GetContents());
++  }
++  return tiles;
++}
++
++int PinnedTabContainerView::CrescentFavoriteGap() const {
++  const crescent::FavoritesDrag* const drag = CrescentFavoritesDragState();
++  return drag && drag->entered ? drag->gap : -1;
 +}
 +
 +const crescent::FavoritesDrag*
@@ -5211,6 +5244,9 @@ index 30da598bc5..c97556cd5c 100644
 +  // Kept on top of the list, the grid is drawn lower than it is laid out.
 +  point.Offset(0, -crescent_sticky_.header);
 +  changed |= crescent_favorites_drag_->MoveTo(point.x(), point.y(), width());
++  // The slot the tiles it brings would take, where the pointer is in the grid.
++  changed |= crescent_favorites_drag_->FollowGap(
++      GetMirroredXInView(point.x()), point.y(), CrescentFavoriteFullWidth());
 +  if (changed) {
 +    InvalidateLayout();
 +    SchedulePaint();
@@ -5228,18 +5264,26 @@ index 30da598bc5..c97556cd5c 100644
 +  view->SchedulePaint();
 +}
 +
-+std::optional<gfx::Rect> PinnedTabContainerView::CrescentFavoritesDropBounds()
++std::optional<gfx::Rect> PinnedTabContainerView::CrescentFavoritesDropTile()
 +    const {
 +  const crescent::FavoritesDrag* const drag = CrescentFavoritesDragState();
-+  if (!drag || !drag->entered) return std::nullopt;
-+  gfx::Rect bounds = GetMirroredRect(gfx::Rect(
-+      0, 0,
-+      width() - GetLayoutConstant(
-+                    LayoutConstant::kVerticalTabStripHorizontalPadding),
-+      drag->over_grid));
++  const int brings = CrescentNewFavoriteTiles();
++  if (!drag || !drag->entered || !brings) return std::nullopt;
++  const int slot = drag->gap >= 0 ? drag->gap
++                                  : drag->FirstNewSlot(CrescentFavoriteCount());
++  const crescent::FavoriteTile tile = crescent::FavoriteTileAt(
++      slot, CrescentFavoriteCount() + brings, drag->columns,
++      CrescentFavoriteFullWidth());
++  gfx::Rect bounds = GetMirroredRect(
++      gfx::Rect(tile.x, tile.y, tile.width, tile.height));
++  // Kept on top of the list, the grid is drawn lower than it is laid out.
 +  bounds.Offset(0, crescent_sticky_.header);
 +  views::View::ConvertRectToScreen(this, &bounds);
 +  return bounds;
++}
++
++int PinnedTabContainerView::CrescentFavoritesDropSlot() const {
++  return CrescentNewFavoriteTiles() ? CrescentFavoriteGap() : -1;
 +}
 +
 +int PinnedTabContainerView::CrescentEmptyFavoritesRow() const {
@@ -5254,7 +5298,7 @@ index 30da598bc5..c97556cd5c 100644
  bool PinnedTabContainerView::IsDragging() const {
    if (!collection_node_ || !collection_node_->GetController()) {
      return false;
-@@ -124,6 +366,24 @@ bool PinnedTabContainerView::ShouldSnapToTarget(
+@@ -124,6 +397,24 @@ bool PinnedTabContainerView::ShouldSnapToTarget(
    return views::IsViewClass<SplitTabView>(&child_view);
  }
  
@@ -5279,7 +5323,7 @@ index 30da598bc5..c97556cd5c 100644
  bool PinnedTabContainerView::ShouldAnimateLayout() {
    if (!collection_node_) {
      return false;
-@@ -258,7 +518,8 @@ PinnedTabContainerView::GetLinkDropIndexForCollapsed(
+@@ -258,7 +549,8 @@ PinnedTabContainerView::GetLinkDropIndexForCollapsed(
  std::optional<BrowserRootView::DropIndex>
  PinnedTabContainerView::GetLinkDropIndexForExpanded(
      const gfx::Point& loc_in_container) {
@@ -5289,7 +5333,7 @@ index 30da598bc5..c97556cd5c 100644
  }
  
  void PinnedTabContainerView::ResetCollectionNode() {
-@@ -270,16 +531,350 @@ void PinnedTabContainerView::OnCollapseStateChanged(
+@@ -270,16 +562,348 @@ void PinnedTabContainerView::OnCollapseStateChanged(
      tabs::VerticalTabStripCollapseState state) {
    // Collapsed state only exists for the vertical orientation.
    CHECK_EQ(orientation_, TabStripOrientation::kVertical);
@@ -5401,16 +5445,14 @@ index 30da598bc5..c97556cd5c 100644
 +            std::find(dragging.begin(), dragging.end(), child) ==
 +                dragging.end();
 +  }
-+  const int tile = CrescentFavoriteTileWidth(drag->columns);
-+  const std::optional<crescent::FavoriteTilePlace> place =
-+      drag->DraggedTile(slot, tile);
++  const std::optional<crescent::FavoriteTile> place =
++      drag->DraggedTileRect(slot, CrescentFavoriteFullWidth());
 +  if (!place) {
 +    return std::nullopt;
 +  }
 +  // A drag's positions are mirrored already.
 +  return gfx::Vector2d(GetMirroredXForRect(gfx::Rect(
-+                           place->x, place->y, tile,
-+                           crescent::kFavoriteTileHeight)),
++                           place->x, place->y, place->width, place->height)),
 +                       place->y);
 +}
 +
@@ -5672,7 +5714,7 @@ index 6dffe5ad70..97b5fc33bf 100644
  class TabCollectionNode;
  
  // The view class that represents the pinned tab region for the
-@@ -32,6 +43,44 @@ class PinnedTabContainerView
+@@ -32,6 +43,47 @@ class PinnedTabContainerView
    PinnedTabContainerView& operator=(const PinnedTabContainerView&) = delete;
    ~PinnedTabContainerView() override;
  
@@ -5691,8 +5733,11 @@ index 6dffe5ad70..97b5fc33bf 100644
 +      const std::vector<tabs::TabInterface*>& dragged);
 +  // Crescent: the drag is over, or gone to another window.
 +  static void CrescentEndFavoritesDrag();
-+  // Crescent: where the area's grid is while it has a drag, on screen.
-+  std::optional<gfx::Rect> CrescentFavoritesDropBounds() const;
++  // Crescent: while the area has a drag that brings tiles of its own, the slot
++  // the grid has opened for them (the tile of the place they would take, in the
++  // grid as it will be), on screen; and that place (0 the first, -1 none).
++  std::optional<gfx::Rect> CrescentFavoritesDropTile() const;
++  int CrescentFavoritesDropSlot() const;
 +  // Crescent: with tabs on top, the room the pinned tabs may take of the strip,
 +  // for which the pinned split views are sized (crescent/split_handle.h); the
 +  // strip's region view sets it.
@@ -5717,7 +5762,7 @@ index 6dffe5ad70..97b5fc33bf 100644
    class LayoutManager : public views::LayoutManagerBase {
     protected:
      // views::LayoutManagerBase:
-@@ -43,6 +92,25 @@ class PinnedTabContainerView
+@@ -43,6 +95,25 @@ class PinnedTabContainerView
      const class PinnedTabContainerView& PinnedTabContainerView() const;
    };
  
@@ -5743,7 +5788,7 @@ index 6dffe5ad70..97b5fc33bf 100644
    // TabCollectionAnimatingLayoutManager::Delegate:
    bool IsDragging() const override;
    bool IsViewDragging(const views::View& child_view) const override;
-@@ -58,6 +126,8 @@ class PinnedTabContainerView
+@@ -58,6 +129,8 @@ class PinnedTabContainerView
    friend class PinnedTabContainerViewVerticalLayout;
    friend class PinnedTabContainerViewHorizontalLayout;
  
@@ -5752,7 +5797,7 @@ index 6dffe5ad70..97b5fc33bf 100644
    static constexpr int kTabPadding = 4;
  
    // DraggedTabsContainer:
-@@ -82,9 +152,39 @@ class PinnedTabContainerView
+@@ -82,9 +155,43 @@ class PinnedTabContainerView
    std::optional<BrowserRootView::DropIndex> GetLinkDropIndexForExpanded(
        const gfx::Point& loc_in_container);
  
@@ -5766,8 +5811,12 @@ index 6dffe5ad70..97b5fc33bf 100644
 +  crescent::FavoritesArea CrescentFavoritesArea() const;
 +  // The Favorites shown in this Space.
 +  int CrescentFavoriteCount() const;
-+  // A Favorite's tile, as the vertical layout sizes it with `columns` a row.
-+  int CrescentFavoriteTileWidth(int columns) const;
++  // The width the Favorites' tiles share (crescent/sidebar_header_policy.h).
++  int CrescentFavoriteFullWidth() const;
++  // While the area has a drag: the tiles it brings that are not in the grid yet
++  // (each a slot the grid has opened), and the place they take (-1: none).
++  int CrescentNewFavoriteTiles() const;
++  int CrescentFavoriteGap() const;
 +  bool CrescentDragsFavorite(
 +      const std::vector<const views::View*>& dragging) const;
    void ResetCollectionNode();
@@ -6062,7 +6111,7 @@ index b026f1a766..acbbec88e0 100644
      // Allocate extra space to the tabs.
      available_width -=
          (children_on_row * child_width) +
-@@ -107,44 +190,166 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+@@ -107,44 +190,195 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
      child_width += std::floor(available_width / children_on_row);
    }
  
@@ -6128,6 +6177,17 @@ index b026f1a766..acbbec88e0 100644
      }
 +    const int pass_columns = favorites_pass ? columns : children_on_row;
 +    const int pass_width = favorites_pass ? tile_width : child_width;
++    // Crescent (Arc parity): the Favorites share the width evenly: a grid of
++    // fewer tiles than `columns` is one row of tiles that fill it, and with
++    // `columns` or more they are `columns` equal columns and more rows
++    // (crescent::FavoriteTileAt). A drag that brings tiles opens a slot for
++    // them at its place, the tiles from there on making room.
++    const bool stretched = favorites_pass && !collapsed;
++    const int grid_top = y;
++    int tiles_placed = 0;
++    int grid_tiles = 0;
++    const int new_tiles = stretched ? container.CrescentNewFavoriteTiles() : 0;
++    const int gap_slot = new_tiles ? container.CrescentFavoriteGap() : -1;
 +    // Crescent: Favorites' tiles keep their own padding; the rows below them are
 +    // Settings > Appearance > Tab spacing apart.
 +    const int row_gap = favorites_pass ? kTabPadding : crescent::SidebarRowGap();
@@ -6165,6 +6225,13 @@ index b026f1a766..acbbec88e0 100644
 +        if (i < rows.size()) pass_children.push_back(rows[i]);
 +      }
 +      pass_children.insert(pass_children.end(), hidden.begin(), hidden.end());
++    }
++    if (stretched) {
++      grid_tiles = new_tiles;
++      for (auto* child : pass_children) {
++        const auto data = container.GetVisualDataForDraggedView(*child);
++        grid_tiles += !crescent::IsSpaceViewHidden(child) && !(data && data->should_hide);
++      }
 +    }
 +    for (auto* child : pass_children) {
 +      if (folder_blocks.contains(child)) {
@@ -6222,6 +6289,17 @@ index b026f1a766..acbbec88e0 100644
 -        row_index = 0;
 -        x = 0;
 +
++      if (stretched) {
++        int slot = tiles_placed++;
++        if (gap_slot >= 0 && slot >= gap_slot) slot += new_tiles;
++        const crescent::FavoriteTile tile =
++            crescent::FavoriteTileAt(slot, grid_tiles, columns, full_width);
++        bounds.set_width(tile.width);
++        bounds.set_y(drag_data ? drag_data->offset.y() : grid_top + tile.y);
++        bounds.set_x(drag_data ? drag_data->offset.x() : tile.x);
++        total_height = std::max(total_height, grid_top + tile.y + bounds.height());
++      }
++
 +      if (!drag_data || !drag_data->should_float) {
 +        if (row_index != 0) {
 +          x += PinnedTabContainerView::kTabPadding;
@@ -6258,7 +6336,7 @@ index b026f1a766..acbbec88e0 100644
    }
  
    // Make sure we snap to bounded width if defined. This is necessary as the
-@@ -152,7 +357,14 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
+@@ -152,7 +386,14 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayout(
    // off-by-one width calculations when the number of children on a row changes.
    // Changes in host width can be interpreted as a resize and animations may
    // otherwise snap to target.
@@ -7107,7 +7185,7 @@ index eb33323a76..3942f536d7 100644
  
 +namespace {
 +void ApplyCrescentSection(std::vector<base::WeakPtr<tabs::TabInterface>> tabs,
-+                          bool pinned, bool favorite);
++                          bool pinned, bool favorite, int favorite_slot);
 +void ApplyCrescentDrop(std::vector<base::WeakPtr<tabs::TabInterface>> tabs, std::string folder,
 +                       std::string space, std::string join, std::string join_before);
 +}  // namespace
@@ -7115,7 +7193,7 @@ index eb33323a76..3942f536d7 100644
  void TabDragHandler::EndDrag(EndDragReason reason) {
    // Note: we avoid ending the SystemDnD if the `EndDragReason` is "capture
    // lost" because some window managers on Wayland don't send exit events to tab
-@@ -346,8 +363,91 @@ void TabDragHandler::EndDrag(EndDragReason reason) {
+@@ -346,8 +363,92 @@ void TabDragHandler::EndDrag(EndDragReason reason) {
    // Let TabDragController decide whether this reason should actually end the
    // drag (e.g. capture loss while dragging a detached window) and destroy
    // itself when appropriate.
@@ -7123,6 +7201,7 @@ index eb33323a76..3942f536d7 100644
 +  // controller tears down its session data.
 +  std::optional<bool> pending = std::exchange(crescent_pending_pinned_, std::nullopt);
 +  const bool favorite = crescent_pending_favorite_;
++  const int favorite_slot = std::exchange(crescent_pending_favorite_slot_, -1);
 +  std::string folder = std::exchange(crescent_pending_folder_, std::string());
 +  std::string space = std::exchange(crescent_pending_space_, std::string());
 +  std::string join = std::exchange(crescent_pending_join_, std::string());
@@ -7182,7 +7261,7 @@ index eb33323a76..3942f536d7 100644
 +  if (!dropped.empty() && pending) {
 +    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
 +        FROM_HERE, base::BindOnce(&ApplyCrescentSection, dropped, *pending,
-+                                  favorite && folder.empty()));
++                                  favorite && folder.empty(), favorite_slot));
 +  }
 +  // Crescent: a drop into the Favorites keeps the area's new size. A handler
 +  // that had no drag leaves the area to the one that has.
@@ -7207,7 +7286,7 @@ index eb33323a76..3942f536d7 100644
    }
  }
  
-@@ -404,7 +504,17 @@ void TabDragHandler::HandleDraggedTabsIntoNode(const TabCollectionNode& node) {
+@@ -404,7 +505,17 @@ void TabDragHandler::HandleDraggedTabsIntoNode(const TabCollectionNode& node) {
    target_index = target_index - num_dragged_tabs_before_target;
    target_index = std::clamp(target_index, 0, tab_strip_model_->count() - 1);
  
@@ -7225,7 +7304,7 @@ index eb33323a76..3942f536d7 100644
  }
  
  TabDragContext* TabDragHandler::GetDragContext() {
-@@ -444,6 +554,153 @@ bool TabDragHandler::IsDraggingPinnedTabs() const {
+@@ -444,6 +555,159 @@ bool TabDragHandler::IsDraggingPinnedTabs() const {
                       [](const auto& tab_data) { return tab_data.pinned; });
  }
  
@@ -7288,15 +7367,18 @@ index eb33323a76..3942f536d7 100644
 +}
 +
 +void TabDragHandler::CrescentSetPendingSection(std::optional<bool> pinned,
-+                                                   bool favorite) {
++                                                   bool favorite,
++                                                   int favorite_slot) {
 +  crescent_pending_pinned_ = pinned;
 +  crescent_pending_favorite_ = favorite;
++  crescent_pending_favorite_slot_ = favorite ? favorite_slot : -1;
 +}
 +
 +namespace {
 +// Moves dropped tabs between the sidebar sections once the drag has ended.
 +void ApplyCrescentSection(std::vector<base::WeakPtr<tabs::TabInterface>> tabs,
-+                          bool pinned, bool favorite) {
++                          bool pinned, bool favorite, int favorite_slot) {
++  int placed = 0;  // New Favorites put in this drop, so that they keep their order from the slot on.
 +  for (const auto& weak_tab : tabs) {
 +    tabs::TabInterface* tab = weak_tab.get();
 +    if (!tab || !tab->GetBrowserWindowInterface() || tab->IsSplit()) continue;
@@ -7308,15 +7390,18 @@ index eb33323a76..3942f536d7 100644
 +    if (tab->IsPinned() != pinned) index = model->SetTabPinned(index, pinned);
 +    if (pinned && favorite && !crescent::IsFavorite(contents)) {
 +      crescent::SetFavorite(contents, true);
-+      // Join the end of the grid: after the last other Favorite, never between
-+      // the pages of a pinned split view (crescent/split_row.h).
++      // Join the grid at the slot the drag opened for it (the end when it
++      // named none): after the Favorites before it, never between the pages of
++      // a pinned split view (crescent/split_row.h).
 +      std::vector<crescent::FavoritePlace> pins;
 +      for (int i = 0; i < model->IndexOfFirstNonPinnedTab(); ++i) {
 +        const auto split = model->GetTabAtIndex(i)->GetSplit();
 +        pins.push_back({.favorite = crescent::IsFavorite(model->GetWebContentsAt(i)),
 +                        .split = split ? split->ToString() : std::string()});
 +      }
-+      const int to = crescent::FavoriteJoinIndex(pins, index);
++      const int to = crescent::FavoriteSlotIndex(
++          pins, index, favorite_slot < 0 ? -1 : favorite_slot + placed);
++      ++placed;
 +      if (index != to) model->MoveWebContentsAt(index, to, /*select_after_move=*/false);
 +    }
 +    contents->NotifyNavigationStateChanged(content::INVALIDATE_TYPE_TAB);
@@ -7379,7 +7464,7 @@ index eb33323a76..3942f536d7 100644
  bool TabDragHandler::IsDraggingGroups() const {
    if (!drag_controller_) {
      return false;
-@@ -764,19 +1021,64 @@ TabDragController* TabDragHandler::GetDragController() {
+@@ -764,19 +1028,71 @@ TabDragController* TabDragHandler::GetDragController() {
  
  void TabDragHandler::OwnDragController(
      std::unique_ptr<TabDragController> controller) {
@@ -7411,6 +7496,7 @@ index eb33323a76..3942f536d7 100644
 +  if (std::exchange(crescent_by_pointer_, false) || CrescentHasPendingDrop() ||
 +      crescent_pending_pinned_ || crescent_pending_plan_) {
 +    crescent_pending_pinned_.reset();
++    crescent_pending_favorite_slot_ = -1;
 +    CrescentSetPendingDrop(crescent::SidebarDropTarget());
 +    crescent::EndSidebarDrop();
 +  }
@@ -7441,10 +7527,16 @@ index eb33323a76..3942f536d7 100644
 +  if (!crescent_pin_drag_ && !drag_data.group_header_drag_data_.has_value() && !CrescentDropsByLine()) {
 +    crescent_pin_drag_ = crescent::BeginPinRowDrag(CrescentDraggedTabs());
 +  }
++  // Crescent: a drag by the line keeps each dragged row's place showing, dimmed, as the strip's own views are drawn under the pointer
++  // (crescent/drag_source_policy.h). Read before anything is laid out for the drag.
++  if (CrescentDropsByLine()) {
++    crescent::BeginDragSources(&tab_strip_region_view_.get(),
++                               GetDraggedViews(views));
++  }
    if (base::FeatureList::IsEnabled(features::kCollapseTabGroupDuringDrag) &&
        drag_data.group_header_drag_data_.has_value()) {
      tab_groups::TabGroupId group_id = drag_data.group_header_drag_data_->group;
-@@ -810,8 +1112,13 @@ void TabDragHandler::StartedDragging(const std::vector<views::View*>& views) {
+@@ -810,8 +1126,13 @@ void TabDragHandler::StartedDragging(const std::vector<views::View*>& views) {
      CHECK(tab_strip_view);
      for (views::ScrollView* scroll_view :
           {tab_strip_view->pinned_tabs_scroll_view(),
@@ -7460,7 +7552,7 @@ index eb33323a76..3942f536d7 100644
        scroll_synchronizers_.push_back(
            scroll_view->EnableScrollSynchronization());
      }
-@@ -964,6 +1271,8 @@ const TabCollectionNode* TabDragHandler::GetNodeForTabGroup(
+@@ -964,6 +1285,8 @@ const TabCollectionNode* TabDragHandler::GetNodeForTabGroup(
  }
  
  void TabDragHandler::ResetDragState() {
@@ -7469,7 +7561,7 @@ index eb33323a76..3942f536d7 100644
    drag_controller_.reset();
    scroll_synchronizers_.clear();
    detached_drag_range_ = gfx::Range();
-@@ -1040,6 +1349,13 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
+@@ -1040,6 +1363,13 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
      return false;
    }
  
@@ -7483,7 +7575,7 @@ index eb33323a76..3942f536d7 100644
    if (auto dragged_group = GetDraggingGroupHeaderId()) {
      if (tab_strip_model_->GetFocusedGroup() == dragged_group) {
        return false;
-@@ -1049,6 +1365,11 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
+@@ -1049,6 +1379,11 @@ bool TabDragHandler::HandleDraggedTabsIntoPosition(
      tab_strip_model_->MoveSelectedTabsTo(adjusted_target_index,
                                           target_group_id);
    }
@@ -7523,7 +7615,7 @@ index 6d3d6c6ded..3ed0d9e1e2 100644
  
  enum class DragPositionHint {
    kBefore,  // The drag is before the drag target.
-@@ -90,6 +100,39 @@ class TabDragHandler : public TabDragContext,
+@@ -90,6 +100,40 @@ class TabDragHandler : public TabDragContext,
    // Returns true if there is an ongoing drag that includes a pinned tab.
    bool IsDraggingPinnedTabs() const;
  
@@ -7531,7 +7623,8 @@ index 6d3d6c6ded..3ed0d9e1e2 100644
 +  // completes (true: pinned, `favorite` for the Favorites grid; false: the
 +  // today rows; nullopt: stay). Applied after the drop, because moving a tab
 +  // between sections replaces its view, which a live drag still holds.
-+  void CrescentSetPendingSection(std::optional<bool> pinned, bool favorite);
++  void CrescentSetPendingSection(std::optional<bool> pinned, bool favorite,
++                                 int favorite_slot = -1);
 +  // Crescent: what the drag would do if it ended now (crescent/
 +  // workspace_commands.h): the folder or Space the dragged tabs join, or the
 +  // row a single page joins in a split view, when it completes inside the
@@ -7563,7 +7656,7 @@ index 6d3d6c6ded..3ed0d9e1e2 100644
    // Returns true if there is an ongoing drag where a group is being moved.
    bool IsDraggingGroups() const;
  
-@@ -211,6 +254,23 @@ class TabDragHandler : public TabDragContext,
+@@ -211,6 +255,24 @@ class TabDragHandler : public TabDragContext,
    void InvalidateContainerLayouts();
  
    const raw_ref<TabStripModel> tab_strip_model_;
@@ -7573,6 +7666,7 @@ index 6d3d6c6ded..3ed0d9e1e2 100644
 +  std::unique_ptr<crescent::HoverCardDragScope> crescent_hover_hold_;
 +  std::optional<bool> crescent_pending_pinned_;
 +  bool crescent_pending_favorite_ = false;
++  int crescent_pending_favorite_slot_ = -1;  // The place in the Favorites grid a drop there takes; -1: the end.
 +  bool crescent_ending_drag_ = false;  // Inside EndDrag's call of the controller.
 +  std::string crescent_pending_folder_;
 +  std::string crescent_pending_space_;

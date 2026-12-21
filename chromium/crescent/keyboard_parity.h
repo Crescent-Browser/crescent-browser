@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #pragma once
+#include <optional>
 #include <string>
 #include "base/files/file_path.h"
 #include "crescent/sidebar_commands.h"
@@ -14,7 +15,8 @@ bool CanRunKeyboardParityCommand(BrowserWindowInterface* browser, int command);
 void RunKeyboardParityCommand(BrowserWindowInterface* browser, int command);
 // Arc Favorites. ToggleFavorite pins an unpinned tab first; Favorites stay
 // first among pinned tabs (in their order), so Cmd+1…9 and the grid agree.
-bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab);
+// `slot`: the place in the grid a new Favorite takes (0 first), else it joins the end.
+bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, std::optional<int> slot = std::nullopt);
 // Shows the "Copied Current URL" confirmation after a successful URL copy.
 void ShowCopiedURLToast(BrowserWindowInterface* browser);
 // Copies the clean link of a page that is shown as committed (as Copy URL

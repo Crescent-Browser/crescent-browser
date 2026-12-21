@@ -100,7 +100,7 @@ test('the scroll watch is taken off the list before it is destroyed, a scroll ca
   assert.match(region, /if \(controller\) \{\s*controller->UpdateHoverCard\(nullptr,/);
   assert.doesNotMatch(region, /IsHoverCardVisible/);
   const folders = read('chromium/crescent/folder_views.cc');
-  assert.match(folders, /views::ScrollView\* const list = ScrollAncestor\(today\);[\s\S]{0,400}area\.Intersect\(shown\)/);
+  assert.match(folders, /views::ScrollView\* const list = ScrollAncestor\(today\);[\s\S]{0,1500}area\.Intersect\(shown\)/);
 });
 
 test('a tear-off is one session per drag, read only by its source and the window the drag made, and checked against what the Profile keeps now', () => {
