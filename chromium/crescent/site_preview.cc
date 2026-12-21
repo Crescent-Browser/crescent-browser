@@ -13,11 +13,9 @@
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/scoped_multi_source_observation.h"
-#include "base/strings/strcat.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
-#include "base/version_info/version_info.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -39,7 +37,7 @@
 #include "crescent/hover_intent_policy.h"
 #include "crescent/memory_relief.h"
 #include "crescent/site_preview_policy.h"
-#include "third_party/blink/public/common/user_agent/user_agent_metadata.h"
+#include "third_party/blink/public/common/page/page_zoom.h"
 #include "third_party/blink/public/mojom/window_features/window_features.mojom-forward.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
@@ -61,13 +59,6 @@ namespace crescent {
 namespace {
 
 constexpr base::TimeDelta kPollInterval = base::Milliseconds(50);
-constexpr gfx::Size kPreviewSize(360, 460);
-
-// Apps lay out their compact (phone) view in a 360 pt wide preview.
-std::string MobileUserAgent() {
-  return base::StrCat({"Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/",
-                       version_info::GetMajorVersionNumber(), ".0.0.0 Mobile Safari/537.36"});
-}
 
 // A page the person clicked to in the preview, as the page asked for it.
 struct PreviewClick {
@@ -119,6 +110,13 @@ class PreviewDelegate : public content::WebContentsDelegate {
     drop_ = std::move(drop);
   }
   base::WeakPtr<PreviewDelegate> AsWeakPtr() { return weak_.GetWeakPtr(); }
+
+  // The page is drawn at `factor` of its size so a desktop layout fits the card. It is this WebContents' own zoom level, asked for by
+  // content for every page, loading ones included (unlike HostZoomMap's temporary level, which a pending main-frame navigation ignores, so
+  // each new page would lay out first at the site's saved zoom and then again). The site's saved zoom is not written, and the saved zoom of
+  // the person's own tabs of the same site does not apply here.
+  void set_zoom_factor(double factor) { zoom_level_ = blink::ZoomFactorToZoomLevel(factor); }
+  std::optional<double> GetOverrideZoomLevel(content::WebContents*) override { return zoom_level_; }
 
   // Posted: the preview that reports the click is unloaded by opening it.
   void Clicked(PreviewClick click) {
@@ -195,6 +193,7 @@ class PreviewDelegate : public content::WebContentsDelegate {
   base::WeakPtr<tabs::TabInterface> favorite_;
   base::RepeatingClosure close_;
   Drop drop_;
+  std::optional<double> zoom_level_;
   std::unique_ptr<content::WebContents> opened_;
   base::OneShotTimer opened_wait_;
   base::WeakPtrFactory<PreviewDelegate> weak_{this};
@@ -296,6 +295,7 @@ class PreviewView : public views::View {
   METADATA_HEADER(PreviewView, views::View)
  public:
   PreviewView(content::WebContents* contents, const SitePreview& site, base::RepeatingClosure create) {
+    size_ = gfx::Size(site.width, site.height);
     web_ = AddChildView(std::make_unique<views::WebView>(contents->GetBrowserContext()));
     web_->SetWebContents(contents);
     GetViewAccessibility().SetRole(ax::mojom::Role::kGroup);
@@ -304,13 +304,14 @@ class PreviewView : public views::View {
       create_ = AddChildView(std::make_unique<CreateButton>(std::move(create), site.create_label));
     }
   }
-  gfx::Size CalculatePreferredSize(const views::SizeBounds&) const override { return kPreviewSize; }
+  gfx::Size CalculatePreferredSize(const views::SizeBounds&) const override { return size_; }
   void Layout(PassKey) override {
     web_->SetBoundsRect(GetLocalBounds());
     if (create_) create_->SetBounds(width() - 56, height() - 56, 40, 40);
   }
 
  private:
+  gfx::Size size_;
   raw_ptr<views::WebView> web_ = nullptr;
   raw_ptr<views::LabelButton> create_ = nullptr;
 };
@@ -380,7 +381,7 @@ class PreviewController : public ProfileObserver {
     if (!tile || !tile->GetWidget() || !tile->IsMouseHovered() || !pending_site_ || !pending_window_) return;
     Close();
     Profile* profile = pending_window_->GetProfile();
-    content::WebContents* contents = Warm(profile, pending_site_->preview);  // Promotes it, then trims the others.
+    content::WebContents* contents = Warm(profile, *pending_site_);  // Promotes it, then trims the others.
     warm_.front().delegate->set_target(
         pending_window_, pending_tab_, base::BindRepeating(&PreviewController::Close, weak_.GetWeakPtr()),
         base::BindRepeating(&PreviewController::Drop, weak_.GetWeakPtr()));
@@ -459,8 +460,9 @@ class PreviewController : public ProfileObserver {
     Close();
   }
 
-  // A loaded preview for `url` in `profile`, most recent first.
-  content::WebContents* Warm(Profile* profile, const GURL& url) {
+  // A loaded preview of `site` in `profile`, most recent first.
+  content::WebContents* Warm(Profile* profile, const SitePreview& site) {
+    const GURL& url = site.preview;
     for (auto it = warm_.begin(); it != warm_.end(); ++it) {
       if (it->profile != profile || it->url != url) continue;
       // The timer may run late: a hidden preview past its lifetime is not promoted (promotion would exempt it from the
@@ -483,9 +485,11 @@ class PreviewController : public ProfileObserver {
     warm.landing = std::make_unique<FirstLanding>(warm.contents.get());
     warm.moves = std::make_unique<PreviewMoves>(warm.contents.get(), warm.delegate.get());
     PreviewMark::CreateForWebContents(warm.contents.get(), warm.delegate->AsWeakPtr(), /*opened=*/false);
-    warm.contents->SetUserAgentOverride(blink::UserAgentOverride::UserAgentOnly(MobileUserAgent()), false);
+    // The page is the app's desktop page, as the Profile's own tabs get it: nothing about the browser's identity is overridden (not the user
+    // agent, not its client hints), so the site sees the same browser its cookies were made for. A phone's identity with the computer's
+    // session made Google ask for the password again ("verify it's you"). The card is sized for the desktop layout (the delegate's zoom).
+    warm.delegate->set_zoom_factor(site.zoom_factor);
     content::NavigationController::LoadURLParams load(url);
-    load.override_user_agent = content::NavigationController::UA_OVERRIDE_TRUE;
     load.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
     warm.contents->GetController().LoadURLWithParams(load);
     if (!observations_.IsObservingSource(profile)) observations_.AddObservation(profile);

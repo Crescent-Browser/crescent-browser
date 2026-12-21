@@ -17,29 +17,119 @@
 
 namespace crescent {
 
+// How big the card is and how small the page is drawn in it. A preview is the app's own desktop page, as one of the Space's tabs gets it: the
+// same user agent and client hints (see Warm() in site_preview.cc: nothing is overridden, as a mobile identity makes Google ask for the
+// password again). A desktop page does not fit 360 points, so the card is wider and the page is drawn at `zoom_factor` of its size (the card's
+// own zoom level, from its delegate: the site's saved zoom neither applies to it nor is written), which gives it `width / zoom_factor` CSS pixels, about what a tablet shows.
+inline constexpr int kPreviewWidth = 560;
+inline constexpr int kPreviewHeight = 640;
+inline constexpr double kPreviewZoomFactor = 0.78;
+// The least a desktop layout is given in a preview, in CSS pixels.
+inline constexpr int kPreviewMinCssWidth = 700;
+
 struct SitePreview {
   GURL preview;              // Loaded in the preview, signed in as the Profile.
   GURL create;               // Opened by "+" (empty: no "+").
   std::u16string create_label;
   std::u16string name;       // "Gmail", for the preview's accessible name.
+  int width = kPreviewWidth;    // The card, in points,
+  int height = kPreviewHeight;
+  double zoom_factor = kPreviewZoomFactor;  // and the page's size in it, 1 being full size.
+  // What the page is given to lay itself out in.
+  int CssWidth() const { return static_cast<int>(width / zoom_factor); }
+  int CssHeight() const { return static_cast<int>(height / zoom_factor); }
 };
 
+namespace site_preview_internal {
+
+inline bool IsDigits(std::string_view text) {
+  return !text.empty() && text.size() <= 3 && std::all_of(text.begin(), text.end(), [](char c) { return c >= '0' && c <= '9'; });
+}
+
+// Characters a Google `authuser` value may have (an account's number or its address) and that need no care in a query.
+inline bool IsAuthUserValue(std::string_view text) {
+  return !text.empty() && text.size() <= 128 && std::all_of(text.begin(), text.end(), [](char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '@' || c == '.' || c == '_' ||
+           c == '-' || c == '+' || c == '%';
+  });
+}
+
+// The number in "<prefix><number>/..." of a path ("/mail/u/" in "/mail/u/1/#inbox"), when the path starts that way.
+inline std::string NumberAfter(std::string_view path, std::string_view prefix) {
+  if (!path.starts_with(prefix)) return std::string();
+  path.remove_prefix(prefix.size());
+  const std::string_view number = path.substr(0, path.find('/'));
+  return IsDigits(number) ? std::string(number) : std::string();
+}
+
+// The value of the `authuser` parameter of a query, when it has one.
+inline std::string AuthUserOf(std::string_view query) {
+  while (!query.empty()) {
+    const std::string_view pair = query.substr(0, query.find('&'));
+    query = pair.size() < query.size() ? query.substr(pair.size() + 1) : std::string_view();
+    if (pair.starts_with("authuser=") && IsAuthUserValue(pair.substr(9))) return std::string(pair.substr(9));
+  }
+  return std::string();
+}
+
+// The Google account a page was opened as: "/u/N/" in the path (the address Gmail and Calendar show) or `authuser` in the query, the path
+// first. Both empty: the browser's default account, which is what the address with neither also gets.
+struct GoogleAccount {
+  std::string path;   // "u/1/" or "".
+  std::string query;  // "authuser=1" or "".
+};
+inline GoogleAccount GoogleAccountOf(const GURL& url, std::string_view product_path) {
+  GoogleAccount account;
+  const std::string number = NumberAfter(url.path(), std::string(product_path) + "u/");
+  // Calendar also has "/calendar/b/N/", the address of a calendar of a business account.
+  const std::string business = product_path == "/calendar/" ? NumberAfter(url.path(), "/calendar/b/") : std::string();
+  if (!number.empty()) {
+    account.path = "u/" + number + "/";
+  } else if (!business.empty()) {
+    account.path = "b/" + business + "/";
+  } else if (const std::string user = AuthUserOf(url.query()); !user.empty()) {
+    account.query = "authuser=" + user;
+  }
+  return account;
+}
+// `page` (an address with no query of its own) with the account in it, then the `extra` parameters of the page itself.
+inline GURL WithGoogleAccount(const std::string& origin_and_product, const GoogleAccount& account, const std::string& page,
+                              const std::string& extra = std::string()) {
+  std::string query = account.query;
+  if (!extra.empty()) query += (query.empty() ? "" : "&") + extra;
+  return GURL(origin_and_product + account.path + page + (query.empty() ? "" : "?" + query));
+}
+
+}  // namespace site_preview_internal
+
 inline std::optional<SitePreview> SitePreviewFor(const GURL& url) {
+  using namespace site_preview_internal;
   if (!url.is_valid() || !url.SchemeIs("https")) return std::nullopt;
   const std::string_view host = url.host();
   const std::string_view path = url.path();
-  if (host == "mail.google.com")
-    return SitePreview{GURL("https://mail.google.com/mail/"), GURL("https://mail.google.com/mail/?view=cm&fs=1"),
-                       u"New email", u"Gmail"};
-  if (host == "calendar.google.com")
-    return SitePreview{GURL("https://calendar.google.com/calendar/r/agenda"),
-                       GURL("https://calendar.google.com/calendar/r/eventedit"), u"New event", u"Google Calendar"};
+  // The account the Favorite was opened as goes into the preview (Gmail's and Calendar's "/u/1/" or "authuser"), not the default one.
+  if (host == "mail.google.com") {
+    const GoogleAccount account = GoogleAccountOf(url, "/mail/");
+    return SitePreview{WithGoogleAccount("https://mail.google.com/mail/", account, ""),
+                       WithGoogleAccount("https://mail.google.com/mail/", account, "", "view=cm&fs=1"), u"New email", u"Gmail"};
+  }
+  if (host == "calendar.google.com") {
+    const GoogleAccount account = GoogleAccountOf(url, "/calendar/");
+    return SitePreview{WithGoogleAccount("https://calendar.google.com/calendar/", account, "r/agenda"),
+                       WithGoogleAccount("https://calendar.google.com/calendar/", account, "r/eventedit"), u"New event",
+                       u"Google Calendar"};
+  }
   if (host == "outlook.office.com" || host == "outlook.office365.com" || host == "outlook.live.com") {
     const std::string origin = "https://" + std::string(host);
-    if (path.starts_with("/calendar"))
-      return SitePreview{GURL(origin + "/calendar/view/day"), GURL(origin + "/calendar/deeplink/compose"),
-                         u"New event", u"Outlook Calendar"};
-    return SitePreview{GURL(origin + "/mail/"), GURL(origin + "/mail/deeplink/compose"), u"New email", u"Outlook"};
+    // Outlook's own address has the mailbox's number after the app ("/mail/1/inbox"): kept, so the preview opens that one.
+    if (path.starts_with("/calendar")) {
+      const std::string number = NumberAfter(path, "/calendar/");
+      const std::string app = origin + "/calendar/" + (number.empty() ? "" : number + "/");
+      return SitePreview{GURL(app + "view/day"), GURL(app + "deeplink/compose"), u"New event", u"Outlook Calendar"};
+    }
+    const std::string number = NumberAfter(path, "/mail/");
+    const std::string app = origin + "/mail/" + (number.empty() ? "" : number + "/");
+    return SitePreview{GURL(app), GURL(app + "deeplink/compose"), u"New email", u"Outlook"};
   }
   if (host == "github.com")
     return SitePreview{GURL("https://github.com/notifications"), GURL(), u"", u"GitHub"};

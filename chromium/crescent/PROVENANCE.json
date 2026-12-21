@@ -137,6 +137,12 @@
     "archive_views.cc": {
       "provenance": "crescent"
     },
+    "attention_dot.h": {
+      "provenance": "crescent"
+    },
+    "attention_dot_smoke.cc": {
+      "provenance": "crescent"
+    },
     "boost_editor.cc": {
       "provenance": "crescent"
     },
@@ -1692,6 +1698,9 @@
       "provenance": "crescent"
     },
     "site_preview_policy.h": {
+      "provenance": "crescent"
+    },
+    "site_preview_smoke.cc": {
       "provenance": "crescent"
     },
     "snapshot_capture.cc": {

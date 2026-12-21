@@ -68,3 +68,5 @@ run_block hub-chip-smoke "$crescent/hub_chip_smoke.cc" "hub_presence_policy.h sy
   "ChipNothing ChipClient ChipHub ChipNeeds PresenceCounts ChipRoom" ""
 run_block theme-popover-smoke "$crescent/theme_popover_smoke.cc" "theme_popover_policy.h scroll_hint_policy.h" \
   "PopoverPlacement PopoverNeverOverRight PopoverScreenEdges PopoverHeader PopoverBody HintShows HintPage HintNudge HintMeasures" ""
+run_block attention-dot-smoke "$crescent/attention_dot_smoke.cc" "attention_dot.h" \
+  "DotRed DotApartFromTheFavicon DotNarrowTile DotRightToLeft DotShows" ""

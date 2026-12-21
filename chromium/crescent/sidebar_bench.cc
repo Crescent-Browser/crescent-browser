@@ -225,6 +225,12 @@ class SidebarBench {
         spec.folder = spec.favorite || k < loose || ids[s].empty() ? std::string() : ids[s][(k - loose) % ids[s].size()];
         // The first pin in a folder of the first Space has a ticking title (opened by the run, then left in the background).
         spec.url = s == 0 && k == loose ? std::string(kTickerURL) : "http://127.0.0.1:9/" + token;
+        // QA only, with the rest of the bench: --crescent-qa-pin-urls=a,b,c gives the first pins of the first Space those addresses (tools/qa/site-preview).
+        {
+          const auto qa_urls = base::SplitString(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("crescent-qa-pin-urls"), ",",
+                                                 base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY);
+          if (s == 0 && k < static_cast<int>(qa_urls.size())) spec.url = qa_urls[k];
+        }
         specs.push_back(std::move(spec));
       }
       for (int k = 0; k < today_per_space; ++k) {
