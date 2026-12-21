@@ -36,7 +36,7 @@ Row 1 of [the plan](plans/v0.2/themes-boosts-mods.md) (A1). A theme's look becom
 - The core is in `native/core/config/`, next to the template core, not in `native/core/`.
 - `--crescent-theme` is the id of the rule set, as a string. A theme's display name is not sent.
 - `--crescent-page-dim` is `text_dim` held to 4.5:1 against the page's gradient. The plan gives no rule.
-- The variables also change on `SubscribeShownLookChanged`, not only on `OnColorProviderChanged` and `OnVisibilityChanged`: the colour provider does not fire for a token change that leaves the seed as it was (a number token, a `crescent.toml` edit).
+- The variables also change on `SubscribeShownLookChanged`, not only on `OnColorProviderChanged` and `OnVisibilityChanged`. The subscription is for the changes that need not reach this window's colour provider: a Space's look previewed or saved from another window, a tab moved to another Space, a Space deleted with its tabs moved. A theme-file edit reaches an open page both ways: in the packaged browser the colour provider fired for a `panel_radius` edit too (see the mutation results below).
 - The page asks with `crescentThemeReady` and the browser answers by firing the `crescent-theme-changed` listener, not a callback id. The start page has its own `cr.webUIResponse` bridge and the two would clash.
 - A private window and a Guest window show the shown Space's look (`CurrentThemeTokens`), as the start page did. A page that is no tab names its window (`owner`) and shows that window's active Space (Round 2).
 - The first paint of a start page is the fixed default look (`theme.css`), not the Space's: until the page's first message arrives, a moment later, its gradient is Prism's or Lumen's default. Before this feature the page also took its colours from that first message.
@@ -47,16 +47,17 @@ Row 1 of [the plan](plans/v0.2/themes-boosts-mods.md) (A1). A theme's look becom
 - A Space with its own theme (not Afterglow), a preview of a look in the Spaces page, and a theme with a see-through colour: the page colours stay opaque, the variables carry `rgba(...)`.
 - A start page in a background tab and in a window of another Space; a second window.
 - A theme file edited while two start pages are open.
+- A start page's tab moved to another Space, and a Space's look previewed or saved in the Spaces page of another window: the open page follows. Only `SubscribeShownLookChanged` carries these (the `look_changed_` mutation survives every smoke).
 - Whether the first frame of a new start page shows a flash of the default colours.
 
-**Chromium-side mutations for the build.** Each compiles in the strict build. After each, the named check must fail.
+**Chromium-side mutations for the build.** Run on the packaged browser of 94b14c46 (each made in the checkout, staged, built, run, and put back): the `colours.dim`, `panel` entry and `page_top` mutations fail `theme_css_smoke`; the `start.css` mutation fails the live smoke (the two Spaces paint the same gradient); the `look_changed_` mutation survives (below). The others were not run. Each compiles in the strict build. After each, the named check must fail.
 - `theme_vars_policy.h`: `colours.dim = ThemePageInk(tokens.text_dim, colours.top, colours.bottom)` (line 97) becomes `colours.dim = tokens.text_dim`. Fails `theme_css_smoke` (the page ink is opaque and made from the quieter text).
 - `theme_vars_policy.h`: remove the `{"panel", &ThemeTokens::panel},` entry (line 50) of `kThemeTokenColours`. Fails `theme_css_smoke` (the table against `kTemplateTokens`).
 - `theme_vars_policy.h`: `add("page_top", page.top)` becomes `add("page_top", page.bottom)`. Fails `theme_css_smoke` (page colours equal the empty page's) and the live smoke's gradient check.
 - `start_page_ui.cc`: remove `|| IsThemeVarsCssPath(path)` from `ShouldHandle`. Fails the live smoke (no variables) and `tests/theme_vars.test.mjs`.
 - `start_page_ui.cc`: remove `AddThemeVariablesHandler(web_ui);`. Fails the live smoke (no live change after the first paint) and `tests/theme_vars.test.mjs`.
-- `theme_vars_handler.cc`: remove the `look_changed_` subscription. Fails the live smoke's theme-file edit.
-- `theme_apply.cc`: remove `ShownLookCallbacks().Notify(profile->GetPath(), std::string());` from `RefreshIfTokensChanged` (line 152). Fails nothing alone (`ApplyCrescentTheme` tells too); remove both (152 and 281) and the live smoke's theme-file edit fails.
+- `theme_vars_handler.cc`: remove the `look_changed_` subscription. **Survived** on the packaged browser: the live smoke's theme-file edit still reaches the page through `OnColorProviderChanged`. What only the subscription carries (a move between Spaces, a preview or save in another window) needs a person's approval or the Spaces page, so no headless smoke reaches it; it is in "Live checks no smoke reaches".
+- `theme_apply.cc`: remove `ShownLookCallbacks().Notify(profile->GetPath(), std::string());` from `RefreshIfTokensChanged` (line 152). Fails nothing alone (`ApplyCrescentTheme` tells too). Removing both (152 and 281) is not caught either, for the reason above, so it was not run.
 - `start.css`: `var(--crescent-page-top,#0b0c12)` becomes `#0b0c12`. Fails the live smoke (the Spaces' page colours do not differ).
 
 **For rows 3, 5, 15 and 20.**
