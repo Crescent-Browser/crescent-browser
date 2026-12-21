@@ -346,6 +346,14 @@ identify sign-in providers, and trademark rights remain with their owners.
 
 `native/core/config/unicode/CaseFolding.txt` is the unmodified `CaseFolding.txt` of Unicode 17.0.0 (https://www.unicode.org/Public/17.0.0/ucd/CaseFolding.txt), Copyright (c) 1991-2026 Unicode, Inc., under the Unicode License v3. `native/core/config/case_fold.cc`, which the browser and the `crescent` tool compile, is a table generated from it. The copyright and permission notice is in `native/core/config/unicode/LICENSE.txt`.
 
+## Unicode default ignorable data
+
+`native/core/config/unicode/DefaultIgnorable.txt` is the lines of `DerivedCoreProperties.txt` 17.0.0 that give Default_Ignorable_Code_Point, unchanged, with a header (https://www.unicode.org/Public/17.0.0/ucd/DerivedCoreProperties.txt). `native/core/config/default_ignorable_table.h` is a table generated from it. Copyright (c) 1991-2026 Unicode, Inc., under the Unicode License v3; the copyright and permission notice is in `native/core/config/unicode/LICENSE.txt`.
+
+## Unicode normalization data
+
+`native/core/config/unicode/CompositionExclusions.txt` is the unmodified file of Unicode 17.0.0. `native/core/config/unicode/NormalizationData.txt` is the lines of `UnicodeData.txt` 17.0.0 that give a combining class or a canonical decomposition, and `native/core/config/test/normalization_cases.txt` is lines of `NormalizationTest.txt` 17.0.0 without their comments (all from https://www.unicode.org/Public/17.0.0/ucd/). `native/core/config/normalization_table.h` is a table generated from the first two. Copyright (c) 1991-2026 Unicode, Inc., under the Unicode License v3; the copyright and permission notice is in `native/core/config/unicode/LICENSE.txt`.
+
 ## Sync-route and import-source marks
 
 The Welcome screen shows each VPN provider it can set up (Tailscale, ZeroTier, WireGuard, Cloudflare for WARP, NetBird), each browser it can import from (Arc, Chrome, Microsoft Edge, Zen, Firefox) and the eight web apps of its Favorites page (Gmail, Google Calendar, Slack, Notion, GitHub, Figma, Spotify, YouTube) with that product's own mark, so a person can recognise it. They are in `chromium/crescent/onboarding/brands/`, were found with Open Brand Assets (https://github.com/lxf82dev/open-brand-assets, `logos.py`), and are used unmodified. The file-by-file source (a commit where the collection has one, otherwise the retrieval URL) and SHA-256 are in `chromium/crescent/PROVENANCE.json`.

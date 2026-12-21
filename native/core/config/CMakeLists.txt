@@ -197,3 +197,18 @@ target_compile_options(crescent_config_boost_files_test PRIVATE ${CRESCENT_STRIC
 add_test(NAME crescent_config_boost_files COMMAND crescent_config_boost_files_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/superboosts/mail.google.com/boost.toml)
 # Its hostile inputs are what a reader that is not linear would take minutes over.
 set_tests_properties(crescent_config_boost_files PROPERTIES TIMEOUT 120)
+
+# NFC and NFD (unicode_normalize.cc) against the data their tables are made from, and against a part of Unicode's NormalizationTest.txt. The arguments are
+# unicode/ and the test cases; the whole NormalizationTest.txt can be given as the second.
+add_executable(crescent_config_unicode_normalize_test ${CMAKE_CURRENT_SOURCE_DIR}/test/unicode_normalize_test.cc)
+target_link_libraries(crescent_config_unicode_normalize_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_unicode_normalize_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_unicode_normalize COMMAND crescent_config_unicode_normalize_test ${CMAKE_CURRENT_SOURCE_DIR}/unicode ${CMAKE_CURRENT_SOURCE_DIR}/test/normalization_cases.txt)
+
+# Code items (v0.2 step 7, PR 8): the manifest of each kind, its canonical JSON and hash, every refusal, the change summary and the prompt's words. The
+# arguments are the shipped vectors and the protocol's canonical JSON vectors. The sync core's JSON writer is compiled in, with exceptions, to compare bytes.
+add_executable(crescent_config_code_item_test ${CMAKE_CURRENT_SOURCE_DIR}/test/code_item_test.cc ${PROJECT_SOURCE_DIR}/native/core/sync/json.cc)
+target_link_libraries(crescent_config_code_item_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_code_item_test PRIVATE ${CRESCENT_STRICT})
+add_test(NAME crescent_config_code_item COMMAND crescent_config_code_item_test ${CMAKE_CURRENT_SOURCE_DIR}/test/code_item_vectors.json ${PROJECT_SOURCE_DIR}/packages/protocol/vectors/canonical-json.json)
+set_tests_properties(crescent_config_code_item PROPERTIES TIMEOUT 120)

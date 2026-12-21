@@ -1,0 +1,304 @@
+{
+ "description": "Code item manifests (native/core/config/code_item.h). Written by generate_code_item_vectors.mjs. `manifest` is the exact canonical JSON of the item `input` describes, `hash` the SHA-256 of its UTF-8 bytes (the content hash), `permissionsHash` that of its permissions object with every host grant in its normal form (the host in lower case, without a trailing dot, with the path \"/*\"; a file pattern and <all_urls> as written). A file of `input` has `text` (its content) or `sha256` and `bytes`. A verifier that only reads manifests needs `manifest` and `hash`.",
+ "v": 1,
+ "vectors": [
+  {
+   "name": "the mod of the design",
+   "input": {
+    "name": "the mod of the design",
+    "kind": "mod",
+    "id": "alex.pomodoro",
+    "files": [
+     {
+      "path": "panel.html",
+      "text": "<!doctype html>\n<title>Pomodoro</title>\n"
+     },
+     {
+      "path": "manifest.json",
+      "text": "{\"manifest_version\": 3, \"name\": \"Pomodoro\"}\n"
+     },
+     {
+      "path": "worker.js",
+      "text": "chrome.alarms.create(\"tick\", { periodInMinutes: 1 });\n"
+     }
+    ],
+    "permissions": {
+     "chrome": [
+      "storage",
+      "sidePanel",
+      "alarms"
+     ],
+     "crescent": [
+      "widgets",
+      "spaces.switch",
+      "spaces.read"
+     ],
+     "optional": [
+      "history.visited"
+     ]
+    }
+   },
+   "manifest": "{\"files\":[{\"bytes\":44,\"exec\":false,\"path\":\"manifest.json\",\"sha256\":\"6375e628baec24b7baece23ea1db3c651ca2c3c0cdf18ac66d61b9a799cae662\"},{\"bytes\":40,\"exec\":false,\"path\":\"panel.html\",\"sha256\":\"eb7e368b5bc05bb8f257433845166251598a3750b8116e6fcc054f7383f648d7\"},{\"bytes\":54,\"exec\":false,\"path\":\"worker.js\",\"sha256\":\"913fdb0fd6696d3ff23ea9ca8ed78d6d65ff979faf51472faee87a275cfcf7a2\"}],\"id\":\"alex.pomodoro\",\"kind\":\"mod\",\"match\":null,\"permissions\":{\"chrome\":[\"alarms\",\"sidePanel\",\"storage\"],\"crescent\":[\"spaces.read\",\"spaces.switch\",\"widgets\"],\"history_hosts\":[],\"hosts\":[],\"optional\":[\"history.visited\"]},\"v\":1}",
+   "hash": "52fde11fff8960b1ca9c41e26952e4e079bed17a60bdcdc67b3015c4082f3a2e",
+   "permissionsHash": "40565282a89dede59cfa87475dcb771232e029e4e43f9ec1da6cc71f0d91f73c"
+  },
+  {
+   "name": "a mod with bytewise order, names outside ASCII, a program bit, content scripts and optional Chromium permissions",
+   "input": {
+    "name": "a mod with bytewise order, names outside ASCII, a program bit, content scripts and optional Chromium permissions",
+    "kind": "mod",
+    "id": "0-a.b-9",
+    "files": [
+     {
+      "path": "a/b.js",
+      "text": "b"
+     },
+     {
+      "path": "a.js",
+      "text": ""
+     },
+     {
+      "path": "a-b.js",
+      "text": "a-b"
+     },
+     {
+      "path": "B.js",
+      "text": "B"
+     },
+     {
+      "path": "manifest.json",
+      "text": "{}"
+     },
+     {
+      "path": "images/café.svg",
+      "text": "<svg/>"
+     },
+     {
+      "path": "日本/😀.js",
+      "text": "// 日本 😀\n",
+      "exec": true
+     }
+    ],
+    "permissions": {
+     "chrome": [
+      "crescent",
+      "crescent"
+     ],
+     "hosts": [
+      "https://*.example.com/*",
+      "<all_urls>",
+      "https://Example.com./Docs/x"
+     ],
+     "content_scripts": [
+      {
+       "matches": [
+        "https://a.example.com/reports/*",
+        "https://b.example.com/*"
+       ],
+       "exclude_matches": [
+        "https://a.example.com/reports/private/*"
+       ],
+       "include_globs": [],
+       "exclude_globs": [],
+       "all_frames": false,
+       "match_about_blank": false,
+       "world": "isolated",
+       "run_at": "start"
+      },
+      {
+       "matches": [
+        "https://*.example.com/*"
+       ],
+       "exclude_matches": [],
+       "include_globs": [
+        "*/inbox*"
+       ],
+       "exclude_globs": [],
+       "all_frames": true,
+       "match_about_blank": true,
+       "world": "main",
+       "run_at": "idle"
+      },
+      {
+       "matches": [
+        "https://*.example.com/*"
+       ],
+       "exclude_matches": [],
+       "include_globs": [
+        "*/inbox*"
+       ],
+       "exclude_globs": [],
+       "all_frames": true,
+       "match_about_blank": true,
+       "world": "main",
+       "run_at": "idle"
+      },
+      {
+       "matches": [
+        "https://*.example.com/*"
+       ],
+       "exclude_matches": [],
+       "include_globs": [
+        "*/inbox*"
+       ],
+       "exclude_globs": [],
+       "all_frames": true,
+       "match_about_blank": true,
+       "match_origin_as_fallback": false,
+       "world": "main",
+       "run_at": "idle"
+      }
+     ],
+     "optional_chrome": [
+      "bookmarks"
+     ],
+     "optional_hosts": [
+      "https://example.org/*",
+      "https://Example.org./other"
+     ],
+     "history_hosts": [
+      "youtube.com"
+     ]
+    }
+   },
+   "manifest": "{\"files\":[{\"bytes\":1,\"exec\":false,\"path\":\"B.js\",\"sha256\":\"df7e70e5021544f4834bbee64a9e3789febc4be81470df629cad6ddb03320a5c\"},{\"bytes\":3,\"exec\":false,\"path\":\"a-b.js\",\"sha256\":\"d44362d67d921091c7b9674d752e9e23c1f9ec8a4f0b82741bf01364eb97c830\"},{\"bytes\":0,\"exec\":false,\"path\":\"a.js\",\"sha256\":\"e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855\"},{\"bytes\":1,\"exec\":false,\"path\":\"a/b.js\",\"sha256\":\"3e23e8160039594a33894f6564e1b1348bbd7a0088d42c4acb73eeaed59c009d\"},{\"bytes\":6,\"exec\":false,\"path\":\"images/café.svg\",\"sha256\":\"d4dc56669143034f31aa309635d4113d9ad76a02b1739da22c965ed2049be9e6\"},{\"bytes\":2,\"exec\":false,\"path\":\"manifest.json\",\"sha256\":\"44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a\"},{\"bytes\":15,\"exec\":true,\"path\":\"日本/😀.js\",\"sha256\":\"cb17fe5c62e10f4b2e154852c9bd0f96cec85dfec2857b8542aa1cac2943cb70\"}],\"id\":\"0-a.b-9\",\"kind\":\"mod\",\"match\":null,\"permissions\":{\"chrome\":[\"crescent\"],\"content_scripts\":[{\"all_frames\":false,\"exclude_globs\":[],\"exclude_matches\":[\"https://a.example.com/reports/private/*\"],\"include_globs\":[],\"match_about_blank\":false,\"matches\":[\"https://a.example.com/reports/*\",\"https://b.example.com/*\"],\"run_at\":\"start\",\"world\":\"isolated\"},{\"all_frames\":true,\"exclude_globs\":[],\"exclude_matches\":[],\"include_globs\":[\"*/inbox*\"],\"match_about_blank\":true,\"match_origin_as_fallback\":false,\"matches\":[\"https://*.example.com/*\"],\"run_at\":\"idle\",\"world\":\"main\"},{\"all_frames\":true,\"exclude_globs\":[],\"exclude_matches\":[],\"include_globs\":[\"*/inbox*\"],\"match_about_blank\":true,\"matches\":[\"https://*.example.com/*\"],\"run_at\":\"idle\",\"world\":\"main\"}],\"crescent\":[],\"history_hosts\":[\"youtube.com\"],\"hosts\":[\"<all_urls>\",\"https://*.example.com/*\",\"https://Example.com./Docs/x\"],\"optional\":[],\"optional_chrome\":[\"bookmarks\"],\"optional_hosts\":[\"https://Example.org./other\",\"https://example.org/*\"]},\"v\":1}",
+   "hash": "2236ef1bafcabf6fa573371d5859a0933287c19c8e13fd8251b73f495367d7e0",
+   "permissionsHash": "452a15f5302fa763d6704d0cc9ed8c047d5158af62a55b7734a058c418c91306"
+  },
+  {
+   "name": "a boost that sets every key",
+   "input": {
+    "name": "a boost that sets every key",
+    "kind": "boost",
+    "id": "mail.google.com",
+    "files": [
+     {
+      "path": "style.css",
+      "text": ".aside { display: none; }\n"
+     },
+     {
+      "path": "boost.toml",
+      "text": "v = 1\nsites = [\"mail.google.com\"]\n"
+     },
+     {
+      "path": "script.js",
+      "text": "console.log(\"hi\");\n"
+     }
+    ],
+    "match": {
+     "sites": [
+      "mail.google.com",
+      "*.example.com"
+     ],
+     "paths": [
+      "/mail/*"
+     ],
+     "exclude": [
+      "/mail/u/*/popout*"
+     ],
+     "http": true,
+     "frames": "all",
+     "world": "main",
+     "run_at": "start"
+    },
+    "permissions": {
+     "crescent": [
+      "tabs.open"
+     ]
+    }
+   },
+   "manifest": "{\"files\":[{\"bytes\":34,\"exec\":false,\"path\":\"boost.toml\",\"sha256\":\"7b5c00380a5bdcbe19946f9893969a62042a9809aa79a99aed947527a4c25335\"},{\"bytes\":19,\"exec\":false,\"path\":\"script.js\",\"sha256\":\"2bf8b125d15a71b5fa79fe710cae0db911a71e65891e270bca1d4eb5dd785288\"},{\"bytes\":26,\"exec\":false,\"path\":\"style.css\",\"sha256\":\"b8f35ed429913b86e98732e18f462bf316c97242cf24b518a90ed158cd9a23a7\"}],\"id\":\"mail.google.com\",\"kind\":\"boost\",\"match\":{\"exclude\":[\"/mail/u/*/popout*\"],\"frames\":\"all\",\"http\":true,\"paths\":[\"/mail/*\"],\"run_at\":\"start\",\"sites\":[\"*.example.com\",\"mail.google.com\"],\"world\":\"main\"},\"permissions\":{\"crescent\":[\"tabs.open\"]},\"v\":1}",
+   "hash": "49148be1a90f24ff447823819345aeccaf83b522246152518aee2a3113a025d6",
+   "permissionsHash": "20c6fc1bc29b1ea91ab9cbaae19de2996496b2e94bcb8db63caa4cf29d202029"
+  },
+  {
+   "name": "a boost with no boost.toml",
+   "input": {
+    "name": "a boost with no boost.toml",
+    "kind": "boost",
+    "id": "news.ycombinator.com",
+    "files": [
+     {
+      "path": "script.js",
+      "text": "1;\n"
+     }
+    ],
+    "match": {
+     "sites": [
+      "news.ycombinator.com"
+     ],
+     "paths": [],
+     "exclude": [],
+     "http": false,
+     "frames": "top",
+     "world": "isolated",
+     "run_at": "idle"
+    }
+   },
+   "manifest": "{\"files\":[{\"bytes\":3,\"exec\":false,\"path\":\"script.js\",\"sha256\":\"97a18ae8e28c3a8e24dc4a46fbb47a8106f7ca3e9e7a2015212caa44bf64db43\"}],\"id\":\"news.ycombinator.com\",\"kind\":\"boost\",\"match\":{\"exclude\":[],\"frames\":\"top\",\"http\":false,\"paths\":[],\"run_at\":\"idle\",\"sites\":[\"news.ycombinator.com\"],\"world\":\"isolated\"},\"permissions\":{\"crescent\":[]},\"v\":1}",
+   "hash": "8597a1cf178785e79c8057e334970f6efcaf6571f789504b262d10d5e42c11b5",
+   "permissionsHash": "0f2503208cd669c7c2d34a3c34c0f4cdb00b58078aa3151f94eb90cfde896e1b"
+  },
+  {
+   "name": "a script with secrets whose names need escaping",
+   "input": {
+    "name": "a script with secrets whose names need escaping",
+    "kind": "script",
+    "id": "ci-status",
+    "files": [
+     {
+      "path": "ci-status",
+      "text": "#!/bin/sh\necho ok\n",
+      "exec": true
+     }
+    ],
+    "permissions": {
+     "secrets": [
+      "TOKEN",
+      "quote \" backslash \\ slash /",
+      "é"
+     ]
+    }
+   },
+   "manifest": "{\"files\":[{\"bytes\":18,\"exec\":true,\"path\":\"ci-status\",\"sha256\":\"b4d644d4279594903f1a9911956432d9473041f2984fc6014c14d7402c7d126c\"}],\"id\":\"ci-status\",\"kind\":\"script\",\"match\":null,\"permissions\":{\"secrets\":[\"TOKEN\",\"quote \\\" backslash \\\\ slash /\",\"é\"]},\"v\":1}",
+   "hash": "ac4ad073a6910e0a351ffce1856f76488602ff0de04f69ea3497d3d43d0d2966",
+   "permissionsHash": "9037f9cc1deb371580a037f5a4fb0a87293992931e05c6514b96bacef4cbfa57"
+  },
+  {
+   "name": "a hook in an event folder",
+   "input": {
+    "name": "a hook in an event folder",
+    "kind": "hook",
+    "id": "download-finished.d.sort.sh",
+    "files": [
+     {
+      "path": "download-finished.d/sort.sh",
+      "text": "#!/bin/sh\nmv \"$1\" ~/Sorted/\n",
+      "exec": true
+     }
+    ]
+   },
+   "manifest": "{\"files\":[{\"bytes\":28,\"exec\":true,\"path\":\"download-finished.d/sort.sh\",\"sha256\":\"e2d859ba9dc7b3c7e3fe36af5c64e34288ee9540c1dd9eef27fd2a3275c53163\"}],\"id\":\"download-finished.d.sort.sh\",\"kind\":\"hook\",\"match\":null,\"permissions\":{\"secrets\":[]},\"v\":1}",
+   "hash": "3c55a3aa2ff963ebe6cbdfaa17be56f6b04cc1ce3d82f1ec262311617a7952f5",
+   "permissionsHash": "ba9a4fd0d924ec0633ae0a8c9e1080d57f54c4c4adcb76005dfe8d3ffc6a8d44"
+  },
+  {
+   "name": "a hook of one file, by digest",
+   "input": {
+    "name": "a hook of one file, by digest",
+    "kind": "hook",
+    "id": "post-update",
+    "files": [
+     {
+      "path": "post-update",
+      "sha256": "abababababababababababababababababababababababababababababababab",
+      "bytes": 20971520
+     }
+    ]
+   },
+   "manifest": "{\"files\":[{\"bytes\":20971520,\"exec\":false,\"path\":\"post-update\",\"sha256\":\"abababababababababababababababababababababababababababababababab\"}],\"id\":\"post-update\",\"kind\":\"hook\",\"match\":null,\"permissions\":{\"secrets\":[]},\"v\":1}",
+   "hash": "070eb7c4d03d718c88a168cdb022238bc0ddb413f34882537eb07283077783e2",
+   "permissionsHash": "ba9a4fd0d924ec0633ae0a8c9e1080d57f54c4c4adcb76005dfe8d3ffc6a8d44"
+  }
+ ]
+}
