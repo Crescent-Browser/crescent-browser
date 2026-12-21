@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "crescent/preview_look_policy.h"
 class BrowserView;
@@ -29,6 +30,11 @@ std::unique_ptr<views::View> CreateSidebarFacetWash(BrowserWindowInterface* brow
 // over the sidebar (Create a Space).
 void PaintSidebarBackdrop(gfx::Canvas* canvas, const gfx::RectF& bounds, const ThemeTokens& tokens,
                           AppearanceMode prism_mode, float facet_cell = 38);
+// Paints the sidebar's backdrop as the wash shows it under `view` (a view in the sidebar), into `view`'s canvas: for what is
+// drawn over rows that scroll under it (the Favorites and the Space title kept on top, crescent/sidebar_sticky_header.h).
+void PaintSidebarWashUnder(const views::View* view, gfx::Canvas* canvas);
+// Run whenever any window's backdrop repaints (a look, its fade or a swipe's blend), for those copies.
+base::CallbackListSubscription OnSidebarWashRepainted(base::RepeatingClosure repainted);
 // Repaints the window's sidebar backdrop (a Space look changed).
 void RepaintSidebarBackdrop(BrowserWindowInterface* browser);
 // While a swipe drags toward another Space, the window's sidebar backdrop is

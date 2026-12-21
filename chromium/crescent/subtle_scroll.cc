@@ -11,6 +11,7 @@
 #include "cc/paint/paint_flags.h"
 #include "crescent/subtle_scroll_policy.h"
 #include "third_party/skia/include/core/SkColor.h"
+#include "ui/gfx/geometry/insets.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/color/color_provider.h"
@@ -239,6 +240,21 @@ void SidebarListBox::Layout(PassKey) {
     top += height;
   }
 }
+
+void SidebarListBox::ScrollRectToVisible(const gfx::Rect& rect) {
+  if (sticky_header_.IsEmpty()) {
+    views::View::ScrollRectToVisible(rect);
+    return;
+  }
+  // The header is in view wherever the list is scrolled.
+  if (rect.y() >= sticky_header_.y() && rect.bottom() <= sticky_header_.bottom()) return;
+  gfx::Rect wanted = rect;
+  wanted.Inset(gfx::Insets::TLBR(-sticky_header_.height(), 0, 0, 0));
+  views::View::ScrollRectToVisible(wanted);
+}
+
+BEGIN_METADATA(SidebarListBox)
+END_METADATA
 
 SidebarListScrollWatch::SidebarListScrollWatch(base::RepeatingClosure scrolled) : scrolled_(std::move(scrolled)) {}
 SidebarListScrollWatch::~SidebarListScrollWatch() = default;
