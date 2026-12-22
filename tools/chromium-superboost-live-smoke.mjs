@@ -335,7 +335,7 @@ try {
     });
 
     // Leave a boosted tab and a plain one in the session for the next run.
-    await boosted.close();
+    await boosted?.close();  // none, when the first check failed
     const left = await browser.open(url(BOOSTED, '/restored'));
     await waitFor(async () => (await left.look()).ready !== 'loading', 'The page did not load', 10000);
     await sleep(2000);

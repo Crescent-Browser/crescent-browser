@@ -30,7 +30,7 @@ Core (ctest `crescent_config_superboost_plan`, all run):
 4. `PlanSuperBoostTab`: `} else if (!state.theme || state.theme_css != theme_css) {` → `} else if (!state.theme) {`. Fails "a changed look replaces the theme sheet".
 5. `Unclean`: `if (before && before->file.ok) {` → `if (false) {`. Fails every "last good version" check.
 6. `SuperBoostTabStateAtCommit`: `if (registered_now.contains(css.url) && !registered_at_start.contains(css.url))` → `if (registered_now.contains(css.url))`. Fails "CSS registered when the navigation began is on the document".
-Chromium side (the build was not available, so none was run; each is one line, and the check that must fail is named):
+Chromium side (each is one line, and the check that must fail is named; which were run is said below):
 7. `superboost_scripts.cc`: `script->set_match_all_frames(all_frames);` → `script->set_match_all_frames(true);`. `superboost_smoke` "frames = \"top\" is the top frame".
 8. `superboost_scripts.cc`: `script->set_incognito_enabled(false);` → `script->set_incognito_enabled(true);`. "never in a private window".
 9. `superboost_scripts.cc`: `if (script->url_patterns().is_empty()) return nullptr;` → `if (false) return nullptr;`. "a registration with no pattern builds no script" (Chromium takes a script with no pattern for every page).
@@ -44,7 +44,7 @@ Live (`tools/chromium-superboost-live-smoke.mjs`):
 16. `boost_engine.cc`: delete `AttachSuperBoosts(contents);`. Live checks 3, 4, 5, 6 and 7.
 17. Patch `0016`, `user_script_injector.cc`: put `blink::WebStyleSheetKey()` back in place of the key. Live checks 3 and 4 (an open page keeps a registered boost's CSS).
 18. Patch `0016`, `extension_user_script_loader.cc`: delete the CSS loop. Live checks 1 and 2 (the registered stylesheet is empty).
-19. `superboost_service.cc`: delete `manager->SetUserScriptPrefEnabled(kSuperBoostExtensionId, true);`. Live checks 1 and 2 (the switch stays off and nothing is injected).
+19. `superboost_service.cc`: `SetUserScriptPrefEnabled(kSuperBoostExtensionId, true)` → `false`. **Not caught**, and it cannot be in this step: the switch gates user scripts, and this step registers stylesheets only, as content scripts. The scripts of row 10 need it.
 
 **Departures from the design and the brief.**
 - **Two Chromium edits the plan did not name** (above): inline CSS kept, and a key for loader-registered CSS. Plan A3 said loader CSS can be removed by key; in pristine Chromium it has none.
@@ -72,6 +72,8 @@ What each item changed, and the check that fails without the change. Core checks
 | P2-11 key scope | The key is given only to scripts of the SuperBoost extension (its id, and the `_dc_crescent-superboost.` prefix); every other extension's stylesheets have none, as before. Reconciliation never adds a stylesheet that may be there without taking it off first, and records nothing it was not told. | `tests/superboost_wiring.test.mjs`; ctest `acknowledged` ("a plan carried out is not asked for twice", "removed before it is added again"). |
 
 **`-Wunreachable-code`.** `RunLocationFor` (`superboost_scripts.cc`) had a `return` after a `switch` that returned in every case; it is now plain `if`s. The other switches (`ReadBoostText`, `FakeLoader::Finish`, the core's) have nothing after them.
+
+**Run in the strict build (2026-12-22):** 7, 8, 10, 11, 14, 33 and 34 each fail `superboost_smoke` at the check named; 16, 17 and 18 each fail the live test (16 loses the variables, the boosts with `paths`, and every change to an open page; 17 keeps a boost's CSS on open pages; 18 leaves pages unstyled); 19 is not caught.
 
 **More mutations (core, all run, each makes `crescent_config_superboost_plan` fail).** 20. `BoostSitesMayBeRefused`: return false first. 21. `MakeSuperBoostEntry`: drop `note_hosts(zap_check.hosts);`. 22. Drop `note_hosts(var_hosts);`. 23. `SuperBoostTabStateAtCommit`: look only at `now.confirmed`. 24. `SuperBoostApplyOp`: `if (!done)` → `if (false)`. 25. `SuperBoostsForFrame`: ignore `main_frame`. 26. `SuperBoostRegistrationCovers`: drop the `BoostPageRefused` line. 27. `SuperBoostOpStillWanted`: an addition is always wanted. One more (`PlanSuperBoostTab`: leave `theme_uncertain` out of `replace`) is **not caught**: it changes nothing, because a theme op that was not answered also clears `theme_css`, so the text no longer matches. Core CLI (`crescent_cli`): `config_check.cc` 28. the link-to-nowhere test → `false`; 29. `zap.css` not looked at; 30. variables not looked at. Each fails the `superboosts` checks.
 Chromium side (the build was not available; each is one line, and the check that must fail is named):
