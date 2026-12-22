@@ -41,6 +41,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_window.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
+#include "chrome/browser/lifetime/browser_close_manager.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/sessions/exit_type_service.h"
 #include "chrome/browser/sessions/session_restore.h"
@@ -50,6 +51,7 @@
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -1806,19 +1808,43 @@ bool IsHiddenByHandOff(BrowserWindowInterface* browser) {
 }
 
 #if !BUILDFLAG(IS_MAC)
-bool QuitsInsteadOfClosing(BrowserWindowInterface* closing) {
+namespace {
+
+// Whether, `closing` gone, only windows a Profile switch hid would be left, in a browser that is not on its way out.
+bool OnlyHiddenWindowsWouldBeLeft(BrowserWindowInterface* closing) {
   if (browser_shutdown::IsTryingToQuit() || IsHiddenByHandOff(closing)) return false;
-  // A quit under way (this one, once every page has agreed to it, or Exit) stops the session services and then closes each window: the window closes now.
-  if (!SessionServiceFactory::GetForProfileIfExisting(closing->GetProfile()->GetOriginalProfile())) return false;
   bool hidden = false;
   for (auto* other : GetAllBrowserWindowInterfaces()) {
     if (other == closing) continue;
-    if (!IsHiddenByHandOff(other)) return false;
+    if (!IsHiddenByHandOff(other)) {
+      // (a window closed a moment ago is off the screen while its pages end)
+      if (!other->GetWindow()->IsVisible() && UnloadController::From(other)->is_attempting_to_close_browser()) continue;
+      return false;
+    }
+    // A quit every page has agreed to stops the session services and then closes each window: they close now. (Asked of the hidden window's Profile: a Guest has no such service.)
+    if (!SessionServiceFactory::GetForProfileIfExisting(other->GetProfile()->GetOriginalProfile())) return false;
     hidden = true;
   }
-  if (!hidden) return false;
-  if (IsHandOffWindow(closing)) RememberFront(closing);
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&chrome::AttemptUserExit));
+  return hidden;
+}
+
+}  // namespace
+
+bool QuitsInsteadOfClosing(BrowserWindowInterface* closing) {
+  static bool asked = false;  // the quit is a task that has not run yet
+  if (!OnlyHiddenWindowsWouldBeLeft(closing)) return false;
+  if (asked || BrowserCloseManager::IsClosingAllBrowsers()) return true;  // one quit: it may be waiting for the answer about a page or a download
+  asked = true;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window) {
+    asked = false;
+    if (!window) return;
+    if (!OnlyHiddenWindowsWouldBeLeft(window.get())) {  // another window came up meanwhile: this one is only closed
+      window->GetWindow()->Close();
+      return;
+    }
+    if (IsHandOffWindow(window.get())) RememberFront(window.get());
+    chrome::AttemptUserExit();
+  }, closing->GetWeakPtr()));
   return true;
 }
 #endif
