@@ -204,7 +204,8 @@ void Reading() {
     Check(held && held->status.state == SuperBoostState::kKept && Has(held->status.message, "style.css") && held->css == fixed.Find("notes.example")->css, "so does a style.css, and its CSS stays");
     base::DeleteFile(w.Boost("notes.example").AppendASCII("style.css"));
     w.Put("notes.example", "style.css", "body { color: green }");
-    // A zap.css that is a link to nowhere, and a folder that is.
+    // A zap.css that is a link to nowhere, and a folder that is. The boost has a zap.css of its own by now, which would keep the link from being made.
+    base::DeleteFile(w.Boost("notes.example").AppendASCII("zap.css"));
     Check(symlink(nowhere.value().c_str(), w.Boost("notes.example").AppendASCII("zap.css").value().c_str()) == 0, "a zap.css that is a link to nowhere");
     dangling = crescent::ReadSuperBoosts(folder, crescent::SuperBoostOs(), fixed);
     Check(dangling.Find("notes.example") && dangling.Find("notes.example")->status.state == SuperBoostState::kKept && Has(dangling.Find("notes.example")->status.message, "zap.css"), "and a zap.css");
