@@ -294,6 +294,9 @@
     "commands_file_smoke.cc": {
       "provenance": "crescent"
     },
+    "computer_word.h": {
+      "provenance": "crescent"
+    },
     "config_reset_smoke.cc": {
       "provenance": "crescent"
     },

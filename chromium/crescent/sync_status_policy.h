@@ -11,6 +11,8 @@
 #include <string>
 #include <utility>
 
+#include "crescent/computer_word.h"
+
 namespace crescent {
 
 // MacSync's phase (mac_sync.h: View::Phase), copied so this header needs no browser types.
@@ -70,12 +72,12 @@ inline SyncStatus HubIndicatorOf(const SyncStatusFacts& facts) {
     case HubService::kOn:
       return {SyncStatusKind::kHub, u"Hub · " + HubDevicesWords(facts.hub_devices, false), u"Hub, " + HubDevicesWords(facts.hub_devices, true) + u" connected"};
     case HubService::kStarting:
-      return {SyncStatusKind::kHub, u"Hub · Starting", u"Hub, starting. Your other devices can sync with this Mac in a moment."};
+      return {SyncStatusKind::kHub, u"Hub · Starting", u"Hub, starting. Your other devices can sync with this " CRESCENT_COMPUTER " in a moment."};
     case HubService::kOff:
     case HubService::kError:
       break;
   }
-  return {SyncStatusKind::kHubDown, u"Hub · Stopped", u"Hub, not running on this Mac, so your other devices can't sync with it. Open Settings > Account for details."};
+  return {SyncStatusKind::kHubDown, u"Hub · Stopped", u"Hub, not running on this " CRESCENT_COMPUTER ", so your other devices can't sync with it. Open Settings > Account for details."};
 }
 
 // A Mac that never set sync up shows nothing (a "Not syncing" on every window of someone who does not use sync would be noise); once sync is set up on this Mac, a Profile that is not part of it says "Not syncing".
@@ -85,7 +87,7 @@ inline SyncStatus SyncStatusOf(const SyncStatusFacts& facts) {
     SyncStatus status{kind, word, sentence};
     if (facts.cloud) {
       // The longer name first, so that "your Hub Mac" is not read as "your Hub".
-      for (const auto& [from, to] : {std::pair<std::u16string, std::u16string>{u"your Hub Mac", u"your first Mac"},
+      for (const auto& [from, to] : {std::pair<std::u16string, std::u16string>{u"your " CRESCENT_HUB_COMPUTER, u"your first " CRESCENT_PEER},
                                      {u"Your Hub", u"Crescent Cloud"},
                                      {u"your Hub", u"Crescent Cloud"}}) {
         for (size_t at = status.sentence.find(from); at != std::u16string::npos; at = status.sentence.find(from, at + to.size()))
@@ -100,7 +102,7 @@ inline SyncStatus SyncStatusOf(const SyncStatusFacts& facts) {
     case MoveNeed::kKit:
       return {SyncStatusKind::kError, u"Save Kit", u"Moving your library waits for you to save your new Recovery Kit. Open Settings > Account."};
     case MoveNeed::kDisk:
-      return {SyncStatusKind::kError, u"Disk full", u"Moving your library needs more free space on this Mac. Open Settings > Account."};
+      return {SyncStatusKind::kError, u"Disk full", u"Moving your library needs more free space on this " CRESCENT_COMPUTER ". Open Settings > Account."};
     case MoveNeed::kSignIn:
       return {SyncStatusKind::kError, u"Sign in", u"Moving your library waits for you to sign back in. Open Settings > Account."};
   }
@@ -117,25 +119,25 @@ inline SyncStatus SyncStatusOf(const SyncStatusFacts& facts) {
   if (IsHubMac(facts)) return HubIndicatorOf(facts);
   if (facts.paused) return make(SyncStatusKind::kPaused, u"Paused", u"Sync with your Hub is paused. Open Settings > Account to resume.");
   if (facts.phase == SyncStatusPhase::kOff) return SyncStatus{};  // sync is not set up on this Mac
-  if (facts.removed) return make(SyncStatusKind::kNotSyncing, u"Not syncing", u"Your Hub removed this Mac. Nothing was deleted here; open Settings > Account to sign in again.");
+  if (facts.removed) return make(SyncStatusKind::kNotSyncing, u"Not syncing", u"Your Hub removed this " CRESCENT_COMPUTER ". Nothing was deleted here; open Settings > Account to sign in again.");
   // The choice that sets this Mac up comes first: until it is made no Profile is linked yet, and "Not syncing" would tell the person the choice they are being asked for is not needed.
-  if (facts.phase == SyncStatusPhase::kChoose) return make(SyncStatusKind::kSetUp, u"Set up", u"This Mac needs one choice before it syncs. Open Settings > Account.");
-  if (!facts.profile_linked) return make(SyncStatusKind::kNotSyncing, u"Not syncing", u"This Profile stays on this Mac; it is not part of your Hub.");
+  if (facts.phase == SyncStatusPhase::kChoose) return make(SyncStatusKind::kSetUp, u"Set up", u"This " CRESCENT_COMPUTER " needs one choice before it syncs. Open Settings > Account.");
+  if (!facts.profile_linked) return make(SyncStatusKind::kNotSyncing, u"Not syncing", u"This Profile stays on this " CRESCENT_COMPUTER "; it is not part of your Hub.");
   // The library moved to a computer this Mac cannot reach: that is what is said, whatever the old place does or answers. A click opens Settings > Account, where Try Again is.
   if (!facts.moved_waiting.empty()) return SyncStatus{SyncStatusKind::kOffline, u"Offline", facts.moved_waiting};
   switch (facts.phase) {
     case SyncStatusPhase::kWaiting: return make(SyncStatusKind::kSyncing, u"Syncing", u"Syncing. Waiting for your Hub's first answer.");
     case SyncStatusPhase::kLinking:
     case SyncStatusPhase::kSyncing: return make(SyncStatusKind::kSyncing, u"Syncing", u"Syncing with your Hub.");
-    case SyncStatusPhase::kHubSilent: return make(SyncStatusKind::kOffline, u"Offline", u"Offline. Your Hub isn't answering. Changes on this Mac sync when it does.");
+    case SyncStatusPhase::kHubSilent: return make(SyncStatusKind::kOffline, u"Offline", u"Offline. Your Hub isn't answering. Changes on this " CRESCENT_COMPUTER " sync when it does.");
     case SyncStatusPhase::kUpToDate:
-      if (facts.hub_silent) return make(SyncStatusKind::kOffline, u"Offline", u"Offline. Your Hub isn't answering. Changes on this Mac sync when it does.");
-      if (facts.unsent > 0) return make(SyncStatusKind::kSyncing, u"Syncing", u"Syncing. Changes on this Mac are waiting to be sent to your Hub.");
+      if (facts.hub_silent) return make(SyncStatusKind::kOffline, u"Offline", u"Offline. Your Hub isn't answering. Changes on this " CRESCENT_COMPUTER " sync when it does.");
+      if (facts.unsent > 0) return make(SyncStatusKind::kSyncing, u"Syncing", u"Syncing. Changes on this " CRESCENT_COMPUTER " are waiting to be sent to your Hub.");
       if (facts.unplaced) return make(SyncStatusKind::kPartial, u"Partial", u"Syncing, but not everything from your Hub fits in this Profile yet. Open Settings > Account for details.");
       return make(SyncStatusKind::kSynced, u"Synced", u"Synced. This Profile is up to date with your Hub.");
     case SyncStatusPhase::kChoose: break;  // (answered above, before the unlinked check)
     case SyncStatusPhase::kNeedsWindow: return make(SyncStatusKind::kWaiting, u"Waiting", u"Waiting for a window of this Profile to open, to bring in your Hub's library.");
-    case SyncStatusPhase::kUpdateHub: return make(SyncStatusKind::kError, u"Error", u"Update Crescent Browser on your Hub Mac to sync this Mac.");
+    case SyncStatusPhase::kUpdateHub: return make(SyncStatusKind::kError, u"Error", u"Update Crescent Browser on your " CRESCENT_HUB_COMPUTER " to sync this " CRESCENT_COMPUTER ".");
     case SyncStatusPhase::kError: return make(SyncStatusKind::kError, u"Error", u"Sync stopped. Open Settings > Account for details.");
     case SyncStatusPhase::kOff: break;
   }
