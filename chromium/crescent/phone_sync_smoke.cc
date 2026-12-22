@@ -284,6 +284,7 @@ void Words() {
   Check(ShortDeviceId("5tBPeSabcdefgh") == u"5tBPeS…" && ShortDeviceId("abc") == u"abc" && ShortDeviceId("") == u"", "device ids are shortened for a list");
   // B4: the Hub Mac's device list names a Mac with its platform.
   Check(PlatformName("macos") == u"Mac", "a Mac is a Mac");
+  Check(PlatformName("windows") == u"Windows computer" && crescent::phone_sync::AskToJoinText({"id", "DESKTOP", "windows", "1"}).text.starts_with(u"This Windows computer is signed in"), "a Windows computer is not called a Mac");
   DeviceLabels labels;
   labels["dev-a"] = {"MacBook Pro", "macos"};
   labels["dev-b"] = {"Pixel", "android"};

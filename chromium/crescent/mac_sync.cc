@@ -83,6 +83,7 @@
 #include "crescent/phone_sync_qa.h"
 #include "crescent/profile_handoff.h"
 #include "crescent/quick_window.h"
+#include "crescent/sync_qa_run.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/window_pins.h"
 #include "crescent/workspace_prefs.h"
@@ -121,9 +122,8 @@ int64_t NowMs() {
 }
 
 bool QaOn() {
-#if BUILDFLAG(IS_MAC) && !defined(OFFICIAL_BUILD)
-  const auto* command_line = base::CommandLine::ForCurrentProcess();
-  return command_line->HasSwitch("use-mock-keychain") && command_line->HasSwitch(kQaSwitch);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  return SyncQaRun(kQaSwitch);
 #else
   return false;
 #endif

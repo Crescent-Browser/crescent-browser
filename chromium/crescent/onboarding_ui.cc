@@ -1113,7 +1113,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         .Set("layoutAvailable", profile()->IsRegularProfile() && (tabs || standalone()) &&
                                 PrefWritable(prefs(), prefs::kVerticalTabsEnabled))
         // Where this browser has no sync yet, Welcome leaves the account and Hub steps out.
-        .Set("syncAvailable", phone_sync::kPhoneSyncAvailable)
+        .Set("syncAvailable", phone_sync::PhoneSyncAvailable())
         .Set("importAvailable", ImportAvailable())
         .Set("favoritesAvailable", MaySeedLibrary())
         .Set("favoriteIds", FavoriteIds())
@@ -1779,7 +1779,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     Resolve(args[0], base::Value(base::DictValue()
                                      .Set("keys", std::move(keys))
                                      .Set("hub", hub)
-                                     .Set("syncAvailable", phone_sync::kPhoneSyncAvailable)
+                                     .Set("syncAvailable", phone_sync::PhoneSyncAvailable())
                                      .Set("archiveHours", EffectiveAutoArchiveHours(prefs()).value_or(0))
                                      .Set("mode", AppearanceModeName(ReadAppearanceMode(prefs())))));
   }

@@ -112,9 +112,10 @@ struct View {
   std::vector<PurgeHold> purge_holds;    // what each deleted Profile's purge waits for, as of the last look that finished without an error (stored only: no UI reads it yet)
 };
 
-// Whether this computer can be the Hub. Not on Windows yet: nothing there announces it on the network, opens the firewall or keeps the browser running for it.
+// Whether sync is offered here: this computer can be the Hub, or join one. Not on Windows yet: nothing there announces a Hub on the network, opens the firewall or keeps the browser running for it, and no
+// account route is open. True there only for a test run of two browsers on one computer (sync_qa_run.h, with the Hub's or the joining computer's QA switch).
 // While it is false, Settings > Account and Getting Started say sync is not here instead of offering a sign-in, and Welcome leaves the account steps out.
-inline constexpr bool kPhoneSyncAvailable = !BUILDFLAG(IS_WIN);
+bool PhoneSyncAvailable();
 
 class PhoneSync : private ProfileDeletionObserver {
  public:
@@ -362,6 +363,19 @@ class PhoneSync : private ProfileDeletionObserver {
   void Qa(base::DictValue event);
   void QaSecret(base::DictValue secret);
   base::FilePath Directory() const;
+
+#if BUILDFLAG(IS_WIN)
+  // The Hub of a test with two browsers on one computer (phone_sync_qa.h): changes from a file the test writes, and what the browser has, for the test to read.
+  void StartQaHub();
+  void QaHubStep();
+  void OnQaHubEdits(std::string text);
+  bool MakeQaHubEdit(const base::DictValue& edit);
+  void WriteQaHubState();
+  base::RepeatingTimer qa_hub_timer_;
+  base::ListValue qa_hub_edits_;  // read and not made yet
+  std::string qa_hub_state_;      // as last written
+  bool qa_hub_reading_ = false;
+#endif
 
   View view_;
   base::RepeatingClosureList callbacks_;

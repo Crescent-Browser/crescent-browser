@@ -187,6 +187,16 @@ bool MakePrivate(const base::FilePath& folder) {
 
 }  // namespace
 
+bool MakePrivateFile(const base::FilePath& file) {
+  const std::optional<base::win::AccessToken> token = base::win::AccessToken::FromCurrentProcess();
+  if (!token) return false;
+  const base::win::ExplicitAccessEntry entries[] = {{token->User(), FILE_ALL_ACCESS, 0}};
+  base::win::SecurityDescriptor only;
+  if (!only.SetDaclEntries(entries)) return false;
+  only.set_dacl_protected(true);
+  return only.WriteToFile(file, DACL_SECURITY_INFORMATION);
+}
+
 bool MakePrivateFolder(const base::FilePath& folder, bool mode_required) {
   if (MakePrivate(folder)) return true;
   LOG(WARNING) << "Crescent: a folder cannot be made private, so nothing is written there: " << folder;

@@ -213,6 +213,17 @@ void ExistingDestination(const base::FilePath& drive) {
   CHECK_TEST(crescent::MakePrivateFolder(folder) && !OthersGetIn(folder.AppendASCII("moved-in")));
 }
 
+// One file for this person alone, in a folder others get into.
+void OneFile(const base::FilePath& drive) {
+  const base::FilePath file = drive.AppendASCII("secret");
+  CHECK_TEST(base::WriteFile(file, "s") && OthersGetIn(file));
+  CHECK_TEST(crescent::MakePrivateFile(file));
+  CHECK_TEST(Protected(file) && !OthersGetIn(file));
+  std::string read;
+  CHECK_TEST(base::AppendToFile(file, "t") && base::ReadFileToString(file, &read) && read == "st");
+  CHECK_TEST(!crescent::MakePrivateFile(drive.AppendASCII("not-there")));
+}
+
 // A link above the folder: this person's own is gone through, another's is not.
 void LinkAbove(const base::FilePath& drive) {
   const base::FilePath real = drive.AppendASCII("real-parent");
@@ -248,5 +259,6 @@ int main() {
   Refused(drive);
   ExistingDestination(drive);
   LinkAbove(drive);
+  OneFile(drive);
   std::printf("%d checks, 0 failures\n", checks);
 }

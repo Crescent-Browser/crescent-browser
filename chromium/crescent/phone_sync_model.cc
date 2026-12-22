@@ -208,7 +208,7 @@ bool IsRetryable(std::string_view code) {
 
 AskToJoin AskToJoinText(const Request& request) {
   const std::u16string name = request.name.empty() ? u"A device" : u"“" + base::UTF8ToUTF16(request.name) + u"”";
-  const std::u16string kind = request.platform == "macos" ? u"This Mac" : request.platform == "ios" ? u"This iPhone or iPad" : request.platform == "android" ? u"This Android phone" : u"This device";
+  const std::u16string kind = request.platform == "macos" ? u"This Mac" : request.platform == "windows" ? u"This Windows computer" : request.platform == "ios" ? u"This iPhone or iPad" : request.platform == "android" ? u"This Android phone" : u"This device";
   return {name + u" wants to sync with this computer",
           kind + u" is signed in to your Crescent account. If you allow it, it gets your Spaces, folders, pins and open tabs.\n\nIts screen shows " + base::UTF8ToUTF16(request.check_number) + u"."};
 }
@@ -224,6 +224,9 @@ std::u16string PlatformName(std::string_view platform) {
   }
   if (platform == "macos") {
     return u"Mac";
+  }
+  if (platform == "windows") {
+    return u"Windows computer";
   }
   return u"Phone";
 }

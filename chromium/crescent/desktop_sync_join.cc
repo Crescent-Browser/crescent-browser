@@ -40,6 +40,7 @@
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/mac_sync.h"
 #include "crescent/mac_sync_policy.h"
+#include "crescent/sync_qa_run.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/vpn_route.h"
 #include "crescent/wifi_info.h"
@@ -114,11 +115,8 @@ bool CreateRoleMarker(const base::FilePath& dir) {
 }  // namespace
 
 bool DesktopSyncJoin::QaEnabled() {
-#if BUILDFLAG(IS_MAC) && !defined(OFFICIAL_BUILD)
-  const auto& command = *base::CommandLine::ForCurrentProcess();
-  return command.HasSwitch("crescent-join-hub-qa") &&
-         command.HasSwitch("use-mock-keychain") &&
-         !command.GetSwitchValuePath("user-data-dir").empty();
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  return SyncQaRun("crescent-join-hub-qa") && !base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("user-data-dir").empty();
 #else
   return false;
 #endif

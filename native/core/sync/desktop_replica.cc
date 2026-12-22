@@ -1046,7 +1046,11 @@ Json DesktopReplica::PairStart(const std::string& code, const std::string& name)
         if (!LoadIdentity()) return Fail("RELATIONSHIP_MISMATCH");
         opened_ = true;
       }
+#if defined(_WIN32)
+      Json result = client_->PairStart(code, name, "windows");
+#else
       Json result = client_->PairStart(code, name, "macos");
+#endif
       if (True(result, "ok")) return result;
     }
     // Pairing error bodies from the wire are unauthenticated. Keep them out

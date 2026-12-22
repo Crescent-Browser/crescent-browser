@@ -60,14 +60,21 @@
 #include "components/os_crypt/async/common/encryptor.h"
 #include "crescent/cloud_account.h"
 #include "crescent/cloud_account_policy.h"
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/desktop_sync_join.h"
-#include "crescent/hub_move.h"
 #include "crescent/join_prompt.h"
-#include "chrome/browser/ui/profiles/profile_picker.h"
-#include "crescent/profile_handoff.h"
+#include "crescent/wifi_info.h"
 #else
 #include "chrome/browser/ui/simple_message_box.h"
+#endif
+#if BUILDFLAG(IS_MAC)
+#include "crescent/hub_move.h"
+#include "chrome/browser/ui/profiles/profile_picker.h"
+#include "crescent/profile_handoff.h"
+#endif
+#include "crescent/sync_qa_run.h"
+#if BUILDFLAG(IS_WIN)
+#include "crescent/private_folder.h"
 #endif
 #include "crescent/keychain_retry.h"
 #include "crescent/phone_sync_qa.h"
@@ -78,9 +85,6 @@
 #include "crescent/space_icon_policy.h"
 #include "crescent/settings_actions.h"
 #include "crescent/workspace_prefs.h"
-#if BUILDFLAG(IS_MAC)
-#include "crescent/wifi_info.h"
-#endif
 #include "crescent/phone_sync_collect.h"
 #include "crescent/space_delete_policy.h"
 #include "crescent/other_computers.h"
@@ -106,6 +110,13 @@ constexpr char kIdsFile[] = "ids.json";              // the Hub's ids of what a 
 constexpr char kCompactionFile[] = "compaction.json";  // {"checkpoint": unix seconds of the last compaction that worked}: the age the schedule starts from after a restart (CompactionClock)
 constexpr char kPortFile[] = "port";  // the port the phones were last given: a restart tries it first, so a phone that finds this Mac by address (a tailnet) still does
 constexpr char kQaSwitch[] = "crescent-phone-sync-qa";  // QA only: the trace (crescent/phone_sync_qa.h; never set in normal use)
+#if BUILDFLAG(IS_WIN)
+constexpr char kQaEditsSwitch[] = "crescent-phone-sync-qa-edits";  // QA only, the same
+constexpr char kQaStateSwitch[] = "crescent-phone-sync-qa-state";
+constexpr char kOtherDevices[] = "your phones or other computers";  // where what did not arrive came from (mac_sync_policy.h: UnplacedText)
+#else
+constexpr char kOtherDevices[] = "your phones or other Macs";  // where what did not arrive came from (mac_sync_policy.h: UnplacedText)
+#endif
 constexpr base::TimeDelta kPairingCodeLife = base::Minutes(10);
 constexpr base::TimeDelta kPurgeEvery = base::Hours(1);       // PurgeNow, while the Hub runs
 constexpr base::TimeDelta kMoveHoldLimit = base::Seconds(60);  // a hold on snapshots that no move gives back is let go after this (the move itself is taken back by its watchdog at 30 s)
@@ -121,6 +132,18 @@ std::optional<int64_t> NumberOfAnswer(const std::string& answer, const char* key
   return value ? std::optional<int64_t>(static_cast<int64_t>(*value)) : std::nullopt;
 }
 
+#if BUILDFLAG(IS_WIN)
+// The Profile that hosts the Hub of a test run, where no Profile is signed in to an account: the one the browser opened on. Null outside a test run.
+Profile* QaHubProfile() {
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  if (!manager || !SyncQaRun(kQaSwitch)) return nullptr;
+  for (Profile* profile : manager->GetLoadedProfiles()) {
+    if (profile->IsRegularProfile() && profile->GetPath().BaseName().AsUTF8Unsafe() == "Default") return profile;
+  }
+  return nullptr;
+}
+#endif
+
 // One line added to a QA file; with `owner_only`, only when the file can be made readable by its owner alone.
 void AppendQaLine(base::FilePath path, std::string line, bool owner_only) {
   base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
@@ -134,6 +157,8 @@ void AppendQaLine(base::FilePath path, std::string line, bool owner_only) {
                                    if (owner_only && !base::SetPosixFilePermissions(path, base::FILE_PERMISSION_READ_BY_USER | base::FILE_PERMISSION_WRITE_BY_USER)) {
                                      return;
                                    }
+#elif BUILDFLAG(IS_WIN)
+                                   if (owner_only && !MakePrivateFile(path)) return;
 #endif
                                    const std::string text = line + "\n";
                                    file.WriteAtCurrentPos(base::as_byte_span(text));
@@ -142,6 +167,14 @@ void AppendQaLine(base::FilePath path, std::string line, bool owner_only) {
 }
 
 }  // namespace
+
+bool PhoneSyncAvailable() {
+#if BUILDFLAG(IS_WIN)
+  return SyncQaRun(kQaSwitch) || SyncQaRun("crescent-join-hub-qa");
+#else
+  return true;
+#endif
+}
 
 // Used on the service's task runner only.
 struct PhoneSync::Holder {
@@ -257,25 +290,27 @@ void PhoneSync::Qa(base::DictValue event) {
   AppendQaLine(command_line->GetSwitchValuePath(kQaSwitch), Json(std::move(traced)), /*owner_only=*/false);
 }
 
-// The Recovery Kit or a pairing code, for a test that plays the phone (crescent/phone_sync_qa.h): compiled into nothing but a Mac build that is not released.
+// The Recovery Kit or a pairing code, for a test that plays the phone (crescent/phone_sync_qa.h): compiled into nothing but a Mac or Windows build that is not released.
 void PhoneSync::QaSecret(base::DictValue secret) {
-#if BUILDFLAG(IS_MAC) && !defined(OFFICIAL_BUILD)
+#if (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)) && !defined(OFFICIAL_BUILD)
   constexpr char kSecretsSwitch[] = "crescent-phone-sync-qa-secrets";
-  const base::CommandLine* command_line = base::CommandLine::ForCurrentProcess();
-  if (!command_line->HasSwitch(kSecretsSwitch) || !command_line->HasSwitch("use-mock-keychain")) {
+  if (!SyncQaRun(kSecretsSwitch)) {
     return;
   }
-  AppendQaLine(command_line->GetSwitchValuePath(kSecretsSwitch), Json(std::move(secret)), /*owner_only=*/true);
+  AppendQaLine(base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kSecretsSwitch), Json(std::move(secret)), /*owner_only=*/true);
 #endif
 }
 
 void PhoneSync::StartIfEnabled() {
-  if (!kPhoneSyncAvailable) return;
+  if (!PhoneSyncAvailable()) return;
+#if BUILDFLAG(IS_WIN)
+  StartQaHub();
+#endif
   if (checked_at_launch_ || holder_ || view_.kind != View::Kind::kOff) {
     return;
   }
   checked_at_launch_ = true;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (DesktopSyncJoin::QaEnabled()) {
     DesktopSyncJoin::Get()->StartIfEnabled();
     return;
@@ -289,7 +324,7 @@ void PhoneSync::StartIfEnabled() {
   enum class Start { kOff, kOn, kResume };
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE, base::BindOnce([](base::FilePath path, base::FilePath vault, bool hub_owner_here) -> std::optional<Start> {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
         if (DesktopSyncJoin::BlocksHosting()) return std::nullopt;
 #endif
         const bool mark = base::PathExists(path);
@@ -321,7 +356,7 @@ void PhoneSync::TurnOnQuietly() {
 }
 
 void PhoneSync::TurnOnAs(keychain_retry::Ask ask) {
-  if (!kPhoneSyncAvailable) return;
+  if (!PhoneSyncAvailable()) return;
   if (stopping_ || view_.kind == View::Kind::kStarting || view_.kind == View::Kind::kOn) {
     return;  // (a start must not overtake a stop that is still being carried out; a second click while the first start waits for the Keychain adds no second prompt)
   }
@@ -333,7 +368,7 @@ void PhoneSync::TurnOnAs(keychain_retry::Ask ask) {
 }
 
 void PhoneSync::Begin(bool turned_on_by_person, keychain_retry::Ask ask) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (DesktopSyncJoin::QaEnabled()) return;
 #endif
   if (shut_down_ || stopping_ || view_.kind == View::Kind::kStarting || view_.kind == View::Kind::kOn) {
@@ -420,7 +455,7 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
       base::BindOnce(
           [](Holder* holder, SyncHubServiceOptions options, SyncHubService::EventSink sink, base::FilePath enabled_file, base::FilePath port_file, bool turned_on_by_person) {
             StartResult result;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
             if (DesktopSyncJoin::BlocksHosting()) {
               result.error = "CLIENT_DIRECTORY";
               return result;
@@ -1421,7 +1456,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
     }
     std::vector<std::string> lines;
     for (const auto& [profile, count] : crescent::mac_sync::UpdateUnplaced(&unplaced_rounds_, crescent::mac_sync::CountUnplaced(skipped))) {
-      lines.push_back(crescent::mac_sync::UnplacedText(mass_removal::NameIn(snapshot, profile), count, "your phones or other Macs"));
+      lines.push_back(crescent::mac_sync::UnplacedText(mass_removal::NameIn(snapshot, profile), count, kOtherDevices));
     }
     if (lines != view_.unplaced) {
       view_.unplaced = std::move(lines);
@@ -2767,7 +2802,11 @@ void PhoneSync::OnEvent(const std::string& kind, const std::string& json) {
   if (kind == "pairing" && link_state_ == LinkState::kWaiting) {
     // A request on the code made for a device of the same account (MintLinkCode; the Hub binds the code to the first device that uses it): the person is asked, in a window that opens by itself.
     if (std::optional<Request> request = ParseRequest(json)) {
-      if (!cloud::CloudAccount::SignedInProfilesShareOneAccount()) {
+      bool one_account = cloud::CloudAccount::SignedInProfilesShareOneAccount();
+#if BUILDFLAG(IS_WIN)
+      one_account = one_account || (SyncQaRun(kQaSwitch) && cloud::CloudAccount::SignedInPaths().empty());  // (a test run: nobody is signed in at all)
+#endif
+      if (!one_account) {
         // A Profile of another account signed in since the code was made: the Hub is the whole browser's, so this phone is not let in without the person. (Two Profiles signed in to the same account are fine.)
         ClearLink();
         view_.message = u"A phone signed in to your Crescent account asked to join, but a Profile here is signed in to another Crescent Cloud account. Sign out of Crescent Cloud in that Profile (nothing is deleted), then try again on the phone.";
@@ -2962,11 +3001,8 @@ namespace {
 // Tests with two browsers on one computer cannot press the window's buttons: --crescent-join-prompt-qa=allow (or deny) answers it a second after it opens. Like the other QA switches, never in an
 // official (release) build, and only with --use-mock-keychain, under which no vault made with the real Keychain opens.
 std::optional<bool> QaJoinAnswer() {
-#if !defined(OFFICIAL_BUILD)
-  const base::CommandLine& command = *base::CommandLine::ForCurrentProcess();
-  if (command.HasSwitch("use-mock-keychain") && command.HasSwitch("crescent-join-prompt-qa")) return command.GetSwitchValueASCII("crescent-join-prompt-qa") == "allow";
-#endif
-  return std::nullopt;
+  if (!SyncQaRun("crescent-join-prompt-qa")) return std::nullopt;
+  return base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("crescent-join-prompt-qa") == "allow";
 }
 }  // namespace
 
@@ -2974,7 +3010,7 @@ void PhoneSync::UpdateJoinPrompt() {
   const std::string wanted = link_state_ == LinkState::kAsking && view_.request && !shut_down_ ? view_.request->id : std::string();
   if (wanted == prompt_shown_) return;
   prompt_shown_ = wanted;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   CloseJoinPrompt();
 #endif
   if (wanted.empty()) return;
@@ -2983,7 +3019,7 @@ void PhoneSync::UpdateJoinPrompt() {
   }
   const AskToJoin ask = AskToJoinText(*view_.request);
   auto answer = base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   ShowJoinPrompt(ask.title, ask.text, std::move(answer));
 #else
   chrome::ShowQuestionMessageBoxAsync(gfx::NativeWindow(), ask.title, ask.text + u"\n\nAllow it?",
@@ -2999,6 +3035,127 @@ void PhoneSync::AnswerJoinPrompt(std::string id, bool allow) {
   if (allow) Approve();
   else Deny();
 }
+
+#if BUILDFLAG(IS_WIN)
+// ---- The Hub of a test with two browsers on one computer (phone_sync_qa.h) ----
+
+void PhoneSync::StartQaHub() {
+  if (qa_hub_timer_.IsRunning() || !SyncQaRun(kQaSwitch) || !SyncQaRun(kQaEditsSwitch)) return;
+  qa_hub_timer_.Start(FROM_HERE, base::Seconds(1), base::BindRepeating(&PhoneSync::QaHubStep, base::Unretained(this)));
+}
+
+void PhoneSync::QaHubStep() {
+  if (shut_down_ || qa_hub_reading_) return;
+  if (view_.kind == View::Kind::kOn && holder_ && !labelling_.empty()) RefreshStatus();  // (nothing here opens Settings, which would look for the new device's name)
+  qa_hub_reading_ = true;
+  runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::FilePath file) {
+            std::string text;
+            if (!base::ReadFileToString(file, &text) || !base::DeleteFile(file)) return std::string();
+            return text;
+          },
+          base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kQaEditsSwitch)),
+      base::BindOnce(&PhoneSync::OnQaHubEdits, weak_factory_.GetWeakPtr()));
+}
+
+void PhoneSync::OnQaHubEdits(std::string text) {
+  qa_hub_reading_ = false;
+  if (shut_down_) return;
+  if (std::optional<base::Value> read = base::JSONReader::Read(text, base::JSON_PARSE_RFC); read && read->is_list()) {
+    for (base::Value& edit : read->GetList()) qa_hub_edits_.Append(std::move(edit));
+  }
+  // In order: one that cannot be made yet holds the rest back until the next look.
+  while (!qa_hub_edits_.empty()) {
+    const base::DictValue* edit = qa_hub_edits_[0].GetIfDict();
+    if (edit && !MakeQaHubEdit(*edit)) break;
+    qa_hub_edits_.erase(qa_hub_edits_.begin());
+  }
+  WriteQaHubState();
+}
+
+// False: it cannot be made yet.
+bool PhoneSync::MakeQaHubEdit(const base::DictValue& edit) {
+  const auto text = [&edit](const char* key) {
+    const std::string* value = edit.FindString(key);
+    return value ? *value : std::string();
+  };
+  const std::string op = text("op");
+  if (op == "turn-on") {
+    if (view_.kind == View::Kind::kOff) TurnOn();
+    return true;
+  }
+  if (view_.kind != View::Kind::kOn || !holder_) return false;
+  if (op == "confirm-kit") {
+    if (!view_.kit.empty()) ConfirmKit();
+    return true;
+  }
+  if (!view_.kit.empty()) return false;
+  if (op == "pair") {
+    MintLinkCode("Test computer", base::BindOnce(
+                                      [](base::WeakPtr<PhoneSync> self, uint64_t, std::optional<std::string> url) {
+                                        if (self && url) self->QaSecret(base::DictValue().Set("event", "pairing-url").Set("url", *url));
+                                      },
+                                      weak_factory_.GetWeakPtr()));
+    return true;
+  }
+  // A change to the library, made when nothing else reads or writes it.
+  if (!profile_folders_loaded_ || !node_ids_loaded_ || applying_ || record_commit_pending_) return false;
+  const std::set<std::string> excluded = ExcludedFolders();
+  std::map<std::string, std::string> seen;
+  const crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(&seen, &node_ids_, nullptr, &excluded);
+  crescent::sync::ApplyAction action;
+  action.id = text("id");
+  action.type = text("type");
+  action.parent = text("parent");
+  action.name = text("name");
+  action.url = text("url");
+  action.title = text("title");
+  action.url_changed = !action.url.empty();
+  action.title_changed = !action.title.empty();
+  action.kind = op == "create" ? crescent::sync::ApplyAction::Kind::kCreate
+                : op == "remove" ? crescent::sync::ApplyAction::Kind::kRemove
+                : action.type == "pin" ? crescent::sync::ApplyAction::Kind::kSetContent
+                                       : crescent::sync::ApplyAction::Kind::kSetMeta;
+  for (const auto& node : snapshot.nodes) {
+    if (node.type == "profile") {
+      action.profile = node.id;
+      break;
+    }
+  }
+  if (action.profile.empty()) return false;
+  crescent::sync::ApplyPlan plan;
+  plan.actions.push_back(std::move(action));
+  size_t refused = 0;
+  const std::vector<bool> done = ApplyToBrowser(plan, snapshot, &node_ids_, &excluded, &refused);
+  if (std::find(done.begin(), done.end(), true) != done.end()) FlushPinSync();
+  else LOG(WARNING) << "phone sync QA: a change could not be made: " << op;
+  SaveNodeIds();
+  return true;
+}
+
+void PhoneSync::WriteQaHubState() {
+  const base::FilePath file = base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kQaStateSwitch);
+  if (file.empty() || view_.kind != View::Kind::kOn || !profile_folders_loaded_ || !node_ids_loaded_ || applying_ || record_commit_pending_) return;
+  const std::set<std::string> excluded = ExcludedFolders();
+  std::map<std::string, std::string> seen;
+  const crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(&seen, &node_ids_, nullptr, &excluded);
+  base::ListValue nodes;
+  for (const auto& node : snapshot.nodes) {
+    if (!IsQaTracedNode(node.type)) continue;
+    nodes.Append(base::DictValue().Set("id", node.id).Set("type", node.type).Set("parent", node.parent).Set("name", node.name).Set("url", node.url).Set("title", node.title));
+  }
+  base::ListValue devices;
+  for (const Device& device : view_.phones) devices.Append(base::DictValue().Set("name", device.name).Set("platform", device.platform));
+  std::string state = Json(base::DictValue().Set("nodes", std::move(nodes)).Set("devices", std::move(devices)));
+  if (state == qa_hub_state_) return;
+  qa_hub_state_ = state;
+  runner_->PostTask(FROM_HERE, base::BindOnce(
+                                   [](base::FilePath file, std::string state) { base::ImportantFileWriter::WriteFileAtomically(file, state, "CrescentSyncQa"); }, file,
+                                   std::move(state)));
+}
+#endif
 
 bool PhoneSync::TurnedAway(const std::string& device) const {
   const auto away = turned_away_.find(device);
@@ -3326,8 +3483,13 @@ void PhoneSync::PublishVpnRoute(const std::string& provider, const std::string& 
 }
 
 void PhoneSync::PublishHubMac() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (view_.kind != View::Kind::kOn || hub_mac_publishing_ || !holder_) return;
+#if BUILDFLAG(IS_WIN)
+  // No account hosts a Hub on Windows (cloud_account_policy.h: MayBeAccountHub): only a test run has one here.
+  Profile* profile = QaHubProfile();
+  if (!profile) return;
+#else
   // The Profile that hosts the Hub is the one the account is signed in on; with none signed in, or Profiles of different accounts, nothing is said (a joined Mac then does not link by itself).
   // Two Profiles signed in to the same account: the one the account service says hosts the Hub (the first by folder name when both do).
   if (!cloud::CloudAccount::SignedInProfilesShareOneAccount()) return;
@@ -3345,6 +3507,7 @@ void PhoneSync::PublishHubMac() {
     }
   }
   if (!account) return;
+#endif
   const auto value = crescent::mac_sync::MakeHubMacValue(ProfileSyncIdOf(profile->GetPrefs()), crescent::ComputerName());
   if (!value) return;
   const std::string wanted = value->profile + "\n" + value->name;

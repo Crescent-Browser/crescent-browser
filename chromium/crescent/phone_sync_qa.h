@@ -1,11 +1,17 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// What phone sync's QA switches record. Neither is set in normal use.
+// What phone sync's QA switches record. None is set in normal use.
 //
 //   --crescent-phone-sync-qa=<file>          The trace: one JSON line for each thing that happens, with the event's name, counts and the service's codes, and nothing
 //                                            else (IsQaTraceField): no Recovery Kit, no pairing code, no device's id, name or check number, and no address, title or name of a tab or of this computer (only how many tabs, and whether they are shared).
 //   --crescent-phone-sync-qa-secrets=<file>  The Recovery Kit and the pairing codes, for the test that plays the phone: {"event":"kit","code":…} and
-//                                            {"event":"pairing-url","url":…}, in a file only its owner can read. Only on a Mac, never in an official (release) build, and
-//                                            only with --use-mock-keychain, under which no vault made with the real Keychain opens.
+//                                            {"event":"pairing-url","url":…}, in a file only its owner can read. Only on a Mac or Windows, never in an official (release) build, and
+//                                            only with --use-mock-keychain (sync_qa_run.h).
+//
+// On Windows, two more make the browser the Hub of a test with two browsers on one computer (tools/windows-sync-qa.mjs), together with the trace switch:
+//   --crescent-phone-sync-qa-edits=<file>    A JSON list the test writes, read once and deleted: {"op":"turn-on"}, {"op":"confirm-kit"}, {"op":"pair"} (a code as made for a device of the same account,
+//                                            written to the secrets file: the question window opens for the device that uses it, which --crescent-join-prompt-qa=allow answers), and changes made
+//                                            as if by the person: {"op":"create"|"rename"|"remove","type":"space"|"pin"|"folder","id","parent","name"|"url","title"}.
+//   --crescent-phone-sync-qa-state=<file>    What the browser has and who has joined, rewritten when it changes: {"nodes":[…],"devices":[{"name","platform"}]}. No open tabs.
 #ifndef CRESCENT_PHONE_SYNC_QA_H_
 #define CRESCENT_PHONE_SYNC_QA_H_
 

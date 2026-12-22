@@ -1508,19 +1508,25 @@ portable_cpp("sync_blob_store") {
   public_deps = [ ":sync_core", "//base" ]
   deps = [ ":private_folder" ]
 }
-if (is_mac) {
-  # The window a Hub Mac shows when a device of the account asks to join it.
+if (is_mac || is_win) {
+  # The window a Hub computer shows when a device of the account asks to join it.
   source_set("join_prompt") {
-    sources = [ "join_prompt.h", "join_prompt.mm" ]
-    frameworks = [ "AppKit.framework" ]
+    sources = [ "join_prompt.h" ]
     public_deps = [ "//base" ]
+    if (is_mac) {
+      sources += [ "join_prompt.mm" ]
+      frameworks = [ "AppKit.framework" ]
+    } else {
+      sources += [ "join_prompt_win.cc" ]
+      deps = [ "//ui/base", "//ui/gfx", "//ui/views" ]
+    }
   }
 }
 source_set("sync_hub_service") {
   sources = [ "hub_move_policy.h", "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
   public_deps = [ ":sync_bonjour", ":sync_core", ":sync_http_host", ":sync_network", "//base" ]
   deps = [ ":private_folder", ":sync_blob_store", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
-  if (is_mac) {
+  if (is_mac || is_win) {
     # (shown by phone_sync.cc, which is built with the browser view)
     public_deps += [ ":join_prompt" ]
   }

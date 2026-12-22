@@ -823,6 +823,9 @@
     "join_prompt.mm": {
       "provenance": "crescent"
     },
+    "join_prompt_win.cc": {
+      "provenance": "crescent"
+    },
     "keep_loaded.h": {
       "provenance": "crescent"
     },
@@ -1994,6 +1997,9 @@
       "provenance": "crescent"
     },
     "sync_network_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sync_qa_run.h": {
       "provenance": "crescent"
     },
     "sync_replica_service.cc": {

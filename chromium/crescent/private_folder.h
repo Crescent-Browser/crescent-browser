@@ -4,6 +4,7 @@
 #define CRESCENT_PRIVATE_FOLDER_H_
 
 #include "base/files/file_path.h"
+#include "build/build_config.h"
 
 namespace crescent {
 
@@ -17,6 +18,11 @@ namespace crescent {
 // folder that is a link, another person's, under a link another person owns, on a disk without access lists, or holding a link or something another person made
 // or was given by itself. True only when the folder and everything in it, read back, let in nobody else. `mode_required` does not change this.
 [[nodiscard]] bool MakePrivateFolder(const base::FilePath& folder, bool mode_required = true);
+
+#if BUILDFLAG(IS_WIN)
+// Gives a file that is there an access list of its own, protected from the folder's: this Windows account's, and nobody else's. False when it cannot.
+bool MakePrivateFile(const base::FilePath& file);
+#endif
 
 }  // namespace crescent
 
