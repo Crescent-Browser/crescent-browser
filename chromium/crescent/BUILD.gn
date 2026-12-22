@@ -618,10 +618,23 @@ source_set("cloud_account_policy") {
   public = [ "cloud_account_policy.h", "cloud_endpoints.h", "cloud_account.h", "cloud_social_auth_page.h", "replica_slots.h", "hosted_follow_policy.h", "keychain_retry_policy.h" ]
   public_deps = [ "//base", "//crypto", "//url" ]
 }
+# A folder only this person can get into, for what sync keeps (private_folder.h): mode 0700, and on Windows an access list of its own.
+source_set("private_folder") {
+  sources = [ "private_folder.cc", "private_folder.h" ]
+  public_deps = [ "//base" ]
+}
+if (is_win) {
+  # Under a folder open to every signed-in user, as a second drive is.
+  executable("private_folder_smoke") {
+    testonly = true
+    sources = [ "private_folder_smoke.cc" ]
+    deps = [ ":private_folder", "//base" ]
+  }
+}
 source_set("cloud_session_store") {
   sources = [ "cloud_session_store.cc", "cloud_session_store.h" ]
   public_deps = [ "//base" ]
-  deps = [ "//components/os_crypt/async/common" ]
+  deps = [ ":private_folder", "//components/os_crypt/async/common" ]
 }
 executable("cloud_account_smoke") {
   testonly = true
@@ -1489,6 +1502,7 @@ portable_cpp("sync_blob_store") {
   kind = "source_set"
   sources = [ "sync_blob_store.cc", "sync_blob_store.h" ]
   public_deps = [ ":sync_core", "//base" ]
+  deps = [ ":private_folder" ]
 }
 if (is_mac) {
   # The window a Hub Mac shows when a device of the account asks to join it.
@@ -1501,7 +1515,7 @@ if (is_mac) {
 source_set("sync_hub_service") {
   sources = [ "hub_move_policy.h", "sync_hub_keys.h", "sync_hub_service.cc", "sync_hub_service.h" ]
   public_deps = [ ":sync_bonjour", ":sync_core", ":sync_http_host", ":sync_network", "//base" ]
-  deps = [ ":sync_blob_store", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
+  deps = [ ":private_folder", ":sync_blob_store", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
   if (is_mac) {
     # (shown by phone_sync.cc, which is built with the browser view)
     public_deps += [ ":join_prompt" ]
@@ -1519,7 +1533,7 @@ if (is_mac) {
       "sync_replica_service.h",
     ]
     frameworks = [ "Foundation.framework" ]
-    public_deps = [ "//base", "//url" ]
+    public_deps = [ ":private_folder", "//base", "//url" ]  # public: desktop_sync_join.cc, built with the browser view, makes folders with it
     deps = [
       ":cloud_account_policy",
       ":sync_crypto",
@@ -1537,7 +1551,7 @@ if (is_mac) {
     sources = [ "hosted_move_policy.h", "hosted_move_worker.cc", "hosted_move_worker.h", "hub_move_policy.h", "sync_hub_keys.h" ]
     frameworks = [ "CoreFoundation.framework" ]
     public_deps = [ ":sync_hub_service", ":sync_replica_service", "//base", "//components/os_crypt/async/common" ]
-    deps = [ ":sync_blob_store", ":sync_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
+    deps = [ ":private_folder", ":sync_blob_store", ":sync_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
   }
   # What following a moved library asks of the sync core, which refuses by throwing (hosted_follow_core.h).
   portable_cpp("hosted_follow_core") {
@@ -1853,6 +1867,9 @@ group("sync_core_smokes") {
   }
   if (is_mac || is_win) {
     deps += [ ":sync_desktop_replica_smoke" ]  # the joining computer's replica and its transport, over loopback
+  }
+  if (is_win) {
+    deps += [ ":private_folder_smoke" ]
   }
   if (is_posix) {
     # These use POSIX sockets, fork and files directly, like the CMake build, which skips them on Windows.

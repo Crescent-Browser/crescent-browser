@@ -27,6 +27,7 @@
 #include "crescent/cloud_account_policy.h"
 #include "crescent/hosted_follow_policy.h"
 #include "crescent/keychain_retry.h"
+#include "crescent/private_folder.h"
 #include "crescent/replica_slots_prefs.h"
 #include "crescent/workspace_prefs.h"
 #include "build/build_config.h"
@@ -85,8 +86,7 @@ int64_t ReadCursor(const base::DictValue& status, const char* name) {
 }
 
 bool CreateRoleMarker(const base::FilePath& dir) {
-  if (!base::CreateDirectory(dir) ||
-      !base::SetPosixFilePermissions(dir, base::FILE_PERMISSION_USER_MASK)) {
+  if (!MakePrivateFolder(dir)) {
     return false;
   }
   const auto marker = dir.AppendASCII(kRoleMarker);
@@ -421,10 +421,10 @@ void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::
         // this Mac at its first join, so that joining again does not make them a second time (MacSync: first-join.json), and the old Profile links, so that they are made again by ID.
         const base::FilePath next = root.AppendASCII(next_folder);
         const base::FilePath marker = to.AppendASCII("first-join.json");
-        if (base::PathExists(marker) && base::CreateDirectory(next)) base::CopyFile(marker, next.AppendASCII("first-join.json"));
+        if (base::PathExists(marker) && MakePrivateFolder(next, /*mode_required=*/false)) base::CopyFile(marker, next.AppendASCII("first-join.json"));
         // The Profiles the person chose to keep on this Mac only (MacSync: kept-apart.json) stay kept apart: joining again does not ask about them a second time.
         const base::FilePath kept_apart = to.AppendASCII("kept-apart.json");
-        if (base::PathExists(kept_apart) && base::CreateDirectory(next)) base::CopyFile(kept_apart, next.AppendASCII("kept-apart.json"));
+        if (base::PathExists(kept_apart) && MakePrivateFolder(next, /*mode_required=*/false)) base::CopyFile(kept_apart, next.AppendASCII("kept-apart.json"));
         // The Profiles made for the Hub's library that were not linked yet (pending-links.json, the same two keys) are the same kind of pair, so they go too.
         base::ListValue pairs;
         if (const auto kept = base::JSONReader::ReadDict(relink_text, base::JSON_PARSE_RFC)) {
@@ -438,7 +438,7 @@ void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::
             }
           }
         }
-        if (!pairs.empty() && base::CreateDirectory(next)) {
+        if (!pairs.empty() && MakePrivateFolder(next, /*mode_required=*/false)) {
           const std::string text = base::WriteJson(base::DictValue().Set("links", std::move(pairs))).value_or(std::string());
           if (!text.empty()) base::ImportantFileWriter::WriteFileAtomically(next.AppendASCII(mac_sync::kRelinkFile), text, "CrescentRelinkProfiles");
         }
@@ -744,7 +744,7 @@ void DesktopSyncJoin::OnEncryptor(Request request,
               return Result{R"({"error":"RELATIONSHIP_MISMATCH"})", kNotReady};
           } else if (ExistsOrCannotRead(dir.AppendASCII(kDatabase)) ||
                      ExistsOrCannotRead(dir.AppendASCII(kRoleMarker)) ||
-                     !base::CreateDirectory(dir) ||
+                     !MakePrivateFolder(dir, /*mode_required=*/false) ||  // (CreateRoleMarker, below, insists)
                      !base::ImportantFileWriter::WriteFileAtomically(binding, relationship)) {
             return Result{R"({"error":"RELATIONSHIP_MISMATCH"})", kNotReady};
           }

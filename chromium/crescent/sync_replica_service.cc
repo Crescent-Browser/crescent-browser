@@ -28,6 +28,7 @@
 #include "base/time/time.h"
 #include "components/os_crypt/async/common/encryptor.h"
 #include "crescent/hub_move_policy.h"
+#include "crescent/private_folder.h"
 #include "crescent/sync_hub_keys.h"
 #include "crescent/sync_sealed_store.h"
 #include "crescent/sync_sqlite_store.h"
@@ -295,8 +296,7 @@ std::string SyncReplicaService::Open() {
   if (!encryptor_ || directory_.empty() || *cancelled_) return kNotReady;
   try {
     const base::FilePath database = directory_.AppendASCII("replica.sqlite");
-    if (!base::CreateDirectory(directory_) ||
-        !base::SetPosixFilePermissions(directory_, base::FILE_PERMISSION_USER_MASK)) {
+    if (!MakePrivateFolder(directory_)) {
       return kStoreUnavailable;
     }
     auto state = std::make_unique<State>();
@@ -563,7 +563,7 @@ std::string SyncReplicaService::StageHub(const base::FilePath& staged, const std
     if (!status || !status->is_int() || status->as_int() != 200 || !body || !body->is_object()) return R"({"ok":false,"error":"UNAVAILABLE"})";
     const sync::Json moves = sync::ParseJson(moves_json);
     if (!moves.is_array()) return R"({"ok":false,"error":"BAD_HUB_MOVE"})";
-    if (!base::CreateDirectory(staged) || !base::SetPosixFilePermissions(staged, base::FILE_PERMISSION_USER_MASK)) return kStoreUnavailable;
+    if (!MakePrivateFolder(staged)) return kStoreUnavailable;
     SyncSqliteStore device_file, hub_file;
     sync::providers::OpenSslCrypto crypto;
     if (!device_file.Open(staged.AppendASCII("device.sqlite")) || !hub_file.Open(staged.AppendASCII("hub.sqlite"))) return kStoreUnavailable;
@@ -703,7 +703,7 @@ std::string StageReplicaFromHub(const base::FilePath& hub_dir, const base::FileP
     if (!link_list.is_array()) return kInternal;
     for (const sync::Json& one : link_list.items()) links.emplace_back(Field(one, "local"), Field(one, "remote"));
     const sync::Json move = sync::ParseJson(move_json);
-    if (!base::CreateDirectory(client_dir) || !base::SetPosixFilePermissions(client_dir, base::FILE_PERMISSION_USER_MASK)) return kStoreUnavailable;
+    if (!MakePrivateFolder(client_dir)) return kStoreUnavailable;
     if (!replica_file.Open(client_dir.AppendASCII("replica.sqlite"))) return kStoreUnavailable;
     SyncSealedStore replica_sealed(replica_file.table(), crypto.table(), encryptor, ReplicaSealedSpaces());
     const sync::Json result = sync::DesktopReplica::StageFromHub(crypto.table(), device_sealed.table(), replica_sealed.table(), scalar, move, *route, links,

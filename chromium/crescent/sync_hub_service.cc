@@ -23,6 +23,7 @@
 #include "build/build_config.h"
 #include "components/os_crypt/async/common/encryptor.h"
 #include "crescent/hub_move_policy.h"
+#include "crescent/private_folder.h"
 #include "crescent/sync_blob_store.h"
 #include "crescent/sync_hub_keys.h"
 #include "crescent/sync_network.h"
@@ -214,13 +215,10 @@ bool SyncHubService::OpenVault(bool existing_only) {
   if (!existing_only) SetAsideHistoryOnlyHub(options_.directory);
   state_ = std::make_unique<State>();
 
-  if (!base::CreateDirectory(options_.directory)) {
+  if (!MakePrivateFolder(options_.directory, /*mode_required=*/false)) {
     Fail("STORE_UNAVAILABLE");
     return false;
   }
-#if BUILDFLAG(IS_POSIX)
-  base::SetPosixFilePermissions(options_.directory, base::FILE_PERMISSION_USER_MASK);
-#endif
   if (!state_->device_file.Open(options_.directory.AppendASCII("device.sqlite")) || !state_->hub_file.Open(options_.directory.AppendASCII("hub.sqlite"))) {
     Fail("STORE_UNAVAILABLE");
     return false;

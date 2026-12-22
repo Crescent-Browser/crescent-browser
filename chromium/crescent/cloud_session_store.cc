@@ -15,6 +15,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/private_folder.h"
 
 namespace crescent::cloud {
 namespace {
@@ -110,10 +111,7 @@ std::optional<StoredSession> OpenSession(const os_crypt_async::Encryptor& encryp
 
 bool WriteSessionFile(const base::FilePath& path, base::span<const uint8_t> sealed) {
   const base::FilePath dir = path.DirName();
-  if (!base::CreateDirectory(dir)) return false;
-#if BUILDFLAG(IS_POSIX)
-  base::SetPosixFilePermissions(dir, base::FILE_PERMISSION_USER_MASK);
-#endif
+  if (!MakePrivateFolder(dir, /*mode_required=*/false)) return false;
   const std::string_view data(reinterpret_cast<const char*>(sealed.data()), sealed.size());
   if (!base::ImportantFileWriter::WriteFileAtomically(path, data)) return false;
 #if BUILDFLAG(IS_POSIX)

@@ -1410,6 +1410,15 @@
     "privacy_defaults.h": {
       "provenance": "crescent"
     },
+    "private_folder.cc": {
+      "provenance": "crescent"
+    },
+    "private_folder.h": {
+      "provenance": "crescent"
+    },
+    "private_folder_smoke.cc": {
+      "provenance": "crescent"
+    },
     "profile_delete.h": {
       "provenance": "crescent"
     },

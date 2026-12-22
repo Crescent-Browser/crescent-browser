@@ -17,6 +17,7 @@
 #include "base/synchronization/waitable_event.h"
 #include "base/time/time.h"
 #include "crescent/hub_move_policy.h"
+#include "crescent/private_folder.h"
 #include "crescent/sync_blob_store.h"
 #include "crescent/sync_hub_keys.h"
 #include "crescent/sync_sealed_store.h"
@@ -65,10 +66,6 @@ sync::Json ObjectOf(const std::string& text) {
   return sync::Json::MakeObject();
 }
 
-bool MakeOwnerOnly(const base::FilePath& folder) {
-  return base::CreateDirectory(folder) && base::SetPosixFilePermissions(folder, base::FILE_PERMISSION_USER_MASK);
-}
-
 // The staged Hub folder, made from `from` (the Hub this computer was; left as it is) or empty when `from` is. The same one again when it was made the same way. The journal is
 // copied; the files, which nothing ever writes into, are shared with it (SyncBlobStore::LinkFiles), so that taking them up again needs no room on the disk.
 bool PrepareHomeFolder(const base::FilePath& folder, const base::FilePath& from) {
@@ -76,7 +73,7 @@ bool PrepareHomeFolder(const base::FilePath& folder, const base::FilePath& from)
   const std::string want = from.empty() ? "new" : "kept";
   std::string have;
   if (base::ReadFileToString(mark, &have) && have == want) return true;
-  if (!base::DeletePathRecursively(folder) || !MakeOwnerOnly(folder)) return false;
+  if (!base::DeletePathRecursively(folder) || !MakePrivateFolder(folder)) return false;
   const base::FilePath files = folder.AppendASCII(SyncBlobStore::kFolder);
   if (!from.empty()) {
     if (!base::CopyFile(from.AppendASCII(kHubFile), folder.AppendASCII(kHubFile))) return false;
@@ -84,7 +81,7 @@ bool PrepareHomeFolder(const base::FilePath& folder, const base::FilePath& from)
     if (base::PathExists(log) && !base::CopyFile(log, folder.AppendASCII(std::string(kHubFile) + "-wal"))) return false;
     if (!SyncBlobStore::LinkFiles(from.AppendASCII(SyncBlobStore::kFolder), files)) return false;
   }
-  return MakeOwnerOnly(files) && base::ImportantFileWriter::WriteFileAtomically(mark, want);
+  return MakePrivateFolder(files) && base::ImportantFileWriter::WriteFileAtomically(mark, want);
 }
 
 struct Waiter : base::RefCountedThreadSafe<Waiter> {
@@ -163,7 +160,7 @@ struct Worker::Impl : sync::HostingMoveHost {
     if (record) return true;
     const base::FilePath folder = config.user_data.AppendASCII(kRecordFolder);
     auto opened = std::make_unique<SyncSqliteStore>();
-    if (!MakeOwnerOnly(folder) || !opened->Open(folder.AppendASCII(kRecordFile))) return false;
+    if (!MakePrivateFolder(folder) || !opened->Open(folder.AppendASCII(kRecordFile))) return false;
     record = std::move(opened);
     return true;
   }
@@ -449,7 +446,7 @@ struct Worker::Impl : sync::HostingMoveHost {
     if (!hub || input->role_taken || !ReadLinks()) return nullptr;
     staging.reset();
     const base::FilePath folder = config.user_data.AppendASCII(hub_move::StagedClientFolder(move_id) + ".partial");
-    if (!base::DeletePathRecursively(folder) || !MakeOwnerOnly(folder)) return nullptr;
+    if (!base::DeletePathRecursively(folder) || !MakePrivateFolder(folder)) return nullptr;
     staging = OpenSealed(folder.AppendASCII("replica.sqlite"), ReplicaSealedSpaces(), input->encryptor);
     return staging ? staging->sealed->table() : nullptr;
   }
