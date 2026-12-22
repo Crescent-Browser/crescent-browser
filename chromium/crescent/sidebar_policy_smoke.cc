@@ -1085,6 +1085,49 @@ void SpacePictures() {
   facts = {};
   facts.target_fullscreen = true;
   CHECK(!crescent::ShouldAwaitFirstFrame(facts));
+  // The window state a switch carries. Without a maximized or minimized window it only copies the bounds.
+  crescent::WindowStateFacts state;
+  crescent::WindowStatePlan plan = crescent::PlanWindowState(state);
+  CHECK(plan.set_bounds && !plan.use_restored_bounds && !plan.changes_state());
+  state.target_minimized = true;
+  plan = crescent::PlanWindowState(state);
+  CHECK(plan.restore && plan.set_bounds && !plan.use_restored_bounds && !plan.maximize);
+  // A maximized source maximizes the target, from the source's restored place.
+  state = {};
+  state.source_maximized = true;
+  plan = crescent::PlanWindowState(state);
+  CHECK(!plan.restore && plan.set_bounds && plan.use_restored_bounds && plan.maximize);
+  state.target_maximized = true;  // Maximized elsewhere: restored, moved, maximized again.
+  plan = crescent::PlanWindowState(state);
+  CHECK(plan.restore && plan.set_bounds && plan.use_restored_bounds && plan.maximize);
+  state.same_place = true;  // Already right: left alone.
+  plan = crescent::PlanWindowState(state);
+  CHECK(!plan.set_bounds && !plan.changes_state());
+  state.target_minimized = true;  // Right place but minimized.
+  plan = crescent::PlanWindowState(state);
+  CHECK(plan.restore && plan.maximize);
+  // A restored (or snapped) source un-maximizes the target first.
+  state = {};
+  state.target_maximized = true;
+  plan = crescent::PlanWindowState(state);
+  CHECK(plan.restore && plan.set_bounds && !plan.use_restored_bounds && !plan.maximize);
+  // A minimized source's bounds are off the screen: its restored ones are copied, maximized or not.
+  state = {};
+  state.source_minimized = true;
+  plan = crescent::PlanWindowState(state);
+  CHECK(plan.set_bounds && plan.use_restored_bounds && !plan.changes_state());
+  state.source_maximized = true;
+  plan = crescent::PlanWindowState(state);
+  CHECK(plan.use_restored_bounds && plan.maximize);
+  // Maximizing happens on the screen the bounds are on.
+  const crescent::PictureRect screen{1920, 0, 1920, 1040};
+  CHECK((crescent::RectToMaximizeFrom({2000, 100, 800, 600}, screen) == crescent::PictureRect{2000, 100, 800, 600}));
+  CHECK((crescent::RectToMaximizeFrom({100, 100, 800, 600}, screen) == crescent::PictureRect{2480, 220, 800, 600}));
+  CHECK((crescent::RectToMaximizeFrom({0, 0, 3000, 2000}, screen) == crescent::PictureRect{1920, 0, 1920, 1040}));
+  // A hidden window's bounds are prepared only between windows that are not maximized.
+  CHECK(crescent::MayPrepareBounds(false, false));
+  CHECK(!crescent::MayPrepareBounds(true, false));
+  CHECK(!crescent::MayPrepareBounds(false, true));
   facts = {};
   facts.source_visible = false;
   CHECK(!crescent::ShouldAwaitFirstFrame(facts));

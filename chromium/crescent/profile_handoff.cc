@@ -97,8 +97,13 @@
 #include "ui/views/view_utils.h"
 #include <functional>
 #include "components/sessions/core/session_id.h"
+#if BUILDFLAG(IS_WIN)
+#include "ui/aura/window.h"
+#endif
 #include "ui/base/base_window.h"
 #include "ui/base/idle/idle.h"
+#include "ui/display/display.h"
+#include "ui/display/screen.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/events/event.h"
@@ -230,6 +235,74 @@ bool HoldsKey(BrowserWindowInterface* browser) {
     if (owned->IsActive()) return true;
   }
   return false;
+}
+
+PictureRect ToPictureRect(const gfx::Rect& rect) { return {rect.x(), rect.y(), rect.width(), rect.height()}; }
+gfx::Rect ToGfxRect(const PictureRect& rect) { return gfx::Rect(rect.x, rect.y, rect.width, rect.height); }
+
+// Windows keeps "maximized" as a state of the window, apart from its size; elsewhere the bounds say it all.
+bool IsMaximizedState(ui::BaseWindow* window) {
+#if BUILDFLAG(IS_WIN)
+  return window->IsMaximized();
+#else
+  return false;
+#endif
+}
+
+// Brings `browser` to the planned state and bounds (PlanWindowState).
+void ApplyWindowPlace(BrowserWindowInterface* browser, const WindowStatePlan& plan, const gfx::Rect& bounds) {
+  ui::BaseWindow* window = browser->GetWindow();
+  views::Widget* widget = nullptr;
+#if BUILDFLAG(IS_WIN)
+  if (plan.changes_state()) widget = WidgetOf(browser);  // Windows would animate the change.
+#endif
+  if (widget) widget->SetVisibilityChangedAnimationsEnabled(false);
+  if (plan.restore) {
+    if (window->IsMinimized()) window->Restore();
+    if (IsMaximizedState(window)) window->Restore();  // Un-minimizing may bring the maximized state back.
+  }
+  if (plan.set_bounds) window->SetBounds(bounds);
+  if (plan.maximize) window->Maximize();
+  if (widget) widget->SetVisibilityChangedAnimationsEnabled(true);
+}
+
+// What is left of giving `to` the place of `from` once `to` is shown. Only Windows leaves anything: a change of state is made on
+// a window that is shown (activating a hidden one leaves its page without the keyboard) but cloaked, so no other size is seen.
+struct PlaceTaken {
+  base::OnceClosure once_shown;
+  base::ScopedClosureRunner uncloak;
+};
+
+// Gives `to` the place of `from`: its bounds, and on Windows its maximized state.
+PlaceTaken TakeWindowPlace(BrowserWindowInterface* from, BrowserWindowInterface* to) {
+  ui::BaseWindow* source = from->GetWindow();
+  ui::BaseWindow* target = to->GetWindow();
+  WindowStateFacts facts;
+  facts.target_minimized = target->IsMinimized();
+#if BUILDFLAG(IS_WIN)
+  facts.source_minimized = source->IsMinimized();
+  facts.source_maximized = source->IsMaximized() || (facts.source_minimized && IsMinimizedFromMaximized(source->GetNativeWindow()));
+  facts.target_maximized = target->IsMaximized();
+  facts.same_place = target->GetRestoredBounds() == source->GetRestoredBounds() &&
+                     (facts.source_minimized || target->GetBounds() == source->GetBounds());
+#endif
+  const WindowStatePlan plan = PlanWindowState(facts);
+  gfx::Rect bounds = plan.use_restored_bounds ? source->GetRestoredBounds() : source->GetBounds();
+  if (plan.maximize && !facts.source_minimized) {
+    const gfx::Rect work_area = display::Screen::Get()->GetDisplayMatching(source->GetBounds()).work_area();
+    bounds = ToGfxRect(RectToMaximizeFrom(ToPictureRect(bounds), ToPictureRect(work_area)));
+  }
+  PlaceTaken taken;
+#if BUILDFLAG(IS_WIN)
+  if (plan.changes_state()) {
+    SetWindowCloaked(target->GetNativeWindow(), true);
+    taken.uncloak.ReplaceClosure(base::BindOnce(&SetWindowCloaked, base::Unretained(target->GetNativeWindow()), false));
+    taken.once_shown = base::BindOnce(&ApplyWindowPlace, base::Unretained(to), plan, bounds);
+    return taken;
+  }
+#endif
+  ApplyWindowPlace(to, plan, bounds);
+  return taken;
 }
 
 // The window a hand-off last put in front (it may be showing still, or its swap may be waiting on its first frame).
@@ -432,6 +505,7 @@ void FinishTakeOver(Window from, Selection select, Window target_weak) {
   bool wait = false;
   bool stack = false;
   bool activate = true;
+  PlaceTaken taken;
   if (cross) {
     ui::BaseWindow* source = from->GetWindow();
     WindowSwapFacts facts;
@@ -441,10 +515,7 @@ void FinishTakeOver(Window from, Selection select, Window target_weak) {
     facts.target_fullscreen = window->IsFullscreen();
     // The key window may be a dialog or bubble of the source: the source is not "active" then, yet the target must be.
     facts.source_active = CrescentIsActiveApp() && HoldsKey(from.get());
-    if (ShouldCopyBounds(facts)) {
-      if (window->IsMinimized()) window->Restore();
-      window->SetBounds(source->GetBounds());
-    }
+    if (ShouldCopyBounds(facts)) taken = TakeWindowPlace(from.get(), target);
     wait = ShouldAwaitFirstFrame(facts);
     stack = ShouldStackAboveSource(facts);
     activate = ShouldActivateTarget(facts);
@@ -456,11 +527,15 @@ void FinishTakeOver(Window from, Selection select, Window target_weak) {
   views::Widget* target_widget = source_widget ? WidgetOf(target) : nullptr;
   if (source_widget && target_widget) {
     ShowWithoutAnimation(target, /*activate=*/false);
+    if (taken.once_shown) std::move(taken.once_shown).Run();
     target_widget->StackAboveWidget(source_widget);
     TraceSwitch("stacked", select.trace.get());
+    taken.uncloak.RunAndReset();
     if (activate) window->Activate();
   } else {
     ShowWithoutAnimation(target);  // Also activates.
+    if (taken.once_shown) std::move(taken.once_shown).Run();
+    taken.uncloak.RunAndReset();
     activate = true;
   }
   TraceSwitch("shown", select.trace.get());
@@ -550,9 +625,6 @@ std::set<SwipeHandler*>& LiveSwipeHandlers() {
 // time a window arrives at a Space. False, to be asked again soon, while a swipe, a slide or a picture being taken is
 // using them.
 bool ReleaseSpacePictures();
-
-PictureRect ToPictureRect(const gfx::Rect& rect) { return {rect.x(), rect.y(), rect.width(), rect.height()}; }
-gfx::Rect ToGfxRect(const PictureRect& rect) { return gfx::Rect(rect.x, rect.y, rect.width, rect.height); }
 
 // Draws a neighbouring Space's picture; moved sideways by its layer.
 class SpacePictureView : public views::View {
@@ -1892,7 +1964,9 @@ void PrepareHiddenWindow(BrowserWindowInterface* hidden, BrowserWindowInterface*
   facts.source_fullscreen = source->IsFullscreen();
   facts.target_fullscreen = target->IsFullscreen();
   const base::TimeTicks start = base::TimeTicks::Now();
-  if (ShouldCopyBounds(facts) && target->GetBounds() != source->GetBounds()) target->SetBounds(source->GetBounds());
+  if (ShouldCopyBounds(facts) && MayPrepareBounds(IsMaximizedState(source), IsMaximizedState(target)) && target->GetBounds() != source->GetBounds()) {
+    target->SetBounds(source->GetBounds());
+  }
   const base::TimeTicks resized = base::TimeTicks::Now();
   widget->LayoutRootViewIfNecessary();
   LOG(INFO) << "CrescentSpaceSwitch prepared-layout resize=" << (resized - start).InMilliseconds()

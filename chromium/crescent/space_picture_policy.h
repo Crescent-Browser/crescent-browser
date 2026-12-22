@@ -134,6 +134,42 @@ inline bool ShouldAwaitFirstFrame(const WindowSwapFacts& facts) {
 inline bool ShouldCopyBounds(const WindowSwapFacts& facts) {
   return !facts.source_fullscreen && !facts.target_fullscreen;
 }
+// Windows keeps "maximized" as a state of a window, apart from its size, so a switch carries the state too. Elsewhere the two
+// maximized facts and `source_minimized` stay false, and only the bounds are copied.
+struct WindowStateFacts {
+  bool source_maximized = false;  // Maximized now, or minimized while maximized.
+  bool source_minimized = false;
+  bool target_maximized = false;
+  bool target_minimized = false;
+  bool same_place = false;  // The target already has the source's bounds and restored bounds.
+};
+struct WindowStatePlan {
+  bool restore = false;              // First: until the target is neither minimized nor maximized.
+  bool set_bounds = false;           // Then give it the source's bounds:
+  bool use_restored_bounds = false;  // the restored ones, where an un-maximize or un-minimize goes.
+  bool maximize = false;             // Then maximize it.
+  bool changes_state() const { return restore || maximize; }  // Done out of sight: no in-between size shows.
+};
+inline WindowStatePlan PlanWindowState(const WindowStateFacts& facts) {
+  WindowStatePlan plan;
+  if (facts.source_maximized && facts.target_maximized && !facts.target_minimized && facts.same_place) return plan;
+  plan.restore = facts.target_maximized || facts.target_minimized;
+  plan.set_bounds = true;
+  plan.use_restored_bounds = facts.source_maximized || facts.source_minimized;
+  plan.maximize = facts.source_maximized;
+  return plan;
+}
+// Windows maximizes a window on the screen its bounds are on. A restored place on another screen than the source is maximized on
+// is moved, at its size, to the middle of that one.
+inline PictureRect RectToMaximizeFrom(const PictureRect& restored, const PictureRect& work_area) {
+  const int x = restored.x + restored.width / 2, y = restored.y + restored.height / 2;
+  if (x >= work_area.x && x < work_area.right() && y >= work_area.y && y < work_area.bottom()) return restored;
+  const int width = std::min(restored.width, work_area.width), height = std::min(restored.height, work_area.height);
+  return {work_area.x + (work_area.width - width) / 2, work_area.y + (work_area.height - height) / 2, width, height};
+}
+// A hidden window is given the front one's bounds early only when neither is maximized: that would move a maximized window, or
+// make a maximized size the restored one.
+inline bool MayPrepareBounds(bool front_maximized, bool hidden_maximized) { return !front_maximized && !hidden_maximized; }
 // The target takes the source's place in the window stack (directly above it, so windows that were above the source stay
 // above), when both are ordinary windows on screen. A fullscreen window is on a Space of its own: that is not ours to order.
 inline bool ShouldStackAboveSource(const WindowSwapFacts& facts) {
