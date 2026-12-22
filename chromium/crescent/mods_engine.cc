@@ -10,6 +10,7 @@
 #include "base/check.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/i18n/time_formatting.h"
 #include "base/logging.h"
 #include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
@@ -19,6 +20,10 @@
 #include "components/prefs/pref_service.h"
 #include "components/prefs/scoped_user_pref_update.h"
 
+#include <native/core/config/mod_api_refusals.h>
+#include <native/core/config/mod_folder_read.h>
+#include <native/core/fs/fs.h>
+
 namespace crescent {
 
 namespace {
@@ -27,6 +32,7 @@ constexpr char kOnKey[] = "on";
 constexpr char kApprovedKey[] = "approved";
 constexpr char kGrantKey[] = "grant";
 constexpr char kChangedKey[] = "changed";
+constexpr char kAskedKey[] = "asked";  // what the approved content asked for (mods_page.h ModAskKeys)
 
 // Where Chromium lays out what the engine stages: <root>/<mod id>/<64 hex digits>.
 bool LooksLikeHash(const std::string& name) {
@@ -73,10 +79,10 @@ std::vector<raw_ptr<ModsEngine>>& LiveEngines() {
   return *engines;
 }
 
-// The mods whose approval is under way, by id (HoldOff).
-std::set<std::string>& HeldMods() {
-  static base::NoDestructor<std::set<std::string>> held;
-  return *held;
+// The mods that are held off because of an approval (HoldOff).
+config::ModHolds& Holds() {
+  static base::NoDestructor<config::ModHolds> holds;
+  return *holds;
 }
 
 }  // namespace
@@ -84,9 +90,8 @@ std::set<std::string>& HeldMods() {
 ModsEngine::ModsEngine(ModsEngineOptions options, PrefService* prefs, ModsHost* host, scoped_refptr<base::SequencedTaskRunner> blocking_runner)
     : options_(std::move(options)), prefs_(prefs), host_(host), runner_(std::move(blocking_runner)), canonical_root_(options_.staging_root) {
   LiveEngines().push_back(this);
-  // An approval of a mod is under way: this engine starts with the mod off, whatever its own record says.
-  const std::set<std::string> held = HeldMods();
-  for (const std::string& mod_id : held) TurnOff(mod_id, base::OnceClosure());
+  // An approval of a mod is under way or unsettled: this engine starts with the mod off, whatever its own record says.
+  for (const std::string& mod_id : Holds().All()) TurnOff(mod_id, base::OnceClosure());
 }
 
 ModsEngine::~ModsEngine() {
@@ -103,18 +108,87 @@ void ModsEngine::TurnOffInAllEngines(const std::string& mod_id) {
 
 // static
 void ModsEngine::HoldOff(const std::string& mod_id) {
-  HeldMods().insert(mod_id);
+  Holds().Approving(mod_id);
   TurnOffInAllEngines(mod_id);
 }
 
 // static
-void ModsEngine::ReleaseHold(const std::string& mod_id) {
-  HeldMods().erase(mod_id);
+void ModsEngine::ReleaseHold(const std::string& mod_id, bool record_left) {
+  Holds().Ended(mod_id, record_left);
+}
+
+// static
+void ModsEngine::SettleHolds(const std::vector<std::string>& stuck, bool whole) {
+  Holds().Recovered(stuck, whole);
+  for (const std::string& mod_id : stuck) TurnOffInAllEngines(mod_id);
 }
 
 // static
 bool ModsEngine::IsHeld(const std::string& mod_id) {
-  return HeldMods().contains(mod_id);
+  return Holds().Held(mod_id);
+}
+
+std::vector<std::string> ModsHost::StoredGrants(const std::string&) {
+  return {};
+}
+
+std::vector<std::string> ModsEngine::StoredGrantsOf(const std::string& mod_id) {
+  return host_->StoredGrants(config::ModExtensionId(mod_id));
+}
+
+// static
+ModsEngine* ModsEngine::ForProfile(const base::FilePath& profile_path) {
+  for (const raw_ptr<ModsEngine>& engine : LiveEngines()) {
+    if (engine->options_.regular_profile && engine->options_.profile_path == profile_path) return engine;
+  }
+  return nullptr;
+}
+
+std::vector<config::ModPageFacts> ModsEngine::PageFacts() const {
+  std::vector<config::ModPageFacts> all;
+  for (const ModStatus& status : Statuses()) {
+    config::ModPageFacts facts;
+    facts.id = status.id;
+    facts.name = status.name;
+    facts.version = status.version;
+    facts.kinds = status.kinds;
+    facts.state = status.state;
+    facts.status = status.status;
+    facts.reason = status.reason;
+    facts.hash = status.hash;
+    facts.on = status.on;
+    facts.held = IsHeld(status.id);
+    all.push_back(std::move(facts));
+  }
+  return all;
+}
+
+std::vector<config::ModStatusEntry> ModsEngine::StatusEntries(const std::string& profile, const config::ModRefusalLog* refusals) const {
+  std::vector<config::ModStatusEntry> all;
+  for (const ModStatus& status : Statuses()) {
+    config::ModStatusEntry entry;
+    entry.profile = profile;
+    entry.id = status.id;
+    entry.state = std::string(config::ModStateName(status.state));
+    entry.on = status.on;
+    entry.running = status.running;
+    if (!status.reason.empty()) entry.problems.push_back(status.reason);
+    if (status.state == config::ModState::kChanged) entry.problems.push_back(status.status);
+    if (refusals && !status.extension_id.empty()) {
+      for (const config::ModRefusalRecord& record : refusals->Recent(status.extension_id)) {
+        entry.refused.push_back({record.method, record.code, record.permission, base::TimeFormatAsIso8601(base::Time::FromMillisecondsSinceUnixEpoch(record.time_ms))});
+      }
+    }
+    all.push_back(std::move(entry));
+  }
+  return all;
+}
+
+base::CallbackListSubscription ModsEngine::AddChangedCallback(base::RepeatingClosure callback) { return listeners_.Add(std::move(callback)); }
+
+void ModsEngine::NotifyChanged() {
+  if (changed_) changed_.Run();
+  listeners_.Notify();
 }
 
 void ModsEngine::SetBeforeVerifyForTesting(base::RepeatingClosure callback) { before_verify_ = std::move(callback); }
@@ -178,6 +252,11 @@ std::optional<config::ModRecord> ModsEngine::RecordOf(const std::string& mod_id)
   if (const std::string* approved = entry->FindString(kApprovedKey)) record.approved = *approved;
   if (const std::string* grant = entry->FindString(kGrantKey)) record.grant = *grant;
   if (const std::string* changed = entry->FindString(kChangedKey)) record.changed = *changed;
+  if (const base::ListValue* asked = entry->FindList(kAskedKey)) {
+    for (const base::Value& key : *asked) {
+      if (key.is_string()) record.asked.push_back(key.GetString());
+    }
+  }
   return record;
 }
 
@@ -199,6 +278,11 @@ void ModsEngine::StoreRecord(const std::string& id, bool keep, const config::Mod
   entry.Set(kApprovedKey, record.approved);
   entry.Set(kGrantKey, record.grant);
   entry.Set(kChangedKey, record.changed);
+  if (!record.asked.empty()) {
+    base::ListValue asked;
+    for (const std::string& key : record.asked) asked.Append(key);
+    entry.Set(kAskedKey, std::move(asked));
+  }
   update->Set(id, std::move(entry));
 }
 
@@ -263,7 +347,7 @@ void ModsEngine::OnScanned(std::unique_ptr<ScanResult> result) {
   running_.clear();
   for (base::OnceClosure& callback : done) std::move(callback).Run();
   if (another) StartScan();
-  if (changed_) changed_.Run();
+  NotifyChanged();
 }
 
 // ---- Reading what was scanned ----
@@ -292,6 +376,7 @@ config::ModRead ModsEngine::ReadOf(const std::string& mod_id, const config::Scan
       read.permissions_hash = scanned->permissions_hash;
       read.staged_ok = !scanned->staged_path.empty();
       read.stage_error = scanned->stage_error;
+      read.asks = scanned->asks;
       break;
     case config::ScanKind::kInvalid:
       read.kind = config::ModReadKind::kInvalid;
@@ -513,7 +598,7 @@ void ModsEngine::DiscardAttempt(const std::string& id, const std::string& extens
 
 void ModsEngine::Finish() {
   Reconcile(/*may_sweep=*/!scanning_);
-  if (changed_) changed_.Run();
+  NotifyChanged();
 }
 
 void ModsEngine::OnPrepared(const std::string& id, const std::string& extension_id, uint64_t attempt_id, const std::string& problem) {
@@ -536,7 +621,7 @@ void ModsEngine::OnPrepared(const std::string& id, const std::string& extension_
       Rescan();
     }
     Reconcile(/*may_sweep=*/false);
-    if (changed_) changed_.Run();
+    NotifyChanged();
     return;
   }
   verify_failures_.erase(id);
@@ -550,7 +635,7 @@ void ModsEngine::OnPrepared(const std::string& id, const std::string& extension_
     failed_loads_[id] = attempt.folder;
     load_problems_[id] = "its copy is not where Crescent keeps its copies";
     Reconcile(/*may_sweep=*/false);
-    if (changed_) changed_.Run();
+    NotifyChanged();
     return;
   }
   if (attempt.enable_only) {
@@ -659,7 +744,7 @@ void ModsEngine::OnChecked(const std::string& id, const std::string& extension_i
       StoreRecord(id, true, off);
     }
     Reconcile(/*may_sweep=*/false);
-    if (changed_) changed_.Run();
+    NotifyChanged();
     Rescan();
     return;
   }
@@ -669,14 +754,14 @@ void ModsEngine::OnChecked(const std::string& id, const std::string& extension_i
 
 // ---- Turning on and off ----
 
-void ModsEngine::TurnOn(const std::string& mod_id, const std::string& shown_hash, TurnOnDone done) {
+void ModsEngine::TurnOn(const std::string& mod_id, const std::string& shown_hash, std::vector<std::string> shown_grants, TurnOnDone done) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   // The request is numbered: it is carried out after a scan that starts now, and anything asked of this mod after it is the latest word.
   const uint64_t revision = ++request_[mod_id];
-  RescanThen(base::BindOnce(&ModsEngine::FinishTurnOn, weak_factory_.GetWeakPtr(), mod_id, shown_hash, revision, std::move(done)));
+  RescanThen(base::BindOnce(&ModsEngine::FinishTurnOn, weak_factory_.GetWeakPtr(), mod_id, shown_hash, std::move(shown_grants), revision, std::move(done)));
 }
 
-void ModsEngine::FinishTurnOn(const std::string& mod_id, const std::string& shown_hash, uint64_t revision, TurnOnDone done) {
+void ModsEngine::FinishTurnOn(const std::string& mod_id, const std::string& shown_hash, const std::vector<std::string>& shown_grants, uint64_t revision, TurnOnDone done) {
   if (IsHeld(mod_id)) {
     std::move(done).Run(false, "A copy of this mod is being approved, so it cannot be turned on until that is done.");
     return;
@@ -705,6 +790,11 @@ void ModsEngine::FinishTurnOn(const std::string& mod_id, const std::string& show
     std::move(done).Run(false, "Another extension already has this mod's id, so it cannot be turned on.");
     return;
   }
+  // Chromium gives back what it has stored for the id. The person agreed to what was stored when the prompt was made, and to no more.
+  if (config::HoldsMoreThan(StoredGrantsOf(mod_id), shown_grants)) {
+    std::move(done).Run(false, "The browser has more stored as allowed for this mod than you were shown, so it was not turned on. Look at it again.");
+    return;
+  }
   StoreRecord(mod_id, true, decision.record);
   failed_loads_.erase(mod_id);
   verify_failures_.erase(mod_id);
@@ -713,7 +803,7 @@ void ModsEngine::FinishTurnOn(const std::string& mod_id, const std::string& show
   tampered_.erase(mod_id);
   Reconcile(/*may_sweep=*/false);
   std::move(done).Run(true, std::string());
-  if (changed_) changed_.Run();
+  NotifyChanged();
 }
 
 void ModsEngine::TurnOff(const std::string& mod_id, base::OnceClosure done) {
@@ -723,7 +813,7 @@ void ModsEngine::TurnOff(const std::string& mod_id, base::OnceClosure done) {
   if (before.has_value()) StoreRecord(mod_id, true, config::DecideTurnOff(&*before));
   if (have_scan_) Reconcile(/*may_sweep=*/false);
   if (done) std::move(done).Run();
-  if (changed_) changed_.Run();
+  NotifyChanged();
 }
 
 void ModsEngine::UnloadAll() {
@@ -763,7 +853,7 @@ void ModsEngine::OnExtensionEvent(config::OutsideEvent event, const std::string&
   if (decision.disable_again) DisableGuarded(extension_id);
   if (decision.record_off || decision.disable_again || event == config::OutsideEvent::kUninstalled) {
     if (have_scan_) Reconcile(/*may_sweep=*/false);
-    if (changed_) changed_.Run();
+    NotifyChanged();
   }
   if (decision.verify) VerifyApproved(mod_id);
 }
@@ -798,7 +888,7 @@ void ModsEngine::OnVerified(const std::string& mod_id, const std::string& approv
   tampered_[mod_id] = problem;
   DisableGuarded(config::ModExtensionId(mod_id));
   if (have_scan_) Reconcile(/*may_sweep=*/false);
-  if (changed_) changed_.Run();
+  NotifyChanged();
   Rescan();
 }
 
@@ -814,6 +904,62 @@ std::vector<ModStatus> ModsEngine::Statuses() const {
 const ModStatus* ModsEngine::StatusOf(const std::string& mod_id) const {
   const auto found = statuses_.find(mod_id);
   return found == statuses_.end() ? nullptr : &found->second;
+}
+
+ModFilesView::ModFilesView() = default;
+ModFilesView::ModFilesView(const ModFilesView&) = default;
+ModFilesView& ModFilesView::operator=(const ModFilesView&) = default;
+ModFilesView::~ModFilesView() = default;
+
+namespace {
+
+// mods/<mod_id> read whole, reached without a link below the config folder.
+std::optional<config::ModDiskRead> ReadOneMod(const base::FilePath& config_folder, const std::string& mod_id) {
+  if (!config::CheckCodeItemId(config::CodeKind::kMod, mod_id).empty()) return std::nullopt;
+  fs::OpenResult result = fs::OpenResult::kFailed;
+  int error = 0;
+  const fs::Folder root = fs::Folder::Open(config_folder.AsUTF8Unsafe(), &result, &error, /*follow_link=*/true);
+  if (!root.ok()) return std::nullopt;
+  const fs::Folder mods = root.OpenChild(config::kModsFolderName, &result, &error);
+  if (!mods.ok()) return std::nullopt;
+  return config::ReadModFromDisk(mods, mod_id, config_folder.Append(config::kModsFolderName).AsUTF8Unsafe());
+}
+
+}  // namespace
+
+config::ModTurnOnView ReadTurnOnView(const base::FilePath& config_folder, const std::string& mod_id, const std::optional<config::ModRecord>& record,
+                                     const std::vector<std::string>& stored) {
+  const std::optional<config::ModDiskRead> read = ReadOneMod(config_folder, mod_id);
+  if (!read || !read->not_read.empty() || !read->fs_problems.empty()) {
+    config::ModTurnOnView view;
+    view.error = "This mod's folder could not be read.";
+    return view;
+  }
+  return config::BuildTurnOnView(read->reading, record ? &*record : nullptr, stored);
+}
+
+ModFilesView ReadModFiles(const base::FilePath& config_folder, const std::string& mod_id) {
+  ModFilesView view;
+  const std::optional<config::ModDiskRead> read = ReadOneMod(config_folder, mod_id);
+  if (!read || !read->Ok() || !read->reading.item || !read->reading.manifest) {
+    view.error = "The files can be shown only for a mod that can be loaded. Use Open folder.";
+    return view;
+  }
+  std::vector<config::ApprovalFileBytes> bytes;
+  for (const config::CodeFileInput& input : read->files.files) {
+    if (input.bytes) bytes.push_back({input.path, std::string(*input.bytes)});
+  }
+  std::sort(bytes.begin(), bytes.end(), [](const config::ApprovalFileBytes& a, const config::ApprovalFileBytes& b) { return a.path < b.path; });
+  config::ApprovalInput input;
+  input.next = &*read->reading.item;
+  input.next_files = &bytes;
+  input.name = read->reading.manifest->name;
+  config::ApprovalView built = config::BuildApprovalView(input);
+  view.ok = true;
+  view.name = built.name;
+  view.files = std::move(built.files);
+  view.files_not_shown = built.files_not_shown;
+  return view;
 }
 
 }  // namespace crescent

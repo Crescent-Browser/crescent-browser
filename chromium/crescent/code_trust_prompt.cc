@@ -7,7 +7,9 @@
 #include <utility>
 #include <vector>
 
+#include "base/callback_list.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/ref_counted.h"
 #include "base/no_destructor.h"
@@ -24,6 +26,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/common/chrome_paths.h"
 #include "components/constrained_window/constrained_window_views.h"
@@ -228,9 +231,44 @@ std::string AskLine(const config::CodeAsk& ask) {
 
 }  // namespace
 
+struct PromptLine {
+  std::string text;
+  bool fixed = false;  // a file's text
+};
+
+// What one window shows: the lines of the scrolling list, what stays under it, and the button that needs a person (none: only the one that closes).
+struct PromptContent {
+  PromptContent();
+  PromptContent(const PromptContent&);
+  PromptContent& operator=(const PromptContent&);
+  ~PromptContent();
+  void Add(std::string text, bool fixed = false) { lines.push_back({std::move(text), fixed}); }
+  void AddFiles(const std::vector<config::ApprovalFileText>& files, size_t not_shown, const char* cut) {
+    for (const config::ApprovalFileText& file : files) {
+      Add(file.path + " - " + file.summary);
+      if (!file.text.empty()) Add(file.text, /*fixed=*/true);
+      if (file.cut) Add(cut);
+    }
+    if (not_shown > 0) Add("And " + std::to_string(not_shown) + " more files that are not shown here.");
+  }
+  std::u16string title;
+  std::vector<PromptLine> lines;
+  std::string after;
+  std::string blocked;  // not empty: the button never works, and this says why
+  bool must_read_to_end = false;
+  bool can_read_to_end = true;
+  std::u16string button;
+  std::u16string close = u"Not now";
+};
+PromptContent::PromptContent() = default;
+PromptContent::PromptContent(const PromptContent&) = default;
+PromptContent& PromptContent::operator=(const PromptContent&) = default;
+PromptContent::~PromptContent() = default;
+
 class CodeTrustPromptView : public views::View, public views::WidgetObserver {
  public:
-  CodeTrustPromptView(const CodeDescription& description, CodeTrustPrompt::Approved approved, CodeTrustPrompt::Declined declined);
+  // Exactly one of `approved` (code from elsewhere: the press makes the ApprovalClick) and `confirmed` (a mod's turn-on) is set, or neither, with no button.
+  CodeTrustPromptView(const PromptContent& content, CodeTrustPrompt::Approved approved, base::OnceClosure confirmed, CodeTrustPrompt::Declined declined);
   CodeTrustPromptView(const CodeTrustPromptView&) = delete;
   CodeTrustPromptView& operator=(const CodeTrustPromptView&) = delete;
   ~CodeTrustPromptView() override;
@@ -260,6 +298,7 @@ class CodeTrustPromptView : public views::View, public views::WidgetObserver {
   bool blocked_;  // a file of code cannot be shown in full, or a piece of text could be cut by the label: Approve never works
   const gfx::FontList mono_font_;
   CodeTrustPrompt::Approved approved_;
+  base::OnceClosure confirmed_;
   CodeTrustPrompt::Declined declined_;
   raw_ptr<views::ScrollView> scroll_ = nullptr;
   raw_ptr<views::View> list_ = nullptr;
@@ -272,14 +311,14 @@ class CodeTrustPromptView : public views::View, public views::WidgetObserver {
   base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{this};
 };
 
-CodeTrustPromptView::CodeTrustPromptView(const CodeDescription& description, CodeTrustPrompt::Approved approved, CodeTrustPrompt::Declined declined)
-    : must_read_to_end_(description.view.must_read_to_end),
-      can_read_to_end_(description.view.can_read_to_end),
-      blocked_(!description.view.blocked.empty()),
+CodeTrustPromptView::CodeTrustPromptView(const PromptContent& content, CodeTrustPrompt::Approved approved, base::OnceClosure confirmed, CodeTrustPrompt::Declined declined)
+    : must_read_to_end_(content.must_read_to_end),
+      can_read_to_end_(content.can_read_to_end),
+      blocked_(!content.blocked.empty()),
       mono_font_(std::vector<std::string>{"Menlo", "Consolas", "DejaVu Sans Mono", "Courier New"}, gfx::Font::NORMAL, 12, gfx::Font::Weight::NORMAL),
       approved_(std::move(approved)),
+      confirmed_(std::move(confirmed)),
       declined_(std::move(declined)) {
-  const config::ApprovalView& view = description.view;
   const int inner = kPromptWidth - 2 * kPromptInset;
   auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::TLBR(4, kPromptInset, 16, kPromptInset), 8));
   layout->set_minimum_cross_axis_size(kPromptWidth);
@@ -293,43 +332,27 @@ CodeTrustPromptView::CodeTrustPromptView(const CodeDescription& description, Cod
   list_layout->set_minimum_cross_axis_size(inner - 12);
   const int width = inner - 12;
   bool clipped = false;
-  AddLine(list.get(), view.kind_line, width, nullptr, &clipped);
-  if (!view.runs_inside.empty()) AddLine(list.get(), view.runs_inside, width, nullptr, &clipped);
-  AddLine(list.get(), view.from_line, width, nullptr, &clipped);
-  AddLine(list.get(), view.signature_line, width, nullptr, &clipped);
-  AddLine(list.get(), view.version_line, width, nullptr, &clipped);
-  if (!view.replaces_line.empty()) AddLine(list.get(), view.replaces_line, width, nullptr, &clipped);
-  if (!view.prompt.asks.empty()) {
-    AddLine(list.get(), "It asks for:", width, nullptr, &clipped);
-    for (const config::CodeAsk& ask : view.prompt.asks) AddLine(list.get(), "  " + AskLine(ask), width, nullptr, &clipped);
-  } else {
-    AddLine(list.get(), "It asks for nothing beyond running.", width, nullptr, &clipped);
-  }
-  for (const config::CodeAsk& ask : view.prompt.no_longer) AddLine(list.get(), "No longer asks for: " + (ask.text.empty() ? ask.name : ask.text), width, nullptr, &clipped);
-  for (const std::string& change : view.prompt.match_changes) AddLine(list.get(), change, width, nullptr, &clipped);
-  for (const config::ApprovalFileText& file : view.files) {
-    AddLine(list.get(), file.path + " - " + file.summary, width, nullptr, &clipped);
-    if (!file.text.empty()) AddLine(list.get(), file.text, width, &mono_font_, &clipped);
-    if (file.cut) AddLine(list.get(), "(The rest of this file is not shown, so this cannot be approved here.)", width, nullptr, &clipped);
-  }
-  if (view.files_not_shown > 0) AddLine(list.get(), "And " + std::to_string(view.files_not_shown) + " more files that are not shown here.", width, nullptr, &clipped);
+  for (const PromptLine& line : content.lines) AddLine(list.get(), line.text, width, line.fixed ? &mono_font_ : nullptr, &clipped);
   list_ = scroll_->SetContents(std::move(list));
   if (clipped) blocked_ = true;
 
-  AddLine(this, view.after_line, inner);
-  if (blocked_) {
-    AddLine(this, view.blocked.empty() ? std::string("Some of this text could not be shown whole, so it cannot be approved here.") : view.blocked, inner);
-  } else if (must_read_to_end_) {
+  if (!content.after.empty()) AddLine(this, content.after, inner);
+  if (!content.button.empty() && blocked_) {
+    AddLine(this, content.blocked.empty() ? std::string("Some of this text could not be shown whole, so it cannot be approved here.") : content.blocked, inner);
+  } else if (!content.button.empty() && must_read_to_end_) {
     AddLine(this, can_read_to_end_ ? "Scroll to the end of the code to approve it." : "This is too long to be read here, so it cannot be approved.", inner);
   }
 
   auto* row = AddChildView(std::make_unique<views::View>());
   auto* row_layout = row->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets::TLBR(8, 0, 0, 0), 8));
   row_layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kEnd);
-  approve_ = row->AddChildView(std::make_unique<ApproveButton>(base::BindRepeating(&CodeTrustPromptView::PressApprove, base::Unretained(this)), u"Approve"));
-  auto* not_now = row->AddChildView(std::make_unique<views::MdTextButton>(base::BindRepeating(&CodeTrustPromptView::PressNotNow, base::Unretained(this)), u"Not now"));
+  if (!content.button.empty()) {
+    approve_ = row->AddChildView(std::make_unique<ApproveButton>(base::BindRepeating(&CodeTrustPromptView::PressApprove, base::Unretained(this)), content.button));
+  }
+  auto* not_now = row->AddChildView(std::make_unique<views::MdTextButton>(base::BindRepeating(&CodeTrustPromptView::PressNotNow, base::Unretained(this)), content.close));
   not_now->SetStyle(ui::ButtonStyle::kProminent);  // the default
   not_now_ = not_now;
+  if (!approve_) return;
   approve_->SetAllowed(base::BindRepeating(&CodeTrustPromptView::StartsNow, base::Unretained(this)));
   approve_->SetEnabled(!must_read_to_end_ && !blocked_);
   if (must_read_to_end_ && can_read_to_end_ && !blocked_) {
@@ -400,7 +423,7 @@ void CodeTrustPromptView::PressApprove(const ui::Event& event) {
   // The press has to be a person's: a pointer or a touch, or Space, that began as a real event on this button. What a program can ask of any control (the accessibility
   // default action) never gets here, and what is not input at all is not a press.
   if (!approve_->TakeRealInput(event)) return;
-  if (blocked_ || !approve_->GetEnabled() || !approved_) return;
+  if (blocked_ || !approve_->GetEnabled() || (!approved_ && !confirmed_)) return;
   if (!guard_.TakesInput(control::PromptChoice::kOnce, (event.time_stamp() - base::TimeTicks()).InMilliseconds()) ||
       protector_.IsPossiblyUnintendedInteraction(event, /*allow_key_events=*/false)) {
     return;
@@ -408,28 +431,37 @@ void CodeTrustPromptView::PressApprove(const ui::Event& event) {
   // The text must have been seen to its end when the press happens, whatever the button's state says.
   if (must_read_to_end_ && !seen_end_ && !ReadToEnd()) return;
   CodeTrustPrompt::Approved approved = std::move(approved_);
+  base::OnceClosure confirmed = std::move(confirmed_);
   declined_.Reset();
   GetWidget()->Close();
-  std::move(approved).Run(ApprovalClick());
+  if (approved) {
+    std::move(approved).Run(ApprovalClick());
+  } else {
+    std::move(confirmed).Run();
+  }
 }
 
 void CodeTrustPromptView::PressNotNow(const ui::Event&) {
   CodeTrustPrompt::Declined declined = std::move(declined_);
   approved_.Reset();
+  confirmed_.Reset();
   GetWidget()->Close();
   if (declined) std::move(declined).Run();
 }
 
-// static
-void CodeTrustPrompt::Show(BrowserWindowInterface* window, const CodeDescription& description, Approved approved, Declined declined) {
+namespace {
+
+void ShowPromptDialog(BrowserWindowInterface* window, const PromptContent& content, CodeTrustPrompt::Approved approved, base::OnceClosure confirmed,
+                      CodeTrustPrompt::Declined declined) {
   auto dialog = std::make_unique<views::DialogDelegate>();
-  dialog->SetTitle(base::UTF8ToUTF16(description.view.title));
+  dialog->SetTitle(content.title);
   dialog->SetModalType(ui::mojom::ModalType::kWindow);
   dialog->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
   // Nothing in the dialog is its default button, so Return presses only what has the keyboard, and never Approve.
   dialog->SetDefaultButton(static_cast<int>(ui::mojom::DialogButton::kNone));
   dialog->SetShowCloseButton(false);
-  CodeTrustPromptView* view = dialog->SetContentsView(std::make_unique<CodeTrustPromptView>(description, std::move(approved), std::move(declined)));
+  CodeTrustPromptView* view =
+      dialog->SetContentsView(std::make_unique<CodeTrustPromptView>(content, std::move(approved), std::move(confirmed), std::move(declined)));
   dialog->SetInitiallyFocusedView(view->not_now());
   // The owner deletes itself when the widget is destroyed (see DialogOwner).
   DialogOwner* owner = new DialogOwner(std::move(dialog));
@@ -440,17 +472,46 @@ void CodeTrustPrompt::Show(BrowserWindowInterface* window, const CodeDescription
   view->Look();
 }
 
+// What the approval window says of one version from elsewhere.
+PromptContent ContentOf(const CodeDescription& description) {
+  const config::ApprovalView& view = description.view;
+  PromptContent content;
+  content.title = base::UTF8ToUTF16(view.title);
+  content.button = u"Approve";
+  content.after = view.after_line;
+  content.blocked = view.blocked;
+  content.must_read_to_end = view.must_read_to_end;
+  content.can_read_to_end = view.can_read_to_end;
+  content.Add(view.kind_line);
+  if (!view.runs_inside.empty()) content.Add(view.runs_inside);
+  content.Add(view.from_line);
+  content.Add(view.signature_line);
+  content.Add(view.version_line);
+  if (!view.replaces_line.empty()) content.Add(view.replaces_line);
+  if (!view.prompt.asks.empty()) {
+    content.Add("It asks for:");
+    for (const config::CodeAsk& ask : view.prompt.asks) content.Add("  " + AskLine(ask));
+  } else {
+    content.Add("It asks for nothing beyond running.");
+  }
+  for (const config::CodeAsk& ask : view.prompt.no_longer) content.Add("No longer asks for: " + (ask.text.empty() ? ask.name : ask.text));
+  for (const std::string& change : view.prompt.match_changes) content.Add(change);
+  content.AddFiles(view.files, view.files_not_shown, "(The rest of this file is not shown, so this cannot be approved here.)");
+  return content;
+}
+
+}  // namespace
+
+// static
+void CodeTrustPrompt::Show(BrowserWindowInterface* window, const CodeDescription& description, Approved approved, Declined declined) {
+  ShowPromptDialog(window, ContentOf(description), std::move(approved), base::OnceClosure(), std::move(declined));
+}
+
 // ---- The glue ----
 
 namespace {
 
 bool g_review_open = false;
-
-// The mods whose approval could not be settled, kept off (ModsEngine::HoldOff) until a listing finds them settled. UI thread.
-std::set<std::string>& StuckMods() {
-  static base::NoDestructor<std::set<std::string>> stuck;
-  return *stuck;
-}
 
 base::FilePath UserDataFolder() {
   base::FilePath path;
@@ -510,10 +571,46 @@ std::string OutcomeText(const config::ApprovalOutcome& outcome, const std::strin
   return text;
 }
 
-// On the UI thread, when the approval ended in any way: the hold on a mod ends, and the person is told.
-void OnApproved(base::OnceCallback<void(std::string)> finished, std::string title, config::CodeKind kind, std::string id, config::ApprovalOutcome outcome) {
-  if (kind == config::CodeKind::kMod) ModsEngine::ReleaseHold(id);
-  FinishReview(std::move(finished), OutcomeText(outcome, title, kind == config::CodeKind::kMod));
+// Who is told that what waits may be another list now (AddQuarantineChangedCallback). UI thread.
+base::RepeatingClosureList& QuarantineListeners() {
+  static base::NoDestructor<base::RepeatingClosureList> listeners;
+  return *listeners;
+}
+
+// Reads one waiting version and shows it; `note` is why it is shown once more, or empty. The caller holds the one review.
+void StartReview(base::WeakPtr<BrowserWindowInterface> window, config::CodeKind kind, std::string id, std::string hash, base::RepeatingCallback<bool()> still_wanted,
+                 std::string note, base::OnceCallback<void(std::string)> finished);
+
+// What the person was asked about when they pressed Approve.
+struct Asked {
+  Asked();
+  Asked(const Asked&);
+  Asked& operator=(const Asked&);
+  ~Asked();
+  base::WeakPtr<BrowserWindowInterface> window;
+  base::RepeatingCallback<bool()> still_wanted;
+  config::CodeKind kind = config::CodeKind::kMod;
+  std::string id;
+  std::string hash;
+  config::CodeOrigin origin;
+  std::string title;
+};
+Asked::Asked() = default;
+Asked::Asked(const Asked&) = default;
+Asked& Asked::operator=(const Asked&) = default;
+Asked::~Asked() = default;
+
+// On the UI thread, when the approval ended in any way: the hold of the approval ends (the one of a record that is left does not), and the person is told. A version that now says
+// another origin than the one shown is shown again.
+void OnApproved(Asked asked, base::OnceCallback<void(std::string)> finished, config::ApprovalOutcome outcome) {
+  const bool is_mod = asked.kind == config::CodeKind::kMod;
+  if (is_mod) ModsEngine::ReleaseHold(asked.id, outcome.record_left);
+  QuarantineListeners().Notify();
+  if (outcome.origin_changed && asked.window && asked.still_wanted.Run()) {
+    StartReview(std::move(asked.window), asked.kind, std::move(asked.id), std::move(asked.hash), std::move(asked.still_wanted), outcome.error, std::move(finished));
+    return;
+  }
+  FinishReview(std::move(finished), OutcomeText(outcome, asked.title, is_mod));
 }
 
 // On the file sequence: settles an approval left over for this item, installs, records.
@@ -523,33 +620,48 @@ void FinishNow(Folders folders, scoped_refptr<os_crypt_async::Encryptor> encrypt
 }
 
 // On the read sequence: the click is a person's, the version is read from quarantine and built again (the hash); then the install goes to the file sequence.
-void PrepareNow(Folders folders, scoped_refptr<os_crypt_async::Encryptor> encryptor, config::CodeKind kind, std::string id, std::string hash, ApprovalClick click,
-                base::OnceCallback<void(config::ApprovalOutcome)> done) {
+// `files` was taken on the UI thread: the config service, which has it, may be gone by the time this runs.
+void PrepareNow(scoped_refptr<base::SequencedTaskRunner> files, Folders folders, scoped_refptr<os_crypt_async::Encryptor> encryptor, config::CodeKind kind, std::string id,
+                std::string hash, config::CodeOrigin origin, ApprovalClick click, base::OnceCallback<void(config::ApprovalOutcome)> done) {
   CodeTrust trust(folders.data, folders.config, encryptor);
-  PreparedApproval prepared = trust.Prepare(std::move(click), kind, id, hash);
-  const scoped_refptr<base::SequencedTaskRunner> runner = FileRunner();
-  if (!runner) {
+  PreparedApproval prepared = trust.Prepare(std::move(click), kind, id, hash, origin);
+  auto answer = base::SplitOnceCallback(std::move(done));
+  if (!files->PostTask(FROM_HERE, base::BindOnce(&FinishNow, std::move(folders), std::move(encryptor), std::move(prepared), std::move(answer.first)))) {
     config::ApprovalOutcome closing;
     closing.error = "The browser is closing.";
-    std::move(done).Run(closing);
-    return;
+    closing.record_left = true;  // nothing looked, so nothing says there is none
+    std::move(answer.second).Run(closing);
   }
-  runner->PostTask(FROM_HERE, base::BindOnce(&FinishNow, std::move(folders), std::move(encryptor), std::move(prepared), std::move(done)));
 }
 
 using FinishedHolder = base::RefCountedData<base::OnceCallback<void(std::string)>>;
 
-void StartApproval(scoped_refptr<FinishedHolder> shared, scoped_refptr<os_crypt_async::Encryptor> encryptor, Folders folders, config::CodeKind kind, std::string id, std::string hash,
-                   std::string title, ApprovalClick click) {
+void StartApproval(scoped_refptr<FinishedHolder> shared, scoped_refptr<os_crypt_async::Encryptor> encryptor, Folders folders, Asked asked, ApprovalClick click) {
+  const scoped_refptr<base::SequencedTaskRunner> files = FileRunner();
+  if (!files) {
+    FinishReview(std::move(shared->data), "Nothing was changed. The browser is closing.");
+    return;
+  }
+  const config::CodeKind kind = asked.kind;
+  std::string id = asked.id;
+  std::string hash = asked.hash;
+  config::CodeOrigin origin = asked.origin;
   // A mod that is on in a Profile (an identical copy, say) is a new decision: it is turned off in every Profile, and kept off while this is under way, before anything is
   // published. When the approval does not go through, it stays off.
   if (kind == config::CodeKind::kMod) ModsEngine::HoldOff(id);
-  auto reply = base::BindPostTaskToCurrentDefault(base::BindOnce(&OnApproved, std::move(shared->data), title, kind, id));
-  ReadRunner()->PostTask(FROM_HERE, base::BindOnce(&PrepareNow, std::move(folders), std::move(encryptor), kind, std::move(id), std::move(hash), std::move(click), std::move(reply)));
+  auto reply = base::BindPostTaskToCurrentDefault(base::BindOnce(&OnApproved, std::move(asked), std::move(shared->data)));
+  ReadRunner()->PostTask(FROM_HERE, base::BindOnce(&PrepareNow, files, std::move(folders), std::move(encryptor), kind, std::move(id), std::move(hash), std::move(origin), std::move(click),
+                                                   std::move(reply)));
+}
+
+// The engine of the window's Profile; null for a Private or Guest window.
+ModsEngine* EngineOf(BrowserWindowInterface* window) {
+  Profile* const profile = window->GetProfile();
+  return profile->IsRegularProfile() ? ModsEngine::ForProfile(profile->GetPath()) : nullptr;
 }
 
 void OnDescribed(base::WeakPtr<BrowserWindowInterface> window, base::RepeatingCallback<bool()> still_wanted, scoped_refptr<os_crypt_async::Encryptor> encryptor, Folders folders,
-                 base::OnceCallback<void(std::string)> finished, CodeDescription description) {
+                 std::string note, base::OnceCallback<void(std::string)> finished, CodeDescription description) {
   if (!window || !still_wanted.Run()) {
     // Whoever asked has gone: nothing is shown.
     FinishReview(std::move(finished), "Nothing was changed.");
@@ -559,19 +671,35 @@ void OnDescribed(base::WeakPtr<BrowserWindowInterface> window, base::RepeatingCa
     FinishReview(std::move(finished), "Nothing was changed. " + description.error);
     return;
   }
-  const config::CodeKind kind = description.kind;
-  const std::string id = description.id;
-  const std::string hash = description.hash;
-  const std::string title = description.view.title;
+  Asked asked;
+  asked.window = window;
+  asked.still_wanted = still_wanted;
+  asked.kind = description.kind;
+  asked.id = description.id;
+  asked.hash = description.hash;
+  asked.origin = description.origin;
+  asked.title = description.view.title;
+  const config::CodeKind kind = asked.kind;
+  const std::string id = asked.id;
+  if (!note.empty()) description.view.replaces_line = note + (description.view.replaces_line.empty() ? "" : " ") + description.view.replaces_line;
+  // A mod of this id that is on in this Profile is replaced by what is approved here, and the person is told before they press.
+  if (kind == config::CodeKind::kMod) {
+    const ModsEngine* const engine = EngineOf(window.get());
+    const ModStatus* const status = engine ? engine->StatusOf(id) : nullptr;
+    if (status && status->on) {
+      description.view.replaces_line += std::string(description.view.replaces_line.empty() ? "" : " ") +
+                                        "A mod with this id is on in this Profile. This replaces it, it is turned off, and when you turn it on again it has that mod's stored data.";
+    }
+  }
   // Both answers share `finished`: the one that runs takes it.
   auto shared = base::MakeRefCounted<FinishedHolder>(std::move(finished));
-  auto approved = base::BindOnce(&StartApproval, shared, std::move(encryptor), std::move(folders), kind, id, hash, title);
+  auto approved = base::BindOnce(&StartApproval, shared, std::move(encryptor), std::move(folders), std::move(asked));
   auto declined = base::BindOnce([](scoped_refptr<FinishedHolder> shared) { FinishReview(std::move(shared->data), "Nothing was changed."); }, shared);
   CodeTrustPrompt::Show(window.get(), description, std::move(approved), std::move(declined));
 }
 
 void OnEncryptorForReview(base::WeakPtr<BrowserWindowInterface> window, base::RepeatingCallback<bool()> still_wanted, config::CodeKind kind, std::string id, std::string hash,
-                          base::OnceCallback<void(std::string)> finished, scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+                          std::string note, base::OnceCallback<void(std::string)> finished, scoped_refptr<os_crypt_async::Encryptor> encryptor) {
   const Folders folders = FoldersNow();
   if (!window || !still_wanted.Run()) {
     FinishReview(std::move(finished), "Nothing was changed.");
@@ -587,18 +715,20 @@ void OnEncryptorForReview(base::WeakPtr<BrowserWindowInterface> window, base::Re
         return trust.Describe(kind, id, hash);
       },
       folders, encryptor, kind, std::move(id), std::move(hash));
-  base::OnceCallback<void(CodeDescription)> reply = base::BindOnce(&OnDescribed, window, std::move(still_wanted), encryptor, folders, std::move(finished));
+  base::OnceCallback<void(CodeDescription)> reply = base::BindOnce(&OnDescribed, window, std::move(still_wanted), encryptor, folders, std::move(note), std::move(finished));
   ReadRunner()->PostTaskAndReplyWithResult(FROM_HERE, std::move(describe), std::move(reply));
+}
+
+void StartReview(base::WeakPtr<BrowserWindowInterface> window, config::CodeKind kind, std::string id, std::string hash, base::RepeatingCallback<bool()> still_wanted,
+                 std::string note, base::OnceCallback<void(std::string)> finished) {
+  // A person is waiting: the Keychain may be asked again.
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), keychain_retry::Ask::kAgain,
+                               base::BindOnce(&OnEncryptorForReview, std::move(window), std::move(still_wanted), kind, std::move(id), std::move(hash), std::move(note), std::move(finished)));
 }
 
 // What a listing found: the approvals a crash cut short were settled (file sequence); what could not be settled is said, and a mod in that state stays off.
 void OnRecovered(base::OnceCallback<void(config::WaitingVersions)> done, Folders folders, scoped_refptr<os_crypt_async::Encryptor> encryptor, CodeRecovery recovery) {
-  std::set<std::string> now(recovery.stuck_mods.begin(), recovery.stuck_mods.end());
-  for (const std::string& id : now) ModsEngine::HoldOff(id);
-  for (const std::string& id : StuckMods()) {
-    if (!now.contains(id)) ModsEngine::ReleaseHold(id);
-  }
-  StuckMods() = now;
+  ModsEngine::SettleHolds(recovery.stuck_mods, recovery.whole);
   const std::string problem = recovery.problems.empty() ? std::string() : recovery.problems.front();
   ReadRunner()->PostTaskAndReplyWithResult(
       FROM_HERE,
@@ -617,6 +747,10 @@ void OnRecovered(base::OnceCallback<void(config::WaitingVersions)> done, Folders
 }
 
 }  // namespace
+
+base::CallbackListSubscription AddQuarantineChangedCallback(base::RepeatingClosure callback) {
+  return QuarantineListeners().Add(std::move(callback));
+}
 
 void ListCodeFromElsewhere(base::OnceCallback<void(config::WaitingVersions)> done) {
   keychain_retry::GetEncryptor(
@@ -653,9 +787,142 @@ void ReviewCodeFromElsewhere(BrowserWindowInterface* window, config::CodeKind ki
     return;
   }
   g_review_open = true;
-  // A person is waiting: the Keychain may be asked again.
-  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), keychain_retry::Ask::kAgain,
-                               base::BindOnce(&OnEncryptorForReview, window->GetWeakPtr(), std::move(still_wanted), kind, id, hash, std::move(finished)));
+  StartReview(window->GetWeakPtr(), kind, id, hash, std::move(still_wanted), std::string(), std::move(finished));
+}
+
+// ---- Mods ----
+
+namespace {
+
+// Fetches run one after another, away from the listing and the review: a slow repository holds up only the next one.
+scoped_refptr<base::SequencedTaskRunner> FetchRunner() {
+  static base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>> runner(
+      base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}));
+  return *runner;
+}
+
+// The press on Turn on. The engine reads the mod again and takes only the hash that was shown.
+void TurnOnShown(base::WeakPtr<BrowserWindowInterface> window, std::string mod_id, std::string hash, std::vector<std::string> stored, base::OnceCallback<void(std::string)> finished) {
+  g_review_open = false;
+  ModsEngine* const engine = window ? EngineOf(window.get()) : nullptr;
+  if (!engine) {
+    std::move(finished).Run("Nothing was changed. Mods do not run in this window.");
+    return;
+  }
+  engine->TurnOn(mod_id, hash, std::move(stored), base::BindOnce(
+                                   [](std::string id, base::OnceCallback<void(std::string)> reply, bool ok, const std::string& refusal) {
+                                     std::move(reply).Run(ok ? "Turned on: " + id + "." : "Nothing was turned on. " + refusal);
+                                   },
+                                   mod_id, std::move(finished)));
+}
+
+void OnTurnOnRead(base::WeakPtr<BrowserWindowInterface> window, base::RepeatingCallback<bool()> still_wanted, std::string mod_id,
+                  base::OnceCallback<void(std::string)> finished, config::ModTurnOnView view) {
+  if (!window || !still_wanted.Run()) {
+    FinishReview(std::move(finished), "Nothing was changed.");
+    return;
+  }
+  if (!view.ok) {
+    FinishReview(std::move(finished), "Nothing was changed. " + view.error);
+    return;
+  }
+  PromptContent content;
+  content.title = base::UTF8ToUTF16(view.title);
+  content.button = u"Turn on";
+  content.close = u"Cancel";
+  content.after = "Only in this Profile. You can turn it off here at any time.";
+  content.Add(view.kind_line);
+  if (!view.replaces_line.empty()) content.Add(view.replaces_line);
+  content.Add(view.can.empty() ? "As soon as it is on it asks for nothing beyond running." : "As soon as it is on it can:");
+  for (const std::string& line : view.can) content.Add("  " + line);
+  if (!view.later.empty()) {
+    content.Add("It can ask you for more later, when it first needs it:");
+    for (const std::string& line : view.later) content.Add("  " + line);
+  }
+  if (!view.not_given.empty()) {
+    content.Add("It would also like this, which this version of Crescent never gives:");
+    for (const std::string& line : view.not_given) content.Add("  " + line);
+  }
+  auto shared = base::MakeRefCounted<FinishedHolder>(std::move(finished));
+  auto confirmed = base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window, std::string id, std::string hash, std::vector<std::string> stored,
+                                     scoped_refptr<FinishedHolder> shared) {
+    TurnOnShown(std::move(window), std::move(id), std::move(hash), std::move(stored), std::move(shared->data));
+  }, window, mod_id, view.hash, view.stored, shared);
+  auto declined = base::BindOnce([](scoped_refptr<FinishedHolder> shared) { FinishReview(std::move(shared->data), "Nothing was changed."); }, shared);
+  ShowPromptDialog(window.get(), content, CodeTrustPrompt::Approved(), std::move(confirmed), std::move(declined));
+}
+
+void OnFilesRead(base::WeakPtr<BrowserWindowInterface> window, base::RepeatingCallback<bool()> still_wanted, base::OnceCallback<void(std::string)> finished, ModFilesView files) {
+  if (!window || !still_wanted.Run() || !files.ok) {
+    FinishReview(std::move(finished), files.ok ? std::string() : files.error);
+    return;
+  }
+  PromptContent content;
+  content.title = base::UTF8ToUTF16("The files of " + files.name);
+  content.close = u"Close";
+  content.AddFiles(files.files, files.files_not_shown, "(The rest of this file is not shown here.)");
+  auto declined = base::BindOnce([](base::OnceCallback<void(std::string)> reply) { FinishReview(std::move(reply), std::string()); }, std::move(finished));
+  ShowPromptDialog(window.get(), content, CodeTrustPrompt::Approved(), base::OnceClosure(), std::move(declined));
+}
+
+}  // namespace
+
+void AddModFromElsewhere(ModAddRequest request, base::OnceCallback<void(ModAddResult)> done) {
+  // Nobody is at the browser to answer a Keychain prompt: ask quietly.
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), keychain_retry::Ask::kQuietly,
+                               base::BindOnce(
+                                   [](ModAddRequest request, base::OnceCallback<void(ModAddResult)> done, scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+                                     const Folders folders = FoldersNow();
+                                     if (!encryptor || folders.data.empty() || folders.config.empty()) {
+                                       ModAddResult result;
+                                       result.error = "The browser's keys or folders are not ready.";
+                                       std::move(done).Run(std::move(result));
+                                       return;
+                                     }
+                                     request.data_folder = folders.data;
+                                     request.config_folder = folders.config;
+                                     // Whatever came of it, what waits may be another list now.
+                                     base::OnceCallback<void(ModAddResult)> reply = base::BindOnce(
+                                         [](base::OnceCallback<void(ModAddResult)> done, ModAddResult result) {
+                                           QuarantineListeners().Notify();
+                                           std::move(done).Run(std::move(result));
+                                         },
+                                         std::move(done));
+                                     FetchRunner()->PostTaskAndReplyWithResult(
+                                         FROM_HERE, base::BindOnce(&AddModToQuarantine, std::move(request), std::move(encryptor), ModFetchOptions()), std::move(reply));
+                                   },
+                                   std::move(request), std::move(done)));
+}
+
+void ReviewModTurnOn(BrowserWindowInterface* window, const std::string& mod_id, base::RepeatingCallback<bool()> still_wanted, base::OnceCallback<void(std::string)> finished) {
+  if (g_review_open) {
+    std::move(finished).Run("Another review is open. Finish it first.");
+    return;
+  }
+  ModsEngine* const engine = EngineOf(window);
+  const Folders folders = FoldersNow();
+  if (!engine || folders.config.empty()) {
+    std::move(finished).Run("Nothing was changed. Mods do not run in this window.");
+    return;
+  }
+  g_review_open = true;
+  ReadRunner()->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadTurnOnView, folders.config, mod_id, engine->RecordOf(mod_id), engine->StoredGrantsOf(mod_id)),
+                                           base::BindOnce(&OnTurnOnRead, window->GetWeakPtr(), std::move(still_wanted), mod_id, std::move(finished)));
+}
+
+void ShowModFiles(BrowserWindowInterface* window, const std::string& mod_id, base::RepeatingCallback<bool()> still_wanted, base::OnceCallback<void(std::string)> finished) {
+  if (g_review_open) {
+    std::move(finished).Run("Another review is open. Finish it first.");
+    return;
+  }
+  const Folders folders = FoldersNow();
+  if (folders.config.empty()) {
+    std::move(finished).Run("The config folder is not ready.");
+    return;
+  }
+  g_review_open = true;
+  ReadRunner()->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadModFiles, folders.config, mod_id),
+                                           base::BindOnce(&OnFilesRead, window->GetWeakPtr(), std::move(still_wanted), std::move(finished)));
 }
 
 }  // namespace crescent

@@ -2,7 +2,10 @@
 // The commands of the tool, one function each. Not API: cli.cc puts them in the table, and the tests call them through Run.
 #pragma once
 
+#include <optional>
+
 #include "native/core/cli/cli.h"
+#include "native/core/control/protocol.h"
 
 namespace crescent::cli {
 
@@ -16,6 +19,12 @@ int RunConfigCheck(const Invocation& invocation, Context& context);
 int RunModsValidate(const Invocation& invocation, Context& context);
 int RunModsList(const Invocation& invocation, Context& context);
 int RunModsNew(const Invocation& invocation, Context& context);
+
+// `crescent mods add <folder | https address>` and `mods update <id>` (verbs_browser.cc): the running browser puts the mod where a person reviews it.
+int RunModsAdd(const Invocation& invocation, Context& context);
+int RunModsUpdate(const Invocation& invocation, Context& context);
+// Which mods are on in the Profile, from the running browser, for `mods list`: nothing when no browser answers (that is not an error of the list).
+std::optional<control::Json> AskModStates(const Invocation& invocation, Context& context);
 
 // `crescent theme render [--check] [<template>] [--json] [--user-data-dir <path>] [--profile <name>]` (verbs_browser.cc): the running browser renders the theme templates.
 int RunThemeRender(const Invocation& invocation, Context& context);

@@ -7,7 +7,7 @@
 // with exclusive creation) and the words. `validate` and `list` never write; `new` writes only a folder of its own under mods/.
 //
 // Whether a mod is turned on is kept by the browser, in the Profile, never in the config folder, and only a click in Crescent's own window turns one on. This tool
-// has no verb for it and cannot say which mods are on.
+// has no verb for that; `list` asks a running browser which are on.
 #include <algorithm>
 #include <cerrno>
 #include <ostream>
@@ -297,6 +297,24 @@ int RunModsList(const Invocation& invocation, Context& context) {
   }
   const int exit_code = fs_problems.empty() ? kExitOk : kExitProblem;
 
+  // Which mods are on is the browser's to say. It is shown only when a browser answers and reads this same folder.
+  std::optional<control::Json> states = AskModStates(invocation, context);
+  if (states) {
+    const control::Json* there = states->is_object() ? states->Get("folder") : nullptr;
+    if (!there || !there->is_string() || Canonical(there->as_string()) != Canonical(config_folder)) states.reset();
+  }
+  const auto state_of = [&states](const std::string& id) -> std::string {
+    const control::Json* list = states ? states->Get("mods") : nullptr;
+    if (!list || !list->is_array()) return std::string();
+    for (const control::Json& item : list->items()) {
+      const control::Json* name = item.Get("id");
+      if (!name || !name->is_string() || name->as_string() != id) continue;
+      const control::Json* state = item.Get("state");
+      return state && state->is_string() ? state->as_string() : std::string();
+    }
+    return std::string();
+  };
+
   if (json) {
     std::string out = "{\n  \"version\": 1,\n  \"command\": \"mods list\",\n  \"ok\": " + std::string(exit_code == kExitOk ? "true" : "false") + ",\n  \"exitCode\": " +
                       std::to_string(exit_code) + ",\n  \"folder\": " + JsonString(mods) + ",\n  \"mods\": [";
@@ -304,7 +322,8 @@ int RunModsList(const Invocation& invocation, Context& context) {
       const ListedMod& mod = listed[i];
       const ModManifest* manifest = mod.reading.manifest ? &*mod.reading.manifest : nullptr;
       const char* state = !mod.not_read.empty() ? "problem" : StateName(mod.reading, !mod.fs_problems.empty());
-      out += std::string(i ? ",\n    " : "\n    ") + "{\"id\": " + JsonString(mod.folder) + ", \"state\": " + JsonString(state) + ", \"origin\": \"config folder\", \"name\": " +
+      out += std::string(i ? ",\n    " : "\n    ") + "{\"id\": " + JsonString(mod.folder) + ", \"state\": " + JsonString(state) + ", \"origin\": \"config folder\", \"profileState\": " +
+             (state_of(mod.folder).empty() ? std::string("null") : JsonString(state_of(mod.folder))) + ", \"name\": " +
              (manifest && !manifest->name.empty() ? JsonString(manifest->name) : std::string("null")) + ", \"modVersion\": " +
              (manifest && !manifest->version.empty() ? JsonString(manifest->version) : std::string("null")) + ", \"kinds\": " + KindsJson(manifest) + ", \"hash\": " +
              (mod.reading.hash.empty() ? std::string("null") : JsonString(mod.reading.hash)) + ", \"problems\": [";
@@ -352,13 +371,17 @@ int RunModsList(const Invocation& invocation, Context& context) {
                   << " files";
       const size_t warnings = mod.reading.warning_count;
       if (warnings > 0) context.out << ", " << CountText(warnings, "warning", "warnings");
+      const std::string in_profile = state_of(mod.folder);
+      if (!in_profile.empty()) context.out << ", " << (in_profile == "changed" ? "off (changed)" : in_profile == "held_back" ? "on (held back by safe mode)" : in_profile == "cannot_load" ? "not running" : shown(in_profile));
       context.out << "\n";
     }
   }
   for (const ModFolderSkip& skip : chosen.skipped) context.out << "Skipped" << (skip.name.empty() ? std::string() : " " + shown(skip.name)) << ": " << shown(skip.reason) << "\n";
   for (const std::string& line : fs_problems) context.out << "Could not be checked: " << shown(line) << "\n";
   const size_t ready = static_cast<size_t>(std::count_if(listed.begin(), listed.end(), is_ok));
-  context.out << "\n" << CountText(listed.size(), "mod", "mods") << ", " << ready << " ready. Whether a mod is turned on is kept by the browser, not in this folder, so it is not shown here; a mod is off until a person turns it on in Crescent.\n";
+  context.out << "\n" << CountText(listed.size(), "mod", "mods") << ", " << ready << " ready. "
+              << (states ? "On and off are what the running Crescent says for its Profile." : "Whether a mod is turned on is kept by the browser, not in this folder, and no browser answered, so it is not shown.")
+              << " A mod is off until a person turns it on in Crescent.\n";
   return exit_code;
 }
 

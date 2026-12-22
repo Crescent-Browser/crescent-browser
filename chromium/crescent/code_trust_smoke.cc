@@ -171,8 +171,10 @@ struct World {
   config::QuarantinePut Put(config::CodeKind kind, const std::string& id, const base::FilePath& from, int64_t seconds = 0) {
     return trust->PutFolder(kind, id, from.AsUTF8Unsafe(), At(seconds));
   }
+  // The origin the prompt would show now.
+  config::CodeOrigin Shown(config::CodeKind kind, const std::string& id, const std::string& hash) { return trust->Describe(kind, id, hash).origin; }
   config::ApprovalOutcome Approve(config::CodeKind kind, const std::string& id, const std::string& hash, int64_t seconds = 100) {
-    return trust->Approve(CodeTrustTestAccess::Click(), kind, id, hash, At(seconds));
+    return trust->Approve(CodeTrustTestAccess::Click(), kind, id, hash, Shown(kind, id, hash), At(seconds));
   }
   base::FilePath ModDestination(const std::string& id) const { return config_folder.AppendASCII("mods").AppendASCII(id); }
 
@@ -330,7 +332,7 @@ void ApprovalCopiesExactly() {
     ApprovalClick click = CodeTrustTestAccess::Click();
     ApprovalClick taken = std::move(click);
     const std::map<std::string, std::string> before = Snapshot(w.root);
-    const config::ApprovalOutcome none = w.trust->Approve(std::move(click), config::CodeKind::kMod, "alex.pomodoro", put.hash, w.At(50));
+    const config::ApprovalOutcome none = w.trust->Approve(std::move(click), config::CodeKind::kMod, "alex.pomodoro", put.hash, w.Shown(config::CodeKind::kMod, "alex.pomodoro", put.hash), w.At(50));
     Check(!none.ok && Snapshot(w.root) == before && taken.valid() && !click.valid(), "a click that was moved away approves nothing");
   }
   // Not now: describing and listing, which the dialog does, change no byte anywhere.
@@ -491,7 +493,7 @@ void NoSealingNoApproval() {
   Check(!base::PathExists(w.StorePath()), "and no store was made");
   // The same item with the key given.
   CodeTrust allowed(w.data, w.config_folder, crescent::keychain_testing::AllowedEncryptor());
-  Check(allowed.store().CanSeal() && allowed.Approve(CodeTrustTestAccess::Click(), config::CodeKind::kMod, "alex.pomodoro", put.hash, w.At(100)).ok, "with the key given it goes through");
+  Check(allowed.store().CanSeal() && allowed.Approve(CodeTrustTestAccess::Click(), config::CodeKind::kMod, "alex.pomodoro", put.hash, w.Shown(config::CodeKind::kMod, "alex.pomodoro", put.hash), w.At(100)).ok, "with the key given it goes through");
 }
 
 void StoreOnLinksAndErrors() {
@@ -644,7 +646,8 @@ void WhatACrashLeft() {
     Check(!base::PathExists(mods.AppendASCII(transaction.staged)) && !base::PathExists(mods.AppendASCII(transaction.parked)), "the half-made copy and the parking place are gone");
     Check(w.trust->store().ListTransactions().transactions.empty() && w.trust->store().Get(config::CodeKind::kMod, id).record.hash == put1.hash, "the record is gone, and the approval is still version one");
     Check(w.trust->StateOf(config::CodeKind::kMod, id) == CodeTrust::State::kApproved, "and the item is approved as it was");
-    Check(w.Approve(config::CodeKind::kMod, id, put2.hash, 50).ok && config::ConfigItemHash(w.config_folder.AsUTF8Unsafe(), config::CodeKind::kMod, id) == put2.hash, "approving then goes through");
+    const config::ApprovalOutcome then = w.Approve(config::CodeKind::kMod, id, put2.hash, 50);
+    Check(then.ok && !then.record_left && config::ConfigItemHash(w.config_folder.AsUTF8Unsafe(), config::CodeKind::kMod, id) == put2.hash, "approving then goes through, and no record is left");
   }
   // 2. The new files were published and the crash came before the approval was recorded: they were read back at the destination, so they are recorded now.
   {
@@ -686,7 +689,8 @@ void WhatACrashLeft() {
     Check(recovery.problems.size() == 1 && recovery.problems.front().find(transaction.parked) != std::string::npos && recovery.stuck_mods.size() == 1, "what cannot be settled is named, with its paths");
     Check(Snapshot(w.config_folder) == before && w.trust->store().ListTransactions().transactions.size() == 1, "and nothing is changed, the record stays");
     const config::ApprovalOutcome refused = w.Approve(config::CodeKind::kMod, id, put2.hash, 60);
-    Check(!refused.ok && Snapshot(w.config_folder) == before, "an approval of that item is refused until a person has looked");
+    Check(!refused.ok && refused.record_left && Snapshot(w.config_folder) == before, "an approval of that item is refused until a person has looked, and says a record is left");
+    Check(recovery.whole, "every record was read, so what it does not name is settled");
   }
   // 4. No record: nothing is touched. A person's own folders with such names are theirs.
   {
@@ -703,6 +707,23 @@ void WhatACrashLeft() {
               ReadText(mods.AppendASCII(".approving-draft").AppendASCII("half.js")) == "half",
           "and an approval leaves a person's own folders with such names alone");
   }
+}
+
+// What was shown said one origin, and the waiting version now says another: the click is not for that.
+void OriginIsBound() {
+  World w;
+  const base::FilePath first = w.MakeMod("first", "alex.pomodoro", {{"notes.txt", "same\n"}});
+  const config::QuarantinePut put = w.Put(config::CodeKind::kMod, "alex.pomodoro", first, 1);
+  const config::CodeOrigin shown = w.Shown(config::CodeKind::kMod, "alex.pomodoro", put.hash);
+  CHECK(put.ok && shown.folder == first.AsUTF8Unsafe());
+  CHECK(base::DeletePathRecursively(w.Incoming().AppendASCII("mod.alex.pomodoro")));
+  const base::FilePath second = w.MakeMod("second", "alex.pomodoro", {{"notes.txt", "same\n"}});
+  const config::QuarantinePut again = w.Put(config::CodeKind::kMod, "alex.pomodoro", second, 2);
+  CHECK(again.ok && again.hash == put.hash);
+  const std::map<std::string, std::string> before = Snapshot(w.config_folder);
+  const config::ApprovalOutcome refused = w.trust->Approve(CodeTrustTestAccess::Click(), config::CodeKind::kMod, "alex.pomodoro", put.hash, shown, w.At(3));
+  Check(!refused.ok && refused.origin_changed && Snapshot(w.config_folder) == before, "the same files from another origin are not approved by a click for the first");
+  Check(w.Approve(config::CodeKind::kMod, "alex.pomodoro", put.hash, 4).ok, "a click for the origin shown now approves them");
 }
 
 // The record of the approval is written before anything in the config folder changes: a store that can be read and can seal but cannot write the record stops the approval with
@@ -786,7 +807,7 @@ void ApprovedCopyOfAnEnabledModStartsOff() {
     Check(other.RecordOf("alex.pomodoro").has_value() && !other.RecordOf("alex.pomodoro")->on, "an engine that starts during the hold starts with the mod off");
     bool refused = false;
     std::string why;
-    other.TurnOn("alex.pomodoro", put.hash, base::BindLambdaForTesting([&](bool ok, const std::string& refusal) {
+    other.TurnOn("alex.pomodoro", put.hash, {}, base::BindLambdaForTesting([&](bool ok, const std::string& refusal) {
                    refused = !ok;
                    why = refusal;
                  }));
@@ -795,8 +816,13 @@ void ApprovedCopyOfAnEnabledModStartsOff() {
     CHECK(WaitUntil([&] { return !other.Busy(); }));
   }
   Check(w.Approve(config::CodeKind::kMod, "alex.pomodoro", put.hash, 60).ok, "the identical copy is approved");
-  ModsEngine::ReleaseHold("alex.pomodoro");
-  Check(!ModsEngine::IsHeld("alex.pomodoro"), "and the hold ends with the approval");
+  // A record that was left keeps the mod held after the approval ended, until a whole recovery does not name it.
+  ModsEngine::ReleaseHold("alex.pomodoro", /*record_left=*/true);
+  Check(ModsEngine::IsHeld("alex.pomodoro"), "an approval that left a record keeps the mod held");
+  ModsEngine::SettleHolds({}, /*whole=*/false);
+  Check(ModsEngine::IsHeld("alex.pomodoro"), "a recovery that could not read every record releases nothing");
+  ModsEngine::SettleHolds({}, /*whole=*/true);
+  Check(!ModsEngine::IsHeld("alex.pomodoro"), "and the hold ends when recovery says the record is settled");
   bool done = false;
   engine.RescanThen(base::BindLambdaForTesting([&] { done = true; }));
   CHECK(WaitUntil([&] { return done; }));
@@ -865,6 +891,7 @@ int main(int argc, char** argv) {
   TransactionOrder();
   NoRecordNoInstall();
   WhatACrashLeft();
+  OriginIsBound();
   LinkedUserDataFolder();
   ApprovedCopyOfAnEnabledModStartsOff();
   NothingReadsQuarantine();

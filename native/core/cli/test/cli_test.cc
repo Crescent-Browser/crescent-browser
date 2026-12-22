@@ -1458,6 +1458,15 @@ void ModsFiles(const Sandbox& box) {
   CheckCode(RunCli(box, {"mods", "new", "alex.x", "--dir", bare.string()}).code, 0, "mods/ is made");
   Check(fs::is_regular_file(bare / "mods" / "alex.x" / "manifest.json"), "with the mod in it");
 
+  // add and update need the running browser: with none they reach nothing (exit 3) and say which argument is missing (exit 2).
+  const std::string nowhere = (box.root / "no-browser").string();
+  for (const std::vector<std::string>& args : {std::vector<std::string>{"mods", "add", "/tmp/x", "--user-data-dir", nowhere},
+                                               std::vector<std::string>{"mods", "update", "alex.x", "--user-data-dir", nowhere}}) {
+    CheckCode(RunCli(box, args).code, 3, args[1] + " with no browser");
+    CheckCode(RunCli(box, {"mods", args[1], "--user-data-dir", nowhere}).code, 2, args[1] + " with nothing named");
+  }
+  Check(!fs::exists(box.root / "no-browser"), "and nothing was made");
+
   // validate: what the browser would say, with the key, and nothing written.
   const fs::path bad = mods / "alex.broken";
   WriteManifest(bad, R"({"manifest_version": 3, "name": "B", "version": "1", "permissions": ["nativeMessaging"], "crescent": {"v": 1, "id": "alex.other", "kinds": ["panel"], "entries": {}}})");

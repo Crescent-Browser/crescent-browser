@@ -1271,6 +1271,8 @@ portable_cpp("config_core") {
     "native/core/config/mod_manifest.cc",
     "native/core/config/mod_manifest.h",
     "native/core/config/mod_permissions.h",
+    "native/core/config/mods_page.cc",
+    "native/core/config/mods_page.h",
     "native/core/config/mods_state.cc",
     "native/core/config/mods_state.h",
     "native/core/config/openable_address.h",
@@ -1452,7 +1454,7 @@ executable("config_service_smoke") {
 # like the quarantine under it.
 if (!is_win) {
   source_set("code_trust") {
-    sources = [ "code_trust.cc", "code_trust.h", "code_trust_store.cc", "code_trust_store.h" ]
+    sources = [ "code_trust.cc", "code_trust.h", "code_trust_store.cc", "code_trust_store.h", "mods_add.cc", "mods_add.h" ]
     public_deps = [ ":config_core", ":sync_sealed_store", ":sync_sqlite_store", "//base", "//components/os_crypt/async/common" ]
     deps = [ ":config_sync_files", ":fs_core", ":sync_crypto", "//net" ]
   }
@@ -1489,6 +1491,7 @@ if (!is_win) {
   source_set("mods_engine") {
     sources = [ "mods_engine.cc", "mods_engine.h" ]
     public_deps = [ ":config_core", ":staged_mod_policy", "//base", "//components/prefs" ]
+    deps = [ ":fs_core", "//base:i18n" ]
   }
   # The engine, a stand-in for the extension system, real files, the real thread pool and preferences; Chromium's own key decoder and id function.
   executable("mods_service_smoke") {
@@ -1504,6 +1507,26 @@ if (!is_win) {
       "//components/prefs",
       "//components/prefs:test_support",
       "//extensions/common",
+    ]
+  }
+}
+# Settings > Mods and `mods add` (PR 14): the page's rows and the turn-on prompt's content from the real engine, config-status.json's `mods`, and the fetch into quarantine
+# with a real git.
+if (!is_win) {
+  executable("mods_settings_smoke") {
+    testonly = true
+    sources = [ "mods_settings_smoke.cc" ]
+    deps = [
+      ":code_trust",
+      ":config_core",
+      ":config_service",
+      ":mods_engine",
+      "//base",
+      "//base/test:test_support",
+      "//components/os_crypt/async/browser:test_support",
+      "//components/os_crypt/async/common",
+      "//components/prefs",
+      "//components/prefs:test_support",
     ]
   }
 }
@@ -1733,7 +1756,7 @@ if (!is_win) {
   source_set("control_service") {
     sources = [ "change_origin.h", "control_connection.cc", "control_connection.h", "control_dispatcher.cc", "control_dispatcher.h", "control_grants.cc", "control_grants.h", "control_service.cc", "control_service.h", "control_socket.h", "control_socket_posix.cc" ]
     public_deps = [ ":config_service", ":control_core", "//base", "//components/prefs", "//net" ]
-    deps = [ ":sync_crypto", ":workspace_prefs", "//base:i18n", "//url" ]
+    deps = [ ":code_trust", ":sync_crypto", ":workspace_prefs", "//base:i18n", "//url" ]
     if (is_mac) {
       # The Keychain item of the grants file's key, and whether a window has a sheet down.
       sources += [ "control_grants_keychain.h", "control_grants_keychain_mac.cc", "control_window_mac.h", "control_window_mac.mm" ]

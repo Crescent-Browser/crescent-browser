@@ -453,7 +453,7 @@ struct World {
   bool TurnOn(const std::string& id, const std::string& shown_hash, std::string* refusal = nullptr) {
     std::optional<bool> result;
     std::string said;
-    engine->TurnOn(id, shown_hash, base::BindLambdaForTesting([&](bool ok, const std::string& why) {
+    engine->TurnOn(id, shown_hash, {}, base::BindLambdaForTesting([&](bool ok, const std::string& why) {
                      result = ok;
                      said = why;
                    }));
@@ -901,7 +901,7 @@ void Generations() {
     std::optional<bool> first, second;
     std::string first_said;
     w.engine->TurnOff("alex.hello", base::OnceClosure());
-    w.engine->TurnOn("alex.hello", hash, base::BindLambdaForTesting([&](bool ok, const std::string&) { first = ok; }));
+    w.engine->TurnOn("alex.hello", hash, {}, base::BindLambdaForTesting([&](bool ok, const std::string&) { first = ok; }));
     w.engine->TurnOff("alex.hello", base::BindLambdaForTesting([&] { second = true; }));
     CHECK(WaitUntil([&] { return first.has_value() && second.has_value(); }));
     CHECK(WaitUntil([&] { return !w.engine->Busy(); }));
@@ -913,7 +913,7 @@ void Generations() {
     v.MakeMod("alex.hello");
     v.Sync();
     first.reset();
-    v.engine->TurnOn("alex.hello", v.HashOf("alex.hello"), base::BindLambdaForTesting([&](bool ok, const std::string&) { first = ok; }));
+    v.engine->TurnOn("alex.hello", v.HashOf("alex.hello"), {}, base::BindLambdaForTesting([&](bool ok, const std::string&) { first = ok; }));
     v.engine->TurnOff("alex.hello", base::OnceClosure());
     CHECK(WaitUntil([&] { return first.has_value(); }));
     CHECK(WaitUntil([&] { return !v.engine->Busy(); }));

@@ -9,7 +9,9 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <map>
+#include <utility>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -50,6 +52,8 @@ class ModRefusalLog {
   void RecordFailure(std::string_view mod_id, std::string_view method, std::string_view message, int64_t now_ms);
   // The records of `mod_id`, the oldest first. Empty for a mod with none.
   std::vector<ModRefusalRecord> Recent(std::string_view mod_id) const;
+  // `callback` runs after each record that was kept, on the caller's thread (the writer of config-status.json asks for it).
+  void SetChangedCallback(std::function<void()> callback) { changed_ = std::move(callback); }
   // Drops the records of a mod that is gone.
   void Forget(std::string_view mod_id);
   size_t ModCount() const { return by_mod_.size(); }
@@ -57,6 +61,7 @@ class ModRefusalLog {
  private:
   void Store(std::string_view mod_id, std::string_view method, std::string_view code, std::string_view permission, int64_t now_ms);
   std::map<std::string, std::vector<ModRefusalRecord>, std::less<>> by_mod_;
+  std::function<void()> changed_;
 };
 
 // ---- How often a mod may act ----

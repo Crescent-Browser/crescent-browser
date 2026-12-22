@@ -208,6 +208,25 @@ std::string_view VerdictFor(std::string_view error_code);
 // ---- What the verbs answer ----
 
 // {"commands":[{"id","name","class":"safe"|"ask"|"never"}]}, in the order of the command table.
+// ---- Mods ----
+
+// What `mods add` and `mods update` answer with, and what the person is told to do. No verb does it for them.
+inline constexpr std::string_view kModsReviewSentence = "Open Crescent › Settings › Mods and press Review. Nothing runs until you approve it there and turn it on.";
+struct ModFacts {
+  std::string id;
+  std::string state;  // config::ModStateName
+  bool on = false;
+  bool running = false;
+};
+struct ModAdded {
+  std::string id, name, hash, from;
+  bool already_waiting = false;
+};
+// bad_args for a `source` or an `id` that cannot be used, before anyone is asked.
+std::optional<Error> CheckModArgs(const Request& request);
+Json ModsListData(const std::string& folder, std::span<const ModFacts> mods);
+Json ModsAddData(const ModAdded& added);
+
 Json CommandsListData();
 // What `config reload` answers: {"folder","ok","summary","files":[{"name","state","symlink","problem"?,"warnings":[…]}]}. `folder_error` is why there is no
 // folder, when there is none. `ok` is false when a file did not load or has a warning.

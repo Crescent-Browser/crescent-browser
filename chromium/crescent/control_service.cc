@@ -15,6 +15,7 @@
 #include "base/time/time.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/config_service.h"
+#include "crescent/mods_add.h"
 #include "crescent/workspace_prefs.h"
 
 namespace crescent {
@@ -118,6 +119,7 @@ void ControlService::Stop() {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (!options_.local_state) return;  // stopped before
   registrar_.Reset();
+  KillModFetches();  // a `mods add` that is cloning ends with the browser
   if (state_ != State::kOff) Disable();
   options_.local_state = nullptr;
   weak_.InvalidateWeakPtrs();

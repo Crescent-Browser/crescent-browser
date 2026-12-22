@@ -10,6 +10,7 @@
 
 #include "native/core/config/mod_folder_read.h"
 #include "native/core/config/mod_stage.h"
+#include "native/core/config/jsonc.h"
 #include "native/core/fs/fs.h"
 
 namespace crescent::config {
@@ -422,6 +423,86 @@ bool RemoveQuarantined(const std::string& data_folder, CodeKind kind, const std:
 }
 
 // ---- Putting ----
+
+FetchFolder::FetchFolder() = default;
+
+FetchFolder::~FetchFolder() {
+  if (!path_.empty()) RemoveTreeOf(parent_, name_);
+}
+
+bool FetchFolder::Make(const std::string& data_folder, const std::string& name, std::string* why) {
+  fs::OpenResult result = fs::OpenResult::kFailed;
+  int error = 0;
+  fs::Folder parent = OpenUnder(data_folder, {kCodeSyncFolderName, "fetch"}, true, 0700, &result, &error);
+  if (!parent.ok()) {
+    *why = result == fs::OpenResult::kLink || result == fs::OpenResult::kNotFolder
+               ? std::string("A link or a file is where Crescent keeps what it fetches (") + kCodeSyncFolderName + "/fetch in its data folder), so nothing was fetched."
+               : Why("Crescent's folder for fetching could not be opened, so nothing was fetched", error) + ".";
+    return false;
+  }
+  if (const int made = parent.MakeFolder(name, 0700); made != 0) {
+    *why = Why("A temporary folder could not be made", made) + ".";
+    return false;
+  }
+  parent.SetEntryMode(name, 0700);
+  fs::Folder folder = parent.OpenChild(name, &result, &error);
+  if (!folder.ok()) {
+    *why = Why("A temporary folder could not be opened", error) + ".";
+    return false;
+  }
+  parent_ = std::move(parent);
+  folder_ = std::move(folder);
+  name_ = name;
+  path_ = fs::Join(fs::Join(fs::Join(data_folder, kCodeSyncFolderName), "fetch"), name);
+  return true;
+}
+
+bool FetchFolder::MakeChild(const std::string& name) { return folder_.ok() && folder_.MakeFolder(name, 0700) == 0; }
+
+bool FetchFolder::RemoveIn(const std::string& child, const std::string& entry) {
+  fs::OpenResult result = fs::OpenResult::kFailed;
+  int error = 0;
+  const fs::Folder folder = folder_.OpenChild(child, &result, &error);
+  if (!folder.ok()) return false;
+  if (folder.Kind(entry) == fs::PathKind::kAbsent) return true;
+  return RemoveTreeOf(folder, entry) == 0;
+}
+
+std::string ModIdOfFolder(const std::string& source, std::string* why) {
+  fs::OpenResult result = fs::OpenResult::kFailed;
+  int error = 0;
+  const fs::Folder folder = fs::Folder::Open(source, &result, &error, true);
+  if (!folder.ok()) {
+    *why = Why("the folder could not be opened", error);
+    return std::string();
+  }
+  std::string text;
+  if (const std::string problem = ReadSmall(folder, kModManifestFileName, kMaxModManifestBytes + 1, &text); !problem.empty()) {
+    *why = problem;
+    return std::string();
+  }
+  // The id is looked for by itself: the rules of a manifest are read against the folder's name, and there is none yet.
+  ParseOptions options;
+  options.json_strict = true;
+  options.max_bytes = kMaxModManifestBytes;
+  const ParseResult json = ParseJsonc(text, options);
+  const Value* const own = json.ok && json.value.IsTable() ? json.value.Find("crescent") : nullptr;
+  const Value* const named = own != nullptr && own->IsTable() ? own->Find("id") : nullptr;
+  const std::string id = named != nullptr && named->IsString() ? named->string_value() : std::string();
+  if (ParseModManifest(text, id).needs_newer) {
+    *why = "this mod needs a newer Crescent";
+    return std::string();
+  }
+  if (const std::string bad = CheckCodeItemId(CodeKind::kMod, id); !bad.empty()) {
+    *why = "manifest.json has no usable crescent.id (" + bad + ")";
+    return std::string();
+  }
+  if (IsReservedModId(id)) {
+    *why = "ids that start with \"crescent.\" are for the mods that ship with Crescent";
+    return std::string();
+  }
+  return id;
+}
 
 QuarantinePut PutFolderInQuarantine(const std::string& data_folder, CodeKind kind, const std::string& id, const std::string& source, CodeOrigin origin, int64_t now,
                                     const std::vector<std::string>& approved_hashes) {

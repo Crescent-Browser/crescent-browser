@@ -1077,4 +1077,68 @@ int RunThemeRender(const Invocation& invocation, Context& context) {
   return fine ? kExitOk : kExitProblem;
 }
 
+// ---- Mods ----
+
+namespace {
+
+// A clone may take the browser's whole minute, after a person was asked.
+constexpr int kModsReplyMs = 200000;
+
+int ModsAnswer(const std::string& route, control::Request& request, const Invocation& invocation, Context& context) {
+  Context longer = context;
+  longer.control_timeouts.reply_ms = std::max(longer.control_timeouts.reply_ms, kModsReplyMs);
+  Browser browser;
+  CallResult call;
+  if (const std::optional<int> failed = Ask(route, request, invocation, longer, browser, call)) return *failed;
+  if (invocation.Flag("json")) return Succeed(std::move(call.data), context);
+  const std::string name = Member(call.data, "name");
+  context.out << (Set(call.data, "alreadyWaiting") ? "Already waiting for you: " : "Waiting for you to review: ") << fs::ShownName(name.empty() ? Member(call.data, "id") : name) << " ("
+              << fs::ShownName(Member(call.data, "id")) << ")\n"
+              << fs::ShownName(Member(call.data, "from")) << "\n"
+              << fs::ShownName(Member(call.data, "review")) << "\n";
+  return kExitOk;
+}
+
+}  // namespace
+
+int RunModsAdd(const Invocation& invocation, Context& context) {
+  const std::string route = "mods add";
+  std::string source = invocation.positionals.empty() ? std::string() : invocation.positionals.front();
+  // A folder is named in full: the browser has another working folder.
+  if (source.find("://") == std::string::npos && !source.empty()) {
+    const std::string full = fs::Canonical(source);
+    if (full.empty()) return Fail(route, control::MakeError(ErrorCode::kBadArgs, "There is no folder at " + source + "."), nullptr, invocation, context);
+    source = full;
+  }
+  control::Request request;
+  request.verb = "mods.add";
+  request.args = Json::MakeObject();
+  request.args.Set("source", source);
+  return ModsAnswer(route, request, invocation, context);
+}
+
+int RunModsUpdate(const Invocation& invocation, Context& context) {
+  control::Request request;
+  request.verb = "mods.update";
+  request.args = Json::MakeObject();
+  request.args.Set("id", invocation.positionals.empty() ? std::string() : invocation.positionals.front());
+  return ModsAnswer("mods update", request, invocation, context);
+}
+
+std::optional<control::Json> AskModStates(const Invocation& invocation, Context& context) {
+  const std::optional<std::string> cause = Cause(context.env);
+  const Browser browser = FindBrowser(invocation.Option("user-data-dir"), context.env);
+  if (!cause || !browser.endpoint) return std::nullopt;
+  control::Request request;
+  request.id = "1";
+  request.verb = "mods.list";
+  request.profile = invocation.Option("profile");
+  request.cause = *cause;
+  request.session = "default";
+  request.args = Json::MakeObject();
+  CallResult call = CallBrowser(*browser.endpoint, request, context.control_timeouts, [](const control::Event&) {}, context.control_peer);
+  if (call.error) return std::nullopt;
+  return std::move(call.data);
+}
+
 }  // namespace crescent::cli

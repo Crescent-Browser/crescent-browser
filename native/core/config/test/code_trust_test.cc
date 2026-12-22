@@ -915,6 +915,42 @@ void QuarantineDiskTests() {
     Check(!PutMod(d, "alex.pomodoro").ok && Tree(elsewhere).empty(), "an item's folder as a link: nothing is written through it");
   }
 
+  // The scratch folder of `mods add` (FetchFolder).
+  {
+    Case d = NewCase();
+    const std::string elsewhere = g_root + "/elsewhere" + std::to_string(g_next);
+    Write(elsewhere + "/fetch/keep", "mine");
+    const std::vector<std::string> before = Tree(elsewhere);
+    const std::string sync = d.data + "/Crescent Sync";
+    for (const std::string& link : {sync, sync + "/fetch"}) {
+      if (link != sync) MakeDirs(sync);
+      symlink(elsewhere.c_str(), link.c_str());
+      std::string why;
+      {
+        FetchFolder scratch;
+        Check(!scratch.Make(d.data, "one", &why) && Has(why, "link") && scratch.path().empty(), "a link on the way refuses the scratch folder: " + why);
+      }
+      Check(Tree(elsewhere) == before, "and what it leads to is as it was");
+      unlink(link.c_str());
+    }
+    std::string why, made;
+    Write(sync + "/fetch/mine", "a person's");
+    {
+      FetchFolder scratch;
+      Check(scratch.Make(d.data, "one", &why), "a scratch folder is made " + why);
+      made = scratch.path();
+      Check(made == sync + "/fetch/one" && ModeOf(made) == 0700, "new, under fetch, mode 0700");
+      FetchFolder again;
+      Check(!again.Make(d.data, "one", &why), "a name that is taken is refused");
+      Check(scratch.MakeChild("repo") && scratch.RemoveIn("repo", ".git"), "no .git is no failure");
+      Write(made + "/repo/.git/config", "x");
+      Write(made + "/repo/kept", "x");
+      symlink(elsewhere.c_str(), (made + "/repo/out").c_str());
+      Check(scratch.RemoveIn("repo", ".git") && !Exists(made + "/repo/.git") && Exists(made + "/repo/kept"), "one entry of a folder in it is removed");
+    }
+    Check(!Exists(made) && Exists(sync + "/fetch/mine") && Tree(elsewhere) == before, "only the folder it made goes, and no link is followed");
+  }
+
   // What a crash left.
   {
     Case d = NewCase();

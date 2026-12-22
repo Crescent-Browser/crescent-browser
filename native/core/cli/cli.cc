@@ -500,13 +500,45 @@ CommandTable DefaultCommands() {
   table.Add({"mods list",
              "List the mods in the config folder and whether each one can be loaded",
              {{"json", Arg::Kind::kFlag, "", "Print the result as JSON, for a program to read."},
-              {"dir", Arg::Kind::kOption, "folder", "Look in this config folder (a full path) instead of the one Crescent would use."}},
+              {"dir", Arg::Kind::kOption, "folder", "Look in this config folder (a full path) instead of the one Crescent would use."},
+              {"user-data-dir", Arg::Kind::kOption, "path", "Ask the browser of this data folder (a full path) which mods are on."},
+              {"profile", Arg::Kind::kOption, "name", "Ask about this Profile, by name or directory."}},
              {{"crescent mods list", "Every mod in ~/.config/crescent/mods, with its name, version, and the first problem if it has one."}},
              {{0, "The mods were listed."},
               {1, "Something in mods/ could not be looked at."},
               {2, "The command was used wrongly."},
               {3, "There is no config folder: none could be chosen, or the chosen one does not exist or cannot be read."}},
              RunModsList});
+  const std::vector<Arg> mods_browser = {{"json", Arg::Kind::kFlag, "", "Print one line of JSON: success, then data or error and code."},
+                                         {"user-data-dir", Arg::Kind::kOption, "path", "Ask the browser of this data folder (a full path)."},
+                                         {"profile", Arg::Kind::kOption, "name", "Ask the browser through this Profile, by name or directory."}};
+  const auto with = [&mods_browser](Arg first) {
+    std::vector<Arg> args = {std::move(first)};
+    args.insert(args.end(), mods_browser.begin(), mods_browser.end());
+    return args;
+  };
+  const std::vector<ExitMeaning> mods_exits = {
+      {0, "The mod waits for a person to review it in Crescent."},
+      {1, "The browser answered with an error (the folder or the repository is not a mod that can be taken, or it could not be fetched), or did not answer."},
+      {2, "The command was used wrongly."},
+      {3, "No browser got the request: none is running for that data folder, its files or its socket are not safe to use, or it closed the connection first."},
+      {4, "The browser refused: a grant is missing or was denied."},
+      {5, "The tool and the running browser speak different versions of the protocol."}};
+  table.Add({"mods add",
+             "Put a mod from a folder or a git address where a person reviews it; it is not installed until they do",
+             with({"source", Arg::Kind::kPositional, "", "A mod's folder, or the https address of a git repository that holds one mod at its top.", /*required=*/true}),
+             {{"crescent mods add ~/Downloads/alex.pomodoro", "The browser copies the folder into quarantine."},
+              {"crescent mods add https://example.org/alex/pomodoro", "The same from a git repository (a shallow clone; no password is ever asked for)."}},
+             mods_exits,
+             RunModsAdd,
+             /*envelope=*/true});
+  table.Add({"mods update",
+             "Fetch a mod again from where it came from, for a person to review",
+             with({"id", Arg::Kind::kPositional, "", "The mod's id.", /*required=*/true}),
+             {{"crescent mods update alex.pomodoro", "Fetch the newest version of a mod that was added from a folder or an address."}},
+             mods_exits,
+             RunModsUpdate,
+             /*envelope=*/true});
   table.Add({"mods new",
              "Make a small working mod, switched off, to start from",
              {{"id", Arg::Kind::kPositional, "", "The mod's id: <user>.<name>, each of 1 to 32 letters, digits and \"-\".", /*required=*/true},

@@ -68,6 +68,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "crescent/browser_import.h"
 #include "crescent/browsing_actions.h"
+#include "crescent/code_trust_prompt.h"
 #include "crescent/command_bar.h"
 #include "crescent/config_service.h"
 #include "crescent/control_prompt.h"
@@ -75,6 +76,8 @@
 #include "crescent/folder_registry.h"
 #include "crescent/imported_state.h"
 #include "crescent/keep_loaded.h"
+#include "crescent/mods_add.h"
+#include "crescent/mods_engine.h"
 #include "crescent/page_devtools_client.h"
 #include "crescent/pin_state.h"
 #include "crescent/script_marks.h"
@@ -981,6 +984,34 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     service->RunNow(std::move(options), base::BindOnce([](base::OnceCallback<void(std::optional<config::ThemedStatus>)> reply, config::ThemedStatus status) {
                       std::move(reply).Run(std::move(status));
                     }, std::move(done)));
+  }
+
+  void AddMod(const std::string& source, const std::string& update_id, base::OnceCallback<void(std::string, control::ModAdded)> done) override {
+    ModAddRequest request;
+    request.source = source;
+    request.update_id = update_id;
+    AddModFromElsewhere(std::move(request), base::BindOnce(
+                                                [](base::OnceCallback<void(std::string, control::ModAdded)> reply, ModAddResult result) {
+                                                  control::ModAdded added;
+                                                  added.id = result.id;
+                                                  added.name = result.name;
+                                                  added.hash = result.hash;
+                                                  added.from = result.from;
+                                                  added.already_waiting = result.already_waiting;
+                                                  std::move(reply).Run(result.ok ? std::string() : result.error, std::move(added));
+                                                },
+                                                std::move(done)));
+  }
+
+  std::optional<std::vector<control::ModFacts>> ModStates(const std::string& profile_dir, std::string* folder) override {
+    Profile* const profile = LoadedProfile(profile_dir);
+    const ModsEngine* const engine = profile ? ModsEngine::ForProfile(profile->GetPath()) : nullptr;
+    ConfigService* const config = ConfigService::Get();
+    if (!engine || !engine->has_scan() || !config) return std::nullopt;
+    *folder = config->config_folder().AsUTF8Unsafe();
+    std::vector<control::ModFacts> mods;
+    for (const ModStatus& status : engine->Statuses()) mods.push_back({status.id, std::string(config::ModStateName(status.state)), status.on, status.running});
+    return mods;
   }
 
   void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions) override {

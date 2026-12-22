@@ -1,15 +1,19 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # mods/
 
-A mod is a folder in `mods/` of the config folder: a Chrome extension's `manifest.json` with a `crescent` key, plus the pages and scripts it names. **A mod is code that runs in the browser. Never turn one on, and never tell the person it is on: only a click in Crescent's own window does, where what the mod asks for is shown first.** **Mods are checked and listed, and the browser keeps a copy of each valid one ready, but it loads none: the window where a person turns one on is not there yet.** Say so before you write one.
+A mod is a folder in `mods/` of the config folder: a Chrome extension's `manifest.json` with a `crescent` key, plus the pages and scripts it names. **A mod is code that runs in the browser. Never turn one on, and never tell the person it is on: only a click in Crescent's own window does, where what the mod asks for is shown first.** A person turns a mod on in **Settings › Mods**, after reading what it asks for.
 
-Three commands work on the folder. None of them writes outside `mods/`, and none turns anything on.
+These commands work on the folder. None of them writes outside `mods/`, and none turns anything on.
 
 ```sh
 crescent mods new alex.pomodoro            # a small working mod, switched off
 crescent mods validate mods/alex.pomodoro  # the browser's own check, with the key of each problem
-crescent mods list                         # every mod in mods/, and whether it can be loaded
+crescent mods list                         # every mod in mods/, whether it can be loaded, and whether it is on (when Crescent runs)
+crescent mods add <folder | https git url>   # puts a mod where the person reviews it; only they can approve it
+crescent mods update <id>                    # fetches it again from where it came from, for review
 ```
+
+`mods add` and `mods update` need the running browser and the person's permission. Neither installs or turns on anything: tell the person to open Settings › Mods and press Review.
 
 Start from `crescent mods new <id>`. The id is `<user>.<name>`, each of 1 to 32 of `a-z`, `0-9` and `-`, and it is also the folder's name. Ids that start with `crescent.` are for the mods Crescent ships; do not use one. `--kind` is `panel` (the default), `sidebar_widget`, `start_page` or `page`. Edit the files it made, then run `crescent mods validate` on the folder after every edit. Exit 0 means no error; a warning means one thing is ignored or odd, so read it.
 
@@ -43,7 +47,7 @@ This is the file `mods new` makes for a panel, with a permission added.
 * A file with more than one name (a hard link) is an error, and `manifest.json` with one is not read at all.
 * `crescent.v` is 1. A mod with a higher number needs a newer Crescent, and nothing else of it is read. `crescent.id` is the mod's id and must be the folder's name.
 * `kinds` lists what the mod fills, and `entries` has one entry for each. `panel` needs `side_panel.default_path` and the `sidePanel` permission. `sidebar_widget` is a list of lines (`id`, `title`, and `on_click`: `"event"`, `"panel"` or `{ "open": "https://..." }`). `start_page` is `{ "path", "title" }`. `page` is a list of `{ "id", "path", "title" }`.
-* A mod's own code may always use `chrome.crescent.theme.get()` and `theme.onChanged` (the event has no argument: call `theme.get()` when it fires, because each page of a mod can be in a differently themed Space; a page also gets the theme as `--crescent-*` CSS variables from `crescent-theme.js`). Every other part of `chrome.crescent` needs its permission listed in `crescent.permissions`, or in `crescent.optional_permissions` to be asked for when first used.
+* A mod's own code may always use `chrome.crescent.theme.get()` and `theme.onChanged` (the event has no argument: call `theme.get()` when it fires, because each page of a mod can be in a differently themed Space; a page also gets the theme as `--crescent-*` CSS variables from `crescent-theme.js`). Every other part of `chrome.crescent` needs its permission listed in `crescent.permissions`, or in `crescent.optional_permissions`, which this version does not give yet: a call that needs one fails.
 
 What can be called now, and what each call needs. Nothing else is there yet, whatever the table below names. Every call returns a promise.
 
@@ -91,4 +95,4 @@ Each line has a code and the key it is about: `MANIFEST` (the file or a key is w
 
 * Do not copy a mod from somewhere else into `mods/` for the person without showing them its `crescent mods validate` output and its permissions.
 * Do not add permissions "just in case", host access, or content scripts when a panel will do.
-* Do not claim a mod is on, loaded or working: this tool cannot know, and the browser loads none until a person turns it on in Crescent's own window, which is not there yet.
+* Do not claim a mod is on or working unless `crescent mods list` says so. Only a person's click in Settings › Mods turns one on.

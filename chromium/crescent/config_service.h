@@ -393,6 +393,8 @@ class ConfigService {
   void SetDeclaredProgramsOfKind(std::string kind, std::vector<config::ProgramEntry> programs);
   // The Live Folders a program fills, for config-status.json (`liveFolders`): one item for each folder of each Profile that has one. Safe to call before the first load.
   void SetLiveFolderStatuses(std::vector<config::LiveFolderStatus> folders);
+  // The mods of one Profile, for config-status.json (`mods`): what `profile` had before is replaced. Safe to call before the first load.
+  void SetModStatuses(std::string profile, std::vector<config::ModStatusEntry> mods);
   // A program ended (or could not be started). The runner (crescent/script_runner.h) tells this. The run is shown on the entry that declares that very program (same
   // kind, id, declaring file and the real path of the program, every link followed, which is worked out for the entry when the status is written: config::LastRunIsOf), so a
   // `local/` entry that replaces a shared one with another program, or a `scripts/` link that was pointed at another folder, does not show the other program's run. A run

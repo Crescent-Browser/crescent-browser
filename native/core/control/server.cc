@@ -5,7 +5,9 @@
 #include <array>
 #include <exception>
 
+#include "native/core/config/code_item.h"
 #include "native/core/config/command_registry.h"
+#include "native/core/config/mods_page.h"
 #include "native/core/control/actions.h"
 #include "native/core/control/capabilities.h"
 #include "native/core/control/command_classes.h"
@@ -35,7 +37,7 @@ constexpr auto kArrives = std::to_array<Arrives>({
     {"screenshot", "4.10"},    {"eval", "4.10"},
 });
 
-constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "config.reload", "theme.check", "theme.render", "commands.list", "commands.run", "tabs.list",
+constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "config.reload", "theme.check", "theme.render", "mods.list", "mods.add", "mods.update", "commands.list", "commands.run", "tabs.list",
                                                             "spaces.list", "pins.list", "folders.list", "tabs.open", "tabs.close",
                                                             "tabs.archive", "tabs.mute", "spaces.new", "spaces.switch", "tabs.move", "pins.add",
                                                             "pin", "pins.move", "folders.new", "folders.move", "open", "back", "forward",
@@ -300,6 +302,44 @@ std::optional<int64_t> ParentInProcessStat(std::string_view stat) {
   return parent;
 }
 
+std::optional<Error> CheckModArgs(const Request& request) {
+  if (request.verb == "mods.add") {
+    config::ModSourceKind kind = config::ModSourceKind::kFolder;
+    if (const std::string why = config::CheckModSource(request.args.Get("source")->as_string(), &kind); !why.empty()) return MakeError(ErrorCode::kBadArgs, why);
+  }
+  if (request.verb == "mods.update") {
+    if (const std::string why = config::CheckCodeItemId(config::CodeKind::kMod, request.args.Get("id")->as_string()); !why.empty()) return MakeError(ErrorCode::kBadArgs, why + ".");
+  }
+  return std::nullopt;
+}
+
+Json ModsListData(const std::string& folder, std::span<const ModFacts> mods) {
+  Json list = Json::MakeArray();
+  for (const ModFacts& mod : mods) {
+    Json item = Json::MakeObject();
+    item.Set("id", crescent::fs::DisplayName(mod.id));
+    item.Set("state", mod.state);
+    item.Set("on", mod.on);
+    item.Set("running", mod.running);
+    list.Push(std::move(item));
+  }
+  Json out = Json::MakeObject();
+  out.Set("folder", crescent::fs::DisplayName(folder));
+  out.Set("mods", std::move(list));
+  return out;
+}
+
+Json ModsAddData(const ModAdded& added) {
+  Json out = Json::MakeObject();
+  out.Set("id", crescent::fs::DisplayName(added.id));
+  out.Set("name", crescent::fs::DisplayName(added.name));
+  out.Set("hash", added.hash);
+  out.Set("alreadyWaiting", added.already_waiting);
+  out.Set("from", crescent::fs::DisplayName(added.from));
+  out.Set("review", std::string(kModsReviewSentence));
+  return out;
+}
+
 Json CommandRunData(std::string_view id, std::string_view window, std::string_view profile_dir) {
   Json out = Json::MakeObject();
   out.Set("id", std::string(id));
@@ -405,6 +445,7 @@ std::optional<Error> CheckRequest(const Request& request, std::span<const Profil
   if (std::optional<Error> error = CheckListArgs(request)) return error;
   if (std::optional<Error> error = CheckActionArgs(request)) return error;
   if (std::optional<Error> error = CheckPageArgs(request)) return error;
+  if (std::optional<Error> error = CheckModArgs(request)) return error;
   if (verb->name != "commands.run") {
     // A list asked for with its addresses needs the grant to read them, and is asked like anything that needs one.
     *capability = AsksForAddresses(request) ? "tabs.read" : verb->capability;

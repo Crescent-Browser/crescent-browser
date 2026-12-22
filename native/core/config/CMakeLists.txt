@@ -283,6 +283,15 @@ if(NOT WIN32)
   set_tests_properties(crescent_config_mods_load PROPERTIES TIMEOUT 120)
 endif()
 
+# Settings > Mods and `mods add` (v0.2 step 7, PR 14): the rows and the turn-on prompt, the addresses that are cloned, and the `mods` section of the status. POSIX only.
+if(NOT WIN32)
+  add_executable(crescent_config_mods_page_test ${CMAKE_CURRENT_SOURCE_DIR}/test/mods_page_test.cc)
+  target_link_libraries(crescent_config_mods_page_test PRIVATE crescent_config_core)
+  target_compile_options(crescent_config_mods_page_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+  add_test(NAME crescent_config_mods_page COMMAND crescent_config_mods_page_test)
+  set_tests_properties(crescent_config_mods_page PROPERTIES TIMEOUT 120)
+endif()
+
 # The theme templates' targets (v0.2 step 6, row 3): local/themed.toml, where a target may be, the hash rule, the hook's arguments and what a pass says of itself.
 add_executable(crescent_config_themed_test ${CMAKE_CURRENT_SOURCE_DIR}/test/themed_test.cc)
 target_link_libraries(crescent_config_themed_test PRIVATE crescent_config_core)

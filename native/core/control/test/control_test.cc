@@ -373,7 +373,7 @@ void VerbTable(const std::string& lock_path) {
       {"folders.new", "pins.add"},   {"folders.move", "organize"}, {"snapshot", "page.read"},     {"get.value", "page.read"},      {"is.checked", "page.read"},
       {"wait", "page.read"},         {"screenshot", "page.read"}, {"click", "page.act"},          {"fill", "page.act"},            {"type", "page.act"},
       {"press", "page.act"},         {"open", "open"},            {"tab.new", "open"},            {"eval", "page.isolated"},
-      {"close", "open"},             {"tab.close", "tabs.close"},
+      {"close", "open"},             {"tab.close", "tabs.close"},   {"mods.list", "status"},       {"mods.add", "mods.add"},      {"mods.update", "mods.add"},
   };
   for (const auto& [name, capability] : capabilities) {
     const Verb* verb = FindVerb(name);
@@ -419,6 +419,7 @@ void CapabilityRules() {
       {"spaces.write", {kGranted, false}}, {"pins.add", {kGranted, false}},      {"commands.safe", {kGranted, false}},  {"tabs.read", {kPrompt, false}},
       {"tabs.close", {kPrompt, false}},    {"organize", {kPrompt, false}},       {"commands.all", {kPrompt, false}},    {"page.read", {kPrompt, true}},
       {"page.act", {kPrompt, true}},       {"page.isolated", {kGranted, false}},    {"tabs.adopt", {kPrompt, false}},
+      {"mods.add", {kPrompt, false}},
   };
   Check(Capabilities().size() == expected.size(), "the capabilities are the design's");
   for (const CapabilityInfo& capability : Capabilities()) {
@@ -1733,6 +1734,25 @@ void Dispatch() {
   CheckEq(check("status", Json::MakeObject()).capability, "status", "status needs status");
   CheckEq(check("commands.list", Json::MakeObject()).capability, "status", "commands list");
   CheckEq(check("config.reload", Json::MakeObject()).capability, "config.reload", "config reload");
+  // Mods: a source that cannot be used is refused before anyone is asked.
+  CheckEq(check("mods.add", Object({{"source", "/home/x/mods/a.b"}})).capability, "mods.add", "mods add of a folder");
+  CheckEq(check("mods.add", Object({{"source", "https://example.org/a/b"}})).capability, "mods.add", "mods add of an address");
+  for (const char* bad : {"git@example.org:a/b", "http://example.org/a/b", "file:///tmp/a", "ssh://example.org/a", "relative/folder", "https://user@example.org/a", ""}) {
+    CheckEq(code(check("mods.add", Object({{"source", bad}}))), "bad_args", std::string("mods add refuses \"") + bad + "\"");
+  }
+  CheckEq(check("mods.update", Object({{"id", "alex.pomodoro"}})).capability, "mods.add", "mods update");
+  CheckEq(code(check("mods.update", Object({{"id", "../x"}}))), "bad_args", "mods update takes a mod id");
+  CheckEq(check("mods.list", Json::MakeObject()).capability, "status", "mods list is read by anyone");
+  {
+    const std::vector<ModFacts> mods = {{"a.b", "changed", false, false}};
+    std::string text;
+    Check(WriteJson(ModsListData("/c", mods), &text), "mods list is written");
+    CheckEq(text, R"({"folder":"/c","mods":[{"id":"a.b","state":"changed","on":false,"running":false}]})", "what mods list answers");
+    ModAdded added{"a.b", "B", std::string(64, 'a'), "From the folder /x", true};
+    Check(WriteJson(ModsAddData(added), &text), "mods add is written");
+    CheckHas(text, "\"alreadyWaiting\":true", "mods add says the version was there");
+    CheckHas(text, "Nothing runs until you approve it there", "mods add says who approves");
+  }
   CheckEq(code(check("no.such", Json::MakeObject())), "unknown_verb", "a word that is no verb");
   CheckEq(code(check("status", Object({{"extra", true}}))), "bad_args", "an argument it does not take");
   CheckEq(code(check("tabs.close", Object({{"extra", true}}))), "bad_args", "the arguments before the grant");
@@ -1786,7 +1806,7 @@ void Dispatch() {
                                          "reload",    "close",       "tab.list",      "tab.new",       "tab.select",   "tab.close",
                                          "tab.adopt",   "snapshot",   "wait",          "get.text",      "get.html",    "get.value",
                                          "get.attr",  "get.title",   "get.url",       "get.count",     "get.box",     "is.visible",
-                                         "is.enabled", "is.checked"};
+                                         "is.enabled", "is.checked", "mods.list",   "mods.add",    "mods.update"};
     Check(answered == built.contains(name), name + ": answered");
     if (name == "instances") {
       Check(NotBuiltYet(verb).code == "unsupported" && !ArrivesInPr(name), "instances is the tool's");

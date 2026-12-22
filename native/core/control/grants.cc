@@ -60,6 +60,11 @@ Words WordsFor(const Capability& capability) {
             "opening your downloads; and putting the keyboard on an open pop-up, such as a permission question.",
             "Run the commands that ask first"};
   }
+  if (capability.name == "mods.add") {
+    return {"Allow a script to add mods for you to review?",
+            "It could copy a folder on this computer, or download a git repository, into the place where mods wait for you. Nothing runs until you review it in Settings and turn it on.",
+            "Add mods for you to review"};
+  }
   if (capability.name == "page.read") {
     return {"A script wants to use pages on " + site, "It could read whatever you can see on " + site + " while you are signed in.", "Read pages on " + site};
   }
