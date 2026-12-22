@@ -1,20 +1,29 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The main window's keys, pressed for real, in Chromium's interactive_ui_tests (--gtest_filter=BrowserKeysTest.*). keybindings_reference and command_registry_defaults_test say which key a command has;
 // this is for whether pressing it does what it says while a page has the keyboard.
+#include "base/files/file_util.h"
+#include "base/functional/callback_helpers.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/test_future.h"
+#include "base/threading/thread_restrictions.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/lifetime/browser_close_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
+#include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/browser_widget.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/javascript_dialogs/app_modal_dialog_controller.h"
+#include "components/javascript_dialogs/app_modal_dialog_queue.h"
+#include "components/javascript_dialogs/app_modal_dialog_view.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/test/browser_test_utils.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
@@ -261,6 +270,8 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ASpaceMovesIntoAProfileJustMade) {
   const std::string second = AddSpace(u"Second");
   ProfileManager* const manager = g_browser_process->profile_manager();
   Profile& profile = profiles::testing::CreateProfileSync(manager, manager->GenerateNextProfileDirectoryPath());
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  ASSERT_FALSE(base::PathExists(profile.GetPath().AppendASCII("Preferences")));
   base::test::TestFuture<bool> moved;
   MoveSpaceToProfile(browser(), second, profile.GetPath(), moved.GetCallback());
   EXPECT_TRUE(moved.Get());
@@ -268,6 +279,16 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ASpaceMovesIntoAProfileJustMade) {
   EXPECT_TRUE(has(&profile));
   EXPECT_FALSE(has(browser()->GetProfile()));
   EXPECT_NE(first, second);
+  const auto saved = [](Profile* of) {
+    base::test::TestFuture<void> written;
+    of->GetPrefs()->CommitPendingWrite(base::DoNothing(), written.GetCallback());
+    EXPECT_TRUE(written.Wait());
+    std::string text;
+    EXPECT_TRUE(base::ReadFileToString(of->GetPath().AppendASCII("Preferences"), &text));
+    return text.contains("\"Second\"");
+  };
+  EXPECT_TRUE(saved(&profile));
+  EXPECT_FALSE(saved(browser()->GetProfile()));
 }
 
 // The next Space may be another Profile's, whose window takes this one's place.
@@ -323,6 +344,58 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingTheShownWindowQuits) {
   TurnSideways(WHEEL_DELTA);
   ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
   other_.ExtractAsDangling()->GetWindow()->Close();
+  EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().empty(); }));
+}
+
+// A window that comes up between the click and the quit stays: only the closed one goes.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, AWindowOpenedAsTheShownOneClosesStays) {
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  Profile* const profile = other_->GetProfile();
+  other_.ExtractAsDangling()->GetWindow()->Close();
+  BrowserWindowInterface* const opened = CreateBrowserWindow(BrowserWindowCreateParams(*profile, /*from_user_gesture=*/true));
+  chrome::AddTabAt(opened, GURL("about:blank"), -1, true);
+  opened->GetWindow()->Show();
+  EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().size() == 2; }));
+  Pause(base::Seconds(1));
+  EXPECT_TRUE(Shows(opened));
+  EXPECT_TRUE(IsHiddenByHandOff(browser()));
+}
+
+// The last window on screen may be a Guest's.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingAGuestWindowLastQuits) {
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  BrowserWindowInterface* const guest = CreateGuestBrowser();
+  other_.ExtractAsDangling()->GetWindow()->Close();
+  ASSERT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().size() == 2; }));
+  EXPECT_TRUE(Shows(guest));
+  guest->GetWindow()->Close();
+  EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().empty(); }));
+}
+
+// Closing again while the quit waits for an answer asks nothing more; after "Cancel" the window can be closed as before.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingTwiceAsksOnce) {
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  content::WebContents* const page = other_->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(page, GURL("data:text/html,<script>onbeforeunload=e=>e.preventDefault()</script>")));
+  content::PrepContentsForBeforeUnloadTest(page);
+  other_->GetWindow()->Close();
+  other_->GetWindow()->Close();
+  javascript_dialogs::AppModalDialogController* const question = ui_test_utils::WaitForAppModalDialog();
+  other_->GetWindow()->Close();
+  question->view()->CancelAppModalDialog();
+  Pause(base::Seconds(1));
+  EXPECT_FALSE(javascript_dialogs::AppModalDialogQueue::GetInstance()->HasActiveDialog());
+  EXPECT_FALSE(BrowserCloseManager::IsClosingAllBrowsers());
+  EXPECT_TRUE(Shows(other_));
+  EXPECT_TRUE(IsHiddenByHandOff(browser()));
+  other_.ExtractAsDangling()->GetWindow()->Close();
+  ui_test_utils::WaitForAppModalDialog()->view()->AcceptAppModalDialog();
   EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().empty(); }));
 }
 
