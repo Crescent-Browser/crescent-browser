@@ -59,4 +59,32 @@ class ModRefusalLog {
   std::map<std::string, std::vector<ModRefusalRecord>, std::less<>> by_mod_;
 };
 
+// ---- How often a mod may act ----
+
+// A mod may make at most this many calls that change something (tabs.open, pins.add, spaces.switch) in any window of this length. A call over the limit is refused and not
+// counted, so a mod that keeps trying gets its next call as soon as the oldest of the counted ones is this old.
+inline constexpr size_t kModActionsPerWindow = 20;
+inline constexpr int64_t kModActionWindowMs = 10000;
+
+// The calls that changed something, of each mod of a Profile. Kept beside the refusals and as long as they are, so turning a mod off and on changes nothing of it.
+class ModActionLimit {
+ public:
+  ModActionLimit();
+  ~ModActionLimit();
+  ModActionLimit(const ModActionLimit&) = delete;
+  ModActionLimit& operator=(const ModActionLimit&) = delete;
+
+  // Whether the mod `mod_id` (its extension id) may change something at `now_ms`, on a clock that never goes back. Counts nothing. No for an empty id, and for a mod that
+  // is not yet counted while kModRefusalMods have changed something in the window.
+  bool Allows(std::string_view mod_id, int64_t now_ms);
+  // A change the mod made at `now_ms`. A call that was refused or changed nothing is not given here.
+  void Count(std::string_view mod_id, int64_t now_ms);
+
+ private:
+  // Drops the times that are over, and the mods that have none left, so that the table never stays full.
+  void Prune(int64_t now_ms);
+
+  std::map<std::string, std::vector<int64_t>, std::less<>> by_mod_;  // the counted times, the oldest first
+};
+
 }  // namespace crescent::config

@@ -37,6 +37,7 @@
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 #include "crescent/archive_keys.h"
 #include "crescent/browser_import.h"
+#include "crescent/change_origin.h"
 #include "crescent/folder_registry.h"
 #include "crescent/imported_state.h"
 #include "crescent/profile_handoff.h"
@@ -165,7 +166,9 @@ void Finish(Window window, base::FilePath session, std::set<std::string> created
 }
 
 void CreateBatch(Window window, base::FilePath session, std::vector<ImportedPin> pins, size_t start,
-                 std::set<std::string> created) {
+                 std::set<std::string> created, ChangeOrigin asked) {
+  // The batches are the change of whoever asked for the first one (a script's or a mod's switch of Space), not the person's.
+  const ScopedChangeOrigin origin(asked.actor, asked.name);
   if (!window) {
     Running().erase(session);
     return;
@@ -231,7 +234,7 @@ void CreateBatch(Window window, base::FilePath session, std::vector<ImportedPin>
     // sidebar's progress row repaints.
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
         FROM_HERE,
-        base::BindOnce(&CreateBatch, window, session, std::move(pins), end, std::move(created)),
+        base::BindOnce(&CreateBatch, window, session, std::move(pins), end, std::move(created), std::move(asked)),
         base::Milliseconds(16));
     return;
   }
@@ -266,10 +269,10 @@ void MaterializeImportedPins(BrowserWindowInterface* browser) {
   // identities, the first batch of tabs) is work for after its first frame, not in front of it, so this gate is ahead of all of
   // it. The switch posts this again then.
   if (RunAfterSwitchPresented(browser, base::BindOnce(
-                                           [](base::WeakPtr<BrowserWindowInterface> window) {
-                                             if (window) MaterializeImportedPins(window.get());
+                                           [](base::WeakPtr<BrowserWindowInterface> window, const ChangeOrigin& asked) {
+                                             if (window) RunAsAsked(asked, [&] { MaterializeImportedPins(window.get()); });
                                            },
-                                           browser->GetWeakPtr()))) {
+                                           browser->GetWeakPtr(), CurrentChangeOrigin()))) {
     return;
   }
   const base::TimeTicks setup_start = base::TimeTicks::Now();
@@ -339,7 +342,7 @@ void MaterializeImportedPins(BrowserWindowInterface* browser) {
   RefreshFoldersPanel(browser);
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(&CreateBatch, browser->GetWeakPtr(), session, std::move(pins),
-                                size_t{0}, std::move(done)));
+                                size_t{0}, std::move(done), CurrentChangeOrigin()));
 }
 
 }  // namespace crescent

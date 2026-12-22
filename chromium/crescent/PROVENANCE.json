@@ -195,6 +195,12 @@
     "browser_import_view.cc": {
       "provenance": "crescent"
     },
+    "browsing_actions.cc": {
+      "provenance": "crescent"
+    },
+    "browsing_actions.h": {
+      "provenance": "crescent"
+    },
     "bulk_tabs.h": {
       "provenance": "crescent"
     },
@@ -1238,6 +1244,12 @@
     "mod_api_events.h": {
       "provenance": "crescent"
     },
+    "mod_api_folders.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_folders.h": {
+      "provenance": "crescent"
+    },
     "mod_api_gate.cc": {
       "provenance": "crescent"
     },
@@ -1256,6 +1268,12 @@
     "mod_api_permissions.h": {
       "provenance": "crescent"
     },
+    "mod_api_pins.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_pins.h": {
+      "provenance": "crescent"
+    },
     "mod_api_smoke.cc": {
       "provenance": "crescent"
     },
@@ -1263,6 +1281,12 @@
       "provenance": "crescent"
     },
     "mod_api_spaces.h": {
+      "provenance": "crescent"
+    },
+    "mod_api_tabs.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_tabs.h": {
       "provenance": "crescent"
     },
     "mod_api_theme.cc": {

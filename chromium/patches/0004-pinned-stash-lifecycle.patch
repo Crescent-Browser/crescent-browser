@@ -4561,7 +4561,7 @@ new file mode 100644
 index 0000000000..debb0831c4
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.cc
-@@ -0,0 +1,653 @@
+@@ -0,0 +1,662 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -4858,6 +4858,15 @@ index 0000000000..debb0831c4
 +}
 +
 +GURL SavedURL(content::WebContents* contents) { return Data(contents)->saved_url; }
++GURL AddressPinningWouldSave(content::WebContents* contents) {
++  // SetPinned's own order, with nothing changed.
++  const auto* state = Data(contents);
++  if (state->kept) {
++    KeptPin kept = *state->kept;
++    if (kept.ReturnsOn(contents->GetVisibleURL())) return kept.saved_url;
++  }
++  return state->saved_url.is_empty() ? contents->GetVisibleURL() : state->saved_url;
++}
 +bool IsStashed(content::WebContents* contents) { return Data(contents)->stashed; }
 +
 +void PauseImportedStoreUpdates(bool paused) {
@@ -5220,7 +5229,7 @@ new file mode 100644
 index 0000000000..cdf08cc904
 --- /dev/null
 +++ b/chrome/browser/ui/tabs/crescent_stash.h
-@@ -0,0 +1,183 @@
+@@ -0,0 +1,185 @@
 +// Copyright 2026 Crescent Authors
 +// Use of this source code is governed by a BSD-style license that can be
 +// found in the LICENSE file.
@@ -5303,6 +5312,8 @@ index 0000000000..cdf08cc904
 +
 +// Local per-tab metadata. Never a cookie store or a cloud/offline-page library.
 +GURL SavedURL(content::WebContents* contents);
++// The address pinning the tab now would save with the pin (SetPinned): its earlier pin's when it takes that back, else what it shows. It may be one a pin does not keep.
++GURL AddressPinningWouldSave(content::WebContents* contents);
 +bool IsStashed(content::WebContents* contents);
 +void SetPinned(content::WebContents* contents, bool pinned);
 +void SetStashed(content::WebContents* contents, bool stashed);

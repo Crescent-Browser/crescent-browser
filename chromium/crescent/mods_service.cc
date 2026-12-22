@@ -78,7 +78,7 @@ class ModsPolicyProvider : public extensions::ManagementPolicy::Provider {
   base::FilePath profile_path_;
 };
 
-ModsService::ModsService(Profile* profile) : profile_(profile), registry_(extensions::ExtensionRegistry::Get(profile)), refusals_(std::make_unique<config::ModRefusalLog>()) {
+ModsService::ModsService(Profile* profile) : profile_(profile), registry_(extensions::ExtensionRegistry::Get(profile)), refusals_(std::make_unique<config::ModRefusalLog>()), action_limit_(std::make_unique<config::ModActionLimit>()) {
   // Chromium loads the unpacked extensions it remembers while it starts; the engine looks at them once it is signalled that it has done so.
   extensions::ExtensionSystem::Get(profile_)->ready().Post(FROM_HERE, base::BindOnce(&ModsService::OnExtensionsReady, weak_factory_.GetWeakPtr()));
 }

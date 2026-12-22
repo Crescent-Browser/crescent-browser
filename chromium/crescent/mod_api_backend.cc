@@ -2,22 +2,33 @@
 #include "crescent/mod_api_backend.h"
 
 #include <string>
+#include <utility>
 #include <vector>
 
+#include "base/no_destructor.h"
+#include "base/time/time.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
-#include "base/no_destructor.h"
-#include "components/sessions/content/session_tab_helper.h"
-#include "content/public/browser/web_contents.h"
-#include "crescent/theme_vars_handler.h"
 #include "components/prefs/pref_service.h"
+#include "components/sessions/content/session_tab_helper.h"
 #include "components/sessions/core/session_id.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/web_contents.h"
+#include "crescent/browsing_actions.h"
+#include "crescent/change_origin.h"
+#include "crescent/command_bar.h"
+#include "crescent/folder_registry.h"
 #include "crescent/prism_views.h"
+#include "crescent/theme_vars_handler.h"
 #include "crescent/theme_vars_policy.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
+#include "url/gurl.h"
+#include <native/core/config/mod_api_refusals.h>
+#include <native/core/config/openable_address.h>
 
 namespace crescent {
 
@@ -28,6 +39,9 @@ ActiveSpaceMemory& Memory() {
   static base::NoDestructor<ActiveSpaceMemory> memory;
   return *memory;
 }
+
+// Milliseconds on a clock that never goes back.
+int64_t Now() { return (base::TimeTicks::Now() - base::TimeTicks()).InMilliseconds(); }
 
 ModApiWindowFacts FactsOf(BrowserWindowInterface* browser, Profile* original) {
   ModApiWindowFacts facts;
@@ -41,7 +55,8 @@ ModApiWindowFacts FactsOf(BrowserWindowInterface* browser, Profile* original) {
 
 }  // namespace
 
-BrowserModApiBackend::BrowserModApiBackend(Profile* profile, content::WebContents* sender) : profile_(profile->GetOriginalProfile()), sender_(sender) {}
+BrowserModApiBackend::BrowserModApiBackend(Profile* profile, content::WebContents* sender, std::string actor, std::string extension_id, config::ModActionLimit* limit)
+    : profile_(profile->GetOriginalProfile()), sender_(sender), actor_(std::move(actor)), extension_id_(std::move(extension_id)), limit_(limit) {}
 
 BrowserModApiBackend::~BrowserModApiBackend() = default;
 
@@ -119,9 +134,154 @@ ModApiBackend::ActiveSpaceAnswer BrowserModApiBackend::SpacesGetActive(int windo
     return false;
   });
   if (!found) return answer;
+  answer.window_id = found->GetSessionID().id();
+  answer.draft = CanUseSpaces(found) && IsDraftSpaceId(found->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref), ActiveSpace(found));
   answer.space = ListedActiveSpaceOf(found);
   answer.kind = answer.space.empty() ? ActiveSpaceAnswer::Kind::kNoSpaces : ActiveSpaceAnswer::Kind::kSpace;
   return answer;
+}
+
+std::vector<BrowserWindowInterface*> BrowserModApiBackend::ListedWindows() const {
+  std::vector<BrowserWindowInterface*> windows;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
+    if (IsListedWindow(browser, profile_)) windows.push_back(browser);
+    return true;
+  });
+  return windows;
+}
+
+BrowserWindowInterface* BrowserModApiBackend::ListedWindow(int window_id) const {
+  for (BrowserWindowInterface* browser : ListedWindows()) {
+    if (window_id == kModApiWindowIdCurrent || browser->GetSessionID().id() == window_id) return browser;
+  }
+  return nullptr;
+}
+
+std::vector<ModTab> BrowserModApiBackend::Tabs() {
+  // No pin sync is run first (FlushPinSync works on every Profile): a read answers from what is there now.
+  std::vector<ModTab> tabs;
+  for (BrowserWindowInterface* browser : ListedWindows()) {
+    const bool spaces = CanUseSpaces(browser);
+    TabStripModel* model = browser->GetTabStripModel();
+    for (int i = 0; i < model->count(); ++i) {
+      tabs::TabInterface* tab = model->GetTabAtIndex(i);
+      if (!IsListedTab(tab)) continue;
+      content::WebContents* contents = tab->GetContents();
+      const SessionID tab_id = sessions::SessionTabHelper::IdForTab(contents);
+      if (!tab_id.is_valid()) continue;
+      ModTab found;
+      found.tab_id = tab_id.id();
+      found.window_id = browser->GetSessionID().id();
+      found.pinned = tab->IsPinned();
+      found.favorite = found.pinned && IsFavorite(contents);
+      if (spaces && !found.favorite) found.space = SpaceForTab(browser, tab);
+      if (found.pinned && !found.favorite) found.folder = TabFolder(contents);
+      found.split = SplitOf(tab);
+      found.id = TabArchiveIdentity(contents);
+      // A page that is not loaded stands in for the address it was saved at, as the command line reads it.
+      const bool stashed = IsStashed(contents) && SavedURL(contents).is_valid();
+      found.url = (stashed ? SavedURL(contents) : contents->GetVisibleURL()).spec();
+      if (!stashed) found.committed_url = contents->GetLastCommittedURL().spec();
+      found.saved_url = AddressPinningWouldSave(contents).spec();
+      found.grouped = tab->GetGroup().has_value();
+      tabs.push_back(std::move(found));
+    }
+  }
+  return tabs;
+}
+
+std::vector<ModPin> BrowserModApiBackend::Pins() {
+  std::vector<std::string> spaces;
+  for (const base::Value& space : SpacesNow(profile_)) {
+    if (const std::string* id = space.GetDict().FindString("id")) spaces.push_back(*id);
+  }
+  ProfileOrganization read = ReadProfileOrganization(profile_, ListedWindows(), spaces);
+  std::vector<ModPin> pins;
+  for (BrowsingPin& from : read.pins) {
+    ModPin pin;
+    pin.id = std::move(from.id);
+    pin.space = std::move(from.space);
+    pin.folder = std::move(from.folder);
+    // What is saved with the pin, never the page the tab shows now: that is chrome.tabs's to tell, under its own permission.
+    pin.url = std::move(from.saved_url);
+    pin.title = std::move(from.saved_title);
+    pin.name = std::move(from.name);
+    pin.favorite = from.favorite;
+    pins.push_back(std::move(pin));
+  }
+  return pins;
+}
+
+std::vector<ModFolder> BrowserModApiBackend::Folders() {
+  // From the folders' own record: the pins are not read.
+  std::vector<ModFolder> folders;
+  const PrefService* const prefs = profile_->GetPrefs();
+  const base::DictValue& data = prefs->GetDict(kSidebarFoldersPref);
+  if (data.empty() || !IsValidSidebarFolders(data, prefs->GetDict(kWorkspaceRegistryPref))) return folders;
+  for (const base::Value& value : *data.FindList("folders")) {
+    const base::DictValue& record = value.GetDict();
+    ModFolder folder;
+    folder.id = *record.FindString("id");
+    folder.name = *record.FindString("name");
+    folder.space = *record.FindString("space_id");
+    folder.parent = *record.FindString("parent_id");
+    folder.name_from_page = IsSidebarFolderNameFromFeed(record);
+    folders.push_back(std::move(folder));
+  }
+  return folders;
+}
+
+bool BrowserModApiBackend::MayOpen(const std::string& url) {
+  const GURL address(url);
+  return address.is_valid() && address.SchemeIsHTTPOrHTTPS() && !address.has_username() && !address.has_password() && address.spec().size() <= config::kMaxPinAddressBytes;
+}
+
+bool BrowserModApiBackend::MayAct() { return limit_ && limit_->Allows(extension_id_, Now()); }
+
+void BrowserModApiBackend::Acted() {
+  if (limit_) limit_->Count(extension_id_, Now());
+}
+
+bool BrowserModApiBackend::Busy() {
+  // Listed windows only: what a Private window is doing must not change any answer.
+  for (BrowserWindowInterface* browser : ListedWindows()) {
+    if (IsBlankSplitPickerShowing(browser)) return true;
+  }
+  return false;
+}
+
+int BrowserModApiBackend::OpenTab(const std::string& url, const std::string& space, bool active) {
+  BrowserWindowInterface* browser = ListedWindow(kModApiWindowIdCurrent);
+  if (!browser) return -1;
+  const ScopedChangeOrigin origin(ChangeActor::kScript, actor_);
+  content::WebContents* contents = OpenScriptTab(browser, GURL(url), CanUseSpaces(browser) ? space : std::string(), /*new_window=*/false, active, [] {}, nullptr);
+  if (!contents) return -1;
+  const SessionID tab_id = sessions::SessionTabHelper::IdForTab(contents);
+  return tab_id.is_valid() ? tab_id.id() : -1;
+}
+
+std::string BrowserModApiBackend::PinTab(int tab_id, const std::string& space, const std::string& folder) {
+  for (BrowserWindowInterface* browser : ListedWindows()) {
+    TabStripModel* model = browser->GetTabStripModel();
+    for (int i = 0; i < model->count(); ++i) {
+      tabs::TabInterface* tab = model->GetTabAtIndex(i);
+      if (!IsListedTab(tab) || sessions::SessionTabHelper::IdForTab(tab->GetContents()).id() != tab_id) continue;
+      // What Move To is never given, asked of the tab as it is now.
+      if (tab->GetSplit() || tab->GetGroup().has_value() || tab->IsPinned()) return std::string();
+      const ScopedChangeOrigin origin(ChangeActor::kScript, actor_);
+      // Not carried to the other windows here: that pass is every Profile's.
+      const std::vector<std::string> done = MoveScriptTabs(browser, {tab}, space, folder, /*pin=*/true, /*carry_now=*/false);
+      return done.empty() ? std::string() : done.front();
+    }
+  }
+  return std::string();
+}
+
+bool BrowserModApiBackend::SwitchSpace(int window_id, const std::string& space) {
+  BrowserWindowInterface* browser = ListedWindow(window_id);
+  if (!browser || !CanUseSpaces(browser)) return false;
+  const ScopedChangeOrigin origin(ChangeActor::kScript, actor_);
+  return crescent::SwitchSpace(browser, space);
 }
 
 }  // namespace crescent

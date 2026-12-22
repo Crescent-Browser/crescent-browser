@@ -67,6 +67,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "crescent/browser_import.h"
+#include "crescent/browsing_actions.h"
 #include "crescent/command_bar.h"
 #include "crescent/config_service.h"
 #include "crescent/control_prompt.h"
@@ -108,11 +109,6 @@ namespace crescent {
 
 namespace {
 
-// A window a script may name or be asked in: a normal one that is not closing.
-bool IsOpenNormalWindow(BrowserWindowInterface* browser) {
-  return browser->GetType() == BrowserWindowInterface::TYPE_NORMAL && !browser->IsDeleteScheduled() && !browser->GetTabStripModel()->closing_all();
-}
-
 std::string DirOf(Profile* profile) { return profile->GetPath().BaseName().AsUTF8Unsafe(); }
 
 std::string NumberOf(BrowserWindowInterface* browser) { return base::NumberToString(browser->GetSessionID().id()); }
@@ -141,19 +137,6 @@ bool HasDialog(BrowserWindowInterface* browser) {
 
 // The rules of what is shown and to whom are native/core/control/listing.h's: this only says what the Profile holds. Every address goes through DisplaySpec, so
 // that no user name or password leaves the browser.
-
-bool IsLoadedTab(tabs::TabInterface* tab) {
-  content::WebContents* const contents = tab->GetContents();
-  return !IsStashed(contents) && !IsPinUnloaded(tab) && !contents->GetController().NeedsReload() && !contents->WasDiscarded();
-}
-
-std::string SplitOf(tabs::TabInterface* tab) {
-  const auto split = tab->GetSplit();
-  return split ? split->ToString() : std::string();
-}
-
-// Whether the tab has a row of its own: not a Space's empty state, and not a pin that is being removed.
-bool IsListedTab(tabs::TabInterface* tab) { return !IsSpaceFiller(tab) && !IsPinClosing(tab->GetContents()); }
 
 // TabFacts::live: the tab's handle. It is the tab's while the tab exists, through a move to another window and through an unload or a discard, which
 // replace the page inside it, and no later tab gets it.
@@ -215,145 +198,28 @@ control::WindowTabs WindowTabsOf(BrowserWindowInterface* window) {
   return out;
 }
 
-// The pins found so far, each once: a pin is in every window of its Profile, loaded in some.
-struct FoundPins {
-  FoundPins();
-  FoundPins(const FoundPins&) = delete;
-  FoundPins& operator=(const FoundPins&) = delete;
-  ~FoundPins();
-
-  void Add(control::PinFacts pin) {
-    if (pin.id.empty()) return;
-    const auto [at, added] = index.try_emplace(pin.id, all.size());
-    if (added) {
-      all.push_back(std::move(pin));
-    } else if (pin.loaded) {
-      all[at->second].loaded = true;
-    }
-  }
-  // Puts the pin with this id, and the other panes of its split view, next in `ordered`.
-  void Place(const std::string& id) {
-    const auto at = index.find(id);
-    if (at == index.end() || !placed.insert(id).second) return;
-    ordered.push_back(all[at->second]);
-    const std::string split = all[at->second].split;
-    if (split.empty()) return;
-    for (const control::PinFacts& pane : all) {
-      if (pane.split == split && placed.insert(pane.id).second) ordered.push_back(pane);
-    }
-  }
-
-  std::vector<control::PinFacts> all;
-  std::map<std::string, size_t> index;
-  std::vector<control::PinFacts> ordered;
-  std::set<std::string> placed;
-};
-
-FoundPins::FoundPins() = default;
-FoundPins::~FoundPins() = default;
-
-// The pins of the Profile and its folders, in the sidebar's order. `windows` are its normal windows, the most recently used first.
+// The pins of the Profile and its folders, in the sidebar's order. `windows` are its normal windows, the most recently used first. The walk is shared with chrome.crescent
+// (browsing_actions.h).
 void ReadPinsAndFolders(Profile* profile, const std::vector<BrowserWindowInterface*>& windows, control::BrowsingFacts* facts) {
-  const PrefService* const prefs = profile->GetPrefs();
-  const base::DictValue& registry = prefs->GetDict(kWorkspaceRegistryPref);
-  const std::vector<RetainedPin> kept = RetainedProfilePins(profile).value_or(std::vector<RetainedPin>());
-  std::map<std::string, std::string> kept_titles;
-  for (const RetainedPin& pin : kept) kept_titles.emplace(pin.identity, pin.title);
-
-  // The window with the most pins says their order.
-  BrowserWindowInterface* reference = nullptr;
-  int most = -1;
-  for (BrowserWindowInterface* window : windows) {
-    TabStripModel* const strip = window->GetTabStripModel();
-    const int pinned = strip->IndexOfFirstNonPinnedTab();
-    if (pinned > most) {
-      most = pinned;
-      reference = window;
-    }
+  std::vector<std::string> spaces;
+  for (const control::SpaceFacts& space : facts->spaces) spaces.push_back(space.id);
+  ProfileOrganization organization = ReadProfileOrganization(profile, windows, spaces);
+  for (BrowsingFolder& folder : organization.folders) {
+    facts->folders.push_back({std::move(folder.id), std::move(folder.name), std::move(folder.space), std::move(folder.parent), folder.name_from_page});
   }
-  std::vector<BrowserWindowInterface*> ordered_windows = windows;
-  std::ranges::stable_partition(ordered_windows, [reference](BrowserWindowInterface* window) { return window == reference; });
-
-  FoundPins found;
-  std::set<std::string> live;
-  for (BrowserWindowInterface* window : ordered_windows) {
-    for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
-      content::WebContents* const contents = tab->GetContents();
-      const std::string identity = TabArchiveIdentity(contents);
-      live.insert(identity);
-      if (!tab->IsPinned() || !IsListedTab(tab)) continue;
-      control::PinFacts pin;
-      pin.id = identity;
-      pin.favorite = IsFavorite(contents);
-      if (!pin.favorite) {
-        pin.space = SpaceForTab(window, tab);
-        pin.folder = TabFolder(contents);
-      }
-      pin.split = SplitOf(tab);
-      const GURL saved = SavedURL(contents);
-      pin.url = DisplaySpec(saved.is_valid() ? saved : contents->GetVisibleURL());
-      // A pin that has gone elsewhere shows another page's title: its own is the one the Profile keeps.
-      if (saved.is_valid() && !IsStashed(contents) && contents->GetLastCommittedURL() != saved) {
-        const auto title = kept_titles.find(identity);
-        if (title != kept_titles.end()) pin.title = title->second;
-      } else {
-        pin.title = base::UTF16ToUTF8(contents->GetTitle());
-      }
-      pin.name = base::UTF16ToUTF8(PinName(contents));
-      pin.loaded = IsLoadedTab(tab);
-      found.Add(std::move(pin));
-    }
-  }
-  // A pin the Profile keeps that no window holds.
-  for (const RetainedPin& retained : kept) {
+  for (BrowsingPin& found : organization.pins) {
     control::PinFacts pin;
-    pin.id = retained.identity;
-    pin.favorite = retained.favorite;
-    if (!pin.favorite) {
-      pin.space = ResolveSpaceID(registry, retained.space);
-      pin.folder = retained.folder;
-    }
-    pin.split = retained.split;
-    pin.url = DisplaySpec(GURL(retained.url));
-    pin.title = retained.title;
-    pin.name = base::UTF16ToUTF8(retained.name);
-    found.Add(std::move(pin));
+    pin.id = std::move(found.id);
+    pin.space = std::move(found.space);
+    pin.folder = std::move(found.folder);
+    pin.split = std::move(found.split);
+    pin.url = std::move(found.url);
+    pin.title = std::move(found.title);
+    pin.name = std::move(found.name);
+    pin.favorite = found.favorite;
+    pin.loaded = found.loaded;
+    facts->pins.push_back(std::move(pin));
   }
-  // A pin an import brought that no window has made yet (space_menu.cc, AllPendingPins).
-  const base::DictValue& library = prefs->GetDict(kImportedLibraryPref);
-  if (!library.empty() && IsValidImportedLibrary(library)) {
-    auto organization = BuildImportedOrganization(library);
-    const SidebarFolderIndex index = IndexSidebarFolders(prefs->GetDict(kSidebarFoldersPref));
-    std::erase_if(organization.tab_folder, [&index](const auto& entry) { return !index.contains(entry.second); });
-    for (const ImportedPin& imported : PendingImportedPins(library, organization.tab_folder, live)) {
-      control::PinFacts pin;
-      pin.id = imported.id;
-      pin.favorite = imported.favorite;
-      if (!pin.favorite) {
-        pin.space = imported.space_id;
-        pin.folder = imported.folder_id;
-      }
-      pin.url = DisplaySpec(GURL(imported.url));
-      pin.title = imported.title;
-      pin.name = imported.custom_name;
-      found.Add(std::move(pin));
-    }
-  }
-
-  const base::DictValue& folders = prefs->GetDict(kSidebarFoldersPref);
-  for (const control::SpaceFacts& space : facts->spaces) {
-    for (const SpaceOutlineRow& row : SpaceOutline(profile, reference, space.id)) {
-      if (row.kind == SpaceOutlineRow::Kind::kFolder) {
-        const base::DictValue* const record = FindSidebarFolder(folders, row.id);
-        facts->folders.push_back({row.id, base::UTF16ToUTF8(row.title), space.id, row.list, record && IsSidebarFolderNameFromFeed(*record)});
-      } else {
-        found.Place(row.id);
-      }
-    }
-  }
-  // What the sidebar's pinned rows leave out: the Favorites, sleeping pins and what no window holds.
-  for (const control::PinFacts& pin : found.all) found.Place(pin.id);
-  facts->pins = std::move(found.ordered);
 }
 
 // The loaded Profile kept in this directory: never a private or Guest one, which have no directory of their own.
@@ -775,28 +641,14 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     const bool made = window.empty();
     BrowserWindowInterface* const browser = made ? NewWindow(profile_dir) : WindowForScript(window);
     if (!browser || DirOf(browser->GetProfile()) != profile_dir) return failed(control::OpenResult::kNoWindow);
-    std::unique_ptr<content::WebContents> contents = content::WebContents::Create(content::WebContents::CreateParams(browser->GetProfile()));
-    content::WebContents* const page = contents.get();
-    if (CanUseSpaces(browser)) {
-      const std::string in = space.empty() ? ActiveSpace(browser) : space;
-      if (!in.empty()) SetTabSpace(page, in);
-    }
-    TabStripModel* const strip = browser->GetTabStripModel();
-    // At the top of Today, and selected only once its load has started, so that a failure leaves what is selected. A new window has no other tab.
-    strip->InsertWebContentsAt(strip->IndexOfFirstNonPinnedTab(), std::move(contents), made ? AddTabTypes::ADD_ACTIVE : AddTabTypes::ADD_NONE);
-    content::NavigationController::LoadURLParams load(address);
-    load.transition_type = ui::PAGE_TRANSITION_AUTO_TOPLEVEL;
-    const auto started = page->GetController().LoadURLWithParamsForResult(load);
-    if (!started.has_value()) {
-      strip->CloseWebContents(page, TabCloseTypes::CLOSE_NONE);
+    base::WeakPtr<content::NavigationHandle> navigation;
+    // Its pins, as for any other new window, and only once it is known to stay: a request left by a window that went would give the next one the pins. The fill is a
+    // posted task, so asking here is in time for it.
+    content::WebContents* const page = OpenScriptTab(browser, address, space, made, !background, [&] { if (made) RequestWindowPinsFor(browser); }, &navigation);
+    if (!page) {
       if (made) browser->GetWindow()->Close();  // it was never shown
       return failed(control::OpenResult::kNotLoaded);
     }
-    // Its pins, as for any other new window, and only now that it stays: a request left by a window that went would give the next one the pins. The fill is a
-    // posted task, so asking here is in time for it.
-    if (made) RequestWindowPinsFor(browser);
-    if (!made && !background) strip->ActivateTabAt(strip->GetIndexOfWebContents(page));
-    if (CanUseSpaces(browser)) RefreshSpaces(browser, made || !background);
     if (made) {
       if (background) {
         browser->GetWindow()->ShowInactive();
@@ -808,7 +660,7 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     const std::string live = tab ? LiveOf(tab) : std::string();
     // For the wait that follows at once (Navigate).
     opened_live_ = live;
-    opened_navigation_ = started.value() ? started.value()->GetNavigationId() : 0;
+    opened_navigation_ = navigation ? navigation->GetNavigationId() : 0;
     return control::OpenedTab{control::OpenResult::kOpened, TabArchiveIdentity(page), NumberOf(browser), DisplaySpec(address), live};
   }
 
@@ -875,72 +727,21 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
                                     const std::string& space,
                                     const std::string& folder,
                                     bool pin) override {
-    std::vector<std::string> done;
     BrowserWindowInterface* const browser = WindowForScript(window);
-    if (!browser || !CanUseSpaces(browser)) return done;
+    if (!browser || !CanUseSpaces(browser)) return std::vector<std::string>();
     // The strip is read once, however many ids there are.
     std::map<std::string, tabs::TabInterface*> listed;
     for (tabs::TabInterface* tab : *browser->GetTabStripModel()) {
       if (IsListedTab(tab)) listed.emplace(TabArchiveIdentity(tab->GetContents()), tab);
     }
-    std::vector<tabs::TabInterface*> shown;  // in the Space the window shows
-    std::vector<std::string> elsewhere;
-    std::map<std::string, base::WeakPtr<tabs::TabInterface>> moving;
-    std::set<std::string> pinned_after;
-    bool only_pins = true;  // of those shown
+    std::vector<tabs::TabInterface*> moving;
     for (const control::TabRef& ref : refs) {
-      const std::string& id = ref.id;
-      const auto found = listed.find(id);
+      const auto found = listed.find(ref.id);
       if (found == listed.end()) continue;
       tabs::TabInterface* const tab = ref.live.empty() ? found->second : NamedTabOf(browser, ref);
-      if (!tab) continue;
-      moving.emplace(id, tab->GetWeakPtr());
-      if (pin || tab->IsPinned()) pinned_after.insert(id);
-      if (CanMoveTabToSpace(tab)) {
-        shown.push_back(tab);
-        only_pins = only_pins && tab->IsPinned();
-      } else {
-        elsewhere.push_back(id);
-      }
+      if (tab) moving.push_back(tab);
     }
-    // Those in the Space the window shows move as one selection of the Move To panel: in the strip's order, and the window goes where they go, on the tab in
-    // front when it is one of them, else on the first that is awake.
-    if (!shown.empty()) {
-      MoveTarget target;
-      target.space = space;
-      target.folder = folder;
-      // Pins alone are "Pin at top level" or a folder; Today tabs without `pin` are "Keep in Today", with any pins beside them staying pins.
-      target.pin = pin || only_pins;
-      target.pins_too = !target.pin;
-      MoveTabsTo(shown, target);
-    }
-    // The rest are in a Space the window does not show: moved as the Library's Spaces page moves a row, which leaves the window where it is.
-    for (const std::string& id : elsewhere) {
-      tabs::TabInterface* const tab = moving[id].get();
-      if (!tab) continue;  // an earlier move closed it
-      if (tab->IsPinned()) {
-        if (SpaceForTab(browser, tab) != space) {
-          MovePinToSpaceAt(browser, tab, space, folder, std::string(), false);
-        } else {
-          PlaceSpaceRow(browser, space, tab, std::string(), TabFolder(tab->GetContents()), folder, std::string(), false);
-        }
-      } else if (pin) {
-        PinTodayTabAt(browser, tab, space, folder, std::string(), false);
-      } else {
-        MoveTabToTodayAt(browser, tab, space, nullptr, nullptr);
-      }
-    }
-    // Carried to the other windows now, while the change is still the script's (copies of new pins past the first 25 follow a frame at a time, as its
-    // own too). Where that moves a copy a window had in front, the pin sync shows another tab there.
-    FlushPinSync();
-    for (const auto& [id, weak] : moving) {
-      tabs::TabInterface* const tab = weak.get();
-      const bool pinned = pinned_after.contains(id);
-      if (tab && tab->IsPinned() == pinned && SpaceForTab(browser, tab) == space && (!pinned || TabFolder(tab->GetContents()) == folder)) done.push_back(id);
-    }
-    // Move To's "Recent", also for tabs that the panel would not have held.
-    if (!done.empty()) RememberMoveFolder(browser, folder);
-    return done;
+    return MoveScriptTabs(browser, moving, space, folder, pin, /*carry_now=*/true);
   }
 
   control::PinMade AddPin(const std::string& profile_dir, const control::NewPin& pin) override {

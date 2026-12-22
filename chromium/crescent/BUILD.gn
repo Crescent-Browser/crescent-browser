@@ -314,7 +314,7 @@ source_set("sidebar_reveal_policy") {
   sources = [ "sidebar_reveal_policy.cc", "sidebar_reveal_policy.h" ]
 }
 source_set("sidebar_commands") {
-  public = [ "archive_keys.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "theme_popover_policy.h", "scroll_hint_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h" ]
+  public = [ "archive_keys.h", "browsing_actions.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "theme_popover_policy.h", "scroll_hint_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h" ]
   # last_tab_navigation.h includes sidebar_reveal_policy.h; bulk_tabs.h url_display.h; space_create_policy.h start_page_urls.h; browser_view compiles theme_vars_handler.cc, which includes
   # theme_vars_policy.h, and gets its path there (no patch changes)
   public_deps = [ ":sidebar_reveal_policy", ":start_page_core", ":theme_vars_policy", ":url_display", "//base", "//chrome/app:command_ids" ]
@@ -1273,6 +1273,7 @@ portable_cpp("config_core") {
     "native/core/config/mod_permissions.h",
     "native/core/config/mods_state.cc",
     "native/core/config/mods_state.h",
+    "native/core/config/openable_address.h",
     "native/core/config/normalization_table.h",
     "native/core/config/numeric.cc",
     "native/core/config/parser.cc",
@@ -1546,14 +1547,20 @@ source_set("mod_api_caller") {
     deps += [ ":mods_engine" ]
   }
 }
+# Who is making a change (change_origin.h). The state's one definition, change_origin.cc, is compiled into the browser on every system (0010, 0013, 0014, 0016).
+source_set("change_origin_public") {
+  public = [ "change_origin.h" ]
+}
 # What the API reads of the browser: the look, the registry and the windows' active Spaces, by the functions Crescent's own windows use.
 source_set("mod_api_backend") {
   sources = [ "mod_api_backend.cc", "mod_api_backend.h" ]
   public_deps = [ ":mod_api_core", "//base" ]
   deps = [
+    ":change_origin_public",  # change_origin.h: ScopedChangeOrigin
+    ":config_core",        # mod_api_refusals.h: ModActionLimit; openable_address.h
     ":onboarding_public",  # prism_views.h: CurrentThemeTokens
     ":page_bar_public",    # theme_vars_handler.h: ThemeTokensForContents (defined in browser_view, with the rest of the handler)
-    ":sidebar_commands",   # workspace_commands.h: ActiveSpace, CanUseSpaces
+    ":sidebar_commands",   # workspace_commands.h; browsing_actions.h, command_bar.h (defined in browser_view)
     ":theme_vars_policy",
     ":workspace_registry",
     "//chrome/browser/profiles:profile",
@@ -1563,6 +1570,7 @@ source_set("mod_api_backend") {
     "//components/sessions",  # SessionTabHelper: the window a page is in
     "//components/sessions:session_id",
     "//content/public/browser",
+    "//url",
   ]
 }
 if (!is_win) {
@@ -1594,9 +1602,9 @@ if (!is_win) {
 # The functions of chrome.crescent. Registered by 0008-browser-services-and-features.patch (chrome/browser/extensions/api/BUILD.gn, with the schemas in
 # chrome/common/extensions/api/api_sources.gni).
 source_set("mod_api") {
-  sources = [ "mod_api_gate.cc", "mod_api_gate.h", "mod_api_spaces.cc", "mod_api_spaces.h", "mod_api_theme.cc", "mod_api_theme.h" ]
+  sources = [ "mod_api_folders.cc", "mod_api_folders.h", "mod_api_gate.cc", "mod_api_gate.h", "mod_api_pins.cc", "mod_api_pins.h", "mod_api_spaces.cc", "mod_api_spaces.h", "mod_api_tabs.cc", "mod_api_tabs.h", "mod_api_theme.cc", "mod_api_theme.h" ]
   public_deps = [ ":mod_api_core", "//base", "//extensions/browser" ]
-  deps = [ ":config_core", ":mod_api_backend", ":mod_api_caller", "//chrome/browser/profiles:profile", "//content/public/browser" ]
+  deps = [ ":config_core", ":mod_api_backend", ":mod_api_caller", ":mod_manifest_handler", "//chrome/browser/profiles:profile", "//content/public/browser", "//extensions/common" ]
   if (!is_win) {
     deps += [ ":mod_api_events", ":mods_engine", ":mods_service" ]
   }

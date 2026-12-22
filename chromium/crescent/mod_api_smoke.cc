@@ -12,6 +12,7 @@
 //     be in.
 // The page side (a real mod calling it, the events arriving, chrome://extensions showing no warning) is tools/chromium-crescent-api-live-smoke.mjs.
 #include <algorithm>
+#include <cstdint>
 #include <iostream>
 #include <map>
 #include <string>
@@ -26,6 +27,7 @@
 #include "crescent/theme_vars_policy.h"
 #include "crescent/themes.h"
 #include "crescent/workspace_registry.h"
+#include <native/core/config/mod_api_refusals.h>
 #include <native/core/config/mod_permissions.h>
 
 namespace {
@@ -66,6 +68,9 @@ crescent::ThemeTokens SomeTokens() {
 // The browser's answers, counted: a refused call must not reach any of them.
 class FakeBackend : public ModApiBackend {
  public:
+  FakeBackend();
+  ~FakeBackend() override;
+
   base::DictValue ThemeGet() override {
     ++asked;
     return crescent::ThemeVariablesDict(SomeTokens());
@@ -78,20 +83,137 @@ class FakeBackend : public ModApiBackend {
     ++asked;
     last_window = window_id;
     ActiveSpaceAnswer answer;
-    if (window_id == 7) {
+    const int meant = window_id == crescent::kModApiWindowIdCurrent ? current_window : window_id;
+    answer.window_id = meant;
+    if (meant == 7) {
       answer.kind = ActiveSpaceAnswer::Kind::kSpace;
       answer.space = kHome;
-    } else if (window_id == 8) {
+    } else if (meant == 8) {
       answer.kind = ActiveSpaceAnswer::Kind::kNoSpaces;
-    } else if (window_id == crescent::kModApiWindowIdCurrent) {
+    } else if (meant == 5 || meant == 9) {
       answer.kind = ActiveSpaceAnswer::Kind::kSpace;
       answer.space = kWork;
+      if (draft) {  // a Create a Space panel is open in the window: `space` is where it came from
+        answer.draft = true;
+        answer.space = draft_from;
+        if (draft_from.empty()) answer.kind = ActiveSpaceAnswer::Kind::kNoSpaces;
+      }
+    } else {
+      answer.window_id = -1;
     }
     return answer;
   }
+  // Three listed windows, 5 (the most recently used, in Work), 7 (in Home) and 9 (with nothing to list): nothing else is a tab or a window to the pure part, whatever else is open.
+  std::vector<crescent::ModTab> Tabs() override {
+    ++asked;
+    const auto tab = [](int tab_id, int window_id, const char* space, const char* id) {
+      crescent::ModTab found;
+      found.tab_id = tab_id;
+      found.window_id = window_id;
+      found.space = space;
+      found.id = id;
+      found.url = "https://example.test/" + std::string(id);
+      found.committed_url = found.url;
+      found.saved_url = found.url;
+      return found;
+    };
+    std::vector<crescent::ModTab> tabs = {tab(1, 5, kWork, "a1"), tab(2, 5, "", "f1"), tab(3, 5, kWork, "p1"), tab(4, 7, kHome, "a4"),
+                                          tab(5, 7, kDraft, "a5"), tab(6, 5, kWork, "s6"), tab(7, 5, kWork, "g7"), tab(8, 5, "", "n8")};
+    tabs[1].pinned = tabs[1].favorite = true;
+    tabs[2].pinned = true;
+    tabs[2].folder = "fw";
+    tabs[5].split = "split";
+    tabs[6].grouped = true;
+    tabs[0].url = first_url;
+    tabs[0].committed_url = first_committed;
+    tabs[0].saved_url = first_saved;
+    return tabs;
+  }
+  std::vector<crescent::ModPin> Pins() override {
+    ++asked;
+    ++pins_read;
+    const auto pin = [](const char* id, const char* space, const char* title, const char* name) {
+      crescent::ModPin found;
+      found.id = id;
+      found.space = space;
+      found.url = "https://example.test/" + std::string(id);
+      found.title = title;
+      found.name = name;
+      return found;
+    };
+    std::vector<crescent::ModPin> pins = {pin("p1", kWork, "Page", ""), pin("p2", kHome, "Page two", "Mine"), pin("f1", "", "Favorite", "")};
+    pins[0].folder = "fw";
+    pins[2].favorite = true;
+    return pins;
+  }
+  std::vector<crescent::ModFolder> Folders() override {
+    ++asked;
+    const auto folder = [](const char* id, const char* name, const char* space, const char* parent) {
+      crescent::ModFolder found;
+      found.id = id;
+      found.name = name;
+      found.space = space;
+      found.parent = parent;
+      return found;
+    };
+    std::vector<crescent::ModFolder> folders = {folder("fw", "Reading", kWork, ""), folder("fl", "A feed's title", kWork, "fw"), folder("fh", "Recipes", kHome, ""),
+                                                folder("fd", "Unsaved", kDraft, "")};
+    folders[1].name_from_page = true;
+    return folders;
+  }
+  bool MayOpen(const std::string& url) override {
+    ++asked;
+    return url.find("refused-by-the-browser") == std::string::npos;
+  }
+  bool MayAct() override {
+    ++asked;
+    return limit.Allows("mod", now_ms);
+  }
+  void Acted() override {
+    ++asked;
+    limit.Count("mod", now_ms);
+  }
+  bool Busy() override {
+    ++asked;
+    return busy;
+  }
+  int OpenTab(const std::string& url, const std::string& space, bool active) override {
+    ++asked;
+    done.push_back("open " + url + " " + space + (active ? " active" : " behind"));
+    return open_fails ? -1 : 100;
+  }
+  std::string PinTab(int tab_id, const std::string& space, const std::string& folder) override {
+    ++asked;
+    if (pin_fails) return std::string();
+    done.push_back("pin " + std::to_string(tab_id) + " " + space + " " + folder);
+    return "a" + std::to_string(tab_id);
+  }
+  bool SwitchSpace(int window_id, const std::string& space) override {
+    ++asked;
+    done.push_back("switch " + std::to_string(window_id) + " " + space);
+    return !switch_fails;
+  }
+
   int asked = 0;
   int last_window = 0;
+  std::string first_url = "https://example.test/a1";
+  std::string first_committed = "https://example.test/a1";
+  std::string first_saved = "https://example.test/a1";
+  int current_window = 5;
+  int pins_read = 0;
+  bool draft = false;
+  std::string draft_from = kWork;
+  bool pin_fails = false;
+  config::ModActionLimit limit;
+  int64_t now_ms = 0;
+  bool busy = false;
+  bool open_fails = false;
+  bool switch_fails = false;
+  std::vector<std::string> done;  // what was changed
 };
+
+FakeBackend::FakeBackend() = default;
+FakeBackend::~FakeBackend() = default;
 
 struct Case {
   Case(std::string test_name, config::ModApiCaller test_caller, bool free_ok, bool spaces_ok, std::string prefix);
@@ -313,7 +435,7 @@ void Arguments() {
   {
     // A name of a later version, or of another API, is refused even for a caller that holds every permission.
     const config::ModApiCaller all = Mod(true, true, true, {"spaces.read", "tabs.read", "pins.read", "folders.read", "tabs.open", "pins.write", "spaces.switch"});
-    for (const char* method : {"spaces.switch", "tabs.list", "pins.add", "nothing.at.all", ""}) {
+    for (const char* method : {"tabs.close", "pins.remove", "folders.add", "nothing.at.all", ""}) {
       FakeBackend fresh;
       ModApiResult result = crescent::RunModApi(method, base::ListValue(), all, &fresh);
       Require(!result.ok && fresh.asked == 0 && result.error.rfind("NOT_AVAILABLE: ", 0) == 0, std::string("not a method of this version: ") + method);
@@ -352,6 +474,332 @@ void SpacesAndIds() {
   Require(ListOf(result) == spaces, "spaces.list gives what SpacesListValue says");
   const base::DictValue changed = crescent::SpacesActiveChangedValue(7, kHome);
   Require(changed.FindInt("windowId") == 7 && *changed.FindString("spaceId") == kHome && changed.size() == 2, "onActiveChanged carries {windowId, spaceId}");
+}
+
+// ---- tabs, pins, folders and switching Space (PR 16) ----
+
+base::ListValue One(base::Value value) {
+  base::ListValue args;
+  args.Append(std::move(value));
+  return args;
+}
+base::ListValue Object(base::DictValue value) { return One(base::Value(std::move(value))); }
+bool Starts(const ModApiResult& result, std::string_view prefix) { return !result.ok && result.error.rfind(prefix, 0) == 0; }
+
+config::ModApiCaller Holding(std::vector<std::string> permissions) { return Mod(true, true, true, std::move(permissions)); }
+config::ModApiCaller Everything() { return Holding({"spaces.read", "tabs.read", "pins.read", "folders.read", "tabs.open", "pins.write", "spaces.switch"}); }
+
+struct Method {
+  Method(const char* method_name, const char* needs, base::ListValue valid_args);
+  Method(Method&&);
+  Method& operator=(Method&&);
+  ~Method();
+  const char* name;
+  const char* permission;
+  base::ListValue args;  // good ones
+};
+Method::Method(const char* method_name, const char* needs, base::ListValue valid_args) : name(method_name), permission(needs), args(std::move(valid_args)) {}
+Method::Method(Method&&) = default;
+Method& Method::operator=(Method&&) = default;
+Method::~Method() = default;
+
+std::vector<Method> NewMethods() {
+  std::vector<Method> methods;
+  methods.emplace_back("tabs.list", "tabs.read", base::ListValue());
+  methods.emplace_back("tabs.getSpace", "tabs.read", One(base::Value(1)));
+  methods.emplace_back("pins.list", "pins.read", base::ListValue());
+  methods.emplace_back("folders.list", "folders.read", base::ListValue());
+  methods.emplace_back("tabs.open", "tabs.open", Object(base::DictValue().Set("url", "https://example.test/new")));
+  methods.emplace_back("pins.add", "pins.write", Object(base::DictValue().Set("tabId", 1)));
+  methods.emplace_back("spaces.switch", "spaces.switch", One(base::Value(kHome)));
+  return methods;
+}
+
+void EachNewMethodAndItsPermission() {
+  const std::vector<std::string> every = {"spaces.read", "tabs.read", "pins.read", "folders.read", "tabs.open", "pins.write", "spaces.switch"};
+  for (const Method& method : NewMethods()) {
+    const std::string name = method.name;
+    {
+      FakeBackend backend;
+      Require(crescent::RunModApi(name, method.args, Holding({method.permission}), &backend).ok && backend.asked > 0, name + " with its permission alone");
+    }
+    {
+      std::vector<std::string> others = every;
+      std::erase(others, std::string(method.permission));
+      FakeBackend backend;
+      const ModApiResult result = crescent::RunModApi(name, method.args, Holding(others), &backend);
+      Require(Starts(result, "PERMISSION(" + std::string(method.permission) + "): ") && backend.asked == 0 && result.values.empty(), name + " with every permission but its own");
+    }
+    for (const config::ModApiCaller& caller : {Mod(false, true, true, every), Mod(true, true, false, every), Mod(true, false, true, every), config::ModApiCaller()}) {
+      FakeBackend backend;
+      const ModApiResult result = crescent::RunModApi(name, method.args, caller, &backend);
+      Require(Starts(result, "NOT_AVAILABLE: ") && backend.asked == 0, name + " is nothing to a caller that may not use the API");
+    }
+  }
+}
+
+std::vector<std::string> Each(const ModApiResult& result, const char* key) {
+  std::vector<std::string> found;
+  for (const base::Value& value : ListOf(result)) {
+    const base::Value* field = value.GetDict().Find(key);
+    found.push_back(!field ? "?" : field->is_string() ? field->GetString() : field->is_int() ? std::to_string(field->GetInt()) : field->GetBool() ? "yes" : "no");
+  }
+  return found;
+}
+
+void Reading() {
+  using Strings = std::vector<std::string>;
+  const config::ModApiCaller all = Everything();
+  FakeBackend backend;
+  const auto run = [&](const char* method, const base::ListValue& args) { return crescent::RunModApi(method, args, all, &backend); };
+
+  ModApiResult tabs = run("tabs.list", base::ListValue());
+  Require(Each(tabs, "tabId") == Strings({"1", "2", "3", "4", "5", "6", "7", "8"}), "tabs.list: every listed window's tabs, in the backend's order");
+  Require(!ListOf(tabs).empty() && ListOf(tabs)[0].GetDict().size() == 6, "a tab is {tabId, windowId, spaceId, pinned, folderId, split}: no address, no title");
+  Require(Each(tabs, "spaceId") == Strings({kWork, "", kWork, kHome, "", kWork, kWork, ""}), "a Favorite and a draft's tab are in no Space a mod is told of");
+  Require(Each(tabs, "pinned") == Strings({"no", "yes", "yes", "no", "no", "no", "no", "no"}), "pinned");
+  Require(Each(tabs, "folderId")[2] == "fw" && Each(tabs, "split")[5] == "split", "folder and split");
+  Require(Each(run("tabs.list", Object(base::DictValue().Set("space", kHome))), "tabId") == Strings({"2", "4"}), "a Space's tabs, and the Favorites");
+  Require(Each(run("tabs.list", Object(base::DictValue().Set("windowId", 7))), "tabId") == Strings({"4", "5"}), "a window's tabs");
+  Require(Each(run("tabs.list", Object(base::DictValue().Set("windowId", crescent::kModApiWindowIdCurrent))), "tabId") == Strings({"1", "2", "3", "6", "7", "8"}), "the current window is the most recently used");
+  Require(run("tabs.list", One(base::Value())).ok, "a null query is none");
+  Require(Starts(run("tabs.list", Object(base::DictValue().Set("windowId", 99))), "NOT_AVAILABLE: there is no such window"), "a window that is not listed");
+  Require(Each(run("tabs.list", Object(base::DictValue().Set("windowId", 9))), "tabId").empty(), "a window with nothing to list gives an empty list");
+  backend.current_window = 9;
+  const ModApiResult empty = run("tabs.list", Object(base::DictValue().Set("windowId", crescent::kModApiWindowIdCurrent)));
+  Require(empty.ok && ListOf(empty).empty(), "also when it is the current window: never another window's tabs");
+  backend.current_window = 5;
+  Require(Starts(run("tabs.list", Object(base::DictValue().Set("space", kDraft))), "NOT_AVAILABLE: there is no such Space"), "a draft is no Space");
+
+  ModApiResult space = run("tabs.getSpace", One(base::Value(4)));
+  Require(space.ok && space.values.size() == 1 && space.values[0].GetString() == kHome, "tabs.getSpace");
+  Require(run("tabs.getSpace", One(base::Value(2))).ok && run("tabs.getSpace", One(base::Value(2))).values.empty(), "a Favorite is in no Space: no value");
+  Require(run("tabs.getSpace", One(base::Value(5))).values.empty(), "a draft is not named");
+  // A Private window's tab, another Profile's and one that never was are not in the backend's tabs, and are told apart by nothing.
+  Require(Starts(run("tabs.getSpace", One(base::Value(4242))), "NOT_AVAILABLE: there is no such tab"), "a tab that is not listed");
+
+  const ModApiResult pins = run("pins.list", base::ListValue());
+  Require(Each(pins, "id") == Strings({"f1", "p1", "p2"}), "pins.list: Favorites first");
+  Require(Each(pins, "title") == Strings({"Favorite", "Page", "Mine"}), "the person's name for a pin, else the page's title");
+  Require(Each(pins, "spaceId") == Strings({"", kWork, kHome}) && Each(pins, "folderId") == Strings({"", "fw", ""}) && Each(pins, "favorite") == Strings({"yes", "no", "no"}), "a pin's place");
+  Require(!ListOf(pins).empty() && ListOf(pins)[0].GetDict().size() == 6, "a pin is {id, title, url, spaceId, folderId, favorite}");
+  Require(Each(run("pins.list", Object(base::DictValue().Set("space", kHome))), "id") == Strings({"f1", "p2"}), "a Space's pins, and the Favorites");
+
+  const int pins_before = backend.pins_read;
+  const ModApiResult folders = run("folders.list", base::ListValue());
+  Require(backend.pins_read == pins_before, "folders.list reads no pin");
+  Require(Each(folders, "id") == Strings({"fw", "fl", "fh"}), "folders.list leaves out a draft's");
+  Require(Each(folders, "name") == Strings({"Reading", "Live Folder", "Recipes"}), "a name that is a page's text is not told");
+  Require(Each(folders, "parentId") == Strings({"", "fw", ""}), "parents");
+  Require(Each(run("folders.list", Object(base::DictValue().Set("space", kHome))), "id") == Strings({"fh"}), "a Space's folders");
+  Require(backend.done.empty(), "reading changes nothing");
+
+  for (const char* method : {"tabs.list", "pins.list", "folders.list"}) {
+    Require(Starts(run(method, One(base::Value(5))), "BAD_ARGUMENTS: "), std::string(method) + " takes an object");
+    Require(Starts(run(method, Object(base::DictValue().Set("url", "x"))), "BAD_ARGUMENTS: "), std::string(method) + " takes no other key");
+    Require(Starts(run(method, Object(base::DictValue().Set("space", 1))), "BAD_ARGUMENTS: "), std::string(method) + " takes a Space's id as text");
+  }
+  Require(Starts(run("tabs.getSpace", One(base::Value("1"))), "BAD_ARGUMENTS: "), "tabs.getSpace takes a number");
+}
+
+void Opening() {
+  const config::ModApiCaller opener = Holding({"tabs.open"});
+  const auto open = [&](FakeBackend& backend, base::DictValue details, const config::ModApiCaller& caller) {
+    return crescent::RunModApi("tabs.open", Object(std::move(details)), caller, &backend);
+  };
+  for (const char* url : {"javascript:alert(1)", "JavaScript:alert(1)", "file:///etc/hosts", "data:text/html,x", "chrome://settings", "chrome-extension://abcdefghijklmnopabcdefghijklmnop/a.html",
+                          "crescent://library", "about:blank", "ftp://example.test/", "//example.test/", "example.test", "", "http://", "https://exa mple.test/", " https://example.test/",
+                          "https://example.test/\n", "view-source:https://example.test/", "blob:https://example.test/1", "filesystem:https://example.test/a"}) {
+    FakeBackend backend;
+    const ModApiResult result = open(backend, base::DictValue().Set("url", url), opener);
+    Require(Starts(result, "BAD_ARGUMENTS: ") && backend.asked == 0 && backend.done.empty(), std::string("tabs.open refuses ") + url);
+    Require(std::string_view(url).size() < 8 || result.error.find(url) == std::string::npos, "and does not repeat it");
+  }
+  for (const char* url : {"http://example.test/", "https://example.test:8443/a?b=c#d", "HTTPS://example.test/"}) {
+    FakeBackend backend;
+    const ModApiResult result = open(backend, base::DictValue().Set("url", url), opener);
+    Require(result.ok && result.values.size() == 1 && result.values[0].GetInt() == 100, std::string("tabs.open opens ") + url + " and gives the tab's number");
+    Require(backend.done == std::vector<std::string>({std::string("open ") + url + " " + kWork + " active"}), "in the window's Space, selected");
+  }
+  {
+    FakeBackend backend;
+    const ModApiResult result = open(backend, base::DictValue().Set("url", "https://example.test/refused-by-the-browser"), opener);
+    Require(Starts(result, "BAD_ARGUMENTS: ") && backend.done.empty() && backend.asked == 1, "what the browser reads the address as is asked before anything else");
+  }
+  const std::string url = "https://example.test/";
+  {
+    FakeBackend backend;
+    backend.draft = true;
+    Require(open(backend, base::DictValue().Set("url", url), opener).ok && backend.done == std::vector<std::string>({"open " + url + " " + kWork + " behind"}),
+            "with a Create a Space panel open the tab goes behind, to the Space the panel came from");
+    Require(open(backend, base::DictValue().Set("url", url).Set("space", kHome), opener).ok && backend.done.back() == "open " + url + " " + kHome + " behind", "or to the one asked for");
+    const size_t changed = backend.done.size();
+    Require(Starts(open(backend, base::DictValue().Set("url", url).Set("active", true), opener), "BUSY: "), "and nothing is selected");
+    Require(Starts(open(backend, base::DictValue().Set("url", url).Set("space", kHome).Set("active", true), Everything()), "BUSY: ") && backend.done.size() == changed, "with spaces.switch too");
+    backend.draft_from = "";
+    Require(Starts(open(backend, base::DictValue().Set("url", url), opener), "BUSY: ") && backend.done.size() == changed, "nowhere to put it when the Space before is not known");
+  }
+  {
+    FakeBackend backend;
+    Require(open(backend, base::DictValue().Set("url", url).Set("space", kHome), opener).ok && backend.done == std::vector<std::string>({"open " + url + " " + kHome + " behind"}),
+            "a Space the window does not show: not selected, so the window stays where it is");
+  }
+  {
+    FakeBackend backend;
+    const ModApiResult result = open(backend, base::DictValue().Set("url", url).Set("space", kHome).Set("active", true), opener);
+    Require(Starts(result, "PERMISSION(spaces.switch): ") && backend.done.empty(), "selecting it there would switch Space, which tabs.open does not allow");
+  }
+  {
+    FakeBackend backend;
+    Require(open(backend, base::DictValue().Set("url", url).Set("space", kHome).Set("active", true), Holding({"tabs.open", "spaces.switch"})).ok &&
+                backend.done == std::vector<std::string>({"open " + url + " " + kHome + " active"}),
+            "with spaces.switch too it is");
+  }
+  {
+    FakeBackend backend;
+    Require(open(backend, base::DictValue().Set("url", url).Set("space", kWork).Set("active", false), opener).ok && backend.done == std::vector<std::string>({"open " + url + " " + kWork + " behind"}),
+            "active: false in the window's own Space");
+  }
+  {
+    FakeBackend backend;
+    Require(Starts(open(backend, base::DictValue().Set("url", url).Set("space", kDraft), opener), "NOT_AVAILABLE: there is no such Space") && backend.done.empty(), "not into a draft");
+    backend.open_fails = true;
+    Require(Starts(open(backend, base::DictValue().Set("url", url), opener), "NOT_AVAILABLE: "), "a load that did not start is an error");
+  }
+  {
+    FakeBackend backend;
+    Require(Starts(open(backend, base::DictValue(), opener), "BAD_ARGUMENTS: ") && Starts(open(backend, base::DictValue().Set("url", 1), opener), "BAD_ARGUMENTS: ") &&
+                Starts(open(backend, base::DictValue().Set("url", url).Set("windowId", 7), opener), "BAD_ARGUMENTS: ") &&
+                Starts(open(backend, base::DictValue().Set("url", url).Set("active", "yes"), opener), "BAD_ARGUMENTS: ") &&
+                Starts(crescent::RunModApi("tabs.open", base::ListValue(), opener, &backend), "BAD_ARGUMENTS: ") && backend.asked == 0,
+            "wrong arguments are refused before anything is asked");
+  }
+}
+
+void Pinning() {
+  const config::ModApiCaller writer = Holding({"pins.write"});
+  const auto add = [&](FakeBackend& backend, base::DictValue details) { return crescent::RunModApi("pins.add", Object(std::move(details)), writer, &backend); };
+  const auto gives = [](const ModApiResult& result, std::string_view id) { return result.ok && result.values.size() == 1 && result.values[0].GetString() == id; };
+  const std::string cannot = "NOT_AVAILABLE: there is no tab that can be pinned under that number";
+  {
+    FakeBackend backend;
+    Require(gives(add(backend, base::DictValue().Set("tabId", 1)), "a1") && backend.done == std::vector<std::string>({std::string("pin 1 ") + kWork + " "}), "pins.add pins the tab and gives the pin's id");
+    Require(backend.pins_read == 0, "and reads no pin");
+  }
+  {
+    FakeBackend backend;
+    Require(gives(add(backend, base::DictValue().Set("tabId", 1).Set("folder", "fl")), "a1") && backend.done == std::vector<std::string>({std::string("pin 1 ") + kWork + " fl"}), "into a folder");
+  }
+  {
+    // One sentence for all of them: not there, a Favorite, a pin, a split pane, a grouped tab, a tab in no Space, a folder that does not fit.
+    FakeBackend backend;
+    for (const int tab : {4242, 2, 3, 6, 7, 8}) Require(add(backend, base::DictValue().Set("tabId", tab)).error == cannot, "cannot be pinned: " + std::to_string(tab));
+    for (const char* folder : {"fh", "nothing"}) Require(add(backend, base::DictValue().Set("tabId", 1).Set("folder", folder)).error == cannot, std::string("not into ") + folder);
+    Require(add(backend, base::DictValue().Set("tabId", 3).Set("folder", "fw")).error == cannot, "a pin is not moved");
+    Require(backend.done.empty(), "none of which changed anything");
+    backend.pin_fails = true;
+    Require(add(backend, base::DictValue().Set("tabId", 1)).error == cannot, "a move that did not happen is not answered as done");
+  }
+  {
+    const std::string long_url = "https://example.test/" + std::string(70000, 'a');
+    for (const std::string& url : {std::string("chrome://settings/"), std::string("file:///etc/hosts"), std::string("data:text/html,x"), std::string("javascript:1"),
+                                   std::string("chrome-extension://abcdefghijklmnopabcdefghijklmnop/a.html"), std::string(), std::string("https://name:word@example.test/"),
+                                   std::string("https://name@example.test"), long_url}) {
+      FakeBackend shown;
+      shown.first_url = url;
+      Require(add(shown, base::DictValue().Set("tabId", 1)).error == cannot && shown.done.empty(), "not a tab showing " + url.substr(0, 60));
+      FakeBackend saved;
+      saved.first_saved = url;
+      Require(add(saved, base::DictValue().Set("tabId", 1)).error == cannot && saved.done.empty(), "nor one that would save " + url.substr(0, 60));
+    }
+    FakeBackend backend;
+    backend.first_committed = "file:///etc/hosts";
+    Require(add(backend, base::DictValue().Set("tabId", 1)).error == cannot && backend.done.empty(), "nor one whose loaded page is something else than its address");
+    backend.first_committed = "";
+    Require(add(backend, base::DictValue().Set("tabId", 1)).ok, "a page not loaded yet is judged by its address");
+    backend.first_url = backend.first_saved = "https://example.test/a@b?c=@";
+    Require(add(backend, base::DictValue().Set("tabId", 1)).ok, "an @ after the host is no user name");
+  }
+  {
+    FakeBackend backend;
+    Require(Starts(add(backend, base::DictValue()), "BAD_ARGUMENTS: ") && Starts(add(backend, base::DictValue().Set("tabId", "1")), "BAD_ARGUMENTS: ") &&
+                Starts(add(backend, base::DictValue().Set("tabId", 1).Set("url", "https://example.test/")), "BAD_ARGUMENTS: ") && backend.asked == 0,
+            "wrong arguments are refused before anything is asked");
+  }
+}
+
+void Switching() {
+  const config::ModApiCaller switcher = Holding({"spaces.switch"});
+  const auto run = [&](FakeBackend& backend, const base::ListValue& args) { return crescent::RunModApi("spaces.switch", args, switcher, &backend); };
+  {
+    FakeBackend backend;
+    const ModApiResult result = run(backend, One(base::Value(kHome)));
+    Require(result.ok && result.values.empty() && backend.done == std::vector<std::string>({std::string("switch 5 ") + kHome}), "spaces.switch, in the current window");
+    base::ListValue args = One(base::Value(kWork));
+    args.Append(7);
+    Require(run(backend, args).ok && backend.done.back() == std::string("switch 7 ") + kWork, "in the window named");
+    const size_t changed = backend.done.size();
+    Require(run(backend, One(base::Value(kWork))).ok && backend.done.size() == changed, "a window that shows the Space already is left alone");
+    backend.draft = true;
+    Require(run(backend, One(base::Value(kWork))).ok && backend.done.size() == changed + 1, "but with a Create a Space panel open it shows another, and is switched");
+  }
+  {
+    FakeBackend backend;
+    Require(Starts(run(backend, One(base::Value(kDraft))), "NOT_AVAILABLE: there is no such Space"), "not to a draft");
+    base::ListValue args = One(base::Value(kWork));
+    args.Append(99);
+    Require(Starts(run(backend, args), "NOT_AVAILABLE: there is no such window"), "not in a window that is not listed");
+    Require(Starts(run(backend, base::ListValue()), "BAD_ARGUMENTS: ") && Starts(run(backend, One(base::Value(1))), "BAD_ARGUMENTS: ") && backend.done.empty(), "wrong arguments");
+    backend.switch_fails = true;
+    Require(Starts(run(backend, One(base::Value(kHome))), "NOT_AVAILABLE: "), "a window that cannot switch now is an error");
+  }
+}
+
+// Each kind of change counts, by itself.
+void EveryChangeCounts() {
+  for (const Method& method : NewMethods()) {
+    const std::string_view name = method.name;
+    if (name != "tabs.open" && name != "pins.add" && name != "spaces.switch") continue;
+    FakeBackend backend;
+    for (size_t i = 0; i < config::kModActionsPerWindow; ++i) Require(crescent::RunModApi(name, method.args, Everything(), &backend).ok, std::string("within the limit: ") + method.name);
+    Require(Starts(crescent::RunModApi(name, method.args, Everything(), &backend), "LIMIT: "), std::string("counted: ") + method.name);
+  }
+}
+
+// The bound, the busy window, and that neither touches reading.
+void Bounds() {
+  const config::ModApiCaller all = Everything();
+  FakeBackend backend;
+  const auto switch_space = [&] { return crescent::RunModApi("spaces.switch", One(base::Value(kHome)), all, &backend); };
+  // Calls that are refused or change nothing count for nothing.
+  for (int i = 0; i < 30; ++i) {
+    Require(crescent::RunModApi("spaces.switch", One(base::Value(kWork)), all, &backend).ok, "already there");
+    Require(!crescent::RunModApi("spaces.switch", One(base::Value(kDraft)), all, &backend).ok, "no such Space");
+    Require(!crescent::RunModApi("pins.add", Object(base::DictValue().Set("tabId", 6)), all, &backend).ok, "cannot be pinned");
+    Require(!crescent::RunModApi("tabs.open", Object(base::DictValue().Set("url", "file:///a")), all, &backend).ok, "refused address");
+    backend.open_fails = true;
+    Require(!crescent::RunModApi("tabs.open", Object(base::DictValue().Set("url", "https://example.test/")), all, &backend).ok, "not loaded");
+    backend.open_fails = false;
+    backend.done.clear();
+  }
+  for (size_t i = 0; i < config::kModActionsPerWindow; ++i) Require(switch_space().ok, "a change within the limit");
+  for (const Method& method : NewMethods()) {
+    const std::string_view name = method.name;
+    const bool acts = name == "tabs.open" || name == "pins.add" || name == "spaces.switch";
+    const size_t changed = backend.done.size();
+    const ModApiResult result = crescent::RunModApi(name, method.args, all, &backend);
+    Require(acts ? Starts(result, "LIMIT: ") && backend.done.size() == changed : result.ok, std::string("over the limit: ") + method.name);
+  }
+  backend.now_ms = config::kModActionWindowMs;
+  Require(switch_space().ok, "and again when the window of time has passed");
+  backend.busy = true;
+  for (const Method& method : NewMethods()) {
+    const std::string_view name = method.name;
+    const bool acts = name == "tabs.open" || name == "pins.add" || name == "spaces.switch";
+    const size_t changed = backend.done.size();
+    const ModApiResult result = crescent::RunModApi(name, method.args, all, &backend);
+    Require(acts ? Starts(result, "BUSY: ") && backend.done.size() == changed : result.ok, std::string("while a window asks for a split's page: ") + method.name);
+  }
 }
 
 void Events() {
@@ -503,6 +951,13 @@ int main() {
   Arguments();
   SpacesAndIds();
   Events();
+  EachNewMethodAndItsPermission();
+  Reading();
+  Opening();
+  Pinning();
+  Switching();
+  Bounds();
+  EveryChangeCounts();
   Drafts();
   ThemeEvents();
   Windows();

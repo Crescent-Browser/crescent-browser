@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // chrome.crescent.spaces, version 1 (v0.2 step 7, PR 15; schema: chrome/common/extensions/api/crescent_spaces.json, added by 0008-browser-services-and-features.patch).
-// `list()` and `getActive()` read the Profile's Spaces and a window's active Space; `onChanged` and `onActiveChanged` are sent by mod_api_events.h. All need `spaces.read`.
-// Switching Space is a later row's (16).
+// `list()` and `getActive()` read the Profile's Spaces and a window's active Space; `onChanged` and `onActiveChanged` are sent by mod_api_events.h. Those need `spaces.read`; `switch()` needs
+// `spaces.switch`.
 #ifndef CRESCENT_MOD_API_SPACES_H_
 #define CRESCENT_MOD_API_SPACES_H_
 
@@ -31,6 +31,18 @@ class CrescentSpacesGetActiveFunction : public ExtensionFunction {
 
  protected:
   ~CrescentSpacesGetActiveFunction() override = default;
+  ResponseAction Run() override;
+};
+
+class CrescentSpacesSwitchFunction : public ExtensionFunction {
+ public:
+  DECLARE_EXTENSION_FUNCTION("crescent.spaces.switch", CRESCENTSPACES_SWITCH)
+  CrescentSpacesSwitchFunction() = default;
+  CrescentSpacesSwitchFunction(const CrescentSpacesSwitchFunction&) = delete;
+  CrescentSpacesSwitchFunction& operator=(const CrescentSpacesSwitchFunction&) = delete;
+
+ protected:
+  ~CrescentSpacesSwitchFunction() override = default;
   ResponseAction Run() override;
 };
 

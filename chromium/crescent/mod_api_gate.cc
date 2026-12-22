@@ -6,6 +6,7 @@
 #include "chrome/browser/profiles/profile.h"
 #include "crescent/mod_api_backend.h"
 #include "crescent/mod_api_caller.h"
+#include "crescent/mod_manifest_handler.h"
 #if !BUILDFLAG(IS_WIN)
 #include "crescent/mod_api_events.h"
 #include "crescent/mods_engine.h"
@@ -38,6 +39,23 @@ const ModsEngine* EngineOf([[maybe_unused]] Profile* profile) {
   // The engine of the original Profile: a call from a Private window is in the off-the-record one, which has no service (and is refused for it).
   ModsService* service = profile ? ModsService::Get(profile->GetOriginalProfile()) : nullptr;
   return service ? service->engine() : nullptr;
+#else
+  return nullptr;
+#endif
+}
+
+// Who a change the call makes is recorded as made by: a mod's id (the folder's name, not the extension's id), and "superboost" for the component.
+std::string ActorOf(const ::ExtensionFunction* function, const config::ModApiCaller& caller) {
+  if (caller.kind == config::ModCallerKind::kSuperBoost) return "superboost";
+  const extensions::ModManifestInfo* info = function->extension() ? extensions::ModManifestInfo::Get(function->extension()) : nullptr;
+  return info ? info->mod_id : std::string();
+}
+
+// How often the mods of the Profile have acted; null where there is no service, and then nothing may be changed.
+config::ModActionLimit* ActionLimitOf([[maybe_unused]] Profile* profile) {
+#if !BUILDFLAG(IS_WIN)
+  ModsService* service = profile ? ModsService::Get(profile->GetOriginalProfile()) : nullptr;
+  return service ? service->action_limit() : nullptr;
 #else
   return nullptr;
 #endif
@@ -81,7 +99,8 @@ ModApiResult ModApiGate::Run(::ExtensionFunction* function, std::string_view met
     refused.error = verdict.message;
     return refused;
   }
-  BrowserModApiBackend backend(ProfileOf(function), function->GetSenderWebContents());
+  // A caller the gate allows has an extension.
+  BrowserModApiBackend backend(ProfileOf(function), function->GetSenderWebContents(), ActorOf(function, caller), function->extension()->id(), ActionLimitOf(ProfileOf(function)));
   ModApiResult result = RunModApi(method, args, caller, &backend);
   if (result.ok) NoteTheme(function, method, result);
   // A call the gate allowed that failed all the same (a window that is gone, wrong arguments) is kept as well, under the code and the permission its text names.

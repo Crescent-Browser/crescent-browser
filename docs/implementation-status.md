@@ -1,5 +1,29 @@
 # Implementation status — 2026-11-13
 
+## chrome.crescent, the parts that act (2026-12-22, v0.2 step 7, PR 16, branch `v0.2/chrome-crescent-act`)
+
+**What was built.**
+- `crescent.tabs.list/getSpace/open`, `crescent.pins.list/add`, `crescent.folders.list` and `crescent.spaces.switch`, each behind the gate with its permission. The rules are in `mod_api_methods.cc` (pure); the browser's side in `mod_api_backend.cc`; schemas, registration and histogram values 2000 to 2006 in patch `0008`.
+- **One implementation** (`browsing_actions.{h,cc}`, compiled by patch `0006`): the walk over pins and folders, opening a tab and Move To moved out of `control_browser.cc`, so the control channel and a mod do the same thing. `IsOpenableAddress` moved to `native/core/config/openable_address.h`. A mod's change is made under the `script` actor with the mod's id.
+- **The bound** (`ModActionLimit`): 20 changes in 10 seconds for each mod. Neither the plan nor the control channel had one. Only changes count.
+- A mod's read runs no pin pass (it is every Profile's), and `pins.add` runs none either: other windows show the pin when the browser next runs it by itself.
+- A first visit to an imported Space keeps who switched to it, so its pins are not recorded as the person's when a script or a mod did.
+- Error codes `LIMIT` and `BUSY` join the others.
+
+**Checks that ran.** Core tests, `npm test`, the Python tests and the provenance check; see the pull request. `mod_api_smoke` was compiled and run only against a small stand-in for Chromium's `base`. Nothing that includes a Chromium header was compiled. Patches `0001` to `0008` apply to the pinned files. The live smoke was not run.
+
+**Departures and cuts.**
+- **No events for tabs, pins or folders.** The plan's surface (B2) lists none, and no permission's text names one. An event is a promise; add it when a mod needs it.
+- `tabs.open` has no `windowId`: it opens in the most recently used normal window, and never makes a window.
+- `pins.add` refuses every tab it will not pin with one sentence, a tab already pinned included.
+- `pins.list` gives only what is saved with a pin. `folders.list` lists folders in the order they are kept, not the sidebar's.
+- With a Create a Space panel open, `tabs.open` never selects, and answers `BUSY` when the Space the panel came from is not known.
+- A Live Folder named by its feed is always "Live Folder" for a mod; `tabs.read` does not show the feed's title.
+
+**Live checks no smoke reaches.** A second Profile: none of its tabs, windows or pins in any answer. A blank split waiting for its page: `tabs.open`, `pins.add` and `spaces.switch` answer `BUSY`. A mod's change shows the mod's id wherever a script's actor shows (for instance an archived or moved row). `spaces.switch` in a window that was made a moment ago. With a Create a Space panel open: `tabs.open` leaves the panel and the draft as they are. A first visit to an imported Space by a mod's switch. A pin made by a mod reaches the Profile's other windows.
+
+**What later rows need to know.** A new way to change something goes in `browsing_actions` or an existing function both callers use, asks `MayNotAct`, and runs under `ScopedChangeOrigin`.
+
 ## SuperBoost switch (2026-12-22, v0.2 step 6, PR 6, branch `v0.2/superboost-switch`)
 
 **What was built.**
