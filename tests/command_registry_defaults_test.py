@@ -174,7 +174,8 @@ class AgainstChromium(unittest.TestCase):
         theirs = {chord for chord, _ in chromium('windows')}
         ours = Counter(chord for chord, _ in crescent('windows'))
         picked = [f'space.select_{n}' for n in range(1, 10)] + [f'split.focus_pane_{n}' for n in range(1, 5)] + [
-            'space.next', 'space.previous', 'split.add_right', 'split.close_pane', 'split.next_pane', 'split.previous_pane', 'snapshot.take']
+            'space.next', 'space.previous', 'split.add_right', 'split.close_pane', 'split.next_pane', 'split.previous_pane', 'snapshot.take',
+            'window.new_blank', 'window.new_little']
         for command in picked:
             chord = entries[command]['windows']
             self.assertTrue(chord.startswith('Alt+'), command)
