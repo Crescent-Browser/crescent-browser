@@ -81,7 +81,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   // This Mac hosts the account's Hub and the account service says its setup is finished (the Recovery Kit was confirmed).
   bool IsFinishedHost() const;
   bool IsOnboardingClient() const;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // ---- Crescent Cloud (hosted sync) ----
   bool UsesHostedSync() const { return hosted_sync_; }
   // This browser can use hosted sync with the accounts service it talks to.
@@ -134,6 +134,9 @@ class CloudAccount : public base::SupportsUserData::Data {
   // account sets the old connection aside and joins as a new Mac; the Profile links the old connection held are kept, so the same Profiles are linked again by ID (desktop_sync_join.h).
   void CheckRemovedByHub();
   void RetryOnboardingRoute(std::string endpoint, SetupReply done);
+  // The pairing code of the account's Hub, pasted by the person on a computer the account can't link by itself (cloud_account_policy.h: MayLinkThroughAccount; the state
+  // "pairingCode"). "connecting": the code is being used. "pairingCode": it was not one, or nothing waits for a code.
+  void PairWithCode(const std::string& code, SetupReply done);
   void ScheduleOnboardingCompletion();
   bool MayInitializeLocally() const;
   bool MayImportHere() const;
@@ -297,7 +300,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   // The rest of OnSetupResponse, once this Mac's disk has been looked at (a Hub of its own, on the file runner).
   void OnSetupAnswerChecked(std::string session, std::string action, SetupReply done, int status, std::string body, bool old_hub_on_disk);
   void ContinueSetup();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // One hosted step at a time; `done` of the step gets the setup state.
   void RunHosted(base::OnceCallback<void(SetupReply)> step, SetupReply done);
   void LookupHosted(SetupReply done);
@@ -412,7 +415,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   base::CallbackListSubscription join_subscription_;
   // A sign-out that CheckRemovedByHub started (the Hub Mac removed this Mac): once it has worked, the notice is recorded (kRemovedByHubPref, kSignedOutByHubPref); if it fails, nothing is.
   bool signing_out_removed_ = false;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   bool hosted_sync_ = false;
   bool hosted_flow_ = false;
   std::string hosted_problem_;

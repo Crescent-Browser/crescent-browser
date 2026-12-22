@@ -90,6 +90,44 @@ test('a PC that can only join: it signs in first, page 2 offers only this comput
   }
 });
 
+test('a PC needs no account: “Use just this PC” on page 1 goes on to Import and claims nothing', async () => {
+  const page = await load({accountSetup: account({lookup: {state: 'guest'}})}, PC);
+  assert.ok(page.visible('setup-local'));
+  page.click('setup-local');
+  await page.settle();
+  assert.equal(page.step, 2);
+  assert.deepEqual(page.messages('accountSetup').filter(m => m.args[0] !== 'lookup'), []);
+});
+
+test('only a signed-out PC is offered that: not a Mac, and not once there is an account to answer for', async () => {
+  const mac = await load({accountSetup: account({lookup: {state: 'guest'}})});
+  assert.ok(!mac.visible('setup-local'));
+  const offline = await load({accountSetup: account({lookup: {state: 'unavailable'}})}, PC);
+  assert.ok(!offline.visible('setup-local'));
+});
+
+test('a PC the account can’t link to its Hub asks for the pairing code, sends it once, and says when it did not work', async () => {
+  const page = await load({accountSetup: account({lookup: {state: 'pairingCode', joined: false}, pairCode: {state: 'connecting', joined: false}})}, PC);
+  page.mutated();  // (what the script has written since the page was read is worded as it arrives)
+  assert.equal(page.step, 11);
+  assert.equal(page.$('title-11').textContent, 'Connect this PC to your Hub.');
+  assert.match(page.$('client-message').textContent, /can’t connect this PC to your Hub through your account yet\. Paste a pairing code/);
+  assert.ok(page.visible('pair-code') && page.visible('client-signout'));
+  assert.ok(!page.visible('client-retry') && !page.visible('client-network'));
+  page.$('pair-code-text').value = '  crescent-pair://v2?d=abc  ';
+  page.$('pair-code').dispatchEvent(new Event('submit', {cancelable: true}));
+  await page.settle();
+  assert.deepEqual(page.messages('accountSetup').filter(m => m.args[0] === 'pairCode').map(m => m.args.slice(0, 2)), [['pairCode', 'crescent-pair://v2?d=abc']]);
+  assert.equal(page.$('pair-code-text').value, '', 'the code is kept in the page');
+  assert.ok(!page.visible('pair-code'));
+  // The Hub did not take it.
+  page.answer('accountSetup', account({lookup: {state: 'pairingCode', joined: false, codeRefused: true}}));
+  await page.advance(5100);
+  page.mutated();
+  assert.ok(page.visible('pair-code'));
+  assert.match(page.$('client-message').textContent, /That code didn’t connect this PC/);
+});
+
 test('a PC that joins reads "PC" for itself and "computer" for one that may be either; nobody else sees a change', async () => {
   const lookup = {accountSetup: account({lookup: {state: 'guest'}})};
   const pc = await load(lookup, PC);

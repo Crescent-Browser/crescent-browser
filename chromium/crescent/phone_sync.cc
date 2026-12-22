@@ -59,6 +59,7 @@
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "components/os_crypt/async/common/encryptor.h"
 #include "crescent/cloud_account.h"
+#include "crescent/computer_word.h"
 #include "crescent/cloud_account_policy.h"
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/desktop_sync_join.h"
@@ -3697,7 +3698,7 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
             self->view_ = View();
             self->other_feed_->Clear();
             if (!result.complete) self->view_.message = ErrorText("SETTINGS_NOT_CLEARED");
-            else if (retire) self->view_.message = u"This Mac’s old Hub was retired. Its files are kept in the folder “Crescent Retired Hub …” in the browser’s data folder.";
+            else if (retire) self->view_.message = u"This " CRESCENT_COMPUTER "’s old Hub was retired. Its files are kept in the folder “Crescent Retired Hub …” in the browser’s data folder.";
             else self->view_.message = TurnedOffNote(result.had_hub);
             self->Notify();
             if (done) std::move(done).Run(result.complete);

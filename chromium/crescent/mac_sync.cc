@@ -36,6 +36,9 @@
 #include <sys/stat.h>
 #endif
 #include "chrome/browser/browser_process.h"
+#if BUILDFLAG(IS_WIN)
+#include "chrome/browser/net/system_network_context_manager.h"
+#endif
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -64,6 +67,7 @@
 #include "url/gurl.h"
 #include "crescent/change_origin.h"
 #include "crescent/cloud_account.h"
+#include "crescent/computer_word.h"
 #include "crescent/cloud_account_policy.h"
 #include "crescent/appearance.h"
 #include "crescent/crescent_export_writer.h"
@@ -944,7 +948,11 @@ void MacSync::OnHostedWatchPrepared(
   }
   hosted_watch_ = std::make_unique<HostedWatchSocket>(
       origin, std::move(*request),
-      base::BindRepeating(&MacSync::OnHostedWatchEvent, weak_.GetWeakPtr(), generation));
+      base::BindRepeating(&MacSync::OnHostedWatchEvent, weak_.GetWeakPtr(), generation)
+#if BUILDFLAG(IS_WIN)
+      , g_browser_process->system_network_context_manager()->GetContext()
+#endif
+  );
   hosted_watch_timer_.Start(FROM_HERE, base::Seconds(10),
       base::BindOnce(&MacSync::RetryHostedWatch, weak_.GetWeakPtr(), generation));
 }
@@ -963,9 +971,7 @@ void MacSync::OnHostedWatchEvent(uint64_t generation, HostedWatchSocket::Event e
     case HostedWatchSocket::Event::kJoining:
       // Nothing of the library changed: a device asks to join, and this Mac may be the one that lets it in.
       Qa(base::DictValue().Set("event", "hosted-watch").Set("state", "joining"));
-#if BUILDFLAG(IS_MAC)  // the account side that lets a device in is macOS only so far (cloud_account.h)
       cloud::CloudAccount::LookForJoiningDevices();
-#endif
       return;
     case HostedWatchSocket::Event::kRevoked:
       // Only a signed HTTP answer can change membership.
@@ -1663,13 +1669,13 @@ void MacSync::OnReleased(uint64_t id, std::string folder, std::string remote, bo
 
 // The person keeps being told until they dismiss it which Spaces went, and where their pages are (the Archive of the Profile's main Space: owner decision 2026-12-06).
 void MacSync::TellSpacesGone(const mass_removal::SpacesGone& gone) {
-  AddNotice(SpacesRemoved(gone.Text(view_.hub_name.empty() ? std::string("your Hub Mac") : view_.hub_name, &SpaceNameNow)));
+  AddNotice(SpacesRemoved(gone.Text(view_.hub_name.empty() ? std::string("your " CRESCENT_HUB_COMPUTER) : view_.hub_name, &SpaceNameNow)));
 }
 
 void MacSync::AddNotice(Notice notice) {
   if (DesktopSyncJoin::Get()->view().hosted) {
     // The notices are written for a Hub; on Crescent Cloud the library is there.
-    base::ReplaceSubstringsAfterOffset(&notice.text, 0, "your Hub Mac", "your first Mac");
+    base::ReplaceSubstringsAfterOffset(&notice.text, 0, "your " CRESCENT_HUB_COMPUTER, "your first " CRESCENT_PEER);
     base::ReplaceSubstringsAfterOffset(&notice.text, 0, "your Hub", "Crescent Cloud");
   }
   view_.notices = ::crescent::mac_sync::AddNotice(view_.notices, std::move(notice));
@@ -1888,7 +1894,6 @@ void MacSync::OnLibraryLook(uint64_t pairing, std::set<std::string> opened) {
       [](base::WeakPtr<MacSync> self, uint64_t pairing, std::string folder, bool sync_it, Profile* profile) {
         if (!self || self->pairing_generation_ != pairing) return;
         const bool ready = profile && (self->library_opened_.contains(folder) || self->PrepareLibraryWindow(profile));
-#if BUILDFLAG(IS_MAC)
         Profile* signed_in = self->SignedInProfile();
         auto* account = ready && sync_it && signed_in ? cloud::CloudAccount::ForProfile(signed_in) : nullptr;
         if (!sync_it || !account) {
@@ -1908,10 +1913,6 @@ void MacSync::OnLibraryLook(uint64_t pairing, std::set<std::string> opened) {
               self->LibraryStepDone(folder, answer == "profileLinked" || answer == "profileQueued");
             },
             self, pairing, folder));
-#else
-        // Adding a Profile to the Cloud library is the account side's (cloud_account.h), macOS only so far: only what needs no account is done.
-        self->LibraryStepDone(folder, ready && !sync_it);
-#endif
       },
       weak_.GetWeakPtr(), pairing, folder, sync_it));
 }
@@ -2336,7 +2337,7 @@ void MacSync::DoLinkStep(uint64_t id) {
               }
               self->round_->export_done = true;
               self->AddNotice({"export-before-merge:" + folder,
-                               "Before this Mac joined your Hub, its Spaces and pins were saved to " + file + ". To bring them back, use Settings > Profiles > Import from Browser, source Crescent."});
+                               "Before this " CRESCENT_COMPUTER " joined your Hub, its Spaces and pins were saved to " + file + ". To bring them back, use Settings > Profiles > Import from Browser, source Crescent."});
               self->DoLinkStep(id);
             },
             weak_.GetWeakPtr(), id, FolderOf(profile), file.AsUTF8Unsafe()));

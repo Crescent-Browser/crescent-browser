@@ -387,7 +387,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     add("finish", &WelcomeHandler::Finish);
   }
   void OnJavascriptAllowed() override {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (!IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) return;
     if (auto* account = cloud::CloudAccount::ForProfile(profile())) {
       social_providers_ = account->SocialProviders();
@@ -400,7 +400,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
 
   void OnJavascriptDisallowed() override {
     weak_.InvalidateWeakPtrs();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     social_provider_subscription_ = {};
     social_providers_.clear();
     if (std::exchange(social_auth_active_, false)) {
@@ -524,6 +524,9 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       // What the Hub's window shows beside Allow, while it asks about this Mac.
       if (!replica.hosted && replica.phase == "pairing" && !replica.check_number.empty()) result.Set("checkNumber", replica.check_number);
       result.Set("routeVerified", replica.route_verified);
+      // A pasted pairing code that the Hub did not take (the state "pairingCode").
+      // (PAIRING_DENIED is the Hub's person saying no, which has its own state.)
+      if (replica.phase == "idle" && !replica.busy && !replica.error.empty() && replica.error != "PAIRING_DENIED") result.Set("codeRefused", true);
       result.Set("routeError", replica.route_error);
       result.Set("routeBusy", replica.busy);
       if (replica.route_verified && !replica.host.empty() && replica.port > 0) {
@@ -565,7 +568,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       Resolve(args[0], base::Value("invalidInput"));
       return;
     }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (social_auth_active_) {
       Resolve(args[0], base::Value("busy"));
       return;
@@ -582,7 +585,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     Resolve(args[0], base::Value("unavailable"));
   }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   void SocialAuthBrowserOpened(cloud::SocialAuthBrowserLaunch launch) {
     using Launch = cloud::SocialAuthBrowserLaunch;
     switch (launch) {
@@ -621,7 +624,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
 
   base::ListValue SocialProviderList() const {
     base::ListValue providers;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     for (const auto& provider : social_providers_) providers.Append(provider);
 #endif
     return providers;
@@ -630,7 +633,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   void CancelSocialAuth(const base::ListValue& args) {
     if (!args[0].is_string()) return;
     AllowJavascript();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (args.size() == 1 && social_auth_active_ &&
         IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
       if (auto* account = cloud::CloudAccount::ForProfile(profile())) {
@@ -646,7 +649,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   void RefreshSocialProviders(const base::ListValue& args) {
     if (!args[0].is_string()) return;
     AllowJavascript();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (args.size() == 1 && IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) {
       if (auto* account = cloud::CloudAccount::ForProfile(profile())) {
         account->RefreshSocialProviders();
@@ -930,6 +933,12 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       }
       return;
     }
+    if (action == "pairCode") {
+      const std::string* code = args.size() == 3 ? args[2].GetIfString() : nullptr;
+      if (!code || !IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) std::move(reply).Run("unavailable");
+      else account->PairWithCode(*code, std::move(reply));
+      return;
+    }
     if (action == "retry" || action == "verifyRoute") {
       const std::string* endpoint = args.size() == 3 ? args[2].GetIfString() : nullptr;
       if (action == "verifyRoute" && (!endpoint || endpoint->empty())) {
@@ -1124,7 +1133,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     return AppearanceState()
         .Set("layout", prefs()->GetBoolean(prefs::kVerticalTabsEnabled) ? "sidebar" : "top")
         .Set("standalone", standalone() != nullptr)
-        .Set("socialAuthAvailable", profile()->IsRegularProfile() && BUILDFLAG(IS_MAC))
+        .Set("socialAuthAvailable", profile()->IsRegularProfile() && (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)))
         // Crescent Cloud is offered only where this browser can sync through it.
         .Set("cloudCheckoutAvailable", CloudCheckoutAvailable())
         // The page's gates for the Local Network check and the 7-day default-browser trial (docs/plans/onboarding-cloud-checkout.md).
@@ -1932,8 +1941,10 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   // The Recovery Kit file that "Download Recovery Kit" wrote to the download folder in this window. Only the file's name and folder's name reach the page; "Show in Finder" reveals this path.
   base::FilePath kit_download_path_;
 #if BUILDFLAG(IS_MAC)
-  bool social_auth_active_ = false;
   std::unique_ptr<CheckoutWindow> checkout_window_;
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  bool social_auth_active_ = false;
   std::vector<std::string> social_providers_;
   base::CallbackListSubscription social_provider_subscription_;
 #endif

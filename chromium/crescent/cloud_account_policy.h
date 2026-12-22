@@ -27,6 +27,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "crescent/cloud_endpoints.h"
+#include "crescent/computer_word.h"
 #include "crescent/hosted_follow_policy.h"
 #include "crescent/replica_slots.h"
 #include "url/gurl.h"
@@ -146,10 +147,10 @@ inline std::string_view HostedCheckoutRefusal(int status, std::string_view error
 // Why Crescent Cloud could not be set up or is not syncing, in plain words. `code` is the accounts service's, the sync service's or the sync core's refusal.
 inline std::string_view HostedProblemText(std::string_view code) {
   if (code == "subscription_required" || code == "ENTITLEMENT_INACTIVE")
-    return "Your Crescent Cloud plan isn’t active. Your library stays on this Mac, and changes not sent yet are kept.";
+    return "Your Crescent Cloud plan isn’t active. Your library stays on this " CRESCENT_COMPUTER ", and changes not sent yet are kept.";
   if (code == "enrollment_closed") return "Crescent Cloud isn’t taking new devices for this account. Check that your plan is active, then try again.";
   if (code == "DEVICE_LIMIT") return "Your plan has no room for another device (Cloud covers 2, Cloud Plus 6). Remove a device or change your plan.";
-  if (code == "STORAGE_FULL") return "Your Crescent Cloud storage is full. Changes not sent yet are kept on this Mac.";
+  if (code == "STORAGE_FULL") return "Your Crescent Cloud storage is full. Changes not sent yet are kept on this " CRESCENT_COMPUTER ".";
   if (code == "deletion_unresolved") return "Crescent Cloud is still dealing with this account’s earlier vault. Try again later.";
   if (code == "hub_conflict") return "This account already has a Hub. To move it to Crescent Cloud, open Settings › Account on the computer that hosts it.";
   if (code == "computer_session_required" || code == "installation_required")
@@ -315,7 +316,11 @@ inline std::string_view SocialResultText(std::string_view result) {
   if (result == "unverified") return "Open the verification link in your email, then choose the same sign-in option again.";
   if (result == "expired") return "The sign-in window expired. Start sign-in again.";
   if (result == "unavailable") return "This sign-in option is unavailable. Try another option.";
+#if defined(_WIN32)
+  if (result == "browserOpenFailed") return "Crescent Browser couldn’t open your default browser. Check your Windows default browser setting and try again.";
+#else
   if (result == "browserOpenFailed") return "Crescent Browser couldn’t open your default browser. Check your macOS default browser setting and try again.";
+#endif
   if (result == "busy") return "Another account request is in progress. Try again in a moment.";
   if (result == "offline") return "Crescent Browser couldn’t reach the account service. Check your connection and try again.";
   if (result == "rateLimited") return "Too many attempts. Wait a few minutes and try again.";
@@ -811,6 +816,11 @@ constexpr bool MayFoundCloudLibrary() { return !BUILDFLAG(IS_WIN); }
 constexpr bool MayMoveCloudLibrary() { return !BUILDFLAG(IS_WIN); }
 // Whether this computer may be an account's Personal Hub: claim it at the account service, or take the Hub over from another computer.
 constexpr bool MayBeAccountHub() { return !BUILDFLAG(IS_WIN); }
+// Whether a Crescent Cloud plan is sold here (the plan's library is made by the computer that buys it).
+constexpr bool MayBuyCloudPlan() { return !BUILDFLAG(IS_WIN); }
+// Whether this computer asks its account to be linked to the account's Personal Hub with no code (`/api/link`). Today's Crescent Cloud and Macs take that request from a Mac and
+// refuse it from Windows, so a PC is paired with the code the Hub shows.
+constexpr bool MayLinkThroughAccount() { return !BUILDFLAG(IS_WIN); }
 
 // The service's request ids: 16 to 64 of A-Z a-z 0-9 - _.
 inline bool IsLinkId(std::string_view id) {

@@ -342,7 +342,7 @@ index 435af88d36..433f41c101 100644
 +    ]
 +  }
 +  if (is_win) {
-+    sources += [ "//crescent/wifi_info_win.cc" ]
++    sources += [ "//crescent/wifi_info_win.cc", "//crescent/cloud_social_auth_win.cc" ]
 +  }
 +  if (is_mac) {
 +    sources += [ "//crescent/hub_move.cc", "//crescent/plan_end.cc", "//crescent/plan_end_cover.cc", "//crescent/plan_end_cover_mac.mm", "//crescent/wifi_info_mac.mm" ]

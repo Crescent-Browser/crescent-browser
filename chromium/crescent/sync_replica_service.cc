@@ -28,6 +28,7 @@
 #include "base/time/time.h"
 #include "components/os_crypt/async/common/encryptor.h"
 #include "crescent/cloud_account_policy.h"
+#include "crescent/hosted_traffic.h"
 #include "crescent/hub_move_policy.h"
 #include "crescent/private_folder.h"
 #include "crescent/sync_hub_keys.h"
@@ -101,23 +102,6 @@ void AddPreview(sync::Json* status, const sync::Json& answer, bool profiles) {
 
 constexpr size_t kVaultIdLength = 22;
 constexpr std::string_view kVaultPrefix = "/v2/vaults/";
-constexpr auto kHostedTraffic = net::DefineNetworkTrafficAnnotation(
-    "crescent_hosted_sync",
-    R"(
-      semantics {
-        sender: "Crescent Cloud sync"
-        description: "Exchanges device-signed membership records and encrypted browsing state."
-        trigger: "The user enables Crescent Cloud and connects this device to their encrypted vault."
-        data: "Encrypted Spaces, folders, pins and tabs, plus device signatures and vault metadata."
-        destination: OTHER
-        destination_other: "The Crescent Cloud sync service."
-      }
-      policy {
-        cookies_allowed: NO
-        setting: "Enable Crescent Cloud in Crescent account sync settings."
-        policy_exception_justification: "No enterprise policy is implemented."
-      })");
-
 struct HostedReply : base::RefCountedThreadSafe<HostedReply> {
   base::WaitableEvent completed;
   sync::HttpResponse response = {.status = 0};

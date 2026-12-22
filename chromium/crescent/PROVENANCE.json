@@ -249,6 +249,9 @@
     "cloud_session_store.h": {
       "provenance": "crescent"
     },
+    "cloud_social_auth.h": {
+      "provenance": "crescent"
+    },
     "cloud_social_auth_mac.h": {
       "provenance": "crescent"
     },
@@ -256,6 +259,12 @@
       "provenance": "crescent"
     },
     "cloud_social_auth_page.h": {
+      "provenance": "crescent"
+    },
+    "cloud_social_auth_server.h": {
+      "provenance": "crescent"
+    },
+    "cloud_social_auth_win.cc": {
       "provenance": "crescent"
     },
     "collapsed_folder_policy.h": {
@@ -692,6 +701,9 @@
       "provenance": "crescent"
     },
     "hosted_move_worker.h": {
+      "provenance": "crescent"
+    },
+    "hosted_traffic.h": {
       "provenance": "crescent"
     },
     "hosted_watch_socket.h": {
@@ -1979,6 +1991,9 @@
       "provenance": "crescent"
     },
     "sync_client_available.h": {
+      "provenance": "crescent"
+    },
+    "sync_cloud_qa.h": {
       "provenance": "crescent"
     },
     "sync_e2e_host.h": {

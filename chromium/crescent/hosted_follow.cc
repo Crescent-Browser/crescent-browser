@@ -36,6 +36,7 @@
 #include "crescent/keychain_retry.h"
 #include "crescent/mac_sync.h"
 #include "crescent/replica_slots_prefs.h"
+#include "crescent/sync_cloud_qa.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/workspace_prefs.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
@@ -72,7 +73,7 @@ base::FilePath UserData() {
 // The sync service of the accounts service this browser talks to; null when it has none.
 scoped_refptr<HostedNetwork> Network() {
   const GURL accounts = cloud::CloudAccount::ServiceOrigin();
-  const auto origin = cloud::HostedSyncOrigin(accounts);
+  const auto origin = cloud::SyncServiceOrigin(accounts);
   auto* context = g_browser_process->system_network_context_manager();
   if (!origin || !context) return nullptr;
   return base::MakeRefCounted<HostedNetwork>(base::SequencedTaskRunner::GetCurrentDefault(), context->GetSharedURLLoaderFactory(), GURL(*origin),
@@ -394,7 +395,8 @@ void HostedFollow::OnOwnNetwork(uint64_t run, std::function<void(std::vector<hf:
 void HostedFollow::AskForCode(uint64_t run, std::function<void(std::vector<hf::Address>)> done) {
   if (!Current(run)) return;
   cloud::CloudAccount* acting = Acting(account_);
-  if (!acting) return Found(std::move(done));
+  // (A computer that asks for no link through the account finds the library on the network or over the VPN.)
+  if (!acting || !cloud::MayLinkThroughAccount()) return Found(std::move(done));
   acting->HostedMoveCall("POST", kLinkPath, R"({"name":"Crescent Browser on Mac","platform":"macos"})",
                          base::BindOnce(
                              [](base::WeakPtr<HostedFollow> self, uint64_t run, std::function<void(std::vector<hf::Address>)> done, int status, std::string body) {

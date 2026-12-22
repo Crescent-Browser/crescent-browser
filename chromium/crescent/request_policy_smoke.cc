@@ -4,6 +4,7 @@
 
 #include "base/check.h"
 #include "base/check_op.h"
+#include "build/build_config.h"
 #include "crescent/request_policy.h"
 #include "url/gurl.h"
 
@@ -93,7 +94,14 @@ void FirstPartyHostedSync() {
   CHECK(Allowed("crescent_hosted_sync", "https://sync-dev.crescentbrowser.com/v2/vault"));
   CHECK(!Allowed("crescent_hosted_sync", "http://sync.crescentbrowser.com/v2/vault"));
   CHECK(!Allowed("crescent_hosted_sync", "https://accounts.crescentbrowser.com/x"));
+#if BUILDFLAG(IS_WIN) && !defined(OFFICIAL_BUILD)
+  // A test build on Windows lets a sync service on this computer through (tools/windows-cloud-sync-qa.mjs): 127.0.0.1 with a port, and no other name for it.
+  CHECK(Allowed("crescent_hosted_sync", "http://127.0.0.1:8787/v2/vault"));
+  CHECK(!Allowed("crescent_hosted_sync", "http://127.0.0.1/v2/vault"));
+  CHECK(!Allowed("crescent_hosted_sync", "http://localhost:8787/v2/vault"));
+#else
   CHECK(!Allowed("crescent_hosted_sync", "http://127.0.0.1:8787/v2/vault"));
+#endif
   CHECK(!Allowed("crescent_hosted_sync", "https://sync.crescentbrowser.com.evil.example/x"));
   std::cout << "FIRST_PARTY_HOSTED_SYNC_ENDPOINT_PASS\n";
 }

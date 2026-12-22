@@ -1535,6 +1535,7 @@ if (is_mac || is_win) {
   portable_cpp("sync_replica_service") {
     kind = "source_set"
     sources = [
+      "hosted_traffic.h",
       "hosted_watch_socket.h",
       "hub_move_policy.h",
       "sync_hub_keys.h",
@@ -1545,7 +1546,7 @@ if (is_mac || is_win) {
       sources += [ "hosted_watch_socket.mm" ]
       frameworks = [ "Foundation.framework" ]
     } else {
-      sources += [ "hosted_watch_socket_win.cc" ]  # no watch socket yet: it reports closed
+      sources += [ "hosted_watch_socket_win.cc" ]  # over the network service
     }
     public_deps = [ ":private_folder", "//base", "//url" ]  # public: desktop_sync_join.cc, built with the browser view, makes folders with it
     deps = [
@@ -1812,6 +1813,15 @@ if (is_mac || is_win) {
     sources = [ "native/core/sync/test/desktop_replica_test.cc", "sync_e2e_host.h" ]
     defines = [ "CRESCENT_E2E_HOST=\"crescent/sync_e2e_host.h\"" ]
     deps = [ ":sync_crypto", ":sync_http_host", ":sync_sqlite_store", "//base" ]
+  }
+}
+# The computers that tools/windows-cloud-sync-qa.mjs drives over stdin: a PC founds no library on Crescent Cloud, so this one does for the run. (CMake builds it elsewhere.)
+if (is_win) {
+  portable_cpp("crescent_hosted_replica") {
+    kind = "executable"
+    testonly = true
+    sources = [ "native/core/sync/tools/hosted_replica.cc" ]
+    deps = [ ":sync_crypto" ]
   }
 }
 # The same end-to-end scenarios as sync_e2e_smoke, with the desktop on the browser's own parts: SQLite files and SyncHttpHost.

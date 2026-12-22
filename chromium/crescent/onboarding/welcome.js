@@ -1454,6 +1454,8 @@
     releasePending: 'The release is pending. Check your connection, then choose Try again.',
     releaseFailed: 'Crescent Browser couldn’t safely stop this Hub. Check its status and try again.',
     initialized: 'This Mac hosts your Personal Hub. Your other Macs and phones sync with it, so keep Crescent Browser open here. Phone sync and your VPN address are in Settings › Account.',
+    // A computer the account can't link to its Hub by itself (native: MayLinkThroughAccount): the Hub's pairing code is pasted here.
+    pairingCode: 'Crescent Browser can’t connect this Mac to your Hub through your account yet. Paste a pairing code from your Hub below.',
     waiting: 'Crescent Browser is waiting for your existing Hub.',
     waitingForKit: 'On the other Mac, choose Continue on its Recovery Kit step to start syncing, or choose “I changed my mind — just use this Mac (no sync)” to free the reservation.',
     connecting: 'Crescent Browser is connecting to your existing Hub over Wi-Fi or your tailnet.',
@@ -1495,10 +1497,10 @@
   const accountsWithoutHub = new Set(['otherAccount', 'leftover']);
   // This Mac holds the Hub setup (the reservation, the Hub running): its Recovery Kit is not confirmed yet ('recoveryKit', 'kitDownloaded' after the file was written, 'kitFileError'), or the Hub is finished ('host').
   const recoveryStates = new Set(['recoveryKit', 'kitDownloaded', 'kitFileError', 'host']);
-  const clientStates = new Set(['initialized', 'waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'connected', 'managed',
+  const clientStates = new Set(['initialized', 'waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'connected', 'managed', 'pairingCode',
     'cloudWaiting', 'cloudError', 'cloudMoved']);
-  const lostHubStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'connected']);
-  const skippableStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'cloudWaiting', 'cloudError', 'cloudMoved']);
+  const lostHubStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'connected', 'pairingCode']);
+  const skippableStates = new Set(['waiting', 'waitingForKit', 'connecting', 'invitationEnded', 'hubDenied', 'hubOffline', 'cloudWaiting', 'cloudError', 'cloudMoved', 'pairingCode']);
   // This Mac may go on to its own settings (Privacy) only once its Hub is here.
   // Nothing in those steps is synced yet, so they belong to this Mac, but walking through them while the Hub is
   // still being set up or reached would be busywork: the wait itself offers only Check again and Sign out of this account.
@@ -1589,6 +1591,7 @@
   const CLIENT_RETRY_TEXT = $('client-retry').textContent;
   const CLIENT_NOTE = $('client-per-mac-note').textContent, SIGNOUT_HINT = $('client-signout-hint').textContent;
   const JOINED_SILENT_TEXT = 'This Mac has already joined your Hub, so you can go on. It syncs again by itself when your other Mac is awake with Crescent Browser open.';
+  const PAIR_CODE_REFUSED_TEXT = 'That code didn’t connect this Mac. A code works once, for ten minutes, and your Hub has to be reachable from here. Get a new one and try again.';
   // The "starting your Hub" loader shows no buttons while a normal start runs. After this long it
   // offers Try again and Use just this Mac; a start that reports an error offers them at once.
   const HUB_START_PATIENCE_MS = 25000;
@@ -2664,6 +2667,8 @@
     // account on the Hub computer may sign out (the other keeps the Hub), so hostsHub alone does not hide the button.
     $('setup-signout').hidden = result.signOutBlocked === true ||
       (!['conflict', 'unavailable', 'changed', 'rejoinFailed'].includes(setupState) && !(setupState === 'conflict' && refusalsWithoutRetry.has(result.conflict)));
+    // A PC needs no account: before signing in it may be used on its own. (A Mac's page 1 only signs in.)
+    $('setup-local').hidden = !(setupState === 'guest' && !hostOffered() && navigator.platform.startsWith('Win'));
     renderAccountOptions();
 
     renderHubChoices(message);
@@ -2702,11 +2707,13 @@
       : initialized ? 'Your Hub is on this Mac.'
       : managed ? 'Your account uses Crescent Cloud.' : asking ? 'Allow this Mac on your Hub.' : setupState === 'connecting' ? 'Connecting to your Hub.'
       : setupState === 'hubDenied' ? 'Your Hub didn’t allow this Mac.'
+      : setupState === 'pairingCode' ? 'Connect this Mac to your Hub.'
       : setupState === 'waitingForKit' ? 'Waiting for Hub setup.' : 'Waiting for your Hub.';
     $('eyebrow-11').textContent = initialized ? 'Sync · this Mac' : 'Sync · another Mac';
     $('client-message').textContent = silent ? JOINED_SILENT_TEXT : checking ? 'Crescent Browser is checking that your Hub answers.'
       : joinedClient && answering ? setupMessages.connected
-      : asking ? `A window opened on the computer that is your Hub. Check that it shows ${result.checkNumber}, then choose Allow there.` : status || message;
+      : asking ? `A window opened on the computer that is your Hub. Check that it shows ${result.checkNumber}, then choose Allow there.`
+      : setupState === 'pairingCode' && result.codeRefused ? PAIR_CODE_REFUSED_TEXT : status || message;
     $('client-retry').textContent = setupState === 'hubDenied' ? 'Ask again' : CLIENT_RETRY_TEXT;
     clientHubHere = hubHereStates.has(setupState) || joinedClient || (clientHubHere && setupState === 'connecting');
     if (setupHosted) {
@@ -2725,8 +2732,12 @@
     renderMacSync(result.macSync, joinedClient || connected);
     $('client-continue').hidden = !clientHubHere;
     $('client-per-mac-note').hidden = !(clientHubHere && !initialized && !managed);
-    $('client-network').hidden = setupHosted || answering || initialized || managed;
-    $('client-retry').hidden = answering || initialized || managed;
+    const pairing = setupState === 'pairingCode';
+    $('pair-code').hidden = !pairing;
+    if (!pairing) $('pair-code-text').value = '';
+    $('client-network').hidden = setupHosted || answering || initialized || managed || pairing;
+    // (Waiting changes nothing while a code is asked for: there is no Check again.)
+    $('client-retry').hidden = answering || initialized || managed || pairing;
     // An account that has a Hub: this Mac reaches it to finish Welcome (2026-12-06; there is no way on without it here). While it is still connecting for the first time, or the Hub has not
     // answered yet, the other way forward is signing out of the account, which keeps everything on this Mac and uses it on its own. A Mac that has already joined goes on with its Hub's library, and
     // the Hub syncs again by itself, so it has no need to.
@@ -2755,7 +2766,7 @@
     if ([10, 11].includes(state.step)) refreshRoute('describe', route.provider);
     if (runQueuedSetup()) return;
     showSetupPending('');
-    if ((state.step === 11 && setupState === 'unavailable') || ['loading', 'choose', 'oldHub', 'starting', 'waiting', 'waitingForKit', 'connecting', 'hubOffline', 'connected', 'cloudWaiting', 'cloudError', 'recoveryKit', 'kitCopied', 'kitFileSaved', 'kitFileError', 'host'].includes(setupState)) {
+    if ((state.step === 11 && setupState === 'unavailable') || ['loading', 'choose', 'oldHub', 'starting', 'waiting', 'waitingForKit', 'connecting', 'hubOffline', 'pairingCode', 'connected', 'cloudWaiting', 'cloudError', 'recoveryKit', 'kitCopied', 'kitFileSaved', 'kitFileError', 'host'].includes(setupState)) {
       setupTimer = setTimeout(updateSetup, setupState === 'loading' ? 250 : state.step === 13 ? 1000 : 5000);
     }
   }
@@ -2783,6 +2794,14 @@
     queueSetup({control: event.currentTarget, action: kitFile ? 'confirmKit' : 'downloadKit', args: [], step: state.step, thenConfirm: !kitFile});
   });
   $('hub-endpoint').addEventListener('input', () => { routeEdited = true; });
+  // The Hub's pairing code is a secret for ten minutes: it goes to the browser and leaves the page.
+  $('pair-code').addEventListener('submit', event => {
+    event.preventDefault();
+    const code = $('pair-code-text').value.trim();
+    if (setupState !== 'pairingCode' || !code || activeSetup?.control) return;
+    $('pair-code-text').value = '';
+    requestSetup($('pair-code-join'), 'pairCode', code);
+  });
   $('hub-route').addEventListener('submit', event => {
     event.preventDefault();
     routeEdited = true;
@@ -3418,6 +3437,7 @@
     'cloud-reopen': () => { if (state.step === 15) startCheckout(); },
     'cloud-self-host': () => { if (state.step === 15) preferSelfHosting(); },
     'sign-out': button => { if (!button.hidden) requestSetup(button, 'signOut'); },
+    'skip-account': button => { if (state.step === 1 && setupState === 'guest' && !button.hidden && !authPending()) goLocal('local'); },
     retry: button => requestSetup(button, ['invitationEnded', 'hubDenied'].includes(setupState) ? 'retryEnrollment'
       : setupState === 'unavailable' || setupState === 'rejoinFailed' ? 'lookup' : 'retry'),
     'browse-local': button => {

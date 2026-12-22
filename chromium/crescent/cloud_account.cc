@@ -44,10 +44,12 @@
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "url/origin.h"
 
-#if BUILDFLAG(IS_MAC)
-#include "crescent/cloud_social_auth_mac.h"
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+#include "crescent/cloud_social_auth.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
+#include "crescent/computer_word.h"
 #include "crescent/mac_sync.h"
+#include "crescent/sync_cloud_qa.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/phone_sync_collector.h"
 #include "crescent/profile_restoring.h"
@@ -65,7 +67,7 @@ const char kUserDataKey[] = "crescent.cloud_account";
 // Said next to a session that could not be sealed (Store); taken back when a later try saves it.
 constexpr char16_t kSessionNotSavedText[] = u"Secure storage isn’t available, so you’ll need to sign in again next time.";
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 constexpr char kHostedHubPath[] = "/api/hosted-hub";
 constexpr char kHostedEnrollPath[] = "/api/hosted-hub/enroll";
 
@@ -142,7 +144,7 @@ GURL ConfiguredOrigin() {
   return AccountsOrigin(command_line->GetSwitchValueASCII(kAccountsOriginSwitch));
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 std::string Base64Url(base::span<const uint8_t> bytes) {
   std::string encoded;
   base::Base64UrlEncode(bytes, base::Base64UrlEncodePolicy::OMIT_PADDING, &encoded);
@@ -178,7 +180,7 @@ class CloudAccount::SocialAttempt final : public content::WebContentsObserver {
   std::string state;
   std::string verifier;
   base::OneShotTimer expiry;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   std::unique_ptr<SocialAuthLoopback> loopback;
 #endif
 
@@ -457,7 +459,7 @@ void CloudAccount::OnSession(int status, std::string body) {
   AccountInfo info;
   switch (ParseSession(status, body, &info)) {
     case SessionCheck::kSignedIn:
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
       if (!setup_timer_.IsRunning())
         setup_timer_.Start(FROM_HERE, base::Seconds(1), this, &CloudAccount::ContinueSetup);
 #endif
@@ -479,7 +481,7 @@ void CloudAccount::OnSession(int status, std::string body) {
       message_ = u"Your Crescent Cloud session ended. Sign in again to reconnect.";
       break;
     case SessionCheck::kUnknown:
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
       // The account service did not answer as it should (a 5xx, a busy moment): a Mac that holds this account's pairing goes on syncing with its Hub, which does not need the
       // account service, and the check is made again in a minute. (Found on a real joined Mac, 2026-12-07: one failed check right after a restart left it not syncing, with the
       // Hub Mac's "Phone sync" card shown in place of its own, until Settings was opened again.)
@@ -558,7 +560,7 @@ void CloudAccount::OnEmailAuth(std::string mode, SetupReply done, int status, st
 }
 
 void CloudAccount::RefreshSocialProviders() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const auto now = base::TimeTicks::Now();
   if (provider_loader_ || (!providers_checked_.is_null() &&
                            now - providers_checked_ < kCheckInterval)) {
@@ -588,7 +590,7 @@ void CloudAccount::SocialAuth(std::string_view provider,
                               content::WebContents* initiating_contents,
                               base::RepeatingCallback<void(SocialAuthBrowserLaunch)> browser_opened,
                               SetupReply done) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (!std::ranges::contains(social_providers_, provider) || !initiating_contents ||
       initiating_contents->GetBrowserContext() != profile_.get() ||
       !initiating_contents->GetTopLevelNativeWindow()) {
@@ -618,7 +620,7 @@ void CloudAccount::SocialAuth(std::string_view provider,
 }
 
 void CloudAccount::OnSocialListenerReady(std::string provider, int port) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (!social_attempt_) return;
   if (port == 0) {
     FinishSocialAuth("failed");
@@ -638,7 +640,7 @@ void CloudAccount::OnSocialListenerReady(std::string provider, int port) {
 }
 
 void CloudAccount::OnSocialStart(int status, std::string body) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (!social_attempt_) return;
   if (status != 200) {
     FinishSocialAuth(ErrorCode(body) == "provider_unavailable" ? "unavailable"
@@ -700,14 +702,14 @@ void CloudAccount::OnSocialSession(std::string token, int status, std::string bo
     return;
   }
   SetupReply done = std::move(social_attempt_->reply);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const auto window = social_attempt_->web_contents()->GetTopLevelNativeWindow();
 #endif
   social_weak_.InvalidateWeakPtrs();
   social_attempt_.reset();
   last_check_ = base::TimeTicks::Now();
   SetSignedIn(std::move(*session));
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (!setup_timer_.IsRunning())
     setup_timer_.Start(FROM_HERE, base::Seconds(1), this, &CloudAccount::ContinueSetup);
   SocialAuthLoopback::ReturnToWindow(window);
@@ -768,7 +770,7 @@ void CloudAccount::SignOut() {
     Notify();
     return;
   }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   WithdrawHostedEnrollment();
 #endif
   profile_->GetPrefs()->ClearPref(kHubDeniedPref);
@@ -890,7 +892,7 @@ void CloudAccount::Forget() {
   profile_->GetPrefs()->ClearPref(kJoinPausedPref);
   join_subscription_ = {};
   plan_end_loader_.reset();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // This account's pairing is closed (kept on disk for when it signs in again); another account that signs in next opens its own.
   hosted_loader_.reset();
   entitlement_loader_.reset();
@@ -1006,7 +1008,7 @@ bool CloudAccount::HostedMoveSetsHubAside() {
 }
 
 std::string CloudAccount::HostedRelationshipOf(const std::string& account) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   return HostedRelationship(account);
 #else
   return std::string();
@@ -1017,7 +1019,7 @@ GURL CloudAccount::ServiceOrigin() { return ConfiguredOrigin(); }
 
 void CloudAccount::ForgetHostedChoice() {
   profile_->GetPrefs()->ClearPref(kCloudHostedPref);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // The pairing with Crescent Cloud was closed by the move. Without this, Settings and Welcome show Crescent Cloud until the next start.
   hosted_loader_.reset();
   hosted_sync_ = hosted_flow_ = setup_client_ = false;
@@ -1030,7 +1032,7 @@ void CloudAccount::ForgetHostedChoice() {
 }
 
 void CloudAccount::FollowedLibrary() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   hosted_sync_ = personal_hub_ = false;
   hosted_problem_.clear();
   hosted_enrollment_.clear();
@@ -1129,7 +1131,7 @@ void CloudAccount::ScheduleOnboardingCompletion() {
 }
 
 bool CloudAccount::MayImportHere() const {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // The Mac that chose Crescent Cloud keeps its own library and may import into it, like a Hub Mac; a Mac that joins the vault does not.
   if (HostedChosen() && !IsOnboardingHost() && phase_ == Phase::kSignedIn && !sign_out_failed_) return true;
 #endif
@@ -1152,7 +1154,7 @@ void CloudAccount::ClearRemovedByHub() {
 // session check that follows OnLoaded starts the join loop, which opens this account's kept pairing (a Mac that had joined resumes with its links; one that had not is back on the
 // connecting step). A Mac that finished Welcome without the Hub has Welcome offered again on its next start.
 void CloudAccount::ResumeFromLegacyStop() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   auto* prefs = profile_->GetPrefs();
   if (!prefs->GetBoolean(kJoinPausedPref)) return;
   const bool known = session_ && !session_->account_id.empty();
@@ -1166,7 +1168,7 @@ void CloudAccount::ResumeFromLegacyStop() {
 
 // The join's view changes when a pull learns the Hub removed this Mac. The look is made from a fresh task (the join may be mid-notification, and the rejoin closes the pairing).
 void CloudAccount::WatchJoinForRemoval() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (join_subscription_) return;
   join_subscription_ = DesktopSyncJoin::Get()->Subscribe(base::BindRepeating(
       [](base::WeakPtr<CloudAccount> self) {
@@ -1180,7 +1182,7 @@ void CloudAccount::WatchJoinForRemoval() {
 
 // The Hub's person turned this Mac away: written as soon as the Hub's answer is read, so that a browser quit right after it still knows.
 void CloudAccount::NoteHubDenied() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const auto& view = DesktopSyncJoin::Get()->view();
   if (phase_ != Phase::kSignedIn || view.error != "PAIRING_DENIED" || view.phase != "idle" || confirmed_setup_relationship_.empty() || HubDenied()) return;
   setup_request_.clear();  // (its code is spent)
@@ -1194,7 +1196,7 @@ void CloudAccount::RetryRemovedByHubCheck() {
 }
 
 void CloudAccount::CheckRemovedByHub() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (DesktopSyncJoin::QaEnabled() || phase_ != Phase::kSignedIn || !session_ || sign_out_failed_) return;
   switch (crescent::mac_sync::StepForRemovedMac(/*signed_in=*/true, HasRevokedReplica(), RemovedByHubTold())) {
     case crescent::mac_sync::RemovedMacStep::kNothing:
@@ -1220,6 +1222,21 @@ void CloudAccount::CheckRemovedByHub() {
       OnboardingSetup("rejoin", base::DoNothing());
       return;
   }
+#endif
+}
+
+void CloudAccount::PairWithCode(const std::string& code, SetupReply done) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  const std::string text(base::TrimWhitespaceASCII(code, base::TRIM_ALL));
+  if (!HasAccountReplica() || !LinkCodeBody(text) || DesktopSyncJoin::Get()->view().phase != "idle" || DesktopSyncJoin::Get()->view().busy) {
+    std::move(done).Run("pairingCode");
+    return;
+  }
+  profile_->GetPrefs()->ClearPref(kHubDeniedPref);
+  DesktopSyncJoin::Get()->Pair(text);
+  std::move(done).Run("connecting");
+#else
+  std::move(done).Run("unavailable");
 #endif
 }
 
@@ -1251,7 +1268,7 @@ bool CloudAccount::CanReleasePendingHost(bool starting_ok) const {
 }
 
 bool CloudAccount::IsOnboardingClient() const {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // A connection that another account saved on this Mac does not make this account a joining Mac (it is kept, untouched, for that account).
   return setup_client_ || DesktopSyncJoin::QaEnabled() || ReplicaMakesThisAccountAClient(SavedReplicaOwner());
 #else
@@ -1299,7 +1316,7 @@ std::string CloudAccount::SetupConflictReason() const {
   facts.hub_of_another_account = old_hub_on_disk_ && HubIsAnotherAccounts();
   facts.leftover_client_data = leftover_client_data_;
   std::string phase;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   phase = DesktopSyncJoin::Get()->view().phase;
 #endif
   facts.join_phase = phase;
@@ -1307,7 +1324,7 @@ std::string CloudAccount::SetupConflictReason() const {
 }
 
 bool CloudAccount::HasRevokedReplica() const {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   return phase_ == Phase::kSignedIn && session_ && !sign_out_failed_ && SignedInCount() == 1 && !session_->account_id.empty() &&
          DesktopSyncJoin::Get()->IsRevokedFor(session_->account_id);
 #else
@@ -1316,7 +1333,7 @@ bool CloudAccount::HasRevokedReplica() const {
 }
 
 bool CloudAccount::HasAccountReplica() const {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   return phase_ == Phase::kSignedIn && session_ && !sign_out_failed_ &&
          setup_client_ && SignedInCount() == 1 &&
          MatchesReplicaBinding(confirmed_setup_relationship_,
@@ -1328,7 +1345,7 @@ bool CloudAccount::HasAccountReplica() const {
 }
 
 void CloudAccount::RetryOnboardingRoute(std::string endpoint, SetupReply done) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (HostedSlot()) {  // no route of its own: the hosted lookup is the retry
     OnboardingSetup("lookup", std::move(done));
     return;
@@ -1364,7 +1381,7 @@ void CloudAccount::RetryOnboardingRoute(std::string endpoint, SetupReply done) {
 #endif
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 // ---- Crescent Cloud (hosted sync) ----
 // A Mac on Crescent Cloud is judged by the hosted service's answers alone (never by the Personal Hub rules, which would take its pairing for one the account no longer has and delete it).
 // Every step is safe to repeat: the setup loop and Welcome run it again until it says it is done.
@@ -1373,11 +1390,12 @@ bool CloudAccount::HostedSlot() const {
 }
 
 bool CloudAccount::HostedAvailable() const {
-  return HostedSyncOrigin(origin_).has_value() && !DesktopSyncJoin::QaEnabled();
+  return SyncServiceOrigin(origin_).has_value() && !DesktopSyncJoin::QaEnabled();
 }
 
 bool CloudAccount::HostedChosen() const {
-  return !AccountId().empty() && profile_->GetPrefs()->GetString(kCloudHostedPref) == AccountId();
+  // (A computer that makes no library has chosen none, whatever a Profile folder says: it only ever joins one.)
+  return MayFoundCloudLibrary() && !AccountId().empty() && profile_->GetPrefs()->GetString(kCloudHostedPref) == AccountId();
 }
 
 bool CloudAccount::MayChooseHostedSync() const {
@@ -1449,7 +1467,7 @@ bool CloudAccount::AccountHasPersonalHub() const {
 void CloudAccount::HostedCheckout(std::string_view plan, std::string_view interval, CheckoutReply done) {
   // Either nothing is claimed for the account yet, or it is on Crescent Cloud already (a plan that lapsed is bought again).
   const auto body = HostedCheckoutBody(plan, interval);
-  if (!body || !session_ || phase_ != Phase::kSignedIn || !HostedAvailable() || AccountHasPersonalHub() ||
+  if (!MayBuyCloudPlan() || !body || !session_ || phase_ != Phase::kSignedIn || !HostedAvailable() || AccountHasPersonalHub() ||
       (!MayChooseHostedSync() && !UsesHostedSync()) || checkout_loader_) {
     std::move(done).Run(GURL(), "failed");
     return;
@@ -1517,7 +1535,7 @@ void CloudAccount::OnEntitlementBilling(std::string token, std::string access, s
 }
 
 bool CloudAccount::OpenHostedReplica() {
-  const auto service = HostedSyncOrigin(origin_);
+  const auto service = SyncServiceOrigin(origin_);
   if (!service || !session_ || phase_ != Phase::kSignedIn || AccountId().empty() || !SignedInProfilesShareOneAccount() ||
       HostsHubHere() || OtherPairingHere() || (!SavedRelationship().empty() && !HostedSlot()) ||
       (old_hub_on_disk_ && !HostedSlot())) {
@@ -1778,6 +1796,10 @@ void CloudAccount::PullHosted() {
 }
 
 void CloudAccount::SetupHostedFounder(std::string action, SetupReply done) {
+  if (!MayFoundCloudLibrary()) {
+    FailHosted("hosted_unavailable", std::move(done));
+    return;
+  }
   base::DictValue args;
   args.Set("local", profile_->GetPath().BaseName().AsUTF8Unsafe());
   args.Set("profile", phone_sync::ProfileSyncIdOf(profile_->GetPrefs()));
@@ -2035,7 +2057,7 @@ void CloudAccount::AddHostedProfile(Profile* profile, SetupReply done) {
             }, std::move(done)));
       }, weak_.GetWeakPtr(), profile->GetWeakPtr(), remote, std::move(done)));
 }
-#endif  // BUILDFLAG(IS_MAC)
+#endif  // BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 
 void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
   using Kind = AccountView::Kind;
@@ -2050,14 +2072,14 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
     return;
   }
   if (parking_host_ || setup_loader_
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
       || DesktopSyncJoin::Get()->forgetting()
 #endif
       ) {
     std::move(done).Run("busy");
     return;
   }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (action != "signOut" && HostedFollow::Get()->Repair(session_->account_id)) {
     std::move(done).Run("busy");
     return;
@@ -2101,7 +2123,7 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
   // touched), the links it held (local Profile -> Hub Profile id) are kept for the new pairing (DesktopSyncJoin::RetireRevokedAccountReplica), and the join starts from a lookup like any new Mac's,
   // so that the Hub lists it as a new device. Right after that pairing the kept links are made again by ID (MacSync); only the Profiles that cannot be get the usual choice (Welcome step 11).
   if (action == "rejoin") {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (!HasRevokedReplica()) { std::move(done).Run("conflict"); return; }
     setup_timer_.Stop();
     setup_request_.clear();
@@ -2113,7 +2135,7 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
           if (!self) return;
           if (!retired) {
             // Said in Settings and Welcome, and tried again by the setup loop (the old pairing is looked at again, and set aside once it can be).
-            self->message_ = u"Crescent Browser couldn’t set this Mac’s old connection aside, so it isn’t syncing yet. Check that this Mac’s disk isn’t full or locked; it tries again by itself.";
+            self->message_ = u"Crescent Browser couldn’t set this " CRESCENT_COMPUTER u"’s old connection aside, so it isn’t syncing yet. Check that this " CRESCENT_COMPUTER u"’s disk isn’t full or locked; it tries again by itself.";
             self->Notify();
             if (self->phase_ == Phase::kSignedIn && !self->setup_timer_.IsRunning())
               self->setup_timer_.Start(FROM_HERE, base::Seconds(30), self.get(), &CloudAccount::ContinueSetup);
@@ -2221,7 +2243,7 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
     std::move(done).Run(setup_local_ ? "local" : "unavailable");
     return;
   }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (action == "retryEnrollment" && HasAccountReplica()) {
     auto* client = DesktopSyncJoin::Get();
     if (client->view().phase == "pairing" && client->view().error == "INVITATION_ENDED") {
@@ -2243,7 +2265,7 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
     std::move(done).Run("unavailable");
     return;
   }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (action == "claim" && DesktopSyncJoin::QaEnabled()) {
     std::move(done).Run("clientOnly");
     return;
@@ -2331,7 +2353,7 @@ void CloudAccount::OnSetupResponse(std::string session, std::string action, Setu
     std::move(done).Run("moving");
     return;
   }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // A move to or from Crescent Cloud: only this computer's own pairing with Crescent Cloud goes on as it did.
   if (HostedMoveUnderWay() && !HostedSlot()) {
     std::move(done).Run("moving");
@@ -2361,7 +2383,7 @@ void CloudAccount::OnSetupResponse(std::string session, std::string action, Setu
       return;
     }
     if (status != 0 && status < 500) setup_owner_ = setup_unclaimed_ = setup_local_ = false;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if ((status == 0 || status >= 500) && action == "lookup" && SignedInCount() == 1 &&
         !session_->relationship.empty()) {
       DriveReplica(session_->relationship, false, std::move(done));
@@ -2373,7 +2395,7 @@ void CloudAccount::OnSetupResponse(std::string session, std::string action, Setu
     return;
   }
   // Before the answer is judged, what this Mac holds of its own is looked at (a Hub it hosted earlier), on the file runner.
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   file_runner_->PostTaskAndReplyWithResult(
       FROM_HERE, base::BindOnce(&DesktopSyncJoin::HasHostDataOnDisk),
       base::BindOnce(&CloudAccount::OnSetupAnswerChecked, weak_.GetWeakPtr(), std::move(session), std::move(action),
@@ -2393,7 +2415,7 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
     std::move(done).Run("moving");
     return;
   }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (action != "signOut" && HostedFollow::Get()->Repair(session_->account_id)) {  // (or the follow did)
     std::move(done).Run("busy");
     return;
@@ -2407,7 +2429,7 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
     std::move(done).Run("unavailable");
     return;
   }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (HostedMoveUnderWay()) {
     // A Cloud computer of this account stays one while the service says the library is there. Every other answer is about a placement the move is changing.
     const auto* hosting = row->FindString("hosting");
@@ -2417,7 +2439,7 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
     }
   }
 #endif
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (const auto* hosting = row->FindString("hosting"); hosting && *hosting == "cloud" && *role != "none") {
     personal_hub_ = false;
     setup_owner_ = setup_unclaimed_ = setup_local_ = false;
@@ -2544,7 +2566,7 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
                         : setup_initialized_ ? "initialized" : "host");
     return;
   }
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const auto* relationship = row->FindString("relationship");
   if (*role == "client" && relationship && SignedInCount() == 1) {
     if (!setup_ready_ && session_->relationship.empty() && SavedRelationship().empty()) {
@@ -2573,7 +2595,7 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
 }
 
 void CloudAccount::DriveReplica(const std::string& relationship, bool registry_online, SetupReply done) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   auto* client = DesktopSyncJoin::Get();
   if (!client->UseAccountRelationship(relationship, AccountId())) {
     std::move(done).Run("conflict");
@@ -2662,7 +2684,13 @@ void CloudAccount::DriveReplica(const std::string& relationship, bool registry_o
 }
 
 void CloudAccount::RequestDesktopLink(std::string session, SetupReply done) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  // A computer the account service and the Hubs don't know by its kind asks for nothing (it is never passed off as another kind): its person brings the Hub's pairing code.
+  if (!MayLinkThroughAccount()) {
+    setup_request_.clear();
+    std::move(done).Run("pairingCode");
+    return;
+  }
   const bool create = setup_request_.empty();
   const GURL url = create ? LinkEndpoint(origin_) : origin_.Resolve("/api/link/" + setup_request_);
   std::optional<std::string> body;
@@ -2696,7 +2724,7 @@ void CloudAccount::RequestDesktopLink(std::string session, SetupReply done) {
 void CloudAccount::StartLinking() {
   if (link_enabled_) return;
   link_enabled_ = true;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // Any pairing saved here (whichever account's): its account's session is read, so that its setup carries on.
   {
     const auto* local = g_browser_process->local_state();

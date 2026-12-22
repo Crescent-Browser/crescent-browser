@@ -1870,7 +1870,7 @@ class ProfileThemeSection : public views::View {
     if (!built_->problem.empty()) Footnote(built_->problem);
     if (ThemeMissing(current.theme)) Footnote(ThemeName(current.theme) + u" isn't on this computer");
     Footnote(u"Each Profile keeps its own theme. The whole window follows it: sidebar, page bars, command bar, toasts and the Start Page.");
-    Footnote(phone_sync::PhoneSyncAvailable() || sync_client::MayJoin() ? u"Your own themes come from the config folder's themes folder. Settings > Account can keep them the same on your computers."
+    Footnote(phone_sync::PhoneSyncAvailable() ? u"Your own themes come from the config folder's themes folder. Settings > Account can keep them the same on your computers."
                                              : u"Your own themes come from the config folder's themes folder.");
   }
 
@@ -3655,7 +3655,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (phone_sync::PhoneSyncAvailable() || sync_client::MayJoin()) {
       PhoneSyncCard();
       VpnCard();
-      ThemeSyncCard();
+      // Themes follow a library on macOS only (theme_sync_browser.cc); elsewhere only a Hub that runs here shares them.
+      if (phone_sync::PhoneSyncAvailable()) ThemeSyncCard();
     }
 #endif
     Header(u"Profile");
@@ -3981,7 +3982,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   void CloudAccountCard() {
     Header(u"Crescent Browser account");
     auto* card = Card();
-    if (!phone_sync::PhoneSyncAvailable() && !sync_client::MayJoin()) {  // Windows outside a test run: there is nothing to sign in for
+    if (!phone_sync::PhoneSyncAvailable() && !sync_client::MayJoin()) {  // a system with no sync: there is nothing to sign in for
       Label(card, u"Accounts and sync aren’t on Windows yet. Your Spaces, folders and pins stay on this computer.", true);
       return;
     }
@@ -4775,13 +4776,15 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         AskHubAgainRow(card, u"Your Hub didn’t allow this " CRESCENT_COMPUTER ". Nothing on this " CRESCENT_COMPUTER " changed.");
         return;
       }
-      if (!qa) { Note(card, u"Waiting for your registered Hub to connect."); return; }
+      // A computer the account can't link to its Hub by itself asks for the Hub's pairing code (cloud_account_policy.h: MayLinkThroughAccount).
+      if (!qa && cloud::MayLinkThroughAccount()) { Note(card, u"Waiting for your registered Hub to connect."); return; }
+      if (!qa) Note(card, u"Crescent can’t connect this " CRESCENT_COMPUTER " to your Hub through your account yet. Paste your Hub’s pairing code to connect it.");
       auto* field = Item(card)->AddChildView(std::make_unique<views::Textfield>());
       field->SetTextInputType(ui::TEXT_INPUT_TYPE_PASSWORD);
       field->SetPlaceholderText(u"Pairing code from the Hub");
       field->GetViewAccessibility().SetName(u"Hub pairing code");
       join_code_.SetView(field);
-      Action(card, u"Paste the Hub’s one-time pairing code.", u"Join Hub",
+      Action(card, qa ? u"Paste the Hub’s one-time pairing code." : u"A code works once, for ten minutes.", u"Join Hub",
              base::BindRepeating(&SettingsView::SubmitHubCode, weak_.GetWeakPtr()));
       if (!state.error.empty() || !state.vault.empty())
         action(u"Discard an unfinished local enrollment.", u"Abandon attempt", &DesktopSyncJoin::CancelPairing);

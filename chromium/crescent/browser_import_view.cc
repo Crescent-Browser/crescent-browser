@@ -1,4 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/computer_word.h"
 #include "crescent/subtle_scroll.h"
 #include "crescent/profile_handoff.h"
 #include "crescent/cloud_account.h"
@@ -1215,7 +1216,7 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
 #if BUILDFLAG(IS_MAC)
     auto* account = cloud::CloudAccount::ForProfile(origin_.get());
     if (!account || !account->MayImportHere()) {
-      Status(u"Open Welcome to Crescent to check your account’s Hub. Run shared imports on the hosting Mac.");
+      Status(u"Open Welcome to Crescent to check your account’s Hub. Run shared imports on the hosting " CRESCENT_PEER ".");
       return;
     }
 #endif
