@@ -217,10 +217,14 @@ views::Widget* WidgetOf(BrowserWindowInterface* browser) {
   return view ? view->GetWidget() : nullptr;
 }
 
-// Whether Crescent is the app the person is in. Only the Mac has the app-level state; elsewhere a key window decides.
+// Whether Crescent is the app the person is in: on Windows, whether the window in front is one of this process.
 bool CrescentIsActiveApp() {
 #if BUILDFLAG(IS_MAC)
   return ui::IsActiveApplication();
+#elif BUILDFLAG(IS_WIN)
+  DWORD process = 0;
+  ::GetWindowThreadProcessId(::GetForegroundWindow(), &process);
+  return process == ::GetCurrentProcessId();
 #else
   return true;
 #endif
