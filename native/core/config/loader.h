@@ -14,6 +14,7 @@
 #include <cstddef>
 #include <optional>
 #include <span>
+#include <map>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -325,6 +326,17 @@ struct ModStatusEntry {
   bool operator==(const ModStatusEntry&) const = default;
 };
 
+// pages.toml, the schedule of which page a new tab opens (pages_schedule.h).
+struct PagesScheduleStatus {
+  std::string error;                  // why the file as it is now was not taken (the last good one stays); empty when it was
+  std::vector<std::string> warnings;  // what was left out of it
+  std::vector<std::string> problems;  // what it names that cannot be shown, and why
+  bool operator==(const PagesScheduleStatus&) const = default;
+};
+// One section for every Profile that is loaded, by the Profile's folder: each line once. The file is the same for all; what it names that cannot be shown may differ.
+// None when there is no Profile.
+std::optional<PagesScheduleStatus> MergePagesSchedule(const std::map<std::string, PagesScheduleStatus>& profiles);
+
 struct StatusDocument {
   std::string folder;        // empty when no folder could be chosen
   bool folder_exists = false;
@@ -340,6 +352,7 @@ struct StatusDocument {
   std::optional<ThemedStatus> themed = std::nullopt;  // the theme templates and their targets (themed_status.h); not listed when the browser has not run a pass
   std::optional<SafeModeStatus> safe_mode = std::nullopt;  // listed only while safe mode is on (safe_mode.h)
   std::vector<ModStatusEntry> mods = {};  // every mod of every Profile that is open; not listed when there are none
+  std::optional<PagesScheduleStatus> pages_schedule = std::nullopt;  // listed only when there is something to say
   bool folder_exists_unknown = false;  // whether it exists could not be found out (the file system gave an error): JSON says null; `folder_exists` is then false
 };
 inline constexpr int kStatusVersion = 1;

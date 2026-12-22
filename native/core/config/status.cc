@@ -3,6 +3,7 @@
 #include "native/core/config/loader.h"
 #include "native/core/config/program_rules.h"
 
+#include <algorithm>
 #include <cstdint>
 
 namespace crescent::config {
@@ -215,6 +216,22 @@ std::string BuildModsJson(const std::vector<ModStatusEntry>& mods) {
   return out;
 }
 
+std::optional<PagesScheduleStatus> MergePagesSchedule(const std::map<std::string, PagesScheduleStatus>& profiles) {
+  if (profiles.empty()) return std::nullopt;
+  PagesScheduleStatus merged;
+  const auto add = [](std::vector<std::string>& to, const std::vector<std::string>& from) {
+    for (const std::string& line : from) {
+      if (std::find(to.begin(), to.end(), line) == to.end()) to.push_back(line);
+    }
+  };
+  for (const auto& [profile, status] : profiles) {
+    if (merged.error.empty()) merged.error = status.error;
+    add(merged.warnings, status.warnings);
+    add(merged.problems, status.problems);
+  }
+  return merged;
+}
+
 std::string BuildStatusJson(const StatusDocument& document) {
   std::string out = "{\n  \"version\": " + std::to_string(kStatusVersion) + ",\n  \"folder\": ";
   if (document.folder.empty()) {
@@ -277,6 +294,22 @@ std::string BuildStatusJson(const StatusDocument& document) {
   if (document.themed.has_value()) out += ",\n  \"themed\": " + BuildThemedJson(*document.themed, 2);
   if (document.safe_mode.has_value() && document.safe_mode->on) out += ",\n  \"safeMode\": " + BuildSafeModeJson(*document.safe_mode);
   if (!document.mods.empty()) out += ",\n  \"mods\": " + BuildModsJson(document.mods);
+  if (document.pages_schedule.has_value() && !(*document.pages_schedule == PagesScheduleStatus())) {
+    const PagesScheduleStatus& pages = *document.pages_schedule;
+    auto list = [&out](const std::vector<std::string>& values) {
+      out += "[";
+      for (size_t i = 0; i < values.size(); ++i) out += (i ? ", " : "") + JsonString(values[i]);
+      out += "]";
+    };
+    out += ",\n  \"pagesSchedule\": {\n    \"ok\": ";
+    out += pages.error.empty() ? "true" : "false";
+    if (!pages.error.empty()) out += ",\n    \"error\": " + JsonString(pages.error);
+    out += ",\n    \"warnings\": ";
+    list(pages.warnings);
+    out += ",\n    \"problems\": ";
+    list(pages.problems);
+    out += "\n  }";
+  }
   out += "\n}\n";
   return out;
 }

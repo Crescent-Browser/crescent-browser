@@ -198,6 +198,8 @@ class ModsEngine {
   base::FilePath StagedPathOf(const std::string& mod_id, const std::string& hash) const;
   // True while a scan, a load or a read-back is under way.
   bool Busy() const;
+  // A scan, a load or a check of one is under way. Unlike Busy, not the sweep of old staged copies, which ends without telling anybody.
+  bool Loading() const;
   // `callback` runs after the statuses changed.
   void SetChangedCallback(base::RepeatingClosure callback);
   // Whether the engine installed this extension id for the Profile (it is in the Profile's record).

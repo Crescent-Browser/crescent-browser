@@ -1283,7 +1283,7 @@ index a6146bf..1420359 100644
  
    auto* trigger_manager =
 diff --git a/chrome/browser/search/search.cc b/chrome/browser/search/search.cc
-index 92f67ab422..acb9fd1ae9 100644
+index 92f67ab..fe5ae2f 100644
 --- a/chrome/browser/search/search.cc
 +++ b/chrome/browser/search/search.cc
 @@ -4,6 +4,8 @@
@@ -1311,7 +1311,18 @@ index 92f67ab422..acb9fd1ae9 100644
      // Incognito and Guest profiles have their own New Tab.
      // This function may also be called by other off-the-record profiles that
      // can exceptionally open a browser window.
-@@ -483,11 +494,16 @@ bool HandleNewTabURLReverseRewrite(GURL* url,
+@@ -471,7 +482,9 @@ bool HandleNewTabURLRewrite(GURL* url,
+   UMA_HISTOGRAM_ENUMERATION("NewTabPage.URLState", details.state,
+                             NEW_TAB_URL_MAX);
+   if (details.url.is_valid()) {
+-    *url = details.url;
++    // Crescent: where the empty page would show, the person's start page may (crescent/start_page.h). Only the address a new tab loads changes: the checks above and
++    // Chromium's Instant rules keep the fixed one, so an extension's page is never treated as Chromium's own New Tab Page.
++    *url = details.url.spec() == crescent::kStartPageBlankURL ? crescent::StartPageUrlFor(profile) : details.url;
+     return true;
+   }
+   return false;
+@@ -483,11 +496,16 @@ bool HandleNewTabURLReverseRewrite(GURL* url,
      return false;
    }
  
@@ -2909,6 +2920,27 @@ index 71ef1f8..88cac41 100644
    if (IsExtendedReportingDeprecated()) {
      return IsEnhancedProtectionEnabled(prefs);
    }
+diff --git a/components/sessions/content/content_serialized_navigation_builder.cc b/components/sessions/content/content_serialized_navigation_builder.cc
+--- a/components/sessions/content/content_serialized_navigation_builder.cc
++++ b/components/sessions/content/content_serialized_navigation_builder.cc
+@@ -180,6 +180,17 @@
+           // numbers, form data, scroll positions, and referrer.
+           entry->SetPageState(entry->GetPageState(), restore_context);
+         }
++      } else if (navigation->virtual_url_ == GURL("chrome://newtab/") &&
++                 (entry->GetURL().ref().starts_with("crescent-new-tab=") ||
++                  entry->GetURL().spec().starts_with(
++                      "chrome://crescent-start/?blank"))) {
++        // Crescent: a new tab nobody used. Its state holds the page that the
++        // schedule named then; it asks the schedule again, as the rewrite above
++        // did (crescent/start_slot.h).
++        entry->SetURL(rewritten_url);
++        entry->SetPageState(blink::PageState::CreateFromURL(rewritten_url),
++                            restore_context);
++        entry->SetReferrer(temporary_referrer);
+       } else {
+         // PageState contained a redirect to a different URL; register it in
+         // `restore_context`.
 diff --git a/components/safety_check/safety_check.cc b/components/safety_check/safety_check.cc
 index 2db533d45a..df6452af95 100644
 --- a/components/safety_check/safety_check.cc

@@ -2386,6 +2386,9 @@
     "staged_mod_policy.h": {
       "provenance": "crescent"
     },
+    "start_page.cc": {
+      "provenance": "crescent"
+    },
     "start_page.h": {
       "provenance": "crescent"
     },
@@ -2405,6 +2408,24 @@
       "provenance": "crescent"
     },
     "start_page_urls.h": {
+      "provenance": "crescent"
+    },
+    "start_pages.cc": {
+      "provenance": "crescent"
+    },
+    "start_pages.h": {
+      "provenance": "crescent"
+    },
+    "start_pages_profile.h": {
+      "provenance": "crescent"
+    },
+    "start_pages_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "start_slot.cc": {
+      "provenance": "crescent"
+    },
+    "start_slot.h": {
       "provenance": "crescent"
     },
     "subtle_scroll.cc": {

@@ -94,6 +94,8 @@ class ModsService : public KeyedService, public ModsHost, public extensions::Ext
 
  private:
   void OnExtensionsReady();
+  // The start page addresses of the mods that run, for the start page slot (crescent/start_slot.h). `without` is an extension that is being unloaded.
+  void PublishStartPages(const std::string& without);
   std::string DisabledBecause(const std::string& extension_id) const;
   void OnModsChanged();
   void OnEngineChanged();

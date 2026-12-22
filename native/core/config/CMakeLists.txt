@@ -231,6 +231,13 @@ target_link_libraries(crescent_config_superboost_plan_test PRIVATE crescent_conf
 target_compile_options(crescent_config_superboost_plan_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_superboost_plan COMMAND crescent_config_superboost_plan_test)
 
+# The start page slot's decision (chromium/crescent/start_slot.cc, v0.2 step 7, row 21), which is pure, so it is compiled here.
+add_executable(crescent_config_start_slot_test ${CMAKE_CURRENT_SOURCE_DIR}/test/start_slot_test.cc ${PROJECT_SOURCE_DIR}/chromium/crescent/start_slot.cc)
+target_include_directories(crescent_config_start_slot_test PRIVATE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/chromium)
+target_link_libraries(crescent_config_start_slot_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_start_slot_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_start_slot COMMAND crescent_config_start_slot_test)
+
 # NFC and NFD (unicode_normalize.cc) against the data their tables are made from, and against a part of Unicode's NormalizationTest.txt. The arguments are
 # unicode/ and the test cases; the whole NormalizationTest.txt can be given as the second.
 add_executable(crescent_config_unicode_normalize_test ${CMAKE_CURRENT_SOURCE_DIR}/test/unicode_normalize_test.cc)

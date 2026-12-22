@@ -69,6 +69,7 @@
 #include <native/core/config/mod_manifest.h>
 #include <native/core/config/mod_panel_ids.h>
 #include <native/core/config/pages_map.h>
+#include <native/core/config/pages_schedule.h>
 #include <native/core/config/places.h>
 #include <native/core/config/reset.h>
 #include <native/core/config/settings_map.h>
@@ -1137,6 +1138,18 @@ class ConfigService::Worker {
     if (names == profile_names_) return;
     profile_names_ = std::move(names);
     if (status_written_) WriteStatusFile();  // before the first load there is no document yet; the first one carries them
+  }
+
+  void SetPagesScheduleStatus(std::string profile, std::optional<config::PagesScheduleStatus> status) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    const std::optional<config::PagesScheduleStatus> before = config::MergePagesSchedule(pages_schedule_);
+    if (status) {
+      pages_schedule_[profile] = std::move(*status);
+    } else {
+      pages_schedule_.erase(profile);
+    }
+    if (config::MergePagesSchedule(pages_schedule_) == before) return;
+    if (status_written_) WriteStatusFile();
   }
 
   void SetThemedStatus(config::ThemedStatus status) {
@@ -2586,10 +2599,21 @@ class ConfigService::Worker {
     return differs;
   }
 
+  // The pages/ folder, by the same stamp, and pages.toml by its size and time: what the page service and the start page slot read.
+  std::string PagesStamp() {
+    // The file's part goes first: the folder's stamp says at its end whether it is partial.
+    std::string stamp;
+    base::File::Info info;
+    if (base::GetFileInfo(options_.config_folder.AppendASCII(config::kPagesFileName), &info))
+      stamp = base::NumberToString(info.size) + ":" + base::NumberToString(info.last_modified.InMillisecondsSinceUnixEpoch()) + ":" +
+              base::NumberToString(info.creation_time.InMillisecondsSinceUnixEpoch()) + "|";
+    return stamp + ModsFolderStamp(options_.config_folder.AppendASCII(config::kPagesFolderName));
+  }
+
   // The pages/ folder, by the same stamp. True when that differs from the last look (the first look is not a difference: the page service reads pages/ itself).
   bool LookAtPages() {
     if (options_.config_folder.empty() || startup_read_only_) return false;
-    std::string stamp = ModsFolderStamp(options_.config_folder.AppendASCII(config::kPagesFolderName));
+    std::string stamp = PagesStamp();
     const bool differs = pages_stamp_.has_value() && (*pages_stamp_ != stamp || ModsFolderStampIsPartial(stamp));
     pages_stamp_ = std::move(stamp);
     return differs;
@@ -2738,6 +2762,7 @@ class ConfigService::Worker {
     document.migrations = options_.migrations;
     document.theme_sync = theme_sync_;
     document.themed = themed_;
+    document.pages_schedule = config::MergePagesSchedule(pages_schedule_);
     document.config_sync = config_sync_;
     document.safe_mode = options_.safe_mode;
     document.themes = shipped_statuses_;
@@ -2846,7 +2871,7 @@ class ConfigService::Worker {
     }
     bool pages_differ = false;
     if (pages_stamp_.has_value() && !options_.config_folder.empty()) {
-      const std::string now = ModsFolderStamp(options_.config_folder.AppendASCII(config::kPagesFolderName));
+      const std::string now = PagesStamp();
       pages_differ = now != *pages_stamp_;
       if (!pages_differ && ModsFolderStampIsPartial(now) && base::TimeTicks::Now() >= partial_pages_recheck_) {
         pages_differ = true;
@@ -3158,6 +3183,7 @@ class ConfigService::Worker {
   std::vector<std::string> keys_notes_;
   std::vector<std::string> profile_names_;
   std::optional<config::ThemeSyncReport> theme_sync_;
+  std::map<std::string, config::PagesScheduleStatus> pages_schedule_;  // SetPagesScheduleStatus, by Profile
   std::optional<config::ThemedStatus> themed_;  // what the last pass of the theme templates did (SetThemedStatus)
   std::optional<config::ConfigSyncReport> config_sync_;
   config::HooksStatus hooks_;
@@ -3332,6 +3358,11 @@ base::CallbackListSubscription ConfigService::SubscribeToPages(base::RepeatingCl
 base::CallbackListSubscription ConfigService::SubscribeToThemed(base::RepeatingClosure callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return themed_subscribers_.Add(std::move(callback));
+}
+
+void ConfigService::SetPagesScheduleStatus(const std::string& profile, std::optional<config::PagesScheduleStatus> status) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::SetPagesScheduleStatus).WithArgs(profile, std::move(status));
 }
 
 void ConfigService::SetThemedStatus(config::ThemedStatus status) {

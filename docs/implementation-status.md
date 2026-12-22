@@ -1,5 +1,58 @@
 # Implementation status — 2026-11-13
 
+## The start page slot (2026-12-22, v0.2 step 7, row 21, branch `v0.2/pages-start-2`)
+
+**Round 2 (same day).** After review.
+- **An address alone never makes a tab an empty one.** The rewrite ends the address of a page or a mod's page with a fragment that holds a secret of the Profile; together with the tab's own address, `chrome://newtab`, that is the mark. A page opened by hand and a policy's or an extension's new tab page have none. `IsNewTabPageURL` no longer counts `?page=`.
+- **A used tab loses the mark** (a key, a press, the start of a scroll, a touch): its own address becomes the page's, so a session saves it as it was, with no new session data. A key that went to the command bar gives the mark back.
+- **A tab that waited for the files** is filled once, only that navigation, and only while untouched (`MayFill`). The `launch` answer goes only to tabs opened while startup was opening them; the 30 second window is gone, so no clock is asked for it.
+- **The wait is bounded** at 5 seconds, and a sweep of old mod copies no longer holds it.
+- **The list of mod start pages** comes from the manifest Chromium runs, and a mod that crashed, is off or is being replaced leaves it.
+- **A new tab** asks only the present moment: what is shown and hidden is worked out when pages or mods change, `pages.toml` is parsed off the UI thread, and the zone is made with it.
+- **`pagesSchedule`** is kept by Profile and goes with the Profile.
+
+**What was built.**
+- **The decision** (`start_slot`, portable, in the core's tests): from the schedule, the pages that read and the start pages of the mods that are on, which address a new tab gets and why. What cannot be shown is passed over: the next matching entry, `default`, then the empty page.
+- **The service** (`start_pages`), one per regular Profile: reads `pages.toml` off the UI thread (never through a link), keeps the last good schedule, and answers a new tab at once. Zones come from ICU.
+- **Where a new tab asks:** `search::HandleNewTabURLRewrite` (patch 0008) calls `StartPageUrlFor`. The tab's own address stays `chrome://newtab`, so a session restore asks the schedule again, and pins, sync and the archive see a new tab, until it is used.
+- **Mods:** the mods service keeps the list of start page addresses of the mods that are on. A mod that goes off turns the unused new tabs that show its page into the empty page and drops that history entry.
+- **Empty-page checks:** a page of yours and a mod's page count only with the mark.
+- **Typing** on a page of yours in a new tab opens the command bar (`start.js`).
+- **Settings > Pages**, and `pagesSchedule` in `config-status.json`.
+
+**Departures from the plan and cuts.**
+- The new tab's address is chosen in the URL rewrite, not in `NewTabURLDetails::ForProfile`: an extension address there would be given to the new-tab renderer process.
+- A tab that only shows a page or a mod's start page is a new tab to the sidebar too: it has no row of its own and closes when the Space is left.
+- There is no startup patch. A tab opened before the files are read shows the empty page and is filled once.
+- A pin of an unused new tab saves `chrome://newtab`, so it shows what the schedule says. Click the page first to pin the page.
+- A mod that loads after the 5 seconds counts from the next new tab.
+- A tab that was used and then showed its page again is an ordinary tab for good.
+- A mod's start page is the mod's own document: typing on it does not open the command bar.
+- Settings > Pages is not redrawn when the clock passes an entry; open it again. `config-status.json` says what is wrong, not which page opens now.
+- On a page of yours, Space and Enter are not sent to the command bar.
+- No `crescent pages` command (the plan names none for this row). Only the `[[open]]` form of `pages.toml`.
+- On Windows nothing of `pages.toml` is read.
+- The list of what pages may fetch is not on Settings > Pages; a page's own button takes it back.
+
+**Checks that ran.** The core's tests, `tests/start_slot_wiring.test.mjs` (the touched ones also under AddressSanitizer), the Node and Python tests, provenance, and every patch with `git apply` in order over pristine copies of the files it touches. **Nothing that includes a Chromium header was built or run**: not the browser, not `start_pages_smoke`, not `tools/chromium-start-page-live-smoke.mjs`.
+
+**Live checks no smoke reaches** (packaged development browser):
+1. `on = ["launch"]` with one page: quit and start: the first tab shows it, and Cmd+T then a new window show the empty page.
+2. A Private window's new tab is the empty page.
+3. On a page of yours in a new tab, type a letter: the command bar opens with it. Space scrolls.
+4. Open a link from that tab, then Back: the new tab is there again.
+5. Leave a Space whose only tab shows a page: the tab closes, and coming back shows a new one.
+6. An extension that overrides the new tab page still wins.
+7. Settings > Pages: **Open** and **Open folder** for a page and for a mod's start page.
+8. Turn a mod off in Settings with its start page showing: the tab becomes the empty page.
+9. Restart with session restore on a tab that showed a page: it shows what the schedule says now.
+10. Scroll a page with a trackpad and with a wheel: the tab gets its row.
+11. Click a page, then leave the Space and come back: the tab is still there.
+12. An extension's or a policy's new tab page that points at a mod's page behaves as any extension page.
+
+**What later rows need to know.**
+- **A list of what pages may fetch** would go under `PagesPage()` in `settings_view.cc`.
+
 ## Widgets in the sidebar, filled by mods (2026-12-22, v0.2 step 7, row 18, branch `v0.2/mod-widgets`)
 
 **What was built.**

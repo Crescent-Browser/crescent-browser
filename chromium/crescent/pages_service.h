@@ -76,6 +76,8 @@ class PagesService : public base::SupportsUserData::Data {
   // Reads pages/ again. The first read is the caller's to ask for.
   void Reload();
   bool loaded() const { return loaded_; }
+  // What pages/ held at the last read (empty before it). The start page slot reads which pages there are.
+  const PagesSnapshot& snapshot() const { return snapshot_->data; }
   // Runs `done` once pages/ has been read: now when it has.
   void WhenLoaded(base::OnceClosure done);
   // `changed` runs after anything a page shows may be different. It asks for the page again.
