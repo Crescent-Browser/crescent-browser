@@ -50,6 +50,8 @@ inline constexpr int kViewAllSnoozedCommand = 2182;
 inline constexpr int kToggleSiteBlockingCommand = 2183;
 // The page's SuperBoost, off if it is on and on if it is off (the page bar's switch; several open its popover). No default key.
 inline constexpr int kToggleSuperBoostCommand = 2184;
+// Zap: hide a part of the page for good (crescent/superboost_zap.h). Starts picking mode on the page, or ends it. No default key.
+inline constexpr int kZapSuperBoostCommand = 2185;
 // What keybindings.toml can bind that has no command number of its own (issue #282): the registry's actions, and one number for each entry of commands.jsonc the
 // file names (crescent/settings_shortcuts.h, FileKeymap::targets). Their keys run through the same command path as the parity commands. The names end in "Id":
 // they are not commands of the registry.
@@ -63,7 +65,7 @@ inline bool IsKeybindingTargetId(int command) {
 }
 inline bool IsKeyboardParityCommand(int command) {
   return (command >= kCommandBarCommand && command <= kToggleFavoriteCommand && command != 2169) || command == kViewAllSnoozedCommand ||
-         command == kToggleSiteBlockingCommand || command == kToggleSuperBoostCommand || IsKeybindingTargetId(command);
+         command == kToggleSiteBlockingCommand || command == kToggleSuperBoostCommand || command == kZapSuperBoostCommand || IsKeybindingTargetId(command);
 }
 inline bool IsCrescentWindowCommand(int command) {
   return command == kToggleSidebarCommand || command == kClearTodayCommand ||

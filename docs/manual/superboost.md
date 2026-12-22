@@ -43,6 +43,35 @@ A switch writes only over the `boost.toml` it was shown from. If the file has ch
 
 The Boosts in Library are separate. Both apply.
 
+## Zap: hide a part of a page for good
+
+Zap hides one part of a page, such as a banner or a side panel, and keeps it hidden.
+
+**A Zap is for the whole site, not for one page**, as a boost is: every path and port of the host. While you pick, Crescent says so ("Hidden on all of example.com"). If the site's boost is also for other sites or for frames, or only for some pages, it says that too, before you press.
+
+1. Start it: press **Zap…** in the list behind the bolt button, or run `superboost.zap` (**Zap an Element** in the command bar; it has no default key). A site that has no SuperBoost yet has no bolt button, so use the command there.
+2. Move the pointer. What is under it is outlined. Press it: it is gone, and stays gone.
+3. Press more, or press **Esc** to finish. **⌘Z** (Ctrl+Z on Windows and Linux) takes back the last one, also several times. A press or an undo made while the one before is still being saved does nothing.
+
+**Shift+press** hides the element and the others of the same kind beside it, such as every card of a list.
+
+Picking also ends when you leave the page, when its tab or split pane is no longer the active one, when you press **Remove** in the list, and when you run the command again. **Esc** ends it wherever the keyboard is in that window. A page cannot keep **Esc** or **⌘Z** from working. A press hides nothing on the dark area around a dialog, or where the outlined part has moved away; if the page removes or changes Crescent's outline, picking ends.
+
+A Zap is one rule in `superboosts/<site>/zap.css`, where `<site>` is the page's host:
+
+```css
+/* zapped 2026-12-22 */
+div[data-testid="meet-sidebar"] { display: none !important; }
+```
+
+Crescent makes the folder when there is none, with nothing else in it, so a Zap turns on nothing but itself. On an `http` page it also writes a `boost.toml` with `http = true`. A boost that is off is left off: turn it on before you zap. A boost that is not for the page, a linked or read-only file, and a `zap.css` with something unfinished in it (an open comment or bracket) are refused, with the reason.
+
+**Taking one back.** The list behind the bolt button shows the Zaps of each boost, each with a **Remove** button. Removing takes out that rule and its comment line and nothing else. You can also delete the lines by hand. Your own rules in `zap.css` stay as they are; a rule you wrote in exactly the form above is listed too.
+
+Zap never works in a private window, on the Chrome Web Store or on Crescent's own pages, and it cannot zap the whole page. It cannot reach inside a frame (the frame as a whole can be zapped) or inside a component's closed parts. A page can choose not to let the pointer through to Zap.
+
+**A site that changes later can make a Zap match something else**, or nothing. The rule names the part by what it looked like when you pressed it. Remove the Zap and pick again.
+
 ## Which pages
 
 `sites` names the hosts. `"*.example.com"` covers `example.com` and its subdomains. Only `https` pages, unless `http = true`. `paths` limits the boost to some paths of the site (`"/mail/*"`) and `exclude` takes some out. `enabled = false` keeps the boost in its folder and applies none of it.

@@ -111,6 +111,38 @@ struct BoostWriteBlock {
   std::string message;  // empty when it can be written
 };
 BoostWriteBlock CheckBoostWrite(const base::FilePath& config_folder, const base::FilePath& home, const std::string& id);
+// ---- SuperBoost's zap.css (v0.2 step 7 of the plan's row list: Zap) ----
+// One change to superboosts/<id>/zap.css: a rule added for `selector`, or the rule with it taken out (native/core/config/zap_css.h).
+struct BoostZapChange {
+  BoostZapChange();
+  BoostZapChange(const BoostZapChange&);
+  BoostZapChange& operator=(const BoostZapChange&);
+  ~BoostZapChange();
+
+  std::string id;
+  std::string selector;
+  bool remove = false;
+  std::optional<size_t> index;  // of the rule to take out (config::ListZaps); none: the last that has `selector`
+  std::string date;             // of the rule's line, "YYYY-MM-DD"
+  bool create = false;          // the boost's folder is not there and is made. Refused when it is there
+  bool http_toml = false;       // with `create`: and the boost.toml that takes http pages is written into it
+  // What the write may go over (config::BoostFileSeen): when either file is not that, nothing is written.
+  std::string toml_seen;
+  std::string zap_seen;
+};
+struct BoostZapResult {
+  BoostZapResult();
+  BoostZapResult(const BoostZapResult&);
+  BoostZapResult& operator=(const BoostZapResult&);
+  ~BoostZapResult();
+
+  ConfigWriteResult write;
+  // What the two files are after the write (config::BoostFileSeen): the next change goes over these.
+  std::string toml_seen;
+  std::string zap_seen;
+};
+using BoostZapCallback = base::OnceCallback<void(BoostZapResult)>;
+
 // Whether `host` is a public suffix, private registries included (config::BoostSuffixCheck, from Chromium's own list).
 bool IsBoostPublicSuffix(std::string_view host);
 
@@ -337,6 +369,10 @@ class ConfigService {
   // A second write for a boost whose write is under way is refused. When a write has been answered, whatever the answer, every subscriber of SubscribeToSuperBoosts is
   // told, so that the engine of every Profile reads the folders again.
   void WriteBoostValue(const std::string& id, config::Path path, config::Value value, const std::string& seen, ConfigWriteCallback callback);
+  // Adds or takes out one Zap of superboosts/<id>/zap.css, as WriteBoostValue writes boost.toml: the same refusals, "zap.css.bak", only over the files that were seen,
+  // one write at a time for a boost, and every subscriber of SubscribeToSuperBoosts told. With `create` the folder (and superboosts/ and the config folder) is made
+  // first, and taken away again, with what was put in it, when the Zap cannot be written.
+  void WriteBoostZap(BoostZapChange change, BoostZapCallback callback);
 
   // ---- Settings > Shortcuts (native/core/config/keybindings_edit.h) ----
   // Reads keybindings.toml, makes the change on its text and writes it as WriteValue does (the same refusals, backup, check for an editor's save in the middle
@@ -447,6 +483,7 @@ class ConfigService {
   void OnUpdates(UpdateBatch batch);
   void OnThemeSaved(ConfigThemeCallback callback, ThemeSaved saved);
   void OnKeybindingsChanged(ConfigKeybindingsCallback callback, config::KeybindingsSaved result);
+  static void BoostZapWritten(base::WeakPtr<ConfigService> service, const std::string& id, BoostZapCallback callback, BoostZapResult result);
   static void BoostWritten(base::WeakPtr<ConfigService> service, const std::string& id, ConfigWriteCallback callback, ConfigWriteResult result);
 
   ConfigServiceOptions options_;

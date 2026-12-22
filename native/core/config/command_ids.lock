@@ -90,6 +90,7 @@ reading_mode.show IDC_SHOW_READING_MODE_KEYBOARD
 caret_browsing.toggle IDC_CARET_BROWSING_TOGGLE
 site.toggle_blocking kToggleSiteBlockingCommand
 superboost.toggle_site kToggleSuperBoostCommand
+superboost.zap kZapSuperBoostCommand
 url.copy_clean kCopyCleanURLCommand
 url.copy_markdown kCopyMarkdownLinkCommand
 url.copy_quote kCopyQuoteCommand

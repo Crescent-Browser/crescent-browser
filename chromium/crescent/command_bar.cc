@@ -131,6 +131,7 @@
 #include "crescent/split_widths.h"
 #include "crescent/start_page_policy.h"
 #include "crescent/superboost_site.h"
+#include "crescent/superboost_zap.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
 #include <native/core/config/links_map.h>
@@ -310,8 +311,8 @@ constexpr int kMenuNoteAction = -2153;
 // A row a provider's program printed, or what stands for it while there is none ("searching…", "no answer"): crescent/command_providers.h.
 constexpr int kProviderRowAction = -2154;
 
-const std::array<ActionSpec, 13>& Actions() {
-  static const std::array<ActionSpec, 13> actions{{
+const std::array<ActionSpec, 14>& Actions() {
+  static const std::array<ActionSpec, 14> actions{{
       {kSplitRightCommandBarCommand, u"Add Right Split",
        {u"split right", u"new split", u"split view"}, &kSplitSceneRightIcon, false, true},
       {kSplitRightCommandBarCommand, u"Add Left Split",
@@ -330,6 +331,9 @@ const std::array<ActionSpec, 13>& Actions() {
        &vector_icons::kShieldIcon, false, false},
       // The page's SuperBoost (crescent/superboost_site.h); the row's title names what it will do.
       {kToggleSuperBoostCommand, u"SuperBoost on This Site", {u"turn off superboost", u"turn on superboost", u"boost"},
+       &kBoltIcon, false, false},
+      // Hide a part of the page for good (crescent/superboost_zap.h); the row's title is "Stop Zapping" while picking.
+      {kZapSuperBoostCommand, u"Zap an Element", {u"zap", u"hide element", u"remove element"},
        &kBoltIcon, false, false},
       {kTakeSnapshotCommand, u"Take Snapshot", {u"snapshot", u"save page", u"save a copy"},
        &kScreenshotRegionIcon, false, false},
@@ -1775,6 +1779,7 @@ std::vector<Row> CommandBar::ActionRows(std::u16string_view query, size_t limit,
     row.left = spec.left;
     row.title = spec.command == kToggleSiteBlockingCommand ? SiteBlockingCommandName(browser)
                 : spec.command == kToggleSuperBoostCommand  ? SuperBoostCommandName(browser)
+                : spec.command == kZapSuperBoostCommand && IsSuperBoostZapping(browser) ? u"Stop Zapping"
                                                             : std::u16string(spec.name);
     if (over && !over->title.empty()) row.title = MenuShownName(over, row.title);
     row.detail = u"Action";
@@ -1911,6 +1916,10 @@ size_t CommandBar::AppendMenuRows(std::string_view group, std::u16string_view qu
       }
       if (spec != Actions().end() && spec->command == kToggleSuperBoostCommand && listed.node->title.empty() && !MenuOverride(&menus, listed.node->command)) {
         row.title = SuperBoostCommandName(browser);
+      }
+      if (spec != Actions().end() && spec->command == kZapSuperBoostCommand && IsSuperBoostZapping(browser) && listed.node->title.empty() &&
+          !MenuOverride(&menus, listed.node->command)) {
+        row.title = u"Stop Zapping";
       }
       row.detail = spec != Actions().end() ? u"Action" : u"Command";
       row.hint = ShortcutText(browser, target->command, target->left);

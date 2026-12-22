@@ -27,6 +27,7 @@
 
 #include <native/core/config/boost_files.h>
 #include <native/core/config/boost_write.h>
+#include <native/core/config/zap_css.h>
 
 namespace crescent {
 
@@ -69,6 +70,8 @@ struct SuperBoostStatus {
   std::string write_block;
   // What boost.toml was when this was read (config::BoostFileSeen): a switch carries it to the write, which refuses when the file is not that any more.
   std::string toml_seen;
+  // The same for zap.css: a Zap is added or taken out only over the file it was looked at.
+  std::string zap_seen;
 };
 
 // One stylesheet of a boost.
@@ -100,6 +103,7 @@ struct SuperBoostEntry {
   config::BoostFile file;  // as read (the last good one, for a boost that is kept)
   std::vector<SuperBoostCss> css;
   bool has_script = false;  // script.js is there. Nothing runs it yet (PR 10).
+  std::vector<std::string> zaps;  // the selectors of the Zaps of zap.css, in order (config::ListZaps)
   // Switched on, loaded, for at least one page, and with CSS to give it. The only boosts that touch a page or get the theme variables.
   bool applies = false;
   SuperBoostStatus status;

@@ -1114,6 +1114,151 @@ void Writes() {
 #endif
 }
 
+// ---- Zap's write (ConfigService::WriteBoostZap) ----
+
+#if BUILDFLAG(IS_POSIX)
+using ZapAnswer = std::shared_ptr<std::optional<crescent::BoostZapResult>>;
+
+ZapAnswer AskZap(crescent::ConfigService* service, crescent::BoostZapChange change) {
+  ZapAnswer answer = std::make_shared<std::optional<crescent::BoostZapResult>>();
+  service->WriteBoostZap(std::move(change), base::BindOnce([](ZapAnswer to, crescent::BoostZapResult written) { *to = std::move(written); }, answer));
+  return answer;
+}
+
+crescent::BoostZapResult ZapAnswered(const ZapAnswer& answer) {
+  Check(WaitUntil([&] { return answer->has_value(); }), "the Zap answers");
+  if (answer->has_value()) return **answer;
+  crescent::BoostZapResult none;
+  none.write.status = config::WriteStatus::kIoError;
+  return none;
+}
+
+// A change for what is on disk now.
+crescent::BoostZapChange Change(const World& w, const std::string& id, const std::string& selector) {
+  crescent::BoostZapChange change;
+  change.id = id;
+  change.selector = selector;
+  change.date = "2026-12-22";
+  std::string text;
+  change.toml_seen = config::BoostFileSeen(base::ReadFileToString(w.Boost(id).AppendASCII("boost.toml"), &text) ? std::optional<std::string>(text) : std::nullopt);
+  change.zap_seen = config::BoostFileSeen(base::ReadFileToString(w.Boost(id).AppendASCII("zap.css"), &text) ? std::optional<std::string>(text) : std::nullopt);
+  return change;
+}
+#endif
+
+void ZapWrites() {
+#if BUILDFLAG(IS_POSIX)
+  World w;
+  crescent::ConfigServiceOptions options = Options(w);
+  const auto editor_saves = std::make_shared<std::string>();
+  const base::FilePath hand_zap = w.Boost("hand.example").AppendASCII("zap.css");
+  // And boost.toml, saved while the new zap.css is already staged.
+  const auto editor_turns_off = std::make_shared<bool>(false);
+  const base::FilePath hand_toml = w.Boost("hand.example").AppendASCII("boost.toml");
+  options.before_replace_for_testing = base::BindLambdaForTesting([editor_saves, hand_zap, editor_turns_off, hand_toml](int phase) {
+    if (phase == 1 && !editor_saves->empty()) base::WriteFile(hand_zap, *editor_saves);
+    if (phase == 2 && *editor_turns_off) base::WriteFile(hand_toml, "enabled = false\n");
+  });
+  crescent::ConfigService service(std::move(options));
+  service.Start();
+  Check(WaitUntil([&] { return service.loaded(); }), "the config service loads for Zap");
+
+  SuperBoostEngine engine(service.config_folder(), crescent::SuperBoostOs(), BlockingRunner(), service.home_folder());
+  FakeLoader loader;
+  base::CallbackListSubscription config_subscription = service.SubscribeToSuperBoosts(base::BindRepeating(&SuperBoostEngine::Rescan, base::Unretained(&engine)));
+  engine.Rescan();
+  engine.SetLoader(&loader);
+
+  // A site with no boost: the folder and zap.css are made, and no boost.toml.
+  crescent::BoostZapChange change = Change(w, "new.example", "div#ad");
+  change.create = true;
+  crescent::BoostZapResult r = ZapAnswered(AskZap(&service, change));
+  const std::string rule = "/* zapped 2026-12-22 */\ndiv#ad { display: none !important; }\n";
+  Check(r.write.status == config::WriteStatus::kOk && Read(w.Boost("new.example").AppendASCII("zap.css")) == rule, "a new boost has the one rule: " + r.write.message);
+  Check(!base::PathExists(w.Boost("new.example").AppendASCII("boost.toml")) && !base::PathExists(w.Boost("new.example").AppendASCII("style.css")), "and nothing else");
+  Check(r.zap_seen == config::BoostFileSeen(rule) && r.toml_seen == config::BoostFileSeen(std::nullopt), "the answer says what the files are now");
+  Check(WaitUntil([&] { return loader.scripts.count(Id("new.example")) == 1; }), "and the engine registers it by the write itself");
+
+  // The same folder again as if it were not there: refused, nothing changed.
+  r = ZapAnswered(AskZap(&service, change));
+  Check(r.write.status == config::WriteStatus::kFileChanged && Read(w.Boost("new.example").AppendASCII("zap.css")) == rule, "a folder that is there is not made again");
+
+  // An http page: a boost.toml that takes http and nothing more.
+  change = Change(w, "127.0.0.1", "div.card");
+  change.create = true;
+  change.http_toml = true;
+  change.toml_seen = config::BoostFileSeen(config::NewZapBoostToml());
+  r = ZapAnswered(AskZap(&service, change));
+  Check(r.write.ok() && Read(w.Boost("127.0.0.1").AppendASCII("boost.toml")) == config::NewZapBoostToml(), "an http boost: " + r.write.message);
+
+  // A hand-edited zap.css: the rule is added after what was there, and taken out again it is as before.
+  const std::string hand = "/* mine */\n.x { color: red }\n";
+  w.Put("hand.example", "zap.css", hand);
+  r = ZapAnswered(AskZap(&service, Change(w, "hand.example", "div#ad")));
+  Check(r.write.ok() && Read(hand_zap) == hand + rule, "added at the end: " + r.write.message);
+  Check(Read(hand_zap.AddExtensionASCII("bak")) == hand, "zap.css.bak holds the file as it was");
+  crescent::BoostZapChange take = Change(w, "hand.example", "div#ad");
+  take.remove = true;
+  r = ZapAnswered(AskZap(&service, take));
+  Check(r.write.ok() && Read(hand_zap) == hand, "and taking it out leaves what the person wrote");
+
+  // Only over what was seen.
+  change = Change(w, "hand.example", "div#ad");
+  w.Put("hand.example", "zap.css", hand + ".later { }\n");
+  r = ZapAnswered(AskZap(&service, change));
+  Check(r.write.status == config::WriteStatus::kFileChanged && Read(hand_zap) == hand + ".later { }\n", "a zap.css changed since it was seen is left");
+  change = Change(w, "hand.example", "div#ad");
+  w.Put("hand.example", "boost.toml", "enabled = false\n");
+  r = ZapAnswered(AskZap(&service, change));
+  Check(r.write.status == config::WriteStatus::kFileChanged, "so is a boost.toml that appeared");
+  base::DeleteFile(w.Boost("hand.example").AppendASCII("boost.toml"));
+
+  *editor_saves = "/* the editor's */\n";
+  r = ZapAnswered(AskZap(&service, Change(w, "hand.example", "div#ad")));
+  Check(!r.write.ok() && Read(hand_zap) == *editor_saves, "a file saved between the read and the write is left as the editor saved it: " + r.write.message);
+  editor_saves->clear();
+
+  const std::string before_toml = Read(hand_zap);
+  *editor_turns_off = true;
+  r = ZapAnswered(AskZap(&service, Change(w, "hand.example", "div#ad")));
+  Check(r.write.status == config::WriteStatus::kFileChanged && Read(hand_zap) == before_toml, "a boost.toml saved before the rename stops the write of zap.css");
+  *editor_turns_off = false;
+  base::DeleteFile(hand_toml);
+
+  // One write at a time for a boost.
+  change = Change(w, "hand.example", "p#one");
+  const ZapAnswer first = AskZap(&service, change);
+  const ZapAnswer second = AskZap(&service, change);
+  Check(ZapAnswered(second).write.message == "That SuperBoost is still being written", "the second is refused while the first is under way");
+  Check(ZapAnswered(first).write.ok(), "and the first writes");
+
+  // A bad selector, a broken file, a link.
+  change = Change(w, "bad.example", "a{}");
+  change.create = true;
+  Check(!ZapAnswered(AskZap(&service, change)).write.ok() && !base::PathExists(w.Boost("bad.example")), "a selector outside the grammar makes nothing");
+  w.Put("open.example", "zap.css", "/* open");
+  Check(!ZapAnswered(AskZap(&service, Change(w, "open.example", "div#ad"))).write.ok() && Read(w.Boost("open.example").AppendASCII("zap.css")) == "/* open",
+        "nothing is added after an open comment");
+  const base::FilePath elsewhere = w.dir.GetPath().AppendASCII("dotfiles-zap.css");
+  Check(Write(elsewhere, hand), "a dotfile");
+  w.Put("link.example", "style.css", "a { b: c }");
+  Check(base::CreateSymbolicLink(elsewhere, w.Boost("link.example").AppendASCII("zap.css")), "zap.css is a link");
+  change = Change(w, "link.example", "div#ad");
+  Check(!ZapAnswered(AskZap(&service, change)).write.ok() && Read(elsewhere) == hand, "a linked zap.css is refused");
+
+  // A run that may not change the person's files.
+  World other;
+  crescent::ConfigServiceOptions no_writes = Options(other);
+  no_writes.may_save_themes = false;
+  crescent::ConfigService locked(std::move(no_writes));
+  locked.Start();
+  Check(WaitUntil([&] { return locked.loaded(); }), "a second service loads");
+  change = Change(other, "new.example", "div#ad");
+  change.create = true;
+  Check(!ZapAnswered(AskZap(&locked, change)).write.ok() && !base::PathExists(other.Boost("new.example")), "nothing is made by a run with its own data folder");
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1132,6 +1277,7 @@ int main(int argc, char** argv) {
   ThroughStartup();
   Policy();
   Writes();
+  ZapWrites();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

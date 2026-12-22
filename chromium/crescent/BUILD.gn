@@ -1259,6 +1259,8 @@ portable_cpp("config_core") {
     "native/core/config/boost_files.h",
     "native/core/config/boost_write.cc",
     "native/core/config/boost_write.h",
+    "native/core/config/zap_css.cc",
+    "native/core/config/zap_css.h",
     "native/core/config/canonical_json.cc",
     "native/core/config/canonical_json.h",
     "native/core/config/case_fold.cc",
@@ -1680,7 +1682,7 @@ source_set("mod_api") {
 # built-in "Crescent SuperBoost" extension's script loader told, and the keyed service that connects it to Chromium's extension system. Registered by 0016-superboost-css.patch
 # (chrome_browser_main_extra_parts_profiles.cc); the tabs' helper (superboost_tabs.cc) is compiled with the browser view.
 source_set("superboost_plan") {
-  sources = [ "superboost_plan.cc", "superboost_plan.h", "superboost_policy.h" ]
+  sources = [ "superboost_plan.cc", "superboost_plan.h", "superboost_policy.h", "superboost_zap_policy.h" ]
   public_deps = [ ":config_core" ]
 }
 source_set("superboost_read") {
@@ -1698,9 +1700,9 @@ source_set("superboost_engine") {
   deps = [ ":superboost_read" ]
 }
 source_set("superboost_service") {
-  sources = [ "superboost_service.cc", "superboost_service.h", "superboost_site.h", "superboost_tabs.h" ]
-  public_deps = [ ":config_service", ":superboost_engine", "//base", "//chrome/browser/profiles:profile", "//components/keyed_service/content", "//extensions/browser", "//skia" ]
-  deps = [ ":superboost_read", "//content/public/browser", "//extensions/common", "//url" ]
+  sources = [ "superboost_service.cc", "superboost_service.h", "superboost_site.h", "superboost_tabs.h", "superboost_zap.h" ]
+  public_deps = [ ":config_service", ":superboost_engine", ":superboost_read", "//base", "//chrome/browser/profiles:profile", "//components/keyed_service/content", "//extensions/browser", "//skia" ]
+  deps = [ "//content/public/browser", "//extensions/common", "//url" ]
 }
 # The engine with a stand-in for the script loader, the real folders, the real config service and thread pool; the scripts as Chromium's own types.
 executable("superboost_smoke") {
@@ -1989,16 +1991,16 @@ if (is_mac) {
     outputs = [ "{{bundle_resources_dir}}/crescent_blocking/{{source_file_part}}" ]
   }
 }
-# The SuperBoost extension's manifest, in the folder the browser loads it from as a component extension, "crescent_superboost" in chrome::DIR_RESOURCES (it has no other
-# file: the boosts' CSS is registered from C++). On macOS that is the Chromium framework's Resources folder; on Windows and Linux it is resources/ beside the program.
+# The SuperBoost extension's manifest and Zap's picker (zap.js, which superboost_zap.cc reads), in the folder the browser loads it from as a component extension, "crescent_superboost" in chrome::DIR_RESOURCES (the boosts' CSS is
+# registered from C++). On macOS that is the Chromium framework's Resources folder; on Windows and Linux it is resources/ beside the program.
 if (is_mac) {
   bundle_data("crescent_superboost_extension") {
-    sources = [ "superboost/extension/manifest.json" ]
+    sources = [ "superboost/extension/manifest.json", "superboost/extension/zap.js" ]
     outputs = [ "{{bundle_resources_dir}}/crescent_superboost/{{source_file_part}}" ]
   }
 } else if (is_win || is_linux || is_chromeos) {
   copy("crescent_superboost_extension") {
-    sources = [ "superboost/extension/manifest.json" ]
+    sources = [ "superboost/extension/manifest.json", "superboost/extension/zap.js" ]
     outputs = [ "$root_out_dir/resources/crescent_superboost/{{source_file_part}}" ]
   }
 }

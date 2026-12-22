@@ -1,5 +1,51 @@
 # Implementation status — 2026-11-13
 
+## Zap: hide a part of a page for good (2026-12-22, v0.2 step 6, PR 7, branch `v0.2/superboost-zap`)
+
+**Round 2 (same day).**
+- A Zap is for the whole site. The line in the page says where ("Hidden on all of example.com"); the browser's notice also names the boost's other sites and frames. Those names are not given to the page.
+- A selector's last part must have an element type. The browser takes the picker's text only as the core writes it, so what was tested against the page at the press is what is written.
+- A press hides nothing on a backdrop, after the outlined element moved away or left, or after the page removed or changed the outline (picking then ends).
+- Only a comment of its own is a Zap's marker.
+- `boost.toml`'s bytes are compared again right before `zap.css` is renamed into place.
+- Picking ends when its tab or pane is not the active one, when the extension goes, and on Escape anywhere in the window. A press and an undo do not overlap.
+- The popover's Zap rows are kept by what they name, and the focus moves on.
+- Windows and Linux packages do not carry the SuperBoost extension yet, so Zap does not work there.
+
+**Cuts.** A press or an undo made during a write is dropped, not queued. **Remove** in the popover ends picking. A boost narrowed by `paths` or `exclude` is said to be "the pages ... that its SuperBoost is for", without naming them. At most five other sites are named. When the extension is unloaded, a picker already in the page goes at the next Escape in the page or the next load. The last microseconds before the rename stay as for every settings write. An element that sticks out of its own box cannot be picked there, and one whose type a selector cannot write is not named.
+
+**What was built.**
+- **The rules** (`native/core/config/zap_css.{h,cc}`): a strict selector grammar that reads untrusted text of at most 512 bytes and writes it again from the parsed form; the added rule, the list of Zaps and the removal of exactly one. A `zap.css` is only spliced, so what a person wrote stays. Nothing is added to a file with something unfinished in it.
+- **Where it goes** (`superboost_zap_policy.h`): `superboosts/<host>`. A boost that is there must be on, read, writable and for the page. A new one gets `boost.toml` only for an http page (`http = true`).
+- **The write** (`ConfigService::WriteBoostZap`): only over the `boost.toml` and `zap.css` that were seen, one write for a boost at a time, `zap.css.bak`, and the engine told by the write.
+- **Picking** (`superboost_zap.{h,cc}`, `superboost/extension/zap.js`): in the extension's isolated world of one page. The element under the pointer is outlined, a press hides it, Shift+press hides its similar siblings. Picking stays on until Escape, a navigation, or the tab being hidden. Cmd+Z (Ctrl+Z) takes back the last one. Escape and Undo are read by the browser before the page.
+- **The entry points.** **Zap…** in the SuperBoost popover, the command `superboost.zap` (2185, no default key, not for scripts), and the list of a site's Zaps in the popover, each with **Remove**.
+
+**Checks that ran.** The core tests `crescent_config_zap_css` and `crescent_config_superboost_plan` (also under AddressSanitizer and UndefinedBehaviorSanitizer), all of ctest, the picker's own logic against a stub page (`tests/superboost_zap_picker.test.mjs`), `npm test`, the Python tests (the one known failure of the ad-hoc release pipeline), provenance. **Not built or run:** everything in `chromium/crescent` that includes a Chromium header, the additions to `superboost_smoke`, and the live smoke. The patch stack was applied to the pinned files; `0016` was not compiled.
+
+**A fix to patch 0016.** Its second `BUILD.gn` hunk for the frame target no longer applied after `0014` added lines there. Its context was brought up to date.
+
+**Live checks.** `node tools/chromium-superboost-zap-live-smoke.mjs <binary>` on a packaged development browser. By hand, what it cannot reach:
+1. The popover: **Zap…** closes it and picking starts with the keyboard in the page. Escape ends it.
+2. The list names each Zap; **Remove** takes that one off the open page. It is off for a boost that cannot be written.
+3. A Private window has no button, and the command does nothing there.
+4. Shift+press on one of a list hides the list's like items.
+5. A page with a frame, a modal dialog, and a page that scrolls under the pointer. Switching tabs ends picking.
+
+**Departures and cuts.**
+- Undo is a key in picking mode, since a notice has no button.
+- Zap similar is Shift+press, with no button of its own.
+- One **Zap…** for the popover, not one for each boost: a Zap always goes to the site's own folder.
+- The command is new: a site with no boost has no SuperBoost button to start from.
+- A boost that is off, keeps its last good version, is a link or does not match the page is refused. `boost.toml` is never edited.
+- `zap.css` is not written again as a whole: hand edits would be lost.
+- Nothing inside a frame or a closed shadow tree can be picked.
+- A boost that was made stays, with an empty `zap.css`, after its last Zap is removed.
+
+**What a page can still do.** It can see that picking is on and the pointer's events, take those events with listeners it added first (then nothing is zapped, and Escape still works), remove the picker's layer, move things under the pointer (only the outlined element is hidden), change itself later so a selector matches something else, and notice that an element is hidden. It cannot reach the picker's world, start it, read the selector or make up a press.
+
+**For later rows.** `SuperBoostRow::zaps` holds a boost's Zaps. A later write of a boost's file should share `boost_writes_` as `WriteBoostZap` does.
+
 ## Your own pages, drawn (2026-12-22, v0.2 step 7, row 20, branch `v0.2/pages-renderer`)
 
 **What was built.**

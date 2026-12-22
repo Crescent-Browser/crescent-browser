@@ -835,6 +835,15 @@ linux = []
 windows = []
 
 [[command]]
+id = "superboost.zap"
+description = "Zap an Element"
+group = "page"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
 id = "url.copy_clean"
 description = "Copy Clean URL"
 group = "links"

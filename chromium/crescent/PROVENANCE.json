@@ -2379,6 +2379,9 @@
       "license": "MIT",
       "source": "Crescent Authors; the built-in SuperBoost extension's manifest (JSON takes no license comment)"
     },
+    "superboost/extension/zap.js": {
+      "provenance": "crescent"
+    },
     "superboost_engine.cc": {
       "provenance": "crescent"
     },
@@ -2425,6 +2428,15 @@
       "provenance": "crescent"
     },
     "superboost_tabs.h": {
+      "provenance": "crescent"
+    },
+    "superboost_zap.cc": {
+      "provenance": "crescent"
+    },
+    "superboost_zap.h": {
+      "provenance": "crescent"
+    },
+    "superboost_zap_policy.h": {
       "provenance": "crescent"
     },
     "sync_backups.cc": {

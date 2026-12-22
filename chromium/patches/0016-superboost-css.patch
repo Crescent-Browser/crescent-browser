@@ -112,17 +112,18 @@
  #if !BUILDFLAG(IS_ANDROID)
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
-@@ -777,6 +777,9 @@
+@@ -777,6 +777,10 @@
    }
    # Crescent: the sidebar footer's row while a script has a page session (crescent/script_row.h); it is never there where the channel isn't built.
    sources += [ "//crescent/script_row.cc" ]
 +  # Crescent: the pages of the boost folders (crescent/superboost_tabs.h), put right by the helper AttachBoosts adds to every page.
 +  sources += [ "//crescent/superboost_tabs.cc" ]
 +  sources += [ "//crescent/superboost_site.cc" ]  # the command, the switch's write and the page bar's popover
++  sources += [ "//crescent/superboost_zap.cc" ]    # Zap's picking mode (superboost/extension/zap.js) and its write
    if (!is_mac) {
      sources += [ "//crescent/change_origin.cc" ]  # macOS has it above, with the Hub client. Windows too: closes ask it who is acting
    }
-@@ -1101,6 +1104,7 @@
+@@ -1101,6 +1105,7 @@
      deps += [ "//chrome/browser/ui/startup/default_browser_prompt" ]
    }
    deps += [ "//crescent:onboarding_native" ]
