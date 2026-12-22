@@ -329,7 +329,7 @@ try {
   await check('restoredTabGetsCss', async () => {
     const again = await start(one);
     try {
-      const {targets} = await again.cdp.send('Target.getTargets');
+      const {targetInfos: targets} = await again.cdp.send('Target.getTargets');
       const restored = targets.find(t => t.type === 'page' && t.url.startsWith(url(BOOSTED, '/restored')));
       assert.ok(restored, 'The session did not bring the tab back: ' + JSON.stringify(targets.map(t => t.url)));
       const {sessionId} = await again.cdp.send('Target.attachToTarget', {targetId: restored.targetId, flatten: true});
