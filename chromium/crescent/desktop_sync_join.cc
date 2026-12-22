@@ -37,7 +37,7 @@
 #include "components/os_crypt/async/browser/os_crypt_async.h"
 #include "components/os_crypt/async/common/encryptor.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/mac_sync.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/sync_replica_service.h"
@@ -48,7 +48,14 @@
 namespace crescent {
 namespace {
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+// Windows builds the join and does not open it yet (issue #103): nothing there makes a replica, enrolls, pulls or sends.
+constexpr bool kOpensAccountPairings = !BUILDFLAG(IS_WIN);
+#if BUILDFLAG(IS_WIN)
+constexpr char kUnnamedDevice[] = "Crescent Browser on Windows";  // what the Hub calls a computer whose own name cannot be read
+#else
+constexpr char kUnnamedDevice[] = "Crescent Browser on Mac";
+#endif
 constexpr char kRoleMarker[] = "join-role";
 constexpr char kEnabledMarker[] = "enabled";
 constexpr char kDatabase[] = "replica.sqlite";
@@ -109,7 +116,7 @@ bool DesktopSyncJoin::QaEnabled() {
 }
 
 bool DesktopSyncJoin::BlocksHosting() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const base::FilePath user_data = UserDataDirectory();
   if (user_data.empty()) return false;
   // Any account's pairing: the legacy client folder and every slot's own.
@@ -125,7 +132,7 @@ bool DesktopSyncJoin::BlocksHosting() {
 }
 
 bool DesktopSyncJoin::HasHostDataOnDisk() {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const base::FilePath user_data = UserDataDirectory();
   return !user_data.empty() && HasHostData(user_data);
 #else
@@ -138,7 +145,7 @@ DesktopSyncJoin* DesktopSyncJoin::Get() {
   return instance.get();
 }
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 DesktopSyncJoin::DesktopSyncJoin()
     : runner_(base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::WithBaseSyncPrimitives(), base::TaskPriority::USER_VISIBLE,
@@ -152,7 +159,7 @@ base::CallbackListSubscription DesktopSyncJoin::Subscribe(base::RepeatingClosure
 
 bool DesktopSyncJoin::UseAccountRelationship(const std::string& relationship, const std::string& account_id,
     scoped_refptr<HostedNetwork> hosted) {
-  if (!base::Uuid::ParseLowercase(relationship).is_valid() || shut_down_) return false;
+  if (!kOpensAccountPairings || !base::Uuid::ParseLowercase(relationship).is_valid() || shut_down_) return false;
   auto* prefs = g_browser_process->local_state();
   const std::string key = cloud::ReplicaSlotKey(account_id);
   // An id that names no folder cannot hold a pairing; nothing is opened for it.
@@ -573,8 +580,8 @@ void DesktopSyncJoin::QaPairStep() {
 
 void DesktopSyncJoin::Pair(std::string code) {
   if (code.empty() || code.size() > 4096) return;
-#if BUILDFLAG(IS_MAC)
-  // The Hub Mac's device list names this Mac as the person does ("MacBook Pro"), so that removing the right one is not a guess.
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  // The Hub Mac's device list names this computer as the person does ("MacBook Pro"), so that removing the right one is not a guess.
   std::string name = mac_sync::HubMacName(ComputerName());
   Act(Request{.action = Action::kPair, .code = std::move(code), .device_name = std::move(name), .ask = keychain_retry::Ask::kAgain});
 #else
@@ -761,7 +768,7 @@ void DesktopSyncJoin::OnEncryptor(Request request,
           case Action::kOpen:
             break;
           case Action::kPair:
-            outcome = service->Pair(request.code, request.device_name.empty() ? std::string("Crescent Browser on Mac") : request.device_name);
+            outcome = service->Pair(request.code, request.device_name.empty() ? std::string(kUnnamedDevice) : request.device_name);
             break;
           case Action::kHosted:
             outcome = service->Hosted(request.hosted_action, request.hosted_arguments);
@@ -1002,10 +1009,10 @@ void DesktopSyncJoin::Shutdown() {
   worker_.reset();
 }
 
-#else  // BUILDFLAG(IS_MAC)
+#else  // neither macOS nor Windows
 
 // Keep the one Settings entry point portable while the joining transport and
-// its isolated QA surface are macOS-only.
+// its isolated QA surface are macOS and Windows only.
 DesktopSyncJoin::DesktopSyncJoin() = default;
 DesktopSyncJoin::~DesktopSyncJoin() = default;
 base::CallbackListSubscription DesktopSyncJoin::Subscribe(base::RepeatingClosure) { return {}; }

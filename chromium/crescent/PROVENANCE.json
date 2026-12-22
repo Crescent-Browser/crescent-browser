@@ -2209,6 +2209,9 @@
     "wifi_info_mac.mm": {
       "provenance": "crescent"
     },
+    "wifi_info_win.cc": {
+      "provenance": "crescent"
+    },
     "window_pins.cc": {
       "provenance": "crescent"
     },

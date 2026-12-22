@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The Wi-Fi network this Mac is on, for the "Same Wi-Fi" row. Reading the network's name needs Location Services authorization on macOS 14 and later; this only READS the
-// authorization status and uses the name when it is already granted. It never asks, so no system prompt can come from it (vpn_route.h: MaySeeSsid).
+// authorization status and uses the name when it is already granted. It never asks, so no system prompt can come from it (vpn_route.h: MaySeeSsid). Windows gives the
+// computer's name and no network name (wifi_info_win.cc).
 #ifndef CRESCENT_WIFI_INFO_H_
 #define CRESCENT_WIFI_INFO_H_
 
@@ -9,7 +10,7 @@
 #include "crescent/vpn_route.h"
 
 namespace crescent {
-// What the person calls this Mac (System Settings > General > About > Name), "" when it cannot be read. UI thread.
+// What the person calls this computer (macOS: System Settings > General > About > Name; Windows: its host name), "" when it cannot be read. UI thread.
 std::string ComputerName();
 }  // namespace crescent
 

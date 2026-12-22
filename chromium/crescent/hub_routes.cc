@@ -20,7 +20,7 @@
 #include "crescent/workspace_prefs.h"
 #include "net/base/network_interfaces.h"
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "crescent/sync_replica_service.h"
 #include "crescent/wifi_info.h"
 #endif
@@ -149,7 +149,7 @@ bool HubRunsHere() {
 
 // `last_reached`: when the Hub last answered (a joining Mac's first route); null for never or not applicable. The page words it ("Not answering · last reached 14:32").
 base::DictValue LanDict(const Network& network, const std::string& address, Pill pill, base::Time last_reached = base::Time()) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const WifiInfo wifi = network.lan == LanKind::kWifi ? ReadWifiInfo() : WifiInfo();
   const std::string ssid = MaySeeSsid(wifi.access) ? wifi.ssid : std::string();
 #else

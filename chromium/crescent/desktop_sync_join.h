@@ -24,6 +24,10 @@
 #include "crescent/replica_slots.h"
 #include "url/gurl.h"
 
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+#include "crescent/sync_replica_service.h"  // PostToReplica and RunBeside hand it to tasks: every file that includes this one needs the whole type
+#endif
+
 namespace network {
 class SharedURLLoaderFactory;
 }
@@ -108,7 +112,7 @@ class DesktopSyncJoin {
   View view() const { return view_; }
   base::CallbackListSubscription Subscribe(base::RepeatingClosure callback);
   void StartIfEnabled();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // Account onboarding checks the saved relationship before opening any replica.
   const std::string& account_relationship() const { return account_relationship_; }
   // Opens THIS ACCOUNT's pairing (crescent/replica_slots.h): the one `account_id` saved earlier, or a new one under its own client folder. Each account has its own, so another
@@ -236,7 +240,7 @@ class DesktopSyncJoin {
                    scoped_refptr<os_crypt_async::Encryptor> encryptor);
   void OnResult(Action action, std::string result, std::string status);
   void Shutdown();
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   // Stops whatever is open and forgets this run's state (nothing on disk changes). The next UseAccountRelationship opens a pairing again.
   void CloseActive();
   void WarnBeforeFolderUse(const base::FilePath& folder);
@@ -256,7 +260,7 @@ class DesktopSyncJoin {
 
   View view_;
   base::RepeatingClosureList callbacks_;
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   scoped_refptr<base::SequencedTaskRunner> runner_;
   std::unique_ptr<SyncReplicaService, base::OnTaskRunnerDeleter> worker_;
   bool worker_can_seal_ = false;  // the worker was made with an Encryptor that holds a key: a worker made without one is made again as soon as one can be had

@@ -14,6 +14,7 @@
 #include "base/synchronization/waitable_event.h"
 #include "base/time/time.h"
 #include "build/build_config.h"
+#include "crescent/cloud_account_policy.h"
 #include "crescent/hub_move_policy.h"
 #include "crescent/private_folder.h"
 #include "crescent/sync_blob_store.h"
@@ -517,6 +518,11 @@ Worker::~Worker() = default;
 
 StepOutput Worker::Run(const StepInput& input, SyncReplicaService* shared_replica) {
   StepOutput out;
+  // A move of a Hub's library to Crescent Cloud makes the Cloud library: not where that is refused (cloud_account_policy.h: MayFoundCloudLibrary), and nothing is written for one.
+  if (input.upload && !cloud::MayFoundCloudLibrary()) {
+    out.refused = "NOT_READY";
+    return out;
+  }
   Impl& m = *impl_;
   if (!m.OpenRecord()) return out;
   m.input = &input;

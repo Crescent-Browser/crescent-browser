@@ -1374,7 +1374,7 @@ bool CloudAccount::HostedChosen() const {
 }
 
 bool CloudAccount::MayChooseHostedSync() const {
-  return HostedAvailable() && phase_ == Phase::kSignedIn && !AccountId().empty() && setup_unclaimed_ &&
+  return MayFoundCloudLibrary() && HostedAvailable() && phase_ == Phase::kSignedIn && !AccountId().empty() && setup_unclaimed_ &&
          !old_hub_on_disk_ && !HostsHubHere() && !OtherPairingHere() && SignedInProfilesShareOneAccount() &&
          (SavedRelationship().empty() || HostedSlot()) && !HubMoveUnderWay() && !HostedMoveUnderWay();
 }
@@ -1684,6 +1684,10 @@ void CloudAccount::OnHostedVault(base::DictValue identity, SetupReply done, int 
 }
 
 void CloudAccount::ClaimHostedVault(SetupReply done) {
+  if (!MayFoundCloudLibrary()) {
+    FailHosted("hosted_unavailable", std::move(done));
+    return;
+  }
   base::DictValue claim;
   claim.Set("account", AccountId());
   claim.Set("installation", g_browser_process->local_state()->GetString(kHubInstallationPref));

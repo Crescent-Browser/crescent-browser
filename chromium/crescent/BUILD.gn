@@ -1557,7 +1557,7 @@ if (is_mac || is_win) {
       frameworks = [ "CoreFoundation.framework" ]
     }
     public_deps = [ ":sync_hub_service", ":sync_replica_service", "//base", "//components/os_crypt/async/common" ]
-    deps = [ ":private_folder", ":sync_blob_store", ":sync_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
+    deps = [ ":cloud_account_policy", ":private_folder", ":sync_blob_store", ":sync_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
   }
   # What following a moved library asks of the sync core, which refuses by throwing (hosted_follow_core.h).
   portable_cpp("hosted_follow_core") {

@@ -3,8 +3,6 @@
 #include "crescent/look_sync_browser.h"
 #include "crescent/site_icon_sync.h"
 
-#include <sys/stat.h>
-
 #include <algorithm>
 #include <array>
 #include <iterator>
@@ -32,6 +30,11 @@
 #include "base/strings/stringprintf.h"
 #include "base/uuid.h"
 #include "build/build_config.h"
+#if BUILDFLAG(IS_WIN)
+#include <windows.h>
+#else
+#include <sys/stat.h>
+#endif
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
@@ -160,11 +163,15 @@ bool WriteWhole(const base::FilePath& file, const std::string& text) {
 
 // The marker a reserved Profile folder carries (first_pull_policy.h: ReservationMarker): written when the folder is claimed, read when a retry decides whether the folder is ours.
 constexpr char kReservationFile[] = ".crescent-first-pull";
-// Makes `path` and fails when it already exists: the directory is created by mkdir itself (EEXIST is the answer for one that is there), never by "check, then create", so that two claims of the same name (this
+// Makes `path` and fails when it already exists: the directory is created by mkdir (Windows: CreateDirectoryW) itself, which fails for one that is there, never by "check, then create", so that two claims of the same name (this
 // browser's other task, another install's) cannot both win.
 bool MakeNewDirectory(const base::FilePath& path) {
   if (!base::CreateDirectory(path.DirName())) return false;
+#if BUILDFLAG(IS_WIN)
+  return ::CreateDirectoryW(path.value().c_str(), nullptr) != 0;  // (the rights of a Profile folder are those it inherits, as for any Profile)
+#else
   return ::mkdir(path.value().c_str(), 0700) == 0;
+#endif
 }
 // The Hub Profile id the reservation marker in `path` names, nullopt when there is none or it is not ours (blocking).
 std::optional<std::string> ReservationOwnerOf(const base::FilePath& path) {
@@ -956,7 +963,9 @@ void MacSync::OnHostedWatchEvent(uint64_t generation, HostedWatchSocket::Event e
     case HostedWatchSocket::Event::kJoining:
       // Nothing of the library changed: a device asks to join, and this Mac may be the one that lets it in.
       Qa(base::DictValue().Set("event", "hosted-watch").Set("state", "joining"));
+#if BUILDFLAG(IS_MAC)  // the account side that lets a device in is macOS only so far (cloud_account.h)
       cloud::CloudAccount::LookForJoiningDevices();
+#endif
       return;
     case HostedWatchSocket::Event::kRevoked:
       // Only a signed HTTP answer can change membership.
@@ -1879,6 +1888,7 @@ void MacSync::OnLibraryLook(uint64_t pairing, std::set<std::string> opened) {
       [](base::WeakPtr<MacSync> self, uint64_t pairing, std::string folder, bool sync_it, Profile* profile) {
         if (!self || self->pairing_generation_ != pairing) return;
         const bool ready = profile && (self->library_opened_.contains(folder) || self->PrepareLibraryWindow(profile));
+#if BUILDFLAG(IS_MAC)
         Profile* signed_in = self->SignedInProfile();
         auto* account = ready && sync_it && signed_in ? cloud::CloudAccount::ForProfile(signed_in) : nullptr;
         if (!sync_it || !account) {
@@ -1898,6 +1908,10 @@ void MacSync::OnLibraryLook(uint64_t pairing, std::set<std::string> opened) {
               self->LibraryStepDone(folder, answer == "profileLinked" || answer == "profileQueued");
             },
             self, pairing, folder));
+#else
+        // Adding a Profile to the Cloud library is the account side's (cloud_account.h), macOS only so far: only what needs no account is done.
+        self->LibraryStepDone(folder, ready && !sync_it);
+#endif
       },
       weak_.GetWeakPtr(), pairing, folder, sync_it));
 }

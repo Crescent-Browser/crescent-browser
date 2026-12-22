@@ -25,6 +25,7 @@
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "crescent/cloud_endpoints.h"
 #include "crescent/hosted_follow_policy.h"
 #include "crescent/replica_slots.h"
@@ -802,6 +803,9 @@ struct LinkRequest {
   std::string name;      // the phone's name, as it asked
   std::string platform;  // "ios" or "android"
 };
+
+// Whether this computer may make a Crescent Cloud library: found one, or move its own Hub's library there. A Windows computer only joins one that exists (issue #103).
+constexpr bool MayFoundCloudLibrary() { return !BUILDFLAG(IS_WIN); }
 
 // The service's request ids: 16 to 64 of A-Z a-z 0-9 - _.
 inline bool IsLinkId(std::string_view id) {

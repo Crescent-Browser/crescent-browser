@@ -170,7 +170,7 @@ bool WriteStagedRecords(const base::FilePath& staged, const base::FilePath& clie
 bool SetAsideFolder(const base::FilePath& hub, const base::FilePath& aside) {
   if (!base::PathExists(hub)) return true;
   base::FilePath to = aside;
-  for (int n = 2; base::PathExists(to) && n < 100; ++n) to = base::FilePath(aside.value() + "-" + base::NumberToString(n));
+  for (int n = 2; base::PathExists(to) && n < 100; ++n) to = base::FilePath(aside.value() + base::FilePath::FromASCII("-" + base::NumberToString(n)).value());
   return !base::PathExists(to) && base::Move(hub, to);
 }
 
@@ -265,6 +265,10 @@ void HostedMove::StartUpload(Done done) { Start(/*upload=*/true, 0, std::move(do
 void HostedMove::StartHome(int64_t choice_version, Done done) { Start(/*upload=*/false, choice_version, std::move(done)); }
 
 void HostedMove::Start(bool upload, int64_t choice_version, Done done) {
+  if (upload && !cloud::MayFoundCloudLibrary()) {
+    std::move(done).Run("NOT_READY");
+    return;
+  }
   EnsureLoaded();
   auto* local = g_browser_process->local_state();
   StartFacts facts;

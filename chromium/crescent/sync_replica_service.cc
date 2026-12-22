@@ -27,6 +27,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/time/time.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/cloud_account_policy.h"
 #include "crescent/hub_move_policy.h"
 #include "crescent/private_folder.h"
 #include "crescent/sync_hub_keys.h"
@@ -359,8 +360,12 @@ std::string SyncReplicaService::Hosted(const std::string& action,
                                        const std::string& arguments) {
   if (!state_ || *cancelled_) return kNotReady;
   try {
+    const sync::Json parsed = sync::ParseJson(arguments);
+    // Refused here, whatever asked (cloud_account_policy.h: MayFoundCloudLibrary): the founder's vault is not made and no claim for one is signed.
+    const sync::Json* founder = action == "prepare" ? parsed.Get("founder") : nullptr;
+    if (!cloud::MayFoundCloudLibrary() && (action == "proof" || (founder && founder->is_bool() && founder->as_bool()))) return kNotReady;
     state_->deadline = Clock::now() + (action == "sweep" ? kSweepLimit : kPassLimit);
-    return sync::CanonicalJson(state_->replica->Hosted(action, sync::ParseJson(arguments)));
+    return sync::CanonicalJson(state_->replica->Hosted(action, parsed));
   } catch (...) {
     return kInternal;
   }
