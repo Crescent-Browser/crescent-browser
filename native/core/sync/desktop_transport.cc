@@ -79,8 +79,11 @@ Readiness PollOnce(Handle fd, bool writing, std::chrono::milliseconds delay) {
   return ready > 0 && FD_ISSET(fd, &wanted) ? Readiness::kReady : Readiness::kFailed;
 }
 
+// A piece at a time: Winsock takes a buffer of any size into its own memory in one call, and goes on sending it after the socket is closed. In pieces, a peer that does not read holds the sending
+// back, so that a cancel or a deadline stops it.
+constexpr size_t kSendPiece = 64 * 1024;
 std::ptrdiff_t SendSome(Handle fd, const char* data, size_t size) {
-  return send(fd, data, static_cast<int>(std::min<size_t>(size, INT_MAX)), 0);
+  return send(fd, data, static_cast<int>(std::min(size, kSendPiece)), 0);
 }
 
 std::ptrdiff_t ReceiveSome(Handle fd, char* out, size_t capacity) {
@@ -160,12 +163,16 @@ class Deadline {
 HttpResponse NoAnswer() { return {.status = 0, .headers = {}, .body = {}}; }
 
 // Sends everything this socket does out of one interface. macOS: IP_BOUND_IF, which holds whatever the routing table says (an address that two networks share goes where it was found, not where a VPN's
-// route would take it). False when the system refuses (no such interface: it went away since). Other systems have no Bonjour look that would name an interface (the joined-Mac search is macOS only), so
-// there it does nothing and says it is fine.
+// route would take it). False when the system refuses (no such interface: it went away since). Windows: nothing there names an interface and none is bound to, so a route that does is refused rather than sent
+// the routing table's way. Other systems have no Bonjour look that would name one (the joined-Mac search is macOS only): there it does nothing and says it is fine.
 bool BindToInterface(Handle fd, uint32_t index) {
 #if defined(IP_BOUND_IF)
   const unsigned int value = index;
   return setsockopt(fd, IPPROTO_IP, IP_BOUND_IF, &value, sizeof(value)) == 0;
+#elif defined(_WIN32)
+  (void)fd;
+  (void)index;
+  return false;
 #else
   (void)fd;
   (void)index;

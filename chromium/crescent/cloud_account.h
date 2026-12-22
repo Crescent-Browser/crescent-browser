@@ -262,6 +262,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   // Seals the session and writes it. A session that could not be sealed stays in memory only, with its message, and is tried again (quietly) at each session check and when the Keychain gives a
   // key later in this run (a Try again of the Hub, OnUsableEncryptor), so that the person is not signed out at the next launch only because the first prompt was refused.
   void Store(keychain_retry::Ask ask = keychain_retry::Ask::kQuietly);
+  void SessionSaved(const std::string& token, bool saved);
   void RetryUnsavedSession();
   void Forget();
   void Send(const char* method,
@@ -384,7 +385,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   const base::FilePath file_;
   scoped_refptr<base::SequencedTaskRunner> file_runner_;
 
-  bool session_unsaved_ = false;  // the session is held in memory only: Store could not seal it
+  bool session_unsaved_ = false;  // the session is held in memory only: Store could not seal or write it
   base::CallbackListSubscription usable_encryptor_subscription_;
 
   Phase phase_ = Phase::kNotLoaded;

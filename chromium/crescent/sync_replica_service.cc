@@ -558,7 +558,8 @@ std::string SyncReplicaService::HubCall(const std::string& method, const std::st
 }
 
 std::string SyncReplicaService::StageHub(const base::FilePath& staged, const std::string& moves_json) {
-  if (!state_ || *cancelled_) return kNotReady;
+  // Not where this computer may not be the account's Hub (cloud_account_policy.h): before anything is asked of the Hub or written.
+  if (!cloud::MayBeAccountHub() || !state_ || *cancelled_) return kNotReady;
   try {
     // The checkpoint, from the Hub that froze.
     state_->deadline = Clock::now() + std::chrono::seconds(60);

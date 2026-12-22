@@ -74,6 +74,9 @@ struct Listener {
     local.sin_family = AF_INET;
     local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     CHECK_TEST(bind(fd, reinterpret_cast<sockaddr*>(&local), sizeof(local)) == 0);
+    // A small receive buffer, which the accepted connection gets too: a large request then waits for this end to read.
+    const int window = 32 * 1024;
+    CHECK_TEST(setsockopt(fd, SOL_SOCKET, SO_RCVBUF, reinterpret_cast<const char*>(&window), sizeof(window)) == 0);
     CHECK_TEST(listen(fd, 1) == 0);
     socklen_t size = sizeof(local);
     CHECK_TEST(getsockname(fd, reinterpret_cast<sockaddr*>(&local), &size) == 0);
@@ -82,8 +85,8 @@ struct Listener {
   }
   ~Listener() { CloseRaw(fd); }
 
-  // The connection, with the request's header already read.
-  RawSocket Accept() const {
+  // The connection, with the request's header already read; `body` gets what of the body came along with it.
+  RawSocket Accept(std::string* body = nullptr) const {
     CHECK_TEST(Readable(fd, 2000));
     const RawSocket peer = accept(fd, nullptr, nullptr);
     CHECK_TEST(IsSocket(peer));
@@ -95,6 +98,7 @@ struct Listener {
       CHECK_TEST(size > 0);
       received.append(buffer, static_cast<size_t>(size));
     }
+    if (body) *body = received.substr(received.find("\r\n\r\n") + 4);
     return peer;
   }
 
@@ -122,8 +126,9 @@ struct Answer {
   Clock::duration took;
 };
 
-// One request to a peer that does `serve` once the request has arrived.
-Answer Ask(const HttpRequest& request, const std::function<void(RawSocket, std::atomic<bool>&)>& serve, Clock::duration budget = seconds(3)) {
+// One request to a peer that does `serve` once the request's header has arrived.
+Answer Ask(const HttpRequest& request, const std::function<void(RawSocket, std::atomic<bool>&)>& serve, Clock::duration budget = seconds(3),
+           std::string* body = nullptr) {
   const Listener listener;
   std::atomic<bool> cancelled(false);
   const auto start = Clock::now();
@@ -131,7 +136,7 @@ Answer Ask(const HttpRequest& request, const std::function<void(RawSocket, std::
     HttpResponse response = SendToDesktopHub(*listener.route, request, start + budget, cancelled, true);
     return Answer{std::move(response), Clock::now() - start};
   });
-  const RawSocket peer = listener.Accept();
+  const RawSocket peer = listener.Accept(body);
   serve(peer, cancelled);
   Answer answer = waiting.get();
   CloseRaw(peer);
@@ -186,14 +191,53 @@ void AnswersThatDoNotFinish() {
     cancelled = true;
   }, seconds(20));
   CHECK_TEST(stopped.response.status == 0 && stopped.took < seconds(2));
+}
 
-  // A request too large for the socket's buffers, to a peer that reads none of the body.
+// Reads from `peer` until `body` is `size` long or nothing more comes.
+void Drain(RawSocket peer, std::string& body, size_t size) {
+  char buffer[16 * 1024];
+  while (body.size() < size && Readable(peer, 2000)) {
+    const auto received = recv(peer, buffer, sizeof(buffer), 0);
+    if (received <= 0) return;
+    body.append(buffer, static_cast<size_t>(received));
+  }
+}
+
+// A request far larger than the sockets' buffers: the sending has to wait for the peer.
+void LargeRequests() {
   HttpRequest upload;
   upload.method = "POST";
   upload.target = "/v2/blob/test";
-  upload.body.assign(8 * 1024 * 1024, 'x');
-  const Answer unread = Ask(upload, [](RawSocket, std::atomic<bool>&) {}, milliseconds(500));
-  CHECK_TEST(unread.response.status == 0 && unread.took < seconds(3));
+  upload.body.resize(8 * 1024 * 1024);
+  for (size_t at = 0; at < upload.body.size(); ++at) upload.body[at] = static_cast<char>('a' + at % 23);
+
+  // The peer reads nothing for a moment, then all of it: everything arrives, in order, and the answer is heard.
+  std::string body;
+  const Answer slow = Ask(upload, [&](RawSocket peer, std::atomic<bool>&) {
+    std::this_thread::sleep_for(milliseconds(300));
+    Drain(peer, body, upload.body.size());
+    Say(peer, "HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok", 4096, milliseconds(0));
+  }, seconds(20), &body);
+  CHECK_TEST(slow.response.status == 200 && slow.response.body == "ok" && body == upload.body);
+
+  // The peer reads nothing until the client has given up, and only then what had been sent: the buffers filled, and the rest never left.
+  std::string part;
+  const Answer late = Ask(upload, [&](RawSocket peer, std::atomic<bool>&) {
+    std::this_thread::sleep_for(milliseconds(1200));
+    Drain(peer, part, upload.body.size());
+  }, milliseconds(500), &part);
+  CHECK_TEST(late.response.status == 0 && late.took < seconds(2));
+  CHECK_TEST(part.size() < upload.body.size());
+  // The same when it is cancelled while the sending waits.
+  std::string cut;
+  const Answer stopped = Ask(upload, [&](RawSocket peer, std::atomic<bool>& cancelled) {
+    std::this_thread::sleep_for(milliseconds(200));
+    cancelled = true;
+    std::this_thread::sleep_for(milliseconds(1000));
+    Drain(peer, cut, upload.body.size());
+  }, seconds(20), &cut);
+  CHECK_TEST(stopped.response.status == 0 && stopped.took < seconds(2));
+  CHECK_TEST(cut.size() < upload.body.size());
 }
 
 void NothingListens() {
@@ -204,13 +248,26 @@ void NothingListens() {
   }
   const std::atomic<bool> cancelled(false);
   const auto start = Clock::now();
-  CHECK_TEST(SendToDesktopHub(*route, Get(), start + seconds(3), cancelled, true).status == 0);
-  CHECK_TEST(Clock::now() - start < seconds(6));
+  // A refused connection is heard of as such and not waited out: well before the request's four seconds (Windows itself takes about two, asking again, before it says so).
+  CHECK_TEST(SendToDesktopHub(*route, Get(), start + seconds(20), cancelled, true).status == 0);
+  CHECK_TEST(Clock::now() - start < seconds(3));
   // Loopback is refused unless the caller says so, and a cancelled pass opens nothing.
   CHECK_TEST(SendToDesktopHub(*route, Get(), Clock::now() + seconds(3), cancelled).status == 0);
   const std::atomic<bool> already(true);
   CHECK_TEST(SendToDesktopHub(*route, Get(), Clock::now() + seconds(3), already, true).status == 0);
 }
+
+#if defined(_WIN32)
+// No interface is bound to on Windows: a route that names one is refused, and nothing connects.
+void NamedInterface() {
+  const Listener listener;
+  DesktopHubRoute named = *listener.route;
+  named.interface_index = 1;
+  const std::atomic<bool> cancelled(false);
+  CHECK_TEST(SendToDesktopHub(named, Get(), Clock::now() + seconds(3), cancelled, true).status == 0);
+  CHECK_TEST(!Readable(listener.fd, 200));
+}
+#endif
 }  // namespace
 
 int main() {
@@ -220,6 +277,10 @@ int main() {
 #endif
   ShortReads();
   AnswersThatDoNotFinish();
+  LargeRequests();
   NothingListens();
+#if defined(_WIN32)
+  NamedInterface();
+#endif
   std::printf("%d checks, 0 failures\n", checks);
 }

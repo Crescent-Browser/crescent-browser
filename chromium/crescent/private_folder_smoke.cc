@@ -1,24 +1,30 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // MakePrivateFolder on Windows (private_folder.h), under a folder that every signed-in user may change, as a second drive is: what is made and what was there
 // is read back from the file system and lets in this user, SYSTEM and the Administrators only; a link, a file and anything that somebody else was given are
-// refused. Synthetic files in a temporary folder. What another account OWNS cannot be made here without the right to restore files, so it is not tried.
+// refused, and a folder that is refused keeps the access lists it had. Synthetic files in a temporary folder, and nothing outside it is ever handed to the
+// function. Something another account OWNS can only be made with the right to restore files (an elevated run): without it those cases are left out, and said.
 #include <windows.h>
 
 #include <aclapi.h>
 
+#include <sddl.h>
+
 #include <cstdio>
 #include <cstdlib>
+#include <map>
 #include <optional>
 #include <string>
 #include <vector>
 
 #include "base/files/file.h"
+#include "base/files/file_enumerator.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/win/access_control_list.h"
 #include "base/win/access_token.h"
+#include "base/win/scoped_handle.h"
 #include "base/win/security_descriptor.h"
 #include "base/win/security_util.h"
 #include "base/win/sid.h"
@@ -88,6 +94,39 @@ bool Junction(const base::FilePath& link, const base::FilePath& target) {
   return code == 0;
 }
 
+// The access list of everything at and under `folder`, as text: what a refusal must leave as it was.
+std::map<base::FilePath, std::wstring> Lists(const base::FilePath& folder) {
+  std::map<base::FilePath, std::wstring> lists;
+  const auto add = [&](const base::FilePath& path) {
+    const auto found = base::win::SecurityDescriptor::FromFile(path, DACL_SECURITY_INFORMATION);
+    CHECK_TEST(found);
+    const auto text = found->ToSddl(DACL_SECURITY_INFORMATION);
+    CHECK_TEST(text);
+    lists[path] = *text;
+  };
+  add(folder);
+  base::FileEnumerator inside(folder, /*recursive=*/true, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath path = inside.Next(); !path.empty(); path = inside.Next()) add(path);
+  return lists;
+}
+
+// Hands `path` itself (a link, not what it leads to) to an account that is nobody here. False without the right to restore files.
+bool GiveToAStranger(const base::FilePath& path) {
+  HANDLE raw = nullptr;
+  if (!::OpenProcessToken(::GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &raw)) return false;
+  const base::win::ScopedHandle token(raw);
+  TOKEN_PRIVILEGES wanted = {1, {{{0, 0}, SE_PRIVILEGE_ENABLED}}};
+  if (!::LookupPrivilegeValueW(nullptr, SE_RESTORE_NAME, &wanted.Privileges[0].Luid) ||
+      !::AdjustTokenPrivileges(token.get(), FALSE, &wanted, 0, nullptr, nullptr) || ::GetLastError() != ERROR_SUCCESS) {
+    return false;
+  }
+  const base::win::ScopedHandle handle(::CreateFileW(path.value().c_str(), WRITE_OWNER, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                                     OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+  const std::optional<Sid> stranger = Sid::FromSddlString(L"S-1-5-21-1111111111-2222222222-3333333333-1001");
+  return handle.is_valid() && stranger &&
+         ::SetSecurityInfo(handle.get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, stranger->GetPSID(), nullptr, nullptr, nullptr) == ERROR_SUCCESS;
+}
+
 void NewFolder(const base::FilePath& drive) {
   const base::FilePath plain = drive.AppendASCII("plain");
   CHECK_TEST(base::CreateDirectory(plain));
@@ -148,13 +187,53 @@ void Refused(const base::FilePath& drive) {
   CHECK_TEST(!crescent::MakePrivateFolder(shared, /*mode_required=*/false));
   CHECK_TEST(base::DeleteFile(shared.AppendASCII("given")) && crescent::MakePrivateFolder(shared));
 
-  // Another's folder: the system's own, which this never changes (the owner is looked at first). Skipped when run elevated: then it belongs to nobody this
-  // test should risk.
-  const auto token = base::win::AccessToken::FromCurrentProcess();
-  CHECK_TEST(token);
-  wchar_t windows[MAX_PATH];
-  CHECK_TEST(::GetWindowsDirectoryW(windows, MAX_PATH) != 0);
-  if (!token->IsElevated()) CHECK_TEST(!crescent::MakePrivateFolder(base::FilePath(windows)));
+}
+
+// The destination is there already, with things in it: refused because of one of them, deep down, it keeps every list it had, the other things' too.
+void ExistingDestination(const base::FilePath& drive) {
+  const base::FilePath folder = drive.AppendASCII("destination");
+  const base::FilePath below = folder.AppendASCII("deeper").AppendASCII("still");
+  CHECK_TEST(base::CreateDirectory(below) && base::WriteFile(folder.AppendASCII("a"), "a") && base::WriteFile(below.AppendASCII("given"), "g"));
+  CHECK_TEST(OpenToAll(below.AppendASCII("given")));  // (an entry of its own, which closing the folder would leave)
+  const auto before = Lists(folder);
+  CHECK_TEST(!crescent::MakePrivateFolder(folder));
+  CHECK_TEST(Lists(folder) == before);
+  CHECK_TEST(!Protected(folder) && OthersGetIn(folder) && OthersGetIn(folder.AppendASCII("a")));
+  // A link in it, the same.
+  CHECK_TEST(base::DeleteFile(below.AppendASCII("given")) && Junction(below.AppendASCII("out"), drive.AppendASCII("elsewhere")));
+  const auto linked = Lists(folder);
+  CHECK_TEST(!crescent::MakePrivateFolder(folder));
+  CHECK_TEST(Lists(folder) == linked);
+  CHECK_TEST(::RemoveDirectoryW(below.AppendASCII("out").value().c_str()));
+  CHECK_TEST(crescent::MakePrivateFolder(folder));
+  CHECK_TEST(!OthersGetIn(folder.AppendASCII("a")) && !OthersGetIn(below));
+  // A file moved in from a folder that is open keeps what it inherited there: the next call closes it, though the folder was closed already.
+  const base::FilePath outside = drive.AppendASCII("outside");
+  CHECK_TEST(base::WriteFile(outside, "o") && base::Move(outside, folder.AppendASCII("moved-in")));
+  CHECK_TEST(crescent::MakePrivateFolder(folder) && !OthersGetIn(folder.AppendASCII("moved-in")));
+}
+
+// A link above the folder: this person's own is gone through, another's is not.
+void LinkAbove(const base::FilePath& drive) {
+  const base::FilePath real = drive.AppendASCII("real-parent");
+  const base::FilePath link = drive.AppendASCII("linked-parent");
+  CHECK_TEST(base::CreateDirectory(real) && Junction(link, real));
+  const base::FilePath folder = link.AppendASCII("made").AppendASCII("kept");
+  CHECK_TEST(crescent::MakePrivateFolder(folder));
+  CHECK_TEST(!OthersGetIn(real.AppendASCII("made").AppendASCII("kept")) && OthersGetIn(real));
+
+  if (!GiveToAStranger(link)) {
+    std::printf("Left out: folders and links another account owns (they need an elevated run).\n");
+    return;
+  }
+  CHECK_TEST(!crescent::MakePrivateFolder(folder));
+  CHECK_TEST(!crescent::MakePrivateFolder(link.AppendASCII("new")));
+  CHECK_TEST(!base::PathExists(real.AppendASCII("new")));
+  const base::FilePath theirs = drive.AppendASCII("theirs");
+  CHECK_TEST(base::CreateDirectory(theirs) && GiveToAStranger(theirs));
+  const auto before = Lists(theirs);
+  CHECK_TEST(!crescent::MakePrivateFolder(theirs));
+  CHECK_TEST(Lists(theirs) == before);
 }
 
 }  // namespace
@@ -167,5 +246,7 @@ int main() {
   NewFolder(drive);
   FolderThatWasThere(drive);
   Refused(drive);
+  ExistingDestination(drive);
+  LinkAbove(drive);
   std::printf("%d checks, 0 failures\n", checks);
 }

@@ -804,8 +804,13 @@ struct LinkRequest {
   std::string platform;  // "ios" or "android"
 };
 
-// Whether this computer may make a Crescent Cloud library: found one, or move its own Hub's library there. A Windows computer only joins one that exists (issue #103).
+// What a Windows computer does not do yet (issue #103): it only joins a library that exists. One rule per idea, so that each part can be switched on by itself.
+// Whether this computer may make a Crescent Cloud library: found one, or move its own Hub's library there.
 constexpr bool MayFoundCloudLibrary() { return !BUILDFLAG(IS_WIN); }
+// Whether a library may be moved between this computer and Crescent Cloud, in either direction (hosted_move.h).
+constexpr bool MayMoveCloudLibrary() { return !BUILDFLAG(IS_WIN); }
+// Whether this computer may be an account's Personal Hub: claim it at the account service, or take the Hub over from another computer.
+constexpr bool MayBeAccountHub() { return !BUILDFLAG(IS_WIN); }
 
 // The service's request ids: 16 to 64 of A-Z a-z 0-9 - _.
 inline bool IsLinkId(std::string_view id) {

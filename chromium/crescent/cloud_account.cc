@@ -852,26 +852,32 @@ void CloudAccount::Store(keychain_retry::Ask ask) {
         std::optional<std::vector<uint8_t>> sealed =
             SealSession(encryptor, *account->session_);
         if (!sealed) {
-          // No OS-protected storage right now: the session is kept in memory only, says so, and is saved by a later try (RetryUnsavedSession, the next session check, a new sign-in).
-          account->session_unsaved_ = true;
-          account->message_ = kSessionNotSavedText;
-          account->Notify();
+          account->SessionSaved(token, false);  // no OS-protected storage right now
           return;
         }
-        // Saved: the words that said it was not are taken back.
-        account->session_unsaved_ = false;
-        if (account->message_ == kSessionNotSavedText) {
-          account->message_.clear();
-          account->Notify();
-        }
-        account->file_runner_->PostTask(
+        account->file_runner_->PostTaskAndReplyWithResult(
             FROM_HERE, base::BindOnce(
-                           [](const base::FilePath& path, std::vector<uint8_t> bytes) {
-                             WriteSessionFile(path, bytes);
-                           },
-                           account->file_, std::move(*sealed)));
+                           [](const base::FilePath& path, std::vector<uint8_t> bytes) { return WriteSessionFile(path, bytes); },
+                           account->file_, std::move(*sealed)),
+            base::BindOnce(&CloudAccount::SessionSaved, account, token));
       },
       weak_.GetWeakPtr(), session_->token));
+}
+
+// What became of the save of the session with this token. Not saved (it could not be sealed, or its file could not be written): the session is kept in memory only, says so, and is saved by a later try
+// (RetryUnsavedSession, the next session check, a new sign-in). Saved: the words that said it was not are taken back.
+void CloudAccount::SessionSaved(const std::string& token, bool saved) {
+  // Signed out, or another sign-in, since this save was asked for.
+  if (phase_ != Phase::kSignedIn || sign_out_failed_ || !session_ || session_->token != token) return;
+  session_unsaved_ = !saved;
+  if (!saved) {
+    message_ = kSessionNotSavedText;
+  } else if (message_ == kSessionNotSavedText) {
+    message_.clear();
+  } else {
+    return;
+  }
+  Notify();
 }
 
 void CloudAccount::RetryUnsavedSession() {
@@ -1076,7 +1082,8 @@ std::string CloudAccount::InstallationHash() {
 }
 
 void CloudAccount::HubMoveCall(std::string body, base::OnceCallback<void(int, std::string)> done) {
-  if (!session_ || phase_ != Phase::kSignedIn) {
+  // (A move of the Hub between two computers makes this one the account's Hub, or speaks as it.)
+  if (!MayBeAccountHub() || !session_ || phase_ != Phase::kSignedIn) {
     std::move(done).Run(0, std::string());
     return;
   }
@@ -2037,6 +2044,11 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
     std::move(done).Run(view.kind == Kind::kSignedOut ? "guest" : "loading");
     return;
   }
+  // No claim of the account's Hub from a computer that may not be it (cloud_account_policy.h): before anything is written or sent.
+  if (action == "claim" && !MayBeAccountHub()) {
+    std::move(done).Run("unavailable");
+    return;
+  }
   if (parking_host_ || setup_loader_
 #if BUILDFLAG(IS_MAC)
       || DesktopSyncJoin::Get()->forgetting()
@@ -2290,7 +2302,7 @@ void CloudAccount::SendSetup(std::string token, std::string action, SetupReply d
     return;
   }
   leftover_client_data_ = blocked;
-  if (blocked || !session_ || phase_ != Phase::kSignedIn || session_->token != token ||
+  if (blocked || (action == "claim" && !MayBeAccountHub()) || !session_ || phase_ != Phase::kSignedIn || session_->token != token ||
       (action == "claim" && SignedInCount() != 1)) {
     std::move(done).Run("conflict");
     return;
