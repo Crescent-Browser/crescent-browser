@@ -1993,6 +1993,9 @@
     "sync_client_available.h": {
       "provenance": "crescent"
     },
+    "sync_cloud_qa.h": {
+      "provenance": "crescent"
+    },
     "sync_e2e_host.h": {
       "provenance": "crescent"
     },
@@ -2024,9 +2027,6 @@
       "provenance": "crescent"
     },
     "sync_network_smoke.cc": {
-      "provenance": "crescent"
-    },
-    "sync_cloud_qa.h": {
       "provenance": "crescent"
     },
     "sync_qa_run.h": {
