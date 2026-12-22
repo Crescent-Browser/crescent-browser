@@ -18,7 +18,6 @@
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
-#include "base/i18n/rtl.h"
 #include "base/location.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/timer/timer.h"
@@ -244,7 +243,7 @@ class PageBarWindow : public ui::EventObserver, public TabStripModelObserver {
       const BrowserLayoutParams params = frame->GetBrowserLayoutParams();
       const gfx::Size size = gfx::ToCeiledSize(params.trailing_exclusion.content);
       const gfx::Rect area = params.visual_client_area;
-      return views::View::ConvertRectToTarget(frame, widget->GetRootView(), gfx::Rect(area.right() - size.width(), area.y(), size.width(), size.height()));
+      return views::View::ConvertRectToTarget(frame, widget->GetRootView(), frame->GetMirroredRect(gfx::Rect(area.right() - size.width(), area.y(), size.width(), size.height())));
     }
 #endif
     return gfx::Rect();
@@ -399,7 +398,7 @@ void LayoutPageBars(BrowserView* view) {
     role.toggle = container == leading && IsSidebarHidden(view);
     role.private_label = container == leading && private_window;
     role.buttons_room = PageBarWindowButtonsRoom(buttons, BarRect(view, container), buttons_on_right);
-    role.buttons_trailing = role.buttons_room > 0 && buttons_on_right != base::i18n::IsRTL();
+    role.buttons_trailing = kPageBarButtonsAtEnd && role.buttons_room > 0;
     bar->SetRole(role);
   }
 }
@@ -517,25 +516,20 @@ bool IsPageBarDragPoint(BrowserView* view, const gfx::Point& point) {
 
 int PageBarPaneFloor(const BrowserView* view, int index) {
   if (!view || !UsesPageBars(view)) return 0;
-#if BUILDFLAG(IS_WIN)
-  // The window buttons are over the last pane, not the first.
   if (index != 0) {
-    PageBarWindow* window = WindowState(const_cast<BrowserView*>(view));
-    return std::max(kPageBarPaneFloor, PageBarFirstPaneNeed(window ? window->SplitPaneRoom() : 0, false, false));
+    // With the window buttons at the other end, the toggle and "Private" are in a pane of this kind.
+    if (!kPageBarButtonsAtEnd) return kPageBarPaneFloor;
+    Profile* profile = const_cast<BrowserView*>(view)->GetProfile();
+    return std::max(kPageBarPaneFloor, PageBarFirstPaneNeed(0, IsSidebarHidden(view), profile->IsIncognitoProfile() || profile->IsGuestSession()));
   }
-#endif
-  if (index != 0) return kPageBarPaneFloor;
   return std::max(kPageBarFirstPaneFloor, PageBarLeadingPaneNeed(view));
 }
 
 int PageBarLeadingPaneNeed(const BrowserView* view) {
   if (!view || !UsesPageBars(view)) return 0;
-#if BUILDFLAG(IS_WIN)
-  const int room = 0;  // the window buttons are at the other end
-#else
   PageBarWindow* window = WindowState(const_cast<BrowserView*>(view));
   const int room = window ? window->SplitPaneRoom() : 0;
-#endif
+  if (kPageBarButtonsAtEnd) return PageBarFirstPaneNeed(room, false, false);
   Profile* profile = const_cast<BrowserView*>(view)->GetProfile();
   return PageBarFirstPaneNeed(room, IsSidebarHidden(view),
                               profile->IsIncognitoProfile() || profile->IsGuestSession());

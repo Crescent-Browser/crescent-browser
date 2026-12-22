@@ -303,7 +303,9 @@ bool OwnedByAnother(const base::FilePath& path) {
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   if (::GetSecurityInfo(file.Get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor) != ERROR_SUCCESS) return true;
   const std::optional<base::win::AccessToken> token = base::win::AccessToken::FromCurrentProcess();
-  const bool another = !token || !token->User().Equal(owner);
+  // What an elevated prompt or an installer writes belongs to the Administrators group or the system: they can change anything here anyway, and it is no other person's.
+  const bool another = !token || (!token->User().Equal(owner) && !base::win::Sid::FromKnownSid(base::win::WellKnownSid::kBuiltinAdministrators).Equal(owner) &&
+                                  !base::win::Sid::FromKnownSid(base::win::WellKnownSid::kLocalSystem).Equal(owner));
   ::LocalFree(descriptor);
   return another;
 #else

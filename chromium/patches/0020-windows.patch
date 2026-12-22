@@ -157,35 +157,90 @@ index 8bcc77c6b9..cf927b7c5f 100644
  
    caption_button_container_->SetBounds(width() - preferred_size.width(),
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-index db24eea4a0..07dd2172fd 100644
+index db24eea4a0..e549ae4ef9 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-@@ -1290,6 +1290,12 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+@@ -1290,6 +1290,13 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
            infobar_bounds.Inset(gfx::Insets::TLBR(
                0, base::ClampCeil(leading.width()), 0, 0));
          }
 +        // (On Windows they are at the other end.)
 +        const auto trailing = params.trailing_exclusion.ContentWithPadding();
-+        if (trailing.height() > additional_offset) {
++        if (crescent::kPageBarButtonsAtEnd &&
++            trailing.height() > additional_offset) {
 +          infobar_bounds.Inset(gfx::Insets::TLBR(
 +              0, 0, 0, base::ClampCeil(trailing.width())));
 +        }
        }
        params.SetTop(params.visual_client_area.y() + infobar_height);
      }
-@@ -1622,8 +1628,10 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
+@@ -1622,8 +1629,13 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
      if (bookmarks_visible && needs_exclusion &&
          crescent::UsesPageBars(views().browser_view)) {
        const auto leading = params.leading_exclusion.ContentWithPadding();
--      bookmarks_bounds.Inset(gfx::Insets::TLBR(
++      const int trailing =
++          crescent::kPageBarButtonsAtEnd
++              ? base::ClampCeil(
++                    params.trailing_exclusion.ContentWithPadding().width())
++              : 0;
+       bookmarks_bounds.Inset(gfx::Insets::TLBR(
 -          0, base::ClampCeil(leading.width()), 0, 0));
-+      const auto trailing = params.trailing_exclusion.ContentWithPadding();
-+      bookmarks_bounds.Inset(
-+          gfx::Insets::TLBR(0, base::ClampCeil(leading.width()), 0,
-+                            base::ClampCeil(trailing.width())));
++          0, base::ClampCeil(leading.width()), 0, trailing));
      }
      layout.AddChild(views().bookmark_bar, bookmarks_bounds, bookmarks_visible);
      params.SetTop(bookmarks_bounds.bottom());
+diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
+index b6755f801d..8cba8f2f2c 100644
+--- a/chrome/browser/ui/views/frame/multi_contents_view.cc
++++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
+@@ -541,13 +541,24 @@ void MultiContentsView::CrescentLayout(
+   const int count = CrescentPaneCount();
+   const int divider = row ? resize_area_->GetPreferredSize().width()
+                           : resize_area_->GetPreferredSize().height();
+-  const std::vector<int> lengths = crescent::PaneLengths(
+-      crescent::SeedFractions(crescent_fractions_, count),
++  // The pane the window buttons share comes first in the sum; on Windows that
++  // is the last one of a row.
++  const bool from_end = row && crescent::kPageBarButtonsAtEnd;
++  std::vector<double> fractions =
++      crescent::SeedFractions(crescent_fractions_, count);
++  if (from_end) {
++    std::ranges::reverse(fractions);
++  }
++  std::vector<int> lengths = crescent::PaneLengths(
++      fractions,
+       row ? available_space.width() : available_space.height(), divider,
+       GetMinViewSize(available_space),
+       row ? crescent::PageBarPaneFloor(browser_view_, 0) : 0,
+       row ? crescent::PageBarPaneEssential(browser_view_) : 0,
+       row ? crescent::PageBarLeadingPaneNeed(browser_view_) : 0);
++  if (from_end) {
++    std::ranges::reverse(lengths);
++  }
+   int offset = row ? available_space.x() : available_space.y();
+   auto rect = [&](int length) {
+     const gfx::Rect bounds =
+@@ -1063,12 +1074,16 @@ MultiContentsView::ViewSizes MultiContentsView::ClampToMinSize(
+   // Crescent: the leading page bar, which the window buttons share, keeps a
+   // little more while the other page keeps its floor.
+   if (GetSplitLayout() == split_tabs::SplitTabLayout::kSideBySide) {
++    // (On Windows they share the last one.)
++    auto& beside_buttons =
++        crescent::kPageBarButtonsAtEnd ? sizes.end : sizes.start;
++    auto& other = crescent::kPageBarButtonsAtEnd ? sizes.start : sizes.end;
+     const int lack = std::min(
+-        crescent::PageBarPaneFloor(browser_view_, 0) - sizes.start,
+-        sizes.end - min_size);
++        crescent::PageBarPaneFloor(browser_view_, 0) - beside_buttons,
++        other - min_size);
+     if (lack > 0) {
+-      sizes.start += lack;
+-      sizes.end -= lack;
++      beside_buttons += lack;
++      other -= lack;
+     }
+   }
+   return sizes;
 diff --git a/chrome/install_static/chromium_install_modes.h b/chrome/install_static/chromium_install_modes.h
 index a6d969df56..57c48bfd0b 100644
 --- a/chrome/install_static/chromium_install_modes.h
@@ -260,10 +315,49 @@ index a6d969df56..57c48bfd0b 100644
  });
  
 diff --git a/chrome/installer/setup/uninstall.cc b/chrome/installer/setup/uninstall.cc
-index 823e20d1eb..7f7ec8f1b3 100644
+index 823e20d1eb..3b3bbe2557 100644
 --- a/chrome/installer/setup/uninstall.cc
 +++ b/chrome/installer/setup/uninstall.cc
-@@ -800,7 +800,7 @@ void RemoveChromeLegacyRegistryKeys(const base::FilePath& chrome_exe) {
+@@ -721,17 +721,25 @@ bool DeleteChromeRegistrationKeys(const InstallerState& installer_state,
+ 
+   // Delete the App Paths and Applications keys that let Explorer find Chrome:
+   // http://msdn.microsoft.com/en-us/library/windows/desktop/ee872121
++  // Crescent: entries named "chrome.exe" are Chrome's own; a build that never
++  // made them does not delete them.
++  const bool owns_chrome_exe_entries =
++      install_static::SupportsSetAsDefaultBrowser();
+   std::wstring app_key(ShellUtil::kRegClasses);
+   app_key.push_back(base::FilePath::kSeparators[0]);
+   app_key.append(L"Applications");
+   app_key.push_back(base::FilePath::kSeparators[0]);
+   app_key.append(installer::kChromeExe);
+-  DeleteRegistryKey(root, app_key, WorkItem::kWow64Default);
++  if (owns_chrome_exe_entries) {
++    DeleteRegistryKey(root, app_key, WorkItem::kWow64Default);
++  }
+ 
+   std::wstring app_path_key(ShellUtil::kAppPathsRegistryKey);
+   app_path_key.push_back(base::FilePath::kSeparators[0]);
+   app_path_key.append(installer::kChromeExe);
+-  DeleteRegistryKey(root, app_path_key, WorkItem::kWow64Default);
++  if (owns_chrome_exe_entries) {
++    DeleteRegistryKey(root, app_path_key, WorkItem::kWow64Default);
++  }
+ 
+   // Cleanup OpenWithList and OpenWithProgids:
+   // http://msdn.microsoft.com/en-us/library/bb166549
+@@ -746,7 +754,9 @@ bool DeleteChromeRegistrationKeys(const InstallerState& installer_state,
+     open_with_list_key.clear();
+     base::StrAppend(&open_with_list_key,
+                     {file_assoc_key, L"OpenWithList\\", installer::kChromeExe});
+-    DeleteRegistryKey(root, open_with_list_key, WorkItem::kWow64Default);
++    if (owns_chrome_exe_entries) {
++      DeleteRegistryKey(root, open_with_list_key, WorkItem::kWow64Default);
++    }
+ 
+     open_with_progids_key.clear();
+     base::StrAppend(&open_with_progids_key,
+@@ -800,7 +810,7 @@ void RemoveChromeLegacyRegistryKeys(const base::FilePath& chrome_exe) {
  #if BUILDFLAG(GOOGLE_CHROME_BRANDING)
    const wchar_t kChromeExtProgId[] = L"ChromeExt";
  #else
@@ -272,6 +366,38 @@ index 823e20d1eb..7f7ec8f1b3 100644
  #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING
  
    HKEY roots[] = {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER};
+diff --git a/chrome/installer/util/shell_util.cc b/chrome/installer/util/shell_util.cc
+index c9a4a701a7..5094f4a692 100644
+--- a/chrome/installer/util/shell_util.cc
++++ b/chrome/installer/util/shell_util.cc
+@@ -444,14 +444,19 @@ void GetChromeAppRegistrationEntries(
+     const base::FilePath& chrome_exe,
+     const std::wstring& suffix,
+     std::vector<std::unique_ptr<RegistryEntry>>* entries) {
+-  std::wstring app_path_key =
+-      base::StrCat({ShellUtil::kAppPathsRegistryKey, kFilePathSeparator,
+-                    chrome_exe.BaseName().value()});
+-  entries->push_back(
+-      std::make_unique<RegistryEntry>(app_path_key, chrome_exe.value()));
+-  entries->push_back(std::make_unique<RegistryEntry>(
+-      app_path_key, ShellUtil::kAppPathsRegistryPathName,
+-      chrome_exe.DirName().value()));
++  // Crescent: "chrome.exe" there is Chrome's own entry, not that of a build
++  // that shares its file name (see supports_set_as_default_browser in
++  // chromium_install_modes.h).
++  if (install_static::SupportsSetAsDefaultBrowser()) {
++    std::wstring app_path_key =
++        base::StrCat({ShellUtil::kAppPathsRegistryKey, kFilePathSeparator,
++                      chrome_exe.BaseName().value()});
++    entries->push_back(
++        std::make_unique<RegistryEntry>(app_path_key, chrome_exe.value()));
++    entries->push_back(std::make_unique<RegistryEntry>(
++        app_path_key, ShellUtil::kAppPathsRegistryPathName,
++        chrome_exe.DirName().value()));
++  }
+ 
+   const std::wstring html_prog_id(GetBrowserProgId(suffix));
+   for (auto association : ShellUtil::kPotentialFileAssociations) {
 diff --git a/components/policy/tools/generate_policy_source.py b/components/policy/tools/generate_policy_source.py
 index bae3831eaa..49484a9674 100755
 --- a/components/policy/tools/generate_policy_source.py

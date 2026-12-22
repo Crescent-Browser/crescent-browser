@@ -1112,6 +1112,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         .Set("socialProviders", SocialProviderList())
         .Set("layoutAvailable", profile()->IsRegularProfile() && (tabs || standalone()) &&
                                 PrefWritable(prefs(), prefs::kVerticalTabsEnabled))
+        // Where this browser has no sync yet, Welcome leaves the account and Hub steps out.
+        .Set("syncAvailable", phone_sync::kPhoneSyncAvailable)
         .Set("importAvailable", ImportAvailable())
         .Set("favoritesAvailable", MaySeedLibrary())
         .Set("favoriteIds", FavoriteIds())

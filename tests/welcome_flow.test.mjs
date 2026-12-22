@@ -55,6 +55,23 @@ test('page 1 only signs in: no local-only exit, no browser-import notice', async
   assert.equal(first.querySelector('[data-action="browse-local"]'), null);
 });
 
+test('a browser without sync leaves out the account and Hub steps: Welcome starts at Import, or at Appearance without an importer, and has no way back before it', async () => {
+  const asked = [];
+  const answer = {accountSetup: args => { asked.push(args); return {state: 'guest'}; }};
+  const withImport = await load(answer, {server: {syncAvailable: false, importAvailable: true}});
+  assert.equal(withImport.step, 2);
+  assert.equal(withImport.$('import-back').hidden, true);
+  const without = await load(answer, {server: {syncAvailable: false, importAvailable: false}, reducedMotion: true});
+  assert.equal(without.step, 5);
+  assert.equal(without.$('look-back').hidden, true);
+  for (const step of [1, 2, 9, 10, 11, 13, 14, 15]) {
+    without.window.crescentWelcome.show(step);
+    await without.settle();
+    assert.equal(without.step, 5, `step ${step} is shown without sync`);
+  }
+  assert.deepEqual(asked, [], 'the account service was asked');
+});
+
 test('when the account service cannot be reached, page 1 says so and offers Check again', async () => {
   const page = await load({accountSetup: account({lookup: {state: 'unavailable'}})});
   assert.equal(page.step, 1);

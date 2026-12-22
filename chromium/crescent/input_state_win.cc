@@ -50,7 +50,7 @@ BOOL CALLBACK AddWindowAbove(HWND other, LPARAM data) {
   RECT bounds = {};
   if (FAILED(::DwmGetWindowAttribute(other, DWMWA_EXTENDED_FRAME_BOUNDS, &bounds, sizeof(bounds))) && !::GetWindowRect(other, &bounds)) return TRUE;
   if (::IsRectEmpty(&bounds)) return TRUE;
-  if ((style & (WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE)) && CoversItsMonitor(other, bounds)) return TRUE;
+  if ((style & (WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE)) && CoversItsMonitor(other, bounds)) return TRUE;
   search.above.push_back(display::win::GetScreenWin()->ScreenToDIPRect(search.own, gfx::Rect(bounds)));
   return TRUE;
 }
@@ -71,7 +71,7 @@ bool IsTrackingEvents() {
 }  // namespace internal
 
 // Visible windows of any app above `window`, in DIPs. Left out, as on macOS: the window's own bubbles (windows it owns), windows other desktops or the system
-// cloak, click-through ones, and display-sized tool or topmost windows, which are overlays rather than something that covers the page. Only bounds, styles and
+// cloak, click-through ones, and display-sized tool windows, which are overlays rather than something that covers the page (a full-screen player kept on top does cover it). Only bounds, styles and
 // owners are read: no titles or contents.
 std::vector<gfx::Rect> WindowsAbove(gfx::NativeWindow window) {
   AboveSearch search = {.own = window && window->GetHost() ? window->GetHost()->GetAcceleratedWidget() : nullptr};
