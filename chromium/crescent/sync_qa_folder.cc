@@ -16,6 +16,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
 #include "base/win/scoped_handle.h"
+#include "crescent/cloud_endpoints.h"
 
 namespace crescent {
 namespace {
@@ -75,13 +76,25 @@ void StartSyncQaRun(const base::FilePath& user_data_dir) {
   RunFolder().clear();
 #if !defined(OFFICIAL_BUILD)
   const base::CommandLine& command = *base::CommandLine::ForCurrentProcess();
-  if (!command.HasSwitch("use-mock-keychain") || (!command.HasSwitch("crescent-phone-sync-qa") && !command.HasSwitch("crescent-join-hub-qa") && !command.HasSwitch("crescent-mac-sync-qa"))) return;
+  // (A run of a PC on Crescent Cloud has neither enrollment: it signs in to an accounts service on this computer and names a sync service here.)
+  if (!command.HasSwitch("use-mock-keychain") ||
+      (!command.HasSwitch("crescent-phone-sync-qa") && !command.HasSwitch("crescent-join-hub-qa") && !command.HasSwitch("crescent-mac-sync-qa") &&
+        !command.HasSwitch("crescent-sync-origin-qa"))) {
+    return;
+  }
   if (AcceptSyncQaFolder(user_data_dir)) RunFolder() = user_data_dir.AppendASCII(kSyncQaFolderName);
 #endif
 }
 
 base::FilePath SyncQaRunFolder() {
   return RunFolder();
+}
+
+void ForwardSyncQaRun(base::CommandLine* child) {
+#if !defined(OFFICIAL_BUILD)
+  const std::string origin = base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("crescent-sync-origin-qa");
+  if (!RunFolder().empty() && !origin.empty()) child->AppendSwitchASCII(cloud::kSyncQaEndpointSwitch, origin);
+#endif
 }
 
 bool SameFolder(const base::FilePath& a, const base::FilePath& b) {

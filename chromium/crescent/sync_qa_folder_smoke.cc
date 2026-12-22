@@ -7,6 +7,7 @@
 #include <cstdlib>
 #include <string>
 
+#include "base/command_line.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
@@ -80,11 +81,39 @@ void Folders(const base::FilePath& root) {
   CHECK_TEST(!crescent::AcceptSyncQaFolder(linked));
 }
 
+// Each kind of test run's start marks an empty folder, the run of a PC on Crescent Cloud too; a start that asks for no run does not.
+void Starts(const base::FilePath& root) {
+#if !defined(OFFICIAL_BUILD)
+  base::CommandLine& command = *base::CommandLine::ForCurrentProcess();
+  command.AppendSwitch("use-mock-keychain");
+  int number = 0;
+  for (const char* run : {"", "crescent-phone-sync-qa", "crescent-join-hub-qa", "crescent-sync-origin-qa"}) {
+    const base::FilePath data = root.AppendASCII("start-" + std::to_string(number++));
+    CHECK_TEST(base::CreateDirectory(data));
+    if (*run) command.AppendSwitch(run);
+    crescent::StartSyncQaRun(data);
+    CHECK_TEST(crescent::SyncQaRunFolder().empty() == !*run);
+    CHECK_TEST(base::PathExists(QaFolder(data)) == !!*run);
+    // A launched process is told the run's sync server only by an accepted run that names one.
+    base::CommandLine child(base::CommandLine::NO_PROGRAM);
+    crescent::ForwardSyncQaRun(&child);
+    CHECK_TEST(!child.HasSwitch("crescent-sync-qa-endpoint"));
+    command.AppendSwitchASCII("crescent-sync-origin-qa", "http://127.0.0.1:8787");
+    crescent::ForwardSyncQaRun(&child);
+    CHECK_TEST(child.HasSwitch("crescent-sync-qa-endpoint") == !!*run);
+    command.RemoveSwitch("crescent-sync-origin-qa");
+    if (*run) command.RemoveSwitch(run);
+  }
+#endif
+}
+
 }  // namespace
 
 int main() {
+  base::CommandLine::Init(0, nullptr);
   base::ScopedTempDir temp;
   CHECK_TEST(temp.CreateUniqueTempDir());
   Folders(temp.GetPath());
+  Starts(temp.GetPath());
   std::printf("%d checks, 0 failures\n", checks);
 }

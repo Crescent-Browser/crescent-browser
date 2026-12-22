@@ -97,7 +97,7 @@ async function startBrowser() {
 try {
   await mkdir(join(profile, 'Default'), {recursive: true, mode: 0o700});
   // A starter Profile: setup is done (no Welcome window in front of the browser), and it has the one Space a new Profile starts with.
-  await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, ...(ownLibrary ? {workspace_registry: {version: 1, spaces: [{id: rawS1, name: 'Home (this Mac\'s name)'}, {id: rawOnly, name: 'Only here'}]}} : emptyRegistry ? {} : {workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Space 1'}]}})}}));
+  await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, ...(ownLibrary ? {workspace_registry: {version: 1, spaces: [{id: rawS1, name: 'Home (this Mac\'s name)'}, {id: rawOnly, name: 'Only here'}]}} : emptyRegistry ? {} : {workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Home'}]}})}}));
   // The Hub: its own Profile P (the one that "hosts" it) with two Spaces, a folder, three pins and a Favorite.
   const port = await freePort();
   hub = spawn(devHub, ['--state', join(dir, 'hub'), '--host', lan.address, '--port', String(port), '--auto-approve', '--no-bonjour', '--hub-mac-profile', P, '--hub-mac-name', 'Hub Mini', '--code-file', files.code],

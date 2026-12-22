@@ -48,7 +48,7 @@ const joiner = (name, spaces) => ({
   switches: ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair', '--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits'],
   trace: inside(name, 'client-trace.jsonl'), edits: inside(name, 'client-edits.json'), code: inside(name, 'join-code.txt'),
 });
-const client = joiner('client', ['Space 1']);
+const client = joiner('client', ['Home']);
 const merging = joiner('merging', ['Own work', 'Own reading']);
 const keeping = joiner('keeping', ['Own work', 'Own reading']);
 const sides = [hub, client, merging, keeping];

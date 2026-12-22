@@ -203,7 +203,7 @@ CloudAccount* CloudAccount::ForProfile(Profile* profile) {
 CloudAccount::CloudAccount(Profile* profile)
     : profile_(profile),
       origin_(ConfiguredOrigin()),
-      file_(SessionFilePath(profile->GetPath())),
+      file_(SessionFilePath(profile->GetPath(), origin_)),
       file_runner_(base::ThreadPool::CreateSequencedTaskRunner(
           {base::MayBlock(), base::TaskPriority::USER_VISIBLE,
            base::TaskShutdownBehavior::BLOCK_SHUTDOWN})) {
@@ -433,7 +433,10 @@ void CloudAccount::OnSessionFileRead(std::optional<std::vector<uint8_t>> sealed)
 
 void CloudAccount::OnLoaded(std::optional<StoredSession> saved) {
   if (phase_ != Phase::kLoading) return;
+  // A token goes only to the service that issued it. Another's (this Profile was run against another accounts service) is left where it is, unread from here on.
+  if (saved && !SessionBelongsTo(*saved, origin_)) saved.reset();
   session_ = std::move(saved);
+  if (session_) session_->origin = origin_.spec();
   phase_ = session_ ? Phase::kSignedIn : Phase::kSignedOut;
   if (session_) {
     RecordAccount();
@@ -449,6 +452,13 @@ void CloudAccount::CheckSession() {
   last_check_ = base::TimeTicks::Now();
   Send("GET", "get-session", std::nullopt, /*with_token=*/true,
        base::BindOnce(&CloudAccount::OnSession, weak_.GetWeakPtr()));
+}
+
+// The service no longer takes this session: signed out here, which closes the account's pairing (Forget) with nothing more of the library published.
+void CloudAccount::SessionEnded() {
+  Forget();
+  message_ = u"Your Crescent Cloud session ended. Sign in again to reconnect.";
+  Notify();
 }
 
 void CloudAccount::OnSession(int status, std::string body) {
@@ -477,9 +487,8 @@ void CloudAccount::OnSession(int status, std::string body) {
       break;
     case SessionCheck::kSignedOut:
       // The token expired or was revoked elsewhere.
-      Forget();
-      message_ = u"Your Crescent Cloud session ended. Sign in again to reconnect.";
-      break;
+      SessionEnded();
+      return;
     case SessionCheck::kUnknown:
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
       // The account service did not answer as it should (a 5xx, a busy moment): a Mac that holds this account's pairing goes on syncing with its Hub, which does not need the
@@ -733,6 +742,7 @@ void CloudAccount::FinishSocialAuth(std::string result) {
 
 void CloudAccount::SetSignedIn(StoredSession session) {
   session_ = std::move(session);
+  session_->origin = origin_.spec();
   phase_ = Phase::kSignedIn;
   message_.clear();
   profile_->GetPrefs()->ClearPref(kSignedOutByHubPref);  // signed in again: the notice has done its work here
@@ -774,6 +784,10 @@ void CloudAccount::SignOut() {
   WithdrawHostedEnrollment();
 #endif
   profile_->GetPrefs()->ClearPref(kHubDeniedPref);
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  // Nothing more of the library is published from this moment (the pairing closes only once the session is gone), unless another Profile here stays signed in and keeps using it.
+  if (!AnotherProfileUsesThisAccount()) DesktopSyncJoin::Get()->HoldPublishing(session_->account_id, true);
+#endif
   phase_ = Phase::kSigningOut;
   sign_out_failed_ = false;
   message_.clear();
@@ -838,6 +852,9 @@ void CloudAccount::OnSignedOut(bool removed, int status, std::string body) {
   } else {
     phase_ = Phase::kSignedIn;
     sign_out_failed_ = true;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+    DesktopSyncJoin::Get()->HoldPublishing(account_id, false);  // still signed in: what waited goes
+#endif
   }
   message_ = std::u16string(SignOutMessage(revoked, removed));
   Notify();
@@ -1565,8 +1582,13 @@ void CloudAccount::SendHostedAccount(const char* method, std::string path,
   SendTo(origin_.Resolve(path), method, std::move(body), true, &hosted_loader_,
       base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string token,
                         ResponseCallback done, int status, std::string body) {
-        const bool current = self && self->session_ && self->phase_ == Phase::kSignedIn &&
+        bool current = self && self->session_ && self->phase_ == Phase::kSignedIn &&
             self->session_->token == token;
+        // A refused session is not an unreachable service: it ends here, before any caller's offline way (which keeps syncing) can take it.
+        if (current && SessionRejected(status)) {
+          self->SessionEnded();
+          current = false;
+        }
         std::move(done).Run(current ? status : -1, current ? std::move(body) : std::string());
       }, weak_.GetWeakPtr(), session_->token, std::move(done)));
 }
@@ -2802,15 +2824,15 @@ void CloudAccount::OnLinkRequests(int status, std::string body) {
   file_runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce(
-          [](std::vector<base::FilePath> profiles, std::vector<base::FilePath> in_memory) {
+          [](std::vector<base::FilePath> profiles, std::vector<base::FilePath> in_memory, GURL origin) {
             // A Profile counts as signed in when its session file exists, or when it is loaded and signed in (its file may not be written yet).
             std::set<base::FilePath> signed_in(in_memory.begin(), in_memory.end());
             for (const base::FilePath& path : profiles) {
-              if (HasSavedSession(SessionFilePath(path))) signed_in.insert(path);
+              if (HasSavedSession(SessionFilePath(path, origin))) signed_in.insert(path);
             }
             return std::vector<base::FilePath>(signed_in.begin(), signed_in.end());
           },
-          std::move(profiles), SignedInPaths(/*include_signing_out=*/false)),
+          std::move(profiles), SignedInPaths(/*include_signing_out=*/false), origin_),
       base::BindOnce(
           [](base::WeakPtr<CloudAccount> account, LinkRequest request, std::vector<base::FilePath> signed_in) {
             if (account) account->OnSignedInProfiles(std::move(request), std::move(signed_in));

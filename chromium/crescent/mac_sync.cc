@@ -69,6 +69,7 @@
 #include "crescent/cloud_account.h"
 #include "crescent/computer_word.h"
 #include "crescent/cloud_account_policy.h"
+#include "crescent/cloud_endpoints.h"
 #include "crescent/appearance.h"
 #include "crescent/crescent_export_writer.h"
 #include "crescent/desktop_sync_join.h"
@@ -131,6 +132,19 @@ bool QaOn() {
 #else
   return false;
 #endif
+}
+
+// Asked each time, also when the edits arrive: the pairing may be another one by then (mac_sync_policy.h: MayEditForTest).
+bool QaLibraryOpen() {
+  std::string run_origin;
+#if BUILDFLAG(IS_WIN) && !defined(OFFICIAL_BUILD)
+  constexpr char kSyncOriginSwitch[] = "crescent-sync-origin-qa";
+  if (SyncQaRun(kSyncOriginSwitch)) {
+    const GURL test(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(kSyncOriginSwitch));
+    if (cloud::IsTestSyncEndpoint(test)) run_origin = test.spec();
+  }
+#endif
+  return MayEditForTest(DesktopSyncJoin::QaEnabled(), DesktopSyncJoin::Get()->hosted_origin().possibly_invalid_spec(), run_origin);
 }
 
 // The window that was most recently in front among the normal windows of regular Profiles (not private, not Guest), for a new Profile to take; null when there is none.
@@ -238,6 +252,13 @@ ProfileFacts FactsOf(Profile* profile) {
   const base::DictValue& registry = prefs->GetDict(kWorkspaceRegistryPref);
   facts.registry_valid = registry.empty() || IsValidWorkspaceRegistry(registry);
   facts.has_import_library = !prefs->GetDict(kImportedLibraryPref).empty();
+  // A Space the person renamed or gave an icon or a look is theirs: joining asks before the Hub's Space can take its place (and backs the Profile up).
+  if (const base::ListValue* spaces = facts.registry_valid ? registry.FindList("spaces") : nullptr) {
+    for (const base::Value& space : *spaces) {
+      const base::DictValue& record = space.GetDict();
+      if (!IsDraftSpaceRecord(record) && !IsUntouchedSpaceRecord(record)) facts.space_customized = true;
+    }
+  }
   const std::set<std::string> only = {profile->GetPath().BaseName().AsUTF8Unsafe()};
   const sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, nullptr, &only, nullptr);
   std::string id;
@@ -1144,6 +1165,11 @@ ForgetOutcome OwnTabsTask(phone_sync::OwnTabsAction action, std::set<std::string
 }
 }  // namespace
 
+void MacSync::StopForSignOut() {
+  if (round_) EndRound(round_->id, false);
+  StopHostedWatch();  // (after the round: ending it must not queue a tick for the socket that goes)
+}
+
 void MacSync::ForgetBeforeSignOut(base::OnceClosure done) {
   // (Whether or not sharing is on: a computer that is signed out is not there for the others to look at.)
   auto [for_reply, for_failure] = base::SplitOnceCallback(std::move(done));
@@ -1218,6 +1244,7 @@ Profile* MacSync::SignedInProfile() const {
 
 bool MacSync::Eligible(Profile** candidate) const {
   auto* join = DesktopSyncJoin::Get();
+  if (join->publishing_held()) return false;  // a sign-out is under way
   const auto replica = join->view();
   Eligibility e;
   e.qa = DesktopSyncJoin::QaEnabled();
@@ -4296,7 +4323,7 @@ void MacSync::Qa(base::DictValue event) {
 void MacSync::RunQaEdits() {
   if (!QaOn() || (links_.empty() && view_.phase != View::Phase::kChoose) || qa_edits_pending_) return;  // (before a link, only the answer to the choice can be made)
   const auto* command_line = base::CommandLine::ForCurrentProcess();
-  if (!command_line->HasSwitch(kQaEditsSwitch)) return;
+  if (!command_line->HasSwitch(kQaEditsSwitch) || !QaLibraryOpen()) return;
   qa_edits_pending_ = true;
   const base::FilePath file = SyncQaFile(kQaEditsSwitch, "client-edits.json");
   if (file.empty()) {
@@ -4319,6 +4346,10 @@ void MacSync::RunQaEdits() {
 void MacSync::ProcessQaEdits(std::string text) {
   qa_edits_pending_ = false;
   if (!text.empty()) qa_edits_text_ += text;
+  if (!QaLibraryOpen()) {
+    qa_edits_text_.clear();  // (they were for a test library, and what is open now is not one)
+    return;
+  }
   if (qa_edits_text_.empty() || (links_.empty() && view_.phase != View::Phase::kChoose) || round_) return;  // a round is under way: the next look makes them
   text = std::move(qa_edits_text_);
   qa_edits_text_.clear();

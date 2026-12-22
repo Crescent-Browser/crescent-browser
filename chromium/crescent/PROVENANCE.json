@@ -264,6 +264,9 @@
     "cloud_social_auth_server.h": {
       "provenance": "crescent"
     },
+    "cloud_social_auth_server_smoke.cc": {
+      "provenance": "crescent"
+    },
     "cloud_social_auth_win.cc": {
       "provenance": "crescent"
     },

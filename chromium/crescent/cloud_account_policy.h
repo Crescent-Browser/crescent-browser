@@ -601,7 +601,12 @@ struct AccountInfo {
 };
 enum class SessionCheck { kSignedIn, kSignedOut, kUnknown };
 
+// 401 is the service's refusal of this session (it answers that only when there is no session it takes), so nothing of the account goes on. Anything else it did not serve (no answer, too busy,
+// a fault of its own) says nothing about the session: what is paired keeps syncing and the service is asked again.
+inline bool SessionRejected(int http_status) { return http_status == 401; }
+
 inline SessionCheck ParseSession(int http_status, std::string_view body, AccountInfo* info) {
+  if (SessionRejected(http_status)) return SessionCheck::kSignedOut;
   if (http_status != 200) return SessionCheck::kUnknown;
   if (body.size() > kMaxResponseBytes) return SessionCheck::kUnknown;
   const auto value = base::JSONReader::Read(body, base::JSON_PARSE_RFC);

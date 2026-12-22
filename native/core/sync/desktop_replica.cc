@@ -1423,6 +1423,8 @@ std::string DesktopReplica::PushRefusal(const HttpRequest& request) const {
   if (queued == core_->pending_.end()) return "UNSAFE_QUEUED_CAPTURE";
   const Json* ops = queued->second.command.Get("ops");
   if (!ops || !ops->is_array()) return "UNSAFE_QUEUED_CAPTURE";
+  // Signing out: nothing of a library goes any more. The Hub takes this device's commands in the order they were made, so a queued edit also keeps back what was queued after it.
+  if (config_.publish_held && config_.publish_held() && !OnlyOwnTabOps(*ops)) return "SIGNING_OUT";
   // Only the founder setup method can queue this reserved command.
   if (True(state_, "founder") && id == kHostedProfileCommand) return {};
   // Queued while this computer was itself the Hub, before it uploaded the vault: no link rule applied to them then. Held to one now they would wait for ever.

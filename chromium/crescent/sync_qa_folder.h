@@ -10,6 +10,10 @@
 
 #if BUILDFLAG(IS_WIN)
 
+namespace base {
+class CommandLine;
+}
+
 namespace crescent {
 
 inline constexpr char kSyncQaFolderName[] = "Crescent Sync QA";
@@ -24,6 +28,10 @@ void StartSyncQaRun(const base::FilePath& user_data_dir);
 
 // The folder of the run's files; empty when StartSyncQaRun did not accept the data folder.
 base::FilePath SyncQaRunFolder();
+
+// For a process about to be launched: a run that was accepted and names a sync server on this computer (--crescent-sync-origin-qa) tells the process that server
+// (cloud_endpoints.h: kSyncQaEndpointSwitch), for the network service's request policy. Nothing otherwise.
+void ForwardSyncQaRun(base::CommandLine* child);
 
 // Whether both lead to one folder on the disk, by whatever names and through whatever links. False when either cannot be looked at.
 bool SameFolder(const base::FilePath& a, const base::FilePath& b);

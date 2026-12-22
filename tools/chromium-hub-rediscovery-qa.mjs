@@ -77,7 +77,7 @@ const dns = (args, seconds) => new Promise(done => {
 
 try {
   await mkdir(join(profile, 'Default'), {recursive: true, mode: 0o700});
-  await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Space 1'}]}}}));
+  await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Home'}]}}}));
 
   // Ports: the liar's and the relay's are lower than Hub A's new one, so that they are tried first (candidates are ordered by address and port) and the refusals are seen before the adoption.
   const ports = [await freePort(), await freePort(), await freePort(), await freePort(), await freePort(), await freePort()].sort((a, b) => a - b);

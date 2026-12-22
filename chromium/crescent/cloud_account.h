@@ -248,6 +248,7 @@ class CloudAccount : public base::SupportsUserData::Data {
   void OnLoaded(std::optional<StoredSession> saved);
   void CheckSession();
   void OnSession(int status, std::string body);
+  void SessionEnded();
   void OnEmailAuth(std::string mode, SetupReply done, int status, std::string body);
   void OnSocialProviders(int status, std::string body);
   void OnSocialListenerReady(std::string provider, int port);

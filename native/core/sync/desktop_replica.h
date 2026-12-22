@@ -57,6 +57,9 @@ class DesktopReplica {
     std::string hosted_realm{};
     // Sealed files this computer holds, if it holds any (not owned; it outlives the replica): the sweep's round puts back one the service has lost (SPEC 8.8).
     BlobStore* files = nullptr;
+    // True while this computer signs out (asked before every command goes, so a send already under way stops too): only commands that are nothing but its own open-tab and label ops
+    // are sent; anything else stays queued and the send answers SIGNING_OUT.
+    std::function<bool()> publish_held{};
   };
 
   explicit DesktopReplica(Config config);

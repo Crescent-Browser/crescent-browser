@@ -321,9 +321,10 @@ async function founderRows(profiles = [PROFILE, WORK]) {
 
 // ---- the browsers ----
 
+// A test run's files are in the folder the browser marks inside its data folder, by fixed names (chromium/crescent/sync_qa_folder.h): a switch's value names nothing on Windows.
 const inside = (name, file) => at(name + '-data', 'Crescent Sync QA', file);
 const side = (name, spaces) => ({name, spaces, data: at(name + '-data'), trace: inside(name, 'client-trace.jsonl'), edits: inside(name, 'client-edits.json'), welcome: true});
-const first = side('first-pc', ['Desk', 'Desk two']), second = side('second-pc', ['Space 1']);
+const first = side('first-pc', ['Desk', 'Desk two']), second = side('second-pc', ['Home']);
 const sides = [first, second];
 
 // The first start of a data folder is on nothing: the browser marks it as a test run's (chromium/crescent/sync_qa_folder.h), and honours no QA switch in any other.
@@ -549,9 +550,21 @@ async function join_(pc, approver) {
   if (approver === 'founder') await until(approve, `${pc.name} never asked to join`, 180000);
 }
 
+// The first start of a data folder, on nothing: the browser marks it. Without the mark no QA switch is honoured.
+async function mark(pc) {
+  await mkdir(pc.data, {recursive: true});
+  const welcome = pc.welcome;
+  pc.welcome = false;
+  await start(pc);
+  await until(() => access(join(pc.data, 'Crescent Sync QA', 'mark')).then(() => true, () => false), `${pc.name} did not mark its data folder`, 60000);
+  await stop(pc);
+  pc.welcome = welcome;
+  for (const file of [pc.trace, pc.edits]) await rm(file, {force: true});
+}
+
 async function withBrowsers() {
-  for (const pc of sides) await seed(pc);
   await mkdir(at('no-other-browsers'), {recursive: true});
+  for (const pc of sides) { await mark(pc); await seed(pc); }
   const choiceShown = "!document.getElementById('mac-sync-choice').hidden && !document.getElementById('client-continue').hidden";
 
   await check('the first PC signs in with email and password, asks to join and is let in', async () => {

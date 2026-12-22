@@ -194,6 +194,7 @@ bool DesktopSyncJoin::UseAccountRelationship(const std::string& relationship, co
   account_relationship_ = relationship;
   account_owner_ = account_id;
   hosted_ = std::move(hosted);
+  *publish_held_ = false;  // (a signed-in Profile uses the pairing)
   view_.hosted = !!hosted_;
   slot_key_ = key;
   folder_ = folder;
@@ -219,6 +220,7 @@ void DesktopSyncJoin::CloseActive() {
   route_waiting_ = false;
   worker_.reset();  // Closes the store on its own sequence.
   cancelled_.reset();
+  publish_held_ = std::make_shared<std::atomic<bool>>(false);
   on_terminating_ = {};
   view_ = View();
   vpn_clear_waiting_ = false;  // (it was for the pairing that closed)
@@ -251,8 +253,16 @@ void DesktopSyncJoin::ReleaseAccount(const std::string& account_id) {
   if (key.empty() || key != slot_key_) return;
   if (signing_out_) return;  // (this computer's open tabs are being taken off the Hub; the pairing closes when that is done)
   signing_out_ = true;
+  HoldPublishing(account_id, true);  // (a session that ended by itself comes straight here)
   // Signed out: this computer's open tabs are taken off the Hub first, on the replica's own sequence (the pairing is still open for it), and the pairing closes when that has answered or could not be asked.
   mac_sync::MacSync::Get()->ForgetBeforeSignOut(base::BindOnce(&DesktopSyncJoin::CloseForSignOut, weak_.GetWeakPtr(), key));
+}
+
+void DesktopSyncJoin::HoldPublishing(const std::string& account_id, bool held) {
+  const std::string key = cloud::ReplicaSlotKey(account_id);
+  if (QaEnabled() || key.empty() || key != slot_key_) return;
+  *publish_held_ = held;
+  if (held) mac_sync::MacSync::Get()->StopForSignOut();
 }
 
 void DesktopSyncJoin::CloseForFollow(const std::string& account_id) {
@@ -740,7 +750,7 @@ void DesktopSyncJoin::OnEncryptor(Request request,
 #else
     const bool loopback_hub = false;
 #endif
-    worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_, hosted_, loopback_hub));
+    worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_, hosted_, loopback_hub, publish_held_));
   }
   const Action action = request.action;
   runner_->PostTaskAndReplyWithResult(

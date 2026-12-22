@@ -21,6 +21,7 @@
 #include "crescent/site_icon_sync_policy.h"
 #include "crescent/unplaced_policy.h"
 #include "crescent/welcome_window_policy.h"
+#include "crescent/workspace_registry.h"
 #include <native/core/sync/providers/openssl_crypto.h>
 #include <native/core/sync/test/icon_test_support.h>
 
@@ -73,6 +74,14 @@ void Eligible() {
   Check(!MayRun(qa), "and stops when revoked");
 }
 
+void TestEdits() {
+  Check(MayEditForTest(true, "", ""), "the manual QA enrollment's Hub is a test library");
+  Check(MayEditForTest(false, "http://127.0.0.1:4100/", "http://127.0.0.1:4100/"), "so is the sync service on this computer that the run named");
+  Check(!MayEditForTest(false, "https://sync.crescentbrowser.com/", "http://127.0.0.1:4100/"), "a deployed Cloud library is not edited, whatever the run named");
+  Check(!MayEditForTest(false, "http://127.0.0.1:4101/", "http://127.0.0.1:4100/"), "nor another server on this computer");
+  Check(!MayEditForTest(false, "", "") && !MayEditForTest(false, "https://sync.crescentbrowser.com/", ""), "nor anything when the run named no service");
+}
+
 void Starter() {
   ProfileFacts f;
   f.may_be_published = true;
@@ -84,6 +93,20 @@ void Starter() {
   ProfileFacts none = f;
   none.spaces = 0;
   Check(IsStarterProfile(none), "no Space yet is a starter Profile too");
+  ProfileFacts renamed = f;
+  renamed.space_customized = true;
+  Check(!IsStarterProfile(renamed) && HasOwnLibrary(renamed), "a Space the person renamed or gave an icon: its own library, so it is asked about");
+  base::DictValue space = base::DictValue().Set("id", "s1").Set("name", "Home");
+  Check(crescent::IsUntouchedSpaceRecord(space), "the Space the browser made is untouched");
+  space.Set(crescent::kSpaceStandInKey, true);
+  Check(crescent::IsUntouchedSpaceRecord(space), "and still when a join marked it a stand-in");
+  for (const char* key : {"icon", "color", "look"}) {
+    base::DictValue own = space.Clone();
+    own.Set(key, "x");
+    Check(!crescent::IsUntouchedSpaceRecord(own), std::string("a Space with its own ") + key + " is the person's");
+  }
+  space.Set("name", "Desk");
+  Check(!crescent::IsUntouchedSpaceRecord(space), "and so is a renamed one");
   ProfileFacts two = f;
   two.spaces = 2;
   Check(!IsStarterProfile(two) && HasOwnLibrary(two), "two Spaces: its own library");
@@ -2285,6 +2308,7 @@ int main() {
   Phase_B_Rules();
   WelcomeWindow();
   Eligible();
+  TestEdits();
   Starter();
   Linking();
   Rounds();

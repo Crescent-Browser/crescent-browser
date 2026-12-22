@@ -124,6 +124,10 @@ class DesktopSyncJoin {
                     base::OnceCallback<void(std::string)> done);
   // The account is signed out: its pairing is closed (stopped, the store released) and kept on disk, untouched, for when it signs in again. Another account's open pairing stays.
   void ReleaseAccount(const std::string& account_id);
+  // A sign-out of `account_id` has started (held), or it failed (not held). While held, this account's open pairing publishes nothing but this computer's own open-tab commands, and
+  // MacSync's round under way is given up. ReleaseAccount holds it too.
+  void HoldPublishing(const std::string& account_id, bool held);
+  bool publishing_held() const { return *publish_held_; }
   // Whose pairing is open here, "" when none is.
   const std::string& account_owner() const { return account_owner_; }
   // Following a moved library (hosted_follow.h): this account's pairing is closed and nothing of it is given up (unlike a sign-out, its open tabs stay where they are sent);
@@ -265,6 +269,8 @@ class DesktopSyncJoin {
   std::unique_ptr<SyncReplicaService, base::OnTaskRunnerDeleter> worker_;
   bool worker_can_seal_ = false;  // the worker was made with an Encryptor that holds a key: a worker made without one is made again as soon as one can be had
   std::shared_ptr<std::atomic<bool>> cancelled_;
+  // Shared with the open pairing's worker (SyncReplicaService): a new one for each pairing, so a closed pairing's last task keeps its own.
+  std::shared_ptr<std::atomic<bool>> publish_held_ = std::make_shared<std::atomic<bool>>(false);
   base::RepeatingCallback<void(const base::FilePath&)> before_folder_use_;
   base::CallbackListSubscription on_terminating_;
   std::string account_relationship_;
