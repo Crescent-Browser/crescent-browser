@@ -175,7 +175,7 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
     // What was registered when the document began to load: that is what Chromium's own injection puts on it (superboost_plan.h, SuperBoostTabStateAtCommit).
     SuperBoostEngine* engine = Engine();
     if (!engine) return;
-    if (starts_.size() >= 32) starts_.clear();
+    // One for each load under way, however many frames begin at once: every navigation that starts also finishes, and takes its entry with it.
     starts_[navigation->GetNavigationId()] = engine->registered();
   }
   void DidFinishNavigation(content::NavigationHandle* navigation) override {
@@ -326,6 +326,13 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
     }
   }
 
+  // When the renderer carries a change out. A removal waits until the document's elements are there. Before its first element is, the renderer runs what the browser asked for
+  // ahead of the registered stylesheets: a removal would find nothing, the registered stylesheet would come after it, and an addition that follows would be a second one of
+  // the same key, of which Blink takes off only one. An addition is made as early as it can be (a boost with `paths` is not registered, and should not flash).
+  static extensions::mojom::RunLocation RunLocationFor(const SuperBoostCssOp& op) {
+    return op.remove && !op.theme ? extensions::mojom::RunLocation::kDocumentEnd : extensions::mojom::RunLocation::kDocumentStart;
+  }
+
   void Send(const blink::DocumentToken& token, Steps steps, size_t index) {
     FrameDocument* document = Find(token);
     if (!document) return;
@@ -359,7 +366,7 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
             std::move(sources), op.theme ? extensions::mojom::CSSOrigin::kUser : extensions::mojom::CSSOrigin::kAuthor,
             op.remove ? extensions::mojom::CSSInjection::Operation::kRemove : extensions::mojom::CSSInjection::Operation::kAdd)),
         extensions::ScriptExecutor::SPECIFIED_FRAMES, {extensions::ExtensionApiFrameIdMap::GetFrameId(frame)}, extensions::mojom::MatchOriginAsFallbackBehavior::kNever,
-        extensions::mojom::RunLocation::kDocumentStart, extensions::ScriptExecutor::DEFAULT_PROCESS, GURL(),
+        RunLocationFor(op), extensions::ScriptExecutor::DEFAULT_PROCESS, GURL(),
         base::BindOnce(&SuperBoostTabHelper::Answered, weak_factory_.GetWeakPtr(), token, std::move(steps), index, extensions::ExtensionApiFrameIdMap::GetDocumentId(frame)));
   }
 

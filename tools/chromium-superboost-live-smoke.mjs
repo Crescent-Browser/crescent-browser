@@ -19,6 +19,8 @@
 //   restoredTabGetsCss         7: a tab restored at start from the last session, loaded before or after the scripts were registered, has the CSS and the variables.
 //   framesAreReconciled        8: a boost with `frames = "all"` styles a frame inside a page as well as the page (for a boost with paths, by the frame's own address), and
 //                              switching it off, and on again, with nothing reloaded, takes the CSS off, and puts it back on, in the frame too.
+//   eightyFramesLoseCss        9: a page with 80 frames, all loading at once, of a registered boost with `frames = "all"`: switching the boost off takes the CSS off the
+//                              page and every frame. A stylesheet put on twice while a document loads (by Chromium and by the browser) would stay once here.
 // Not reachable here: a change of a Space's look while the page is open (the replacement of the theme sheet needs a window the person changes; the plan's rules for it are
 // in the ctest), a private window (needs a window), a boost switched off while a page is loading and a page that moves out of a scope as the request for CSS reaches it (races: the
 // plan's rules for them are in the ctest and the smoke), the Web Store (this run reaches no other host), `frames = "all"` in a frame of another site (checked by hand), and Windows, where the folder watch does not see an edit
@@ -57,7 +59,7 @@ const home = resolve(scratch, 'home');
 await mkdir(home);
 
 const NAMES = ['cssBeforeTheFirstScript', 'strictCspStillGetsCss', 'switchingOffTakesCssOff', 'editChangesOpenPage', 'variablesOnlyWhereBoosted', 'pathsAreAppliedPerTab',
-  'restoredTabGetsCss', 'framesAreReconciled'];
+  'restoredTabGetsCss', 'framesAreReconciled', 'eightyFramesLoseCss'];
 
 // ---- The pages of this run ----
 // Every page is written to say, for the test, what it had at its first script (in the head: before the parser has made a body) and a marker that is new at every load,
@@ -75,7 +77,8 @@ const server = createServer((request, response) => {
   const csp = request.url.startsWith('/csp');
   response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...(csp ? {'content-security-policy': "default-src 'none'; style-src 'none'; script-src 'unsafe-inline'"} : {})});
   // A page with a frame of its own site inside it.
-  response.end(request.url.startsWith('/frames-parent') ? page(request.url).replace('</body>', '<iframe id="inner" src="/frames-child"></iframe></body>') : page(request.url));
+  const many = Array.from({length: 80}, (_, i) => `<iframe src="/child-${i}"></iframe>`).join('');
+  response.end(request.url.startsWith('/many') ? page(request.url).replace('</body>', many + '</body>') : request.url.startsWith('/frames-parent') ? page(request.url).replace('</body>', '<iframe id="inner" src="/frames-child"></iframe></body>') : page(request.url));
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
@@ -85,6 +88,7 @@ const BOOSTED = 'boosted';   // boosted.test: a boost with no paths (registered)
 const SCOPED = 'scoped';     // scoped.test: a boost with paths (applied per tab)
 const PLAIN = 'plain';       // plain.test: no boost
 const FRAMES = 'frames';     // frames.test: a boost with paths and frames = "all"
+const MANY = 'many';         // many.test: a registered boost with frames = "all"
 const BOOST_COLOR = 'rgb(1, 2, 3)';
 const SCOPED_COLOR = 'rgb(4, 5, 6)';
 const PAGE_COLOR = 'rgb(250, 0, 0)';
@@ -207,6 +211,7 @@ try {
   await writeBoost(one, BOOSTED + '.test', {'boost.toml': tomlFor(BOOSTED), 'style.css': cssFor(BOOST_COLOR)});
   await writeBoost(one, SCOPED + '.test', {'boost.toml': tomlFor(SCOPED, 'paths = ["/in/*"]\n'), 'style.css': cssFor(SCOPED_COLOR)});
   await writeBoost(one, FRAMES + '.test', {'boost.toml': tomlFor(FRAMES, 'paths = ["/frames-*"]\nframes = "all"\n'), 'style.css': cssFor(BOOST_COLOR)});
+  await writeBoost(one, MANY + '.test', {'boost.toml': tomlFor(MANY, 'frames = "all"\n'), 'style.css': cssFor(BOOST_COLOR)});
   const browser = await start(one);
   let boosted;
   try {
@@ -314,6 +319,19 @@ try {
       assert.equal((await parent.look()).marker, marker, 'the page was reloaded');
       await parent.close();
       return {reloaded: false};
+    });
+
+    await check('eightyFramesLoseCss', async () => {
+      const many = await browser.open(url(MANY, '/many'));
+      const count = color => many.evaluate(`[document, ...[...document.querySelectorAll('iframe')].map(f => f.contentDocument)]
+        .filter(d => d && d.documentElement && getComputedStyle(d.documentElement).backgroundColor === ${JSON.stringify(color)}).length`);
+      await waitFor(async () => await count(BOOST_COLOR) === 81, 'Not every frame was styled');
+      await writeBoost(one, MANY + '.test', {'boost.toml': tomlFor(MANY, 'enabled = false\nframes = "all"\n')});
+      await waitFor(async () => await count(PAGE_COLOR) === 81, 'The boost was turned off and a frame kept the CSS');
+      await writeBoost(one, MANY + '.test', {'boost.toml': tomlFor(MANY, 'frames = "all"\n')});
+      await waitFor(async () => await count(BOOST_COLOR) === 81, 'The CSS did not come back to every frame');
+      await many.close();
+      return {frames: 81};
     });
 
     // Leave a boosted tab and a plain one in the session for the next run.
