@@ -18,6 +18,7 @@
 #include "crescent/command_bar.h"
 #include "crescent/profile_handoff.h"
 #include "crescent/sidebar_interactive_test.h"
+#include "crescent/space_menu.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
 #include "ui/base/clipboard/test/test_clipboard.h"
@@ -251,6 +252,21 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AVerticalTurnDuringTheSlideIsTheLists) {
   EXPECT_GT(watcher.left_during_slide, 0);
 }
 
+// Set Profile > New Profile: the Profile was made a moment ago and has no Preferences file yet.
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ASpaceMovesIntoAProfileJustMade) {
+  const std::string first = ActiveSpace(browser());
+  const std::string second = AddSpace(u"Second");
+  ProfileManager* const manager = g_browser_process->profile_manager();
+  Profile& profile = profiles::testing::CreateProfileSync(manager, manager->GenerateNextProfileDirectoryPath());
+  base::test::TestFuture<bool> moved;
+  MoveSpaceToProfile(browser(), second, profile.GetPath(), moved.GetCallback());
+  EXPECT_TRUE(moved.Get());
+  const auto has = [&](Profile* of) { return base::ToString(of->GetPrefs()->GetDict(kWorkspaceRegistryPref)).contains("\"Second\""); };
+  EXPECT_TRUE(has(&profile));
+  EXPECT_FALSE(has(browser()->GetProfile()));
+  EXPECT_NE(first, second);
+}
+
 // The next Space may be another Profile's, whose window takes this one's place.
 class TwoProfilesTest : public BrowserKeysTest {
  protected:
@@ -349,10 +365,12 @@ IN_PROC_BROWSER_TEST_F(TickBackOnTheWayTest, AThirdWindowOnceTheOtherShows) {
 
 // The step went nowhere, so there is nothing to take back.
 IN_PROC_BROWSER_TEST_F(TickBackOnTheWayTest, TheOtherWindowCloses) {
+  ASSERT_TRUE(Soon([&] { return other_->GetWindow()->IsVisible(); }));
+  ASSERT_TRUE(Shows(browser()));  // until the other has drawn
   other_.ExtractAsDangling()->GetWindow()->Close();
   Pause(base::Seconds(1));
-  EXPECT_TRUE(Shows(browser()) || Shows(third_));
-  if (Shows(browser())) EXPECT_EQ(ActiveSpace(browser()), second_);
+  EXPECT_TRUE(Shows(browser()));
+  EXPECT_EQ(ActiveSpace(browser()), second_);
 }
 
 

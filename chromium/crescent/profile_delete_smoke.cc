@@ -434,6 +434,20 @@ void TheWritesOfAMove() {
   Check(RecoveryAfterUnheldCommit(MoveStep::kOldCommitted).empty() && RecoveryAfterUnheldCommit(MoveStep::kUndoCommitted).empty(), "a loss that cannot be undone leaves the entry for the next start");
   // The files as text.
   const MoveJournalEntry written{"Default", "Profile 1", "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"};
+  // The three files together. A Profile made for the move has no Preferences file until Chromium first writes it: it holds no Space, and the entry held all the same. Any other file that says nothing
+  // stops the step.
+  {
+    const std::string with_entry = "{\"crescent\":{\"pending_space_moves\":[{\"source\":\"Default\",\"target\":\"Profile 1\",\"space\":\"11111111-1111-4111-8111-111111111111\",\"adopted\":\"22222222-2222-4222-8222-222222222222\"}]}}";
+    const MoveFile entry_file{with_entry}, empty{"{}"}, missing{std::nullopt, true}, unread, broken{"{\"cresc"};
+    const auto fresh = MoveDiskFrom(written, entry_file, missing, empty);
+    Check(fresh && CommitHeld(MoveStep::kJournalCommitted, *fresh) && !CommitHeld(MoveStep::kReceivingCommitted, *fresh) && !CommitHeld(MoveStep::kOldCommitted, *fresh),
+          "a receiving Profile with no Preferences file yet: the entry held, and the Profile has no Space");
+    const auto cleared = MoveDiskFrom(written, empty, missing, empty);
+    Check(cleared && CommitHeld(MoveStep::kClearCommitted, *cleared) && CommitHeld(MoveStep::kUndoCommitted, *cleared), "the entry taken out again with that file still missing: it held");
+    Check(!MoveDiskFrom(written, entry_file, unread, empty) && !MoveDiskFrom(written, entry_file, broken, empty), "a receiving Profile's file that is there and says nothing stops the step");
+    Check(!MoveDiskFrom(written, missing, empty, empty) && !MoveDiskFrom(written, entry_file, empty, missing) && !MoveDiskFrom(written, broken, empty, empty) && !MoveDiskFrom(written, entry_file, empty, broken),
+          "Local State and the old Profile's file are never taken as empty");
+  }
   Check(LocalStateHasEntry("{\"crescent\":{\"pending_space_moves\":[{\"source\":\"Default\",\"target\":\"Profile 1\",\"space\":\"11111111-1111-4111-8111-111111111111\",\"adopted\":\"22222222-2222-4222-8222-222222222222\"}]}}", written),
         "Local State's text with the entry has it");
   Check(!LocalStateHasEntry("{\"crescent\":{\"pending_space_moves\":[]}}", written) && !LocalStateHasEntry("{}", written) && !LocalStateHasEntry("not json", written) &&

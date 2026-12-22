@@ -1417,9 +1417,11 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
 #if BUILDFLAG(IS_WIN)
     const int queued = std::exchange(queued_step_, 0);
     if (!queued) return;
-    BrowserWindowInterface* const target = stepped_to_.get();
-    if (!target || !target->GetWindow()->IsVisible() || (target != window_.get() && !target->GetWindow()->IsActive())) return;
-    if (SwipeHandler* const shown = ForWindow(target)) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&SwipeHandler::StepOnce, shown->weak_.GetWeakPtr(), queued));
+    // Asked as the tick is stepped: the person may go to a third window until then.
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([](Window from, Window target, int direction) {
+      if (!target || !target->GetWindow()->IsVisible() || (target.get() != from.get() && !target->GetWindow()->IsActive())) return;
+      if (SwipeHandler* const shown = ForWindow(target.get())) shown->StepOnce(direction);
+    }, window_, stepped_to_, queued));
 #endif
   }
 

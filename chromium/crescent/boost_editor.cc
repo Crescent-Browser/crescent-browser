@@ -69,6 +69,7 @@
 #include "ui/views/view.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 
 namespace crescent {
 namespace {
@@ -344,6 +345,7 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
       // The previews are families a Mac has: here the first of the page's own list that this computer has.
       std::string preview = font.stack;
       std::erase(preview, '"');
+      if (preview.ends_with(", serif")) preview += ", Times New Roman";  // what the page's `serif` is here
       preview = *font.preview ? gfx::FontList::FirstAvailableOrFirst(preview) : std::string();
 #else
       const std::string preview = font.preview;
@@ -805,7 +807,7 @@ bool OpenBoostEditor(BrowserWindowInterface* browser, const std::string& id) {
   // The site's front page. A Boost knows the host alone: the page in front, if it is one of that site, also says whether the site is on plain http or a port of its own (a computer's own server).
   GURL site("https://" + found->host + "/");
   content::WebContents* const page = browser->GetTabStripModel()->GetActiveWebContents();
-  if (page && page->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() && page->GetLastCommittedURL().host() == found->host) site = page->GetLastCommittedURL().GetWithEmptyPath();
+  if (page && page->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() && page->GetLastCommittedURL().host() == found->host) site = url::Origin::Create(page->GetLastCommittedURL()).GetURL();  // (no name and password with it)
   return OpenPeekWithPanel(
       browser, site,
       base::BindOnce(
