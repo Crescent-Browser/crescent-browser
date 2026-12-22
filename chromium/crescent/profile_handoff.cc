@@ -40,6 +40,7 @@
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_window.h"
+#include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/sessions/exit_type_service.h"
 #include "chrome/browser/sessions/session_restore.h"
@@ -1803,6 +1804,24 @@ bool RunAfterSwitchPresented(BrowserWindowInterface* window, base::OnceClosure t
 bool IsHiddenByHandOff(BrowserWindowInterface* browser) {
   return browser && HiddenWindows().contains(browser->GetSessionID()) && !browser->GetWindow()->IsVisible();
 }
+
+#if !BUILDFLAG(IS_MAC)
+bool QuitsInsteadOfClosing(BrowserWindowInterface* closing) {
+  if (browser_shutdown::IsTryingToQuit() || IsHiddenByHandOff(closing)) return false;
+  // A quit under way (this one, once every page has agreed to it, or Exit) stops the session services and then closes each window: the window closes now.
+  if (!SessionServiceFactory::GetForProfileIfExisting(closing->GetProfile()->GetOriginalProfile())) return false;
+  bool hidden = false;
+  for (auto* other : GetAllBrowserWindowInterfaces()) {
+    if (other == closing) continue;
+    if (!IsHiddenByHandOff(other)) return false;
+    hidden = true;
+  }
+  if (!hidden) return false;
+  if (IsHandOffWindow(closing)) RememberFront(closing);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&chrome::AttemptUserExit));
+  return true;
+}
+#endif
 
 namespace {
 

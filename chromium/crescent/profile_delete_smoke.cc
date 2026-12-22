@@ -416,9 +416,11 @@ void TheWritesOfAMove() {
   MoveDisk disk;
   Check(!CommitHeld(MoveStep::kJournalCommitted, disk) && !CommitHeld(MoveStep::kReceivingCommitted, disk) && !CommitHeld(MoveStep::kOldCommitted, disk) && CommitHeld(MoveStep::kUndoCommitted, disk) && CommitHeld(MoveStep::kClearCommitted, disk), "nothing on disk: no commit that was to put something there held");
   disk = {true, true, false};
-  Check(CommitHeld(MoveStep::kJournalCommitted, disk) && CommitHeld(MoveStep::kReceivingCommitted, disk) && CommitHeld(MoveStep::kOldCommitted, disk) && !CommitHeld(MoveStep::kUndoCommitted, disk) && !CommitHeld(MoveStep::kClearCommitted, disk), "the journal, the receiving Profile's copy and the old Profile's loss on disk: those commits held");
+  Check(!CommitHeld(MoveStep::kJournalCommitted, disk) && CommitHeld(MoveStep::kReceivingCommitted, disk) && CommitHeld(MoveStep::kOldCommitted, disk) && !CommitHeld(MoveStep::kUndoCommitted, disk) && !CommitHeld(MoveStep::kClearCommitted, disk), "the receiving Profile's copy and the old Profile's loss on disk: those commits held, and a move does not begin from there");
   disk = {true, true, true};
   Check(!CommitHeld(MoveStep::kOldCommitted, disk), "the old Profile still holding the Space on disk: its removal did not hold");
+  disk = {true, false, false};
+  Check(!CommitHeld(MoveStep::kJournalCommitted, disk), "the entry on disk and the Space not in the old Profile's file (its write failed): the move does not begin");
   disk = {true, false, true};
   Check(CommitHeld(MoveStep::kJournalCommitted, disk) && !CommitHeld(MoveStep::kReceivingCommitted, disk), "the receiving Profile without the Space on disk: its commit did not hold");
   for (MoveStep failed : {MoveStep::kJournalCommitted, MoveStep::kReceivingCommitted, MoveStep::kReceivingSessionWritten}) {
@@ -438,8 +440,8 @@ void TheWritesOfAMove() {
   // stops the step.
   {
     const std::string with_entry = "{\"crescent\":{\"pending_space_moves\":[{\"source\":\"Default\",\"target\":\"Profile 1\",\"space\":\"11111111-1111-4111-8111-111111111111\",\"adopted\":\"22222222-2222-4222-8222-222222222222\"}]}}";
-    const MoveFile entry_file{with_entry}, empty{"{}"}, missing{std::nullopt, true}, unread, broken{"{\"cresc"};
-    const auto fresh = MoveDiskFrom(written, entry_file, missing, empty);
+    const MoveFile entry_file{with_entry}, empty{"{}"}, old_file{"{\"crescent\":{\"workspace_registry\":{\"version\":1,\"spaces\":[{\"id\":\"11111111-1111-4111-8111-111111111111\",\"name\":\"Home\"}]}}}"}, missing{std::nullopt, true}, unread, broken{"{\"cresc"};
+    const auto fresh = MoveDiskFrom(written, entry_file, missing, old_file);
     Check(fresh && CommitHeld(MoveStep::kJournalCommitted, *fresh) && !CommitHeld(MoveStep::kReceivingCommitted, *fresh) && !CommitHeld(MoveStep::kOldCommitted, *fresh),
           "a receiving Profile with no Preferences file yet: the entry held, and the Profile has no Space");
     const auto cleared = MoveDiskFrom(written, empty, missing, empty);

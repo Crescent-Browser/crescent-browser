@@ -1731,11 +1731,9 @@ std::optional<MoveDisk> ReadMoveDisk(base::FilePath user_data_dir, MoveJournalEn
   const auto read = [](const base::FilePath& path) {
     MoveFile file;
     std::string text;
-    if (base::ReadFileToString(path, &text)) {
-      file.text = std::move(text);
-    } else {
-      file.missing = base::File(path, base::File::FLAG_OPEN | base::File::FLAG_READ).error_details() == base::File::FILE_ERROR_NOT_FOUND;
-    }
+    // (Whether it is there is asked first: a file written between the two is read, or was not there.)
+    file.missing = base::File(path, base::File::FLAG_OPEN | base::File::FLAG_READ).error_details() == base::File::FILE_ERROR_NOT_FOUND;
+    if (!file.missing && base::ReadFileToString(path, &text)) file.text = std::move(text);
     return file;
   };
   const auto preferences = [&](const std::string& profile) { return user_data_dir.Append(base::FilePath::FromUTF8Unsafe(profile)).Append(FILE_PATH_LITERAL("Preferences")); };

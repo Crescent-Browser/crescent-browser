@@ -4,12 +4,15 @@
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/browser_widget.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
@@ -314,6 +317,29 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ATickBackDuringTheSlideReturns) {
   EXPECT_TRUE(Soon([&] { return Shows(browser()) && IsHiddenByHandOff(other_); }));
 }
 
+// The other Profile's window is behind the scenes: closing the one on screen ends the browser, and does not leave it running with nothing on screen.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingTheShownWindowQuits) {
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  other_.ExtractAsDangling()->GetWindow()->Close();
+  EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().empty(); }));
+}
+
+// With another window on screen it is only closed.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingOneOfTwoShownWindowsKeepsTheOther) {
+  BrowserWindowInterface* const third = CreateBrowser(browser()->GetProfile());
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  other_.ExtractAsDangling()->GetWindow()->Close();
+  EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().size() == 2; }));
+  Pause(base::Seconds(1));
+  EXPECT_TRUE(Shows(third));
+  EXPECT_TRUE(IsHiddenByHandOff(browser()));
+}
+
 // From this Profile's last Space on to the other Profile's window, hidden until then, with a tick back on the way.
 class TickBackOnTheWayTest : public TwoProfilesTest {
  protected:
@@ -363,11 +389,28 @@ IN_PROC_BROWSER_TEST_F(TickBackOnTheWayTest, AThirdWindowOnceTheOtherShows) {
   ExpectThirdLeftAlone();
 }
 
+// Closes the window in the first task after it is shown, before it has drawn.
+class ClosedOnceShown : public views::WidgetObserver {
+ public:
+  explicit ClosedOnceShown(BrowserWindowInterface* window) : window_(window->GetWeakPtr()) { observation_.Observe(BrowserView::GetBrowserViewForBrowser(window)->GetWidget()); }
+  void OnWidgetVisibilityChanged(views::Widget*, bool visible) override {
+    if (!visible || closed_) return;
+    closed_ = true;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window) { if (window) window->GetWindow()->Close(); }, window_));
+  }
+  void OnWidgetDestroying(views::Widget*) override { observation_.Reset(); }
+  bool closed() const { return closed_; }
+
+ private:
+  base::WeakPtr<BrowserWindowInterface> window_;
+  bool closed_ = false;
+  base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{this};
+};
+
 // The step went nowhere, so there is nothing to take back.
 IN_PROC_BROWSER_TEST_F(TickBackOnTheWayTest, TheOtherWindowCloses) {
-  ASSERT_TRUE(Soon([&] { return other_->GetWindow()->IsVisible(); }));
-  ASSERT_TRUE(Shows(browser()));  // until the other has drawn
-  other_.ExtractAsDangling()->GetWindow()->Close();
+  ClosedOnceShown other(other_.ExtractAsDangling());
+  ASSERT_TRUE(Soon([&] { return other.closed(); }));
   Pause(base::Seconds(1));
   EXPECT_TRUE(Shows(browser()));
   EXPECT_EQ(ActiveSpace(browser()), second_);
