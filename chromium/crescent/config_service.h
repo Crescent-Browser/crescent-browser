@@ -258,6 +258,13 @@ class ConfigService {
   // `callback` runs after something under superboosts/ is not what it was at the last look, a moment after the change settles (v0.2 step 6). It says only that: the
   // SuperBoost engine reads the folders itself (it is not told at startup, where it reads them first).
   base::CallbackListSubscription SubscribeToSuperBoosts(base::RepeatingClosure callback);
+  // `callback` runs after a template of themed/ or local/themed.toml is not what it was at the last look (themed_stamp.h), a moment after the change settles. It says only that:
+  // the themed service (crescent/themed_service.h) reads the files itself. The first look is not a change.
+  base::CallbackListSubscription SubscribeToThemed(base::RepeatingClosure callback);
+  // What the last pass of the theme templates did (crescent/themed_service.h), for config-status.json (`themed`) and Settings; none before the first. Subscribe callbacks run
+  // after it is set.
+  void SetThemedStatus(config::ThemedStatus status);
+  const std::optional<config::ThemedStatus>& themed_status() const { return themed_; }
 
   // What the UI thread has been told so far (empty before the first load finishes).
   const base::FilePath& config_folder() const { return options_.config_folder; }
@@ -431,10 +438,12 @@ class ConfigService {
   std::optional<config::LiveFoldersResolved> live_folders_;
   std::optional<config::LayoutResolved> layout_;
   config::HooksStatus hooks_;
+  std::optional<config::ThemedStatus> themed_;
   base::ObserverList<ConfigObserver> observers_;
   base::RepeatingClosureList subscribers_;
   base::RepeatingClosureList mods_subscribers_;
   base::RepeatingClosureList superboost_subscribers_;
+  base::RepeatingClosureList themed_subscribers_;
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<ConfigService> weak_factory_{this};
 };

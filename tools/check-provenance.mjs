@@ -5,6 +5,7 @@
 // provenance requires, as recorded in chromium/crescent/PROVENANCE.json:
 //
 //   {"provenance": "crescent"}                                  original code: MIT header
+//   {"provenance": "crescent", "headerless": "<why>"}          original code that cannot carry a comment (a theme template is output text): no header
 //   {"provenance": "chromium", "upstream": "<path>", "year": N} derived from a Chromium file: its notice
 //   {"provenance": "apache", "source": "<where>"}               derived from Apache-2.0 code
 //   {"provenance": "third-party", "license": "..", "source": ".."}  fonts and the like: no header added
@@ -49,7 +50,7 @@ const CONTINUATIONS = [
 ];
 
 const KINDS = {
-  crescent: {required: [], optional: ['note']},
+  crescent: {required: [], optional: ['note', 'headerless']},
   chromium: {required: ['upstream'], optional: ['year', 'note']},
   apache: {required: ['source'], optional: ['copyright', 'note']},
   'third-party': {required: ['license', 'source'], optional: ['note']},
@@ -62,6 +63,7 @@ const UPSTREAM = /^[A-Za-z0-9_+./-]+$/;
 export function headerText(entry) {
   switch (entry.provenance) {
     case 'crescent':
+      if (entry.headerless) return null;
       return 'Copyright 2026 Crescent Authors. MIT License.';
     case 'chromium':
       return `Derived from ${entry.upstream}. Copyright ${entry.year ? `${entry.year} ` : ''}The Chromium Authors. BSD-style license in Chromium's LICENSE.`;
@@ -91,6 +93,7 @@ export function entryError(entry) {
   }
   if ('year' in entry && !(Number.isInteger(entry.year) && entry.year >= 1990 && entry.year <= 2099)) return '"year" must be a four-digit year';
   if ('note' in entry && typeof entry.note !== 'string') return '"note" must be a string';
+  if ('headerless' in entry && !(typeof entry.headerless === 'string' && PRINTABLE.test(entry.headerless))) return '"headerless" must say why, in printable ASCII text';
   return null;
 }
 

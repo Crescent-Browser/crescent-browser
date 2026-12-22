@@ -276,3 +276,9 @@ if(NOT WIN32)
   add_test(NAME crescent_config_mods_load COMMAND crescent_config_mods_load_test)
   set_tests_properties(crescent_config_mods_load PROPERTIES TIMEOUT 120)
 endif()
+
+# The theme templates' targets (v0.2 step 6, row 3): local/themed.toml, where a target may be, the hash rule, the hook's arguments and what a pass says of itself.
+add_executable(crescent_config_themed_test ${CMAKE_CURRENT_SOURCE_DIR}/test/themed_test.cc)
+target_link_libraries(crescent_config_themed_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_themed_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_themed COMMAND crescent_config_themed_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/themed)

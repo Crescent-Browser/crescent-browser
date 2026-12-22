@@ -28,6 +28,7 @@
 #include "crescent/cloud_account.h"
 #include "crescent/command_registry.h"
 #include "crescent/config_service.h"
+#include "crescent/themed_service.h"
 #include "crescent/menu_file_entries.h"
 #include "crescent/safe_mode.h"
 #include "crescent/file_settings.h"
@@ -3143,6 +3144,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     StyleButton(change);
     change->GetViewAccessibility().SetName(u"Change…");
     change->GetViewAccessibility().SetDescription(u"Choose the theme of this Profile: " + theme_name);
+    ThemedFilesCard();
     // How the page sits in the window, and its default zoom
     // (crescent/page_frame.h).
     Label(body_, u"Page", false);
@@ -4111,9 +4113,67 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         .Build();
     config_dialog_ = constrained_window::ShowBrowserModal(std::move(model), GetWidget()->GetNativeWindow())->GetWeakPtr();
   }
+  // The theme templates' files that were changed by something else (crescent/themed_service.h): each is asked about here, with Replace and Leave. Nothing is shown
+  // while there is nothing to ask. The page is drawn again when the questions change (RefreshConfigStatus).
+  struct ThemedAsk {
+    std::string name;
+    std::string path;      // the resolved path: what the answer is about, and what is shown
+    unsigned long long device = 0;
+    unsigned long long inode = 0;
+    std::string seen;
+  };
+  std::vector<ThemedAsk> ThemedAsks() const {
+    std::vector<ThemedAsk> asks;
+    auto* service = crescent::ConfigService::Get();
+    if (!service || !service->themed_status()) return asks;
+    for (const auto& target : service->themed_status()->targets) {
+      if (target.state != crescent::config::ThemedState::kLeft || target.reason != crescent::config::ThemedReason::kTargetChanged || !target.asking ||
+          target.seen.empty() || target.resolved.empty()) {
+        continue;
+      }
+      asks.push_back({target.name, target.resolved, target.seen_device, target.seen_inode, target.seen});
+    }
+    return asks;
+  }
+  static std::string ThemedAskKey(const std::vector<ThemedAsk>& asks) {
+    std::string key;
+    for (const ThemedAsk& ask : asks) key += ask.name + '\n' + ask.path + '\n' + base::NumberToString(ask.device) + ':' + base::NumberToString(ask.inode) + '\n' + ask.seen + '\n';
+    return key;
+  }
+  void ThemedFilesCard() {
+    auto* service = crescent::ConfigService::Get();
+    if (service && !config_subscription_) {
+      config_subscription_ = service->Subscribe(base::BindRepeating(&SettingsView::RefreshConfigStatus, base::Unretained(this)));
+    }
+    const std::vector<ThemedAsk> asks = ThemedAsks();
+    themed_asks_key_ = ThemedAskKey(asks);
+    if (asks.empty()) return;
+    Header(u"Theme files");
+    auto* card = Card();
+    for (const ThemedAsk& ask : asks) {
+      const std::u16string path = base::UTF8ToUTF16(ask.path);
+      Label(card, path + u" was changed by something else", false);
+      Action(card, u"Replace writes the theme file over it and keeps the old one next to it, as a .crescent-bak file.", u"Replace",
+             base::BindRepeating(&SettingsView::AnswerThemed, weak_.GetWeakPtr(), crescent::ThemedAnswer(ask.name, ask.path, ask.device, ask.inode, ask.seen),
+                                  crescent::ThemedChoice::kReplace), u"Replace " + path);
+      Action(card, u"Leave keeps the file as it is, and Crescent does not ask again until the file changes.", u"Leave",
+             base::BindRepeating(&SettingsView::AnswerThemed, weak_.GetWeakPtr(), crescent::ThemedAnswer(ask.name, ask.path, ask.device, ask.inode, ask.seen),
+                                  crescent::ThemedChoice::kLeave), u"Leave " + path);
+    }
+  }
+  // The answer is about the file the question showed: its name, resolved path, identity and bytes. The pass uses it only if all of them are still so.
+  void AnswerThemed(crescent::ThemedAnswer answer, crescent::ThemedChoice choice) {
+    if (auto* themed = crescent::ThemedService::Get()) themed->Answer(std::move(answer), choice);
+  }
+  // The hooks line, and after it (the same line, the same rule: only when something is wrong) the theme templates' (config::ThemedStatusLine).
   std::u16string ConfigHooksText() const {
     auto* service = crescent::ConfigService::Get();
-    return service ? base::UTF8ToUTF16(crescent::config::HooksStatusLine(service->hooks_status())) : std::u16string();
+    if (!service) return std::u16string();
+    std::string text = crescent::config::HooksStatusLine(service->hooks_status());
+    if (const auto& themed = service->themed_status()) {
+      if (const std::string line = crescent::config::ThemedStatusLine(*themed); !line.empty()) text += (text.empty() ? "" : "  ·  ") + line;
+    }
+    return base::UTF8ToUTF16(text);
   }
   // What the status line under the card says now: why there is no folder, what is being done, or how the files are.
   std::u16string ConfigStatusText() const {
@@ -4129,6 +4189,11 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   }
   // The service says something changed (or Open config folder failed): the label is changed in place when its text is different, and nothing else is rebuilt.
   void RefreshConfigStatus() {
+    // A question about a theme file came or went: the Appearance page is drawn again.
+    if (section_ == kPageAppearance) {
+      if (ThemedAskKey(ThemedAsks()) != themed_asks_key_) QueueSelect(kPageAppearance);
+      return;
+    }
     if (section_ == kPageAdvanced) {
       RefreshExampleRows();
       RefreshExampleNote();
@@ -5714,6 +5779,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   std::u16string shortcut_status_;
   bool switching_profile_ = false;
   base::CallbackListSubscription cloud_subscription_;
+  std::string themed_asks_key_;                          // the questions Appearance shows (ThemedAskKey)
   base::CallbackListSubscription config_subscription_;  // Settings > Advanced > Config folder follows the files
   std::u16string config_folder_status_;                 // "could not be created", until the next press
   std::u16string config_status_text_;                    // what the status line shows now

@@ -9,6 +9,14 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if defined(__APPLE__)
+#include <copyfile.h>
+#include <stdio.h>
+#endif
+#if defined(__linux__)
+#include <sys/syscall.h>
+#endif
+
 #include <algorithm>
 #include <cstring>
 #include <limits>
@@ -315,7 +323,7 @@ int Rename(const std::string& from, const std::string& to) {
 namespace {
 
 // `name` is the file's name in the folder `folder` (AT_FDCWD: a path); `path` only names it for the fault hook.
-int WriteNew(int folder, const char* name, const std::string& path, unsigned mode, const std::string& text, bool* made) {
+int WriteNew(int folder, const char* name, const std::string& path, unsigned mode, const std::string& text, bool* made, bool exact = false) {
   if (made) *made = false;
   if (const int injected = Injected("open", path)) return injected;
   const int fd = openat(folder, name, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, static_cast<mode_t>(mode));
@@ -335,6 +343,13 @@ int WriteNew(int folder, const char* name, const std::string& path, unsigned mod
       result = errno;
     } else if (put == 0) {
       result = EIO;
+    }
+  }
+  if (result == 0 && exact) {
+    if (const int injected = Injected("chmod", path)) {
+      result = injected;
+    } else if (fchmod(fd, static_cast<mode_t>(mode)) != 0) {
+      result = errno;
     }
   }
   if (result == 0) {
@@ -401,6 +416,20 @@ std::string Canonical(const std::string& path, int* error) {
     return std::string();
   }
   return buffer;
+}
+
+bool IdentityOf(const std::string& path, Identity* identity, int* error) {
+  SetError(error, 0);
+  *identity = Identity();
+  struct stat info;
+  int why = Injected("stat", path);
+  if (why == 0 && stat(path.c_str(), &info) != 0) why = errno;
+  if (why != 0) {
+    SetError(error, why);
+    return false;
+  }
+  *identity = {static_cast<unsigned long long>(info.st_dev), static_cast<unsigned long long>(info.st_ino)};
+  return true;
 }
 
 std::string FolderIdentity(const std::string& path, int* error) {
@@ -694,7 +723,8 @@ std::vector<std::string> Folder::NamesUpTo(size_t limit, bool* more, int* error)
     *error = injected;
     return names;
   }
-  const int copy = dup(fd_);
+  const int copy = fcntl(fd_, F_DUPFD_CLOEXEC, 0);  // close-on-exec: a program started meanwhile must not inherit a folder
+
   DIR* folder = copy >= 0 ? fdopendir(copy) : nullptr;
   if (!folder) {
     *error = errno;
@@ -760,6 +790,127 @@ int Folder::MakeFolder(const std::string& name, unsigned mode) const {
 }
 
 int Folder::WriteNewFile(const std::string& name, unsigned mode, const std::string& text, bool* made) const { return WriteNew(fd_, name.c_str(), Entry(name), mode, text, made); }
+
+int Folder::WriteNewFileWithMode(const std::string& name, unsigned mode, const std::string& text, bool* made) const {
+  return WriteNew(fd_, name.c_str(), Entry(name), mode, text, made, /*exact=*/true);
+}
+
+ReadOutcome Folder::ReadEntryOwned(const std::string& name, size_t max_bytes, std::string* out, int* error, unsigned long* hard_links, unsigned long long* size,
+                                   Ownership* ownership) const {
+  *hard_links = 0;
+  *size = 0;
+  *ownership = Ownership();
+  return ReadFile(Entry(name), max_bytes, out, error, /*own=*/true, ownership, fd_, name.c_str(), hard_links, size);
+}
+
+int Folder::LinkEntry(const std::string& from, const std::string& to) const {
+  if (const int injected = Injected("link", Entry(from))) return injected;
+  return linkat(fd_, from.c_str(), fd_, to.c_str(), 0) == 0 ? 0 : errno;
+}
+
+int Folder::ExchangeEntries(const std::string& a, const std::string& b) const {
+  if (const int injected = Injected("exchange", Entry(a))) return injected;
+  int why = 0;
+#if defined(__APPLE__)
+  if (renameatx_np(fd_, a.c_str(), fd_, b.c_str(), RENAME_SWAP) == 0) return 0;
+  why = errno;
+#elif defined(__linux__) && defined(SYS_renameat2)
+  if (syscall(SYS_renameat2, fd_, a.c_str(), fd_, b.c_str(), 2u /* RENAME_EXCHANGE */) == 0) return 0;
+  why = errno;
+#else
+  why = ENOSYS;
+#endif
+  // Whatever the way of saying "not here": one answer, so a caller can refuse and never fall back to a rename that would lose a file.
+  if (why == ENOSYS || why == EINVAL || why == ENOTSUP || why == EOPNOTSUPP) return ENOTSUP;
+  return why;
+}
+
+int Folder::RenameEntryNoReplace(const std::string& from, const std::string& to) const {
+  if (const int injected = Injected("rename", Entry(from))) return injected;
+  int why = 0;
+#if defined(__APPLE__)
+  if (renameatx_np(fd_, from.c_str(), fd_, to.c_str(), RENAME_EXCL) == 0) return 0;
+  why = errno;
+#elif defined(__linux__) && defined(SYS_renameat2)
+  if (syscall(SYS_renameat2, fd_, from.c_str(), fd_, to.c_str(), 1u /* RENAME_NOREPLACE */) == 0) return 0;
+  why = errno;
+#else
+  why = ENOSYS;
+#endif
+  // The system or the file system cannot do it in one step: a link fails when the name is taken, and then `from` goes.
+  if (why == ENOSYS || why == EINVAL || why == ENOTSUP || why == EOPNOTSUPP) {
+    if (linkat(fd_, from.c_str(), fd_, to.c_str(), 0) != 0) return errno;
+    if (unlinkat(fd_, from.c_str(), 0) != 0) return errno;
+    return 0;
+  }
+  return why;
+}
+
+int Folder::CopyAttributes(const std::string& from, const std::string& to, bool* copied) const {
+  *copied = false;
+#if defined(__APPLE__)
+  const int source = openat(fd_, from.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (source < 0) return errno;
+  const int destination = openat(fd_, to.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+  if (destination < 0) {
+    const int why = errno;
+    close(source);
+    return why;
+  }
+  int why = 0;
+  if (fcopyfile(source, destination, nullptr, COPYFILE_ACL | COPYFILE_XATTR) != 0) {
+    why = errno;
+  } else {
+    *copied = true;
+  }
+  close(source);
+  close(destination);
+  return why;
+#else
+  (void)from;
+  (void)to;
+  return 0;
+#endif
+}
+
+bool Folder::Lineage(std::vector<Identity>* chain, int* error) const {
+  SetError(error, 0);
+  chain->clear();
+  struct stat info;
+  int why = Injected("fstat", path_);
+  if (why == 0 && fstat(fd_, &info) != 0) why = errno;
+  if (why != 0) {
+    SetError(error, why);
+    return false;
+  }
+  chain->push_back({static_cast<unsigned long long>(info.st_dev), static_cast<unsigned long long>(info.st_ino)});
+  int current = fcntl(fd_, F_DUPFD_CLOEXEC, 0);
+  if (current < 0) {
+    SetError(error, errno);
+    return false;
+  }
+  bool ok = true;
+  for (int step = 0; step < 512; ++step) {
+    const int parent = openat(current, "..", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+    if (parent < 0) {
+      SetError(error, errno);
+      ok = false;
+      break;
+    }
+    close(current);
+    current = parent;
+    if (fstat(current, &info) != 0) {
+      SetError(error, errno);
+      ok = false;
+      break;
+    }
+    const Identity here{static_cast<unsigned long long>(info.st_dev), static_cast<unsigned long long>(info.st_ino)};
+    if (here == chain->back()) break;  // the root is its own parent
+    chain->push_back(here);
+  }
+  close(current);
+  return ok;
+}
 
 ReadOutcome Folder::ReadEntry(const std::string& name, size_t max_bytes, std::string* out, int* error, unsigned long* hard_links, unsigned long long* size) const {
   *hard_links = 0;
@@ -830,6 +981,7 @@ PathKind Folder::StatOfEntry(const std::string& name, EntryStat* stat, int* erro
     const struct timespec modified = info.st_mtim;
     const struct timespec changed = info.st_ctim;
 #endif
+    stat->device = static_cast<unsigned long long>(info.st_dev);
     stat->size = static_cast<unsigned long long>(info.st_size);
     stat->inode = static_cast<unsigned long long>(info.st_ino);
     stat->modified_ns = static_cast<long long>(modified.tv_sec) * 1000000000ll + modified.tv_nsec;

@@ -998,4 +998,83 @@ int RunInstances(const Invocation& invocation, Context& context) {
   return kExitOk;
 }
 
+// ---- Theme templates ----
+
+namespace {
+
+// The words a template's or target's state is shown as: its state, and "error" for a template that did not render.
+std::string ThemeState(const Json& item) {
+  if (item.Get("ok") && !Set(item, "ok")) return "error";
+  return Member(item, "state");
+}
+
+// What a template or a target says after its state: where it went, or why it did not.
+std::string ThemeDetail(const Json& item, bool is_template) {
+  if (is_template && !Set(item, "ok")) {
+    std::string where;
+    if (!Member(item, "line").empty()) where = "line " + Member(item, "line") + ", column " + Member(item, "column") + ": ";
+    return where + Member(item, "error");
+  }
+  if (is_template) return Member(item, "path");
+  const std::string message = Member(item, "message");
+  if (!message.empty()) return message;
+  return Member(item, "resolved");
+}
+
+}  // namespace
+
+int RunThemeRender(const Invocation& invocation, Context& context) {
+  const std::string route = "theme render";
+  const bool check = invocation.Flag("check");
+  control::Request request;
+  request.verb = check ? "theme.check" : "theme.render";
+  request.args = Json::MakeObject();
+  if (!invocation.positionals.empty()) request.args.Set("template", invocation.positionals.front());
+  Browser browser;
+  CallResult call;
+  if (const std::optional<int> failed = Ask(route, request, invocation, context, browser, call)) return *failed;
+  const bool fine = call.data.is_object() && call.data.Get("ok") && Set(call.data, "ok");
+  if (invocation.Flag("json")) {
+    Succeed(std::move(call.data), context);
+    return fine ? kExitOk : kExitProblem;
+  }
+  const Json* templates = call.data.is_object() ? call.data.Get("templates") : nullptr;
+  const Json* targets = call.data.is_object() ? call.data.Get("targets") : nullptr;
+  if (!templates || !templates->is_array() || !targets || !targets->is_array()) {
+    return Fail(route, control::MakeError(ErrorCode::kInternal, "The browser's reply does not say what the templates did."), nullptr, invocation, context);
+  }
+  if (templates->items().empty()) {
+    context.out << "There are no templates: put one in the themed folder of your config folder, as <name>.<ending>.tpl.\n";
+  } else {
+    std::vector<std::vector<std::string>> rows = {{"TEMPLATE", "STATE", "FILE OR PROBLEM"}};
+    for (const Json& item : templates->items()) rows.push_back({Cell(Member(item, "output").empty() ? Member(item, "name") : Member(item, "output")), Cell(ThemeState(item)), Cell(ThemeDetail(item, true), 120)});
+    PrintTable(rows, context);
+  }
+  if (!targets->items().empty()) {
+    std::vector<std::vector<std::string>> rows = {{"TARGET", "TEMPLATE", "STATE", "FILE OR PROBLEM"}};
+    for (const Json& item : targets->items()) rows.push_back({Cell(Member(item, "name")), Cell(Member(item, "template")), Cell(ThemeState(item)), Cell(ThemeDetail(item, false), 120)});
+    context.out << "\n";
+    PrintTable(rows, context);
+  }
+  if (const Json* warnings = call.data.Get("warnings"); warnings && warnings->is_array()) {
+    for (const Json& warning : warnings->items()) {
+      if (warning.is_string()) context.err << "warning: " << fs::ShownName(warning.as_string()) << "\n";
+    }
+  }
+  // What makes the answer not ok although every file above is fine.
+  if (const std::string broken = Member(call.data, "targetsError"); !broken.empty()) {
+    context.err << "error: local/themed.toml: " << fs::ShownName(broken) << "\n";
+  }
+  if (Set(call.data, "recordFailed")) context.err << "error: what was written could not be recorded, so a target may be reported as changed by something else.\n";
+  if (Set(call.data, "hookPaused")) context.err << "error: the themed-written hook is paused: files it changed started pass after pass. It runs again at the next change that did not follow it.\n";
+  const std::string follow = Member(call.data, "follow");
+  const std::string written = Member(call.data, "filesWritten");
+  if (check) {
+    context.out << "Checked: nothing was written.\n";
+  } else {
+    context.out << written << (written == "1" ? " file written" : " files written") << (follow.empty() ? "" : " (following the " + fs::ShownName(follow) + "'s theme)") << ".\n";
+  }
+  return fine ? kExitOk : kExitProblem;
+}
+
 }  // namespace crescent::cli

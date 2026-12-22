@@ -245,6 +245,7 @@ std::string BuildStatusJson(const StatusDocument& document) {
   if (!document.themes.empty()) out += ",\n  \"themes\": " + BuildThemesJson(document.themes);
   if (document.theme_sync.has_value()) out += ",\n  \"themeSync\": " + BuildThemeSyncJson(*document.theme_sync);
   if (document.config_sync.has_value()) out += ",\n  \"configSync\": " + BuildConfigSyncJson(*document.config_sync);
+  if (document.themed.has_value()) out += ",\n  \"themed\": " + BuildThemedJson(*document.themed, 2);
   if (document.safe_mode.has_value() && document.safe_mode->on) out += ",\n  \"safeMode\": " + BuildSafeModeJson(*document.safe_mode);
   out += "\n}\n";
   return out;

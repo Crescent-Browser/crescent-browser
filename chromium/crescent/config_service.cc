@@ -46,6 +46,8 @@
 #include "crescent/live_folder_file_entries.h"
 #include "crescent/menu_file_entries.h"
 #include "crescent/mods_folder_stamp.h"
+#include "crescent/themed_service.h"
+#include "crescent/themed_stamp.h"
 #include "crescent/file_settings.h"
 #include "crescent/hook_events.h"
 #include "crescent/hook_files.h"
@@ -943,6 +945,7 @@ struct ConfigService::UpdateBatch {
   std::optional<LoadedThemes> themes;        // likewise
   bool mods_changed = false;                 // the mods/ folder is not what it was when it was last looked at (never set by the first look: the mods service reads it itself)
   bool superboosts_changed = false;          // likewise for superboosts/ (the SuperBoost engine reads it itself the first time)
+  bool themed_changed = false;               // themed/ or local/themed.toml is not what it was (themed_stamp.h; never set by the first look: the themed service reads them itself)
 };
 
 // What the file sequence hands back after SaveTheme: the answer, and on success the person's themes as they now read.
@@ -985,6 +988,7 @@ class ConfigService::Worker {
     if (LookAtThemes(/*wait_for_swap=*/true)) batch.themes = themes_;
     LookAtMods();  // the first look only takes the stamp
     LookAtSuperBoosts();  // likewise
+    LookAtThemed();
     Publish(std::move(batch), /*status_changed=*/true);
     EnsureWatchers();
     recheck_timer_.Start(FROM_HERE, kStartupRecheck, base::BindOnce(&Worker::RetryWatching, base::Unretained(this)));
@@ -1072,6 +1076,13 @@ class ConfigService::Worker {
     if (names == profile_names_) return;
     profile_names_ = std::move(names);
     if (status_written_) WriteStatusFile();  // before the first load there is no document yet; the first one carries them
+  }
+
+  void SetThemedStatus(config::ThemedStatus status) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (themed_ == status) return;
+    themed_ = std::move(status);
+    if (status_written_) WriteStatusFile();
   }
 
   void SetThemeSyncReport(std::optional<config::ThemeSyncReport> report) {
@@ -2147,7 +2158,8 @@ class ConfigService::Worker {
     }
     batch.mods_changed = LookAtMods();
     batch.superboosts_changed = LookAtSuperBoosts();
-    if (!batch.files.empty() || status_changed || batch.mods_changed || batch.superboosts_changed) Publish(std::move(batch), status_changed);
+    batch.themed_changed = LookAtThemed();
+    if (!batch.files.empty() || status_changed || batch.mods_changed || batch.superboosts_changed || batch.themed_changed) Publish(std::move(batch), status_changed);
     EnsureWatchers();
   }
 
@@ -2282,6 +2294,16 @@ class ConfigService::Worker {
     return differs;
   }
 
+  // The templates of themed/ and local/themed.toml as they are now, by their stamp. True when that differs from the last look (the first look is not a difference: the
+  // themed service reads them itself at startup). themed/out/ is not in it: Crescent writes there.
+  bool LookAtThemed() {
+    if (options_.config_folder.empty() || startup_read_only_) return false;
+    std::string stamp = ThemedStamp(options_.config_folder);
+    const bool differs = themed_stamp_.has_value() && *themed_stamp_ != stamp;
+    themed_stamp_ = std::move(stamp);
+    return differs;
+  }
+
   // The hooks folder as it is now, with what is known of each hook's last run. True when that differs from before.
   bool LookAtHooks() {
     config::HooksStatus hooks = ScanHooks(options_.config_folder);
@@ -2394,6 +2416,7 @@ class ConfigService::Worker {
     document.live_folders = live_folder_statuses_;
     document.migrations = options_.migrations;
     document.theme_sync = theme_sync_;
+    document.themed = themed_;
     document.config_sync = config_sync_;
     document.safe_mode = options_.safe_mode;
     document.themes = shipped_statuses_;
@@ -2500,7 +2523,9 @@ class ConfigService::Worker {
         partial_superboosts_recheck_ = base::TimeTicks::Now() + kPartialModsRecheck;
       }
     }
-    const bool differs = mods_differ || superboosts_differ || std::ranges::any_of(FilesRead(), [this](const std::string& name) { return MakeFingerprint(UserPath(name)) != entries_[name].fingerprint; });
+    const bool themed_differs = themed_stamp_.has_value() && !options_.config_folder.empty() && ThemedStamp(options_.config_folder) != *themed_stamp_;
+    const bool differs = mods_differ || superboosts_differ || themed_differs ||
+                         std::ranges::any_of(FilesRead(), [this](const std::string& name) { return MakeFingerprint(UserPath(name)) != entries_[name].fingerprint; });
     // As for OnUnheard: no watcher's debounce waits for an editor that is saving a file in place, so the look does.
     if (differs && look_put_offs_ < kUnheardPutOffs && JustWritten()) {
       ++look_put_offs_;
@@ -2803,10 +2828,12 @@ class ConfigService::Worker {
   std::vector<std::string> keys_notes_;
   std::vector<std::string> profile_names_;
   std::optional<config::ThemeSyncReport> theme_sync_;
+  std::optional<config::ThemedStatus> themed_;  // what the last pass of the theme templates did (SetThemedStatus)
   std::optional<config::ConfigSyncReport> config_sync_;
   config::HooksStatus hooks_;
   std::optional<std::string> mods_stamp_;  // ModsFolderStamp at the last look; none before the first
   std::optional<std::string> superboosts_stamp_;  // the same stamp of superboosts/
+  std::optional<std::string> themed_stamp_;  // ThemedStamp at the last look; none before the first
 #if BUILDFLAG(IS_MAC)
   base::TimeTicks partial_mods_recheck_;   // not before this time is a partial stamp a difference again (Worker::OnLook)
   base::TimeTicks partial_superboosts_recheck_;
@@ -2951,6 +2978,19 @@ base::CallbackListSubscription ConfigService::SubscribeToMods(base::RepeatingClo
 base::CallbackListSubscription ConfigService::SubscribeToSuperBoosts(base::RepeatingClosure callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return superboost_subscribers_.Add(std::move(callback));
+}
+
+base::CallbackListSubscription ConfigService::SubscribeToThemed(base::RepeatingClosure callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return themed_subscribers_.Add(std::move(callback));
+}
+
+void ConfigService::SetThemedStatus(config::ThemedStatus status) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (themed_ == status) return;
+  themed_ = status;
+  worker_.AsyncCall(&Worker::SetThemedStatus).WithArgs(std::move(status));
+  subscribers_.Notify();
 }
 
 const config::FileStatus* ConfigService::status(const std::string& file) const {
@@ -3155,6 +3195,7 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
   subscribers_.Notify();
   if (mods_changed) mods_subscribers_.Notify();
   if (superboosts_changed) superboost_subscribers_.Notify();
+  if (batch.themed_changed) themed_subscribers_.Notify();
 }
 
 // ---- The browser's one service ----
@@ -3302,6 +3343,7 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
 // static
 void ConfigService::StopBrowserService() {
   EndSafeModeRun();  // a clean quit sets the early-exit count back to 0
+  ThemedService::StopBrowserService();  // it holds this service, and no pass is begun from here on
   FileSettings::Get().Detach(BrowserService().get());
   LinkFileRoutes::Get().Detach(BrowserService().get());
   CommandFileEntries::Get().Detach(BrowserService().get());

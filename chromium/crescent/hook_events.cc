@@ -67,6 +67,42 @@ void HookEvents::BrowserStarted(const std::string& version, const base::FilePath
   runner_.AsyncCall(&HookRunner::BrowserStarted).WithArgs(version, user_data_dir.AppendASCII(kHookVersionFileName));
 }
 
+HookEvents::ThemedPending::ThemedPending() = default;
+HookEvents::ThemedPending::ThemedPending(ThemedPending&&) = default;
+HookEvents::ThemedPending& HookEvents::ThemedPending::operator=(ThemedPending&&) = default;
+HookEvents::ThemedPending::~ThemedPending() = default;
+
+void HookEvents::ThemedWritten(const std::vector<std::string>& paths, base::OnceClosure done) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // How many hooks this starts: the ones the folder lists now and does not skip. A hook the runner drops, or one that never reports, leaves this wait open; the guard
+  // (config::ThemedHookGuard) takes a hook as ended after kThemedHookRunMaxMs whatever is said here.
+  int starts = 0;
+  if (runner_ && service_ && !paths.empty() && config::HookMayFire(config::HookProfile::kBrowser)) {
+    for (const config::HookEventStatus& event : service_->hooks_status().events) {
+      if (event.event != config::HookEvent::kThemedWritten) continue;
+      for (const config::HookEntry& hook : event.hooks) {
+        if (hook.skipped.empty()) ++starts;
+      }
+    }
+  }
+  if (starts == 0) {
+    if (done) std::move(done).Run();
+    return;
+  }
+  constexpr size_t kMaxWaiting = 8;
+  if (themed_pending_.size() >= kMaxWaiting) {
+    // The oldest wait is given up: its hooks are long gone or never reported.
+    base::OnceClosure oldest = std::move(themed_pending_.front().done);
+    themed_pending_.erase(themed_pending_.begin());
+    if (oldest) std::move(oldest).Run();
+  }
+  ThemedPending pending;
+  pending.remaining = starts;
+  pending.done = std::move(done);
+  themed_pending_.push_back(std::move(pending));
+  Fire(config::HookProfile::kBrowser, config::ThemedWrittenHook(paths));
+}
+
 void HookEvents::Fire(config::HookProfile profile, config::HookInvocation invocation) {
   if (!runner_ || !config::HookMayFire(profile)) return;
   runner_.AsyncCall(&HookRunner::Fire).WithArgs(std::move(invocation));
@@ -75,6 +111,14 @@ void HookEvents::Fire(config::HookProfile profile, config::HookInvocation invoca
 void HookEvents::OnReport(HookReport report) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   if (service_) service_->ReportHookRun(report.path, report.run);
+  // A report of a themed-written hook ends one of the oldest wait's hooks.
+  if (report.path.starts_with(config::HookEventName(config::HookEvent::kThemedWritten)) && !themed_pending_.empty()) {
+    if (--themed_pending_.front().remaining <= 0) {
+      base::OnceClosure done = std::move(themed_pending_.front().done);
+      themed_pending_.erase(themed_pending_.begin());
+      if (done) std::move(done).Run();
+    }
+  }
   if (report_for_testing_) report_for_testing_.Run(report);
 }
 

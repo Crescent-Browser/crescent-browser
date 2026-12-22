@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "native/core/config/loader.h"  // FileStatus and StatusLine, for `config reload`
+#include "native/core/config/themed_status.h"  // for `theme render`
 #include "native/core/control/protocol.h"
 #include "native/core/control/verbs.h"
 
@@ -203,6 +204,9 @@ Json CommandsListData();
 // What `config reload` answers: {"folder","ok","summary","files":[{"name","state","symlink","problem"?,"warnings":[…]}]}. `folder_error` is why there is no
 // folder, when there is none. `ok` is false when a file did not load or has a warning.
 Json ReloadData(const std::string& folder, const std::string& folder_error, std::span<const config::FileStatus> files, const config::StatusLine& summary);
+// What `theme check` and `theme render` answer: {"ok","checked","follow","filesWritten","templates":[{"name","output","source","ok","state","reason"?,"error"?,"line"?,"column"?,"path"?}],
+// "targets":[{"name","template","path","resolved"?,"state","reason"?,"message"?}],"warnings":[…],"moreWarnings"?}. `ok` is false when any template or target is in error.
+Json ThemedData(const config::ThemedStatus& status);
 // What `status` answers: {"browser","protocol":{"min","max"},"profiles":[{"dir","name","active","loaded"}]}.
 Json StatusData(const std::string& browser, std::span<const ProfileFacts> profiles);
 

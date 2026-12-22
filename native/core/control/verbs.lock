@@ -65,3 +65,5 @@ tab.select tab
 tab.close tab close
 tab.adopt tab adopt
 eval eval
+theme.check theme check
+theme.render theme render

@@ -38,6 +38,7 @@ const char* HookEventName(HookEvent event) {
     case HookEvent::kDownloadFinished: return "download-finished";
     case HookEvent::kProfileSwitched: return "profile-switched";
     case HookEvent::kPostUpdate: return "post-update";
+    case HookEvent::kThemedWritten: return "themed-written";
   }
   return "";
 }
@@ -54,6 +55,16 @@ HookInvocation DownloadFinishedHook(std::string_view file_path) { return {HookEv
 HookInvocation ProfileSwitchedHook(std::string_view profile_name) { return {HookEvent::kProfileSwitched, {Argument(profile_name)}}; }
 HookInvocation PostUpdateHook(std::string_view previous_version, std::string_view new_version) {
   return {HookEvent::kPostUpdate, {Argument(previous_version), Argument(new_version)}};
+}
+
+HookInvocation ThemedWrittenHook(const std::vector<std::string>& file_paths) {
+  HookInvocation invocation;
+  invocation.event = HookEvent::kThemedWritten;
+  for (const std::string& path : file_paths) {
+    if (invocation.arguments.size() >= 128) break;
+    invocation.arguments.push_back(Argument(path));
+  }
+  return invocation;
 }
 
 std::optional<HookInvocation> PostUpdateAtStart(const std::optional<std::string>& recorded, std::string_view current, bool current_is_newer) {

@@ -17,6 +17,7 @@
 #   download-finished   <full path of the finished file>
 #   profile-switched    <profile name>
 #   post-update         <previous version> <new version>
+#   themed-written      <the full path of each file the theme templates wrote>
 #
 # space-switched, theme-changed and profile-switched describe the window in front: the normal window you used last, never a private or guest one. They run when
 # what it shows changes, whether you switch inside it or bring another window to the front. Private and guest windows never run a hook.
@@ -24,6 +25,11 @@
 # If one of those three happens again within half a second, only the last one runs (a steady stream still runs every two seconds). One run of each is under way
 # at a time, and only the latest waits. Every finished download runs its hooks. Nothing runs for what a start does by itself: the first event after a start is
 # the first change. A hook that mirrors state (a status bar, say) can read the current state when it first runs.
+#
+# themed-written runs after the theme templates wrote at least one file (themed/out/ first, then the targets of local/themed.toml), once every file is in place.
+# It gets the path of each file, at most 128, and does not run when nothing changed.
+# A hook that edits a template or local/themed.toml starts another run (one seen while the hook runs, or within ten seconds after it ended); after three such runs in
+# a row the hook is paused until a change that did not come from it.
 #
 # post-update runs at the first start of a newer version. The last version seen is kept in each browser data folder, so a second data folder that uses the same
 # config folder runs the hook once too.

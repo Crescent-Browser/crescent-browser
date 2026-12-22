@@ -37,13 +37,17 @@ void Events() {
   g_section = "events";
   std::string names;
   for (HookEvent event : kHookEvents) names += std::string(HookEventName(event)) + " ";
-  CheckEq(names, "space-switched theme-changed download-finished profile-switched post-update ", "the five events");
+  CheckEq(names, "space-switched theme-changed download-finished profile-switched post-update themed-written ", "the six events");
   CheckEq(HookEventFolderName(HookEvent::kDownloadFinished), "download-finished.d", "the folder of an event");
   CheckEq(Joined(SpaceSwitchedHook("Work", "s1").arguments), "[Work][s1]", "space-switched");
   CheckEq(Joined(ThemeChangedHook("lumen", "mono").arguments), "[lumen][mono]", "theme-changed");
   CheckEq(Joined(DownloadFinishedHook("/d/a b.zip").arguments), "[/d/a b.zip]", "download-finished");
   CheckEq(Joined(ProfileSwitchedHook("Home; rm -rf /").arguments), "[Home; rm -rf /]", "an argument is one argument, whatever it holds");
   CheckEq(Joined(PostUpdateHook("0.1.0", "0.2.0").arguments), "[0.1.0][0.2.0]", "post-update");
+  CheckEq(Joined(ThemedWrittenHook({"/c/themed/out/a.css", "/h/b.css"}).arguments), "[/c/themed/out/a.css][/h/b.css]", "themed-written: each file is one argument");
+  CheckEq(HookEventFolderName(HookEvent::kThemedWritten), "themed-written.d", "the folder of themed-written");
+  Check(ThemedWrittenHook(std::vector<std::string>(200, "/f")).arguments.size() == 128, "themed-written: at most 128 files are named");
+  Check(ThemedWrittenHook(std::vector<std::string>(128, "/f")).arguments.size() == 128, "(and 128 are all named)");
   CheckEq(Joined(ProfileSwitchedHook(std::string_view("a\0b", 3)).arguments), "[a]", "an argument ends at a NUL");
 
   Check(!PostUpdateAtStart(std::nullopt, "2", true).has_value(), "a first install fires nothing");

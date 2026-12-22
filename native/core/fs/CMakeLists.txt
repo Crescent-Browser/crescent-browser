@@ -14,3 +14,9 @@ add_executable(crescent_fs_no_faults_test ${CMAKE_CURRENT_SOURCE_DIR}/test/fs_no
 target_link_libraries(crescent_fs_no_faults_test PRIVATE crescent_fs_core)
 target_compile_options(crescent_fs_no_faults_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_fs_no_faults COMMAND crescent_fs_no_faults_test)
+# Writing a file another program may touch at the same moment (publish.h): ctest crescent_fs_publish, with the fault hook to make calls fail on purpose.
+add_executable(crescent_fs_publish_test ${CMAKE_CURRENT_SOURCE_DIR}/test/publish_test.cc)
+target_link_libraries(crescent_fs_publish_test PRIVATE crescent_fs_core)
+target_sources(crescent_fs_publish_test PRIVATE $<TARGET_OBJECTS:crescent_fs_faults>)
+target_compile_options(crescent_fs_publish_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_fs_publish COMMAND crescent_fs_publish_test)

@@ -633,6 +633,14 @@
     "defaults/superboosts/mail.google.com/boost.toml": {
       "provenance": "crescent"
     },
+    "defaults/themed/colors.css.tpl": {
+      "provenance": "crescent",
+      "headerless": "a template is written out as it is; a header would be in every output"
+    },
+    "defaults/themed/colors.json.tpl": {
+      "provenance": "crescent",
+      "headerless": "a template is written out as it is; a header would be in every output"
+    },
     "defaults/themes/afterglow/crescent.toml": {
       "provenance": "crescent"
     },
@@ -2498,6 +2506,33 @@
       "provenance": "crescent"
     },
     "theme_vars_policy.h": {
+      "provenance": "crescent"
+    },
+    "themed_engine.cc": {
+      "provenance": "crescent"
+    },
+    "themed_engine.h": {
+      "provenance": "crescent"
+    },
+    "themed_files.cc": {
+      "provenance": "crescent"
+    },
+    "themed_files.h": {
+      "provenance": "crescent"
+    },
+    "themed_service.cc": {
+      "provenance": "crescent"
+    },
+    "themed_service.h": {
+      "provenance": "crescent"
+    },
+    "themed_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "themed_stamp.cc": {
+      "provenance": "crescent"
+    },
+    "themed_stamp.h": {
       "provenance": "crescent"
     },
     "themes.cc": {

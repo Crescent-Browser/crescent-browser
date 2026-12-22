@@ -6,6 +6,7 @@
 #define CRESCENT_HOOK_EVENTS_H_
 
 #include <string>
+#include <vector>
 
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
@@ -46,12 +47,26 @@ class HookEvents {
   void Front(config::HookProfile profile, const config::HookFrontState& state, bool quiet);
   void DownloadFinished(config::HookProfile profile, const base::FilePath& file);
   void BrowserStarted(const std::string& version, const base::FilePath& user_data_dir);
+  // A pass of the theme templates wrote at least one file, and every file is in place: the full path of each (crescent/themed_service.h).
+  // `done` runs, on this sequence, when every themed-written hook that was started for this has ended (a report of each came), at once when none runs (no hook, or the
+  // hooks are not run here). The reports of other events are not it.
+  void ThemedWritten(const std::vector<std::string>& paths, base::OnceClosure done = base::OnceClosure());
 
  private:
   void Fire(config::HookProfile profile, config::HookInvocation invocation);
   void StopRunner();
   void OnReport(HookReport report);
 
+  // The hooks of themed-written that were started and have not reported: how many, and what to run when the last has.
+  struct ThemedPending {
+    ThemedPending();
+    ThemedPending(ThemedPending&&);
+    ThemedPending& operator=(ThemedPending&&);
+    ~ThemedPending();
+    int remaining = 0;
+    base::OnceClosure done;
+  };
+  std::vector<ThemedPending> themed_pending_;
   raw_ptr<ConfigService> service_ = nullptr;
   scoped_refptr<HookProcessGroups> groups_;  // of the runner's processes
   base::SequenceBound<HookRunner> runner_;

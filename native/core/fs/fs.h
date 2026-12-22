@@ -126,8 +126,20 @@ FolderAccess ProbeFolder(const std::string& path, int* error = nullptr);
 // the call.
 enum class OpenResult { kOk, kMissing, kLink, kNotFolder, kDenied, kFailed };
 
+// Which file or folder it is, whatever it is called or reached by: the volume and the number on it. Two paths that come to the same Identity are one file, also when
+// they differ in case, in composed and decomposed letters (APFS), or by a link, a bind mount or a hard-linked name.
+struct Identity {
+  unsigned long long device = 0;
+  unsigned long long inode = 0;
+  bool operator==(const Identity&) const = default;
+  auto operator<=>(const Identity&) const = default;
+};
+// Of the file or folder at `path`, a link at the end followed (stat). False, with the errno in *error, when there is none.
+bool IdentityOf(const std::string& path, Identity* identity, int* error = nullptr);
+
 // What a stat says of an entry that a fingerprint of a folder is made of.
 struct EntryStat {
+  unsigned long long device = 0;
   unsigned long long size = 0;
   unsigned long long inode = 0;
   long long modified_ns = 0;  // nanoseconds since the epoch
@@ -187,6 +199,29 @@ class Folder {
   // the same descriptor must say the same size, modification time and identity, else the file changed while it was read: kFailed with *error kChangedWhileRead, no bytes. kTooLarge is a file that is over the limit by its size, or that grew over it
   // while it was read (then *size is what it was before, and the bytes are not given): either way the file is not read whole.
   ReadOutcome ReadEntry(const std::string& name, size_t max_bytes, std::string* out, int* error, unsigned long* hard_links, unsigned long long* size) const;
+  // ReadEntry, and who owns the file and what its permission bits (with setuid, setgid and sticky) are, taken with fstat from the descriptor that was read, so they are of
+  // those very bytes. `ownership` is set whenever the file could be opened, also for kNotRegular and kTooLarge.
+  ReadOutcome ReadEntryOwned(const std::string& name, size_t max_bytes, std::string* out, int* error, unsigned long* hard_links, unsigned long long* size,
+                             Ownership* ownership) const;
+  // Makes the new name `to` for the file `from` (linkat; a link at `from` is not followed). EEXIST when anything is at `to`: nothing is ever overwritten.
+  int LinkEntry(const std::string& from, const std::string& to) const;
+  // Renames `from` to `to` only when nothing is at `to` (renameatx_np with RENAME_EXCL on macOS, renameat2 with RENAME_NOREPLACE on Linux; where the system or the file
+  // system has neither, a link and then removing `from`). EEXIST, with `from` as it was, when something is at `to`. Returns 0 or the errno.
+  int RenameEntryNoReplace(const std::string& from, const std::string& to) const;
+  // Swaps the entries `a` and `b` of this folder in one step (renameatx_np with RENAME_SWAP on macOS, renameat2 with RENAME_EXCHANGE on Linux): afterwards `a` is what `b`
+  // was and `b` is what `a` was, and no moment has either name missing. Both must exist. Returns 0 or the errno; ENOTSUP when this system or file system cannot (no
+  // fallback is made: the only other way to do it is two renames, which can lose a file). The fault hook sees "exchange" with the path of `a`.
+  int ExchangeEntries(const std::string& a, const std::string& b) const;
+  // fs::WriteNewFile for an entry of this folder, with exactly `mode` (07777; the umask does not apply) set on the descriptor after the bytes are written and before the
+  // flush, so the file is flushed with the bits it will keep. The fault hook sees "open", "write", "chmod" and "fsync".
+  int WriteNewFileWithMode(const std::string& name, unsigned mode, const std::string& text, bool* made = nullptr) const;
+  // Copies the ACL and the extended attributes of the file `from` to the file `to`, both entries of this folder, where this system can in one call (macOS: fcopyfile
+  // with COPYFILE_ACL | COPYFILE_XATTR). *copied says whether it did; Linux copies nothing (no one call does both). Returns 0 or the errno of the copy; a failure leaves
+  // `to` as written, and the caller decides whether it matters.
+  int CopyAttributes(const std::string& from, const std::string& to, bool* copied) const;
+  // The identity of this very folder (fstat of the descriptor), then of its parent, and its parent's, to the root, each found by opening ".." from the one before: no
+  // name is looked up, so what a link or a case does to a path does not matter. At most 512. False, with the errno in *error, when a step failed.
+  bool Lineage(std::vector<Identity>* chain, int* error = nullptr) const;
   // Each returns 0 or the errno. Symlink refuses to replace anything: it fails with EEXIST.
   int Symlink(const std::string& target, const std::string& name) const;
   // Sets the permission bits of a link itself (not of what it points to). Where the system has no such thing (Linux), that is not an error: 0.
