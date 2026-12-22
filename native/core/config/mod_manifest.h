@@ -200,6 +200,12 @@ struct ModParse {
 // ReadModFolder) to check.
 ModParse ParseModManifest(std::string_view text, std::string_view folder_name);
 
+// Reads the manifest of a STAGED copy (StagedManifestText), which is what Chromium loads and what the browser's manifest handler sees: the same rules as
+// ParseModManifest, over the manifest without the two keys staging writes, which are held to exactly what staging writes (`key` is ModExtensionKey(folder_name),
+// `externally_connectable` is {"ids": [], "matches": []}); `incognito` is "not_allowed" as ever. A staged manifest that says anything else there is an error
+// (a copy someone changed), so a folder that is not a staged mod never reads as one. `folder_name` is the mod's id: the folder above the content hash.
+ModParse ParseStagedModManifest(std::string_view text, std::string_view folder_name);
+
 // ---- Building the code item ----
 
 // The permission set a person approves, from the manifest: manifest.json's permissions (with "crescent", as written), host_permissions, content_scripts (in the

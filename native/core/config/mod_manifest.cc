@@ -1170,13 +1170,21 @@ namespace {
 constexpr std::string_view kThemeScript = R"(// Gives this page Crescent's theme variables (--crescent-*) and keeps them current when the look changes.
 (function () {
   'use strict';
+  let latest = 0;
   function apply(theme) {
     const root = document.documentElement;
     root.style.colorScheme = theme.scheme;
     for (const [name, value] of Object.entries(theme.variables)) root.style.setProperty(name, value);
   }
-  chrome.crescent.theme.get().then(apply);
-  chrome.crescent.theme.onChanged.addListener(apply);
+  // onChanged says only that the look may have changed: ask for it. The answer of the last ask wins, so two quick changes cannot leave an older look on the page.
+  function refresh() {
+    const ask = ++latest;
+    chrome.crescent.theme.get().then((theme) => {
+      if (ask === latest) apply(theme);
+    });
+  }
+  refresh();
+  chrome.crescent.theme.onChanged.addListener(refresh);
 })();
 )";
 
@@ -1276,33 +1284,80 @@ std::vector<ModSkeletonFile> ModSkeleton(std::string_view id, ModKind kind) {
 
 // ---- Reading ----
 
-ModParse ParseModManifest(std::string_view text, std::string_view folder_name) {
-  ModParse result;
-  Problems problems(&result.problems, &result.more_problems, &result.error_count, &result.warning_count);
-  if (text.size() > kMaxModManifestBytes) {
-    problems.Add(ModProblemCode::kManifest, "manifest.json", "manifest.json is larger than " + std::to_string(kMaxModManifestBytes / 1024) + " KiB");
-    return result;
-  }
+namespace {
+
+ParseOptions ManifestOptions() {
   ParseOptions options;
   options.json_strict = true;
   options.max_bytes = kMaxModManifestBytes;
   options.max_depth = 32;
   options.max_values = 20000;
-  ParseResult parsed = ParseJsonc(text, options);
+  return options;
+}
+
+// The text as a value, or a problem in `problems` (and false).
+bool ParseManifestText(std::string_view text, Problems* problems, Value* root) {
+  if (text.size() > kMaxModManifestBytes) {
+    problems->Add(ModProblemCode::kManifest, "manifest.json", "manifest.json is larger than " + std::to_string(kMaxModManifestBytes / 1024) + " KiB");
+    return false;
+  }
+  ParseResult parsed = ParseJsonc(text, ManifestOptions());
   if (!parsed.ok) {
-    problems.Add(ModProblemCode::kManifest, "manifest.json",
-                 "manifest.json is not JSON this Crescent reads: " + PrintableCodeText(parsed.error.message) + " (line " + std::to_string(parsed.error.line) +
-                     ", column " + std::to_string(parsed.error.column) + ")");
-    return result;
+    problems->Add(ModProblemCode::kManifest, "manifest.json",
+                  "manifest.json is not JSON this Crescent reads: " + PrintableCodeText(parsed.error.message) + " (line " + std::to_string(parsed.error.line) +
+                      ", column " + std::to_string(parsed.error.column) + ")");
+    return false;
   }
+  *root = std::move(parsed.value);
+  return true;
+}
+
+// The keys of a mod's manifest, read from a value.
+void ReadRoot(const Value& root, std::string_view folder_name, Problems* problems, ModParse* result) {
   ModManifest manifest;
-  Reader reader(parsed.value, folder_name, &manifest, &problems);
+  Reader reader(root, folder_name, &manifest, problems);
   if (!reader.Read()) {
-    result.needs_newer = true;
+    result->needs_newer = true;
+    return;
+  }
+  result->ok = !problems->errors();
+  result->manifest = std::move(manifest);
+}
+
+}  // namespace
+
+ModParse ParseModManifest(std::string_view text, std::string_view folder_name) {
+  ModParse result;
+  Problems problems(&result.problems, &result.more_problems, &result.error_count, &result.warning_count);
+  Value root;
+  if (!ParseManifestText(text, &problems, &root)) return result;
+  ReadRoot(root, folder_name, &problems, &result);
+  return result;
+}
+
+ModParse ParseStagedModManifest(std::string_view text, std::string_view folder_name) {
+  ModParse result;
+  Problems problems(&result.problems, &result.more_problems, &result.error_count, &result.warning_count);
+  Value root;
+  if (!ParseManifestText(text, &problems, &root)) return result;
+  if (!root.IsTable()) {
+    problems.Add(ModProblemCode::kManifest, "manifest.json", "manifest.json must be an object");
     return result;
   }
-  result.ok = !problems.errors();
-  result.manifest = std::move(manifest);
+  // The two keys staging writes, exactly as staging writes them; then the manifest is read without them.
+  const Value* key = root.Find("key");
+  if (key == nullptr || !key->IsString() || key->string_value() != ModExtensionKey(folder_name)) {
+    problems.Add(ModProblemCode::kManifest, "key", "the copy's key is not the one Crescent gives this mod");
+  }
+  const Value* connectable = root.Find("externally_connectable");
+  const auto is_empty_list = [](const Value* list) { return list != nullptr && list->IsArray() && list->size() == 0; };
+  if (connectable == nullptr || !connectable->IsTable() || connectable->size() != 2 || !is_empty_list(connectable->Find("ids")) || !is_empty_list(connectable->Find("matches"))) {
+    problems.Add(ModProblemCode::kManifest, "externally_connectable", "the copy's externally_connectable is not the empty one Crescent writes");
+  }
+  Value rest = root;
+  rest.Erase("key");
+  rest.Erase("externally_connectable");
+  ReadRoot(rest, folder_name, &problems, &result);
   return result;
 }
 

@@ -583,10 +583,10 @@ Ids are strings. A Space id is the registry's own (**F** `SwitchSpace(browser, s
 | Method or event | Returns or does | Permission | Sentence in the prompt |
 | --- | --- | --- | --- |
 | `theme.get()` | `{version, scheme, variables}` (A1) | none beyond `crescent` | (none) |
-| `theme.onChanged` | the same object | none | |
+| `theme.onChanged` | nothing: no argument. It says that the look of at least one of the extension's pages (or of its service worker) may have changed; each listener calls `theme.get()` and gets the look of its own page. One event reaches every page of an extension, and its pages can be in differently themed Spaces, also within one window, so no single object would be right for all of them. At most one event for one change | none | |
 | `spaces.list()` | `[{id, name, icon, profile}]` | `spaces.read` | See the names of your Spaces |
-| `spaces.getActive(windowId?)` | the active Space's id | `spaces.read` | |
-| `spaces.onChanged`, `spaces.onActiveChanged` | | `spaces.read` | |
+| `spaces.getActive(windowId?)` | the active Space's id, or no value. Only for a regular window of the Profile: a Private or Guest window is never named, and never changes the answer or an event. With no id, the regular window used last. A draft Space (the panel that makes one) is the Space the window showed before; when that Space was deleted meanwhile, there is no value | `spaces.read` | |
+| `spaces.onChanged`, `spaces.onActiveChanged` | the list; `{windowId, spaceId}`, `spaceId` empty for a window that is in none now | `spaces.read` | |
 | `tabs.list({space?, windowId?})` | `[{tabId, windowId, spaceId, pinned, folderId, split}]`. No address or title: those come from `chrome.tabs` under Chromium's own `tabs` permission and its own warning | `tabs.read` | See which tabs are in which Space |
 | `tabs.getSpace(tabId)` | the Space's id | `tabs.read` | |
 | `pins.list({space?})` | `[{id, title, url, spaceId, folderId, favorite}]` | `pins.read` | See your pins and Favorites, with their addresses |
@@ -604,7 +604,7 @@ Ids are strings. A Space id is the registry's own (**F** `SwitchSpace(browser, s
 
 Not in version 1, on purpose: closing or deleting anything, moving or renaming pins and folders, hiding a Space (use case 2's example asks for `spaces.hide`; it comes when Modes do), page content, downloads, anything about Profiles, sync or the account, and command-bar entries (step 3's providers cover those). Issue #280 lists closing, deleting and Profile verbs as "off until the user grants them"; here they do not exist yet.
 
-**Refusals.** A call without its permission rejects with `{code: "PERMISSION", permission: "spaces.read"}`. A call from a mod that is not switched on, or in a private window, rejects with `NOT_AVAILABLE`. Every refusal is one line in `config-status.json` under `mods[].refused`, so an agent can read why.
+**Refusals.** A refused call fails with an error whose text is the contract: `CODE: sentence`, and for a missing permission `PERMISSION(spaces.read): sentence`, read by `^([A-Z_]+)(?:\(([a-z.]+)\))?: ` (`kModApiRefusalPattern`, `native/core/config/mod_api_gate.h`). The sentence is for a person and may change; the code and the permission do not. A call from a mod that is not switched on, or in a private window, fails with `NOT_AVAILABLE`. An extension that is not a mod gets `NOT_AVAILABLE: Add this extension as a mod: put it in mods/`. The browser keeps the last 10 refusals of each mod (method, code, permission, time) in memory (`ModApiGate::RecentRefusals`, `native/core/config/mod_api_refusals.h`). **They are not in `config-status.json` yet:** the status document has no `mods` section today (row 14 writes the list of mods, with their state, and adds `mods[].refused` from these records, so an agent can read why). Until then a refusal is only told to its caller.
 
 ### History
 

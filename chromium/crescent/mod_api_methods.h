@@ -1,0 +1,139 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// What each method of chrome.crescent, version 1, answers, and who gets each event (v0.2 step 7, PR 15; docs/plans/v0.2/themes-boosts-mods.md, B2). Pure: it works on values
+// (base::Value) and an interface to what the browser knows (ModApiBackend), so the smoke can run every method, as every kind of caller, against a stand-in; the real backend is
+// in mod_api_backend.cc and the extension functions that call this are mod_api_theme.h and mod_api_spaces.h.
+//
+// Every method asks the gate first (native/core/config/mod_api_gate.h) and does nothing else when it says no, so a caller that may not use the API never reaches the backend.
+#ifndef CRESCENT_MOD_API_METHODS_H_
+#define CRESCENT_MOD_API_METHODS_H_
+
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "base/values.h"
+#include <native/core/config/mod_api_gate.h>
+
+namespace crescent {
+
+// What the browser knows. The real one reads the Profile (mod_api_backend.cc), and the smoke's is a stand-in.
+class ModApiBackend {
+ public:
+  // The answer of spaces.getActive.
+  struct ActiveSpaceAnswer {
+    enum class Kind {
+      kSpace,     // `space` is the window's active Space
+      kNoSpaces,  // the window has no Spaces (Private, Guest, or no registry): no value
+      kNoWindow,  // there is no such window, or it is not a normal one of this Profile
+    };
+    Kind kind = Kind::kNoWindow;
+    std::string space;
+  };
+
+  virtual ~ModApiBackend() = default;
+  // The look of the Profile's shown Space: {version, scheme, variables}.
+  virtual base::DictValue ThemeGet() = 0;
+  // The Profile's Spaces, as spaces.list says them.
+  virtual base::ListValue SpacesList() = 0;
+  // `window_id`: a window's number (kWindowIdCurrent: the most recently used normal window of the Profile).
+  virtual ActiveSpaceAnswer SpacesGetActive(int window_id) = 0;
+};
+
+// chrome.windows.WINDOW_ID_CURRENT, the value a missing windowId means.
+inline constexpr int kModApiWindowIdCurrent = -2;
+
+// What a method gave: `ok` with `values` (the arguments of the callback; empty for "no value"), or an error text (the refusal's own, "<CODE>: <sentence>").
+struct ModApiResult {
+  ModApiResult();
+  ModApiResult(ModApiResult&&);
+  ModApiResult& operator=(ModApiResult&&);
+  ~ModApiResult();
+  bool ok = false;
+  base::ListValue values;
+  std::string error;
+};
+
+// Runs `method` ("spaces.list": no "crescent.") with `args`, for `caller`. The gate answers first. A name that is not a method (an event, one of a later version) is
+// "NOT_AVAILABLE: ..." even for a caller the gate allows. Wrong arguments are "BAD_ARGUMENTS: ...".
+ModApiResult RunModApi(std::string_view method, const base::ListValue& args, const config::ModApiCaller& caller, ModApiBackend* backend);
+
+// The Spaces of a registry (the Profile's `crescent.workspace_registry`) as spaces.list says them: [{id, name, icon, profile}], in the registry's order, leaving out a draft
+// Space (the one being made, which the person has not saved) and giving nothing for a registry that is not valid. `profile_dir` is the Profile's folder name.
+base::ListValue SpacesListValue(const base::DictValue& registry, std::string_view profile_dir);
+
+// {windowId, spaceId}: what spaces.onActiveChanged carries.
+base::DictValue SpacesActiveChangedValue(int window_id, std::string_view space_id);
+
+// The Space a window is reported in, one rule for spaces.getActive and for spaces.onActiveChanged. A window's active Space is a draft while its Create a Space panel is
+// open (the panel switches the window to the Space it is making, which spaces.list does not have). A draft is reported as the Space the window showed before (the last one
+// this was told for that window), so neither answer ever names an id that spaces.list lacks and opening or cancelling the panel changes nothing a mod sees. When the Space
+// before is not known, or is gone from the registry (it was deleted in another window while the panel was open), there is none to report. Creating the Space ends the draft: the window is then reported in the new Space, which is a change.
+class ActiveSpaceMemory {
+ public:
+  ActiveSpaceMemory();
+  ~ActiveSpaceMemory();
+  ActiveSpaceMemory(const ActiveSpaceMemory&) = delete;
+  ActiveSpaceMemory& operator=(const ActiveSpaceMemory&) = delete;
+
+  // `active` is the window's active Space ("" when it has none), `registry` the Profile's. Returns the Space to report ("" for none) and remembers it.
+  std::string Resolve(const base::DictValue& registry, int window_id, std::string_view active);
+  // A window that is gone.
+  void Forget(int window_id);
+  size_t size() const { return by_window_.size(); }
+
+ private:
+  std::map<int, std::string> by_window_;
+};
+
+// One context of an extension that hears theme.onChanged, and the look it has now: a page (the look of its tab's Space, or of its window's active Space for a side panel) or the
+// extension's service worker (the look of the Profile, taken from its regular windows). `key` names the context for as long as it lives.
+struct ThemeContext {
+  ThemeContext();
+  // base::DictValue is not copyable: a copy of a context clones its look.
+  ThemeContext(const ThemeContext& other);
+  ThemeContext& operator=(const ThemeContext& other);
+  ThemeContext(ThemeContext&&);
+  ThemeContext& operator=(ThemeContext&&);
+  ~ThemeContext();
+  std::string key;
+  base::DictValue look;
+};
+
+// Whether theme.onChanged is to be sent to an extension: true when the look of any of its contexts (`now`) is not the one that context was last given (`last`, updated to `now`; a
+// context that is gone is forgotten). A context seen for the first time is only taken: it has asked for no look yet, and what `theme.get()` gives it is noted when it asks
+// (ModApiEvents::NoteTheme), so a change after that is told and a page that opens is not. The event has no argument. It says only that
+// the look of at least one context may have changed: one event reaches every page of an extension, and the pages may be in differently themed Spaces, so each page asks
+// theme.get() and gets the look of its own. `baseline` only takes `now` as what was last given and says false.
+bool ThemeChangedFor(std::map<std::string, base::DictValue>& last, const std::vector<ThemeContext>& now, bool baseline);
+
+// Whether spaces.onActiveChanged is told of a window: `before` is the Space last seen for it ("" for none; null when the window was not seen), `now` the Space it is reported in
+// now. A window that has gone from a Space to none (the Space it was in, and was reported in while a draft was open, was deleted) is told, with an empty spaceId; a window that is
+// new and has no Space is not.
+bool ActiveSpaceTold(const std::string* before, const std::string& now);
+
+// What the browser tells of one window, for the rule of which windows a script may see (ModApiWindowListed).
+struct ModApiWindowFacts {
+  // The window is of this Profile itself: a Private or Guest window is of another one.
+  bool in_this_profile = false;
+  bool off_the_record = false;
+  bool normal_type = false;
+  bool delete_scheduled = false;
+  bool closing_all = false;
+};
+
+// The windows a script may be told of, and that give the Profile its look: open normal windows of the regular Profile. Never a Private or Guest window, so that focusing one
+// changes no answer and no event.
+bool ModApiWindowListed(const ModApiWindowFacts& facts);
+
+// The first listed window of `windows`, which are in the order most recently used first: its index, or -1.
+int FirstListedWindow(const std::vector<ModApiWindowFacts>& windows);
+
+// Which of `callers` (an extension id and what the gate sees of it) get `event` ("crescent.spaces.onChanged"): those the gate allows the event's method, in the order given.
+std::vector<std::string> EventRecipients(std::string_view event, const std::vector<std::pair<std::string, config::ModApiCaller>>& callers);
+
+}  // namespace crescent
+
+#endif  // CRESCENT_MOD_API_METHODS_H_

@@ -6,9 +6,11 @@
 #include <cstdio>
 #include <functional>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
+#include <utility>
 #include <vector>
 
 #include "native/core/config/boost_files.h"
@@ -1183,6 +1185,83 @@ void Staging() {
   Check(!StagedManifestText("[]", *base.manifest).has_value() && !StagedManifestText("{ not json", *base.manifest).has_value(), "a text that is not an object is not staged");
 }
 
+// ---- A staged copy's manifest, as Chromium loads it ----
+
+// ParseStagedModManifest reads what StagedManifestText wrote and nothing that was written by anyone else: the browser's manifest handler uses it, so a folder that is not
+// a staged mod never reads as one.
+void StagedReading() {
+  const std::string id = "alex.pomodoro";
+  // Every kind of mod, and the history mod: what staging writes reads back, to the same lists.
+  std::vector<std::pair<std::string, std::string>> texts = {{"the base mod", kBase}, {"the history mod", kHistoryMod}};
+  for (const ModKind kind : {ModKind::kPanel, ModKind::kSidebarWidget, ModKind::kStartPage, ModKind::kPage}) {
+    for (const ModSkeletonFile& file : ModSkeleton("alex.hello", kind)) {
+      if (file.path == "manifest.json") texts.push_back({std::string("a ") + std::string(ModKindName(kind)) + " skeleton", file.text});
+    }
+  }
+  for (const auto& [what, text] : texts) {
+    const std::string folder = what.find("skeleton") != std::string::npos ? "alex.hello" : id;
+    const ModParse source = ParseModManifest(text, folder);
+    Check(source.ok && source.manifest.has_value(), what + ": the source reads");
+    if (!source.manifest) continue;
+    const std::optional<std::string> staged = StagedManifestText(text, *source.manifest);
+    Check(staged.has_value(), what + ": it stages");
+    if (!staged) continue;
+    const ModParse read = ParseStagedModManifest(*staged, folder);
+    Check(read.ok && read.manifest.has_value() && read.error_count == 0, what + ": the staged copy reads as a mod: " + Dump(read.problems));
+    // The staged copy read as a mod is not the source read as a mod: the source is refused for `key` and `externally_connectable`, and the copy is not.
+    if (!read.manifest) continue;
+    Equal(read.manifest->id, source.manifest->id, what + ": the same id");
+    Equal(read.manifest->crescent_permissions, source.manifest->crescent_permissions, what + ": the same permissions");
+    Equal(read.manifest->crescent_optional_permissions, source.manifest->crescent_optional_permissions, what + ": the same optional permissions");
+    Equal(read.manifest->history_hosts, source.manifest->history_hosts, what + ": the same sites");
+    Equal(read.manifest->permissions, source.manifest->permissions, what + ": the same Chromium permissions");
+  }
+  // The source text is not a staged copy: no key of Crescent's, no empty list of who may connect.
+  const ModParse not_staged = ParseStagedModManifest(kBase, id);
+  Check(!not_staged.ok && not_staged.error_count >= 2, "the source manifest is not a staged copy: " + Dump(not_staged.problems));
+  Check(ParseModManifest(kBase, id).ok, "and still reads as a source");
+
+  // Each part of what staging writes, changed: the copy is refused.
+  const ModParse base = ParseModManifest(kBase, id);
+  const std::string good = base.manifest ? StagedManifestText(kBase, *base.manifest).value_or("") : "";
+  Check(!good.empty() && ParseStagedModManifest(good, id).ok, "the staged base reads");
+  const auto replaced = [&good](const std::string& from, const std::string& to) {
+    std::string text = good;
+    const size_t at = text.find(from);
+    if (at == std::string::npos) return std::string("(missing: ") + from + ")";
+    text.replace(at, from.size(), to);
+    return text;
+  };
+  const std::string key = ModExtensionKey(id);
+  Check(good.find("\"key\":\"" + key + "\"") != std::string::npos, "the staged text has the key where the test looks for it");
+  const std::vector<std::pair<std::string, std::string>> changed = {
+      {"another key", replaced("\"key\":\"" + key + "\"", "\"key\":\"" + ModExtensionKey("alex.other") + "\"")},
+      {"no key", replaced("\"key\":\"" + key + "\",", "")},
+      {"a key that is not text", replaced("\"key\":\"" + key + "\"", "\"key\":1")},
+      {"somebody allowed to connect", replaced("\"externally_connectable\":{\"ids\":[],\"matches\":[]}", "\"externally_connectable\":{\"ids\":[\"*\"],\"matches\":[]}")},
+      {"a page allowed to connect", replaced("\"externally_connectable\":{\"ids\":[],\"matches\":[]}", "\"externally_connectable\":{\"ids\":[],\"matches\":[\"https://*/*\"]}")},
+      {"another key in externally_connectable", replaced("\"externally_connectable\":{\"ids\":[],\"matches\":[]}", "\"externally_connectable\":{\"accepts_tls_channel_id\":true,\"ids\":[],\"matches\":[]}")},
+      {"no externally_connectable", replaced("\"externally_connectable\":{\"ids\":[],\"matches\":[]},", "")},
+      {"incognito spanning", replaced("\"incognito\":\"not_allowed\"", "\"incognito\":\"spanning\"")},
+      {"another id inside", replaced("\"id\":\"alex.pomodoro\"", "\"id\":\"alex.other\"")},
+      {"a refused key", replaced("\"manifest_version\":3", "\"manifest_version\":3,\"update_url\":\"https://example.com/u\"")},
+      {"a permission that is not allowed", replaced("\"sidePanel\"", "\"nativeMessaging\"")},
+  };
+  for (const auto& [what, text] : changed) {
+    const ModParse read = ParseStagedModManifest(text, id);
+    Check(!read.ok && read.error_count > 0, what + ": a staged copy that says it is refused: " + text.substr(0, 120));
+  }
+  // The folder says which mod it is: a copy in another mod's folder is refused (its key and its id are not that mod's).
+  Check(!ParseStagedModManifest(good, "alex.other").ok, "a staged copy in another mod's folder is refused");
+  Check(!ParseStagedModManifest(good, "").ok, "and in no folder");
+  // Not JSON, not an object, too big.
+  Check(!ParseStagedModManifest("", id).ok && !ParseStagedModManifest("{ nope", id).ok && !ParseStagedModManifest("[]", id).ok, "text that is not a manifest is refused");
+  Check(!ParseStagedModManifest(std::string(kMaxModManifestBytes + 1, ' '), id).ok, "and a manifest over the limit");
+  // A newer crescent.v is "needs a newer Crescent" here too, with nothing read.
+  const ModParse newer = ParseStagedModManifest(replaced("\"v\":1", "\"v\":2"), id);
+  Check(newer.needs_newer && !newer.manifest.has_value(), "a later crescent.v is not read");
+}
+
 // ---- A new mod ----
 
 void Skeletons() {
@@ -1213,6 +1292,11 @@ void Skeletons() {
         }
         Check(html.find("crescent-theme.js") != std::string::npos && html.find("--crescent-") != std::string::npos, what + ": its page uses the theme");
         Check(html.find("@") == std::string::npos, what + ": nothing of the template is left");
+        // The event has no argument: the script asks theme.get() each time, and the answer of the last ask wins.
+        const std::string& script = dir.files["crescent-theme.js"];
+        Check(script.find("chrome.crescent.theme.onChanged.addListener(refresh)") != std::string::npos && script.find("chrome.crescent.theme.get()") != std::string::npos &&
+                  script.find("if (ask === latest) apply(theme)") != std::string::npos,
+              what + ": its theme script asks theme.get() for each event, and the last ask wins");
       } else {
         Check(dir.files["worker.js"].find("widgets.set") != std::string::npos && dir.files["worker.js"].find('@') == std::string::npos, what + ": its worker fills the widget");
       }
@@ -1693,6 +1777,7 @@ int main() {
   Files();
   Conversion();
   Staging();
+  StagedReading();
   Skeletons();
   Hostile();
   Edges();

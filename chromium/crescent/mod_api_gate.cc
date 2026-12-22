@@ -1,0 +1,106 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/mod_api_gate.h"
+
+#include "base/time/time.h"
+#include "build/build_config.h"
+#include "chrome/browser/profiles/profile.h"
+#include "crescent/mod_api_backend.h"
+#include "crescent/mod_api_caller.h"
+#if !BUILDFLAG(IS_WIN)
+#include "crescent/mod_api_events.h"
+#include "crescent/mods_engine.h"
+#include "crescent/mods_service.h"
+#endif
+#include "content/public/browser/web_contents.h"
+#include "extensions/browser/extension_function.h"
+#include "extensions/common/extension.h"
+
+namespace crescent {
+
+namespace {
+
+Profile* ProfileOf(const ::ExtensionFunction* function) {
+  return function->browser_context() ? Profile::FromBrowserContext(function->browser_context()) : nullptr;
+}
+
+// The log of refusals of the Profile the call is in, kept for the status file: the mods service of the Profile owns it, so it goes with the Profile. Null where there is no service.
+config::ModRefusalLog* RefusalsOf([[maybe_unused]] Profile* profile) {
+#if !BUILDFLAG(IS_WIN)
+  ModsService* service = profile ? ModsService::Get(profile->GetOriginalProfile()) : nullptr;
+  return service ? service->refusals() : nullptr;
+#else
+  return nullptr;
+#endif
+}
+
+const ModsEngine* EngineOf([[maybe_unused]] Profile* profile) {
+#if !BUILDFLAG(IS_WIN)
+  // The engine of the original Profile: a call from a Private window is in the off-the-record one, which has no service (and is refused for it).
+  ModsService* service = profile ? ModsService::Get(profile->GetOriginalProfile()) : nullptr;
+  return service ? service->engine() : nullptr;
+#else
+  return nullptr;
+#endif
+}
+
+// Notes the look theme.get() gave, for theme.onChanged to be told against.
+void NoteTheme([[maybe_unused]] ::ExtensionFunction* function, [[maybe_unused]] std::string_view method, [[maybe_unused]] const ModApiResult& result) {
+#if !BUILDFLAG(IS_WIN)
+  if (method != "theme.get" || !function->extension() || result.values.empty() || !result.values[0].is_dict()) return;
+  Profile* profile = ProfileOf(function);
+  ModsService* service = profile ? ModsService::Get(profile->GetOriginalProfile()) : nullptr;
+  if (service && service->api_events()) service->api_events()->NoteTheme(function->extension()->id(), function->GetSenderWebContents(), result.values[0].GetDict());
+#endif
+}
+
+}  // namespace
+
+// static
+config::ModApiCaller ModApiGate::CallerOf(const ::ExtensionFunction* function) {
+  Profile* profile = ProfileOf(function);
+  config::ModApiCaller caller = ClassifyExtension(profile, function->extension(), EngineOf(profile));
+  if (caller.kind == config::ModCallerKind::kSuperBoost) caller.boost_verified = BoostPermissionsFor(function, &caller.permissions);
+  return caller;
+}
+
+// static
+config::ModApiVerdict ModApiGate::Check(const ::ExtensionFunction* function, std::string_view method) {
+  return config::CheckModApiCall(CallerOf(function), method);
+}
+
+// static
+ModApiResult ModApiGate::Run(::ExtensionFunction* function, std::string_view method, const base::ListValue& args) {
+  const config::ModApiCaller caller = CallerOf(function);
+  const config::ModApiVerdict verdict = config::CheckModApiCall(caller, method);
+  if (!verdict.allowed) {
+    // Only a mod has a place in config-status.json to be listed under; any other extension is told and nothing is kept.
+    if (caller.kind == config::ModCallerKind::kMod && function->extension()) {
+      if (config::ModRefusalLog* log = RefusalsOf(ProfileOf(function))) log->Record(function->extension()->id(), method, verdict, base::Time::Now().InMillisecondsSinceUnixEpoch());
+    }
+    ModApiResult refused;
+    refused.error = verdict.message;
+    return refused;
+  }
+  BrowserModApiBackend backend(ProfileOf(function), function->GetSenderWebContents());
+  ModApiResult result = RunModApi(method, args, caller, &backend);
+  if (result.ok) NoteTheme(function, method, result);
+  // A call the gate allowed that failed all the same (a window that is gone, wrong arguments) is kept as well, under the code and the permission its text names.
+  if (!result.ok && caller.kind == config::ModCallerKind::kMod && function->extension()) {
+    if (config::ModRefusalLog* log = RefusalsOf(ProfileOf(function))) log->RecordFailure(function->extension()->id(), method, result.error, base::Time::Now().InMillisecondsSinceUnixEpoch());
+  }
+  return result;
+}
+
+// static
+std::vector<config::ModRefusalRecord> ModApiGate::RecentRefusals(Profile* profile, const std::string& extension_id) {
+  config::ModRefusalLog* log = RefusalsOf(profile);
+  return log ? log->Recent(extension_id) : std::vector<config::ModRefusalRecord>();
+}
+
+// static
+bool ModApiGate::BoostPermissionsFor(const ::ExtensionFunction*, std::vector<std::string>* permissions) {
+  permissions->clear();
+  return false;
+}
+
+}  // namespace crescent

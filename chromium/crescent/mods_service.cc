@@ -15,6 +15,10 @@
 #include "components/pref_registry/pref_registry_syncable.h"
 #include "components/user_prefs/user_prefs.h"
 #include "crescent/config_service.h"
+#if !BUILDFLAG(IS_WIN)
+#include "crescent/mod_api_events.h"
+#include <native/core/config/mod_api_refusals.h>
+#endif
 #include "crescent/staged_mod_policy.h"
 #include "extensions/browser/blocklist_extension_prefs.h"
 #include "extensions/browser/blocklist_state.h"
@@ -74,7 +78,7 @@ class ModsPolicyProvider : public extensions::ManagementPolicy::Provider {
   base::FilePath profile_path_;
 };
 
-ModsService::ModsService(Profile* profile) : profile_(profile), registry_(extensions::ExtensionRegistry::Get(profile)) {
+ModsService::ModsService(Profile* profile) : profile_(profile), registry_(extensions::ExtensionRegistry::Get(profile)), refusals_(std::make_unique<config::ModRefusalLog>()) {
   // Chromium loads the unpacked extensions it remembers while it starts; the engine looks at them once it is signalled that it has done so.
   extensions::ExtensionSystem::Get(profile_)->ready().Post(FROM_HERE, base::BindOnce(&ModsService::OnExtensionsReady, weak_factory_.GetWeakPtr()));
 }
@@ -87,6 +91,7 @@ ModsService* ModsService::Get(Profile* profile) { return ModsServiceFactory::Get
 void ModsService::Shutdown() {
   mods_subscription_ = base::CallbackListSubscription();
   registry_observation_.Reset();
+  api_events_.reset();
   if (provider_) {
     extensions::ManagementPolicy* policy = extensions::ExtensionSystem::Get(profile_)->management_policy();
     if (policy) policy->UnregisterProvider(provider_.get());
@@ -111,6 +116,7 @@ void ModsService::OnExtensionsReady() {
   provider_ = std::make_unique<ModsPolicyProvider>(this, original_path);
   if (extensions::ManagementPolicy* policy = extensions::ExtensionSystem::Get(profile_)->management_policy()) policy->RegisterProvider(provider_.get());
   registry_observation_.Observe(registry_);
+  api_events_ = std::make_unique<ModApiEvents>(profile_, engine_.get());
   mods_subscription_ = config->SubscribeToMods(base::BindRepeating(&ModsService::OnModsChanged, base::Unretained(this)));
   // What Chromium loaded from its own memory of last time: turned off first where this run may not load mods at all, then everything is read.
   if (config->safe_mode_on() || !profile_->IsRegularProfile()) engine_->UnloadAll();
@@ -192,6 +198,8 @@ void ModsService::Uninstall(const std::string& extension_id) {
 
 void ModsService::OnExtensionLoaded(content::BrowserContext*, const extensions::Extension* extension) {
   if (engine_) engine_->OnExtensionEvent(config::OutsideEvent::kLoaded, extension->id(), extension->path());
+  // After the engine has been told: what the events judge a mod by is what the engine knows.
+  if (api_events_) api_events_->OnModsChanged();
 }
 
 void ModsService::OnExtensionUnloaded(content::BrowserContext*, const extensions::Extension* extension, extensions::UnloadedExtensionReason reason) {
@@ -206,6 +214,8 @@ void ModsService::OnExtensionUnloaded(content::BrowserContext*, const extensions
 
 void ModsService::OnExtensionEnabled(content::BrowserContext*, const extensions::Extension* extension) {
   if (engine_) engine_->OnExtensionEvent(config::OutsideEvent::kEnabled, extension->id(), extension->path());
+  // After the engine has been told: what the events judge a mod by is what the engine knows.
+  if (api_events_) api_events_->OnModsChanged();
 }
 
 void ModsService::OnExtensionReloaded(content::BrowserContext*, const extensions::Extension* extension) {

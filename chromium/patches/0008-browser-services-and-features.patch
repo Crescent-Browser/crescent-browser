@@ -1,3 +1,17 @@
+diff --git a/chrome/app/generated_resources.grd b/chrome/app/generated_resources.grd
+index fb791c6..eeadd73 100644
+--- a/chrome/app/generated_resources.grd
++++ b/chrome/app/generated_resources.grd
+@@ -5069,6 +5069,9 @@ are declared in tools/grit/grit_args.gni.
+         <message name="IDS_EXTENSION_PROMPT_WARNING_READING_LIST" desc="Permission string for the Reading List.">
+           Read and change entries in the reading list
+         </message>
++        <message name="IDS_EXTENSION_PROMPT_WARNING_CRESCENT" desc="Permission string for a Crescent mod that may use Crescent's API for mods.">
++          Use Crescent's API for mods
++        </message>
+         <message name="IDS_EXTENSION_PROMPT_WARNING_CLIPBOARD" desc="Permission string for access to clipboard.">
+           Read data you copy and paste
+         </message>
 diff --git a/chrome/browser/download/BUILD.gn b/chrome/browser/download/BUILD.gn
 index 9e1c648dbf..10ff344169 100644
 --- a/chrome/browser/download/BUILD.gn
@@ -197,6 +211,44 @@ index 743054847d..8e9561d15c 100644
      "//base",
      "//chrome/app:command_ids",
      "//chrome/app/theme:chrome_unscaled_resources",
+diff --git a/chrome/browser/extensions/api/BUILD.gn b/chrome/browser/extensions/api/BUILD.gn
+index 96c5936..134b837 100644
+--- a/chrome/browser/extensions/api/BUILD.gn
++++ b/chrome/browser/extensions/api/BUILD.gn
+@@ -80,6 +80,7 @@ group("api_implementations") {
+       "//chrome/browser/extensions/api/safe_browsing_private",
+       "//chrome/browser/extensions/api/settings_overrides",
+       "//chrome/browser/extensions/api/webrtc_desktop_capture_private",
++      "//crescent:mod_api",
+     ]
+ 
+     if (enable_pdf) {
+@@ -137,6 +138,8 @@ function_registration("api_registration") {
+     "chrome_web_view_internal",
+     "chromeos_info_private",
+     "commands",
++    "crescent_spaces",
++    "crescent_theme",
+     "developer_private",
+     "enterprise_login",
+     "enterprise_platform_keys_internal",
+@@ -160,6 +163,8 @@ function_registration("api_registration") {
+     "enterprise_platform_keys/enterprise_platform_keys_api.h",
+     "platform_keys/platform_keys_api.h",
+     "commands/commands.h",
++    "//crescent/mod_api_spaces.h",
++    "//crescent/mod_api_theme.h",
+     "developer_private/developer_private_functions.h",
+     "experimental_actor/experimental_actor_api.h",
+     "experimental_ai_data/experimental_ai_data_api.h",
+@@ -187,6 +192,7 @@ function_registration("api_registration") {
+     "//components/translate/core/browser",
+     "//components/zoom",
+     "//content/public/browser",
++    "//crescent:mod_api",
+     "//extensions/browser",
+     "//extensions/browser/api:api_implementations",
+     "//extensions/common/api",
 diff --git a/chrome/browser/extensions/api/extension_action/BUILD.gn b/chrome/browser/extensions/api/extension_action/BUILD.gn
 index d7777c6244..586c7cb7c3 100644
 --- a/chrome/browser/extensions/api/extension_action/BUILD.gn
@@ -1698,6 +1750,300 @@ index 9b6caf700a..13d4acaafe 100644
                "Please make sure the enum values are in sync with enums.xml");
  
  // Returns true if the result code should be treated as a normal exit code i.e.
+diff --git a/chrome/common/extensions/BUILD.gn b/chrome/common/extensions/BUILD.gn
+index a725866..5167a94 100644
+--- a/chrome/common/extensions/BUILD.gn
++++ b/chrome/common/extensions/BUILD.gn
+@@ -82,6 +82,7 @@ source_set("extensions") {
+     "//components/policy/core/common",
+     "//components/url_formatter",
+     "//components/version_info",
++    "//crescent:mod_manifest_handler",
+     "//extensions:extensions_resources",
+     "//extensions/common",
+     "//extensions/common:common_constants",
+diff --git a/chrome/common/extensions/api/_api_features.json b/chrome/common/extensions/api/_api_features.json
+index 61dc679..deff675 100644
+--- a/chrome/common/extensions/api/_api_features.json
++++ b/chrome/common/extensions/api/_api_features.json
+@@ -311,6 +311,14 @@
+       "chrome-untrusted://projector-annotator/*"
+     ]
+   }],
++  "crescent.spaces": {
++    "dependencies": ["permission:crescent"],
++    "contexts": ["privileged_extension"]
++  },
++  "crescent.theme": {
++    "dependencies": ["permission:crescent"],
++    "contexts": ["privileged_extension"]
++  },
+   "debugger": {
+     "dependencies": ["permission:debugger"],
+     "contexts": ["privileged_extension"],
+diff --git a/chrome/common/extensions/api/_manifest_features.json b/chrome/common/extensions/api/_manifest_features.json
+index 845a7f6..e8aab67 100644
+--- a/chrome/common/extensions/api/_manifest_features.json
++++ b/chrome/common/extensions/api/_manifest_features.json
+@@ -20,6 +20,13 @@
+     "extension_types": ["extension"],
+     "platforms": ["win", "mac"]
+   },
++  "crescent": {
++    "channel": "stable",
++    "extension_types": ["extension"],
++    "location": "unpacked",
++    "min_manifest_version": 3,
++    "component_extensions_auto_granted": false
++  },
+   "minimum_chrome_version": {
+     "channel": "stable",
+     "extension_types": [
+diff --git a/chrome/common/extensions/api/_permission_features.json b/chrome/common/extensions/api/_permission_features.json
+index 76e228b..d4f9dac 100644
+--- a/chrome/common/extensions/api/_permission_features.json
++++ b/chrome/common/extensions/api/_permission_features.json
+@@ -213,6 +213,29 @@
+       "1B1388598AC9A5608F43DE38316D6FB5FAD3574A"
+     ]
+   },
++  "crescent": [{
++    // Crescent's API for mods (chrome.crescent): an unpacked extension has it
++    // defined, and every call is judged by Crescent's gate (a mod that is on
++    // and holds the fine-grained permission, or a boost); one loaded by hand is
++    // refused every call.
++    "channel": "stable",
++    "extension_types": ["extension"],
++    "location": "unpacked",
++    "min_manifest_version": 3,
++    "component_extensions_auto_granted": false
++  }, {
++    // The SuperBoost component, on behalf of a boost. The allowlist holds the
++    // hash of its id once the component has one (not yet: this is a
++    // placeholder that no id has).
++    "channel": "stable",
++    "extension_types": ["extension"],
++    "location": "component",
++    "min_manifest_version": 3,
++    "component_extensions_auto_granted": false,
++    "allowlist": [
++      "0000000000000000000000000000000000000000"  // SuperBoost (placeholder)
++    ]
++  }],
+   "debugger": [
+     {
+       "channel": "stable",
+diff --git a/chrome/common/extensions/api/api_sources.gni b/chrome/common/extensions/api/api_sources.gni
+index 60af02a..0006464 100644
+--- a/chrome/common/extensions/api/api_sources.gni
++++ b/chrome/common/extensions/api/api_sources.gni
+@@ -81,6 +81,8 @@ if (enable_extensions) {
+     "braille_display_private.webidl",
+     "command_line_private.json",
+     "crash_report_private.webidl",
++    "crescent_spaces.json",
++    "crescent_theme.json",
+     "dictation_private.webidl",
+     "enterprise_reporting_private.webidl",
+     "experimental_actor.webidl",
+diff --git a/chrome/common/extensions/api/crescent_spaces.json b/chrome/common/extensions/api/crescent_spaces.json
+new file mode 100644
+index 0000000..32c0439
+--- /dev/null
++++ b/chrome/common/extensions/api/crescent_spaces.json
+@@ -0,0 +1,87 @@
++// Copyright 2026 Crescent Authors. MIT License.
++// chrome.crescent.spaces, version 1: read the Profile's Spaces, for a mod that
++// is on and holds spaces.read. Handlers: crescent/mod_api_spaces.h; the events
++// are sent by crescent/mod_api_events.h. Switching Space is a later version's.
++
++[
++  {
++    "namespace": "crescent.spaces",
++    "description": "Use the <code>chrome.crescent.spaces</code> API to read the Spaces of the Profile and each window's active Space, and to hear when they change. It needs the <code>spaces.read</code> permission in the manifest's <code>crescent.permissions</code>, and only a mod that is on can call it.",
++    "compiler_options": {
++      "implemented_in": "crescent/mod_api_spaces.h"
++    },
++    "types": [
++      {
++        "id": "Space",
++        "type": "object",
++        "description": "A Space.",
++        "properties": {
++          "id": {"type": "string", "description": "The Space's id. It is the same on every call, and the same one Crescent's own windows use."},
++          "name": {"type": "string", "description": "The Space's name."},
++          "icon": {"type": "string", "description": "The Space's icon, by name."},
++          "profile": {"type": "string", "description": "The folder name of the Profile the Space is in."}
++        }
++      },
++      {
++        "id": "ActiveChange",
++        "type": "object",
++        "description": "A window's active Space changed.",
++        "properties": {
++          "windowId": {"type": "integer", "description": "The window's number, as <code>chrome.windows</code> gives it."},
++          "spaceId": {"type": "string", "description": "The id of the Space that is active in the window now. Empty when the window is in none (the Space it was in was deleted)."}
++        }
++      }
++    ],
++    "functions": [
++      {
++        "name": "list",
++        "type": "function",
++        "description": "Lists the Profile's Spaces, in the order Crescent shows them.",
++        "parameters": [],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {"name": "spaces", "type": "array", "items": {"$ref": "Space"}}
++          ]
++        }
++      },
++      {
++        "name": "getActive",
++        "type": "function",
++        "description": "Gives the id of the active Space of a window. No value is given for a window that has no Spaces. A Private or Guest window is not one the API knows: asking for its number gives an error.",
++        "parameters": [
++          {
++            "type": "integer",
++            "name": "windowId",
++            "optional": true,
++            "description": "The window's number. The most recently used normal window of the Profile when it is not given."
++          }
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {"name": "spaceId", "type": "string", "optional": true}
++          ]
++        }
++      }
++    ],
++    "events": [
++      {
++        "name": "onChanged",
++        "type": "function",
++        "description": "Fired when the list of Spaces changes (one added, removed, renamed, moved or given another icon).",
++        "parameters": [
++          {"name": "spaces", "type": "array", "items": {"$ref": "Space"}}
++        ]
++      },
++      {
++        "name": "onActiveChanged",
++        "type": "function",
++        "description": "Fired when the active Space of a window changes.",
++        "parameters": [
++          {"name": "change", "$ref": "ActiveChange"}
++        ]
++      }
++    ]
++  }
++]
+diff --git a/chrome/common/extensions/api/crescent_theme.json b/chrome/common/extensions/api/crescent_theme.json
+new file mode 100644
+index 0000000..5fb43a6
+--- /dev/null
++++ b/chrome/common/extensions/api/crescent_theme.json
+@@ -0,0 +1,52 @@
++// Copyright 2026 Crescent Authors. MIT License.
++// chrome.crescent.theme, version 1: the look Crescent's own pages draw with,
++// for a mod that is on. Handlers: crescent/mod_api_theme.h; the events are sent
++// by crescent/mod_api_events.h.
++
++[
++  {
++    "namespace": "crescent.theme",
++    "description": "Use the <code>chrome.crescent.theme</code> API to read the look Crescent draws its own pages with, as a set of <code>--crescent-*</code> variables, and to hear when it changes. It needs no permission of Crescent's beyond <code>crescent</code>, but only a mod that is on can call it.",
++    "compiler_options": {
++      "implemented_in": "crescent/mod_api_theme.h"
++    },
++    "types": [
++      {
++        "id": "Look",
++        "type": "object",
++        "description": "A look: the same values Crescent's own pages are given.",
++        "properties": {
++          "version": {"type": "integer", "description": "The version of the list of variables. A variable is never removed or given another meaning within one version."},
++          "scheme": {"type": "string", "description": "<code>light</code> or <code>dark</code>."},
++          "variables": {
++            "type": "object",
++            "additionalProperties": {"type": "any"},
++            "description": "Each <code>--crescent-*</code> variable's name (with the two dashes) and its value, as CSS writes it."
++          }
++        }
++      }
++    ],
++    "functions": [
++      {
++        "name": "get",
++        "type": "function",
++        "description": "Gives the look of the page that calls it: that of its tab's Space, or for a page that is no tab (a side panel) of its window's active Space. A call with no page (a service worker) gets the look of the Space of the regular window of the Profile used last; a Private window in front does not change it.",
++        "parameters": [],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {"name": "look", "$ref": "Look"}
++          ]
++        }
++      }
++    ],
++    "events": [
++      {
++        "name": "onChanged",
++        "type": "function",
++        "description": "Fired when the look of at least one page of the extension (or of its service worker) may have changed: another theme, another Space, light or dark. It has no argument: one event reaches every page of an extension, and its pages can be in differently themed Spaces, also within one window, so each page calls <code>get()</code> for the look of its own. It is not fired for a change that leaves every look as it was.",
++        "parameters": []
++      }
++    ]
++  }
++]
+diff --git a/chrome/common/extensions/chrome_manifest_handlers.cc b/chrome/common/extensions/chrome_manifest_handlers.cc
+index e501a55..a2cdb96 100644
+--- a/chrome/common/extensions/chrome_manifest_handlers.cc
++++ b/chrome/common/extensions/chrome_manifest_handlers.cc
+@@ -15,6 +15,7 @@
+ #include "chrome/common/extensions/manifest_handlers/natively_connectable_handler.h"
+ #include "chrome/common/extensions/manifest_handlers/settings_overrides_handler.h"
+ #include "chrome/common/extensions/manifest_handlers/theme_handler.h"
++#include "crescent/mod_manifest_handler.h"
+ #include "extensions/buildflags/buildflags.h"
+ #include "extensions/common/manifest_handler_registry.h"
+ 
+@@ -27,6 +28,7 @@ namespace extensions {
+ void RegisterChromeManifestHandlers(ManifestHandlerRegistry* registry) {
+   registry->RegisterHandler(std::make_unique<AppLaunchManifestHandler>());
+   registry->RegisterHandler(std::make_unique<MinimumChromeVersionChecker>());
++  registry->RegisterHandler(std::make_unique<ModManifestHandler>());
+   registry->RegisterHandler(std::make_unique<NativelyConnectableHandler>());
+   registry->RegisterHandler(std::make_unique<OmniboxHandler>());
+   registry->RegisterHandler(std::make_unique<SettingsOverridesHandler>());
+diff --git a/chrome/common/extensions/permissions/chrome_api_permissions.cc b/chrome/common/extensions/permissions/chrome_api_permissions.cc
+index cfe3f43..9424395 100644
+--- a/chrome/common/extensions/permissions/chrome_api_permissions.cc
++++ b/chrome/common/extensions/permissions/chrome_api_permissions.cc
+@@ -72,6 +72,8 @@ constexpr APIPermissionInfo::InitInfo permissions_to_register[] = {
+      APIPermissionInfo::kFlagDoesNotRequireManagedSessionFullLoginWarning},
+     {APIPermissionID::kContextualTasksPrivate, "contextualTasksPrivate",
+      APIPermissionInfo::kFlagCannotBeOptional},
++    {APIPermissionID::kCrescent, "crescent",
++     APIPermissionInfo::kFlagCannotBeOptional},
+     {APIPermissionID::kEnterpriseDeviceAttributes,
+      "enterprise.deviceAttributes",
+      APIPermissionInfo::kFlagDoesNotRequireManagedSessionFullLoginWarning},
+diff --git a/chrome/common/extensions/permissions/chrome_permission_message_rules.cc b/chrome/common/extensions/permissions/chrome_permission_message_rules.cc
+index 2a79aaa..5a755c8 100644
+--- a/chrome/common/extensions/permissions/chrome_permission_message_rules.cc
++++ b/chrome/common/extensions/permissions/chrome_permission_message_rules.cc
+@@ -661,6 +661,9 @@ ChromePermissionMessageRule::GetAllRules() {
+       {IDS_EXTENSION_PROMPT_WARNING_READING_LIST,
+        {APIPermissionID::kReadingList},
+        {}},
++      {IDS_EXTENSION_PROMPT_WARNING_CRESCENT,
++       {APIPermissionID::kCrescent},
++       {}},
+       {IDS_EXTENSION_PROMPT_WARNING_CLIPBOARD_READWRITE,
+        {APIPermissionID::kClipboardRead, APIPermissionID::kClipboardWrite},
+        {}},
 diff --git a/chrome/utility/BUILD.gn b/chrome/utility/BUILD.gn
 index e5b851a44d..26f722e1b2 100644
 --- a/chrome/utility/BUILD.gn
@@ -2102,6 +2448,34 @@ index 2db533d45a..df6452af95 100644
    bool is_sb_managed = enabled_pref->IsManaged();
  
    if (is_sb_enabled && pref_service->GetBoolean(prefs::kSafeBrowsingEnhanced))
+diff --git a/extensions/browser/extension_event_histogram_value.h b/extensions/browser/extension_event_histogram_value.h
+index 3c4759b..bcf05c8 100644
+--- a/extensions/browser/extension_event_histogram_value.h
++++ b/extensions/browser/extension_event_histogram_value.h
+@@ -608,6 +608,9 @@ enum HistogramValue {
+   RUNTIME_ON_EXTENSION_LOADED = 583,
+   ENTERPRISE_WEBRTC_ON_SNAPSHOT_TRUNCATED = 584,
+   AUTOFILL_PRIVATE_ON_LOYALTY_CARDS_CHANGED = 585,
++  CRESCENT_THEME_ON_CHANGED = 586,
++  CRESCENT_SPACES_ON_CHANGED = 587,
++  CRESCENT_SPACES_ON_ACTIVE_CHANGED = 588,
+   // Last entry: Add new entries above, then run:
+   // tools/metrics/histograms/update_extension_histograms.py
+   ENUM_BOUNDARY
+diff --git a/extensions/browser/extension_function_histogram_value.h b/extensions/browser/extension_function_histogram_value.h
+index 353571e..5126285 100644
+--- a/extensions/browser/extension_function_histogram_value.h
++++ b/extensions/browser/extension_function_histogram_value.h
+@@ -2059,6 +2059,9 @@ enum HistogramValue {
+   CONTEXTUALTASKSPRIVATE_REGISTERAIMTHREADFORPROMO = 1994,
+   AUTOFILLPRIVATE_GETLOYALTYCARDLIST = 1995,
+   AUTOFILLPRIVATE_GETWALLETDIRECTOFFERLIST = 1996,
++  CRESCENTTHEME_GET = 1997,
++  CRESCENTSPACES_LIST = 1998,
++  CRESCENTSPACES_GETACTIVE = 1999,
+   // Last entry: Add new entries above, then run:
+   // tools/metrics/histograms/update_extension_histograms.py
+   ENUM_BOUNDARY
 diff --git a/extensions/browser/manifest_v2_handler.cc b/extensions/browser/manifest_v2_handler.cc
 index 5841d3dfbc..4907388cbf 100644
 --- a/extensions/browser/manifest_v2_handler.cc
@@ -2150,6 +2524,50 @@ index 28a3cac375..2b161147e8 100644
      return true;
    }
  
+diff --git a/extensions/common/mojom/api_permission_id.mojom b/extensions/common/mojom/api_permission_id.mojom
+index 6552fb8..292596d 100644
+--- a/extensions/common/mojom/api_permission_id.mojom
++++ b/extensions/common/mojom/api_permission_id.mojom
+@@ -300,6 +300,7 @@ enum APIPermissionID {
+   kPublicSuffix = 273,
+   kEnterpriseWebrtc = 274,
+   kMimeTypesHandlerPdf = 275,
++  kCrescent = 276,
+ 
+   // Add new entries at the end of the enum and be sure to update the
+   // "ExtensionPermission3" enum in
+diff --git a/tools/metrics/histograms/metadata/extensions/enums.xml b/tools/metrics/histograms/metadata/extensions/enums.xml
+index eb928f0..3fc67b6 100644
+--- a/tools/metrics/histograms/metadata/extensions/enums.xml
++++ b/tools/metrics/histograms/metadata/extensions/enums.xml
+@@ -828,6 +828,9 @@ Called by update_extension_histograms.py.-->
+   <int value="583" label="RUNTIME_ON_EXTENSION_LOADED"/>
+   <int value="584" label="ENTERPRISE_WEBRTC_ON_SNAPSHOT_TRUNCATED"/>
+   <int value="585" label="AUTOFILL_PRIVATE_ON_LOYALTY_CARDS_CHANGED"/>
++  <int value="586" label="CRESCENT_THEME_ON_CHANGED"/>
++  <int value="587" label="CRESCENT_SPACES_ON_CHANGED"/>
++  <int value="588" label="CRESCENT_SPACES_ON_ACTIVE_CHANGED"/>
+ </enum>
+ 
+ <!-- LINT.ThenChange(//extensions/browser/extension_event_histogram_value.h:HistogramValue) -->
+@@ -2951,6 +2954,9 @@ Called by update_extension_histograms.py.-->
+   <int value="1994" label="CONTEXTUALTASKSPRIVATE_REGISTERAIMTHREADFORPROMO"/>
+   <int value="1995" label="AUTOFILLPRIVATE_GETLOYALTYCARDLIST"/>
+   <int value="1996" label="AUTOFILLPRIVATE_GETWALLETDIRECTOFFERLIST"/>
++  <int value="1997" label="CRESCENTTHEME_GET"/>
++  <int value="1998" label="CRESCENTSPACES_LIST"/>
++  <int value="1999" label="CRESCENTSPACES_GETACTIVE"/>
+ </enum>
+ 
+ <!-- LINT.ThenChange(//extensions/browser/extension_function_histogram_value.h:HistogramValue) -->
+@@ -3352,6 +3358,7 @@ Called by update_extension_permission.py.-->
+   <int value="273" label="kPublicSuffix"/>
+   <int value="274" label="kEnterpriseWebrtc"/>
+   <int value="275" label="kMimeTypesHandlerPdf"/>
++  <int value="276" label="kCrescent"/>
+ </enum>
+ 
+ <enum name="ExtensionPinReason">
 diff --git a/tools/metrics/histograms/metadata/stability/enums.xml b/tools/metrics/histograms/metadata/stability/enums.xml
 index 202abb66b4..82f8535915 100644
 --- a/tools/metrics/histograms/metadata/stability/enums.xml

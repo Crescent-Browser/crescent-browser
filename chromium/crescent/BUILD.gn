@@ -1260,6 +1260,10 @@ portable_cpp("config_core") {
     "native/core/config/menus_map.h",
     "native/core/config/migrations.cc",
     "native/core/config/migrations.h",
+    "native/core/config/mod_api_gate.cc",
+    "native/core/config/mod_api_gate.h",
+    "native/core/config/mod_api_refusals.cc",
+    "native/core/config/mod_api_refusals.h",
     "native/core/config/mod_manifest.cc",
     "native/core/config/mod_manifest.h",
     "native/core/config/mod_permissions.h",
@@ -1451,6 +1455,91 @@ source_set("mods_service") {
   deps = [ "//components/pref_registry", "//components/user_prefs", "//content/public/browser", "//extensions/common" ]
   if (!is_win) {
     public_deps += [ ":mods_engine" ]
+    deps += [ ":mod_api_events" ]  # the events of chrome.crescent end with the service (mods_service.h)
+  }
+}
+
+# ---- chrome.crescent, the base (v0.2 step 7, PR 15) ----
+# What the API answers, with no Chromium type but base: the facts of an extension and the kind of caller they make, each method over an interface to the browser's answers, the
+# Spaces as the registry lists them, and who gets an event. The gate itself is the core's (native/core/config/mod_api_gate.h, in config_core).
+source_set("mod_api_core") {
+  sources = [ "mod_api_methods.cc", "mod_api_methods.h", "mod_api_permissions.cc", "mod_api_permissions.h" ]
+  public_deps = [ ":config_core", ":workspace_registry", "//base" ]
+}
+# Every method as every kind of caller, the events' recipients and the Spaces' ids against the registry, over Chromium's real base.
+executable("mod_api_smoke") {
+  testonly = true
+  sources = [ "mod_api_smoke.cc" ]
+  deps = [ ":config_core", ":mod_api_core", ":start_page_policy", ":theme_vars_policy", ":themes", ":workspace_registry", "//base", "//base:i18n", "//components/prefs", "//url" ]
+}
+# The `crescent` key of a manifest, read as Chromium reads a manifest (registered in chrome/common/extensions/chrome_manifest_handlers.cc by 0008-browser-services-and-features.patch,
+# so it is in the renderer too: it depends on the portable core and on //extensions/common alone).
+source_set("mod_manifest_handler") {
+  sources = [ "mod_manifest_handler.cc", "mod_manifest_handler.h" ]
+  public_deps = [ ":config_core", "//base", "//extensions/common" ]
+}
+# Who an extension is to the API: Chromium's extension, a Profile and the mods engine (null on Windows, where there is none) made into the core's kind of caller.
+source_set("mod_api_caller") {
+  sources = [ "mod_api_caller.cc", "mod_api_caller.h" ]
+  public_deps = [ ":config_core", "//base" ]
+  deps = [ ":mod_api_core", ":mod_manifest_handler", ":staged_mod_policy", "//chrome/browser/profiles:profile", "//extensions/common" ]
+  if (!is_win) {
+    deps += [ ":mods_engine" ]
+  }
+}
+# What the API reads of the browser: the look, the registry and the windows' active Spaces, by the functions Crescent's own windows use.
+source_set("mod_api_backend") {
+  sources = [ "mod_api_backend.cc", "mod_api_backend.h" ]
+  public_deps = [ ":mod_api_core", "//base" ]
+  deps = [
+    ":onboarding_public",  # prism_views.h: CurrentThemeTokens
+    ":page_bar_public",    # theme_vars_handler.h: ThemeTokensForContents (defined in browser_view, with the rest of the handler)
+    ":sidebar_commands",   # workspace_commands.h: ActiveSpace, CanUseSpaces
+    ":theme_vars_policy",
+    ":workspace_registry",
+    "//chrome/browser/profiles:profile",
+    "//chrome/browser/ui/browser_window",
+    "//chrome/browser/ui/tabs:tab_strip",
+    "//components/prefs",
+    "//components/sessions",  # SessionTabHelper: the window a page is in
+    "//components/sessions:session_id",
+    "//content/public/browser",
+  ]
+}
+if (!is_win) {
+  # The events, one set per regular Profile, owned by the mods service.
+  source_set("mod_api_events") {
+    sources = [ "mod_api_events.cc", "mod_api_events.h" ]
+    public_deps = [ ":config_core", "//base", "//chrome/browser/ui/browser_window", "//chrome/browser/ui/tabs:tab_strip_model_observer", "//components/prefs" ]
+    deps = [
+      ":mod_api_backend",
+      ":mod_api_caller",
+      ":mod_api_core",
+      ":mods_engine",
+      ":onboarding_public",  # prism_views.h: SubscribeShownLookChanged
+      ":sidebar_commands",   # workspace_commands.h
+      ":theme_vars_policy",
+      ":workspace_registry",
+      "//chrome/browser/profiles:profile",
+      "//chrome/browser/ui/browser_window",
+      "//chrome/browser/ui/tabs:tab_strip",
+      "//components/sessions",
+      "//components/sessions:session_id",
+      "//content/public/browser",
+      "//extensions/browser",
+      "//extensions/common",
+      "//ui/native_theme",
+    ]
+  }
+}
+# The functions of chrome.crescent. Registered by 0008-browser-services-and-features.patch (chrome/browser/extensions/api/BUILD.gn, with the schemas in
+# chrome/common/extensions/api/api_sources.gni).
+source_set("mod_api") {
+  sources = [ "mod_api_gate.cc", "mod_api_gate.h", "mod_api_spaces.cc", "mod_api_spaces.h", "mod_api_theme.cc", "mod_api_theme.h" ]
+  public_deps = [ ":mod_api_core", "//base", "//extensions/browser" ]
+  deps = [ ":config_core", ":mod_api_backend", ":mod_api_caller", "//chrome/browser/profiles:profile", "//content/public/browser" ]
+  if (!is_win) {
+    deps += [ ":mod_api_events", ":mods_engine", ":mods_service" ]
   }
 }
 # ---- SuperBoost CSS (v0.2 step 6, PR 5) ----

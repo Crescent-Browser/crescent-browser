@@ -259,6 +259,13 @@ target_compile_options(crescent_config_mod_manifest_test PRIVATE ${CRESCENT_STRI
 add_test(NAME crescent_config_mod_manifest COMMAND crescent_config_mod_manifest_test)
 set_tests_properties(crescent_config_mod_manifest PROPERTIES TIMEOUT 120)
 
+# chrome.crescent's gate (v0.2 step 7, PR 15): who may call a method or receive an event, for every kind of caller, every method and event with and without its permission.
+add_executable(crescent_config_mod_api_gate_test ${CMAKE_CURRENT_SOURCE_DIR}/test/mod_api_gate_test.cc)
+target_link_libraries(crescent_config_mod_api_gate_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_mod_api_gate_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_mod_api_gate COMMAND crescent_config_mod_api_gate_test)
+set_tests_properties(crescent_config_mod_api_gate PROPERTIES TIMEOUT 120)
+
 # Mods load (v0.2 step 7, PR 13): the extension id and key a mod has, the path rule for a staged copy, the reader of a mod's folder, the staged copy (made from the bytes that
 # were read and read back), the scan of mods/, and every decision about what runs. POSIX only, like the file layer.
 if(NOT WIN32)

@@ -178,7 +178,7 @@ not produce this file yet, as for `0012`.
 Everything else is not in the patch. The question Chromium asks **where it acts** is answered by Crescent's `ManagementPolicy::Provider` (`ModsPolicyProvider` in `mods_service.cc`, registered per Profile when the extension system is ready): `UserMayLoad` in the install check, before any preference is written, and `MustRemainDisabled` for an enable, a refresh of the policy and a toggle of developer mode. An extension inside a staging folder (by the shape of its resolved path) is allowed only when the mods engine has a live record for exactly its id, its folder and its generation, and the id is one the engine installed. The record is not used up: while the mod is on, every such question is answered yes. See `docs/implementation-status.md` for the order Chromium asks in, with line numbers. The code is in `chromium/crescent/mods_*` and
 `staged_mod_policy.*`. `git apply --check` passes on the pinned tree's files; the strict Chromium build compiled the patched file.
 
-## SuperBoost CSS (0016, hand-written, not compiled)
+## SuperBoost CSS (0016, hand-written)
 
 `0016-superboost-css.patch` is written by hand, against the stack through `0015`. It makes the CSS of the boosts in the config folder's `superboosts/` reach pages, and touches eight files. Its code is in `chromium/crescent/superboost_*` and `chromium/crescent/superboost/extension/`.
 
@@ -189,4 +189,17 @@ Everything else is not in the patch. The question Chromium asks **where it acts*
 - `chrome/browser/ui/views/frame/BUILD.gn`: `superboost_tabs.cc` with the browser view (it is called by `AttachBoosts`, `boost_engine.cc`) and the dependency that gives it the service's headers.
 - `chrome/BUILD.gn`: the macOS bundle target that puts the manifest in the Chromium framework's `Resources/crescent_superboost/` (`chrome::DIR_RESOURCES`), beside the blocking extension's, and, for Linux, ChromeOS and Windows, a `data_deps` line on `chrome_initial` for the `copy()` target of `//crescent` that puts it in `resources/crescent_superboost/` beside the program. The Linux and Windows installer file lists are not changed.
 
-`git apply --check` passes on the pinned tree's files with `0001` to `0015` applied. It has not been compiled.
+`git apply --check` passes on the pinned tree's files with `0001` to `0015` applied, and the strict Chromium build compiled the patched files.
+
+## `chrome.crescent` (0008, hand-written)
+
+Row 15 of the v0.2 plan adds fourteen hunks to `0008-browser-services-and-features.patch`. They apply with plain `git apply`, without fuzz, after `0003` and `0004` (which also touch `generated_resources.grd`). No other patch touches these files.
+
+- The permission: `api_permission_id.mojom` (`kCrescent = 276`), `enums.xml`, `chrome_api_permissions.cc` (`"crescent"`, never optional), `chrome_permission_message_rules.cc` and the message in `generated_resources.grd` ("Use Crescent's API for mods").
+- The feature files: `_permission_features.json` (`crescent` for unpacked extensions, and a component entry for SuperBoost whose allowlist is a placeholder of 40 zeros until boosts have scripts, in row 10), `_api_features.json` (`crescent.theme` and `crescent.spaces`) and `_manifest_features.json` (the `crescent` key, manifest version 3 or more, unpacked only).
+- The manifest handler: `chrome_manifest_handlers.cc` registers `ModManifestHandler`, and `chrome/common/extensions/BUILD.gn` depends on `//crescent:mod_manifest_handler`.
+- The API: `chrome/common/extensions/api/crescent_theme.json` and `crescent_spaces.json` (new), `api_sources.gni`, and `chrome/browser/extensions/api/BUILD.gn`, which lists the two schemas in `custom_impl_schemas` and their header in `inputs` (they use `implemented_in`), and adds `//crescent:mod_api` to the implementations and to the registration.
+
+The implementation is `chromium/crescent/mod_api_*.{h,cc}` and `mod_manifest_handler.{h,cc}`. The live check is `tools/chromium-crescent-api-live-smoke.mjs`.
+
+Round 2 adds the history lines: `CRESCENT_THEME_ON_CHANGED`, `CRESCENT_SPACES_ON_CHANGED` and `CRESCENT_SPACES_ON_ACTIVE_CHANGED` (586 to 588) at the end of `extensions/browser/extension_event_histogram_value.h`, `CRESCENTTHEME_GET`, `CRESCENTSPACES_LIST` and `CRESCENTSPACES_GETACTIVE` (1997 to 1999) at the end of `extension_function_histogram_value.h`, and the same lines in `tools/metrics/histograms/metadata/extensions/enums.xml`. **They are append-only lines at the end of Chromium's own lists, so they conflict at a rebase onto a Chromium that appended its own.** Move ours after the new last value, in all three files and in `crescent/mod_api_theme.h`, `mod_api_spaces.h` and `mod_api_events.cc` (`HistogramValueOf`). The router refuses `events::UNKNOWN`, which is why they are there. Both permission entries and the manifest feature also have `"min_manifest_version": 3` and `"component_extensions_auto_granted": false`.
