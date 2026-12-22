@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "native/core/config/mod_manifest.h"
+#include "native/core/config/mod_widgets.h"  // HasUnsafeWidgetCharacter
 
 #include <algorithm>
 #include <array>
@@ -142,6 +143,16 @@ bool IsChromiumVersion(std::string_view version) {
 bool IsEntryName(std::string_view id) {
   if (id.empty() || id.size() > 32 || !IsSmallAlnum(id[0])) return false;
   return std::all_of(id.begin(), id.end(), [](char c) { return IsSmallAlnum(c) || c == '-'; });
+}
+
+bool IsHttpsAddress(std::string_view address) {
+  constexpr std::string_view kScheme = "https://";
+  if (address.size() < kScheme.size()) return false;
+  for (size_t i = 0; i < kScheme.size(); ++i) {
+    const char c = address[i];
+    if ((c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c) != kScheme[i]) return false;
+  }
+  return true;
 }
 
 // A pattern of sites that names a port ("https://example.test:8443/*", "https://example.test:*/*"): its host, up to the first "/", holds a colon.
@@ -763,7 +774,10 @@ void Reader::ReadWidgets(const Value& entries) {
         widget.id = id;
       }
     }
-    Text(item, "title", Dotted(key, "title"), kMaxModTitleBytes, true, Code::kEntry, &widget.title);
+    // The title is drawn beside what the mod sends, so it holds what that may hold.
+    if (Text(item, "title", Dotted(key, "title"), kMaxModTitleBytes, true, Code::kEntry, &widget.title) && HasUnsafeWidgetCharacter(widget.title)) {
+      p_.Add(Code::kEntry, Dotted(key, "title"), Dotted(key, "title") + " has a text-direction or invisible character");
+    }
     if (const Value* click = item.Find("on_click")) {
       const std::string click_key = Dotted(key, "on_click");
       if (click->IsString() && click->string_value() == "event") {
@@ -775,8 +789,8 @@ void Reader::ReadWidgets(const Value& entries) {
         const Value* open = click->Find("open");
         if (click->size() != 1 || open == nullptr || !open->IsString()) {
           p_.Add(Code::kEntry, click_key, click_key + " as an object must be {\"open\": an address}");
-        } else if (!IsPlainWebAddress(open->string_value(), kMaxModOpenAddressBytes)) {
-          p_.Add(Code::kEntry, Dotted(click_key, "open"), Dotted(click_key, "open") + " must be an http or https address of at most " + std::to_string(kMaxModOpenAddressBytes) + " bytes");
+        } else if (!IsPlainWebAddress(open->string_value(), kMaxModOpenAddressBytes) || !IsHttpsAddress(open->string_value())) {
+          p_.Add(Code::kEntry, Dotted(click_key, "open"), Dotted(click_key, "open") + " must be an https address of at most " + std::to_string(kMaxModOpenAddressBytes) + " bytes");
         } else {
           widget.click = ModWidgetClick::kOpen;
           widget.open = open->string_value();
@@ -1206,7 +1220,11 @@ constexpr std::string_view kPageHtml = R"(<!doctype html>
 )";
 
 constexpr std::string_view kWorker = R"(// The widget's worker. It may sleep; the last text stays on screen.
-chrome.crescent.widgets.set('main', { text: '@NAME@' });
+// Put [widget.main] with slot = "sidebar.top" and source = "mod:<your mod's id>/main" in layout.toml to see it.
+const fill = () => chrome.crescent.widgets.set('main', { text: '@NAME@' });
+fill();
+// Starts the worker when Crescent starts, so that the line is there again.
+chrome.runtime.onStartup.addListener(fill);
 chrome.crescent.widgets.onClicked.addListener((click) => {
   chrome.crescent.widgets.set(click.id, { text: 'Clicked' });
 });

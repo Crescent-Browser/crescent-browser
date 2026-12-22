@@ -308,6 +308,11 @@ struct ModStatusRefusal {
   std::string method, code, permission, time;  // permission empty for NOT_AVAILABLE
   bool operator==(const ModStatusRefusal&) const = default;
 };
+// A line a mod shows in the sidebar now (mod_widgets.h).
+struct ModStatusWidget {
+  std::string id, text, badge;
+  bool operator==(const ModStatusWidget&) const = default;
+};
 struct ModStatusEntry {
   std::string profile;  // the Profile's folder
   std::string id;
@@ -316,6 +321,7 @@ struct ModStatusEntry {
   bool running = false;
   std::vector<std::string> problems;
   std::vector<ModStatusRefusal> refused;  // the oldest first
+  std::vector<ModStatusWidget> widgets = {};  // not listed when there is none
   bool operator==(const ModStatusEntry&) const = default;
 };
 

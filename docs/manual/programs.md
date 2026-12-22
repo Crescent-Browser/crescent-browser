@@ -3,7 +3,7 @@
 
 Some entries in your config files can name a program of yours: a command that runs something, a search provider, a Live Folder, a widget. This page is about the one switch that lets any of them run, and the rules every program must meet first.
 
-**So far three things use this: commands, Live Folders filled by a program and `script` sections of your pages.** A command uses it for a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)), a `provider`'s program ([Live results](commands.md#live-results-providers)) and an `open` path that starts a program ([which paths](commands.md#a-path-that-starts-a-program)). A Live Folder uses it when a program fills it ([Live Folders](live-folders.md)). A `script` section of a page runs its program while the page is shown ([pages](config-folder.md#pages-and-pagestoml)): 30 seconds, at most 64 KiB, two at once. Widgets come later.
+**So far three things use this: commands, Live Folders filled by a program and `script` sections of your pages.** A command uses it for a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)), a `provider`'s program ([Live results](commands.md#live-results-providers)) and an `open` path that starts a program ([which paths](commands.md#a-path-that-starts-a-program)). A Live Folder uses it when a program fills it ([Live Folders](live-folders.md)). A `script` section of a page runs its program while the page is shown ([pages](config-folder.md#pages-and-pagestoml)): 30 seconds, at most 64 KiB, two at once. Widget programs are not run yet.
 
 ## Run my programs
 

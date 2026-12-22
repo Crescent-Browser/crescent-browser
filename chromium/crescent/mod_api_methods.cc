@@ -315,6 +315,43 @@ ModApiResult SpacesSwitch(std::string_view method, const base::ListValue& args, 
   return Nothing();
 }
 
+// widgets.set(id, {text, badge, tooltip, tone}): the shape is judged here; which widgets there are, the limits and the rate are the source's (mod_widgets.h).
+// The arguments of widgets.set. Empty when they are some, else what the method takes. A size is asked before a string is copied.
+std::string ReadWidgetArguments(const base::ListValue& args, config::ModWidgetContent* content) {
+  constexpr char kShape[] = "a widget's id and {text, badge, tooltip, tone}";
+  if (args.size() != 2 || !args[0].is_string() || args[0].GetString().size() > config::kMaxModWidgetIdBytes || !args[1].is_dict()) return kShape;
+  bool has_text = false;
+  for (const auto [key, value] : args[1].GetDict()) {
+    const size_t most = config::ModWidgetFieldBytes(key);
+    if (most == 0 || !value.is_string()) return kShape;
+    if (value.GetString().size() > most) return "a shorter " + key;
+    if (key == "text") {
+      content->text = value.GetString();
+      has_text = true;
+    } else if (key == "badge") {
+      content->badge = value.GetString();
+    } else if (key == "tooltip") {
+      content->tooltip = value.GetString();
+    } else {
+      const std::optional<config::WidgetTone> tone = config::WidgetToneFromName(value.GetString());
+      if (!tone) return "a tone of \"normal\", \"accent\" or \"warn\"";
+      content->tone = *tone;
+    }
+  }
+  return has_text ? std::string() : std::string(kShape);
+}
+
+ModApiResult WidgetsSet(std::string_view method, const base::ListValue& args, ModApiBackend* backend) {
+  config::ModWidgetContent content;
+  if (const std::string wanted = ReadWidgetArguments(args, &content); !wanted.empty()) {
+    std::string limit = backend->WidgetsRefused();
+    return limit.empty() ? BadArguments(method, wanted) : Failed(std::move(limit));
+  }
+  std::string error = backend->WidgetsSet(args[0].GetString(), std::move(content));
+  if (!error.empty()) return Failed(std::move(error));
+  return Nothing();
+}
+
 // Nothing of a call is held while pages/ is read: the caller asks again.
 constexpr char kPagesNotReady[] = "BUSY: your pages are still being read";
 
@@ -390,6 +427,8 @@ ModApiResult RunModApi(std::string_view method, const base::ListValue& args, con
     result.ok = true;
     return result;
   }
+  // ---- widgets ----
+  if (method == "widgets.set") return WidgetsSet(method, args, backend);
   // An event, or a method of a version this Crescent does not have.
   return Failed("NOT_AVAILABLE: crescent." + std::string(method) + " is not a method of this version of chrome.crescent");
 }

@@ -5,18 +5,20 @@
 # This file belongs to Crescent Browser and is replaced every time Crescent is updated. Do not edit it: the next update would replace your edit. Your own widgets
 # go in your config folder, in a file with the same name (Settings > Advanced > Open config folder).
 
-# NOTHING IS DRAWN YET. Widgets ship in a later version. This version reads layout.toml and checks it (`crescent config check`), draws no widget and runs no
-# widget's program. You can write a widget now and have it checked; nothing you can see changes.
+# WIDGETS OF YOUR OWN PROGRAMS ARE NOT RUN YET. A line that a mod fills (`source`, below) is drawn in the sidebar. A widget with `exec` is read and checked
+# (`crescent config check`), its program is not run and nothing of it is drawn.
 
 # Updates keep your changes, Settings never writes layout.toml, and a mistake in it never stops the browser. A widget that is wrong is ignored on its own (every
 # other widget still applies) and the problem is listed in Settings > Advanced and in config-status.json, which also lists each widget under "programs". A mistake
 # in the file's writing itself (a bracket or a quote that is not closed) is different: the file cannot be read at all, and the line is named.
 #
-# A widget is a small piece of text in the sidebar that one of your own programs prints. Write one [widget.<id>] table for each. The id is lowercase letters,
+# A widget is a small line of text in the sidebar that a mod fills, or one of your own programs prints. Write one [widget.<id>] table for each. The id is lowercase letters,
 # digits, "-" and "_", starting with a letter or a digit, at most 48 characters. layout.toml holds widgets only: any other table is refused.
 #
 #   slot      needed. "sidebar.top" (above the tabs) or "sidebar.bottom" (above the footer).
-#   exec      needed. The program and its arguments, a list of text in quotes. No shell and no placeholders: the first item is `scripts/<name>` (a program in your
+#   source    "mod:<mod id>/<widget id>": a line that a mod declares and fills. A widget has `source` or `exec`, never both, and one with `source` takes no
+#             `interval` and no `on_click`: the mod's manifest says what a click does.
+#   exec      needed without `source`. The program and its arguments, a list of text in quotes. No shell and no placeholders: the first item is `scripts/<name>` (a program in your
 #             config folder's scripts folder), `~/...`, `{path:name}/...` (a place from local/paths.toml) or a full path, and the others are plain text.
 #   title     optional. The widget's name for a screen reader and the first line of its tooltip, at most 200 bytes on one line.
 #   interval  optional. How often the program runs, as a number and a unit: 30s to 24h ("30s", "5m", "1h"). Default 5m.
@@ -42,6 +44,11 @@
 # interval = "5m"
 # on_click = "https://github.com/pulls"
 # order = 10
+
+# [widget.timer]
+# slot = "sidebar.top"
+# source = "mod:alex.pomodoro/main"
+# order = 20
 
 # [widget.disk]
 # slot = "sidebar.bottom"

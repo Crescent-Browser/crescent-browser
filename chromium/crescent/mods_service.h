@@ -117,6 +117,11 @@ class ModsService : public KeyedService, public ModsHost, public extensions::Ext
   base::OneShotTimer status_timer_;
   std::vector<std::string> on_at_start_;
   bool start_noted_ = false;
+  // The lines the mods show in the sidebar, which change often: config-status.json follows them at most every five seconds.
+  base::OneShotTimer widgets_status_timer_;
+  base::CallbackListSubscription widgets_subscription_;
+  base::CallbackListSubscription layout_subscription_;
+  void WidgetsStatusLater();
   base::WeakPtrFactory<ModsService> weak_factory_{this};
 };
 #endif  // !BUILDFLAG(IS_WIN)

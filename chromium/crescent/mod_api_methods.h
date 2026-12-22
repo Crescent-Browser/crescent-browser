@@ -16,6 +16,7 @@
 
 #include "base/values.h"
 #include <native/core/config/mod_api_gate.h>
+#include <native/core/config/mod_widgets.h>
 
 namespace crescent {
 
@@ -124,6 +125,12 @@ class ModApiBackend {
   virtual base::ListValue PagesList() = 0;
   // Fills one `mod` section of the calling mod. Empty when taken, else the error ("<CODE>: <sentence>").
   virtual std::string PagesSetSection(const std::string& page, const std::string& section, const base::DictValue& data) = 0;
+
+  // ---- widgets ----
+  // Fills one of the widgets the calling mod declares. Empty when taken, else the error ("<CODE>: <sentence>").
+  virtual std::string WidgetsSet(const std::string& widget_id, config::ModWidgetContent content) = 0;
+  // A widgets.set that is not one: counted against the mod's rate all the same. Empty, or the LIMIT error.
+  virtual std::string WidgetsRefused() = 0;
 };
 
 // chrome.windows.WINDOW_ID_CURRENT, the value a missing windowId means.

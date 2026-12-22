@@ -1,6 +1,11 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/mod_api_backend.h"
 
+#include "crescent/mod_manifest_handler.h"
+#include "crescent/mod_widgets_profile.h"
+#include "extensions/browser/extension_registry.h"
+#include "extensions/common/extension.h"
+
 #include <string>
 #include <utility>
 #include <vector>
@@ -142,6 +147,27 @@ std::string BrowserModApiBackend::PagesSetSection(const std::string& page, const
   PagesService* pages = PagesServiceFor(profile_);
   if (!pages) return "NOT_AVAILABLE: there are no pages here";
   return pages->SetModSection(actor_, page, section, data);
+}
+
+// ---- widgets ----
+
+std::string BrowserModApiBackend::WidgetsSet(const std::string& widget_id, config::ModWidgetContent content) {
+  ProfileWidgets* widgets = ProfileWidgets::For(profile_);
+  extensions::ExtensionRegistry* registry = extensions::ExtensionRegistry::Get(profile_);
+  const extensions::Extension* extension = registry ? registry->enabled_extensions().GetByID(extension_id_) : nullptr;
+  const extensions::ModManifestInfo* manifest = extension ? extensions::ModManifestInfo::Get(extension) : nullptr;
+  if (!widgets || !manifest) return "NOT_AVAILABLE: the sidebar has no line for this caller";
+  config::ModWidgetOwner owner;
+  owner.extension_id = extension_id_;
+  owner.mod_id = manifest->mod_id;
+  owner.mod_name = extension->name();
+  owner.declared = manifest->widgets;
+  return widgets->Set(owner, widget_id, std::move(content));
+}
+
+std::string BrowserModApiBackend::WidgetsRefused() {
+  ProfileWidgets* widgets = ProfileWidgets::For(profile_);
+  return widgets ? widgets->Count(extension_id_) : std::string();
 }
 
 ModApiBackend::ActiveSpaceAnswer BrowserModApiBackend::SpacesGetActive(int window_id) {

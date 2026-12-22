@@ -1317,6 +1317,8 @@ portable_cpp("config_core") {
     "native/core/config/mod_manifest.cc",
     "native/core/config/mod_panel_ids.h",
     "native/core/config/mod_manifest.h",
+    "native/core/config/mod_widgets.cc",
+    "native/core/config/mod_widgets.h",
     "native/core/config/mod_permissions.h",
     "native/core/config/mods_page.cc",
     "native/core/config/mods_page.h",
@@ -1592,6 +1594,7 @@ source_set("mods_service") {
   if (!is_win) {
     public_deps += [ ":mods_engine" ]
     deps += [ ":mod_api_events" ]  # the events of chrome.crescent end with the service (mods_service.h)
+    deps += [ ":mod_widgets_profile", ":mod_manifest_handler" ]  # the lines config-status.json lists, and a mod's addresses
   }
 }
 
@@ -1613,6 +1616,7 @@ executable("mod_api_smoke") {
 source_set("mod_manifest_handler") {
   sources = [ "mod_manifest_handler.cc", "mod_manifest_handler.h" ]
   public_deps = [ ":config_core", "//base", "//extensions/common" ]
+  deps = [ "//url" ]
 }
 # Who an extension is to the API: Chromium's extension, a Profile and the mods engine (null on Windows, where there is none) made into the core's kind of caller.
 source_set("mod_api_caller") {
@@ -1622,6 +1626,12 @@ source_set("mod_api_caller") {
   if (!is_win) {
     deps += [ ":mods_engine" ]
   }
+}
+# The lines of mods in a Profile's sidebar (v0.2 step 7, row 18): filled by widgets.set, drawn by sidebar_widgets.cc (0018-mod-widgets.patch).
+source_set("mod_widgets_profile") {
+  sources = [ "mod_widgets_profile.cc", "mod_widgets_profile.h" ]
+  public_deps = [ ":config_core", "//base" ]
+  deps = [ "//chrome/browser/profiles:profile" ]
 }
 # Who is making a change (change_origin.h). The state's one definition, change_origin.cc, is compiled into the browser on every system (0010, 0013, 0014, 0016).
 source_set("change_origin_public") {
@@ -1637,6 +1647,8 @@ source_set("mod_api_backend") {
     ":onboarding_public",  # prism_views.h: CurrentThemeTokens
     ":page_bar_public",    # theme_vars_handler.h: ThemeTokensForContents (defined in browser_view, with the rest of the handler)
     ":sidebar_commands",   # workspace_commands.h; browsing_actions.h, command_bar.h (defined in browser_view)
+    ":mod_manifest_handler",  # widgets: which lines a mod declares
+    ":mod_widgets_profile",
     ":pages_profile",  # pages
     ":theme_vars_policy",
     ":workspace_registry",
@@ -1647,6 +1659,8 @@ source_set("mod_api_backend") {
     "//components/sessions",  # SessionTabHelper: the window a page is in
     "//components/sessions:session_id",
     "//content/public/browser",
+    "//extensions/browser",
+    "//extensions/common",
     "//url",
   ]
 }
@@ -1660,6 +1674,7 @@ if (!is_win) {
       ":mod_api_caller",
       ":mod_api_core",
       ":mod_manifest_handler",  # pages: which mod an extension is
+      ":mod_widgets_profile",  # widgets: a click, and a mod that goes
       ":mods_engine",
       ":pages_profile",
       ":onboarding_public",  # prism_views.h: SubscribeShownLookChanged
@@ -1684,6 +1699,7 @@ source_set("mod_api") {
   sources = [ "mod_api_folders.cc", "mod_api_folders.h", "mod_api_gate.cc", "mod_api_gate.h", "mod_api_pins.cc", "mod_api_pins.h", "mod_api_spaces.cc", "mod_api_spaces.h", "mod_api_tabs.cc", "mod_api_tabs.h", "mod_api_theme.cc", "mod_api_theme.h" ]
   # pages
   sources += [ "mod_api_pages.cc", "mod_api_pages.h" ]
+  sources += [ "mod_api_widgets.cc", "mod_api_widgets.h" ]  # widgets
   public_deps = [ ":mod_api_core", "//base", "//extensions/browser" ]
   deps = [ ":pages_profile", ":config_core", ":mod_api_backend", ":mod_api_caller", ":mod_manifest_handler", "//chrome/browser/profiles:profile", "//content/public/browser", "//extensions/common" ]
   if (!is_win) {

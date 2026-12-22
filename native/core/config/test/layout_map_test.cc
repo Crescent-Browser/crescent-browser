@@ -148,7 +148,7 @@ void OnlyWidgets() {
 
 void Keys() {
   g_section = "keys";
-  const std::string use = "; use slot, title, exec, interval, on_click, order and hidden";
+  const std::string use = "; use slot, title, exec, source, interval, on_click, order and hidden";
   Refused(kGood + "colour = 1\n", "unknown key \"colour\"" + use, "an unknown key");
   Refused(kGood + "every = \"5m\"\n", "unknown key \"every\"" + use, "a Live Folder's word");
   Refused(kGood + "run = [\"scripts/a\"]\n", "unknown key \"run\"" + use, "run is not exec");
@@ -427,13 +427,13 @@ void Programs() {
   Check(programs[0].kind == "widget" && programs[0].id == "a" && programs[0].file == "layout.toml" && programs[0].program == "{path:tools}/run", "the first, a hidden one");
   Check(programs[1].id == "b" && programs[1].program == "scripts/prs", "the second");
   for (const ProgramEntry& program : programs) {
-    CheckEq(program.skipped, "widgets are drawn from Step 7", program.id + " does not run");
+    CheckEq(program.skipped, "Crescent does not run widget programs yet", program.id + " does not run");
     Check(!program.last_run && program.resolved.empty(), "and has no run");
   }
   const CombinedLayout mine = CombineLayoutFiles(ParseOrDie(Widget("a")), ParseOrDie(Widget("z")), kRuns);
   const std::vector<ProgramEntry> both = LayoutProgramEntries(mine.resolved);
   Check(both.size() == 2 && both[0].file == "layout.toml" && both[1].file == "local/layout.toml", "each widget is listed with the file that declared it");
-  CheckEq(BuildProgramsJson({programs[1]}), "[\n    {\"kind\": \"widget\", \"id\": \"b\", \"file\": \"layout.toml\", \"program\": \"scripts/prs\", \"skipped\": \"widgets are drawn from Step 7\"}\n  ]",
+  CheckEq(BuildProgramsJson({programs[1]}), "[\n    {\"kind\": \"widget\", \"id\": \"b\", \"file\": \"layout.toml\", \"program\": \"scripts/prs\", \"skipped\": \"Crescent does not run widget programs yet\"}\n  ]",
           "as config-status.json writes it");
 }
 
@@ -708,7 +708,7 @@ void Shipped(const std::string& path) {
   Check(parsed.value.size() == 0, "every line is a comment");
   const std::string mine = UserExample(kLayoutFileName, text);
   Check(mine.rfind("# Your own layout.toml for Crescent Browser.", 0) == 0, "Copy example gives it the person's header");
-  Check(mine.find("NOTHING IS DRAWN YET") != std::string::npos, "the shipped file and the person's copy say that nothing is drawn");
+  Check(mine.find("NOT RUN YET") != std::string::npos, "the shipped file and the person's copy say that programs are not run");
   // Uncommented, what the file shows is good: from the first "# [widget." up to the example script, each "# " line is a line of the example.
   const size_t start = text.find("\n# [widget.");
   const size_t stop = text.find("\n# scripts/");
@@ -723,8 +723,9 @@ void Shipped(const std::string& path) {
   }
   const LayoutResolved shown = ResolveLayout(ParseOrDie(example), {});
   Check(shown.warnings.empty(), "the example reads without a warning: " + Joined(shown.warnings));
-  CheckEq(Ids(shown), "disk prs", "its two widgets, in their order");
-  if (shown.widgets.size() != 2) return;
+  CheckEq(Ids(shown), "disk prs timer", "its three widgets, in their order");
+  if (shown.widgets.size() != 3) return;
+  Check(shown.widgets[2].mod_id == "alex.pomodoro" && shown.widgets[2].mod_widget == "main", "a mod's line");
   Check(shown.widgets[1].click == WidgetClick::kAddress && shown.widgets[0].click == WidgetClick::kCommand && shown.widgets[0].on_click == "downloads.open",
         "an address and a command");
 }

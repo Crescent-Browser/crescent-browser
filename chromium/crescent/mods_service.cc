@@ -20,6 +20,10 @@
 #include "crescent/mod_api_events.h"
 #include <native/core/config/mod_api_refusals.h>
 #endif
+#if !BUILDFLAG(IS_WIN)
+#include "crescent/mod_manifest_handler.h"
+#include "crescent/mod_widgets_profile.h"
+#endif
 #include "crescent/staged_mod_policy.h"
 #include "extensions/browser/blocklist_extension_prefs.h"
 #include "extensions/browser/blocklist_state.h"
@@ -104,6 +108,7 @@ void ModsService::Shutdown() {
   }
   engine_subscription_ = base::CallbackListSubscription();
   status_timer_.Stop();
+  widgets_status_timer_.Stop();
   // A Profile that is unloaded runs no mod any more: its rows leave config-status.json.
   if (ConfigService* config = ConfigService::Get(); config && engine_) config->SetModStatuses(profile_->GetPath().BaseName().AsUTF8Unsafe(), {});
   engine_.reset();
@@ -127,6 +132,9 @@ void ModsService::OnExtensionsReady() {
   registry_observation_.Observe(registry_);
   api_events_ = std::make_unique<ModApiEvents>(profile_, engine_.get());
   engine_subscription_ = engine_->AddChangedCallback(base::BindRepeating(&ModsService::OnEngineChanged, base::Unretained(this)));
+  if (ProfileWidgets* widgets = ProfileWidgets::For(profile_)) widgets_subscription_ = widgets->OnChanged(base::BindRepeating(&ModsService::WidgetsStatusLater, base::Unretained(this)));
+  // layout.toml says which lines are placed.
+  layout_subscription_ = config->Subscribe(base::BindRepeating(&ModsService::WidgetsStatusLater, base::Unretained(this)));
   refusals_->SetChangedCallback([service = weak_factory_.GetWeakPtr()] {
     if (service) service->StatusLater();
   });
@@ -174,10 +182,32 @@ void ModsService::StatusLater() {
   status_timer_.Start(FROM_HERE, base::Seconds(1), base::BindOnce(&ModsService::PublishStatus, base::Unretained(this)));
 }
 
+void ModsService::WidgetsStatusLater() {
+  if (!engine_ || widgets_status_timer_.IsRunning()) return;
+  widgets_status_timer_.Start(FROM_HERE, base::Seconds(5), base::BindOnce(&ModsService::PublishStatus, base::Unretained(this)));
+}
+
 void ModsService::PublishStatus() {
   ConfigService* config = ConfigService::Get();
   if (!config || !engine_) return;
-  config->SetModStatuses(profile_->GetPath().BaseName().AsUTF8Unsafe(), engine_->StatusEntries(profile_->GetPath().BaseName().AsUTF8Unsafe(), refusals_.get()));
+  std::vector<config::ModStatusEntry> entries = engine_->StatusEntries(profile_->GetPath().BaseName().AsUTF8Unsafe(), refusals_.get());
+  // The lines of each mod that this Profile's sidebar shows now: those layout.toml places.
+  ProfileWidgets* widgets = ProfileWidgets::IfExists(profile_);
+  if (widgets && config->layout_resolved()) {
+    for (config::ModStatusEntry& entry : entries) {
+      for (const config::WidgetRow& row : config::PlacedWidgetRows(*config->layout_resolved(), widgets->source(), entry.id)) entry.widgets.push_back({row.widget_id, row.text, row.badge});
+    }
+  }
+  // A widget address Chromium cannot open is a problem of its mod.
+  for (const auto& extension : registry_->enabled_extensions()) {
+    const extensions::ModManifestInfo* manifest = extensions::ModManifestInfo::Get(extension.get());
+    if (!manifest || !engine_->IsInstalledByEngine(extension->id())) continue;
+    for (config::ModStatusEntry& entry : entries) {
+      if (entry.id != manifest->mod_id) continue;
+      entry.problems.insert(entry.problems.end(), manifest->address_problems.begin(), manifest->address_problems.end());
+    }
+  }
+  config->SetModStatuses(profile_->GetPath().BaseName().AsUTF8Unsafe(), std::move(entries));
 }
 
 // ---- ModsHost, on Chromium's extension system ----

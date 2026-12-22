@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // layout.toml (v0.2 step 5, PR 5.7): the declaration of widget slots. The portable half: reading the `[widget.<id>]` tables, their limits and order, and reading what a
-// widget's program prints. Nothing is drawn and nothing runs until Step 7. Design: docs/plans/v0.2/files-and-rules.md, (i) Widget slots.
+// widget's program prints. A line of a mod (`source`) is drawn (mod_widgets.h); a program's (`exec`) is not run yet. Design: docs/plans/v0.2/files-and-rules.md, (i) Widget slots.
 //
 //   [widget.prs]
 //   slot = "sidebar.top"                     # or "sidebar.bottom"
@@ -10,7 +10,13 @@
 //   on_click = "https://github.com/pulls"    # optional: an http or https address, or a command's id
 //   order = 10                               # optional, lower first
 //
-// The id is the table's name ([a-z0-9][a-z0-9_-]{0,47}, entry_id.h). `slot` and `exec` are needed. `slot` is "sidebar.top" (above the tabs) or "sidebar.bottom" (above the
+// A line that a mod fills has `source = "mod:<mod id>/<widget id>"` in place of `exec`, with no `interval` and no `on_click` (the mod's manifest says those):
+//
+//   [widget.timer]
+//   slot = "sidebar.top"
+//   source = "mod:alex.pomodoro/timer"
+//
+// The id is the table's name ([a-z0-9][a-z0-9_-]{0,47}, entry_id.h). `slot` and one of `exec` or `source` are needed. `slot` is "sidebar.top" (above the tabs) or "sidebar.bottom" (above the
 // footer). `title` is the accessibility name and the tooltip's first line, with the rules of a command's title. `exec` is read as a Live Folder's `run` is
 // (ReadProgramList): argv[0] is scripts/<name>, ~/..., a place or a full path, and only a leading {path:name} is a placeholder; here no argument may hold a NUL.
 // `on_click` is an http or https address with a host (IsPlainWebAddress, provider_rows.h, at most kMaxLiveItemUrlBytes, and no placeholder), or the id of a command of
@@ -70,14 +76,14 @@ inline constexpr size_t kMaxWidgetTitleBytes = kMaxCommandTitleBytes;
 inline constexpr int64_t kMinWidgetIntervalSeconds = 30;
 inline constexpr int64_t kMaxWidgetIntervalSeconds = 24 * 60 * 60;
 inline constexpr int64_t kDefaultWidgetIntervalSeconds = 5 * 60;
-inline constexpr char kWidgetEntryKeys[] = "slot, title, exec, interval, on_click, order and hidden";
+inline constexpr char kWidgetEntryKeys[] = "slot, title, exec, source, interval, on_click, order and hidden";
 inline constexpr char kLayoutOnlyWidgets[] = "layout.toml only declares widgets and panels";
 inline constexpr size_t kMaxPanels = 12;
 inline constexpr int64_t kMinPanelWidth = 360;  // Chromium's least width of a side panel's content
 inline constexpr int64_t kMaxPanelWidth = 1200;
 inline constexpr char kPanelEntryKeys[] = "mod, side, width, open_at_start and key";
 // Why a declared widget does not run, as `programs` in config-status.json says it.
-inline constexpr char kWidgetsNotDrawnReason[] = "widgets are drawn from Step 7";
+inline constexpr char kWidgetsNotDrawnReason[] = "Crescent does not run widget programs yet";
 
 enum class WidgetSlot { kSidebarTop, kSidebarBottom };
 const char* WidgetSlotName(WidgetSlot slot);  // "sidebar.top", "sidebar.bottom"
@@ -95,7 +101,9 @@ struct WidgetEntry {
   std::string file = kLayoutFileName;  // the file that declared it: kLayoutFileName or kLocalLayoutFileName
   WidgetSlot slot = WidgetSlot::kSidebarTop;
   std::string title;              // trimmed; empty when not written
-  std::vector<std::string> argv;  // the program and its arguments, as written
+  std::vector<std::string> argv;  // the program and its arguments, as written; empty for a mod's line
+  std::string mod_id;             // source = "mod:<mod id>/<widget id>": the mod that fills the line, and which of its widgets; both empty for a program
+  std::string mod_widget;
   int64_t interval_seconds = kDefaultWidgetIntervalSeconds;
   WidgetClick click = WidgetClick::kNone;
   std::string on_click;  // the address (trimmed) or the id; empty for kNone

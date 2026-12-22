@@ -321,3 +321,10 @@ if(NOT WIN32)
   add_test(NAME crescent_config_code_trust COMMAND crescent_config_code_trust_test ${PROJECT_SOURCE_DIR}/native/core/control/verbs.lock ${CMAKE_CURRENT_SOURCE_DIR}/command_ids.lock)
   set_tests_properties(crescent_config_code_trust PROPERTIES TIMEOUT 300)
 endif()
+
+# The lines of mods in the sidebar's widget slot (v0.2 step 7, row 18): the limits and characters of a line, which widgets a mod may set, the rate, the rows as
+# layout.toml places them and a mod that goes.
+add_executable(crescent_config_mod_widgets_test ${CMAKE_CURRENT_SOURCE_DIR}/test/mod_widgets_test.cc)
+target_link_libraries(crescent_config_mod_widgets_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_mod_widgets_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_mod_widgets COMMAND crescent_config_mod_widgets_test)

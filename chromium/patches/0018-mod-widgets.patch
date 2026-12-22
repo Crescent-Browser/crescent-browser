@@ -1,0 +1,284 @@
+diff --git a/chrome/browser/extensions/api/BUILD.gn b/chrome/browser/extensions/api/BUILD.gn
+index 3b0f3b9..c01ea17 100644
+--- a/chrome/browser/extensions/api/BUILD.gn
++++ b/chrome/browser/extensions/api/BUILD.gn
+@@ -143,6 +143,7 @@ function_registration("api_registration") {
+     "crescent_pages",
+     "crescent_spaces",
+     "crescent_tabs",
++    "crescent_widgets",
+     "crescent_theme",
+     "developer_private",
+     "enterprise_login",
+@@ -170,6 +171,7 @@ function_registration("api_registration") {
+     "//crescent/mod_api_folders.h",
+     "//crescent/mod_api_pins.h",
+     "//crescent/mod_api_pages.h",
++    "//crescent/mod_api_widgets.h",
+     "//crescent/mod_api_spaces.h",
+     "//crescent/mod_api_tabs.h",
+     "//crescent/mod_api_theme.h",
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index fa9fff0..dc545e4 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -777,6 +777,8 @@ source_set("browser_view") {
+   }
+   # Crescent: the sidebar footer's row while a script has a page session (crescent/script_row.h); it is never there where the channel isn't built.
+   sources += [ "//crescent/script_row.cc" ]
++  # Crescent: the widget lines of the sidebar (crescent/sidebar_widgets.h).
++  sources += [ "//crescent/sidebar_widgets.cc" ]
+   # Crescent: the pages of the boost folders (crescent/superboost_tabs.h), put right by the helper AttachBoosts adds to every page.
+   sources += [ "//crescent/superboost_tabs.cc" ]
+   sources += [ "//crescent/superboost_site.cc" ]  # the command, the switch's write and the page bar's popover
+@@ -785,6 +787,7 @@ source_set("browser_view") {
+   }
+   public_deps = [ ":browser_view_header" ]
+   deps = [
++    "//crescent:mod_widgets_profile",
+     "//crescent:script_marks",
+     "//crescent:sidebar_reveal_policy",
+     "//crescent:updater_public",
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 95c67f4..3f4e5a7 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -11,6 +11,7 @@
+ #include "crescent/script_row.h"
+ #include "crescent/sidebar_commands.h"
+ #include "crescent/sidebar_list_scroll.h"
++#include "crescent/sidebar_widgets.h"
+ #include "crescent/tab_appearance.h"
+ #include "crescent/tab_strip_buttons.h"
+ #include "crescent/updater/updater_row.h"
+@@ -216,6 +217,12 @@ VerticalTabStripRegionView::VerticalTabStripRegionView(
+   // Today (crescent/other_computers.h).
+   content_area_view_->AddChildView(crescent::CreateOtherComputersSection(browser_view->browser()));
+ 
++  // Crescent: the lines of the sidebar.bottom widgets
++  // (crescent/sidebar_widgets.h).
++  content_area_view_->AddChildView(crescent::CreateSidebarWidgets(browser_view->browser(), /*bottom=*/true))
++      ->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(0, region_horizontal_padding, 0,
++                                                          region_horizontal_padding));
++
+   // Crescent: Now Playing, above the Space bar, for a page still playing off
+   // screen (crescent/now_playing.h).
+   content_area_view_->AddChildView(crescent::CreateNowPlayingCard(browser_view->browser()))
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
+index 955e7dd..57febf2 100644
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
+@@ -34,6 +34,7 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_view.h"
+ #include "chrome/browser/ui/tabs/crescent_stash.h"
++#include "crescent/sidebar_widgets.h"
+ #include "content/public/browser/navigation_controller.h"
+ #include "ui/base/metadata/metadata_impl_macros.h"
+ #include "ui/gfx/geometry/rect.h"
+@@ -102,6 +103,11 @@ PinnedTabContainerView::PinnedTabContainerView(
+         collection_node_->GetController()->GetBrowserView()->browser()));
+     favorites_hint_ = AddChildView(crescent::CreateFavoritesHint(
+         collection_node_->GetController()->GetBrowserView()->browser()));
++    // The lines of the sidebar.top widgets, under the Favorites
++    // (crescent/sidebar_widgets.h).
++    crescent_widgets_ = AddChildView(crescent::CreateSidebarWidgets(
++        collection_node_->GetController()->GetBrowserView()->browser(),
++        /*bottom=*/false));
+     auto* state_controller =
+         collection_node_->GetController()->GetStateController();
+     CHECK(state_controller);
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
+index 058d8b9..20abe07 100644
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
+@@ -152,6 +152,7 @@ class PinnedTabContainerView
+ 
+   raw_ptr<views::View> folders_ = nullptr;
+   raw_ptr<views::View> favorites_hint_ = nullptr;
++  raw_ptr<views::View> crescent_widgets_ = nullptr;
+   std::optional<crescent::FavoritesDrag> crescent_favorites_drag_;
+   const TabStripOrientation orientation_;
+   raw_ptr<TabCollectionNode> collection_node_ = nullptr;
+diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
+index acbbec8..4f659e1 100644
+--- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
++++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
+@@ -137,11 +137,22 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayoutUncached(
+   const bool show_folders = folders && folders->GetVisible();
+   const int folders_height = show_folders
+       ? folders->GetPreferredSize(views::SizeBounds(folders_width, {})).height() : 0;
++  // Crescent: the widget lines, between the Favorites and the Space's title
++  // row. Hidden (no room) when there is nothing to show.
++  views::View* const widgets = container.crescent_widgets_.get();
++  const bool show_widgets = widgets && widgets->GetVisible();
++  const int widgets_height = show_widgets
++      ? widgets->GetPreferredSize(views::SizeBounds(folders_width, {})).height() +
++            crescent::SidebarRowGap()
++      : 0;
+   if (children.empty()) {
++    if (widgets) layouts.child_layouts.emplace_back(widgets, show_widgets,
++        gfx::Rect(0, area.RowsStart(), folders_width,
++                  show_widgets ? widgets_height - crescent::SidebarRowGap() : 0));
+     if (folders) layouts.child_layouts.emplace_back(folders, show_folders,
+-        gfx::Rect(0, area.RowsStart(), folders_width, folders_height));
++        gfx::Rect(0, area.RowsStart() + widgets_height, folders_width, folders_height));
+     // Crescent: with no loose pins, the Space's folders, then imported pages.
+-    int bottom = area.RowsStart() + folders_height;
++    int bottom = area.RowsStart() + widgets_height + folders_height;
+     std::vector<views::View*> trailing;
+     if (folders) {
+       for (auto* block : crescent::PlaceFolderBlocks(folders, {}).front()) trailing.push_back(block);
+@@ -231,6 +242,13 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayoutUncached(
+       row_index = 0;
+       x = 0;
+     }
++    if (!favorites_pass && widgets) {
++      layouts.child_layouts.emplace_back(widgets, show_widgets,
++          gfx::Rect(0, y, folders_width,
++                    show_widgets ? widgets_height - crescent::SidebarRowGap() : 0));
++      y += widgets_height;
++      total_height = std::max(total_height, y);
++    }
+     if (!favorites_pass && folders) {
+       // Favorites (including their empty drop row) precede the Space's title
+       // row and its pinned rows.
+diff --git a/chrome/common/extensions/api/_api_features.json b/chrome/common/extensions/api/_api_features.json
+index 0124d41..46424dc 100644
+--- a/chrome/common/extensions/api/_api_features.json
++++ b/chrome/common/extensions/api/_api_features.json
+@@ -323,6 +323,10 @@
+     "dependencies": ["permission:crescent"],
+     "contexts": ["privileged_extension"]
+   },
++  "crescent.widgets": {
++    "dependencies": ["permission:crescent"],
++    "contexts": ["privileged_extension"]
++  },
+   "crescent.spaces": {
+     "dependencies": ["permission:crescent"],
+     "contexts": ["privileged_extension"]
+diff --git a/chrome/common/extensions/api/api_sources.gni b/chrome/common/extensions/api/api_sources.gni
+index 8d01fd3..240f82a 100644
+--- a/chrome/common/extensions/api/api_sources.gni
++++ b/chrome/common/extensions/api/api_sources.gni
+@@ -86,6 +86,7 @@ if (enable_extensions) {
+     "crescent_pages.json",
+     "crescent_spaces.json",
+     "crescent_tabs.json",
++    "crescent_widgets.json",
+     "crescent_theme.json",
+     "dictation_private.webidl",
+     "enterprise_reporting_private.webidl",
+diff --git a/chrome/common/extensions/api/crescent_widgets.json b/chrome/common/extensions/api/crescent_widgets.json
+new file mode 100644
+index 0000000..f828d9f
+--- /dev/null
++++ b/chrome/common/extensions/api/crescent_widgets.json
+@@ -0,0 +1,60 @@
++// Copyright 2026 Crescent Authors. MIT License.
++// chrome.crescent.widgets, version 1: fill a line of the sidebar that the mod's
++// manifest declares, for a mod that is on and holds widgets. Handlers:
++// crescent/mod_api_widgets.h; the event is sent by crescent/mod_api_events.h.
++
++[
++  {
++    "namespace": "crescent.widgets",
++    "description": "Use the <code>chrome.crescent.widgets</code> API to fill the lines of the sidebar that your mod declares under <code>crescent.entries.sidebar_widget</code>. It needs the <code>widgets</code> permission in the manifest's <code>crescent.permissions</code>, and only a mod that is on can call it. The person places a line with <code>layout.toml</code>.",
++    "compiler_options": {
++      "implemented_in": "crescent/mod_api_widgets.h"
++    },
++    "types": [
++      {
++        "id": "Content",
++        "type": "object",
++        "description": "What a line says. It is drawn as plain text; control and invisible characters are refused.",
++        "properties": {
++          "text": {"type": "string", "description": "At most 80 characters. With an empty text and badge the line is not shown."},
++          "badge": {"type": "string", "optional": true, "description": "At most 4 characters."},
++          "tooltip": {"type": "string", "optional": true, "description": "At most 200 characters."},
++          "tone": {"type": "string", "optional": true, "description": "normal, accent or warn."}
++        }
++      },
++      {
++        "id": "Click",
++        "type": "object",
++        "description": "A line was clicked.",
++        "properties": {
++          "id": {"type": "string", "description": "The widget's id in the manifest."}
++        }
++      }
++    ],
++    "functions": [
++      {
++        "name": "set",
++        "type": "function",
++        "description": "Fills one of the mod's widgets. A mod may call it at most 120 times in 10 seconds.",
++        "parameters": [
++          {"name": "id", "type": "string"},
++          {"name": "content", "$ref": "Content"}
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": []
++        }
++      }
++    ],
++    "events": [
++      {
++        "name": "onClicked",
++        "type": "function",
++        "description": "A line of this mod whose <code>on_click</code> is <code>event</code> was clicked.",
++        "parameters": [
++          {"name": "click", "$ref": "Click"}
++        ]
++      }
++    ]
++  }
++]
+diff --git a/extensions/browser/extension_event_histogram_value.h b/extensions/browser/extension_event_histogram_value.h
+index 538488f..6c521b5 100644
+--- a/extensions/browser/extension_event_histogram_value.h
++++ b/extensions/browser/extension_event_histogram_value.h
+@@ -613,6 +613,8 @@ enum HistogramValue {
+   CRESCENT_SPACES_ON_ACTIVE_CHANGED = 588,
+   // chrome.crescent.pages
+   CRESCENT_PAGES_ON_SHOWN = 589,
++  // chrome.crescent.widgets
++  CRESCENT_WIDGETS_ON_CLICKED = 590,
+   // Last entry: Add new entries above, then run:
+   // tools/metrics/histograms/update_extension_histograms.py
+   ENUM_BOUNDARY
+diff --git a/extensions/browser/extension_function_histogram_value.h b/extensions/browser/extension_function_histogram_value.h
+index b744a2b..cfc180a 100644
+--- a/extensions/browser/extension_function_histogram_value.h
++++ b/extensions/browser/extension_function_histogram_value.h
+@@ -2072,6 +2072,8 @@ enum HistogramValue {
+   // chrome.crescent.pages
+   CRESCENTPAGES_LIST = 2007,
+   CRESCENTPAGES_SETSECTION = 2008,
++  // chrome.crescent.widgets
++  CRESCENTWIDGETS_SET = 2009,
+   // Last entry: Add new entries above, then run:
+   // tools/metrics/histograms/update_extension_histograms.py
+   ENUM_BOUNDARY
+diff --git a/tools/metrics/histograms/metadata/extensions/enums.xml b/tools/metrics/histograms/metadata/extensions/enums.xml
+index bcddbd0..29160b1 100644
+--- a/tools/metrics/histograms/metadata/extensions/enums.xml
++++ b/tools/metrics/histograms/metadata/extensions/enums.xml
+@@ -832,6 +832,7 @@ Called by update_extension_histograms.py.-->
+   <int value="587" label="CRESCENT_SPACES_ON_CHANGED"/>
+   <int value="588" label="CRESCENT_SPACES_ON_ACTIVE_CHANGED"/>
+   <int value="589" label="CRESCENT_PAGES_ON_SHOWN"/>
++  <int value="590" label="CRESCENT_WIDGETS_ON_CLICKED"/>
+ </enum>
+ 
+ <!-- LINT.ThenChange(//extensions/browser/extension_event_histogram_value.h:HistogramValue) -->
+@@ -2967,6 +2968,7 @@ Called by update_extension_histograms.py.-->
+   <int value="2006" label="CRESCENTSPACES_SWITCH"/>
+   <int value="2007" label="CRESCENTPAGES_LIST"/>
+   <int value="2008" label="CRESCENTPAGES_SETSECTION"/>
++  <int value="2009" label="CRESCENTWIDGETS_SET"/>
+ </enum>
+ 
+ <!-- LINT.ThenChange(//extensions/browser/extension_function_histogram_value.h:HistogramValue) -->

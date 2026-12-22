@@ -25,6 +25,7 @@
 #include "crescent/mod_api_methods.h"
 #include "crescent/mod_api_permissions.h"
 #include "crescent/mod_manifest_handler.h"
+#include "crescent/mod_widgets_profile.h"
 #include "crescent/pages_profile.h"
 #include "crescent/pages_service.h"
 #include "crescent/prism_views.h"
@@ -55,6 +56,7 @@ extensions::events::HistogramValue HistogramValueOf(const std::string& event) {
   if (event == kModApiThemeChangedEvent) return extensions::events::CRESCENT_THEME_ON_CHANGED;
   if (event == kModApiSpacesChangedEvent) return extensions::events::CRESCENT_SPACES_ON_CHANGED;
   if (event == kModApiPagesShownEvent) return extensions::events::CRESCENT_PAGES_ON_SHOWN;
+  if (event == kModApiWidgetClickedEvent) return extensions::events::CRESCENT_WIDGETS_ON_CLICKED;
   DCHECK(event == kModApiSpacesActiveChangedEvent);
   return extensions::events::CRESCENT_SPACES_ON_ACTIVE_CHANGED;
 }
@@ -75,6 +77,8 @@ ModApiEvents::ModApiEvents(Profile* profile, const ModsEngine* engine)
     return true;
   });
   browsers_.Observe(GlobalBrowserCollection::GetInstance());
+  // ---- widgets ----
+  if (ProfileWidgets* widgets = ProfileWidgets::For(profile_)) widget_clicked_ = widgets->OnClicked(base::BindRepeating(&ModApiEvents::WidgetClicked, base::Unretained(this)));
   // A mod that is already on when this starts: what is there now is what changes are told against, taken before anything can change it.
   OnModsChanged();
 }
@@ -138,6 +142,21 @@ void ModApiEvents::OnModGone(const extensions::Extension& extension) {
   PagesService* pages = PagesServiceIfExists(profile_);
   const extensions::ModManifestInfo* manifest = extensions::ModManifestInfo::Get(&extension);
   if (pages && manifest) pages->ForgetMod(manifest->mod_id);
+  // ---- widgets ---- its lines leave every sidebar in this call.
+  if (ProfileWidgets* widgets = ProfileWidgets::IfExists(profile_)) widgets->Forget(extension.id());
+}
+
+// ---- widgets ----
+
+void ModApiEvents::WidgetClicked(const std::string& extension_id, const std::string& widget_id) {
+  extensions::ExtensionRegistry* registry = extensions::ExtensionRegistry::Get(profile_);
+  extensions::EventRouter* router = extensions::EventRouter::Get(profile_);
+  const extensions::Extension* extension = registry ? registry->enabled_extensions().GetByID(extension_id) : nullptr;
+  if (!extension || !router) return;
+  // That mod and no other, and only while the gate lets it hear it. A sleeping worker that listens is woken.
+  const std::vector<std::pair<std::string, config::ModApiCaller>> caller = {{extension_id, ClassifyExtension(profile_, extension, engine_)}};
+  if (EventRecipients(kModApiWidgetClickedEvent, caller).empty() || !router->ExtensionHasEventListener(extension_id, kModApiWidgetClickedEvent)) return;
+  DispatchTo(extension_id, kModApiWidgetClickedEvent, base::ListValue().Append(base::DictValue().Set("id", widget_id)));
 }
 
 void ModApiEvents::UpdatePages() {

@@ -14,6 +14,7 @@
 #include "base/containers/span.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/manifest_handler.h"
+#include <native/core/config/mod_manifest.h>
 
 namespace extensions {
 
@@ -33,6 +34,10 @@ struct ModManifestInfo : public Extension::ManifestData {
   std::string mod_id;
   // crescent.permissions, in the order written; empty when not valid. (Optional permissions are never held: nothing grants them yet.)
   std::vector<std::string> permissions;
+  // crescent.entries.sidebar_widget: the widgets the mod declares (and so may fill); empty when not valid.
+  std::vector<crescent::config::ModWidgetEntry> widgets;
+  // Widgets whose address Chromium cannot open: said as problems of the mod (mods_service.cc). The mod runs; a click gives a note.
+  std::vector<std::string> address_problems;
   // The first problem, when not valid.
   std::string problem;
 };

@@ -29,6 +29,7 @@
 #include "crescent/workspace_registry.h"
 #include <native/core/config/mod_api_refusals.h>
 #include <native/core/config/mod_permissions.h>
+#include <native/core/config/mod_widgets.h>
 
 namespace {
 
@@ -205,6 +206,27 @@ class FakeBackend : public ModApiBackend {
     return !switch_fails;
   }
 
+  // The real source over a mod that declares one widget, so that what a refusal keeps out of the sidebar is seen.
+  std::string WidgetsSet(const std::string& widget_id, config::ModWidgetContent content) override {
+    ++asked;
+    config::ModWidgetOwner owner;
+    owner.extension_id = "extension";
+    owner.mod_id = "alex.pomodoro";
+    owner.mod_name = "Pomodoro";
+    config::ModWidgetEntry declared;
+    declared.id = "main";
+    declared.title = "Pomodoro";
+    owner.declared = {declared};
+    bool changed = false;
+    return widgets.Set(owner, widget_id, std::move(content), now_ms, &changed);
+  }
+
+  std::string WidgetsRefused() override {
+    ++asked;
+    return widgets.Count("extension", now_ms);
+  }
+
+  config::ModWidgetSource widgets;
   int asked = 0;
   int last_window = 0;
   std::string last_set;
@@ -846,6 +868,72 @@ void Bounds() {
   }
 }
 
+// widgets.set: the permission, the shape of the two arguments, the core's bounds, and that nothing refused reaches the sidebar.
+void Widgets() {
+  const config::ModApiCaller holder = Mod(true, true, true, {"widgets"});
+  const auto set = [](base::Value id, base::DictValue content) {
+    base::ListValue args;
+    args.Append(std::move(id));
+    args.Append(std::move(content));
+    return args;
+  };
+  const auto text = [](const std::string& value) { return base::DictValue().Set("text", value); };
+  const auto lines = [](const FakeBackend& backend) { return backend.widgets.Lines("alex.pomodoro"); };
+  const std::vector<std::pair<const char*, config::ModApiCaller>> refused = {
+      {"PERMISSION(widgets): ", Mod(true, true, true, {"tabs.read"})}, {"NOT_AVAILABLE: ", Mod(false, true, true, {"widgets"})},
+      {"NOT_AVAILABLE: ", Mod(true, true, false, {"widgets"})},        {"NOT_AVAILABLE: ", Mod(true, false, true, {"widgets"})}};
+  for (const auto& [prefix, caller] : refused) {
+    FakeBackend backend;
+    const ModApiResult result = crescent::RunModApi("widgets.set", set(base::Value("main"), text("24:59")), caller, &backend);
+    Require(!result.ok && Starts(result, prefix) && backend.asked == 0 && lines(backend).empty(), std::string("widgets.set refused with ") + prefix);
+  }
+  {
+    FakeBackend backend;
+    const ModApiResult result = crescent::RunModApi(
+        "widgets.set", set(base::Value("main"), text("24:59").Set("badge", "3").Set("tooltip", "Focus").Set("tone", "warn")), holder, &backend);
+    const auto shown = lines(backend);
+    Require(result.ok && result.values.empty() && shown.size() == 1 && shown[0].first == "main" && shown[0].second.text == "24:59" && shown[0].second.badge == "3" &&
+                shown[0].second.tooltip == "Focus" && shown[0].second.tone == config::WidgetTone::kWarn,
+            "widgets.set keeps the four fields");
+    Require(crescent::RunModApi("widgets.set", set(base::Value("main"), text("")), holder, &backend).ok && lines(backend).empty(), "an empty text takes the line away");
+  }
+  std::vector<base::ListValue> bad;
+  bad.emplace_back();
+  bad.push_back(set(base::Value(1), text("a")));
+  bad.push_back(set(base::Value("main"), base::DictValue()));
+  bad.push_back(set(base::Value("main"), base::DictValue().Set("text", 5)));
+  bad.push_back(set(base::Value("main"), text("a").Set("html", "<b>a</b>")));
+  bad.push_back(set(base::Value("main"), text("a").Set("tone", "red")));
+  bad.push_back(set(base::Value("main"), text(std::string(config::kMaxWidgetTextChars + 1, 'a'))));
+  bad.push_back(set(base::Value("main"), text("a\nb")));
+  bad.push_back(set(base::Value("other"), text("a")));
+  for (size_t i = 0; i < bad.size(); ++i) {
+    FakeBackend backend;
+    const ModApiResult result = crescent::RunModApi("widgets.set", bad[i], holder, &backend);
+    Require(!result.ok && Starts(result, "BAD_ARGUMENTS: ") && lines(backend).empty(), "widgets.set refuses bad arguments, case " + std::to_string(i));
+  }
+  {
+    // Calls that are no widgets.set count too.
+    FakeBackend malformed;
+    for (size_t i = 0; i < config::kModWidgetSetsPerWindow; ++i) crescent::RunModApi("widgets.set", base::ListValue(), holder, &malformed);
+    const ModApiResult after = crescent::RunModApi("widgets.set", set(base::Value("main"), text("a")), holder, &malformed);
+    Require(!after.ok && Starts(after, "LIMIT: ") && lines(malformed).empty(), "malformed calls count against the rate");
+    Require(Starts(crescent::RunModApi("widgets.set", base::ListValue(), holder, &malformed), "LIMIT: "), "and one over the rate is refused for it");
+  }
+  FakeBackend backend;
+  for (size_t i = 0; i < config::kModWidgetSetsPerWindow; ++i) {
+    Require(crescent::RunModApi("widgets.set", set(base::Value("main"), text("a")), holder, &backend).ok, "a set within the rate");
+  }
+  const ModApiResult over = crescent::RunModApi("widgets.set", set(base::Value("main"), text("b")), holder, &backend);
+  Require(!over.ok && Starts(over, "LIMIT: ") && lines(backend)[0].second.text == "a", "over the rate the last line stays");
+  // The click's event goes to a mod that holds the permission, and to no other.
+  std::vector<std::pair<std::string, config::ModApiCaller>> callers;
+  callers.emplace_back("holder", holder);
+  callers.emplace_back("off", Mod(false, true, true, {"widgets"}));
+  callers.emplace_back("free", Mod(true, true, true, {}));
+  Require(crescent::EventRecipients(crescent::kModApiWidgetClickedEvent, callers) == std::vector<std::string>({"holder"}), "widgets.onClicked needs widgets");
+}
+
 void Events() {
   std::vector<std::pair<std::string, config::ModApiCaller>> callers;
   callers.emplace_back("hand", crescent::ClassifyCaller([] {
@@ -996,6 +1084,7 @@ int main() {
   PagesMethods();
   SpacesAndIds();
   Events();
+  Widgets();
   EachNewMethodAndItsPermission();
   Reading();
   Opening();
