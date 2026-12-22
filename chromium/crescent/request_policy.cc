@@ -119,8 +119,12 @@ RequestDecision DecideRequest(int32_t annotation_hash, const GURL& url, bool fro
   // token, so they may reach the Crescent Cloud accounts service only.
   if (annotation_hash == AnnotationHash(cloud::kAccountsAnnotationId))
     return cloud::IsAccountsEndpoint(url) ? RequestDecision::kAllow : RequestDecision::kBlock;
-  if (annotation_hash == AnnotationHash(cloud::kHostedSyncAnnotationId))
+  if (annotation_hash == AnnotationHash(cloud::kHostedSyncAnnotationId)) {
+#if BUILDFLAG(IS_WIN) && !defined(OFFICIAL_BUILD)
+    if (cloud::IsTestSyncEndpoint(url)) return RequestDecision::kAllow;
+#endif
     return cloud::IsHostedSyncEndpoint(url) ? RequestDecision::kAllow : RequestDecision::kBlock;
+  }
   // The in-app updater's requests (crescent/updater): the website's release pointer and GitHub's release assets, nowhere else.
   if (annotation_hash == AnnotationHash(updater::kAnnotationId))
     return updater::IsUpdaterEndpoint(url) ? RequestDecision::kAllow : RequestDecision::kBlock;

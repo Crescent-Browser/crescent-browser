@@ -1535,6 +1535,7 @@ if (is_mac || is_win) {
   portable_cpp("sync_replica_service") {
     kind = "source_set"
     sources = [
+      "hosted_traffic.h",
       "hosted_watch_socket.h",
       "hub_move_policy.h",
       "sync_hub_keys.h",
@@ -1545,7 +1546,7 @@ if (is_mac || is_win) {
       sources += [ "hosted_watch_socket.mm" ]
       frameworks = [ "Foundation.framework" ]
     } else {
-      sources += [ "hosted_watch_socket_win.cc" ]  # no watch socket yet: it reports closed
+      sources += [ "hosted_watch_socket_win.cc" ]  # over the network service
     }
     public_deps = [ ":private_folder", "//base", "//url" ]  # public: desktop_sync_join.cc, built with the browser view, makes folders with it
     deps = [

@@ -10,6 +10,7 @@
 #include <optional>
 #include <string_view>
 
+#include "build/build_config.h"
 #include "url/gurl.h"
 
 namespace crescent::cloud {
@@ -39,6 +40,14 @@ inline bool IsHostedSyncEndpoint(const GURL& url) {
   return url.is_valid() && (url.SchemeIs("https") || url.SchemeIs("wss")) && url.IntPort() < 0 &&
          (url.host() == GURL(kProductionSyncOrigin).host() || url.host() == GURL(kDevelopmentSyncOrigin).host());
 }
+
+#if BUILDFLAG(IS_WIN) && !defined(OFFICIAL_BUILD)
+// A test run's stand-in for the sync service (tools/windows-cloud-sync-qa.mjs): a server on this computer only, by its number. Not in an official build.
+// Only a test run is ever bound at one (sync_cloud_qa.h); request_policy.cc and the watch socket let it through, having no switches to ask.
+inline bool IsTestSyncEndpoint(const GURL& url) {
+  return url.is_valid() && (url.SchemeIs("http") || url.SchemeIs("ws")) && url.host() == "127.0.0.1" && url.IntPort() > 0;
+}
+#endif
 
 // The network traffic annotation of every request to the accounts service.
 inline constexpr char kAccountsAnnotationId[] = "crescent_cloud_accounts";

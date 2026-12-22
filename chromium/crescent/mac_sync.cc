@@ -36,6 +36,9 @@
 #include <sys/stat.h>
 #endif
 #include "chrome/browser/browser_process.h"
+#if BUILDFLAG(IS_WIN)
+#include "chrome/browser/net/system_network_context_manager.h"
+#endif
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -944,7 +947,11 @@ void MacSync::OnHostedWatchPrepared(
   }
   hosted_watch_ = std::make_unique<HostedWatchSocket>(
       origin, std::move(*request),
-      base::BindRepeating(&MacSync::OnHostedWatchEvent, weak_.GetWeakPtr(), generation));
+      base::BindRepeating(&MacSync::OnHostedWatchEvent, weak_.GetWeakPtr(), generation)
+#if BUILDFLAG(IS_WIN)
+      , g_browser_process->system_network_context_manager()->GetContext()
+#endif
+  );
   hosted_watch_timer_.Start(FROM_HERE, base::Seconds(10),
       base::BindOnce(&MacSync::RetryHostedWatch, weak_.GetWeakPtr(), generation));
 }
