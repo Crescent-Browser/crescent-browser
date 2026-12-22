@@ -106,7 +106,8 @@ test('a page fetches only after a click of the person in the page: nothing else 
   const writers = others.filter(name => /SetAllowedHosts\(|kPagesAllowedHostsPref/.test(crescent(name))).sort();
   assert.deepEqual(writers, ['pages_consent_prefs.h', 'pages_profile.cc', 'pages_service.cc', 'pages_service.h', 'workspace_prefs.h']);
   const service = code(crescent('pages_service.cc'));
-  assert.deepEqual([...service.matchAll(/SetAllowedHosts\((\w+), (\{\}|\w+)\)/g)].map(m => m[2]), ['hosts', '{}'], 'recorded by Allow, forgotten by Revoke');
+  assert.deepEqual([...service.matchAll(/SetAllowedHosts\((\w+), (\{\}|\w+)\)/g)].map(m => m[2]), ['hosts', '{}', '{}'], 'recorded by Allow, forgotten by Revoke and for a removed page');
+  assert.match(service, /if \(removed\(page_id\)\) host_->SetAllowedHosts\(page_id, \{\}\);/);
   assert.match(service, /if \(!page \|\| hosts\.empty\(\) \|\| FetchHosts\(page->file\) != hosts\) return false;/);
   assert.doesNotMatch(read('native/core/config/settings_map.cc'), /pages/);
 });

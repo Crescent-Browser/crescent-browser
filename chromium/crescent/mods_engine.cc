@@ -33,6 +33,8 @@ constexpr char kApprovedKey[] = "approved";
 constexpr char kGrantKey[] = "grant";
 constexpr char kChangedKey[] = "changed";
 constexpr char kAskedKey[] = "asked";  // what the approved content asked for (mods_page.h ModAskKeys)
+constexpr char kGrantedKey[] = "granted";  // the history permissions allowed at run time, for the content named by the next
+constexpr char kGrantedForKey[] = "granted_for";
 
 // Where Chromium lays out what the engine stages: <root>/<mod id>/<64 hex digits>.
 bool LooksLikeHash(const std::string& name) {
@@ -158,6 +160,8 @@ std::vector<config::ModPageFacts> ModsEngine::PageFacts() const {
     facts.hash = status.hash;
     facts.on = status.on;
     facts.held = IsHeld(status.id);
+    const std::optional<config::ModRecord> record = RecordOf(status.id);
+    facts.reads_history = record.has_value() && !config::GrantedHistory(&*record, record->approved).empty();
     all.push_back(std::move(facts));
   }
   return all;
@@ -259,6 +263,12 @@ std::optional<config::ModRecord> ModsEngine::RecordOf(const std::string& mod_id)
       if (key.is_string()) record.asked.push_back(key.GetString());
     }
   }
+  if (const base::ListValue* granted = entry->FindList(kGrantedKey)) {
+    for (const base::Value& name : *granted) {
+      if (name.is_string()) record.granted.push_back(name.GetString());
+    }
+  }
+  if (const std::string* content = entry->FindString(kGrantedForKey)) record.granted_for = *content;
   return record;
 }
 
@@ -284,6 +294,12 @@ void ModsEngine::StoreRecord(const std::string& id, bool keep, const config::Mod
     base::ListValue asked;
     for (const std::string& key : record.asked) asked.Append(key);
     entry.Set(kAskedKey, std::move(asked));
+  }
+  if (!record.granted.empty()) {
+    base::ListValue granted;
+    for (const std::string& name : record.granted) granted.Append(name);
+    entry.Set(kGrantedKey, std::move(granted));
+    entry.Set(kGrantedForKey, record.granted_for);
   }
   update->Set(id, std::move(entry));
 }
@@ -741,9 +757,7 @@ void ModsEngine::OnChecked(const std::string& id, const std::string& extension_i
     UninstallGuarded(extension_id);
     const std::optional<config::ModRecord> record = RecordOf(id);
     if (record.has_value() && record->on) {
-      config::ModRecord off = *record;
-      off.on = false;
-      StoreRecord(id, true, off);
+      StoreRecord(id, true, config::DecideTurnOff(&*record));
     }
     Reconcile(/*may_sweep=*/false);
     NotifyChanged();
@@ -808,6 +822,22 @@ void ModsEngine::FinishTurnOn(const std::string& mod_id, const std::string& show
   NotifyChanged();
 }
 
+bool ModsEngine::GrantHistory(const std::string& mod_id, const std::string& shown_hash, uint64_t turn_on, const std::vector<std::string>& permissions) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (IsHeld(mod_id) || turn_on != GenerationOf(mod_id)) return false;
+  const std::optional<config::ModRecord> before = RecordOf(mod_id);
+  const std::optional<config::ModRecord> next = config::DecideGrant(before.has_value() ? &*before : nullptr, shown_hash, permissions);
+  if (!next.has_value()) return false;
+  StoreRecord(mod_id, true, *next);
+  NotifyChanged();
+  return true;
+}
+
+std::vector<std::string> ModsEngine::GrantedHistoryOf(const std::string& mod_id, const std::string& hash) const {
+  const std::optional<config::ModRecord> record = RecordOf(mod_id);
+  return config::GrantedHistory(record.has_value() ? &*record : nullptr, hash);
+}
+
 void ModsEngine::TurnOff(const std::string& mod_id, base::OnceClosure done) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   ++request_[mod_id];  // a turn-on that is waiting for its scan is not the latest word any more
@@ -841,9 +871,7 @@ void ModsEngine::OnExtensionEvent(config::OutsideEvent event, const std::string&
   const bool from_approved_copy = record.has_value() && !record->approved.empty() && !path.empty() && path == StagedPathOf(mod_id, record->approved);
   const config::OutsideDecision decision = config::DecideOutside(record.has_value() ? &*record : nullptr, event, from_approved_copy, options_.safe_mode || !options_.regular_profile);
   if (decision.record_off && record.has_value()) {
-    config::ModRecord off = *record;
-    off.on = false;
-    StoreRecord(mod_id, true, off);
+    StoreRecord(mod_id, true, config::DecideTurnOff(&*record));
   }
   if (event == config::OutsideEvent::kUninstalled) {
     // Removed by anyone (the extensions page, a policy, Chromium itself): the claim to the id, the registration and the live record go with it. What is registered at this id from
@@ -883,9 +911,7 @@ void ModsEngine::OnVerified(const std::string& mod_id, const std::string& approv
   // The copy that runs is not what was read: it is turned off, and read and made again from the folder.
   const std::optional<config::ModRecord> record = RecordOf(mod_id);
   if (record.has_value() && record->approved == approved && record->on) {
-    config::ModRecord off = *record;
-    off.on = false;
-    StoreRecord(mod_id, true, off);
+    StoreRecord(mod_id, true, config::DecideTurnOff(&*record));
   }
   tampered_[mod_id] = problem;
   DisableGuarded(config::ModExtensionId(mod_id));

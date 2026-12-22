@@ -58,6 +58,28 @@
     node.append(button);
   }
 
+  // What of the person's history the page reads, and their OK for it, which is its own. The browser takes it only from a click.
+  function historyOf(page) {
+    const history = page.history;
+    const node = document.getElementById('history');
+    const key = JSON.stringify(history || null);
+    if (node.drawn === key) return;
+    node.drawn = key;
+    node.hidden = !history;
+    node.replaceChildren();
+    if (!history) return;
+    const hosts = history.hosts.length > 1 ? `${history.hosts.slice(0, -1).join(', ')} and ${history.hosts.at(-1)}` : history.hosts[0];
+    node.dataset.allowed = String(history.allowed);
+    const words = history.allowed ?
+        `Reads your history of ${hosts}, on this computer only, to show what you have not opened.` :
+        `${page.title} reads your history of ${hosts}, on this computer only, to show what you have not opened. Your history is not read until you allow it.`;
+    node.append(make('span', '', words));
+    const button = make('button', '', history.allowed ? 'Stop reading history' : 'Allow history');
+    button.type = 'button';
+    button.addEventListener('click', () => chrome.send(history.allowed ? 'pageHistoryRevoke' : 'pageHistoryAllow', history.allowed ? [] : [history.hosts]));
+    node.append(button);
+  }
+
   function list(section) {
     const node = make('ul', 'list');
     for (const item of section.items) {
@@ -147,6 +169,7 @@
     problem.textContent = page.problem || '';
     problem.hidden = !page.problem;
     consentOf(page);
+    historyOf(page);
     const notes = document.getElementById('notes');
     notes.replaceChildren(...(page.notes || []).map((note) => make('li', '', note)));
     notes.hidden = !notes.childElementCount;

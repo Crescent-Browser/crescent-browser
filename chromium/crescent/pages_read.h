@@ -60,6 +60,9 @@ struct PagesSnapshot {
   bool operator==(const PagesSnapshot&) const = default;
   const LoadedPage* Find(std::string_view id) const;
   std::vector<LoadedPage> pages;  // in the order of their ids
+  // Whether pages/ was listed whole (or is not there, in a config folder that is), and then every name in it, read or not. A name that is not among them was removed.
+  bool listed = false;
+  std::vector<std::string> names;
   std::string folder_error;       // why pages/ as a whole could not be read; the pages of before are then kept
 };
 

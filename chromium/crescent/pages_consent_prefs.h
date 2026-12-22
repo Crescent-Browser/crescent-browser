@@ -8,6 +8,10 @@ namespace crescent {
 
 inline constexpr char kPagesAllowedHostsPref[] = "crescent.pages.allowed_hosts";
 
+// Profile preference: the hosts whose history the person let each page read, {<page id>: [<host>]} (row 23). Written only after a click of the person's in the page. Like the
+// one above, no file, script or other computer can give it, and sync does not carry it.
+inline constexpr char kPagesHistoryHostsPref[] = "crescent.pages.history_hosts";
+
 }  // namespace crescent
 
 #endif  // CRESCENT_PAGES_CONSENT_PREFS_H_

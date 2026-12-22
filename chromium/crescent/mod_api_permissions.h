@@ -57,6 +57,9 @@ struct ModCallerFacts {
   bool manifest_valid = false;
   // A mod's crescent.permissions, or a boost's own.
   std::vector<std::string> permissions;
+  // A mod's crescent.history_hosts, and what of its optional permissions the person allowed for the content that runs.
+  std::vector<std::string> history_hosts;
+  std::vector<std::string> granted;
 };
 
 // The kind of caller the facts make. Order: no extension; the SuperBoost component; an extension the engine installed (a mod: on only when it has a live record); any other

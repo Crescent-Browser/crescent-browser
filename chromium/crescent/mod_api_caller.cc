@@ -24,11 +24,14 @@ config::ModApiCaller ClassifyExtension(Profile* profile, const extensions::Exten
     if (info && info->valid) {
       facts.manifest_valid = true;
       facts.permissions = info->permissions;
+      facts.history_hosts = info->history_hosts;
     }
 #if !BUILDFLAG(IS_WIN)
     facts.installed_by_engine = engine != nullptr && engine->IsInstalledByEngine(extension->id());
     facts.live_record = facts.installed_by_engine && profile != nullptr &&
                         JudgeStagedExtension(profile->GetOriginalProfile()->GetPath(), extension->path(), extension->id()) == StagedModVerdict::kAuthorized;
+    // What the person allowed, for exactly the content that runs: a staged copy's folder is named by it.
+    if (facts.live_record && info && info->valid) facts.granted = engine->GrantedHistoryOf(info->mod_id, extension->path().BaseName().AsUTF8Unsafe());
 #endif
   }
   return ClassifyCaller(facts);

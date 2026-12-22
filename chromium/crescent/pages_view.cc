@@ -124,10 +124,9 @@ std::string LeftOut(const config::SectionData& data) {
   return note;
 }
 
-void ShowFetched(const config::PageSection& definition, const SectionState& state, base::DictValue& section) {
-  const FetchedList& list = *state.fetched;
+base::ListValue ItemsOf(const std::vector<FetchedItem>& list) {
   base::ListValue items;
-  for (const FetchedItem& item : list.items) {
+  for (const FetchedItem& item : list) {
     base::DictValue one = base::DictValue().Set("title", item.title).Set("subtitle", item.detail).Set("url", item.url).Set("badge", "").Set("tone", "normal");
     if (item.when.has_value()) one.Set("when", static_cast<double>(*item.when));
     if (item.end.has_value()) one.Set("end", static_cast<double>(*item.end));
@@ -135,14 +134,28 @@ void ShowFetched(const config::PageSection& definition, const SectionState& stat
     if (!item.last_day.empty()) one.Set("lastDay", item.last_day);
     items.Append(std::move(one));
   }
+  return items;
+}
+
+void ShowFetched(const config::PageSection& definition, const SectionState& state, base::DictValue& section) {
+  const FetchedList& list = *state.fetched;
+  const bool unwatched = definition.kind == config::SectionKind::kUnwatched;
+  base::ListValue items = ItemsOf(unwatched ? *state.unopened : list.items);
   if (items.empty()) {
-    Say(section, "empty", definition.kind == config::SectionKind::kCalendar ? "Nothing on these days." : "Nothing to show.");
+    const char* message = definition.kind == config::SectionKind::kCalendar ? "Nothing on these days."
+                          : unwatched && !list.items.empty()               ? "You have opened everything in this feed."
+                                                                           : "Nothing to show.";
+    Say(section, "empty", message);
   } else {
     section.Set("state", "ok");
     section.Set("layout", "list");
     section.Set("items", std::move(items));
   }
   std::string note = state.error.empty() ? list.note : "Could not load it again, so this is what it last had: " + state.error;
+  if (unwatched && state.elsewhere != 0) {
+    note += (note.empty() ? "" : " ") + std::to_string(state.elsewhere) + (state.elsewhere == 1 ? " entry is" : " entries are") +
+            " on a site whose history is not read, so it counts as not opened.";
+  }
   if (!note.empty()) section.Set("note", note);
   section.Set("updated", static_cast<double>(list.loaded));
 }
@@ -170,15 +183,18 @@ base::DictValue Section(const LoadedPage& page, const config::PageSection& defin
     return section;
   }
   const SectionState state = state_of(definition);
-  if (definition.kind == config::SectionKind::kFeed || definition.kind == config::SectionKind::kCalendar) {
+  const bool unwatched = definition.kind == config::SectionKind::kUnwatched;
+  if (unwatched || definition.kind == config::SectionKind::kFeed || definition.kind == config::SectionKind::kCalendar) {
     if (!state.allowed) {
       Say(section, "waiting", "Nothing is loaded from " + definition.host + " until you allow it.");
-    } else if (state.fetched.has_value()) {
+    } else if (unwatched && !state.history_allowed) {
+      Say(section, "waiting", "Your history is not read for this page until you allow it.");
+    } else if (state.fetched.has_value() && (!unwatched || state.unopened.has_value())) {
       ShowFetched(definition, state, section);
     } else if (!state.error.empty()) {
       Say(section, "error", "Could not load it from " + definition.host + ": " + state.error);
     } else {
-      Say(section, "loading", "Loading from " + definition.host);
+      Say(section, "loading", state.fetched.has_value() ? std::string("Comparing with your history") : "Loading from " + definition.host);
     }
     return section;
   }
@@ -209,7 +225,7 @@ base::DictValue Section(const LoadedPage& page, const config::PageSection& defin
 }  // namespace
 
 bool IsLaterSection(const config::PageSection& section) {
-  return section.kind == config::SectionKind::kUnwatched || (section.kind == config::SectionKind::kCalendar && !section.ics_secret.empty());
+  return section.kind == config::SectionKind::kCalendar && !section.ics_secret.empty();
 }
 
 std::string ModOf(const config::PageSection& section) {
@@ -225,8 +241,8 @@ std::string ScriptOf(const config::PageSection& section) {
 std::set<std::string> FetchHosts(const config::PageFile& file) {
   std::set<std::string> hosts;
   for (const config::PageSection& section : file.sections) {
-    if (IsLaterSection(section)) continue;  // row 23: `unwatched` adds its feed's host here
-    if (section.kind == config::SectionKind::kFeed || section.kind == config::SectionKind::kCalendar) hosts.insert(section.host);
+    if (IsLaterSection(section)) continue;
+    if (section.kind == config::SectionKind::kFeed || section.kind == config::SectionKind::kUnwatched || section.kind == config::SectionKind::kCalendar) hosts.insert(section.host);
   }
   return hosts;
 }

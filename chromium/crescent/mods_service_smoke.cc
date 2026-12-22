@@ -599,6 +599,46 @@ void TurnOnLoads() {
   Check(w.host->installed[extension_id].enabled && w.host->Count("load ") == 1 && w.host->Count("enable ") == 0, "a load that Chromium asked about three times is on, with no enable of ours");
 }
 
+// ---- The history a person allows ----
+
+void HistoryGrants() {
+  World w;
+  w.MakeMod("alex.hello");
+  w.Sync();
+  const std::string hash = w.HashOf("alex.hello");
+  const std::vector<std::string> wanted = {"history.search", "tabs.open"};
+  Check(!w.engine->GrantHistory("alex.hello", hash, w.engine->GenerationOf("alex.hello"), wanted), "history is not allowed to a mod that is off");
+  CHECK(w.TurnOn("alex.hello", hash));
+  CHECK(WaitUntil([&] { return !w.engine->Busy(); }));
+  w.host->Forget();
+  Check(!w.engine->GrantHistory("alex.hello", std::string(64, 'f'), w.engine->GenerationOf("alex.hello"), wanted) && w.engine->GrantedHistoryOf("alex.hello", hash).empty(),
+        "nor for content that was not shown");
+  const uint64_t generation = w.engine->GenerationOf("alex.hello");
+  Check(w.engine->GrantHistory("alex.hello", hash, generation, wanted), "allowed for what runs");
+  Check(w.engine->GrantedHistoryOf("alex.hello", hash) == std::vector<std::string>{"history.search"}, "the history permission, and nothing else that was named");
+  Check(w.engine->GenerationOf("alex.hello") == generation && w.host->log.empty() && crescent::HasStagedModRecord(w.profile, w.ExtensionId("alex.hello")),
+        "the mod runs on as it was");
+  w.Restart();
+  Check(w.engine->GrantedHistoryOf("alex.hello", hash).size() == 1, "kept with the Profile");
+  w.Sync();
+  w.TurnOff("alex.hello");
+  Check(w.engine->GrantedHistoryOf("alex.hello", hash).empty(), "turning it off takes it back");
+  CHECK(w.TurnOn("alex.hello", hash));
+  Check(w.engine->GrantedHistoryOf("alex.hello", hash).empty(), "and turning it on again does not give it back");
+  CHECK(WaitUntil([&] { return !w.engine->Busy(); }));
+  const uint64_t asked = w.engine->GenerationOf("alex.hello");
+  w.TurnOff("alex.hello");
+  CHECK(w.TurnOn("alex.hello", hash));
+  CHECK(WaitUntil([&] { return !w.engine->Busy(); }));
+  Check(!w.engine->GrantHistory("alex.hello", hash, asked, wanted) && w.engine->GrantedHistoryOf("alex.hello", hash).empty(),
+        "an answer to a question of an earlier turn-on is dropped");
+  // Chromium's own switch in the extensions page: the stored grant goes, not only its use.
+  Check(w.engine->GrantHistory("alex.hello", hash, w.engine->GenerationOf("alex.hello"), wanted), "allowed again");
+  w.engine->OnExtensionEvent(config::OutsideEvent::kDisabled, w.ExtensionId("alex.hello"), w.engine->StagedPathOf("alex.hello", hash));
+  const std::optional<config::ModRecord> record = w.engine->RecordOf("alex.hello");
+  Check(record.has_value() && !record->on && record->granted.empty() && record->granted_for.empty(), "Chromium turning it off takes the stored grant away");
+}
+
 // ---- The staging folder is closed both ways ----
 
 void StagingIsClosed() {
@@ -1552,6 +1592,7 @@ int main(int argc, char** argv) {
   KeyTest();
   OffByDefault();
   TurnOnLoads();
+  HistoryGrants();
   StagingIsClosed();
   ReloadAndEnableRefused();
   CopyIsReadBackBeforeTheRecord();

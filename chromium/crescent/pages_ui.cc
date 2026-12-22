@@ -117,6 +117,8 @@ class PagesHandler : public content::WebUIMessageHandler, public content::WebCon
     web_ui()->RegisterMessageCallback("pageReady", base::BindRepeating(&PagesHandler::Ready, base::Unretained(this)));
     web_ui()->RegisterMessageCallback("pageAllow", base::BindRepeating(&PagesHandler::Allow, base::Unretained(this)));
     web_ui()->RegisterMessageCallback("pageRevoke", base::BindRepeating(&PagesHandler::Revoke, base::Unretained(this)));
+    web_ui()->RegisterMessageCallback("pageHistoryAllow", base::BindRepeating(&PagesHandler::AllowHistory, base::Unretained(this)));
+    web_ui()->RegisterMessageCallback("pageHistoryRevoke", base::BindRepeating(&PagesHandler::RevokeHistory, base::Unretained(this)));
   }
   void OnJavascriptDisallowed() override { Leave(); }
   void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override { Leave(); }
@@ -169,6 +171,22 @@ class PagesHandler : public content::WebUIMessageHandler, public content::WebCon
 
   void Revoke(const base::ListValue&) {
     if (viewing_ && service_) service_->Revoke(name_);
+  }
+
+  // The person's OK to read the history of the hosts the page named to them, taken as the one above is: only from a shown page that was just clicked.
+  void AllowHistory(const base::ListValue& args) {
+    if (!viewing_ || !service_ || args.size() < 1 || !args[0].is_list()) return;
+    content::WebContents* contents = web_ui()->GetWebContents();
+    if (contents->GetVisibility() != content::Visibility::VISIBLE || !contents->GetPrimaryMainFrame()->ConsumeTransientUserActivation()) return;
+    std::vector<std::string> hosts;
+    for (const base::Value& host : args[0].GetList()) {
+      if (host.is_string()) hosts.push_back(host.GetString());
+    }
+    service_->AllowHistory(name_, hosts);
+  }
+
+  void RevokeHistory(const base::ListValue&) {
+    if (viewing_ && service_) service_->RevokeHistory(name_);
   }
 
   void Update() {

@@ -44,8 +44,10 @@ struct ModApiCaller {
   // kSuperBoost: the browser has worked out which boost the call is made for (and `permissions` are that boost's). The component's id alone is not an identity: without a
   // boost, nothing is allowed, the methods that need no permission included.
   bool boost_verified = false;
-  // The fine-grained permissions held: a mod's crescent.permissions and the optional ones the person has granted (no grant store yet: empty), or the boost's own.
+  // The fine-grained permissions held: a mod's crescent.permissions and the history ones the person allowed (mods_state.h GrantedHistory), or the boost's own.
   std::vector<std::string> permissions;
+  // kMod: the sites of its history_hosts, what chrome.crescent.history may be asked about.
+  std::vector<std::string> history_hosts;
 };
 
 enum class ModApiRefusal {

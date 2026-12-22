@@ -10,10 +10,13 @@
 //   approved   the content hash of what the person turned on (code_item.h): the only content that runs
 //   grant      the hash of that content's permission set, for the grants of chrome.crescent (a later row) to be bound to
 //   changed    the content hash read now, when it is not `approved`: "changed, needs approval"
+//   granted    the history permissions of chrome.crescent the person allowed (row 23), for exactly the content `granted_for` while the mod is on. Turning it on or off takes
+//              them back, and so does any other content.
 //
 // Pure, C++20, standard library only, no exceptions, no file I/O.
 #pragma once
 
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -55,6 +58,8 @@ struct ModRecord {
   std::string changed;   // the content hash read now when it is not `approved`; empty when it is
   // The asks of what was turned on (mods_page.h, ModAskKeys), so the next prompt can mark what is new. Empty if never.
   std::vector<std::string> asked;
+  std::vector<std::string> granted;
+  std::string granted_for;
   bool operator==(const ModRecord&) const = default;
   bool Empty() const { return !on && approved.empty() && grant.empty() && changed.empty(); }
 };
@@ -148,6 +153,13 @@ struct TurnOnDecision {
 // The one decision that turns a mod on. It is asked for by the click in Crescent's own window (row 14), which names the content hash it showed. Refused when the mod is not valid,
 // when what was read now is not what was shown, and when its staged copy is not there.
 TurnOnDecision DecideTurnOn(const ModRecord* before, const ModRead& read, std::string_view shown_hash, const ModEnvironment& environment);
+// The history permissions that stand for a mod running the content `content_hash`: those of `record`, only while it is on and that content is both what was approved and what
+// they were allowed for.
+std::vector<std::string> GrantedHistory(const ModRecord* record, std::string_view content_hash);
+// The person allowed `permissions` (names of the permission table that need sites; any other is dropped) in Crescent's window, shown for the content `shown_hash`. Refused
+// (none) unless the mod is on and runs exactly that content. What was allowed before for it stays.
+std::optional<ModRecord> DecideGrant(const ModRecord* record, std::string_view shown_hash, const std::vector<std::string>& permissions);
+
 // Turning off keeps what was approved (the record is not erased), so the next prompt can show what changed.
 ModRecord DecideTurnOff(const ModRecord* before);
 

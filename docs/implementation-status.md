@@ -1,5 +1,37 @@
 # Implementation status — 2026-11-13
 
+## `unwatched` and history for mods (2026-12-22, v0.2 step 7, row 23, branch `v0.2/pages-unwatched-2`)
+
+**What was built.**
+- **Core, pure:** `history_match` (address matching, the sites an agreement names, the bounds for mods); grants in `mods_state`; the words of the two dialogs in `mods_page`. `crescent_config_history_match_test`, `crescent_config_mods_page_test`.
+- **`unwatched`:** the feed is fetched as any feed, whatever the history holds. A second agreement, pressed on the page (a visible page with a person's click), names the sites; it is the Profile pref `crescent.pages.history_hosts`, page id to hosts, and stands only for exactly those. One history query per set of sites, shared by the sections that read the same, asked only while a page that wants it is shown and agreed to, and cancelled when not; the comparison runs on a worker sequence. Only the entries shown are kept. A deletion of history drops them at once. A page that a successful listing of `pages/` no longer has loses both its agreements (history and fetching). **Stop reading history** takes it back.
+- **`chrome.crescent.history`:** `visited` and `search` (patch `0020`, histogram 2011 and 2012), with `history_hosts`. Both permissions are optional: the first call asks in Crescent's own dialog, in the window of the page that called (else the one used last), bound to the content that runs and to that turn-on. Both read the same visits, the newest 5,000 of each site; `text` is looked for in those. A deletion during a call answers `BUSY`. Every way a mod goes off takes the stored grant away.
+- **Turn-on dialog:** history is listed first, as the strongest thing asked for.
+
+**Checks that ran (2026-12-22).** See the pull request for the counts. **Nothing that includes a Chromium header was built or run**: not the browser, not `pages_smoke`, `mod_api_smoke` or `mods_service_smoke`, and not `tools/chromium-pages-unwatched-live-smoke.mjs` (only `node --check`).
+
+**Live checks no smoke reaches** (packaged development browser):
+1. Press **Allow** and **Don't allow** in the history dialog; after Allow, the same mod's next call answers.
+2. The turn-on dialog of a mod with history permissions.
+3. A second Profile and a Private window: nothing of one shows in the other.
+4. A real YouTube channel: a watched video (also by `youtu.be` and Shorts) leaves the section.
+
+**Departures from the plan and cuts.**
+- The agreement is per page and its sites, not once per Profile.
+- Redirects are not followed: a feed link that redirects counts as not opened.
+- Entries on a site other than the feed's are not looked up and count as not opened; the page says so.
+- At most the 20,000 newest visits of a site are compared.
+- Chromium's history answers for a host and the names under it, with no narrower question: the names under an `unwatched` site are dropped as the answer arrives, and they count toward the 20,000.
+- A mod's `history.search` finds only what is among the newest 5,000 visits of the site.
+- Chromium's own extension activity log records calls when a person starts the browser with its developer switch for it.
+- Deleting the whole `pages/` folder counts as removing its pages; a config folder that is not there does not.
+- A history permission is taken back only by turning the mod off. There is no separate button.
+- The dialog is asked once per start of the browser and turn-on. A mod that was refused is not asked about again before then.
+- A history host that is a public suffix is refused when called, not when the mod is checked.
+
+**What later rows need to know.**
+- `history_source.h` is the one way to read history; the browser's half is `history_source_browser.cc`.
+- Patch `0020`'s histogram lines follow `0019`'s: when another patch adds a line there, those two hunks must be made again.
 ## SuperBoost scripts (2026-12-22, v0.2 step 6, PR 10, branch `v0.2/superboost-js-3`)
 
 **What was built.**

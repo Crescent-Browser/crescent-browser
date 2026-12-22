@@ -3,11 +3,21 @@
 
 #include <algorithm>
 
+#include "native/core/config/history_match.h"
+#include "native/core/config/mod_permissions.h"
+
 namespace crescent::config {
 namespace {
 
 std::string AskKey(const CodeAsk& ask) {
   return std::to_string(static_cast<int>(ask.kind)) + "\x1f" + (ask.text.empty() ? ask.name : ask.text) + (ask.later ? "\x1flater" : "");
+}
+
+// "a", "a and b", "a, b and c". Every site: the person is told all of them.
+std::string Sites(const std::vector<std::string>& hosts) {
+  std::string out;
+  for (size_t i = 0; i < hosts.size(); ++i) out += (i == 0 ? "" : i + 1 == hosts.size() ? " and " : ", ") + WholeCodeText(hosts[i]);
+  return out;
 }
 
 std::string KindsOf(const std::vector<ModKind>& kinds) {
@@ -26,6 +36,7 @@ ModPageRow BuildModPageRow(const ModPageFacts& facts) {
   row.title = PrintableCodeText(name) + (facts.version.empty() ? std::string() : " " + PrintableCodeText(facts.version));
   row.detail = PrintableCodeText(facts.id);
   if (const std::string kinds = KindsOf(facts.kinds); !kinds.empty()) row.detail += " · " + kinds;
+  if (facts.on && facts.reads_history) row.detail += " · may read your history of its sites until you turn it off";
   row.state = PrintableCodeText(facts.status);
   row.problem = PrintableCodeText(facts.reason);
   row.switch_on = facts.on;
@@ -44,6 +55,37 @@ std::vector<std::string> ModAskKeys(const CodeItem& item) {
   std::vector<std::string> keys;
   for (const CodeAsk& ask : DescribeCodeItem(nullptr, item).asks) keys.push_back(AskKey(ask));
   return keys;
+}
+
+std::vector<std::string> ModHistorySentences(const std::vector<std::string>& permissions, const std::vector<std::string>& hosts) {
+  std::vector<std::string> out;
+  if (hosts.empty()) return out;
+  for (const CrescentPermission& permission : kCrescentPermissions) {
+    if (!permission.needs_sites || std::find(permissions.begin(), permissions.end(), permission.name) == permissions.end()) continue;
+    std::string text(permission.sentence);
+    if (const size_t at = text.find("%s"); at != std::string::npos) text.replace(at, 2, Sites(hosts));
+    out.push_back(std::move(text));
+  }
+  return out;
+}
+
+ModHistoryAsk BuildHistoryAsk(std::string_view name, const std::vector<std::string>& optional, const std::vector<std::string>& hosts) {
+  ModHistoryAsk ask;
+  const std::vector<std::string> sentences = ModHistorySentences(optional, hosts);
+  if (sentences.empty()) return ask;
+  for (const CrescentPermission& permission : kCrescentPermissions) {
+    if (permission.needs_sites && std::find(optional.begin(), optional.end(), permission.name) != optional.end()) ask.permissions.emplace_back(permission.name);
+  }
+  // The title stays short, whatever the mod's name and however many sites: all of that is in the body, which scrolls.
+  ask.title = "Let this mod see your history?";
+  ask.lines.push_back("“" + WholeCodeText(name) + "” wants to see your history on:");
+  for (const std::string& host : hosts) ask.lines.push_back("  " + WholeCodeText(host));
+  ask.lines.push_back("It asks to:");
+  for (const std::string& sentence : sentences) ask.lines.push_back("  " + sentence);
+  ask.lines.push_back("That covers the addresses under " + std::string(hosts.size() == 1 ? "that site" : "those sites") + " too, up to " + std::to_string(kModHistoryDays) + " days back.");
+  ask.lines.push_back("It gets this from this computer only. Crescent does not send it anywhere, but a mod is a program: Crescent cannot promise what a mod does with what it reads.");
+  ask.lines.push_back("Turning the mod off takes this back. What it already read stays with it.");
+  return ask;
 }
 
 bool HoldsMoreThan(const std::vector<std::string>& now, const std::vector<std::string>& shown) {
@@ -82,13 +124,16 @@ ModTurnOnView BuildTurnOnView(const ModReading& reading, const ModRecord* record
     if (!ask.later) {
       view.can.push_back(line);
     } else if (ask.kind == CodeAskKind::kCrescent || ask.kind == CodeAskKind::kHistory) {
-      view.not_given.push_back(line);
+      // The history ones are asked for when first needed (below); the others are never given.
+      const CrescentPermission* permission = ask.kind == CodeAskKind::kCrescent ? FindCrescentPermission(ask.name) : nullptr;
+      if (permission == nullptr || !permission->needs_sites) view.not_given.push_back(line);
     } else if (std::find(stored.begin(), stored.end(), ask.name) != stored.end()) {
       view.can.push_back(kModAllowedBefore + line);
     } else {
       view.later.push_back(line);
     }
   }
+  view.history = ModHistorySentences(manifest.crescent_optional_permissions, manifest.history_hosts);
   // A site granted earlier under an optional pattern is stored as itself, not as the pattern, so it is shown as it is stored.
   if (optional_hosts) {
     for (const std::string& one : stored) {

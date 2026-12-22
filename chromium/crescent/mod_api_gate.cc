@@ -1,16 +1,22 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/mod_api_gate.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
+#include "crescent/history_source.h"
+#include "crescent/history_source_browser.h"
 #include "crescent/mod_api_backend.h"
 #include "crescent/mod_api_caller.h"
 #include "crescent/mod_manifest_handler.h"
 #if !BUILDFLAG(IS_WIN)
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "crescent/mod_api_events.h"
+#include "crescent/mod_history_prompt.h"
 #include "crescent/mods_engine.h"
 #include "crescent/mods_service.h"
 #endif
@@ -72,6 +78,29 @@ void NoteTheme([[maybe_unused]] ::ExtensionFunction* function, [[maybe_unused]] 
   if (service && service->api_events()) service->api_events()->NoteTheme(function->extension()->id(), function->GetSenderWebContents(), result.values[0].GetDict());
 #endif
 }
+
+#if !BUILDFLAG(IS_WIN)
+// Puts the question in the window of the page that called (`sender`, null for the service worker), else in the window of the Profile used last. True when it is up now.
+bool AskAboutHistory(Profile* profile, content::WebContents* sender, const extensions::Extension* extension, const extensions::ModManifestInfo& info) {
+  ModsService* service = profile ? ModsService::Get(profile->GetOriginalProfile()) : nullptr;
+  ModsEngine* engine = service ? service->engine() : nullptr;
+  if (!engine) return false;
+  const std::pair<std::string, uint64_t> turn_on(info.mod_id, engine->GenerationOf(info.mod_id));
+  if (service->history_asked().contains(turn_on)) return false;
+  BrowserWindowInterface* window = sender ? BrowserModApiBackend::WindowOf(sender) : nullptr;
+  if (window && !BrowserModApiBackend::IsListedWindow(window, profile)) window = nullptr;
+  if (!window) {
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
+      if (!BrowserModApiBackend::IsListedWindow(browser, profile)) return true;
+      window = browser;
+      return false;
+    });
+  }
+  if (!AskForModHistory(window, info.mod_id, extension->path().BaseName().AsUTF8Unsafe(), turn_on.second, extension->name(), info.optional_permissions, info.history_hosts)) return false;
+  service->history_asked().insert(turn_on);
+  return true;
+}
+#endif
 
 }  // namespace
 
@@ -136,6 +165,37 @@ ModApiResult ModApiGate::RunForBoost(::ExtensionFunction* function, std::optiona
 std::vector<config::ModRefusalRecord> ModApiGate::RecentRefusals(Profile* profile, const std::string& extension_id) {
   config::ModRefusalLog* log = RefusalsOf(profile);
   return log ? log->Recent(extension_id) : std::vector<config::ModRefusalRecord>();
+}
+
+// static
+std::unique_ptr<HistorySource> ModApiGate::HistoryOf(const ::ExtensionFunction* function) { return MakeHistorySource(ProfileOf(function)); }
+
+// static
+config::ModActionLimit* ModApiGate::HistoryLimitOf([[maybe_unused]] const ::ExtensionFunction* function) {
+#if !BUILDFLAG(IS_WIN)
+  Profile* profile = ProfileOf(function);
+  ModsService* service = profile ? ModsService::Get(profile->GetOriginalProfile()) : nullptr;
+  return service ? service->history_limit() : nullptr;
+#else
+  return nullptr;
+#endif
+}
+
+// static
+std::string ModApiGate::HistoryRefused(::ExtensionFunction* function, std::string_view method, std::string error) {
+  const config::ModApiCaller caller = CallerOf(function);
+  if (caller.kind != config::ModCallerKind::kMod || !function->extension()) return error;
+#if !BUILDFLAG(IS_WIN)
+  // A mod that is on and lacks only the person's Allow: ask, once.
+  const config::ModApiVerdict verdict = config::CheckModApiCall(caller, method);
+  const extensions::ModManifestInfo* info = extensions::ModManifestInfo::Get(function->extension());
+  if (verdict.refusal == config::ModApiRefusal::kPermission && info && info->valid && std::ranges::find(info->optional_permissions, method) != info->optional_permissions.end() &&
+      AskAboutHistory(ProfileOf(function), function->GetSenderWebContents(), function->extension(), *info)) {
+    error = "PERMISSION(" + std::string(method) + "): this mod has not been allowed to read history. Crescent is asking the person in its window; call again after they answer";
+  }
+#endif
+  if (config::ModRefusalLog* log = RefusalsOf(ProfileOf(function))) log->RecordFailure(function->extension()->id(), method, error, base::Time::Now().InMillisecondsSinceUnixEpoch());
+  return error;
 }
 
 }  // namespace crescent

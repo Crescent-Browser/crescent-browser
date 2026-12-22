@@ -207,6 +207,24 @@ test('every function and event has a real histogram value, added at the end of C
   assert.ok(!/events::UNKNOWN|, UNKNOWN\)/.test(crescent('mod_api_events.cc') + headers + crescent('mod_api_pages.h')));
 });
 
+test('history has its own values after the boosts\', in patch 0020', () => {
+  const later = read('chromium/patches/0020-mod-history.patch');
+  for (const [name, value] of [['CRESCENTHISTORY_VISITED', 2011], ['CRESCENTHISTORY_SEARCH', 2012]]) {
+    assert.match(later, new RegExp(`^\\+\\s*${name} = ${value},$`, 'm'));
+    assert.ok(later.includes(`+  <int value="${value}" label="${name}"/>`), `${name} is in enums.xml`);
+    assert.ok(crescent('mod_api_history.h').includes(`, ${name})`), `${name} is declared by a function`);
+  }
+});
+
+test('the history question is asked beside the page that called, for one turn-on', () => {
+  const gate = crescent('mod_api_gate.cc');
+  assert.match(gate, /BrowserModApiBackend::WindowOf\(sender\)/);
+  assert.match(gate, /function->GetSenderWebContents\(\), function->extension\(\)/);
+  assert.match(crescent('mods_engine.cc'), /turn_on != GenerationOf\(mod_id\)\) return false;/);
+  const later = read('chromium/patches/0020-mod-history.patch');
+  assert.ok(later.includes('+    deps += [ "//crescent:mod_history_prompt" ]'), 'browser_view compiles the dialog and needs its header');
+});
+
 test('a refusal carries its code and permission in a fixed form, and a bounded record of them is kept for each mod', () => {
   assert.match(read('native/core/config/mod_api_gate.h'), /kModApiRefusalPattern\[\] = /);
   assert.match(crescent('mod_api_gate.cc'), /log->Record\(function->extension\(\)->id\(\), method, verdict, /);

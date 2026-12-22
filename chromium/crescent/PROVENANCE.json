@@ -823,6 +823,18 @@
     "held_folders.h": {
       "provenance": "crescent"
     },
+    "history_source.cc": {
+      "provenance": "crescent"
+    },
+    "history_source.h": {
+      "provenance": "crescent"
+    },
+    "history_source_browser.cc": {
+      "provenance": "crescent"
+    },
+    "history_source_browser.h": {
+      "provenance": "crescent"
+    },
     "hook_events.cc": {
       "provenance": "crescent"
     },
@@ -1256,6 +1268,18 @@
     "mod_api_gate.h": {
       "provenance": "crescent"
     },
+    "mod_api_history.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_history.h": {
+      "provenance": "crescent"
+    },
+    "mod_api_history_run.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_history_run.h": {
+      "provenance": "crescent"
+    },
     "mod_api_methods.cc": {
       "provenance": "crescent"
     },
@@ -1305,6 +1329,9 @@
       "provenance": "crescent"
     },
     "mod_api_widgets.h": {
+      "provenance": "crescent"
+    },
+    "mod_history_prompt.h": {
       "provenance": "crescent"
     },
     "mod_manifest_handler.cc": {
@@ -2878,7 +2905,8 @@
       "0016-superboost-css.patch",
       "0017-mod-panels.patch",
       "0018-mod-widgets.patch",
-      "0019-superboost-js.patch"
+      "0019-superboost-js.patch",
+      "0020-mod-history.patch"
     ]
   }
 }

@@ -150,6 +150,7 @@ inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kJoinPausedPref, false);
   registry->RegisterBooleanPref(kSignedOutByHubPref, false);
   registry->RegisterBooleanPref(kObsoleteWebpageTopDragPref, false);
+  registry->RegisterDictionaryPref(kPagesHistoryHostsPref);
   registry->RegisterDictionaryPref(kImportedLibraryPref);
   registry->RegisterDictionaryPref("crescent.import_jobs");
   registry->RegisterDictionaryPref(kImportInPlacePref);

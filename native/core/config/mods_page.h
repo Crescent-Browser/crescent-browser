@@ -28,6 +28,7 @@ struct ModPageFacts {
   std::string hash;    // the content hash read now; empty when the folder is not a valid mod
   bool on = false;
   bool held = false;   // a copy of it is being approved
+  bool reads_history = false;  // the person allowed it to read history
 };
 
 struct ModPageRow {
@@ -57,8 +58,9 @@ struct ModTurnOnView {
   std::string kind_line;
   std::string replaces_line;           // set when the mod was turned on before with other content
   std::vector<std::string> can;        // what it may do as soon as it is on; a new one starts with "New: "
+  std::vector<std::string> history;    // the strongest ask: what of the history it may ask for, with every site. Empty for a mod that asks for none
   std::vector<std::string> later;      // Chromium's optional permissions, asked when first needed
-  std::vector<std::string> not_given;  // chrome.crescent optional permissions, which this version never gives
+  std::vector<std::string> not_given;  // chrome.crescent optional permissions other than history, which this version never gives
   std::vector<std::string> stored;     // what the browser already had stored as granted when the prompt was made; more than this at the turn-on refuses it
 };
 inline constexpr char kModAllowedBefore[] = "Allowed earlier, and allowed again: ";
@@ -66,6 +68,21 @@ inline constexpr char kModAllowedBefore[] = "Allowed earlier, and allowed again:
 // patterns; a pattern is the text with "://" in it, or "<all_urls>"): it comes back when the mod is turned on, so an optional one among it is shown in `can`, not in `later`.
 // Names are shown whole (WholeCodeText), never cut.
 ModTurnOnView BuildTurnOnView(const ModReading& reading, const ModRecord* record, const std::vector<std::string>& stored);
+// ---- History (row 23) ----
+
+// What the history permissions among `permissions` let a mod see of `hosts`, one sentence each, in the table's order. Empty when none of them is a history permission or no
+// site is named. Every site is named whole.
+std::vector<std::string> ModHistorySentences(const std::vector<std::string>& permissions, const std::vector<std::string>& hosts);
+
+// The window that asks when a running mod first asks about history.
+struct ModHistoryAsk {
+  std::string title;                     // "“Feeds” wants to see your history on youtube.com"
+  std::vector<std::string> lines;
+  std::vector<std::string> permissions;  // what Allow gives
+};
+// `optional` are the mod's crescent.optional_permissions. `permissions` is empty when there is nothing to ask for.
+ModHistoryAsk BuildHistoryAsk(std::string_view name, const std::vector<std::string>& optional, const std::vector<std::string>& hosts);
+
 // Whether `now` holds anything that `shown` does not.
 bool HoldsMoreThan(const std::vector<std::string>& now, const std::vector<std::string>& shown);
 

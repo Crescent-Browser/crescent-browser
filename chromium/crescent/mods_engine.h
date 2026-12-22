@@ -149,6 +149,12 @@ class ModsEngine {
   void TurnOn(const std::string& mod_id, const std::string& shown_hash, std::vector<std::string> shown_grants, TurnOnDone done);
   // What Chromium holds as granted for the mod's extension id in this Profile (ModsHost::StoredGrants).
   std::vector<std::string> StoredGrantsOf(const std::string& mod_id);
+  // The person allowed `permissions` (history ones) in Crescent's window for the content `shown_hash`: kept with the mod's record until it is turned off or runs other content.
+  // Refused when the mod is not on with exactly that content, is held, or `turn_on` is not GenerationOf now (it was turned off or on since the question). The mod goes on
+  // running as it was.
+  bool GrantHistory(const std::string& mod_id, const std::string& shown_hash, uint64_t turn_on, const std::vector<std::string>& permissions);
+  // The history permissions the person allowed for the content `hash` of the mod; none when it is not on with it.
+  std::vector<std::string> GrantedHistoryOf(const std::string& mod_id, const std::string& hash) const;
   // Turns a mod off (what was approved stays on record), and unloads it.
   void TurnOff(const std::string& mod_id, base::OnceClosure done);
 

@@ -32,12 +32,15 @@ struct ModManifestInfo : public Extension::ManifestData {
   bool valid = false;
   // The mod's id (its folder's name); empty when not valid.
   std::string mod_id;
-  // crescent.permissions, in the order written; empty when not valid. (Optional permissions are never held: nothing grants them yet.)
+  // crescent.permissions, in the order written; empty when not valid.
   std::vector<std::string> permissions;
   // crescent.entries.sidebar_widget: the widgets the mod declares (and so may fill); empty when not valid.
   std::vector<crescent::config::ModWidgetEntry> widgets;
   // Widgets whose address Chromium cannot open: said as problems of the mod (mods_service.cc). The mod runs; a click gives a note.
   std::vector<std::string> address_problems;
+  // crescent.optional_permissions and crescent.history_hosts, the same way. An optional permission is held only once the person allowed it (mods_engine.h).
+  std::vector<std::string> optional_permissions;
+  std::vector<std::string> history_hosts;
   // The first problem, when not valid.
   std::string problem;
 };

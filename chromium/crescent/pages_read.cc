@@ -6,6 +6,7 @@
 #include <optional>
 #include <utility>
 
+#include "base/files/file_util.h"
 #include "build/build_config.h"
 #if !BUILDFLAG(IS_WIN)
 #include <native/core/fs/fs.h>
@@ -171,17 +172,23 @@ SharedPagesSnapshot ReadPages(const base::FilePath& config_folder, SharedPagesSn
   int error = 0;
   const fs::Folder pages = fs::Folder::OpenBelow(config_folder.value(), {config::kPagesFolderName}, false, &result, &failed_at, 0755, &error);
   // No pages folder (or a file where it would be): no pages.
-  if (result == fs::OpenResult::kMissing || result == fs::OpenResult::kNotFolder) return Shared(std::move(snapshot), std::move(before));
+  if (result == fs::OpenResult::kMissing || result == fs::OpenResult::kNotFolder) {
+    snapshot.listed = result == fs::OpenResult::kMissing && base::DirectoryExists(config_folder);
+    return Shared(std::move(snapshot), std::move(before));
+  }
   // The pages of before are kept, with the reason.
   const auto keep = [&before](const char* why) {
     PagesSnapshot kept = before ? before->data : PagesSnapshot();
     kept.folder_error = why;
+    kept.listed = false;
     return Shared(std::move(kept), before);
   };
   if (result != fs::OpenResult::kOk) return keep(result == fs::OpenResult::kLink ? "your pages folder is a link, which is not followed" : "your pages folder can't be read");
   bool cut_short = false;
   const std::vector<std::string> entries = pages.NamesUpTo(config::kMaxPageFolderEntries, &cut_short, &error);
   if (error != 0) return keep("your pages folder can't be read");
+  snapshot.listed = !cut_short;
+  snapshot.names = entries;
   std::vector<std::string> folders;
   for (const std::string& name : entries) {
     int kind_error = 0;

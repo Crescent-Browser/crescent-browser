@@ -1,8 +1,9 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The page service over real folders and Chromium's base: the last good version of a page, edits, a bad section beside good ones, the limits, a script whose output
 // lies about its shape, what mods may set and what a page is sent. Then what a page fetches: the fetcher's limits and refusals over Chromium's test URL loader
-// factory, the OK a page needs before anything is asked, and the states of a fetched section. The browser's side of it (the runner, the config folder's watch, Local
-// State, the network) is a stand-in: that the network service refuses a name that resolves to a local address is the live check's.
+// factory, the OK a page needs before anything is asked, and the states of a fetched section. Then `unwatched` over a stand-in history: the second OK, what of the
+// history a page is given, deletion, and answers that come late. The browser's side of it (the runner, the config folder's watch, Local State, the network, the history
+// service) is a stand-in: that the network service refuses a name that resolves to a local address is the live check's.
 #include <cstdio>
 #include <map>
 #include <memory>
@@ -26,6 +27,7 @@
 #include "crescent/pages_service.h"
 #include "crescent/pages_urls.h"
 #include "crescent/pages_view.h"
+#include "native/core/config/history_match.h"
 #include "mojo/core/embedder/embedder.h"
 #include "net/base/ip_address.h"
 #include "net/base/ip_endpoint.h"
@@ -63,6 +65,41 @@ struct Run {
   base::OnceCallback<void(crescent::ScriptResult)> done;
 };
 
+// One query of the history that waits for the test to answer it.
+struct Asked {
+  std::string host;
+  base::Time since;
+  int max = 0;
+  base::CancelableTaskTracker::IsCanceledCallback cancelled;
+  crescent::HistorySource::Visits done;
+};
+
+// What one Profile keeps: its history agreements and its history.
+struct Kept {
+  std::map<std::string, std::vector<std::string>> agreed;
+  std::vector<Asked> asked;
+  base::RepeatingClosureList deleted;
+};
+
+class FakeHistory : public crescent::HistorySource {
+ public:
+  explicit FakeHistory(Kept& kept) : kept_(kept) {}
+  void Query(const std::string& host, base::Time since, int max, base::CancelableTaskTracker* tracker, Visits done) override {
+    Asked asked;
+    asked.host = host;
+    asked.since = since;
+    asked.max = max;
+    Check(tracker != nullptr, "a page's question can be taken back");
+    if (tracker) tracker->NewTrackedTaskId(&asked.cancelled);
+    asked.done = std::move(done);
+    kept_->asked.push_back(std::move(asked));
+  }
+  base::CallbackListSubscription OnDeleted(base::RepeatingClosure callback) override { return kept_->deleted.Add(std::move(callback)); }
+
+ private:
+  const raw_ref<Kept> kept_;
+};
+
 struct Browser {
   base::FilePath folder;
   std::string refusal;
@@ -70,12 +107,14 @@ struct Browser {
   std::vector<uint64_t> cancelled;
   std::map<std::string, std::set<std::string>> allowed;  // what Local State holds
   std::vector<base::RepeatingClosure> watchers;         // every service that reads it
+  Kept kept;
   network::TestURLLoaderFactory network;
 };
 
 class Host : public crescent::PagesHost {
  public:
-  explicit Host(Browser& browser) : browser_(browser) {}
+  explicit Host(Browser& browser) : Host(browser, browser.kept) {}
+  Host(Browser& browser, Kept& kept) : browser_(browser), kept_(kept), history_(kept) {}
   base::FilePath ConfigFolder() override { return browser_->folder; }
   std::string ProgramsRefusal() override { return browser_->refusal; }
   uint64_t RunScript(crescent::ScriptRequest request, base::OnceCallback<void(crescent::ScriptResult)> done) override {
@@ -96,10 +135,34 @@ class Host : public crescent::PagesHost {
     for (const base::RepeatingClosure& watcher : browser_->watchers) watcher.Run();
   }
   void WatchAllowed(base::RepeatingClosure changed) override { browser_->watchers.push_back(std::move(changed)); }
+  std::vector<std::string> AllowedHistory(const std::string& page) override {
+    const auto found = kept_->agreed.find(page);
+    return found == kept_->agreed.end() ? std::vector<std::string>() : found->second;
+  }
+  void SetAllowedHistory(const std::string& page, const std::vector<std::string>& hosts) override {
+    if (hosts.empty()) {
+      kept_->agreed.erase(page);
+    } else {
+      kept_->agreed[page] = hosts;
+    }
+  }
+  std::vector<std::string> AllowedHistoryPages() override {
+    std::vector<std::string> pages;
+    for (const auto& [page, hosts] : kept_->agreed) pages.push_back(page);
+    return pages;
+  }
+  crescent::HistorySource* History() override { return &history_; }
+  std::vector<std::string> AllowedPages() override {
+    std::vector<std::string> pages;
+    for (const auto& [page, hosts] : browser_->allowed) pages.push_back(page);
+    return pages;
+  }
   scoped_refptr<network::SharedURLLoaderFactory> LoaderFactory() override { return browser_->network.GetSafeWeakWrapper(); }
 
  private:
   const raw_ref<Browser> browser_;
+  const raw_ref<Kept> kept_;
+  FakeHistory history_;
 };
 
 class World {
@@ -638,10 +701,6 @@ id = "secret"
 kind = "calendar"
 ics = "{secret:CAL}"
 [[section]]
-id = "later"
-kind = "unwatched"
-feed = "https://videos.example.net/feed"
-[[section]]
 id = "mine"
 kind = "quotes"
 symbols = ["BBB", "AAA", "ZZZ"]
@@ -672,11 +731,10 @@ void FetchedSections(base::test::TaskEnvironment& environment) {
   Check(network.total_requests() == 0, "nothing is asked before the OK");
   Check(world.State("n", "news") == "waiting" && world.State("n", "days") == "waiting", "the sections wait");
   Check(world.State("n", "secret") == "later" && world.Text("n", "secret", "message").find("secret") != std::string::npos, "a secret address comes later");
-  Check(world.State("n", "later") == "later", "unwatched comes later");
   base::DictValue page = world.Page("n");
   const base::DictValue* consent = page.FindDict("consent");
   Check(consent && consent->FindBool("allowed") == false && Json(*consent).find("cal.example.org") != std::string::npos &&
-            Json(*consent).find("news.example.com") != std::string::npos && Json(*consent).find("videos") == std::string::npos,
+            Json(*consent).find("news.example.com") != std::string::npos,
         "the page names the hosts it fetches from, and only those");
 
   Check(!world.service->Allow("n", {"news.example.com"}), "an OK for other hosts than the page's is not taken");
@@ -825,6 +883,281 @@ void DiscoveryAndReading(base::test::TaskEnvironment& environment) {
   Check(world.service->kept_for_testing() == 0, "and gone on time after the page closed");
 }
 
+// ---- `unwatched` ----
+
+constexpr char kUnwatched[] = R"(v = 1
+title = "Videos"
+[[section]]
+id = "new"
+kind = "unwatched"
+feed = "https://videos.example.net/feed"
+show = 2
+)";
+
+constexpr char kVideos[] =
+    "<rss><channel>"
+    "<item><title>A</title><link>https://videos.example.net/w?v=a</link></item>"
+    "<item><title>B</title><link>https://videos.example.net/w?v=b</link></item>"
+    "<item><title>C</title><link>https://videos.example.net/w?v=c</link></item>"
+    "<item><title>D</title><link>https://videos.example.net/w?v=d</link></item>"
+    "</channel></rss>";
+
+// The titles a page is sent, together.
+std::string Titles(World& world) {
+  std::string titles;
+  const base::DictValue section = world.Section("n", "new");
+  if (const base::ListValue* items = section.FindList("items")) {
+    for (const base::Value& item : *items) titles += *item.GetDict().FindString("title");
+  }
+  return titles;
+}
+
+// Answers the oldest query that waits with the addresses given, and lets the comparison run. One that was taken back is dropped, as the history drops it.
+void Visits(base::test::TaskEnvironment& environment, Kept& kept, const std::vector<std::string>& addresses) {
+  Check(!kept.asked.empty(), "there is a query to answer");
+  if (kept.asked.empty()) return;
+  const bool cancelled = kept.asked.front().cancelled.Run();
+  crescent::HistorySource::Visits done = std::move(kept.asked.front().done);
+  kept.asked.erase(kept.asked.begin());
+  std::vector<crescent::HistoryVisit> visits;
+  for (const std::string& address : addresses) visits.push_back({address, u"a title of the history", base::Time::Now()});
+  if (!cancelled) std::move(done).Run(std::move(visits));
+  environment.RunUntilIdle();
+}
+
+bool HistoryAllowed(World& world) {
+  const base::DictValue page = world.Page("n");
+  const base::DictValue* history = page.FindDict("history");
+  return history && history->FindBool("allowed") == true;
+}
+
+const char kSite[] = "videos.example.net";
+
+void Unwatched(base::test::TaskEnvironment& environment) {
+  World world(environment);
+  Kept& kept = world.browser.kept;
+  network::TestURLLoaderFactory& network = world.browser.network;
+  network.AddResponse("https://videos.example.net/feed", kVideos);
+  world.Write("n", "page.toml", kUnwatched);
+  world.Reread();
+  world.service->AddViewer("n");
+  Check(Json(world.Page("n")).find("\"history\":{\"allowed\":false,\"hosts\":[\"videos.example.net\"]}") != std::string::npos, "the page names whose history it would read");
+  Check(world.service->Allow("n", {kSite}), "the network is allowed");
+  world.Wait(base::Minutes(2));
+  Check(network.total_requests() == 1, "the feed is loaded, whatever the history holds");
+  Check(kept.asked.empty() && kept.agreed.empty(), "and the history is not read before its own OK");
+  Check(world.State("n", "new") == "waiting" && world.Text("n", "new", "message").find("history") != std::string::npos, "the section waits for it");
+
+  Check(!world.service->AllowHistory("n", {}), "an OK for no host is none");
+  Check(!world.service->AllowHistory("n", {"other.example"}), "nor for another host");
+  Check(!world.service->AllowHistory("n", {kSite, "other.example"}), "nor for more");
+  Check(!world.service->AllowHistory("nothing", {kSite}), "nor for a page that is not there");
+  Check(kept.asked.empty() && kept.agreed.empty(), "and nothing was recorded or read");
+
+  Check(world.service->AllowHistory("n", {kSite}), "allowed");
+  Check(kept.asked.size() == 1 && kept.asked[0].host == kSite && kept.asked[0].since.is_null() &&
+            kept.asked[0].max == crescent::config::kMaxUnwatchedHistory,
+        "one query, for the feed's site");
+  Check(world.State("n", "new") == "loading", "comparing");
+  Visits(environment, kept, {"http://www.videos.example.net/w?v=a#t=3", "https://videos.example.net/w?v=c"});
+  Check(HistoryAllowed(world) && Titles(world) == "BD", "what was not opened, to its show: " + Titles(world));
+  Check(Json(world.Page("n")).find("a title of the history") == std::string::npos && Json(world.Page("n")).find("www.videos") == std::string::npos,
+        "nothing of the history is in what the page is sent");
+
+  // A deletion drops what was worked out at once, and it is worked out again.
+  kept.deleted.Notify();
+  Check(world.State("n", "new") == "loading" && Titles(world).empty(), "gone with the deletion");
+  Visits(environment, kept, {});
+  Check(Titles(world) == "AB", "and worked out again");
+
+  // A deletion while a query is out: its answer is from before and is not used.
+  world.service->AddViewer("n");
+  Check(kept.asked.size() == 1, "a page that comes into view compares again");
+  kept.deleted.Notify();
+  Check(kept.asked.size() == 2 && kept.asked[0].cancelled.Run(), "a new query, and the one from before is taken back");
+  Visits(environment, kept, {"https://videos.example.net/w?v=a"});
+  Check(Titles(world).empty(), "the old answer is not used");
+  Visits(environment, kept, {"https://videos.example.net/w?v=b"});
+  Check(Titles(world) == "AC", "the new one is");
+
+  // Taken back while a query is out.
+  world.service->AddViewer("n");
+  Check(kept.asked.size() == 1, "a query is out");
+  world.service->RevokeHistory("n");
+  Check(kept.agreed.empty() && !HistoryAllowed(world) && world.State("n", "new") == "waiting" && Titles(world).empty(), "taken back");
+  Check(kept.asked.size() == 1 && kept.asked[0].cancelled.Run(), "and what is queued in the history is cancelled");
+  Visits(environment, kept, {});
+  Check(world.State("n", "new") == "waiting" && kept.asked.empty(), "and the answer on its way is not used");
+  kept.deleted.Notify();
+  world.Wait(base::Minutes(30));
+  Check(kept.asked.empty(), "nothing is read after it");
+
+  // Another Profile has the network's OK, and not this one's for its history.
+  Kept second;
+  {
+    crescent::PagesService other(std::make_unique<Host>(world.browser, second));
+    other.Reload();
+    environment.RunUntilIdle();
+    other.AddViewer("n");
+    world.Wait(base::Minutes(2));
+    Check(world.service->AllowHistory("n", {kSite}), "allowed again here");
+    Check(second.asked.empty() && second.agreed.empty(), "the other Profile's history is not read");
+    Visits(environment, kept, {});
+  }
+
+  // A page whose hosts change loses the agreement, and one that reads them again does not get it back.
+  std::string moved = kUnwatched;
+  moved.replace(moved.find("videos.example.net"), 18, "videos.example.org");
+  world.Write("n", "page.toml", moved);
+  world.Reread();
+  Check(kept.agreed.empty(), "forgotten with the host");
+  world.Write("n", "page.toml", kUnwatched);
+  world.Reread();
+  Check(!HistoryAllowed(world) && kept.asked.empty(), "and asked for again");
+
+  // An answer after the page went.
+  Check(world.service->AllowHistory("n", {kSite}), "allowed");
+  world.Wait(base::Minutes(2));
+  Check(!kept.asked.empty(), "a query is out");
+  Check(base::DeletePathRecursively(world.Folder("n")), "delete");
+  world.Reread();
+  while (!kept.asked.empty()) Visits(environment, kept, {});
+  Check(*world.Page("n").FindString("state") == "missing", "an answer for a page that is gone does nothing");
+  Check(kept.agreed.empty() && world.browser.allowed.empty(), "a page that was removed loses both its agreements");
+
+  // And one after the service is gone.
+  world.Write("n", "page.toml", kUnwatched);
+  world.Reread();
+  Check(!HistoryAllowed(world) && world.Section("n", "new").FindBool("allowed") != true, "a new page under an old name starts with nothing");
+  Check(world.service->Allow("n", {kSite}) && world.service->AllowHistory("n", {kSite}), "both again");
+  world.Wait(base::Minutes(2));
+  Check(!kept.asked.empty(), "a query is out again");
+  world.service.reset();
+  while (!kept.asked.empty()) Visits(environment, kept, {});
+  kept.deleted.Notify();
+}
+
+constexpr char kTwice[] = R"(v = 1
+title = "Twice"
+[[section]]
+id = "one"
+kind = "unwatched"
+feed = "https://videos.example.net/feed"
+show = 1
+[[section]]
+id = "two"
+kind = "unwatched"
+feed = "https://videos.example.net/other"
+show = 3
+)";
+
+constexpr char kTube[] = R"(v = 1
+title = "Tube"
+[[section]]
+id = "new"
+kind = "unwatched"
+feed = "https://www.youtube.com/feed"
+show = 2
+)";
+
+size_t ItemsOf(World& world, const std::string& page, const std::string& section) {
+  const base::DictValue dict = world.Section(page, section);
+  const base::ListValue* items = dict.FindList("items");
+  return items ? items->size() : 0;
+}
+
+// One query for the sections that read the same sites, asked only while somebody looks and the OK stands, and the comparison away from the UI thread.
+void UnwatchedQueries(base::test::TaskEnvironment& environment) {
+  World world(environment);
+  Kept& kept = world.browser.kept;
+  network::TestURLLoaderFactory& network = world.browser.network;
+  network.AddResponse("https://videos.example.net/feed", kVideos);
+  network.AddResponse("https://videos.example.net/other", kVideos);
+  network.AddResponse("https://www.youtube.com/feed", kVideos);
+  world.Write("n", "page.toml", kTwice);
+  world.Write("tube", "page.toml", kTube);
+  world.Reread();
+  world.service->AddViewer("n");
+  Check(world.service->Allow("n", {kSite}), "the network is allowed");
+  world.Wait(base::Minutes(2));
+  Check(world.service->AllowHistory("n", {kSite}), "and history");
+  Check(kept.asked.size() == 1, "one query for two sections of one host");
+
+  // The comparison is not made on this thread.
+  crescent::HistorySource::Visits done = std::move(kept.asked[0].done);
+  kept.asked.clear();
+  std::move(done).Run({{"https://videos.example.net/w?v=a", u"", base::Time::Now()}});
+  Check(ItemsOf(world, "n", "one") == 0 && ItemsOf(world, "n", "two") == 0, "nothing yet");
+  environment.RunUntilIdle();
+  Check(ItemsOf(world, "n", "one") == 1 && ItemsOf(world, "n", "two") == 3, "then both, each to its own show");
+
+  // Taken back, or deleted, while the comparison runs.
+  world.service->AddViewer("n");
+  done = std::move(kept.asked[0].done);
+  kept.asked.clear();
+  std::move(done).Run({});
+  world.service->RevokeHistory("n");
+  environment.RunUntilIdle();
+  Check(ItemsOf(world, "n", "one") == 0 && ItemsOf(world, "n", "two") == 0, "an answer of the worker after the OK was taken back is dropped");
+  Check(world.service->AllowHistory("n", {kSite}), "allowed again");
+  done = std::move(kept.asked[0].done);
+  kept.asked.clear();
+  std::move(done).Run({{"https://videos.example.net/w?v=a", u"", base::Time::Now()}});
+  kept.deleted.Notify();
+  environment.RunUntilIdle();
+  Check(ItemsOf(world, "n", "one") == 0 && kept.asked.size() == 1, "and one from before a deletion");
+  Visits(environment, kept, {});
+
+  // Hidden everywhere: what is queued is cancelled.
+  world.service->AddViewer("n");
+  Check(kept.asked.size() == 1, "a query is out");
+  for (int i = 0; i < 8 && !kept.asked[0].cancelled.Run(); ++i) world.service->HideViewer("n");
+  Check(kept.asked[0].cancelled.Run(), "and cancelled with the last place that showed the page");
+  Visits(environment, kept, {});
+
+  // A feed on YouTube reads two sites, one after the other: each is asked only if it is still wanted.
+  world.service->AddViewer("tube");
+  Check(world.service->Allow("tube", {"www.youtube.com"}), "network");
+  world.Wait(base::Minutes(2));
+  Check(world.service->AllowHistory("tube", {"youtu.be", "youtube.com"}) && kept.asked.size() == 1, "the first of two");
+  Visits(environment, kept, {});
+  Check(kept.asked.size() == 1, "the second");
+  Visits(environment, kept, {});
+  Check(ItemsOf(world, "tube", "new") == 2 && kept.asked.empty(), "and then the comparison");
+  world.service->AddViewer("tube");
+  Check(kept.asked.size() == 1, "again");
+  // The OK goes without the service being told: it is looked at before the second question.
+  kept.agreed.erase("tube");
+  Visits(environment, kept, {});
+  Check(kept.asked.empty(), "no second question without the OK");
+}
+
+// What was allowed to a page goes when a listing of pages/ that succeeded has no such page, and at no other time.
+void RemovedPages(base::test::TaskEnvironment& environment) {
+  World world(environment);
+  Kept& kept = world.browser.kept;
+  world.Write("n", "page.toml", kUnwatched);
+  world.Write("other", "page.toml", kUnwatched);
+  world.Reread();
+  Check(world.service->Allow("n", {kSite}) && world.service->AllowHistory("n", {kSite}), "both agreements");
+  const base::FilePath folder = world.browser.folder;
+  const base::FilePath pages = folder.AppendASCII("pages");
+  const base::FilePath aside = folder.AppendASCII("aside");
+  Check(base::Move(pages, aside) && base::CreateSymbolicLink(aside, pages), "pages/ becomes a link");
+  world.Reread();
+  Check(kept.agreed.size() == 1 && world.browser.allowed.size() == 1, "a listing that fails takes nothing");
+  world.browser.folder = base::FilePath();
+  world.Reread();
+  Check(kept.agreed.size() == 1 && world.browser.allowed.size() == 1, "nor does safe mode, which reads no pages");
+  world.browser.folder = folder;
+  Check(base::DeleteFile(pages) && base::Move(aside, pages), "back");
+  world.Reread();
+  Check(kept.agreed.size() == 1 && world.browser.allowed.size() == 1, "nor a good listing with the page");
+  Check(base::DeletePathRecursively(pages), "the whole folder goes");
+  world.Reread();
+  Check(kept.agreed.empty() && world.browser.allowed.empty(), "and its pages with it");
+}
+
 #endif  // BUILDFLAG(IS_POSIX)
 
 }  // namespace
@@ -860,6 +1193,9 @@ int main(int argc, char** argv) {
   FetchedSections(environment);
   FetchingStops(environment);
   DiscoveryAndReading(environment);
+  Unwatched(environment);
+  UnwatchedQueries(environment);
+  RemovedPages(environment);
 #endif
   if (g_failures) {
     fprintf(stderr, "%d failure(s)\n", g_failures);

@@ -1,0 +1,163 @@
+diff --git a/chrome/browser/extensions/api/BUILD.gn b/chrome/browser/extensions/api/BUILD.gn
+index dcc1814..83f80a9 100644
+--- a/chrome/browser/extensions/api/BUILD.gn
++++ b/chrome/browser/extensions/api/BUILD.gn
+@@ -140,6 +140,7 @@ function_registration("api_registration") {
+     "chromeos_info_private",
+     "commands",
+     "crescent_folders",
++    "crescent_history",
+     "crescent_pins",
+     "crescent_pages",
+     "crescent_boosts",
+@@ -171,6 +172,7 @@ function_registration("api_registration") {
+     "platform_keys/platform_keys_api.h",
+     "commands/commands.h",
+     "//crescent/mod_api_folders.h",
++    "//crescent/mod_api_history.h",
+     "//crescent/mod_api_pins.h",
+     "//crescent/mod_api_pages.h",
+     "//crescent/mod_api_widgets.h",
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 7278447..8f7de7c 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -1120,6 +1120,7 @@ source_set("browser_view") {
+     # code_trust_prompt.cc starts and stops mods (crescent/mods_engine.h): a copy of a mod that is approved is turned off in every Profile first.
+     deps += [ "//crescent:mods_engine" ]
+     deps += [ "//crescent:mods_service" ]  # mod_panels.cc asks which mods' panels are on
++    deps += [ "//crescent:mod_history_prompt" ]
+   }
+   if (use_aura) {
+     deps += [
+diff --git a/chrome/common/extensions/api/_api_features.json b/chrome/common/extensions/api/_api_features.json
+index 9071ba3..cab6d3a 100644
+--- a/chrome/common/extensions/api/_api_features.json
++++ b/chrome/common/extensions/api/_api_features.json
+@@ -315,6 +315,10 @@
+     "dependencies": ["permission:crescent"],
+     "contexts": ["privileged_extension"]
+   },
++  "crescent.history": {
++    "dependencies": ["permission:crescent"],
++    "contexts": ["privileged_extension"]
++  },
+   "crescent.pins": {
+     "dependencies": ["permission:crescent"],
+     "contexts": ["privileged_extension"]
+diff --git a/chrome/common/extensions/api/api_sources.gni b/chrome/common/extensions/api/api_sources.gni
+index 1075743..ebb399f 100644
+--- a/chrome/common/extensions/api/api_sources.gni
++++ b/chrome/common/extensions/api/api_sources.gni
+@@ -82,6 +82,7 @@ if (enable_extensions) {
+     "command_line_private.json",
+     "crash_report_private.webidl",
+     "crescent_folders.json",
++    "crescent_history.json",
+     "crescent_pins.json",
+     "crescent_pages.json",
+     "crescent_boosts.json",
+diff --git a/chrome/common/extensions/api/crescent_history.json b/chrome/common/extensions/api/crescent_history.json
+new file mode 100644
+index 0000000..d416457
+--- /dev/null
++++ b/chrome/common/extensions/api/crescent_history.json
+@@ -0,0 +1,71 @@
++// Copyright 2026 Crescent Authors. MIT License.
++// chrome.crescent.history, version 1: the pages of the sites in the manifest's
++// crescent.history_hosts that this Profile has visited, for a mod that is on
++// and was allowed. Handlers: crescent/mod_api_history.h.
++
++[
++  {
++    "namespace": "crescent.history",
++    "description": "Use the <code>chrome.crescent.history</code> API to read the history of the sites named in the manifest's <code>crescent.history_hosts</code>. It needs <code>history.visited</code> or <code>history.search</code> in <code>crescent.optional_permissions</code>, which the person is asked for at the first call.",
++    "compiler_options": {
++      "implemented_in": "crescent/mod_api_history.h"
++    },
++    "types": [
++      {
++        "id": "Visit",
++        "type": "object",
++        "description": "A page that was visited.",
++        "properties": {
++          "url": {"type": "string", "description": "The address."},
++          "title": {"type": "string", "description": "The page's title."},
++          "lastVisit": {"type": "number", "description": "The last visit, in milliseconds since the epoch."}
++        }
++      }
++    ],
++    "functions": [
++      {
++        "name": "visited",
++        "type": "function",
++        "description": "Says for each address whether it was visited in the last 90 days.",
++        "parameters": [
++          {
++            "name": "details",
++            "type": "object",
++            "properties": {
++              "urls": {"type": "array", "items": {"type": "string"}, "description": "1 to 200 addresses on the sites of history_hosts."}
++            }
++          }
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {"name": "visited", "type": "array", "items": {"type": "boolean"}}
++          ]
++        }
++      },
++      {
++        "name": "search",
++        "type": "function",
++        "description": "Lists the pages of one site visited in the last 90 days, the newest first.",
++        "parameters": [
++          {
++            "name": "query",
++            "type": "object",
++            "properties": {
++              "host": {"type": "string", "description": "One of history_hosts."},
++              "text": {"type": "string", "optional": true, "description": "Words of the address or title, up to 200 bytes."},
++              "since": {"type": "number", "optional": true, "description": "Milliseconds since the epoch."},
++              "max": {"type": "integer", "optional": true, "description": "1 to 100; 100 when left out."}
++            }
++          }
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {"name": "visits", "type": "array", "items": {"$ref": "Visit"}}
++          ]
++        }
++      }
++    ]
++  }
++]
+diff --git a/extensions/browser/extension_function_histogram_value.h b/extensions/browser/extension_function_histogram_value.h
+index f98469a..06c6a85 100644
+--- a/extensions/browser/extension_function_histogram_value.h
++++ b/extensions/browser/extension_function_histogram_value.h
+@@ -2075,6 +2075,9 @@ enum HistogramValue {
+   // chrome.crescent.widgets
+   CRESCENTWIDGETS_SET = 2009,
+   CRESCENTBOOSTS_CALL = 2010,
++  // chrome.crescent.history
++  CRESCENTHISTORY_VISITED = 2011,
++  CRESCENTHISTORY_SEARCH = 2012,
+   // Last entry: Add new entries above, then run:
+   // tools/metrics/histograms/update_extension_histograms.py
+   ENUM_BOUNDARY
+diff --git a/tools/metrics/histograms/metadata/extensions/enums.xml b/tools/metrics/histograms/metadata/extensions/enums.xml
+index e71df68..7c9fd2e 100644
+--- a/tools/metrics/histograms/metadata/extensions/enums.xml
++++ b/tools/metrics/histograms/metadata/extensions/enums.xml
+@@ -2970,6 +2970,8 @@ Called by update_extension_histograms.py.-->
+   <int value="2008" label="CRESCENTPAGES_SETSECTION"/>
+   <int value="2009" label="CRESCENTWIDGETS_SET"/>
+   <int value="2010" label="CRESCENTBOOSTS_CALL"/>
++  <int value="2011" label="CRESCENTHISTORY_VISITED"/>
++  <int value="2012" label="CRESCENTHISTORY_SEARCH"/>
+ </enum>
+ 
+ <!-- LINT.ThenChange(//extensions/browser/extension_function_histogram_value.h:HistogramValue) -->
