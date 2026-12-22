@@ -271,6 +271,9 @@ class ConfigService {
   // `callback` runs after something under superboosts/ is not what it was at the last look, a moment after the change settles (v0.2 step 6). It says only that: the
   // SuperBoost engine reads the folders itself (it is not told at startup, where it reads them first).
   base::CallbackListSubscription SubscribeToSuperBoosts(base::RepeatingClosure callback);
+  // `callback` runs after something under pages/ is not what it was at the last look, a moment after the change settles (v0.2 step 7). It says only that: the page
+  // service (crescent/pages_service.h) reads the folders itself. The first look is not a change.
+  base::CallbackListSubscription SubscribeToPages(base::RepeatingClosure callback);
   // `callback` runs after a template of themed/ or local/themed.toml is not what it was at the last look (themed_stamp.h), a moment after the change settles. It says only that:
   // the themed service (crescent/themed_service.h) reads the files itself. The first look is not a change.
   base::CallbackListSubscription SubscribeToThemed(base::RepeatingClosure callback);
@@ -468,6 +471,7 @@ class ConfigService {
   base::RepeatingClosureList subscribers_;
   base::RepeatingClosureList mods_subscribers_;
   base::RepeatingClosureList superboost_subscribers_;
+  base::RepeatingClosureList pages_subscribers_;
   base::RepeatingClosureList themed_subscribers_;
   std::set<std::string> boost_writes_;  // the boosts whose switch is being written
   SEQUENCE_CHECKER(sequence_checker_);

@@ -23,6 +23,7 @@
 #include "crescent/phone_sync_files.h"
 #include "crescent/phone_sync_gate.h"
 #include "crescent/phone_sync_strip.h"
+#include "url/url_util.h"
 
 #if BUILDFLAG(IS_POSIX)
 #include <unistd.h>
@@ -124,6 +125,10 @@ void LocalWelcome() {
                           "Your sync Hub", "", kWork, "", false});
   profile.pins.push_back({"my-note", "https://example.com/note",
                           "My note", "", kHome, "guide", false});
+  profile.pins.push_back({"own-page", "chrome://crescent-page/morning",
+                          "Morning", "", kHome, "", false});
+  profile.pins.push_back({"own-page-start", "chrome://crescent-start/?page=work",
+                          "Work", "", kHome, "", false});
 
   PublishSnapshot snapshot;
   AppendProfile(profile, &snapshot);
@@ -136,6 +141,8 @@ void LocalWelcome() {
   Check(notes && note && notes->parent == Id(profile, "f1") &&
             note->parent == Id(profile, "f1"),
         "user-created content in the local folder syncs under its shared parent");
+  Check(!Find(snapshot, Id(profile, "own-page")) && !Find(snapshot, Id(profile, "own-page-start")),
+        "a pin of a page of your own stays on this computer");
 }
 
 void Fallbacks() {
@@ -1624,6 +1631,8 @@ void MovedSpaces() {
 int main(int argc, char** argv) {
   base::AtExitManager at_exit;
   base::CommandLine::Init(argc, argv);
+  url::ScopedSchemeRegistryForTests schemes;
+  url::AddStandardScheme("chrome", url::SCHEME_WITH_HOST);  // as the browser has it: a pin of a page of your own is told by its parsed address
   Mapping();
   LocalWelcome();
   Fallbacks();

@@ -61,6 +61,13 @@ ProgramAdmitted ProgramQueue::Add(uint64_t run, ScriptKind kind, std::string_vie
         return admitted;  // kRefused
       }
       break;
+    case ScriptKind::kPage:
+      // Every section of a page asks when the page opens, so they wait their turn instead of being skipped.
+      if (waiting(kind) >= kMaxWaitingPageRuns) {
+        admitted.message = kTooManyPageRunsMessage;
+        return admitted;  // kRefused
+      }
+      break;
     case ScriptKind::kWidget:
       admitted.admission = ProgramAdmission::kSkipped;
       admitted.message = kWidgetsBusyMessage;

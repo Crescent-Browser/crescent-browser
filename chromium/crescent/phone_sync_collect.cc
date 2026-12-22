@@ -18,6 +18,7 @@
 #include "base/values.h"
 #include "crescent/live_folders.h"
 #include "crescent/onboarding.h"
+#include "crescent/pages_urls.h"
 #include "crescent/workspace_registry.h"
 #include "crescent/sidebar_outline.h"
 
@@ -466,6 +467,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     const CollectedPin& pin = profile.pins[i];
     const std::string_view url = pin.url;
     if (url.substr(0, url.find_first_of("?#")) == kGuideURL) continue;
+    if (OwnPageName(GURL(url))) continue;  // a page of your own is files of this computer: a pin of one stays here
     if (pin.generated) continue;  // an item of a Live Folder that a program fills: each computer runs the program itself
     if (pin.identity.empty() || !pin_ids.insert(pin.identity).second || (no_space && !pin.favorite)) {
       continue;

@@ -23,8 +23,8 @@
 
 namespace crescent::config {
 
-enum class ScriptKind { kCommand, kProvider, kLiveFolder, kWidget };
-const char* ScriptKindName(ScriptKind kind);  // "command", "provider", "live_folder", "widget"
+enum class ScriptKind { kCommand, kProvider, kLiveFolder, kWidget, kPage };
+const char* ScriptKindName(ScriptKind kind);  // "command", "provider", "live_folder", "widget", "page"
 
 inline constexpr char kProgramEnvKind[] = "CRESCENT_KIND";
 inline constexpr char kProgramEnvId[] = "CRESCENT_ID";
@@ -43,6 +43,8 @@ struct ProgramLimits {
   size_t at_once_all = 0;
   size_t waiting = 0;
 };
+// Page sections that wait for their turn (ScriptKind::kPage): a page has at most 24.
+inline constexpr size_t kMaxWaitingPageRuns = 48;
 ProgramLimits LimitsFor(ScriptKind kind);
 // "printed more than 64 KiB", from the kind's keep_bytes.
 std::string ProgramOverLimitText(ScriptKind kind);

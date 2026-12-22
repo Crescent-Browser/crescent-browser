@@ -109,6 +109,7 @@
 #include "crescent/settings_policy.h"
 #include "crescent/folder_registry.h"
 #include "crescent/onboarding_spaces.h"
+#include "crescent/pages_ui.h"
 #include "crescent/welcome_window_policy.h"
 #include "crescent/phone_sync.h"
 #include "crescent/workspace_commands.h"
@@ -2003,6 +2004,7 @@ class CrescentWelcomeUIConfig : public content::DefaultWebUIConfig<CrescentWelco
 void RegisterCrescentWebUIConfigs(content::WebUIConfigMap& map) {
   map.AddWebUIConfig(std::make_unique<CrescentWelcomeUIConfig>());
   RegisterStartPageWebUIConfig(map);
+  RegisterPagesWebUIConfig(map);
   RegisterSnapshotWebUIConfigs(map);
 }
 

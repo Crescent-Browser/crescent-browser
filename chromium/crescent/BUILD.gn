@@ -127,6 +127,44 @@ action("snapshot_viewer_resources") {
   args = rebase_path(outputs, root_build_dir) + [ "--namespace=snapshot_viewer" ] + rebase_path(inputs, root_build_dir)
 }
 # chrome://crescent-start (the empty page: the Space's colours and nothing else) resources.
+# A page of your own (pages_ui.cc, compiled in browser_view): its files.
+action("pages_resources") {
+  script = "onboarding/embed_resources.py"
+  inputs = [
+    "pages/page.html",
+    "pages/page.css",
+    "pages/page.js",
+    "theme_vars/theme_vars.js",
+  ]
+  outputs = [ "$target_gen_dir/pages_resources.h" ]
+  args = rebase_path(outputs, root_build_dir) + [ "--namespace=pages" ] +
+         rebase_path(inputs, root_build_dir)
+}
+source_set("pages_ui_public") {
+  public = [ "pages_ui.h" ]
+  public_deps = [ "//content/public/browser" ]
+}
+# Your own pages (v0.2 step 7, row 20): the reading of pages/, what a page is sent and the runs of its scripts. It knows nothing of mods.
+source_set("pages_service") {
+  sources = [ "pages_read.cc", "pages_read.h", "pages_service.cc", "pages_service.h", "pages_urls.h", "pages_view.cc", "pages_view.h" ]
+  public_deps = [ ":config_core", ":config_service", "//base", "//url" ]
+  deps = []
+  if (!is_win) {
+    deps += [ ":fs_core" ]
+  }
+}
+# The service of a Profile, for the page and for chrome.crescent.
+source_set("pages_profile") {
+  sources = [ "pages_profile.cc", "pages_profile.h" ]
+  public_deps = [ ":pages_service" ]
+  deps = [ ":config_service", "//base", "//chrome/browser/profiles:profile" ]
+}
+# The last good page, an edit, a bad section beside good ones, the limits, output that lies about its shape and what a page is sent.
+executable("pages_smoke") {
+  testonly = true
+  sources = [ "pages_smoke.cc" ]
+  deps = [ ":config_core", ":pages_service", "//base", "//base/test:test_support", "//url" ]
+}
 action("start_page_resources") {
   script = "onboarding/embed_resources.py"
   inputs = [
@@ -1065,14 +1103,14 @@ executable("phone_sync_smoke") {
 # What the browser has (a Profile's Spaces, folders and pins as plain values) as the publisher's snapshot; the reading of prefs and windows is phone_sync_collector.cc. other_computers_rules.cc
 # (the out-of-line members of the rules the "On your other computers" section needs) is here because the browser view and other_computers_smoke both depend on this set.
 source_set("phone_sync_collect") {
-  sources = [ "phone_sync_collect.cc", "phone_sync_collect.h", "profile_node_name.h", "held_folders.h", "hub_link_policy.h", "mac_sync_policy.h", "other_computers_rules.cc", "other_computers_rules.h", "phone_sync_files.h", "phone_sync_gate.h", "phone_sync_snooze.h", "phone_sync_strip.h" ]
-  deps = [ ":onboarding_public" ]
+  sources = [ "phone_sync_collect.cc", "phone_sync_collect.h", "pages_urls.h", "profile_node_name.h", "held_folders.h", "hub_link_policy.h", "mac_sync_policy.h", "other_computers_rules.cc", "other_computers_rules.h", "phone_sync_files.h", "phone_sync_gate.h", "phone_sync_snooze.h", "phone_sync_strip.h" ]
+  deps = [ ":config_core", ":onboarding_public", "//url" ]  # (pages_urls.h: which addresses are pages of your own)
   public_deps = [ ":sync_core", "//base" ]
 }
 executable("phone_sync_collect_smoke") {
   testonly = true
   sources = [ "phone_sync_collect_smoke.cc" ]
-  deps = [ ":phone_sync_collect", "//base" ]
+  deps = [ ":phone_sync_collect", "//base", "//url" ]
 }
 # Deleting a Profile: the pure rules (the typed name, the counts, the choice for Spaces, the send before the delete, the host's list of deleted Profiles).
 source_set("profile_delete_policy") {
@@ -1584,6 +1622,7 @@ source_set("mod_api_backend") {
     ":onboarding_public",  # prism_views.h: CurrentThemeTokens
     ":page_bar_public",    # theme_vars_handler.h: ThemeTokensForContents (defined in browser_view, with the rest of the handler)
     ":sidebar_commands",   # workspace_commands.h; browsing_actions.h, command_bar.h (defined in browser_view)
+    ":pages_profile",  # pages
     ":theme_vars_policy",
     ":workspace_registry",
     "//chrome/browser/profiles:profile",
@@ -1605,7 +1644,9 @@ if (!is_win) {
       ":mod_api_backend",
       ":mod_api_caller",
       ":mod_api_core",
+      ":mod_manifest_handler",  # pages: which mod an extension is
       ":mods_engine",
+      ":pages_profile",
       ":onboarding_public",  # prism_views.h: SubscribeShownLookChanged
       ":sidebar_commands",   # workspace_commands.h
       ":theme_vars_policy",
@@ -1626,8 +1667,10 @@ if (!is_win) {
 # chrome/common/extensions/api/api_sources.gni).
 source_set("mod_api") {
   sources = [ "mod_api_folders.cc", "mod_api_folders.h", "mod_api_gate.cc", "mod_api_gate.h", "mod_api_pins.cc", "mod_api_pins.h", "mod_api_spaces.cc", "mod_api_spaces.h", "mod_api_tabs.cc", "mod_api_tabs.h", "mod_api_theme.cc", "mod_api_theme.h" ]
+  # pages
+  sources += [ "mod_api_pages.cc", "mod_api_pages.h" ]
   public_deps = [ ":mod_api_core", "//base", "//extensions/browser" ]
-  deps = [ ":config_core", ":mod_api_backend", ":mod_api_caller", ":mod_manifest_handler", "//chrome/browser/profiles:profile", "//content/public/browser", "//extensions/common" ]
+  deps = [ ":pages_profile", ":config_core", ":mod_api_backend", ":mod_api_caller", ":mod_manifest_handler", "//chrome/browser/profiles:profile", "//content/public/browser", "//extensions/common" ]
   if (!is_win) {
     deps += [ ":mod_api_events", ":mods_engine", ":mods_service" ]
   }

@@ -470,6 +470,16 @@ void Html() {
   CheckEq(CheckHtmlSection("a\xFF"), "is not UTF-8", "a byte that is no UTF-8");
   CheckEq(CheckHtmlSection("\xED\xA0\x80"), "is not UTF-8", "a surrogate");
   Check(CheckHtmlSection("<script>alert(1)</script>").empty(), "a script is not removed here: the frame does not run it");
+  for (const char* link : {"<link rel=dns-prefetch href=//a.example>", "<LINK href=x>", "<link/rel=preconnect>", "<p>x</p><link\nhref=x>", "<link"}) {
+    CheckEq(CheckHtmlSection(link), "has a <link> element, which could reach the network", std::string("a link element: ") + link);
+  }
+  Check(CheckHtmlSection("<li>one</li><linkage>").empty(), "another element that starts with the same letters");
+  for (const char* base : {"<base href=https://a.example/>", "<BASE target=_top>", "<base/href=x>", "<p></p><base"}) {
+    CheckEq(CheckHtmlSection(base), "has a <base> element, which a section may not have", std::string("a base element: ") + base);
+  }
+  CheckEq(CheckHtmlSection("<basefont><p>a base, a <based></p>"), "", "only the element");
+  CheckEq(CheckHtmlSection("<meta HTTP-Equiv=refresh content=\"0;url=https://a.example\">"), "has an http-equiv attribute, which a section may not have", "http-equiv");
+  Check(CheckHtmlSection("<meta charset=utf-8>").empty(), "a meta that only names the character set");
 }
 
 // ---- What a script prints and a mod sets ----

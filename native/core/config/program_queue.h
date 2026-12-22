@@ -7,6 +7,7 @@
 //                process has ended is released: its provider may start the next one, and it is one of the 2 until it is Done
 //   live folder  1 at once; the others queue (at most kMaxWaitingLiveFolderRuns, so that a script that is never done does not collect refreshes for ever)
 //   widget       2 at once; the next tick is skipped
+//   page         2 at once; the others queue (at most kMaxWaitingPageRuns)
 //
 // The kinds do not share their counts: four commands running leave a provider free to start.
 //
@@ -30,6 +31,7 @@ inline constexpr size_t kMaxWaitingLiveFolderRuns = 64;
 inline constexpr char kTooManyProgramsMessage[] = "too many programs are waiting";
 inline constexpr char kTooManyRefreshesMessage[] = "too many Live Folder refreshes are waiting";
 inline constexpr char kWidgetsBusyMessage[] = "two widgets are running already, so this tick is skipped";
+inline constexpr char kTooManyPageRunsMessage[] = "too many page sections are waiting";
 inline constexpr char kReplacedMessage[] = "a newer query took its place";
 inline constexpr char kCancelledMessage[] = "cancelled";
 

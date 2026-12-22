@@ -3,7 +3,7 @@
 
 Some entries in your config files can name a program of yours: a command that runs something, a search provider, a Live Folder, a widget. This page is about the one switch that lets any of them run, and the rules every program must meet first.
 
-**So far two things use this: commands and Live Folders filled by a program.** A command uses it for a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)), a `provider`'s program ([Live results](commands.md#live-results-providers)) and an `open` path that starts a program ([which paths](commands.md#a-path-that-starts-a-program)). A Live Folder uses it when a program fills it ([Live Folders](live-folders.md)). Widgets come later.
+**So far three things use this: commands, Live Folders filled by a program and `script` sections of your pages.** A command uses it for a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)), a `provider`'s program ([Live results](commands.md#live-results-providers)) and an `open` path that starts a program ([which paths](commands.md#a-path-that-starts-a-program)). A Live Folder uses it when a program fills it ([Live Folders](live-folders.md)). A `script` section of a page runs its program while the page is shown ([pages](config-folder.md#pages-and-pagestoml)): 30 seconds, at most 64 KiB, two at once. Widgets come later.
 
 ## Run my programs
 
@@ -15,7 +15,7 @@ Programs run on macOS and Linux for now.
 
 A program starts only if all of these hold:
 
-* The file that names it (`commands.jsonc`, `live-folders.toml`, `layout.toml`, `downloads.toml`, or the same file in `local/`) is owned by you or by root, and nobody else can write to it or to the folders above it. If anyone else can, nothing in that file runs, and `config-status.json` says so, for example "commands.jsonc can be changed by other users of this computer, so its programs do not run".
+* The file that names it (`commands.jsonc`, `live-folders.toml`, `layout.toml`, `downloads.toml`, or the same file in `local/`; for a page its `page.toml`) is owned by you or by root, and nobody else can write to it or to the folders above it. If anyone else can, nothing in that file runs, and `config-status.json` says so, for example "commands.jsonc can be changed by other users of this computer, so its programs do not run".
 * The program is written in full: `scripts/<name>`, `~/...`, a place (`{path:name}`, see [local/paths.toml](config-folder.md#localpathstoml)) or a full path. A bare name such as `python3` is never looked up on `PATH`; write the full path, or name it in `local/paths.toml`.
 * It is owned by you or by root, you can run it, nobody else can write to it or to the folders above it, and it is a script that starts with `#!` or a compiled program. A compiled program (a macOS or Linux binary) does not need `#!`; a text file without it is never handed to a shell. A file in `scripts/` whose name starts with a dot, or ends in `~`, `.bak`, `.swp` or `.disabled`, is skipped. A link (also one to a folder above the program, such as `scripts/` itself) is run as the file it really is, the one Crescent looked at, and that file must meet the same rules.
 

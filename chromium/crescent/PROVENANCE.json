@@ -1262,6 +1262,12 @@
     "mod_api_methods.h": {
       "provenance": "crescent"
     },
+    "mod_api_pages.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_pages.h": {
+      "provenance": "crescent"
+    },
     "mod_api_permissions.cc": {
       "provenance": "crescent"
     },
@@ -1633,6 +1639,51 @@
       "provenance": "crescent"
     },
     "page_icon.h": {
+      "provenance": "crescent"
+    },
+    "pages/page.css": {
+      "provenance": "crescent"
+    },
+    "pages/page.html": {
+      "provenance": "crescent"
+    },
+    "pages/page.js": {
+      "provenance": "crescent"
+    },
+    "pages_profile.cc": {
+      "provenance": "crescent"
+    },
+    "pages_profile.h": {
+      "provenance": "crescent"
+    },
+    "pages_read.cc": {
+      "provenance": "crescent"
+    },
+    "pages_read.h": {
+      "provenance": "crescent"
+    },
+    "pages_service.cc": {
+      "provenance": "crescent"
+    },
+    "pages_service.h": {
+      "provenance": "crescent"
+    },
+    "pages_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "pages_ui.cc": {
+      "provenance": "crescent"
+    },
+    "pages_ui.h": {
+      "provenance": "crescent"
+    },
+    "pages_urls.h": {
+      "provenance": "crescent"
+    },
+    "pages_view.cc": {
+      "provenance": "crescent"
+    },
+    "pages_view.h": {
       "provenance": "crescent"
     },
     "peek.cc": {

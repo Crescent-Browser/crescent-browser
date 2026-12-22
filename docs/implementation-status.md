@@ -1,5 +1,48 @@
 # Implementation status — 2026-11-13
 
+## Your own pages, drawn (2026-12-22, v0.2 step 7, row 20, branch `v0.2/pages-renderer`)
+
+**What was built.**
+- **The service** (`pages_read`, `pages_view`, `pages_service`, `pages_profile`), one per regular Profile: reads `pages/` through the core, never through a link; keeps the last good version of a page that stops reading and says why; follows edits (`ConfigService::SubscribeToPages`); holds each section's data.
+- **The page** (`pages_ui`, `pages/page.{html,css,js}`) at `chrome://crescent-page/<name>` and `chrome://crescent-start/?page=<name>`: layouts `list`, `table`, `stat`, `text` drawn as text, theme variables, and loading, empty, error, needs-your-OK, off and later states. Its policy loads nothing and runs no inline script.
+- **Sections:** `html` (a `sandbox=""` frame at `chrome-untrusted://crescent-page-html/`, which has its own untrusted WebUI config and sends `sandbox` and `script-src 'none'` itself, so it is the same document opened by itself), `script` (the script runner, a new program kind `page`: 30 s, 64 KiB, two at once, 48 wait) and `mod`.
+- **When a program runs:** only while its page is shown (the visible tab of a shown window), never sooner than `every` after it was last asked to run; stopped when the last place that shows the page is gone, or 5 s after it is hidden. A page that does not read as it is now, and every page while `pages/` cannot be listed, runs nothing.
+- **Limits:** 16 MiB of html files for all pages together; a mod's data is bounded (4,000 values, depth 6, 64 KiB of text) before it is serialized, a call before `pages/` is read is `BUSY`, and what mods send reaches a page at most four times a second.
+- **One rule for an address** (`OwnPageName`, `pages_urls.h`): the page is named by the committed address of its main frame, and the same rule keeps its pins here.
+- **Decided:** pages come from the config folder, so every regular Profile shows the same pages, and a pin of a page may be moved with its Space between Profiles. Neither goes into sync.
+- **`chrome.crescent.pages`:** `list`, `setSection`, `onShown`, permission `pages`. Function values 2007 and 2008, event value 589: each the next after the other values of `chrome.crescent`, because Chromium's unit tests of the two lists allow no gap.
+- **Pins:** a pin of a page is left out of what is sent to the Hub and the phone.
+- **Core:** an `html` section may not have a `<link>` or `<base>` element or `http-equiv` (a DNS prefetch or preconnect obeys no content security policy).
+
+**Checks that ran (2026-12-22).** The core's tests (also the touched ones under AddressSanitizer), the Node and Python tests, provenance, and all 16 patches with `git apply` in order over pristine copies of every file they touch. **Nothing that includes a Chromium header was built or run**: not the browser, not `pages_smoke`, `mod_api_smoke` or `phone_sync_collect_smoke`, and not `tools/chromium-pages-live-smoke.mjs`.
+
+**Live checks no smoke reaches** (packaged development browser):
+1. Pin a page with Cmd+D, quit, reopen: the pin shows the page. With a paired Hub, the pin does not appear on the other side.
+2. A Private window at `chrome://crescent-page/<name>`: only "Your pages are not shown in a Private window".
+3. Change the theme and the Space with a page open: its colours follow.
+4. Press **Run my programs** with a page open: within 5 seconds the script section fills.
+5. A link in a list item opens the site; a link in an `html` section does nothing.
+6. A page open in two windows, one closed: the other still refreshes.
+7. `chrome-untrusted://crescent-page-html/<page>/<section>` opened by itself: the section's html, sandboxed (`self.origin` is `null`); the same frame still loads inside its page.
+8. A page in a background tab: its script does not run until the tab is chosen.
+9. A mod turned off with its page open: its section says off at once.
+
+**Departures from the plan and cuts.**
+- No `pages.pin` command and no **Pin** item in the page itself. Cmd+D and the tab's own menu pin it.
+- Scripts run only while the page is shown, not also for an hour after, and not in a window that another window covers.
+- A run that was stopped before it answered counts: it runs again when `every` has passed, and the section says so.
+- A page hidden everywhere keeps its run for 5 seconds, so that a glance at another tab does not stop it. The runner cannot tell a waiting run from a running one, so a waiting one may start in those seconds.
+- The 16 MiB counts html files only, not `page.toml` or what scripts and mods answered.
+- Closing and reopening the browser forgets when each program last ran.
+- A page's scripts are not listed under `programs` in `config-status.json`, and a refused or failed run is told on the page only.
+- Nothing is read on Windows (the file layer is POSIX only).
+- Links inside an `html` section do not open.
+- What a mod sent is held in memory only, and dropped when the mod is off.
+
+**What later rows need to know.**
+- **Row 21 (the start page slot and the schedule):** `chrome://crescent-start/?page=<name>` already draws a page, and `IsNewTabPageURL` matches it. It has no typing-opens-the-command-bar (that is `start.js`, which the page does not load), and nothing opens it by itself. Because the browser takes it for an empty page, row 21 must check that one that is only showing a page is not closed as a Space's filler (`IsSpaceFiller`).
+- **Row 22 (fetching):** `IsLaterSectionKind` and `Section()` in `pages_view.cc` are where `feed`, `calendar`, `quotes` and `unwatched` say "later". The consent has its place in the `waiting` state (`SectionState::waiting`). The fetcher belongs in `PagesService::Tick`, which runs only while a page is open. Settings > Pages is not built.
+
 ## Settings > Mods (2026-12-22, v0.2 step 7, PR 14, branch `v0.2/mods-settings`)
 
 **What was built.**

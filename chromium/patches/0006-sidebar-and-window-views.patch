@@ -260,7 +260,7 @@ index 4f006792e1..1f69d95a6f 100644
  
  FindBarView::~FindBarView() = default;
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 55ba2ce1fa..1ea8f85dbd 100644
+index 55ba2ce1fa..61ee756b57 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -522,6 +522,7 @@ source_set("horizontal_tab_strip_region_view") {
@@ -281,12 +281,12 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      ":browser_view_layout_params",
      ":browser_widget",
      ":contents_container_view",
-@@ -755,9 +759,87 @@ source_set("browser_view_header") {
+@@ -755,9 +759,90 @@ source_set("browser_view_header") {
  }
  
  source_set("browser_view") {
 -  sources = [ "browser_view.cc" ]
-+  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/config_sync_glue.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/theme_vars_handler.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc", "//crescent/browsing_actions.cc" ]
++  sources = [ "browser_view.cc", "//crescent/folder_views.cc", "//crescent/archive_views.cc", "//crescent/library_views.cc", "//crescent/library_controls.cc", "//crescent/library_profile_observer.cc", "//crescent/download_indicator.cc", "//crescent/download_warning_views.cc", "//crescent/space_icon_views.cc", "//crescent/settings_view.cc", "//crescent/settings_services.cc", "//crescent/theme_sync_browser.cc", "//crescent/config_sync_glue.cc", "//crescent/site_icon_sync.cc", "//crescent/look_sync_browser.cc", "//crescent/shared_quotes.cc", "//crescent/browser_import_view.cc", "//crescent/import_review_view.cc", "//crescent/import_bookmarks.cc", "//crescent/imported_pages_view.cc", "//crescent/imported_extensions_view.cc", "//crescent/keyboard_parity.cc", "//crescent/command_bar.cc", "//crescent/last_tab_navigation.cc", "//crescent/onboarding_ui.cc", "//crescent/welcome_library.cc", "//crescent/prism_views.cc", "//crescent/theme_apply.cc", "//crescent/profile_handoff.cc", "//crescent/import_materializer.cc", "//crescent/space_menu.cc", "//crescent/live_folders.cc", "//crescent/space_theme_editor.cc", "//crescent/site_preview.cc", "//crescent/notices.cc", "//crescent/page_capture.cc", "//crescent/window_pins.cc", "//crescent/use_both.cc", "//crescent/residency.cc", "//crescent/cloud_account.cc", "//crescent/floating_sidebar.cc", "//crescent/peek.cc", "//crescent/tab_switcher.cc", "//crescent/quick_window.cc", "//crescent/move_to_panel.cc", "//crescent/subtle_scroll.cc", "//crescent/now_playing.cc", "//crescent/default_browser.cc", "//crescent/start_page_ui.cc", "//crescent/pages_ui.cc", "//crescent/theme_vars_handler.cc", "//crescent/phone_sync.cc", "//crescent/phone_sync_collector.cc", "//crescent/phone_sync_apply.cc", "//crescent/profile_delete_view.cc", "//crescent/snapshot_capture.cc", "//crescent/snapshot_panel.cc", "//crescent/snapshot_store.cc", "//crescent/snapshot_ui.cc", "//crescent/page_bar.cc", "//crescent/page_bar_window.cc", "//crescent/page_bar_panel.cc", "//crescent/tab_strip_buttons.cc", "//crescent/snoozed_tab.cc", "//crescent/other_computers.cc", "//crescent/shortcut_tooltip.cc", "//crescent/row_join.cc", "//crescent/split_close.cc", "//crescent/tabs_left_tip.cc", "//crescent/content_blocking_site.cc", "//crescent/hooks_browser.cc", "//crescent/boost_engine.cc", "//crescent/boost_views.cc", "//crescent/boost_editor.cc", "//crescent/sidebar_bench.cc", "//crescent/sidebar_row_list.cc", "//crescent/browsing_actions.cc" ]
 +  if (is_mac) {
 +    sources += [ "//crescent/settings_platform_mac.mm", "//crescent/floating_sidebar_mac.mm", "//crescent/tab_switcher_mac.mm", "//crescent/now_playing_mac.mm", "//crescent/quick_window_hotkey_mac.mm", "//crescent/page_bar_mac.mm", "//crescent/cloud_social_auth_mac.h", "//crescent/cloud_social_auth_mac.mm" ]
 +    frameworks = [ "Carbon.framework", "Cocoa.framework", "CoreGraphics.framework", "CoreServices.framework", "ServiceManagement.framework" ]
@@ -332,6 +332,9 @@ index 55ba2ce1fa..1ea8f85dbd 100644
 +    "//crescent:memory_relief",
 +    "//crescent:onboarding_resources",
 +    "//crescent:start_page_resources",
++    "//crescent:pages_profile",
++    "//crescent:pages_resources",
++    "//crescent:pages_ui_public",
 +    "//crescent:snapshot_core",
 +    "//crescent:snapshot_extract_resources",
 +    "//crescent:snapshot_viewer_resources",
@@ -370,7 +373,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      ":app_menu_button",
      ":browser_frame_view",
      ":browser_native_widget",
-@@ -798,6 +880,8 @@ source_set("browser_view") {
+@@ -798,6 +883,8 @@ source_set("browser_view") {
      "//chrome/browser/desktop_to_mobile_promos:utils",
      "//chrome/browser/devtools",
      "//chrome/browser/enterprise",
@@ -379,7 +382,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      "//chrome/browser/enterprise/data_protection:data_protection_view_lib",
      "//chrome/browser/enterprise/isolated_mode",
      "//chrome/browser/enterprise/watermark:watermark_lib",
-@@ -810,6 +894,8 @@ source_set("browser_view") {
+@@ -810,6 +897,8 @@ source_set("browser_view") {
      "//chrome/browser/profiles:profile_manager",
      "//chrome/browser/profiles:profile_util",
      "//chrome/browser/sessions",
@@ -388,7 +391,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      "//chrome/browser/sharing_hub",
      "//chrome/browser/signin",
      "//chrome/browser/sync",
-@@ -819,6 +905,8 @@ source_set("browser_view") {
+@@ -819,6 +908,8 @@ source_set("browser_view") {
      "//chrome/browser/ui:browser_actions",
      "//chrome/browser/ui:browser_command_controller",
      "//chrome/browser/ui:browser_commands",
@@ -397,7 +400,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      "//chrome/browser/ui:browser_element_identifiers",
      "//chrome/browser/ui:browser_init_state",
      "//chrome/browser/ui:browser_tabstrip",
-@@ -988,6 +1076,10 @@ source_set("browser_view") {
+@@ -988,6 +1079,10 @@ source_set("browser_view") {
      "//ui/views",
      "//ui/views/controls/webview",
    ]
@@ -408,7 +411,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
    if (use_aura) {
      deps += [
        "//chrome/browser/ui/views:theme_profile_key",
-@@ -1014,6 +1106,8 @@ source_set("browser_view") {
+@@ -1014,6 +1109,8 @@ source_set("browser_view") {
    if (is_mac) {
      deps += [
        ":immersive_mode_overlay_views_mac",
@@ -417,7 +420,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
        "//chrome/browser:global_keyboard_shortcuts_mac",
        "//chrome/browser/ui:fullscreen_util_mac",
        "//components/remote_cocoa/app_shim",
-@@ -1571,6 +1665,7 @@ source_set("tab_modal_dialog_host_impl") {
+@@ -1571,6 +1668,7 @@ source_set("tab_modal_dialog_host_impl") {
    sources = [ "tab_modal_dialog_host.cc" ]
    public_deps = [ ":tab_modal_dialog_host" ]
    deps = [
@@ -425,7 +428,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      ":contents_container_view",
      ":multi_contents_resize_area",
      ":multi_contents_view",
-@@ -1994,6 +2089,8 @@ if (is_mac) {
+@@ -1994,6 +2092,8 @@ if (is_mac) {
      sources = [ "browser_native_widget_mac.mm" ]
      public_deps = [ ":browser_native_widget_mac" ]
      deps = [
@@ -434,7 +437,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
        ":browser_frame_view",
        ":browser_widget",
        ":glass_frame_service",
-@@ -3072,6 +3169,8 @@ source_set("browser_view_tabbed_layout_impl") {
+@@ -3072,6 +3172,8 @@ source_set("browser_view_tabbed_layout_impl") {
      "//ui/views",
    ]
    deps = [
@@ -443,7 +446,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      ":custom_corners",
      ":custom_corners_background",
      ":custom_floating_corner",
-@@ -3204,6 +3303,7 @@ source_set("contents_container_view_impl") {
+@@ -3204,6 +3306,7 @@ source_set("contents_container_view_impl") {
    sources = [ "contents_container_view.cc" ]
    public_deps = [ ":contents_container_view" ]
    deps = [
@@ -451,7 +454,7 @@ index 55ba2ce1fa..1ea8f85dbd 100644
      ":browser_view_header",
      ":contents_capture_border_view",
      ":contents_container_outline",
-@@ -3258,6 +3358,7 @@ source_set("multi_contents_view_impl") {
+@@ -3258,6 +3361,7 @@ source_set("multi_contents_view_impl") {
    sources = [ "multi_contents_view.cc" ]
    public_deps = [ ":multi_contents_view" ]
    deps = [

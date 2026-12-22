@@ -315,6 +315,9 @@ ModApiResult SpacesSwitch(std::string_view method, const base::ListValue& args, 
   return Nothing();
 }
 
+// Nothing of a call is held while pages/ is read: the caller asks again.
+constexpr char kPagesNotReady[] = "BUSY: your pages are still being read";
+
 }  // namespace
 
 base::ListValue SpacesListValue(const base::DictValue& registry, std::string_view profile_dir) {
@@ -372,6 +375,21 @@ ModApiResult RunModApi(std::string_view method, const base::ListValue& args, con
   if (method == "pins.add") return PinsAdd(method, args, backend);
   if (method == "folders.list") return FoldersList(method, args, backend);
   if (method == "spaces.switch") return SpacesSwitch(method, args, backend);
+  // ---- pages ----
+  if (method == "pages.list") {
+    if (!args.empty()) return BadArguments(method, "no arguments");
+    if (!backend->PagesReady()) return Failed(kPagesNotReady);
+    return Answer(base::Value(backend->PagesList()));
+  }
+  if (method == "pages.setSection") {
+    if (args.size() != 3 || !args[0].is_string() || !args[1].is_string() || !args[2].is_dict()) return BadArguments(method, "a page's name, a section's id and the data");
+    if (!backend->PagesReady()) return Failed(kPagesNotReady);
+    std::string error = backend->PagesSetSection(args[0].GetString(), args[1].GetString(), args[2].GetDict());
+    if (!error.empty()) return Failed(std::move(error));
+    ModApiResult result;
+    result.ok = true;
+    return result;
+  }
   // An event, or a method of a version this Crescent does not have.
   return Failed("NOT_AVAILABLE: crescent." + std::string(method) + " is not a method of this version of chrome.crescent");
 }

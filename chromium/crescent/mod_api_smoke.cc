@@ -103,6 +103,17 @@ class FakeBackend : public ModApiBackend {
     }
     return answer;
   }
+  bool PagesReady() override { return pages_ready; }
+  base::ListValue PagesList() override {
+    ++asked;
+    return base::ListValue().Append(base::DictValue().Set("name", "morning"));
+  }
+  std::string PagesSetSection(const std::string& page, const std::string& section, const base::DictValue& data) override {
+    ++asked;
+    last_set = page + "/" + section + " " + std::to_string(data.size());
+    return page == "morning" ? std::string() : "NOT_AVAILABLE: no";
+  }
+
   // Three listed windows, 5 (the most recently used, in Work), 7 (in Home) and 9 (with nothing to list): nothing else is a tab or a window to the pure part, whatever else is open.
   std::vector<crescent::ModTab> Tabs() override {
     ++asked;
@@ -196,6 +207,8 @@ class FakeBackend : public ModApiBackend {
 
   int asked = 0;
   int last_window = 0;
+  std::string last_set;
+  bool pages_ready = true;
   std::string first_url = "https://example.test/a1";
   std::string first_committed = "https://example.test/a1";
   std::string first_saved = "https://example.test/a1";
@@ -391,6 +404,37 @@ void EveryMethodAsEveryCaller() {
       Require(!result.ok && backend.asked == 0, "an event is not a method, as " + test.name);
     }
   }
+}
+
+// pages.list and pages.setSection: the `pages` permission and no other.
+void PagesMethods() {
+  base::ListValue args;
+  args.Append("morning");
+  args.Append("sent");
+  args.Append(base::DictValue().Set("v", 1));
+  {
+    FakeBackend backend;
+    const ModApiResult listed = crescent::RunModApi("pages.list", base::ListValue(), Mod(true, true, true, {"pages"}), &backend);
+    Require(listed.ok && listed.values.size() == 1 && listed.values[0].is_list(), "pages.list answers one list");
+    const ModApiResult set = crescent::RunModApi("pages.setSection", args, Mod(true, true, true, {"pages"}), &backend);
+    Require(set.ok && set.values.empty() && backend.last_set == "morning/sent 1", "pages.setSection hands over the page, the section and the data");
+    base::ListValue other = args.Clone();
+    other[0] = base::Value("nothing");
+    Require(crescent::RunModApi("pages.setSection", other, Mod(true, true, true, {"pages"}), &backend).error == "NOT_AVAILABLE: no", "a refusal of the service is the call's error");
+    other[2] = base::Value("text");
+    Require(crescent::RunModApi("pages.setSection", other, Mod(true, true, true, {"pages"}), &backend).error.rfind("BAD_ARGUMENTS: ", 0) == 0, "data is an object");
+    backend.pages_ready = false;
+    backend.asked = 0;
+    Require(crescent::RunModApi("pages.list", base::ListValue(), Mod(true, true, true, {"pages"}), &backend).error.rfind("BUSY: ", 0) == 0 &&
+                crescent::RunModApi("pages.setSection", args, Mod(true, true, true, {"pages"}), &backend).error.rfind("BUSY: ", 0) == 0 && backend.asked == 0,
+            "before pages/ is read a call is refused and nothing is held");
+  }
+  for (const config::ModApiCaller& caller : {Mod(true, true, true, {"spaces.read"}), Mod(false, true, true, {"pages"}), Mod(true, true, false, {"pages"})}) {
+    FakeBackend backend;
+    Require(!crescent::RunModApi("pages.list", base::ListValue(), caller, &backend).ok && !crescent::RunModApi("pages.setSection", args, caller, &backend).ok && backend.asked == 0,
+            "without the permission, off or in a Private window nothing of pages is asked");
+  }
+  Require(crescent::ModApiMethodOfEvent(crescent::kModApiPagesShownEvent) == "pages.onShown", "the pages event's method");
 }
 
 void Arguments() {
@@ -949,6 +993,7 @@ int main() {
   Classification();
   EveryMethodAsEveryCaller();
   Arguments();
+  PagesMethods();
   SpacesAndIds();
   Events();
   EachNewMethodAndItsPermission();

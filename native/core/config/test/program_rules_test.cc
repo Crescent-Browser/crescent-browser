@@ -156,6 +156,10 @@ void StartAndLimits() {
   CheckEq(std::string(ScriptKindName(ScriptKind::kProvider)), "provider", "provider");
   CheckEq(std::string(ScriptKindName(ScriptKind::kLiveFolder)), "live_folder", "live_folder");
   CheckEq(std::string(ScriptKindName(ScriptKind::kWidget)), "widget", "widget");
+  CheckEq(std::string(ScriptKindName(ScriptKind::kPage)), "page", "page");
+  const crescent::config::ProgramLimits page = LimitsFor(ScriptKind::kPage);
+  Check(page.timeout_ms == 30000 && page.min_timeout_ms == 30000 && page.max_timeout_ms == 30000, "a page section has 30 seconds");
+  Check(page.keep_bytes == 64u * 1024u && page.keep_head && page.at_once_all == 2 && page.waiting == crescent::config::kMaxWaitingPageRuns, "a page section: 64 KiB, two at once, the rest wait");
   CheckEq(std::string(kProgramEnvKind), "CRESCENT_KIND", "CRESCENT_KIND");
   CheckEq(std::string(kProgramEnvId), "CRESCENT_ID", "CRESCENT_ID");
 

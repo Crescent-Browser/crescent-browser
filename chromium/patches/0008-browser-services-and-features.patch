@@ -212,7 +212,7 @@ index 743054847d..8e9561d15c 100644
      "//chrome/app:command_ids",
      "//chrome/app/theme:chrome_unscaled_resources",
 diff --git a/chrome/browser/extensions/api/BUILD.gn b/chrome/browser/extensions/api/BUILD.gn
-index 96c5936..134b837 100644
+index 96c5936..3b0f3b9 100644
 --- a/chrome/browser/extensions/api/BUILD.gn
 +++ b/chrome/browser/extensions/api/BUILD.gn
 @@ -80,6 +80,7 @@ group("api_implementations") {
@@ -223,31 +223,33 @@ index 96c5936..134b837 100644
      ]
  
      if (enable_pdf) {
-@@ -137,6 +138,11 @@ function_registration("api_registration") {
+@@ -137,6 +138,12 @@ function_registration("api_registration") {
      "chrome_web_view_internal",
      "chromeos_info_private",
      "commands",
 +    "crescent_folders",
 +    "crescent_pins",
++    "crescent_pages",
 +    "crescent_spaces",
 +    "crescent_tabs",
 +    "crescent_theme",
      "developer_private",
      "enterprise_login",
      "enterprise_platform_keys_internal",
-@@ -160,6 +166,11 @@ function_registration("api_registration") {
+@@ -160,6 +167,12 @@ function_registration("api_registration") {
      "enterprise_platform_keys/enterprise_platform_keys_api.h",
      "platform_keys/platform_keys_api.h",
      "commands/commands.h",
 +    "//crescent/mod_api_folders.h",
 +    "//crescent/mod_api_pins.h",
++    "//crescent/mod_api_pages.h",
 +    "//crescent/mod_api_spaces.h",
 +    "//crescent/mod_api_tabs.h",
 +    "//crescent/mod_api_theme.h",
      "developer_private/developer_private_functions.h",
      "experimental_actor/experimental_actor_api.h",
      "experimental_ai_data/experimental_ai_data_api.h",
-@@ -187,6 +198,7 @@ function_registration("api_registration") {
+@@ -187,6 +200,7 @@ function_registration("api_registration") {
      "//components/translate/core/browser",
      "//components/zoom",
      "//content/public/browser",
@@ -1769,10 +1771,10 @@ index a725866..5167a94 100644
      "//extensions/common",
      "//extensions/common:common_constants",
 diff --git a/chrome/common/extensions/api/_api_features.json b/chrome/common/extensions/api/_api_features.json
-index 61dc679..deff675 100644
+index 61dc679..0124d41 100644
 --- a/chrome/common/extensions/api/_api_features.json
 +++ b/chrome/common/extensions/api/_api_features.json
-@@ -311,6 +311,26 @@
+@@ -311,6 +311,30 @@
        "chrome-untrusted://projector-annotator/*"
      ]
    }],
@@ -1781,6 +1783,10 @@ index 61dc679..deff675 100644
 +    "contexts": ["privileged_extension"]
 +  },
 +  "crescent.pins": {
++    "dependencies": ["permission:crescent"],
++    "contexts": ["privileged_extension"]
++  },
++  "crescent.pages": {
 +    "dependencies": ["permission:crescent"],
 +    "contexts": ["privileged_extension"]
 +  },
@@ -1852,15 +1858,16 @@ index 76e228b..d4f9dac 100644
      {
        "channel": "stable",
 diff --git a/chrome/common/extensions/api/api_sources.gni b/chrome/common/extensions/api/api_sources.gni
-index 60af02a..0006464 100644
+index 60af02a..8d01fd3 100644
 --- a/chrome/common/extensions/api/api_sources.gni
 +++ b/chrome/common/extensions/api/api_sources.gni
-@@ -81,6 +81,11 @@ if (enable_extensions) {
+@@ -81,6 +81,12 @@ if (enable_extensions) {
      "braille_display_private.webidl",
      "command_line_private.json",
      "crash_report_private.webidl",
 +    "crescent_folders.json",
 +    "crescent_pins.json",
++    "crescent_pages.json",
 +    "crescent_spaces.json",
 +    "crescent_tabs.json",
 +    "crescent_theme.json",
@@ -1942,6 +1949,92 @@ index 0000000..1111111
 +            }
 +          ]
 +        }
++      }
++    ]
++  }
++]
+diff --git a/chrome/common/extensions/api/crescent_pages.json b/chrome/common/extensions/api/crescent_pages.json
+new file mode 100644
+index 0000000..9d12555
+--- /dev/null
++++ b/chrome/common/extensions/api/crescent_pages.json
+@@ -0,0 +1,80 @@
++// Copyright 2026 Crescent Authors. MIT License.
++// chrome.crescent.pages, version 1: fill a section of one of the person's pages
++// that names this mod, for a mod that is on and holds pages. Handlers:
++// crescent/mod_api_pages.h; the event is sent by crescent/mod_api_events.h.
++
++[
++  {
++    "namespace": "crescent.pages",
++    "description": "Use the <code>chrome.crescent.pages</code> API to fill the sections of the person's pages that name your mod. It needs the <code>pages</code> permission in the manifest's <code>crescent.permissions</code>, and only a mod that is on can call it.",
++    "compiler_options": {
++      "implemented_in": "crescent/mod_api_pages.h"
++    },
++    "types": [
++      {
++        "id": "Section",
++        "type": "object",
++        "description": "A section of a page that names this mod.",
++        "properties": {
++          "id": {"type": "string", "description": "The section's id in the page."}
++        }
++      },
++      {
++        "id": "Page",
++        "type": "object",
++        "description": "A page that has a section of this mod.",
++        "properties": {
++          "name": {"type": "string", "description": "The page's name: its folder in pages/."},
++          "title": {"type": "string", "description": "The page's title."},
++          "sections": {"type": "array", "items": {"$ref": "Section"}, "description": "The sections that name this mod, and no other."}
++        }
++      },
++      {
++        "id": "Shown",
++        "type": "object",
++        "description": "A page was shown.",
++        "properties": {
++          "page": {"type": "string", "description": "The page's name."}
++        }
++      }
++    ],
++    "functions": [
++      {
++        "name": "list",
++        "type": "function",
++        "description": "Lists the pages that have a section of this mod.",
++        "parameters": [],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {"name": "pages", "type": "array", "items": {"$ref": "Page"}}
++          ]
++        }
++      },
++      {
++        "name": "setSection",
++        "type": "function",
++        "description": "Fills a section of this mod with data: the same object a page's script prints, with <code>v</code>, a <code>layout</code> and the layout's member. It is checked, and refused whole when it is not readable.",
++        "parameters": [
++          {"name": "page", "type": "string"},
++          {"name": "section", "type": "string"},
++          {"name": "data", "type": "object", "additionalProperties": {"type": "any"}}
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": []
++        }
++      }
++    ],
++    "events": [
++      {
++        "name": "onShown",
++        "type": "function",
++        "description": "Fired when a page that has a section of this mod is shown.",
++        "parameters": [
++          {"name": "shown", "$ref": "Shown"}
++        ]
 +      }
 +    ]
 +  }
@@ -2831,24 +2924,26 @@ index 2db533d45a..df6452af95 100644
  
    if (is_sb_enabled && pref_service->GetBoolean(prefs::kSafeBrowsingEnhanced))
 diff --git a/extensions/browser/extension_event_histogram_value.h b/extensions/browser/extension_event_histogram_value.h
-index 3c4759b..bcf05c8 100644
+index 3c4759b..538488f 100644
 --- a/extensions/browser/extension_event_histogram_value.h
 +++ b/extensions/browser/extension_event_histogram_value.h
-@@ -608,6 +608,9 @@ enum HistogramValue {
+@@ -608,6 +608,11 @@ enum HistogramValue {
    RUNTIME_ON_EXTENSION_LOADED = 583,
    ENTERPRISE_WEBRTC_ON_SNAPSHOT_TRUNCATED = 584,
    AUTOFILL_PRIVATE_ON_LOYALTY_CARDS_CHANGED = 585,
 +  CRESCENT_THEME_ON_CHANGED = 586,
 +  CRESCENT_SPACES_ON_CHANGED = 587,
 +  CRESCENT_SPACES_ON_ACTIVE_CHANGED = 588,
++  // chrome.crescent.pages
++  CRESCENT_PAGES_ON_SHOWN = 589,
    // Last entry: Add new entries above, then run:
    // tools/metrics/histograms/update_extension_histograms.py
    ENUM_BOUNDARY
 diff --git a/extensions/browser/extension_function_histogram_value.h b/extensions/browser/extension_function_histogram_value.h
-index 353571e..5126285 100644
+index 353571e..b744a2b 100644
 --- a/extensions/browser/extension_function_histogram_value.h
 +++ b/extensions/browser/extension_function_histogram_value.h
-@@ -2059,6 +2059,16 @@ enum HistogramValue {
+@@ -2059,6 +2059,19 @@ enum HistogramValue {
    CONTEXTUALTASKSPRIVATE_REGISTERAIMTHREADFORPROMO = 1994,
    AUTOFILLPRIVATE_GETLOYALTYCARDLIST = 1995,
    AUTOFILLPRIVATE_GETWALLETDIRECTOFFERLIST = 1996,
@@ -2862,6 +2957,9 @@ index 353571e..5126285 100644
 +  CRESCENTPINS_ADD = 2004,
 +  CRESCENTFOLDERS_LIST = 2005,
 +  CRESCENTSPACES_SWITCH = 2006,
++  // chrome.crescent.pages
++  CRESCENTPAGES_LIST = 2007,
++  CRESCENTPAGES_SETSECTION = 2008,
    // Last entry: Add new entries above, then run:
    // tools/metrics/histograms/update_extension_histograms.py
    ENUM_BOUNDARY
@@ -2926,20 +3024,21 @@ index 6552fb8..292596d 100644
    // Add new entries at the end of the enum and be sure to update the
    // "ExtensionPermission3" enum in
 diff --git a/tools/metrics/histograms/metadata/extensions/enums.xml b/tools/metrics/histograms/metadata/extensions/enums.xml
-index eb928f0..3fc67b6 100644
+index eb928f0..bcddbd0 100644
 --- a/tools/metrics/histograms/metadata/extensions/enums.xml
 +++ b/tools/metrics/histograms/metadata/extensions/enums.xml
-@@ -828,6 +828,9 @@ Called by update_extension_histograms.py.-->
+@@ -828,6 +828,10 @@ Called by update_extension_histograms.py.-->
    <int value="583" label="RUNTIME_ON_EXTENSION_LOADED"/>
    <int value="584" label="ENTERPRISE_WEBRTC_ON_SNAPSHOT_TRUNCATED"/>
    <int value="585" label="AUTOFILL_PRIVATE_ON_LOYALTY_CARDS_CHANGED"/>
 +  <int value="586" label="CRESCENT_THEME_ON_CHANGED"/>
 +  <int value="587" label="CRESCENT_SPACES_ON_CHANGED"/>
 +  <int value="588" label="CRESCENT_SPACES_ON_ACTIVE_CHANGED"/>
++  <int value="589" label="CRESCENT_PAGES_ON_SHOWN"/>
  </enum>
  
  <!-- LINT.ThenChange(//extensions/browser/extension_event_histogram_value.h:HistogramValue) -->
-@@ -2951,6 +2954,16 @@ Called by update_extension_histograms.py.-->
+@@ -2951,6 +2955,18 @@ Called by update_extension_histograms.py.-->
    <int value="1994" label="CONTEXTUALTASKSPRIVATE_REGISTERAIMTHREADFORPROMO"/>
    <int value="1995" label="AUTOFILLPRIVATE_GETLOYALTYCARDLIST"/>
    <int value="1996" label="AUTOFILLPRIVATE_GETWALLETDIRECTOFFERLIST"/>
@@ -2953,10 +3052,12 @@ index eb928f0..3fc67b6 100644
 +  <int value="2004" label="CRESCENTPINS_ADD"/>
 +  <int value="2005" label="CRESCENTFOLDERS_LIST"/>
 +  <int value="2006" label="CRESCENTSPACES_SWITCH"/>
++  <int value="2007" label="CRESCENTPAGES_LIST"/>
++  <int value="2008" label="CRESCENTPAGES_SETSECTION"/>
  </enum>
  
  <!-- LINT.ThenChange(//extensions/browser/extension_function_histogram_value.h:HistogramValue) -->
-@@ -3352,6 +3365,7 @@ Called by update_extension_permission.py.-->
+@@ -3352,6 +3368,7 @@ Called by update_extension_permission.py.-->
    <int value="273" label="kPublicSuffix"/>
    <int value="274" label="kEnterpriseWebrtc"/>
    <int value="275" label="kMimeTypesHandlerPdf"/>

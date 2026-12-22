@@ -51,6 +51,10 @@ class BrowserModApiBackend : public ModApiBackend {
   int OpenTab(const std::string& url, const std::string& space, bool active) override;
   std::string PinTab(int tab_id, const std::string& space, const std::string& folder) override;
   bool SwitchSpace(int window_id, const std::string& space) override;
+  // ---- pages ----
+  bool PagesReady() override;
+  base::ListValue PagesList() override;
+  std::string PagesSetSection(const std::string& page, const std::string& section, const base::DictValue& data) override;
 
   // The same answers for the event router, which has no call to answer.
   // The look the page `contents` shows: that of its tab's Space, or for a page that is no tab (a side panel) of its window's active Space (the same resolver Crescent's own pages

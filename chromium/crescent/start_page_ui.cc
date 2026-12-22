@@ -35,6 +35,7 @@
 #include "content/public/browser/webui_config_map.h"
 #include "content/public/common/url_constants.h"
 #include "crescent/appearance.h"
+#include "crescent/pages_ui.h"
 #include "crescent/command_bar.h"
 #include "crescent/prism_mark.h"
 #include "crescent/prism_views.h"
@@ -43,7 +44,6 @@
 #include "crescent/theme_vars_handler.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
-#include "services/network/public/mojom/content_security_policy.mojom.h"
 #include "ui/gfx/codec/png_codec.h"
 
 namespace crescent {
@@ -71,12 +71,17 @@ int MarkSize(std::string_view path) {
 }
 
 bool ShouldHandle(const std::string& path) {
-  return FindResource(path) || MarkSize(path) || IsThemeVarsCssPath(path);
+  return IsNamedPageRequest(path) || FindResource(path) || MarkSize(path) || IsThemeVarsCssPath(path);
 }
 
 // What this data source serves at a path is the same for every Profile: it takes none (a request does not say who asks, and another trusted page can load any file
 // or picture here), so nothing of a person's choices, such as the Spectrum or Mono mark, is in one.
 void HandleRequest(const std::string& path, content::WebUIDataSource::GotDataCallback callback) {
+  // chrome://crescent-start/?page=<name> shows a page of your own in the empty page's place (crescent/pages_ui.h); its files are the same for everyone too.
+  if (IsNamedPageRequest(path)) {
+    ServeNamedPageFile(path, std::move(callback));
+    return;
+  }
   // theme.css: the --crescent-* variables with fixed values, the same for every Profile and Space. A request for a file does not say who asks (chrome://version
   // may link this host's stylesheet), so nothing of a person's look is served here; it comes through the page's own handler (crescent/theme_vars_handler.h).
   if (IsThemeVarsCssPath(path)) {
@@ -167,11 +172,8 @@ class StartPageUI : public content::WebUIController {
     auto* source = content::WebUIDataSource::CreateAndAdd(profile, kStartPageHost);
     source->SetRequestFilter(base::BindRepeating(&ShouldHandle),
                              base::BindRepeating(&HandleRequest));
-    // Everything is local; nothing is fetched from the network, and the page itself draws no pictures.
-    source->OverrideContentSecurityPolicy(network::mojom::CSPDirectiveName::ImgSrc, "img-src 'self';");
-    source->OverrideContentSecurityPolicy(network::mojom::CSPDirectiveName::FontSrc, "font-src 'none';");
-    source->OverrideContentSecurityPolicy(network::mojom::CSPDirectiveName::ConnectSrc,
-                                          "connect-src 'none';");
+    // Everything is local; nothing is fetched from the network, and the page itself draws no pictures. The policy and the handler of a page of your own, for ?page=.
+    SetUpNamedPage(web_ui, source);
     web_ui->AddMessageHandler(std::make_unique<StartPageHandler>(web_ui->GetWebContents()));
     AddThemeVariablesHandler(web_ui);
   }
