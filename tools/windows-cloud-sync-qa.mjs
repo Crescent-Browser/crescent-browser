@@ -634,6 +634,19 @@ async function withBrowsers() {
     await inStep(first, 'the first PC differs after the second one\'s pin');
   });
 
+  // Quits the PC and starts it with setup done (what Welcome's last step writes), with a window of every Profile, so that each can be read: with Welcome on screen there is no place for the library.
+  const restart = async pc => {
+    await stop(pc);
+    const file = join(pc.data, 'Default', 'Preferences');
+    const preferences = JSON.parse(await readFile(file, 'utf8'));
+    preferences.crescent = {...preferences.crescent, onboarding: {...preferences.crescent?.onboarding, completed: true}};
+    await writeFile(file, JSON.stringify(preferences));
+    pc.welcome = false;
+    await start(pc);
+    const folders = Object.keys(JSON.parse(await readFile(join(pc.data, 'Local State'), 'utf8')).profile?.info_cache ?? {}).filter(folder => folder !== 'Default');
+    for (const folder of folders) spawn(binary, [...switches(pc), '--profile-directory=' + folder, 'about:blank'], {stdio: 'ignore', env: environment(pc)});
+  };
+
   await check('the first PC signs out, keeping its library, and signs in again', async () => {
     const before = await founderRows();
     // Welcome's sign-out button is on step 11, which the page has left: what the button sends to the browser is sent here, again if a check of the account was under way.
@@ -649,8 +662,14 @@ async function withBrowsers() {
     assert.deepEqual(await founderRows(), before, 'signing out changed the library');
     const away = id();
     await change([pin(away, library.home, 'while-signed-out', 'Made while the PC was signed out', 'x')]);
+    const traced = (await lines(first.trace)).length;
     await signIn(first);
-    await until(async () => { if (await approve()) console.log('     (it asked to join again, and was let in)'); return (await nodesOf(first))?.some(n => n.id === away); }, async () => `the PC did not come back: ${await welcomeSays(first)}`, 240000);
+    await until(async () => {
+      if (await approve()) console.log('     (it asked to join again, and was let in)');
+      return (await lines(first.trace)).slice(traced).some(e => e.event === 'pull' && e.ok);
+    }, async () => `the PC did not come back: ${await welcomeSays(first)}`, 240000);
+    await restart(first);
+    await sees(first, m => m.has(away), 'what was made while the PC was signed out did not arrive', 240000);
     await inStep(first, 'the libraries differ after signing in again');
     await inStep(second, 'the second PC differs after the first signed in again', [PROFILE]);
   });
@@ -658,20 +677,8 @@ async function withBrowsers() {
   await check('both browsers quit and started again are still in step', async () => {
     const before = await founderRows();
     for (const pc of sides) {
-      await stop(pc);
-      // Setup is done: what Welcome's last step writes.
-      const file = join(pc.data, 'Default', 'Preferences');
-      const preferences = JSON.parse(await readFile(file, 'utf8'));
-      preferences.crescent = {...preferences.crescent, onboarding: {...preferences.crescent?.onboarding, completed: true}};
-      await writeFile(file, JSON.stringify(preferences));
-      pc.welcome = false;
-    }
-    for (const pc of sides) {
       const traced = (await lines(pc.trace)).length;
-      await start(pc);
-      // A window of every other Profile too, so that it can be read.
-      const folders = Object.keys(JSON.parse(await readFile(join(pc.data, 'Local State'), 'utf8')).profile?.info_cache ?? {}).filter(folder => folder !== 'Default');
-      for (const folder of folders) spawn(binary, [...switches(pc), '--profile-directory=' + folder, 'about:blank'], {stdio: 'ignore', env: environment(pc)});
+      await restart(pc);
       await until(async () => (await lines(pc.trace)).slice(traced).some(e => e.event === 'state'), `${pc.name} did not sync again`, 180000);
     }
     await inStep(first, 'the first PC differs after the restart');
