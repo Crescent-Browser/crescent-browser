@@ -55,7 +55,7 @@ Live (`tools/chromium-superboost-live-smoke.mjs`):
 
 ### Round 2 (review of the first round; no Chromium build has run yet)
 
-What each item changed, and the check that fails without the change. Core checks are in `ctest` (`crescent_config_superboost_plan`, 146 checks now; `crescent_cli`); the Chromium-side ones are in `superboost_smoke`, which has still **not been built or run** (nothing has built Chromium), so a check named "smoke" is one that must fail on the first build with the change undone.
+What each item changed, and the check that fails without the change. Core checks are in `ctest` (`crescent_config_superboost_plan`, 142 checks now; `crescent_cli`); the Chromium-side ones are in `superboost_smoke`, which has still **not been built or run** (nothing has built Chromium), so a check named "smoke" is one that must fail on the first build with the change undone.
 
 | Item | What changed | Fails without it |
 | --- | --- | --- |
