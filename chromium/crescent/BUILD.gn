@@ -1815,6 +1815,15 @@ if (is_mac || is_win) {
     deps = [ ":sync_crypto", ":sync_http_host", ":sync_sqlite_store", "//base" ]
   }
 }
+# The computers that tools/windows-cloud-sync-qa.mjs drives over stdin: a PC founds no library on Crescent Cloud, so this one does for the run. (CMake builds it elsewhere.)
+if (is_win) {
+  portable_cpp("crescent_hosted_replica") {
+    kind = "executable"
+    testonly = true
+    sources = [ "native/core/sync/tools/hosted_replica.cc" ]
+    deps = [ ":sync_crypto" ]
+  }
+}
 # The same end-to-end scenarios as sync_e2e_smoke, with the desktop on the browser's own parts: SQLite files and SyncHttpHost.
 if (is_posix) {
   portable_cpp("sync_host_e2e_smoke") {
