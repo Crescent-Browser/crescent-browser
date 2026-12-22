@@ -1540,7 +1540,7 @@ if (is_mac || is_win) {
       frameworks = [ "AppKit.framework" ]
     } else {
       sources += [ "join_prompt_win.cc" ]
-      deps = [ "//ui/base", "//ui/gfx", "//ui/views" ]
+      deps = [ "//ui/base", "//ui/events", "//ui/events:events_base", "//ui/gfx", "//ui/views" ]
     }
   }
 }

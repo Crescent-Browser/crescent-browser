@@ -12,9 +12,13 @@
 //
 // On Windows, two more make the browser the Hub of a test with two browsers on one computer (tools/windows-sync-qa.mjs), together with the trace switch. Such a Hub listens on 127.0.0.1 only:
 //   --crescent-phone-sync-qa-edits=<file>    A JSON list the test writes, read once and deleted: {"op":"turn-on"}, {"op":"confirm-kit"}, {"op":"pair"} (a code as made for a device of the same account,
-//                                            written to the secrets file: the question window opens for the device that uses it, which --crescent-join-prompt-qa=allow answers), and changes made
-//                                            as if by the person: {"op":"create"|"rename"|"remove","type":"space"|"pin"|"folder","id","parent","name"|"url","title"}.
-//   --crescent-phone-sync-qa-state=<file>    What the browser has and who has joined, rewritten when it changes: {"nodes":[…],"devices":[{"name","platform"}]}. No open tabs.
+//                                            written to the secrets file: the question window opens for the device that uses it, whose Allow button --crescent-join-prompt-qa=allow then presses), {"op":"new-profile"},
+//                                            {"op":"answer","direction":"send"|"apply","profile","remove":true|false} (a held removal), and changes made as if by the person, in the first Profile
+//                                            unless "profile" names one (phone_sync_apply.h: QaEditAction): {"op":"create"|"rename"|"remove"|"move"|"order","type","id","parent","name"|"url","title","order"}.
+//   --crescent-phone-sync-qa-state=<file>    What the browser has, who has joined and what waits for an answer, rewritten when it changes: {"nodes":[…],"devices":[{"name","platform"}],
+//                                            "held":[{"direction","profile","removed"}]}. No open tabs.
+// The joined computer's edits file (mac_sync.cc: ProcessQaEdits) takes the same changes and answers, {"op":"choose","choice":"merge"|"keep"} and {"op":"own-state"}; before the choice is answered
+// a change is made in the Profile the question is about.
 #ifndef CRESCENT_PHONE_SYNC_QA_H_
 #define CRESCENT_PHONE_SYNC_QA_H_
 
