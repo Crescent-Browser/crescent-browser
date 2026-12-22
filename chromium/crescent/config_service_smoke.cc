@@ -870,6 +870,7 @@ void UnreadableAndVanishedFolders() {
 #if BUILDFLAG(IS_WIN)
   {
     // Windows opens a file by its full path whatever the folder around it allows, so the files themselves are denied.
+    printf("NOTE (Windows): two unreadable files stand in for the unreadable folder of the next checks\n");
     base::FilePermissionRestorer restore_settings(config_dir.AppendASCII("settings.toml"));
     base::FilePermissionRestorer restore_links(config_dir.AppendASCII("links.toml"));
     CHECK(base::MakeFileUnreadable(config_dir.AppendASCII("settings.toml")) && base::MakeFileUnreadable(config_dir.AppendASCII("links.toml")));
@@ -1132,6 +1133,7 @@ void Collect(const base::FilePath& root, const base::FilePath& dir, std::map<std
     const std::string name = base::FilePath(path.value().substr(root.value().size() + 1)).AsUTF8Unsafe();
     if (base::IsLink(path)) {
       item.kind = "link";
+      item.bytes = crescent::LinkTargetForTesting(path);
     } else if (info.is_directory) {
       item.kind = "dir";
       (*out)[name] = item;
@@ -1290,7 +1292,11 @@ void UpdateNeverTouchesOddFiles() {
     base::CreateDirectory(config_dir);
     if (may_link) Check(crescent::MakeSymbolicLinkForTesting(w.Elsewhere().AppendASCII("gone.toml"), config_dir.AppendASCII("settings.toml")), "a link to nowhere named settings.toml");
     Write(config_dir.AppendASCII("keybindings.toml/inside.txt"), "a folder named like a config file\n");
-    if (kPipes) Check(MakeFifo(config_dir.AppendASCII("links.toml")), "a pipe named links.toml");
+    if (kPipes) {
+      Check(MakeFifo(config_dir.AppendASCII("links.toml")), "a pipe named links.toml");
+    } else {
+      printf("SKIPPED (no pipes in a folder on Windows): a pipe named links.toml is never touched\n");
+    }
     Write(config_dir.AppendASCII("notes.txt"), "keep me\n");
     Write(config_dir.AppendASCII("settings.toml.bak"), "# an old backup\n");
     for (const char* name : {"keybindings.toml/inside.txt", "notes.txt", "settings.toml.bak"}) Age(config_dir.AppendASCII(name), 40);

@@ -289,7 +289,11 @@ UserThemeFiles ReadUserThemes(const base::FilePath& config_folder, const std::ma
   std::vector<std::string> names = ListThemeFolders(themes, &cut_short, &result.unreadable);
   // The config folder itself may be the link that leads nowhere.
 #if BUILDFLAG(IS_WIN)
-  result.unreadable = result.unreadable || LeadsNowhere(config_folder);
+  // Or a folder around it, Crescent's own in %APPDATA%: up to the nearest one that is there, as config_service.cc looks for the files.
+  for (base::FilePath folder = config_folder; !result.unreadable; folder = folder.DirName()) {
+    result.unreadable = LeadsNowhere(folder);
+    if (base::PathExists(folder) || folder.DirName() == folder) break;
+  }
 #else
   result.unreadable = result.unreadable || (base::IsLink(config_folder) && !base::DirectoryExists(config_folder));
 #endif

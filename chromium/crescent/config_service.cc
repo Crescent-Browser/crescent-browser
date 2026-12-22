@@ -806,6 +806,9 @@ class ConfigService::Worker {
     // Before anything is read: a second name a crash left on a file would read as a hard link, and Settings would not save.
     if (options_.may_save_themes) RemoveOwnLeftovers();
     folder_exists_ = FolderExists();
+#if BUILDFLAG(IS_WIN)
+    folder_absent_ = !base::PathExists(options_.config_folder);
+#endif
     folder_linked_ = FolderLinked();
     folder_read_only_ = !FolderWritable();
     // Watching comes first: a file edited while the first load runs is then seen as a change (each file's fingerprint is taken before it is read), not lost.
@@ -1726,6 +1729,9 @@ class ConfigService::Worker {
   void Reload(bool only_changed) {
     ++g_reloads;
     const bool exists = FolderExists();
+#if BUILDFLAG(IS_WIN)
+    folder_absent_ = !base::PathExists(options_.config_folder);
+#endif
     UpdateBatch batch;
     bool status_changed = exists != folder_exists_;
     std::set<std::string> changed;
@@ -2107,7 +2113,7 @@ class ConfigService::Worker {
 #if BUILDFLAG(IS_WIN)
     // As for Omarchy's folder below: a config folder that is not there yet is watched through a folder around it, %APPDATA% itself, where other programs write
     // all the time.
-    if (!folder_exists_ && !base::PathExists(options_.config_folder)) return;
+    if (folder_absent_ && !base::PathExists(options_.config_folder)) return;
 #endif
     ScheduleReload();
   }
@@ -2193,6 +2199,9 @@ class ConfigService::Worker {
   base::OneShotTimer link_timer_;
   std::map<std::string, Entry> entries_;
   bool folder_exists_ = false;
+#if BUILDFLAG(IS_WIN)
+  bool folder_absent_ = false;  // nothing of its name was there at the last look, not even a file in its place
+#endif
   bool folder_linked_ = false;
   bool folder_read_only_ = false;  // a new file could not be made in the folder (FolderWritable)
   bool status_written_ = false;

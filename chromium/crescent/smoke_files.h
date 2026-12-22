@@ -69,6 +69,21 @@ inline bool MakeFolderLinkForTesting(const base::FilePath& target, const base::F
 #endif
 }
 
+#if BUILDFLAG(IS_WIN)
+// Where a link or a junction leads, as Windows stores it, whether or not anything is there: for comparing only. Empty when it cannot be read.
+inline std::string LinkTargetForTesting(const base::FilePath& link) {
+  base::win::ScopedHandle handle(::CreateFileW(link.value().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                               OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+  std::string data(MAXIMUM_REPARSE_DATA_BUFFER_SIZE, '\0');
+  DWORD size = 0;
+  if (!handle.is_valid() || !::DeviceIoControl(handle.Get(), FSCTL_GET_REPARSE_POINT, nullptr, 0, data.data(), static_cast<DWORD>(data.size()), &size, nullptr)) {
+    return std::string();
+  }
+  data.resize(size);
+  return data;
+}
+#endif
+
 // chmod as the smokes use it. On Windows a mode without the owner's write bit locks: in a folder nothing can be made or removed (what is in it can still be
 // written to, as under 0500), and a file cannot be written to; mode 0 forbids reading too; a mode with the write bit unlocks. Unlock in the reverse order.
 // static: its record of what is locked belongs to the one smoke that includes this (the component build refuses a shared one in a header).

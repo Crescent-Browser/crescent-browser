@@ -1128,8 +1128,9 @@ class SpaceThemeEditorView : public LookHost, public views::View {
     auto* modes_layout = modes->SetLayoutManager(std::make_unique<views::BoxLayout>(
         views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), popover_ ? 2 : 6));
     modes_layout->set_main_axis_alignment(views::BoxLayout::MainAxisAlignment::kCenter);
+    // U+FE0E: the sun as a plain sign, as the other two are; Windows draws a colour emoji without it.
     const std::pair<ThemeScheme, const char16_t*> kModes[] = {
-        {ThemeScheme::kAuto, u"✦"}, {ThemeScheme::kLight, u"☀"}, {ThemeScheme::kDark, u"☾"}};
+        {ThemeScheme::kAuto, u"✦"}, {ThemeScheme::kLight, u"☀\uFE0E"}, {ThemeScheme::kDark, u"☾"}};
     for (const auto& [scheme, glyph] : kModes) {
       auto* button = modes->AddChildView(std::make_unique<views::LabelButton>(
           base::BindRepeating(&SpaceThemeEditorView::SetScheme, base::Unretained(this), scheme), glyph));

@@ -29,6 +29,8 @@ parser.add_argument('--incremental-only', action='store_true', help='Require an 
 parser.add_argument('--jobs', type=int, choices=range(1, most_jobs + 1), default=min(6, most_jobs))
 parser.add_argument('--update-args', action='store_true', help=f'Replace the existing out dir args.gn with {preset_name} in place: prints the diff, keeps the out dir, records the previous args under build/, needs the full start floor and cannot combine with --incremental-only')
 args = parser.parse_args()
+if windows and args.target in ('native_messaging_smoke', 'keychain_namespace_smoke'):
+    parser.error(f'{args.target} is not built on Windows: it checks folders and Keychain items that only other systems have')
 if args.update_args and args.incremental_only:
     parser.error('--update-args rebuilds whatever the new settings change; it cannot be --incremental-only')
 cache = root / '.cache'

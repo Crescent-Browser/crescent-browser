@@ -462,3 +462,20 @@ index 1b93620a63..b3ea6c8456 100644
               base::FEATURE_ENABLED_BY_DEFAULT
  #else
               base::FEATURE_DISABLED_BY_DEFAULT
+diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+index 3c02443398..b2c8e91450 100644
+--- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
++++ b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
+@@ -1922,8 +1922,10 @@ bool DesktopWindowTreeHostWin::IsCaptureExclusionAllowed() const {
+ }
+ 
+ void DesktopWindowTreeHostWin::UpdateBackdropColorMode() {
+-  // Update backdrop theme using DWMWA_USE_IMMERSIVE_DARK_MODE.
+-  if (!ShouldAddDWMBackdrop()) {
++  // Update backdrop theme using DWMWA_USE_IMMERSIVE_DARK_MODE. Crescent: also
++  // for a title bar Windows draws (Settings), where there is no backdrop.
++  if (!ShouldAddDWMBackdrop() &&
++      !(::GetWindowLong(GetHWND(), GWL_STYLE) & WS_SYSMENU)) {
+     return;
+   }
+ 
