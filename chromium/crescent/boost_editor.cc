@@ -25,12 +25,14 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "cc/paint/paint_flags.h"
 #include "cc/paint/paint_shader.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/constrained_window/constrained_window_views.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
@@ -338,7 +340,14 @@ class BoostEditorPanel : public views::View, public ui::SimpleMenuModel::Delegat
         row = grid->AddChildView(std::make_unique<views::View>());
         row->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 4));
       }
+#if BUILDFLAG(IS_WIN)
+      // The previews are families a Mac has: here the first of the page's own list that this computer has.
+      std::string preview = font.stack;
+      std::erase(preview, '"');
+      preview = *font.preview ? gfx::FontList::FirstAvailableOrFirst(preview) : std::string();
+#else
       const std::string preview = font.preview;
+#endif
       auto* tile = row->AddChildView(std::make_unique<FontTile>(
           base::BindRepeating(&BoostEditorPanel::FontPicked, base::Unretained(this), std::string(font.key)),
           preview.empty() ? gfx::FontList().DeriveWithSizeDelta(1) : gfx::FontList({preview}, gfx::Font::NORMAL, 14, gfx::Font::Weight::NORMAL)));
@@ -793,8 +802,12 @@ bool OpenBoostEditor(BrowserWindowInterface* browser, const std::string& id) {
   const std::vector<boost::Boost> list = boost::ReadBoosts(browser->GetProfile()->GetPrefs());
   const boost::Boost* found = boost::FindBoost(list, id);
   if (!found) return false;
+  // The site's front page. A Boost knows the host alone: the page in front, if it is one of that site, also says whether the site is on plain http or a port of its own (a computer's own server).
+  GURL site("https://" + found->host + "/");
+  content::WebContents* const page = browser->GetTabStripModel()->GetActiveWebContents();
+  if (page && page->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() && page->GetLastCommittedURL().host() == found->host) site = page->GetLastCommittedURL().GetWithEmptyPath();
   return OpenPeekWithPanel(
-      browser, GURL("https://" + found->host + "/"),
+      browser, site,
       base::BindOnce(
           [](Window window, boost::Boost boost, PeekPanelHooks hooks) -> std::unique_ptr<views::View> {
             if (!window) return nullptr;

@@ -1357,6 +1357,7 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
     fired_ = true;
     if (gfx::Animation::PrefersReducedMotion()) return;
     const int target = SpacePagerTarget(offset_, velocity_, width_, has_previous_, has_next_);
+    if (!target) stepped_to_ = window_;  // They settle back here.
     // Content moving right reveals the previous Space, so it leaves to the
     // right; spring back otherwise.
     // A switch is one page on Arc's curve: half to slide the old content out,
@@ -1409,17 +1410,16 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
                        weak_.GetWeakPtr(), direction < 0 ? previous_stop_ : next_stop_, std::move(done)));
   }
 
-  // The lists stand still: a wheel's tick that came meanwhile has its turn, in the window the step went to if the Space was another Profile's. It is dropped if the person, or another switch, has put a third
-  // window in front since: the tick was not for that one.
+  // The lists stand still: a wheel's tick that came meanwhile has its turn, in the window the step went to. A step that went nowhere (its window closed, the switch was dropped) takes the tick with it, and so
+  // does another Profile's window that is not the one the person is in now.
   void Settled() {
     stepping_since_ = base::TimeTicks();
 #if BUILDFLAG(IS_WIN)
     const int queued = std::exchange(queued_step_, 0);
     if (!queued) return;
-    const bool here = window_ && window_->GetWindow()->IsVisible();
     BrowserWindowInterface* const target = stepped_to_.get();
-    SwipeHandler* const shown = here ? this : target && target == FrontWindow().get() && target->GetWindow()->IsVisible() ? ForWindow(target) : nullptr;
-    if (shown) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&SwipeHandler::StepOnce, shown->weak_.GetWeakPtr(), queued));
+    if (!target || !target->GetWindow()->IsVisible() || (target != window_.get() && !target->GetWindow()->IsActive())) return;
+    if (SwipeHandler* const shown = ForWindow(target)) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&SwipeHandler::StepOnce, shown->weak_.GetWeakPtr(), queued));
 #endif
   }
 

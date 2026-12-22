@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The main window's keys, pressed for real, in Chromium's interactive_ui_tests (--gtest_filter=BrowserKeysTest.*). keybindings_reference and command_registry_defaults_test say which key a command has;
 // this is for whether pressing it does what it says while a page has the keyboard.
+#include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/test/test_future.h"
@@ -24,6 +25,7 @@
 #include "ui/base/test/ui_controls.h"
 #include "ui/events/event_handler.h"
 #include "ui/views/controls/menu/menu_controller.h"
+#include "ui/views/view_tracker.h"
 #include "ui/views/widget/widget_observer.h"
 
 #if BUILDFLAG(IS_WIN)
@@ -206,7 +208,10 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ATickDuringTheSlideHasItsTurn) {
 // Sees every wheel event that reaches the list, after the pager has.
 class WheelWatcher : public ui::EventHandler {
  public:
-  explicit WheelWatcher(BrowserWindowInterface* browser) : browser_(browser) {}
+  WheelWatcher(BrowserWindowInterface* browser, views::View* list) : browser_(browser), list_(list) { list->AddPreTargetHandler(this); }
+  ~WheelWatcher() override {
+    if (list_.view()) list_.view()->RemovePreTargetHandler(this);
+  }
   void OnMouseEvent(ui::MouseEvent* event) override {
     if (event->type() != ui::EventType::kMousewheel || !event->AsMouseWheelEvent()->y_offset()) return;
     ++(event->handled() ? taken : SpaceSlideStateForTesting(browser_).sliding ? left_during_slide : left_later);
@@ -215,6 +220,7 @@ class WheelWatcher : public ui::EventHandler {
 
  private:
   raw_ptr<BrowserWindowInterface> browser_;
+  views::ViewTracker list_;
 };
 
 // Two fingers that go up and down with a little drift, while the lists still slide: Windows sends the two directions as messages of their own, and the up and down is the list's.
@@ -223,23 +229,26 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AVerticalTurnDuringTheSlideIsTheLists) {
   no_animation_.reset();
   OpenEditor();
   AddSpace(u"Second");
-  const gfx::Point row = RowBounds(0).CenterPoint();
-  ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(row));
-  views::View* list = browser_view().tab_strip_view();
-  WheelWatcher watcher(browser());
-  list->AddPreTargetHandler(&watcher);
-  TurnSideways(WHEEL_DELTA);
-  ASSERT_TRUE(Soon([&] { return SpaceSlideStateForTesting(browser()).sliding; }));
-  TurnSideways(1);
-  Pause(base::Milliseconds(10));  // HWNDMessageHandler takes an up and down of the same millisecond for a sideways one (a mouse driver sent both)
-  INPUT input = {.type = INPUT_MOUSE};
-  input.mi.mouseData = static_cast<DWORD>(-WHEEL_DELTA);
-  input.mi.dwFlags = MOUSEEVENTF_WHEEL;
-  ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
-  EXPECT_TRUE(Soon([&] { return watcher.taken + watcher.left_during_slide + watcher.left_later > 0; }));
+  ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(RowBounds(0).CenterPoint()));
+  WheelWatcher watcher(browser(), browser_view().tab_strip_view());
+  const auto seen = [&] { return watcher.taken + watcher.left_during_slide + watcher.left_later; };
+  // The fingers' gesture is a new one after a pause of 200 ms, and the slide takes 320: a busy computer may need another go.
+  for (int go = 1; go <= 8 && !watcher.taken && !watcher.left_during_slide; ++go) {
+    const int before = seen();
+    TurnSideways(go % 2 ? WHEEL_DELTA : -WHEEL_DELTA);
+    ASSERT_TRUE(Soon([&] { return SpaceSlideStateForTesting(browser()).sliding; }));
+    Pause(base::Milliseconds(205));
+    TurnSideways(1);
+    Pause(base::Milliseconds(10));  // HWNDMessageHandler takes an up and down of the same millisecond for a sideways one (a mouse driver sent both)
+    INPUT input = {.type = INPUT_MOUSE};
+    input.mi.mouseData = static_cast<DWORD>(-WHEEL_DELTA / 2);
+    input.mi.dwFlags = MOUSEEVENTF_WHEEL;
+    ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
+    ASSERT_TRUE(Soon([&] { return seen() > before; }));
+    Pause(base::Milliseconds(500));
+  }
   EXPECT_EQ(watcher.taken, 0);
   EXPECT_GT(watcher.left_during_slide, 0);
-  list->RemovePreTargetHandler(&watcher);
 }
 
 // The next Space may be another Profile's, whose window takes this one's place.
@@ -260,7 +269,11 @@ class TwoProfilesTest : public BrowserKeysTest {
     other_ = nullptr;
     BrowserKeysTest::TearDownOnMainThread();
   }
-  void PointAtSidebar() { ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(RowBounds(0).CenterPoint())); }
+  void PointAtSidebar() {
+    gfx::Point row = RowBounds(0).CenterPoint();
+    if (display::Screen::Get()->GetCursorScreenPoint() == row) row.Offset(8, 0);  // a move to where the pointer is sends nothing to wait for
+    ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(row));
+  }
   static bool Shows(BrowserWindowInterface* window) { return window->GetWindow()->IsVisible() && !IsHiddenByHandOff(window); }
 
   raw_ptr<BrowserWindowInterface> other_ = nullptr;
@@ -285,40 +298,77 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ATickBackDuringTheSlideReturns) {
   EXPECT_TRUE(Soon([&] { return Shows(browser()) && IsHiddenByHandOff(other_); }));
 }
 
-// A window the person goes to meanwhile is not what the tick was for.
-IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ATickBackLeavesAThirdWindowAlone) {
-  BrowserWindowInterface* const third = CreateBrowser(browser()->GetProfile());
-  AddSpace(u"Second");
-  const std::string space = ActiveSpace(third);
-  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(other_));
-  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
-  other_->GetWindow()->Hide();
-  // From this Profile's last Space.
-  Press(ui::VKEY_2, kAlt);
-  ASSERT_TRUE(Soon([&] { return ActiveSpace(browser()) != space && !SpaceSlideStateForTesting(browser()).sliding; }));
-  PointAtSidebar();
-  TurnSideways(WHEEL_DELTA);
-  ASSERT_TRUE(Soon([&] { return SpaceSlideStateForTesting(browser()).sliding; }));
-  TurnSideways(-WHEEL_DELTA);
-  ASSERT_TRUE(Soon([&] { return other_->GetWindow()->IsVisible(); }));
-  third->GetWindow()->Activate();
-  EXPECT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()); }));
-  EXPECT_EQ(SpaceSlideStateForTesting(browser()).queued, 1);
-  Pause(base::Seconds(1));
-  EXPECT_EQ(ActiveSpace(third), space);
-  EXPECT_TRUE(Shows(third));
-  EXPECT_TRUE(IsHiddenByHandOff(browser()));
+// From this Profile's last Space on to the other Profile's window, hidden until then, with a tick back on the way.
+class TickBackOnTheWayTest : public TwoProfilesTest {
+ protected:
+  void SetUpOnMainThread() override {
+    TwoProfilesTest::SetUpOnMainThread();
+    third_ = CreateBrowser(browser()->GetProfile());
+    second_ = AddSpace(u"Second");
+    ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+    other_->GetWindow()->Hide();
+    Press(ui::VKEY_2, kAlt);
+    ASSERT_TRUE(Soon([&] { return ActiveSpace(browser()) == second_ && !SpaceSlideStateForTesting(browser()).sliding; }));
+    PointAtSidebar();
+    TurnSideways(WHEEL_DELTA);
+    ASSERT_TRUE(Soon([&] { return SpaceSlideStateForTesting(browser()).sliding; }));
+    TurnSideways(-WHEEL_DELTA);
+    ASSERT_TRUE(Soon([&] { return SpaceSlideStateForTesting(browser()).queued == 1; }));
+  }
+  void TearDownOnMainThread() override {
+    third_ = nullptr;
+    TwoProfilesTest::TearDownOnMainThread();
+  }
+  // A window the person goes to meanwhile is not what the tick was for.
+  void ExpectThirdLeftAlone() {
+    const std::string space = ActiveSpace(third_);
+    EXPECT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()); }));
+    Pause(base::Seconds(1));
+    EXPECT_EQ(ActiveSpace(third_), space);
+    EXPECT_TRUE(Shows(third_));
+    EXPECT_TRUE(third_->GetWindow()->IsActive());
+    EXPECT_TRUE(Shows(other_));
+    EXPECT_TRUE(IsHiddenByHandOff(browser()));
+  }
+
+  raw_ptr<BrowserWindowInterface> third_ = nullptr;
+  std::string second_;
+};
+
+IN_PROC_BROWSER_TEST_F(TickBackOnTheWayTest, AThirdWindowBeforeTheOtherShows) {
+  ASSERT_FALSE(other_->GetWindow()->IsVisible());
+  third_->GetWindow()->Activate();
+  ExpectThirdLeftAlone();
 }
+
+IN_PROC_BROWSER_TEST_F(TickBackOnTheWayTest, AThirdWindowOnceTheOtherShows) {
+  ASSERT_TRUE(Soon([&] { return other_->GetWindow()->IsVisible(); }));
+  third_->GetWindow()->Activate();
+  ExpectThirdLeftAlone();
+}
+
+// The step went nowhere, so there is nothing to take back.
+IN_PROC_BROWSER_TEST_F(TickBackOnTheWayTest, TheOtherWindowCloses) {
+  other_.ExtractAsDangling()->GetWindow()->Close();
+  Pause(base::Seconds(1));
+  EXPECT_TRUE(Shows(browser()) || Shows(third_));
+  if (Shows(browser())) EXPECT_EQ(ActiveSpace(browser()), second_);
+}
+
 
 // What happens to the panel's window and to the menu, in order.
 class PanelGone : public views::WidgetObserver {
  public:
-  explicit PanelGone(views::Widget* panel) { panel->AddObserver(this); }
+  explicit PanelGone(views::Widget* panel) { observation_.Observe(panel); }
   void OnWidgetDestroyed(views::Widget*) override {
     gone = true;
     menu_was_open = views::MenuController::GetActiveInstance() != nullptr;
+    observation_.Reset();
   }
   bool gone = false, menu_was_open = false;
+
+ private:
+  base::ScopedObservation<views::Widget, views::WidgetObserver> observation_{this};
 };
 
 // The app menu has no button of its own: Page Controls > More opens it.

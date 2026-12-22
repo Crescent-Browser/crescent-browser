@@ -50,6 +50,30 @@ index f3551fadd4..7f6f56cb22 100644
      return false;
    }
    const PrefService& prefs = *GetProfile()->GetPrefs();
+diff --git a/chrome/browser/image_editor/screenshot_flow.cc b/chrome/browser/image_editor/screenshot_flow.cc
+index 4c30cfe9ca..4eaf601a7f 100644
+--- a/chrome/browser/image_editor/screenshot_flow.cc
++++ b/chrome/browser/image_editor/screenshot_flow.cc
+@@ -132,7 +132,9 @@ void ScreenshotFlow::CreateAndAddUIOverlay() {
+ #else
+   const gfx::NativeWindow& native_window = web_contents_->GetNativeView();
+   ui::Layer* content_layer = native_window->layer();
+-  const gfx::Rect bounds = native_window->bounds();
++  // In the page's own layer, not in its window's: a page beside a sidebar does
++  // not start at 0,0.
++  const gfx::Rect bounds(native_window->bounds().size());
+   // Capture mouse down and drag events on our window.
+   event_capture_.Observe(native_window);
+ #endif
+@@ -371,7 +373,7 @@ void ScreenshotFlow::ResetUIOverlayBounds() {
+   }
+ #else
+   const gfx::NativeWindow& native_window = web_contents_->GetNativeView();
+-  const gfx::Rect bounds = native_window->bounds();
++  const gfx::Rect bounds(native_window->bounds().size());
+ #endif
+   screen_capture_layer_->SetBounds(bounds);
+ }
 diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
 index 22fe33a44c..e9588cbceb 100644
 --- a/chrome/browser/ui/BUILD.gn
@@ -562,6 +586,21 @@ index b6755f801d..438114a13b 100644
      }
    }
    return sizes;
+diff --git a/chrome/browser/ui/views/frame/system_menu_model_builder.cc b/chrome/browser/ui/views/frame/system_menu_model_builder.cc
+index 7dcb9271d7..4f34ee9a04 100644
+--- a/chrome/browser/ui/views/frame/system_menu_model_builder.cc
++++ b/chrome/browser/ui/views/frame/system_menu_model_builder.cc
+@@ -260,8 +260,10 @@ void SystemMenuModelBuilder::BuildSystemMenuForBrowserWindow(
+         model->GetIndexOfCommandId(IDC_TOGGLE_VERTICAL_TABS).value(),
+         kToggleVerticalTabsElementId);
+ 
++#if !BUILDFLAG(IS_WIN)  // It writes to Google.
+     model->AddItemWithStringId(IDC_VERTICAL_TABS_SEND_FEEDBACK,
+                                IDS_VERTICAL_TABS_SEND_FEEDBACK);
++#endif
+   }
+ 
+   if (chrome::CanOpenTaskManager()) {
 diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
 index 8a13dfcf20..9cc1cfc548 100644
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
