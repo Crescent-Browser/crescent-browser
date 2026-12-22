@@ -2485,6 +2485,9 @@ class IconWell : public views::LabelButton {
     SetPreferredSize(gfx::Size(30, 30));
     SetHorizontalAlignment(gfx::ALIGN_CENTER);
     SetTextSubpixelRenderingEnabled(false);
+    // A button's own padding would leave a wide emoji (Windows') no room but for dots.
+    SetBorder(nullptr);
+    label()->SetElideBehavior(gfx::NO_ELIDE);
     GetViewAccessibility().SetName(u"Choose Space icon");
   }
   void set_ink(SkColor ink) { ink_ = ink; }

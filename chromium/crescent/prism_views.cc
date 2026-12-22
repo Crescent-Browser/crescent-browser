@@ -845,9 +845,11 @@ class SidebarNavigationControls : public views::View {
     // The sync status, right of the toggle (not in a window without one: Incognito, Guest).
     chip_ = AddChildView(std::make_unique<SyncStatusButton>(browser));
   }
-  // The header is as wide as the sidebar less the window buttons (VerticalTabStripTopContainer lays these controls out to the sidebar's edge). The sidebar may have moved to the window's other side.
-  void OnBoundsChanged(const gfx::Rect&) override {
-    FitChip();
+  // The header is as wide as the sidebar less the window buttons (VerticalTabStripTopContainer lays these controls out to the sidebar's edge).
+  void OnBoundsChanged(const gfx::Rect&) override { FitChip(); }
+  // The sidebar may have moved to the window's other side: every view is laid out then, also where the width stays the same (Windows, whose window buttons are not in the header).
+  void Layout(PassKey) override {
+    LayoutSuperclass<views::View>(this);
     if (on_right_ == SidebarIsOnRight()) return;
     on_right_ = SidebarIsOnRight();
     views::SetImageFromVectorIconWithColor(
