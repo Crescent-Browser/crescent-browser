@@ -2026,6 +2026,9 @@
     "sync_network_smoke.cc": {
       "provenance": "crescent"
     },
+    "sync_cloud_qa.h": {
+      "provenance": "crescent"
+    },
     "sync_qa_run.h": {
       "provenance": "crescent"
     },

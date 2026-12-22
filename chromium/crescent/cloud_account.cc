@@ -49,6 +49,7 @@
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "crescent/computer_word.h"
 #include "crescent/mac_sync.h"
+#include "crescent/sync_cloud_qa.h"
 #include "crescent/sync_replica_service.h"
 #include "crescent/phone_sync_collector.h"
 #include "crescent/profile_restoring.h"
@@ -1389,7 +1390,7 @@ bool CloudAccount::HostedSlot() const {
 }
 
 bool CloudAccount::HostedAvailable() const {
-  return HostedSyncOrigin(origin_).has_value() && !DesktopSyncJoin::QaEnabled();
+  return SyncServiceOrigin(origin_).has_value() && !DesktopSyncJoin::QaEnabled();
 }
 
 bool CloudAccount::HostedChosen() const {
@@ -1534,7 +1535,7 @@ void CloudAccount::OnEntitlementBilling(std::string token, std::string access, s
 }
 
 bool CloudAccount::OpenHostedReplica() {
-  const auto service = HostedSyncOrigin(origin_);
+  const auto service = SyncServiceOrigin(origin_);
   if (!service || !session_ || phase_ != Phase::kSignedIn || AccountId().empty() || !SignedInProfilesShareOneAccount() ||
       HostsHubHere() || OtherPairingHere() || (!SavedRelationship().empty() && !HostedSlot()) ||
       (old_hub_on_disk_ && !HostedSlot())) {
