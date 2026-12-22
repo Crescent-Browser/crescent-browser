@@ -630,6 +630,12 @@ if (is_win) {
     sources = [ "private_folder_smoke.cc" ]
     deps = [ ":private_folder", "//base" ]
   }
+  # The Hub's folder is closed before anything in it is opened (sync_hub_service.h: PrepareHubFolder).
+  executable("sync_hub_folder_smoke") {
+    testonly = true
+    sources = [ "sync_hub_folder_smoke.cc" ]
+    deps = [ ":sync_hub_service", "//base" ]
+  }
 }
 source_set("cloud_session_store") {
   sources = [ "cloud_session_store.cc", "cloud_session_store.h" ]

@@ -1993,6 +1993,9 @@
     "sync_http_host_smoke.cc": {
       "provenance": "crescent"
     },
+    "sync_hub_folder_smoke.cc": {
+      "provenance": "crescent"
+    },
     "sync_hub_keys.h": {
       "provenance": "crescent"
     },

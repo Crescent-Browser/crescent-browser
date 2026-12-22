@@ -96,6 +96,10 @@ struct SyncHubServiceOptions {
   std::function<std::string(const std::string& device)> device_label;
 };
 
+// What a start that may found a Hub does with its folder before it opens it: closes it, sets aside one that holds only the traces of a move, and closes the one
+// that is left. False: nothing is to be opened or made there. Blocks.
+[[nodiscard]] bool PrepareHubFolder(const base::FilePath& directory);
+
 class SyncHubService {
  public:
   // `kind` is "pairing" (a phone asks to join: {pairingId,name,platform,checkNumber}), "changed" (the desktop's tree changed through the journal) or "log"; `json` is the
