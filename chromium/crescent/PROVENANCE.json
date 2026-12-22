@@ -2017,6 +2017,15 @@
     "sync_network_smoke.cc": {
       "provenance": "crescent"
     },
+    "sync_qa_folder.cc": {
+      "provenance": "crescent"
+    },
+    "sync_qa_folder.h": {
+      "provenance": "crescent"
+    },
+    "sync_qa_folder_smoke.cc": {
+      "provenance": "crescent"
+    },
     "sync_qa_run.h": {
       "provenance": "crescent"
     },

@@ -1,7 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Windows only. Two real browsers on one computer keep one library in step: a Hub and a computer that joins it, over 127.0.0.1 (the Hub of a test run listens nowhere else, so Windows Firewall has nothing to
 // ask). No account and no account server: every host name resolves to nothing, and both browsers get a data folder and a config folder of their own under the scratch folder (never the person's). A build that is not official only: the switches this
-// drives are compiled into no other (chromium/crescent/sync_qa_run.h, phone_sync_qa.h, mac_sync.h).
+// drives are compiled into no other (chromium/crescent/sync_qa_run.h, phone_sync_qa.h, mac_sync.h). Each data folder is first started empty, so that the browser marks it as a test run's
+// (sync_qa_folder.h); the run's files are in "Crescent Sync QA" inside it, by names the browser chooses.
 // What it checks:
 //   1. the Hub turns sync on, a second computer asks with a code made for it, the question window opens on the Hub and is answered (--crescent-join-prompt-qa=allow);
 //   2. the joined computer gets the Hub's Spaces and pins, and the Hub knows it as a Windows computer;
@@ -27,21 +28,21 @@ await access(binary);
 await mkdir(resolve(process.argv[3]), {recursive: true});
 const dir = await mkdtemp(join(resolve(process.argv[3]), 'sync-qa-'));
 const at = (...parts) => join(dir, ...parts);
+const inHub = name => at('hub-data', 'Crescent Sync QA', name), inClient = name => at('client-data', 'Crescent Sync QA', name);
 const files = {
-  hubTrace: at('hub-trace.jsonl'), secrets: at('hub-secrets.jsonl'), hubEdits: at('hub-edits.json'), hubState: at('hub-state.json'),
-  code: at('code.txt'), clientTrace: at('client-trace.jsonl'), clientEdits: at('client-edits.json'),
+  hubTrace: inHub('hub-trace.jsonl'), secrets: inHub('hub-secrets.jsonl'), hubEdits: inHub('hub-edits.json'), hubState: inHub('hub-state.json'),
+  code: inClient('join-code.txt'), clientTrace: inClient('client-trace.jsonl'), clientEdits: inClient('client-edits.json'),
 };
 const run = promisify(execFile);
 
 const sides = {
   hub: {
     name: 'hub', data: at('hub-data'), space: 'Home',
-    switches: ['--crescent-phone-sync-qa=' + files.hubTrace, '--crescent-phone-sync-qa-secrets=' + files.secrets, '--crescent-phone-sync-qa-edits=' + files.hubEdits,
-      '--crescent-phone-sync-qa-state=' + files.hubState, '--crescent-join-prompt-qa=allow'],
+    switches: ['--crescent-phone-sync-qa', '--crescent-phone-sync-qa-secrets', '--crescent-phone-sync-qa-edits', '--crescent-phone-sync-qa-state', '--crescent-join-prompt-qa=allow'],
   },
   client: {
     name: 'client', data: at('client-data'), space: 'Space 1',
-    switches: ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.clientTrace, '--crescent-mac-sync-qa-edits=' + files.clientEdits],
+    switches: ['--crescent-join-hub-qa', '--crescent-join-hub-qa-pair', '--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits'],
   },
 };
 
@@ -89,6 +90,15 @@ async function stop(side) {
   }
   side.child = undefined;
   await pause(3000);  // (its other processes let go of the folder)
+}
+
+// The first start of a data folder, on nothing: the browser marks it. Without the mark no QA switch is honoured.
+async function mark(side) {
+  await mkdir(side.data, {recursive: true});
+  await start(side);
+  await until(async () => { try { await access(join(side.data, 'Crescent Sync QA', 'mark')); return true; } catch { return false; } }, `the ${side.name} browser did not mark its data folder`, 60000);
+  await stop(side);
+  for (const file of Object.values(files)) if (file.startsWith(side.data)) await rm(file, {force: true});
 }
 
 // ---- what each side has ----
@@ -150,6 +160,8 @@ const pin = (at, parent, path, title) => ({op: 'create', type: 'pin', id: at, pa
 
 async function main() {
   const {hub, client} = sides;
+  await mark(hub);
+  await mark(client);
   await seed(hub);
   await seed(client);
   let hubSpace, clientPin, hubPin, renamedSpace;

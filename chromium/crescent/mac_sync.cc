@@ -4273,7 +4273,8 @@ void MacSync::QaState(const phone_sync::NodeIds& ids) {
 
 void MacSync::Qa(base::DictValue event) {
   if (!QaOn()) return;
-  const base::FilePath file = base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kQaSwitch);
+  const base::FilePath file = SyncQaFile(kQaSwitch, "client-trace.jsonl");
+  if (file.empty()) return;
   event.Set("phase", static_cast<int>(view_.phase));
   base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
                              base::BindOnce(
@@ -4294,7 +4295,11 @@ void MacSync::RunQaEdits() {
   const auto* command_line = base::CommandLine::ForCurrentProcess();
   if (!command_line->HasSwitch(kQaEditsSwitch)) return;
   qa_edits_pending_ = true;
-  const base::FilePath file = command_line->GetSwitchValuePath(kQaEditsSwitch);
+  const base::FilePath file = SyncQaFile(kQaEditsSwitch, "client-edits.json");
+  if (file.empty()) {
+    qa_edits_pending_ = false;
+    return;
+  }
   const bool queued = DesktopSyncJoin::Get()->PostToReplica<std::string>(
       base::BindOnce(
           [](base::FilePath file, SyncReplicaService*, base::FilePath) {

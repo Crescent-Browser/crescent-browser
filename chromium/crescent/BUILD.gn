@@ -637,6 +637,18 @@ if (is_win) {
     deps = [ ":sync_hub_service", "//base" ]
   }
 }
+# The data folder a test run of sync may work in, on Windows (sync_qa_folder.h).
+source_set("sync_qa_folder") {
+  sources = [ "sync_qa_folder.cc", "sync_qa_folder.h" ]
+  public_deps = [ "//base" ]
+}
+if (is_win) {
+  executable("sync_qa_folder_smoke") {
+    testonly = true
+    sources = [ "sync_qa_folder_smoke.cc" ]
+    deps = [ ":sync_qa_folder", "//base" ]
+  }
+}
 source_set("cloud_session_store") {
   sources = [ "cloud_session_store.cc", "cloud_session_store.h" ]
   public_deps = [ "//base" ]
@@ -1290,6 +1302,7 @@ source_set("config_service") {
   }
   if (is_win) {
     deps += [ ":private_folder" ]  # (the start finishes what a replacement of a folder left)
+    public_deps += [ ":sync_qa_folder" ]  # (the start marks a test run's data folder; browser code asks which it is)
   }
 }
 executable("config_reset_smoke") {

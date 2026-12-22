@@ -287,7 +287,8 @@ void PhoneSync::Qa(base::DictValue event) {
       traced.Set(key, value.Clone());
     }
   }
-  AppendQaLine(command_line->GetSwitchValuePath(kQaSwitch), Json(std::move(traced)), /*owner_only=*/false);
+  const base::FilePath file = SyncQaFile(kQaSwitch, "hub-trace.jsonl");
+  if (!file.empty()) AppendQaLine(file, Json(std::move(traced)), /*owner_only=*/false);
 }
 
 // The Recovery Kit or a pairing code, for a test that plays the phone (crescent/phone_sync_qa.h): compiled into nothing but a Mac or Windows build that is not released.
@@ -297,7 +298,7 @@ void PhoneSync::QaSecret(base::DictValue secret) {
   if (!SyncQaRun(kSecretsSwitch)) {
     return;
   }
-  AppendQaLine(base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kSecretsSwitch), Json(std::move(secret)), /*owner_only=*/true);
+  AppendQaLine(SyncQaFile(kSecretsSwitch, "hub-secrets.jsonl"), Json(std::move(secret)), /*owner_only=*/true);
 #endif
 }
 
@@ -3061,7 +3062,7 @@ void PhoneSync::QaHubStep() {
             if (!base::ReadFileToString(file, &text) || !base::DeleteFile(file)) return std::string();
             return text;
           },
-          base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kQaEditsSwitch)),
+          SyncQaFile(kQaEditsSwitch, "hub-edits.json")),
       base::BindOnce(&PhoneSync::OnQaHubEdits, weak_factory_.GetWeakPtr()));
 }
 
@@ -3141,7 +3142,8 @@ bool PhoneSync::MakeQaHubEdit(const base::DictValue& edit) {
 }
 
 void PhoneSync::WriteQaHubState() {
-  const base::FilePath file = base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kQaStateSwitch);
+  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(kQaStateSwitch)) return;
+  const base::FilePath file = SyncQaFile(kQaStateSwitch, "hub-state.json");
   if (file.empty() || view_.kind != View::Kind::kOn || !profile_folders_loaded_ || !node_ids_loaded_ || applying_ || record_commit_pending_) return;
   const std::set<std::string> excluded = ExcludedFolders();
   std::map<std::string, std::string> seen;
@@ -3756,6 +3758,9 @@ void PhoneSync::Shutdown() {
   publish_check_.Stop();
   purge_timer_.Stop();
   reconcile_timer_.Stop();
+#if BUILDFLAG(IS_WIN)
+  qa_hub_timer_.Stop();
+#endif
   if (!holder_) {
     return;
   }
