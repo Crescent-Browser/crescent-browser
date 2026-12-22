@@ -102,6 +102,9 @@ int PageBarPaneFloor(const BrowserView* browser_view, int index);
 // the others (page_bar_policy.h, PageBarFirstPaneNeed) while they keep
 // PageBarPaneEssential; both 0 without bars.
 int PageBarLeadingPaneNeed(const BrowserView* browser_view);
+// What the pane at the other end of the row needs then, for the sidebar's toggle
+// and "Private": 0 where those share a pane with the window buttons.
+int PageBarFarPaneNeed(const BrowserView* browser_view);
 int PageBarPaneEssential(const BrowserView* browser_view);
 // `page_area` (browser view coordinates) without the first row of bars: what
 // the floating sidebar covers and reveals from.

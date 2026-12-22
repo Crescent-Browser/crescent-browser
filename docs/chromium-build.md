@@ -212,7 +212,7 @@ tried only against stand-ins for depot_tools, GN, Ninja and the Chromium source.
   Store.
 
 `tools/chromium-preflight.py` looks for Visual Studio in the folder named by `vs2026_install`, then in
-`%ProgramFiles%\Microsoft Visual Studio\18\*`, then through `vswhere.exe`, then in `D:\VisualStudio\2026`; and for the
+`%ProgramFiles%\Microsoft Visual Studio\18\*`, then through `vswhere.exe`; and for the
 SDK in `WINDOWSSDKDIR`, then in the registry, then in its default folder. The checkout and build scripts set
 `vs2026_install`, `GYP_MSVS_OVERRIDE_PATH` (the same folder), `WINDOWSSDKDIR`, `DEPOT_TOOLS_WIN_TOOLCHAIN=0` (use the installed toolchain) and the Git settings
 `core.longpaths=true`, `core.autocrlf=false`, `core.filemode=false` for their own processes only. When running depot_tools

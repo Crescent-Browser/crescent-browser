@@ -290,24 +290,38 @@ Fingerprint MakeFingerprint(const base::FilePath& folder, const base::FilePath& 
   return fingerprint;
 }
 
+#if BUILDFLAG(IS_WIN)
+enum class Owner { kNobody, kThisUser, kSystem, kAnother };
+
+// Who owns what is there: kNobody when nothing is, kAnother also when the owner cannot be read.
+Owner OwnerOf(const base::FilePath& path) {
+  base::win::ScopedHandle file(::CreateFileW(path.value().c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                             FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+  if (!file.is_valid()) return base::PathExists(path) ? Owner::kAnother : Owner::kNobody;
+  PSID owner = nullptr;
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (::GetSecurityInfo(file.Get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor) != ERROR_SUCCESS) return Owner::kAnother;
+  const std::optional<base::win::AccessToken> token = base::win::AccessToken::FromCurrentProcess();
+  // What an elevated prompt or an installer writes belongs to the Administrators group or the system: they can change anything here anyway, and it is no other person's.
+  Owner found = Owner::kAnother;
+  if (token && token->User().Equal(owner)) {
+    found = Owner::kThisUser;
+  } else if (token && (base::win::Sid::FromKnownSid(base::win::WellKnownSid::kBuiltinAdministrators).Equal(owner) ||
+                       base::win::Sid::FromKnownSid(base::win::WellKnownSid::kLocalSystem).Equal(owner))) {
+    found = Owner::kSystem;
+  }
+  ::LocalFree(descriptor);
+  return found;
+}
+#endif
+
 // Whether something is there that belongs to another user. On Windows also true for one whose owner cannot be read.
 bool OwnedByAnother(const base::FilePath& path) {
 #if BUILDFLAG(IS_POSIX)
   base::stat_wrapper_t info;
   return base::File::Stat(path, &info) == 0 && info.st_uid != geteuid();
 #elif BUILDFLAG(IS_WIN)
-  base::win::ScopedHandle file(::CreateFileW(path.value().c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                                             FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-  if (!file.is_valid()) return base::PathExists(path);
-  PSID owner = nullptr;
-  PSECURITY_DESCRIPTOR descriptor = nullptr;
-  if (::GetSecurityInfo(file.Get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor) != ERROR_SUCCESS) return true;
-  const std::optional<base::win::AccessToken> token = base::win::AccessToken::FromCurrentProcess();
-  // What an elevated prompt or an installer writes belongs to the Administrators group or the system: they can change anything here anyway, and it is no other person's.
-  const bool another = !token || (!token->User().Equal(owner) && !base::win::Sid::FromKnownSid(base::win::WellKnownSid::kBuiltinAdministrators).Equal(owner) &&
-                                  !base::win::Sid::FromKnownSid(base::win::WellKnownSid::kLocalSystem).Equal(owner));
-  ::LocalFree(descriptor);
-  return another;
+  return OwnerOf(path) == Owner::kAnother;
 #else
   return false;
 #endif
@@ -428,16 +442,19 @@ bool KeepMetadata(const base::FilePath& from, const base::FilePath& to) {
 }
 #elif BUILDFLAG(IS_WIN)
 // Gives `to` the security descriptor (owner, group and access list) and the attributes of `from`: the rename that follows keeps only what the new file has.
-// False when any of them is not kept, and for another user's file.
+// False when any of them is not kept, and for another user's file. Only an elevated process may give a file to the Administrators group or the system: the copy of
+// such a file stays this user's and keeps its access list (callers have asked first whether this user may write the original).
 bool KeepMetadata(const base::FilePath& from, const base::FilePath& to) {
-  if (OwnedByAnother(from)) return false;
-  constexpr SECURITY_INFORMATION kParts = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+  const Owner owner = OwnerOf(from);
+  if (owner != Owner::kThisUser && owner != Owner::kSystem) return false;
+  const SECURITY_INFORMATION parts =
+      DACL_SECURITY_INFORMATION | (owner == Owner::kThisUser ? OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION : 0);
   DWORD size = 0;
-  ::GetFileSecurityW(from.value().c_str(), kParts, nullptr, 0, &size);
+  ::GetFileSecurityW(from.value().c_str(), parts, nullptr, 0, &size);
   if (!size) return false;
   std::vector<uint8_t> descriptor(size);
-  if (!::GetFileSecurityW(from.value().c_str(), kParts, descriptor.data(), size, &size) ||
-      !::SetFileSecurityW(to.value().c_str(), kParts, descriptor.data())) {
+  if (!::GetFileSecurityW(from.value().c_str(), parts, descriptor.data(), size, &size) ||
+      !::SetFileSecurityW(to.value().c_str(), parts, descriptor.data())) {
     return false;
   }
   const DWORD attributes = ::GetFileAttributesW(from.value().c_str());

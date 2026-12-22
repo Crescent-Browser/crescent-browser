@@ -517,10 +517,7 @@ bool IsPageBarDragPoint(BrowserView* view, const gfx::Point& point) {
 int PageBarPaneFloor(const BrowserView* view, int index) {
   if (!view || !UsesPageBars(view)) return 0;
   if (index != 0) {
-    // With the window buttons at the other end, the toggle and "Private" are in a pane of this kind.
-    if (!kPageBarButtonsAtEnd) return kPageBarPaneFloor;
-    Profile* profile = const_cast<BrowserView*>(view)->GetProfile();
-    return std::max(kPageBarPaneFloor, PageBarFirstPaneNeed(0, IsSidebarHidden(view), profile->IsIncognitoProfile() || profile->IsGuestSession()));
+    return std::max(kPageBarPaneFloor, PageBarFarPaneNeed(view));
   }
   return std::max(kPageBarFirstPaneFloor, PageBarLeadingPaneNeed(view));
 }
@@ -533,6 +530,12 @@ int PageBarLeadingPaneNeed(const BrowserView* view) {
   Profile* profile = const_cast<BrowserView*>(view)->GetProfile();
   return PageBarFirstPaneNeed(room, IsSidebarHidden(view),
                               profile->IsIncognitoProfile() || profile->IsGuestSession());
+}
+
+int PageBarFarPaneNeed(const BrowserView* view) {
+  if (!kPageBarButtonsAtEnd || !view || !UsesPageBars(view)) return 0;
+  Profile* profile = const_cast<BrowserView*>(view)->GetProfile();
+  return PageBarFirstPaneNeed(0, IsSidebarHidden(view), profile->IsIncognitoProfile() || profile->IsGuestSession());
 }
 
 int PageBarPaneEssential(const BrowserView* view) {

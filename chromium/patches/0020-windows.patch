@@ -190,10 +190,10 @@ index db24eea4a0..e549ae4ef9 100644
      layout.AddChild(views().bookmark_bar, bookmarks_bounds, bookmarks_visible);
      params.SetTop(bookmarks_bounds.bottom());
 diff --git a/chrome/browser/ui/views/frame/multi_contents_view.cc b/chrome/browser/ui/views/frame/multi_contents_view.cc
-index b6755f801d..8cba8f2f2c 100644
+index b6755f801d..438114a13b 100644
 --- a/chrome/browser/ui/views/frame/multi_contents_view.cc
 +++ b/chrome/browser/ui/views/frame/multi_contents_view.cc
-@@ -541,13 +541,24 @@ void MultiContentsView::CrescentLayout(
+@@ -541,13 +541,25 @@ void MultiContentsView::CrescentLayout(
    const int count = CrescentPaneCount();
    const int divider = row ? resize_area_->GetPreferredSize().width()
                            : resize_area_->GetPreferredSize().height();
@@ -213,14 +213,16 @@ index b6755f801d..8cba8f2f2c 100644
        GetMinViewSize(available_space),
        row ? crescent::PageBarPaneFloor(browser_view_, 0) : 0,
        row ? crescent::PageBarPaneEssential(browser_view_) : 0,
-       row ? crescent::PageBarLeadingPaneNeed(browser_view_) : 0);
+-      row ? crescent::PageBarLeadingPaneNeed(browser_view_) : 0);
++      row ? crescent::PageBarLeadingPaneNeed(browser_view_) : 0,
++      row ? crescent::PageBarFarPaneNeed(browser_view_) : 0);
 +  if (from_end) {
 +    std::ranges::reverse(lengths);
 +  }
    int offset = row ? available_space.x() : available_space.y();
    auto rect = [&](int length) {
      const gfx::Rect bounds =
-@@ -1063,12 +1074,16 @@ MultiContentsView::ViewSizes MultiContentsView::ClampToMinSize(
+@@ -1063,12 +1075,16 @@ MultiContentsView::ViewSizes MultiContentsView::ClampToMinSize(
    // Crescent: the leading page bar, which the window buttons share, keeps a
    // little more while the other page keeps its floor.
    if (GetSplitLayout() == split_tabs::SplitTabLayout::kSideBySide) {
@@ -315,7 +317,7 @@ index a6d969df56..57c48bfd0b 100644
  });
  
 diff --git a/chrome/installer/setup/uninstall.cc b/chrome/installer/setup/uninstall.cc
-index 823e20d1eb..3b3bbe2557 100644
+index 823e20d1eb..86682d28c7 100644
 --- a/chrome/installer/setup/uninstall.cc
 +++ b/chrome/installer/setup/uninstall.cc
 @@ -721,17 +721,25 @@ bool DeleteChromeRegistrationKeys(const InstallerState& installer_state,
@@ -366,6 +368,20 @@ index 823e20d1eb..3b3bbe2557 100644
  #endif  // BUILDFLAG(GOOGLE_CHROME_BRANDING
  
    HKEY roots[] = {HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER};
+@@ -817,11 +827,13 @@ void RemoveChromeLegacyRegistryKeys(const base::FilePath& chrome_exe) {
+     ext_prog_id.append(suffix);
+     DeleteRegistryKey(root, ext_prog_id, WorkItem::kWow64Default);
+ 
++#if BUILDFLAG(GOOGLE_CHROME_BRANDING)
+     // Delete Software\Classes\.crx,
+     std::wstring ext_association(ShellUtil::kRegClasses);
+     ext_association.append(L"\\");
+     ext_association.append(L".crx");
+     DeleteRegistryKey(root, ext_association, WorkItem::kWow64Default);
++#endif  // Crescent never registered .crx: the key is another browser's.
+   }
+ }
+ 
 diff --git a/chrome/installer/util/shell_util.cc b/chrome/installer/util/shell_util.cc
 index c9a4a701a7..5094f4a692 100644
 --- a/chrome/installer/util/shell_util.cc

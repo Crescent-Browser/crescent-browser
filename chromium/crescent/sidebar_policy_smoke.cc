@@ -2853,6 +2853,9 @@ void SplitLayout() {
   // A row with room for every floor is unchanged by them.
   CHECK(crescent::PaneLengths({0.05, 0.45, 0.5}, 1000, 0, 120, 140, 70, 70) == first);
   // A row with room for every floor squeezes no page below it for the first page's need.
+  // The last page gets what it needs from those between, never from the first (on Windows the row is given from the window buttons' end).
+  CHECK((crescent::PaneLengths(crescent::EvenFractions(4), 514, 0, 140, 214, 80, 214, 140) == std::vector<int>{214, 80, 80, 140}));
+  CHECK(crescent::PaneLengths({0.7, 0.3}, 300, 0, 120, 175, 80, 175, 140) == crescent::PaneLengths({0.7, 0.3}, 300, 0, 120, 175, 80, 175));
   const auto roomy = crescent::PaneLengths(crescent::EvenFractions(4), 608, 16, 120, 175, 80, 175);
   CHECK_EQ(roomy[0] + roomy[1] + roomy[2] + roomy[3] + 3 * 16, 608);
   CHECK_EQ(roomy[0], 175);

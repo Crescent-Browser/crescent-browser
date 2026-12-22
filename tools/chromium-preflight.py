@@ -29,7 +29,7 @@ def visual_studio_candidates():
  if vswhere.is_file():
   listed=output([str(vswhere),'-products','*','-version','[18.0,19.0)','-property','installationPath','-utf8'])
   if listed['ok']:found+=listed['output'].splitlines()
- return found+[r'D:\VisualStudio\2026']
+ return found
 def sdk_candidates():
  chosen=os.environ.get('WINDOWSSDKDIR')
  if chosen and os.path.isdir(chosen):return [chosen]
