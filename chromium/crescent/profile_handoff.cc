@@ -703,6 +703,7 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
   }
 
   static SwipeHandler* ForWindow(BrowserWindowInterface* window);
+  SpaceSlideState StateForTesting() const { return {.sliding = animation_.is_animating(), .queued = queued_for_testing_}; }
 
   Selection IconSelection(const base::FilePath& profile, const std::string& space) {
     const auto stops = Stops();
@@ -931,6 +932,7 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
     // One more tick, or one back, while the lists still slide: it is stepped once they have settled.
     if (animation_.is_animating() || (!stepping_since_.is_null() && base::TimeTicks::Now() - stepping_since_ < base::Seconds(2))) {
       queued_step_ = direction;
+      ++queued_for_testing_;
       return;
     }
     queued_step_ = 0;
@@ -1381,6 +1383,7 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
   // has it; if the row changed meanwhile (a drag, a sync) and it is gone, the
   // swipe cancels and nothing switches.
   void Step(int direction, base::OnceClosure done = base::OnceClosure()) {
+    stepped_to_.reset();
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(
                        [](base::WeakPtr<SwipeHandler> pager, std::optional<Stop> previewed, base::OnceClosure done) {
@@ -1395,7 +1398,9 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
                            // `done` runs when the switch is over: for another Profile's window, once this one is hidden
                            // (its old lists must not show again before that).
                            if (there && !here) {
-                             HandOffToProfileThen(window.get(), previewed->profile, previewed->space, SelectCallback(), std::move(done));
+                             HandOffToProfileThen(window.get(), previewed->profile, previewed->space, base::BindOnce([](base::WeakPtr<SwipeHandler> pager, BrowserWindowInterface* target) {
+                               if (pager && target) pager->stepped_to_ = target->GetWeakPtr();
+                             }, pager), std::move(done));
                              return;
                            }
                          }
@@ -1404,14 +1409,16 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
                        weak_.GetWeakPtr(), direction < 0 ? previous_stop_ : next_stop_, std::move(done)));
   }
 
-  // The lists stand still: a wheel's tick that came meanwhile has its turn, in the window that took this one's place if the Space was another Profile's.
+  // The lists stand still: a wheel's tick that came meanwhile has its turn, in the window the step went to if the Space was another Profile's. It is dropped if the person, or another switch, has put a third
+  // window in front since: the tick was not for that one.
   void Settled() {
     stepping_since_ = base::TimeTicks();
 #if BUILDFLAG(IS_WIN)
     const int queued = std::exchange(queued_step_, 0);
     if (!queued) return;
     const bool here = window_ && window_->GetWindow()->IsVisible();
-    SwipeHandler* const shown = here ? this : ForWindow(FrontWindow().get());
+    BrowserWindowInterface* const target = stepped_to_.get();
+    SwipeHandler* const shown = here ? this : target && target == FrontWindow().get() && target->GetWindow()->IsVisible() ? ForWindow(target) : nullptr;
     if (shown) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&SwipeHandler::StepOnce, shown->weak_.GetWeakPtr(), queued));
 #endif
   }
@@ -1560,6 +1567,8 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
   base::TimeTicks last_time_;
   base::TimeTicks stepping_since_;  // From the end of a slide out until the new Space's lists stand or slide in.
   int queued_step_ = 0;             // A wheel's tick that came meanwhile.
+  int queued_for_testing_ = 0;
+  Window stepped_to_;  // The window the last step went to (this one, or another Profile's).
   double from_ = 0, to_ = 0;
   int direction_ = 0;  // Where the running slide goes on to; 0 to stay.
   gfx::CubicBezier curve_{kSpacePagerCurve[0], kSpacePagerCurve[1], kSpacePagerCurve[2], kSpacePagerCurve[3]};
@@ -1749,6 +1758,11 @@ void HandOffToProfileThen(BrowserWindowInterface* from, const base::FilePath& pr
   }, space_id, std::move(done)), {}, std::move(settle)});
 }
 }  // namespace
+
+SpaceSlideState SpaceSlideStateForTesting(BrowserWindowInterface* window) {
+  auto* pager = SwipeHandler::ForWindow(window);
+  return pager ? pager->StateForTesting() : SpaceSlideState();
+}
 
 void HandOffToProfile(BrowserWindowInterface* from, const base::FilePath& profile,
                       const std::string& space_id, SelectCallback done) {
