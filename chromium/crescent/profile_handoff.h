@@ -75,6 +75,13 @@ void KeepPreparedWindowHidden(BrowserWindowInterface* window);
 bool CanStepSpace(BrowserWindowInterface* from, int direction);
 void StepSpace(BrowserWindowInterface* from, int direction);
 
+// How the sidebar's pager of `window` stands: whether its lists slide, and how many wheel ticks have had to wait for that so far.
+struct SpaceSlideState {
+  bool sliding = false;
+  int queued = 0;
+};
+SpaceSlideState SpaceSlideStateForTesting(BrowserWindowInterface* window);
+
 // A layout-ignored, event-transparent child of the sidebar: the Space pager. A
 // horizontal two-finger swipe (or horizontal wheel scroll) over the sidebar
 // moves the Space's content with the fingers and settles on Arc's curve,

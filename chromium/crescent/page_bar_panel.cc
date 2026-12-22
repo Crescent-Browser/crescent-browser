@@ -222,16 +222,26 @@ class SitePanel : public views::BoxLayoutView {
     return base::BindRepeating(
         [](base::WeakPtr<PageBar> bar, Action action) {
           if (!bar || !bar->page()) return;
-          // The page the button was pressed for: the pane may show another by the time the panel is gone.
+#if BUILDFLAG(IS_WIN)
+          // The document the button was pressed for: the panel's window takes its time to go here (CloseSitePanelThen), and the pane may show another by then.
           content::WebContents* const page = bar->page();
           bar->CloseSitePanelThen(base::BindOnce(
-              [](base::WeakPtr<PageBar> bar, base::WeakPtr<content::WebContents> page, content::GlobalRenderFrameHostToken document, Action action) {
-                const auto same = [&] { return bar && page && bar->page() == page.get() && page->GetPrimaryMainFrame()->GetGlobalFrameToken() == document; };
+              [](base::WeakPtr<PageBar> bar, base::WeakPtr<content::WebContents> page, blink::DocumentToken document, Action action) {
+                const auto same = [&] { return bar && page && bar->page() == page.get() && page->GetPrimaryMainFrame()->GetDocumentToken() == document; };
                 if (!same()) return;
                 bar->ActivatePage();
                 if (same()) action(bar.get());
               },
-              bar, page->GetWeakPtr(), page->GetPrimaryMainFrame()->GetGlobalFrameToken(), action));
+              bar, page->GetWeakPtr(), page->GetPrimaryMainFrame()->GetDocumentToken(), action));
+#else
+          bar->CloseSitePanelThen(base::BindOnce(
+              [](base::WeakPtr<PageBar> bar, Action action) {
+                if (!bar || !bar->page()) return;
+                bar->ActivatePage();
+                action(bar.get());
+              },
+              bar, action));
+#endif
         },
         bar_, action);
   }
