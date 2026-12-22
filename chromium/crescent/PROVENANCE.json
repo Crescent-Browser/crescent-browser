@@ -820,6 +820,9 @@
     "keep_loaded.h": {
       "provenance": "crescent"
     },
+    "kept_pins.h": {
+      "provenance": "crescent"
+    },
     "keyboard_parity.cc": {
       "provenance": "crescent"
     },

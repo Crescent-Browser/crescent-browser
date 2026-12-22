@@ -8,6 +8,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <vector>
 
 #include "base/at_exit.h"
@@ -18,6 +19,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include <native/core/sync/hub.h>
+#include "crescent/kept_pins.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/phone_sync_collect.h"
 #include "crescent/phone_sync_files.h"
@@ -1550,6 +1552,81 @@ void MovedSpaces() {
         "the Profile's id in its Preferences: the id, none for a file that has none, not readable for text that is not one");
 }
 
+// The Profile as the collector reads it when `pins` are what window_pins keeps for it.
+CollectedProfile Keeping(const std::vector<crescent::RetainedPin>& pins) {
+  CollectedProfile p = Full();
+  p.folders.clear();
+  p.pins.clear();
+  for (const crescent::RetainedPin& kept : pins) p.pins.push_back({kept.identity, kept.url, kept.title, "", kept.space, kept.folder, kept.favorite});
+  return p;
+}
+PublishSnapshot SnapshotKeeping(const std::vector<crescent::RetainedPin>& pins) {
+  PublishSnapshot s;
+  AppendProfile(Keeping(pins), &s);
+  return s;
+}
+
+// The browser quits with 100 pins, all told to the Hub, and the next session restore brings back only 80 of them: the record is whole, the windows are not. The list window_pins
+// writes to the Profile's preferences (kept_pins.h) is what says the other 20 were never unpinned.
+void APartialRestoreIsNotAnUnpin() {
+  using crescent::RetainedPin;
+  std::vector<RetainedPin> all;
+  for (int i = 0; i < 100; ++i) {
+    RetainedPin pin;
+    pin.identity = "pin-" + std::to_string(i);
+    pin.url = "https://example.com/" + std::to_string(i);
+    pin.title = "Page " + std::to_string(i);
+    pin.space = kHome;
+    all.push_back(pin);
+  }
+  const crescent::sync::Published record = crescent::sync::PlanPublish(SnapshotKeeping(all), crescent::sync::Published(), "phsync01").after;
+  const base::ListValue saved = crescent::EncodeKeptPins(all);
+  const auto trashed = [&record](const std::vector<RetainedPin>& pins) {
+    size_t n = 0;
+    for (const auto& count : crescent::sync::CountDropped(SnapshotKeeping(pins), record)) n += count.dropped;
+    return n;
+  };
+
+  const std::vector<RetainedPin> restored(all.begin(), all.begin() + 80);
+  Check(trashed(restored) == 20 && !crescent::sync::IsMassRemoval(20, 100), "from the windows alone, the 20 pins not restored would be trashed, and without a question");
+  const std::vector<RetainedPin> whole = crescent::WithCarriedPins(restored, crescent::DecodeKeptPins(saved), {});
+  Check(whole.size() == 100 && trashed(whole) == 0 && crescent::sync::PlanPublish(SnapshotKeeping(whole), record, "phsync01").commands.empty(), "with the saved list, nothing is sent");
+
+  // None restored at all, and some gone from the middle: the same, and the order stands (no move is sent).
+  Check(crescent::sync::PlanPublish(SnapshotKeeping(crescent::WithCarriedPins({}, crescent::DecodeKeptPins(saved), {})), record, "phsync01").commands.empty(), "nothing restored: nothing is sent");
+  std::vector<RetainedPin> holed = all;
+  holed.erase(holed.begin() + 10, holed.begin() + 30);
+  holed.erase(holed.begin());  // and the first
+  const std::vector<RetainedPin> filled = crescent::WithCarriedPins(holed, crescent::DecodeKeptPins(saved), {});
+  Check(crescent::sync::PlanPublish(SnapshotKeeping(filled), record, "phsync01").commands.empty(), "pins missing from the front and the middle come back to their places");
+
+  // A pin unpinned just before the restart is not in the saved list: its removal is sent, and only that.
+  std::vector<RetainedPin> unpinned = all;
+  unpinned.erase(unpinned.begin() + 90);
+  const std::vector<RetainedPin> after = crescent::WithCarriedPins(restored, crescent::DecodeKeptPins(crescent::EncodeKeptPins(unpinned)), {});
+  Check(after.size() == 99 && trashed(after) == 1, "an unpin from before the restart is still sent");
+
+  // One a window holds that the list has not taken is read from the window, not from what was saved.
+  Check(crescent::WithCarriedPins(restored, all, {"pin-85"}).size() == 99, "a pin a window holds is not carried beside it");
+
+  // What is saved is read again as it was.
+  RetainedPin full = all.front();
+  full.folder = "folder";
+  full.name = u"Mine";
+  full.emoji = u"x";
+  full.added_ms = 1'700'000'000'001;
+  full.snooze_until_ms = 1'800'000'000'002;
+  full.favorite = true;
+  const std::vector<RetainedPin> read = crescent::DecodeKeptPins(crescent::EncodeKeptPins({full}));
+  // Every member by name, so that a field added to RetainedPin stops this compiling until it is saved (or, as the split view, is not).
+  const auto fields = [](const RetainedPin& pin) {
+    const auto& [identity, space, folder, url, title, name, emoji, added_ms, split, favorite, snooze_until_ms] = pin;
+    (void)split;
+    return std::make_tuple(identity, space, folder, url, title, name, emoji, added_ms, favorite, snooze_until_ms);
+  };
+  Check(read.size() == 1 && fields(read[0]) == fields(full), "every field of a saved pin is read back");
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -1586,6 +1663,7 @@ int main(int argc, char** argv) {
   PhoneIds();
   StripOrder();
   OwnFiles();
+  APartialRestoreIsNotAnUnpin();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
