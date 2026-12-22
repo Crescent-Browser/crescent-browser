@@ -58,6 +58,7 @@ bool IsHiddenByHandOff(BrowserWindowInterface* browser);
 bool OnlyHiddenWindowsWouldBeLeft(BrowserWindowInterface* closing);
 // Closing `closing` would leave only windows a Profile switch hid: a browser that runs with nothing on screen (on a Mac the Dock brings a window back). True: the browser quits as with Exit, once
 // this call is over, and the window stays until then; every Profile's windows are in its session, and the next start shows the one in front.
+// A popup that closed itself quits nothing: a hidden window is shown again (false: the popup closes).
 bool QuitsInsteadOfClosing(BrowserWindowInterface* closing);
 #endif
 

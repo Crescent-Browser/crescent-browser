@@ -126,15 +126,24 @@ index 4c30cfe9ca..4eaf601a7f 100644
    screen_capture_layer_->SetBounds(bounds);
  }
 diff --git a/chrome/browser/lifetime/browser_close_manager.cc b/chrome/browser/lifetime/browser_close_manager.cc
-index 860dfa1e08..05810dca8a 100644
+index 860dfa1e08..c42ab802b0 100644
 --- a/chrome/browser/lifetime/browser_close_manager.cc
 +++ b/chrome/browser/lifetime/browser_close_manager.cc
-@@ -57,9 +57,26 @@ void ShowInProgressDownloads(Profile* profile) {
+@@ -9,6 +9,7 @@
+ #include <ranges>
+ #include <vector>
+ 
++#include "base/auto_reset.h"
+ #include "base/functional/bind.h"
+ #include "base/metrics/histogram_functions.h"
+ #include "build/build_config.h"
+@@ -57,9 +58,32 @@ void ShowInProgressDownloads(Profile* profile) {
  
  }  // namespace
  
 +namespace {
 +int g_questions = 0;
++bool g_closing_windows = false;
 +}  // namespace
 +
 +class BrowserCloseManager::Question {
@@ -153,10 +162,15 @@ index 860dfa1e08..05810dca8a 100644
 +  return g_questions > 0;
 +}
 +
++// static
++bool BrowserCloseManager::IsClosingWindows() {
++  return g_closing_windows;
++}
++
  void BrowserCloseManager::StartClosingBrowsers() {
    close_timer_.emplace();
  
-@@ -111,6 +128,7 @@ void BrowserCloseManager::TryToCloseBrowsers() {
+@@ -111,6 +135,7 @@ void BrowserCloseManager::TryToCloseBrowsers() {
                  base::BindRepeating(
                      &BrowserCloseManager::OnBrowserReportCloseable, this))) {
            current_browser_ = browser;
@@ -164,7 +178,7 @@ index 860dfa1e08..05810dca8a 100644
            should_stop = true;
          }
          return !should_stop;
-@@ -137,6 +155,7 @@ void BrowserCloseManager::OnBrowserReportCloseable(bool proceed) {
+@@ -137,6 +162,7 @@ void BrowserCloseManager::OnBrowserReportCloseable(bool proceed) {
    }
  
    current_browser_ = nullptr;
@@ -172,7 +186,7 @@ index 860dfa1e08..05810dca8a 100644
  
    if (proceed) {
      TryToCloseBrowsers();
-@@ -158,7 +177,12 @@ void BrowserCloseManager::CheckForDownloadsInProgress() {
+@@ -158,7 +184,12 @@ void BrowserCloseManager::CheckForDownloadsInProgress() {
  
    ConfirmCloseWithPendingDownloads(
        download_count,
@@ -186,8 +200,16 @@ index 860dfa1e08..05810dca8a 100644
  #endif
  }
  
+@@ -199,6 +230,7 @@ void BrowserCloseManager::OnReportDownloadsCancellable(bool proceed) {
+ }
+ 
+ void BrowserCloseManager::CloseBrowsers() {
++  base::AutoReset<bool> closing(&g_closing_windows, true);
+ #if BUILDFLAG(ENABLE_SESSION_SERVICE)
+   // Before we close the browsers shutdown all session services. That way an
+   // exit can restore all browsers open before exiting.
 diff --git a/chrome/browser/lifetime/browser_close_manager.h b/chrome/browser/lifetime/browser_close_manager.h
-index e5ec35a6b5..b29ae33a7d 100644
+index e5ec35a6b5..4c52de8aa4 100644
 --- a/chrome/browser/lifetime/browser_close_manager.h
 +++ b/chrome/browser/lifetime/browser_close_manager.h
 @@ -5,6 +5,7 @@
@@ -198,7 +220,7 @@ index e5ec35a6b5..b29ae33a7d 100644
  #include <optional>
  
  #include "base/functional/callback_forward.h"
-@@ -26,6 +27,11 @@ class BrowserCloseManager : public base::RefCounted<BrowserCloseManager> {
+@@ -26,6 +27,15 @@ class BrowserCloseManager : public base::RefCounted<BrowserCloseManager> {
    // Starts closing all browser windows.
    void StartClosingBrowsers();
  
@@ -207,10 +229,14 @@ index e5ec35a6b5..b29ae33a7d 100644
 +  // answer no longer counts, even if a window still holds the manager.
 +  static bool IsWaitingForAnswer();
 +
++  // Whether every question is answered and the windows are being told to close,
++  // one after the other, now.
++  static bool IsClosingWindows();
++
   protected:
    friend class base::RefCounted<BrowserCloseManager>;
  
-@@ -60,6 +66,10 @@ class BrowserCloseManager : public base::RefCounted<BrowserCloseManager> {
+@@ -60,6 +70,10 @@ class BrowserCloseManager : public base::RefCounted<BrowserCloseManager> {
    // Called to report whether downloads may be cancelled during shutdown.
    void OnReportDownloadsCancellable(bool proceed);
  

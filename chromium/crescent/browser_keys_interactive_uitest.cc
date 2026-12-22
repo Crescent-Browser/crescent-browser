@@ -15,6 +15,7 @@
 #include "chrome/browser/profiles/profile_manager.h"
 #include "chrome/browser/profiles/profile_test_util.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
+#include "chrome/browser/sessions/session_service_factory.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -389,6 +390,33 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingAGuestWindowLastQuits) {
   ASSERT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().size() == 2; }));
   EXPECT_TRUE(Shows(guest));
   guest->GetWindow()->Close();
+  EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().empty(); }));
+}
+
+// A sign-in popup closes itself when it is done: the browser does not go with it, its Profile's window comes back.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, APopupThatClosesItselfBringsItsProfilesWindowBack) {
+  BrowserWindowInterface* const popup = CreateBrowserForPopup(browser()->GetProfile());
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  other_.ExtractAsDangling()->GetWindow()->Close();
+  ASSERT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().size() == 2; }));
+  EXPECT_TRUE(IsHiddenByHandOff(browser()));
+  EXPECT_TRUE(Shows(popup));
+  popup->GetTabStripModel()->CloseWebContentsAt(0, TabCloseTypes::CLOSE_NONE);
+  EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().size() == 1 && Shows(browser()); }));
+  Pause(base::Seconds(1));
+  EXPECT_TRUE(Shows(browser()));
+}
+
+// A Profile whose deletion was cancelled has lost its session service for the rest of the run.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingTheShownWindowQuitsWithoutTheOthersSessionService) {
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  SessionServiceFactory::ShutdownForProfile(browser()->GetProfile());
+  other_.ExtractAsDangling()->GetWindow()->Close();
   EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().empty(); }));
 }
 
