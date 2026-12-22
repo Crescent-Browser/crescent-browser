@@ -255,6 +255,38 @@ void RefusalLog() {
   Check(many.Recent("nobody").empty(), "an unknown mod has none");
 }
 
+// How often a mod may act: kModActionsPerWindow changes in any kModActionWindowMs, each mod counted alone, only changes counted.
+void ActionLimit() {
+  Check(kModActionsPerWindow == 20 && kModActionWindowMs == 10000, "20 changes in 10 seconds");
+  ModActionLimit limit;
+  Check(!limit.Allows("", 0), "no id, no action");
+  for (int i = 0; i < 100; ++i) Check(limit.Allows("asks", 0), "asking counts nothing");
+  for (size_t i = 0; i < kModActionsPerWindow; ++i) {
+    Check(limit.Allows("loops", static_cast<int64_t>(i)), "within the limit: " + std::to_string(i));
+    limit.Count("loops", static_cast<int64_t>(i));
+  }
+  Check(!limit.Allows("loops", 100), "one more is refused");
+  Check(limit.Allows("calm", 100), "another mod is counted alone");
+  // The first change was at 0: it stops counting when it is kModActionWindowMs old, and no sooner.
+  Check(!limit.Allows("loops", kModActionWindowMs - 1), "the oldest still counts");
+  Check(limit.Allows("loops", kModActionWindowMs), "and then no longer does: one more");
+  limit.Count("loops", kModActionWindowMs);
+  Check(!limit.Allows("loops", kModActionWindowMs), "only one: the change of 1 ms still counts");
+  Check(limit.Allows("loops", kModActionWindowMs + 1), "which then goes too");
+  limit.Count("loops", kModActionWindowMs);
+  size_t free_again = 0;
+  for (; limit.Allows("loops", 3 * kModActionWindowMs) && free_again < 100; ++free_again) limit.Count("loops", 3 * kModActionWindowMs);
+  Check(free_again == kModActionsPerWindow, "all free again: " + std::to_string(free_again));
+
+  ModActionLimit many;
+  for (size_t i = 0; i < kModRefusalMods; ++i) many.Count("mod" + std::to_string(i), 0);
+  Check(!many.Allows("one-more", 0), "no more mods are counted at once than a Profile can have");
+  Check(many.Allows("mod0", 0), "and those counted go on");
+  Check(many.Allows("one-more", kModActionWindowMs), "a mod whose changes are all over holds no place: the table never locks a new one out");
+  for (size_t i = 0; i < kModRefusalMods; ++i) many.Count("again" + std::to_string(i), 2 * kModActionWindowMs);
+  Check(!many.Allows("one-more", 2 * kModActionWindowMs), "full again with those that changed something lately");
+}
+
 void MessageContract() {
   // The text is "CODE: sentence" or "CODE(permission): sentence"; the pattern a page reads it by is the one in the header.
   for (const MethodNeeds& each : AllMethods()) {
@@ -272,6 +304,7 @@ void MessageContract() {
 
 int main() {
   RefusalLog();
+  ActionLimit();
   MessageContract();
   EachKindOfCaller();
   WithAndWithoutItsPermission();

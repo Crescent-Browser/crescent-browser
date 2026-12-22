@@ -45,6 +45,26 @@ This is the file `mods new` makes for a panel, with a permission added.
 * `kinds` lists what the mod fills, and `entries` has one entry for each. `panel` needs `side_panel.default_path` and the `sidePanel` permission. `sidebar_widget` is a list of lines (`id`, `title`, and `on_click`: `"event"`, `"panel"` or `{ "open": "https://..." }`). `start_page` is `{ "path", "title" }`. `page` is a list of `{ "id", "path", "title" }`.
 * A mod's own code may always use `chrome.crescent.theme.get()` and `theme.onChanged` (the event has no argument: call `theme.get()` when it fires, because each page of a mod can be in a differently themed Space; a page also gets the theme as `--crescent-*` CSS variables from `crescent-theme.js`). Every other part of `chrome.crescent` needs its permission listed in `crescent.permissions`, or in `crescent.optional_permissions` to be asked for when first used.
 
+What can be called now, and what each call needs. Nothing else is there yet, whatever the table below names. Every call returns a promise.
+
+| Call | Permission |
+| --- | --- |
+| `theme.get()`, event `theme.onChanged` | none |
+| `spaces.list()`, `spaces.getActive(windowId?)`, events `spaces.onChanged`, `spaces.onActiveChanged` | `spaces.read` |
+| `spaces.switch(spaceId, windowId?)` | `spaces.switch` |
+| `tabs.list({space?, windowId?})` gives `[{tabId, windowId, spaceId, pinned, folderId, split}]`, with no address or title; `tabs.getSpace(tabId)` | `tabs.read` |
+| `tabs.open({url, space?, active?})` gives the new tab's id | `tabs.open` |
+| `pins.list({space?})` gives `[{id, title, url, spaceId, folderId, favorite}]` | `pins.read` |
+| `pins.add({tabId, folder?})` pins an open tab and gives the pin's id | `pins.write` |
+| `folders.list({space?})` gives `[{id, name, spaceId, parentId}]` | `folders.read` |
+
+* There are no events for tabs, pins or folders. Read them when you need them.
+* `tabs.open` and `pins.add` take only `http` and `https` addresses, with no user name or password. `tabs.open` with a `space` the window does not show opens the tab behind; `active: true` there also needs `spaces.switch`. While the window is making a Space, the tab goes behind and `active: true` answers `BUSY: ...`.
+* `pins.add` refuses a tab that is already pinned, with the same message as for a tab it cannot pin or cannot find.
+* `pins.list` gives only what is saved with a pin, so `url` and `title` can be empty.
+* `tabs.open`, `pins.add` and `spaces.switch` together may change at most 20 things in 10 seconds (`LIMIT: ...`); refused calls and calls that change nothing do not count. While a window asks which page a new split shows, they answer `BUSY: ...`.
+* Nothing of a Private window or of another Profile is ever in an answer. Their ids are answered like ids that do not exist.
+
 | Permission | What the person is told |
 | --- | --- |
 | `spaces.read` | See the names of your Spaces |

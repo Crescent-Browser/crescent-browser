@@ -19,4 +19,10 @@ ExtensionFunction::ResponseAction CrescentSpacesGetActiveFunction::Run() {
   return RespondNow(ArgumentList(std::move(result.values)));
 }
 
+ExtensionFunction::ResponseAction CrescentSpacesSwitchFunction::Run() {
+  crescent::ModApiResult result = crescent::ModApiGate::Run(this, "spaces.switch", args());
+  if (!result.ok) return RespondNow(Error(std::move(result.error)));
+  return RespondNow(ArgumentList(std::move(result.values)));
+}
+
 }  // namespace extensions

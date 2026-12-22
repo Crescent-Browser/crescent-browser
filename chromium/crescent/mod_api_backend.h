@@ -6,6 +6,7 @@
 #define CRESCENT_MOD_API_BACKEND_H_
 
 #include <string>
+#include <vector>
 
 #include "base/memory/raw_ptr.h"
 #include "base/values.h"
@@ -20,11 +21,18 @@ class WebContents;
 
 namespace crescent {
 
+namespace config {
+class ModActionLimit;
+}
+
 class BrowserModApiBackend : public ModApiBackend {
  public:
   // `profile` is the Profile the call is in. `sender` is the page the call comes from (null for a service worker, which has no page): the look it is given is the one that page
   // shows (ThemeFor).
-  BrowserModApiBackend(Profile* profile, content::WebContents* sender);
+  // For a call that may act: `actor` is who the change is recorded as made by (a mod's id), and `limit` counts the calls of `extension_id` that act. Without a limit nothing
+  // may be changed, as for the event router, which only reads.
+  BrowserModApiBackend(Profile* profile, content::WebContents* sender, std::string actor = std::string(), std::string extension_id = std::string(),
+                       config::ModActionLimit* limit = nullptr);
   BrowserModApiBackend(const BrowserModApiBackend&) = delete;
   BrowserModApiBackend& operator=(const BrowserModApiBackend&) = delete;
   ~BrowserModApiBackend() override;
@@ -33,6 +41,16 @@ class BrowserModApiBackend : public ModApiBackend {
   base::DictValue ThemeGet() override;
   base::ListValue SpacesList() override;
   ActiveSpaceAnswer SpacesGetActive(int window_id) override;
+  std::vector<ModTab> Tabs() override;
+  std::vector<ModPin> Pins() override;
+  std::vector<ModFolder> Folders() override;
+  bool MayOpen(const std::string& url) override;
+  bool MayAct() override;
+  void Acted() override;
+  bool Busy() override;
+  int OpenTab(const std::string& url, const std::string& space, bool active) override;
+  std::string PinTab(int tab_id, const std::string& space, const std::string& folder) override;
+  bool SwitchSpace(int window_id, const std::string& space) override;
 
   // The same answers for the event router, which has no call to answer.
   // The look the page `contents` shows: that of its tab's Space, or for a page that is no tab (a side panel) of its window's active Space (the same resolver Crescent's own pages
@@ -51,8 +69,15 @@ class BrowserModApiBackend : public ModApiBackend {
   static void ForgetWindow(int window_id);
 
  private:
+  // The listed windows of the Profile, the most recently used first.
+  std::vector<BrowserWindowInterface*> ListedWindows() const;
+  BrowserWindowInterface* ListedWindow(int window_id) const;
+
   raw_ptr<Profile> profile_;
   raw_ptr<content::WebContents> sender_;
+  std::string actor_;
+  std::string extension_id_;
+  raw_ptr<config::ModActionLimit> limit_;
 };
 
 }  // namespace crescent

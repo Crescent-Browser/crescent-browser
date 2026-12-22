@@ -56,9 +56,9 @@ test('the permission is for an unpacked extension, and for the SuperBoost compon
   assert.equal(id === '', placeholder, 'the SuperBoost id is empty exactly while the allowlist holds the placeholder');
 });
 
-test('the features: both namespaces need the permission, in an extension page only, and the manifest key is unpacked and MV3', () => {
+test('the features: every namespace needs the permission, in an extension page only, and the manifest key is unpacked and MV3', () => {
   const api = features('chrome/common/extensions/api/_api_features.json');
-  for (const name of ['crescent.spaces', 'crescent.theme']) {
+  for (const name of ['crescent.folders', 'crescent.pins', 'crescent.spaces', 'crescent.tabs', 'crescent.theme']) {
     assert.deepEqual(api[name].dependencies, ['permission:crescent'], name);
     assert.deepEqual(api[name].contexts, ['privileged_extension'], name);
   }
@@ -84,24 +84,27 @@ test('the manifest handler is registered, in the renderer too, and depends on th
 test('the schemas, the registration and the handlers agree on every function and event', () => {
   const functions = [];
   const events = [];
-  for (const [file, header] of [['crescent_theme.json', 'mod_api_theme.h'], ['crescent_spaces.json', 'mod_api_spaces.h']]) {
+  for (const [file, header] of ['folders', 'pins', 'spaces', 'tabs', 'theme'].map(name => [`crescent_${name}.json`, `mod_api_${name}.h`])) {
     const api = schema(file);
     assert.equal(api.compiler_options.implemented_in, `crescent/${header}`);
     for (const fn of api.functions) functions.push(`${api.namespace}.${fn.name}`);
-    for (const event of api.events) events.push(`${api.namespace}.${event.name}`);
+    for (const event of api.events ?? []) events.push(`${api.namespace}.${event.name}`);
     // Each function is declared by the header the schema names.
     for (const fn of api.functions) {
       const declared = [...crescent(header).matchAll(/DECLARE_EXTENSION_FUNCTION\("([^"]+)"/g)].map(m => m[1]);
       assert.ok(declared.includes(`${api.namespace}.${fn.name}`), `${api.namespace}.${fn.name} is declared in ${header}`);
     }
   }
-  assert.deepEqual(functions.sort(), ['crescent.spaces.getActive', 'crescent.spaces.list', 'crescent.theme.get']);
+  assert.deepEqual(functions.sort(), ['crescent.folders.list', 'crescent.pins.add', 'crescent.pins.list', 'crescent.spaces.getActive', 'crescent.spaces.list', 'crescent.spaces.switch',
+    'crescent.tabs.getSpace', 'crescent.tabs.list', 'crescent.tabs.open', 'crescent.theme.get']);
   assert.deepEqual(events.sort(), ['crescent.spaces.onActiveChanged', 'crescent.spaces.onChanged', 'crescent.theme.onChanged']);
   // The names the browser sends events under are the schema's.
   const constants = crescent('mod_api_permissions.h');
   for (const event of events) assert.ok(constants.includes(`"${event}"`), `${event} is a constant in mod_api_permissions.h`);
   // Each handler asks the gate, with its own name, and nothing else decides.
-  for (const [file, name] of [['mod_api_theme.cc', 'theme.get'], ['mod_api_spaces.cc', 'spaces.list'], ['mod_api_spaces.cc', 'spaces.getActive']]) {
+  for (const full of functions) {
+    const name = full.replace('crescent.', '');
+    const file = `mod_api_${name.split('.')[0]}.cc`;
     assert.ok(crescent(file).includes(`crescent::ModApiGate::Run(this, "${name}", args())`), `${file} runs ${name} through the gate, with its own arguments`);
   }
   // The method a name needs is in the core's table (and the schema has no function the table does not know).
@@ -111,21 +114,22 @@ test('the schemas, the registration and the handlers agree on every function and
 
 test('the registration is generated and built: schemas, custom implementation paths, inputs and dependencies', () => {
   const sources = added('chrome/common/extensions/api/api_sources.gni');
-  assert.match(sources, /"crescent_spaces.json"/);
-  assert.match(sources, /"crescent_theme.json"/);
+  const names = ['folders', 'pins', 'spaces', 'tabs', 'theme'];
+  for (const name of names) assert.ok(sources.includes(`"crescent_${name}.json"`), `crescent_${name}.json is built`);
   const api = added('chrome/browser/extensions/api/BUILD.gn');
   // A schema with its own implemented_in is named in custom_impl_schemas, and its header is an input: without them GN asks for crescent_theme/crescent_theme_api.h.
-  assert.match(api, /"crescent_spaces",\n\s*"crescent_theme",/);
-  assert.match(api, /"\/\/crescent\/mod_api_spaces.h"/);
-  assert.match(api, /"\/\/crescent\/mod_api_theme.h"/);
+  for (const name of names) {
+    assert.match(api, new RegExp(`^\\s*"crescent_${name}",$`, 'm'));
+    assert.ok(api.includes(`"//crescent/mod_api_${name}.h"`), `mod_api_${name}.h is an input`);
+  }
   assert.equal((api.match(/"\/\/crescent:mod_api"/g) ?? []).length, 2, 'the group and the registration both depend on it');
   const target = /source_set\("mod_api"\) \{[^]*?\n\}/.exec(crescent('BUILD.gn'))[0];
-  for (const file of ['mod_api_gate.cc', 'mod_api_spaces.cc', 'mod_api_theme.cc']) assert.ok(target.includes(`"${file}"`), `${file} is in mod_api`);
+  for (const file of ['mod_api_gate.cc', ...names.map(name => `mod_api_${name}.cc`)]) assert.ok(target.includes(`"${file}"`), `${file} is in mod_api`);
 });
 
 test('every new file has a provenance entry and a smoke target, and the smoke is a build target', () => {
   const manifest = JSON.parse(crescent('PROVENANCE.json')).files;
-  for (const file of ['mod_api_backend', 'mod_api_caller', 'mod_api_events', 'mod_api_gate', 'mod_api_methods', 'mod_api_permissions', 'mod_api_spaces', 'mod_api_theme', 'mod_manifest_handler']) {
+  for (const file of ['browsing_actions', 'mod_api_backend', 'mod_api_caller', 'mod_api_events', 'mod_api_folders', 'mod_api_gate', 'mod_api_methods', 'mod_api_permissions', 'mod_api_pins', 'mod_api_spaces', 'mod_api_tabs', 'mod_api_theme', 'mod_manifest_handler']) {
     for (const ext of ['h', 'cc']) assert.ok(manifest[`${file}.${ext}`], `${file}.${ext} has a provenance entry`);
   }
   assert.ok(manifest['mod_api_smoke.cc']);
@@ -168,13 +172,15 @@ test('every function and event has a real histogram value, added at the end of C
     assert.ok(enums.includes(`<int value="${value}" label="${name}"/>`), `${name} is in enums.xml`);
     assert.ok(crescent('mod_api_events.cc').includes(`extensions::events::${name}`), `${name} is what the events are sent with`);
   }
-  for (const [name, value] of [['CRESCENTTHEME_GET', 1997], ['CRESCENTSPACES_LIST', 1998], ['CRESCENTSPACES_GETACTIVE', 1999]]) {
+  const headers = ['folders', 'pins', 'spaces', 'tabs', 'theme'].map(name => crescent(`mod_api_${name}.h`)).join('\n');
+  for (const [name, value] of [['CRESCENTTHEME_GET', 1997], ['CRESCENTSPACES_LIST', 1998], ['CRESCENTSPACES_GETACTIVE', 1999], ['CRESCENTTABS_LIST', 2000], ['CRESCENTTABS_GETSPACE', 2001],
+    ['CRESCENTTABS_OPEN', 2002], ['CRESCENTPINS_LIST', 2003], ['CRESCENTPINS_ADD', 2004], ['CRESCENTFOLDERS_LIST', 2005], ['CRESCENTSPACES_SWITCH', 2006]]) {
     assert.match(functions, new RegExp(`^\\s*${name} = ${value},$`, 'm'));
     assert.ok(enums.includes(`<int value="${value}" label="${name}"/>`), `${name} is in enums.xml`);
-    assert.ok(crescent('mod_api_theme.h').includes(`, ${name})`) || crescent('mod_api_spaces.h').includes(`, ${name})`), `${name} is declared by a function`);
+    assert.ok(headers.includes(`, ${name})`), `${name} is declared by a function`);
   }
   // Nothing is sent or declared as UNKNOWN.
-  assert.ok(!/events::UNKNOWN|, UNKNOWN\)/.test(crescent('mod_api_events.cc') + crescent('mod_api_theme.h') + crescent('mod_api_spaces.h')));
+  assert.ok(!/events::UNKNOWN|, UNKNOWN\)/.test(crescent('mod_api_events.cc') + headers));
 });
 
 test('a refusal carries its code and permission in a fixed form, and a bounded record of them is kept for each mod', () => {
@@ -267,4 +273,109 @@ test('a side panel is in the window it is open in, and a draft whose Space was d
   assert.match(crescent('mod_api_methods.cc'), /if \(!HasRealSpaceID\(registry, before->second\)\) \{/);
   assert.match(crescent('mod_api_methods.cc'), /bool ActiveSpaceTold\(const std::string\* before, const std::string& now\) \{ return before \? \*before != now : !now\.empty\(\); \}/);
   assert.match(crescent('mod_api_events.cc'), /^    now\[browser->GetSessionID\(\)\.id\(\)\] = BrowserModApiBackend::ListedActiveSpaceOf\(browser\);$/m);
+});
+
+test('a mod acts by the functions the control channel uses, under its own id, within its limit, and in listed windows only', () => {
+  const backend = crescent('mod_api_backend.cc');
+  const control = crescent('control_browser.cc');
+  for (const shared of ['OpenScriptTab', 'MoveScriptTabs', 'ReadProfileOrganization']) {
+    assert.ok(backend.includes(`${shared}(`), `chrome.crescent calls ${shared}`);
+    assert.ok(control.includes(`${shared}(`), `the control channel calls ${shared}`);
+  }
+  assert.match(read('chromium/patches/0006-sidebar-and-window-views.patch'), /"\/\/crescent\/browsing_actions\.cc"/);
+  // Each of the three changes is made under the script actor with the mod's id.
+  for (const name of ['OpenTab', 'PinTab', 'SwitchSpace']) {
+    const start = backend.indexOf(` BrowserModApiBackend::${name}(`);
+    const body = backend.slice(start, backend.indexOf('\n}\n', start));
+    assert.match(body, /const ScopedChangeOrigin origin\(ChangeActor::kScript, actor_\);/, name);
+    assert.match(body, /ListedWindows?\(/, `${name} acts in a listed window`);
+  }
+  const gate = crescent('mod_api_gate.cc');
+  assert.match(gate, /return info \? info->mod_id : std::string\(\);/);
+  assert.match(gate, /ActorOf\(function, caller\), function->extension\(\)->id\(\), ActionLimitOf\(ProfileOf\(function\)\)/);
+  assert.match(backend, /bool BrowserModApiBackend::MayAct\(\) \{ return limit_ && limit_->Allows\(extension_id_, Now\(\)\); \}/);
+  assert.match(backend, /if \(limit_\) limit_->Count\(extension_id_, Now\(\)\);/);
+  assert.match(crescent('mods_service.cc'), /action_limit_\(std::make_unique<config::ModActionLimit>\(\)\)/);
+  // Tabs, pins, the busy window and every window a call names come from the listed ones: a Private window changes no answer.
+  assert.match(backend, /if \(IsListedWindow\(browser, profile_\)\) windows\.push_back\(browser\);/);
+  for (const name of ['Tabs', 'Busy']) {
+    const start = backend.indexOf(` BrowserModApiBackend::${name}()`);
+    assert.match(backend.slice(start, backend.indexOf('\n}\n', start)), /for \(BrowserWindowInterface\* browser : ListedWindows\(\)\)/, name);
+  }
+  assert.match(backend, /ReadProfileOrganization\(profile_, ListedWindows\(\), spaces\)/);
+  assert.equal((backend.match(/ForEachCurrentBrowserWindowInterfaceOrderedByActivation/g) ?? []).length, 3, 'ThemeNow, SpacesGetActive and ListedWindows walk the windows; nothing else does');
+});
+
+const body = (text, head) => {
+  const start = text.indexOf(head);
+  assert.ok(start >= 0, head);
+  return text.slice(start, text.indexOf('\n}\n', start));
+};
+
+test('change_origin.h has a header target, and the backend depends on it', () => {
+  const build = crescent('BUILD.gn');
+  assert.match(build, /source_set\("change_origin_public"\) \{\s*public = \[ "change_origin\.h" \]\s*\}/);
+  assert.match(/source_set\("mod_api_backend"\) \{[^]*?\n\}/.exec(build)[0], /":change_origin_public",/);
+});
+
+test('nothing a mod does runs the pin pass of every Profile; the control channel still does', () => {
+  assert.ok(!/FlushPinSync\(\);/.test(crescent('mod_api_backend.cc')), 'the backend calls no pin flush');
+  assert.match(crescent('mod_api_backend.cc'), /MoveScriptTabs\(browser, \{tab\}, space, folder, \/\*pin=\*\/true, \/\*carry_now=\*\/false\)/);
+  assert.match(crescent('browsing_actions.cc'), /if \(carry_now\) FlushPinSync\(\);/);
+  assert.equal((crescent('browsing_actions.cc').match(/FlushPinSync\(\)/g) ?? []).length, 1);
+  assert.match(crescent('control_browser.cc'), /MoveScriptTabs\(browser, moving, space, folder, pin, \/\*carry_now=\*\/true\)/);
+});
+
+test('a mod is told only what is saved with a pin, and reads folders without the pins', () => {
+  const backend = crescent('mod_api_backend.cc');
+  const pins = body(backend, 'std::vector<ModPin> BrowserModApiBackend::Pins()');
+  assert.match(pins, /pin\.url = std::move\(from\.saved_url\);\s*pin\.title = std::move\(from\.saved_title\);/);
+  assert.ok(!/from\.(url|title)\b/.test(pins), 'the live address and title are not used');
+  const shared = crescent('browsing_actions.cc');
+  assert.match(shared, /if \(at != kept_urls\.end\(\) && at->second == saved\.spec\(\)\) pin\.saved_title = kept_titles\[identity\];/);
+  const folders = body(backend, 'std::vector<ModFolder> BrowserModApiBackend::Folders()');
+  assert.ok(!/ReadProfileOrganization|Pins\(\)|SpaceOutline/.test(folders), 'no pin is read for the folders');
+});
+
+test('the parsed address is checked before a tab is made, and what pinning would save before it is pinned', () => {
+  const backend = crescent('mod_api_backend.cc');
+  const may = body(backend, 'bool BrowserModApiBackend::MayOpen(');
+  for (const rule of ['address.is_valid()', 'address.SchemeIsHTTPOrHTTPS()', '!address.has_username()', '!address.has_password()', 'address.spec().size() <= config::kMaxPinAddressBytes']) {
+    assert.ok(may.includes(rule), rule);
+  }
+  assert.match(backend, /found\.saved_url = AddressPinningWouldSave\(contents\)\.spec\(\);/);
+  const stash = read('chromium/patches/0004-pinned-stash-lifecycle.patch');
+  assert.ok(stash.includes('+GURL AddressPinningWouldSave(content::WebContents* contents);'));
+  assert.ok(stash.includes('+    if (kept.ReturnsOn(contents->GetVisibleURL())) return kept.saved_url;'));
+});
+
+test('a window is resolved by its number, and a Create a Space panel is seen', () => {
+  const answer = body(crescent('mod_api_backend.cc'), 'ModApiBackend::ActiveSpaceAnswer BrowserModApiBackend::SpacesGetActive(');
+  assert.match(answer, /answer\.window_id = found->GetSessionID\(\)\.id\(\);/);
+  assert.match(answer, /answer\.draft = CanUseSpaces\(found\) && IsDraftSpaceId\(/);
+});
+
+test('the control channel keeps its order: pin request before the Spaces are refreshed, window shown before the navigation is read', () => {
+  const shared = body(crescent('browsing_actions.cc'), 'content::WebContents* OpenScriptTab(');
+  assert.ok(shared.indexOf('stays();') > shared.indexOf('CloseWebContents') && shared.indexOf('stays();') < shared.indexOf('ActivateTabAt'));
+  assert.ok(shared.indexOf('stays();') < shared.indexOf('RefreshSpaces('));
+  const control = crescent('control_browser.cc');
+  assert.match(control, /\[&\] \{ if \(made\) RequestWindowPinsFor\(browser\); \}, &navigation\);/);
+  assert.ok(control.indexOf('opened_navigation_ = navigation ? navigation->GetNavigationId() : 0;') > control.indexOf('browser->GetWindow()->ShowInactive();'));
+});
+
+test('the pins of an imported Space keep who switched to it, through the queued work', () => {
+  const views = read('chromium/patches/0006-sidebar-and-window-views.patch');
+  assert.ok(views.includes('+                       if (window) RunAsAsked(asked, [&] { MaterializeImportedPins(window.get()); });'));
+  assert.ok(views.includes('+                     browser->GetWeakPtr(), CurrentChangeOrigin()));'));
+  const materializer = crescent('import_materializer.cc');
+  assert.match(materializer, /const ScopedChangeOrigin origin\(asked\.actor, asked\.name\);/);
+  assert.match(materializer, /std::move\(created\), std::move\(asked\)\)/);
+  assert.match(materializer, /std::move\(done\), CurrentChangeOrigin\(\)\)/);
+  assert.match(materializer, /RunAsAsked\(asked, \[&\] \{ MaterializeImportedPins\(window\.get\(\)\); \}\);/);
+});
+
+test('the count of a mod\'s changes is made with the Profile\'s service and never reset', () => {
+  const service = crescent('mods_service.cc');
+  assert.equal((service.match(/action_limit_/g) ?? []).length, 1, 'set where the service is made, and nowhere else');
 });

@@ -223,25 +223,31 @@ index 96c5936..134b837 100644
      ]
  
      if (enable_pdf) {
-@@ -137,6 +138,8 @@ function_registration("api_registration") {
+@@ -137,6 +138,11 @@ function_registration("api_registration") {
      "chrome_web_view_internal",
      "chromeos_info_private",
      "commands",
++    "crescent_folders",
++    "crescent_pins",
 +    "crescent_spaces",
++    "crescent_tabs",
 +    "crescent_theme",
      "developer_private",
      "enterprise_login",
      "enterprise_platform_keys_internal",
-@@ -160,6 +163,8 @@ function_registration("api_registration") {
+@@ -160,6 +166,11 @@ function_registration("api_registration") {
      "enterprise_platform_keys/enterprise_platform_keys_api.h",
      "platform_keys/platform_keys_api.h",
      "commands/commands.h",
++    "//crescent/mod_api_folders.h",
++    "//crescent/mod_api_pins.h",
 +    "//crescent/mod_api_spaces.h",
++    "//crescent/mod_api_tabs.h",
 +    "//crescent/mod_api_theme.h",
      "developer_private/developer_private_functions.h",
      "experimental_actor/experimental_actor_api.h",
      "experimental_ai_data/experimental_ai_data_api.h",
-@@ -187,6 +192,7 @@ function_registration("api_registration") {
+@@ -187,6 +198,7 @@ function_registration("api_registration") {
      "//components/translate/core/browser",
      "//components/zoom",
      "//content/public/browser",
@@ -1766,11 +1772,23 @@ diff --git a/chrome/common/extensions/api/_api_features.json b/chrome/common/ext
 index 61dc679..deff675 100644
 --- a/chrome/common/extensions/api/_api_features.json
 +++ b/chrome/common/extensions/api/_api_features.json
-@@ -311,6 +311,14 @@
+@@ -311,6 +311,26 @@
        "chrome-untrusted://projector-annotator/*"
      ]
    }],
++  "crescent.folders": {
++    "dependencies": ["permission:crescent"],
++    "contexts": ["privileged_extension"]
++  },
++  "crescent.pins": {
++    "dependencies": ["permission:crescent"],
++    "contexts": ["privileged_extension"]
++  },
 +  "crescent.spaces": {
++    "dependencies": ["permission:crescent"],
++    "contexts": ["privileged_extension"]
++  },
++  "crescent.tabs": {
 +    "dependencies": ["permission:crescent"],
 +    "contexts": ["privileged_extension"]
 +  },
@@ -1837,30 +1855,230 @@ diff --git a/chrome/common/extensions/api/api_sources.gni b/chrome/common/extens
 index 60af02a..0006464 100644
 --- a/chrome/common/extensions/api/api_sources.gni
 +++ b/chrome/common/extensions/api/api_sources.gni
-@@ -81,6 +81,8 @@ if (enable_extensions) {
+@@ -81,6 +81,11 @@ if (enable_extensions) {
      "braille_display_private.webidl",
      "command_line_private.json",
      "crash_report_private.webidl",
++    "crescent_folders.json",
++    "crescent_pins.json",
 +    "crescent_spaces.json",
++    "crescent_tabs.json",
 +    "crescent_theme.json",
      "dictation_private.webidl",
      "enterprise_reporting_private.webidl",
      "experimental_actor.webidl",
+diff --git a/chrome/common/extensions/api/crescent_folders.json b/chrome/common/extensions/api/crescent_folders.json
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/chrome/common/extensions/api/crescent_folders.json
+@@ -0,0 +1,73 @@
++// Copyright 2026 Crescent Authors. MIT License.
++// chrome.crescent.folders, version 1: read the folders of the Profile's Spaces,
++// for a mod that is on and holds folders.read. Handlers:
++// crescent/mod_api_folders.h.
++
++[
++  {
++    "namespace": "crescent.folders",
++    "description": "Use the <code>chrome.crescent.folders</code> API to read the sidebar folders of the Profile's Spaces. It needs the <code>folders.read</code> permission in the manifest's <code>crescent.permissions</code>, and only a mod that is on can call it.",
++    "compiler_options": {
++      "implemented_in": "crescent/mod_api_folders.h"
++    },
++    "types": [
++      {
++        "id": "Folder",
++        "type": "object",
++        "description": "A folder.",
++        "properties": {
++          "id": {
++            "type": "string",
++            "description": "The folder's id."
++          },
++          "name": {
++            "type": "string",
++            "description": "The folder's name. A Live Folder still named by its feed is \"Live Folder\"."
++          },
++          "spaceId": {
++            "type": "string",
++            "description": "The Space it is in."
++          },
++          "parentId": {
++            "type": "string",
++            "description": "The folder it is in; empty at the top of its Space."
++          }
++        }
++      }
++    ],
++    "functions": [
++      {
++        "name": "list",
++        "type": "function",
++        "description": "Lists the folders, in the order they are kept, which need not be the sidebar's.",
++        "parameters": [
++          {
++            "name": "query",
++            "type": "object",
++            "optional": true,
++            "description": "What to list.",
++            "properties": {
++              "space": {
++                "type": "string",
++                "description": "Only this Space (its id).",
++                "optional": true
++              }
++            }
++          }
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {
++              "name": "folders",
++              "type": "array",
++              "items": {
++                "$ref": "Folder"
++              }
++            }
++          ]
++        }
++      }
++    ]
++  }
++]
+diff --git a/chrome/common/extensions/api/crescent_pins.json b/chrome/common/extensions/api/crescent_pins.json
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/chrome/common/extensions/api/crescent_pins.json
+@@ -0,0 +1,112 @@
++// Copyright 2026 Crescent Authors. MIT License.
++// chrome.crescent.pins, version 1: read the Profile's pins and pin an open tab,
++// for a mod that is on and holds pins.read or pins.write. Handlers:
++// crescent/mod_api_pins.h.
++
++[
++  {
++    "namespace": "crescent.pins",
++    "description": "Use the <code>chrome.crescent.pins</code> API to read the pins of the Profile (<code>pins.read</code>) and to pin an open tab (<code>pins.write</code>). Only a mod that is on can call it, and nothing of a Private or Guest window is ever in an answer.",
++    "compiler_options": {
++      "implemented_in": "crescent/mod_api_pins.h"
++    },
++    "types": [
++      {
++        "id": "Pin",
++        "type": "object",
++        "description": "A pin.",
++        "properties": {
++          "id": {
++            "type": "string",
++            "description": "The pin's id."
++          },
++          "title": {
++            "type": "string",
++            "description": "What the person called it, else the title saved with it; empty when neither is."
++          },
++          "url": {
++            "type": "string",
++            "description": "The address saved with the pin, without a user name or password; empty when none is."
++          },
++          "spaceId": {
++            "type": "string",
++            "description": "The Space it is in; empty for a Favorite."
++          },
++          "folderId": {
++            "type": "string",
++            "description": "The folder it is in; empty when in none."
++          },
++          "favorite": {
++            "type": "boolean",
++            "description": "Whether it is a Favorite, shown in every Space."
++          }
++        }
++      }
++    ],
++    "functions": [
++      {
++        "name": "list",
++        "type": "function",
++        "description": "Lists the pins: Favorites first, then the rest in the order the sidebar shows them.",
++        "parameters": [
++          {
++            "name": "query",
++            "type": "object",
++            "optional": true,
++            "description": "What to list.",
++            "properties": {
++              "space": {
++                "type": "string",
++                "description": "Only this Space (its id). Favorites, which are in every Space, are listed as well.",
++                "optional": true
++              }
++            }
++          }
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {
++              "name": "pins",
++              "type": "array",
++              "items": {
++                "$ref": "Pin"
++              }
++            }
++          ]
++        }
++      },
++      {
++        "name": "add",
++        "type": "function",
++        "description": "Pins an open tab, as the Pin command does. Only a tab that is not pinned yet, at an http or https address, outside a split view and a tab group, can be pinned; for every other the error is the same.",
++        "parameters": [
++          {
++            "name": "details",
++            "type": "object",
++            "properties": {
++              "tabId": {
++                "type": "integer",
++                "description": "The tab's number, as <code>chrome.tabs</code> gives it."
++              },
++              "folder": {
++                "type": "string",
++                "description": "A folder of the tab's Space to pin it into (its id).",
++                "optional": true
++              }
++            }
++          }
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {
++              "name": "id",
++              "type": "string"
++            }
++          ]
++        }
++      }
++    ]
++  }
++]
 diff --git a/chrome/common/extensions/api/crescent_spaces.json b/chrome/common/extensions/api/crescent_spaces.json
 new file mode 100644
 index 0000000..32c0439
 --- /dev/null
 +++ b/chrome/common/extensions/api/crescent_spaces.json
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,100 @@
 +// Copyright 2026 Crescent Authors. MIT License.
-+// chrome.crescent.spaces, version 1: read the Profile's Spaces, for a mod that
-+// is on and holds spaces.read. Handlers: crescent/mod_api_spaces.h; the events
-+// are sent by crescent/mod_api_events.h. Switching Space is a later version's.
++// chrome.crescent.spaces, version 1: read the Profile's Spaces, and switch a
++// window to one, for a mod that is on and holds spaces.read or spaces.switch. Handlers: crescent/mod_api_spaces.h; the events
++// are sent by crescent/mod_api_events.h.
 +
 +[
 +  {
 +    "namespace": "crescent.spaces",
-+    "description": "Use the <code>chrome.crescent.spaces</code> API to read the Spaces of the Profile and each window's active Space, and to hear when they change. It needs the <code>spaces.read</code> permission in the manifest's <code>crescent.permissions</code>, and only a mod that is on can call it.",
++    "description": "Use the <code>chrome.crescent.spaces</code> API to read the Spaces of the Profile and each window's active Space, to hear when they change (<code>spaces.read</code>), and to switch a window to a Space (<code>spaces.switch</code>), permissions of the manifest's <code>crescent.permissions</code>. Only a mod that is on can call it.",
 +    "compiler_options": {
 +      "implemented_in": "crescent/mod_api_spaces.h"
 +    },
@@ -1917,6 +2135,19 @@ index 0000000..32c0439
 +            {"name": "spaceId", "type": "string", "optional": true}
 +          ]
 +        }
++      },
++      {
++        "name": "switch",
++        "type": "function",
++        "description": "Shows a Space in a window, as choosing it in the sidebar does.",
++        "parameters": [
++          {"type": "string", "name": "spaceId", "description": "The Space's id."},
++          {"type": "integer", "name": "windowId", "optional": true, "description": "The window's number. The most recently used normal window of the Profile when it is not given."}
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": []
++        }
 +      }
 +    ],
 +    "events": [
@@ -1935,6 +2166,157 @@ index 0000000..32c0439
 +        "parameters": [
 +          {"name": "change", "$ref": "ActiveChange"}
 +        ]
++      }
++    ]
++  }
++]
+diff --git a/chrome/common/extensions/api/crescent_tabs.json b/chrome/common/extensions/api/crescent_tabs.json
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/chrome/common/extensions/api/crescent_tabs.json
+@@ -0,0 +1,145 @@
++// Copyright 2026 Crescent Authors. MIT License.
++// chrome.crescent.tabs, version 1: where each tab is (Space, folder, split),
++// and a new tab, for a mod that is on and holds tabs.read or tabs.open.
++// Addresses and titles are chrome.tabs's, under its own permission. Handlers:
++// crescent/mod_api_tabs.h.
++
++[
++  {
++    "namespace": "crescent.tabs",
++    "description": "Use the <code>chrome.crescent.tabs</code> API to read where the tabs are (<code>tabs.read</code>) and to open one (<code>tabs.open</code>). It gives no address or title. Only a mod that is on can call it, and nothing of a Private or Guest window is ever in an answer.",
++    "compiler_options": {
++      "implemented_in": "crescent/mod_api_tabs.h"
++    },
++    "types": [
++      {
++        "id": "Tab",
++        "type": "object",
++        "description": "Where a tab is.",
++        "properties": {
++          "tabId": {
++            "type": "integer",
++            "description": "The tab's number, as <code>chrome.tabs</code> gives it."
++          },
++          "windowId": {
++            "type": "integer",
++            "description": "The window's number."
++          },
++          "spaceId": {
++            "type": "string",
++            "description": "The Space it is in; empty for a Favorite."
++          },
++          "pinned": {
++            "type": "boolean",
++            "description": "Whether it is pinned or a Favorite."
++          },
++          "folderId": {
++            "type": "string",
++            "description": "The folder it is in; empty when in none."
++          },
++          "split": {
++            "type": "string",
++            "description": "The same for the panes of one split view; empty outside a split."
++          }
++        }
++      }
++    ],
++    "functions": [
++      {
++        "name": "list",
++        "type": "function",
++        "description": "Lists the tabs of the normal windows of the Profile, the most recently used window first.",
++        "parameters": [
++          {
++            "name": "query",
++            "type": "object",
++            "optional": true,
++            "description": "What to list.",
++            "properties": {
++              "space": {
++                "type": "string",
++                "description": "Only this Space (its id). Favorites, which are in every Space, are listed as well.",
++                "optional": true
++              },
++              "windowId": {
++                "type": "integer",
++                "description": "Only the tabs of this window.",
++                "optional": true
++              }
++            }
++          }
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {
++              "name": "tabs",
++              "type": "array",
++              "items": {
++                "$ref": "Tab"
++              }
++            }
++          ]
++        }
++      },
++      {
++        "name": "getSpace",
++        "type": "function",
++        "description": "Gives the id of the Space a tab is in. No value is given for a Favorite or a tab in no Space.",
++        "parameters": [
++          {
++            "type": "integer",
++            "name": "tabId",
++            "description": "The tab's number."
++          }
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {
++              "name": "spaceId",
++              "type": "string",
++              "optional": true
++            }
++          ]
++        }
++      },
++      {
++        "name": "open",
++        "type": "function",
++        "description": "Opens a new tab in the most recently used normal window of the Profile. While the window is making a Space the tab is added behind, and asking to select it is an error.",
++        "parameters": [
++          {
++            "name": "details",
++            "type": "object",
++            "properties": {
++              "url": {
++                "type": "string",
++                "description": "An http or https address."
++              },
++              "space": {
++                "type": "string",
++                "description": "The Space to open it in (its id). The window's own when not given.",
++                "optional": true
++              },
++              "active": {
++                "type": "boolean",
++                "description": "Whether to select it. True when not given, except for a Space the window does not show; selecting there needs <code>spaces.switch</code> too.",
++                "optional": true
++              }
++            }
++          }
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {
++              "name": "tabId",
++              "type": "integer"
++            }
++          ]
++        }
 +      }
 +    ]
 +  }
@@ -2466,13 +2848,20 @@ diff --git a/extensions/browser/extension_function_histogram_value.h b/extension
 index 353571e..5126285 100644
 --- a/extensions/browser/extension_function_histogram_value.h
 +++ b/extensions/browser/extension_function_histogram_value.h
-@@ -2059,6 +2059,9 @@ enum HistogramValue {
+@@ -2059,6 +2059,16 @@ enum HistogramValue {
    CONTEXTUALTASKSPRIVATE_REGISTERAIMTHREADFORPROMO = 1994,
    AUTOFILLPRIVATE_GETLOYALTYCARDLIST = 1995,
    AUTOFILLPRIVATE_GETWALLETDIRECTOFFERLIST = 1996,
 +  CRESCENTTHEME_GET = 1997,
 +  CRESCENTSPACES_LIST = 1998,
 +  CRESCENTSPACES_GETACTIVE = 1999,
++  CRESCENTTABS_LIST = 2000,
++  CRESCENTTABS_GETSPACE = 2001,
++  CRESCENTTABS_OPEN = 2002,
++  CRESCENTPINS_LIST = 2003,
++  CRESCENTPINS_ADD = 2004,
++  CRESCENTFOLDERS_LIST = 2005,
++  CRESCENTSPACES_SWITCH = 2006,
    // Last entry: Add new entries above, then run:
    // tools/metrics/histograms/update_extension_histograms.py
    ENUM_BOUNDARY
@@ -2550,17 +2939,24 @@ index eb928f0..3fc67b6 100644
  </enum>
  
  <!-- LINT.ThenChange(//extensions/browser/extension_event_histogram_value.h:HistogramValue) -->
-@@ -2951,6 +2954,9 @@ Called by update_extension_histograms.py.-->
+@@ -2951,6 +2954,16 @@ Called by update_extension_histograms.py.-->
    <int value="1994" label="CONTEXTUALTASKSPRIVATE_REGISTERAIMTHREADFORPROMO"/>
    <int value="1995" label="AUTOFILLPRIVATE_GETLOYALTYCARDLIST"/>
    <int value="1996" label="AUTOFILLPRIVATE_GETWALLETDIRECTOFFERLIST"/>
 +  <int value="1997" label="CRESCENTTHEME_GET"/>
 +  <int value="1998" label="CRESCENTSPACES_LIST"/>
 +  <int value="1999" label="CRESCENTSPACES_GETACTIVE"/>
++  <int value="2000" label="CRESCENTTABS_LIST"/>
++  <int value="2001" label="CRESCENTTABS_GETSPACE"/>
++  <int value="2002" label="CRESCENTTABS_OPEN"/>
++  <int value="2003" label="CRESCENTPINS_LIST"/>
++  <int value="2004" label="CRESCENTPINS_ADD"/>
++  <int value="2005" label="CRESCENTFOLDERS_LIST"/>
++  <int value="2006" label="CRESCENTSPACES_SWITCH"/>
  </enum>
  
  <!-- LINT.ThenChange(//extensions/browser/extension_function_histogram_value.h:HistogramValue) -->
-@@ -3352,6 +3358,7 @@ Called by update_extension_permission.py.-->
+@@ -3352,6 +3365,7 @@ Called by update_extension_permission.py.-->
    <int value="273" label="kPublicSuffix"/>
    <int value="274" label="kEnterpriseWebrtc"/>
    <int value="275" label="kMimeTypesHandlerPdf"/>

@@ -565,26 +565,6 @@ Reply MoveAFolder(const Request& request, const ListContext& context, const Brow
 
 }  // namespace
 
-bool IsOpenableAddress(std::string_view url) {
-  for (const char c : url) {
-    const auto byte = static_cast<unsigned char>(c);
-    if (byte <= 0x20 || byte == 0x7f) return false;
-  }
-  const std::string head = FoldAscii(std::string(url.substr(0, 8)));
-  size_t host_at = 0;
-  if (head.starts_with("http://")) {
-    host_at = 7;
-  } else if (head.starts_with("https://")) {
-    host_at = 8;
-  } else {
-    return false;
-  }
-  const std::string_view rest = url.substr(host_at);
-  const std::string_view authority = rest.substr(0, rest.find_first_of("/?#\\"));
-  const std::string_view host = authority.substr(authority.rfind('@') + 1);  // all of it when there is no '@'
-  return !host.empty() && host.front() != ':';
-}
-
 Error LongPinAddress() {
   return MakeError(ErrorCode::kBadArgs, "pins add takes an address of at most " + std::to_string(kMaxPinAddressBytes) +
                                             " bytes written out: a longer one would be lost when Crescent restarts.");

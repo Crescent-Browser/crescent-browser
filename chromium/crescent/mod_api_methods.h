@@ -19,6 +19,59 @@
 
 namespace crescent {
 
+// A tab of a listed window, with what the methods answer and decide from. The addresses are never answered to a mod by tabs.list: they are what pins.add is judged by.
+struct ModTab {
+  ModTab();
+  ModTab(const ModTab&);
+  ModTab& operator=(const ModTab&);
+  ModTab(ModTab&&);
+  ModTab& operator=(ModTab&&);
+  ~ModTab();
+  int tab_id = -1;  // chrome.tabs' id
+  int window_id = -1;
+  std::string space;  // empty for a Favorite, and in a window with no Spaces
+  std::string folder;
+  std::string split;
+  std::string id;             // the id a pin of it has (pins.list's id)
+  std::string url;            // the address the tab shows
+  std::string committed_url;  // the address of the page that is loaded; empty when none is
+  std::string saved_url;      // the address pinning it now would save with the pin (a tab that was a pin keeps its earlier one)
+  bool pinned = false;
+  bool favorite = false;
+  bool grouped = false;  // in a tab group
+};
+
+struct ModPin {
+  ModPin();
+  ModPin(const ModPin&);
+  ModPin& operator=(const ModPin&);
+  ModPin(ModPin&&);
+  ModPin& operator=(ModPin&&);
+  ~ModPin();
+  std::string id;
+  std::string space;
+  std::string folder;
+  std::string url;    // saved with the pin; empty when nothing is
+  std::string title;  // kept with that address; empty when none is
+  std::string name;   // what the person called it; empty for the page's title
+  bool favorite = false;
+};
+
+struct ModFolder {
+  ModFolder();
+  ModFolder(const ModFolder&);
+  ModFolder& operator=(const ModFolder&);
+  ModFolder(ModFolder&&);
+  ModFolder& operator=(ModFolder&&);
+  ~ModFolder();
+  std::string id;
+  std::string name;
+  std::string space;
+  std::string parent;
+  // The name is a page's text (a Live Folder still called what its feed's title was): a mod is told "Live Folder".
+  bool name_from_page = false;
+};
+
 // What the browser knows. The real one reads the Profile (mod_api_backend.cc), and the smoke's is a stand-in.
 class ModApiBackend {
  public:
@@ -31,6 +84,9 @@ class ModApiBackend {
     };
     Kind kind = Kind::kNoWindow;
     std::string space;
+    int window_id = -1;  // the window that was meant
+    // A Create a Space panel is open: the window really shows the Space being made, and `space` is the one it came from (none, when that is not known).
+    bool draft = false;
   };
 
   virtual ~ModApiBackend() = default;
@@ -40,6 +96,26 @@ class ModApiBackend {
   virtual base::ListValue SpacesList() = 0;
   // `window_id`: a window's number (kWindowIdCurrent: the most recently used normal window of the Profile).
   virtual ActiveSpaceAnswer SpacesGetActive(int window_id) = 0;
+
+  // The tabs of the listed windows of the Profile (ModApiWindowListed), the most recently used window first, each in its strip's order.
+  virtual std::vector<ModTab> Tabs() = 0;
+  // The Profile's pins, in the sidebar's order, and its folders, in the order they are kept. Nothing read for a mod changes anything.
+  virtual std::vector<ModPin> Pins() = 0;
+  virtual std::vector<ModFolder> Folders() = 0;
+
+  // Acting. Whether the address, as the browser reads it, is one a mod may have opened: http or https, no user name or password, not too long.
+  virtual bool MayOpen(const std::string& url) = 0;
+  // Whether the caller may change something now (ModActionLimit), and a change it made.
+  virtual bool MayAct() = 0;
+  virtual void Acted() = 0;
+  // A window of the Profile is asking which page a split is to show, so nothing may be changed under it. Only listed windows are looked at.
+  virtual bool Busy() = 0;
+  // A new tab in the most recently used listed window: its number, or -1 when the browser would not load the address. `space` may be empty (a window with no Spaces).
+  virtual int OpenTab(const std::string& url, const std::string& space, bool active) = 0;
+  // Pins the tab into `folder` (empty: the top of its Space) of `space`. The pin's id when it is now pinned there; empty when it is not.
+  virtual std::string PinTab(int tab_id, const std::string& space, const std::string& folder) = 0;
+  // Shows the Space in a listed window.
+  virtual bool SwitchSpace(int window_id, const std::string& space) = 0;
 };
 
 // chrome.windows.WINDOW_ID_CURRENT, the value a missing windowId means.

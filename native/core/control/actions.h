@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include "native/core/config/openable_address.h"
 #include "native/core/control/listing.h"
 #include "native/core/control/protocol.h"
 #include "native/core/control/server.h"
@@ -121,15 +122,11 @@ class ActionHost {
 
 // ---- Before anything is asked of the person ----
 
-// Whether `url` is an address a script may open: http or https, written in full, with a host, and with no space or control character.
-bool IsOpenableAddress(std::string_view url);
+// Which addresses a verb takes, and how long a pin's may be: one rule with chrome.crescent's (native/core/config/openable_address.h).
+using config::IsOpenableAddress;
+using config::kMaxPinAddressBytes;
 // The refusal of an address a verb does not take. `words` is the verb as typed: "tabs open" or "pins add".
 Error BadAddress(std::string_view words);
-// The longest address a pin keeps across a restart, in bytes of the address as the browser writes it out. The session writer gives one saved tab field 65535 -
-// 1024 bytes, its key counted in, and writes an empty string for more (components/sessions/core/base_session_service_commands.cc,
-// CreateAddExtraDataCommand: the largest SessionCommand::size_type less 1024, and WriteStringToPickle takes less than that). A pin's saved address is under the
-// key "crescent.saved_url.v1", 21 bytes.
-inline constexpr size_t kMaxPinAddressBytes = 65535 - 1024 - 21 - 1;
 // The refusal of `pins add` for a longer one.
 Error LongPinAddress();
 // What is wrong with the arguments of an action beyond their types (bad_args); nothing for any other verb.

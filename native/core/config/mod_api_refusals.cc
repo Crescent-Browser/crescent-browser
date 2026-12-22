@@ -1,6 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "native/core/config/mod_api_refusals.h"
 
+#include <algorithm>
+#include <iterator>
 #include <utility>
 
 namespace crescent::config {
@@ -66,6 +68,29 @@ std::vector<ModRefusalRecord> ModRefusalLog::Recent(std::string_view mod_id) con
 void ModRefusalLog::Forget(std::string_view mod_id) {
   const auto found = by_mod_.find(mod_id);
   if (found != by_mod_.end()) by_mod_.erase(found);
+}
+
+ModActionLimit::ModActionLimit() = default;
+ModActionLimit::~ModActionLimit() = default;
+
+void ModActionLimit::Prune(int64_t now_ms) {
+  for (auto at = by_mod_.begin(); at != by_mod_.end();) {
+    std::vector<int64_t>& times = at->second;
+    times.erase(times.begin(), std::ranges::find_if(times, [now_ms](int64_t then) { return now_ms - then < kModActionWindowMs; }));
+    at = times.empty() ? by_mod_.erase(at) : std::next(at);
+  }
+}
+
+bool ModActionLimit::Allows(std::string_view mod_id, int64_t now_ms) {
+  if (mod_id.empty()) return false;
+  Prune(now_ms);
+  const auto found = by_mod_.find(mod_id);
+  return found == by_mod_.end() ? by_mod_.size() < kModRefusalMods : found->second.size() < kModActionsPerWindow;
+}
+
+void ModActionLimit::Count(std::string_view mod_id, int64_t now_ms) {
+  if (!Allows(mod_id, now_ms)) return;
+  by_mod_[std::string(mod_id)].push_back(now_ms);
 }
 
 }  // namespace crescent::config
