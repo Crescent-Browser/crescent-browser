@@ -13,6 +13,57 @@ index fd00dcd703..2a019c3687 100644
          "//build:branding_buildflags",
          "//build/config/compiler:compiler_buildflags",
          "//chrome/app:chrome_exe_main_exports",
+diff --git a/chrome/browser/chrome_browser_main.cc b/chrome/browser/chrome_browser_main.cc
+index d5fe056738..3950a7fb0e 100644
+--- a/chrome/browser/chrome_browser_main.cc
++++ b/chrome/browser/chrome_browser_main.cc
+@@ -132,6 +132,7 @@
+ #include "content/public/common/content_features.h"
+ #include "content/public/common/content_switches.h"
+ #include "crescent/config_service.h"
++#include "crescent/sync_qa_folder.h"
+ #include "crescent/updater/updater_service.h"
+ #include "media/audio/audio_manager.h"
+ #include "media/base/localized_strings.h"
+@@ -1233,6 +1234,13 @@ int ChromeBrowserMainParts::OnLocalStateLoaded(
+                                       user_data_dir_);
+ #endif
+ 
++#if BUILDFLAG(IS_WIN)
++  // Crescent: whether this data folder is one a test run of sync may work in,
++  // asked before anything is launched: the network service is told the run's
++  // sync server as it starts (crescent/sync_qa_folder.h).
++  crescent::StartSyncQaRun(user_data_dir_);
++#endif
++
+   const int apply_first_run_result = ApplyFirstRunPrefs();
+   if (apply_first_run_result != content::RESULT_CODE_NORMAL_EXIT) {
+     return apply_first_run_result;
+diff --git a/chrome/browser/chrome_content_browser_client.cc b/chrome/browser/chrome_content_browser_client.cc
+index a4c3c2498d..0d9455edc3 100644
+--- a/chrome/browser/chrome_content_browser_client.cc
++++ b/chrome/browser/chrome_content_browser_client.cc
+@@ -406,6 +406,7 @@
+ #include "content/public/common/content_switches.h"
+ #include "content/public/common/url_constants.h"
+ #include "content/public/common/url_utils.h"
++#include "crescent/sync_qa_folder.h"
+ #include "content/public/common/window_container_type.mojom-shared.h"
+ #include "device/vr/buildflags/buildflags.h"
+ #include "extensions/browser/browser_frame_context_data.h"
+@@ -3129,6 +3130,12 @@ void ChromeContentBrowserClient::AppendExtraCommandLineSwitches(
+   };
+   command_line->CopySwitchesFrom(browser_command_line, kCommonSwitchNames);
+ 
++#if BUILDFLAG(IS_WIN)
++  // Crescent: a test run's sync server, for the network service's request
++  // policy (crescent/sync_qa_folder.h).
++  crescent::ForwardSyncQaRun(command_line);
++#endif
++
+   static const char* const kDinosaurEasterEggSwitches[] = {
+       error_page::switches::kDisableDinosaurEasterEgg,
+       error_page::switches::kEnableDinosaurEasterEggAltGameImages,
 diff --git a/chrome/browser/default_browser/default_browser_manager.cc b/chrome/browser/default_browser/default_browser_manager.cc
 index 78fc5f8122..a3ae3f3200 100644
 --- a/chrome/browser/default_browser/default_browser_manager.cc
