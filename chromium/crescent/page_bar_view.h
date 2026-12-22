@@ -140,6 +140,9 @@ class PageBar : public views::AccessiblePaneView,
   void ShowSplitMenu(ui::mojom::MenuSourceType source);
   void ToggleSitePanel();
   void CloseSitePanel();
+  // Closes it and runs `then` in a later task, once its window is gone. On Windows the browser's window is activated when that window goes,
+  // which would end a menu, or a share, that opened before.
+  void CloseSitePanelThen(base::OnceClosure then);
   // Blocking ads, trackers and cookie banners on the page's site (crescent/content_blocking_policy.h): the shield's bubble.
   void ToggleBlockingBubble();
   void CloseBlockingBubble();
@@ -262,6 +265,7 @@ class PageBar : public views::AccessiblePaneView,
 
   std::unique_ptr<views::BubbleDialogDelegate> panel_delegate_;
   std::unique_ptr<views::Widget> panel_;
+  base::OnceClosure after_panel_;  // What waits for its window to be gone (CloseSitePanelThen).
   std::unique_ptr<views::BubbleDialogDelegate> blocking_delegate_;
   std::unique_ptr<views::Widget> blocking_;
   PrefChangeRegistrar local_prefs_;

@@ -1867,6 +1867,9 @@ void SpacePager() {
   CHECK(wheel.Add(-40, 0, 8000).use == SpaceWheelUse::kFollow);
   wheel.Leave();
   CHECK(wheel.Add(-40, 0, 8010).use == SpaceWheelUse::kLeave);
+  // While the lists slide, only what they would follow waits: ticks are kept for later and a scroll is a scroll.
+  CHECK(crescent::SpaceWheelGesture::MaySwipe(-40, 0) && crescent::SpaceWheelGesture::MaySwipe(-40, 10));
+  CHECK(!crescent::SpaceWheelGesture::MaySwipe(0, -40) && !crescent::SpaceWheelGesture::MaySwipe(120, 0) && !crescent::SpaceWheelGesture::MaySwipe(-240, 0));
   CHECK(wheel.idle(8300) && !wheel.idle(8100));
   std::cout << "SPACE_PAGER_PASS\n";
 }

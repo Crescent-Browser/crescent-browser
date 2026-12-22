@@ -40,6 +40,7 @@
 #include "ui/views/interaction/interactive_views_test.h"
 #include "ui/views/interaction/mouse/interaction_test_util_mouse.h"
 #include "ui/views/test/views_test_utils.h"
+#include "ui/views/test/widget_test.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
 #include "url/gurl.h"
@@ -83,6 +84,14 @@ class SidebarInteractiveTest : public VerticalTabsInteractiveTestMixin<Interacti
     views::View* view = FindByName(&browser_view(), name);
     EXPECT_TRUE(view) << "Not on screen: " << name;
     return view ? view->GetBoundsInScreen() : gfx::Rect();
+  }
+
+  // A button of any window of the browser: a panel or a menu is a window of its own.
+  static views::View* FindAnywhere(std::u16string_view name) {
+    for (views::Widget* widget : views::test::WidgetTest::GetAllWidgets())
+      if (widget->IsVisible() && widget->GetRootView())
+        if (views::View* found = FindByName(widget->GetRootView(), name)) return found;
+    return nullptr;
   }
 
   gfx::Rect PageBounds() { return model()->GetActiveWebContents()->GetViewBounds(); }

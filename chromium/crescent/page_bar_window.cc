@@ -19,6 +19,8 @@
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/no_destructor.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
@@ -64,6 +66,7 @@
 #include "chrome/browser/ui/views/frame/browser_frame_view.h"
 #include "chrome/browser/ui/views/frame/browser_widget.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_params.h"
+#include "chrome/browser/webshare/win/share_operation.h"
 #include "ui/gfx/geometry/size_conversions.h"
 #endif
 
@@ -567,6 +570,16 @@ void SharePage(BrowserView* view, views::View* anchor) {
   const GURL url = CleanCopyURL(page->GetLastCommittedURL());
   if (url.is_valid() && url.SchemeIsHTTPOrHTTPS())
     ShowSharePicker(view->GetWidget()->GetNativeWindow(), anchor->GetBoundsInScreen(), DisplaySpec(url));
+#elif BUILDFLAG(IS_WIN)
+  PageBar* bar = view ? ActivePageBarView(view->browser()) : nullptr;
+  content::WebContents* page = bar ? bar->page() : nullptr;
+  const GURL url = page ? CleanCopyURL(page->GetLastCommittedURL()) : GURL();
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) return;
+  // Windows' own share sheet, as a page's navigator.share() opens it. Windows shows one at a time; a new one ends the last.
+  static base::NoDestructor<std::unique_ptr<webshare::ShareOperation>> sharing;
+  *sharing = std::make_unique<webshare::ShareOperation>(base::UTF16ToUTF8(page->GetTitle()), std::string(), url, page);
+  view->GetWidget()->Activate();  // Windows refuses to share for a window that is not in front; the panel this came from may still be.
+  (*sharing)->Run({}, base::BindOnce([](blink::mojom::ShareError error) { LOG_IF(WARNING, error != blink::mojom::ShareError::OK) << "Crescent: the page was not shared: " << error; }));
 #endif
 }
 
