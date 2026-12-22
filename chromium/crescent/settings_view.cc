@@ -1073,7 +1073,11 @@ class ShortcutEditor : public views::View,
     bool invalid = false;
     auto change = ShortcutDraftChange(std::string(*id), draft, &invalid);
     if (invalid) {
+#if BUILDFLAG(IS_MAC)
       status_->SetText(u"Use Command or Control with a key, or a function key. This combination is invalid or reserved.");
+#else
+      status_->SetText(u"Use Ctrl or Alt with a key, or a function key. This combination is invalid or reserved.");
+#endif
       return false;
     }
     if (!change) return true;
