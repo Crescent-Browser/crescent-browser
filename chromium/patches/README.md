@@ -177,3 +177,16 @@ not produce this file yet, as for `0012`.
 
 Everything else is not in the patch. The question Chromium asks **where it acts** is answered by Crescent's `ManagementPolicy::Provider` (`ModsPolicyProvider` in `mods_service.cc`, registered per Profile when the extension system is ready): `UserMayLoad` in the install check, before any preference is written, and `MustRemainDisabled` for an enable, a refresh of the policy and a toggle of developer mode. An extension inside a staging folder (by the shape of its resolved path) is allowed only when the mods engine has a live record for exactly its id, its folder and its generation, and the id is one the engine installed. The record is not used up: while the mod is on, every such question is answered yes. See `docs/implementation-status.md` for the order Chromium asks in, with line numbers. The code is in `chromium/crescent/mods_*` and
 `staged_mod_policy.*`. `git apply --check` passes on the pinned tree's files; the strict Chromium build compiled the patched file.
+
+## SuperBoost CSS (0016, hand-written, not compiled)
+
+`0016-superboost-css.patch` is written by hand, against the stack through `0015`. It makes the CSS of the boosts in the config folder's `superboosts/` reach pages, and touches eight files. Its code is in `chromium/crescent/superboost_*` and `chromium/crescent/superboost/extension/`.
+
+- `component_loader.cc` and `.h`: `AddCrescentSuperBoostExtension`, called after the blocking extension under the same `!skip_session_components` test. It loads `crescent_superboost/manifest.json` from the browser's resources folder as a component extension. The extension has a manifest and nothing else: the CSS is registered from C++.
+- `extension_user_script_loader.cc`: `CopyDynamicScriptInfo` already copies the text of an inline **JS** script and drops that of an inline **CSS** one, so a stylesheet registered from C++ would arrive empty. The new loop copies it as the JS one does. No extension that uses `chrome.scripting` or `chrome.userScripts` is affected: they never set inline CSS content.
+- `extensions/renderer/user_script_injector.cc`: a content script's stylesheet is given its own address as its key. Before, it had none, and Blink made one up, so no one could take it off an open page again. With the key, the browser removes a boost's CSS from an open page when the boost is turned off, or puts a changed one on, with no reload (`crescent/superboost_tabs.cc`). This reaches every content script's CSS (each gets a key it did not have); a key is only ever used to remove or replace the sheet it names.
+- `chrome/browser/profiles/BUILD.gn` and `chrome_browser_main_extra_parts_profiles.cc`: the keyed service's dependency and `SuperBoostServiceFactory::GetInstance()`, beside the mods service's.
+- `chrome/browser/ui/views/frame/BUILD.gn`: `superboost_tabs.cc` with the browser view (it is called by `AttachBoosts`, `boost_engine.cc`) and the dependency that gives it the service's headers.
+- `chrome/BUILD.gn`: the macOS bundle target that puts the manifest in `Contents/Resources/crescent_superboost/`, beside the blocking extension's.
+
+`git apply --check` passes on the pinned tree's files with `0001` to `0015` applied. It has not been compiled.

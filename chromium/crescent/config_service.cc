@@ -59,6 +59,7 @@
 #include <native/core/config/keybindings_map.h>
 #include <native/core/config/links_map.h>
 #include <native/core/config/migrations.h>
+#include <native/core/config/boost_files.h>
 #include <native/core/config/mod_manifest.h>
 #include <native/core/config/places.h>
 #include <native/core/config/reset.h>
@@ -941,6 +942,7 @@ struct ConfigService::UpdateBatch {
   std::optional<config::HooksStatus> hooks;  // only when it differs from what was last told
   std::optional<LoadedThemes> themes;        // likewise
   bool mods_changed = false;                 // the mods/ folder is not what it was when it was last looked at (never set by the first look: the mods service reads it itself)
+  bool superboosts_changed = false;          // likewise for superboosts/ (the SuperBoost engine reads it itself the first time)
 };
 
 // What the file sequence hands back after SaveTheme: the answer, and on success the person's themes as they now read.
@@ -982,6 +984,7 @@ class ConfigService::Worker {
     batch.hooks = hooks_;
     if (LookAtThemes(/*wait_for_swap=*/true)) batch.themes = themes_;
     LookAtMods();  // the first look only takes the stamp
+    LookAtSuperBoosts();  // likewise
     Publish(std::move(batch), /*status_changed=*/true);
     EnsureWatchers();
     recheck_timer_.Start(FROM_HERE, kStartupRecheck, base::BindOnce(&Worker::RetryWatching, base::Unretained(this)));
@@ -2143,7 +2146,8 @@ class ConfigService::Worker {
       status_changed = true;
     }
     batch.mods_changed = LookAtMods();
-    if (!batch.files.empty() || status_changed || batch.mods_changed) Publish(std::move(batch), status_changed);
+    batch.superboosts_changed = LookAtSuperBoosts();
+    if (!batch.files.empty() || status_changed || batch.mods_changed || batch.superboosts_changed) Publish(std::move(batch), status_changed);
     EnsureWatchers();
   }
 
@@ -2264,6 +2268,17 @@ class ConfigService::Worker {
     // A stamp of a folder that was not looked at whole cannot say that nothing changed (an edit past its budget leaves it as it was): that is a difference at every look.
     const bool differs = !first && (*mods_stamp_ != stamp || ModsFolderStampIsPartial(stamp));
     mods_stamp_ = std::move(stamp);
+    return differs;
+  }
+
+  // The superboosts/ folder as it is now, by the same stamp as mods/ (a stamp of a folder, nothing of mods in it). True when that differs from the last look (the first look
+  // is not a difference: the SuperBoost engine reads superboosts/ itself at startup).
+  bool LookAtSuperBoosts() {
+    if (options_.config_folder.empty() || startup_read_only_) return false;
+    std::string stamp = ModsFolderStamp(options_.config_folder.AppendASCII(config::kSuperBoostsFolderName));
+    const bool first = !superboosts_stamp_.has_value();
+    const bool differs = !first && (*superboosts_stamp_ != stamp || ModsFolderStampIsPartial(stamp));
+    superboosts_stamp_ = std::move(stamp);
     return differs;
   }
 
@@ -2476,7 +2491,16 @@ class ConfigService::Worker {
         partial_mods_recheck_ = base::TimeTicks::Now() + kPartialModsRecheck;
       }
     }
-    const bool differs = mods_differ || std::ranges::any_of(FilesRead(), [this](const std::string& name) { return MakeFingerprint(UserPath(name)) != entries_[name].fingerprint; });
+    bool superboosts_differ = false;
+    if (superboosts_stamp_.has_value() && !options_.config_folder.empty()) {
+      const std::string now = ModsFolderStamp(options_.config_folder.AppendASCII(config::kSuperBoostsFolderName));
+      superboosts_differ = now != *superboosts_stamp_;
+      if (!superboosts_differ && ModsFolderStampIsPartial(now) && base::TimeTicks::Now() >= partial_superboosts_recheck_) {
+        superboosts_differ = true;
+        partial_superboosts_recheck_ = base::TimeTicks::Now() + kPartialModsRecheck;
+      }
+    }
+    const bool differs = mods_differ || superboosts_differ || std::ranges::any_of(FilesRead(), [this](const std::string& name) { return MakeFingerprint(UserPath(name)) != entries_[name].fingerprint; });
     // As for OnUnheard: no watcher's debounce waits for an editor that is saving a file in place, so the look does.
     if (differs && look_put_offs_ < kUnheardPutOffs && JustWritten()) {
       ++look_put_offs_;
@@ -2782,8 +2806,10 @@ class ConfigService::Worker {
   std::optional<config::ConfigSyncReport> config_sync_;
   config::HooksStatus hooks_;
   std::optional<std::string> mods_stamp_;  // ModsFolderStamp at the last look; none before the first
+  std::optional<std::string> superboosts_stamp_;  // the same stamp of superboosts/
 #if BUILDFLAG(IS_MAC)
   base::TimeTicks partial_mods_recheck_;   // not before this time is a partial stamp a difference again (Worker::OnLook)
+  base::TimeTicks partial_superboosts_recheck_;
 #endif
   std::map<std::string, config::HookRun> last_hook_runs_;  // by path under hooks/, for this run of the browser
   // The programs the files declare, and the last run of each kind and id, by "<kind>:<id>", for this run of the browser.
@@ -2920,6 +2946,11 @@ base::CallbackListSubscription ConfigService::Subscribe(base::RepeatingClosure c
 base::CallbackListSubscription ConfigService::SubscribeToMods(base::RepeatingClosure callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return mods_subscribers_.Add(std::move(callback));
+}
+
+base::CallbackListSubscription ConfigService::SubscribeToSuperBoosts(base::RepeatingClosure callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return superboost_subscribers_.Add(std::move(callback));
 }
 
 const config::FileStatus* ConfigService::status(const std::string& file) const {
@@ -3084,6 +3115,7 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
   if (batch.hooks.has_value()) hooks_ = std::move(*batch.hooks);
   if (batch.themes.has_value()) ApplyThemes(std::move(*batch.themes));
   const bool mods_changed = batch.mods_changed;
+  const bool superboosts_changed = batch.superboosts_changed;
   for (FileUpdate& update : batch.files) {
     // local/layout.toml is listed only while it is there, after its shared file, as `crescent config check` lists it.
     if (update.name == config::kLocalLayoutFileName && update.status.state == config::FileState::kMissing) {
@@ -3122,6 +3154,7 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
   }
   subscribers_.Notify();
   if (mods_changed) mods_subscribers_.Notify();
+  if (superboosts_changed) superboost_subscribers_.Notify();
 }
 
 // ---- The browser's one service ----

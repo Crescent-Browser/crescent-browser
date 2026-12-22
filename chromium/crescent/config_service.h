@@ -255,6 +255,9 @@ class ConfigService {
   // `callback` runs after something under mods/ (a file edited, a folder added, removed or renamed) is not what it was at the last look, a moment after the change settles.
   // It says only that: the mods service reads the folder itself (it is not told at startup, where it reads the folder first).
   base::CallbackListSubscription SubscribeToMods(base::RepeatingClosure callback);
+  // `callback` runs after something under superboosts/ is not what it was at the last look, a moment after the change settles (v0.2 step 6). It says only that: the
+  // SuperBoost engine reads the folders itself (it is not told at startup, where it reads them first).
+  base::CallbackListSubscription SubscribeToSuperBoosts(base::RepeatingClosure callback);
 
   // What the UI thread has been told so far (empty before the first load finishes).
   const base::FilePath& config_folder() const { return options_.config_folder; }
@@ -431,6 +434,7 @@ class ConfigService {
   base::ObserverList<ConfigObserver> observers_;
   base::RepeatingClosureList subscribers_;
   base::RepeatingClosureList mods_subscribers_;
+  base::RepeatingClosureList superboost_subscribers_;
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<ConfigService> weak_factory_{this};
 };

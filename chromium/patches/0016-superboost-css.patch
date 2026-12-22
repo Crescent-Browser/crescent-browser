@@ -1,0 +1,155 @@
+--- a/chrome/BUILD.gn
++++ b/chrome/BUILD.gn
+@@ -1055,6 +1055,7 @@
+       "//chrome/app_shim:app_mode_loader_plist_bundle_data",
+       "//chrome/browser/mac:install",
+       "//crescent:crescent_blocking_extension",
++      "//crescent:crescent_superboost_extension",
+     ]
+ 
+     if (icu_use_data_file) {
+--- a/chrome/browser/extensions/component_loader.cc
++++ b/chrome/browser/extensions/component_loader.cc
+@@ -619,6 +619,34 @@
+                                         g_browser_process->local_state());
+ }
+ 
++void ComponentLoader::AddCrescentSuperBoostExtension() {
++  base::FilePath resources;
++  if (!base::PathService::Get(chrome::DIR_RESOURCES, &resources)) {
++    return;
++  }
++  const base::FilePath directory = resources.AppendASCII("crescent_superboost");
++  GetExtensionFileTaskRunner()->PostTaskAndReplyWithResult(
++      FROM_HERE,
++      base::BindOnce(
++          [](const base::FilePath& directory) {
++            std::string error;
++            return file_util::LoadManifest(directory, &error);
++          },
++          directory),
++      base::BindOnce(&ComponentLoader::FinishAddCrescentSuperBoostExtension,
++                     weak_factory_.GetWeakPtr(), directory));
++}
++
++void ComponentLoader::FinishAddCrescentSuperBoostExtension(
++    const base::FilePath& directory,
++    std::optional<base::DictValue> manifest) {
++  if (!manifest || !profile_) {
++    LOG(ERROR) << "Crescent: the SuperBoost extension's manifest is missing.";
++    return;
++  }
++  Add(std::move(*manifest), directory, /*skip_allowlist=*/true);
++}
++
+ void ComponentLoader::AddGlicExtension() {
+   if (IsApiGlicPrivateEnabled()) {
+     Add(IDR_GLIC_EXTENSION_MANIFEST,
+@@ -817,6 +845,9 @@
+   // where component extensions with background pages are switched off.
+   if (!skip_session_components) {
+     AddCrescentBlockingExtension();
++    // Crescent: the built-in extension that carries the CSS of the boosts
++    // in the config folder's superboosts/ (crescent/superboost_service.h).
++    AddCrescentSuperBoostExtension();
+   }
+ 
+   if (should_disable_background_extensions) {
+--- a/chrome/browser/extensions/component_loader.h
++++ b/chrome/browser/extensions/component_loader.h
+@@ -246,6 +246,13 @@
+   void FinishAddCrescentBlockingExtension(const base::FilePath& directory,
+                                           std::optional<base::DictValue> manifest);
+ 
++  // Crescent: the built-in extension that gives a page the CSS of the boosts in
++  // superboosts/ (crescent/superboost_service.h). Its files are in the
++  // browser's resources folder, "crescent_superboost".
++  void AddCrescentSuperBoostExtension();
++  void FinishAddCrescentSuperBoostExtension(const base::FilePath& directory,
++                                            std::optional<base::DictValue> manifest);
++
+   void AddGlicExtension();
+ 
+   void AddContextualTasksExtension();
+--- a/chrome/browser/profiles/BUILD.gn
++++ b/chrome/browser/profiles/BUILD.gn
+@@ -1072,6 +1072,7 @@
+       "//chrome/browser/extensions/keyed_services:keyed_service_factories",
+       "//chrome/browser/ui/webui/omnibox_internals/aim_eligibility_extension",
+       "//crescent:mods_service",
++      "//crescent:superboost_service",
+       "//extensions/browser",
+     ]
+     if (enable_webui_ntp) {
+--- a/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
++++ b/chrome/browser/profiles/chrome_browser_main_extra_parts_profiles.cc
+@@ -563,6 +563,7 @@
+ #include "chrome/browser/ui/web_applications/web_app_metrics_factory.h"
+ #include "chrome/browser/web_applications/web_app_provider_factory.h"
+ #include "crescent/mods_service.h"
++#include "crescent/superboost_service.h"
+ #include "components/webapps/isolated_web_apps/reading/response_reader_registry_factory.h"  // nogncheck
+ #include "components/webapps/isolated_web_apps/url_loading/url_loader_factory.h"  // nogncheck
+ 
+@@ -927,6 +928,7 @@
+ #if BUILDFLAG(ENABLE_EXTENSIONS)
+   controlled_frame::ControlledFrameMediaPermissionCacheFactory::GetInstance();
+   crescent::ModsServiceFactory::GetInstance();
++  crescent::SuperBoostServiceFactory::GetInstance();
+ #endif
+   CookieSettingsFactory::GetInstance();
+ #if !BUILDFLAG(IS_ANDROID)
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -777,6 +777,8 @@
+   }
+   # Crescent: the sidebar footer's row while a script has a page session (crescent/script_row.h); it is never there where the channel isn't built.
+   sources += [ "//crescent/script_row.cc" ]
++  # Crescent: the pages of the boost folders (crescent/superboost_tabs.h), put right by the helper AttachBoosts adds to every page.
++  sources += [ "//crescent/superboost_tabs.cc" ]
+   if (!is_mac) {
+     sources += [ "//crescent/change_origin.cc" ]  # macOS has it above, with the Hub client. Windows too: closes ask it who is acting
+   }
+@@ -1101,6 +1103,7 @@
+     deps += [ "//chrome/browser/ui/startup/default_browser_prompt" ]
+   }
+   deps += [ "//crescent:onboarding_native" ]
++  deps += [ "//crescent:superboost_service" ]
+   if (!is_win) {
+     deps += [ "//crescent:control_service" ]
+   }
+--- a/extensions/browser/extension_user_script_loader.cc
++++ b/extensions/browser/extension_user_script_loader.cc
+@@ -516,6 +516,16 @@
+     auto& content = script_metadata->js_scripts().at(i);
+     if (content->source() == UserScript::Content::Source::kInlineCode) {
+       std::string inline_code = script.js_scripts().at(i)->GetContent().data();
++      content->set_content(std::move(inline_code));
++    }
++  }
++
++  // Crescent: inline CSS too (the SuperBoost extension's stylesheets), which
++  // would otherwise arrive empty.
++  for (size_t i = 0; i < script_metadata->css_scripts().size(); i++) {
++    auto& content = script_metadata->css_scripts().at(i);
++    if (content->source() == UserScript::Content::Source::kInlineCode) {
++      std::string inline_code = script.css_scripts().at(i)->GetContent().data();
+       content->set_content(std::move(inline_code));
+     }
+   }
+--- a/extensions/renderer/user_script_injector.cc
++++ b/extensions/renderer/user_script_injector.cc
+@@ -313,8 +313,11 @@
+       continue;
+     }
+ 
+-    sources.push_back(CSSSource{user_script_set_->GetCssSource(*file),
+-                                blink::WebStyleSheetKey()});
++    // Crescent: the stylesheet's own address is its key (it had none), so the
++    // browser can take it off an open page again (crescent/superboost_tabs.cc).
++    sources.push_back(CSSSource{
++        user_script_set_->GetCssSource(*file),
++        blink::WebStyleSheetKey(blink::WebString::FromAscii(file->url().spec()))});
+     injected_stylesheets->insert(stylesheet_path);
+   }
+   *num_injected_stylesheets += sources.size();
