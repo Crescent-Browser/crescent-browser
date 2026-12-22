@@ -826,6 +826,15 @@ linux = []
 windows = []
 
 [[command]]
+id = "superboost.toggle_site"
+description = "Toggle SuperBoost on This Site"
+group = "page"
+priority = "browser"
+macos = []
+linux = []
+windows = []
+
+[[command]]
 id = "url.copy_clean"
 description = "Copy Clean URL"
 group = "links"

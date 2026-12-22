@@ -11,6 +11,11 @@
 #include "base/task/thread_pool.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/keyed_service/content/browser_context_keyed_service_factory.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
+#include "content/public/browser/page.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
 #include "crescent/config_service.h"
 #include "crescent/superboost_read.h"
 #include "extensions/browser/extension_registry_factory.h"
@@ -20,6 +25,7 @@
 #include "extensions/browser/extensions_browser_client.h"
 #include "extensions/browser/user_script_manager.h"
 #include "extensions/common/extension.h"
+#include "url/gurl.h"
 
 namespace crescent {
 
@@ -68,7 +74,8 @@ SuperBoostService::SuperBoostService(Profile* profile) : profile_(profile), regi
   // system is ready; it reads once that is.
   ConfigService* config = ConfigService::Get();
   engine_ = std::make_unique<SuperBoostEngine>(config ? config->config_folder() : base::FilePath(), SuperBoostOs(),
-                                               base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}));
+                                               base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}),
+                                               config ? config->home_folder() : base::FilePath());
   extensions::ExtensionSystem::Get(profile_)->ready().Post(FROM_HERE, base::BindOnce(&SuperBoostService::OnExtensionsReady, weak_factory_.GetWeakPtr()));
 }
 
@@ -153,5 +160,29 @@ std::unique_ptr<KeyedService> SuperBoostServiceFactory::BuildServiceInstanceForB
 bool SuperBoostServiceFactory::ServiceIsCreatedWithBrowserContext() const { return true; }
 
 bool SuperBoostServiceFactory::ServiceIsNULLWhileTesting() const { return true; }
+
+bool SuperBoostMayAct(content::WebContents* contents, content::RenderFrameHost* frame) {
+  if (!contents || !frame) return false;
+  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+  if (!profile || !profile->IsRegularProfile()) return false;
+  if (!frame->IsActive() || !frame->GetPage().IsPrimary() || frame->IsNestedWithinFencedFrame() || !frame->IsRenderFrameLive()) return false;
+  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
+  if (!main) return false;
+  content::NavigationEntry* entry = contents->GetController().GetLastCommittedEntry();
+  const GURL& url = frame->GetLastCommittedURL();
+  return SuperBoostDocumentEligible(url.scheme(), url.host(), contents->GetContentsMimeType(), frame->IsErrorDocument() || main->IsErrorDocument(),
+                                    entry && entry->IsViewSourceMode());
+}
+
+std::vector<SuperBoostRow> SuperBoostRowsForPage(Profile* profile, content::WebContents* contents) {
+  SuperBoostService* service = profile ? SuperBoostService::Get(profile) : nullptr;
+  if (!service || !contents) return {};
+  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
+  if (!SuperBoostMayAct(contents, main)) return {};
+  const GURL& url = main->GetLastCommittedURL();
+  const std::shared_ptr<const SuperBoostSnapshot> snapshot = service->engine()->snapshot();
+  const ConfigService* config = ConfigService::Get();
+  return SuperBoostRows(*snapshot, url.scheme(), url.host(), url.PathForRequest(), config && config->may_change_files());
+}
 
 }  // namespace crescent

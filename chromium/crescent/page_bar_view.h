@@ -142,6 +142,12 @@ class PageBar : public views::AccessiblePaneView,
   // Blocking ads, trackers and cookie banners on the page's site (crescent/content_blocking_policy.h): the shield's bubble.
   void ToggleBlockingBubble();
   void CloseBlockingBubble();
+  // The SuperBoosts for the page (crescent/superboost_policy.h): the button's popover, a switch for each.
+  void ToggleSuperBoostPopover();
+  void ShowSuperBoostPopover();
+  void CloseSuperBoostPopover();
+  void CheckSuperBoostAnchor();
+  void CheckSuperBoostAnchorSoon();
   bool ShieldShown() const;
   views::View* shield_button() const;
   // A menu (an extension action's) at the site button.
@@ -159,6 +165,7 @@ class PageBar : public views::AccessiblePaneView,
   void AddedToWidget() override;
   void ChildPreferredSizeChanged(views::View* child) override;
   void ChildVisibilityChanged(views::View* child) override;
+  void VisibilityChanged(views::View* starting_from, bool is_visible) override;
 
   // content::WebContentsObserver:
   void DidStartNavigation(content::NavigationHandle* navigation) override;
@@ -202,6 +209,7 @@ class PageBar : public views::AccessiblePaneView,
   void UpdateAddress();
   void UpdateShield();
   void BlockingSettingsChanged();
+  void UpdateSuperBoost();
   void ScriptMarksChanged();
   void UpdateNavigationButtons();
   void BindPageActions();
@@ -246,6 +254,7 @@ class PageBar : public views::AccessiblePaneView,
   // The multiple-downloads permission, which Page Controls shows.
   std::unique_ptr<ContentSettingImageModel> downloads_setting_ = ContentSettingImageModel::CreateForContentType(
       ContentSettingImageModel::ImageType::kAutomaticDownloads);
+  raw_ptr<PageBarButton> superboost_ = nullptr;
   raw_ptr<PageBarButton> shield_ = nullptr;
   raw_ptr<PageBarButton> site_ = nullptr;
   raw_ptr<PageBarButton> split_ = nullptr;
@@ -265,6 +274,9 @@ class PageBar : public views::AccessiblePaneView,
   std::unique_ptr<views::Widget> panel_;
   std::unique_ptr<views::BubbleDialogDelegate> blocking_delegate_;
   std::unique_ptr<views::Widget> blocking_;
+  std::unique_ptr<views::BubbleDialogDelegate> superboost_delegate_;
+  std::unique_ptr<views::Widget> superboost_popover_;
+  base::CallbackListSubscription superboost_changed_;  // the boosts changed (crescent/superboost_engine.h)
   PrefChangeRegistrar local_prefs_;
   PrefChangeRegistrar profile_prefs_;
   base::CallbackListSubscription blocking_available_;  // the blocker loaded or unloaded in this Profile (content_blocking_mirror.h)

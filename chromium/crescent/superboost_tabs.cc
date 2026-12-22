@@ -24,8 +24,6 @@
 #include "chrome/browser/profiles/profile_observer.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
-#include "content/public/browser/navigation_controller.h"
-#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/page.h"
@@ -124,24 +122,17 @@ struct PageAddress {
   std::string path_and_query;
 };
 
-// The one place that says whether the SuperBoost may act on a frame. A regular Profile; the frame belongs to the page that is shown (not one in the back-forward cache, a
-// prerender or a fenced frame), is live, has committed and is not an error page; its document is an http or https address; and the page's main frame is an HTML document (not
-// a PDF or another plugin document, nor an image or plain text) and not the source view of one. This does not say that a boost is for the frame (the rules do), and a
-// frame that the Web Store's address (config::BoostPageRefused) names is still looked at, so that what a boost put on it can be taken off.
-bool EligibleFrame(content::WebContents* contents, content::RenderFrameHost* frame, PageAddress* address) {
+// The address of a frame whose stylesheets the SuperBoost looks after: a regular Profile's, shown (not in the back-forward cache, a prerender or a fenced frame), live,
+// no error page, at http or https. Whatever the type of its document: Chromium puts a registered stylesheet on by address alone, so any such document may have one to
+// take off. What may be added is another question (superboost_service.h SuperBoostMayAct), and a frame that the Web Store's address (config::BoostPageRefused) names is
+// still looked at.
+bool TrackedFrame(content::WebContents* contents, content::RenderFrameHost* frame, PageAddress* address) {
   if (!contents || !frame) return false;
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
   if (!profile || !profile->IsRegularProfile()) return false;
-  if (!frame->IsActive() || !frame->GetPage().IsPrimary() || frame->IsNestedWithinFencedFrame()) return false;
-  if (!frame->IsRenderFrameLive() || frame->IsErrorDocument()) return false;
+  if (!frame->IsActive() || !frame->GetPage().IsPrimary() || frame->IsNestedWithinFencedFrame() || !frame->IsRenderFrameLive() || frame->IsErrorDocument()) return false;
   const GURL& url = frame->GetLastCommittedURL();
   if (!url.SchemeIsHTTPOrHTTPS() || url.host().empty()) return false;
-  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
-  if (!main || main->IsErrorDocument()) return false;
-  content::NavigationEntry* entry = contents->GetController().GetLastCommittedEntry();
-  if (entry && entry->IsViewSourceMode()) return false;
-  const std::string& mime = contents->GetContentsMimeType();
-  if (mime != "text/html" && mime != "application/xhtml+xml") return false;
   if (address) {
     address->scheme = url.scheme();
     address->host = url.host();
@@ -274,7 +265,7 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
     if (!service || !service->extension_attached() || !service->engine()->has_read()) return;
     std::vector<content::RenderFrameHost*> frames;
     web_contents()->ForEachRenderFrameHost([&](content::RenderFrameHost* frame) {
-      if (EligibleFrame(web_contents(), frame, nullptr)) frames.push_back(frame);
+      if (TrackedFrame(web_contents(), frame, nullptr)) frames.push_back(frame);
     });
     for (content::RenderFrameHost* frame : frames) {
       FrameDocument* document = NewDocument(frame, nullptr);
@@ -290,7 +281,8 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
   Wanted WantedFor(const FrameDocument& document, const std::shared_ptr<const SuperBoostSnapshot>& snapshot, const GURL& url) {
     Wanted wanted;
     if (!url.SchemeIsHTTPOrHTTPS() || url.host().empty()) return wanted;
-    wanted.boosts = SuperBoostsForFrame(*snapshot, url.scheme(), url.host(), url.PathForRequest(), document.main_frame);
+    content::RenderFrameHost* frame = content::RenderFrameHost::FromID(document.frame);
+    wanted.boosts = SuperBoostsForDocument(*snapshot, url.scheme(), url.host(), url.PathForRequest(), document.main_frame, SuperBoostMayAct(web_contents(), frame));
     // The look only for a frame a boost is for: a page with no boost never sees a variable, and costs no work.
     if (!wanted.boosts.empty()) wanted.theme_css = ThemeVariablesCssFor(ThemeTokensForContents(web_contents()));
     return wanted;
@@ -299,7 +291,7 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
   // The frame of a document, if it is still that document and still one that may be acted on.
   content::RenderFrameHost* LiveFrame(const FrameDocument& document, PageAddress* address) {
     content::RenderFrameHost* frame = content::RenderFrameHost::FromID(document.frame);
-    if (!frame || frame->GetDocumentToken() != document.token || !EligibleFrame(web_contents(), frame, address)) return nullptr;
+    if (!frame || frame->GetDocumentToken() != document.token || !TrackedFrame(web_contents(), frame, address)) return nullptr;
     return frame;
   }
 

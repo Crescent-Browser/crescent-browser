@@ -26,6 +26,7 @@
 #include <vector>
 
 #include <native/core/config/boost_files.h>
+#include <native/core/config/boost_write.h>
 
 namespace crescent {
 
@@ -64,6 +65,10 @@ struct SuperBoostStatus {
   SuperBoostState state = SuperBoostState::kNotLoaded;
   std::string message;  // one plain sentence: why it is not on, or what it does that is worth saying (CSS that loads from a host)
   std::vector<std::string> warnings;  // boost.toml's own
+  // Why boost.toml cannot be written (a link, a read-only file: config_service.h CheckBoostWrite); empty when it can. The reader fills it, the switch shows it.
+  std::string write_block;
+  // What boost.toml was when this was read (config::BoostFileSeen): a switch carries it to the write, which refuses when the file is not that any more.
+  std::string toml_seen;
 };
 
 // One stylesheet of a boost.
@@ -202,6 +207,12 @@ std::vector<const SuperBoostEntry*> SuperBoostsForPage(const SuperBoostSnapshot&
 // by that frame's own address.
 std::vector<const SuperBoostEntry*> SuperBoostsForFrame(const SuperBoostSnapshot& snapshot, std::string_view scheme, std::string_view host,
                                                         std::string_view path_and_query, bool main_frame);
+
+// The boosts a frame's document is to have. `may_add`: it is one the SuperBoost adds to (superboost_service.h SuperBoostMayAct, an HTML page). Another document is to
+// have none. Chromium puts a registered stylesheet on by address alone, whatever the type of the document, so such a document may have one: with none wanted, it is
+// taken off.
+std::vector<const SuperBoostEntry*> SuperBoostsForDocument(const SuperBoostSnapshot& snapshot, std::string_view scheme, std::string_view host,
+                                                           std::string_view path_and_query, bool main_frame, bool may_add);
 
 // Every stylesheet those boosts give the page, in order.
 std::vector<const SuperBoostCss*> SuperBoostCssForPage(const std::vector<const SuperBoostEntry*>& boosts);

@@ -873,7 +873,7 @@ void Classes(const std::string& lock_path) {
                             "site.toggle_blocking", "welcome.open", "app.show_menu"}) {
     Check(ClassOf(never) == CommandClass::kNever && !CapabilityForCommand(never), std::string(never) + " is never run");
   }
-  for (const char* ask : {"tab.archive", "today.clear", "window.close", "tab_group.close", "url.copy_clean", "url.copy_markdown", "url.copy_quote"}) {
+  for (const char* ask : {"tab.archive", "today.clear", "window.close", "tab_group.close", "url.copy_clean", "url.copy_markdown", "url.copy_quote", "superboost.toggle_site"}) {
     Check(ClassOf(ask) == CommandClass::kAsk && CapabilityForCommand(ask) == "commands.all", std::string(ask) + " asks");
   }
   for (const char* safe : {"sidebar.toggle", "space.next", "split.create", "zoom.in", "page.reload", "settings.open", "archive.show"}) {
@@ -1818,6 +1818,18 @@ void Dispatch() {
   CheckEq(RunError(RunOutcome::kBusy, "tab.new")->code, "busy", "a split picker is open in that window");
   CheckEq(SplitPickerBusy("tabs open").code, "busy", "what changes anything is busy while a picker shows");
   Check(Has(SplitPickerBusy("tabs open").message, "one of the windows") && Has(SplitPickerBusy("tabs open").message, "tabs open"), "and says which, and what to do");
+  {
+    const std::array<RunChoice, 2> both{{{"dark.example", "Dark"}, {"wide.example", "Wide"}}};
+    const Error several = RunAmbiguous("superboost.toggle_site", both);
+    CheckEq(several.code, "ambiguous", "several things for one page");
+    Check(Has(several.message, "dark.example, wide.example") && Has(several.message, "superboost.toggle_site"), "says which, and of what command");
+    std::string listed;
+    Check(WriteJson(several.candidates, &listed), "the choices are written");
+    CheckEq(listed, R"([{"id":"dark.example","name":"Dark"},{"id":"wide.example","name":"Wide"}])", "with their ids and names");
+    const Error stuck = RunBlocked("superboost.toggle_site", "The file is read-only.");
+    CheckEq(stuck.code, "command_disabled", "a switch that cannot be moved");
+    Check(Has(stuck.message, "The file is read-only."), "and why");
+  }
   std::string ran;
   Check(WriteJson(CommandRunData("tab.new", "7", "Default"), &ran), "the answer is written");
   CheckEq(ran, R"({"id":"tab.new","window":"7","profile":"Default"})", "what commands run answers");

@@ -38,6 +38,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -100,6 +101,18 @@ struct ConfigWriteResult {
   bool ok() const { return status == config::WriteStatus::kOk || status == config::WriteStatus::kUnchanged; }
 };
 using ConfigWriteCallback = base::OnceCallback<void(ConfigWriteResult)>;
+
+// ---- SuperBoost's boost.toml (v0.2 step 6, PR 6) ----
+// Why superboosts/<id>/boost.toml of `config_folder` cannot be written, as the switch and Settings show it: the config folder, superboosts/ or the boost's folder is a link,
+// the file is a link (or has a second name), is not a regular file, is read-only or belongs to another user, or the folder cannot be written. kOk: it can be. `home` is the
+// person's home folder (ConfigServiceOptions::home_folder). Blocking.
+struct BoostWriteBlock {
+  config::WriteStatus status = config::WriteStatus::kOk;
+  std::string message;  // empty when it can be written
+};
+BoostWriteBlock CheckBoostWrite(const base::FilePath& config_folder, const base::FilePath& home, const std::string& id);
+// Whether `host` is a public suffix, private registries included (config::BoostSuffixCheck, from Chromium's own list).
+bool IsBoostPublicSuffix(std::string_view host);
 
 using ConfigKeybindingsCallback = base::OnceCallback<void(config::KeybindingsSaved)>;  // ChangeKeybindings' and MoveShortcuts' reply
 // One text of keybindings.toml in a few characters; "none" for no file.
@@ -268,6 +281,8 @@ class ConfigService {
 
   // What the UI thread has been told so far (empty before the first load finishes).
   const base::FilePath& config_folder() const { return options_.config_folder; }
+  // The home folder above which a link does not count (ConfigServiceOptions::home_folder).
+  const base::FilePath& home_folder() const { return options_.home_folder; }
   const base::FilePath& defaults_folder() const { return options_.defaults_folder; }
   // Whether this run may write themes into the config folder (ConfigServiceOptions::may_save_themes).
   bool may_save_themes() const { return options_.may_save_themes; }
@@ -312,6 +327,13 @@ class ConfigService {
   // temporary file that a crash left (for one of the config files or their backups, in a plain folder of this user's) is removed at the next start or write.
   void WriteValue(const std::string& file, config::Path path, config::Value value, ConfigWriteCallback callback);
   void RemoveValue(const std::string& file, config::Path path, ConfigWriteCallback callback);
+  // Writes one key of superboosts/<id>/boost.toml (the SuperBoost's switch; native/core/config/boost_write.h), making the file with a header when there is none. Refused,
+  // with the reason: a run that may not change the person's files (may_change_files()), an id that is not a boost's folder name or has no folder, what CheckBoostWrite
+  // refuses, what WriteValue refuses of a file (too large, not parsing, changed since it was read), and a result that no longer reads as a clean boost.toml. As WriteValue
+  // otherwise: "boost.toml.bak" is kept, the whole file is written, and it is read back. `seen` is what the switch was shown from (config::BoostFileSeen): the file must still be that.
+  // A second write for a boost whose write is under way is refused. When a write has been answered, whatever the answer, every subscriber of SubscribeToSuperBoosts is
+  // told, so that the engine of every Profile reads the folders again.
+  void WriteBoostValue(const std::string& id, config::Path path, config::Value value, const std::string& seen, ConfigWriteCallback callback);
 
   // ---- Settings > Shortcuts (native/core/config/keybindings_edit.h) ----
   // Reads keybindings.toml, makes the change on its text and writes it as WriteValue does (the same refusals, backup, check for an editor's save in the middle
@@ -420,6 +442,7 @@ class ConfigService {
   void OnUpdates(UpdateBatch batch);
   void OnThemeSaved(ConfigThemeCallback callback, ThemeSaved saved);
   void OnKeybindingsChanged(ConfigKeybindingsCallback callback, config::KeybindingsSaved result);
+  static void BoostWritten(base::WeakPtr<ConfigService> service, const std::string& id, ConfigWriteCallback callback, ConfigWriteResult result);
 
   ConfigServiceOptions options_;
   scoped_refptr<base::SequencedTaskRunner> file_runner_;
@@ -444,6 +467,7 @@ class ConfigService {
   base::RepeatingClosureList mods_subscribers_;
   base::RepeatingClosureList superboost_subscribers_;
   base::RepeatingClosureList themed_subscribers_;
+  std::set<std::string> boost_writes_;  // the boosts whose switch is being written
   SEQUENCE_CHECKER(sequence_checker_);
   base::WeakPtrFactory<ConfigService> weak_factory_{this};
 };

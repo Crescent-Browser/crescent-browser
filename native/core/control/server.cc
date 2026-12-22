@@ -251,6 +251,26 @@ Error SplitPickerBusy(std::string_view what) {
   return MakeError(ErrorCode::kBusy, "A split view's page picker is open in one of the windows. Finish or close it, then run " + std::string(what) + " again.");
 }
 
+Error RunAmbiguous(std::string_view command, std::span<const RunChoice> choices) {
+  std::string ids;
+  Json named = Json::MakeArray();
+  for (const RunChoice& choice : choices) {
+    if (!ids.empty()) ids += ", ";
+    ids += choice.id;
+    Json item = Json::MakeObject();
+    item.Set("id", choice.id);
+    item.Set("name", choice.name);
+    named.Push(std::move(item));
+  }
+  Error error = MakeError(ErrorCode::kAmbiguous, "More than one is for this page (" + ids + "), so " + std::string(command) + " cannot tell which.");
+  error.candidates = std::move(named);
+  return error;
+}
+
+Error RunBlocked(std::string_view command, std::string_view why) {
+  return MakeError(ErrorCode::kCommandDisabled, std::string(command) + " cannot do it: " + std::string(why));
+}
+
 const WindowFacts* ChoosePromptWindow(const std::string& wanted, const std::string& profile_dir, std::span<const WindowFacts> by_activation) {
   const WindowFacts* best = nullptr;
   int best_rank = 0;

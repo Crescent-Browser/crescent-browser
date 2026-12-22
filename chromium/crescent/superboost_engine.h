@@ -47,7 +47,7 @@ class SuperBoostLoader {
 
 class SuperBoostEngine {
  public:
-  SuperBoostEngine(base::FilePath config_folder, config::Os os, scoped_refptr<base::SequencedTaskRunner> blocking_runner);
+  SuperBoostEngine(base::FilePath config_folder, config::Os os, scoped_refptr<base::SequencedTaskRunner> blocking_runner, base::FilePath home_folder = base::FilePath());
   SuperBoostEngine(const SuperBoostEngine&) = delete;
   SuperBoostEngine& operator=(const SuperBoostEngine&) = delete;
   ~SuperBoostEngine();
@@ -97,6 +97,7 @@ class SuperBoostEngine {
   void Retry();
 
   const base::FilePath config_folder_;
+  const base::FilePath home_folder_;
   const config::Os os_;
   scoped_refptr<base::SequencedTaskRunner> runner_;
   raw_ptr<SuperBoostLoader> loader_ = nullptr;

@@ -194,6 +194,32 @@ void Shield() {
   std::cout << "PAGE_BAR_SHIELD_PASS\n";
 }
 
+void SuperBoost() {
+  // None unless asked for.
+  CHECK(!At(900).superboost && At(900, {.superboost = true}).superboost);
+  // It takes one button's room, beside the shield's own.
+  PageBarRequest r;
+  r.width = 900;
+  r.shield = true;
+  r.superboost = true;
+  PageBarPlan with = PlanPageBar(r);
+  CHECK(with.shield && with.superboost);
+  r.superboost = false;
+  PageBarPlan without = PlanPageBar(r);
+  CHECK_EQ(PageBarUsedWidth(r, with) - PageBarUsedWidth(r, without), kPageBarButton + kPageBarGap);
+  // Where it leaves: before the shield.
+  CHECK(At(kPageBarSuperBoostWidth, {.superboost = true}).superboost && !At(kPageBarSuperBoostWidth - 1, {.superboost = true}).superboost);
+  CHECK(At(kPageBarSuperBoostWidth - 1, {.shield = true, .superboost = true}).shield);
+  CHECK(!At(249, {.superboost = true, .icons = 2}).icons && At(249, {.superboost = true, .icons = 2}).superboost);
+  // It gives way to the domain after the link icon and before the shield.
+  PageBarPlan plan = At(400, {.shield = true, .superboost = true});
+  CHECK(plan.superboost && plan.shield && plan.link);
+  CHECK(GivePageAddressRoom(plan) && !plan.link && plan.superboost);
+  CHECK(GivePageAddressRoom(plan) && !plan.superboost && plan.shield);
+  // (Fitting, below, runs every combination with it and without it.)
+  std::cout << "PAGE_BAR_SUPERBOOST_PASS\n";
+}
+
 void Addresses() {
   CHECK(Address("https://www.example.org/path?private=secret#fragment").label == u"example.org");
   CHECK(Address("https://www.example.org/").is_host);
@@ -287,7 +313,7 @@ void Captures() {
 void Fitting() {
   constexpr int kSlot = kPageBarButton + kPageBarGap;
   int plans = 0;
-  for (int state = 0; state < (1 << 10); ++state) {
+  for (int state = 0; state < (1 << 11); ++state) {
     for (int width = 0; width <= 700; ++width) {
       PageBarRequest r;
       r.width = width;
@@ -301,6 +327,7 @@ void Fitting() {
       r.icons = state & 128 ? 3 : 0;
       r.icons_width = state & 128 ? 150 : 0;  // Wider than three buttons: an icon with words.
       r.shield = state & 256;                 // The blocking shield.
+      r.superboost = state & 1024;            // The SuperBoost button.
       r.script_width = state & 512 ? 220 : 0;  // A script holds the page.
       r.stop_width = state & 512 ? 46 : 0;
       PageBarPlan plan = PlanPageBar(r);
@@ -535,6 +562,7 @@ int main() {
   Windows();
   Tiers();
   Shield();
+  SuperBoost();
   Fitting();
   Addresses();
   Captures();

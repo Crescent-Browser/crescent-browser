@@ -216,6 +216,7 @@ struct HostState {
   // What the browser says of every close, when the test wants one that the tabs' facts would not give.
   std::optional<control::CloseOutcome> close_outcome;
   bool split_picker = false;  // a window shows the picker of a new split pane
+  std::string refused_id;  // a command RunRefusal refuses
   // For the read verbs: what a page is asked through the protocol, answered by the test. Each is "<live tab> <method>".
   std::vector<std::string> cdp_sent;
   base::RepeatingCallback<control::CdpReply(const std::string& live, const std::string& method, const Json& params)> cdp_answer;
@@ -295,6 +296,10 @@ class FakeHost : public crescent::ControlHost {
     state_->prompt.reset();
   }
   bool SplitPickerShowing() override { return state_->split_picker; }
+  std::optional<control::Error> RunRefusal(const std::string&, const std::string& id) override {
+    if (id != state_->refused_id) return std::nullopt;
+    return control::RunBlocked(id, "the fake says no");
+  }
   control::RunOutcome RunCommand(const std::string& window, const std::string& id) override {
     state_->ran.push_back(window + " " + id);
     return state_->outcome;
@@ -1727,6 +1732,12 @@ void CommandsRun() {
   world.host.outcome = control::RunOutcome::kBusy;
   Check(Code(Call(world, "commands.run", RunArgs("tab.new"))) == "busy", "a command run while a split picker shows is busy");
   world.host.outcome = control::RunOutcome::kRan;
+  // A command the browser says it cannot do for what the window shows is answered with that, and does not run.
+  const size_t ran_so_far = world.host.ran.size();
+  world.host.refused_id = "tab.new";
+  const cli::CallResult refused = Call(world, "commands.run", RunArgs("tab.new"));
+  Check(Code(refused) == "command_disabled" && world.host.ran.size() == ran_so_far, "a refusal asked for before the run: " + Code(refused));
+  world.host.refused_id.clear();
   // While any window shows a split pane's picker, a command is refused before anyone is asked, and before it runs: a command for one window can take another
   // window's focus.
   world.host.split_picker = true;

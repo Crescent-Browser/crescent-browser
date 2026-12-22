@@ -723,6 +723,8 @@ A boost is a folder `superboosts/<id>/` in the config folder, with an optional `
 
 Limits the design does not give: 50 sites, 50 paths and 50 excludes, 1,024 bytes a path, 200 a name, 20 commands, 50 vars (48-byte name, 1,024-byte value), 20 listed loads, 32 KiB of a page's path or of its query.
 
+**The switch** (`boost_write.h`). `PrepareBoostWrite(id, existing, seen, path, value, os, is_public_suffix)` gives the new text of a boost's `boost.toml` with one key changed, on `PrepareWrite`, so comments, order and line endings stay; a missing file is made with a header. `seen` is `BoostFileSeen` of the file the switch was shown from (none, or the hash of its bytes): a file that is there and was not, is gone, or has other bytes is refused, so a file is made only for a boost shown with none. It also refuses an id that is no boost's folder name, a file that does not parse or is too large, and a result that would not load, would be for no page, or would have a warning the old text did not have. `ConfigService::WriteBoostValue` does the file system part, with the checks of `WriteValue`. `test/boost_write_test.cc` holds the rules.
+
 ## Pages (`pages_map.h`, `pages_schedule.h`)
 
 Your own pages are folders `pages/<name>/` in the config folder, each with a `page.toml`. A file `pages.toml` says which page opens when (v0.2 step 7, row 19; design: [themes-boosts-mods.md](../../../docs/plans/v0.2/themes-boosts-mods.md), B4). This is the portable half. It reads no file and asks no clock: the caller passes text, the time as a number and the zone's offsets as data. **The browser does not read `pages/` or `pages.toml` yet, and nothing is drawn.** The only reader so far is `crescent config check`.

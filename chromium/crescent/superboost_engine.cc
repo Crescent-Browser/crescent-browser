@@ -58,8 +58,10 @@ void NoteRefused(SuperBoostSnapshot* snapshot) {
 
 }  // namespace
 
-SuperBoostEngine::SuperBoostEngine(base::FilePath config_folder, config::Os os, scoped_refptr<base::SequencedTaskRunner> blocking_runner)
+SuperBoostEngine::SuperBoostEngine(base::FilePath config_folder, config::Os os, scoped_refptr<base::SequencedTaskRunner> blocking_runner,
+                                   base::FilePath home_folder)
     : config_folder_(std::move(config_folder)),
+      home_folder_(std::move(home_folder)),
       os_(os),
       runner_(std::move(blocking_runner)),
       snapshot_(std::make_shared<const SuperBoostSnapshot>()),
@@ -79,7 +81,7 @@ void SuperBoostEngine::Rescan() {
   read_pending_ = true;
   rescan_ = false;
   // The last good snapshot goes with the read: a boost whose files stop reading cleanly keeps its version in it.
-  runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadSuperBoosts, config_folder_, os_, SuperBoostSnapshot(*snapshot_)),
+  runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadSuperBoosts, config_folder_, os_, SuperBoostSnapshot(*snapshot_), home_folder_),
                                       base::BindOnce(&SuperBoostEngine::OnRead, weak_factory_.GetWeakPtr()));
 }
 

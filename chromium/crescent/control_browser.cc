@@ -79,6 +79,7 @@
 #include "crescent/script_marks.h"
 #include "crescent/space_menu.h"
 #include "crescent/themed_service.h"
+#include "crescent/superboost_service.h"
 #include "crescent/url_display.h"
 #include "crescent/window_pins.h"
 #include "crescent/workspace_commands.h"
@@ -745,6 +746,20 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
         return control::RunOutcome::kBusy;
     }
     return control::RunOutcome::kNotRunnable;
+  }
+
+  std::optional<control::Error> RunRefusal(const std::string& window, const std::string& id) override {
+    // A split picker is answered by RunCommand: busy.
+    if (id != "superboost.toggle_site" || SplitPickerShowing()) return std::nullopt;
+    BrowserWindowInterface* const found = WindowForScript(window);
+    if (!found) return std::nullopt;
+    tabs::TabInterface* const tab = found->GetTabStripModel()->GetActiveTab();
+    const std::vector<SuperBoostRow> rows = SuperBoostRowsForPage(found->GetProfile(), tab ? tab->GetContents() : nullptr);
+    if (rows.size() == 1 && !rows.front().block.empty()) return control::RunBlocked(id, rows.front().block);
+    if (rows.size() < 2) return std::nullopt;
+    std::vector<control::RunChoice> choices;
+    for (const SuperBoostRow& row : rows) choices.push_back({row.id, row.name});
+    return control::RunAmbiguous(id, choices);
   }
 
   control::OpenedTab OpenTab(const std::string& profile_dir,

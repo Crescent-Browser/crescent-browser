@@ -130,6 +130,7 @@ CRESCENT_COMMAND("zoom.reset", IDC_ZOOM_NORMAL, "page", kWebsite, "Actual Size",
 CRESCENT_COMMAND("reading_mode.show", IDC_SHOW_READING_MODE_KEYBOARD, "page", kWebsite, "Open Reading Mode", "Mod+Alt+R", "Alt+Shift+R", "Alt+Shift+R")
 CRESCENT_COMMAND("caret_browsing.toggle", IDC_CARET_BROWSING_TOGGLE, "page", kWebsite, "Turn Caret Browsing On or Off", "F7", "F7", "F7")
 CRESCENT_COMMAND("site.toggle_blocking", kToggleSiteBlockingCommand, "page", kBrowser, "Toggle Blocking on This Site", "", "", "")
+CRESCENT_COMMAND("superboost.toggle_site", kToggleSuperBoostCommand, "page", kBrowser, "Toggle SuperBoost on This Site", "", "", "")
 
 // ---- Links ----
 CRESCENT_COMMAND("url.copy_clean", kCopyCleanURLCommand, "links", kBrowser, "Copy Clean URL", "Mod+Shift+C", "Mod+Shift+C", "Mod+Shift+C")

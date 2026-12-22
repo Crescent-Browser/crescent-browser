@@ -131,9 +131,7 @@ SuperBoostEntry Unclean(const SuperBoostFiles& files, const SuperBoostEntry* bef
   return entry;
 }
 
-}  // namespace
-
-SuperBoostEntry MakeSuperBoostEntry(const SuperBoostFiles& files, config::Os os, config::BoostSuffixCheck is_public_suffix, const SuperBoostEntry* before) {
+SuperBoostEntry ReadEntry(const SuperBoostFiles& files, config::Os os, config::BoostSuffixCheck is_public_suffix, const SuperBoostEntry* before) {
   if (!files.problem.empty()) return Unclean(files, before, files.problem);
 
   std::optional<std::string_view> toml;
@@ -195,6 +193,14 @@ SuperBoostEntry MakeSuperBoostEntry(const SuperBoostFiles& files, config::Os os,
   return entry;
 }
 
+}  // namespace
+
+SuperBoostEntry MakeSuperBoostEntry(const SuperBoostFiles& files, config::Os os, config::BoostSuffixCheck is_public_suffix, const SuperBoostEntry* before) {
+  SuperBoostEntry entry = ReadEntry(files, os, is_public_suffix, before);
+  entry.status.toml_seen = config::BoostFileSeen(files.toml);
+  return entry;
+}
+
 std::string SuperBoostSnapshotKey(const SuperBoostSnapshot& snapshot) {
   std::string key;
   auto put = [&key](std::string_view text) {
@@ -211,6 +217,8 @@ std::string SuperBoostSnapshotKey(const SuperBoostSnapshot& snapshot) {
     put(std::to_string(static_cast<int>(status.state)));
     put(status.message);
     put_all(status.warnings);
+    put(status.write_block);
+    put(status.toml_seen);
   };
   put(snapshot.folder_error);
   for (const SuperBoostStatus& status : snapshot.statuses) put_status(status);
@@ -280,6 +288,12 @@ std::vector<const SuperBoostEntry*> SuperBoostsForFrame(const SuperBoostSnapshot
     if (config::BoostMatchesPage(entry.file, scheme, host, path_and_query)) boosts.push_back(&entry);
   }
   return boosts;
+}
+
+std::vector<const SuperBoostEntry*> SuperBoostsForDocument(const SuperBoostSnapshot& snapshot, std::string_view scheme, std::string_view host,
+                                                           std::string_view path_and_query, bool main_frame, bool may_add) {
+  if (!may_add) return {};
+  return SuperBoostsForFrame(snapshot, scheme, host, path_and_query, main_frame);
 }
 
 std::vector<const SuperBoostCss*> SuperBoostCssForPage(const std::vector<const SuperBoostEntry*>& boosts) {

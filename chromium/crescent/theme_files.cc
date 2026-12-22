@@ -191,7 +191,9 @@ std::vector<std::string> ListThemeFolders(const base::FilePath& themes, bool* cu
     }
   }
 #else
-  base::FileEnumerator folder(themes, /*recursive=*/false, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
+  // Stops at the first error and says which it was: a folder that cannot be listed is not one with nothing in it.
+  base::FileEnumerator folder(themes, /*recursive=*/false, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES, base::FilePath::StringType(),
+                              base::FileEnumerator::FolderSearchPolicy::MATCH_ONLY, base::FileEnumerator::ErrorPolicy::STOP_ENUMERATION);
   for (base::FilePath path = folder.Next(); !path.empty(); path = folder.Next()) {
     if (++entries > max_entries) {
       *cut_short = true;
@@ -199,6 +201,8 @@ std::vector<std::string> ListThemeFolders(const base::FilePath& themes, bool* cu
     }
     if (folder.GetInfo().IsDirectory()) names.push_back(path.BaseName().AsUTF8Unsafe());
   }
+  const base::File::Error error = folder.GetError();
+  if (unreadable && error != base::File::FILE_OK) *unreadable = error != base::File::FILE_ERROR_NOT_FOUND || base::IsLink(themes);
 #endif
   return names;
 }

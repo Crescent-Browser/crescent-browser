@@ -78,6 +78,9 @@ class ControlHost : public control::ActionHost, public control::PageHost, public
   virtual bool SplitPickerShowing() = 0;
   // Runs the command with this id in the window with this number. Not while SplitPickerShowing(): kBusy.
   virtual control::RunOutcome RunCommand(const std::string& window, const std::string& id) = 0;
+  // Why the command cannot be run for what that window shows, asked before RunCommand: `commands run` then answers this. Nothing for every command whose own run
+  // says enough. superboost.toggle_site says which boosts there are when it cannot tell which to switch, and why a switch cannot be moved.
+  virtual std::optional<control::Error> RunRefusal(const std::string& window, const std::string& id);
   // What the read verbs list of the Profile in this directory: its Spaces, folders and pins, and the tabs of its normal windows, the most recently used window
   // first. Nothing for a Profile that is not loaded. With `settle_pins`, for a reply that lists pins or tabs, a change to a pin that is still to be carried to
   // the other windows is carried before anything is read.

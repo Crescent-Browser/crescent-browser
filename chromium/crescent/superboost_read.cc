@@ -9,9 +9,9 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "build/build_config.h"
+#include "crescent/config_service.h"
 #include "crescent/read_regular_file.h"
 #include "crescent/theme_files.h"
-#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 
 namespace crescent {
 namespace {
@@ -44,9 +44,7 @@ void ReadBoostText(const base::FilePath& folder, const char* name, size_t max_by
 
 }  // namespace
 
-bool SuperBoostIsPublicSuffix(std::string_view host) {
-  return net::registry_controlled_domains::GetDomainAndRegistry(host, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES).empty();
-}
+bool SuperBoostIsPublicSuffix(std::string_view host) { return IsBoostPublicSuffix(host); }
 
 config::Os SuperBoostOs() {
 #if BUILDFLAG(IS_MAC)
@@ -58,7 +56,7 @@ config::Os SuperBoostOs() {
 #endif
 }
 
-SuperBoostSnapshot ReadSuperBoosts(const base::FilePath& config_folder, config::Os os, const SuperBoostSnapshot& before) {
+SuperBoostSnapshot ReadSuperBoosts(const base::FilePath& config_folder, config::Os os, const SuperBoostSnapshot& before, const base::FilePath& home) {
   SuperBoostSnapshot now;
   if (config_folder.empty()) return now;
   const base::FilePath root = config_folder.AppendASCII(config::kSuperBoostsFolderName);
@@ -83,6 +81,7 @@ SuperBoostSnapshot ReadSuperBoosts(const base::FilePath& config_folder, config::
     ReadBoostText(folder, config::kBoostZapFileName, config::kMaxBoostCssBytes, &files.zap, &files.problem);
     files.has_script = base::PathExists(folder.AppendASCII(config::kBoostScriptFileName));
     SuperBoostEntry entry = MakeSuperBoostEntry(files, os, &SuperBoostIsPublicSuffix, before.Find(id));
+    entry.status.write_block = CheckBoostWrite(config_folder, home, id).message;
     now.statuses.push_back(entry.status);
     now.boosts.push_back(std::move(entry));
   }
@@ -96,6 +95,7 @@ SuperBoostSnapshot ReadSuperBoosts(const base::FilePath& config_folder, config::
     files.id = id;
     files.problem = "the folder is a link that leads nowhere";
     SuperBoostEntry entry = MakeSuperBoostEntry(files, os, &SuperBoostIsPublicSuffix, &earlier);
+    entry.status.write_block = CheckBoostWrite(config_folder, home, id).message;
     now.statuses.push_back(entry.status);
     now.boosts.push_back(std::move(entry));
   }

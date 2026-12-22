@@ -64,6 +64,9 @@
 #include "crescent/shortcut_tooltip_policy.h"
 #include "crescent/sidebar_commands.h"
 #include "crescent/snapshot_store.h"
+#include "crescent/superboost_policy.h"
+#include "crescent/superboost_service.h"
+#include "crescent/superboost_site.h"
 #include "chrome/app/chrome_command_ids.h"
 #include <algorithm>
 #include <array>
@@ -329,14 +332,15 @@ END_METADATA
 // The pages, in the order of the sidebar.
 enum Page : size_t {
   kPageGeneral, kPageAccount, kPageTabs, kPagePrivacy, kPageProfiles, kPageLinks, kPageAppearance, kPageShortcuts, kPageAdvanced,
+  kPageSuperBoosts,  // Last, so that the pages other code names by number (kPagePrivacy) keep theirs.
 };
 static_assert(kPagePrivacy == kSettingsPrivacySection, "content_blocking_policy.h names the Privacy page by number");
-constexpr std::array<std::u16string_view, 9> kSections = {
-    u"General", u"Account", u"Tabs", u"Privacy", u"Profiles", u"Links", u"Appearance", u"Shortcuts", u"Advanced"};
-constexpr std::array<const gfx::VectorIcon*, 9> kSectionIcons = {
+constexpr std::array<std::u16string_view, 10> kSections = {
+    u"General", u"Account", u"Tabs", u"Privacy", u"Profiles", u"Links", u"Appearance", u"Shortcuts", u"Advanced", u"SuperBoosts"};
+constexpr std::array<const gfx::VectorIcon*, 10> kSectionIcons = {
     &vector_icons::kSettingsIcon, &vector_icons::kAccountCircleIcon, &kTabIcon, &vector_icons::kShieldIcon,
     &vector_icons::kPersonTextIcon, &vector_icons::kLinkIcon, &kBrushFilledIcon, &vector_icons::kKeyboardIcon,
-    &vector_icons::kTuneIcon};
+    &vector_icons::kTuneIcon, &kBoltIcon};
 
 void StyleLabel(views::Label* label, SkColor color, int size_delta) {
   label->SetSubpixelRenderingEnabled(false);
@@ -3577,6 +3581,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       case kPageLinks: LinksPage(); break;
       case kPageShortcuts: Shortcuts(); break;
       case kPageAdvanced: AdvancedPage(); break;
+      case kPageSuperBoosts: SuperBoostsPage(); break;
       default: Icons(); break;
     }
     InvalidateLayout();
@@ -3658,6 +3663,65 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
           u"With this on, your own themes are the same on your computers, and one you delete is deleted on all of them. Replaced and deleted themes are kept in theme-backups, "
           u"in your config folder. Linked theme folders stay on this computer.",
           true);
+  }
+
+  // Every boost folder of superboosts/ in the config folder: what it is for, why it is as it is, and its switch (crescent/superboost_policy.h). The Library's Boosts for a site are
+  // separate. A Private or Guest window has no SuperBoosts.
+  void SuperBoostsPage() {
+    SuperBoostService* service = SuperBoostService::Get(browser_->GetProfile());
+    if (!service) {
+      Label(Card(), u"SuperBoosts aren’t available in private and Guest windows.", true);
+      return;
+    }
+    if (!superboost_subscription_) {
+      superboost_subscription_ = service->engine()->Subscribe(base::BindRepeating(
+          [](base::WeakPtr<SettingsView> view) {
+            if (view && view->section_ == kPageSuperBoosts) view->QueueSelect(kPageSuperBoosts);
+          },
+          weak_.GetWeakPtr()));
+    }
+    const std::shared_ptr<const SuperBoostSnapshot> snapshot = service->engine()->snapshot();
+    const ConfigService* config = ConfigService::Get();
+    const bool may_write = config && config->may_change_files();
+    Label(body_, u"Each folder in superboosts/ in your config folder is a SuperBoost. Looks saved for a site in Library › Boosts are separate, and both apply.", true);
+    if (!snapshot->folder_error.empty()) Note(Card(), base::UTF8ToUTF16(snapshot->folder_error));
+    if (snapshot->statuses.empty()) Note(Card(), u"No SuperBoosts yet.");
+    for (const SuperBoostStatus& status : snapshot->statuses) {
+      // A folder that was skipped for its name has no entry, and so no switch.
+      const SuperBoostEntry* entry = snapshot->Find(status.id);
+      auto* card = Card();
+      const std::u16string name = base::UTF8ToUTF16(status.name.empty() ? status.id : status.name);
+      auto* row = Row(card, name);
+      const std::string state = SuperBoostStateText(status.state);
+      row->AddSubtitle(base::UTF8ToUTF16(entry ? SuperBoostSitesText(entry->file) + " · " + state : state));
+      std::string block;
+      if (entry) {
+        block = SuperBoostSwitchBlock(*snapshot, *entry, may_write);
+        auto* toggle = row->AddChildView(std::make_unique<SettingsSwitch>());
+        StyleToggle(toggle);
+        toggle->GetViewAccessibility().SetName(u"SuperBoost " + name);
+        toggle->SetIsOn(entry->file.enabled);
+        toggle->SetEnabled(block.empty());
+        toggle->SetCallback(base::BindRepeating(&SettingsView::SwitchSuperBoost, weak_.GetWeakPtr(), status.id, status.toml_seen, base::Unretained(toggle)));
+      }
+      if (!status.message.empty()) Note(card, base::UTF8ToUTF16(status.message));
+      if (!block.empty()) Note(card, base::UTF8ToUTF16(block));
+      if (entry) {
+        Action(card, u"Its folder, with style.css and boost.toml", u"Edit CSS…",
+               base::BindRepeating(&SettingsView::EditSuperBoost, weak_.GetWeakPtr(), status.id), u"Edit CSS of " + name);
+      }
+    }
+  }
+  void SwitchSuperBoost(const std::string& id, const std::string& seen, views::ToggleButton* button) {
+    if (!browser_) return;
+    // A write that fails puts the switch back as the file has it.
+    SetSuperBoostEnabled(browser_.get(), id, button->GetIsOn(), seen, base::BindOnce(&SettingsView::SuperBoostWritten, weak_.GetWeakPtr()));
+  }
+  void SuperBoostWritten(bool written) {
+    if (!written && section_ == kPageSuperBoosts) QueueSelect(kPageSuperBoosts);
+  }
+  void EditSuperBoost(const std::string& id) {
+    if (browser_) OpenSuperBoostFolder(browser_->GetProfile(), id);
   }
 
   // This window's Profile's account while it is signed in; "" when it is not, or the account service has not told its id yet.
@@ -5886,6 +5950,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   base::CallbackListSubscription hub_move_subscription_;
   base::CallbackListSubscription follow_subscription_;
   base::CallbackListSubscription theme_sync_subscription_;
+  base::CallbackListSubscription superboost_subscription_;  // the boosts changed (crescent/superboost_engine.h)
   bool hub_move_checking_ = false;  // the Hub has been asked whether it can be moved (before the confirmation)
 #if BUILDFLAG(IS_MAC)
   base::CallbackListSubscription hosted_move_subscription_;
