@@ -112,9 +112,9 @@ struct View {
   std::vector<PurgeHold> purge_holds;    // what each deleted Profile's purge waits for, as of the last look that finished without an error (stored only: no UI reads it yet)
 };
 
-// Whether sync is offered here: this computer can be the Hub, or join one. Not on Windows yet: nothing there announces a Hub on the network, opens the firewall or keeps the browser running for it, and no
-// account route is open. True there only for a test run of two browsers on one computer (sync_qa_run.h, with the Hub's or the joining computer's QA switch).
-// While it is false, Settings > Account and Getting Started say sync is not here instead of offering a sign-in, and Welcome leaves the account steps out.
+// Whether this computer can be the Hub. Not on Windows yet: nothing there announces a Hub on the network, opens the firewall or keeps the browser running for it, and no account route is open. True there only
+// for the Hub of a test run of two browsers on one computer (sync_qa_run.h, with the Hub's QA switch). Whether a computer may join one is another question (sync_client_available.h: MayJoin).
+// While both are false, Settings > Account and Getting Started say sync is not here instead of offering a sign-in, and Welcome leaves the account steps out.
 bool PhoneSyncAvailable();
 
 class PhoneSync : private ProfileDeletionObserver {

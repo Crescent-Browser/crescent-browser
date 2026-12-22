@@ -79,10 +79,54 @@
 
   const sections = [...document.querySelectorAll('.step')];
   // A browser without sync (Windows today) has nothing to sign in for: Welcome starts at the first step that does something there, with no way back before it.
-  const SYNC_STEPS = new Set([1, 9, 10, 11, 13, 14, 15]);
-  const syncOffered = () => state.server?.syncAvailable !== false;
+  // One that can join a library but not host one (`joinAvailable` without `syncAvailable`) has every step but those that make a Hub or a Cloud library.
+  const SYNC_STEPS = new Set([1, 9, 10, 11, 13, 14, 15]), HOST_STEPS = new Set([10, 13, 15]);
+  const hostOffered = () => state.server?.syncAvailable !== false;
+  const syncOffered = () => hostOffered() || state.server.joinAvailable === true;
   const firstStep = () => syncOffered() ? 1 : state.server.importAvailable ? 2 : 5;
-  const reachable = step => syncOffered() || !(SYNC_STEPS.has(step) || (step < firstStep()));
+  const reachable = step => syncOffered() ? hostOffered() || !HOST_STEPS.has(step) : !(SYNC_STEPS.has(step) || step < firstStep());
+  const NO_HOSTING_TEXT = 'Sync can’t be set up from this computer yet. Set it up on a Mac first, then sign in to the same account here to join it.';
+
+  // The computer's word, on a PC that may join a library: the page is written for a Mac. "PC" is this computer; one that may be either (the Hub, another of the person's) is a "computer".
+  // Nobody else sees a change. A sentence about the Mac that hosts ("Your Mac hosts the Hub") stays as it is.
+  const PC_WORDS = [
+    [/\bHub Mac\b/g, 'Hub computer'],
+    [/\b([Tt])his Mac\b/g, '$1his PC'],
+    [/\b([Oo]ther|[Aa]nother|[Hh]ost|[Ff]irst|[Ee]ach|[Ee]ither) Mac\b/g, '$1 computer'],
+    [/\b([Yy]our|[Bb]oth|[Oo]ther|and|the) Macs\b/g, '$1 computers'],
+    [/\bA Mac is\b/g, 'A computer is'],
+    [/\bMac settings\b/g, 'computer settings'],
+    [/\byour Mac can even\b/g, 'your computer can even'],
+    [/\bfor Mac\b/g, 'for Windows'],
+    [/\bmacOS default browser\b/g, 'Windows default browser'],
+  ];
+  const pcWords = text => PC_WORDS.reduce((out, [from, to]) => out.replace(from, to), text);
+  window.CrescentPcWords = pcWords;  // (tests/welcome_flow.test.mjs)
+  const WORDED = ['title', 'aria-label', 'placeholder'];
+  function reword(node) {
+    if (typeof node.data === 'string') {
+      const next = pcWords(node.data);
+      if (next !== node.data) node.textContent = next;
+      return;
+    }
+    for (const name of WORDED) {
+      const value = node.getAttribute?.(name);
+      if (value && pcWords(value) !== value) node.setAttribute(name, pcWords(value));
+    }
+    for (const child of node.childNodes) reword(child);
+  }
+  function useComputerWords() {
+    if (!navigator.platform.startsWith('Win') || state.server?.joinAvailable !== true) return;
+    reword(document.body);
+    // What the script writes later is worded as it arrives. (A rewritten text matches nothing, so this settles at once.)
+    if (typeof MutationObserver !== 'function') return;
+    new MutationObserver(changes => {
+      for (const change of changes) {
+        if (change.type === 'childList') for (const node of change.addedNodes) reword(node);
+        else reword(change.target);
+      }
+    }).observe(document.body, {subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: WORDED});
+  }
   function show(step, {focus = true, load = true} = {}) {
     const nextStep = TITLES[step] && reachable(step) ? step : firstStep();
     if (state.step === 9 && nextStep !== 9) stayOnHubChoices = false;
@@ -238,7 +282,7 @@
   const joiningChoice = () => ['oldHub', 'retireFailed'].includes(setupState);
   // Nothing on several devices can be set up from here: this account's Mac cannot host (noHubConflict), or this sign-in is not a computer's own (email and password: native 'computerSession').
   // The page then keeps only Just this Mac, the reason and Sign out, and the picture shows the one Mac.
-  const devicesRefused = () => noHubConflict || setupState === 'computerSession';
+  const devicesRefused = () => noHubConflict || setupState === 'computerSession' || !hostOffered();
   // The account's Hub is on this very Mac and its setup is finished (native 'initialized' is only ever a host's): Welcome was opened again on the Hub Mac.
   const hubHostHere = () => setupState === 'initialized';
   function defaultTourHost() {
@@ -2011,7 +2055,8 @@
       : ['choose', 'clientOnly', 'local', 'loading', 'computerSession'].includes(setupState) || holdsHub || noHubConflict ? 'choose' : 'wait';
     hubMode = mode;
     if (oldHubChoice !== oldHubShown) { oldHubShown = oldHubChoice; renderScene(); }
-    $('hub-status').textContent = message || (mode === 'choose' && hubWentAway ? 'The Hub on your other Mac was undone, so this Mac needs a new choice.'
+    $('hub-status').textContent = message || (mode === 'choose' && !hostOffered() ? NO_HOSTING_TEXT
+      : mode === 'choose' && hubWentAway ? 'The Hub on your other Mac was undone, so this Mac needs a new choice.'
       : holdsHub && !canReleaseHub ? 'Your Personal Hub is already set up on this Mac, so it can’t go back to just this Mac here. Continue with Self-host to keep it.' : '');
     $('use-choices').hidden = mode !== 'choose';
     $('use-devices').hidden = devicesRefused();
@@ -3493,6 +3538,7 @@
     state.server = await send('getState').catch(() => null);
     setSocialProviders(state.server?.socialProviders || []);
     root.classList.toggle('mac-standalone', !!state.server?.standalone && navigator.platform.startsWith('Mac'));
+    useComputerWords();
     applyMode(state.server?.mode || 'spectrum');
     state.theme = state.server?.theme || 'prism';
     state.themeOptions = state.server?.themeOptions || {};

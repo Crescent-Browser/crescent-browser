@@ -72,6 +72,51 @@ test('a browser without sync leaves out the account and Hub steps: Welcome start
   assert.deepEqual(asked, [], 'the account service was asked');
 });
 
+// A Windows computer that may join a library and not host one (sync_client::MayJoin without phone_sync::PhoneSyncAvailable).
+const PC = {server: {syncAvailable: false, joinAvailable: true}, platform: 'Win32'};
+
+test('a PC that can only join: it signs in first, page 2 offers only this computer and says where a Hub comes from, and no step that makes one is shown', async () => {
+  const signedOut = await load({accountSetup: account({lookup: {state: 'guest'}})}, PC);
+  assert.equal(signedOut.step, 1);
+  const page = await load({accountSetup: account({lookup: {state: 'choose'}})}, PC);
+  assert.equal(page.step, 9);
+  assert.ok(!page.$('use-choices').hidden && page.$('use-devices').hidden && page.$('devices-panel').hidden);
+  assert.equal(page.$('use-local').querySelector('.use-title').textContent, 'Just this PC');
+  assert.match(page.$('hub-status').textContent, /Set it up on a Mac first, then sign in to the same account here/);
+  for (const step of [10, 13, 15]) {
+    page.window.crescentWelcome.show(step);
+    await page.settle();
+    assert.notEqual(page.step, step, `step ${step} makes a Hub or a Cloud library`);
+  }
+});
+
+test('a PC that joins reads "PC" for itself and "computer" for one that may be either; nobody else sees a change', async () => {
+  const lookup = {accountSetup: account({lookup: {state: 'guest'}})};
+  const pc = await load(lookup, PC);
+  pc.mutated();  // (what the script has written since the page was read)
+  const shown = () => pc.document.body.textContent;
+  assert.ok(!/\b[Tt]his Mac\b|Hub Mac|other Mac|host Mac|\bMacs\b/.test(shown()), shown().match(/.{40}(this Mac|Hub Mac|other Mac|host Mac|Macs).{20}/i)?.[0]);
+  assert.match(pc.$('client-per-mac-note').textContent, /Privacy and computer settings are saved on each computer/);
+  assert.match(pc.$('pull-status').textContent, /Connecting to your Hub computer…/);
+  // What the script writes later goes through the same words.
+  const {window} = pc;
+  for (const source of [js, readFileSync(join(onboardingDir, 'pull.js'), 'utf8')]) {
+    const code = source.replace(/(^|\s)\/\/ .*$/gm, '');  // (not the comments)
+    for (const [, literal] of code.matchAll(/['`]((?:[^'`\\\n]|\\.)*\bMacs?\b(?:[^'`\\\n]|\\.)*)['`]/g)) {
+      const left = window.CrescentPcWords(literal).match(/\bMacs?\b/);
+      // (Sentences about a Mac that hosts, and ones only a host or the first-run Mac reaches.)
+      if (left) assert.match(literal, /Your Mac hosts|your Mac can|your Mac, iPhone|your Mac login|Sign in with|on a Mac first|a Mac, then|mac-|^Mac$|^\} Mac to sync/, literal);
+    }
+  }
+  // (the one sentence built from parts, as it reads)
+  assert.equal(window.CrescentPcWords('Update Crescent Browser on your first Mac to sync this Mac.'), 'Update Crescent Browser on your first computer to sync this PC.');
+  for (const [name, options] of [['a PC that cannot join', {server: {syncAvailable: false}, platform: 'Win32'}], ['a Mac', {server: {joinAvailable: true}}]]) {
+    const other = await load(lookup, options);
+    other.mutated();
+    assert.match(other.$('client-per-mac-note').textContent, /Privacy and Mac settings are saved on each Mac/, name);
+  }
+});
+
 test('when the account service cannot be reached, page 1 says so and offers Check again', async () => {
   const page = await load({accountSetup: account({lookup: {state: 'unavailable'}})});
   assert.equal(page.step, 1);

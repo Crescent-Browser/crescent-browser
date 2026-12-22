@@ -7,10 +7,11 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {dirname, join} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {macWords} from './helpers/mac_words.mjs';
 
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', 'chromium', 'crescent');
 // A Windows checkout has CRLF line endings; the patterns below are written for LF.
-const read = file => readFileSync(join(root, file), 'utf8').replace(/\r\n/g, '\n');
+const read = file => macWords(readFileSync(join(root, file), 'utf8').replace(/\r\n/g, '\n'));
 const html = read('onboarding/welcome.html');
 const js = read('onboarding/welcome.js');
 const settings = read('settings_view.cc');

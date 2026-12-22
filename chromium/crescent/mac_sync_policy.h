@@ -16,6 +16,8 @@
 #include <string_view>
 #include <vector>
 
+#include "crescent/computer_word.h"
+
 namespace crescent::mac_sync {
 
 // ---- Whether the loop runs at all ----
@@ -92,10 +94,10 @@ inline RemovedMacStep StepForRemovedMac(bool signed_in, bool pairing_revoked, bo
 }
 // What the removed Mac is told, in Settings (the sign-in card) and in Welcome (welcome.js has the same words). Never the raw code "DEVICE_REVOKED", and never a promise it cannot keep.
 inline constexpr std::string_view kSignedOutByHubText =
-    "Your Hub Mac signed this Mac out. Everything on this Mac stays here. Sign in again to rejoin your Hub.";
+    "Your " CRESCENT_HUB_COMPUTER " signed this " CRESCENT_COMPUTER " out. Everything on this " CRESCENT_COMPUTER " stays here. Sign in again to rejoin your Hub.";
 // While the removed Mac has learned it but is not signed out yet (a few seconds), and for a QA enrollment that has no account.
 inline constexpr std::string_view kRemovedByHubText =
-    "Your Hub Mac removed this Mac, so it no longer syncs. Everything on this Mac stays as it is, and nothing more is sent to or taken from your Hub.";
+    "Your " CRESCENT_HUB_COMPUTER " removed this " CRESCENT_COMPUTER ", so it no longer syncs. Everything on this " CRESCENT_COMPUTER " stays as it is, and nothing more is sent to or taken from your Hub.";
 
 // A computer that hosts the account's Hub cannot sign out of the account: every other device would lose its Hub. The way to give a working Hub up is to move it to another computer of the
 // account (issue #274; hub_move_policy.h): once that one is the Hub, this one is a joined computer and signs out as any joined computer does. With no second computer the answer stays "it stays
@@ -565,7 +567,7 @@ inline std::vector<Notice> DropNotice(std::vector<Notice> notices, const std::st
 // "Work was deleted on your Hub. It stays on this Mac, with everything in it, and no longer syncs."
 inline Notice ProfileDeletedOnHub(const std::string& profile_id, const std::string& name) {
   const std::string quoted = name.empty() ? std::string("A Profile") : std::string("\xe2\x80\x9c") + name + "\xe2\x80\x9d";
-  return {"profile-deleted-on-hub:" + profile_id, quoted + " was deleted on your Hub. It stays on this Mac, with everything in it, and no longer syncs."};
+  return {"profile-deleted-on-hub:" + profile_id, quoted + " was deleted on your Hub. It stays on this " CRESCENT_COMPUTER ", with everything in it, and no longer syncs."};
 }
 // Its id is a hash of the whole text (FNV-1a, 64 bits): the same notice again replaces itself, and two that only begin alike (Spaces of one name in two Profiles) are both kept.
 inline Notice SpacesRemoved(const std::string& text) {

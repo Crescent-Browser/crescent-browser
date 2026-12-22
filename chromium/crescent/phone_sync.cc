@@ -170,7 +170,7 @@ void AppendQaLine(base::FilePath path, std::string line, bool owner_only) {
 
 bool PhoneSyncAvailable() {
 #if BUILDFLAG(IS_WIN)
-  return SyncQaRun(kQaSwitch) || SyncQaRun("crescent-join-hub-qa");
+  return SyncQaRun(kQaSwitch);
 #else
   return true;
 #endif
@@ -302,8 +302,9 @@ void PhoneSync::QaSecret(base::DictValue secret) {
 }
 
 void PhoneSync::StartIfEnabled() {
-  if (!PhoneSyncAvailable()) return;
 #if BUILDFLAG(IS_WIN)
+  // A test run is a Hub's, or a joining computer's, which hosts nothing and starts its own side below.
+  if (!PhoneSyncAvailable() && !DesktopSyncJoin::QaEnabled()) return;
   StartQaHub();
 #endif
   if (checked_at_launch_ || holder_ || view_.kind != View::Kind::kOff) {

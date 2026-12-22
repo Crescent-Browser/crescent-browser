@@ -19,6 +19,8 @@
 #include <native/core/sync/apply.h>
 #include <native/core/sync/publisher.h>
 
+#include "crescent/computer_word.h"
+
 namespace crescent::mass_removal {
 
 enum class Direction { kApply, kSend };
@@ -57,16 +59,16 @@ inline std::string Question(const Held& held, const std::string& who, bool on_hu
     } else if (!held.main_space.empty()) {
       archive = " If a Space is among them, its pages go to the Archive of \xe2\x80\x9c" + held.main_space + "\xe2\x80\x9d.";
     }
-    return "Held: " + who + " removed " + Plural(held.removed, "page or folder", "pages and folders") + " from " + name + " since this Mac last synced. Nothing has been removed here." + archive;
+    return "Held: " + who + " removed " + Plural(held.removed, "page or folder", "pages and folders") + " from " + name + " since this " CRESCENT_COMPUTER " last synced. Nothing has been removed here." + archive;
   }
   if (on_hub_mac) {
-    return "Held: " + name + " has " + Plural(held.removed, "page or folder", "pages and folders") + " fewer on this Mac than your Hub has. Nothing has been changed on your Hub, so your phones and other Macs still have them.";
+    return "Held: " + name + " has " + Plural(held.removed, "page or folder", "pages and folders") + " fewer on this " CRESCENT_COMPUTER " than your Hub has. Nothing has been changed on your Hub, so your phones and other " CRESCENT_PEER "s still have them.";
   }
-  return "Held: " + name + " has " + Plural(held.removed, "page or folder", "pages and folders") + " fewer on this Mac than it last told " + who + ". Nothing has been sent.";
+  return "Held: " + name + " has " + Plural(held.removed, "page or folder", "pages and folders") + " fewer on this " CRESCENT_COMPUTER " than it last told " + who + ". Nothing has been sent.";
 }
 inline std::string RemoveLabel(Direction direction) { return direction == Direction::kApply ? "Remove them here" : "Remove them everywhere"; }
 inline std::string KeepLabel(Direction direction) { return direction == Direction::kApply ? "Keep them" : "Bring them back here"; }
-inline std::string RemoveHint(Direction direction) { return direction == Direction::kApply ? "They are removed on this Mac too." : "They go to the Trash on your Hub and your other devices."; }
+inline std::string RemoveHint(Direction direction) { return direction == Direction::kApply ? "They are removed on this " CRESCENT_COMPUTER " too." : "They go to the Trash on your Hub and your other devices."; }
 inline std::string KeepHint(Direction direction) { return direction == Direction::kApply ? "They stay here and go back to your Hub." : "They come back from your Hub. Nothing is lost."; }
 
 // The Profile's main Space as the snapshot lists it: the first Space under `profile` (the nodes with one parent are in the order the person sees them), nullptr when there is none.

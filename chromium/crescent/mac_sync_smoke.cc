@@ -482,7 +482,7 @@ void MassRemovals() {
   Held apply{Direction::kApply, "p", "Work", 212, 600};
   Check(Question(apply, "your Hub").find("your Hub removed 212 pages and folders from Work") != std::string::npos && RemoveLabel(Direction::kApply) == "Remove them here" && KeepLabel(Direction::kApply) == "Keep them", "the question for what the Hub removed");
   Held send{Direction::kSend, "p", "Work", 45, 61};
-  Check(Question(send, "your Hub").find("Work has 45 pages and folders fewer on this Mac") != std::string::npos && KeepLabel(Direction::kSend) == "Bring them back here", "the question for what this Mac would send");
+  Check(Question(send, "your Hub").find("Work has 45 pages and folders fewer on this " CRESCENT_COMPUTER) != std::string::npos && KeepLabel(Direction::kSend) == "Bring them back here", "the question for what this " CRESCENT_COMPUTER " would send");
   Check(Question({Direction::kApply, "p", "", 1, 2}, "x").find("1 page or folder from this Profile") != std::string::npos, "one removal and no name");
   // Replace keeps the other direction.
   std::vector<Held> lines = {apply, send};
@@ -638,7 +638,7 @@ void Phase_B_Rules() {
   Check(!MayWatch(busy) && !MayWatch(watching) && !MayWatch(unlinked) && !MayWatch(never) && !MayWatch(backing_off), "not while a round runs, one is under way, nothing is linked, nothing was pulled or a back-off waits");
   std::vector<Notice> notices;
   notices = AddNotice(notices, ProfileDeletedOnHub("pa", "Work"));
-  Check(notices.size() == 1 && notices[0].id == "profile-deleted-on-hub:pa" && notices[0].text.find("was deleted on your Hub. It stays on this Mac, with everything in it, and no longer syncs.") != std::string::npos, "the notice for a Profile the Hub deleted");
+  Check(notices.size() == 1 && notices[0].id == "profile-deleted-on-hub:pa" && notices[0].text.find("was deleted on your Hub. It stays on this " CRESCENT_COMPUTER ", with everything in it, and no longer syncs.") != std::string::npos, "the notice for a Profile the Hub deleted");
   notices = AddNotice(notices, ProfileDeletedOnHub("pa", "Work"));
   Check(notices.size() == 1, "the same thing is not told twice");
   for (int i = 0; i < 20; ++i) notices = AddNotice(notices, {"n" + std::to_string(i), "text"});
@@ -696,8 +696,20 @@ void RealMacRun() {
   const Held send{Direction::kSend, "pa", "Work", 33, 45};
   Check(Question(send, "your Hub").find("than it last told your Hub") != std::string::npos, "a joined Mac: what it last told its Hub");
   const std::string on_hub = Question(send, "your Hub", /*on_hub_mac=*/true);
-  Check(on_hub.find("last told") == std::string::npos && on_hub.find("fewer on this Mac than your Hub has") != std::string::npos && on_hub.find("your phones and other Macs still have them") != std::string::npos,
+  Check(on_hub.find("last told") == std::string::npos && on_hub.find("fewer on this " CRESCENT_COMPUTER " than your Hub has") != std::string::npos && on_hub.find("your phones and other " CRESCENT_PEER "s still have them") != std::string::npos,
         "on the Hub Mac the question is not about telling the Hub: " + on_hub);
+  // The computer's word in what the person reads: a Mac's texts as they were, a PC's on Windows.
+#if defined(_WIN32)
+  Check(RemoveHint(Direction::kApply) == "They are removed on this PC too.", "Windows: this PC");
+  Check(Question(send, "your Hub").find("fewer on this PC than it last told your Hub") != std::string::npos && on_hub.find("your phones and other computers still have them") != std::string::npos && on_hub.find("Mac") == std::string::npos,
+        "Windows: no held question names a Mac");
+  Check(std::string(kSignedOutByHubText) == "Your Hub computer signed this PC out. Everything on this PC stays here. Sign in again to rejoin your Hub.", "Windows: signed out by the Hub computer");
+  Check(std::string(kRemovedByHubText).find("Mac") == std::string::npos && UnplacedText("Work", 1, "your Hub").find(" on this PC. ") != std::string::npos, "Windows: removed, and not placed");
+#else
+  Check(RemoveHint(Direction::kApply) == "They are removed on this Mac too.", "this Mac");
+  Check(on_hub.find("your phones and other Macs still have them") != std::string::npos, "other Macs");
+  Check(std::string(kSignedOutByHubText) == "Your Hub Mac signed this Mac out. Everything on this Mac stays here. Sign in again to rejoin your Hub.", "signed out by the Hub Mac");
+#endif
   Check(Question({Direction::kApply, "pa", "Work", 33, 45}, "a phone or another Mac", true).find("a phone or another Mac removed 33 pages and folders from Work") != std::string::npos, "the apply side reads the same on the Hub Mac");
   // Bug 4: a Profile whose send is refused rests for a while and then is tried again; the others are not held up.
   std::map<std::string, int64_t> until = {{"pb", 1000 + kRefusedRetryMs}, {"pc", 500}};
@@ -743,7 +755,7 @@ void AddedProfileRun() {
 // 2026-12-06 (real two-Mac run, fixed): the Hub Mac's J16/J13 and the added Profile's words.
 void RemovedRejoinAndKeep() {
   // J16: the removed Mac is told in words, never by the code, and the way back is said.
-  Check(std::string(kRemovedByHubText).find("DEVICE_REVOKED") == std::string::npos && std::string(kRemovedByHubText).starts_with("Your Hub Mac removed this Mac, so it no longer syncs."), "a Mac the Hub removed is told in words");
+  Check(std::string(kRemovedByHubText).find("DEVICE_REVOKED") == std::string::npos && std::string(kRemovedByHubText).starts_with("Your " CRESCENT_HUB_COMPUTER " removed this " CRESCENT_COMPUTER ", so it no longer syncs."), "a Mac the Hub removed is told in words");
   Check(std::string(kRemovedByHubText).find("stays as it is") != std::string::npos, "what is kept");
   SyncCardFacts removed;
   removed.replica_revoked = true;
@@ -776,7 +788,7 @@ void LeavingTheHub() {
   Check(StepForRemovedMac(true, false, false) == RemovedMacStep::kNothing && StepForRemovedMac(true, false, true) == RemovedMacStep::kNothing, "a Mac the Hub did not remove is left alone");
   Check(StepForRemovedMac(false, true, false) == RemovedMacStep::kNothing && StepForRemovedMac(false, true, true) == RemovedMacStep::kNothing, "a signed-out Mac has nothing to sign out of or join");
   const std::string told(kSignedOutByHubText);
-  Check(told == "Your Hub Mac signed this Mac out. Everything on this Mac stays here. Sign in again to rejoin your Hub.", "the removed Mac is told in the owner's plain words");
+  Check(told == "Your " CRESCENT_HUB_COMPUTER " signed this " CRESCENT_COMPUTER " out. Everything on this " CRESCENT_COMPUTER " stays here. Sign in again to rejoin your Hub.", "the removed Mac is told in the owner's plain words");
   Check(told.find("DEVICE_REVOKED") == std::string::npos && told.find("Join your Hub again") == std::string::npos, "never the code, and no button that is not there");
   // 5. The Hub Mac does not sign out while it hosts, and says why in one line.
   Check(!MaySignOut(true) && MaySignOut(false), "the Mac that hosts the Hub cannot sign out; any other Mac can");

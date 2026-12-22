@@ -29,6 +29,8 @@
 #include <utility>
 #include <vector>
 
+#include "crescent/computer_word.h"
+
 namespace crescent::hosted_follow {
 
 // ---- Why to look ----
@@ -403,10 +405,10 @@ inline std::string ComputerName(std::string_view name) {
 inline std::string WaitingText(std::string_view computer) {
   const std::string name = ComputerName(computer);
   return "Your library moved to " + (name.empty() ? std::string("another of your computers") : name) +
-         ", which this Mac can’t reach yet. Changes made here are kept and sent once it can.";
+         ", which this " CRESCENT_COMPUTER " can’t reach yet. Changes made here are kept and sent once it can.";
 }
 // The library is elsewhere and this Mac cannot go after it by itself now (a move of its own, a pairing that never finished, another library).
-inline constexpr std::string_view kMovedText = "Your library moved. This Mac keeps its changes here and catches up once it can.";
+inline constexpr std::string_view kMovedText = "Your library moved. This " CRESCENT_COMPUTER " keeps its changes here and catches up once it can.";
 
 }  // namespace crescent::hosted_follow
 
