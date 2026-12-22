@@ -227,6 +227,27 @@ Presence AbsentOrProblem(const base::FilePath& folder) {
 // What a failed lookup says (GetLastError, right after it): only these two mean there is nothing of that name. Anything else, a denied lookup first, says
 // nothing about the file.
 bool NotFound(DWORD error) { return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND; }
+
+// As on POSIX above: absent only when the nearest folder that is there is one that can be gone into. A link or a junction has a folder's attributes even when
+// it leads nowhere, so it is followed.
+Presence AbsentOrProblem(const base::FilePath& folder) {
+  for (base::FilePath p = folder; !p.empty(); p = p.DirName()) {
+    const DWORD attributes = ::GetFileAttributesW(p.value().c_str());
+    if (attributes == INVALID_FILE_ATTRIBUTES) {
+      if (!NotFound(::GetLastError())) return Presence::kUnreadable;
+      if (p.DirName() == p) break;
+      continue;  // not there; maybe an outer folder is the dangling one
+    }
+    if (!(attributes & FILE_ATTRIBUTE_DIRECTORY)) return Presence::kUnreadable;
+    if (attributes & FILE_ATTRIBUTE_REPARSE_POINT) {
+      base::win::ScopedHandle target(::CreateFileW(p.value().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                                   OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+      if (!target.is_valid()) return Presence::kUnreadable;
+    }
+    return Presence::kAbsent;
+  }
+  return Presence::kAbsent;
+}
 #endif
 
 Fingerprint MakeFingerprint(const base::FilePath& folder, const base::FilePath& path) {
@@ -258,11 +279,7 @@ Fingerprint MakeFingerprint(const base::FilePath& folder, const base::FilePath& 
 #elif BUILDFLAG(IS_WIN)
   WIN32_FILE_ATTRIBUTE_DATA looked;
   if (!::GetFileAttributesExW(path.value().c_str(), GetFileExInfoStandard, &looked)) {
-    fingerprint.presence = Presence::kUnreadable;
-    if (!NotFound(::GetLastError())) return fingerprint;
-    // Absent only when the folder around it is a folder, or is not made yet.
-    const DWORD around = ::GetFileAttributesW(folder.value().c_str());
-    if (around == INVALID_FILE_ATTRIBUTES ? NotFound(::GetLastError()) : (around & FILE_ATTRIBUTE_DIRECTORY) != 0) fingerprint.presence = Presence::kAbsent;
+    fingerprint.presence = NotFound(::GetLastError()) ? AbsentOrProblem(folder) : Presence::kUnreadable;
     return fingerprint;
   }
   base::File::Info info;
@@ -1811,6 +1828,13 @@ class ConfigService::Worker {
     std::map<base::FilePath, std::unique_ptr<HeardWatcher>> watchers;
     bool made = false;
     for (const auto& [path, type] : wanted) {
+#if BUILDFLAG(IS_WIN)
+      if (base::PathExists(path)) {
+        absent_theme_watches_.erase(path);
+      } else {
+        absent_theme_watches_.insert(path);
+      }
+#endif
       if (watchers.contains(path)) continue;
       if (auto found = theme_watchers_.find(path); found != theme_watchers_.end() && found->second) {
         watchers.emplace(path, std::move(found->second));
@@ -1851,6 +1875,11 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     // An error: that watcher will not call again, so it is made anew by the reload.
     if (error) theme_watchers_.erase(path);
+#if BUILDFLAG(IS_WIN)
+    // In place of a folder that is not there Windows watches the nearest one that is, and reports all that happens in it (Omarchy writes its other files beside
+    // current/). Nothing has changed while the folder is still not there.
+    if (!error && absent_theme_watches_.contains(path) && !base::PathExists(path)) return;
+#endif
     ScheduleReload();
   }
 
@@ -2075,6 +2104,11 @@ class ConfigService::Worker {
       retry_timer_.Start(FROM_HERE, base::Seconds(1), base::BindOnce(&Worker::RetryWatching, base::Unretained(this)));
       return;
     }
+#if BUILDFLAG(IS_WIN)
+    // As for Omarchy's folder below: a config folder that is not there yet is watched through a folder around it, %APPDATA% itself, where other programs write
+    // all the time.
+    if (!folder_exists_ && !base::PathExists(options_.config_folder)) return;
+#endif
     ScheduleReload();
   }
 
@@ -2150,6 +2184,9 @@ class ConfigService::Worker {
   std::vector<config::ThemeStatus> shipped_statuses_;  // for config-status.json, as startup read them
   std::optional<ShippedThemes> shipped_;
   std::map<base::FilePath, std::unique_ptr<HeardWatcher>> theme_watchers_;
+#if BUILDFLAG(IS_WIN)
+  std::set<base::FilePath> absent_theme_watches_;  // watched paths that were not there at the last reload
+#endif
   bool omarchy_seen_ = false;
   base::OneShotTimer swap_timer_;
   LinkRetryWaits link_waits_;
@@ -2407,6 +2444,10 @@ config::FolderResult ConfigService::ResolveFolderFromProcess() {
   if (command_line->HasSwitch(kConfigDirSwitch)) inputs.switch_dir = command_line->GetSwitchValuePath(kConfigDirSwitch).AsUTF8Unsafe();
   std::unique_ptr<base::Environment> environment = base::Environment::Create();
   inputs.env_dir = environment->GetVar(kConfigDirEnvironment);  // set but empty stays set (and is refused)
+#if BUILDFLAG(IS_WIN)
+  // On Windows base reads a set but empty variable as not set; asked for the size alone, Windows still says it is there.
+  if (!inputs.env_dir && ::GetEnvironmentVariableW(base::UTF8ToWide(kConfigDirEnvironment).c_str(), nullptr, 0) > 0) inputs.env_dir.emplace();
+#endif
   inputs.xdg_config_home = environment->GetVar("XDG_CONFIG_HOME");
   inputs.home = environment->GetVar("HOME");
   inputs.appdata = environment->GetVar("APPDATA");
@@ -2474,7 +2515,13 @@ void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
     options.status_file = user_data_dir.AppendASCII(kConfigStatusFileName);
     options.shortcuts_move_file = user_data_dir.AppendASCII(kShortcutsMoveFileName);
   }
-  if (const auto home = base::Environment::Create()->GetVar("HOME")) options.home_folder = base::FilePath::FromUTF8Unsafe(*home);
+  // Where a linked config folder stops being looked for. Windows sets no HOME, and %APPDATA% is under the profile folder.
+#if BUILDFLAG(IS_WIN)
+  const auto home = base::Environment::Create()->GetVar("USERPROFILE");
+#else
+  const auto home = base::Environment::Create()->GetVar("HOME");
+#endif
+  if (home) options.home_folder = base::FilePath::FromUTF8Unsafe(*home);
   // Whether this run may change the person's files by itself (a new version's migrations, the settings.toml upgrade below): only the person's real browser, or
   // one given a config folder of its own. A test or a second data directory (--user-data-dir) with the default config folder never writes that folder.
   const bool folder_named = folder.ok && (folder.source == config::FolderSource::kSwitch || folder.source == config::FolderSource::kEnvironment);
