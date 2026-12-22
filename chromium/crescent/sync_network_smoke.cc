@@ -96,15 +96,39 @@ void WindowsAdapters() {
                               "Loopback Pseudo-Interface 1", "Teredo Tunneling Pseudo-Interface", "Npcap Loopback Adapter"}) {
     Check(crescent::ChooseLanHosts({Windows(tunnel, "192.168.50.1", true)}).empty(), std::string("the adapter '") + tunnel + "' is not offered");
   }
-  // Virtual switches are host-only (WSL, the Default Switch, VMware) or a Hyper-V host's way onto the real network through an external switch: offered, after every real one.
-  for (const char* virtual_switch : {"vEthernet (WSL)", "vEthernet (Default Switch)", "vEthernet (External)", "VMware Network Adapter VMnet8", "VirtualBox Host-Only Network", "Hyper-V Virtual Ethernet Adapter", "Docker"}) {
-    Check(crescent::ChooseLanHosts({Windows(virtual_switch, "192.168.50.1", true)}) == V{"192.168.50.1"}, std::string("the virtual switch '") + virtual_switch + "' is offered when it is all there is");
+  // Host-only networks: never a way to this PC for another device, not even when there is nothing else.
+  for (const char* host_only : {"vEthernet (WSL)", "vEthernet (WSL (Hyper-V firewall))", "vEthernet (Default Switch)", "vEthernet (nat)", "VMware Network Adapter VMnet8", "VirtualBox Host-Only Network", "Docker"}) {
+    Check(crescent::ChooseLanHosts({Windows(host_only, "192.168.50.1", true)}).empty(), std::string("the host-only adapter '") + host_only + "' is never offered");
   }
+  // VirtualBox's and VMware's adapters are called "Ethernet 2": the driver's description is what gives them away.
+  for (const char* description : {"VirtualBox Host-Only Ethernet Adapter", "VMware Virtual Ethernet Adapter for VMnet1", "TAP-Windows Adapter V9", "WireGuard Tunnel", "Cisco AnyConnect Virtual Miniport Adapter",
+                                  "PANGP Virtual Ethernet Adapter", "Fortinet Virtual Ethernet Adapter", "ZeroTier Virtual Port"}) {
+    crescent::SyncInterface adapter = Windows("Ethernet 2", "192.168.56.1", true);
+    adapter.description = description;
+    adapter.virtual_adapter = true;
+    Check(crescent::ChooseLanHosts({adapter}).empty() && crescent::ChooseLocateHosts({adapter}, "0.0.0.0").empty(), std::string("an 'Ethernet 2' that is a '") + description + "' is not offered or signed");
+  }
+  // A Hyper-V host's external switch is its own way onto the network: offered when no real adapter has an address, and not beside one.
+  crescent::SyncInterface external = Windows("vEthernet (External)", "192.168.1.30", true);
+  external.description = "Hyper-V Virtual Ethernet Adapter";
+  external.virtual_adapter = true;
+  Check(crescent::ChooseLanHosts({external}) == V{"192.168.1.30"}, "an external switch with no real adapter beside it is offered");
+  Check(crescent::ChooseLanHosts({external, Windows("Ethernet", "192.168.1.20", true)}) == V{"192.168.1.20"}, "beside a real adapter it is not");
+  Check(crescent::ChooseLocateHosts({external}, "0.0.0.0").empty(), "and it is never signed as an address the Hub listens on");
+  crescent::SyncInterface bridge = Windows("Network Bridge", "10.0.0.9", true);
+  bridge.virtual_adapter = true;
+  Check(crescent::ChooseLanHosts({bridge, Windows("Tailscale", "100.99.0.4", false)}) == V({"100.99.0.4", "10.0.0.9"}), "a bridge is offered after a tailnet's address");
+  crescent::SyncInterface usb = Windows("Ethernet 4", "192.168.7.2", true);
+  usb.description = "Realtek USB GbE Family Controller";
+  Check(crescent::ChooseLanHosts({usb}) == V{"192.168.7.2"}, "a USB network adapter is a real one");
   Check(crescent::ChooseLanHosts({Windows("Tailscale", "100.101.5.5", false)}) == V{"100.101.5.5"}, "a tailnet's adapter with a tailnet address is offered");
   Check(crescent::ChooseLanHosts({Windows("Tailscale", "10.0.0.5", false)}).empty(), "but not with a private one");
+  crescent::SyncInterface tailscale = Windows("Tailscale", "100.99.0.4", false);
+  tailscale.description = "Tailscale Tunnel";
+  tailscale.virtual_adapter = true;
   Check(crescent::ChooseLanHosts({Windows("vEthernet (WSL)", "172.24.0.1", true), Windows("Ethernet 3", "192.168.1.22", true), Windows("VMware Network Adapter VMnet1", "192.168.100.1", true),
-                                  Windows("Tailscale", "100.99.0.4", false)}) == V({"192.168.1.22", "100.99.0.4", "172.24.0.1", "192.168.100.1"}),
-        "a Windows machine with WSL and VMware offers its real adapter first, then the tailnet, then the virtual switches");
+                                  tailscale}) == V({"192.168.1.22", "100.99.0.4"}),
+        "a Windows machine with WSL and VMware offers its real adapter and its tailnet, nothing else");
 }
 
 void ThisMachine() {

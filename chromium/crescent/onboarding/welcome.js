@@ -78,7 +78,7 @@
   }
 
   const sections = [...document.querySelectorAll('.step')];
-  // A browser without sync (Windows today) has nothing to sign in for: Welcome starts at the first step that does something there, with no way back before it.
+  // A browser without sync has nothing to sign in for: Welcome starts at the first step that does something there, with no way back before it.
   // One that can join a library but not host one (`joinAvailable` without `syncAvailable`) has every step but those that make a Hub or a Cloud library.
   const SYNC_STEPS = new Set([1, 9, 10, 11, 13, 14, 15]), HOST_STEPS = new Set([10, 13, 15]);
   const hostOffered = () => state.server?.syncAvailable !== false;
@@ -87,8 +87,8 @@
   const reachable = step => syncOffered() ? hostOffered() || !HOST_STEPS.has(step) : !(SYNC_STEPS.has(step) || step < firstStep());
   const NO_HOSTING_TEXT = 'Sync can’t be set up from this computer yet. Set it up on a Mac first, then sign in to the same account here to join it.';
 
-  // The computer's word, on a PC that may join a library: the page is written for a Mac. "PC" is this computer; one that may be either (the Hub, another of the person's) is a "computer".
-  // Nobody else sees a change. A sentence about the Mac that hosts ("Your Mac hosts the Hub") stays as it is.
+  // The computer's word, on a PC with sync: the page is written for a Mac. "PC" is this computer; one that may be either (the Hub, another of the person's) is a "computer".
+  // Nobody else sees a change.
   const PC_WORDS = [
     [/\bHub Mac\b/g, 'Hub computer'],
     [/\b([Tt])his Mac\b/g, '$1his PC'],
@@ -96,7 +96,8 @@
     [/\b([Yy]our|[Bb]oth|[Oo]ther|and|the) Macs\b/g, '$1 computers'],
     [/\bA Mac is\b/g, 'A computer is'],
     [/\bMac settings\b/g, 'computer settings'],
-    [/\byour Mac can even\b/g, 'your computer can even'],
+    [/\b([Yy])our Mac\b/g, '$1our computer'],
+    [/\b([Tt])he Mac\b/g, '$1he computer'],
     [/\bfor Mac\b/g, 'for Windows'],
     [/\bmacOS default browser\b/g, 'Windows default browser'],
   ];
@@ -1852,8 +1853,10 @@
 
   // What the page says when the Hub could not start. macOS refusing the Keychain (the Hub's keys are sealed in it) is the common one, and the way out is a prompt the person answers on the next try.
   const KEYCHAIN_REFUSED = 'macOS didn’t let Crescent use the Keychain. Choose Try again, and when macOS asks, enter your Mac login password and choose Always Allow.';
+  // (Windows protects the keys itself: nothing is asked.)
+  const DPAPI_REFUSED = 'Windows didn’t let Crescent protect the sync keys just now. Choose Try again. If it keeps happening, restart this PC.';
   function hubStartText(result) {
-    return result.hubError === 'SECRETS_UNAVAILABLE' ? KEYCHAIN_REFUSED : result.message || 'Crescent Browser couldn’t start the Personal Hub.';
+    return result.hubError === 'SECRETS_UNAVAILABLE' ? (navigator.platform.startsWith('Win') ? DPAPI_REFUSED : KEYCHAIN_REFUSED) : result.message || 'Crescent Browser couldn’t start the Personal Hub.';
   }
   // "Use just this Mac" on that page: the person leaves at once, onto the same way on as "Just this Mac" (Import). Giving the Hub reservation back is tried
   // in the background and is never waited for: if it cannot be done (the Keychain that refused the Hub also seals what giving it back reads, or the account service does not answer),
@@ -1915,9 +1918,11 @@
   const OLD_HUB_FREE_NOTE = 'Your earlier Hub is still on this Mac. Continuing free reconnects that same Hub to your account: its paired phones stay, and if you saved its Recovery Kit you won’t be asked for it again.';
   const planIds = () => Object.keys(CLOUD_PRICING.plans);
   const widestPlan = () => Math.max(...Object.values(CLOUD_PRICING.plans).map(plan => plan.devices));
+  // A PC is sold no Crescent Cloud plan yet (native: MayBuyCloudPlan): page 2 offers it the Hub alone.
+  const plansSold = () => state.server?.cloudPlansSold !== false;
   // The plans that fit this many devices: Free always, each Crescent Cloud plan that covers them (plan.devices is the most it covers).
   function plansFor(count) {
-    return ['free', ...Object.entries(CLOUD_PRICING.plans).filter(([, plan]) => count <= plan.devices).map(([id]) => id)];
+    return ['free', ...(plansSold() ? Object.entries(CLOUD_PRICING.plans).filter(([, plan]) => count <= plan.devices).map(([id]) => id) : [])];
   }
 
   function buildPlanCards() {
@@ -1986,7 +1991,7 @@
       button.disabled = goDisabled;
     }
     // Above what the Crescent Cloud plans cover, only Free is left, and the page says why.
-    const beyond = fit.length === 1;
+    const beyond = plansSold() && fit.length === 1;
     $('plan-limit').textContent = `Crescent Cloud plans cover up to ${widestPlan()} devices.`;
     $('plan-limit').hidden = !beyond;
     const names = fit.map(choiceName);
@@ -2668,7 +2673,7 @@
     $('setup-signout').hidden = result.signOutBlocked === true ||
       (!['conflict', 'unavailable', 'changed', 'rejoinFailed'].includes(setupState) && !(setupState === 'conflict' && refusalsWithoutRetry.has(result.conflict)));
     // A PC needs no account: before signing in it may be used on its own. (A Mac's page 1 only signs in.)
-    $('setup-local').hidden = !(setupState === 'guest' && !hostOffered() && navigator.platform.startsWith('Win'));
+    $('setup-local').hidden = !(setupState === 'guest' && navigator.platform.startsWith('Win'));
     renderAccountOptions();
 
     renderHubChoices(message);

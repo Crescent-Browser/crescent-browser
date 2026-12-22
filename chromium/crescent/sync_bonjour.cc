@@ -384,7 +384,7 @@ void SyncBonjourBrowser::Deliver(uint64_t look, Outcome outcome) {
   std::move(done).Run(std::move(outcome));
 }
 
-#else  // not macOS
+#elif !BUILDFLAG(IS_WIN)  // neither (Windows: sync_bonjour_win.cc)
 
 struct SyncBonjour::Native {};
 

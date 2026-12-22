@@ -1484,6 +1484,9 @@ executable("other_computers_smoke") {
 source_set("sync_network") {
   sources = [ "sync_network.cc", "sync_network.h" ]
   public_deps = [ "//base", "//net" ]
+  if (is_win) {
+    libs = [ "iphlpapi.lib" ]
+  }
 }
 executable("sync_network_smoke") {
   testonly = true
@@ -1511,6 +1514,14 @@ executable("hub_rediscovery_smoke") {
 source_set("sync_bonjour") {
   sources = [ "sync_bonjour.cc", "sync_bonjour.h" ]
   public_deps = [ "//base" ]
+  if (is_win) {
+    sources += [ "sync_bonjour_win.cc", "sync_dns_sd.h" ]
+    libs = [ "dnsapi.lib", "ws2_32.lib" ]
+  }
+}
+executable("sync_dns_sd_smoke") {
+  testonly = true
+  sources = [ "sync_dns_sd.h", "sync_dns_sd_smoke.cc" ]
 }
 if (is_mac) {
   executable("sync_bonjour_smoke") {
@@ -1910,6 +1921,7 @@ group("sync_core_smokes") {
     ":content_blocking_smoke",
     ":sync_header_smoke",
     ":sync_network_smoke",
+    ":sync_dns_sd_smoke",
     ":vpn_route_smoke",
     ":sync_vectors_smoke",
     ":update_logic_smoke",

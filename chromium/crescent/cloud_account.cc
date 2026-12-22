@@ -1103,7 +1103,7 @@ std::string CloudAccount::InstallationHash() {
 
 void CloudAccount::HubMoveCall(std::string body, base::OnceCallback<void(int, std::string)> done) {
   // (A move of the Hub between two computers makes this one the account's Hub, or speaks as it.)
-  if (!MayBeAccountHub() || !session_ || phase_ != Phase::kSignedIn) {
+  if (!MayTakeOverHub() || !session_ || phase_ != Phase::kSignedIn) {
     std::move(done).Run(0, std::string());
     return;
   }
@@ -2226,7 +2226,7 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
   // "Retire the old Hub and connect" (Welcome): this Mac hosted a Hub before and the account's Hub is on another Mac now. The person has chosen to give the old one up, so it is
   // stopped and moved aside whole (never deleted: its vault, keys, phones and Recovery Kit state stay in the "Crescent Retired Hub" folder), and the join goes on from a lookup.
   if (action == "retireOldHub") {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     if (IsOnboardingHost() || SignedInCount() != 1 || !old_hub_on_disk_ || HubIsAnotherAccounts() ||
         !SavedRelationship().empty()) {
       std::move(done).Run("conflict");
@@ -2318,7 +2318,7 @@ void CloudAccount::OnboardingSetup(std::string action, SetupReply done) {
   auto* local = g_browser_process->local_state();
   if (local->GetString(kHubInstallationPref).empty())
     local->SetString(kHubInstallationPref, base::Uuid::GenerateRandomV4().AsLowercaseString());
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (action == "claim") {
     // Persist the installation proof before creating the remote row. An old
     // detached client directory must never reserve a host it cannot start.

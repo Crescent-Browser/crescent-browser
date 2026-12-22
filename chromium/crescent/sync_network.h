@@ -10,6 +10,10 @@
 
 #include "net/base/ip_address.h"
 
+namespace net {
+struct NetworkInterface;
+}
+
 namespace crescent {
 
 // An interface as the ordering sees it: the OS's list is turned into these, tests make their own.
@@ -18,7 +22,13 @@ struct SyncInterface {
   std::string friendly_name;      // what a person sees; the same as name except on Windows ("Ethernet 2", "vEthernet (WSL)")
   bool wifi_or_ethernet = false;  // the OS knows it as a Wi-Fi or wired interface
   net::IPAddress address;         // one address of the interface
+  // Windows only, where neither name says reliably what an adapter is (VirtualBox's is an "Ethernet 2"):
+  std::string description;        // the driver's name for it ("Intel(R) Wi-Fi 6 AX201", "VirtualBox Host-Only Ethernet Adapter")
+  bool virtual_adapter = false;   // the system says no hardware is behind it
 };
+
+// One entry of net::GetNetworkList as the ordering sees it, with what Windows says of the adapter. Blocking.
+SyncInterface ToSyncInterface(const net::NetworkInterface& interface);
 
 // Whether `address` is on a network a person's devices share: IPv4 loopback, private (10/8, 172.16/12, 192.168/16), link-local (169.254/16) and carrier-grade NAT
 // (100.64/10, where tailnets live). IPv4-mapped IPv6 addresses count as their IPv4 address; any other IPv6 address does not (IPv4 only for now).
@@ -26,7 +36,9 @@ bool IsLocalNetworkAddress(const net::IPAddress& address);
 
 // The hosts a phone can reach this machine at, best first: private IPv4 addresses (10/8, 172.16/12, 192.168/16) of Wi-Fi and wired interfaces, "en0" first, then other private
 // addresses, then CGNAT (a tailnet, also on a tunnel interface), and link-local addresses only when nothing else is left. Loopback, IPv6 and addresses of virtual interfaces (VM
-// bridges, containers, AirDrop, tunnels) are never offered, except a tailnet's address on a tunnel; no address is offered twice.
+// bridges, containers, AirDrop, tunnels) are never offered, except a tailnet's address on a tunnel; no address is offered twice. On Windows the host-only networks (WSL, the
+// Default Switch, VirtualBox, VMware) are never offered either; another virtual adapter (a Hyper-V host's external switch, a network bridge) only when no real one has a
+// private address, since it is then this PC's own way onto the network.
 std::vector<std::string> ChooseLanHosts(const std::vector<SyncInterface>& interfaces);
 
 // The addresses this Hub may SIGN as ones it listens on (GET /v2/locate, SPEC 10.7): RFC 1918 IPv4 addresses of this machine's Wi-Fi and wired interfaces as they are NOW, and only those that the

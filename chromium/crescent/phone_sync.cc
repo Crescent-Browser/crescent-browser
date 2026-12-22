@@ -74,12 +74,15 @@
 #endif
 #if BUILDFLAG(IS_MAC)
 #include "crescent/hub_move.h"
+#endif
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "crescent/profile_handoff.h"
 #endif
 #include "crescent/sync_qa_run.h"
 #if BUILDFLAG(IS_WIN)
 #include "crescent/private_folder.h"
+#include "crescent/sync_dns_sd.h"
 #endif
 #include "crescent/keychain_retry.h"
 #include "crescent/phone_sync_qa.h"
@@ -174,11 +177,7 @@ void AppendQaLine(base::FilePath path, std::string line, bool owner_only) {
 }  // namespace
 
 bool PhoneSyncAvailable() {
-#if BUILDFLAG(IS_WIN)
-  return SyncQaRun(kQaSwitch);
-#else
   return true;
-#endif
 }
 
 // Used on the service's task runner only.
@@ -309,9 +308,7 @@ void PhoneSync::QaSecret(base::DictValue secret) {
 
 void PhoneSync::StartIfEnabled() {
 #if BUILDFLAG(IS_WIN)
-  // A test run is a Hub's, or a joining computer's, which hosts nothing and starts its own side below.
-  if (!PhoneSyncAvailable() && !DesktopSyncJoin::QaEnabled()) return;
-  StartQaHub();
+  StartQaHub();  // (nothing outside a test run)
 #endif
   if (checked_at_launch_ || holder_ || view_.kind != View::Kind::kOff) {
     return;
@@ -444,8 +441,14 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
   options.software = "Crescent Browser";
   options.bonjour_name = "Crescent Browser";
 #if BUILDFLAG(IS_WIN)
-  // A test run's Hub listens on this computer only, and its codes say 127.0.0.1: nothing outside reaches it, and Windows Firewall has nothing to ask (tools/windows-sync-qa.mjs).
-  if (SyncQaRun(kQaSwitch)) options.bind_address = "127.0.0.1";
+  // mDNSResponder gives a second Mac's "Crescent Browser" a number of its own; here the computer's name keeps two Hubs apart.
+  options.bonjour_name = DnsSdName("Crescent Browser", crescent::ComputerName());
+  // A test run's Hub listens on this computer only, and its codes say 127.0.0.1: nothing outside reaches it, Windows Firewall has nothing to ask, and it is not announced
+  // (tools/windows-sync-qa.mjs).
+  if (SyncQaRun(kQaSwitch)) {
+    options.bind_address = "127.0.0.1";
+    options.bonjour_name.clear();
+  }
 #endif
   options.device_label = [box = label_box_](const std::string& device) {
     base::AutoLock lock(box->lock);
@@ -997,7 +1000,7 @@ void PhoneSync::PublishTick() {
 }
 
 void PhoneSync::PrepareLibraryWindow([[maybe_unused]] const std::set<std::string>& excluded) {
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   if (!manager || window_step_ || ProfilePicker::IsFirstRunOpen() || BrowserIsQuitting()) return;
   for (const ProfileAttributesEntry* entry : manager->GetProfileAttributesStorage().GetAllProfilesAttributes()) {
@@ -3514,29 +3517,24 @@ void PhoneSync::PublishVpnRoute(const std::string& provider, const std::string& 
 void PhoneSync::PublishHubMac() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   if (view_.kind != View::Kind::kOn || hub_mac_publishing_ || !holder_) return;
+  Profile* profile = nullptr;
 #if BUILDFLAG(IS_WIN)
-  // No account hosts a Hub on Windows (cloud_account_policy.h: MayBeAccountHub): only a test run has one here.
-  Profile* profile = QaHubProfile();
-  if (!profile) return;
-#else
+  profile = QaHubProfile();  // (a test run, where nobody is signed in)
+#endif
   // The Profile that hosts the Hub is the one the account is signed in on; with none signed in, or Profiles of different accounts, nothing is said (a joined Mac then does not link by itself).
   // Two Profiles signed in to the same account: the one the account service says hosts the Hub (the first by folder name when both do).
-  if (!cloud::CloudAccount::SignedInProfilesShareOneAccount()) return;
-  auto* manager = g_browser_process->profile_manager();
-  if (!manager) return;
-  Profile* profile = nullptr;
-  cloud::CloudAccount* account = nullptr;
-  for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths(/*include_signing_out=*/false)) {
-    Profile* candidate = manager->GetProfileByPath(path);
-    auto* candidate_account = candidate ? cloud::CloudAccount::ForProfile(candidate) : nullptr;
-    if (!candidate_account || !candidate_account->IsOnboardingHost()) continue;
-    if (!profile || candidate->GetPath().BaseName().AsUTF8Unsafe() < profile->GetPath().BaseName().AsUTF8Unsafe()) {
-      profile = candidate;
-      account = candidate_account;
+  if (!profile) {
+    if (!cloud::CloudAccount::SignedInProfilesShareOneAccount()) return;
+    auto* manager = g_browser_process->profile_manager();
+    if (!manager) return;
+    for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths(/*include_signing_out=*/false)) {
+      Profile* candidate = manager->GetProfileByPath(path);
+      auto* candidate_account = candidate ? cloud::CloudAccount::ForProfile(candidate) : nullptr;
+      if (!candidate_account || !candidate_account->IsOnboardingHost()) continue;
+      if (!profile || candidate->GetPath().BaseName().AsUTF8Unsafe() < profile->GetPath().BaseName().AsUTF8Unsafe()) profile = candidate;
     }
   }
-  if (!account) return;
-#endif
+  if (!profile) return;
   const auto value = crescent::mac_sync::MakeHubMacValue(ProfileSyncIdOf(profile->GetPrefs()), crescent::ComputerName());
   if (!value) return;
   const std::string wanted = value->profile + "\n" + value->name;

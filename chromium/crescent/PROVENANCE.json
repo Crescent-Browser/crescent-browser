@@ -1996,10 +1996,19 @@
     "sync_bonjour_smoke.cc": {
       "provenance": "crescent"
     },
+    "sync_bonjour_win.cc": {
+      "provenance": "crescent"
+    },
     "sync_client_available.h": {
       "provenance": "crescent"
     },
     "sync_cloud_qa.h": {
+      "provenance": "crescent"
+    },
+    "sync_dns_sd.h": {
+      "provenance": "crescent"
+    },
+    "sync_dns_sd_smoke.cc": {
       "provenance": "crescent"
     },
     "sync_e2e_host.h": {
