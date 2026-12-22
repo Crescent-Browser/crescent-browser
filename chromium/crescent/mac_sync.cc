@@ -1894,7 +1894,6 @@ void MacSync::OnLibraryLook(uint64_t pairing, std::set<std::string> opened) {
       [](base::WeakPtr<MacSync> self, uint64_t pairing, std::string folder, bool sync_it, Profile* profile) {
         if (!self || self->pairing_generation_ != pairing) return;
         const bool ready = profile && (self->library_opened_.contains(folder) || self->PrepareLibraryWindow(profile));
-#if BUILDFLAG(IS_MAC)
         Profile* signed_in = self->SignedInProfile();
         auto* account = ready && sync_it && signed_in ? cloud::CloudAccount::ForProfile(signed_in) : nullptr;
         if (!sync_it || !account) {
@@ -1914,10 +1913,6 @@ void MacSync::OnLibraryLook(uint64_t pairing, std::set<std::string> opened) {
               self->LibraryStepDone(folder, answer == "profileLinked" || answer == "profileQueued");
             },
             self, pairing, folder));
-#else
-        // Adding a Profile to the Cloud library is the account side's (cloud_account.h), macOS only so far: only what needs no account is done.
-        self->LibraryStepDone(folder, ready && !sync_it);
-#endif
       },
       weak_.GetWeakPtr(), pairing, folder, sync_it));
 }
