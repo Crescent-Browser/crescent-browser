@@ -17,6 +17,8 @@
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
 #include "base/supports_user_data.h"
+#include "base/task/sequenced_task_runner.h"
+#include "base/time/time.h"
 #include "chrome/browser/extensions/tab_helper.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_observer.h"
@@ -54,6 +56,9 @@ namespace crescent {
 namespace {
 
 const int kHubKey = 0;
+
+// How long after the renderer dropped a request the page is looked at again. A moment, not at once: the change to the scripts that made it drop one may still be under way.
+constexpr base::TimeDelta kAskAgainAfter = base::Milliseconds(200);
 
 // One per regular Profile: tells the pages of the Profile that what they are to have may have changed (a boost read, a boost registered, a Space's look, the theme, the
 // computer's own appearance), once, whatever the number of pages. Each page then works out for itself whether anything is to be done: most are not boosted at all.
@@ -378,6 +383,10 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
     // The renderer answered for this very document, with no error. And where the frame was when it answered still has the boost: a page can move between our address and its
     // own (history.pushState) before the renderer gets to the request.
     bool done = results.size() == 1 && results[0].frame_responded && results[0].error.empty() && results[0].document_id == document_id;
+    // The renderer drops a request that is still waiting for its place in the load when the extension's scripts change (a boost switched on or off does that), and answers it as
+    // it answers one that ran, but with no address. It did not run: the stylesheet is as it was, and it is asked for again.
+    const bool dropped = done && !results[0].url.is_valid();
+    if (dropped) done = false;
     bool moved = false;
     SuperBoostEngine* engine = Engine();
     if (done && !op.remove && engine) {
@@ -392,6 +401,9 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
     // puts it on. One that landed on a page it should not be on is taken off at once.
     if (!done) {
       Finish(token, moved);
+      if (dropped) {
+        base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&SuperBoostTabHelper::Refresh, weak_factory_.GetWeakPtr()), kAskAgainAfter);
+      }
       return;
     }
     Send(token, std::move(steps), index + 1);

@@ -21,8 +21,10 @@
 //                              switching it off, and on again, with nothing reloaded, takes the CSS off, and puts it back on, in the frame too.
 //   eightyFramesLoseCss        9: a page with 80 frames, all loading at once, of a registered boost with `frames = "all"`: switching the boost off takes the CSS off the
 //                              page and every frame. A stylesheet put on twice while a document loads (by Chromium and by the browser) would stay once here.
+//   offWhileLoading           10: a boost switched off while a page of its site is still coming in (the server holds the rest back, for longer each round) is off the page
+//                              once it is loaded, and stays off. A removal that waits for the page is dropped by Chromium when the extension's scripts change.
 // Not reachable here: a change of a Space's look while the page is open (the replacement of the theme sheet needs a window the person changes; the plan's rules for it are
-// in the ctest), a private window (needs a window), a boost switched off while a page is loading and a page that moves out of a scope as the request for CSS reaches it (races: the
+// in the ctest), a private window (needs a window), a page that moves out of a scope as the request for CSS reaches it (races: the
 // plan's rules for them are in the ctest and the smoke), the Web Store (this run reaches no other host), `frames = "all"` in a frame of another site (checked by hand), and Windows, where the folder watch does not see an edit
 // until the next start.
 //
@@ -59,7 +61,7 @@ const home = resolve(scratch, 'home');
 await mkdir(home);
 
 const NAMES = ['cssBeforeTheFirstScript', 'strictCspStillGetsCss', 'switchingOffTakesCssOff', 'editChangesOpenPage', 'variablesOnlyWhereBoosted', 'pathsAreAppliedPerTab',
-  'restoredTabGetsCss', 'framesAreReconciled', 'eightyFramesLoseCss'];
+  'restoredTabGetsCss', 'framesAreReconciled', 'eightyFramesLoseCss', 'offWhileLoading'];
 
 // ---- The pages of this run ----
 // Every page is written to say, for the test, what it had at its first script (in the head: before the parser has made a body) and a marker that is new at every load,
@@ -72,8 +74,16 @@ const page = title => `<!doctype html><html><head><meta charset="utf-8"><title>$
 </script>
 <style>html { background-color: rgb(250, 0, 0); }</style></head><body><p id="t">${title}</p></body></html>`;
 const requests = [];
+const held = [];  // what ends each page of /slow that is coming in
 const server = createServer((request, response) => {
   requests.push(request.url);
+  if (request.url.startsWith('/slow')) {
+    const [first, rest] = page(request.url).split('</head>');
+    response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store'});
+    response.write(first + '</head><body>' + ' '.repeat(2048));
+    held.push(() => response.end(rest));
+    return;
+  }
   const csp = request.url.startsWith('/csp');
   response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...(csp ? {'content-security-policy': "default-src 'none'; style-src 'none'; script-src 'unsafe-inline'"} : {})});
   // A page with a frame of its own site inside it.
@@ -332,6 +342,29 @@ try {
       await waitFor(async () => await count(BOOST_COLOR) === 81, 'The CSS did not come back to every frame');
       await many.close();
       return {frames: 81};
+    });
+
+    await check('offWhileLoading', async () => {
+      const waits = [0, 250, 750, 1500];
+      for (const [round, wait] of waits.entries()) {
+        await writeBoost(one, BOOSTED + '.test', {'boost.toml': tomlFor(BOOSTED)});
+        await waitFor(async () => (await boosted.look()).background === BOOST_COLOR, 'The boost is not on again');
+        const tab = await browser.open('about:blank');
+        await tab.navigate(url(BOOSTED, '/slow-' + round));
+        const finish = await waitFor(async () => held.shift(), 'The slow page was not asked for');
+        await waitFor(async () => (await tab.look()).background === BOOST_COLOR, 'The page that is coming in was not styled');
+        await writeBoost(one, BOOSTED + '.test', {'boost.toml': tomlFor(BOOSTED, 'enabled = false\n')});
+        await sleep(wait);
+        finish();
+        await waitFor(async () => { const look = await tab.look(); return look.ready === 'complete' && look.background === PAGE_COLOR; },
+          `The page kept the CSS of a boost that was switched off ${wait} ms before it was all there`, 15000);
+        await sleep(1000);
+        assert.equal((await tab.look()).background, PAGE_COLOR, 'the CSS came back');
+        await tab.close();
+      }
+      await writeBoost(one, BOOSTED + '.test', {'boost.toml': tomlFor(BOOSTED)});
+      await waitFor(async () => (await boosted.look()).background === BOOST_COLOR, 'The boost is not on again');
+      return {rounds: waits.length};
     });
 
     // Leave a boosted tab and a plain one in the session for the next run.
