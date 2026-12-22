@@ -55,6 +55,10 @@
 #include <native/core/config/reset.h>
 #include <native/core/config/settings_map.h>
 
+#if BUILDFLAG(IS_WIN)
+#include "crescent/private_folder.h"
+#endif
+
 #if BUILDFLAG(IS_POSIX)
 #include <errno.h>
 #include <fcntl.h>
@@ -2496,6 +2500,11 @@ base::FilePath ConfigService::OmarchyFolderFromProcess() {
 void ConfigService::StartBrowserService(const base::FilePath& user_data_dir) {
   std::unique_ptr<ConfigService>& service = BrowserService();
   if (service) return;
+#if BUILDFLAG(IS_WIN)
+  // This is Crescent's first step of a start, before any window: a sync folder that was between its two names when the browser last stopped gets its name back
+  // before anything looks whether it is there (crescent/private_folder.h).
+  RecoverPrivateFolders(user_data_dir);
+#endif
   ConfigServiceOptions options;
   const config::FolderResult folder = ResolveFolderFromProcess();
   if (folder.ok) {

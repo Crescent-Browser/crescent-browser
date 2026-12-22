@@ -247,6 +247,136 @@ void LinkAbove(const base::FilePath& drive) {
   CHECK_TEST(Lists(theirs) == before);
 }
 
+// Every file under `folder` with what is in it, and every folder, by its path from `folder`.
+std::map<std::wstring, std::string> Tree(const base::FilePath& folder) {
+  std::map<std::wstring, std::string> tree;
+  base::FileEnumerator inside(folder, /*recursive=*/true, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath path = inside.Next(); !path.empty(); path = inside.Next()) {
+    std::string text = "(folder)";
+    if (!base::DirectoryExists(path)) CHECK_TEST(base::ReadFileToString(path, &text));
+    tree[path.value().substr(folder.value().size())] = text;
+  }
+  return tree;
+}
+
+bool NoReplacementLeft(const base::FilePath& folder) {
+  return !base::PathExists(base::FilePath(folder.value() + L".crescent-new")) && !base::PathExists(base::FilePath(folder.value() + L".crescent-old"));
+}
+
+bool AllClosed(const base::FilePath& folder) {
+  if (!Protected(folder) || OthersGetIn(folder)) return false;
+  base::FileEnumerator inside(folder, /*recursive=*/true, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath path = inside.Next(); !path.empty(); path = inside.Next()) {
+    if (OthersGetIn(path)) return false;
+  }
+  return true;
+}
+
+// A folder everyone gets into, with a library in it.
+base::FilePath OpenLibrary(const base::FilePath& drive, const std::string& name) {
+  const base::FilePath folder = drive.AppendASCII(name);
+  CHECK_TEST(base::CreateDirectory(folder.AppendASCII("files").AppendASCII("deeper")));
+  CHECK_TEST(base::WriteFile(folder.AppendASCII("hub.sqlite"), std::string(300 * 1000, 'h')) && base::WriteFile(folder.AppendASCII("empty"), ""));
+  CHECK_TEST(base::WriteFile(folder.AppendASCII("files").AppendASCII("deeper").AppendASCII("blob"), "blob"));
+  CHECK_TEST(OthersGetIn(folder) && OthersGetIn(folder.AppendASCII("hub.sqlite")));
+  return folder;
+}
+
+// What was opened while the folder was open keeps the rights it got then: it must not reach the folder that is used afterwards.
+void HeldSinceBefore(const base::FilePath& drive) {
+  const auto open = [](const base::FilePath& path, DWORD access) {
+    return base::win::ScopedHandle(::CreateFileW(path.value().c_str(), access, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                                 FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+  };
+  {
+    // The folder itself, with the right to change its access list.
+    const base::FilePath folder = OpenLibrary(drive, "held-folder");
+    const auto before = Tree(folder);
+    const base::win::ScopedHandle handle = open(folder, READ_CONTROL | WRITE_DAC);
+    CHECK_TEST(handle.is_valid());
+    CHECK_TEST(crescent::MakePrivateFolder(folder));
+    CHECK_TEST(AllClosed(folder) && Tree(folder) == before);
+    // Its holder opens what it holds to everyone again: that is the old folder, not this one.
+    PSECURITY_DESCRIPTOR everyone = nullptr;
+    CHECK_TEST(::ConvertStringSecurityDescriptorToSecurityDescriptorW(L"D:(A;OICI;FA;;;WD)", SDDL_REVISION_1, &everyone, nullptr));
+    BOOL present = FALSE, defaulted = FALSE;
+    PACL list = nullptr;
+    CHECK_TEST(::GetSecurityDescriptorDacl(everyone, &present, &list, &defaulted));
+    ::SetSecurityInfo(handle.get(), SE_FILE_OBJECT, DACL_SECURITY_INFORMATION, nullptr, nullptr, list, nullptr);
+    ::LocalFree(everyone);
+    CHECK_TEST(AllClosed(folder) && base::WriteFile(folder.AppendASCII("later"), "secret") && !OthersGetIn(folder.AppendASCII("later")));
+  }
+  {
+    // A file in it: whether the folder can be replaced or not, what is written afterwards is not read through the old handle.
+    const base::FilePath folder = OpenLibrary(drive, "held-file");
+    const base::FilePath file = folder.AppendASCII("files").AppendASCII("deeper").AppendASCII("blob");
+    const auto lists = Lists(folder);
+    const auto before = Tree(folder);
+    base::win::ScopedHandle handle = open(file, GENERIC_READ);
+    CHECK_TEST(handle.is_valid());
+    if (crescent::MakePrivateFolder(folder)) {
+      CHECK_TEST(base::AppendToFile(file, " and a new secret"));
+      char read[64] = {};
+      DWORD size = 0;
+      CHECK_TEST(::ReadFile(handle.get(), read, sizeof(read), &size, nullptr) && std::string(read, size) == "blob");
+    } else {
+      CHECK_TEST(Lists(folder) == lists && Tree(folder) == before && NoReplacementLeft(folder));
+      handle.Close();
+      CHECK_TEST(crescent::MakePrivateFolder(folder));
+    }
+    CHECK_TEST(NoReplacementLeft(folder) && AllClosed(folder));
+  }
+}
+
+crescent::ReplaceStep g_stop_at;
+
+// Stopped at every step: the library is there once, whole, after the next look, and closed after the next call.
+void CutShort(const base::FilePath& drive) {
+  int number = 0;
+  for (const crescent::ReplaceStep step :
+       {crescent::ReplaceStep::kCopying, crescent::ReplaceStep::kCopied, crescent::ReplaceStep::kOldAside, crescent::ReplaceStep::kNewInPlace}) {
+    for (const bool swept : {true, false}) {  // the start's sweep, and a call that comes without one
+      const base::FilePath parent = drive.AppendASCII("cut-" + std::to_string(number++));
+      CHECK_TEST(base::CreateDirectory(parent));
+      const base::FilePath folder = OpenLibrary(parent, "Crescent Sync Hub");
+      const auto before = Tree(folder);
+      g_stop_at = step;
+      crescent::CrashPrivateFolderForTesting([](crescent::ReplaceStep at) { return at == g_stop_at; });
+      CHECK_TEST(!crescent::MakePrivateFolder(folder));
+      crescent::CrashPrivateFolderForTesting(nullptr);
+      CHECK_TEST(!NoReplacementLeft(folder));
+      CHECK_TEST(base::PathExists(folder) == (step != crescent::ReplaceStep::kOldAside));
+      if (swept) {
+        crescent::RecoverPrivateFolders(parent);
+        CHECK_TEST(NoReplacementLeft(folder) && Tree(folder) == before);
+      }
+      CHECK_TEST(crescent::MakePrivateFolder(folder));
+      CHECK_TEST(NoReplacementLeft(folder) && AllClosed(folder) && Tree(folder) == before);
+    }
+  }
+}
+
+// What a replacement does not leave is not guessed at.
+void LeftBeside(const base::FilePath& drive) {
+  const base::FilePath folder = drive.AppendASCII("beside");
+  const base::FilePath copy(folder.value() + L".crescent-new"), aside(folder.value() + L".crescent-old");
+  CHECK_TEST(crescent::MakePrivateFolder(copy) && base::WriteFile(copy.AppendASCII("a"), "new"));
+  CHECK_TEST(base::CreateDirectory(aside) && base::WriteFile(aside.AppendASCII("a"), "old"));
+  // The folder was made again while it was away, and has something in it: all three stay.
+  CHECK_TEST(base::CreateDirectory(folder) && base::WriteFile(folder.AppendASCII("b"), "made since"));
+  CHECK_TEST(!crescent::MakePrivateFolder(folder));
+  CHECK_TEST(base::PathExists(folder.AppendASCII("b")) && base::PathExists(copy.AppendASCII("a")) && base::PathExists(aside.AppendASCII("a")));
+  // An empty one is in nobody's way: the copy takes its place.
+  CHECK_TEST(base::DeleteFile(folder.AppendASCII("b")) && crescent::MakePrivateFolder(folder));
+  std::string read;
+  CHECK_TEST(NoReplacementLeft(folder) && base::ReadFileToString(folder.AppendASCII("a"), &read) && read == "new");
+  // Only what was replaced, and the folder removed since: it is not brought back.
+  CHECK_TEST(base::Move(folder, aside));
+  crescent::RecoverPrivateFolders(drive);
+  CHECK_TEST(!base::PathExists(folder) && base::PathExists(aside));
+  CHECK_TEST(crescent::MakePrivateFolder(folder) && !base::PathExists(folder.AppendASCII("a")));
+}
+
 }  // namespace
 
 int main() {
@@ -260,5 +390,8 @@ int main() {
   ExistingDestination(drive);
   LinkAbove(drive);
   OneFile(drive);
+  HeldSinceBefore(drive);
+  CutShort(drive);
+  LeftBeside(drive);
   std::printf("%d checks, 0 failures\n", checks);
 }

@@ -1282,6 +1282,9 @@ source_set("config_service") {
   if (is_mac) {
     frameworks = [ "CoreFoundation.framework" ]
   }
+  if (is_win) {
+    deps += [ ":private_folder" ]  # (the start finishes what a replacement of a folder left)
+  }
 }
 executable("config_reset_smoke") {
   testonly = true
