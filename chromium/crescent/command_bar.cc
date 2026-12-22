@@ -117,6 +117,7 @@
 #include "crescent/folder_registry.h"
 #include "crescent/link_file_routes.h"
 #include "crescent/menu_file_entries.h"
+#include "crescent/mod_panels.h"
 #include "crescent/notices.h"
 #include "crescent/page_bar_policy.h"
 #include "crescent/script_runner.h"
@@ -310,6 +311,8 @@ constexpr int kUserCommandAction = -2152;
 constexpr int kMenuNoteAction = -2153;
 // A row a provider's program printed, or what stands for it while there is none ("searching…", "no answer"): crescent/command_providers.h.
 constexpr int kProviderRowAction = -2154;
+// A mod's panel command (mod_panels.h): `user_id` is its id.
+constexpr int kModPanelAction = -2155;
 
 const std::array<ActionSpec, 14>& Actions() {
   static const std::array<ActionSpec, 14> actions{{
@@ -1216,6 +1219,7 @@ class CommandBar : public AutocompleteController::Observer,
   // The entries of commands.jsonc that `query` (the field's text, folded) finds, as rows of ActionRows.
   void AppendUserCommandRows(std::u16string_view query, std::vector<Row>* rows, std::vector<int>* found) const;
   void RunUserCommand(const Row& row);
+  void RunModPanelRow(std::string id);
   // commands.jsonc changed (or was read) while the bar is open: the rows are made again from the entries as they are now.
   void OnCommandEntriesChanged();
   void RebuildRowViews();
@@ -1299,6 +1303,7 @@ class CommandBar : public AutocompleteController::Observer,
   base::ScopedObservation<views::Widget, views::WidgetObserver> widget_observation_{this};
   base::CallbackListSubscription entries_subscription_;
   base::CallbackListSubscription menus_subscription_;
+  base::CallbackListSubscription mod_panels_subscription_;
   ProviderSession provider_session_{&CommandProviders::Get()};
   base::WeakPtrFactory<CommandBar> weak_{this};
 };
@@ -1358,6 +1363,8 @@ CommandBar::CommandBar(CommandBarHost* host, BrowserWindowInterface* browser,
   user_text_ = prefill_;
   entries_subscription_ = CommandFileEntries::Get().Subscribe(base::BindRepeating(&CommandBar::OnCommandEntriesChanged, weak_.GetWeakPtr()));
   menus_subscription_ = MenuFileEntries::Get().Subscribe(base::BindRepeating(&CommandBar::OnMenusChanged, weak_.GetWeakPtr()));
+  // A mod that goes in this Profile takes its row along, whatever other Profiles have.
+  mod_panels_subscription_ = SubscribeToModPanels(browser_.get(), base::BindRepeating(&CommandBar::OnCommandEntriesChanged, weak_.GetWeakPtr()));
   if (!typed.empty()) {
     user_text_ = std::move(typed);
     edited_ = true;
@@ -1817,6 +1824,25 @@ std::vector<Row> CommandBar::ActionRows(std::u16string_view query, size_t limit,
     }
   }
   const size_t before_file = rows.size();
+  // The panels of the mods that are on. menus.toml can rename or hide one like an action; with nothing typed they are listed in @actions only.
+  for (const PanelCommand& command : ModPanelCommandsFor(browser)) {
+    if (query.empty() && scope_ != BarScope::kActions) break;
+    const config::MenuNode* over = MenuOverride(&menus, command.id);
+    if (MenuHides(over)) continue;
+    const std::u16string name = base::UTF8ToUTF16(command.title);
+    const int score = query.empty() ? 0 : MenuNodeScore(query, over, name, {});
+    if (!query.empty() && !score) continue;
+    Row row;
+    row.kind = RowKind::kAction;
+    row.command = kModPanelAction;
+    row.user_id = command.id;
+    row.title = MenuShownName(over, name);
+    row.detail = u"Command";
+    row.hint = EntryKeyText(command.id);
+    row.icon = Icon(vector_icons::kKeyboardIcon);
+    rows.push_back(std::move(row));
+    found.push_back(score);
+  }
   AppendUserCommandRows(query, &rows, &found);
   // Typed text also finds the groups of menus.toml (by title and alias) and its rows outside any group.
   if (!query.empty()) AppendMenuRows("", query, &rows, &found);
@@ -1833,6 +1859,16 @@ MenuRowFacts CommandBar::MenuFactsFor(const config::MenuNode& node) const {
   MenuRowFacts facts;
   const config::MenusResolved& menus = MenuFileEntries::Get().resolved();
   const config::MenuNode* over = MenuOverride(&menus, node.command);
+  if (node.target == config::MenuTarget::kEntry && config::IsModPanelCommandId(node.command)) {
+    for (const PanelCommand& command : ModPanelCommandsFor(browser_.get())) {
+      if (command.id != node.command) continue;
+      const std::u16string own = base::UTF8ToUTF16(command.title);
+      facts.available = true;
+      facts.own_name = MenuShownName(over, own);
+      facts.other_names.push_back(own);
+    }
+    return facts;
+  }
   if (node.target == config::MenuTarget::kEntry) {
     const config::CommandEntry* entry = CommandFileEntries::Get().Find(node.command);
     if (!entry || mode_ == Mode::kSplitPane || mode_ == Mode::kNeighbourPane) return facts;
@@ -1886,6 +1922,14 @@ size_t CommandBar::AppendMenuRows(std::string_view group, std::u16string_view qu
       row.detail = u"Menu";
       row.hint = u"Tab";
       row.icon = Icon(vector_icons::kSearchIcon);
+    } else if (listed.node->target == config::MenuTarget::kEntry && config::IsModPanelCommandId(listed.node->command)) {
+      row.kind = RowKind::kAction;
+      row.command = kModPanelAction;
+      row.user_id = listed.node->command;
+      row.title = listed.title;
+      row.detail = u"Command";
+      row.hint = EntryKeyText(listed.node->command);
+      row.icon = Icon(vector_icons::kKeyboardIcon);
     } else if (listed.node->target == config::MenuTarget::kEntry) {
       const config::CommandEntry* entry = CommandFileEntries::Get().Find(listed.node->command);
       auto* active = browser_->GetTabStripModel()->GetActiveTab();
@@ -2867,7 +2911,9 @@ void CommandBar::RunRow(int index) {
       return;
     case RowKind::kAction:
       if (row.command == kMenuNoteAction) return;  // "Nothing in this menu yet" is no command
-      if (row.command == kUserCommandAction || row.command == kProviderRowAction) {
+      if (row.command == kModPanelAction) {
+        RunModPanelRow(row.user_id);
+      } else if (row.command == kUserCommandAction || row.command == kProviderRowAction) {
         RunUserCommand(row);
       } else {
         RunAction(row.command, row.left);
@@ -3073,6 +3119,18 @@ void CommandBar::RunAction(int command, bool left) {
                        }
                      },
                      window, command, left));
+}
+
+// A mod's panel command: the bar closes first, as for an action. `id` is a copy: closing may take the row with it.
+void CommandBar::RunModPanelRow(std::string id) {
+  auto window = browser_;
+  Close(/*committed=*/false);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<BrowserWindowInterface> window, const std::string& id) {
+                       if (window && IsNormalWindow(window.get())) RunModPanelCommand(window.get(), id);
+                     },
+                     window, std::move(id)));
 }
 
 // Opens an entry of commands.jsonc where a typed page would open (Navigate): a new tab, a background tab with Cmd, a new tab in front with Cmd+Shift, Split View
@@ -3737,6 +3795,11 @@ std::string RunCommandEntry(BrowserWindowInterface* browser, const config::Comma
 
 void RunCommandFileEntry(BrowserWindowInterface* browser, const std::string& id) {
   if (!IsNormalWindow(browser)) return;
+  // A key of keybindings.toml bound to a mod's panel (mod_panel_ids.h).
+  if (config::IsModPanelCommandId(id)) {
+    RunModPanelCommand(browser, id);
+    return;
+  }
   const config::CommandEntry* entry = CommandFileEntries::Get().Find(id);
   if (!entry) return;
   auto* active = browser->GetTabStripModel()->GetActiveTab();

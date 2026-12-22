@@ -1,5 +1,43 @@
 # Implementation status — 2026-11-13
 
+## Mods' side panels (2026-12-22, v0.2 step 7, PR 17, branch `v0.2/mod-panels-2`)
+
+**What was built.**
+- A command for each mod that is on with a panel: `mods.panel.<mod id>` ("<title> panel"), `mods.panel.close`, `mods.panel.toggle_last`, in the command bar (renamed, hidden or grouped by `menus.toml`), on a key of `keybindings.toml`, and as a widget's `on_click`. The commands go when the mod is turned off, changes or is removed; a line that names one is then left out, and says why. A key is bound only in a Profile where that mod is on, and an open command bar drops the row when the mod goes in its Profile.
+- While the side panel is closing, a mod's command does nothing. A close also drops a panel that is still loading.
+- An edit of a panel's `side` or `width`, or its table going, applies to the open panel. A dragged width is kept per mod (Chromium's width dictionary, under `crescent.mod.<id>`); the shared extension width is left alone.
+- `open_at_start` is read once, for the windows of the start, within 20 seconds of the first read of `mods/`, on the chosen mod's own registration or a change of the mods. Every way of opening checks for room.
+- `[panel.<id>]` in `layout.toml` and `local/layout.toml`: `mod`, `side`, `width`, `open_at_start`.
+- `chromium/crescent/mod_panels.{h,cc}`, rules in `mod_panels_policy.h`; patch `0017-mod-panels.patch` (the side and width of a mod's panel, the panel below the window's buttons when it is at the edge, `open_at_start`). A panel that is not a mod's is untouched. A mod cannot open its panel: `sidePanel.open` still asks for a gesture of the person's.
+
+**Checks that ran (2026-12-22).** ctest, the touched tests under AddressSanitizer, the Python and node tests (one known Python failure: the ad-hoc release pipeline), provenance, and `mod_panels_smoke.cc` built against stand-ins for `base`. `0017` passes `git apply --check` after `0001` to `0016`. The check added to `file_keybindings_smoke` is one of those not built. Nothing in `chromium/crescent` that includes a Chromium header, and no patched file, **was built or run**.
+
+**Live checks on a packaged development browser.** `tools/chromium-mod-panels-live-smoke.mjs` (headless): the key opens and closes the panel, the page narrows by it and comes back, the panel has the theme, close pressed twice, an edit of `layout.toml` on the open panel, it goes with its mod, and `open_at_start`. By hand, in a window:
+1. `side = "left"` and `"right"` with the sidebar on the left, on the right, hidden and collapsed: no overlap with the sidebar or a page bar.
+2. With the sidebar hidden, collapsed or on the right, and the panel on the left: the panel's header is below the window's buttons. Full screen: it is at the top.
+3. A split of four panes, and the page's frame and corners.
+4. A window too narrow: the command says so and opens nothing.
+5. A hidden sidebar revealed at the edge, with a panel on that side.
+6. A Private window has no panel command; an ordinary extension's side panel looks as it did.
+7. Two Profiles, the mod on in one: in the other its key reaches the page, and an open command bar drops the row when the mod is turned off.
+8. Drag a mod's panel, then open an ordinary extension's: its width has not changed. Restart: both are kept.
+9. macOS and Linux: the panel on the side of the window's buttons starts below them.
+10. `open_at_start` with several restored windows: one panel, and none in a window opened later.
+
+**Departures and cuts.**
+- `key` in `[panel.<id>]` is not used (a note says to bind the command).
+- The command line's `commands run` does not take these ids, and Settings > Shortcuts does not list them.
+- Why a `[panel.<id>]` does nothing is said in `config-status.json`, not on Settings > Mods.
+- A panel opened or closed has no Crescent button: a command, a key or a menu row, and Chromium's close button in the panel's header.
+- A width dragged on a panel with a `width` is not kept.
+- A mod's panel opened by the extension's own toolbar button goes through Chromium, without the room check.
+- A second press of a mod's command while the panel is closing is ignored.
+- A mod's command pressed again while its panel loads over another closes both, as Chromium's own double click does.
+- A Profile first loaded more than 20 seconds after the start opens no panel at start.
+- The floating sidebar was not changed: it opens beside the panel, not over it.
+
+**For later rows.** Row 18 (sidebar widgets): `on_click = "panel"` is `RunModPanelCommand(window, config::ModPanelCommandId(mod))`. Which mods' panels are on reaches the config service through `ConfigService::SetModPanels`, from `ModsService::OnEngineChanged`.
+
 ## What your own pages fetch (2026-12-22, v0.2 step 7, row 22, branch `v0.2/pages-network`)
 
 **What was built.**

@@ -197,6 +197,11 @@ void Run() {
     const char* chord;
     const char* runs;
   } targets[] = {{"Mod+Alt+Shift+1", "left"}, {"Mod+Alt+Shift+2", "welcome"}, {"Mod+Alt+Shift+3", "guide"}, {"Mod+Alt+Shift+4", "entry user.board"}};
+  // A target that is not there in a window (a mod's panel that is not on in its Profile) takes its key with it: the key is as if the file did not bind it.
+  const auto absent = base::BindRepeating([](const std::string& id) { return id == "user.board"; });
+  const auto unbound = ResolveBoundShortcut(&prefs, Key("Mod+Alt+Shift+4"), std::nullopt, absent);
+  Check(!unbound.customized && !unbound.command, "a target that is not there takes no key");
+  Check(ResolveBoundShortcut(&prefs, Key("Mod+Alt+Shift+4"), IDC_FIND, absent).command == IDC_FIND, "and leaves the key what it did");
   std::string ran;
   const crescent::KeybindingTargetActions actions = {
       .add_left_split = base::BindLambdaForTesting([&] { ran += "left"; }),

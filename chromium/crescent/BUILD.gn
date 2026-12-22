@@ -1315,6 +1315,7 @@ portable_cpp("config_core") {
     "native/core/config/mod_api_refusals.cc",
     "native/core/config/mod_api_refusals.h",
     "native/core/config/mod_manifest.cc",
+    "native/core/config/mod_panel_ids.h",
     "native/core/config/mod_manifest.h",
     "native/core/config/mod_permissions.h",
     "native/core/config/mods_page.cc",
@@ -1688,6 +1689,22 @@ source_set("mod_api") {
   if (!is_win) {
     deps += [ ":mod_api_events", ":mods_engine", ":mods_service" ]
   }
+}
+# ---- Mods' side panels (v0.2 step 7, PR 17) ----
+# The pure rules, and the declarations Chromium's side panel and layout call. Definitions (mod_panels.cc) are compiled into //chrome/browser/ui/views/frame:browser_view
+# by 0017-mod-panels.patch.
+source_set("mod_panel_hooks_public") {
+  public = [ "mod_panel_hooks.h" ]
+  public_deps = [ "//base" ]
+}
+source_set("mod_panels_policy") {
+  public = [ "mod_panels.h", "mod_panels_policy.h" ]
+  public_deps = [ ":config_core", "//base" ]
+}
+executable("mod_panels_smoke") {
+  testonly = true
+  sources = [ "mod_panels_smoke.cc" ]
+  deps = [ ":config_core", ":mod_panels_policy" ]
 }
 # ---- SuperBoost CSS (v0.2 step 6, PR 5) ----
 # What the boosts in superboosts/ are and what each page is to have (pure), the reader of the folders, the content scripts Chromium is given, the engine that keeps the

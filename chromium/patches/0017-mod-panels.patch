@@ -1,0 +1,202 @@
+--- a/chrome/browser/ui/extensions/BUILD.gn
++++ b/chrome/browser/ui/extensions/BUILD.gn
+@@ -185,6 +185,7 @@ source_set("impl") {
+     "upload_extension_to_account_dialog.cc",
+   ]
+   deps = [
++    "//crescent:mod_panel_hooks_public",
+     ":extension_post_install_dialog",
+     ":extensions",
+     "//chrome/app:generated_resources",
+--- a/chrome/browser/ui/extensions/extension_side_panel_manager.cc
++++ b/chrome/browser/ui/extensions/extension_side_panel_manager.cc
+@@ -10,6 +10,7 @@
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/extensions/extension_side_panel_coordinator.h"
+ #include "components/tabs/public/tab_interface.h"
++#include "crescent/mod_panel_hooks.h"
+ #include "content/public/browser/browser_context.h"
+ #include "extensions/browser/extension_registry.h"
+ #include "extensions/browser/extension_util.h"
+@@ -112,6 +113,10 @@ void ExtensionSidePanelManager::MaybeCreateExtensionSidePanelCoordinator(
+       extension->id(),
+       std::make_unique<ExtensionSidePanelCoordinator>(
+           profile_, browser_, tab_interface_, extension, registry_, for_tab_));
++  // Crescent: a mod's panel may be one that layout.toml opens at start (crescent/mod_panel_hooks.h).
++  if (!for_tab_) {
++    crescent::ModPanelAvailable(browser_, extension->id());
++  }
+ }
+ 
+ }  // namespace extensions
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -781,6 +781,8 @@ source_set("browser_view") {
+   sources += [ "//crescent/superboost_tabs.cc" ]
+   sources += [ "//crescent/superboost_site.cc" ]  # the command, the switch's write and the page bar's popover
+   sources += [ "//crescent/superboost_zap.cc" ]    # Zap's picking mode (superboost/extension/zap.js) and its write
++  # Crescent: mods' side panels (crescent/mod_panels.h) and what the side panel and the layout ask of them.
++  sources += [ "//crescent/mod_panels.cc" ]
+   if (!is_mac) {
+     sources += [ "//crescent/change_origin.cc" ]  # macOS has it above, with the Hub client. Windows too: closes ask it who is acting
+   }
+@@ -1108,11 +1110,13 @@ source_set("browser_view") {
+     deps += [ "//chrome/browser/ui/startup/default_browser_prompt" ]
+   }
+   deps += [ "//crescent:onboarding_native" ]
++  deps += [ "//crescent:mod_panel_hooks_public", "//crescent:mod_panels_policy" ]
+   deps += [ "//crescent:superboost_service" ]
+   if (!is_win) {
+     deps += [ "//crescent:control_service" ]
+     # code_trust_prompt.cc starts and stops mods (crescent/mods_engine.h): a copy of a mod that is approved is turned off in every Profile first.
+     deps += [ "//crescent:mods_engine" ]
++    deps += [ "//crescent:mods_service" ]  # mod_panels.cc asks which mods' panels are on
+   }
+   if (use_aura) {
+     deps += [
+@@ -3211,6 +3215,7 @@ source_set("browser_view_tabbed_layout_impl") {
+     "//ui/views",
+   ]
+   deps = [
++    "//crescent:mod_panel_hooks_public",
+     "//crescent:page_bar_public",
+     "//crescent:onboarding_public",
+     ":custom_corners",
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -20,6 +20,7 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
++#include "crescent/mod_panel_hooks.h"
+ #include "crescent/peek.h"
+ #include "crescent/plan_end_gate.h"
+ #include "crescent/quick_window.h"
+@@ -6384,8 +6385,9 @@ bool BrowserView::FindCommandIdForAccelerator(
+   std::optional<int> command = iter == accelerator_table_.end()
+       ? std::nullopt : std::make_optional(iter->second);
+   if (browser_->GetType() == BrowserWindowInterface::TYPE_NORMAL) {
+-    command = crescent::ResolveBoundShortcut(g_browser_process->local_state(),
+-                                             accelerator, command).command;
++    // A key of a mod's panel is bound only where that mod is on (crescent/mod_panel_hooks.h).
++    command = crescent::ResolveBoundShortcut(g_browser_process->local_state(), accelerator, command,
++                                             crescent::ModPanelKeyAbsentFor(browser_.get())).command;
+   }
+   if (!command) return false;
+   *command_id = *command;
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.h"
+ 
+ #include "crescent/floating_sidebar.h"
++#include "crescent/mod_panel_hooks.h"
+ #include "crescent/page_bar.h"
+ #include "crescent/page_bar_policy.h"
+ #include "crescent/tab_appearance.h"
+@@ -1188,10 +1189,18 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+     // from the horizontal tab strip. SidePanel draws the top on top of the top
+     // content separator and some units of the toolbar by default, which is not
+     // needed for the side panel.
+-    const int top = params.visual_client_area.y() +
+-                    (layout_data_->separator_info.side_panel_top_padding
+-                         ? horizontal_layout.side_panel_padding
+-                         : 0);
++    // Crescent: a mod's panel at the window's edge starts below the window's buttons (crescent/mod_panel_hooks.h).
++    const int top = crescent::ModPanelTop(
++        side_panel, side_panel_leading,
++        params.visual_client_area.y() +
++            (layout_data_->separator_info.side_panel_top_padding
++                 ? horizontal_layout.side_panel_padding
++                 : 0),
++        params.visual_client_area.y(),
++        params.leading_exclusion.ContentWithPadding().width(),
++        base::ClampCeil(params.leading_exclusion.ContentWithPadding().height()),
++        params.trailing_exclusion.ContentWithPadding().width(),
++        base::ClampCeil(params.trailing_exclusion.ContentWithPadding().height()));
+     gfx::Rect side_panel_bounds(
+         side_panel_leading
+             ? params.visual_client_area.x() - (target_width - visible_width)
+--- a/chrome/browser/ui/views/side_panel/BUILD.gn
++++ b/chrome/browser/ui/views/side_panel/BUILD.gn
+@@ -114,6 +114,7 @@ source_set("side_panel") {
+     "//chrome/browser/ui:browser_window_header",
+     "//chrome/browser/ui:tab_ui_helper",
+     "//chrome/browser/ui:ui_features",
++    "//crescent:mod_panel_hooks_public",
+     "//chrome/browser/ui/actions",
+     "//chrome/browser/ui/animation",
+     "//chrome/browser/ui/bookmarks",
+--- a/chrome/browser/ui/views/side_panel/side_panel.cc
++++ b/chrome/browser/ui/views/side_panel/side_panel.cc
+@@ -34,6 +34,7 @@
+ #include "chrome/common/pref_names.h"
+ #include "chrome/grit/generated_resources.h"
+ #include "components/lens/lens_features.h"
++#include "crescent/mod_panel_hooks.h"
+ #include "components/prefs/pref_service.h"
+ #include "components/prefs/scoped_user_pref_update.h"
+ #include "third_party/skia/include/core/SkPath.h"
+@@ -354,11 +355,18 @@ void SidePanel::UpdateWidthOnEntryChanged() {
+     return;
+   }
+ 
++  // Crescent: a mod's panel with a width in layout.toml has that one, not the width every extension's panel shares.
++  if (const std::optional<int> width = crescent::ModPanelContentWidth(this)) {
++    SetPanelWidth(ClampPanelWidth(*width + GetBorderInsets().width()));
++    return;
++  }
++
+   PrefService* pref_service =
+       browser_view_->browser()->GetProfile()->GetPrefs();
+   const base::DictValue& dict =
+       pref_service->GetDict(prefs::kSidePanelIdToWidth);
+-  std::string panel_id = SidePanelEntryIdToString(current_entry.value());
++  // Crescent: a mod's panel keeps a dragged width of its own, apart from the one every extension's panel shares.
++  std::string panel_id = crescent::ModPanelWidthKey(this).value_or(SidePanelEntryIdToString(current_entry.value()));
+ 
+   // Figure out for this side panel if we should:
+   // 1. Use the user's manually resized width
+@@ -539,8 +547,10 @@ void SidePanel::OnResize(int resize_amount, bool done_resizing) {
+       if (std::optional<SidePanelEntry::Id> entry =
+               side_panel_ui->GetCurrentEntryId()) {
+         std::string current_panel_id = SidePanelEntryIdToString(entry.value());
+-        // Update the pref with the new width.
+-        UpdateSidePanelWidthPref(current_panel_id, proposed_width);
++        // Update the pref with the new width. Crescent: not for a width of layout.toml, which would become every extension's.
++        if (!crescent::ModPanelContentWidth(this)) {
++          UpdateSidePanelWidthPref(crescent::ModPanelWidthKey(this).value_or(current_panel_id), proposed_width);
++        }
+       }
+     }
+ 
+@@ -718,6 +728,10 @@ void SidePanel::UpdateHorizontalAlignment(
+ 
+   horizontal_alignment_ =
+       GetHorizontalAlignment(browser_view_->GetProfile()->GetPrefs(), entry_id);
++  // Crescent: the side layout.toml gives a mod's panel.
++  if (const std::optional<bool> right = crescent::ModPanelOnRight(this)) {
++    horizontal_alignment_ = *right ? HorizontalAlignment::kRight : HorizontalAlignment::kLeft;
++  }
+ 
+   InvalidateLayout();
+ }
+--- a/chrome/browser/ui/views/side_panel/side_panel_coordinator.cc
++++ b/chrome/browser/ui/views/side_panel/side_panel_coordinator.cc
+@@ -35,6 +35,7 @@
+ #include "chrome/browser/ui/views/side_panel/side_panel_web_ui_view.h"
+ #include "chrome/browser/ui/views/toolbar/pinned_toolbar_actions_container.h"
+ #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
++#include "crescent/mod_panel_hooks.h"
+ #include "components/feature_engagement/public/event_constants.h"
+ #include "components/feature_engagement/public/feature_constants.h"
+ #include "ui/base/unowned_user_data/scoped_unowned_user_data.h"
+@@ -261,6 +262,8 @@ void SidePanelCoordinator::PopulateSidePanel(
+ 
+   entry->set_last_open_trigger(open_trigger);
+ 
++  // Crescent: what layout.toml says of a mod's panel (crescent/mod_panel_hooks.h), before the side is chosen.
++  crescent::NoteSidePanelEntry(&*browser_, entry->key(), side_panel);
+   side_panel->UpdateHorizontalAlignment(entry->key().id());
+ 
+   if (entry->should_show_header()) {

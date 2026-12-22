@@ -183,6 +183,24 @@ void ReservedKeys() {
   Check(unbound.keys.empty() && Warned(unbound, "line 2", "hides the app"), "a kept key cannot be turned off");
 }
 
+void ModPanels() {
+  const std::string text = "[all]\n\"Mod+Ctrl+Alt+9\" = \"mods.panel.alex.timer\"\n";
+  const KeybindingsResolved unknown = Resolve(text);
+  Check(unknown.warnings.empty() && At(unknown, "Mod+Ctrl+Alt+9") == "mods.panel.alex.timer" &&
+            unknown.Find(Chord("Mod+Ctrl+Alt+9"))->target == KeyTarget::kEntry,
+        "nothing known of mods: any mod's panel is taken" + All(unknown));
+  const std::vector<std::string> none = {"mods.panel:known"};
+  const KeybindingsResolved off = ResolveKeybindings(text, Os::kMac, none);
+  Check(off.keys.empty() && Warned(off, "line 2", "the mod alex.timer is not on with a panel, so \"mods.panel.alex.timer\" is not used"), "a panel that is not on" + All(off));
+  const std::vector<std::string> on = {"mods.panel:known", "mods.panel.alex.timer", "mods.panel.close"};
+  Check(At(ResolveKeybindings(text, Os::kMac, on), "Mod+Ctrl+Alt+9") == "mods.panel.alex.timer", "one that is on");
+  Check(At(ResolveKeybindings("[all]\n\"Mod+Ctrl+Alt+9\" = \"mods.panel.close\"\n", Os::kMac, on), "Mod+Ctrl+Alt+9") == "mods.panel.close", "close");
+  const KeybindingsResolved shut = ResolveKeybindings("[all]\n\"Mod+Ctrl+Alt+9\" = \"mods.panel.toggle_last\"\n", Os::kMac, none);
+  Check(shut.keys.empty() && Warned(shut, "line 2", "no mod's panel is on"), "toggle_last with none on" + All(shut));
+  Check(Resolve("[all]\n\"Mod+Ctrl+Alt+9\" = \"mods.panel:known\"\n").keys.empty(), "the marker is no id");
+  Check(Resolve("[all]\n\"Mod+Ctrl+Alt+9\" = \"mods.panel.timer\"\n").keys.empty(), "nor is half a mod id");
+}
+
 void Adding() {
   const KeybindingsResolved empty = Resolve("");
   Check(empty == KeybindingsResolved(), "no file changes nothing");
@@ -1178,6 +1196,7 @@ int main(int argc, char** argv) {
   Chords();
   ShippedKeys();
   ReservedKeys();
+  ModPanels();
   Adding();
   Replacing();
   Sections();

@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/mods_service.h"
 
+#include <algorithm>
 #include <utility>
 
 #include "base/files/file_path.h"
@@ -92,6 +93,7 @@ ModsService::~ModsService() = default;
 ModsService* ModsService::Get(Profile* profile) { return ModsServiceFactory::GetForProfile(profile); }
 
 void ModsService::Shutdown() {
+  if (ConfigService* config = ConfigService::Get(); config && engine_) config->SetModPanels(profile_->GetPath().BaseName().AsUTF8Unsafe(), {});
   mods_subscription_ = base::CallbackListSubscription();
   registry_observation_.Reset();
   api_events_.reset();
@@ -124,7 +126,7 @@ void ModsService::OnExtensionsReady() {
   if (extensions::ManagementPolicy* policy = extensions::ExtensionSystem::Get(profile_)->management_policy()) policy->RegisterProvider(provider_.get());
   registry_observation_.Observe(registry_);
   api_events_ = std::make_unique<ModApiEvents>(profile_, engine_.get());
-  engine_subscription_ = engine_->AddChangedCallback(base::BindRepeating(&ModsService::StatusLater, base::Unretained(this)));
+  engine_subscription_ = engine_->AddChangedCallback(base::BindRepeating(&ModsService::OnEngineChanged, base::Unretained(this)));
   refusals_->SetChangedCallback([service = weak_factory_.GetWeakPtr()] {
     if (service) service->StatusLater();
   });
@@ -136,6 +138,35 @@ void ModsService::OnExtensionsReady() {
 
 void ModsService::OnModsChanged() {
   if (engine_) engine_->Rescan();
+}
+
+namespace {
+ModsService::PanelsChanged g_panels_changed = nullptr;
+std::optional<base::TimeTicks> g_first_scan;
+}  // namespace
+
+void ModsService::SetPanelsChanged(PanelsChanged changed) { g_panels_changed = changed; }
+
+std::optional<base::TimeTicks> ModsService::FirstScanAt() { return g_first_scan; }
+
+base::CallbackListSubscription ModsService::SubscribeToChanges(base::RepeatingClosure changed) {
+  return engine_ ? engine_->AddChangedCallback(std::move(changed)) : base::CallbackListSubscription();
+}
+
+// The config service is told at once which mods' panels are on: a key or a menu row of one that was turned off stops with it.
+void ModsService::OnEngineChanged() {
+  StatusLater();
+  if (!engine_->has_scan()) return;
+  std::vector<std::string> panels;
+  for (const ModStatus& status : engine_->Statuses()) {
+    if (std::ranges::find(status.kinds, config::ModKind::kPanel) == status.kinds.end()) continue;
+    if (!start_noted_ && status.on) on_at_start_.push_back(status.id);
+    if (status.running) panels.push_back(status.id);
+  }
+  start_noted_ = true;
+  if (!g_first_scan) g_first_scan = base::TimeTicks::Now();
+  if (ConfigService* config = ConfigService::Get()) config->SetModPanels(profile_->GetPath().BaseName().AsUTF8Unsafe(), std::move(panels));
+  if (g_panels_changed) g_panels_changed(profile_);
 }
 
 void ModsService::StatusLater() {

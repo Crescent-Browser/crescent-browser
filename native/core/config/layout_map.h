@@ -19,8 +19,8 @@
 // else is no widget: it hides the widget of the same id, and so does such a table of local/layout.toml for a widget of the shared file.
 //
 // A table that is wrong in any way is ignored on its own, with one warning ("widget.prs: interval must be from 30s to 24h"; the status line and Settings put
-// "layout.toml: " in front), and every other table still applies. The file as a whole never fails. Anything at the top of the file but `widget` is refused:
-// "layout.toml only declares widgets". At most kMaxWidgets widgets, kMaxWidgetsPerSlot in a slot, counted in the file's order among the tables that read cleanly.
+// "layout.toml: " in front), and every other table still applies. The file as a whole never fails. Anything at the top of the file but `widget` and `panel` is refused:
+// "layout.toml only declares widgets and panels". At most kMaxWidgets widgets, kMaxWidgetsPerSlot in a slot, counted in the file's order among the tables that read cleanly.
 // local/layout.toml is laid over the shared file by id (OverlayEntries, "widget": a local table replaces the shared one with the same id as a whole). Each widget says
 // which of the two files declared it (WidgetEntry::file).
 //
@@ -29,6 +29,18 @@
 // "warning", "critical" and "muted" are known and others are ignored). The JSON is RFC 8259 and nothing more, and a member written as null is refused like any other
 // value of the wrong type. Otherwise the first line is the text, whatever the later lines hold. The character rules are those of command titles: UTF-8, no control
 // character, line separator or bidirectional control. Only spaces that are UTF-8 as they stand are trimmed.
+//
+// It also holds where a mod's side panel sits (v0.2 step 7, PR 17; themes-boosts-mods.md, B3):
+//
+//   [panel.alex-pomodoro]
+//   mod = "alex.pomodoro"       # needed: the mod whose panel this is
+//   side = "right"              # "left" or "right" of the page; unset: where Chromium's side panel is
+//   width = 420                 # of the panel's page, 360 to 1200; unset: Chromium's width. The window may make it narrower.
+//   open_at_start = true        # opens when the browser starts, if the mod was already on then; default false
+//
+// The table's name follows the rules of a widget's id and says nothing else. Each mod has one such table: the first in the file's order, at most kMaxPanels in all.
+// An unknown key, a wrong value or a missing `mod` ignores the table on its own. `key` is taken and not used (a note): bind mods.panel.<mod id> in keybindings.toml.
+// Whether the mod is installed and on is not this file's business: an entry for one that is not does nothing, and the browser says so in config-status.json.
 //
 // Pure, C++20, standard library only, no exceptions, no file I/O.
 #pragma once
@@ -59,7 +71,11 @@ inline constexpr int64_t kMinWidgetIntervalSeconds = 30;
 inline constexpr int64_t kMaxWidgetIntervalSeconds = 24 * 60 * 60;
 inline constexpr int64_t kDefaultWidgetIntervalSeconds = 5 * 60;
 inline constexpr char kWidgetEntryKeys[] = "slot, title, exec, interval, on_click, order and hidden";
-inline constexpr char kLayoutOnlyWidgets[] = "layout.toml only declares widgets";
+inline constexpr char kLayoutOnlyWidgets[] = "layout.toml only declares widgets and panels";
+inline constexpr size_t kMaxPanels = 12;
+inline constexpr int64_t kMinPanelWidth = 360;  // Chromium's least width of a side panel's content
+inline constexpr int64_t kMaxPanelWidth = 1200;
+inline constexpr char kPanelEntryKeys[] = "mod, side, width, open_at_start and key";
 // Why a declared widget does not run, as `programs` in config-status.json says it.
 inline constexpr char kWidgetsNotDrawnReason[] = "widgets are drawn from Step 7";
 
@@ -92,7 +108,22 @@ struct WidgetEntry {
   bool operator==(const WidgetEntry&) const = default;
 };
 
+enum class PanelSide { kUnset, kLeft, kRight };
+
+// One `[panel.<id>]` table that reads cleanly.
+struct PanelEntry {
+  std::string id;
+  std::string file = kLayoutFileName;  // as WidgetEntry::file
+  std::string mod;                     // IsModId
+  PanelSide side = PanelSide::kUnset;
+  int64_t width = 0;  // 0: unset
+  bool open_at_start = false;
+  bool operator==(const PanelEntry&) const = default;
+};
+
 struct LayoutResolved {
+  std::vector<PanelEntry> panels;  // in the file's order, one for each mod
+  const PanelEntry* FindPanelOfMod(std::string_view mod) const;
   std::vector<WidgetEntry> widgets;   // by `order`, then the file's order; both slots together; hidden ones included
   std::vector<std::string> hides;     // the ids of the tables that hold `hidden = true` and nothing else, in the file's order
   std::vector<std::string> warnings;  // one line per problem, in the order the file is read, at most kMaxLayoutWarnings
@@ -124,6 +155,9 @@ struct CombinedLayout {
 };
 CombinedLayout CombineLayoutFiles(const Value& shared, const Value& local, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids = {},
                                   const CommandContext* context = nullptr);
+
+// A note for each panel of `resolved` that `file` declared and whose mod is not among `on_mods` (on with a panel): the entry does nothing.
+std::vector<std::string> LayoutPanelNotes(const LayoutResolved& resolved, std::string_view file, std::span<const std::string> on_mods);
 
 // The widgets as `programs` in config-status.json lists them (program_status.h), in `resolved`'s order: each with kWidgetsNotDrawnReason, as nothing runs one yet.
 std::vector<ProgramEntry> LayoutProgramEntries(const LayoutResolved& file);

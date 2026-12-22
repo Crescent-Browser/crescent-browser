@@ -129,8 +129,8 @@ void Slots() {
 
 void OnlyWidgets() {
   g_section = "only widgets";
-  const std::string only = ": layout.toml only declares widgets";
-  CheckEq(kLayoutOnlyWidgets, "layout.toml only declares widgets", "the sentence");
+  const std::string only = ": layout.toml only declares widgets and panels";
+  CheckEq(kLayoutOnlyWidgets, "layout.toml only declares widgets and panels", "the sentence");
   const LayoutResolved r = Resolve("title = \"x\"\n[sidebar]\nwidth = 3\n" + Widget("a") + "[[rule]]\nx = 1\n");
   CheckEq(Ids(r), "a", "the widget still applies");
   CheckEq(Joined(r.warnings), "title" + only + " | sidebar" + only + " | rule" + only, "each other thing at the top is refused");
@@ -397,10 +397,10 @@ void Local() {
   const CombinedLayout wrong = CombineLayoutFiles(ParseOrDie("x = 1\n[widget.a]\nslot = 1\n" + Widget("c", "sidebar.top", "on_click = \"user.jira\"\n")),
                                                   ParseOrDie("y = 1\n" + Widget("a") + "[widget.z]\n"), kRuns, kWaits);
   CheckEq(Joined(wrong.shared.warnings),
-          "x: layout.toml only declares widgets | widget.a: slot must be \"sidebar.top\" or \"sidebar.bottom\" | widget.c: on_click names user.jira, which is a provider; it runs "
+          "x: layout.toml only declares widgets and panels | widget.a: slot must be \"sidebar.top\" or \"sidebar.bottom\" | widget.c: on_click names user.jira, which is a provider; it runs "
           "only after its alias in the command bar, so a click does nothing",
           "the shared file's");
-  CheckEq(Joined(wrong.local.warnings), "y: layout.toml only declares widgets | widget.z: needs a slot: slot = \"sidebar.top\" or \"sidebar.bottom\"", "the local file's");
+  CheckEq(Joined(wrong.local.warnings), "y: layout.toml only declares widgets and panels | widget.z: needs a slot: slot = \"sidebar.top\" or \"sidebar.bottom\"", "the local file's");
 
   // The limits are judged on the two together, and said by the file that holds the widget that is left out.
   std::string five;
@@ -435,6 +435,83 @@ void Programs() {
   Check(both.size() == 2 && both[0].file == "layout.toml" && both[1].file == "local/layout.toml", "each widget is listed with the file that declared it");
   CheckEq(BuildProgramsJson({programs[1]}), "[\n    {\"kind\": \"widget\", \"id\": \"b\", \"file\": \"layout.toml\", \"program\": \"scripts/prs\", \"skipped\": \"widgets are drawn from Step 7\"}\n  ]",
           "as config-status.json writes it");
+}
+
+std::string Panels(const LayoutResolved& r) {
+  std::string out;
+  for (const PanelEntry& panel : r.panels) {
+    out += (out.empty() ? "" : " ") + panel.id + "=" + panel.mod + "," + (panel.side == PanelSide::kLeft ? "l" : panel.side == PanelSide::kRight ? "r" : "-") + "," +
+           std::to_string(panel.width) + (panel.open_at_start ? ",open" : "");
+  }
+  return out;
+}
+
+// The table [panel.p] with these lines, which must be refused with exactly this warning.
+void NoPanel(const std::string& lines, const std::string& warning) {
+  const LayoutResolved r = Resolve("[panel.p]\n" + lines);
+  Check(r.panels.empty(), "nothing is kept: " + lines);
+  CheckEq(Joined(r.warnings), "panel.p: " + warning, lines);
+}
+
+const std::string kMod = "mod = \"alex.timer\"\n";
+
+void PanelTables() {
+  g_section = "panels";
+  const LayoutResolved plain = Resolve("[panel.alex-timer]\n" + kMod);
+  Check(plain.warnings.empty() && plain.widgets.empty(), "only the mod is needed: " + Joined(plain.warnings));
+  CheckEq(Panels(plain), "alex-timer=alex.timer,-,0", "and the rest is unset");
+  const LayoutResolved all = Resolve("[panel.a]\n" + kMod + "side = \"left\"\nwidth = 360\nopen_at_start = true\n[panel.b]\nmod = \"alex.notes\"\nside = \"right\"\nwidth = 1200\n");
+  Check(all.warnings.empty(), Joined(all.warnings));
+  CheckEq(Panels(all), "a=alex.timer,l,360,open b=alex.notes,r,1200", "every key, at both limits");
+  Check(all.FindPanelOfMod("alex.notes") == &all.panels[1] && all.FindPanelOfMod("alex.other") == nullptr, "found by the mod");
+
+  NoPanel("side = \"left\"\n", "needs mod, the id of the mod whose panel this is: mod = \"alex.pomodoro\"");
+  NoPanel("mod = \"timer\"\n", "needs mod, the id of the mod whose panel this is: mod = \"alex.pomodoro\"");
+  NoPanel("mod = 3\n", "needs mod, the id of the mod whose panel this is: mod = \"alex.pomodoro\"");
+  NoPanel(kMod + "side = \"top\"\n", "side must be \"left\" or \"right\"");
+  NoPanel(kMod + "width = 359\n", "width must be a whole number from 360 to 1200, without quotes");
+  NoPanel(kMod + "width = 1201\n", "width must be a whole number from 360 to 1200, without quotes");
+  NoPanel(kMod + "width = \"400\"\n", "width must be a whole number from 360 to 1200, without quotes");
+  NoPanel(kMod + "open_at_start = \"yes\"\n", "open_at_start must be true or false, without quotes");
+  NoPanel(kMod + "widht = 400\n", "unknown key \"widht\"; use mod, side, width, open_at_start and key");
+
+  const LayoutResolved key = Resolve("[panel.p]\n" + kMod + "key = \"Mod+Shift+P\"\n");
+  CheckEq(Panels(key), "p=alex.timer,-,0", "a key is taken");
+  CheckEq(Joined(key.warnings), "panel.p: key is not used; bind mods.panel.alex.timer in keybindings.toml", "and said not to act");
+
+  const LayoutResolved twice = Resolve("[panel.a]\n" + kMod + "[panel.b]\n" + kMod + "width = 500\n");
+  CheckEq(Panels(twice), "a=alex.timer,-,0", "one table a mod: the first");
+  CheckEq(Joined(twice.warnings), "panel.b: another table already places the panel of alex.timer; this one is ignored", "");
+  std::string many;
+  for (int i = 0; i <= 12; ++i) many += "[panel.p" + std::to_string(i) + "]\nmod = \"alex.m" + std::to_string(i) + "\"\n";
+  const LayoutResolved full = Resolve(many);
+  Check(full.panels.size() == 12, "at most twelve");
+  CheckEq(Joined(full.warnings), "panel.p12: at most 12 panels are used; this one is ignored", "");
+  CheckEq(Joined(Resolve("panel = 1\n").warnings), "panel must be a table of panels, such as [panel.notes]", "");
+
+  // local/layout.toml replaces a table by its name, and each file says what is wrong with itself.
+  const CombinedLayout both = CombineLayoutFiles(ParseOrDie("[panel.a]\n" + kMod + "width = 500\n[panel.c]\nmod = \"alex.c\"\n" + Widget("w")),
+                                                 ParseOrDie("[panel.a]\n" + kMod + "side = \"left\"\n[panel.d]\nmod = \"alex.c\"\n"), kRuns);
+  CheckEq(Panels(both.resolved), "c=alex.c,-,0 a=alex.timer,l,0", "the local table as a whole, after the shared ones that remain");
+  CheckEq(Ids(both.resolved), "w", "the widgets are as before");
+  Check(both.resolved.panels.size() == 2 && both.resolved.panels[0].file == "layout.toml" && both.resolved.panels[1].file == "local/layout.toml", "the file of each");
+  Check(both.shared.warnings.empty(), "the shared file is told nothing: " + Joined(both.shared.warnings));
+  CheckEq(Joined(both.local.warnings), "panel.d: another table already places the panel of alex.c; this one is ignored", "the local one is");
+
+  const std::vector<std::string> running = {"alex.timer"};
+  CheckEq(Joined(LayoutPanelNotes(both.resolved, "layout.toml", running)), "panel.c: the mod alex.c is not on with a panel, so this does nothing", "a panel of a mod that is off");
+  Check(LayoutPanelNotes(both.resolved, "local/layout.toml", running).empty(), "nothing of one that is on");
+
+  // on_click may name a mod's panel: any, while nothing is known of mods, and after that one that is on.
+  const std::string click = Widget("w", "sidebar.top", "on_click = \"mods.panel.alex.timer\"\n");
+  Check(Resolve(click).warnings.empty() && Resolve(click).widgets.size() == 1, "nothing known: taken");
+  const std::vector<std::string> none = {"mods.panel:known"};
+  const std::vector<std::string> on = {"mods.panel:known", "mods.panel.alex.timer"};
+  const LayoutResolved off = ResolveLayout(ParseOrDie(click), none);
+  Check(off.widgets.empty(), "a panel that is not on");
+  CheckEq(Joined(off.warnings), "widget.w: the mod alex.timer is not on with a panel, so on_click cannot name \"mods.panel.alex.timer\"", "");
+  Check(ResolveLayout(ParseOrDie(click), on).widgets.size() == 1, "one that is on");
+  Check(ResolveLayout(ParseOrDie(Widget("w", "sidebar.top", "on_click = \"mods.panel:known\"\n")), on).widgets.empty(), "the marker is no id");
 }
 
 WidgetOutput Read(const std::string& output) { return ReadWidgetOutput(output); }
@@ -667,6 +744,7 @@ int main(int argc, char** argv) {
   Limits();
   Local();
   Programs();
+  PanelTables();
   PlainOutput();
   JsonOutput();
   HostileOutput();

@@ -74,6 +74,20 @@ void Refused(const std::string& text, const std::string& warning, const std::str
   Check(r.warnings.size() == 1 && r.warnings[0] == warning, what + ": warning is \"" + Joined(r.warnings) + "\", want \"" + warning + "\"");
 }
 
+// ---- Mods' panels ----
+
+void ModPanels() {
+  g_section = "mod panels";
+  const std::string row = "[menu.work]\ntitle = \"Work\"\n[menu.work.timer]\ncommand = \"mods.panel.alex.timer\"\n";
+  const MenusResolved unknown = Resolve(row);
+  Check(unknown.warnings.empty() && unknown.nodes.size() == 2 && unknown.Find("work.timer")->target == MenuTarget::kEntry, "nothing known of mods: " + Joined(unknown.warnings));
+  const MenusResolved off = Resolve(row, {"mods.panel:known"});
+  Check(off.Find("work.timer") == nullptr, "a panel that is not on");
+  CheckEq(Joined(off.warnings), "menu.work.timer: the mod alex.timer is not on with a panel, so this row cannot name \"mods.panel.alex.timer\"", "");
+  Check(Resolve(row, {"mods.panel:known", "mods.panel.alex.timer"}).Find("work.timer") != nullptr, "one that is on");
+  Check(Resolve("[menu.x]\ncommand = \"mods.panel:known\"\n", {"mods.panel:known"}).nodes.empty(), "the marker is no id");
+}
+
 // ---- The three kinds ----
 
 void Kinds() {
@@ -936,6 +950,7 @@ void ShippedDefault(const std::string& path) {
 
 int main(int argc, char** argv) {
   CombinedLongKey();
+  ModPanels();
   Kinds();
   Fields();
   Shapes();

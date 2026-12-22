@@ -12,6 +12,7 @@
 #include "native/core/config/internal.h"  // ValidUtf8
 #include "native/core/config/jsonc.h"
 #include "native/core/config/loader.h"  // OverlayEntries
+#include "native/core/config/mod_panel_ids.h"
 #include "native/core/config/live_folders_map.h"  // kMaxLiveItemUrlBytes
 #include "native/core/config/program_rules.h"
 #include "native/core/config/provider_rows.h"  // IsPlainWebAddress
@@ -22,12 +23,13 @@ namespace crescent::config {
 namespace {
 
 constexpr char kWidgetTable[] = "widget";
+constexpr char kPanelTable[] = "panel";
 
 std::string Quoted(std::string_view text) { return "\"" + ShownText(text) + "\""; }
 
 // ---- Problems ----
 
-// One problem, before the cap. `id` is the key of the [widget.<id>] table it is about (empty: the file). `limit` is a problem that depends on the other widgets, which
+// One problem, before the cap. `id` is the key of the [widget.<id>] table (or "panel." and the key of a [panel.<id>] one) it is about (empty: the file). `limit` is a problem that depends on the other widgets, which
 // only the effective layout can tell (CombineLayoutFiles).
 struct Problem {
   std::string id;
@@ -88,6 +90,7 @@ bool ReadInterval(const Value& value, int64_t* seconds, std::string* problem) {
 struct EntryIds {
   std::set<std::string, std::less<>> runs;
   std::set<std::string, std::less<>> waits;
+  bool mods_known = false;  // kModPanelsKnown (mod_panel_ids.h)
 };
 
 bool IsAsciiDigit(char c) { return c >= '0' && c <= '9'; }
@@ -230,7 +233,7 @@ bool ReadOnClick(const Value& value, const EntryIds& ids, WidgetEntry* entry, st
     entry->on_click = std::string(text);
     return true;
   }
-  if (FindCommand(text) != nullptr || ids.runs.contains(text)) {
+  if (FindCommand(text) != nullptr || ids.runs.contains(text) || (!ids.mods_known && IsModPanelCommandId(text))) {
     entry->click = WidgetClick::kCommand;
     entry->on_click = std::string(text);
     return true;
@@ -238,6 +241,10 @@ bool ReadOnClick(const Value& value, const EntryIds& ids, WidgetEntry* entry, st
   if (ids.waits.contains(text)) {
     *note = "on_click names " + ShownText(text) + ", which is a provider; it runs only after its alias in the command bar, so a click does nothing";
     return true;
+  }
+  if (IsModPanelCommandId(text)) {
+    *problem = ModPanelNotOnText(text) + ", so on_click cannot name " + Quoted(text);
+    return false;
   }
   *problem = "on_click names " + Quoted(text) + ", which is not a command or an entry of commands.jsonc";
   return false;
@@ -287,6 +294,97 @@ bool ReadWidget(const Value& table, const EntryIds& ids, const CommandContext* c
   return true;
 }
 
+// ---- One panel ----
+
+// The table of one panel. False, with `problem` set, when it is ignored.
+bool ReadPanel(const Value& table, PanelEntry* entry, std::vector<std::string>* notes, std::string* problem) {
+  for (size_t k = 0; k < table.size(); ++k) {
+    const std::string& key = table.key(k);
+    if (key == kReservedSecretsKey) {
+      *problem = kSecretsMessage;
+      return false;
+    }
+    if (key != "mod" && key != "side" && key != "width" && key != "open_at_start" && key != "key") {
+      *problem = "unknown key " + Quoted(key) + "; use " + kPanelEntryKeys;
+      return false;
+    }
+  }
+  const Value* mod = table.Find("mod");
+  if (mod == nullptr || !mod->IsString() || !IsModId(mod->string_value())) {
+    *problem = "needs mod, the id of the mod whose panel this is: mod = \"alex.pomodoro\"";
+    return false;
+  }
+  entry->mod = mod->string_value();
+  if (const Value* side = table.Find("side")) {
+    if (side->IsString() && side->string_value() == "left") {
+      entry->side = PanelSide::kLeft;
+    } else if (side->IsString() && side->string_value() == "right") {
+      entry->side = PanelSide::kRight;
+    } else {
+      *problem = "side must be \"left\" or \"right\"";
+      return false;
+    }
+  }
+  if (const Value* width = table.Find("width")) {
+    if (!width->IsInteger() || width->integer_value() < kMinPanelWidth || width->integer_value() > kMaxPanelWidth) {
+      *problem = "width must be a whole number from " + std::to_string(kMinPanelWidth) + " to " + std::to_string(kMaxPanelWidth) + ", without quotes";
+      return false;
+    }
+    entry->width = width->integer_value();
+  }
+  if (const Value* open = table.Find("open_at_start")) {
+    if (!open->IsBool()) {
+      *problem = "open_at_start must be true or false, without quotes";
+      return false;
+    }
+    entry->open_at_start = open->bool_value();
+  }
+  if (table.Find("key") != nullptr) {
+    notes->push_back("key is not used; bind " + ModPanelCommandId(entry->mod) + " in keybindings.toml");
+  }
+  return true;
+}
+
+void ReadPanels(const Value& panels, Read* read) {
+  if (!panels.IsTable()) {
+    read->problems.push_back({std::string(), false, "panel must be a table of panels, such as [panel.notes]"});
+    return;
+  }
+  std::vector<PanelEntry>& kept = read->resolved.panels;
+  for (size_t i = 0; i < panels.size(); ++i) {
+    const std::string& id = panels.key(i);
+    const std::string where = "panel." + ShownText(id);
+    const auto warn = [&](const std::string& text, bool limit) { read->problems.push_back({"panel." + id, limit, where + ": " + text}); };
+    const Value& table = panels.item(i);
+    if (!IsEntryId(id)) {
+      warn("an id has a-z, 0-9, _ and - only, starts with a letter or a digit, and is at most " + std::to_string(kMaxEntryIdBytes) + " bytes", false);
+      continue;
+    }
+    if (!table.IsTable()) {
+      warn("must be a table, such as [panel." + id + "]", false);
+      continue;
+    }
+    PanelEntry entry;
+    entry.id = id;
+    std::vector<std::string> notes;
+    std::string problem;
+    if (!ReadPanel(table, &entry, &notes, &problem)) {
+      warn(problem, false);
+      continue;
+    }
+    for (const std::string& note : notes) warn(note, false);
+    if (std::ranges::find(kept, entry.mod, &PanelEntry::mod) != kept.end()) {
+      warn("another table already places the panel of " + entry.mod + "; this one is ignored", true);
+      continue;
+    }
+    if (kept.size() >= kMaxPanels) {
+      warn("at most " + std::to_string(kMaxPanels) + " panels are used; this one is ignored", true);
+      continue;
+    }
+    kept.push_back(std::move(entry));
+  }
+}
+
 // ---- The file ----
 
 Read ReadLayout(const Value& merged, const EntryIds& ids, const CommandContext* context) {
@@ -294,8 +392,9 @@ Read ReadLayout(const Value& merged, const EntryIds& ids, const CommandContext* 
   const auto about_file = [&](std::string text) { read.problems.push_back({std::string(), false, std::move(text)}); };
   if (!merged.IsTable()) return read;
   for (size_t k = 0; k < merged.size(); ++k) {
-    if (merged.key(k) != kWidgetTable) about_file(ShownText(merged.key(k)) + ": " + kLayoutOnlyWidgets);
+    if (merged.key(k) != kWidgetTable && merged.key(k) != kPanelTable) about_file(ShownText(merged.key(k)) + ": " + kLayoutOnlyWidgets);
   }
+  if (const Value* panels = merged.Find(kPanelTable)) ReadPanels(*panels, &read);
   const Value* widgets = merged.Find(kWidgetTable);
   if (widgets == nullptr) return read;
   if (!widgets->IsTable()) {
@@ -370,6 +469,9 @@ EntryIds IdsOf(std::span<const std::string> entry_ids, std::span<const std::stri
   EntryIds ids;
   ids.runs.insert(entry_ids.begin(), entry_ids.end());
   ids.waits.insert(inert_entry_ids.begin(), inert_entry_ids.end());
+  const auto known = ids.runs.find(kModPanelsKnown);
+  ids.mods_known = known != ids.runs.end();
+  if (ids.mods_known) ids.runs.erase(known);
   return ids;
 }
 
@@ -390,6 +492,13 @@ const char* WidgetSlotName(WidgetSlot slot) {
   return "";
 }
 
+const PanelEntry* LayoutResolved::FindPanelOfMod(std::string_view mod) const {
+  for (const PanelEntry& panel : panels) {
+    if (panel.mod == mod) return &panel;
+  }
+  return nullptr;
+}
+
 const WidgetEntry* LayoutResolved::Find(std::string_view id) const {
   for (const WidgetEntry& widget : widgets) {
     if (widget.id == id) return &widget;
@@ -404,7 +513,7 @@ LayoutResolved ResolveLayout(const Value& merged, std::span<const std::string> e
 CombinedLayout CombineLayoutFiles(const Value& shared, const Value& local, std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids,
                                   const CommandContext* context) {
   const EntryIds ids = IdsOf(entry_ids, inert_entry_ids);
-  Read effective = ReadLayout(OverlayEntries(shared, local, kWidgetTable).merged, ids, context);
+  Read effective = ReadLayout(OverlayEntries(OverlayEntries(shared, local, kWidgetTable).merged, local, kPanelTable).merged, ids, context);
   std::vector<Problem> shared_problems;
   std::vector<Problem> local_problems;
   // Each file says what is wrong with itself, read alone: the limits are left out, which only the two together can judge.
@@ -416,9 +525,11 @@ CombinedLayout CombineLayoutFiles(const Value& shared, const Value& local, std::
   alone(shared, &shared_problems);
   alone(local, &local_problems);
   const Value* local_tables = local.IsTable() ? local.Find(kWidgetTable) : nullptr;
+  const Value* local_panels = local.IsTable() ? local.Find(kPanelTable) : nullptr;
+  const auto has = [](const Value* tables, std::string_view id) { return tables != nullptr && tables->IsTable() && tables->Find(id) != nullptr; };
   for (const Problem& problem : effective.problems) {
     if (!problem.limit) continue;
-    const bool in_local = local_tables != nullptr && local_tables->IsTable() && local_tables->Find(problem.id) != nullptr;
+    const bool in_local = problem.id.starts_with("panel.") ? has(local_panels, std::string_view(problem.id).substr(6)) : has(local_tables, problem.id);
     (in_local ? local_problems : shared_problems).push_back(problem);
   }
   CombinedLayout combined;
@@ -426,9 +537,22 @@ CombinedLayout CombineLayoutFiles(const Value& shared, const Value& local, std::
   combined.local = Said(std::move(local_problems));
   combined.resolved = Resolved(std::move(effective));
   for (WidgetEntry& widget : combined.resolved.widgets) {
-    if (local_tables != nullptr && local_tables->IsTable() && local_tables->Find(widget.id) != nullptr) widget.file = kLocalLayoutFileName;
+    if (has(local_tables, widget.id)) widget.file = kLocalLayoutFileName;
+  }
+  for (PanelEntry& panel : combined.resolved.panels) {
+    if (has(local_panels, panel.id)) panel.file = kLocalLayoutFileName;
   }
   return combined;
+}
+
+std::vector<std::string> LayoutPanelNotes(const LayoutResolved& resolved, std::string_view file, std::span<const std::string> on_mods) {
+  std::vector<std::string> notes;
+  for (const PanelEntry& panel : resolved.panels) {
+    if (panel.file == file && std::ranges::find(on_mods, panel.mod) == on_mods.end()) {
+      notes.push_back("panel." + panel.id + ": " + ModPanelNotOnText(ModPanelCommandId(panel.mod)) + ", so this does nothing");
+    }
+  }
+  return notes;
 }
 
 std::vector<ProgramEntry> LayoutProgramEntries(const LayoutResolved& file) {

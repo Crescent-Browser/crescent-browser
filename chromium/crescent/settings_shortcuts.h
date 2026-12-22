@@ -89,8 +89,10 @@ const FileKey* FindFileKey(const FileKeymap& keymap, const ui::Accelerator& acce
 std::optional<config::KeyChord> ChordForAccelerator(const ui::Accelerator& accelerator);
 // What a key does, given the command the shipped tables would run.
 ShortcutResolution ResolveBoundShortcut(const std::vector<ShortcutOverride>& overrides, const FileKeymap& keymap,
-    const ui::Accelerator& accelerator, std::optional<int> default_command);
-ShortcutResolution ResolveBoundShortcut(PrefService* prefs, const ui::Accelerator& accelerator, std::optional<int> default_command);
+    const ui::Accelerator& accelerator, std::optional<int> default_command, const base::RepeatingCallback<bool(const std::string&)>& absent = {});
+// `absent`, when given, says of a target of the file (FileKeymap::targets) that it is not there in this window: its key is as if the file did not bind it.
+ShortcutResolution ResolveBoundShortcut(PrefService* prefs, const ui::Accelerator& accelerator, std::optional<int> default_command,
+    const base::RepeatingCallback<bool(const std::string&)>& absent = {});
 // The key a person chose for `command`, for menus and labels: none when neither Settings nor the file says anything about it (the platform's keys then apply),
 // and an empty inner value when it was left without a key.
 std::optional<std::optional<ui::Accelerator>> ChosenShortcut(PrefService* prefs, int command);

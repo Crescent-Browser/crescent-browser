@@ -1307,6 +1307,21 @@
     "mod_manifest_handler.h": {
       "provenance": "crescent"
     },
+    "mod_panel_hooks.h": {
+      "provenance": "crescent"
+    },
+    "mod_panels.cc": {
+      "provenance": "crescent"
+    },
+    "mod_panels.h": {
+      "provenance": "crescent"
+    },
+    "mod_panels_policy.h": {
+      "provenance": "crescent"
+    },
+    "mod_panels_smoke.cc": {
+      "provenance": "crescent"
+    },
     "mods_add.cc": {
       "provenance": "crescent"
     },
@@ -2800,7 +2815,8 @@
       "0013-control-channel.patch",
       "0014-page-sessions.patch",
       "0015-mods-load.patch",
-      "0016-superboost-css.patch"
+      "0016-superboost-css.patch",
+      "0017-mod-panels.patch"
     ]
   }
 }
