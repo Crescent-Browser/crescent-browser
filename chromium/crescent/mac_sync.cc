@@ -2469,6 +2469,7 @@ void MacSync::FinishLink(uint64_t id, bool ok) {
   merge_actor_pending_ = true;  // the first send after a link is the link's merge
   coverage_.Reset();
   view_.linked = true;
+  ids_cache_ = round_->ids;  // (this round ends before SendStep: what looks at the browser before the next one must know the ids the link just saved)
   EndRound(id, false);
   requested_ = true;  // start again from a fresh read: the Profile is linked now
   not_before_ms_ = 0;
@@ -2758,6 +2759,7 @@ void MacSync::SaveStandIns(uint64_t id) {
   auto ended = [](base::WeakPtr<MacSync> self, uint64_t id, bool ok) {
     if (!self || !self->round_ || self->round_->id != id) return;
     if (!ok) self->SetPhase(View::Phase::kError, "RECORD_NOT_SAVED");
+    else self->ids_cache_ = self->round_->ids;  // (as after a link: FinishLink)
     self->EndRound(id, !ok);
     if (!ok) return;
     self->requested_ = true;
