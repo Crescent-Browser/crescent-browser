@@ -2442,7 +2442,16 @@
       "license": "MIT",
       "source": "Crescent Authors; the built-in SuperBoost extension's manifest (JSON takes no license comment)"
     },
+    "superboost/extension/service_worker.js": {
+      "provenance": "crescent"
+    },
     "superboost/extension/zap.js": {
+      "provenance": "crescent"
+    },
+    "superboost_api.cc": {
+      "provenance": "crescent"
+    },
+    "superboost_api.h": {
       "provenance": "crescent"
     },
     "superboost_engine.cc": {
@@ -2466,6 +2475,12 @@
     "superboost_read.h": {
       "provenance": "crescent"
     },
+    "superboost_script_policy.cc": {
+      "provenance": "crescent"
+    },
+    "superboost_script_policy.h": {
+      "provenance": "crescent"
+    },
     "superboost_scripts.cc": {
       "provenance": "crescent"
     },
@@ -2476,6 +2491,12 @@
       "provenance": "crescent"
     },
     "superboost_service.h": {
+      "provenance": "crescent"
+    },
+    "superboost_shim.cc": {
+      "provenance": "crescent"
+    },
+    "superboost_shim.h": {
       "provenance": "crescent"
     },
     "superboost_site.cc": {
@@ -2856,7 +2877,8 @@
       "0015-mods-load.patch",
       "0016-superboost-css.patch",
       "0017-mod-panels.patch",
-      "0018-mod-widgets.patch"
+      "0018-mod-widgets.patch",
+      "0019-superboost-js.patch"
     ]
   }
 }

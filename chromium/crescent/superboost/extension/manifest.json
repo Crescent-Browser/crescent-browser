@@ -2,9 +2,10 @@
   "manifest_version": 3,
   "name": "Crescent SuperBoost",
   "version": "1.0.0",
-  "description": "Applies the CSS of your SuperBoosts to the sites they are for. Built into Crescent; it has no network access of its own.",
+  "description": "Applies your SuperBoosts to the sites they are for. Built into Crescent; it has no network access of its own.",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEArsLSc2H+l8Uyqa4ndouu/MFVbPc0GGfa0PGXA06+0Z3aiy7wzY+5NGZ9978Mb5jI2XXyNj6BPZHQ+ukF2ZmjTLwnZnGdTzjo2D0/ZpnjF/OMQR/Yne1qzahbDhju6DLbSDJIGNr90ae2thphz7uqClv0bHFzN0bsAMV6LYF19kh+D4UsVYDzf91hylN3H8TFo/HsRZGHfI8zHw49x2abQKtoGg8gkTzaaVXVEgopLV4H8bZCuI9Xdtn84LiUMUUD7Mzlc6xQ5i3rpalTfjKwr7L+J4ruzXyGxVomZxZLr8KriPBMtxPeTSCfDGv/rP8Y+kcSQn/5qRfd8s5+AJnzgwIDAQAB",
-  "permissions": ["userScripts"],
+  "permissions": ["userScripts", "storage", "crescent"],
+  "background": {"service_worker": "service_worker.js"},
   "host_permissions": ["http://*/*", "https://*/*"],
   "content_security_policy": {"extension_pages": "script-src 'self'; object-src 'none'"}
 }

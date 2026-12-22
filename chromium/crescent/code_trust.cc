@@ -83,6 +83,12 @@ PreparedApproval& PreparedApproval::operator=(const PreparedApproval&) = default
 PreparedApproval::PreparedApproval(PreparedApproval&&) noexcept = default;
 PreparedApproval& PreparedApproval::operator=(PreparedApproval&&) noexcept = default;
 PreparedApproval::~PreparedApproval() = default;
+std::optional<std::string> PreparedApproval::File(std::string_view path) const {
+  for (const config::ApprovalFileBytes& file : read_.files) {
+    if (file.path == path) return file.bytes;
+  }
+  return std::nullopt;
+}
 
 CodeDescription::CodeDescription() = default;
 CodeDescription::CodeDescription(const CodeDescription&) = default;

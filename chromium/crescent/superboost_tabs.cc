@@ -33,9 +33,11 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "crescent/prism_views.h"
+#include "crescent/settings_shortcuts.h"
 #include "crescent/superboost_plan.h"
 #include "crescent/superboost_scripts.h"
 #include "crescent/superboost_service.h"
+#include "crescent/superboost_shim.h"
 #include "crescent/theme_vars_handler.h"
 #include "crescent/theme_vars_policy.h"
 #include "crescent/workspace_registry.h"
@@ -43,10 +45,12 @@
 #include "extensions/browser/script_executor.h"
 #include "extensions/common/mojom/code_injection.mojom.h"
 #include "extensions/common/mojom/css_origin.mojom-shared.h"
+#include "extensions/common/mojom/execution_world.mojom-shared.h"
 #include "extensions/common/mojom/host_id.mojom.h"
 #include "extensions/common/mojom/match_origin_as_fallback.mojom-shared.h"
 #include "extensions/common/mojom/run_location.mojom-shared.h"
 #include "third_party/blink/public/common/tokens/tokens.h"
+#include "third_party/blink/public/mojom/script/script_evaluation_params.mojom-shared.h"
 #include "ui/native_theme/os_settings_provider.h"
 #include "url/gurl.h"
 
@@ -57,6 +61,24 @@ const int kHubKey = 0;
 
 // How long after the renderer dropped a request the page is looked at again. A moment, not at once: the change to the scripts that made it drop one may still be under way.
 constexpr base::TimeDelta kAskAgainAfter = base::Milliseconds(200);
+
+// Runs JavaScript of a boost in one frame, through the SuperBoost extension: in the boost's world, or in the page's own with an empty `world_id`.
+void ExecuteBoostScript(content::WebContents* contents, content::RenderFrameHost* frame, const std::vector<std::pair<std::string, std::string>>& code_and_url,
+                        const std::string& world_id, extensions::mojom::RunLocation run_at) {
+  extensions::TabHelper* helper = extensions::TabHelper::FromWebContents(contents);
+  if (!helper) return;
+  std::vector<extensions::mojom::JSSourcePtr> sources;
+  for (const auto& [code, url] : code_and_url) sources.push_back(extensions::mojom::JSSource::New(code, GURL(url)));
+  std::optional<std::string> world;
+  if (!world_id.empty()) world = world_id;
+  helper->script_executor()->ExecuteScript(
+      extensions::mojom::HostID(extensions::mojom::HostID::HostType::kExtensions, kSuperBoostExtensionId),
+      extensions::mojom::CodeInjection::NewJs(extensions::mojom::JSInjection::New(
+          std::move(sources), world_id.empty() ? extensions::mojom::ExecutionWorld::kMain : extensions::mojom::ExecutionWorld::kUserScript, std::move(world),
+          blink::mojom::WantResultOption::kNoResult, blink::mojom::UserActivationOption::kDoNotActivate, blink::mojom::PromiseResultOption::kDoNotWait)),
+      extensions::ScriptExecutor::SPECIFIED_FRAMES, {extensions::ExtensionApiFrameIdMap::GetFrameId(frame)}, extensions::mojom::MatchOriginAsFallbackBehavior::kNever,
+      run_at, extensions::ScriptExecutor::DEFAULT_PROCESS, GURL(), base::DoNothing());
+}
 
 // One per regular Profile: tells the pages of the Profile that what they are to have may have changed (a boost read, a boost registered, a Space's look, the theme, the
 // computer's own appearance), once, whatever the number of pages. Each page then works out for itself whether anything is to be done: most are not boosted at all.
@@ -74,7 +96,8 @@ class SuperBoostHub : public base::SupportsUserData::Data, public ProfileObserve
 
   SuperBoostHub(Profile* profile, SuperBoostService* service) : profile_(profile) {
     profile_observation_.Observe(profile);
-    engine_subscription_ = service->engine()->Subscribe(base::BindRepeating(&SuperBoostHub::Changed, base::Unretained(this)));
+    engine_subscription_ = service->engine()->Subscribe(base::BindRepeating(&SuperBoostHub::BoostsChanged, base::Unretained(this)));
+    PushKeys();
     look_subscription_ = SubscribeShownLookChanged(base::BindRepeating(&SuperBoostHub::LookChanged, base::Unretained(this)));
     // The computer's own appearance changing (an Auto look follows it) is not always a change of any window's colours.
     system_subscription_ = ui::OsSettingsProvider::RegisterOsSettingsChangedCallback(base::BindRepeating(&SuperBoostHub::SystemChanged, base::Unretained(this)));
@@ -100,6 +123,20 @@ class SuperBoostHub : public base::SupportsUserData::Data, public ProfileObserve
  private:
   void Changed() {
     if (profile_) changes_.Notify();
+  }
+  void BoostsChanged() {
+    PushKeys();
+    Changed();
+  }
+  // The boosts' default keys come from the folders alone, which every Profile reads alike; whether one does anything on a page is asked of that page's Profile.
+  void PushKeys() {
+    SuperBoostService* service = profile_ ? SuperBoostServiceFactory::GetForProfile(profile_) : nullptr;
+    if (!service || !service->engine() || !service->engine()->has_read()) return;
+    std::vector<std::pair<std::vector<std::string>, config::KeyChord>> keys;
+    if (!service->engine()->script_gate().unsupported) {
+      for (const SuperBoostDefaultKey& key : SuperBoostDefaultKeys(*service->engine()->snapshot())) keys.emplace_back(key.command_ids, key.chord);
+    }
+    SetSuperBoostKeys(std::move(keys));
   }
   void LookChanged(const base::FilePath& profile_path, const std::string&) {
     if (profile_ && profile_->GetOriginalProfile()->GetPath() == profile_path) changes_.Notify();
@@ -187,6 +224,7 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
       NewDocument(navigation->GetRenderFrameHost(), known ? start : nullptr);
     }
     Refresh();
+    RunScripts(navigation->GetRenderFrameHost());
   }
   void RenderFrameDeleted(content::RenderFrameHost* frame) override {
     const content::GlobalRenderFrameHostId id = frame->GetGlobalId();
@@ -208,6 +246,8 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
     content::GlobalRenderFrameHostId frame;
     bool main_frame = false;
     SuperBoostTabState state;
+    // The boosts whose script the browser has put on this document.
+    std::set<std::string> scripted;
     bool busy = false;
     bool again = false;
   };
@@ -270,6 +310,28 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
     for (content::RenderFrameHost* frame : frames) {
       FrameDocument* document = NewDocument(frame, nullptr);
       if (document) Drive(document);
+    }
+  }
+
+  // Puts on a document that has just been committed (or has just moved into a boost's pages) the scripts of the boosts Chromium cannot register, each once. A script
+  // that is switched on later runs from the next load, as a registered one does.
+  void RunScripts(content::RenderFrameHost* frame) {
+    SuperBoostService* service = profile_ ? SuperBoostServiceFactory::GetForProfile(profile_) : nullptr;
+    PageAddress address;
+    if (!service || !service->extension_attached() || !TrackedFrame(web_contents(), frame, &address) || !SuperBoostScriptMayAct(web_contents(), frame)) return;
+    FrameDocument* document = Find(frame->GetDocumentToken());
+    if (!document) return;
+    SuperBoostEngine* engine = service->engine();
+    const std::shared_ptr<const SuperBoostSnapshot> snapshot = engine->snapshot();
+    for (const SuperBoostScriptRun& run : PlanSuperBoostScripts(*snapshot, engine->script_gate())) {
+      if (run.registered) continue;
+      const SuperBoostEntry* entry = snapshot->Find(run.boost_id);
+      if (!entry || !SuperBoostScriptRunsAt(*entry, engine->script_gate(), address.scheme, address.host, address.path_and_query, document->main_frame)) continue;
+      if (!document->scripted.insert(run.boost_id).second) continue;
+      std::vector<std::pair<std::string, std::string>> sources;
+      if (!run.shim.empty()) sources.emplace_back(run.shim, SuperBoostScriptUrl(run.script.script_id, true, run.shim));
+      sources.emplace_back(run.code, SuperBoostScriptUrl(run.script.script_id, false, run.code));
+      ExecuteBoostScript(web_contents(), frame, sources, run.script.world_id, SuperBoostRunLocation(run.script.run_at));
     }
   }
 
@@ -411,6 +473,27 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
 WEB_CONTENTS_USER_DATA_KEY_IMPL(SuperBoostTabHelper);
 
 }  // namespace
+
+bool SuperBoostHasCommand(content::WebContents* contents, const std::string& target) {
+  Profile* profile = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
+  SuperBoostService* service = profile && profile->IsRegularProfile() ? SuperBoostServiceFactory::GetForProfile(profile) : nullptr;
+  return service && !SuperBoostPickCommand(target, service->CommandsFor(contents)).empty();
+}
+
+bool RunSuperBoostCommand(content::WebContents* contents, const std::string& command_id) {
+  Profile* profile = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
+  SuperBoostService* service = profile && profile->IsRegularProfile() ? SuperBoostServiceFactory::GetForProfile(profile) : nullptr;
+  if (!service || !service->extension_attached()) return false;
+  const std::vector<SuperBoostCommandRow> rows = service->CommandsFor(contents);
+  const std::string picked = SuperBoostPickCommand(command_id, rows);
+  for (const SuperBoostCommandRow& row : rows) {
+    if (row.id != picked) continue;
+    ExecuteBoostScript(contents, contents->GetPrimaryMainFrame(), {{BuildSuperBoostCommandCall(row.name), std::string()}}, row.world_id,
+                       extensions::mojom::RunLocation::kDocumentStart);
+    return true;
+  }
+  return false;
+}
 
 void AttachSuperBoosts(content::WebContents* contents) {
   if (!contents) return;

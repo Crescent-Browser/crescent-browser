@@ -47,6 +47,7 @@ Only your click does it. No command of the `crescent` tool, no script, no mod, n
 * A mod that was turned on in a Profile starts off again when you approve a copy of it, even a copy identical to the one that was on.
 * The approval is for the origin the window showed too. If the waiting version says another origin when you press, it is not approved and the window is shown again.
 * **A mod stays off.** Approving copies it; you turn it on yourself in Settings. A SuperBoost's script and a script are as on as any file in your config folder, and a script still needs **Run my programs** ([Programs Crescent runs](programs.md)).
+* **A mod stays off.** Approving copies it; you turn it on yourself in Settings. Approving a SuperBoost also turns its [Scripts switch](superboost.md#scripts) on, in the Profile you approved it in. A script of `scripts/` is as on as any file in your config folder, and still needs **Run my programs** ([Programs Crescent runs](programs.md)).
 
 ## After you edit it
 

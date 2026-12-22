@@ -29,6 +29,7 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "crescent/superboost_plan.h"
+#include "crescent/superboost_script_policy.h"
 #include "extensions/common/user_script.h"
 
 namespace crescent {
@@ -43,6 +44,9 @@ class SuperBoostLoader {
   virtual void Replace(extensions::UserScriptList scripts, std::set<std::string> ids, Done done) = 0;
   // Unregisters every script with one of `ids`.
   virtual void Remove(std::set<std::string> ids, Done done) = 0;
+  // Sets up the user-script worlds of these boosts (the plan's content security policy, and messaging) and takes down those of other boosts. Told before the scripts of
+  // those worlds are registered.
+  virtual void ConfigureWorlds(const std::set<std::string>& world_ids) {}
 };
 
 class SuperBoostEngine {
@@ -57,6 +61,14 @@ class SuperBoostEngine {
 
   // The loader the engine registers with: set when the extension has loaded, null when it is unloaded. Everything is then registered again.
   void SetLoader(SuperBoostLoader* loader);
+
+  // What decides whether a script runs beyond the folders: safe mode and the Profile's record of the Scripts switch. With none set, no script runs. A change is
+  // registered and told as a change of the snapshot is.
+  void SetScriptGate(SuperBoostScriptGate gate);
+  const SuperBoostScriptGate& script_gate() const { return gate_; }
+  // Told the boosts whose approval a read found to be for another script or other hashed keys. The engine has dropped them already; the owner forgets them for good.
+  using Revoked = base::RepeatingCallback<void(const std::vector<std::string>&)>;
+  void SetRevokedCallback(Revoked revoked) { revoked_ = std::move(revoked); }
 
   // What was last read (empty before the first read ends); the snapshot is never changed once given out.
   std::shared_ptr<const SuperBoostSnapshot> snapshot() const { return snapshot_; }
@@ -85,6 +97,7 @@ class SuperBoostEngine {
   struct Pass;
 
   void OnRead(SuperBoostSnapshot read);
+  std::vector<std::string> DropOutdatedApprovals();
   void Register();
   void StepRemove();
   void OnRemoved(bool ok);
@@ -108,6 +121,13 @@ class SuperBoostEngine {
   std::map<std::string, SuperBoostRegistration> acknowledged_;
   // Versions of a script that may be registered although the loader has not said so: while a pass changes or removes it, and after a pass that failed or did not answer.
   std::map<std::string, std::vector<SuperBoostRegistration>> possible_;
+  // The boost scripts (script.js), by Chromium's id, that may be registered: every one that was asked for and not yet acknowledged as removed, also after a
+  // replacement that failed. A script that is no longer to run is removed for as long as its id is here. Their fingerprints are in fingerprints_.
+  std::set<std::string> maybe_scripts_;
+  SuperBoostScriptGate gate_;
+  Revoked revoked_;
+  // The approvals there were when the read under way began: a read says nothing about one made after it began.
+  SuperBoostScriptApprovals checked_;
   std::unique_ptr<Pass> pass_;
   std::string snapshot_key_;
   bool has_read_ = false;

@@ -1,6 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/mod_api_gate.h"
 
+#include <utility>
+
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
@@ -76,9 +78,7 @@ void NoteTheme([[maybe_unused]] ::ExtensionFunction* function, [[maybe_unused]] 
 // static
 config::ModApiCaller ModApiGate::CallerOf(const ::ExtensionFunction* function) {
   Profile* profile = ProfileOf(function);
-  config::ModApiCaller caller = ClassifyExtension(profile, function->extension(), EngineOf(profile));
-  if (caller.kind == config::ModCallerKind::kSuperBoost) caller.boost_verified = BoostPermissionsFor(function, &caller.permissions);
-  return caller;
+  return ClassifyExtension(profile, function->extension(), EngineOf(profile));
 }
 
 // static
@@ -111,15 +111,31 @@ ModApiResult ModApiGate::Run(::ExtensionFunction* function, std::string_view met
 }
 
 // static
-std::vector<config::ModRefusalRecord> ModApiGate::RecentRefusals(Profile* profile, const std::string& extension_id) {
-  config::ModRefusalLog* log = RefusalsOf(profile);
-  return log ? log->Recent(extension_id) : std::vector<config::ModRefusalRecord>();
+ModApiResult ModApiGate::RunForBoost(::ExtensionFunction* function, std::optional<std::vector<std::string>> permissions, content::WebContents* page,
+                                     std::string_view method, const base::ListValue& args) {
+  config::ModApiCaller caller = CallerOf(function);
+  if (caller.kind != config::ModCallerKind::kSuperBoost) {
+    ModApiResult refused;
+    refused.error = "NOT_AVAILABLE: crescentBoosts is for the SuperBoost component";
+    return refused;
+  }
+  caller.boost_verified = permissions.has_value() && page != nullptr;
+  caller.permissions = caller.boost_verified ? std::move(*permissions) : std::vector<std::string>();
+  const config::ModApiVerdict verdict = config::CheckModApiCall(caller, method);
+  if (!verdict.allowed) {
+    ModApiResult refused;
+    refused.error = verdict.message;
+    return refused;
+  }
+  // A boost acts as the mods do, under the component's one limit.
+  BrowserModApiBackend backend(ProfileOf(function), page, ActorOf(function, caller), function->extension()->id(), ActionLimitOf(ProfileOf(function)));
+  return RunModApi(method, args, caller, &backend);
 }
 
 // static
-bool ModApiGate::BoostPermissionsFor(const ::ExtensionFunction*, std::vector<std::string>* permissions) {
-  permissions->clear();
-  return false;
+std::vector<config::ModRefusalRecord> ModApiGate::RecentRefusals(Profile* profile, const std::string& extension_id) {
+  config::ModRefusalLog* log = RefusalsOf(profile);
+  return log ? log->Recent(extension_id) : std::vector<config::ModRefusalRecord>();
 }
 
 }  // namespace crescent

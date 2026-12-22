@@ -94,6 +94,12 @@ std::string KeyChordText(const KeyChord& chord, Os os);
 // What the system does with a chord it keeps for itself, or none.
 std::optional<std::string_view> ReservedKeyUse(const KeyChord& chord, Os os);
 
+struct KeybindingsResolved;
+// Whether a key that something else asks for by default (a SuperBoost's command) may take `chord`: not one the system keeps, not one that copies, cuts, pastes,
+// selects all or undoes, not a shipped key of any command in either preset, and not one a line of keybindings.toml says anything about, or whose command a line
+// gives its own key. `resolved` is null where no file was read.
+bool DefaultKeyIsFree(const KeyChord& chord, std::string_view command_id, const KeybindingsResolved* resolved, Os os);
+
 // The command's shipped keys on one system, the one to show first.
 std::vector<KeyChord> DefaultKeyChords(const CommandInfo& command, Os os);
 

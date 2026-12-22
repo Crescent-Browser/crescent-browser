@@ -1,5 +1,44 @@
 # Implementation status — 2026-11-13
 
+## SuperBoost scripts (2026-12-22, v0.2 step 6, PR 10, branch `v0.2/superboost-js-3`)
+
+**What was built.**
+- **The rules** (`superboost_script_policy.{h,cc}`, pure): a `script.js` runs only outside safe mode, with the boost on and readable, and with the Profile's record matching both `BoostScriptsKey` and the SHA-256 of the bytes that were read. The same bytes are what is registered, inside a function that runs only in a frame whose own document is HTML. Commands, default keys and the permissions of a call come from the same rules.
+- **Registration.** Chromium's `UserScript`, one world per boost and approved version with `script-src 'self'; object-src 'none'`. The default world has no messaging. A boost with `paths`, `exclude` or possible Web Store hosts is put on each document by the browser instead.
+- **The switch.** `crescent.superboost.scripts` in the Profile; in the popover (with **Reload**) and in Settings > SuperBoosts. Other bytes or keys remove the record. Approval of a boost as code from elsewhere writes it from the approved bytes, only once the approval is on record, and not over a later switch off.
+- **Calls.** A shim (`superboost_shim.cc`) sends to the component's worker (`service_worker.js`), which names the boost by the world the message came from (patch `0019`) and asks `crescentBoosts.call` (function 2010), which checks the boost, the version and the document again and runs the `chrome.crescent` method with that boost's permissions only. The placeholder in the feature allowlists is now the component's hashed id.
+- **Commands and keys** in the command bar and keybindings. The page gets a boost's default key first.
+- **A key with no command on the page** is as if unbound, by the same rule as a mod panel's key (`ModPanelKeyAbsentFor`).
+
+**Checks.** See the pull request for the counts. Core: `superboost_script_test`. Node: `superboost_shim.test.mjs` (the shim, the guard and the worker against stand-ins) and the wiring guards. **Nothing that includes a Chromium header was built or run**, and `superboost_smoke`'s new part was not compiled. Patch `0019` was checked with `git apply` on the pinned tree's files with the earlier patches applied, and has not been compiled. Its histogram lines follow `0018-mod-widgets.patch`'s: when another patch adds a line there, these two hunks must be made again.
+
+**Live checks.** `node tools/chromium-superboost-script-live-smoke.mjs <binary>` (not run). It writes the Profile's record by hand, as a click would. By hand, on a packaged development browser:
+1. Turn **Scripts** on in the popover and in Settings; it runs at the next load. Turn it off: **Reload** is offered, and the script is gone after it.
+2. Edit `script.js` and then `permissions`: the switch shows off and says which; the CSS stays. Put the old file back: still off.
+3. Approve a boost with a script from elsewhere: it is on without a second press.
+4. A command of a boost: in the command bar and by its default key on its pages, not elsewhere; a page that uses the key keeps it; `keybindings.toml` rebinds it.
+5. A boost with `paths`: its script runs in scope only, once per document.
+6. A Private window: no script, command or key of a boost.
+7. Eleven boosts with scripts for one site: ten run, and the popover names the one left out.
+
+**Departures and cuts.**
+- Any change of `script.js` or a hashed key turns Scripts off. The design would let edits by hand run at once; the stricter rule is one comparison.
+- Approving a boost from elsewhere turns its switch on (the earlier code trust step left it off).
+- No scripts on Windows: code trust is not built there.
+- The ten-world limit counts boosts whose sites meet, without looking at paths or frames, so it can leave out more than it must.
+- Not built: `crescent.onThemeChanged`; `crescent commands run` for boost commands; `unlimitedStorage` (all boosts share the extension's quota); removing a removed boost's stored data.
+- A per-document script (`paths`) starts at navigation; a switch change reaches it at the next load. A main world script has no `crescent` object, commands or messaging.
+
+**Limits.**
+- A change and a change back between two reads of the folder is not seen. A missing `script.js` or folder leaves the record.
+- A document that begins to load between a switch off and the end of the registration pass may still run the script. Its calls are refused. There is no place to check just before Chromium injects a registered script.
+- A page that changes its own address before an idle per-document script runs can have it outside `paths`; its calls are judged by the address at the call.
+- The guard asks the document for its type, so a main world script on a page that redefines `document.contentType` can be kept out or let in.
+- A renderer that was taken over holds every world of its page. It can ask with the permissions of any boost that is approved, on and eligible for that document's address, and with no others.
+- Acting calls share one rate limit across boosts.
+
+**For later rows.** Row 7: the manifest now has `storage`, `crescent` and a service worker; the worker listens to user script messages only. Histogram: this row uses function 2010; the next free one is 2011.
+
 ## The start page slot (2026-12-22, v0.2 step 7, row 21, branch `v0.2/pages-start-2`)
 
 **Round 2 (same day).** After review.

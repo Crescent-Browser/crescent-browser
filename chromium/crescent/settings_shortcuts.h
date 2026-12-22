@@ -4,6 +4,7 @@
 #include <optional>
 #include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 #include "base/callback_list.h"
 #include "base/values.h"
@@ -83,6 +84,9 @@ FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved);
 // The browser's keymap, on the UI thread. Empty until a file is read.
 const FileKeymap& ActiveFileKeymap();
 void SetFileKeymap(FileKeymap keymap);
+// The keys SuperBoost commands ask for by default, as (command ids, chord) (superboost_script_policy.h). Each is added to the keymap of the file only where its
+// chord is free of the browser's shipped keys and of keybindings.toml, for the commands that have no key from the file. The page gets such a key first.
+void SetSuperBoostKeys(std::vector<std::pair<std::vector<std::string>, config::KeyChord>> keys);
 base::CallbackListSubscription SubscribeFileKeymap(base::RepeatingClosure callback);
 const FileKey* FindFileKey(const FileKeymap& keymap, const ui::Accelerator& accelerator);
 // An accelerator as a chord of the file (the other way is AcceleratorForChord, crescent/default_keys.h); none for a key the file has no name for.

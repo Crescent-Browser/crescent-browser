@@ -31,6 +31,7 @@
 #include "crescent/themed_service.h"
 #include "crescent/menu_file_entries.h"
 #include "crescent/safe_mode.h"
+#include "crescent/notices.h"
 #include "crescent/file_settings.h"
 #include "chrome/browser/platform_util.h"
 #include "crescent/cloud_account_policy.h"
@@ -3697,6 +3698,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     const bool may_write = config && config->may_change_files();
     Label(body_, u"Each folder in superboosts/ in your config folder is a SuperBoost. Looks saved for a site in Library › Boosts are separate, and both apply.", true);
     if (!snapshot->folder_error.empty()) Note(Card(), base::UTF8ToUTF16(snapshot->folder_error));
+    // In safe mode the config folder is not read, so there is no boost to list, and none of their scripts runs.
+    if (crescent::SafeModeNow().on) Note(Card(), u"Safe mode: SuperBoosts and their scripts are off.");
     if (snapshot->statuses.empty()) Note(Card(), u"No SuperBoosts yet.");
     for (const SuperBoostStatus& status : snapshot->statuses) {
       // A folder that was skipped for its name has no entry, and so no switch.
@@ -3718,6 +3721,20 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       }
       if (!status.message.empty()) Note(card, base::UTF8ToUTF16(status.message));
       if (!block.empty()) Note(card, base::UTF8ToUTF16(block));
+      // The Scripts switch: separate from the boost's own, kept in this Profile.
+      const SuperBoostScriptRow scripts = entry ? SuperBoostScriptRowFor(*entry, service->engine()->script_gate()) : SuperBoostScriptRow();
+      if (scripts.shown) {
+        auto* script_row = Row(card, u"Scripts");
+        script_row->AddSubtitle(base::UTF8ToUTF16(scripts.summary));
+        auto* toggle = script_row->AddChildView(std::make_unique<SettingsSwitch>());
+        StyleToggle(toggle);
+        toggle->GetViewAccessibility().SetName(u"Scripts of " + name);
+        toggle->SetIsOn(scripts.on);
+        toggle->SetEnabled(scripts.on || scripts.block.empty());
+        toggle->SetCallback(base::BindRepeating(&SettingsView::SwitchSuperBoostScripts, weak_.GetWeakPtr(), status.id, scripts.seen, base::Unretained(toggle)));
+        Note(card, base::UTF8ToUTF16(scripts.on || scripts.block.empty() ? scripts.status : scripts.block));
+        if (scripts.on) Note(card, u"A change takes effect when a page is loaded again.");
+      }
       if (entry) {
         Action(card, u"Its folder, with style.css and boost.toml", u"Edit CSS…",
                base::BindRepeating(&SettingsView::EditSuperBoost, weak_.GetWeakPtr(), status.id), u"Edit CSS of " + name);
@@ -3728,6 +3745,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (!browser_) return;
     // A write that fails puts the switch back as the file has it.
     SetSuperBoostEnabled(browser_.get(), id, button->GetIsOn(), seen, base::BindOnce(&SettingsView::SuperBoostWritten, weak_.GetWeakPtr()));
+  }
+  // The person's click on a boost's Scripts switch.
+  void SwitchSuperBoostScripts(const std::string& id, const std::string& seen, views::ToggleButton* button) {
+    SuperBoostService* service = browser_ ? SuperBoostService::Get(browser_->GetProfile()) : nullptr;
+    const bool changed = service && service->SetScriptsOn(id, button->GetIsOn(), seen);
+    if (!changed && browser_) ShowTextNotice(browser_.get(), u"Scripts not changed: the boost changed. Look again.");
+    if (section_ == kPageSuperBoosts) QueueSelect(kPageSuperBoosts);
   }
   void SuperBoostWritten(bool written) {
     if (!written && section_ == kPageSuperBoosts) QueueSelect(kPageSuperBoosts);

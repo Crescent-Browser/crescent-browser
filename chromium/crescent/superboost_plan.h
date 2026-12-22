@@ -102,7 +102,13 @@ struct SuperBoostEntry {
 
   config::BoostFile file;  // as read (the last good one, for a boost that is kept)
   std::vector<SuperBoostCss> css;
-  bool has_script = false;  // script.js is there. Nothing runs it yet (PR 10).
+  // script.js, as read with the rest (superboost_script_policy.h decides whether it runs). `script` is empty when the file is not there, and when `script_problem` says
+  // why it cannot be used. `script_hash` is the SHA-256 of the bytes that were read, usable or not ("too-large" for a file over the limit); empty when none were read.
+  // Both are always of the last read, also for a boost that is kept.
+  bool has_script = false;
+  std::string script;
+  std::string script_hash;
+  std::string script_problem;
   std::vector<std::string> zaps;  // the selectors of the Zaps of zap.css, in order (config::ListZaps)
   // Switched on, loaded, for at least one page, and with CSS to give it. The only boosts that touch a page or get the theme variables.
   bool applies = false;
@@ -139,7 +145,10 @@ struct SuperBoostFiles {
   std::optional<std::string> toml;
   std::optional<std::string> style;
   std::optional<std::string> zap;
-  bool has_script = false;
+  // script.js. A script that cannot be read is `script_problem` and not `problem`: the boost's CSS goes on.
+  std::optional<std::string> script;
+  std::string script_problem;
+  bool script_too_large = false;  // it was looked at and is not the file that was: larger than any script may be
   std::string problem;
 };
 
@@ -182,8 +191,8 @@ std::vector<SuperBoostRegistration> PlanRegistrations(const SuperBoostSnapshot& 
 // Not meaningful for a boost that does not apply.
 bool SuperBoostIsRegistered(const config::BoostFile& file);
 
-// The script.js of a boost, as PR 10 registers it: a user-script world of its own named for the boost (or the page's own world), at the boost's `run_at`. Not used by
-// the service yet; the smoke holds it, so the form is settled before PR 10 and the spike has something to register.
+// The script.js of a boost as Chromium is given it: a user-script world of its own named for the boost (or the page's own world), at the boost's `run_at`. Whether it
+// is given at all is superboost_script_policy.h's to say.
 struct SuperBoostUserScript {
   SuperBoostUserScript();
   SuperBoostUserScript(const SuperBoostUserScript&);

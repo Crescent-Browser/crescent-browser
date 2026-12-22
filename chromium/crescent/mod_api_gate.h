@@ -8,6 +8,7 @@
 #ifndef CRESCENT_MOD_API_GATE_H_
 #define CRESCENT_MOD_API_GATE_H_
 
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -20,6 +21,9 @@
 // ExtensionFunction is in the global namespace (extensions/browser/extension_function.h), not in extensions::.
 class ExtensionFunction;
 class Profile;
+namespace content {
+class WebContents;
+}
 
 namespace crescent {
 
@@ -40,10 +44,11 @@ class ModApiGate {
   // config-status.json (row 14) reads them.
   static std::vector<config::ModRefusalRecord> RecentRefusals(Profile* profile, const std::string& extension_id);
 
-  // The permissions of the boost a call from the SuperBoost component is made for, and whether there is one: true only when the call is made for a boost the browser has
-  // identified. The component and its boosts are v0.2 rows 5 and 10, which are not in this tree: no boost is ever identified, so a call from the component is refused (not
-  // even theme.get is allowed without one). Row 10 fills this in from the boost the call is for.
-  static bool BoostPermissionsFor(const ::ExtensionFunction* function, std::vector<std::string>* permissions);
+  // The same for a call the SuperBoost component makes for a boost (crescent/superboost_api.h, the only caller): `permissions` are those of the boost the browser has
+  // identified for the call, none when it identified none, and `page` is the page the boost's script runs in, whose look and window the answers are of. A caller that is
+  // not the component is refused. Run() alone never identifies a boost, so the component calling chrome.crescent itself is refused (not even theme.get is allowed).
+  static ModApiResult RunForBoost(::ExtensionFunction* function, std::optional<std::vector<std::string>> permissions, content::WebContents* page, std::string_view method,
+                                  const base::ListValue& args);
 };
 
 }  // namespace crescent

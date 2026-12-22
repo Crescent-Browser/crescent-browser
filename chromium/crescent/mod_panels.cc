@@ -23,6 +23,7 @@
 #include "chrome/browser/ui/side_panel/side_panel_enums.h"
 #include "chrome/browser/ui/side_panel/side_panel_registry.h"
 #include "chrome/browser/ui/side_panel/side_panel_ui.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/side_panel/side_panel.h"
 #include "components/sessions/core/session_id.h"
@@ -30,6 +31,7 @@
 #include "crescent/config_service.h"
 #include "crescent/mod_panel_hooks.h"
 #include "crescent/notices.h"
+#include "crescent/superboost_tabs.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/common/extension.h"
 #include "extensions/common/manifest.h"
@@ -291,6 +293,10 @@ void ModPanelAvailable(BrowserWindowInterface* browser, const std::string& exten
 base::RepeatingCallback<bool(const std::string&)> ModPanelKeyAbsentFor(BrowserWindowInterface* browser) {
   return base::BindRepeating(
       [](BrowserWindowInterface* window, const std::string& target) {
+        if (target.starts_with("boost.")) {
+          auto* active = window->GetTabStripModel()->GetActiveTab();
+          return !SuperBoostHasCommand(active ? active->GetContents() : nullptr, target);
+        }
         Profile* profile = window->GetProfile();
         return config::IsModPanelCommandId(target) && ModPanelKeyAbsent(target, RunningPanelMods(profile), profile->IsOffTheRecord());
       },

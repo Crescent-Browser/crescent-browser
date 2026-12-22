@@ -1,9 +1,7 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # SuperBoost
 
-A SuperBoost is your own CSS for a site. It is a folder in your [config folder](config-folder.md), and Crescent puts the CSS on the site's pages. There is nothing to install: write a file, and the page changes.
-
-This version applies the **CSS** of a SuperBoost (`style.css` and `zap.css`). `script.js` and a boost's commands are read and checked, but nothing runs them yet.
+A SuperBoost is your own CSS, and if you want a script, for a site. It is a folder in your [config folder](config-folder.md), and Crescent puts them on the site's pages. There is nothing to install: write a file, and the page changes. A script also needs you to [turn it on](#scripts).
 
 ## Make one
 
@@ -25,7 +23,7 @@ With no `boost.toml`, or one without `sites`, the folder's name is the site. Tha
 | `boost.toml` | Which pages the boost is for, and whether it is on. Optional. |
 | `style.css` | Your CSS, up to 256 KiB. |
 | `zap.css` | The elements you have zapped, as CSS. It goes on last, so it wins over `style.css`. Up to 256 KiB. |
-| `script.js` | A script. Not run yet. |
+| `script.js` | A script, up to 512 KiB. It runs only with the boost's [Scripts switch](#scripts) on. |
 
 The CSS goes on in this order: the `[vars]` of `boost.toml`, then `style.css`, then `zap.css`. A `[vars]` entry `density = "compact"` is `var(--boost-density)` in your CSS.
 
@@ -72,6 +70,58 @@ Zap never works in a private window, on the Chrome Web Store or on Crescent's ow
 
 **A site that changes later can make a Zap match something else**, or nothing. The rule names the part by what it looked like when you pressed it. Remove the Zap and pick again.
 
+## Scripts
+
+A boost's `script.js` does not run until you turn its **Scripts** switch on, in the bolt button's popover or in Settings > SuperBoosts. The popover says first where it will run and what it may ask Crescent for. A script acts as you on the site: it can read the page and do what you could do there, so read it first.
+
+**Scripts do not run on Windows in this version.** The check of code from elsewhere is not built there, so no boost's script runs there and the switch cannot be turned on. The CSS works.
+
+The switch is for exactly the script you turned it on for. It goes off when Crescent sees other bytes in `script.js`, even one, or another `sites`, `http`, `paths`, `exclude`, `frames`, `world` or `permissions` in `boost.toml`. It then stays off until you turn it on, also when the old file comes back. The popover says why. The CSS stays on. A change that is undone before Crescent reads the folder is not seen, and removing `script.js` leaves the switch as it was: there is nothing to run. The switch is kept in your Profile, never in the config folder, so another Profile and another computer ask again. A boost that you [approve as code from elsewhere](code-from-elsewhere.md) is switched on in the Profile you approved it in.
+
+While the boost's folder, `boost.toml` or `script.js` cannot be read, the script does not run. The CSS keeps its last good version.
+
+* **Where it runs.** On the boost's pages only, in the top frame unless `frames = "all"`, when `run_at` says, and in documents that are HTML. Never in a private or Guest window, on the Chrome Web Store, on an extension or `chrome:` page, or in safe mode. A page's own security policy does not stop it. The script runs inside a function, so what it declares at the top is its own and not a global.
+* **Turning it off** stops it from the next load. A page that starts to load in the moment the switch goes off may still run it; it can then ask Crescent for nothing. What has already run in an open page is still there; the popover offers **Reload**. A page that ran an earlier version of the script can ask Crescent for nothing until you reload it.
+* **At most ten boosts for one page.** The browser cannot keep more scripts apart. When more than ten boosts with scripts name sites that meet, the first ten by folder name run, and the popover and Settings name the ones left out.
+
+### What is apart and what is shared
+
+Each boost's script has a world of its own. **JavaScript values and messages are apart:** neither the page nor another boost sees the script's variables or functions, or what it asks Crescent for. **The page's document is shared:** the script reads and changes the same elements the page shows. The page sees those changes, and it can change what the script reads. Do not trust what a script finds in a page.
+
+With `world = "main"` the script runs in the page's own world instead, where the page can see and change all of it, and it has no `crescent` object.
+
+### What a script may call
+
+A script in its own world has a `crescent` object. Calls return promises.
+
+| Call | Needs in `permissions` |
+| --- | --- |
+| `crescent.vars` (the `[vars]` of `boost.toml`) | nothing |
+| `crescent.theme.get()` | nothing |
+| `crescent.storage.get(key)`, `.set(key, value)`, `.remove(key)` | nothing. Each boost has its own, up to 1 MiB |
+| `crescent.spaces.list()`, `.getActive()` | `spaces.read` |
+| `crescent.spaces.switch(id)` | `spaces.switch` |
+| `crescent.tabs.list()`, `.getSpace(id)` | `tabs.read` |
+| `crescent.tabs.open({url, space, active})` | `tabs.open` |
+| `crescent.pins.list()` | `pins.read` |
+| `crescent.pins.add({tabId, folder})` | `pins.write` |
+| `crescent.folders.list()` | `folders.read` |
+| `crescent.onCommand.addListener(name => …)` | nothing |
+
+The limit on how often Crescent is asked to open, pin or switch is one for all boosts together.
+
+The browser answers a call only for a boost whose script is on and runs at the address of the document that asks. It cannot tell the boosts of one document apart if the page's own process is taken over by an attacker: such a process could use the permissions of any boost that runs in that document.
+
+### Commands and keys
+
+`[command.<name>]` in `boost.toml` adds a command to the command bar, on the pages where the boost's script runs. Running it calls the script's `onCommand` listeners with `<name>`. Its `key` is a default:
+
+* A line in `keybindings.toml` for the key or for the command (`boost.<id>.<name>`) wins, and a key that Crescent, the system or editing already uses is not taken.
+* The page gets the key first. Only when the page does not use it does it run the command.
+* Two boosts for different sites may ask for the same key: on each page it runs the one that is there. On a page where both are, it runs neither, and the popover says so.
+
+`crescent commands run` does not run a boost's commands.
+
 ## Which pages
 
 `sites` names the hosts. `"*.example.com"` covers `example.com` and its subdomains. Only `https` pages, unless `http = true`. `paths` limits the boost to some paths of the site (`"/mail/*"`) and `exclude` takes some out. `enabled = false` keeps the boost in its folder and applies none of it.
@@ -96,7 +146,7 @@ A page that a SuperBoost applies to also gets the same `--crescent-*` variables 
 * **A file that stops reading cleanly** (a `boost.toml` that does not parse, a CSS file that is too large or is not UTF-8 text, a file that is a pipe) leaves the boost as it last worked. Crescent keeps that version until you fix the file, or until you quit: a boost that has never read cleanly is not applied.
 * **A folder you remove** takes the boost away.
 * **A folder whose name is not an id** (capitals, spaces) is skipped.
-* **A link that leads nowhere** (a `boost.toml`, `style.css` or `zap.css`, or the boost's folder, that is a link to a file that is not there) counts as a file that cannot be read, not as no file: the boost stays as it last worked. A boost whose `boost.toml` goes missing in this way never falls back to the folder's name as its site.
+* **A link that leads nowhere** (a `boost.toml`, `style.css`, `zap.css` or `script.js`, or the boost's folder, that is a link to a file that is not there) counts as a file that cannot be read, not as no file: the boost stays as it last worked. A boost whose `boost.toml` goes missing in this way never falls back to the folder's name as its site.
 * **CSS that loads something** (a `url()` or an `@import` of another host, in `style.css`, in `zap.css` or in a `[vars]` value) is applied; a stylesheet that loads from a host sends that host a request for each page. Crescent says where from. Use CSS that stands on its own where you can.
 
 **Settings > SuperBoosts** shows these messages under the boost. The popover shows the one of a boost that keeps its last good version. `crescent config check` reads your `superboosts/` folder too, and lists each boost with its warnings, among them CSS that loads from a host (with the file and line, and what to do about a `var()` that the page can point at an image). A boost that does not load is an error there.
@@ -107,6 +157,7 @@ The Boosts of the Library are kept in your Profile and are a different thing. Bo
 
 ## Limits
 
+* A script with `paths` or `exclude` is checked against the address the page has when the script is put on it. A page that changes its own address before an `idle` script runs can have the script at an address outside `paths`.
 * At most 200 SuperBoosts are read, the first ones by name. `boost.toml` is up to 64 KiB.
 * On Windows the config folder's changes are not seen while Crescent runs: a boost you changed is read at the next start.
 * A tab that Crescent brings back at start gets the CSS as soon as the engine has it, which may be a moment after the page appears.

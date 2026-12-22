@@ -7,6 +7,7 @@
 
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include <native/core/config/migrations.h>
 #include "crescent/superboost_read.h"
 #include "crescent/superboost_scripts.h"
 
@@ -23,7 +24,7 @@ struct SuperBoostEngine::Pass {
   extensions::UserScriptList scripts;
   std::set<std::string> to_replace;
   std::map<std::string, std::string> fingerprints;           // of every script the plan wants, by id
-  std::map<std::string, SuperBoostRegistration> registrations;  // of every script the plan wants, by id
+  std::map<std::string, SuperBoostRegistration> registrations;  // of every stylesheet script the plan wants, by id
 };
 
 namespace {
@@ -34,6 +35,15 @@ std::string FingerprintOf(const SuperBoostRegistration& registration) {
   for (const std::string& pattern : registration.patterns) out += "\x1f" + pattern;
   out += "\x1e";
   for (const SuperBoostCss& css : registration.css) out += "\x1f" + css.url;
+  return out;
+}
+
+// The same for a boost's script: a change of the shim, of one byte of the code, of where or when it runs is another fingerprint.
+std::string FingerprintOfScript(const SuperBoostScriptRun& run) {
+  std::string out = run.script.all_frames ? "all" : "top";
+  out += "\x1f" + std::to_string(static_cast<int>(run.script.run_at)) + "\x1f" + run.script.world_id;
+  for (const std::string& pattern : run.script.patterns) out += "\x1f" + pattern;
+  out += "\x1e" + config::Sha256Hex(run.shim) + "\x1f" + config::Sha256Hex(run.code);
   return out;
 }
 
@@ -80,6 +90,7 @@ void SuperBoostEngine::Rescan() {
   }
   read_pending_ = true;
   rescan_ = false;
+  checked_ = gate_.approvals;
   // The last good snapshot goes with the read: a boost whose files stop reading cleanly keeps its version in it.
   runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadSuperBoosts, config_folder_, os_, SuperBoostSnapshot(*snapshot_), home_folder_),
                                       base::BindOnce(&SuperBoostEngine::OnRead, weak_factory_.GetWeakPtr()));
@@ -91,15 +102,46 @@ void SuperBoostEngine::OnRead(SuperBoostSnapshot read) {
   ++reads_;
   NoteRefused(&read);
   std::string key = SuperBoostSnapshotKey(read);
-  if (key != snapshot_key_) {
+  const bool other = key != snapshot_key_;
+  if (other) {
     snapshot_key_ = std::move(key);
     snapshot_ = std::make_shared<const SuperBoostSnapshot>(std::move(read));
+  }
+  const std::vector<std::string> revoked = DropOutdatedApprovals();
+  SuperBoostFillGate(*snapshot_, &gate_);
+  if (other || !revoked.empty()) {
     ++snapshot_generation_;
     changed_.Notify();
   }
   // Also on the first read, which may find nothing: a loader that is waiting has then nothing to take, and is told so.
   Register();
+  if (!revoked.empty() && revoked_) revoked_.Run(revoked);
   if (rescan_) Rescan();
+}
+
+std::vector<std::string> SuperBoostEngine::DropOutdatedApprovals() {
+  std::vector<std::string> revoked;
+  if (gate_.safe_mode) return revoked;
+  for (const auto& [id, approval] : gate_.approvals) {
+    const SuperBoostEntry* entry = snapshot_->Find(id);
+    if (!entry || !SuperBoostApprovalOutdated(*entry, approval)) continue;
+    if (const auto was = checked_.find(id); was == checked_.end() || was->second != approval) {
+      rescan_ = true;  // approved while this read ran: the next one says
+      continue;
+    }
+    revoked.push_back(id);
+  }
+  for (const std::string& id : revoked) gate_.approvals.erase(id);
+  return revoked;
+}
+
+void SuperBoostEngine::SetScriptGate(SuperBoostScriptGate gate) {
+  if (gate.safe_mode == gate_.safe_mode && gate.unsupported == gate_.unsupported && gate.approvals == gate_.approvals) return;
+  gate_ = std::move(gate);
+  SuperBoostFillGate(*snapshot_, &gate_);
+  ++snapshot_generation_;
+  changed_.Notify();
+  Register();
 }
 
 void SuperBoostEngine::SetLoader(SuperBoostLoader* loader) {
@@ -112,6 +154,7 @@ void SuperBoostEngine::SetLoader(SuperBoostLoader* loader) {
   registering_ = false;
   register_again_ = false;
   fingerprints_.clear();
+  maybe_scripts_.clear();
   acknowledged_.clear();
   possible_.clear();
   registered_for_ = -1;
@@ -155,6 +198,27 @@ void SuperBoostEngine::Register() {
     pass->fingerprints[id] = std::move(fingerprint);
     pass->registrations[id] = registration;
   }
+  // The boosts' scripts that are to run. Their worlds are set up first, those of boosts whose scripts the browser puts on each document too.
+  std::set<std::string> worlds;
+  for (const SuperBoostScriptRun& run : PlanSuperBoostScripts(*current, gate_)) {
+    if (!run.script.main_world) worlds.insert(run.script.world_id);
+    if (!run.registered) continue;
+    std::unique_ptr<extensions::UserScript> script = BuildSuperBoostUserScript(run.script, run.shim, run.code, nullptr);
+    if (!script) continue;
+    const std::string id = script->id();
+    std::string fingerprint = FingerprintOfScript(run);
+    const auto have = fingerprints_.find(id);
+    if (have == fingerprints_.end() || have->second != fingerprint) {
+      pass->scripts.push_back(std::move(script));
+      pass->to_replace.insert(id);
+      maybe_scripts_.insert(id);
+    }
+    pass->fingerprints[id] = std::move(fingerprint);
+  }
+  loader_->ConfigureWorlds(worlds);
+  for (const std::string& id : maybe_scripts_) {
+    if (!pass->fingerprints.contains(id)) pass->to_remove.insert(id);
+  }
   // What may be registered and is no longer wanted: what the loader took, and what a pass left in an unknown state.
   for (const auto& [id, fingerprint] : fingerprints_) {
     if (!pass->fingerprints.contains(id)) pass->to_remove.insert(id);
@@ -168,7 +232,8 @@ void SuperBoostEngine::Register() {
   }
   for (const std::string& id : pass->to_replace) {
     if (const auto found = acknowledged_.find(id); found != acknowledged_.end()) AddOnce(&possible_[id], found->second);
-    AddOnce(&possible_[id], pass->registrations[id]);
+    // Only stylesheets: a script has no key that a page's tab looks for.
+    if (const auto asked = pass->registrations.find(id); asked != pass->registrations.end()) AddOnce(&possible_[id], asked->second);
   }
   pass_ = std::move(pass);
   registering_ = true;
@@ -196,6 +261,7 @@ void SuperBoostEngine::OnRemoved(bool ok) {
     fingerprints_.erase(id);
     acknowledged_.erase(id);
     possible_.erase(id);
+    maybe_scripts_.erase(id);
   }
   StepReplace();
 }
@@ -217,7 +283,7 @@ void SuperBoostEngine::OnReplaced(bool ok) {
   for (const std::string& id : pass_->to_replace) {
     if (ok) {
       fingerprints_[id] = pass_->fingerprints[id];
-      acknowledged_[id] = pass_->registrations[id];
+      if (const auto asked = pass_->registrations.find(id); asked != pass_->registrations.end()) acknowledged_[id] = asked->second;
       possible_.erase(id);
     } else {
       // Not known to be there, and not known to be gone: asked again at the next pass, and meanwhile in `possible_`.

@@ -1,7 +1,7 @@
 # Copyright 2026 Crescent Authors. MIT License.
 #
-# An example of a SuperBoost's boost.toml. Crescent applies the CSS of a boost that is in your own config folder (style.css and zap.css); script.js and the commands are
-# read and checked, and nothing runs them yet.
+# An example of a SuperBoost's boost.toml. Crescent applies the CSS of a boost that is in your own config folder (style.css and zap.css). Its script.js runs, and its
+# commands are listed, only after you turn the boost's Scripts switch on.
 #
 # Nothing in this folder is applied to any page: it is the example that comes with Crescent. A boost of your own is a folder in your config folder, superboosts/<name>/, with any of:
 #   boost.toml  this file (optional)
@@ -37,10 +37,9 @@ world = "isolated"
 permissions = ["tabs.open"]
 
 # A command of the boost, listed in the command bar on its pages. `key` is a default that keybindings.toml can change.
-[command.snooze-monday]
-title = "Snooze to Monday"
+[command.open-calendar]
+title = "Open Calendar"
 key = "Mod+Shift+M"
 
-# Constants: var(--boost-density) in CSS, crescent.vars.density in script.js.
 [vars]
 density = "compact"

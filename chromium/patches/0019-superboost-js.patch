@@ -1,0 +1,320 @@
+diff --git a/chrome/browser/extensions/api/BUILD.gn b/chrome/browser/extensions/api/BUILD.gn
+index c01ea17..dcc1814 100644
+--- a/chrome/browser/extensions/api/BUILD.gn
++++ b/chrome/browser/extensions/api/BUILD.gn
+@@ -81,6 +81,7 @@ group("api_implementations") {
+       "//chrome/browser/extensions/api/settings_overrides",
+       "//chrome/browser/extensions/api/webrtc_desktop_capture_private",
+       "//crescent:mod_api",
++      "//crescent:superboost_api",
+     ]
+ 
+     if (enable_pdf) {
+@@ -141,6 +142,7 @@ function_registration("api_registration") {
+     "crescent_folders",
+     "crescent_pins",
+     "crescent_pages",
++    "crescent_boosts",
+     "crescent_spaces",
+     "crescent_tabs",
+     "crescent_widgets",
+@@ -173,6 +175,7 @@ function_registration("api_registration") {
+     "//crescent/mod_api_pages.h",
+     "//crescent/mod_api_widgets.h",
+     "//crescent/mod_api_spaces.h",
++    "//crescent/superboost_api.h",
+     "//crescent/mod_api_tabs.h",
+     "//crescent/mod_api_theme.h",
+     "developer_private/developer_private_functions.h",
+@@ -203,6 +206,7 @@ function_registration("api_registration") {
+     "//components/zoom",
+     "//content/public/browser",
+     "//crescent:mod_api",
++    "//crescent:superboost_api",
+     "//extensions/browser",
+     "//extensions/browser/api:api_implementations",
+     "//extensions/common/api",
+diff --git a/chrome/common/extensions/api/_api_features.json b/chrome/common/extensions/api/_api_features.json
+index 46424dc..9071ba3 100644
+--- a/chrome/common/extensions/api/_api_features.json
++++ b/chrome/common/extensions/api/_api_features.json
+@@ -327,6 +327,15 @@
+     "dependencies": ["permission:crescent"],
+     "contexts": ["privileged_extension"]
+   },
++  // Only the SuperBoost component: what its worker asks for a boost.
++  "crescentBoosts": {
++    "dependencies": ["permission:crescent"],
++    "contexts": ["privileged_extension"],
++    "location": "component",
++    "allowlist": [
++      "695848E4190349EB37277FC35E316E12F447E30A"  // Crescent SuperBoost
++    ]
++  },
+   "crescent.spaces": {
+     "dependencies": ["permission:crescent"],
+     "contexts": ["privileged_extension"]
+diff --git a/chrome/common/extensions/api/_permission_features.json b/chrome/common/extensions/api/_permission_features.json
+index 845606e..45864b4 100644
+--- a/chrome/common/extensions/api/_permission_features.json
++++ b/chrome/common/extensions/api/_permission_features.json
+@@ -225,15 +225,14 @@
+     "component_extensions_auto_granted": false
+   }, {
+     // The SuperBoost component, on behalf of a boost. The allowlist holds the
+-    // hash of its id once the component has one (not yet: this is a
+-    // placeholder that no id has).
++    // hash of its id.
+     "channel": "stable",
+     "extension_types": ["extension"],
+     "location": "component",
+     "min_manifest_version": 3,
+     "component_extensions_auto_granted": false,
+     "allowlist": [
+-      "0000000000000000000000000000000000000000"  // SuperBoost (placeholder)
++      "695848E4190349EB37277FC35E316E12F447E30A"  // Crescent SuperBoost
+     ]
+   }],
+   "debugger": [
+diff --git a/chrome/common/extensions/api/api_sources.gni b/chrome/common/extensions/api/api_sources.gni
+index 240f82a..1075743 100644
+--- a/chrome/common/extensions/api/api_sources.gni
++++ b/chrome/common/extensions/api/api_sources.gni
+@@ -84,6 +84,7 @@ if (enable_extensions) {
+     "crescent_folders.json",
+     "crescent_pins.json",
+     "crescent_pages.json",
++    "crescent_boosts.json",
+     "crescent_spaces.json",
+     "crescent_tabs.json",
+     "crescent_widgets.json",
+diff --git a/chrome/common/extensions/api/crescent_boosts.json b/chrome/common/extensions/api/crescent_boosts.json
+new file mode 100644
+index 0000000..723fdf2
+--- /dev/null
++++ b/chrome/common/extensions/api/crescent_boosts.json
+@@ -0,0 +1,32 @@
++// Copyright 2026 Crescent Authors. MIT License.
++// crescentBoosts, for the SuperBoost component only: its worker asks the browser
++// for what a boost's script asked it. Handler: crescent/superboost_api.h.
++
++[
++  {
++    "namespace": "crescentBoosts",
++    "description": "Used by Crescent's SuperBoost component to call chrome.crescent for a boost.",
++    "compiler_options": {
++      "implemented_in": "crescent/superboost_api.h"
++    },
++    "functions": [
++      {
++        "name": "call",
++        "type": "function",
++        "description": "Runs a method of chrome.crescent with the permissions of the boost whose world asks, for one document its script runs in.",
++        "parameters": [
++          {"name": "worldId", "type": "string"},
++          {"name": "documentId", "type": "string"},
++          {"name": "method", "type": "string"},
++          {"name": "args", "type": "array", "items": {"type": "any"}}
++        ],
++        "returns_async": {
++          "name": "callback",
++          "parameters": [
++            {"name": "value", "type": "any", "optional": true}
++          ]
++        }
++      }
++    ]
++  }
++]
+diff --git a/extensions/browser/extension_function_histogram_value.h b/extensions/browser/extension_function_histogram_value.h
+index cfc180a..f98469a 100644
+--- a/extensions/browser/extension_function_histogram_value.h
++++ b/extensions/browser/extension_function_histogram_value.h
+@@ -2074,6 +2074,7 @@ enum HistogramValue {
+   CRESCENTPAGES_SETSECTION = 2008,
+   // chrome.crescent.widgets
+   CRESCENTWIDGETS_SET = 2009,
++  CRESCENTBOOSTS_CALL = 2010,
+   // Last entry: Add new entries above, then run:
+   // tools/metrics/histograms/update_extension_histograms.py
+   ENUM_BOUNDARY
+diff --git a/extensions/common/api/messaging/messaging_endpoint.h b/extensions/common/api/messaging/messaging_endpoint.h
+index d0ae45b..33e69d5 100644
+--- a/extensions/common/api/messaging/messaging_endpoint.h
++++ b/extensions/common/api/messaging/messaging_endpoint.h
+@@ -64,6 +64,10 @@ struct MessagingEndpoint {
+   // Name of the native application.  It is required for `type` of kNativeApp.
+   // It is not used for other types.
+   std::optional<std::string> native_app_name;
++
++  // Crescent: of a kUserScript endpoint, the id of the user script world it
++  // runs in, when that world has one.
++  std::optional<std::string> user_script_world_id;
+ };
+ 
+ namespace debug {
+diff --git a/extensions/common/mojom/message_port.mojom b/extensions/common/mojom/message_port.mojom
+index 982a273..1204702 100644
+--- a/extensions/common/mojom/message_port.mojom
++++ b/extensions/common/mojom/message_port.mojom
+@@ -78,6 +78,9 @@ struct MessagingEndpoint {
+   MessagingEndpointType type;
+   string? extension_id;
+   string? native_app_name;
++  // Crescent: of a user script, the id of the world it runs in, as its own
++  // renderer knows it. Null for every other endpoint and for the default world.
++  string? user_script_world_id;
+ };
+ 
+ // Definition of the tab that is being connected.
+diff --git a/extensions/common/mojom/message_port_mojom_traits.cc b/extensions/common/mojom/message_port_mojom_traits.cc
+index 7088786..5176e2a 100644
+--- a/extensions/common/mojom/message_port_mojom_traits.cc
++++ b/extensions/common/mojom/message_port_mojom_traits.cc
+@@ -76,7 +76,8 @@ bool StructTraits<extensions::mojom::MessagingEndpointDataView,
+          extensions::MessagingEndpoint* out) {
+   out->type = data.type();
+   return data.ReadExtensionId(&out->extension_id) &&
+-         data.ReadNativeAppName(&out->native_app_name);
++         data.ReadNativeAppName(&out->native_app_name) &&
++         data.ReadUserScriptWorldId(&out->user_script_world_id);
+ }
+ 
+ }  // namespace mojo
+diff --git a/extensions/common/mojom/message_port_mojom_traits.h b/extensions/common/mojom/message_port_mojom_traits.h
+index 1c05fea..23aa90a 100644
+--- a/extensions/common/mojom/message_port_mojom_traits.h
++++ b/extensions/common/mojom/message_port_mojom_traits.h
+@@ -100,6 +100,11 @@ struct StructTraits<extensions::mojom::MessagingEndpointDataView,
+     return endpoint.extension_id;
+   }
+ 
++  static const std::optional<std::string>& user_script_world_id(
++      const extensions::MessagingEndpoint& endpoint) {
++    return endpoint.user_script_world_id;
++  }
++
+   static extensions::MessagingEndpoint::Type type(
+       const extensions::MessagingEndpoint& endpoint) {
+     return endpoint.type;
+diff --git a/extensions/renderer/api/messaging/native_renderer_messaging_service.cc b/extensions/renderer/api/messaging/native_renderer_messaging_service.cc
+index 27c4756..bc2e1f7 100644
+--- a/extensions/renderer/api/messaging/native_renderer_messaging_service.cc
++++ b/extensions/renderer/api/messaging/native_renderer_messaging_service.cc
+@@ -676,6 +676,12 @@ void NativeRendererMessagingService::DispatchOnConnectToListeners(
+   if (info.source_endpoint.extension_id) {
+     sender_builder.Set("id", *info.source_endpoint.extension_id);
+   }
++  // Crescent: of a user script, the world it runs in.
++  if (info.source_endpoint.type == MessagingEndpoint::Type::kUserScript &&
++      info.source_endpoint.user_script_world_id) {
++    sender_builder.Set("userScriptWorldId",
++                       *info.source_endpoint.user_script_world_id);
++  }
+   if (info.source_endpoint.native_app_name) {
+     sender_builder.Set("nativeApplication",
+                        *info.source_endpoint.native_app_name);
+diff --git a/extensions/renderer/ipc_message_sender.cc b/extensions/renderer/ipc_message_sender.cc
+index 76846f4..11577e2 100644
+--- a/extensions/renderer/ipc_message_sender.cc
++++ b/extensions/renderer/ipc_message_sender.cc
+@@ -31,6 +31,7 @@
+ #include "extensions/renderer/dispatcher.h"
+ #include "extensions/renderer/extension_frame_helper.h"
+ #include "extensions/renderer/extensions_renderer_client.h"
++#include "extensions/renderer/isolated_world_manager.h"
+ #include "extensions/renderer/native_extension_bindings_system.h"
+ #include "extensions/renderer/script_context.h"
+ #include "extensions/renderer/service_worker_data.h"
+@@ -226,6 +227,16 @@ class MainThreadIPCMessageSender : public IPCMessageSender {
+             case mojom::ContextType::kUserScript:
+               info->source_endpoint =
+                   MessagingEndpoint::ForUserScript(extension->id());
++              // Crescent: the world tells the extension which of its scripts
++              // sends, without the message having to say.
++              // Only the SuperBoost component names its worlds to its worker: the
++              // sender of every other extension is as Chromium makes it.
++              if (extension->id() == "pghoofgodmipoaapiibacekpmjmcicgg" &&
++                  script_context->blink_isolated_world_id()) {
++                info->source_endpoint.user_script_world_id =
++                    IsolatedWorldManager::GetInstance().GetUserScriptWorldId(
++                        *script_context->blink_isolated_world_id());
++              }
+               break;
+             case mojom::ContextType::kUnspecified:
+             case mojom::ContextType::kWebPage:
+diff --git a/extensions/renderer/isolated_world_manager.cc b/extensions/renderer/isolated_world_manager.cc
+index 824fbee..dd0f5ee 100644
+--- a/extensions/renderer/isolated_world_manager.cc
++++ b/extensions/renderer/isolated_world_manager.cc
+@@ -53,6 +53,16 @@ IsolatedWorldManager::GetExecutionWorldForIsolatedWorld(int world_id) {
+                                         : std::nullopt;
+ }
+ 
++std::optional<std::string> IsolatedWorldManager::GetUserScriptWorldId(
++    int blink_world_id) {
++  auto iter = isolated_worlds_.find(blink_world_id);
++  if (iter == isolated_worlds_.end() ||
++      iter->second.execution_world != mojom::ExecutionWorld::kUserScript) {
++    return std::nullopt;
++  }
++  return iter->second.world_id;
++}
++
+ void IsolatedWorldManager::RemoveIsolatedWorlds(const std::string& host_id) {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+ 
+diff --git a/extensions/renderer/isolated_world_manager.h b/extensions/renderer/isolated_world_manager.h
+index a11faad..6d3fd7b 100644
+--- a/extensions/renderer/isolated_world_manager.h
++++ b/extensions/renderer/isolated_world_manager.h
+@@ -51,6 +51,10 @@ class IsolatedWorldManager {
+   std::optional<mojom::ExecutionWorld> GetExecutionWorldForIsolatedWorld(
+       int world_id);
+ 
++  // Crescent: the id of the user script world with `blink_world_id`; none for
++  // the default user script world and for any other world.
++  std::optional<std::string> GetUserScriptWorldId(int blink_world_id);
++
+   // Removes all isolated worlds associated with the given `host_id`, if any
+   // exist.
+   void RemoveIsolatedWorlds(const std::string& host_id);
+diff --git a/extensions/renderer/script_context.h b/extensions/renderer/script_context.h
+index 76e382a..c1c196e 100644
+--- a/extensions/renderer/script_context.h
++++ b/extensions/renderer/script_context.h
+@@ -105,6 +105,11 @@ class ScriptContext {
+ 
+   blink::WebLocalFrame* web_frame() const { return web_frame_; }
+ 
++  // Crescent: the isolated world this context is in, if it is in one.
++  const std::optional<int>& blink_isolated_world_id() const {
++    return blink_isolated_world_id_;
++  }
++
+   mojom::ContextType context_type() const { return context_type_; }
+ 
+   mojom::ContextType effective_context_type() const {
+diff --git a/tools/metrics/histograms/metadata/extensions/enums.xml b/tools/metrics/histograms/metadata/extensions/enums.xml
+index 29160b1..e71df68 100644
+--- a/tools/metrics/histograms/metadata/extensions/enums.xml
++++ b/tools/metrics/histograms/metadata/extensions/enums.xml
+@@ -2969,6 +2969,7 @@ Called by update_extension_histograms.py.-->
+   <int value="2007" label="CRESCENTPAGES_LIST"/>
+   <int value="2008" label="CRESCENTPAGES_SETSECTION"/>
+   <int value="2009" label="CRESCENTWIDGETS_SET"/>
++  <int value="2010" label="CRESCENTBOOSTS_CALL"/>
+ </enum>
+ 
+ <!-- LINT.ThenChange(//extensions/browser/extension_function_histogram_value.h:HistogramValue) -->
+diff --git a/extensions/common/api/runtime.json b/extensions/common/api/runtime.json
+--- a/extensions/common/api/runtime.json
++++ b/extensions/common/api/runtime.json
+@@ -72,6 +72,7 @@
+           "tlsChannelId": {"type": "string", "optional": true, "description": "The TLS channel ID of the page or frame that opened the connection, if requested by the extension, and if available."},
+           "origin": {"type": "string", "optional": true, "description": "The origin of the page or frame that opened the connection. It can vary from the url property (e.g., about:blank) or can be opaque (e.g., sandboxed iframes). This is useful for identifying if the origin can be trusted if we can't immediately tell from the URL."},
+           "documentId": {"type": "string", "optional": true, "description": "A UUID of the document that opened the connection."},
++          "userScriptWorldId": {"type": "string", "optional": true, "nodoc": true, "description": "The id of the user script world that sent the message. Only for Crescent's SuperBoost component extension.", "extension_types": ["extension"]},
+           "documentLifecycle": {"type": "string", "optional": true, "description": "The lifecycle the document that opened the connection is in at the time the port was created. Note that the lifecycle state of the document may have changed since port creation."}
+         }
+       },

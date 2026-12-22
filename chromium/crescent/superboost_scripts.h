@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "crescent/superboost_plan.h"
+#include "extensions/common/mojom/run_location.mojom-shared.h"
 #include "extensions/common/user_script.h"
 
 namespace crescent {
@@ -27,9 +28,16 @@ std::string SuperBoostCssKey(const std::string& url);
 // patterns, `all_frames`, not for a private window. Null when none of the patterns is one Chromium takes (a pattern it refuses is added to `refused`).
 std::unique_ptr<extensions::UserScript> BuildSuperBoostCssScript(const SuperBoostRegistration& registration, std::vector<std::string>* refused);
 
-// The userScripts API's form of a boost's script.js (PR 10 registers it; this PR only builds it, for the spike's smoke): a user-script world named for the boost, or the
-// page's own, at the boost's run_at, with `code` inline. Null as above.
-std::unique_ptr<extensions::UserScript> BuildSuperBoostUserScript(const SuperBoostUserScript& plan, const std::string& code, std::vector<std::string>* refused);
+// The userScripts API's form of a boost's script.js: a user-script world named for the boost, or the page's own, at the boost's run_at, with `shim` (when not empty)
+// and then `code` inline, so that an error in the code does not take the shim with it. Null as above.
+std::unique_ptr<extensions::UserScript> BuildSuperBoostUserScript(const SuperBoostUserScript& plan, const std::string& shim, const std::string& code,
+                                                                  std::vector<std::string>* refused);
+
+// Chromium's run location for a boost's `run_at`.
+extensions::mojom::RunLocation SuperBoostRunLocation(config::BoostRunAt run_at);
+
+// The addresses the two inline scripts are given, which only name them.
+std::string SuperBoostScriptUrl(const std::string& script_id, bool shim, const std::string& text);
 
 }  // namespace crescent
 

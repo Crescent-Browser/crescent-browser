@@ -7,10 +7,15 @@
 
 #include "base/functional/bind.h"
 #include "base/one_shot_event.h"
+#include "build/build_config.h"
 #include "base/task/task_traits.h"
 #include "base/task/thread_pool.h"
+#include "base/values.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/keyed_service/content/browser_context_keyed_service_factory.h"
+#include "components/pref_registry/pref_registry_syncable.h"
+#include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/page.h"
@@ -24,10 +29,20 @@
 #include "extensions/browser/extension_user_script_loader.h"
 #include "extensions/browser/extensions_browser_client.h"
 #include "extensions/browser/user_script_manager.h"
+#include "extensions/browser/user_script_world_configuration_manager.h"
 #include "extensions/common/extension.h"
+#include "extensions/common/mojom/renderer.mojom.h"
 #include "url/gurl.h"
 
 namespace crescent {
+namespace {
+
+// The Scripts switch: by boost id, {"key": the approved config::BoostScriptsKey, "hash": the SHA-256 of the approved script.js}. Local to this Profile; not synced.
+constexpr char kScriptsPref[] = "crescent.superboost.scripts";
+// The policy of a boost's world: no inline script, no eval, nothing but what Chromium injects.
+constexpr char kWorldPolicy[] = "script-src 'self'; object-src 'none'";
+
+}  // namespace
 
 // The engine's loader, on Chromium's: each call looks the extension's loader up again, so nothing here points at an object that Chromium may free when the extension
 // unloads (UserScriptManager destroys the loader then, before this service hears of it).
@@ -57,6 +72,20 @@ class SuperBoostService::LoaderAdapter : public SuperBoostLoader {
     loader->RemoveDynamicScripts(ids, base::BindOnce(&LoaderAdapter::Finished, std::move(done)));
   }
 
+  void ConfigureWorlds(const std::set<std::string>& world_ids) override {
+    const extensions::Extension* extension = extensions::ExtensionRegistry::Get(profile_)->enabled_extensions().GetByID(kSuperBoostExtensionId);
+    if (!extension) return;
+    extensions::UserScriptWorldConfigurationManager* manager = extensions::UserScriptWorldConfigurationManager::Get(profile_);
+    for (const auto& info : manager->GetAllUserScriptWorlds(extension->id())) {
+      if (info->world_id && !world_ids.contains(*info->world_id)) manager->ClearUserScriptWorldInfo(*extension, info->world_id);
+    }
+    // The default world, where Chromium puts what it has no world of its own for: it can send nothing.
+    manager->SetUserScriptWorldInfo(*extension, extensions::mojom::UserScriptWorldInfo::New(extension->id(), std::nullopt, kWorldPolicy, /*enable_messaging=*/false));
+    for (const std::string& id : world_ids) {
+      manager->SetUserScriptWorldInfo(*extension, extensions::mojom::UserScriptWorldInfo::New(extension->id(), id, kWorldPolicy, /*enable_messaging=*/true));
+    }
+  }
+
  private:
   static void Finished(Done done, const std::optional<std::string>& error) { std::move(done).Run(!error.has_value()); }
 
@@ -76,6 +105,10 @@ SuperBoostService::SuperBoostService(Profile* profile) : profile_(profile), regi
   engine_ = std::make_unique<SuperBoostEngine>(config ? config->config_folder() : base::FilePath(), SuperBoostOs(),
                                                base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN}),
                                                config ? config->home_folder() : base::FilePath());
+  engine_->SetRevokedCallback(base::BindRepeating(&SuperBoostService::ForgetScripts, base::Unretained(this)));
+  prefs_.Init(profile_->GetPrefs());
+  prefs_.Add(kScriptsPref, base::BindRepeating(&SuperBoostService::PushScriptGate, base::Unretained(this)));
+  PushScriptGate();
   extensions::ExtensionSystem::Get(profile_)->ready().Post(FROM_HERE, base::BindOnce(&SuperBoostService::OnExtensionsReady, weak_factory_.GetWeakPtr()));
 }
 
@@ -85,6 +118,7 @@ SuperBoostService::~SuperBoostService() = default;
 SuperBoostService* SuperBoostService::Get(Profile* profile) { return SuperBoostServiceFactory::GetForProfile(profile); }
 
 void SuperBoostService::Shutdown() {
+  prefs_.RemoveAll();
   config_subscription_ = base::CallbackListSubscription();
   registry_observation_.Reset();
   // The pages are told when the engine lets go, and are to find the extension gone.
@@ -102,6 +136,85 @@ void SuperBoostService::OnExtensionsReady() {
   engine_->Rescan();
   // The extension may have loaded before the extension system said it was ready.
   if (registry_->enabled_extensions().Contains(kSuperBoostExtensionId)) Attach();
+}
+
+void SuperBoostService::PushScriptGate() {
+  if (!engine_) return;
+  SuperBoostScriptGate gate;
+  const ConfigService* config = ConfigService::Get();
+  // With no config service there is nothing to say it is not safe mode: nothing runs.
+  gate.safe_mode = !config || config->safe_mode_on();
+  gate.unsupported = BUILDFLAG(IS_WIN);
+  for (const auto [id, value] : profile_->GetPrefs()->GetDict(kScriptsPref)) {
+    const base::DictValue* record = value.GetIfDict();
+    const std::string* key = record ? record->FindString("key") : nullptr;
+    const std::string* hash = record ? record->FindString("hash") : nullptr;
+    if (key && hash) gate.approvals[id] = SuperBoostScriptApproval{*key, *hash};
+  }
+  engine_->SetScriptGate(std::move(gate));
+}
+
+namespace {
+
+void WriteApproval(PrefService* prefs, const std::string& id, const SuperBoostScriptApproval& approval) {
+  base::DictValue record;
+  record.Set("key", approval.key);
+  record.Set("hash", approval.hash);
+  ScopedDictPrefUpdate update(prefs, kScriptsPref);
+  update->Set(id, std::move(record));
+}
+
+}  // namespace
+
+bool SuperBoostService::SetScriptsOn(const std::string& id, bool on, const std::string& seen) {
+  if (!engine_) return false;
+  if (!on) {
+    ++off_marks_[id];
+    ScopedDictPrefUpdate update(profile_->GetPrefs(), kScriptsPref);
+    update->Remove(id);
+    return true;
+  }
+  const std::shared_ptr<const SuperBoostSnapshot> snapshot = engine_->snapshot();
+  const SuperBoostEntry* entry = snapshot->Find(id);
+  if (!entry || seen.empty() || SuperBoostScriptSeen(*entry) != seen || !SuperBoostScriptBlock(*entry, engine_->script_gate()).empty()) return false;
+  WriteApproval(profile_->GetPrefs(), id, *SuperBoostApprovalFor(*entry));
+  return true;
+}
+
+void SuperBoostService::ForgetScripts(const std::vector<std::string>& ids) {
+  ScopedDictPrefUpdate update(profile_->GetPrefs(), kScriptsPref);
+  for (const std::string& id : ids) update->Remove(id);
+}
+
+int SuperBoostService::ScriptsOffMark(const std::string& id) const {
+  const auto found = off_marks_.find(id);
+  return found == off_marks_.end() ? 0 : found->second;
+}
+
+bool SuperBoostService::WorldIsOld(const std::string& world_id) const {
+  return engine_ && SuperBoostWorldIsOld(*engine_->snapshot(), engine_->script_gate(), world_id);
+}
+
+void SuperBoostService::ApproveScriptsFromElsewhere(const std::string& id, const std::optional<std::string>& toml, const std::optional<std::string>& script, int off_mark) {
+  if (off_mark != ScriptsOffMark(id)) return;
+  const std::optional<SuperBoostScriptApproval> approval = SuperBoostApprovalFromFiles(id, toml, script, SuperBoostOs(), &SuperBoostIsPublicSuffix);
+  if (approval) WriteApproval(profile_->GetPrefs(), id, *approval);
+}
+
+std::optional<std::vector<std::string>> SuperBoostService::PermissionsFor(content::RenderFrameHost* frame, const std::string& world_id) {
+  content::WebContents* contents = frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
+  if (!engine_ || !contents || contents->GetBrowserContext() != profile_ || !SuperBoostScriptMayAct(contents, frame)) return std::nullopt;
+  const GURL& url = frame->GetLastCommittedURL();
+  return SuperBoostPermissionsAt(*engine_->snapshot(), engine_->script_gate(), world_id, url.scheme(), url.host(), url.PathForRequest(),
+                                 frame == contents->GetPrimaryMainFrame());
+}
+
+std::vector<SuperBoostCommandRow> SuperBoostService::CommandsFor(content::WebContents* contents) {
+  if (!engine_ || !contents || contents->GetBrowserContext() != profile_) return {};
+  content::RenderFrameHost* main = contents->GetPrimaryMainFrame();
+  if (!SuperBoostMayAct(contents, main)) return {};
+  const GURL& url = main->GetLastCommittedURL();
+  return SuperBoostCommandsAt(*engine_->snapshot(), engine_->script_gate(), url.scheme(), url.host(), url.PathForRequest());
 }
 
 void SuperBoostService::Attach() {
@@ -147,9 +260,12 @@ SuperBoostServiceFactory::SuperBoostServiceFactory() : ProfileKeyedServiceFactor
   // Regular Profiles only (the default selection): a Private window, a Guest session and the system Profile get no service.
   DependsOn(extensions::ExtensionRegistryFactory::GetInstance());
   DependsOn(extensions::ExtensionsBrowserClient::Get()->GetExtensionSystemFactory());
+  DependsOn(&extensions::UserScriptWorldConfigurationManager::GetFactory());
 }
 
 SuperBoostServiceFactory::~SuperBoostServiceFactory() = default;
+
+void SuperBoostServiceFactory::RegisterProfilePrefs(user_prefs::PrefRegistrySyncable* registry) { registry->RegisterDictionaryPref(kScriptsPref); }
 
 std::unique_ptr<KeyedService> SuperBoostServiceFactory::BuildServiceInstanceForBrowserContext(content::BrowserContext* context) const {
   Profile* profile = Profile::FromBrowserContext(context);
@@ -174,6 +290,16 @@ bool SuperBoostMayAct(content::WebContents* contents, content::RenderFrameHost* 
                                     entry && entry->IsViewSourceMode());
 }
 
+bool SuperBoostScriptMayAct(content::WebContents* contents, content::RenderFrameHost* frame) {
+  if (!contents || !frame) return false;
+  if (frame == contents->GetPrimaryMainFrame()) return SuperBoostMayAct(contents, frame);
+  Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
+  if (!profile || !profile->IsRegularProfile()) return false;
+  if (!frame->IsActive() || !frame->GetPage().IsPrimary() || frame->IsNestedWithinFencedFrame() || !frame->IsRenderFrameLive()) return false;
+  const GURL& url = frame->GetLastCommittedURL();
+  return SuperBoostDocumentEligible(url.scheme(), url.host(), "text/html", frame->IsErrorDocument(), /*view_source=*/false);
+}
+
 std::vector<SuperBoostRow> SuperBoostRowsForPage(Profile* profile, content::WebContents* contents) {
   SuperBoostService* service = profile ? SuperBoostService::Get(profile) : nullptr;
   if (!service || !contents) return {};
@@ -182,7 +308,7 @@ std::vector<SuperBoostRow> SuperBoostRowsForPage(Profile* profile, content::WebC
   const GURL& url = main->GetLastCommittedURL();
   const std::shared_ptr<const SuperBoostSnapshot> snapshot = service->engine()->snapshot();
   const ConfigService* config = ConfigService::Get();
-  return SuperBoostRows(*snapshot, url.scheme(), url.host(), url.PathForRequest(), config && config->may_change_files());
+  return SuperBoostRows(*snapshot, url.scheme(), url.host(), url.PathForRequest(), config && config->may_change_files(), service->engine()->script_gate());
 }
 
 }  // namespace crescent
