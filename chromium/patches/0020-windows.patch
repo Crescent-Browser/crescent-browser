@@ -285,7 +285,7 @@ index aaa4eb7779..bcef11b9ab 100644
    AddSeparator(ui::NORMAL_SEPARATOR);
  
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 435af88d36..2172c2f259 100644
+index 435af88d36..433f41c101 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -764,6 +764,9 @@ source_set("browser_view") {
@@ -298,7 +298,38 @@ index 435af88d36..2172c2f259 100644
    # Crescent: the in-app updater's sidebar row and prefs everywhere (the row is an empty view off macOS), its service and macOS half on macOS only
    # (crescent/updater, docs/plans/in-app-updater.md).
    sources += [ "//crescent/updater/updater_prefs.cc", "//crescent/updater/updater_row.cc" ]
-@@ -1134,6 +1137,7 @@ source_set("browser_view") {
+@@ -1112,16 +1115,25 @@ source_set("browser_view") {
+       "//chromeos/ui/wm",
+     ]
+   }
+-  if (is_mac) {
+-    sources += [ "//crescent/desktop_sync_join.cc", "//crescent/change_origin.cc", "//crescent/hub_routes.cc", "//crescent/mac_sync.cc", "//crescent/hub_rediscovery.cc", "//crescent/hub_move.cc", "//crescent/hub_move_files.cc", "//crescent/hosted_move.cc", "//crescent/hosted_follow.cc", "//crescent/plan_end.cc", "//crescent/plan_end_cover.cc", "//crescent/plan_end_cover_mac.mm", "//crescent/wifi_info_mac.mm" ]
+-    # Core WLAN reads the network name and Core Location only its authorization status (wifi_info_mac.mm).
+-    frameworks += [ "CoreLocation.framework", "CoreWLAN.framework" ]
++  if (is_mac || is_win) {
++    # Crescent: a computer that joins a Hub, or Crescent Cloud.
++    sources += [ "//crescent/desktop_sync_join.cc", "//crescent/change_origin.cc", "//crescent/hub_routes.cc", "//crescent/mac_sync.cc", "//crescent/hub_rediscovery.cc", "//crescent/hub_move_files.cc", "//crescent/hosted_move.cc", "//crescent/hosted_follow.cc" ]
+     deps += [
+       "//crescent:hosted_follow_core",
+       "//crescent:hosted_move_worker",
+-      "//crescent:plan_end_engine",
+       "//crescent:sync_replica_service",
+       "//crescent:vpn_route",
++    ]
++  }
++  if (is_win) {
++    sources += [ "//crescent/wifi_info_win.cc" ]
++  }
++  if (is_mac) {
++    sources += [ "//crescent/hub_move.cc", "//crescent/plan_end.cc", "//crescent/plan_end_cover.cc", "//crescent/plan_end_cover_mac.mm", "//crescent/wifi_info_mac.mm" ]
++    # Core WLAN reads the network name and Core Location only its authorization status (wifi_info_mac.mm).
++    frameworks += [ "CoreLocation.framework", "CoreWLAN.framework" ]
++    deps += [
++      "//crescent:plan_end_engine",
+       ":immersive_mode_overlay_views_mac",
+       "//chrome/browser:app_controller_mac",
+       "//chrome/browser/ui/cocoa",
+@@ -1134,6 +1146,7 @@ source_set("browser_view") {
    if (is_win) {
      deps += [
        "//chrome/browser/taskbar",
@@ -306,7 +337,7 @@ index 435af88d36..2172c2f259 100644
        "//chrome/browser/win:jumplist",
        "//ui/native_theme",
      ]
-@@ -3188,6 +3192,7 @@ source_set("browser_view_tabbed_layout_impl") {
+@@ -3188,6 +3201,7 @@ source_set("browser_view_tabbed_layout_impl") {
    deps = [
      "//crescent:page_bar_public",
      "//crescent:onboarding_public",
