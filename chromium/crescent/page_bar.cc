@@ -72,6 +72,9 @@
 #include "crescent/split_row.h"
 #include "crescent/sidebar_commands.h"
 #include "crescent/split_layout.h"
+#include "crescent/superboost_policy.h"
+#include "crescent/superboost_service.h"
+#include "crescent/superboost_site.h"
 #include "crescent/tab_appearance.h"
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "ui/accessibility/ax_enums.mojom.h"
@@ -148,6 +151,21 @@ constexpr gfx::VectorIconRep kShieldReps[] = {{kShieldPath}};
 constexpr gfx::VectorIconRep kShieldSlashedReps[] = {{kShieldSlashedPath}};
 constexpr gfx::VectorIcon kShieldIcon(kShieldReps, 1, "CrescentShield");
 constexpr gfx::VectorIcon kShieldSlashedIcon(kShieldSlashedReps, 1, "CrescentShieldSlashed");
+
+// SuperBoost: a bolt, solid while one of the page's boosts is on, its outline while all are off. Original Crescent glyphs.
+constexpr gfx::PathElement kSuperBoostPath[] = {
+    gfx::CANVAS_DIMENSIONS, 20,
+    gfx::MOVE_TO, 11.5f, 2, gfx::LINE_TO, 4.5f, 11.2f, gfx::LINE_TO, 9.4f, 11.2f, gfx::LINE_TO, 8.4f, 18,
+    gfx::LINE_TO, 15.5f, 8.6f, gfx::LINE_TO, 10.7f, 8.6f, gfx::CLOSE};
+constexpr gfx::PathElement kSuperBoostOffPath[] = {
+    gfx::CANVAS_DIMENSIONS, 20,
+    gfx::STROKE, 1.4f,
+    gfx::MOVE_TO, 11.5f, 2, gfx::LINE_TO, 4.5f, 11.2f, gfx::LINE_TO, 9.4f, 11.2f, gfx::LINE_TO, 8.4f, 18,
+    gfx::LINE_TO, 15.5f, 8.6f, gfx::LINE_TO, 10.7f, 8.6f, gfx::CLOSE};
+constexpr gfx::VectorIconRep kSuperBoostReps[] = {{kSuperBoostPath}};
+constexpr gfx::VectorIconRep kSuperBoostOffReps[] = {{kSuperBoostOffPath}};
+constexpr gfx::VectorIcon kSuperBoostIcon(kSuperBoostReps, 1, "CrescentSuperBoost");
+constexpr gfx::VectorIcon kSuperBoostOffIcon(kSuperBoostOffReps, 1, "CrescentSuperBoostOff");
 
 constexpr int kIconSize = 16;
 constexpr int kAddressPadding = 6;
@@ -393,6 +411,13 @@ PageBar::PageBar(BrowserView* browser_view, ContentsWebView* page) : browser_vie
   capture_->SetAlarm();
   capture_->SetVisible(false);
 
+  // The SuperBoosts for this page (superboost_policy.h): its popover has a switch for each. Shown only on a page a boost is for.
+  superboost_ = AddChildView(std::make_unique<PageBarButton>(
+      this, base::BindRepeating([](PageBar* bar, const ui::Event&) { bar->ToggleSuperBoostPopover(); }, base::Unretained(this)), kSuperBoostIcon,
+      u"SuperBoosts"));
+  superboost_->GetViewAccessibility().SetHasPopup(ax::mojom::HasPopup::kDialog);
+  superboost_->SetVisible(false);
+
   // Blocking ads, trackers and cookie banners on this page's site (content_blocking_policy.h): its bubble has the switch.
   shield_ = AddChildView(std::make_unique<PageBarButton>(
       this, base::BindRepeating([](PageBar* bar, const ui::Event&) { bar->ToggleBlockingBubble(); }, base::Unretained(this)), kShieldIcon,
@@ -439,6 +464,9 @@ PageBar::PageBar(BrowserView* browser_view, ContentsWebView* page) : browser_vie
   // ... and whether the blocker is loaded in this Profile: the shield is a promise, so it comes and goes with the blocker (it loads a moment after the Profile starts).
   blocking_available_ = SubscribeToContentBlockingAvailability(browser_view->GetProfile()->GetOriginalProfile(), g_browser_process->local_state(),
                                                                base::BindRepeating(&PageBar::BlockingSettingsChanged, base::Unretained(this)));
+  // The button follows the boosts (null service: a Private or Guest window, which has none).
+  if (SuperBoostService* superboost = SuperBoostService::Get(browser_view->GetProfile()))
+    superboost_changed_ = superboost->engine()->Subscribe(base::BindRepeating(&PageBar::UpdateSuperBoost, base::Unretained(this)));
 }
 
 std::vector<PageBarButton*> PageBar::ShortcutButtons() const {
@@ -481,6 +509,7 @@ PageBar::~PageBar() {
   menu_runner_.reset();
   CloseCopiedNotice();
   CloseBlockingBubble();
+  CloseSuperBoostPopover();
   if (panel_) panel_->RemoveObserver(this);
   panel_.reset();
   panel_delegate_.reset();
@@ -519,6 +548,7 @@ void PageBar::CreateIcons() {
 }
 
 void PageBar::Attach(views::WebView* web_view) {
+  CloseSuperBoostPopover();
   CloseSitePanel();
   CloseCopiedNotice();
   quote_ = false;
@@ -527,6 +557,7 @@ void PageBar::Attach(views::WebView* web_view) {
 }
 
 void PageBar::Detach(views::WebView*) {
+  CloseSuperBoostPopover();
   CloseSitePanel();
   CloseCopiedNotice();
   quote_ = false;
@@ -639,6 +670,7 @@ void PageBar::Refresh() {
   WatchCapture();
   UpdateCapture();
   UpdateShield();
+  UpdateSuperBoost();
   // The pane's place or split state may have changed which keys apply.
   for (PageBarButton* button : ShortcutButtons()) RefreshShortcutTooltip(button);
   InvalidateLayout();
@@ -749,6 +781,7 @@ PageBarRequest PageBar::Request() const {
   request.warning = Warning() != PageWarning::kNone;
   request.capture = PageBarNeedsCaptureIcon(CaptureAlert(), CameraIconShown());
   request.shield = ShieldShown();
+  request.superboost = !SuperBoostRowsForPage(browser_view_->GetProfile(), page()).empty();
   request.icons = VisibleIconCount();
   request.icons_width = VisibleIconsWidth();
   return request;
@@ -821,6 +854,8 @@ void PageBar::Layout(PassKey) {
   plan_icons_ = plan.icons || icon_count == 0;
   place_end(site_, plan.site);
   place_end(shield_, plan.shield);
+  place_end(superboost_, plan.superboost);
+  CheckSuperBoostAnchorSoon();
   place_end(capture_, plan.capture);
   // The page's icons, as many as the plan gives room; hidden ones are in the
   // panel. What waits there, in each icon's words.
@@ -969,7 +1004,7 @@ void PageBar::UpdateColors() {
   }
   UpdateSurface();
   for (PageBarButton* button : {toggle_.get(), back_.get(), forward_.get(), reload_.get(), link_.get(),
-                                quote_button_.get(), capture_.get(), shield_.get(), site_.get(), split_.get(), close_.get()})
+                                quote_button_.get(), capture_.get(), superboost_.get(), shield_.get(), site_.get(), split_.get(), close_.get()})
     button->ApplyColors();
   address_->ApplyColors();
   for (const auto& view : content_settings_) view->SetIconColor(colors_.text);
@@ -1148,6 +1183,68 @@ void PageBar::UpdateShield() {
 
 void PageBar::BlockingSettingsChanged() {
   UpdateShield();
+}
+
+// ---- SuperBoost ----------------------------------------------------------------------------------------------------------------------------------------------
+
+// The button's icon and words for the page's boosts; a page no boost is for has no button and no popover.
+void PageBar::UpdateSuperBoost() {
+  const std::vector<SuperBoostRow> rows = SuperBoostRowsForPage(browser_view_->GetProfile(), page());
+  superboost_->SetIcon(SuperBoostAllOff(rows) ? kSuperBoostOffIcon : kSuperBoostIcon);
+  superboost_->SetName(SuperBoostButtonName(rows));
+  if (rows.empty()) CloseSuperBoostPopover();
+  InvalidateLayout();
+}
+
+void PageBar::CloseSuperBoostPopover() {
+  if (superboost_popover_ && !superboost_popover_->IsClosed()) superboost_popover_->CloseNow();
+  superboost_popover_.reset();
+  superboost_delegate_.reset();
+}
+
+void PageBar::ToggleSuperBoostPopover() {
+  if (superboost_popover_ && !superboost_popover_->IsClosed()) {
+    CloseSuperBoostPopover();
+    return;
+  }
+  ShowSuperBoostPopover();
+}
+
+void PageBar::ShowSuperBoostPopover() {
+  CloseSuperBoostPopover();
+  ActivatePage();
+  if (!page() || SuperBoostRowsForPage(browser_view_->GetProfile(), page()).empty()) return;
+  // At its button, or in a bar too narrow for it at the page controls button.
+  views::View* anchor = superboost_->GetVisible() ? static_cast<views::View*>(superboost_) : site_;
+  superboost_delegate_ = std::make_unique<views::BubbleDialogDelegate>(anchor, views::BubbleBorder::TOP_RIGHT);
+  superboost_delegate_->SetButtons(static_cast<int>(ui::mojom::DialogButton::kNone));
+  superboost_delegate_->SetShowCloseButton(false);
+  superboost_delegate_->SetShowTitle(false);
+  superboost_delegate_->SetAccessibleTitle(u"SuperBoosts");
+  superboost_delegate_->set_margins(gfx::Insets(14));
+  superboost_delegate_->SetContentsView(CreateSuperBoostPopoverContents(browser_view_->browser(), page(), colors_.dim));
+  superboost_popover_ = views::BubbleDialogDelegate::CreateBubble(superboost_delegate_.get());
+  // Dismissed (Escape, a click outside), it goes at once, with what its rows subscribed to.
+  superboost_popover_->MakeCloseSynchronous(base::IgnoreArgs<views::Widget::ClosedReason>(base::BindOnce(&PageBar::CloseSuperBoostPopover, weak_.GetWeakPtr())));
+  superboost_popover_->Show();
+}
+
+// The popover goes with the button it hangs from: a narrow bar leaves the button out, and in full screen the bar is hidden.
+void PageBar::CheckSuperBoostAnchor() {
+  if (!superboost_popover_) return;
+  const views::View* anchor = superboost_delegate_->GetAnchorView();
+  if (!anchor || !anchor->IsDrawn()) CloseSuperBoostPopover();
+}
+
+// On a later task: both callers are in the middle of changing the views.
+void PageBar::CheckSuperBoostAnchorSoon() {
+  if (!superboost_popover_) return;
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PageBar::CheckSuperBoostAnchor, weak_.GetWeakPtr()));
+}
+
+void PageBar::VisibilityChanged(views::View* starting_from, bool is_visible) {
+  views::AccessiblePaneView::VisibilityChanged(starting_from, is_visible);
+  CheckSuperBoostAnchorSoon();
 }
 
 void PageBar::ScriptMarksChanged() {
@@ -1360,6 +1457,7 @@ void PageBar::DidFinishNavigation(content::NavigationHandle* navigation) {
     CloseSitePanel();
     CloseCopiedNotice();
     CloseBlockingBubble();
+    CloseSuperBoostPopover();
   }
   Refresh();
 }
@@ -1372,6 +1470,7 @@ void PageBar::DidStopLoading() { Refresh(); }
 void PageBar::LoadProgressChanged(double) { UpdateNavigationButtons(); }
 void PageBar::PrimaryPageChanged(content::Page&) { Refresh(); }
 void PageBar::WebContentsDestroyed() {
+  CloseSuperBoostPopover();
   CloseSitePanel();
   CloseCopiedNotice();
   Observe(nullptr);

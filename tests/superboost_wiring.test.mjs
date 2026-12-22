@@ -82,7 +82,10 @@ test('pages get the helper where the older Boosts helper is attached, and the se
   const service = crescent('superboost_service.cc');
   assert.match(service, /if \(!profile->IsRegularProfile\(\)\) return nullptr;/);
   const tabs = crescent('superboost_tabs.cc');
+  // The tabs add by the one rule the button and the command ask. What they take off, they take off whatever the document's type, in a regular Profile only.
+  assert.match(tabs, /SuperBoostsForDocument\([^;]*SuperBoostMayAct\(web_contents\(\), frame\)\)/);
   assert.match(tabs, /if \(!profile \|\| !profile->IsRegularProfile\(\)\) return false;/);
+  assert.match(service, /if \(!profile \|\| !profile->IsRegularProfile\(\)\) return false;/);
   assert.match(tabs, /kSuperBoostThemeKey/);
   assert.match(tabs, /extensions::mojom::CSSOrigin::kUser/);
   // The theme sheet is never registered: it is only given to a tab a boost is for.

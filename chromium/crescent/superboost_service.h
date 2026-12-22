@@ -9,6 +9,7 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
@@ -18,10 +19,15 @@
 #include "chrome/browser/profiles/profile_keyed_service_factory.h"
 #include "components/keyed_service/core/keyed_service.h"
 #include "crescent/superboost_engine.h"
+#include "crescent/superboost_policy.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_registry_observer.h"
 
 class Profile;
+namespace content {
+class RenderFrameHost;
+class WebContents;
+}
 
 namespace crescent {
 
@@ -64,6 +70,15 @@ class SuperBoostService : public KeyedService, public extensions::ExtensionRegis
   base::CallbackListSubscription config_subscription_;
   base::WeakPtrFactory<SuperBoostService> weak_factory_{this};
 };
+
+// Whether `frame` of `contents` holds a document the SuperBoost acts on: a regular Profile; the frame belongs to the page that is shown (not one in the back-forward cache, a
+// prerender or a fenced frame) and is live; and SuperBoostDocumentEligible says yes to its address, its main frame's kind of document and whether either is an error page
+// or a source view. The tabs ask it before they add to a frame (they take a stylesheet off one it refuses), and the button, the popover and the command ask it of the main frame.
+bool SuperBoostMayAct(content::WebContents* contents, content::RenderFrameHost* frame);
+
+// The boosts that are for the page `contents` shows (superboost_policy.h SuperBoostRows): empty for a page no boost is for, one SuperBoostMayAct refuses, a Profile with
+// no service (a Private or Guest window) and a null page. The page is its last committed address.
+std::vector<SuperBoostRow> SuperBoostRowsForPage(Profile* profile, content::WebContents* contents);
 
 class SuperBoostServiceFactory : public ProfileKeyedServiceFactory {
  public:

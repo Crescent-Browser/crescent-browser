@@ -1,5 +1,53 @@
 # Implementation status — 2026-11-13
 
+## SuperBoost switch (2026-12-22, v0.2 step 6, PR 6, branch `v0.2/superboost-switch`)
+
+**What was built.**
+- **The write.** `native/core/config/boost_write.{h,cc}` (`PrepareBoostWrite`) and `ConfigService::WriteBoostValue`: one key of `boost.toml`, comments and order kept, a header when the file is made, the same link, read-only and changed-since-read checks as `WriteValue`, `boost.toml.bak`, and the engine told by the write itself. `ConfigService::CheckBoostWrite` answers, ahead of the press, why a boost cannot be written; the reader puts it in each status (`write_block`).
+- **The rules** (`superboost_policy.h`, pure): which boosts a page has (a boost that is off counts), the popover's rows and why a switch is off, what the command does (none, toggle the one, or open the popover), its name, the button's name and state, and the words Settings uses.
+- **The page bar.** A bolt button on a page some boost is for (`superboost_site.{h,cc}`, `page_bar.cc`, `page_bar_policy.h`: it leaves at 220 px, before the shield; it gives its room to the address after the link icon). Its popover has a switch and **Edit CSS…** for each boost, the reason a switch is off, the message of one that keeps its last good version, and the line about Library Boosts. It follows the boosts while open.
+- **The command** `superboost.toggle_site` (2184, class `ask`, no default key): command bar, keys and `crescent commands run`. No new wire verb. With several boosts `commands run` answers `ambiguous` with each as `{"id","name"}`; with one that cannot be switched, `command_disabled` with why.
+- **Settings > SuperBoosts**: a new page, last in the sidebar, so the other pages keep their numbers. Every folder of `superboosts/` with sites, state, message, switch and **Edit CSS…**.
+
+**Checks that ran (2026-12-22).** See the pull request for the counts. The smokes (`superboost_smoke`, `page_bar_policy_smoke`, `control_smoke`, `command_registry_smoke`) and everything in `chromium/crescent` that includes a Chromium header **were not built or run**: there is no Chromium build on the machine this was written on. Patch `0016` was checked with `git apply` against the pinned `BUILD.gn` with the earlier patches applied, and has not been compiled.
+
+**Live checks, by hand on a packaged development browser** (the command line needs a grant that only a person can give, and no key press can be sent to the headless browser, so there is no headless run of the command; `superboost_smoke` holds the write, the engine's follow-up and the registration, and live check 3 of the SuperBoost CSS smoke holds CSS coming off an open page):
+1. Open a page that a boost is for: the bolt shows. Open one that none is for: it does not. A private window never has it.
+2. Press the switch off, then on: the CSS leaves the open page and comes back, with no reload; `boost.toml` keeps its comments. Repeat a few times, fast and slowly.
+3. Run `superboost.toggle_site` from the command bar, from a key in `keybindings.toml`, and from `crescent commands run`, each once off and once on.
+4. Two boosts for one page: the command opens the popover, `commands run` says which there are.
+5. `chmod 400` a `boost.toml`: the switch is off with the reason; make it a link: the same. Break the file's TOML: the popover says it keeps the last good version.
+6. **Edit CSS…** opens the folder, from the popover and from Settings.
+7. Settings > SuperBoosts follows a new folder, a removed one and a switch while open; a folder with a bad name is listed with why and has no switch.
+8. A narrow window and a split: the button leaves before the shield, and the popover (opened by the command) sits at the page controls button.
+9. Full screen: the command still switches one boost; with several a notice names them.
+10. With the popover open: the keyboard focus stays on a switch while its boost changes; a single-page site's own navigation out of `paths` updates the rows; press a switch twice at once.
+11. Delete a `boost.toml` with `paths` and press the old switch at once: nothing is written. Ten boosts for one page: the list scrolls.
+
+**Departures from the design and the brief.**
+- A boost that has **never loaded** has no sites, so it matches no page and has no button or popover row. Settings shows it with its message.
+- The switch is off while a boost keeps its last good version: a write would change a file Crescent is not reading, and nothing would move.
+- `commands run` answers before the file is written; a write that fails then shows as a notice in the window.
+- A switch writes only over the `boost.toml` it was drawn from (`BoostFileSeen`, carried from the reader to the write). A press faster than the next read is refused with a notice, not counted as a second switch.
+
+**After review (same day).**
+- A write is refused when `boost.toml` was there and is gone, was not and is, or has other bytes: a file that a sync tool takes away is not made anew for the whole site.
+- A second write for a boost whose write is under way is refused.
+- The tabs, the button, the popover and the command ask one rule (`SuperBoostMayAct`, `SuperBoostDocumentEligible`): an HTML document at http or https, no error page, no source view. The Web Store is refused by the boost's own page match.
+- The popover keeps each row's controls by boost id, scrolls past 400 px, refreshes on a same-document navigation and checks the boost again at the press.
+- An answered write tells every Profile's engine to read again.
+- While `superboosts/` cannot be listed every switch is off, with that reason.
+- Full screen: page-bar panels have no anchor there, so the command with several boosts shows the notice that names them.
+
+**After the second review (same day).**
+- Chromium gives a registered stylesheet by address alone, so a `text/plain` page of the site had it and nothing took it off. The tabs now look after every shown, live http or https document, and add only to HTML pages (`SuperBoostsForDocument`). The live smoke's check 11 holds it.
+- The write lists `superboosts/` itself and refuses when it cannot. On Windows the lister now reports its error.
+- The popover closes when the button it hangs from goes, and is released at once when dismissed.
+
+**Not in this row.** The last microseconds between the final comparison and the rename, and a folder swapped for a link between the check and the write. Both are true of every write `ConfigService` makes today. A later change moves them all to the exchange-and-verify publish of `native/core/fs/publish.*`.
+
+**For rows 7 and 10.** `superboost_site.cc` `SuperBoostRowView` has a place for **Zap…** beside **Edit CSS…**, and one for the **Scripts** switch under each boost (row 10; with the other answer to the plan's open question 2 there is none). Rows come from `SuperBoostRows` (add fields there, not in the view). A row 7 write of `zap.css` needs its own `ConfigService` method with `CheckBoostWrite`'s checks. A new write of `boost.toml` can use `WriteBoostValue` with another path and the status's `toml_seen`.
+
 ## Code trust, round 3 fixes after the first Chromium build (2026-12-22, v0.2 step 9, branch `v0.2/code-trust-squashed`)
 
 The product files built. `code_trust_smoke` ran for the first time and failed at six places. Still no Chromium build here: the Chromium-side edits below were read for the strict build's rules, never compiled, and the smoke was not run.

@@ -82,6 +82,8 @@ ControlDispatcher::Reading::Reading() = default;
 ControlDispatcher::Reading::Reading(Reading&&) = default;
 ControlDispatcher::Reading::~Reading() = default;
 
+std::optional<control::Error> ControlHost::RunRefusal(const std::string&, const std::string&) { return std::nullopt; }
+
 ControlDispatcher::ControlDispatcher(ControlHost* host,
                                      ControlGrants* grants,
                                      base::WeakPtr<ConfigService> config,
@@ -592,6 +594,8 @@ void ControlDispatcher::Run(Pending pending) {
     // The core refuses these before anyone is asked, and this does not trust that it was asked: no script closes a tab by running a command.
     if (control::NotForScriptsToRun(id)) {
       answer.error = control::NotForScripts(id);
+    } else if (std::optional<control::Error> refused = host_->RunRefusal(pending.window, id)) {
+      answer.error = std::move(*refused);
     } else if (std::optional<control::Error> failed = control::RunError(host_->RunCommand(pending.window, id), id)) {
       answer.error = std::move(*failed);
     } else {

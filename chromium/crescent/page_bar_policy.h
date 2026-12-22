@@ -106,6 +106,7 @@ struct PageBarRequest {
   bool warning = false;      // Not secure or dangerous.
   bool capture = false;      // The bar must say its page is recording or shared.
   bool shield = false;       // Blocking ads, trackers and cookie banners has a shield for this page (content_blocking_policy.h ShieldVisible).
+  bool superboost = false;   // A SuperBoost is for this page (superboost_policy.h SuperBoostRows).
   int icons = 0;             // Page-action and site icons that want the bar.
   int icons_width = 0;       // The width they take, gaps included.
 };
@@ -126,6 +127,7 @@ struct PageBarPlan {
   bool warning_text = false;
   bool capture = false;       // The recording or sharing icon; it yields only to a warning.
   bool shield = false;        // The blocking shield, before the site button; where the bar has no room for it the command bar's command does the same.
+  bool superboost = false;    // The SuperBoost button, before the shield; where the bar has no room for it the command does the same.
   bool address = false;       // May show, if it fits (FitPageAddress).
   bool icons = false;         // Otherwise they are in the site panel.
   bool site = true;           // Goes only to keep a warning, the capture icon or "Private" clear.
@@ -138,6 +140,7 @@ struct PageBarPlan {
 inline constexpr int kPageBarWarningTextWidth = 300;
 inline constexpr int kPageBarIconsWidth = 250;
 inline constexpr int kPageBarLinkWidth = 235;
+inline constexpr int kPageBarSuperBoostWidth = 220;
 inline constexpr int kPageBarShieldWidth = 215;
 inline constexpr int kPageBarForwardWidth = 225;
 inline constexpr int kPageBarReloadWidth = 195;
@@ -151,7 +154,7 @@ inline constexpr int kPageBarAddressWidth = 100;
 // are not counted.
 inline int PageBarUsedWidth(const PageBarRequest& r, const PageBarPlan& p) {
   constexpr int kSlot = kPageBarButton + kPageBarGap;
-  const int buttons = p.toggle + p.back + p.forward + p.reload + p.quote + p.capture + p.shield + p.site +
+  const int buttons = p.toggle + p.back + p.forward + p.reload + p.quote + p.capture + p.superboost + p.shield + p.site +
                       p.split_button + p.close;
   int used = 2 * kPageBarPadding + r.leading + buttons * kSlot;
   if (p.private_label) used += p.private_text ? r.private_width : kSlot;
@@ -199,12 +202,13 @@ inline PageBarPlan PlanPageBar(const PageBarRequest& r) {
   plan.address = width >= kPageBarAddressWidth;
   plan.capture = r.capture;
   plan.shield = r.shield && width >= kPageBarShieldWidth;
+  plan.superboost = r.superboost && width >= kPageBarSuperBoostWidth;
   // Whatever the widths above allowed, nothing may lie over anything else: parts
   // leave, the most dispensable first, until the rest fit. A warning never
   // leaves. The capture icon goes only where it would push the warning under
   // something, in a row too narrow for any floor (the sidebar's row still
   // shows the recording).
-  for (bool* part : {&plan.icons, &plan.shield, &plan.forward, &plan.reload, &plan.split_button, &plan.back, &plan.quote,
+  for (bool* part : {&plan.icons, &plan.superboost, &plan.shield, &plan.forward, &plan.reload, &plan.split_button, &plan.back, &plan.quote,
                      &plan.close, &plan.script_text, &plan.private_text, &plan.script_word, &plan.toggle, &plan.site, &plan.private_label,
                      plan.warning ? &plan.capture : nullptr}) {
     if (PageBarFits(r, plan)) break;
@@ -215,10 +219,10 @@ inline PageBarPlan PlanPageBar(const PageBarRequest& r) {
 
 // A pane too narrow for the domain gives up one more thing for it, the most
 // dispensable first (each stays in the site panel): the link icon, Forward,
-// Reload, Split View, then Back (the blocking shield after the link icon). Close, the site button, a warning, the capture
+// Reload, Split View, then Back (the SuperBoost button and the blocking shield after the link icon). Close, the site button, a warning, the capture
 // icon and Copy Quote stay. False when nothing is left to give.
 inline bool GivePageAddressRoom(PageBarPlan& plan) {
-  for (bool* part : {&plan.link, &plan.shield, &plan.forward, &plan.reload, &plan.split_button, &plan.back}) {
+  for (bool* part : {&plan.link, &plan.superboost, &plan.shield, &plan.forward, &plan.reload, &plan.split_button, &plan.back}) {
     if (*part) {
       *part = false;
       return true;

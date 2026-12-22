@@ -156,6 +156,14 @@ enum class RunOutcome {
 std::optional<Error> RunError(RunOutcome outcome, std::string_view id);
 // What a request that changes anything answers while a window shows a split pane's picker: busy. `what` is the request in words ("tabs open", or a command's id).
 Error SplitPickerBusy(std::string_view what);
+// A `commands run` whose command cannot say which thing it is for on this page, or cannot do it (superboost.toggle_site): `ambiguous` with each choice as
+// {"id","name"} in `candidates` and the ids in the message, or `command_disabled` with why.
+struct RunChoice {
+  std::string id;
+  std::string name;
+};
+Error RunAmbiguous(std::string_view command, std::span<const RunChoice> choices);
+Error RunBlocked(std::string_view command, std::string_view why);
 // What `commands run` answers: {"id","window","profile"}.
 Json CommandRunData(std::string_view id, std::string_view window, std::string_view profile_dir);
 

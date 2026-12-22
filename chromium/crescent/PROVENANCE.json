@@ -2307,6 +2307,9 @@
     "superboost_plan.h": {
       "provenance": "crescent"
     },
+    "superboost_policy.h": {
+      "provenance": "crescent"
+    },
     "superboost_read.cc": {
       "provenance": "crescent"
     },
@@ -2323,6 +2326,12 @@
       "provenance": "crescent"
     },
     "superboost_service.h": {
+      "provenance": "crescent"
+    },
+    "superboost_site.cc": {
+      "provenance": "crescent"
+    },
+    "superboost_site.h": {
       "provenance": "crescent"
     },
     "superboost_smoke.cc": {

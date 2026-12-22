@@ -23,6 +23,8 @@
 //                              page and every frame. A stylesheet put on twice while a document loads (by Chromium and by the browser) would stay once here.
 //   offWhileLoading           10: a boost switched off while a page of its site is still coming in (the server holds the rest back, for longer each round) is off the page
 //                              once it is loaded, and stays off. A removal that waits for the page is dropped by Chromium when the extension's scripts change.
+//   textDocumentIsNotStyled   11: a text/plain page of a registered boost's site, which Chromium gives the stylesheet like any page, is not styled a few seconds after it
+//                              loaded, and stays so when the boost is switched off and on.
 // Not reachable here: a change of a Space's look while the page is open (the replacement of the theme sheet needs a window the person changes; the plan's rules for it are
 // in the ctest), a private window (needs a window), a page that moves out of a scope as the request for CSS reaches it (races: the
 // plan's rules for them are in the ctest and the smoke), the Web Store (this run reaches no other host), `frames = "all"` in a frame of another site (checked by hand), and Windows, where the folder watch does not see an edit
@@ -61,7 +63,7 @@ const home = resolve(scratch, 'home');
 await mkdir(home);
 
 const NAMES = ['cssBeforeTheFirstScript', 'strictCspStillGetsCss', 'switchingOffTakesCssOff', 'editChangesOpenPage', 'variablesOnlyWhereBoosted', 'pathsAreAppliedPerTab',
-  'restoredTabGetsCss', 'framesAreReconciled', 'eightyFramesLoseCss', 'offWhileLoading'];
+  'restoredTabGetsCss', 'framesAreReconciled', 'eightyFramesLoseCss', 'offWhileLoading', 'textDocumentIsNotStyled'];
 
 // ---- The pages of this run ----
 // Every page is written to say, for the test, what it had at its first script (in the head: before the parser has made a body) and a marker that is new at every load,
@@ -82,6 +84,11 @@ const server = createServer((request, response) => {
     response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store'});
     response.write(first + '</head><body>' + ' '.repeat(2048));
     held.push(() => response.end(rest));
+    return;
+  }
+  if (request.url.endsWith('.txt')) {
+    response.writeHead(200, {'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store'});
+    response.end('plain text');
     return;
   }
   const csp = request.url.startsWith('/csp');
@@ -177,7 +184,7 @@ async function start(profile) {
       };
       tab.navigate = async next => { await send('Page.navigate', {url: next}, sessionId); };
       // What the page looks like now: its marker (new at each load), its background, the accent variable, and what it had at its first script.
-      tab.look = () => tab.evaluate(`(() => { const s = getComputedStyle(document.documentElement);
+      tab.look = () => tab.evaluate(`(() => { if (!document.documentElement) return {ready: 'loading'}; const s = getComputedStyle(document.documentElement);
         return {href: location.href, marker: window.__marker, background: s.backgroundColor, accent: s.getPropertyValue('--crescent-accent').trim(),
           atStart: window.__atStart, ready: document.readyState}; })()`);
       tab.close = () => send('Target.closeTarget', {targetId}).catch(() => {});
@@ -303,6 +310,28 @@ try {
       return {reloaded: false};
     });
 
+    await check('textDocumentIsNotStyled', async () => {
+      assert.ok(boosted, 'the boosted page of the first check');
+      const text = await browser.open(url(BOOSTED, '/plain.txt'));
+      await waitFor(async () => (await text.look()).ready === 'complete', 'The text page did not load', 10000);
+      assert.equal(await text.evaluate('document.contentType'), 'text/plain');
+      const unstyled = async when => {
+        await sleep(3000);
+        const look = await text.look();
+        assert.notEqual(look.background, BOOST_COLOR, 'a text/plain page has the boost\'s CSS ' + when);
+        assert.equal(look.accent, '', 'a text/plain page has a theme variable ' + when);
+      };
+      await unstyled('a few seconds after it loaded');
+      // The HTML page beside it shows when the switch has arrived, each way.
+      await writeBoost(one, BOOSTED + '.test', {'boost.toml': tomlFor(BOOSTED, 'enabled = false\n')});
+      await waitFor(async () => (await boosted.look()).background === PAGE_COLOR, 'The boost was not turned off');
+      await writeBoost(one, BOOSTED + '.test', {'boost.toml': tomlFor(BOOSTED)});
+      await waitFor(async () => (await boosted.look()).background === BOOST_COLOR, 'The boost was not turned on again');
+      await unstyled('after the boost was switched off and on');
+      await text.close();
+      return {};
+    });
+
     await check('editChangesOpenPage', async () => {
       const before = await boosted.look();
       await writeBoost(one, BOOSTED + '.test', {'style.css': cssFor('rgb(7, 8, 9)')});
@@ -316,10 +345,10 @@ try {
     });
 
     await check('framesAreReconciled', async () => {
-      const inner = tab => tab.evaluate(`(() => { const d = document.getElementById('inner').contentDocument; return d ? getComputedStyle(d.documentElement).backgroundColor : null; })()`);
+      const inner = tab => tab.evaluate(`(() => { const d = document.getElementById('inner')?.contentDocument; return d?.documentElement ? getComputedStyle(d.documentElement).backgroundColor : null; })()`);
       const parent = await browser.open(url(FRAMES, '/frames-parent'));
       await waitFor(async () => (await parent.look()).background === BOOST_COLOR, 'The page of a boost with frames = "all" was not styled');
-      await waitFor(async () => (await inner(parent)) === BOOST_COLOR, 'The frame inside it was not styled: ' + (await inner(parent)));
+      await waitFor(async () => (await inner(parent)) === BOOST_COLOR, 'The frame inside it was not styled');
       const marker = (await parent.look()).marker;
       await writeBoost(one, FRAMES + '.test', {'boost.toml': tomlFor(FRAMES, 'enabled = false\npaths = ["/frames-*"]\nframes = "all"\n')});
       await waitFor(async () => (await parent.look()).background === PAGE_COLOR, 'The boost was turned off and the page kept the CSS');

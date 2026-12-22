@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "chromium/crescent/superboost_plan.h"
+#include "chromium/crescent/superboost_policy.h"
 
 using namespace crescent;
 
@@ -534,6 +535,54 @@ void Keys() {
   Check(std::string(kSuperBoostThemeKey) == "crescent-theme", "the theme sheet's key");
 }
 
+// What the switch is drawn from (superboost_policy.h).
+void Switches() {
+  g_section = "switches";
+  const std::string toml = kSites + "paths = [\"/in/*\"]\n";
+  SuperBoostSnapshot snapshot = Snapshot({Make(Files("example.com", std::nullopt, "a { b: c }")), Make(Files("narrow", toml, "a { b: c }"))});
+  const std::vector<SuperBoostRow> rows = SuperBoostRows(snapshot, "https", "example.com", "/in/a", true);
+  Check(rows.size() == 2 && rows[0].block.empty() && rows[1].block.empty(), "a page's boosts have rows");
+  Check(rows[0].seen == config::BoostFileSeen(std::nullopt) && rows[1].seen == config::BoostFileSeen(toml), "each carries what its boost.toml was: none, or these bytes");
+  const SuperBoostEntry kept = Make(Files("narrow", "sites = [\n", "a { b: c }"), snapshot.Find("narrow"));
+  Check(kept.status.state == SuperBoostState::kKept && kept.status.toml_seen == config::BoostFileSeen("sites = [\n"), "a kept version carries the file as it is now, not as it was");
+
+  SuperBoostSnapshot resaved = snapshot;
+  resaved.statuses.front().toml_seen = config::BoostFileSeen("# saved again\n");
+  Check(SuperBoostSnapshotKey(resaved) != SuperBoostSnapshotKey(snapshot), "a file saved with only its comments changed is told to the switches");
+
+  SuperBoostSnapshot unlisted = snapshot;
+  unlisted.folder_error = "superboosts/ cannot be listed, so every boost stays as it was";
+  const std::vector<SuperBoostRow> off = SuperBoostRows(unlisted, "https", "example.com", "/in/a", true);
+  Check(off.size() == 2 && off[0].block == unlisted.folder_error && off[1].block == unlisted.folder_error, "while superboosts/ cannot be listed every switch is off, and says why");
+  Check(DecideSuperBoostCommand({off[0]}) == SuperBoostCommandAction::kOpenPopover, "and the command shows that instead of writing");
+  Check(SuperBoostSwitchBlock(unlisted, unlisted.boosts.front(), true) == unlisted.folder_error, "as Settings does");
+
+  Check(SuperBoostDocumentEligible("https", "a.example", "text/html", false, false) && SuperBoostDocumentEligible("http", "a.example", "application/xhtml+xml", false, false),
+        "an HTML page at http or https is one the SuperBoost acts on");
+  for (const char* mime : {"application/pdf", "image/png", "text/plain", ""}) {
+    Check(!SuperBoostDocumentEligible("https", "a.example", mime, false, false), std::string("another kind of document is not: ") + mime);
+  }
+  Check(!SuperBoostDocumentEligible("https", "a.example", "text/html", true, false), "nor an error page");
+  Check(!SuperBoostDocumentEligible("https", "a.example", "text/html", false, true), "nor a page's source");
+  Check(!SuperBoostDocumentEligible("file", "a.example", "text/html", false, false) && !SuperBoostDocumentEligible("https", "", "text/html", false, false), "nor another scheme or no host");
+}
+
+// Chromium puts a registered stylesheet on a document by address alone: one that is not an HTML page has it too, and is to lose it.
+void Documents() {
+  g_section = "documents";
+  const SuperBoostSnapshot snapshot = Snapshot({Make(Files("notes", kSites, "body { color: red }"))});
+  SuperBoostRegisteredSet registered;
+  registered.confirmed = PlanRegistrations(snapshot);
+  SuperBoostTabState state = SuperBoostTabStateAtCommit(registered, registered, "https", "example.com", "/a.txt", true);
+  Check(state.applied.size() == 1, "a document of a registered boost's site has its stylesheet, whatever its type");
+  Check(SuperBoostsForDocument(snapshot, "https", "example.com", "/a.txt", true, /*may_add=*/false).empty(), "a document that is not added to is to have no boost");
+  const SuperBoostTabPlan off = PlanSuperBoostTab(SuperBoostsForDocument(snapshot, "https", "example.com", "/a.txt", true, false), state, "");
+  Check(off.ops.size() == 1 && off.ops[0].remove && off.ops[0].key == snapshot.boosts[0].css[0].url, "so the registered stylesheet is taken off, and nothing put on");
+  ApplyAll(off, &state);
+  Check(PlanSuperBoostTab(SuperBoostsForDocument(snapshot, "https", "example.com", "/a.txt", true, false), state, "").empty(), "and then there is nothing more to do");
+  Check(SuperBoostsForDocument(snapshot, "https", "example.com", "/", true, true).size() == 1, "an HTML page has its boost");
+}
+
 }  // namespace
 
 int main() {
@@ -548,6 +597,8 @@ int main() {
   Covers();
   Commit();
   Keys();
+  Switches();
+  Documents();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

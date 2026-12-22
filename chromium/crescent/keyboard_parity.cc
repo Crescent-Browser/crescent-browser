@@ -35,6 +35,7 @@
 #include "crescent/split_row.h"
 #include "crescent/space_row.h"
 #include "crescent/split_widths.h"
+#include "crescent/superboost_site.h"
 #include "ui/base/clipboard/scoped_clipboard_writer.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_prefs.h"
@@ -205,6 +206,8 @@ bool CanRunKeyboardParityCommand(BrowserWindowInterface* browser,
       return CanUseArchive(browser);
     case kToggleSiteBlockingCommand:
       return CanToggleSiteBlocking(browser);
+    case kToggleSuperBoostCommand:
+      return CanToggleSuperBoost(browser);
     case kToggleFavoriteCommand: {
       auto* tab = browser->GetTabStripModel()->GetActiveTab();
       return browser->GetType() == BrowserWindowInterface::TYPE_NORMAL && tab &&
@@ -295,6 +298,9 @@ void RunKeyboardParityCommand(BrowserWindowInterface* browser, int command) {
       return;
     case kToggleSiteBlockingCommand:
       ToggleSiteBlocking(browser);
+      return;
+    case kToggleSuperBoostCommand:
+      ToggleSuperBoost(browser);
       return;
     case kToggleFavoriteCommand:
       ToggleFavorite(browser, browser->GetTabStripModel()->GetActiveTab());

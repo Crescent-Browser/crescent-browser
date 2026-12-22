@@ -62,6 +62,8 @@
 #include <native/core/config/links_map.h>
 #include <native/core/config/migrations.h>
 #include <native/core/config/boost_files.h>
+#include <native/core/config/boost_write.h>
+#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include <native/core/config/mod_manifest.h>
 #include <native/core/config/places.h>
 #include <native/core/config/reset.h>
@@ -674,6 +676,8 @@ TempNames& Temps() {
 // Whether this writer writes a file of this name in the config folder: a config file, the rolling backup of one it changes (never of a .jsonc file), or a
 // numbered backup of one Reset or a migration keeps (those with a shipped example).
 bool IsTargetName(std::string_view target) {
+  // A SuperBoost's boost.toml and its backup, in the boost's own folder.
+  if (target == config::kBoostFileName || target == std::string(config::kBoostFileName) + ".bak") return true;
   return std::ranges::any_of(config::kKnownFiles, [&](std::string_view file) {
     return target == file || (config::IsWritableFormat(file) && target == std::string(file) + ".bak") ||
            (config::HasExample(file) && config::IsBackupName(file, target));
@@ -920,6 +924,41 @@ base::FilePath& DefaultsFolderOverride() {
 
 }  // namespace
 
+bool IsBoostPublicSuffix(std::string_view host) {
+  return net::registry_controlled_domains::GetDomainAndRegistry(host, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES).empty();
+}
+
+BoostWriteBlock CheckBoostWrite(const base::FilePath& config_folder, const base::FilePath& home, const std::string& id) {
+  auto block = [](config::WriteStatus status, std::string message) { return BoostWriteBlock{status, std::move(message)}; };
+  if (config_folder.empty()) return block(config::WriteStatus::kIoError, "There is no config folder.");
+  if (!config::IsBoostId(id)) return block(config::WriteStatus::kEditRefused, "That is not a SuperBoost's folder name.");
+  const base::FilePath root = config_folder.AppendASCII(config::kSuperBoostsFolderName);
+  const base::FilePath folder = root.AppendASCII(id);
+  const std::string shown = std::string(config::kSuperBoostsFolderName) + "/" + id;
+  if (ConfigFolderIsLinked(config_folder, home)) {
+    return block(config::WriteStatus::kRefusedSymlink, "Your config folder is a link (managed elsewhere), so Crescent doesn't write to it.");
+  }
+  if (base::IsLink(root)) return block(config::WriteStatus::kRefusedSymlink, "superboosts is a link (managed elsewhere), so Crescent doesn't write to it.");
+  if (base::IsLink(folder)) return block(config::WriteStatus::kRefusedSymlink, shown + " is a link (managed elsewhere), so Crescent doesn't write to it.");
+  if (!base::DirectoryExists(folder)) return block(config::WriteStatus::kIoError, shown + " is not there.");
+  if (OwnedByAnother(config_folder) || OwnedByAnother(root) || OwnedByAnother(folder)) {
+    return block(config::WriteStatus::kRefusedReadOnly, shown + " belongs to another user, so Crescent does not change it.");
+  }
+  const base::FilePath file = folder.AppendASCII(config::kBoostFileName);
+  const std::string name = shown + "/" + config::kBoostFileName;
+  const Fingerprint fingerprint = MakeFingerprint(file);
+  if (fingerprint.is_link || HardLinked(fingerprint)) return block(config::WriteStatus::kRefusedSymlink, name + " is a link to another file, so Crescent doesn't write to it.");
+  if (fingerprint.presence == Presence::kUnreadable) return block(config::WriteStatus::kIoError, name + " could not be read.");
+  if (fingerprint.presence == Presence::kPresent) {
+    if (fingerprint.kind != Kind::kRegular) return block(config::WriteStatus::kIoError, name + " is not a regular file, so Crescent does not change it.");
+    if (OwnedByAnother(file)) return block(config::WriteStatus::kRefusedReadOnly, name + " belongs to another user, so Crescent does not change it.");
+    if (!base::PathIsWritable(file)) return block(config::WriteStatus::kRefusedReadOnly, name + " is read-only.");
+  }
+  // The new file is made beside the old one and takes its name, so the folder has to be writable too.
+  if (!base::PathIsWritable(folder)) return block(config::WriteStatus::kRefusedReadOnly, shown + " is read-only.");
+  return BoostWriteBlock();
+}
+
 std::string KeybindingsHash(const std::optional<std::string>& text) {
   return text ? base::ToLowerASCII(base::HexEncode(base::as_byte_span(base::SHA1HashString(*text)))) : std::string("none");
 }
@@ -1130,6 +1169,47 @@ class ConfigService::Worker {
           const config::Value* now = parsed.ok ? parsed.value.Get(path) : nullptr;
           return parsed.ok && (value.has_value() ? (now != nullptr && config::Equivalent(*now, *value)) : now == nullptr);
         });
+  }
+
+  // A file that is not one of the known files: a SuperBoost's boost.toml.
+  struct WriteTarget {
+    base::FilePath path;
+    std::string shown;  // "superboosts/<id>/boost.toml"
+    std::string boost;  // the boost's folder name
+  };
+
+  ConfigWriteResult WriteBoost(std::string id, config::Path path, config::Value value, std::string seen) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    ConfigWriteResult result;
+    auto refuse = [&result](config::WriteStatus status, std::string message) {
+      result.status = status;
+      result.message = std::move(message);
+      return result;
+    };
+    if (!options_.may_save_themes) return refuse(config::WriteStatus::kEditRefused, NoWriteReason() + ".");
+    if (!config::IsBoostId(id)) return refuse(config::WriteStatus::kEditRefused, "That is not a SuperBoost's folder name");
+    if (options_.config_folder.empty()) return refuse(config::WriteStatus::kIoError, "There is no config folder: " + options_.folder_error);
+    const base::FilePath folder = options_.config_folder.AppendASCII(config::kSuperBoostsFolderName).AppendASCII(id);
+    if (const BoostWriteBlock block = CheckBoostWrite(options_.config_folder, options_.home_folder, id); block.status != config::WriteStatus::kOk) {
+      return refuse(block.status, block.message);
+    }
+    // Asked here too, not only of what was last read: while superboosts/ cannot be listed no boost is changed.
+    bool cut_short = false;
+    bool unreadable = false;
+    ListThemeFolders(options_.config_folder.AppendASCII(config::kSuperBoostsFolderName), &cut_short, &unreadable, /*dangling=*/nullptr, config::kMaxSuperBoostFolderEntries);
+    if (unreadable) return refuse(config::WriteStatus::kIoError, "superboosts/ cannot be listed, so no boost is changed");
+    const WriteTarget target{folder.AppendASCII(config::kBoostFileName), std::string(config::kSuperBoostsFolderName) + "/" + id + "/" + config::kBoostFileName, id};
+    return ReplaceUserFile(
+        target.shown,
+        [&](const std::optional<std::string>& existing) {
+          return config::PrepareBoostWrite(id, existing, seen, path, value, CurrentOs(), &IsBoostPublicSuffix);
+        },
+        [&](const std::string& back) {
+          config::ParseResult parsed = config::Parse(back);
+          const config::Value* now = parsed.ok ? parsed.value.Get(path) : nullptr;
+          return now != nullptr && config::Equivalent(*now, value);
+        },
+        /*guard_links=*/true, /*plan_only=*/false, &target);
   }
 
   // Why this run does not write the person's files by itself: safe mode, or a copy with a data folder of its own.
@@ -1415,27 +1495,40 @@ class ConfigService::Worker {
   // `plan_only`, everything up to the new text happens and nothing is written.
   ConfigWriteResult ReplaceUserFile(const std::string& file,
                                     base::FunctionRef<config::PreparedWrite(const std::optional<std::string>&)> make,
-                                    base::FunctionRef<bool(const std::string&)> verify, bool guard_links = false, bool plan_only = false) {
+                                    base::FunctionRef<bool(const std::string&)> verify, bool guard_links = false, bool plan_only = false,
+                                    const WriteTarget* target = nullptr) {
     ConfigWriteResult result;
     auto refuse = [&result](config::WriteStatus status, std::string message) {
       result.status = status;
       result.message = std::move(message);
       return result;
     };
-    if (!config::IsKnownFile(file)) return refuse(config::WriteStatus::kEditRefused, file + " is not a Crescent config file");
+    if (!target && !config::IsKnownFile(file)) return refuse(config::WriteStatus::kEditRefused, file + " is not a Crescent config file");
     // A .jsonc file (commands.jsonc) is read and never written: Crescent has no editor for it, and Settings has no control that would change it.
-    if (!config::IsWritableFormat(file)) return refuse(config::WriteStatus::kEditRefused, file + ": Crescent reads this file but never changes it; edit it yourself");
+    if (!target && !config::IsWritableFormat(file)) return refuse(config::WriteStatus::kEditRefused, file + ": Crescent reads this file but never changes it; edit it yourself");
     if (options_.config_folder.empty()) return refuse(config::WriteStatus::kIoError, "There is no config folder: " + options_.folder_error);
-    const base::FilePath user_path = options_.config_folder.AppendASCII(file);
-    const base::FilePath backup_path = options_.config_folder.AppendASCII(file + ".bak");
+    const base::FilePath user_path = target ? target->path : options_.config_folder.AppendASCII(file);
+    const base::FilePath backup_path = target ? target->path.AddExtensionASCII("bak") : options_.config_folder.AppendASCII(file + ".bak");
+    // Why a link or another user's file is in the way, for the guarded writes.
+    auto link_problem = [&](const Fingerprint& fingerprint) {
+      if (!target) return LinkProblem(file, fingerprint);
+      if (HardLinked(fingerprint)) return target->shown + " is a link to another file";
+      return CheckBoostWrite(options_.config_folder, options_.home_folder, target->boost).message;
+    };
 
     // What a crash left of an earlier write goes first: a second name it left on a file would read as a hard link.
-    if (!plan_only) RemoveOwnLeftovers();
+    if (!plan_only) {
+      if (target) {
+        RemoveLeftovers(target->path.DirName());  // CheckBoostWrite has found the folder to be a plain one of this user's
+      } else {
+        RemoveOwnLeftovers();
+      }
+    }
     // What the file looked like before it was read. Right before the replacement it is looked at again: an editor's save, or a swap for a symbolic link, in the
     // meantime must not be lost or followed.
     const Fingerprint before_read = MakeFingerprint(user_path);
     if (guard_links) {
-      if (std::string why = LinkProblem(file, before_read); !why.empty()) return refuse(config::WriteStatus::kRefusedSymlink, std::move(why));
+      if (std::string why = link_problem(before_read); !why.empty()) return refuse(config::WriteStatus::kRefusedSymlink, std::move(why));
     }
     if (before_read.is_link) {
       return refuse(config::WriteStatus::kRefusedSymlink, file + ": " + config::WriteStatusMessage(config::WriteStatus::kRefusedSymlink));
@@ -1500,7 +1593,7 @@ class ConfigService::Worker {
     }
     hook(1);
     auto changed_meanwhile = [&] {
-      if (MakeFingerprint(user_path) != before_read || (guard_links && !LinkProblem(file, before_read).empty())) return true;
+      if (MakeFingerprint(user_path) != before_read || (guard_links && !link_problem(before_read).empty())) return true;
       std::string now;
       return existing.has_value() && (ReadRegularFile(user_path, config::kMaxUserFileBytes + 1, &now) != ReadOutcome::kOk || now != *existing);
     };
@@ -1541,8 +1634,12 @@ class ConfigService::Worker {
     std::string back;
     bool verified = ReadRegularFile(user_path, config::kMaxUserFileBytes + 1, &back) == ReadOutcome::kOk;
     if (verified) verified = verify(back);
-    // Whatever the check says, the loader reads the file as it is now and tells everyone.
-    ReloadAfterChange(file);
+    // Whatever the check says, the loader reads the file as it is now and tells everyone. A boost's file is not a known one: the look at superboosts/ tells the engine.
+    if (target) {
+      Reload(/*only_changed=*/true);
+    } else {
+      ReloadAfterChange(file);
+    }
     if (!verified) {
       return refuse(config::WriteStatus::kVerifyFailed, file + ": the file read back does not hold the change; the previous version is in " + file + ".bak");
     }
@@ -3018,6 +3115,31 @@ void ConfigService::WriteValue(const std::string& file, config::Path path, confi
 void ConfigService::RemoveValue(const std::string& file, config::Path path, ConfigWriteCallback callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   worker_.AsyncCall(&Worker::Write).WithArgs(file, std::move(path), std::optional<config::Value>()).Then(std::move(callback));
+}
+
+void ConfigService::WriteBoostValue(const std::string& id, config::Path path, config::Value value, const std::string& seen, ConfigWriteCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  if (!boost_writes_.insert(id).second) {
+    ConfigWriteResult busy;
+    busy.status = config::WriteStatus::kFileChanged;
+    busy.message = "That SuperBoost is still being switched";
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(callback), std::move(busy)));
+    return;
+  }
+  worker_.AsyncCall(&Worker::WriteBoost)
+      .WithArgs(id, std::move(path), std::move(value), seen)
+      .Then(base::BindOnce(&ConfigService::BoostWritten, weak_factory_.GetWeakPtr(), id, std::move(callback)));
+}
+
+// static
+void ConfigService::BoostWritten(base::WeakPtr<ConfigService> service, const std::string& id, ConfigWriteCallback callback, ConfigWriteResult result) {
+  if (service) {
+    service->boost_writes_.erase(id);
+    // Told here too, not only by the folder watch: Windows has none, and there the engines of other Profiles would not see the write. A refused write can mean that a
+    // file is not what they read.
+    service->superboost_subscribers_.Notify();
+  }
+  std::move(callback).Run(std::move(result));
 }
 
 void ConfigService::ChangeKeybindings(config::KeybindingsChange change, ConfigKeybindingsCallback callback) {

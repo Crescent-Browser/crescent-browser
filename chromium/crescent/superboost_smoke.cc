@@ -20,6 +20,7 @@
 #include <stdlib.h>
 
 #include <algorithm>
+#include <atomic>
 #include <map>
 #include <memory>
 #include <optional>
@@ -48,6 +49,7 @@
 #include "crescent/config_service.h"
 #include "crescent/superboost_engine.h"
 #include "crescent/superboost_plan.h"
+#include "crescent/superboost_policy.h"
 #include "crescent/superboost_read.h"
 #include "crescent/superboost_scripts.h"
 #include "extensions/common/mojom/execution_world.mojom.h"
@@ -826,6 +828,292 @@ void ThroughStartup() {
 #endif
 }
 
+// ---- The page bar's button, popover and command (superboost_policy.h) ----
+
+std::vector<std::string> Ids(const std::vector<crescent::SuperBoostRow>& rows) {
+  std::vector<std::string> ids;
+  for (const crescent::SuperBoostRow& row : rows) ids.push_back(row.id);
+  return ids;
+}
+
+void Policy() {
+  using crescent::DecideSuperBoostCommand;
+  using crescent::SuperBoostCommandAction;
+  using crescent::SuperBoostRows;
+  World w;
+  w.Put("one.example", "boost.toml", Sites("one.example") + "name = \"One\"\n");
+  w.Put("one.example", "style.css", "a { b: c }");
+  w.Put("two-off.example", "boost.toml", "enabled = false\n" + Sites("two.example"));
+  w.Put("two-on.example", "boost.toml", Sites("two.example"));
+  w.Put("deep.example", "boost.toml", Sites("deep.example") + "paths = [\"/in/*\"]\n");
+  w.Put("store", "boost.toml", Sites("*.google.com"));
+  SuperBoostSnapshot snapshot = crescent::ReadSuperBoosts(w.Config(), crescent::SuperBoostOs(), SuperBoostSnapshot());
+
+  const auto one = SuperBoostRows(snapshot, "https", "one.example", "/", true);
+  Check(Ids(one) == std::vector<std::string>({"one.example"}) && one[0].name == "One" && one[0].on && one[0].block.empty() && one[0].status_line.empty(), "a page a boost is for has its row");
+  Check(SuperBoostRows(snapshot, "https", "other.example", "/", true).empty(), "a page no boost is for has none: no button");
+  Check(SuperBoostRows(snapshot, "http", "one.example", "/", true).empty(), "a boost for https only is not for http");
+  const auto two = SuperBoostRows(snapshot, "https", "two.example", "/", true);
+  Check(Ids(two) == std::vector<std::string>({"two-off.example", "two-on.example"}) && !two[0].on && two[1].on, "boosts that are off are listed too, so they can be switched on");
+  Check(SuperBoostRows(snapshot, "https", "deep.example", "/out", true).empty() && SuperBoostRows(snapshot, "https", "deep.example", "/in/a?q=1", true).size() == 1,
+        "a boost with paths is for those only");
+  Check(SuperBoostRows(snapshot, "https", "chromewebstore.google.com", "/", true).empty() && SuperBoostRows(snapshot, "https", "mail.google.com", "/", true).size() == 1,
+        "the Chrome Web Store is no boost's page");
+
+  Check(DecideSuperBoostCommand({}) == SuperBoostCommandAction::kNone, "no boost, nothing to do");
+  Check(DecideSuperBoostCommand(one) == SuperBoostCommandAction::kToggle, "one boost is toggled");
+  Check(DecideSuperBoostCommand(two) == SuperBoostCommandAction::kOpenPopover, "several open the popover");
+  Check(std::u16string(crescent::SuperBoostCommandTitle(one)) == u"Turn Off SuperBoost on This Site", "the command says what it will do");
+  Check(std::u16string(crescent::SuperBoostCommandTitle(two)) == u"SuperBoosts on This Site…", "with several it names them");
+  Check(std::u16string(crescent::SuperBoostCommandTitle(SuperBoostRows(snapshot, "https", "none.example", "/", true))) == u"Toggle SuperBoost on This Site", "and with none it has its plain name");
+  auto only_off = std::vector<crescent::SuperBoostRow>({two[0]});
+  Check(std::u16string(crescent::SuperBoostCommandTitle(only_off)) == u"Turn On SuperBoost on This Site", "one that is off is turned on");
+  Check(crescent::SuperBoostAllOff(only_off) && !crescent::SuperBoostAllOff(two) && !crescent::SuperBoostAllOff({}), "the button is drawn off only when every boost of the page is");
+  Check(crescent::SuperBoostButtonName(only_off) == u"SuperBoost, off" && crescent::SuperBoostButtonName(one) == u"SuperBoost, on" && crescent::SuperBoostButtonName(two) == u"SuperBoosts, on",
+        "the button says its state");
+
+  const auto read_only = SuperBoostRows(snapshot, "https", "one.example", "/", /*may_write=*/false);
+  Check(read_only.size() == 1 && Has(read_only[0].block, "does not write"), "a run that may not write says so instead of a switch that works");
+  Check(DecideSuperBoostCommand(read_only) == SuperBoostCommandAction::kOpenPopover, "and the command shows why");
+  SuperBoostEntry entry = *snapshot.Find("one.example");
+  entry.status.write_block = "one.example/boost.toml is read-only.";
+  Check(crescent::SuperBoostSwitchBlock(snapshot, entry, true) == entry.status.write_block, "a file that cannot be written gives the reason");
+  entry.file.sites.clear();
+  entry.status.write_block.clear();
+  Check(Has(crescent::SuperBoostSwitchBlock(snapshot, entry, true), "no page"), "a boost for no page cannot be switched");
+
+  Check(one[0].seen == config::BoostFileSeen(Sites("one.example") + "name = \"One\"\n"), "a row carries the file it was made from");
+  w.Put("bare.example", "style.css", "p { q: r }");
+  const SuperBoostSnapshot with_bare = crescent::ReadSuperBoosts(w.Config(), crescent::SuperBoostOs(), snapshot);
+  Check(SuperBoostRows(with_bare, "https", "bare.example", "/", true).at(0).seen == config::BoostFileSeen(std::nullopt), "and that there was none");
+
+  SuperBoostSnapshot unlisted = snapshot;
+  unlisted.folder_error = "superboosts/ cannot be listed, so every boost stays as it was";
+  const auto unlisted_rows = SuperBoostRows(unlisted, "https", "two.example", "/", true);
+  Check(unlisted_rows.size() == 2 && unlisted_rows[0].block == unlisted.folder_error && unlisted_rows[1].block == unlisted.folder_error,
+        "while superboosts/ cannot be listed every switch is off, and says why");
+  const auto unlisted_one = SuperBoostRows(unlisted, "https", "one.example", "/", true);
+  Check(DecideSuperBoostCommand(unlisted_one) == SuperBoostCommandAction::kOpenPopover, "and the command shows that instead of writing");
+  Check(crescent::SuperBoostSwitchBlock(unlisted, *unlisted.Find("one.example"), true) == unlisted.folder_error, "as Settings does");
+
+  using crescent::SuperBoostDocumentEligible;
+  Check(SuperBoostDocumentEligible("https", "a.example", "text/html", false, false) && SuperBoostDocumentEligible("http", "a.example", "application/xhtml+xml", false, false),
+        "an HTML page at http or https is one the SuperBoost acts on");
+  Check(!SuperBoostDocumentEligible("https", "a.example", "application/pdf", false, false) && !SuperBoostDocumentEligible("https", "a.example", "image/png", false, false) &&
+            !SuperBoostDocumentEligible("https", "a.example", "text/plain", false, false),
+        "a PDF, an image and plain text are not");
+  Check(!SuperBoostDocumentEligible("https", "a.example", "text/html", true, false), "nor an error page");
+  Check(!SuperBoostDocumentEligible("https", "a.example", "text/html", false, true), "nor a page's source");
+  Check(!SuperBoostDocumentEligible("file", "a.example", "text/html", false, false) && !SuperBoostDocumentEligible("chrome", "newtab", "text/html", false, false) &&
+            !SuperBoostDocumentEligible("https", "", "text/html", false, false),
+        "nor another scheme or no host");
+
+  w.Put("one.example", "boost.toml", "sites = [\n");
+  SuperBoostSnapshot kept = crescent::ReadSuperBoosts(w.Config(), crescent::SuperBoostOs(), snapshot);
+  const auto kept_rows = SuperBoostRows(kept, "https", "one.example", "/", true);
+  Check(kept_rows.size() == 1 && Has(kept_rows[0].status_line, "last version") && !kept_rows[0].block.empty(), "a boost that keeps its last good version says so, and its switch is off");
+
+  SuperBoostSnapshot changed = snapshot;
+  changed.statuses.front().write_block = "boost.toml is read-only.";
+  Check(crescent::SuperBoostSnapshotKey(changed) != crescent::SuperBoostSnapshotKey(snapshot), "a file that becomes read-only is told to the switches");
+  SuperBoostSnapshot resaved = snapshot;
+  resaved.statuses.front().toml_seen = config::BoostFileSeen("# saved again\n");
+  Check(crescent::SuperBoostSnapshotKey(resaved) != crescent::SuperBoostSnapshotKey(snapshot), "so is a file saved again with only its comments changed");
+
+  Check(crescent::SuperBoostSitesText(snapshot.Find("store")->file) == "*.google.com", "sites as Settings lists them");
+  Check(std::string(crescent::SuperBoostStateText(SuperBoostState::kKept)) == "Using its last good version", "and the state in words");
+}
+
+// ---- The switch's write (ConfigService::WriteBoostValue) ----
+
+#if BUILDFLAG(IS_POSIX)
+std::string Read(const base::FilePath& path) {
+  std::string text;
+  base::ReadFileToString(path, &text);
+  return text;
+}
+
+// What a switch drawn now would carry: the boost.toml of `id` as it is on disk.
+std::string Seen(crescent::ConfigService* service, const std::string& id) {
+  std::string text;
+  if (!base::ReadFileToString(service->config_folder().AppendASCII("superboosts").AppendASCII(id).AppendASCII("boost.toml"), &text)) return config::BoostFileSeen(std::nullopt);
+  return config::BoostFileSeen(text);
+}
+
+// The answer of a write, owned with the callback: a write that answers after its wait has given up writes to nothing that is gone.
+using WriteAnswer = std::shared_ptr<std::optional<crescent::ConfigWriteResult>>;
+
+WriteAnswer Ask(crescent::ConfigService* service, const std::string& id, bool on, const std::string& seen) {
+  WriteAnswer answer = std::make_shared<std::optional<crescent::ConfigWriteResult>>();
+  service->WriteBoostValue(id, {"enabled"}, config::Value::MakeBool(on), seen,
+                           base::BindOnce([](WriteAnswer to, crescent::ConfigWriteResult written) { *to = std::move(written); }, answer));
+  return answer;
+}
+
+crescent::ConfigWriteResult Answered(const WriteAnswer& answer) {
+  Check(WaitUntil([&] { return answer->has_value(); }), "the write answers");
+  if (answer->has_value()) return **answer;
+  crescent::ConfigWriteResult none;
+  none.status = config::WriteStatus::kIoError;
+  return none;
+}
+
+crescent::ConfigWriteResult Switch(crescent::ConfigService* service, const std::string& id, bool on) { return Answered(Ask(service, id, on, Seen(service, id))); }
+
+crescent::ConfigServiceOptions Options(const World& w) {
+  crescent::ConfigServiceOptions options;
+  options.config_folder = w.Config();
+  options.home_folder = w.dir.GetPath().AppendASCII("home");
+  options.defaults_folder = w.Defaults();
+  options.status_file = w.UserData().AppendASCII("config-status.json");
+  return options;
+}
+#endif
+
+void Writes() {
+#if BUILDFLAG(IS_POSIX)
+  World w;
+  const std::string original = "# my boost\nname = \"One\"   # keep\nsites = [\"one.example\"]\n\n[vars]\ndensity = \"compact\"\n";
+  w.Put("one.example", "boost.toml", original);
+  w.Put("one.example", "style.css", "a { b: c }");
+  w.Put("bare.example", "style.css", "p { q: r }");
+  // The editor's save in the middle of a write: the hook has its text by value and is armed through an atomic, and it owns both, since the service's file thread runs it
+  // and can outlive this function.
+  const std::string editor_text = "# the editor's\nsites = [\"one.example\"]\nenabled = false\n";
+  const auto editor_armed = std::make_shared<std::atomic<bool>>(false);
+  crescent::ConfigServiceOptions options = Options(w);
+  const base::FilePath raced = w.Boost("one.example").AppendASCII("boost.toml");
+  options.before_replace_for_testing = base::BindLambdaForTesting([editor_armed, editor_text, raced](int phase) {
+    if (phase == 1 && editor_armed->load()) base::WriteFile(raced, editor_text);
+  });
+  crescent::ConfigService service(std::move(options));
+  service.Start();
+  Check(WaitUntil([&] { return service.loaded(); }), "the config service loads");
+
+  // The engine as the browser has it: told by the service after its own write, so the switch is registered without a second edit and with no restart.
+  SuperBoostEngine engine(service.config_folder(), crescent::SuperBoostOs(), BlockingRunner(), service.home_folder());
+  FakeLoader loader;
+  base::CallbackListSubscription config_subscription = service.SubscribeToSuperBoosts(base::BindRepeating(&SuperBoostEngine::Rescan, base::Unretained(&engine)));
+  engine.Rescan();
+  engine.SetLoader(&loader);
+  Check(WaitUntil([&] { return engine.registration_current() && loader.scripts.count(Id("one.example")) == 1; }), "the boost is registered");
+
+  crescent::ConfigWriteResult r = Switch(&service, "one.example", false);
+  Check(r.status == config::WriteStatus::kOk, "the switch writes: " + r.message);
+  Check(WaitUntil([&] { return !loader.scripts.count(Id("one.example")); }), "and the boost's CSS is unregistered by the service's own write");
+  const std::string off = Read(raced);
+  Check(Has(off, "# my boost") && Has(off, "name = \"One\"   # keep") && Has(off, "enabled = false") && Has(off, "density = \"compact\""), "one key is changed; comments and layout stay: " + off);
+  Check(Read(raced.AddExtensionASCII("bak")) == original, "boost.toml.bak holds the file as it was");
+  SuperBoostSnapshot after = crescent::ReadSuperBoosts(w.Config(), crescent::SuperBoostOs(), SuperBoostSnapshot(), w.dir.GetPath().AppendASCII("home"));
+  Check(after.Find("one.example") && !after.Find("one.example")->applies && after.Find("one.example")->status.write_block.empty(), "the engine's reader sees it off, and a file it can write");
+  Check(Switch(&service, "one.example", false).status == config::WriteStatus::kUnchanged && Read(raced) == off, "the same value again writes nothing");
+
+  Check(Switch(&service, "one.example", true).ok() && WaitUntil([&] { return loader.scripts.count(Id("one.example")) == 1; }), "switched on again, it is registered again");
+  Check(Has(Read(raced), "# my boost") && Has(Read(raced), "enabled = true"), "with its comments");
+  Check(Switch(&service, "one.example", false).ok(), "and off");
+
+  r = Switch(&service, "bare.example", false);
+  const std::string made = Read(w.Boost("bare.example").AppendASCII("boost.toml"));
+  Check(r.ok() && Has(made, "Crescent made this file") && Has(made, "enabled = false") && !Has(made, "sites ="), "a folder with no boost.toml gets one, with a header: " + made);
+
+  Check(!Switch(&service, "Bad Name", true).ok() && !Switch(&service, "../one.example", true).ok() && !Switch(&service, "", true).ok(), "an id that is no boost's folder is refused");
+  Check(!Switch(&service, "gone.example", true).ok() && !base::PathExists(w.Boost("gone.example")), "a boost with no folder is refused, and none is made");
+
+  editor_armed->store(true);
+  r = Switch(&service, "one.example", true);
+  Check(!r.ok() && Read(raced) == editor_text, "a file saved between the read and the write is left as the editor saved it: " + r.message);
+  editor_armed->store(false);
+
+  // A switch that is queued is for the file it was shown from. A boost for /mail/* whose file a sync tool takes away for a moment is not made anew for the whole site.
+  w.Put("mail.example", "boost.toml", "enabled = false\n" + Sites("mail.example") + "paths = [\"/mail/*\"]\n");
+  w.Put("mail.example", "style.css", "a { b: c }");
+  const base::FilePath mail = w.Boost("mail.example").AppendASCII("boost.toml");
+  const std::string shown = Seen(&service, "mail.example");
+  const std::string mail_text = Read(mail);
+  base::DeleteFile(mail);
+  r = Answered(Ask(&service, "mail.example", true, shown));
+  Check(r.status == config::WriteStatus::kFileChanged && !base::PathExists(mail), "a boost.toml that is gone is not made again: " + r.message);
+  w.Put("mail.example", "boost.toml", "# saved elsewhere\n" + mail_text);
+  r = Answered(Ask(&service, "mail.example", true, shown));
+  Check(r.status == config::WriteStatus::kFileChanged && Read(mail) == "# saved elsewhere\n" + mail_text, "other bytes than were shown are left: " + r.message);
+  r = Answered(Ask(&service, "mail.example", true, config::BoostFileSeen(std::nullopt)));
+  Check(r.status == config::WriteStatus::kFileChanged, "and a file that was not there when shown is left");
+
+  // Two presses before the first has answered: one write, one answer that says so.
+  const std::string before_two = Seen(&service, "mail.example");
+  const WriteAnswer first = Ask(&service, "mail.example", true, before_two);
+  const WriteAnswer second = Ask(&service, "mail.example", true, before_two);
+  const crescent::ConfigWriteResult second_result = Answered(second);
+  Check(!second_result.ok() && Has(second_result.message, "still being switched"), "the second is refused while the first is under way: " + second_result.message);
+  Check(Answered(first).status == config::WriteStatus::kOk && Has(Read(mail), "enabled = true"), "and the first writes");
+  r = Answered(Ask(&service, "mail.example", true, before_two));
+  Check(r.status == config::WriteStatus::kFileChanged, "a press from the row drawn before it is not a second switch: " + r.message);
+  Check(Switch(&service, "mail.example", false).status == config::WriteStatus::kOk, "and the next one is taken");
+
+  // A result that would not read cleanly is not written.
+  w.Put("one.example", "boost.toml", "sites = [\"*.co.uk\"]\n");
+  const std::string no_page = Read(raced);
+  Check(!Switch(&service, "one.example", false).ok() && Read(raced) == no_page, "a boost for no page is not written");
+
+  w.Put("one.example", "boost.toml", original);
+  Check(chmod(raced.value().c_str(), 0400) == 0, "read-only");
+  if (geteuid() != 0) {
+    r = Switch(&service, "one.example", false);
+    Check(r.status == config::WriteStatus::kRefusedReadOnly && Read(raced) == original, "a read-only file is refused");
+    Check(Has(crescent::ReadSuperBoosts(w.Config(), crescent::SuperBoostOs(), SuperBoostSnapshot()).Find("one.example")->status.write_block, "read-only"), "and the switch knows before it is pressed");
+  }
+  chmod(raced.value().c_str(), 0600);
+
+  // superboosts/ that cannot be listed, though its files can still be opened: the write itself looks, whatever was read before.
+  const base::FilePath unlisted = w.Config().AppendASCII("superboosts");
+  Check(chmod(unlisted.value().c_str(), 0300) == 0, "superboosts/ cannot be listed");
+  if (geteuid() != 0) {
+    const std::string held = Read(raced);
+    r = Switch(&service, "one.example", false);
+    Check(!r.ok() && Has(r.message, "cannot be listed") && Read(raced) == held, "no boost is changed then: " + r.message);
+  }
+  chmod(unlisted.value().c_str(), 0700);
+
+  // A linked file, a linked folder.
+  const base::FilePath elsewhere = w.dir.GetPath().AppendASCII("dotfiles");
+  Check(Write(elsewhere.AppendASCII("boost.toml"), original), "a dotfile");
+  base::DeleteFile(raced);
+  Check(base::CreateSymbolicLink(elsewhere.AppendASCII("boost.toml"), raced), "boost.toml is a link");
+  r = Switch(&service, "one.example", false);
+  Check(r.status == config::WriteStatus::kRefusedSymlink && Read(elsewhere.AppendASCII("boost.toml")) == original && base::IsLink(raced), "a linked boost.toml is refused and left");
+  Check(Has(crescent::ReadSuperBoosts(w.Config(), crescent::SuperBoostOs(), SuperBoostSnapshot()).Find("one.example")->status.write_block, "link"), "and the reader says so");
+  base::DeleteFile(raced);
+  base::DeletePathRecursively(w.Boost("one.example"));
+  Check(base::CreateSymbolicLink(elsewhere, w.Boost("one.example")), "the folder is a link");
+  r = Switch(&service, "one.example", false);
+  Check(r.status == config::WriteStatus::kRefusedSymlink && Read(elsewhere.AppendASCII("boost.toml")) == original, "a linked boost folder is refused");
+
+  // superboosts/ itself a link, as a dotfile manager makes it.
+  World linked;
+  const base::FilePath real = linked.dir.GetPath().AppendASCII("dotfiles-superboosts");
+  Check(Write(real.AppendASCII("one.example").AppendASCII("boost.toml"), original) && base::CreateDirectory(linked.Config()) &&
+            base::CreateSymbolicLink(real, linked.Config().AppendASCII("superboosts")),
+        "a linked superboosts/");
+  Check(crescent::CheckBoostWrite(linked.Config(), linked.dir.GetPath().AppendASCII("home"), "one.example").status == config::WriteStatus::kRefusedSymlink,
+        "a linked superboosts/ is refused");
+
+  // A run that may not change the person's files.
+  World other;
+  other.Put("one.example", "boost.toml", original);
+  crescent::ConfigServiceOptions no_writes = Options(other);
+  no_writes.may_save_themes = false;
+  crescent::ConfigService locked(std::move(no_writes));
+  locked.Start();
+  Check(WaitUntil([&] { return locked.loaded(); }), "a second service loads");
+  // Every Profile's engine is told of an answered write, with no folder watch to do it (there is none on Windows): here nothing on disk has changed.
+  const auto told = std::make_shared<int>(0);
+  const base::CallbackListSubscription counting = locked.SubscribeToSuperBoosts(base::BindRepeating([](std::shared_ptr<int> count) { ++*count; }, told));
+  r = Switch(&locked, "one.example", false);
+  Check(*told == 1, "the subscribers are told when a write is answered: " + std::to_string(*told));
+  Check(!r.ok() && Has(r.message, "does not write") && Read(other.Boost("one.example").AppendASCII("boost.toml")) == original, "a run with its own data folder writes nothing: " + r.message);
+#endif
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -842,6 +1130,8 @@ int main(int argc, char** argv) {
   Answers();
   Reconciling();
   ThroughStartup();
+  Policy();
+  Writes();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

@@ -1,0 +1,314 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/superboost_site.h"
+
+#include <algorithm>
+#include <map>
+#include <utility>
+#include <vector>
+
+#include "base/callback_list.h"
+#include "base/files/file_path.h"
+#include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
+#include "base/location.h"
+#include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/task/single_thread_task_runner.h"
+#include "chrome/browser/platform_util.h"
+#include "chrome/browser/profiles/profile.h"
+#include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "components/tabs/public/tab_interface.h"
+#include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "crescent/config_service.h"
+#include "crescent/notices.h"
+#include "crescent/page_bar_view.h"
+#include "crescent/subtle_scroll.h"
+#include "crescent/superboost_policy.h"
+#include "crescent/superboost_service.h"
+#include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/bubble/bubble_dialog_delegate_view.h"
+#include "ui/views/controls/button/md_text_button.h"
+#include "ui/views/controls/button/toggle_button.h"
+#include "ui/views/controls/label.h"
+#include "ui/views/controls/scroll_view.h"
+#include "ui/views/layout/box_layout.h"
+#include "ui/views/view.h"
+#include "ui/views/widget/widget.h"
+#include "ui/views/widget/widget_delegate.h"
+
+namespace crescent {
+namespace {
+
+constexpr int kPopoverWidth = 320;
+constexpr int kPopoverListHeight = 400;  // past this the boosts scroll
+
+content::WebContents* ActivePage(BrowserWindowInterface* browser) {
+  auto* tab = browser ? browser->GetTabStripModel()->GetActiveTab() : nullptr;
+  return tab ? tab->GetContents() : nullptr;
+}
+
+std::vector<SuperBoostRow> ActiveRows(BrowserWindowInterface* browser) {
+  return browser ? SuperBoostRowsForPage(browser->GetProfile(), ActivePage(browser)) : std::vector<SuperBoostRow>();
+}
+
+void Written(base::WeakPtr<BrowserWindowInterface> browser, base::OnceCallback<void(bool)> done, ConfigWriteResult result) {
+  if (!result.ok() && browser) ShowTextNotice(browser.get(), u"SuperBoost not changed: " + base::UTF8ToUTF16(result.message));
+  std::move(done).Run(result.ok());
+}
+
+void ShowPopover(base::WeakPtr<BrowserWindowInterface> browser) {
+  if (!browser) return;
+  PageBar* bar = ActivePageBarView(browser.get());
+  if (bar && bar->IsDrawn()) {
+    bar->ShowSuperBoostPopover();
+    return;
+  }
+  // No page bar to hang it on (full screen): say which boosts there are.
+  std::u16string text = u"SuperBoosts for this page: ";
+  bool first = true;
+  for (const SuperBoostRow& row : ActiveRows(browser.get())) {
+    if (!first) text += u", ";
+    first = false;
+    text += base::UTF8ToUTF16(row.name);
+    if (!row.block.empty()) text += u" (" + base::UTF8ToUTF16(row.block) + u")";
+  }
+  if (!first) ShowTextNotice(browser.get(), text);
+}
+
+std::unique_ptr<views::Label> PlainLabel(const std::u16string& text) {
+  auto label = std::make_unique<views::Label>(text);
+  label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  label->SetSubpixelRenderingEnabled(false);
+  return label;
+}
+
+// One boost of the popover: its name and switch, why the switch is off, and "Edit CSS…". The view stays while the boost is listed and is brought up to date in place, so
+// that the keyboard focus and a screen reader's place stay where they are.
+class SuperBoostRowView : public views::View {
+  METADATA_HEADER(SuperBoostRowView, views::View)
+
+ public:
+  SuperBoostRowView(SkColor dim, views::Button::PressedCallback toggled, views::Button::PressedCallback edit);
+  SuperBoostRowView(const SuperBoostRowView&) = delete;
+  SuperBoostRowView& operator=(const SuperBoostRowView&) = delete;
+  ~SuperBoostRowView() override;
+
+  void Update(const SuperBoostRow& row);
+  // What is shown.
+  const SuperBoostRow& row() const { return row_; }
+  bool switched_on() const { return toggle_->GetIsOn(); }
+
+ private:
+  SuperBoostRow row_;
+  raw_ptr<views::Label> name_ = nullptr;
+  raw_ptr<views::ToggleButton> toggle_ = nullptr;
+  raw_ptr<views::Label> block_ = nullptr;
+  raw_ptr<views::Label> status_ = nullptr;
+  raw_ptr<views::MdTextButton> edit_ = nullptr;
+};
+
+std::unique_ptr<views::Label> NoteLabel(SkColor dim) {
+  auto label = PlainLabel(std::u16string());
+  label->SetMultiLine(true);
+  label->SetMaximumWidth(kPopoverWidth);
+  label->SetEnabledColor(dim);
+  return label;
+}
+
+void SetNote(views::Label* label, const std::string& text) {
+  label->SetText(base::UTF8ToUTF16(text));
+  label->SetVisible(!text.empty());
+}
+
+SuperBoostRowView::SuperBoostRowView(SkColor dim, views::Button::PressedCallback toggled, views::Button::PressedCallback edit) {
+  SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 10));
+  auto* line = AddChildView(std::make_unique<views::View>());
+  auto* line_layout = line->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 12));
+  line_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+  name_ = line->AddChildView(PlainLabel(std::u16string()));
+  line_layout->SetFlexForView(name_, 1);
+  auto toggle = std::make_unique<views::ToggleButton>();
+  toggle->SetCallback(std::move(toggled));
+  toggle_ = line->AddChildView(std::move(toggle));
+  block_ = AddChildView(NoteLabel(dim));
+  status_ = AddChildView(NoteLabel(dim));
+  auto* buttons = AddChildView(std::make_unique<views::View>());
+  buttons->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 8));
+  edit_ = buttons->AddChildView(std::make_unique<views::MdTextButton>(std::move(edit), u"Edit CSS…"));
+  // Zap… (row 7) goes here, beside Edit CSS. The Scripts switch (row 10) goes here, under its boost.
+}
+
+SuperBoostRowView::~SuperBoostRowView() = default;
+
+void SuperBoostRowView::Update(const SuperBoostRow& row) {
+  row_ = row;
+  const std::u16string name = base::UTF8ToUTF16(row.name);
+  name_->SetText(name);
+  toggle_->GetViewAccessibility().SetName(u"SuperBoost " + name);
+  toggle_->SetIsOn(row.on);
+  toggle_->SetEnabled(row.block.empty());
+  edit_->GetViewAccessibility().SetName(u"Edit CSS of " + name);
+  SetNote(block_, row.block);
+  SetNote(status_, row.status_line);
+}
+
+BEGIN_METADATA(SuperBoostRowView)
+END_METADATA
+
+class SuperBoostPopover : public views::View, public content::WebContentsObserver {
+  METADATA_HEADER(SuperBoostPopover, views::View)
+
+ public:
+  SuperBoostPopover(BrowserWindowInterface* browser, content::WebContents* page, SkColor dim)
+      : content::WebContentsObserver(page), browser_(browser->GetWeakPtr()), dim_(dim) {
+    auto* layout = SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 10));
+    layout->set_minimum_cross_axis_size(kPopoverWidth);
+    none_ = AddChildView(NoteLabel(dim_));
+    auto* scroll = AddChildView(std::make_unique<views::ScrollView>());
+    scroll->SetBackgroundColor(std::nullopt);
+    scroll->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
+    scroll->ClipHeightTo(0, kPopoverListHeight);
+    UseSubtleScrollBars(scroll);
+    auto list = std::make_unique<views::View>();
+    list->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 16));
+    list_ = scroll->SetContents(std::move(list));
+    auto* footnote = AddChildView(NoteLabel(dim_));
+    footnote->SetText(u"Looks saved for this site in Library › Boosts are separate. Both apply.");
+    if (SuperBoostService* service = SuperBoostService::Get(browser->GetProfile())) {
+      changed_ = service->engine()->Subscribe(base::BindRepeating(&SuperBoostPopover::Refresh, base::Unretained(this)));
+    }
+    Refresh();
+  }
+
+  // content::WebContentsObserver: a page that changes its own address may leave a boost's `paths`, or enter them. (The page bar closes the popover on a new document.)
+  void DidFinishNavigation(content::NavigationHandle* navigation) override;
+
+ private:
+  std::vector<SuperBoostRow> PageRows() {
+    return browser_ && web_contents() ? SuperBoostRowsForPage(browser_->GetProfile(), web_contents()) : std::vector<SuperBoostRow>();
+  }
+
+  void Toggled(const std::string& id) {
+    const auto shown = rows_.find(id);
+    if (!browser_ || shown == rows_.end()) return;
+    // The page or the boost may have changed since the row was drawn.
+    const std::vector<SuperBoostRow> now = PageRows();
+    const auto current = std::ranges::find(now, id, &SuperBoostRow::id);
+    if (current == now.end() || !current->block.empty()) {
+      const std::string why = current == now.end() ? "It is not for this page any more." : current->block;
+      // Not from inside the button's own call: the row may go.
+      RefreshSoon();
+      ShowTextNotice(browser_.get(), u"SuperBoost not changed: " + base::UTF8ToUTF16(why));
+      return;
+    }
+    // A write that fails puts the switch back as the file has it.
+    SetSuperBoostEnabled(browser_.get(), id, shown->second->switched_on(), shown->second->row().seen,
+                         base::BindOnce(&SuperBoostPopover::Settled, weak_.GetWeakPtr()));
+  }
+
+  void Settled(bool written) {
+    if (!written) RefreshSoon();
+  }
+
+  void RefreshSoon() {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&SuperBoostPopover::Refresh, weak_.GetWeakPtr()));
+  }
+
+  void Edit(const std::string& id) {
+    if (browser_) OpenSuperBoostFolder(browser_->GetProfile(), id);
+  }
+
+  // Brings the rows up to date by boost id: one that stays keeps its view.
+  void Refresh() {
+    const std::vector<SuperBoostRow> rows = PageRows();
+    for (auto found = rows_.begin(); found != rows_.end();) {
+      if (std::ranges::find(rows, found->first, &SuperBoostRow::id) != rows.end()) {
+        ++found;
+        continue;
+      }
+      SuperBoostRowView* gone = found->second;
+      found = rows_.erase(found);
+      list_->RemoveChildViewT(gone);
+    }
+    size_t index = 0;
+    for (const SuperBoostRow& row : rows) {
+      auto found = rows_.find(row.id);
+      if (found == rows_.end()) {
+        auto view = std::make_unique<SuperBoostRowView>(dim_, base::BindRepeating(&SuperBoostPopover::Toggled, weak_.GetWeakPtr(), row.id),
+                                                        base::BindRepeating(&SuperBoostPopover::Edit, weak_.GetWeakPtr(), row.id));
+        found = rows_.emplace(row.id, list_->AddChildView(std::move(view))).first;
+      }
+      found->second->Update(row);
+      list_->ReorderChildView(found->second, index++);
+    }
+    SetNote(none_, rows.empty() ? "No SuperBoost is for this page." : "");
+    PreferredSizeChanged();
+    if (views::Widget* widget = GetWidget()) {
+      if (views::BubbleDialogDelegate* bubble = widget->widget_delegate()->AsBubbleDialogDelegate()) bubble->SizeToContents();
+    }
+  }
+
+  const base::WeakPtr<BrowserWindowInterface> browser_;
+  const SkColor dim_;
+  raw_ptr<views::Label> none_ = nullptr;
+  raw_ptr<views::View> list_ = nullptr;
+  std::map<std::string, raw_ptr<SuperBoostRowView>> rows_;
+  base::CallbackListSubscription changed_;
+  base::WeakPtrFactory<SuperBoostPopover> weak_{this};
+};
+
+void SuperBoostPopover::DidFinishNavigation(content::NavigationHandle* navigation) {
+  if (navigation->IsInPrimaryMainFrame() && navigation->HasCommitted()) Refresh();
+}
+
+BEGIN_METADATA(SuperBoostPopover)
+END_METADATA
+
+}  // namespace
+
+bool CanToggleSuperBoost(BrowserWindowInterface* browser) { return !ActiveRows(browser).empty(); }
+
+void ToggleSuperBoost(BrowserWindowInterface* browser) {
+  const std::vector<SuperBoostRow> rows = ActiveRows(browser);
+  switch (DecideSuperBoostCommand(rows)) {
+    case SuperBoostCommandAction::kNone:
+      return;
+    case SuperBoostCommandAction::kToggle:
+      SetSuperBoostEnabled(browser, rows.front().id, !rows.front().on, rows.front().seen, base::DoNothing());
+      return;
+    case SuperBoostCommandAction::kOpenPopover:
+      // After the command bar that asked has closed: its closing would take the popover with it.
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&ShowPopover, browser->GetWeakPtr()));
+      return;
+  }
+}
+
+std::u16string SuperBoostCommandName(BrowserWindowInterface* browser) { return SuperBoostCommandTitle(ActiveRows(browser)); }
+
+void SetSuperBoostEnabled(BrowserWindowInterface* browser, const std::string& id, bool on, const std::string& seen, base::OnceCallback<void(bool)> done) {
+  ConfigService* config = ConfigService::Get();
+  if (!config) {
+    std::move(done).Run(false);
+    return;
+  }
+  config->WriteBoostValue(id, {"enabled"}, config::Value::MakeBool(on), seen, base::BindOnce(&Written, browser->GetWeakPtr(), std::move(done)));
+}
+
+void OpenSuperBoostFolder(Profile* profile, const std::string& id) {
+  ConfigService* config = ConfigService::Get();
+  if (!profile || !config || config->config_folder().empty() || !config::IsBoostId(id)) return;
+  platform_util::OpenItem(profile, config->config_folder().AppendASCII(config::kSuperBoostsFolderName).AppendASCII(id), platform_util::OPEN_FOLDER,
+                          base::DoNothing());
+}
+
+std::unique_ptr<views::View> CreateSuperBoostPopoverContents(BrowserWindowInterface* browser, content::WebContents* page, SkColor dim) {
+  return std::make_unique<SuperBoostPopover>(browser, page, dim);
+}
+
+}  // namespace crescent

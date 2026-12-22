@@ -19,8 +19,9 @@ bool SuperBoostIsPublicSuffix(std::string_view host);
 config::Os SuperBoostOs();
 
 // Reads every boost of `config_folder` (empty: none). `before` is the last answer: a boost whose files do not read cleanly keeps its version in it, and a boost whose
-// folder is gone is left out. When superboosts/ is there and cannot be listed the answer is `before` with `folder_error` set, and nothing is lost. May block.
-SuperBoostSnapshot ReadSuperBoosts(const base::FilePath& config_folder, config::Os os, const SuperBoostSnapshot& before);
+// folder is gone is left out. When superboosts/ is there and cannot be listed the answer is `before` with `folder_error` set, and nothing is lost. Each boost's status says
+// whether its boost.toml can be written (`home` is the person's home folder, above which a link does not count). May block.
+SuperBoostSnapshot ReadSuperBoosts(const base::FilePath& config_folder, config::Os os, const SuperBoostSnapshot& before, const base::FilePath& home = base::FilePath());
 
 }  // namespace crescent
 

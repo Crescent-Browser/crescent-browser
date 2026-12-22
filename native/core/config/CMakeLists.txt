@@ -211,6 +211,12 @@ add_test(NAME crescent_config_boost_files COMMAND crescent_config_boost_files_te
 # Its hostile inputs are what a reader that is not linear would take minutes over.
 set_tests_properties(crescent_config_boost_files PROPERTIES TIMEOUT 120)
 
+# The one-key change of boost.toml that the switch writes (boost_write.cc, v0.2 step 6, PR 6).
+add_executable(crescent_config_boost_write_test ${CMAKE_CURRENT_SOURCE_DIR}/test/boost_write_test.cc)
+target_link_libraries(crescent_config_boost_write_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_boost_write_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_boost_write COMMAND crescent_config_boost_write_test)
+
 # What the browser makes of the boost folders (chromium/crescent/superboost_plan.cc, v0.2 step 6, PR 5): entries and their status, the last good version, what is
 # registered with Chromium and what is put on each tab, the keys that take a stylesheet off again and the theme variables. The plan is pure, so it is compiled here.
 add_executable(crescent_config_superboost_plan_test ${CMAKE_CURRENT_SOURCE_DIR}/test/superboost_plan_test.cc ${PROJECT_SOURCE_DIR}/chromium/crescent/superboost_plan.cc)
