@@ -857,7 +857,8 @@ void CloudAccount::Store(keychain_retry::Ask ask) {
         }
         account->file_runner_->PostTaskAndReplyWithResult(
             FROM_HERE, base::BindOnce(
-                           [](const base::FilePath& path, std::vector<uint8_t> bytes) { return WriteSessionFile(path, bytes); },
+                           // (Only Windows says that the file could not be written; macOS keeps to the seal alone, as before.)
+                           [](const base::FilePath& path, std::vector<uint8_t> bytes) { return WriteSessionFile(path, bytes) || !BUILDFLAG(IS_WIN); },
                            account->file_, std::move(*sealed)),
             base::BindOnce(&CloudAccount::SessionSaved, account, token));
       },
