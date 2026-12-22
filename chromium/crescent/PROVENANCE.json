@@ -694,6 +694,9 @@
     "hosted_watch_socket.mm": {
       "provenance": "crescent"
     },
+    "hosted_watch_socket_win.cc": {
+      "provenance": "crescent"
+    },
     "hover_intent_policy.h": {
       "provenance": "crescent"
     },

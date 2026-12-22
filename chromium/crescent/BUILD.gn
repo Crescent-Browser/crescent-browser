@@ -1521,18 +1521,22 @@ source_set("sync_hub_service") {
     public_deps += [ ":join_prompt" ]
   }
 }
-if (is_mac) {
+if (is_mac || is_win) {
   portable_cpp("sync_replica_service") {
     kind = "source_set"
     sources = [
       "hosted_watch_socket.h",
-      "hosted_watch_socket.mm",
       "hub_move_policy.h",
       "sync_hub_keys.h",
       "sync_replica_service.cc",
       "sync_replica_service.h",
     ]
-    frameworks = [ "Foundation.framework" ]
+    if (is_mac) {
+      sources += [ "hosted_watch_socket.mm" ]
+      frameworks = [ "Foundation.framework" ]
+    } else {
+      sources += [ "hosted_watch_socket_win.cc" ]  # no watch socket yet: it reports closed
+    }
     public_deps = [ ":private_folder", "//base", "//url" ]  # public: desktop_sync_join.cc, built with the browser view, makes folders with it
     deps = [
       ":cloud_account_policy",
@@ -1549,7 +1553,9 @@ if (is_mac) {
   portable_cpp("hosted_move_worker") {
     kind = "source_set"
     sources = [ "hosted_move_policy.h", "hosted_move_worker.cc", "hosted_move_worker.h", "hub_move_policy.h", "sync_hub_keys.h" ]
-    frameworks = [ "CoreFoundation.framework" ]
+    if (is_mac) {
+      frameworks = [ "CoreFoundation.framework" ]
+    }
     public_deps = [ ":sync_hub_service", ":sync_replica_service", "//base", "//components/os_crypt/async/common" ]
     deps = [ ":private_folder", ":sync_blob_store", ":sync_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
   }

@@ -14,9 +14,11 @@ struct HostedWatchRequest;
 namespace crescent {
 
 // Receive-only device-authenticated socket to the hosted sync service, opened
-// only at the two sync origins (cloud_endpoints.h: IsHostedSyncEndpoint). It
-// uses NSURLSession, not Chromium's network stack. Events are delivered on the
-// caller's sequence. A hint always requires an ordinary signed journal pull.
+// only at the two sync origins (cloud_endpoints.h: IsHostedSyncEndpoint). On
+// macOS it uses NSURLSession, not Chromium's network stack; on Windows there is
+// none yet and it reports closed (hosted_watch_socket_win.cc). Events are
+// delivered on the caller's sequence. A hint always requires an ordinary signed
+// journal pull.
 class HostedWatchSocket {
  public:
   // kJoining: a device of the account asks to join the vault (the service's `joining`).

@@ -1,12 +1,9 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/hosted_move_worker.h"
 
-#include <CoreFoundation/CoreFoundation.h>
-
 #include <utility>
 #include <vector>
 
-#include "base/apple/scoped_cftyperef.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
@@ -16,6 +13,7 @@
 #include "base/strings/string_number_conversions.h"
 #include "base/synchronization/waitable_event.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "crescent/hub_move_policy.h"
 #include "crescent/private_folder.h"
 #include "crescent/sync_blob_store.h"
@@ -24,6 +22,14 @@
 #include "crescent/sync_sqlite_store.h"
 #include <native/core/sync/hosting_move.h>
 #include <native/core/sync/providers/openssl_crypto.h>
+
+#if BUILDFLAG(IS_APPLE)
+#include <CoreFoundation/CoreFoundation.h>
+
+#include "base/apple/scoped_cftyperef.h"
+#else
+#include "base/system/sys_info.h"
+#endif
 
 namespace crescent::hosted_move {
 namespace {
@@ -96,7 +102,8 @@ struct Waiter : base::RefCountedThreadSafe<Waiter> {
 
 }  // namespace
 
-// Free space for something the person wants kept, from what macOS says about the volume. -1: the volume does not say.
+// Free space for something the person wants kept, from what the system says about the volume. -1: the volume does not say.
+#if BUILDFLAG(IS_APPLE)
 int64_t VolumeFreeBytes(const base::FilePath& path) {
   const std::string& text = path.value();
   base::apple::ScopedCFTypeRef<CFURLRef> url(CFURLCreateFromFileSystemRepresentation(
@@ -111,6 +118,9 @@ int64_t VolumeFreeBytes(const base::FilePath& path) {
   };
   return FreeBytes(figure(kCFURLVolumeAvailableCapacityForImportantUsageKey), figure(kCFURLVolumeAvailableCapacityKey));
 }
+#else
+int64_t VolumeFreeBytes(const base::FilePath& path) { return base::SysInfo::AmountOfFreeDiskSpace(path).value_or(-1); }  // (what this user may use, a quota included)
+#endif
 
 struct Worker::Impl : sync::HostingMoveHost {
   // A sealed store of this Worker's own, open.
