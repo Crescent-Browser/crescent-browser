@@ -239,7 +239,7 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AVerticalTurnDuringTheSlideIsTheLists) {
     ASSERT_TRUE(Soon([&] { return SpaceSlideStateForTesting(browser()).sliding; }));
     Pause(base::Milliseconds(205));
     TurnSideways(1);
-    Pause(base::Milliseconds(10));  // HWNDMessageHandler takes an up and down of the same millisecond for a sideways one (a mouse driver sent both)
+    Pause(base::Milliseconds(40));  // HWNDMessageHandler takes an up and down with the message time of a sideways turn (ticks of 16 ms) for sideways too: a mouse driver sent both
     INPUT input = {.type = INPUT_MOUSE};
     input.mi.mouseData = static_cast<DWORD>(-WHEEL_DELTA / 2);
     input.mi.dwFlags = MOUSEEVENTF_WHEEL;
@@ -270,9 +270,9 @@ class TwoProfilesTest : public BrowserKeysTest {
     BrowserKeysTest::TearDownOnMainThread();
   }
   void PointAtSidebar() {
-    gfx::Point row = RowBounds(0).CenterPoint();
-    if (display::Screen::Get()->GetCursorScreenPoint() == row) row.Offset(8, 0);  // a move to where the pointer is sends nothing to wait for
-    ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(row));
+    gfx::Point list = browser_view().tab_strip_view()->GetBoundsInScreen().CenterPoint();  // not a row: a Space may show none
+    if (display::Screen::Get()->GetCursorScreenPoint() == list) list.Offset(8, 0);  // a move to where the pointer is sends nothing to wait for
+    ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(list));
   }
   static bool Shows(BrowserWindowInterface* window) { return window->GetWindow()->IsVisible() && !IsHiddenByHandOff(window); }
 
