@@ -328,7 +328,7 @@ group = "spaces"
 priority = "browser"
 macos = ["Mod+Alt+Right"]
 linux = []
-windows = []
+windows = ["Alt+PageDown"]
 
 [[command]]
 id = "space.previous"
@@ -337,7 +337,7 @@ group = "spaces"
 priority = "browser"
 macos = ["Mod+Alt+Left"]
 linux = []
-windows = []
+windows = ["Alt+PageUp"]
 
 [[command]]
 id = "space.select_1"
@@ -346,7 +346,7 @@ group = "spaces"
 priority = "browser"
 macos = ["Ctrl+1"]
 linux = []
-windows = []
+windows = ["Alt+1"]
 
 [[command]]
 id = "space.select_2"
@@ -355,7 +355,7 @@ group = "spaces"
 priority = "browser"
 macos = ["Ctrl+2"]
 linux = []
-windows = []
+windows = ["Alt+2"]
 
 [[command]]
 id = "space.select_3"
@@ -364,7 +364,7 @@ group = "spaces"
 priority = "browser"
 macos = ["Ctrl+3"]
 linux = []
-windows = []
+windows = ["Alt+3"]
 
 [[command]]
 id = "space.select_4"
@@ -373,7 +373,7 @@ group = "spaces"
 priority = "browser"
 macos = ["Ctrl+4"]
 linux = []
-windows = []
+windows = ["Alt+4"]
 
 [[command]]
 id = "space.select_5"
@@ -382,7 +382,7 @@ group = "spaces"
 priority = "browser"
 macos = ["Ctrl+5"]
 linux = []
-windows = []
+windows = ["Alt+5"]
 
 [[command]]
 id = "space.select_6"
@@ -391,7 +391,7 @@ group = "spaces"
 priority = "browser"
 macos = ["Ctrl+6"]
 linux = []
-windows = []
+windows = ["Alt+6"]
 
 [[command]]
 id = "space.select_7"
@@ -400,7 +400,7 @@ group = "spaces"
 priority = "browser"
 macos = ["Ctrl+7"]
 linux = []
-windows = []
+windows = ["Alt+7"]
 
 [[command]]
 id = "space.select_8"
@@ -409,7 +409,7 @@ group = "spaces"
 priority = "browser"
 macos = ["Ctrl+8"]
 linux = []
-windows = []
+windows = ["Alt+8"]
 
 [[command]]
 id = "space.select_9"
@@ -418,7 +418,7 @@ group = "spaces"
 priority = "browser"
 macos = ["Ctrl+9"]
 linux = []
-windows = []
+windows = ["Alt+9"]
 
 [[command]]
 id = "split.create"
@@ -436,7 +436,7 @@ group = "splits"
 priority = "browser"
 macos = ["Mod+Shift+E", "Ctrl+Shift+Equal"]
 linux = []
-windows = []
+windows = ["Alt+Shift+Equal"]
 
 [[command]]
 id = "split.add_left"
@@ -454,7 +454,7 @@ group = "splits"
 priority = "browser"
 macos = ["Ctrl+Shift+Minus"]
 linux = []
-windows = []
+windows = ["Alt+Shift+Minus"]
 
 [[command]]
 id = "split.next_pane"
@@ -463,7 +463,7 @@ group = "splits"
 priority = "browser"
 macos = ["Ctrl+Shift+BracketRight"]
 linux = []
-windows = []
+windows = ["Alt+Shift+BracketRight"]
 
 [[command]]
 id = "split.previous_pane"
@@ -472,7 +472,7 @@ group = "splits"
 priority = "browser"
 macos = ["Ctrl+Shift+BracketLeft"]
 linux = []
-windows = []
+windows = ["Alt+Shift+BracketLeft"]
 
 [[command]]
 id = "split.focus_pane_1"
@@ -481,7 +481,7 @@ group = "splits"
 priority = "browser"
 macos = ["Ctrl+Shift+1"]
 linux = []
-windows = []
+windows = ["Alt+Shift+1"]
 
 [[command]]
 id = "split.focus_pane_2"
@@ -490,7 +490,7 @@ group = "splits"
 priority = "browser"
 macos = ["Ctrl+Shift+2"]
 linux = []
-windows = []
+windows = ["Alt+Shift+2"]
 
 [[command]]
 id = "split.focus_pane_3"
@@ -499,7 +499,7 @@ group = "splits"
 priority = "browser"
 macos = ["Ctrl+Shift+3"]
 linux = []
-windows = []
+windows = ["Alt+Shift+3"]
 
 [[command]]
 id = "split.focus_pane_4"
@@ -508,7 +508,7 @@ group = "splits"
 priority = "browser"
 macos = ["Ctrl+Shift+4"]
 linux = []
-windows = []
+windows = ["Alt+Shift+4"]
 
 [[command]]
 id = "split.separate"
@@ -859,7 +859,7 @@ group = "capture"
 priority = "browser"
 macos = ["Mod+Shift+2"]
 linux = []
-windows = []
+windows = ["Mod+Shift+2"]
 
 [[command]]
 id = "capture.copy_full_page"
@@ -886,7 +886,7 @@ group = "capture"
 priority = "browser"
 macos = ["Mod+Shift+D"]
 linux = []
-windows = []
+windows = ["Alt+Shift+S"]
 
 [[command]]
 id = "snapshot.open_live_page"
@@ -1111,7 +1111,7 @@ group = "app"
 priority = "website"
 macos = ["Mod+Comma"]
 linux = []
-windows = []
+windows = ["Mod+Comma"]
 
 [[command]]
 id = "extensions.open"

@@ -168,6 +168,19 @@ class AgainstChromium(unittest.TestCase):
             self.assertIn(key, set('12345QWERTASDFGZXCVB') - devtools - set('ZV'), command)
             self.assertNotIn(f'Mod+Shift+{key}', theirs, command)
 
+    def test_the_windows_keys_of_spaces_and_splits_are_free_there(self):
+        # Ctrl+digit selects tabs on Windows, so these are on Alt; none may be a key of Chromium's, or of two commands.
+        entries = {entry['id']: entry for entry in registry()}
+        theirs = {chord for chord, _ in chromium('windows')}
+        ours = Counter(chord for chord, _ in crescent('windows'))
+        picked = [f'space.select_{n}' for n in range(1, 10)] + [f'split.focus_pane_{n}' for n in range(1, 5)] + [
+            'space.next', 'space.previous', 'split.add_right', 'split.close_pane', 'split.next_pane', 'split.previous_pane', 'snapshot.take']
+        for command in picked:
+            chord = entries[command]['windows']
+            self.assertTrue(chord.startswith('Alt+'), command)
+            self.assertNotIn(chord, theirs, command)
+            self.assertEqual(ours[chord], 1, command)
+
     def preset(self):
         """{(system, chord): command target, or '' for a key that goes}."""
         text = (ROOT / 'native/core/config/keybindings_map.cc').read_text(encoding='utf-8')
