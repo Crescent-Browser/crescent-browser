@@ -105,7 +105,7 @@ index 435af88d36..4fb34e8241 100644
      ":custom_corners_background",
      ":custom_floating_corner",
 diff --git a/chrome/browser/ui/views/frame/browser_frame_view_win.cc b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
-index 8bcc77c6b9..cf927b7c5f 100644
+index 8bcc77c6b9..35dd908612 100644
 --- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
 +++ b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
 @@ -23,6 +23,7 @@
@@ -154,7 +154,21 @@ index 8bcc77c6b9..cf927b7c5f 100644
    PaintTitlebar(canvas);
  }
  
-@@ -731,12 +749,29 @@ void BrowserFrameViewWin::LayoutCaptionButtons() {
+@@ -479,6 +497,13 @@ void BrowserFrameViewWin::Layout(PassKey) {
+ }
+ 
+ 
++// Crescent: F11 keeps the sidebar and the page bars, as full screen does on
++// macOS. Full screen asked for by a page or an extension, and kiosk mode, have
++// no page bars and still hide everything.
++bool BrowserFrameViewWin::ShouldHideTopUIInFullscreen() const {
++  return !crescent::UsesPageBars(GetBrowserView());
++}
++
+ ///////////////////////////////////////////////////////////////////////////////
+ // BrowserFrameViewWin, private:
+ 
+@@ -731,12 +756,29 @@ void BrowserFrameViewWin::LayoutCaptionButtons() {
        !browser_widget()->IsFullscreen() ||
        GetBrowserView()->IsWindowControlsOverlayEnabled());
  
@@ -184,6 +198,34 @@ index 8bcc77c6b9..cf927b7c5f 100644
            : GetFrameHeight();
  
    caption_button_container_->SetBounds(width() - preferred_size.width(),
+diff --git a/chrome/browser/ui/views/frame/browser_frame_view_win.h b/chrome/browser/ui/views/frame/browser_frame_view_win.h
+index e731b2c4c1..623f96183e 100644
+--- a/chrome/browser/ui/views/frame/browser_frame_view_win.h
++++ b/chrome/browser/ui/views/frame/browser_frame_view_win.h
+@@ -42,6 +42,7 @@ class BrowserFrameViewWin : public BrowserFrameView, public TabIconViewModel {
+   void UpdateThrobber(bool running) override;
+   gfx::Size GetMinimumSize() const override;
+   void WindowControlsOverlayEnabledChanged() override;
++  bool ShouldHideTopUIInFullscreen() const override;
+ 
+   // views::FrameView:
+   gfx::Rect GetBoundsForClientView() const override;
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+index 59255f78f9..dfaf490be3 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
+@@ -132,6 +132,11 @@ BrowserViewLayoutDelegateImpl::GetBrowserWindowState() const {
+         !fullscreen_utils::IsInContentFullscreen(browser_view_->browser())) {
+       return WindowState::kFullscreenWithToolbar;
+     }
++#elif BUILDFLAG(IS_WIN)
++    // Crescent: F11 keeps the sidebar and the page bars.
++    if (!GetFrameView()->ShouldHideTopUIInFullscreen()) {
++      return WindowState::kFullscreenWithToolbar;
++    }
+ #endif
+     return WindowState::kFullscreen;
+   }
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 index db24eea4a0..e549ae4ef9 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
@@ -271,6 +313,41 @@ index b6755f801d..438114a13b 100644
      }
    }
    return sizes;
+diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/views/tabs/common/BUILD.gn
+index 432dd10978..b9927d6457 100644
+--- a/chrome/browser/ui/views/tabs/common/BUILD.gn
++++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
+@@ -286,6 +286,7 @@ source_set("interactive_ui_tests") {
+   defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
+   sources = [
+     "//chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper_interactive_uitest.cc",
++    "//crescent/sidebar_drag_interactive_uitest.cc",
+     "split_tab_view_interactive_uitest.cc",
+     "tab_collection_animating_layout_manager_interactive_uitest.cc",
+     "tab_collection_node_interactive_uitest.cc",
+diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
+index e92db18621..70710b0553 100644
+--- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
++++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
+@@ -836,7 +836,17 @@ TabDragController::Liveness TabDragController::Drag(
+         model->GetFocusedGroup().has_value() &&
+         drag_data_.group_header_id() == model->GetFocusedGroup();
+ 
+-    if (is_dragging_all_tabs || is_dragging_focused_group_header) {
++    // Crescent: in the sidebar a window's only row is dragged like any other,
++    // to the Favorites, the pins, a folder or a Space. The window moves with it
++    // once it leaves the sidebar (DetachIntoNewBrowserAndRunMoveLoop).
++    BrowserView* const source_view = BrowserView::GetBrowserViewForNativeWindow(
++        source_context_->GetWidget()->GetNativeWindow());
++    const bool stays_in_sidebar =
++        source_view && source_view->ShouldDrawVerticalTabStrip() &&
++        !drag_data_.group_header_id();
++
++    if ((is_dragging_all_tabs && !stays_in_sidebar) ||
++        is_dragging_focused_group_header) {
+       if (ShouldDragWindowUsingSystemDnD()) {
+         return StartSystemDnDSessionIfNecessary(attached_context_,
+                                                 point_in_screen);
 diff --git a/chrome/install_static/chromium_install_modes.h b/chrome/install_static/chromium_install_modes.h
 index a6d969df56..57c48bfd0b 100644
 --- a/chrome/install_static/chromium_install_modes.h
