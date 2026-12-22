@@ -282,6 +282,19 @@ test('header texts per provenance', () => {
   assert.equal(headerText({provenance: 'third-party', license: 'OFL-1.1', source: 'x'}), null);
 });
 
+test('a crescent file that cannot hold a comment is named headerless, with its reason', () => {
+  assert.equal(headerText({provenance: 'crescent', headerless: 'its text is written out as it is'}), null);
+  withTree({'a.tpl': 'x\n', 'b.tpl': 'y\n'}, {
+    'a.tpl': {provenance: 'crescent', headerless: 'output text'},
+    'b.tpl': {provenance: 'crescent', headerless: 5},
+  }, root => {
+    const result = run(root);
+    assert.equal(result.status, 1);
+    assert.match(result.err, /^b\.tpl: invalid-entry: .*headerless/m);
+    assert.doesNotMatch(result.err, /a\.tpl/);
+  });
+});
+
 test('every file under chromium/crescent is in the manifest and carries its header', () => {
   const result = spawnSync(process.execPath, [tool], {cwd: repo, encoding: 'utf8'});
   assert.equal(result.status, 0, result.stderr);

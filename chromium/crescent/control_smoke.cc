@@ -230,6 +230,9 @@ struct HostState {
   size_t opens = 0;                                    // how many times a read was opened
   size_t moved_sends = 0;                              // sends that were not made, because the page had another document
   std::vector<uint64_t> closed_reads;                  // in the order they were closed
+  // For the theme verbs: each time the host was asked to render the theme templates ("check" or "render", then the template, or "*"), and what it answers.
+  std::vector<std::string> themes;
+  bool themes_running = true;
 
   // The listed tab with this id in the window with this number, in any Profile's facts.
   control::TabFacts* Listed(const std::string& window, const std::string& id) {
@@ -466,6 +469,16 @@ class FakeHost : public crescent::ControlHost {
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&RunCdpTask, std::move(task)), base::Milliseconds(ms));
   }
   int64_t NowMs() override { return (base::TimeTicks::Now() - base::TimeTicks()).InMilliseconds(); }
+  void RenderThemes(bool check, const std::string& only, base::OnceCallback<void(std::optional<config::ThemedStatus>)> done) override {
+    state_->themes.push_back(std::string(check ? "check " : "render ") + (only.empty() ? "*" : only));
+    if (!state_->themes_running) {
+      std::move(done).Run(std::nullopt);
+      return;
+    }
+    config::ThemedStatus status;
+    status.checked = check;
+    std::move(done).Run(std::move(status));
+  }
   void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions) override {
     state_->held.clear();
     for (const control::HeldTab& tab : tabs) state_->held.push_back(tab.live);
@@ -1128,6 +1141,37 @@ void HappyPath() {
   const std::optional<control::Reply> a = one.Reply();
   const std::optional<control::Reply> b = one.Reply();
   Check(a && a->ok && a->id == "a" && b && b->ok && b->id == "b", "two replies, in order");
+}
+
+// `theme check` and `theme render`: the capability is config.reload's (granted, so no prompt), the host is asked for a check or a pass of every template or one, and
+// nothing a script can send makes it a Replace: the verb has one argument (template), and any other is refused before the host hears of it.
+void ThemeVerbs() {
+  World world;
+  Check(world.Listen(), "listening");
+  const cli::CallResult checked = Call(world, "theme.check");
+  Check(!checked.error && Truth(checked.data, "ok") && Truth(checked.data, "checked"), "theme check answers: " + Written(checked.data));
+  const cli::CallResult rendered = Call(world, "theme.render");
+  Check(!rendered.error && Truth(rendered.data, "ok") && !Truth(rendered.data, "checked"), "theme render answers: " + Written(rendered.data));
+  Json one = Json::MakeObject();
+  one.Set("template", Json(std::string("obsidian.css")));
+  Check(!Call(world, "theme.render", one).error, "theme render of one template");
+  Check(world.host.themes == std::vector<std::string>({"check *", "render *", "render obsidian.css"}), "the host was asked for a check, a pass and a pass of one template, and nothing else");
+  Check(world.host.shown == 0 && !world.host.prompt, "with nobody asked: config.reload's capability is granted");
+  // The same grant as `config reload`: a script that may not reload may not render, and one that may does both. (The capability map is tested by ctest crescent_control.)
+  Json replace = Json::MakeObject();
+  replace.Set("replace", Json(std::string("notes")));
+  const cli::CallResult asked_to_replace = Call(world, "theme.render", replace);
+  Check(Code(asked_to_replace) == "bad_args", "an argument that asks for a Replace is refused: " + Code(asked_to_replace));
+  Json leave = Json::MakeObject();
+  leave.Set("leave", Json(std::string("notes")));
+  Check(Code(Call(world, "theme.render", leave)) == "bad_args", "so is a Leave");
+  Json forced = Json::MakeObject();
+  forced.Set("force", true);
+  Check(Code(Call(world, "theme.check", forced)) == "bad_args", "and any other");
+  Check(world.host.themes.size() == 3, "the host did not hear of them");
+  world.host.themes_running = false;
+  const cli::CallResult none = Call(world, "theme.render");
+  Check(Code(none) == "internal" && none.error->message.find("no theme templates running") != std::string::npos, "with no theme templates running it says so: " + Code(none));
 }
 
 void Refusals() {
@@ -4454,6 +4498,7 @@ int main(int argc, char** argv) {
   TheSocketFile();
   TheSwitchAndTheFiles();
   HappyPath();
+  ThemeVerbs();
   Refusals();
   WrongTokens();
   EightConnections();

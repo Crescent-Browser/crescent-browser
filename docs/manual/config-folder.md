@@ -28,6 +28,10 @@ Changes are picked up while Crescent runs, [themes](themes.md#change-a-theme-whi
 
 Your own themes, one folder each: `themes/<name>/crescent.toml`. See [Themes](themes.md).
 
+### themed/
+
+Templates that turn your theme into files other apps read: `themed/<name>.tpl`, written to `themed/out/<name>`. Crescent writes only in `themed/out/`; the rest of the folder is yours. A template of yours with the same file name as one Crescent ships is used instead. Which files go where is in [`local/themed.toml`](#localthemedtoml). See [Theme templates](themes.md#theme-templates).
+
 ### settings.toml
 
 Appearance, the sidebar, Peek, Little Crescent, search options, content blocking, [theme sync](themes.md#sync-your-themes) and [whether programs may talk to the running browser](agents.md#let-programs-talk-to-the-running-browser), in [TOML](https://toml.io):
@@ -273,6 +277,7 @@ hooks/<event>.d/*  every executable file in the folder, in the order of their na
 | `download-finished` | the full path of the file |
 | `profile-switched` | the Profile's name |
 | `post-update` | the old version and the new one |
+| `themed-written` | the full path of each file the [theme templates](themes.md#theme-templates) wrote: the files in `themed/out/` first, then the targets of `local/themed.toml`. At most 128. It runs after a run that wrote at least one file, once every file is in place, and not when nothing changed |
 
 For example, `hooks/download-finished` (make it executable with `chmod +x`):
 
@@ -321,6 +326,21 @@ notes   = "~/Documents/Notes"
 A name is lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 32 bytes. At most 100 names. A value is an absolute path or starts with `~/`. A path cannot contain `..`.
 
 Nothing in the browser uses a place yet. `crescent config check` reports a name or a path it will not accept. An unknown `{path:name}` in a later file is left unused until this computer has that name, rather than failing the whole file.
+
+### local/themed.toml
+
+Where the [theme templates](themes.md#theme-templates) are also written, on this computer. The file does not sync.
+
+```toml
+[themed]
+follow = "profile"      # "profile" (the default) or "space"
+
+[target.obsidian]
+template = "obsidian.css"
+path = "~/Notes/.obsidian/snippets/crescent.css"
+```
+
+A target's name is lowercase letters, digits, `-` and `_`. `template` is the output name of a template. `path` is a full path, or starts with `~/`, or with `{path:name}` from [`local/paths.toml`](#localpathstoml). At most 64 targets. A target is never written inside the app, Crescent's data folder or this config folder (except `themed/out/`), and its folder must already exist. A file that you changed after Crescent wrote it is left alone and reported. See [Theme templates](themes.md#theme-templates) for the rules and for `crescent theme render`.
 
 ## When something is wrong
 

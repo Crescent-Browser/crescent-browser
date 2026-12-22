@@ -19,10 +19,12 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/callback_list.h"
 #include "base/files/file_path.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
@@ -37,6 +39,8 @@
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "crescent/theme_mixer.h"
+#include "crescent/themed_engine.h"
+#include "crescent/theme_vars_policy.h"
 #include "crescent/themes.h"
 #include "ui/color/color_provider_manager.h"
 #include "ui/native_theme/native_theme.h"
@@ -288,6 +292,23 @@ bool ThemeShownForHooks(Profile* profile, const std::string& space_id, std::stri
   auto* themes = ThemeServiceFactory::GetForProfile(profile);
   if (!themes || themes->UsingExtensionTheme() || themes->UsingPolicyTheme()) return false;
   ChosenThemeForHooks(profile->GetPrefs(), space_id, theme, colour_mode);
+  return true;
+}
+
+bool SavedLookForThemes(Profile* profile, const std::string& space_id, ThemedLook* look) {
+  if (!profile || !look) return false;
+  profile = profile->GetOriginalProfile();
+  if (!ThemePrefsRegistered(profile->GetPrefs())) return false;
+  auto* themes = ThemeServiceFactory::GetForProfile(profile);
+  if (!themes || themes->UsingExtensionTheme() || themes->UsingPolicyTheme()) return false;
+  // What is stored, never a preview: a template follows what the person saved.
+  const ThemeSettings settings = SavedSpaceThemeSettings(profile->GetPrefs(), space_id);
+  const ThemeTokens tokens = ResolveThemeForDisplay(settings, SystemUsesDarkColors());
+  ThemedLook result;
+  result.look = ThemeCssLookFor(tokens).look;
+  result.look.name = base::UTF16ToUTF8(ThemeName(settings.theme));
+  result.palette = ThemeData(settings.theme).palette;
+  *look = std::move(result);
   return true;
 }
 

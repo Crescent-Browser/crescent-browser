@@ -17,6 +17,9 @@ int RunModsValidate(const Invocation& invocation, Context& context);
 int RunModsList(const Invocation& invocation, Context& context);
 int RunModsNew(const Invocation& invocation, Context& context);
 
+// `crescent theme render [--check] [<template>] [--json] [--user-data-dir <path>] [--profile <name>]` (verbs_browser.cc): the running browser renders the theme templates.
+int RunThemeRender(const Invocation& invocation, Context& context);
+
 // `crescent skills install|status|remove` (skills.cc).
 int RunSkillsInstall(const Invocation& invocation, Context& context);
 int RunSkillsStatus(const Invocation& invocation, Context& context);

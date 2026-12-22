@@ -3,12 +3,18 @@
 
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
+#include <utility>
+#include <vector>
 
+#include "base/base_paths.h"
+#include "base/callback_list.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/no_destructor.h"
+#include "base/path_service.h"
 #include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
@@ -29,6 +35,9 @@
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/common/chrome_constants.h"
+#include "chrome/common/chrome_paths.h"
+#include "chrome/common/chrome_paths_internal.h"
 #include "components/download/content/public/all_download_item_notifier.h"
 #include "components/download/public/common/download_item.h"
 #include "components/prefs/pref_service.h"
@@ -36,12 +45,22 @@
 #include "content/public/browser/browser_context.h"
 #include "content/public/browser/download_manager.h"
 #include "crescent/download_manager_signal.h"
+#include "build/build_config.h"
+#include "crescent/config_service.h"
 #include "crescent/hook_events.h"
 #include "crescent/hook_files.h"
+#include "crescent/prism_views.h"
+#include "crescent/script_runner.h"
 #include "crescent/space_operations.h"
+#include "crescent/themed_service.h"
+#include "crescent/themes.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_prefs.h"
 #include "ui/base/base_window.h"
+#include <native/core/config/places.h>
+#if BUILDFLAG(IS_MAC)
+#include "base/apple/bundle_locations.h"
+#endif
 
 namespace crescent {
 namespace {
@@ -211,6 +230,97 @@ class HooksBrowserWatch : public BrowserCollectionObserver, public download::All
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> browsers_{this};
 };
 
+constexpr config::Os ThisOsForThemes() {
+#if BUILDFLAG(IS_MAC)
+  return config::Os::kMac;
+#elif BUILDFLAG(IS_WIN)
+  return config::Os::kWindows;
+#else
+  return config::Os::kLinux;
+#endif
+}
+
+// The folders that may cost a call to the system, on a sequence that may block. chrome::GetUserDocumentsDirectory does not make the folder (PathService's
+// DIR_USER_DOCUMENTS does); Desktop and Downloads are not made either. A folder that cannot be found stays empty, and a target in it is judged "no such place".
+void FillSystemFolders(config::PlaceInputs* places) {
+  const auto folder_text = [](int key) {
+    base::FilePath folder;
+    return base::PathService::Get(key, &folder) ? folder.AsUTF8Unsafe() : std::string();
+  };
+  base::FilePath documents;
+  if (chrome::GetUserDocumentsDirectory(&documents)) places->documents = documents.AsUTF8Unsafe();
+  places->desktop = folder_text(base::DIR_USER_DESKTOP);
+  places->downloads = folder_text(chrome::DIR_DEFAULT_DOWNLOADS);
+}
+
+// What the theme templates (crescent/themed_service.h) need of the browser: the look of the default Profile, and of the Space in front, as saved; this computer's places;
+// and the hook.
+class ThemesHost : public ThemedHost {
+ public:
+  ThemesHost() = default;
+  ThemesHost(const ThemesHost&) = delete;
+  ThemesHost& operator=(const ThemesHost&) = delete;
+  ~ThemesHost() override = default;
+
+  bool Looks(ThemedLook* profile, std::optional<ThemedLook>* space) override {
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager) return false;
+    BrowserWindowInterface* front = FrontNormalWindow();
+    // The default Profile's theme is the one followed. Without that Profile loaded (a start with another one), the Profile in front is.
+    Profile* main = manager->GetProfileByPath(manager->user_data_dir().AppendASCII(chrome::kInitialProfile));
+    if (!main && front) main = front->GetProfile();
+    if (!main) main = manager->GetLastUsedProfileIfLoaded();
+    if (!main || !SavedLookForThemes(main, std::string(), profile)) return false;
+    space->reset();
+    if (front && CanUseSpaces(front)) {
+      ThemedLook look;
+      if (SavedLookForThemes(front->GetProfile(), ActiveSpace(front), &look)) *space = std::move(look);
+    }
+    return true;
+  }
+
+  // The folders that cost no call to the system. Documents, Desktop and Downloads wait for SystemFolders, on the engine's sequence: looking up Documents can touch the
+  // disk, and (PathService's) can make the folder, which a render must never do.
+  config::PlaceInputs Places() override {
+    config::PlaceInputs places;
+    places.os = ThisOsForThemes();
+    places.home = CommandHomeFolder();
+    if (ConfigService* service = ConfigService::Get()) {
+      places.config_folder = service->config_folder().AsUTF8Unsafe();
+      if (const config::Value* merged = service->merged(config::kPathsFileName)) places.paths = config::ResolvePaths(*merged, ThisOsForThemes()).paths;
+    }
+    return places;
+  }
+
+  base::RepeatingCallback<void(config::PlaceInputs*)> SystemFolders() override { return base::BindRepeating(&FillSystemFolders); }
+
+  void Written(const std::vector<std::string>& paths, base::OnceClosure done) override { HookEvents::Get().ThemedWritten(paths, std::move(done)); }
+};
+
+// The browser's one theme-template service, made with the first window, and the signals that ask it to look at the followed look again.
+void StartThemedService() {
+  static bool started = false;
+  if (started) return;
+  started = true;
+  ThemedServiceOptions options;
+  if (auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr) options.data_folder = manager->user_data_dir();
+#if BUILDFLAG(IS_MAC)
+  options.app_bundle = base::apple::OuterBundlePath();
+#else
+  base::PathService::Get(base::DIR_EXE, &options.app_bundle);
+#endif
+  ThemedService::StartBrowserService(std::make_unique<ThemesHost>(), std::move(options));
+  // A theme saved on a Spaces page, one of the person's own edited on disk: neither always goes through ApplyCrescentTheme with a window of the Profile.
+  static base::NoDestructor<std::vector<base::CallbackListSubscription>> subscriptions;
+  const auto note = [] {
+    if (ThemedService* service = ThemedService::Get()) service->NoteLookMayHaveChanged();
+  };
+  subscriptions->push_back(SubscribeShownLookChanged(base::BindRepeating([](const base::FilePath&, const std::string&) {
+    if (ThemedService* service = ThemedService::Get()) service->NoteLookMayHaveChanged();
+  })));
+  subscriptions->push_back(SubscribeUserThemes(base::BindRepeating(note)));
+}
+
 bool g_watching = false;
 
 }  // namespace
@@ -219,12 +329,14 @@ void EnsureHooksBrowser(BrowserWindowInterface* browser) {
   if (!browser) return;
   HooksBrowserWatch& watch = HooksBrowserWatch::Get();
   g_watching = true;
+  StartThemedService();
   watch.WatchDownloads(browser->GetProfile());
   watch.LookSoon();
 }
 
 void NoteFrontChangedForHooks() {
   if (g_watching) HooksBrowserWatch::Get().LookSoon();
+  if (ThemedService* service = ThemedService::Get()) service->NoteLookMayHaveChanged();
 }
 
 }  // namespace crescent

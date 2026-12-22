@@ -21,6 +21,9 @@ CRESCENT_VERB("status", "status", kRead, "status", "", "", "Say what browser is 
 CRESCENT_VERB("instances", "instances", kRead, "status", "", "", "List the running browsers", Args())
 CRESCENT_VERB("log", "log", kRead, "status", "", "", "Show what scripts have done", Args())
 CRESCENT_VERB("config.reload", "config reload", kWrite, "config.reload", "", "", "Read the config folder again now", Args())
+CRESCENT_VERB("theme.check", "theme check", kRead, "status", "", "", "Say what the theme templates would write, and write nothing", Args(May("template", kString)))
+CRESCENT_VERB("theme.render", "theme render", kWrite, "config.reload", "", "", "Render the theme templates now, to themed/out/ and to the files local/themed.toml names",
+              Args(May("template", kString)))
 CRESCENT_VERB("commands.list", "commands list", kRead, "status", "", "", "List every command with its run class", Args())
 CRESCENT_VERB("commands.run", "commands run", kWrite, "commands.safe", "", "", "Run a command by its id", Args(Need("id", kString), May("window", kString)))
 

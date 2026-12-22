@@ -25,6 +25,7 @@
 #include "native/core/config/reset.h"
 #include "native/core/config/safe_mode.h"
 #include "native/core/config/theme_files.h"
+#include "native/core/config/themed_status.h"
 #include "native/core/config/toml.h"
 
 namespace crescent::config {
@@ -314,6 +315,7 @@ struct StatusDocument {
   std::vector<ThemeStatus> themes = {};             // the themes as they were read, shipped and the person's own (theme_files.h); not listed when none were
   std::optional<ThemeSyncReport> theme_sync = std::nullopt;
   std::optional<ConfigSyncReport> config_sync = std::nullopt;  // not listed when not given
+  std::optional<ThemedStatus> themed = std::nullopt;  // the theme templates and their targets (themed_status.h); not listed when the browser has not run a pass
   std::optional<SafeModeStatus> safe_mode = std::nullopt;  // listed only while safe mode is on (safe_mode.h)
   bool folder_exists_unknown = false;  // whether it exists could not be found out (the file system gave an error): JSON says null; `folder_exists` is then false
 };

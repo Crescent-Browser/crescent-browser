@@ -4,7 +4,7 @@
 set(CRESCENT_STRICT $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall$<SEMICOLON>-Wextra$<SEMICOLON>-Werror>$<$<CXX_COMPILER_ID:MSVC>:/W3>)
 set(CRESCENT_NO_EXCEPTIONS $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-fno-exceptions>)
 if(NOT TARGET crescent_fs_core)
-  add_library(crescent_fs_core STATIC ${CMAKE_CURRENT_LIST_DIR}/fs.cc)
+  add_library(crescent_fs_core STATIC ${CMAKE_CURRENT_LIST_DIR}/fs.cc ${CMAKE_CURRENT_LIST_DIR}/publish.cc)
   get_filename_component(CRESCENT_FS_ROOT ${CMAKE_CURRENT_LIST_DIR}/../../.. ABSOLUTE)
   target_include_directories(crescent_fs_core PUBLIC ${CRESCENT_FS_ROOT})
   target_compile_features(crescent_fs_core PUBLIC cxx_std_20)

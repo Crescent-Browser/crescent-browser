@@ -15,8 +15,9 @@ hooks/<event>.d/*  every executable file in the folder, in the order of their na
 | `download-finished` | the full path of the file |
 | `profile-switched` | the Profile's name |
 | `post-update` | the old version and the new one |
+| `themed-written` | the full path of each file the theme templates wrote (at most 128): `themed/out/` first, then the targets of `local/themed.toml` |
 
-The events `space-switched`, `theme-changed` and `profile-switched` describe the front normal window; if one happens again within half a second, only the last one runs. Private and guest windows never run a hook. Nothing runs for what a start does by itself.
+The events `space-switched`, `theme-changed` and `profile-switched` describe the front normal window; if one happens again within half a second, only the last one runs. Private and guest windows never run a hook. Nothing runs for what a start does by itself. A `themed-written` hook that edits a template or `local/themed.toml` starts another run (one seen while the hook runs, or within ten seconds after it ended); after three such runs in a row it is paused until a change that did not come from it.
 
 ## Writing one
 

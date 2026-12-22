@@ -196,7 +196,7 @@ test('a page hears of every look change of its own Space, and Auto follows the c
   const code = apply.replace(/\/\/[^\n]*/g, '');
   assert.doesNotMatch(code, /BrowserUsesDarkColors/, 'no look is resolved from the theme service\'s scheme');
   assert.match(code, /OsSettingsProvider::Get\(\)\.PreferredColorScheme\(\) == ui::NativeTheme::PreferredColorScheme::kDark/);
-  assert.equal((code.match(/ResolveThemeForDisplay\([^;]*SystemUsesDarkColors\(\)\)/g) || []).length, 5, 'every resolution takes the computer\'s appearance');
+  assert.equal((code.match(/ResolveThemeForDisplay\([^;]*SystemUsesDarkColors\(\)\)/g) || []).length, 6, 'every resolution takes the computer\'s appearance');
 });
 
 // A page with no tab of its own takes the Space of the window it says it belongs to.

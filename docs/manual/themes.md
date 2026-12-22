@@ -338,6 +338,77 @@ a { color: var(--crescent-accent); }
 
 A variable's name never changes and never means something else. New ones can be added. The theme's own name and the other tokens (`glow`, `seed`, grain and the switches for the panels) are not given to a page, because they only say how Crescent paints its own window.
 
+## Theme templates
+
+A template turns your theme into a file that another app reads: a stylesheet for a note app, a colour file for a terminal. You write the template once. Crescent fills it in with the colours on screen, and writes the file again each time the theme changes.
+
+A template is a text file in `themed/` in your config folder, named `<name>.tpl`. Its output is `<name>`: `themed/obsidian.css.tpl` makes `obsidian.css`. Crescent comes with two, `colors.css.tpl` and `colors.json.tpl`, which hold every colour of the window. To change one, make a file of the same name in `themed/`. Yours is used instead.
+
+```
+:root { --accent: {{ crescent_accent }}; --bg: {{ background }}; }
+```
+
+The names you can use, the `mix` form and what an error looks like are in [the core's notes](../../native/core/config/README.md#theme-templates-theme_templateh). A template with a mistake in it says the line and column, and writes nothing new from it until it is mended. Its last good output stays.
+
+**Where the output goes.** Every template is always written to `themed/out/<name>`. Nothing else in your config folder is written.
+
+**Writing it somewhere else.** To have a file written where another app looks for it, say so in `local/themed.toml`. This file is never synced, because a path is only true on one computer. This is for macOS and Linux. On Windows Crescent does not write files outside its own folder yet: every target is refused, with the reason `NOT_ON_THIS_SYSTEM`, and `themed/out/` is still written.
+
+```toml
+[themed]
+follow = "profile"        # or "space"
+
+[target.obsidian]
+template = "obsidian.css"
+path = "~/Notes/.obsidian/snippets/crescent.css"
+```
+
+* `path` is a full path, or starts with `~/`, or starts with `{path:name}` from [`local/paths.toml`](config-folder.md).
+* The folder it goes in must be there. Crescent never makes one.
+* A target is never written inside the Crescent app, inside Crescent's data folder, or inside your config folder (except `themed/out/`). Crescent judges this by what a folder is, not by how its name is spelled: a link, a different spelling of the same name (capital letters, accents) and a Windows junction lead to the same place and are judged there. On Windows the folders of `themed/` and `themed/out/` are opened first and judged as opened; a link or junction anywhere below your config folder is refused.
+* A file that is itself a link, has another name (a hard link), is a folder, a pipe or a device is left alone. So is a file that belongs to another user, or has a set-user-id, set-group-id or sticky bit.
+* Two targets that lead to one file are not both written: the second is refused. So is a target that is one of the files Crescent writes in `themed/out/`.
+* A file is written whole or not at all. Crescent writes a temporary file next to it, looks at the target once more, and then swaps the two with one call of the system, so that the old file is not lost. It then looks at the old file, now under the temporary name. If it is not the file Crescent judged (it was edited, its permissions or owner changed, or it was swapped for another file or a link in that moment), Crescent swaps back and leaves it: your file is as you made it, and Crescent asks. If anything fails, the old file is as it was. In the swap the new bytes are in place for a moment before the old file is looked at; a program that reads the file in that moment reads the new bytes. A file that was not there is never written over a file that appears in that moment: it is kept, and Crescent asks.
+* If the file system cannot swap two files (it says so, and Crescent does not try another way), the target is refused with the reason `NO_EXCHANGE`. Crescent never replaces a file of yours in any other way. The files in `themed/out/` are Crescent's own and are written with a plain rename.
+* A file keeps the permissions it had. A new file is 0644 (readable by you and by others). Files in `themed/out/` are 0600. On macOS the access list and extended attributes of an old file are copied to the new one. On Linux and Windows they are not.
+* Crescent does not wait for the folder to be saved to disk after the rename. If the computer stops at that moment, the file is the old one or the new one, never a mixture.
+* Nothing is written when the output has not changed.
+
+**A file you changed yourself.** Crescent keeps a note of what it last wrote to each target (`Themed Targets.json` in Crescent's data folder). If the file is not what Crescent wrote, or there is no note (the first time over a file that was already there, or the note is lost), Crescent does not write it. It asks, in **Settings > Appearance**: "*path* was changed by something else", with **Replace** and **Leave**. This is so even if the file is exactly what the template gives now.
+
+* **Replace** writes the file. The old file is kept once, next to it, as `<file>.crescent-bak`: it is the old file itself, renamed, with its permissions, and not a copy or a second name. A program that still has the old file open can still change it; it is your own file. An old file of that name is never overwritten: then Crescent writes nothing at all, before it writes a byte, and says so. If the old file cannot be tidied up afterwards the status says so, and the next run still accepts the target. Replace is done only for the file you were shown: the target's name, the path it leads to, the file itself and its bytes. If any of them is different when Crescent looks (the config now leads the name to another file with the same bytes, the file was replaced by another, or it was edited), nothing is written and Crescent asks again.
+* **Leave** keeps the file as it is. Crescent does not ask again until the file, or the target in `local/themed.toml`, changes.
+* Put the file back as Crescent wrote it, or delete it, and Crescent writes it again by itself.
+* `crescent theme render` and the control channel never replace a file you changed. Only a click in Settings does.
+
+If the note cannot be saved after a write, the status says so. The next run may then ask about a file Crescent wrote itself.
+
+**Which theme is followed.** With `follow = "profile"` (the default), the templates follow the theme of your default Profile, as saved. With `follow = "space"` they follow the look of the Space in front, and are written again when you switch Space. A look you are still trying in the theme editor does not count until you save it.
+
+**When it runs.** At startup, when the theme followed changes, when you edit a theme file that changes it, when you change a template or `local/themed.toml`, and when you ask. Changes that come together are collected for two seconds and make one run.
+
+**Ask for a run.** In a terminal:
+
+```
+crescent theme render              # render every template, write the targets
+crescent theme render --check      # say what would be written; write nothing
+crescent theme render obsidian.css # one template, and the targets that use it
+```
+
+It exits with 1 when a template does not render, when `local/themed.toml` does not read, when a target was refused or could not be written, when the note of what was written could not be saved, or when the `themed-written` hook is paused. A target left alone because you changed it is not a failure.
+
+`--check` makes and changes nothing: no output, target, note, backup or folder. It does not even create your Documents folder to look for it. (The control channel keeps its usual log line for the request. That stays.)
+
+A `local/themed.toml` that does not read, or that has a wrong shape (`target = 1`, a target with no `template` or no `path`, a value of the wrong type), is an error, in `crescent theme render` and in Settings. The templates are still written to `themed/out/`. No target is written until the file is right, and Crescent forgets nothing it noted meanwhile: mended, your targets go on as before. A key Crescent does not know is only a warning.
+
+**Run a program afterwards.** The `themed-written` [hook](config-folder.md#hooks) runs after a run that wrote at least one file, once every file is in place. It gets the full path of each file written: first the files in `themed/out/`, then the targets. Use it to tell an app to reload.
+
+If the hook edits a template or `local/themed.toml` (or a target's file), that starts another run, which may run the hook again. A run counts as the hook's own when what started it was seen while the hook was running, or within ten seconds after it ended. After three of those in a row, the hook is paused. A hook that edits its template after eleven seconds is not counted. The status says so. It runs again at the next change that did not come from it.
+
+**Where to see it.** `config-status.json` has a `themed` section: each template (`state` is `written`, `unchanged`, `would-write`, `left`, `refused` or `failed`, with a `reason` and, for a mistake, `line` and `column`) and each target. Settings > Advanced shows a line only when something is wrong. Settings > Appearance shows the Replace and Leave questions.
+
+A run that has its own data folder but your config folder (a test copy) only checks, and says so.
+
 ## On another computer
 
 A theme stays on the computer it is written on, unless you [sync your themes](#sync-your-themes) or copy its folder yourself. A Profile or Space remembers which rules and name its theme had. Where the theme is missing, it is drawn as the theme of those rules with its default shade (Prism for a palette theme), Crescent says "*name* isn't on this computer", and your choice is kept: put the folder there and it comes back.

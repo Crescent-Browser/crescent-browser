@@ -35,7 +35,7 @@ constexpr auto kArrives = std::to_array<Arrives>({
     {"screenshot", "4.10"},    {"eval", "4.10"},
 });
 
-constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "config.reload", "commands.list", "commands.run", "tabs.list",
+constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "config.reload", "theme.check", "theme.render", "commands.list", "commands.run", "tabs.list",
                                                             "spaces.list", "pins.list", "folders.list", "tabs.open", "tabs.close",
                                                             "tabs.archive", "tabs.mute", "spaces.new", "spaces.switch", "tabs.move", "pins.add",
                                                             "pin", "pins.move", "folders.new", "folders.move", "open", "back", "forward",
@@ -460,6 +460,53 @@ Json ReloadData(const std::string& folder, const std::string& folder_error, std:
   out.Set("ok", folder_error.empty() && (summary.kind == config::StatusLine::Kind::kAllLoaded || summary.kind == config::StatusLine::Kind::kNoFiles));
   out.Set("summary", crescent::fs::DisplayName(folder_error.empty() ? summary.text : folder_error));
   out.Set("files", std::move(list));
+  return out;
+}
+
+Json ThemedData(const config::ThemedStatus& status) {
+  const auto shown = [](const std::string& text) { return crescent::fs::DisplayName(text); };
+  Json templates = Json::MakeArray();
+  for (const config::ThemedTemplateStatus& item : status.templates) {
+    Json one = Json::MakeObject();
+    one.Set("name", shown(item.name));
+    one.Set("output", shown(item.output));
+    one.Set("source", item.source);
+    one.Set("ok", item.ok);
+    one.Set("state", std::string(config::ThemedStateName(item.state)));
+    if (item.reason != config::ThemedReason::kNone) one.Set("reason", std::string(config::ThemedReasonCode(item.reason)));
+    if (!item.error.empty()) one.Set("error", shown(item.error));
+    if (item.line > 0) one.Set("line", static_cast<int64_t>(item.line));
+    if (item.column > 0) one.Set("column", static_cast<int64_t>(item.column));
+    if (!item.path.empty()) one.Set("path", shown(item.path));
+    templates.Push(std::move(one));
+  }
+  Json targets = Json::MakeArray();
+  for (const config::ThemedTargetStatus& item : status.targets) {
+    Json one = Json::MakeObject();
+    one.Set("name", shown(item.name));
+    one.Set("template", shown(item.template_name));
+    one.Set("path", shown(item.path));
+    if (!item.resolved.empty()) one.Set("resolved", shown(item.resolved));
+    one.Set("state", std::string(config::ThemedStateName(item.state)));
+    if (item.reason != config::ThemedReason::kNone) one.Set("reason", std::string(config::ThemedReasonCode(item.reason)));
+    if (!item.message.empty()) one.Set("message", shown(item.message));
+    if (!item.seen.empty()) one.Set("asking", item.asking);
+    targets.Push(std::move(one));
+  }
+  Json warnings = Json::MakeArray();
+  for (const std::string& warning : status.warnings) warnings.Push(shown(warning));
+  Json out = Json::MakeObject();
+  out.Set("ok", !config::ThemedHasProblem(status));
+  out.Set("checked", status.checked);
+  out.Set("follow", status.follow);
+  out.Set("filesWritten", static_cast<int64_t>(status.files_written));
+  out.Set("templates", std::move(templates));
+  out.Set("targets", std::move(targets));
+  out.Set("warnings", std::move(warnings));
+  if (status.more_warnings) out.Set("moreWarnings", static_cast<int64_t>(status.more_warnings));
+  if (!status.targets_error.empty()) out.Set("targetsError", shown(status.targets_error));
+  if (status.record_failed) out.Set("recordFailed", true);
+  if (status.hook_paused) out.Set("hookPaused", true);
   return out;
 }
 

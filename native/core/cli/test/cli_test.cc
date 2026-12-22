@@ -5222,6 +5222,81 @@ void ControlCommandsRun() {
   CheckHas(off.out, "Settings › Advanced › Scripts", "where the channel is switched on");
 }
 
+// `theme render`: what it asks the browser, what it prints, and when it exits 1.
+void ControlTheme() {
+  g_section = "theme render";
+  ShortFolder root;
+  Check(!root.path.empty(), "a temporary folder");
+  const std::string data = root.path + "/data";
+  const Launch launch = Launched(root.path, data);
+  const char* const fine = R"({"v":1,"id":"1","ok":true,"data":{"ok":true,"checked":false,"follow":"profile","filesWritten":2,"templates":[{"name":"colors.css.tpl","output":"colors.css","source":"shipped","ok":true,"state":"written","path":"/c/themed/out/colors.css"}],"targets":[{"name":"notes","template":"colors.css","path":"~/n.css","resolved":"/h/n.css","state":"written"}],"warnings":["a warning"]}})";
+  const char* const problem = R"({"v":1,"id":"1","ok":true,"data":{"ok":false,"checked":true,"follow":"space","filesWritten":0,"templates":[{"name":"bad.tpl","output":"bad","source":"user","ok":false,"state":"unchanged","reason":"TEMPLATE_ERROR","error":"no such colour","line":2,"column":7}],"targets":[{"name":"notes","template":"bad","path":"~/n.css","state":"left","reason":"TARGET_CHANGED","message":"changed by something else"}],"warnings":[]}})";
+
+  {
+    FakeBrowser browser(launch.socket, Answering({fine}));
+    Result result = RunControl(root.path, {"theme", "render", "--user-data-dir", data});
+    CheckCode(result.code, 0, "theme render: " + result.out + result.err);
+    CheckHas(result.out, "colors.css", "the template is listed");
+    CheckHas(result.out, "written", "with its state");
+    CheckHas(result.out, "/c/themed/out/colors.css", "and the file");
+    CheckHas(result.out, "notes", "the target is listed");
+    CheckHas(result.out, "2 files written", "with the count");
+    CheckHas(result.err, "warning: a warning", "a warning goes to the error output");
+    const std::vector<std::string> seen = browser.Stop();
+    const control::Parsed<control::Request> request = seen.size() == 2 ? control::ParseRequest(seen[1]) : control::Parsed<control::Request>();
+    Check(seen.size() == 2 && request && request.value->verb == "theme.render" && request.value->args.members().empty(), "it asks theme.render with no arguments: " + (seen.size() == 2 ? seen[1] : std::string()));
+  }
+  {
+    FakeBrowser browser(launch.socket, Answering({problem}));
+    Result result = RunControl(root.path, {"theme", "render", "--check", "bad", "--user-data-dir", data});
+    CheckCode(result.code, 1, "a template in error exits 1: " + result.out + result.err);
+    CheckHas(result.out, "line 2, column 7: no such colour", "it says where");
+    CheckHas(result.out, "changed by something else", "and why a target was left");
+    CheckHas(result.out, "nothing was written", "a check says it wrote nothing");
+    const std::vector<std::string> seen = browser.Stop();
+    const control::Parsed<control::Request> request = seen.size() == 2 ? control::ParseRequest(seen[1]) : control::Parsed<control::Request>();
+    Check(seen.size() == 2 && request && request.value->verb == "theme.check" && request.value->args.Get("template") && request.value->args.Get("template")->as_string() == "bad",
+          "--check asks theme.check, with the template: " + (seen.size() == 2 ? seen[1] : std::string()));
+  }
+  {
+    FakeBrowser browser(launch.socket, Answering({problem}));
+    Result result = RunControl(root.path, {"theme", "render", "--check", "--json", "--user-data-dir", data});
+    CheckCode(result.code, 1, "--json exits 1 too");
+    Check(OneLine(result.out), "one line: " + result.out);
+    CheckHas(result.out, R"({"success":true,"data":{"ok":false,"checked":true)", "the envelope carries the browser's answer");
+  }
+  {
+    FakeBrowser browser(launch.socket, Answering({fine}));
+    Result result = RunControl(root.path, {"theme", "render", "--json", "--user-data-dir", data});
+    CheckCode(result.code, 0, "--json, no problem");
+  }
+  {
+    // A local/themed.toml that does not read is an error although every template wrote: exit 1, with the reason, and the outputs are still listed.
+    const char* const unreadable = R"({"v":1,"id":"1","ok":true,"data":{"ok":false,"checked":false,"follow":"profile","filesWritten":1,"targetsError":"line 3: expected a value; no target is written until it reads","templates":[{"name":"colors.css.tpl","output":"colors.css","source":"shipped","ok":true,"state":"written","path":"/c/themed/out/colors.css"}],"targets":[],"warnings":[]}})";
+    FakeBrowser browser(launch.socket, Answering({unreadable}));
+    Result result = RunControl(root.path, {"theme", "render", "--user-data-dir", data});
+    CheckCode(result.code, 1, "a local/themed.toml that does not read exits 1: " + result.out + result.err);
+    CheckHas(result.err, "error: local/themed.toml: line 3: expected a value", "and says why");
+    CheckHas(result.out, "1 file written", "while the output was written");
+  }
+  {
+    const char* const paused = R"({"v":1,"id":"1","ok":true,"data":{"ok":false,"checked":false,"follow":"profile","filesWritten":0,"hookPaused":true,"recordFailed":true,"templates":[],"targets":[],"warnings":[]}})";
+    FakeBrowser browser(launch.socket, Answering({paused}));
+    Result result = RunControl(root.path, {"theme", "render", "--user-data-dir", data});
+    CheckCode(result.code, 1, "a paused hook and a record that was not saved exit 1");
+    CheckHas(result.err, "hook is paused", "the hook is said to be paused");
+    CheckHas(result.err, "could not be recorded", "and the record");
+  }
+  {
+    FakeBrowser browser(launch.socket, Answering({R"({"v":1,"id":"1","ok":false,"error":{"code":"grant_required","message":"Not allowed.","grant":"config.reload","prompt":"denied"}})"}));
+    CheckCode(RunControl(root.path, {"theme", "render", "--user-data-dir", data}).code, 4, "a refusal is exit 4");
+  }
+  CheckCode(RunControl(root.path, {"theme", "render", "a", "b", "--user-data-dir", data}).code, 2, "two templates");
+  Result off = RunControl(root.path, {"theme", "render", "--json", "--user-data-dir", root.path + "/other"});
+  CheckCode(off.code, 3, "no browser");
+  CheckHas(off.out, R"("code":"not_running")", "not_running");
+}
+
 // The actions: what each command sends, what it says, and its exit codes.
 void ControlActions() {
   g_section = "actions";
@@ -6043,6 +6118,7 @@ int main(int argc, char** argv) {
   SyncNames(box);
   ControlStatus();
   ControlCommandsRun();
+  ControlTheme();
   ControlLists();
   ControlActions();
   ControlPages();

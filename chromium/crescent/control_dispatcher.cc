@@ -603,6 +603,15 @@ void ControlDispatcher::Run(Pending pending) {
     return;
   } else if (request.verb == "config.reload") {
     answer.error = control::MakeError(control::ErrorCode::kInternal, "This Crescent has no config service to read the folder with.");
+  } else if (request.verb == "theme.check" || request.verb == "theme.render") {
+    // The pass the browser runs for a reload or a theme change, for files the person named in local/themed.toml: the capability is config.reload's. The arguments are the
+    // verb's own (a template), and a Replace is not one.
+    std::string only;
+    const control::Json* named = request.args.is_object() ? request.args.Get("template") : nullptr;
+    if (named && named->is_string()) only = named->as_string();
+    const bool check = request.verb == "theme.check";  // before `pending` is moved: `request` is part of it
+    host_->RenderThemes(check, only, base::BindOnce(&ControlDispatcher::ThemeRendered, weak_.GetWeakPtr(), std::move(pending)));
+    return;
   } else {
     answer.error = control::NotBuiltYet(*verb);
   }
@@ -649,6 +658,19 @@ void ControlDispatcher::Reloaded(Pending pending) {
     answer.data = control::ReloadData(config_->config_folder().AsUTF8Unsafe(), config_->folder_error(), config_->statuses(), config_->status_line());
   } else {
     answer.error = control::MakeError(control::ErrorCode::kInternal, "Crescent is quitting.");
+  }
+  Finish(std::move(pending), std::move(answer));
+}
+
+void ControlDispatcher::ThemeRendered(Pending pending, std::optional<config::ThemedStatus> status) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  control::Reply answer;
+  answer.id = pending.call.line.id;
+  if (status) {
+    answer.ok = true;
+    answer.data = control::ThemedData(*status);
+  } else {
+    answer.error = control::MakeError(control::ErrorCode::kInternal, "This Crescent has no theme templates running yet: it has no window to take a look from.");
   }
   Finish(std::move(pending), std::move(answer));
 }

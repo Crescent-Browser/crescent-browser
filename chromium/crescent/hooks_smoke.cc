@@ -226,13 +226,20 @@ void EveryEventAndItsArguments() {
   w.Look();
   w.Download("/tmp/a file (1).zip");
   w.events->BrowserStarted("1.10", w.Data());
-  Check(w.Reports(5), "all five ran");
+  bool themed_done = false;
+  w.events->ThemedWritten({"/tmp/themed/out/colors.css", "/tmp/a file (2).css"}, base::BindLambdaForTesting([&] { themed_done = true; }));
+  bool nothing_done = false;
+  w.events->ThemedWritten({}, base::BindLambdaForTesting([&] { nothing_done = true; }));  // nothing written: nothing runs, and the wait is over at once
+  Check(nothing_done, "a pass that wrote nothing is not waited for");
+  Check(w.Reports(6), "all six ran");
+  Check(themed_done, "the end of the themed-written hook is told");
   CheckEq(Joined(Lines(w.Out().AppendASCII("space-switched"))), "space-switched [Work; $(touch " + pwned + ") `x` \"q\"] [s2]", "space-switched");
   Check(!base::PathExists(base::FilePath(pwned)), "arguments are never read by a shell");
   CheckEq(Joined(Lines(w.Out().AppendASCII("theme-changed"))), "theme-changed [harbor-two] [mono]", "theme-changed");
   CheckEq(Joined(Lines(w.Out().AppendASCII("profile-switched"))), "profile-switched [Work Profile]", "profile-switched");
   CheckEq(Joined(Lines(w.Out().AppendASCII("download-finished"))), "download-finished [/tmp/a file (1).zip]", "download-finished");
   CheckEq(Joined(Lines(w.Out().AppendASCII("post-update"))), "post-update [1.9] [1.10]", "post-update (1.10 is greater than 1.9)");
+  CheckEq(Joined(Lines(w.Out().AppendASCII("themed-written"))), "themed-written [/tmp/themed/out/colors.css] [/tmp/a file (2).css]", "themed-written: each file is one argument, and an empty list runs nothing");
 
   // The next starts of the same version: nothing.
   w.events->BrowserStarted("1.10", w.Data());
@@ -747,7 +754,7 @@ void FailingHooksOnlyWarn() {
   const auto json = base::JSONReader::ReadDict(Read(w.StatusFile()), base::JSON_PARSE_RFC);
   const base::DictValue* hooks = json ? json->FindDict("hooks") : nullptr;
   const base::ListValue* events = hooks ? hooks->FindList("events") : nullptr;
-  Check(events && events->size() == 5 && json->FindList("files"), "config-status.json lists the files and the five events");
+  Check(events && events->size() == 6 && json->FindList("files"), "config-status.json lists the files and the six events");
   bool found = false;
   if (events) {
     for (const base::Value& event : *events) {

@@ -33,6 +33,7 @@
 #include "base/timer/timer.h"
 #include "crescent/control_connection.h"
 #include "crescent/control_grants.h"
+#include "native/core/config/themed_status.h"
 #include "native/core/control/actions.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/listing.h"
@@ -86,6 +87,10 @@ class ControlHost : public control::ActionHost, public control::PageHost, public
   // Told whenever the page sessions may have changed: the tabs they hold, and how many sessions there are. The browser lets go of what is no longer held,
   // and marks what is.
   virtual void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions) = 0;
+  // `theme check` (`check`) or `theme render`: the theme templates' pass, for every template or for `only` (a template by file name or output name; empty: all). `done`
+  // runs once, later, with what the pass did, or with none when this browser has no theme templates running yet. Nothing else is asked of the pass: a Replace or a Leave
+  // is the person's, from Settings (crescent/themed_service.h, Answer), and no verb carries one.
+  virtual void RenderThemes(bool check, const std::string& only, base::OnceCallback<void(std::optional<config::ThemedStatus>)> done) = 0;
 };
 
 class ControlDispatcher {
@@ -250,6 +255,7 @@ class ControlDispatcher {
   // A held request whose connection is gone: logged, never answered.
   void Abandon(Pending pending);
   void Reloaded(Pending pending);
+  void ThemeRendered(Pending pending, std::optional<config::ThemedStatus> status);
   void LogRead(Pending pending, std::vector<std::string> lines);
   // What a list or `log` may show this request's caller.
   control::ListContext ListContextFor(const Pending& pending) const;

@@ -27,10 +27,11 @@ namespace crescent::config {
 
 // ---- Events ----
 
-enum class HookEvent { kSpaceSwitched, kThemeChanged, kDownloadFinished, kProfileSwitched, kPostUpdate };
+enum class HookEvent { kSpaceSwitched, kThemeChanged, kDownloadFinished, kProfileSwitched, kPostUpdate, kThemedWritten };
 inline constexpr HookEvent kHookEvents[] = {HookEvent::kSpaceSwitched, HookEvent::kThemeChanged, HookEvent::kDownloadFinished, HookEvent::kProfileSwitched,
-                                            HookEvent::kPostUpdate};
-const char* HookEventName(HookEvent event);  // "space-switched", "theme-changed", "download-finished", "profile-switched", "post-update"
+                                            HookEvent::kPostUpdate,    HookEvent::kThemedWritten};
+// "space-switched", "theme-changed", "download-finished", "profile-switched", "post-update", "themed-written"
+const char* HookEventName(HookEvent event);
 inline constexpr char kHooksFolderName[] = "hooks";
 std::string HookEventFolderName(HookEvent event);  // "<event>.d"
 
@@ -46,6 +47,8 @@ HookInvocation ThemeChangedHook(std::string_view theme_name, std::string_view co
 HookInvocation DownloadFinishedHook(std::string_view file_path);                            // <full path of the finished file>
 HookInvocation ProfileSwitchedHook(std::string_view profile_name);                          // <profile name>
 HookInvocation PostUpdateHook(std::string_view previous_version, std::string_view new_version);
+// A pass of the theme templates wrote at least one file (themed.h): <the full path of each file it wrote>... outputs first, then targets, at most 128. Not a state event.
+HookInvocation ThemedWrittenHook(const std::vector<std::string>& file_paths);
 // At a start: `recorded` is the version written at the last start (none on a first install), `current` this build's, and `current_is_newer` whether the caller's
 // version comparison says `current` is greater. The post-update event only then: a downgrade, or a version that cannot be compared, runs nothing.
 std::optional<HookInvocation> PostUpdateAtStart(const std::optional<std::string>& recorded, std::string_view current, bool current_is_newer);

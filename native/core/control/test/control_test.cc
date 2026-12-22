@@ -366,6 +366,7 @@ void VerbTable(const std::string& lock_path) {
   // What each verb needs, for the ones section 3.3 names a capability for.
   const std::map<std::string, std::string> capabilities = {
       {"status", "status"},          {"instances", "status"},     {"log", "status"},              {"commands.list", "status"},     {"config.reload", "config.reload"},
+      {"theme.check", "status"},     {"theme.render", "config.reload"},
       {"commands.run", "commands.safe"}, {"tabs.list", "structure.read"}, {"tabs.open", "open"},   {"tabs.close", "tabs.close"},    {"tabs.archive", "tabs.close"},
       {"tabs.move", "organize"},     {"tabs.mute", "organize"},   {"spaces.list", "structure.read"}, {"spaces.new", "spaces.write"}, {"spaces.switch", "spaces.write"},
       {"pins.list", "structure.read"}, {"pins.add", "pins.add"},  {"pin", "organize"},            {"pins.move", "organize"},       {"folders.list", "structure.read"},
@@ -1778,7 +1779,7 @@ void Dispatch() {
     const std::string name(verb.name);
     Check(FindCapability(verb.capability) != nullptr, name + " has a capability");
     const bool answered = BrowserAnswers(name);
-    const std::set<std::string> built = {"status",    "log",         "config.reload", "commands.list", "commands.run", "tabs.list",
+    const std::set<std::string> built = {"status",    "log",         "config.reload", "theme.check",   "theme.render", "commands.list", "commands.run", "tabs.list",
                                          "spaces.list", "pins.list", "folders.list",  "tabs.open",     "tabs.close",   "tabs.archive",
                                          "tabs.mute", "spaces.new",  "spaces.switch", "tabs.move",    "pins.add",     "pin",
                                          "pins.move", "folders.new", "folders.move", "open",          "back",         "forward",
@@ -1871,6 +1872,85 @@ void Answers() {
   Check(Has(out, "\"ok\":false") && Has(out, "line 3, column 4: expected a value") && Has(out, "a warning") && Has(out, "\"moreWarnings\":2"), "it says what: " + out);
   Check(WriteJson(ReloadData("", "there is no home folder", {}, {}), &out), "no folder");
   Check(Has(out, "\"ok\":false") && Has(out, "there is no home folder"), "it says why: " + out);
+
+  // What `theme render` answers: each template and target, its state and why, and ok only when none is in error.
+  {
+    crescent::config::ThemedStatus themed;
+    crescent::config::ThemedTemplateStatus good;
+    good.name = "colors.css.tpl";
+    good.output = "colors.css";
+    good.source = "shipped";
+    good.ok = true;
+    good.state = crescent::config::ThemedState::kWritten;
+    good.path = "/tmp/x/themed/out/colors.css";
+    themed.templates.push_back(good);
+    crescent::config::ThemedTargetStatus left;
+    left.name = "notes";
+    left.template_name = "colors.css";
+    left.path = "~/Notes/crescent.css";
+    left.resolved = "/home/a/Notes/crescent.css";
+    left.state = crescent::config::ThemedState::kLeft;
+    left.reason = crescent::config::ThemedReason::kTargetChanged;
+    left.message = "it was changed";
+    themed.targets.push_back(left);
+    themed.files_written = 1;
+    themed.warnings = {"a warning"};
+    Check(WriteJson(ThemedData(themed), &out), "a theme status is written");
+    Check(Has(out, "\"ok\":true") && Has(out, "\"filesWritten\":1") && Has(out, "\"state\":\"written\"") && Has(out, "\"follow\":\"profile\""), "a left target is no problem: " + out);
+    Check(Has(out, "\"reason\":\"TARGET_CHANGED\"") && Has(out, "\"resolved\":\"/home/a/Notes/crescent.css\"") && Has(out, "a warning"), "it says why and where: " + out);
+    crescent::config::ThemedTemplateStatus bad;
+    bad.name = "bad.tpl";
+    bad.output = "bad";
+    bad.source = "user";
+    bad.line = 2;
+    bad.column = 7;
+    bad.error = "no such colour";
+    bad.reason = crescent::config::ThemedReason::kTemplateError;
+    themed.templates.push_back(bad);
+    Check(WriteJson(ThemedData(themed), &out), "with a template in error");
+    Check(Has(out, "\"ok\":false") && Has(out, "\"line\":2") && Has(out, "\"column\":7") && Has(out, "no such colour"), "is not ok, and says where: " + out);
+    themed.checked = true;
+    Check(WriteJson(ThemedData(themed), &out) && Has(out, "\"checked\":true"), "a check says so");
+    // A local/themed.toml that does not read, a record that was not saved and a paused hook each make the answer not ok, and are said.
+    crescent::config::ThemedStatus broken;
+    Check(WriteJson(ThemedData(broken), &out) && Has(out, "\"ok\":true") && !Has(out, "targetsError"), "a pass with nothing wrong is ok");
+    broken.targets_error = "line 3: expected a value";
+    Check(WriteJson(ThemedData(broken), &out) && Has(out, "\"ok\":false") && Has(out, "\"targetsError\":\"line 3: expected a value\""), "a local/themed.toml that does not read: not ok, and says why: " + out);
+    broken.targets_error.clear();
+    broken.record_failed = true;
+    Check(WriteJson(ThemedData(broken), &out) && Has(out, "\"ok\":false") && Has(out, "\"recordFailed\":true"), "a record that was not saved: not ok");
+    broken.record_failed = false;
+    broken.hook_paused = true;
+    Check(WriteJson(ThemedData(broken), &out) && Has(out, "\"ok\":false") && Has(out, "\"hookPaused\":true"), "a paused hook: not ok");
+  }
+
+  // The grant of the theme verbs, and what they can carry. `theme render` runs the pass that a reload or a theme change runs, for the files the person named in
+  // local/themed.toml: the capability of `config reload`, which nobody is asked for. `theme check` writes nothing: a read. Neither has an argument that could
+  // overwrite a file the person changed; that is the person's click in Settings, and no verb carries it.
+  {
+    const crescent::control::Verb* render = crescent::control::FindVerb("theme.render");
+    const crescent::control::Verb* check = crescent::control::FindVerb("theme.check");
+    Check(render && check, "both theme verbs are in the table");
+    if (render && check) {
+      Check(render->capability == "config.reload" && render->kind == crescent::control::VerbKind::kWrite, "theme render needs config.reload, as a write");
+      Check(check->capability == "status" && check->kind == crescent::control::VerbKind::kRead, "theme check is a read");
+      const crescent::control::CapabilityInfo* reload = crescent::control::FindCapability("config.reload");
+      Check(reload && reload->fallback == crescent::control::CapabilityDefault::kGranted, "and config.reload is granted, nobody is asked");
+      Check(render->args().size() == 1 && render->args()[0].key == "template" && check->args().size() == 1 && check->args()[0].key == "template", "each has one argument, the template");
+    }
+    bool replace_verb = false;
+    for (const crescent::control::Verb& verb : crescent::control::Verbs()) {
+      if (verb.name.find("replace") != std::string_view::npos || verb.name.find("theme.leave") != std::string_view::npos) replace_verb = true;
+      for (const crescent::control::VerbArg& arg : verb.args()) {
+        if (verb.name.starts_with("theme.") && arg.key != "template") replace_verb = true;
+      }
+    }
+    Check(!replace_verb, "there is no verb or argument that replaces or leaves a changed target");
+    Json asks_replace = Json::MakeObject();
+    asks_replace.Set("replace", std::string("notes"));
+    const std::optional<crescent::control::Error> refused = crescent::control::CheckArgs("theme.render", asks_replace);
+    Check(refused && refused->code == "bad_args", "an argument that asks for a Replace is refused as bad_args");
+  }
 
   CheckEq(ChannelFor("com.crescentbrowser.macos"), "release", "the release");
   CheckEq(ChannelFor("com.crescentbrowser.macos.dev"), "dev", "a development build");

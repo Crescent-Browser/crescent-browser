@@ -78,6 +78,7 @@
 #include "crescent/pin_state.h"
 #include "crescent/script_marks.h"
 #include "crescent/space_menu.h"
+#include "crescent/themed_service.h"
 #include "crescent/url_display.h"
 #include "crescent/window_pins.h"
 #include "crescent/workspace_commands.h"
@@ -1150,6 +1151,21 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
   }
 
   int64_t NowMs() override { return (base::TimeTicks::Now() - base::TimeTicks()).InMilliseconds(); }
+
+  void RenderThemes(bool check, const std::string& only, base::OnceCallback<void(std::optional<config::ThemedStatus>)> done) override {
+    ThemedService* service = ThemedService::Get();
+    if (!service) {
+      std::move(done).Run(std::nullopt);
+      return;
+    }
+    // A check, or a pass of every template or of one: never a Replace or a Leave, which are the person's, from Settings.
+    ThemedRunOptions options;
+    options.check = check;
+    options.only = only;
+    service->RunNow(std::move(options), base::BindOnce([](base::OnceCallback<void(std::optional<config::ThemedStatus>)> reply, config::ThemedStatus status) {
+                      std::move(reply).Run(std::move(status));
+                    }, std::move(done)));
+  }
 
   void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions) override {
     held_.clear();
