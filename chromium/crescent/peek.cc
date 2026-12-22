@@ -20,12 +20,14 @@
 #include "base/task/single_thread_task_runner.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "chrome/app/chrome_command_ids.h"
+#include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/sessions/session_service.h"
 #include "chrome/browser/sessions/session_service_factory.h"
 #include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
+#include "chrome/browser/ui/tabs/split_tab_metrics.h"
 #include "chrome/browser/ui/tabs/tab_enums.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
@@ -35,6 +37,8 @@
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
 #include "chrome/browser/ui/views/frame/scrim_view.h"
 #include "components/favicon/content/content_favicon_driver.h"
+#include "components/split_tabs/split_tab_visual_data.h"
+#include "components/vector_icons/vector_icons.h"
 #include "components/prefs/pref_service.h"
 #include "components/tab_groups/tab_group_id.h"
 #include "components/tabs/public/split_tab_data.h"
@@ -53,6 +57,7 @@
 #include "crescent/peek_policy.h"
 #include "crescent/shortcut_tooltip.h"
 #include "crescent/site_preview.h"
+#include "crescent/tab_switcher.h"
 #include "crescent/quick_window.h"
 #include "crescent/settings_features.h"
 #include "crescent/workspace_commands.h"
@@ -76,7 +81,10 @@
 #include "ui/gfx/geometry/rounded_corners_f.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/background.h"
-#include "ui/views/controls/button/md_text_button.h"
+#include "ui/base/models/image_model.h"
+#include "ui/views/controls/button/image_button.h"
+#include "ui/views/controls/button/image_button_factory.h"
+#include "ui/views/controls/highlight_path_generator.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/webview/webview.h"
 #include "ui/views/view.h"
@@ -219,12 +227,24 @@ class PeekView : public views::View,
 
  private:
   bool Growing() const { return growing_ && grow_.is_animating(); }
+  views::ImageButton* AddHeaderButton(const gfx::VectorIcon& icon, const std::u16string& name, int command);
+  views::ImageButton* AddRoundButton(const gfx::VectorIcon& icon, const std::u16string& name, int command,
+                                     void (PeekController::*action)(tabs::TabInterface*));
+  void Navigate(int command);
 
   raw_ptr<PeekController> controller_;
   raw_ptr<tabs::TabInterface> source_;
   raw_ptr<views::View> card_ = nullptr;
   raw_ptr<views::View> header_ = nullptr;
   raw_ptr<views::Label> host_ = nullptr;
+  // The card's own back, forward and reload (the Peek's page has no toolbar of the window's).
+  raw_ptr<views::ImageButton> back_ = nullptr;
+  raw_ptr<views::ImageButton> forward_ = nullptr;
+  raw_ptr<views::ImageButton> reload_ = nullptr;
+  // Arc's Close, Expand and Split, outside the card's top trailing corner (peek_policy.h).
+  raw_ptr<views::ImageButton> close_ = nullptr;
+  raw_ptr<views::ImageButton> expand_ = nullptr;
+  raw_ptr<views::ImageButton> split_ = nullptr;
   raw_ptr<views::WebView> web_view_ = nullptr;
   raw_ptr<views::View> panel_ = nullptr;
   base::ScopedObservation<views::View, views::ViewObserver> page_{this};
@@ -279,9 +299,16 @@ class PeekController : public TabStripModelObserver {
   // destroy it while it's still running them.
   void CloseSoon(tabs::TabInterface* source) { Post(source, &PeekController::Close); }
   void PromoteSoon(tabs::TabInterface* source) { Post(source, &PeekController::Promote); }
+  void SplitSoon(tabs::TabInterface* source) { Post(source, &PeekController::Split); }
   // Takes `contents` (a new window the page opened) as the Peek's page.
   void AdoptSoon(tabs::TabInterface* source, std::unique_ptr<content::WebContents> contents);
   void Promote(tabs::TabInterface* source);
+  // Split: the page joins its source in a split view in Today (PeekSplitFor).
+  void Split(tabs::TabInterface* source);
+  bool CanSplit(tabs::TabInterface* source) const;
+  // A page the source opened on its own (a link or button that opens a new tab) becomes a Peek's page, as it is: it loads itself.
+  void OpenWithContents(tabs::TabInterface* source, std::unique_ptr<content::WebContents> contents,
+                        std::optional<gfx::Point> origin);
   // The source of the Peek shown for the active tab, if any.
   tabs::TabInterface* ShowingSource();
   bool Has(tabs::TabInterface* source) const { return peeks_.contains(source); }
@@ -303,6 +330,11 @@ class PeekController : public TabStripModelObserver {
   // Takes the view out of its pane, if shown.
   void Detach(PeekEntry& entry);
   void Drop(PeekEntry& entry);
+  // Takes `source`'s Peek out of the map and makes its page a tab at `index` (in `group`), active. The tab, or null when there was no Peek.
+  tabs::TabInterface* InsertAsTab(tabs::TabInterface* source, int index, std::optional<tab_groups::TabGroupId> group);
+  // The entry for a new Peek over `source` (replacing its last): its page `contents`, with the Peek's delegate.
+  PeekEntry& NewEntry(tabs::TabInterface* source, std::unique_ptr<content::WebContents> contents,
+                      std::optional<gfx::Point> origin);
   bool IsVisibleSource(tabs::TabInterface* source, tabs::TabInterface* active) const;
 
   raw_ptr<BrowserWindowInterface> browser_;
@@ -420,24 +452,17 @@ PeekView::PeekView(PeekController* controller, tabs::TabInterface* source, conte
 
   card_ = AddChildView(std::make_unique<views::View>());
   header_ = card_->AddChildView(std::make_unique<views::View>());
+  // Arc's card: back, forward and reload at the leading side, the site in the middle.
+  back_ = AddHeaderButton(vector_icons::kBackArrowOldIcon, u"Back", IDC_BACK);
+  forward_ = AddHeaderButton(vector_icons::kForwardArrowOldIcon, u"Forward", IDC_FORWARD);
+  reload_ = AddHeaderButton(vector_icons::kReloadChromeRefreshOldIcon, u"Reload", IDC_RELOAD);
   host_ = header_->AddChildView(std::make_unique<views::Label>());
-  host_->SetHorizontalAlignment(gfx::ALIGN_LEFT);
+  host_->SetHorizontalAlignment(gfx::ALIGN_CENTER);
   host_->SetElideBehavior(gfx::ELIDE_HEAD);
-  auto* promote = header_->AddChildView(std::make_unique<views::MdTextButton>(
-      base::BindRepeating(
-          [](PeekController* controller, tabs::TabInterface* source) { controller->PromoteSoon(source); },
-          controller_.get(), source_.get()),
-      u"Open as Tab"));
-  promote->SetID(1);
-  auto* close = header_->AddChildView(std::make_unique<views::MdTextButton>(
-      base::BindRepeating(
-          [](PeekController* controller, tabs::TabInterface* source) { controller->CloseSoon(source); },
-          controller_.get(), source_.get()),
-      u"Close"));
-  close->SetID(2);
-  // The keys a Peek takes (PeekHandlesCommand), as the person's bindings have them.
-  SetShortcutTooltip(promote, source_->GetBrowserWindowInterface(), u"Open as Tab", IDC_OPEN_FILE);
-  SetShortcutTooltip(close, source_->GetBrowserWindowInterface(), u"Close", IDC_CLOSE_TAB);
+  // The keys a Peek takes (PeekHandlesCommand), as the person's bindings have them; Split has none.
+  close_ = AddRoundButton(vector_icons::kCloseIcon, u"Close", IDC_CLOSE_TAB, &PeekController::CloseSoon);
+  expand_ = AddRoundButton(kOpenInFullIcon, u"Expand", IDC_OPEN_FILE, &PeekController::PromoteSoon);
+  split_ = AddRoundButton(kSplitSceneIcon, u"Add to Split View", 0, &PeekController::SplitSoon);
   web_view_ = card_->AddChildView(std::make_unique<views::WebView>(contents->GetBrowserContext()));
   SetPage(contents);
 }
@@ -446,6 +471,46 @@ void PeekView::SetPage(content::WebContents* contents) {
   web_view_->SetWebContents(contents);
   Observe(contents);
   UpdateHeader();
+}
+
+views::ImageButton* PeekView::AddHeaderButton(const gfx::VectorIcon& icon, const std::u16string& name, int command) {
+  auto* button = header_->AddChildView(views::CreateVectorImageButtonWithNativeTheme(
+      base::BindRepeating(&PeekView::Navigate, base::Unretained(this), command), icon, 16));
+  button->SetTooltipText(name);
+  button->GetViewAccessibility().SetName(name);
+  return button;
+}
+
+views::ImageButton* PeekView::AddRoundButton(const gfx::VectorIcon& icon, const std::u16string& name, int command,
+                                             void (PeekController::*action)(tabs::TabInterface*)) {
+  auto* button = AddChildView(std::make_unique<views::ImageButton>(base::BindRepeating(
+      [](PeekController* controller, tabs::TabInterface* source, void (PeekController::*action)(tabs::TabInterface*)) {
+        (controller->*action)(source);
+      },
+      controller_.get(), source_.get(), action)));
+  // White on a dark disc, as Arc draws them over any page.
+  const ui::ImageModel image = ui::ImageModel::FromVectorIcon(icon, SK_ColorWHITE, 16);
+  for (auto state : {views::Button::STATE_NORMAL, views::Button::STATE_HOVERED, views::Button::STATE_PRESSED})
+    button->SetImageModel(state, image);
+  button->SetImageModel(views::Button::STATE_DISABLED,
+                        ui::ImageModel::FromVectorIcon(icon, SkColorSetA(SK_ColorWHITE, 0x60), 16));
+  button->SetImageHorizontalAlignment(views::ImageButton::ALIGN_CENTER);
+  button->SetImageVerticalAlignment(views::ImageButton::ALIGN_MIDDLE);
+  button->SetBackground(views::CreateRoundedRectBackground(SkColorSetA(SK_ColorBLACK, 0xD0), kPeekButtonSize / 2.f));
+  views::InstallCircleHighlightPathGenerator(button);
+  button->SetTooltipText(name);
+  button->GetViewAccessibility().SetName(name);
+  if (command) SetShortcutTooltip(button, source_->GetBrowserWindowInterface(), name, command);
+  return button;
+}
+
+void PeekView::Navigate(int command) {
+  content::WebContents* contents = web_contents();
+  if (!contents) return;
+  content::NavigationController& history = contents->GetController();
+  if (command == IDC_BACK && history.CanGoBack()) history.GoBack();
+  if (command == IDC_FORWARD && history.CanGoForward()) history.GoForward();
+  if (command == IDC_RELOAD) history.Reload(content::ReloadType::NORMAL, /*check_for_repost=*/true);
 }
 
 void PeekView::Follow(views::View* page) {
@@ -465,6 +530,9 @@ void PeekView::UpdateHeader() {
   if (!contents) return;
   const GURL url = contents->GetVisibleURL();
   host_->SetText(base::UTF8ToUTF16(url.has_host() ? url.host() : DisplaySpec(url)));
+  back_->SetEnabled(contents->GetController().CanGoBack());
+  forward_->SetEnabled(contents->GetController().CanGoForward());
+  split_->SetEnabled(controller_->CanSplit(source_));
   const std::u16string title = contents->GetTitle();
   GetViewAccessibility().SetName(u"Peek: " + (title.empty() ? std::u16string(host_->GetText()) : title));
 }
@@ -517,9 +585,10 @@ void PeekView::Layout(PassKey) {
   // With a panel, the card gives up the room the panel and the gap need at the trailing side.
   gfx::Rect area = GetLocalBounds();
   if (panel_) area.set_width(std::max(0, area.width() - kPanelWidth - kPanelGap));
-  const gfx::Rect full =
-      CardBounds(area, PeekSizeFromInt(PeekInt(source_, kPeekSizePref, kDefaultPeekSize)));
-  // While it grows, only the card's shape shows; its header and page appear
+  // The card leaves room at its trailing side for the round buttons (peek_policy.h).
+  const gfx::Rect full = PeekCardBesideButtons(
+      CardBounds(area, PeekSizeFromInt(PeekInt(source_, kPeekSizePref, kDefaultPeekSize))), area);
+  // While it grows, only the card's shape shows; its header, page and buttons appear
   // once it has arrived.
   const bool growing = Growing();
   const gfx::Rect card = growing ? PeekGrowRect(grow_origin_, full, grow_.GetCurrentValue()) : full;
@@ -527,21 +596,27 @@ void PeekView::Layout(PassKey) {
   header_->SetVisible(!growing);
   web_view_->SetVisible(!growing);
   header_->SetBounds(0, 0, card.width(), kHeaderHeight);
-  // The header: host on the left, the two buttons on the right.
-  int right = card.width() - 8;
-  for (views::View* button : {header_->GetViewByID(2), header_->GetViewByID(1)}) {
+  // The header: back, forward and reload at the leading side, the host in the middle.
+  int left = 8;
+  for (views::View* button : {back_.get(), forward_.get(), reload_.get()}) {
     const gfx::Size size = button->GetPreferredSize();
-    right -= size.width();
-    button->SetBounds(right, (kHeaderHeight - size.height()) / 2, size.width(), size.height());
-    right -= 6;
+    button->SetBounds(left, (kHeaderHeight - size.height()) / 2, size.width(), size.height());
+    left += size.width() + 2;
   }
-  host_->SetBounds(14, 0, std::max(0, right - 14), kHeaderHeight);
+  const int inset = std::min(left + 8, card.width() / 2);
+  host_->SetBounds(inset, 0, std::max(0, card.width() - 2 * inset), kHeaderHeight);
+  int index = 0;
+  for (views::View* button : {close_.get(), expand_.get(), split_.get()}) {
+    button->SetVisible(!growing);
+    button->SetBoundsRect(PeekButtonBounds(full, index++));
+  }
   web_view_->SetBounds(0, kHeaderHeight, card.width(), std::max(0, card.height() - kHeaderHeight));
   if (panel_) {
     // At the card's top, as tall as it needs and no taller than the card.
     panel_->SetVisible(!growing);
     const int height = std::min(card.height(), panel_->GetHeightForWidth(kPanelWidth));
-    panel_->SetBounds(card.right() + kPanelGap, card.y(), kPanelWidth, height);
+    // After the round buttons.
+    panel_->SetBounds(PeekButtonBounds(full, 0).right() + kPanelGap, card.y(), kPanelWidth, height);
   }
 }
 
@@ -555,6 +630,8 @@ void PeekView::OnPaint(gfx::Canvas* canvas) {
 bool PeekView::OnMousePressed(const ui::MouseEvent& event) {
   // A click on the scrim, beside the card, closes the Peek.
   if (card_->bounds().Contains(event.location()) || (panel_ && panel_->bounds().Contains(event.location()))) return false;
+  for (views::View* button : {close_.get(), expand_.get(), split_.get()})
+    if (button->bounds().Contains(event.location())) return false;
   controller_->CloseSoon(source_);
   return true;
 }
@@ -578,18 +655,27 @@ void PeekController::Post(tabs::TabInterface* source, void (PeekController::*met
                      weak_.GetWeakPtr(), source->GetWeakPtr(), method));
 }
 
-void PeekController::Open(tabs::TabInterface* source, const content::OpenURLParams& params,
-                          std::optional<gfx::Point> origin) {
-  if (!source || source->GetBrowserWindowInterface() != browser_) return;
+PeekEntry& PeekController::NewEntry(tabs::TabInterface* source, std::unique_ptr<content::WebContents> contents,
+                                    std::optional<gfx::Point> origin) {
   Close(source);  // One Peek per source tab.
   auto entry = std::make_unique<PeekEntry>();
-  entry->contents = content::WebContents::Create(content::WebContents::CreateParams(browser_->GetProfile()));
+  entry->contents = std::move(contents);
   AttachBoosts(entry->contents.get());  // the card's page gets its site's Boosts (crescent/boost_engine.h)
   entry->delegate = std::make_unique<PeekDelegate>(this, source);
   entry->contents->SetDelegate(entry->delegate.get());
   entry->detached = std::make_unique<PeekView>(this, source, entry->contents.get());
   entry->tracker.SetView(entry->detached.get());
   entry->origin = origin;
+  PeekEntry& added = *entry;
+  peeks_[source] = std::move(entry);
+  return added;
+}
+
+void PeekController::Open(tabs::TabInterface* source, const content::OpenURLParams& params,
+                          std::optional<gfx::Point> origin) {
+  if (!source || source->GetBrowserWindowInterface() != browser_) return;
+  PeekEntry& entry =
+      NewEntry(source, content::WebContents::Create(content::WebContents::CreateParams(browser_->GetProfile())), origin);
   // The click's request, as a new load in the Peek: the referrer, initiator
   // and gesture carry over; the source's frame and SiteInstance don't.
   content::NavigationController::LoadURLParams load(params);
@@ -598,8 +684,14 @@ void PeekController::Open(tabs::TabInterface* source, const content::OpenURLPara
   load.transition_type = ui::PAGE_TRANSITION_LINK;
   load.should_replace_current_entry = false;
   load.has_user_gesture = true;
-  entry->contents->GetController().LoadURLWithParams(load);
-  peeks_[source] = std::move(entry);
+  entry.contents->GetController().LoadURLWithParams(load);
+  Update();
+}
+
+void PeekController::OpenWithContents(tabs::TabInterface* source, std::unique_ptr<content::WebContents> contents,
+                                      std::optional<gfx::Point> origin) {
+  if (!source || source->GetBrowserWindowInterface() != browser_ || !contents) return;
+  NewEntry(source, std::move(contents), origin);
   Update();
 }
 
@@ -657,29 +749,13 @@ void PeekController::Adopt(base::WeakPtr<tabs::TabInterface> source, std::unique
   // `contents`, the old page, is destroyed here, after the view let it go.
 }
 
-void PeekController::Promote(tabs::TabInterface* source) {
+tabs::TabInterface* PeekController::InsertAsTab(tabs::TabInterface* source, int index,
+                                                std::optional<tab_groups::TabGroupId> group) {
   auto it = peeks_.find(source);
-  if (it == peeks_.end()) return;
+  if (it == peeks_.end()) return nullptr;
   std::unique_ptr<PeekEntry> entry = std::move(it->second);
   peeks_.erase(it);
   TabStripModel* model = browser_->GetTabStripModel();
-  const int source_index = model->GetIndexOfTab(source);
-  if (source_index == TabStripModel::kNoTab) {
-    Drop(*entry);
-    return;
-  }
-  // An unpinned place outside any split: beside the source, after a split's
-  // last pane, or at the top of Today for a pin. Inside a tab group, the new
-  // tab joins the group (an index within a group needs its id).
-  int split_end = -1;
-  if (const auto split = source->GetSplit()) {
-    for (auto* pane : model->GetSplitData(*split)->ListTabs())
-      split_end = std::max(split_end, model->GetIndexOfTab(pane) + 1);
-  }
-  const int index =
-      PeekPromoteIndex(source->IsPinned(), source_index, split_end, model->IndexOfFirstNonPinnedTab());
-  std::optional<tab_groups::TabGroupId> group;
-  if (!source->IsPinned()) group = source->GetGroup();
   Detach(*entry);
   if (entry->view()) entry->view()->SetPage(nullptr);  // The page leaves the card before it becomes a tab.
   std::unique_ptr<content::WebContents> contents = std::move(entry->contents);
@@ -704,6 +780,106 @@ void PeekController::Promote(tabs::TabInterface* source) {
     observer->DidUpdateFaviconURL(page->GetPrimaryMainFrame(), page->GetFaviconURLs(),
                                   blink::mojom::FaviconUpdateReason::kPageLoad);
   }
+  return model->GetTabAtIndex(inserted);
+}
+
+namespace {
+// One past the last pane of `source`'s split, or -1 when it is in none.
+int SplitEnd(TabStripModel* model, tabs::TabInterface* source) {
+  int split_end = -1;
+  if (const auto split = source->GetSplit()) {
+    for (auto* pane : model->GetSplitData(*split)->ListTabs())
+      split_end = std::max(split_end, model->GetIndexOfTab(pane) + 1);
+  }
+  return split_end;
+}
+
+int SplitPanes(TabStripModel* model, tabs::TabInterface* source) {
+  const auto split = source->GetSplit();
+  return split ? static_cast<int>(model->GetSplitData(*split)->ListTabs().size()) : 0;
+}
+}  // namespace
+
+void PeekController::Promote(tabs::TabInterface* source) {
+  if (!peeks_.contains(source)) return;
+  TabStripModel* model = browser_->GetTabStripModel();
+  const int source_index = model->GetIndexOfTab(source);
+  if (source_index == TabStripModel::kNoTab) {
+    Close(source);
+    return;
+  }
+  // An unpinned place outside any split: beside the source, after a split's
+  // last pane, or at the top of Today for a pin. Inside a tab group, the new
+  // tab joins the group (an index within a group needs its id).
+  const int index = PeekPromoteIndex(source->IsPinned(), source_index, SplitEnd(model, source),
+                                     model->IndexOfFirstNonPinnedTab());
+  std::optional<tab_groups::TabGroupId> group;
+  if (!source->IsPinned()) group = source->GetGroup();
+  InsertAsTab(source, index, group);
+}
+
+bool PeekController::CanSplit(tabs::TabInterface* source) const {
+  TabStripModel* model = browser_->GetTabStripModel();
+  if (!source || model->GetIndexOfTab(source) == TabStripModel::kNoTab) return false;
+  return PeekSplitFor(source->IsPinned(), SplitPanes(model, source)) != PeekSplitPlace::kNone;
+}
+
+void PeekController::Split(tabs::TabInterface* source) {
+  if (!peeks_.contains(source)) return;
+  TabStripModel* model = browser_->GetTabStripModel();
+  const int source_index = model->GetIndexOfTab(source);
+  if (source_index == TabStripModel::kNoTab) {
+    Close(source);
+    return;
+  }
+  const PeekSplitPlace place = PeekSplitFor(source->IsPinned(), SplitPanes(model, source));
+  if (place == PeekSplitPlace::kNone) return;
+  // The pages the Peek's page joins, in order.
+  std::vector<base::WeakPtr<tabs::TabInterface>> panes;
+  std::optional<split_tabs::SplitTabVisualData> visual;
+  std::optional<tab_groups::TabGroupId> group;
+  int index = 0;
+  switch (place) {
+    case PeekSplitPlace::kCopyOfPin: {
+      // The pin keeps its place and its page; a copy of the page goes to the top of Today (as Duplicate does: its history, loaded again).
+      std::unique_ptr<content::WebContents> copy = source->GetContents()->Clone();
+      const std::string space = ActiveSpace(browser_);
+      if (!space.empty()) SetTabSpace(copy.get(), space);
+      const int at = model->IndexOfFirstNonPinnedTab();
+      const int copied = model->InsertWebContentsAt(at, std::move(copy), AddTabTypes::ADD_NONE, std::nullopt);
+      panes.push_back(model->GetTabAtIndex(copied)->GetWeakPtr());
+      index = copied + 1;
+      break;
+    }
+    case PeekSplitPlace::kBesideSource:
+      panes.push_back(source->GetWeakPtr());
+      index = source_index + 1;
+      group = source->GetGroup();
+      break;
+    case PeekSplitPlace::kIntoSplit: {
+      const split_tabs::SplitTabId split = *source->GetSplit();
+      for (auto* pane : model->GetSplitData(split)->ListTabs()) panes.push_back(pane->GetWeakPtr());
+      visual = *model->GetSplitData(split)->visual_data();
+      index = SplitEnd(model, source);
+      group = source->GetGroup();
+      // Made again with the new page after its last pane, as adding a pane does (command_bar.cc, OpenPaneInSplit).
+      model->RemoveSplit(split);
+      break;
+    }
+    case PeekSplitPlace::kNone:
+      return;
+  }
+  tabs::TabInterface* page = InsertAsTab(source, index, group);
+  if (!page) return;
+  std::vector<int> indices;
+  for (const auto& pane : panes)
+    if (pane) indices.push_back(model->GetIndexOfTab(pane.get()));
+  if (indices.empty()) return;
+  indices.push_back(model->GetIndexOfTab(page));
+  split_tabs::SplitTabVisualData layout = visual.value_or(split_tabs::SplitTabVisualData(split_tabs::SplitTabLayout::kSideBySide));
+  layout.set_split_ratio(0.5);
+  model->AddToNewSplit(indices, layout, split_tabs::SplitTabCreatedSource::kTabContextMenu);
+  model->ActivateTabAt(model->GetIndexOfTab(page));
 }
 
 tabs::TabInterface* PeekController::ShowingSource() {
@@ -858,6 +1034,25 @@ bool MaybeOpenPeek(BrowserWindowInterface* browser, content::WebContents* source
   PeekController* controller = PeekController::For(browser, true);
   if (!controller) return false;
   controller->Open(tab, params, display::Screen::Get()->GetCursorScreenPoint());
+  return true;
+}
+
+bool MaybePeekNewContents(BrowserWindowInterface* browser, content::WebContents* source,
+                          std::unique_ptr<content::WebContents>& new_contents, const GURL& target_url,
+                          WindowOpenDisposition disposition, bool user_gesture) {
+  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL || !source || !new_contents) return false;
+  tabs::TabInterface* tab = tabs::TabInterface::MaybeGetFromContents(source);
+  if (!tab || tab->GetBrowserWindowInterface() != browser) return false;
+  const PeekNewTabFacts facts{
+      .foreground_tab = disposition == WindowOpenDisposition::kNewForegroundTab,
+      .user_gesture = user_gesture,
+      .command_held = IsCommandKeyHeld(),
+      .http = target_url.SchemeIsHTTPOrHTTPS(),
+      .setting = PrefOn(browser, kPeekNewTabsPref)};
+  if (DecideNewTabPeek(facts) != PeekTrigger::kNewTab) return false;
+  PeekController* controller = PeekController::For(browser, true);
+  if (!controller) return false;
+  controller->OpenWithContents(tab, std::move(new_contents), display::Screen::Get()->GetCursorScreenPoint());
   return true;
 }
 

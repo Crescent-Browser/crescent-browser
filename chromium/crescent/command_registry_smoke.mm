@@ -139,7 +139,7 @@ void Catalog() {
     const config::CommandInfo* info = config::FindCommand(entry.name);
     Check(info && entry.label == base::UTF8ToUTF16(info->description), name + ": the label is the registry's");
   }
-  Check(std::size(crescent::kSettingsShortcutCommands) == 73, "Settings lists the same number of commands as before");
+  Check(std::size(crescent::kSettingsShortcutCommands) == 75, "Settings lists the 73 commands of before, and SuperBoost's two");
 }
 
 void Keys() {
@@ -619,6 +619,7 @@ void Priorities() {
     if (!info) continue;
     const std::string name(command.id);
     Check((info->priority == config::CommandPriority::kBoth) == crescent::DefaultsToUseBoth(command.number), name + ": Use Both as the browser has it");
+    if (crescent::DefaultsToBrowserFirst(command.number)) Check(info->priority == config::CommandPriority::kBrowser, name + ": browser first as the browser has it");
     if (command.number == 0 || (crescent::IsCrescentWindowCommand(command.number) && !crescent::DefaultsToUseBoth(command.number))) {
       Check(info->priority == config::CommandPriority::kBrowser, name + ": Crescent's commands reserve their keys");
     }

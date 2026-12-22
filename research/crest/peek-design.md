@@ -38,6 +38,35 @@ links-06 "Cross-site links in pins open Peek".
   - a size setting, a dim setting, and "Test Peek";
   - Peek for links from Little Crescent (Quick Window) and from other apps.
 
+## Arc's buttons, new-tab links and Split (2026-12-21)
+
+Owner request, from Arc's Peek: a link that opens a new tab opens over the page instead, and is only in Today once the
+person keeps it.
+
+- **Every new-tab link.** A link or button that opens a new tab (a `target=_blank` link, or `window.open` from a
+  click), from any tab and to any site, opens in a Peek.
+  - The hook is `BrowserWebContentsDelegate::AddNewContents` (patch 0004). The Peek takes the new page as it is,
+    and it loads there.
+  - The rule is `DecideNewTabPeek`: a foreground tab, a user gesture, an http(s) page, and the setting
+    `crescent.peek.new_tabs` (Settings › Tabs › Peek, `[peek] new_tabs` in settings.toml), on by default.
+  - ⌘-click still makes a background tab in Today and keeps the focus where it is. ⌘⇧-click, which Chromium gives
+    the same disposition as a plain click, still makes a tab too: ⌘ held when the page arrives tells them apart.
+  - A popup (a sign-in window) and a new window stay as Chromium makes them.
+- **The card.**
+  - Arc's round buttons sit outside the card's top trailing corner, one under the other:
+    - Close (⌘W, or Esc);
+    - Expand (⌘O): Open as Tab, as before;
+    - Split.
+  - The card gives up width when its margin is too narrow for them.
+  - The header has the card's own back, forward and reload at the leading side, and the site in the middle.
+- **Split.** The Peek's page joins its source in a split view in Today (`PeekSplitFor`):
+  - for a Today tab, a split of the two;
+  - for a page of a split with room left, that split again, with the new page after its last pane;
+  - for a pin or a Favorite, a copy of its page (its history, loaded again, as Duplicate does) at the top of Today,
+    with the Peek's page beside it. The pin stays where it is, loaded, until the lifecycle unloads it, so the page
+    is in memory twice meanwhile.
+  - The button is off for a full split.
+
 ## Pieces
 
 Revised after design review round 1 (Cursor), 2026-11-19. That review's findings are folded in

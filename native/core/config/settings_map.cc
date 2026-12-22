@@ -39,6 +39,7 @@ constexpr const char* kTabSpacingWords[] = {"tight", "default", "roomy"};
 constexpr int kTabSpacingNumbers[] = {0, 1, 2};
 constexpr const char* kSideWords[] = {"left", "right"};
 constexpr int kSideNumbers[] = {0, 1};
+// 5 and 6 were choices before the owner capped the row at four: a file that has them still reads, and the browser reads them as 4 (ParseFavoriteColumns).
 constexpr int kFavoriteColumnNumbers[] = {3, 4, 5, 6};
 constexpr const char* kPeekSizeWords[] = {"compact", "standard", "large"};  // Compact, Standard, Large
 constexpr int kPeekSizeNumbers[] = {0, 1, 2};
@@ -60,6 +61,7 @@ constexpr SettingSpec kSettings[] = {
     // Peek (Settings > Links).
     {"peek", "shift_click", "crescent.peek.shift_click", SettingKind::kBool, {}, {}},
     {"peek", "leaving_pins", "crescent.peek.leaving_pins", SettingKind::kBool, {}, {}},
+    {"peek", "new_tabs", "crescent.peek.new_tabs", SettingKind::kBool, {}, {}},
     {"peek", "size", "crescent.peek.size", SettingKind::kChoiceInteger, kPeekSizeWords, kPeekSizeNumbers},
     {"peek", "dim", "crescent.peek.dim", SettingKind::kChoiceInteger, kPeekDimWords, kPeekDimNumbers},
     // Little Crescent (Settings > Links).

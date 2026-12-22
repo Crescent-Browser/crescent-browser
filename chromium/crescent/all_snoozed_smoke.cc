@@ -216,14 +216,13 @@ void Catalog() {
             !crescent::IsKeyboardParityCommand(crescent::kTakeSnapshotCommand) && !crescent::IsKeyboardParityCommand(crescent::kOpenLivePageCommand),
         "the window commands next to it (full-page capture, portrait, snapshot, live page) are not run as keyboard-parity commands");
   // Which ids run as keyboard-parity commands, read from the production rule and the constants the header names, so that a command another change gives the next id does not
-  // turn this into a stale list: (1) the block from Command Bar to Toggle Favorite, but for the one id after the last Go To Space; (2) this command; and (3) nothing else of
+  // turn this into a stale list: (1) the block from Command Bar to Toggle Favorite, with New Little Crescent Window after the last Go To Space; (2) this command; and (3) nothing else of
   // what this change is answerable for: no id between that block and this command (the other window commands 2178 to 2181 sit there), none just below the block. What lies above
   // this command is other changes' (Toggle Site Blocking is one), and is theirs to pin.
-  const int gap = crescent::kGoToSpaceLastCommand + 1;
-  bool block = true;
+  bool block = crescent::kNewLittleCrescentWindowCommand == crescent::kGoToSpaceLastCommand + 1;
   for (int command = crescent::kCommandBarCommand; command <= crescent::kToggleFavoriteCommand; ++command)
-    block &= crescent::IsKeyboardParityCommand(command) == (command != gap);
-  Check(block && !crescent::IsKeyboardParityCommand(gap), "the keyboard-parity block is Command Bar to Toggle Favorite but for the one id after the last Go To Space");
+    block &= crescent::IsKeyboardParityCommand(command);
+  Check(block, "the keyboard-parity block is Command Bar to Toggle Favorite, New Little Crescent Window among them");
   bool between = false;
   for (int command = crescent::kToggleFavoriteCommand + 1; command < crescent::kViewAllSnoozedCommand; ++command)
     between |= crescent::IsKeyboardParityCommand(command);

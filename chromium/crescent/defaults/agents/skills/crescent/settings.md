@@ -20,7 +20,7 @@ side = "right"
 | --- | --- | --- |
 | `appearance.mode` | `"spectrum"`, `"mono"` | The colour mode of the Prism theme: prismatic, or graphite with no hue. |
 | `appearance.page_frame` | `"rounded"`, `"square"`, `"edge"` | How the page sits in the window: a rounded card, a square card, or edge to edge. |
-| `appearance.favorite_columns` | 3, 4, 5, 6 | How many Favorites sit in a row of the sidebar. |
+| `appearance.favorite_columns` | 3, 4 (5 and 6 still read, as 4) | How many Favorites sit in a row of the sidebar. |
 | `appearance.dim_unloaded` | `true`, `false` | Draw tabs that are not loaded dimmer. |
 | `appearance.tab_size` | `"compact"`, `"default"`, `"large"` | How tall the sidebar's rows are. |
 | `appearance.tab_spacing` | `"tight"`, `"default"`, `"roomy"` | The room between the sidebar's rows. |
@@ -28,6 +28,7 @@ side = "right"
 | `sidebar.edge_reveal` | `true`, `false` | With the sidebar hidden, show it floating when the pointer touches the window's edge. |
 | `peek.shift_click` | `true`, `false` | Shift-click a link to open it in Peek. |
 | `peek.leaving_pins` | `true`, `false` | Open a link that leaves a pinned tab's site in Peek. |
+| `peek.new_tabs` | `true`, `false` | Open a link or button that opens a new tab in Peek. |
 | `peek.size` | `"compact"`, `"standard"`, `"large"` | How big the Peek card is. |
 | `peek.dim` | `"off"`, `"light"`, `"standard"`, `"strong"` | How much the page behind a Peek card is dimmed. |
 | `little_crescent.open_links` | `true`, `false` | Open links from other apps in Little Crescent, a small window, instead of a tab. |

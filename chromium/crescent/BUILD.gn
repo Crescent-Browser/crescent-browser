@@ -385,7 +385,7 @@ source_set("sidebar_reveal_policy") {
   sources = [ "sidebar_reveal_policy.cc", "sidebar_reveal_policy.h" ]
 }
 source_set("sidebar_commands") {
-  public = [ "archive_keys.h", "browsing_actions.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "theme_popover_policy.h", "scroll_hint_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h" ]
+  public = [ "attention_dot.h", "archive_keys.h", "browsing_actions.h", "bulk_tabs.h", "split_close.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_commands.h", "sidebar_keys.h", "clear_today.h", "workspace_commands.h", "command_registry.h", "native/core/config/command_registry_table.h", "settings_shortcut_catalog.h", "keyboard_parity.h", "command_bar.h", "pin_row_drag.h", "tabs_left_tip.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "theme_popover_policy.h", "scroll_hint_policy.h", "split_row_policy.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "tabs_left_tip_policy.h", "notice_policy.h", "page_capture_policy.h", "use_both_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h" ]
   # last_tab_navigation.h includes sidebar_reveal_policy.h; bulk_tabs.h url_display.h; space_create_policy.h start_page_urls.h; browser_view compiles theme_vars_handler.cc, which includes
   # theme_vars_policy.h, and gets its path there (no patch changes)
   public_deps = [ ":sidebar_reveal_policy", ":start_page_core", ":theme_vars_policy", ":url_display", "//base", "//chrome/app:command_ids" ]
@@ -512,7 +512,9 @@ source_set("core") {
     "login_import.h",
     "source_safe_storage.cc",
     "source_safe_storage.h",
+    "drag_source_policy.h",
     "sidebar_header_policy.h",
+    "sidebar_sticky_header.h",
     "moz_lz4.cc",
     "moz_lz4.h",
     "arc_import.cc",
@@ -695,7 +697,7 @@ executable("snapshot_pdf_smoke") {
 }
 executable("sidebar_policy_smoke") {
   testonly = true
-  sources = [ "bulk_tabs.h", "collapsed_folder_policy.h", "download_filter_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "live_row_policy.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_refresh_policy.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h", "sidebar_policy_smoke.cc" ]
+  sources = [ "drag_source_policy.h", "bulk_tabs.h", "collapsed_folder_policy.h", "download_filter_policy.h", "download_indicator_policy.h", "download_names.h", "user_file_save.h", "floating_sidebar_policy.h", "folder_sort_policy.h", "hover_intent_policy.h", "link_routing.h", "live_feed.h", "live_row_policy.h", "move_to_policy.h", "now_playing_policy.h", "page_capture_policy.h", "peek_policy.h", "subtle_scroll_policy.h", "quick_window_policy.h", "sidebar_outline.h", "sidebar_row_drop.h", "snooze_policy.h", "split_close_ledger.h", "split_handle.h", "split_layout.h", "split_rejoin.h", "split_row.h", "sidebar_keys.h", "saved_profile_icon.h", "sidebar_refresh_policy.h", "sidebar_visible_band.h", "space_drag_policy.h", "space_card_footer_policy.h", "space_title_row_policy.h", "space_pager_policy.h", "space_picture_policy.h", "space_create_policy.h", "space_delete_policy.h", "sync_status_policy.h", "hub_presence_policy.h", "hub_presence_read.h", "space_row_order_policy.h", "spaces_page_policy.h", "spaces_board_policy.h", "spaces_today_policy.h", "spaces_snoozed_policy.h", "split_row_policy.h", "tab_switcher_policy.h", "tabs_left_tip_policy.h", "window_pins_policy.h", "sidebar_hover_cards.h", "pinned_divider_policy.h", "preview_look_policy.h", "proposal_memo.h", "sidebar_policy_smoke.cc" ]
   deps = [ ":sidebar_reveal_policy", ":start_page_policy", ":url_display", ":theme_test_support", ":themes", "//base", "//base:i18n", "//net", "//services/data_decoder/public/cpp:safe_xml_parser", "//third_party/icu",
            "//ui/gfx/geometry", "//url" ]
 }
@@ -787,6 +789,19 @@ executable("sidebar_header_smoke") {
   testonly = true
   sources = [ "sidebar_header_smoke.cc" ]
   deps = [ ":core" ]
+}
+
+# Hover previews: the address a Favorite's preview loads (its account included) and the card's size.
+executable("site_preview_smoke") {
+  testonly = true
+  sources = [ "site_preview_policy.h", "site_preview_smoke.cc" ]
+  deps = [ "//base", "//url" ]
+}
+
+# The attention dot of the sidebar's Favorites tiles: where it goes, and its red.
+executable("attention_dot_smoke") {
+  testonly = true
+  sources = [ "attention_dot.h", "attention_dot_smoke.cc" ]
 }
 
 executable("extension_import_smoke") {

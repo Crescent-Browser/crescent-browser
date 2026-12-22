@@ -38,6 +38,19 @@ inline std::optional<ShortcutPriority> ParseShortcutPriority(std::string_view na
   return std::nullopt;
 }
 
+// Whether a command's key is the browser's before the page sees it: `chosen` (Settings, or the line for the key) wins, everywhere; else Use Both leaves it to the
+// page first (then a second press); else a command that is browser first by default (`browser_first_default`) reserves it, but not while docked DevTools has the
+// focus (`devtools_focused`: its keys are its own, and the command then has the rule it had before, the page's) and only while it can run (`can_run`: Cmd+S with
+// tabs on top has no sidebar to toggle, so the page keeps the key, as with the Arc-parity keys). None: nothing here says, so Chromium's own reserved-key rule decides.
+// The key is the one bound to the command now, so a rebound command carries the reservation and the old key is free.
+inline std::optional<bool> ReservedByChoiceOrDefault(std::optional<ShortcutPriority> chosen, bool defaults_to_use_both, bool browser_first_default,
+                                                     bool devtools_focused, bool can_run) {
+  if (chosen) return *chosen == ShortcutPriority::kBrowser;
+  if (defaults_to_use_both) return false;
+  if (browser_first_default) return !devtools_focused && can_run;
+  return std::nullopt;
+}
+
 // Who gets a key that a line of keybindings.toml has a priority for. `usual` is the browser's rule for the command, `line` the line's priority. The rule
 // stays where the browser claims the command for now (a Peek's ⌘W, a Quick Window's ⌘O), in windows that are not ordinary ones, in fullscreen and
 // without a line.

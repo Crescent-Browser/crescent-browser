@@ -2262,7 +2262,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       // settings.toml's state (a link, a mistake, a different file) changes what a row it sets may do, even when no preference changes.
       if (auto* service = ConfigService::Get(); service && !file_settings_subscription_)
         file_settings_subscription_ = service->Subscribe(base::BindRepeating(&SettingsView::QueueFileSettingsRefresh, weak_.GetWeakPtr()));
-      profile_pref_changes_.Observe(profile->GetPrefs(), {kNewDocumentProvider, kConfluenceCreateURL, kAutomaticPiP, kSharedQuotes, kFolderPreviews, kSoundEffects, kReorderHaptics, kSidebarEdgeReveal, kPeekShiftClickPref, kPeekLeavingPinsPref, kPeekSizePref, kPeekDimPref, kTabSwitcherPref, kQuickWindowPref, kQuickWindowIdlePref, kQuickWindowHotkeyPref, kQuickWindowRememberSitePref, kQuickWindowSiteSpacesPref, kLinkRoutesPref, prefs::kRestoreOnStartup, kPageFramePref, kFavoriteColumnsPref, kDimUnloadedPref, kTabScalePref, kTabSpacingPref, kSidebarSidePref, kHideAiOverviewsPref}, changed);
+      profile_pref_changes_.Observe(profile->GetPrefs(), {kNewDocumentProvider, kConfluenceCreateURL, kAutomaticPiP, kSharedQuotes, kFolderPreviews, kSoundEffects, kReorderHaptics, kSidebarEdgeReveal, kPeekShiftClickPref, kPeekLeavingPinsPref, kPeekNewTabsPref, kPeekSizePref, kPeekDimPref, kTabSwitcherPref, kQuickWindowPref, kQuickWindowIdlePref, kQuickWindowHotkeyPref, kQuickWindowRememberSitePref, kQuickWindowSiteSpacesPref, kLinkRoutesPref, prefs::kRestoreOnStartup, kPageFramePref, kFavoriteColumnsPref, kDimUnloadedPref, kTabScalePref, kTabSpacingPref, kSidebarSidePref, kHideAiOverviewsPref}, changed);
       profile_pref_changes_.Observe(profile->GetPrefs(), {kAppearanceModePref, kThemePref, kThemeOptionsPref},
           base::BindRepeating(&SettingsView::ThemeChanged, weak_.GetWeakPtr()));
       // The card of blocking follows the blocker loading or unloading (it loads a moment after the Profile starts).
@@ -3199,8 +3199,8 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }
     Choice(sidebar, u"Tab size", kTabScalePref, {u"Compact", u"Default", u"Large"}, {0, 1, 2}, /*resettable=*/true);
     Choice(sidebar, u"Tab spacing", kTabSpacingPref, {u"Tight", u"Default", u"Roomy"}, {0, 1, 2}, /*resettable=*/true);
-    Choice(sidebar, u"Favorites per row", kFavoriteColumnsPref, {u"3", u"4", u"5", u"6"},
-           {kFavoriteColumnChoices[0], kFavoriteColumnChoices[1], kFavoriteColumnChoices[2], kFavoriteColumnChoices[3]},
+    Choice(sidebar, u"Favorites per row", kFavoriteColumnsPref, {u"3", u"4"},
+           {kFavoriteColumnChoices[0], kFavoriteColumnChoices[1]},
            /*resettable=*/true);
     Bool(sidebar, u"Dim tabs that aren’t loaded", ProfilePrefs(), kDimUnloadedPref, /*resettable=*/true);
     Label(sidebar, u"A pinned page that hasn’t been opened this session, and a tab put to sleep, are drawn dimmer until you open them.", true);
@@ -3315,6 +3315,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (pref && pref->GetValue()->is_int()) current = prefs->GetInteger(key);
     if (std::string_view(key) == kAutoArchiveHours)
       current = EffectiveAutoArchiveHours(prefs);
+    // A stored 5 or 6 (from before the cap of four) is shown, and laid out, as 4.
+    if (current && std::string_view(key) == kFavoriteColumnsPref)
+      current = ParseFavoriteColumns(*current);
     std::optional<size_t> selected;
     if (current) {
       auto it = std::ranges::find(values, *current);
@@ -3972,6 +3975,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     auto* peek = Card();
     Bool(peek, u"Shift-click a link to open it in Peek", prefs, kPeekShiftClickPref);
     Bool(peek, u"Open links that leave a pinned tab’s site in Peek", prefs, kPeekLeavingPinsPref);
+    Bool(peek, u"Open links and buttons that open a new tab in Peek", prefs, kPeekNewTabsPref);
     Choice(peek, u"Peek size", kPeekSizePref, {u"Compact", u"Standard", u"Large"},
            {static_cast<int>(PeekSize::kCompact), static_cast<int>(PeekSize::kStandard), static_cast<int>(PeekSize::kLarge)});
     Choice(peek, u"Dim the page behind", kPeekDimPref, {u"Off", u"Light", u"Standard", u"Strong"},

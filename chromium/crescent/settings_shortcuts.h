@@ -36,8 +36,13 @@ struct ShortcutOverride {
 // Saved as version 2 ("priority": browser, both or website). Version 1 stored
 // a "browserPriority" boolean; it reads as browser or website.
 inline constexpr int kShortcutOverridesVersion = 2;
-// Keys that web apps commonly take (Cmd+S, Cmd+F, Cmd+P) default to Use Both.
+// Find and Print, which web apps use as much as the browser does, default to Use Both: the page first, then a second press within 2 seconds.
 bool DefaultsToUseBoth(int command);
+// Commands of Crescent's own that a website's key must not take: Pin/Unpin Tab, Show/Hide Sidebar, Collapse Sidebar, Duplicate Tab, New Split View and Capture
+// Area. (Its other window, tab, Space, split, Little Crescent, Today, URL-copy, capture and snapshot commands are browser first already: they are Crescent's own
+// command numbers or Chromium's reserved ones; the registry table, native/core/config/command_registry_table.h, says each one's priority.) The page-level commands
+// (Find, Print, reload, zoom, back, Save As, DevTools) keep their rule so web apps keep their keys. A saved choice, and a line of keybindings.toml, win over this.
+bool DefaultsToBrowserFirst(int command);
 // The saved choice for a command, if any (nullopt for unreadable settings).
 std::optional<ShortcutPriority> SavedShortcutPriority(PrefService* prefs, int command);
 struct ShortcutDefault { int command; ui::Accelerator accelerator; };

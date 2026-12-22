@@ -1,9 +1,11 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include <iostream>
+#include <vector>
 #include "base/at_exit.h"
 #include "base/check.h"
 #include "base/check_op.h"
 #include "crescent/sidebar_header_policy.h"
+#include "crescent/split_row.h"
 #include "crescent/site_preview_policy.h"
 namespace {
 // The Favorites area during a drag. In these, 240 is the sidebar's width, four
@@ -95,7 +97,7 @@ void CheckLeavingRestoresWithSlack() {
 }
 void CheckADropKeepsTheSize() {
   // What the area showed is what the grid is once the drop is made.
-  for (int columns : {3, 4, 5, 6}) {
+  for (int columns : {3, 4}) {
     for (int favorites = 0; favorites <= 13; ++favorites) {
       FavoritesDrag drag = StartFavoritesDrag(favorites, 1, 0, columns);
       const int after = crescent::FavoriteGridHeight(favorites + 1, columns);
@@ -330,6 +332,126 @@ void CheckTheDashedTileFollowsAClose() {
   CHECK_EQ(drag.FirstNewSlot(0), 0);
   CHECK_EQ(drag.FirstNewSlot(5), 4);
 }
+// The Favorites grid as Arc lays it out: at most `columns` to a row; fewer tiles than that share the whole width, favicon only.
+void CheckTilesShareTheWidth() {
+  using crescent::FavoriteTile;
+  using crescent::FavoriteTileAt;
+  const int full = 232;  // a 240 wide sidebar less its padding
+  // One tile is all of it, two are halves, three are thirds, with the 4 px gap between.
+  CHECK(FavoriteTileAt(0, 1, 4, full) == (FavoriteTile{0, 0, 232, 44}));
+  CHECK(FavoriteTileAt(0, 2, 4, full) == (FavoriteTile{0, 0, 114, 44}));
+  CHECK(FavoriteTileAt(1, 2, 4, full) == (FavoriteTile{118, 0, 114, 44}));
+  CHECK(FavoriteTileAt(0, 3, 4, full) == (FavoriteTile{0, 0, 74, 44}));
+  CHECK(FavoriteTileAt(1, 3, 4, full) == (FavoriteTile{78, 0, 75, 44}));
+  CHECK(FavoriteTileAt(2, 3, 4, full) == (FavoriteTile{157, 0, 75, 44}));
+  // Four or more: four equal columns and more rows; a short last row keeps the columns' widths.
+  for (int count = 4; count <= 9; ++count) CHECK_EQ(crescent::FavoriteColumnsFor(count, 4), 4);
+  CHECK(FavoriteTileAt(3, 4, 4, full) == (FavoriteTile{177, 0, 55, 44}));
+  CHECK(FavoriteTileAt(4, 5, 4, full) == (FavoriteTile{0, 48, 55, 44}));
+  CHECK_EQ(FavoriteTileAt(5, 6, 4, full).width, FavoriteTileAt(1, 6, 4, full).width);
+  CHECK_EQ(FavoriteTileAt(5, 6, 4, full).x, FavoriteTileAt(1, 6, 4, full).x);
+  // A different number of columns (Settings can choose 3 or 4), and nonsense, are as wide as they can be.
+  CHECK_EQ(crescent::FavoriteColumnsFor(7, 3), 3);
+  CHECK_EQ(crescent::FavoriteColumnsFor(2, 3), 2);
+  CHECK_EQ(crescent::FavoriteColumnsFor(0, 4), 1);
+  CHECK_EQ(crescent::FavoriteColumnsFor(5, 0), 1);
+  // For every width and count: the tiles of a row end exactly at the full width, differ by at most one pixel, and never overlap.
+  for (int count = 1; count <= 9; ++count) {
+    for (int width = 120; width < 420; width += 7) {
+      const int columns = crescent::FavoriteColumnsFor(count, 4);
+      int least = 1 << 30, most = 0, edge = -crescent::kFavoriteTileGap;
+      for (int column = 0; column < columns; ++column) {
+        const FavoriteTile tile = FavoriteTileAt(column, count, 4, width);
+        CHECK_EQ(tile.x, edge + crescent::kFavoriteTileGap);
+        edge = tile.x + tile.width;
+        least = std::min(least, tile.width);
+        most = std::max(most, tile.width);
+      }
+      CHECK_EQ(edge, width);
+      CHECK(most - least <= 1);
+    }
+  }
+  // The slot a pointer is over, among the tiles as they will be: a new tile among 3 Favorites makes a grid of 4.
+  for (int slot = 0; slot < 4; ++slot) {
+    const FavoriteTile tile = FavoriteTileAt(slot, 4, 4, full);
+    CHECK_EQ(crescent::FavoriteSlotAt(4, 4, full, 3, tile.x + tile.width / 2, 20), slot);
+    CHECK_EQ(crescent::FavoriteSlotAt(4, 4, full, 3, tile.x + tile.width + 1, 20), slot);  // the gap after a tile is its
+  }
+  CHECK_EQ(crescent::FavoriteSlotAt(4, 4, full, 3, -40, 20), 0);
+  CHECK_EQ(crescent::FavoriteSlotAt(4, 4, full, 3, 900, 20), 3);
+  // Into 5 Favorites: a grid of 6 in two rows; the slot goes no further than the end of the tiles that stay.
+  CHECK_EQ(crescent::FavoriteSlotAt(6, 4, full, 5, 3, 2), 0);
+  CHECK_EQ(crescent::FavoriteSlotAt(6, 4, full, 5, 3, 60), 4);
+  CHECK_EQ(crescent::FavoriteSlotAt(6, 4, full, 5, full - 3, 60), 5);
+  CHECK_EQ(crescent::FavoriteSlotAt(6, 4, full, 5, full - 3, 5000), 5);
+  CHECK_EQ(crescent::FavoriteSlotAt(1, 4, full, 0, 100, 10), 0);  // the empty card: the only slot
+  // A drag over the grid opens the slot where it is, and only while it is in the area and brings a tile of its own.
+  FavoritesDrag drag = StartFavoritesDrag(3, 1, 0, 4);
+  CHECK_EQ(drag.brings, 1);
+  CHECK_EQ(drag.gap, -1);
+  CHECK(!drag.FollowGap(2, 10, full));  // not in the area yet
+  drag.MoveTo(100, 10, 240);
+  CHECK(drag.entered);
+  CHECK(drag.FollowGap(2, 10, full));
+  CHECK_EQ(drag.gap, 0);
+  CHECK(!drag.FollowGap(5, 10, full));  // the same slot: nothing to lay out again
+  CHECK(drag.FollowGap(full - 2, 10, full));
+  CHECK_EQ(drag.gap, 3);
+  drag.MoveTo(100, 400, 240);  // out of the area
+  CHECK(!drag.entered);
+  CHECK_EQ(drag.gap, -1);
+  FavoritesDrag reorder = StartFavoritesDrag(4, 1, 1, 4);  // a Favorite dragged is its own tile
+  CHECK_EQ(reorder.brings, 0);
+  reorder.MoveTo(10, 10, 240);
+  CHECK(!reorder.FollowGap(10, 10, full));
+  CHECK_EQ(reorder.gap, -1);
+  FavoritesDrag empty = StartFavoritesDrag(0, 1, 0, 4);  // onto the empty card: a tile the whole width
+  empty.MoveTo(100, 10, 240);
+  empty.FollowGap(100, 10, full);
+  CHECK_EQ(empty.gap, 0);
+  CHECK_EQ(empty.over_grid, 44);
+  // A tile held while the pointer is below the grid takes the width its place has in the grid the drop leaves.
+  FavoritesDrag held = StartFavoritesDrag(1, 1, 1, 4);
+  held.MoveTo(10, 10, 240);
+  CHECK(!held.DraggedTileRect(0, full));  // the pointer is in the grid's rows: the tile follows it
+  held.MoveTo(10, 50, 240);  // just below the one row, still in the area
+  CHECK(held.DraggedTileRect(0, full) == (FavoriteTile{0, 0, 232, 44}));
+  // A mixed drag (a Favorite and two Today tabs, over 4 Favorites): the cells are those of the grid as laid out, the dragged Favorite's tile included.
+  FavoritesDrag mixed = StartFavoritesDrag(4, 3, 1, 4);
+  CHECK_EQ(mixed.others, 3);
+  CHECK_EQ(mixed.dropped, 6);
+  CHECK_EQ(mixed.brings, 2);
+  mixed.MoveTo(10, 10, 240);
+  CHECK(mixed.entered);
+  mixed.FollowGap(full - 2, 60, full);  // second row, last column: no further than the end of the tiles there
+  CHECK_EQ(mixed.gap, 4);
+  // The slot the layout opens agrees with where the tile lands in the model: tiles before it keep their slots, the others shift by the new tiles, and
+  // the tile dropped at `gap` becomes the `gap`th Favorite.
+  for (int favorites = 0; favorites <= 6; ++favorites) {
+    for (int gap = 0; gap <= favorites; ++gap) {
+      std::vector<crescent::FavoritePlace> pins(static_cast<size_t>(favorites), crescent::FavoritePlace{.favorite = true});
+      pins.push_back({});  // the pin that joins, last among the pins
+      const int moving = favorites;
+      const int to = crescent::FavoriteSlotIndex(pins, moving, gap);
+      CHECK_EQ(to, gap);
+      for (int j = 0; j < favorites; ++j) CHECK_EQ(crescent::FavoriteLayoutSlot(j, gap, 1), j < gap ? j : j + 1);
+      CHECK_EQ(crescent::FavoriteLayoutSlot(gap, -1, 1), gap);  // no gap: the slots are the indexes
+    }
+  }
+  // A grid that grows a row under the drag (4 Favorites and a fifth coming) keeps its cells: the second row's first cell is slot 4, whatever the gap.
+  FavoritesDrag grows = StartFavoritesDrag(4, 1, 0, 4);
+  grows.MoveTo(100, 20, 240);
+  grows.FollowGap(5, 20, full);
+  CHECK_EQ(grows.gap, 0);
+  grows.MoveTo(100, 50, 240);  // the second row, which the held grid already has
+  grows.FollowGap(5, 52, full);
+  CHECK_EQ(grows.gap, 4);
+  grows.FollowGap(5, 20, full);
+  CHECK_EQ(grows.gap, 0);
+  grows.FollowGap(5, 52, full);
+  CHECK_EQ(grows.gap, 4);
+  std::cout << "FAVORITES_TILES_PASS\n";
+}
 }  // namespace
 int main() {
   base::AtExitManager manager;
@@ -365,6 +487,7 @@ int main() {
   CheckADropStopsBeforeThePins();
   CheckFavoritesAddedMidDragAreNotCovered();
   CheckTheDashedTileFollowsAClose();
+  CheckTilesShareTheWidth();
   std::cout << "SIDEBAR_HEADER_PASS: empty Favorites geometry and drag area checks\n";
   // Hover previews: supported apps only, https only, Outlook by path.
   using crescent::SitePreviewFor;

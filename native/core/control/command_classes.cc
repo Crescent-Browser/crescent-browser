@@ -87,6 +87,7 @@ constexpr auto kClasses = std::to_array<CommandClassEntry>({
     {"folder.expand_all", kSafe, kKeeps},
     // Windows
     {"window.new", kSafe, kKeeps},
+    {"window.new_little", kSafe, kKeeps},
     {"window.new_private", kNever, kKeeps},  // a private window is never a script's
     {"window.new_blank", kSafe, kKeeps},
     {"window.close", kAsk, kCloses},

@@ -1764,7 +1764,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     // default) keeps either as a tab.
     const auto keep = Shortcut(IDC_OPEN_FILE);
     if (!keep.empty() && (LocalFeatureEnabled(prefs(), kPeekShiftClickPref) ||
-                          LocalFeatureEnabled(prefs(), kPeekLeavingPinsPref)))
+                          LocalFeatureEnabled(prefs(), kPeekLeavingPinsPref) ||
+                          LocalFeatureEnabled(prefs(), kPeekNewTabsPref)))
       keys.Set("peekTab", keep);
     if (const auto close = Shortcut(IDC_CLOSE_TAB); !close.empty()) keys.Set("closeTab", close);
     std::string_view hub = "local";

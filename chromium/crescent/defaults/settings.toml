@@ -27,7 +27,7 @@
 # How the page sits in the window. Allowed: "rounded" (a rounded card), "square" (a square card) or "edge" (edge to edge, no margin).
 # page_frame = "rounded"
 
-# How many Favorites sit in a row of the sidebar. Allowed: 3, 4, 5 or 6.
+# How many Favorites sit in a row of the sidebar. Allowed: 3 or 4.
 # favorite_columns = 4
 
 # Draw tabs that are not loaded (an unopened pin, a tab put to sleep) dimmer. Allowed: true or false.
@@ -54,6 +54,9 @@
 
 # Open a link that leaves a pinned tab's site in Peek. Allowed: true or false.
 # leaving_pins = true
+
+# Open a link or button that opens a new tab (from any tab) in Peek. Allowed: true or false.
+# new_tabs = true
 
 # How big the Peek card is. Allowed: "compact", "standard" or "large".
 # size = "standard"

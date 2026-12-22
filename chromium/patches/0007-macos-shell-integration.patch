@@ -544,7 +544,7 @@ index d60c0876ab..5e388698dc 100644
      result.chrome_command = DelayedWebContentsCommandForKeyEvent(event);
      result.from_main_menu = false;
 diff --git a/chrome/browser/ui/cocoa/main_menu_builder.mm b/chrome/browser/ui/cocoa/main_menu_builder.mm
-index 5e507eb268..dde3d506b3 100644
+index 5e507eb268..b31706b43d 100644
 --- a/chrome/browser/ui/cocoa/main_menu_builder.mm
 +++ b/chrome/browser/ui/cocoa/main_menu_builder.mm
 @@ -6,6 +6,9 @@
@@ -557,60 +557,110 @@ index 5e507eb268..dde3d506b3 100644
  #include "base/feature_list.h"
  #include "base/i18n/rtl.h"
  #include "base/mac/mac_util.h"
-@@ -120,8 +123,10 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
+@@ -120,25 +123,43 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
        Item(IDS_FILE_MENU_MAC)
            .tag(IDC_FILE_MENU)
            .submenu({
-+              Item(IDS_NEW_TAB_MAC).command_id(crescent::kNewDocumentCommand).remove_if(is_pwa),
-+              // Crescent: "New Tab" (Cmd+T) opens the command bar.
++              // Crescent: Arc's File menu, in its order (crescent/sidebar_commands.h), with
++              // Chromium's Open File... and Close Tab kept. Titles are set below.
                Item(IDS_NEW_TAB_MAC)
 -                  .command_id(IDC_NEW_TAB)
 +                  .command_id(crescent::kCommandBarCommand)
                    .remove_if(is_pwa),
                Item(IDS_NEW_WINDOW_MAC)
                    .command_id(IDC_NEW_WINDOW),
-@@ -138,7 +143,7 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
++              Item(IDS_NEW_WINDOW_MAC)
++                  .command_id(crescent::kBlankWindowCommand)
++                  .remove_if(is_pwa),
+               Item(IDS_NEW_INCOGNITO_WINDOW_MAC)
+                   .command_id(IDC_NEW_INCOGNITO_WINDOW)
+                   .remove_if(is_pwa),
+               Item(IDS_NEW_ISOLATED_WINDOW_MAC)
+                   .command_id(IDC_NEW_ISOLATED_WINDOW)
+                   .remove_if(is_pwa),
++              Item(IDS_NEW_WINDOW_MAC)
++                  .command_id(crescent::kNewLittleCrescentWindowCommand)
++                  .remove_if(is_pwa),
+               Item(IDS_REOPEN_CLOSED_TABS_MAC)
+                   .command_id(IDC_RESTORE_TAB)
+                   .remove_if(is_pwa),
++              Item().is_separator()
++                  .remove_if(is_pwa),
++              Item(IDS_OPEN_LOCATION_MAC)
++                  .command_id(crescent::kCommandBarCurrentURLCommand)
++                  .remove_if(is_pwa),
+               Item(IDS_OPEN_FILE_MAC)
                    .command_id(IDC_OPEN_FILE)
                    .remove_if(is_pwa),
-               Item(IDS_OPEN_LOCATION_MAC)
+-              Item(IDS_OPEN_LOCATION_MAC)
 -                  .command_id(IDC_FOCUS_LOCATION)
-+                  .command_id(crescent::kCommandBarCurrentURLCommand)
++              Item().is_separator()
++                  .remove_if(is_pwa),
++              Item(IDS_NEW_TAB_MAC)
++                  .command_id(IDC_ADD_NEW_PROFILE)
++                  .remove_if(is_pwa),
++              Item(IDS_NEW_TAB_MAC)
++                  .command_id(crescent::kNewDocumentCommand)
                    .remove_if(is_pwa),
                Item().is_separator(),
                Item(IDS_CLOSE_WINDOW_MAC)
-@@ -154,6 +159,16 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
+@@ -152,13 +173,22 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
+               Item(IDS_CLOSE_TAB_MAC)
+                   .command_id(IDC_CLOSE_TAB)
                    .remove_if(is_pwa),
-               Item(IDS_SAVE_PAGE_MAC)
-                   .command_id(IDC_SAVE_PAGE),
-+              // Crescent: Capture Page (crescent/page_capture.h). Titles are
-+              // set below; Capture Area shows Shift+Cmd+2, and the global
-+              // shortcut table runs it (a shifted digit doesn't match as a menu
-+              // equivalent).
+-              Item(IDS_SAVE_PAGE_MAC)
+-                  .command_id(IDC_SAVE_PAGE),
+               Item().is_separator()
+                   .remove_if(is_pwa),
+               Item(IDS_SHARE_MAC)
+                   .remove_if(is_pwa),
+               Item().is_separator(),
++              // Crescent: Capture Page (crescent/page_capture.h). Capture...
++              // shows Shift+Cmd+2, and the global shortcut table runs it (a
++              // shifted digit doesn't match as a menu equivalent).
 +              Item(IDS_SAVE_PAGE_MAC)
 +                  .command_id(IDC_SHARING_HUB_SCREENSHOT),
 +              Item(IDS_SAVE_PAGE_MAC)
 +                  .command_id(crescent::kCopyFullPageCaptureCommand),
 +              Item(IDS_SAVE_PAGE_MAC)
 +                  .command_id(crescent::kCapturePortraitCommand),
-               Item().is_separator()
-                   .remove_if(is_pwa),
-               Item(IDS_SHARE_MAC)
-@@ -169,6 +184,14 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
++              Item(IDS_SAVE_PAGE_MAC)
++                  .command_id(IDC_SAVE_PAGE),
+               Item(IDS_PRINT)
+                   .command_id(IDC_PRINT),
+               Item(IDS_PRINT_USING_SYSTEM_DIALOG_MAC)
+@@ -169,6 +199,30 @@ NSMenuItem* BuildFileMenu(NSApplication* nsapp,
            .Build();
    // clang-format on
  
-+  if (NSMenuItem* create = [item.submenu itemWithTag:crescent::kNewDocumentCommand])
-+    create.title = @"New Document";
-+  if (NSMenuItem* area = [item.submenu itemWithTag:IDC_SHARING_HUB_SCREENSHOT])
-+    area.title = @"Capture Area";
-+  if (NSMenuItem* page = [item.submenu itemWithTag:crescent::kCopyFullPageCaptureCommand])
-+    page.title = @"Copy Full-Page Capture";
-+  if (NSMenuItem* portrait = [item.submenu itemWithTag:crescent::kCapturePortraitCommand])
-+    portrait.title = @"Capture in Portrait Mode";
++  // Crescent: Arc's titles, in English as Crescent's own items are (Chromium's
++  // translations would give some locales "New tab" beside "Blank Window").
++  const struct {
++    int tag;
++    NSString* title;
++  } kCrescentFileTitles[] = {
++      {crescent::kCommandBarCommand, @"New Tab\u2026"},
++      {IDC_NEW_WINDOW, @"New Window"},
++      {crescent::kBlankWindowCommand, @"Blank Window"},
++      {IDC_NEW_INCOGNITO_WINDOW, @"New Incognito Window"},
++      {crescent::kNewLittleCrescentWindowCommand, @"New Little Crescent Window"},
++      {IDC_RESTORE_TAB, @"Restore Last Closed Tab"},
++      {crescent::kCommandBarCurrentURLCommand, @"Open Command Bar"},
++      {IDC_ADD_NEW_PROFILE, @"New Profile\u2026"},
++      {crescent::kNewDocumentCommand, @"New Document"},
++      {IDC_SHARING_HUB_SCREENSHOT, @"Capture\u2026"},
++      {crescent::kCopyFullPageCaptureCommand, @"Capture Full Page"},
++      {crescent::kCapturePortraitCommand, @"Capture in Portrait Mode"},
++      {IDC_SAVE_PAGE, @"Save Page As\u2026"},
++  };
++  for (const auto& entry : kCrescentFileTitles) {
++    if (NSMenuItem* named = [item.submenu itemWithTag:entry.tag])
++      named.title = entry.title;
++  }
    return item;
  }
  
-@@ -192,6 +215,12 @@ NSMenuItem* BuildEditMenu(NSApplication* nsapp,
+@@ -192,6 +246,12 @@ NSMenuItem* BuildEditMenu(NSApplication* nsapp,
                Item(IDS_CUT_MAC)
                    .tag(IDC_CONTENT_CONTEXT_CUT)
                    .action(@selector(cut:)),
@@ -623,7 +673,7 @@ index 5e507eb268..dde3d506b3 100644
                Item(IDS_COPY_MAC)
                    .tag(IDC_CONTENT_CONTEXT_COPY)
                    .action(@selector(copy:)),
-@@ -225,9 +254,9 @@ NSMenuItem* BuildEditMenu(NSApplication* nsapp,
+@@ -225,9 +285,9 @@ NSMenuItem* BuildEditMenu(NSApplication* nsapp,
                            .command_id(IDC_FIND_NEXT),
                        Item(IDS_EDIT_FIND_PREVIOUS_MAC)
                            .command_id(IDC_FIND_PREVIOUS),
@@ -635,7 +685,7 @@ index 5e507eb268..dde3d506b3 100644
                        Item(IDS_EDIT_JUMP_TO_SELECTION_MAC)
                            .action(@selector(centerSelectionInVisibleArea:))
                            .key_equivalent(@"j", NSEventModifierFlagCommand),
-@@ -280,6 +309,12 @@ NSMenuItem* BuildEditMenu(NSApplication* nsapp,
+@@ -280,6 +340,12 @@ NSMenuItem* BuildEditMenu(NSApplication* nsapp,
            })
            .Build();
    // clang-format on
@@ -648,7 +698,7 @@ index 5e507eb268..dde3d506b3 100644
    return item;
  }
  
-@@ -302,14 +337,23 @@ NSMenuItem* BuildViewMenu(NSApplication* nsapp,
+@@ -302,14 +368,23 @@ NSMenuItem* BuildViewMenu(NSApplication* nsapp,
                    .command_id(IDC_SHOW_FULL_URLS),
                Item(IDS_CONTEXT_MENU_SHOW_GOOGLE_LENS_SHORTCUT)
                    .command_id(IDC_SHOW_GOOGLE_LENS_SHORTCUT),
@@ -676,7 +726,7 @@ index 5e507eb268..dde3d506b3 100644
                Item(IDS_VERTICAL_TABS_VIEW_MENU_TOGGLE_COLLAPSE)
                    .command_id(IDC_TOGGLE_VERTICAL_TABS_COLLAPSE)
                    .key_equivalent(@"L", NSEventModifierFlagCommand),
-@@ -361,6 +405,14 @@ NSMenuItem* BuildViewMenu(NSApplication* nsapp,
+@@ -361,6 +436,14 @@ NSMenuItem* BuildViewMenu(NSApplication* nsapp,
          })
          .Build();
    // clang-format on
@@ -691,7 +741,7 @@ index 5e507eb268..dde3d506b3 100644
    return item;
  }
  
-@@ -542,6 +594,8 @@ NSMenuItem* BuildTabMenu(NSApplication* nsapp,
+@@ -542,6 +625,8 @@ NSMenuItem* BuildTabMenu(NSApplication* nsapp,
                    .key_equivalent(@"", NSEventModifierFlagOption),
                Item(IDS_PIN_TAB_MAC)
                    .command_id(IDC_WINDOW_PIN_TAB),
@@ -700,7 +750,7 @@ index 5e507eb268..dde3d506b3 100644
                Item(IDS_PIN_TARGET_TAB_MAC)
                    .command_id(IDC_PIN_TARGET_TAB)
                    .is_alternate()
-@@ -567,9 +621,22 @@ NSMenuItem* BuildTabMenu(NSApplication* nsapp,
+@@ -567,9 +652,22 @@ NSMenuItem* BuildTabMenu(NSApplication* nsapp,
                Item(IDS_SEARCH_TABS)
                    .command_id(IDC_TAB_SEARCH),
                Item().is_separator(),
@@ -723,7 +773,7 @@ index 5e507eb268..dde3d506b3 100644
    return item;
  }
  
-@@ -637,6 +704,9 @@ NSMenu* BuildMainMenu(NSApplication* nsapp,
+@@ -637,6 +735,9 @@ NSMenu* BuildMainMenu(NSApplication* nsapp,
      }
    }
  

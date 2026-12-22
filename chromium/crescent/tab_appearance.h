@@ -15,15 +15,17 @@
 
 namespace crescent {
 
-// Favorites per row of the expanded sidebar (Arc shows four). The grid
-// shrinks to fewer when the sidebar is too narrow for tiles of the minimum
-// size.
+// Favorites per row of the expanded sidebar: three or four, as Arc has it (never more: the owner capped it at four). The grid shrinks to fewer when
+// the sidebar is too narrow for tiles of the minimum size. Fewer Favorites than that share the row evenly (sidebar_header_policy.h).
 inline constexpr char kFavoriteColumnsPref[] = "crescent.appearance.favorite_columns";
 inline constexpr int kDefaultFavoriteColumns = 4;
-inline constexpr std::array<int, 4> kFavoriteColumnChoices = {3, 4, 5, 6};
+inline constexpr int kMaxFavoriteColumns = 4;
+inline constexpr std::array<int, 2> kFavoriteColumnChoices = {3, 4};
 
-// A stored value as a choice: anything that isn't one is the default.
+// A stored value as a choice: one above the most (5 or 6 from before the cap, or anything larger) is the most; anything else that isn't a choice is
+// the default.
 inline int ParseFavoriteColumns(int value) {
+  if (value > kMaxFavoriteColumns) return kMaxFavoriteColumns;
   return std::ranges::find(kFavoriteColumnChoices, value) != kFavoriteColumnChoices.end()
              ? value
              : kDefaultFavoriteColumns;

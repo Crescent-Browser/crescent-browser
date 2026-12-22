@@ -13,12 +13,13 @@
 
 #include "base/strings/string_util.h"
 #include "base/time/time.h"
+#include "crescent/split_layout.h"
 #include "ui/gfx/geometry/point.h"
 #include "ui/gfx/geometry/rect.h"
 
 namespace crescent {
 
-enum class PeekTrigger { kNone, kShiftClick, kLeavesPin };
+enum class PeekTrigger { kNone, kShiftClick, kLeavesPin, kNewTab };
 
 // A Shift-clicked link: Chromium's NEW_WINDOW disposition (on macOS, Shift
 // alone; ⌘-click and middle-click make tabs instead).
@@ -70,12 +71,41 @@ inline PeekTrigger DecideLeavingPinPeek(const PeekNavigationFacts& f) {
   return PeekTrigger::kLeavesPin;
 }
 
+// A link or button that opens a new tab (a target=_blank link, or window.open from a click), from any tab: the page shows in a Peek, and is in
+// Today only once the person keeps it (Expand or Split), as in Arc (owner request 2026-12-21). Comes from BrowserWebContentsDelegate::AddNewContents,
+// which has no event: ⌘-click makes a background tab and keeps doing so, and ⌘⇧-click, which Chromium gives the same disposition as a plain click,
+// keeps making a tab too, so ⌘ held when the page arrives is a fact. A popup (window.open with a size, a sign-in) and a new window stay as Chromium
+// makes them.
+struct PeekNewTabFacts {
+  bool foreground_tab = false;  // WindowOpenDisposition::kNewForegroundTab
+  bool user_gesture = false;
+  bool command_held = false;
+  bool http = false;  // The page's URL is http(s).
+  bool setting = true;  // crescent.peek.new_tabs
+};
+
+inline PeekTrigger DecideNewTabPeek(const PeekNewTabFacts& f) {
+  if (!f.setting || !f.http || !f.foreground_tab || !f.user_gesture || f.command_held) return PeekTrigger::kNone;
+  return PeekTrigger::kNewTab;
+}
+
 // Where "Open as Tab" puts the page, among the unpinned tabs: beside its
 // source, after the source's split (`split_end`: one past its last pane, or
 // -1), or at the top of Today for a pin. The tab joins the source's group.
 inline int PeekPromoteIndex(bool source_pinned, int source_index, int split_end, int first_unpinned) {
   if (source_pinned) return first_unpinned;
   return std::max(source_index + 1, split_end);
+}
+
+// Split (the card's third button): the Peek's page joins its source in a split view in Today. A Today tab: the page goes beside it as a split of
+// the two. A page of a split with room left: it joins that split, after its last pane. A pin or a Favorite stays where it is, with its page loaded
+// (the lifecycle unloads it later as any pin): a copy of its page goes to the top of Today, with the Peek's page beside it as a split. A full
+// split has no room: the button is off.
+enum class PeekSplitPlace { kNone, kBesideSource, kIntoSplit, kCopyOfPin };
+inline PeekSplitPlace PeekSplitFor(bool source_pinned, int split_panes) {
+  if (source_pinned) return PeekSplitPlace::kCopyOfPin;
+  if (split_panes < 2) return PeekSplitPlace::kBesideSource;
+  return split_panes < kMaxSplitPanes ? PeekSplitPlace::kIntoSplit : PeekSplitPlace::kNone;
 }
 
 // The site two URLs are compared by: the registrable domain (with private
@@ -148,6 +178,29 @@ inline uint8_t PeekScrimAlpha(PeekDim dim) {
   return 0x57;
 }
 
+
+// ------------------------------------------------------------ the buttons --
+
+// Arc's buttons: Close, Expand (Open as Tab) and Split, round, one under the other outside the card's top trailing corner. The card leaves room
+// for them: a trailing margin narrower than the column takes the rest from the card's width.
+inline constexpr int kPeekButtonSize = 28;
+inline constexpr int kPeekButtonGap = 8;
+inline constexpr int kPeekButtonColumn = kPeekButtonSize + 2 * kPeekButtonGap;
+inline constexpr int kPeekButtonCount = 3;
+
+inline gfx::Rect PeekCardBesideButtons(const gfx::Rect& card, const gfx::Rect& area) {
+  const int room = area.right() - card.right();
+  if (room >= kPeekButtonColumn) return card;
+  gfx::Rect fitted = card;
+  fitted.set_width(std::max(0, card.width() - (kPeekButtonColumn - room)));
+  return fitted;
+}
+
+// Button `index` (0 Close, 1 Expand, 2 Split) beside `card`.
+inline gfx::Rect PeekButtonBounds(const gfx::Rect& card, int index) {
+  return gfx::Rect(card.right() + kPeekButtonGap, card.y() + index * (kPeekButtonSize + kPeekButtonGap), kPeekButtonSize,
+                   kPeekButtonSize);
+}
 
 // ----------------------------------------------------- growing from the link --
 

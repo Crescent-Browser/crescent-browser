@@ -427,17 +427,20 @@ int main() {
       std::cout << "COLOUR_SLOTS_PASS\n";
     }
     // Sidebar: Favorites per row fit the sidebar; unloaded tabs dim only when asked.
-    CHECK_EQ(crescent::ParseFavoriteColumns(5), 5);
+    CHECK_EQ(crescent::ParseFavoriteColumns(3), 3);
+    CHECK_EQ(crescent::ParseFavoriteColumns(4), 4);
+    // Five and six (a Profile from before the cap) and anything larger read as four.
+    for (const int old : {5, 6, 7, 100}) CHECK_EQ(crescent::ParseFavoriteColumns(old), 4);
     CHECK_EQ(crescent::ParseFavoriteColumns(2), crescent::kDefaultFavoriteColumns);
     CHECK_EQ(crescent::ParseFavoriteColumns(-1), crescent::kDefaultFavoriteColumns);
     CHECK_EQ(crescent::FavoriteColumns(4, false, 216, 4, 32), 4);
-    CHECK_EQ(crescent::FavoriteColumns(6, false, 216, 4, 32), 6);
-    CHECK_EQ(crescent::FavoriteColumns(6, false, 140, 4, 32), 4);   // narrow: tiles keep their minimum
-    CHECK_EQ(crescent::FavoriteColumns(6, false, 139, 4, 32), 3);
-    CHECK_EQ(crescent::FavoriteColumns(6, false, 20, 4, 32), 1);    // never fewer than one
-    CHECK_EQ(crescent::FavoriteColumns(6, true, 216, 4, 32), 1);    // collapsed: one per row
-    CHECK_EQ(crescent::FavoriteColumns(9, false, 216, 4, 32), 4);   // not a choice: the default
-    CHECK_EQ(crescent::FavoriteColumns(6, false, 0, 4, 32), 6);     // width unknown: as stored
+    CHECK_EQ(crescent::FavoriteColumns(6, false, 216, 4, 32), 4);   // an old 6: four
+    CHECK_EQ(crescent::FavoriteColumns(4, false, 140, 4, 32), 4);   // narrow: tiles keep their minimum
+    CHECK_EQ(crescent::FavoriteColumns(4, false, 139, 4, 32), 3);
+    CHECK_EQ(crescent::FavoriteColumns(4, false, 20, 4, 32), 1);    // never fewer than one
+    CHECK_EQ(crescent::FavoriteColumns(4, true, 216, 4, 32), 1);    // collapsed: one per row
+    CHECK_EQ(crescent::FavoriteColumns(9, false, 216, 4, 32), 4);   // above four: four
+    CHECK_EQ(crescent::FavoriteColumns(3, false, 0, 4, 32), 3);     // width unknown: as stored
     // What counts as not loaded; a split view's page only when the whole split
     // view is closed.
     CHECK(crescent::TabIsUnloaded(false, false, true, false, false, false));   // a pin kept unloaded

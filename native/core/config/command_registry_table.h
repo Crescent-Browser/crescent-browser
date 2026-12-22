@@ -18,7 +18,9 @@
 //   * Never `user.` or `crescent.`: those ids are the command-bar entries of commands.jsonc.
 //
 // group     what omit_defaults will turn off at once (kCommandGroups in command_registry.h). Its name is as permanent as an id.
-// priority  who gets the key first today when a website uses it too: kBrowser, kBoth (the page, then a second press) or kWebsite.
+// priority  who gets the key first by default when a website uses it too: kBrowser, kBoth (the page, then a second press) or kWebsite. Crescent's own window, tab, sidebar,
+//   Space, split and Little Crescent commands are kBrowser (chromium/crescent/settings_shortcuts.cc DefaultsToBrowserFirst); only Find and Print are kBoth; the
+//   page-level ones (reload, zoom, back, Save As, DevTools ...) stay kWebsite so web apps keep their keys. A saved choice or a line of keybindings.toml wins.
 // macos, linux, windows  the default keys, separated by spaces, the one menus and Settings show first. "" means no key on that system. THE BROWSER'S
 //   ACCELERATOR TABLES AND MACOS MENUS ARE FILLED FROM HERE (chromium/crescent/default_keys.h): a change here is a change of the shipped key. Mod is Cmd on
 //   macOS and Ctrl elsewhere; modifiers are written in the order Mod, Ctrl, Alt, Shift, Fn. Punctuation is named (Comma, Period, Slash, Minus, Equal,
@@ -34,9 +36,9 @@ CRESCENT_COMMAND("command_bar.open_current_url", kCommandBarCurrentURLCommand, "
 CRESCENT_COMMAND("tab.new", IDC_NEW_TAB, "tabs", kBrowser, "New Tab (opens the Command Bar)", "", "", "")
 CRESCENT_COMMAND("tab.archive", IDC_CLOSE_TAB, "tabs", kBrowser, "Archive Tab", "Mod+W", "Mod+W Mod+F4", "Mod+W Mod+F4")
 CRESCENT_COMMAND("tab.reopen_closed", IDC_RESTORE_TAB, "tabs", kBrowser, "Reopen Closed Tab", "Mod+Shift+T", "Mod+Shift+T", "Mod+Shift+T")
-CRESCENT_COMMAND("tab.toggle_pin", IDC_WINDOW_PIN_TAB, "tabs", kWebsite, "Pin / Unpin Tab", "Mod+D", "Mod+D", "Mod+D")
+CRESCENT_COMMAND("tab.toggle_pin", IDC_WINDOW_PIN_TAB, "tabs", kBrowser, "Pin / Unpin Tab", "Mod+D", "Mod+D", "Mod+D")
 CRESCENT_COMMAND("tab.toggle_favorite", kToggleFavoriteCommand, "tabs", kBrowser, "Add or Remove Favorite", "", "", "")
-CRESCENT_COMMAND("tab.duplicate", IDC_DUPLICATE_TAB, "tabs", kWebsite, "Duplicate Tab", "", "Alt+Shift+D", "Alt+Shift+D")
+CRESCENT_COMMAND("tab.duplicate", IDC_DUPLICATE_TAB, "tabs", kBrowser, "Duplicate Tab", "", "Alt+Shift+D", "Alt+Shift+D")
 CRESCENT_COMMAND("today.clear", kClearTodayCommand, "tabs", kBrowser, "Clear Today", "Mod+Shift+K", "Mod+Shift+K", "Mod+Shift+K")
 CRESCENT_COMMAND("document.new", kNewDocumentCommand, "tabs", kBrowser, "New Document", "", "", "")
 CRESCENT_COMMAND("tab.next", IDC_SELECT_NEXT_TAB, "tabs", kBrowser, "Select Next Tab", "Mod+Shift+BracketRight Ctrl+PageDown Mod+Alt+Down", "Mod+PageDown", "Mod+PageDown")
@@ -79,7 +81,7 @@ CRESCENT_COMMAND("space.select_8", kGoToSpaceFirstCommand + 7, "spaces", kBrowse
 CRESCENT_COMMAND("space.select_9", kGoToSpaceFirstCommand + 8, "spaces", kBrowser, "Go to Space 9", "Ctrl+9", "", "")
 
 // ---- Split View ----
-CRESCENT_COMMAND("split.create", IDC_NEW_SPLIT_TAB, "splits", kWebsite, "Add Split View", "Mod+Alt+N", "Alt+Shift+N", "Alt+Shift+N")
+CRESCENT_COMMAND("split.create", IDC_NEW_SPLIT_TAB, "splits", kBrowser, "Add Split View", "", "Alt+Shift+N", "Alt+Shift+N")
 CRESCENT_COMMAND("split.add_right", kSplitRightCommandBarCommand, "splits", kBrowser, "Split Right with New Page", "Mod+Shift+E Ctrl+Shift+Equal", "", "")
 CRESCENT_ACTION("split.add_left", add_left_split, "splits", kBrowser, "Add Left Split", "", "", "")
 CRESCENT_COMMAND("split.close_pane", kCloseSplitPaneCommand, "splits", kBrowser, "Close This Split Pane", "Ctrl+Shift+Minus", "", "")
@@ -92,8 +94,8 @@ CRESCENT_COMMAND("split.focus_pane_4", kFocusSplitPaneFirstCommand + 3, "splits"
 CRESCENT_COMMAND("split.separate", kSeparateSplitCommand, "splits", kBrowser, "Separate Page from Split View", "", "", "")
 
 // ---- Sidebar ----
-CRESCENT_COMMAND("sidebar.toggle", kToggleSidebarCommand, "sidebar", kBoth, "Show / Hide Sidebar", "Mod+S", "Mod+S", "Mod+S")
-CRESCENT_COMMAND("sidebar.toggle_collapse", IDC_TOGGLE_VERTICAL_TABS_COLLAPSE, "sidebar", kWebsite, "Collapse / Expand Sidebar", "Mod+Shift+L", "Mod+Shift+L", "Mod+Shift+L")
+CRESCENT_COMMAND("sidebar.toggle", kToggleSidebarCommand, "sidebar", kBrowser, "Show / Hide Sidebar", "Mod+S", "Mod+S", "Mod+S")
+CRESCENT_COMMAND("sidebar.toggle_collapse", IDC_TOGGLE_VERTICAL_TABS_COLLAPSE, "sidebar", kBrowser, "Collapse / Expand Sidebar", "Mod+Shift+L", "Mod+Shift+L", "Mod+Shift+L")
 CRESCENT_COMMAND("folder.collapse_all", kCollapseAllFoldersCommand, "sidebar", kBrowser, "Collapse All Folders", "", "", "")
 CRESCENT_COMMAND("folder.expand_all", kExpandAllFoldersCommand, "sidebar", kBrowser, "Expand All Folders", "", "", "")
 
@@ -101,6 +103,7 @@ CRESCENT_COMMAND("folder.expand_all", kExpandAllFoldersCommand, "sidebar", kBrow
 CRESCENT_COMMAND("window.new", IDC_NEW_WINDOW, "windows", kBrowser, "New Window", "Mod+N", "Mod+N", "Mod+N")
 CRESCENT_COMMAND("window.new_private", IDC_NEW_INCOGNITO_WINDOW, "windows", kBrowser, "New Private Window", "Mod+Shift+N", "Mod+Shift+N", "Mod+Shift+N")
 CRESCENT_COMMAND("window.new_blank", kBlankWindowCommand, "windows", kBrowser, "Blank Window", "Mod+Ctrl+N", "", "")
+CRESCENT_COMMAND("window.new_little", kNewLittleCrescentWindowCommand, "windows", kBrowser, "New Little Crescent Window", "Mod+Alt+N", "", "")
 CRESCENT_COMMAND("window.close", IDC_CLOSE_WINDOW, "windows", kBrowser, "Close Window", "Mod+Shift+W", "Mod+Shift+W Alt+F4", "Mod+Shift+W Alt+F4")
 CRESCENT_COMMAND("window.minimize", IDC_MINIMIZE_WINDOW, "windows", kWebsite, "Minimize Window", "Mod+M", "", "")
 CRESCENT_COMMAND("window.toggle_fullscreen", IDC_FULLSCREEN, "windows", kWebsite, "Full Screen", "Fn+F Mod+Ctrl+F", "F11", "F11")
@@ -140,7 +143,7 @@ CRESCENT_COMMAND("url.copy_quote", kCopyQuoteCommand, "links", kBrowser, "Copy U
 CRESCENT_COMMAND("url.email", IDC_EMAIL_PAGE_LOCATION, "links", kWebsite, "Email Page Address", "Mod+Shift+I", "", "")
 
 // ---- Capture ----
-CRESCENT_COMMAND("capture.select_area", IDC_SHARING_HUB_SCREENSHOT, "capture", kWebsite, "Capture Area", "Mod+Shift+2", "", "")
+CRESCENT_COMMAND("capture.select_area", IDC_SHARING_HUB_SCREENSHOT, "capture", kBrowser, "Capture Area", "Mod+Shift+2", "", "")
 CRESCENT_COMMAND("capture.copy_full_page", kCopyFullPageCaptureCommand, "capture", kBrowser, "Copy Full-Page Capture", "", "", "")
 CRESCENT_COMMAND("capture.save_portrait", kCapturePortraitCommand, "capture", kBrowser, "Capture in Portrait Mode", "", "", "")
 CRESCENT_COMMAND("snapshot.take", kTakeSnapshotCommand, "capture", kBrowser, "Take Snapshot", "Mod+Shift+D", "", "")

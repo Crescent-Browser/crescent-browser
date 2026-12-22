@@ -6,14 +6,16 @@
 // (VerticalTabStripRegionView::AddTabStripView), in a tall enough box that the strip's own two never overflow: the strip's layout gives
 // each its whole content when its height is not bounded (tab_strip_view_layout.cc), and this one scrolls them together. Everything that
 // scrolled the two (the active tab brought into view, the drag's auto-scroll, the pictures of a Space swipe) asks for it by the helpers below.
-// The Space title row, the Favorites and the footer are what they were: the title row and the Favorites are the first rows of the pinned
-// container, so they scroll with the list as they scrolled with the pinned box; the footer and the Space bar are outside it.
+// The Space title row and the Favorites are the first rows of the pinned container; as in Arc they stay at the top of the list while the
+// rows scroll up under them (crescent/sidebar_sticky_header.h), for which the list scrolls on the main thread. The footer and the Space bar
+// are outside the list.
 #pragma once
 
 #include <algorithm>
 #include <memory>
 
 #include "base/functional/callback.h"
+#include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/events/event_handler.h"
 #include "ui/gfx/geometry/rect.h"
 #include "ui/gfx/geometry/size.h"
@@ -46,17 +48,27 @@ inline views::ScrollView* ScrollViewOfSidebarList(views::ScrollView* scroll_view
 // the viewport's height as the bound, and a box layout would pass that bound on to the strip, which squeezes its pinned and Today rows into
 // it (the squeeze this replaces): this asks with no bound on the height, and lays the strip out at the height it answers.
 class SidebarListBox : public views::View {
+  METADATA_HEADER(SidebarListBox, views::View)
+
  public:
   SidebarListBox();
   ~SidebarListBox() override;
   // (defined in subtle_scroll.cc)
   gfx::Size CalculatePreferredSize(const views::SizeBounds& available_size) const override;
   void Layout(PassKey) override;
+  // A row brought into view (the active tab, a row that takes the keyboard) comes out below the Favorites and the Space title kept
+  // on top of the list, not under them; one of them is in view already. `header` is where they are laid out in what the list
+  // scrolls, or empty when they scroll with the list (crescent/sidebar_sticky_header.h).
+  void SetStickyHeader(const gfx::Rect& header) { sticky_header_ = header; }
+  void ScrollRectToVisible(const gfx::Rect& rect) override;
+
+ private:
+  gfx::Rect sticky_header_;
 };
 
-// Told when anything scrolls the list: a wheel or trackpad scroll (with its momentum) or a scroll gesture over it or any row in it. The list
-// scrolls in the compositor, so no callback of the scroll view itself runs for those; this is put on the list as a pre-target handler (defined in
-// subtle_scroll.cc). It does not handle the events.
+// Told when anything scrolls the list: a wheel or trackpad scroll (with its momentum) or a scroll gesture over it or any row in it, as the
+// events arrive (before the list has scrolled); this is put on the list as a pre-target handler (defined in subtle_scroll.cc). It does not
+// handle the events.
 class SidebarListScrollWatch : public ui::EventHandler {
  public:
   explicit SidebarListScrollWatch(base::RepeatingClosure scrolled);

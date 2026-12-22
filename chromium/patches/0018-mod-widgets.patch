@@ -19,7 +19,7 @@ index 3b0f3b9..c01ea17 100644
      "//crescent/mod_api_tabs.h",
      "//crescent/mod_api_theme.h",
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index fa9fff0..dc545e4 100644
+index 2bf664c..7278447 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -777,6 +777,8 @@ source_set("browser_view") {
@@ -31,7 +31,7 @@ index fa9fff0..dc545e4 100644
    # Crescent: the pages of the boost folders (crescent/superboost_tabs.h), put right by the helper AttachBoosts adds to every page.
    sources += [ "//crescent/superboost_tabs.cc" ]
    sources += [ "//crescent/superboost_site.cc" ]  # the command, the switch's write and the page bar's popover
-@@ -785,6 +787,7 @@ source_set("browser_view") {
+@@ -788,6 +790,7 @@ source_set("browser_view") {
    }
    public_deps = [ ":browser_view_header" ]
    deps = [
@@ -65,18 +65,18 @@ index 95c67f4..3f4e5a7 100644
    // screen (crescent/now_playing.h).
    content_area_view_->AddChildView(crescent::CreateNowPlayingCard(browser_view->browser()))
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
-index 955e7dd..57febf2 100644
+index 79607f8..921fcfa 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc
-@@ -34,6 +34,7 @@
- #include "chrome/browser/ui/views/tabs/common/tab_strip_collection_controller.h"
+@@ -42,6 +42,7 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_strip_view.h"
  #include "chrome/browser/ui/views/tabs/common/tab_view.h"
  #include "chrome/browser/ui/tabs/crescent_stash.h"
 +#include "crescent/sidebar_widgets.h"
  #include "content/public/browser/navigation_controller.h"
  #include "ui/base/metadata/metadata_impl_macros.h"
  #include "ui/gfx/geometry/rect.h"
-@@ -102,6 +103,11 @@ PinnedTabContainerView::PinnedTabContainerView(
+@@ -146,6 +147,11 @@ PinnedTabContainerView::PinnedTabContainerView(
          collection_node_->GetController()->GetBrowserView()->browser()));
      favorites_hint_ = AddChildView(crescent::CreateFavoritesHint(
          collection_node_->GetController()->GetBrowserView()->browser()));
@@ -85,23 +85,45 @@ index 955e7dd..57febf2 100644
 +    crescent_widgets_ = AddChildView(crescent::CreateSidebarWidgets(
 +        collection_node_->GetController()->GetBrowserView()->browser(),
 +        /*bottom=*/false));
+     crescent_header_backdrop_ =
+         AddChildView(std::make_unique<CrescentHeaderBackdrop>(this));
      auto* state_controller =
-         collection_node_->GetController()->GetStateController();
-     CHECK(state_controller);
+@@ -848,7 +854,10 @@ bool PinnedTabContainerView::CrescentIsHeaderView(
+   if (!child->GetVisible() || child == crescent_header_backdrop_) {
+     return false;
+   }
+-  if (child == folders_ || child == favorites_hint_) {
++  // The widget lines stand between the Favorites and the Space's title, and
++  // stay with them.
++  if (child == folders_ || child == favorites_hint_ ||
++      child == crescent_widgets_) {
+     return true;
+   }
+   const auto* tab = views::AsViewClass<TabView>(child);
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
-index 058d8b9..20abe07 100644
+index 1f6a5b4..e08ca76 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view.h
-@@ -152,6 +152,7 @@ class PinnedTabContainerView
+@@ -180,14 +180,15 @@ class PinnedTabContainerView
+   bool CrescentDragsFavorite(
+       const std::vector<const views::View*>& dragging) const;
+   void ResetCollectionNode();
+-  // Crescent: the Favorites' tiles (or their empty card) and the Space's title
+-  // row, kept at the top of the list as it scrolls.
++  // Crescent: the Favorites' tiles (or their empty card), the widget lines and
++  // the Space's title row, kept at the top of the list as it scrolls.
+   bool CrescentIsHeaderView(const views::View* child) const;
+   void CrescentUpdateStickyHeader();
+   void OnCollapseStateChanged(tabs::VerticalTabStripCollapseState state);
  
    raw_ptr<views::View> folders_ = nullptr;
    raw_ptr<views::View> favorites_hint_ = nullptr;
 +  raw_ptr<views::View> crescent_widgets_ = nullptr;
    std::optional<crescent::FavoritesDrag> crescent_favorites_drag_;
-   const TabStripOrientation orientation_;
-   raw_ptr<TabCollectionNode> collection_node_ = nullptr;
+   // A collapsed sidebar's drag: the place the tiles it brings would take
+   // (-1 none) and how many.
 diff --git a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
-index acbbec8..4f659e1 100644
+index c89a7bb..c31c81a 100644
 --- a/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
 +++ b/chrome/browser/ui/views/tabs/common/pinned_tab_container_view_vertical_layout.cc
 @@ -137,11 +137,22 @@ PinnedTabContainerViewVerticalLayout::CalculateProposedLayoutUncached(

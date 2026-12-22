@@ -24,6 +24,10 @@ namespace crescent {
 // Defined in browser_command_controller.cc.
 ShortcutPriority EffectiveShortcutPriority(BrowserWindowInterface* browser, int command);
 
+// Whether `browser`'s active tab has docked DevTools open and the focus is not on its page: DevTools forwards its keys to the window, and a key there (Cmd+S in Sources)
+// is DevTools', not the browser's. Browser first defaults do not reserve a key then. Defined in use_both.cc.
+bool DevToolsFrontEndHasFocus(BrowserWindowInterface* browser);
+
 // The person's own choice for the key `event` that runs `command` (BoundShortcutPriority, crescent/settings_shortcuts.h): none leaves the rules above. An event
 // without a key asks about the command and the key being handled, if any (KeyBeingHandled). Defined in settings_services.cc.
 std::optional<ShortcutPriority> ChosenShortcutPriority(int command, const input::NativeWebKeyboardEvent& event);

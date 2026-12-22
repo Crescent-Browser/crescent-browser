@@ -197,6 +197,7 @@ inline void RegisterWorkspacePrefs(PrefRegistrySimple* registry) {
   registry->RegisterStringPref(kPrivateEnginePref, std::string());
   registry->RegisterBooleanPref(kPeekShiftClickPref, true);
   registry->RegisterBooleanPref(kPeekLeavingPinsPref, true);
+  registry->RegisterBooleanPref(kPeekNewTabsPref, true);
   registry->RegisterIntegerPref(kPeekSizePref, kDefaultPeekSize);
   registry->RegisterIntegerPref(kPeekDimPref, kDefaultPeekDim);
   registry->RegisterBooleanPref(kTabSwitcherPref, true);

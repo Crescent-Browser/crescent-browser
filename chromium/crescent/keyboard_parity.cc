@@ -28,6 +28,7 @@
 #include "crescent/command_bar.h"
 #include "crescent/folder_registry.h"
 #include "crescent/onboarding.h"
+#include "crescent/quick_window.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/link_copy.h"
 #include "crescent/live_row_policy.h"
@@ -211,6 +212,9 @@ bool CanRunKeyboardParityCommand(BrowserWindowInterface* browser,
       return CanToggleSuperBoost(browser);
     case kZapSuperBoostCommand:
       return CanZapSuperBoost(browser);
+    case kNewLittleCrescentWindowCommand:
+      // As the global hotkey does: a Quick Window on the Start Page, for this window's Profile (not a Private one).
+      return browser->GetProfile() && !browser->GetProfile()->IsOffTheRecord() && CanOpenQuickWindow(browser->GetProfile());
     case kToggleFavoriteCommand: {
       auto* tab = browser->GetTabStripModel()->GetActiveTab();
       return browser->GetType() == BrowserWindowInterface::TYPE_NORMAL && tab &&
@@ -308,13 +312,16 @@ void RunKeyboardParityCommand(BrowserWindowInterface* browser, int command) {
     case kZapSuperBoostCommand:
       ToggleSuperBoostZap(browser);
       return;
+    case kNewLittleCrescentWindowCommand:
+      OpenQuickWindowFromHotkey(browser->GetProfile());
+      return;
     case kToggleFavoriteCommand:
       ToggleFavorite(browser, browser->GetTabStripModel()->GetActiveTab());
       return;
   }
 }
 
-bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
+bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab, std::optional<int> slot) {
   if (!browser || !tab || tab->IsSplit()) return false;
   TabStripModel* model = browser->GetTabStripModel();
   const int index = model->GetIndexOfTab(tab);
@@ -335,6 +342,8 @@ bool ToggleFavorite(BrowserWindowInterface* browser, tabs::TabInterface* tab) {
     ++target;
   }
   const int from = model->GetIndexOfWebContents(contents);
+  // A new Favorite dropped into the grid takes the place that was opened for it: the others are first, in order, so its place among them is its slot.
+  if (favorite && slot && *slot >= 0) target = std::min(target, *slot);
   if (from != TabStripModel::kNoTab && from != target)
     model->MoveWebContentsAt(from, target, /*select_after_move=*/false);
   // Let the sidebar re-lay out (Favorites show in every Space).

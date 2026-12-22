@@ -131,6 +131,7 @@ constexpr char kCommandLine[] = "test.command_line_value";
 // Every other Profile setting the file covers, by the browser's own constants.
 constexpr char kPeekShift[] = "crescent.peek.shift_click";
 constexpr char kPeekPins[] = "crescent.peek.leaving_pins";
+constexpr char kPeekNewTabs[] = "crescent.peek.new_tabs";
 constexpr char kPeekSize[] = "crescent.peek.size";
 constexpr char kPeekDim[] = "crescent.peek.dim";
 constexpr char kLittle[] = "crescent.quick_window";
@@ -143,7 +144,7 @@ constexpr char kAiOthers[] = "crescent.search.hide_ai_other_engines";
 constexpr char kSafe[] = "crescent.search.safe_search";
 constexpr char kPrivate[] = "crescent.search.private_engine";
 constexpr const char* kProfileKeys[] = {kMode, kFrame, kColumns, kDim, kScale, kSpacing, kSide, kReveal,
-                                        kPeekShift, kPeekPins, kPeekSize, kPeekDim, kLittle, kIdle, kHotkey, kRemember,
+                                        kPeekShift, kPeekPins, kPeekNewTabs, kPeekSize, kPeekDim, kLittle, kIdle, kHotkey, kRemember,
                                         kSuggest, kAiOverviews, kAiOthers, kSafe, kPrivate};
 // The two browser-wide ones (Local State).
 constexpr char kBlockAds[] = "crescent.content_blocking.ads_and_trackers";
@@ -707,6 +708,7 @@ void MapMatchesBrowserConstants() {
       {"appearance", "tab_size", crescent::kTabScalePref, false},            {"appearance", "tab_spacing", crescent::kTabSpacingPref, false},
       {"sidebar", "side", crescent::kSidebarSidePref, false},                {"sidebar", "edge_reveal", crescent::kSidebarEdgeReveal, false},
       {"peek", "shift_click", crescent::kPeekShiftClickPref, false},         {"peek", "leaving_pins", crescent::kPeekLeavingPinsPref, false},
+      {"peek", "new_tabs", crescent::kPeekNewTabsPref, false},
       {"peek", "size", crescent::kPeekSizePref, false},                      {"peek", "dim", crescent::kPeekDimPref, false},
       {"little_crescent", "open_links", crescent::kQuickWindowPref, false},  {"little_crescent", "idle_minutes", crescent::kQuickWindowIdlePref, false},
       {"little_crescent", "hotkey", crescent::kQuickWindowHotkeyPref, false}, {"little_crescent", "remember_site_space", crescent::kQuickWindowRememberSitePref, false},
@@ -762,9 +764,12 @@ void MapMatchesBrowserConstants() {
   Check(!crescent::SidebarOnRight(NumberOf("sidebar", "side", "left")) && crescent::SidebarOnRight(NumberOf("sidebar", "side", "right")), "left and right");
   Check(NumberOf("sidebar", "side", "left") == crescent::kDefaultSidebarSide, "…and left is the default side");
   const config::SettingSpec* columns = config::FindSetting("appearance", "favorite_columns");
-  Check(columns && columns->numbers.size() == crescent::kFavoriteColumnChoices.size() &&
-            std::equal(columns->numbers.begin(), columns->numbers.end(), crescent::kFavoriteColumnChoices.begin()),
-        "favorite_columns allows exactly the browser's choices");
+  // The file allows the choices, and 5 and 6 from before the cap, which the browser reads as 4: a file that has one still applies.
+  Check(columns && std::ranges::all_of(crescent::kFavoriteColumnChoices, [&](int choice) { return std::ranges::find(columns->numbers, choice) != columns->numbers.end(); }),
+        "favorite_columns allows the browser's choices");
+  Check(columns && std::ranges::all_of(columns->numbers, [](int number) { return number <= 6 && number >= 3; }) &&
+            crescent::ParseFavoriteColumns(5) == 4 && crescent::ParseFavoriteColumns(6) == 4,
+        "…and the old 5 and 6, which read as 4");
   // Peek, Little Crescent, search: the words are the browser's own enums and choices.
   Check(NumberOf("peek", "size", "compact") == static_cast<int>(crescent::PeekSize::kCompact) && NumberOf("peek", "size", "standard") == static_cast<int>(crescent::PeekSize::kStandard) &&
             NumberOf("peek", "size", "large") == static_cast<int>(crescent::PeekSize::kLarge), "peek size words are PeekSize");
@@ -788,7 +793,7 @@ void MapMatchesBrowserConstants() {
             p.Int(kColumns) == crescent::kDefaultFavoriteColumns && p.Int(kFrame) == static_cast<int>(crescent::PageFrame::kCard),
         "the registered defaults");
   Check(p.Int(kPeekSize) == NumberOf("peek", "size", "standard") && p.Int(kPeekDim) == NumberOf("peek", "dim", "standard") && p.Int(kHotkey) == NumberOf("little_crescent", "hotkey", "off") &&
-            p.Int(kIdle) == 0 && p.Bool(kPeekShift) && p.Bool(kPeekPins) && p.Bool(kLittle) && p.Bool(kRemember) && p.Bool(kSuggest) && !p.Bool(kAiOverviews) && !p.Bool(kAiOthers) &&
+            p.Int(kIdle) == 0 && p.Bool(kPeekShift) && p.Bool(kPeekPins) && p.Bool(kPeekNewTabs) && p.Bool(kLittle) && p.Bool(kRemember) && p.Bool(kSuggest) && !p.Bool(kAiOverviews) && !p.Bool(kAiOthers) &&
             !p.Bool(kSafe) && p.String(kPrivate).empty(),
         "the registered defaults of the new settings are the ones the shipped file documents");
   Check(std::string(kBlockAds) == crescent::kBlockAdsAndTrackersPref && std::string(kBlockBanners) == crescent::kBlockCookieBannersPref, "the smoke's names for the switches are the browser's");

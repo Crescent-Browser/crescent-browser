@@ -138,6 +138,12 @@
     "archive_views.cc": {
       "provenance": "crescent"
     },
+    "attention_dot.h": {
+      "provenance": "crescent"
+    },
+    "attention_dot_smoke.cc": {
+      "provenance": "crescent"
+    },
     "boost_editor.cc": {
       "provenance": "crescent"
     },
@@ -754,6 +760,9 @@
       "provenance": "crescent"
     },
     "download_warning_views.h": {
+      "provenance": "crescent"
+    },
+    "drag_source_policy.h": {
       "provenance": "crescent"
     },
     "extension_import_plan.cc": {
@@ -2195,6 +2204,9 @@
     "sidebar_shortcut_smoke.mm": {
       "provenance": "crescent"
     },
+    "sidebar_sticky_header.h": {
+      "provenance": "crescent"
+    },
     "sidebar_visible_band.h": {
       "provenance": "crescent"
     },
@@ -2229,6 +2241,9 @@
       "provenance": "crescent"
     },
     "site_preview_policy.h": {
+      "provenance": "crescent"
+    },
+    "site_preview_smoke.cc": {
       "provenance": "crescent"
     },
     "snapshot_capture.cc": {

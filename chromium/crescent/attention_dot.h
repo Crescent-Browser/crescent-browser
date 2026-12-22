@@ -1,0 +1,59 @@
+// Copyright 2026 Crescent Authors. MIT License.
+// The attention dot of the sidebar: the dot a pinned page or a Favorite shows when its page wants you (unread mail in its title, a due
+// snooze). It is Arc's: red, with a thin ring in the row's own colour so it reads on any favicon, and the favicon stays whole (Chromium's
+// own indicator cuts a notch out of it and paints the theme's accent colour). A Favorites tile shows it a little out from its favicon's
+// bottom-right corner; a row shows it on the favicon's own corner (TabIcon paints that one, with the numbers in tab_icon.cc).
+// Standard library only, so tools/check-policy-smokes.sh runs it (attention_dot_smoke.cc).
+#pragma once
+
+#include <algorithm>
+#include <cstdint>
+
+namespace crescent {
+
+// iOS's system red: #FF3B30 on a light sidebar, #FF453A on a dark one.
+inline constexpr uint32_t kAttentionRed = 0xFFFF3B30;
+inline constexpr uint32_t kAttentionRedOnDark = 0xFFFF453A;
+
+inline constexpr uint32_t AttentionRedFor(bool dark_background) {
+  return dark_background ? kAttentionRedOnDark : kAttentionRed;
+}
+
+// A circle: centre in the tile's own coordinates (from its top-left corner), the red disc's radius, and the ring's width outside it.
+struct AttentionDot {
+  float x = 0;
+  float y = 0;
+  float radius = 0;
+  float ring = 0;
+  constexpr float Outer() const { return radius + ring; }
+  constexpr bool operator==(const AttentionDot&) const = default;
+};
+
+inline constexpr float kTileDotRadius = 4.0f;
+inline constexpr float kTileDotRing = 1.5f;
+inline constexpr float kFaviconHalf = 8.0f;  // The favicon is 16 wide, centred in the tile.
+// How far out from the favicon's bottom-right corner the dot's centre is, as Arc has it: clearly apart from the icon, close enough to read as its
+// badge. (On a 55 x 44 tile of a four-column grid that is by the tile's own corner.)
+inline constexpr float kTileDotOutRight = 10.0f;
+inline constexpr float kTileDotOutDown = 5.0f;
+
+// Where a Favorites tile of `width` x `height` shows the dot (mirrored in a right-to-left sidebar): at a fixed distance from the centred favicon's
+// bottom-right corner, whatever the tile's width (a lone Favorite's tile is the whole row), and never outside the tile where it is narrow.
+inline constexpr AttentionDot FavoriteTileDot(int width, int height, bool rtl) {
+  const float w = static_cast<float>(std::max(width, 0));
+  const float h = static_cast<float>(std::max(height, 0));
+  const float outer = kTileDotRadius + kTileDotRing;
+  float x = w / 2 + kFaviconHalf + kTileDotOutRight;
+  float y = h / 2 + kFaviconHalf + kTileDotOutDown;
+  x = std::max(std::min(x, w - outer), outer);
+  y = std::max(std::min(y, h - outer), outer);
+  return {rtl ? w - x : x, y, kTileDotRadius, kTileDotRing};
+}
+
+// Whether a tile or row shows the dot at all: the page wants attention, and the icon is not showing its loading animation or a crashed page's
+// icon in its place (TabIcon paints no indicator then either).
+inline constexpr bool ShowsAttentionDot(bool wants_attention, bool loading, bool crashed) {
+  return wants_attention && !loading && !crashed;
+}
+
+}  // namespace crescent
