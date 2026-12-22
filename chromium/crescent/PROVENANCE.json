@@ -1188,6 +1188,63 @@
     "menus_file_smoke.cc": {
       "provenance": "crescent"
     },
+    "mod_api_backend.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_backend.h": {
+      "provenance": "crescent"
+    },
+    "mod_api_caller.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_caller.h": {
+      "provenance": "crescent"
+    },
+    "mod_api_events.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_events.h": {
+      "provenance": "crescent"
+    },
+    "mod_api_gate.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_gate.h": {
+      "provenance": "crescent"
+    },
+    "mod_api_methods.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_methods.h": {
+      "provenance": "crescent"
+    },
+    "mod_api_permissions.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_permissions.h": {
+      "provenance": "crescent"
+    },
+    "mod_api_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_spaces.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_spaces.h": {
+      "provenance": "crescent"
+    },
+    "mod_api_theme.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_theme.h": {
+      "provenance": "crescent"
+    },
+    "mod_manifest_handler.cc": {
+      "provenance": "crescent"
+    },
+    "mod_manifest_handler.h": {
+      "provenance": "crescent"
+    },
     "mods_engine.cc": {
       "provenance": "crescent"
     },

@@ -42,6 +42,10 @@ inline bool IsThemeVarsCssPath(std::string_view path) {
 // Profile last showed.
 ThemeTokens ThemeTokensForContents(content::WebContents* contents, BrowserWindowInterface* owner = nullptr);
 
+// The window an extension's page is in, as Chromium answers the extension's own chrome.windows.getCurrent(): the window that holds its tab, or the one its side panel is open
+// in. Null for a page that is no extension's, or in no window. (Here because this file is compiled with the browser view, which may ask Chromium's extension system.)
+BrowserWindowInterface* WindowOfExtensionPage(content::WebContents* contents);
+
 // theme.css: the variables of the default look, in the light and dark schemes (`@media (prefers-color-scheme: light)`), as ":root { ... }". The same text for
 // everyone: it takes no Profile and no Space, so no look of a person can be in it.
 std::string ThemeVarsFallbackCss();

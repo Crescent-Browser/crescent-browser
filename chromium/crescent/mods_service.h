@@ -30,6 +30,11 @@ namespace crescent {
 
 class ModsService;
 class ModsPolicyProvider;
+class ModApiEvents;
+
+namespace config {
+class ModRefusalLog;
+}
 
 #if !BUILDFLAG(IS_WIN)
 class ModsService : public KeyedService, public ModsHost, public extensions::ExtensionRegistryObserver {
@@ -45,6 +50,10 @@ class ModsService : public KeyedService, public ModsHost, public extensions::Ext
   // Null until Chromium's extension system is ready.
   ModsEngine* engine() { return engine_.get(); }
   const ModsEngine* engine() const { return engine_.get(); }
+  // The refusals of chrome.crescent to the mods of this Profile (mod_api_gate.h), kept until the Profile is gone.
+  config::ModRefusalLog* refusals() { return refusals_.get(); }
+  // What tells the mods of changes; null before the extension system is ready and after Shutdown.
+  ModApiEvents* api_events() { return api_events_.get(); }
 
   // ModsHost:
   Installed Find(const std::string& extension_id) override;
@@ -73,8 +82,11 @@ class ModsService : public KeyedService, public ModsHost, public extensions::Ext
   raw_ptr<Profile> profile_;
   raw_ptr<extensions::ExtensionRegistry> registry_;
   std::unique_ptr<ModsEngine> engine_;
+  std::unique_ptr<config::ModRefusalLog> refusals_;
   // Crescent's management-policy provider: what Chromium asks where it acts (mods_service.cc). Registered in Chromium's ManagementPolicy once the extension system is ready.
   std::unique_ptr<ModsPolicyProvider> provider_;
+  // The events of chrome.crescent (mod_api_events.h): they ask the engine whether an extension is a mod that is on, so they are made after it and end before it.
+  std::unique_ptr<ModApiEvents> api_events_;
   base::ScopedObservation<extensions::ExtensionRegistry, extensions::ExtensionRegistryObserver> registry_observation_{this};
   base::CallbackListSubscription mods_subscription_;
   base::WeakPtrFactory<ModsService> weak_factory_{this};

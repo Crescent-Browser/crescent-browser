@@ -11,6 +11,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/weak_ptr.h"
 #include "base/values.h"
+#include "chrome/browser/extensions/window_controller.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/prefs/pref_change_registrar.h"
 #include "components/prefs/pref_service.h"
@@ -26,6 +27,8 @@
 #include "crescent/theme_vars_policy.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
+#include "extensions/browser/extension_function_dispatcher.h"
+#include "extensions/browser/extension_web_contents_observer.h"
 #include "ui/native_theme/os_settings_provider.h"
 
 namespace crescent {
@@ -49,6 +52,12 @@ ThemeTokens ThemeTokensForContents(content::WebContents* contents, BrowserWindow
   Profile* original = Profile::FromBrowserContext(contents->GetBrowserContext())->GetOriginalProfile();
   const std::string space = SpaceOfContents(contents, owner);
   return space.empty() ? CurrentThemeTokens(original) : SpaceThemeTokens(original, space);
+}
+
+BrowserWindowInterface* WindowOfExtensionPage(content::WebContents* contents) {
+  extensions::ExtensionWebContentsObserver* observer = contents ? extensions::ExtensionWebContentsObserver::GetForWebContents(contents) : nullptr;
+  extensions::WindowController* window = observer ? observer->dispatcher()->GetExtensionWindowController() : nullptr;
+  return window ? window->GetBrowserWindowInterface() : nullptr;
 }
 
 std::string ThemeVarsFallbackCss() {

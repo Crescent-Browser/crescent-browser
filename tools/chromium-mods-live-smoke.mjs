@@ -239,9 +239,9 @@ async function start(profile, load = null) {
   }
 }
 
+// The one warning that stays: the staged copy lists nobody in externally_connectable, on purpose. The two the `crescent` key and permission caused before
+// chrome.crescent was registered (0008 patch) are gone, and one coming back fails this check.
 const KNOWN_WARNINGS = [
-  "Unrecognized manifest key 'crescent'.",
-  "Permission 'crescent' is unknown",
   "'externally_connectable' specifies neither 'matches' nor 'ids'",
 ];
 const find = (list, id) => list.find(e => e.id === id);
@@ -254,8 +254,8 @@ async function assertRunning(browser, folder, what) {
   assert.equal(mod.location, 'UNPACKED', what + ': location');
   assert.equal(await realpath(mod.path), await realpath(folder), what + ': path');
   assert.deepEqual(mod.disableReasons, [], what + ': disable reasons');
-  // Chromium records the staged manifest's warnings when developer mode is on or the mod is reloaded. Two are known until chrome.crescent is registered
-  // (the `crescent` key and permission), and one stays: the staged copy lists nobody in externally_connectable on purpose. Anything else fails.
+  // Chromium records the staged manifest's warnings when developer mode is on or the mod is reloaded. One is known: the staged copy lists nobody in
+  // externally_connectable on purpose. Anything else fails, the `crescent` key and permission included.
   const unknown = mod.errorText.filter(text => !KNOWN_WARNINGS.some(known => text.startsWith(known)));
   assert.deepEqual(unknown, [], what + ': errors ' + JSON.stringify(mod.errorText));
   return mod;

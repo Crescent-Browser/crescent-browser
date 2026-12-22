@@ -43,7 +43,7 @@ This is the file `mods new` makes for a panel, with a permission added.
 * A file with more than one name (a hard link) is an error, and `manifest.json` with one is not read at all.
 * `crescent.v` is 1. A mod with a higher number needs a newer Crescent, and nothing else of it is read. `crescent.id` is the mod's id and must be the folder's name.
 * `kinds` lists what the mod fills, and `entries` has one entry for each. `panel` needs `side_panel.default_path` and the `sidePanel` permission. `sidebar_widget` is a list of lines (`id`, `title`, and `on_click`: `"event"`, `"panel"` or `{ "open": "https://..." }`). `start_page` is `{ "path", "title" }`. `page` is a list of `{ "id", "path", "title" }`.
-* A mod's own code may always use `chrome.crescent.theme.get()` and `theme.onChanged` (a page also gets the theme as `--crescent-*` CSS variables from `crescent-theme.js`). Every other part of `chrome.crescent` needs its permission listed in `crescent.permissions`, or in `crescent.optional_permissions` to be asked for when first used.
+* A mod's own code may always use `chrome.crescent.theme.get()` and `theme.onChanged` (the event has no argument: call `theme.get()` when it fires, because each page of a mod can be in a differently themed Space; a page also gets the theme as `--crescent-*` CSS variables from `crescent-theme.js`). Every other part of `chrome.crescent` needs its permission listed in `crescent.permissions`, or in `crescent.optional_permissions` to be asked for when first used.
 
 | Permission | What the person is told |
 | --- | --- |
