@@ -5,6 +5,8 @@
 #include <string>
 
 #include "base/functional/callback.h"
+#include "build/build_config.h"
+#include "ui/gfx/native_ui_types.h"
 
 class BrowserWindowInterface;
 class Profile;
@@ -78,5 +80,13 @@ void StepSpace(BrowserWindowInterface* from, int direction);
 // moves the Space's content with the fingers and settles on Arc's curve,
 // stepping one Space (space_pager_policy.h).
 std::unique_ptr<views::View> CreateSidebarSwipe(BrowserWindowInterface* browser);
+
+#if BUILDFLAG(IS_WIN)
+// What a switch needs and the views layer does not say (input_state_win.cc).
+// Whether `window` is minimized and would un-minimize to maximized.
+bool IsMinimizedFromMaximized(gfx::NativeWindow window);
+// Keeps `window` off the screen while its state changes, or gives it back.
+void SetWindowCloaked(gfx::NativeWindow window, bool cloaked);
+#endif
 
 }  // namespace crescent

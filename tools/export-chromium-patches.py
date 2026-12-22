@@ -114,11 +114,11 @@ objects.mkdir()
 alternates = [str((source / git('rev-parse', '--git-path', 'objects').strip()).resolve()), os.environ.get('GIT_ALTERNATE_OBJECT_DIRECTORIES')]
 scratch_env = {**os.environ, 'GIT_INDEX_FILE': str(objects.parent / 'index'), 'GIT_OBJECT_DIRECTORY': str(objects),
                'GIT_ALTERNATE_OBJECT_DIRECTORIES': os.pathsep.join(filter(None, alternates))}
+settings = ['-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', '-c', 'core.splitIndex=false']
 
 
 def tree_without_windows(paths):
     """The git tree of the checkout's `paths` over upstream, with the Windows patches taken off."""
-    settings = ['-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', '-c', 'core.splitIndex=false']
     git(*settings, 'read-tree', 'HEAD', env=scratch_env)
     for start in range(0, len(paths), 100):  # Windows limits a command line's length
         git(*settings, 'add', '-A', '-f', '--', *paths[start:start + 100], env=scratch_env)
@@ -187,7 +187,9 @@ def strings_diffs(path):
     current = current_text(path)
     if current == rule:
         return diff_from_head([path]), ''
-    return text_diff(path, upstream, rule), text_diff(path, rule, current)
+    # A changed file mode goes with the rest.
+    mode = file_mode('HEAD', path)
+    return text_diff(path, upstream, rule, (mode, mode)), text_diff(path, rule, current, (mode, file_mode(tree, path)))
 
 
 def patch_for(path):
@@ -231,6 +233,17 @@ for name in FIXED + WINDOWS:
 for name, text in outputs.items():
     if text:
         (stack / name).write_bytes(text.encode())
+# Forward from upstream they must give the checkout again, file modes included: nothing in it may be missing from the patches.
+git(*settings, 'read-tree', 'HEAD', env=scratch_env)
+for patch in sorted(stack.glob('*.patch')):
+    if patch.name not in WINDOWS:
+        result = subprocess.run(['git', *settings, 'apply', '--cached', '--whitespace=nowarn', str(patch)],
+                                cwd=source, env=scratch_env, capture_output=True, encoding='utf-8')
+        if result.returncode:
+            sys.exit(f'The new {patch.name} does not apply, so nothing was written:\n' + result.stderr)
+written = git(*settings, 'write-tree', env=scratch_env).strip()
+if written != tree:
+    sys.exit('The new patches do not give the checkout again, so nothing was written. Different:\n' + git('diff', '--raw', '--no-renames', written, tree, env=scratch_env))
 ok, message = patch_stream.check(source, sorted(stack.glob('*.patch')), reverse=True)
 if not ok:
     sys.exit('The new patches do not reverse-apply as one stack, so nothing was written:\n' + message)

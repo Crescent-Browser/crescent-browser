@@ -1400,9 +1400,13 @@ if (is_mac) {
     outputs = [ "{{bundle_resources_dir}}/crescent_blocking/{{source_file_part}}" ]
   }
 } else if (is_win) {
-  copy("crescent_blocking_extension") {
+  copy("crescent_blocking_extension_files") {
     sources = crescent_blocking_extension_files
     outputs = [ "$root_out_dir/resources/crescent_blocking/{{source_file_part}}" ]
+  }
+  # A data dependency, so that the files are in the list of what the browser needs at run time (gn desc ... runtime_deps).
+  group("crescent_blocking_extension") {
+    data_deps = [ ":crescent_blocking_extension_files" ]
   }
 }
 # The All Snoozed panel's list, row words and empty state (all_snoozed_policy.h).

@@ -580,7 +580,7 @@ group = "windows"
 priority = "browser"
 macos = ["Mod+Ctrl+N"]
 linux = []
-windows = []
+windows = ["Alt+Shift+E"]
 
 [[command]]
 id = "window.new_little"
@@ -589,7 +589,7 @@ group = "windows"
 priority = "browser"
 macos = ["Mod+Alt+N"]
 linux = []
-windows = []
+windows = ["Alt+Shift+L"]
 
 [[command]]
 id = "window.close"

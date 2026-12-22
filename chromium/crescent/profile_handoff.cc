@@ -97,11 +97,17 @@
 #include "ui/views/view_utils.h"
 #include <functional>
 #include "components/sessions/core/session_id.h"
+#if BUILDFLAG(IS_WIN)
+#include "ui/aura/window.h"
+#endif
 #include "ui/base/base_window.h"
 #include "ui/base/idle/idle.h"
+#include "ui/display/display.h"
+#include "ui/display/screen.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/events/event.h"
+#include "ui/events/event_target.h"
 #include "ui/events/event_handler.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
@@ -211,10 +217,14 @@ views::Widget* WidgetOf(BrowserWindowInterface* browser) {
   return view ? view->GetWidget() : nullptr;
 }
 
-// Whether Crescent is the app the person is in. Only the Mac has the app-level state; elsewhere a key window decides.
+// Whether Crescent is the app the person is in: on Windows, whether the window in front is one of this process.
 bool CrescentIsActiveApp() {
 #if BUILDFLAG(IS_MAC)
   return ui::IsActiveApplication();
+#elif BUILDFLAG(IS_WIN)
+  DWORD process = 0;
+  ::GetWindowThreadProcessId(::GetForegroundWindow(), &process);
+  return process == ::GetCurrentProcessId();
 #else
   return true;
 #endif
@@ -230,6 +240,74 @@ bool HoldsKey(BrowserWindowInterface* browser) {
     if (owned->IsActive()) return true;
   }
   return false;
+}
+
+PictureRect ToPictureRect(const gfx::Rect& rect) { return {rect.x(), rect.y(), rect.width(), rect.height()}; }
+gfx::Rect ToGfxRect(const PictureRect& rect) { return gfx::Rect(rect.x, rect.y, rect.width, rect.height); }
+
+// Windows keeps "maximized" as a state of the window, apart from its size; elsewhere the bounds say it all.
+bool IsMaximizedState(ui::BaseWindow* window) {
+#if BUILDFLAG(IS_WIN)
+  return window->IsMaximized();
+#else
+  return false;
+#endif
+}
+
+// Brings `browser` to the planned state and bounds (PlanWindowState).
+void ApplyWindowPlace(BrowserWindowInterface* browser, const WindowStatePlan& plan, const gfx::Rect& bounds) {
+  ui::BaseWindow* window = browser->GetWindow();
+  views::Widget* widget = nullptr;
+#if BUILDFLAG(IS_WIN)
+  if (plan.changes_state()) widget = WidgetOf(browser);  // Windows would animate the change.
+#endif
+  if (widget) widget->SetVisibilityChangedAnimationsEnabled(false);
+  if (plan.restore) {
+    if (window->IsMinimized()) window->Restore();
+    if (IsMaximizedState(window)) window->Restore();  // Un-minimizing may bring the maximized state back.
+  }
+  if (plan.set_bounds) window->SetBounds(bounds);
+  if (plan.maximize) window->Maximize();
+  if (widget) widget->SetVisibilityChangedAnimationsEnabled(true);
+}
+
+// What is left of giving `to` the place of `from` once `to` is shown. Only Windows leaves anything: a change of state is made on
+// a window that is shown (activating a hidden one leaves its page without the keyboard) but cloaked, so no other size is seen.
+struct PlaceTaken {
+  base::OnceClosure once_shown;
+  base::ScopedClosureRunner uncloak;
+};
+
+// Gives `to` the place of `from`: its bounds, and on Windows its maximized state.
+PlaceTaken TakeWindowPlace(BrowserWindowInterface* from, BrowserWindowInterface* to) {
+  ui::BaseWindow* source = from->GetWindow();
+  ui::BaseWindow* target = to->GetWindow();
+  WindowStateFacts facts;
+  facts.target_minimized = target->IsMinimized();
+#if BUILDFLAG(IS_WIN)
+  facts.source_minimized = source->IsMinimized();
+  facts.source_maximized = source->IsMaximized() || (facts.source_minimized && IsMinimizedFromMaximized(source->GetNativeWindow()));
+  facts.target_maximized = target->IsMaximized();
+  facts.same_place = target->GetRestoredBounds() == source->GetRestoredBounds() &&
+                     (facts.source_minimized || target->GetBounds() == source->GetBounds());
+#endif
+  const WindowStatePlan plan = PlanWindowState(facts);
+  gfx::Rect bounds = plan.use_restored_bounds ? source->GetRestoredBounds() : source->GetBounds();
+  if (plan.maximize && !facts.source_minimized) {
+    const gfx::Rect work_area = display::Screen::Get()->GetDisplayMatching(source->GetBounds()).work_area();
+    bounds = ToGfxRect(RectToMaximizeFrom(ToPictureRect(bounds), ToPictureRect(work_area)));
+  }
+  PlaceTaken taken;
+#if BUILDFLAG(IS_WIN)
+  if (plan.changes_state()) {
+    SetWindowCloaked(target->GetNativeWindow(), true);
+    taken.uncloak.ReplaceClosure(base::BindOnce(&SetWindowCloaked, base::Unretained(target->GetNativeWindow()), false));
+    taken.once_shown = base::BindOnce(&ApplyWindowPlace, base::Unretained(to), plan, bounds);
+    return taken;
+  }
+#endif
+  ApplyWindowPlace(to, plan, bounds);
+  return taken;
 }
 
 // The window a hand-off last put in front (it may be showing still, or its swap may be waiting on its first frame).
@@ -432,6 +510,7 @@ void FinishTakeOver(Window from, Selection select, Window target_weak) {
   bool wait = false;
   bool stack = false;
   bool activate = true;
+  PlaceTaken taken;
   if (cross) {
     ui::BaseWindow* source = from->GetWindow();
     WindowSwapFacts facts;
@@ -441,10 +520,7 @@ void FinishTakeOver(Window from, Selection select, Window target_weak) {
     facts.target_fullscreen = window->IsFullscreen();
     // The key window may be a dialog or bubble of the source: the source is not "active" then, yet the target must be.
     facts.source_active = CrescentIsActiveApp() && HoldsKey(from.get());
-    if (ShouldCopyBounds(facts)) {
-      if (window->IsMinimized()) window->Restore();
-      window->SetBounds(source->GetBounds());
-    }
+    if (ShouldCopyBounds(facts)) taken = TakeWindowPlace(from.get(), target);
     wait = ShouldAwaitFirstFrame(facts);
     stack = ShouldStackAboveSource(facts);
     activate = ShouldActivateTarget(facts);
@@ -456,11 +532,15 @@ void FinishTakeOver(Window from, Selection select, Window target_weak) {
   views::Widget* target_widget = source_widget ? WidgetOf(target) : nullptr;
   if (source_widget && target_widget) {
     ShowWithoutAnimation(target, /*activate=*/false);
+    if (taken.once_shown) std::move(taken.once_shown).Run();
     target_widget->StackAboveWidget(source_widget);
     TraceSwitch("stacked", select.trace.get());
+    taken.uncloak.RunAndReset();
     if (activate) window->Activate();
   } else {
     ShowWithoutAnimation(target);  // Also activates.
+    if (taken.once_shown) std::move(taken.once_shown).Run();
+    taken.uncloak.RunAndReset();
     activate = true;
   }
   TraceSwitch("shown", select.trace.get());
@@ -550,9 +630,6 @@ std::set<SwipeHandler*>& LiveSwipeHandlers() {
 // time a window arrives at a Space. False, to be asked again soon, while a swipe, a slide or a picture being taken is
 // using them.
 bool ReleaseSpacePictures();
-
-PictureRect ToPictureRect(const gfx::Rect& rect) { return {rect.x(), rect.y(), rect.width(), rect.height()}; }
-gfx::Rect ToGfxRect(const PictureRect& rect) { return gfx::Rect(rect.x, rect.y, rect.width, rect.height); }
 
 // Draws a neighbouring Space's picture; moved sideways by its layer.
 class SpacePictureView : public views::View {
@@ -662,23 +739,7 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
   }
 
   void OnScrollEvent(ui::ScrollEvent* event) override {
-    if (event->type() != ui::EventType::kScroll || !window_) return;
-    // Over the sidebar footer (its padding included) a sideways swipe scrolls
-    // the Space icons instead.
-    for (auto* view = static_cast<views::View*>(event->target()); view; view = view->parent()) {
-      if (view->GetID() == kSidebarFooterViewID) return;
-    }
-    // The Library covers the lists: the Space swipe is not for it, and one that was
-    // already tracking is called off by its last phase as usual.
-    if (IsInLibraryPanel(static_cast<views::View*>(event->target()))) {
-      if (tracking_) {  // a swipe the Library took over from: the lists settle back
-        idle_.Stop();
-        animation_.Stop();
-        tracking_ = false;
-        Shift(0);
-      }
-      return;
-    }
+    if (event->type() != ui::EventType::kScroll || !window_ || !SwipeMayTake(event->target())) return;
     // Restore the lists before routing this very event to the pager or list.
     CancelIconSlide();
     const float dx = event->x_offset();
@@ -736,6 +797,59 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
     Shift(offset_);
   }
 
+#if BUILDFLAG(IS_WIN)
+  // The same swipe from Windows' wheel messages (SpaceWheelGesture, space_pager_policy.h).
+  void OnMouseEvent(ui::MouseEvent* event) override {
+    if (event->type() != ui::EventType::kMousewheel || !window_ || event->IsControlDown() || event->IsShiftDown()) return;
+    // A wheel event no view has handled is sent again for every parent of the view under the pointer: it counts once.
+    static constexpr char kSeen[] = "crescent_space_swipe";
+    if (event->properties() && event->properties()->contains(kSeen)) return;
+    event->SetProperty(kSeen, {});
+    if (!SwipeMayTake(event->target())) return;
+    CancelIconSlide();
+    const auto* wheel = event->AsMouseWheelEvent();
+    const int64_t time = event->time_stamp().since_origin().InMilliseconds();
+    static SpaceWheelGesture gesture;
+    // Not a new swipe while the last one is still sliding, nor the rest of one that something else ended.
+    if ((gesture.idle(time) && animation_.is_animating()) || (gesture.following() && !gesture.idle(time) && !tracking_)) {
+      gesture.Spend(time);
+    }
+    const SpaceWheelResult result = gesture.Add(wheel->x_offset(), wheel->y_offset(), time);
+    if (result.use == SpaceWheelUse::kLeave) return;
+    if (result.use == SpaceWheelUse::kTake) {
+      event->SetHandled();
+    } else if (result.use == SpaceWheelUse::kNotch) {
+      event->SetHandled();
+      StepOnce(result.direction);
+    } else if (tracking_ || Begin()) {
+      event->SetHandled();
+      travel_ = result.travel;
+      if (gfx::Animation::PrefersReducedMotion()) {
+        if (std::abs(travel_) >= kReducedMotionThreshold) {
+          tracking_ = false;
+          gesture.Spend(time);
+          Step(travel_ > 0 ? -1 : 1);
+        }
+      } else {
+        offset_ = SpacePagerOffset(travel_, width_, has_previous_, has_next_);
+        Shift(offset_);
+        // Windows does not say when the fingers lift, and momentum looks like them: past the distance that goes on to a Space
+        // the swipe goes on at once.
+        if (SpacePagerTarget(offset_, /*velocity=*/0, width_, has_previous_, has_next_) != 0) {
+          gesture.Spend(time);
+          Release();
+          return;
+        }
+      }
+      // Short of it, a pause springs back.
+      idle_.Start(FROM_HERE, base::Milliseconds(SpaceWheelMetrics().pause_ms),
+                  base::BindOnce(&SwipeHandler::WheelEnded, base::Unretained(this)));
+    } else {
+      gesture.Leave();
+    }
+  }
+#endif
+
   // gfx::AnimationDelegate:
   void AnimationProgressed(const gfx::Animation* animation) override {
     if (click_offset_ && (!window_ || !window_->GetWindow()->IsVisible() ||
@@ -777,6 +891,42 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
 
  private:
   static constexpr float kReducedMotionThreshold = 60;
+
+  // Whether a swipe over `target` is the pager's to read.
+  bool SwipeMayTake(ui::EventTarget* target) {
+    // Over the sidebar footer (its padding included) a sideways swipe scrolls
+    // the Space icons instead.
+    for (auto* view = static_cast<views::View*>(target); view; view = view->parent()) {
+      if (view->GetID() == kSidebarFooterViewID) return false;
+    }
+    // The Library covers the lists: the Space swipe is not for it, and one that was
+    // already tracking is called off by its last phase as usual.
+    if (IsInLibraryPanel(static_cast<views::View*>(target))) {
+      if (tracking_) {  // a swipe the Library took over from: the lists settle back
+        idle_.Stop();
+        animation_.Stop();
+        tracking_ = false;
+        Shift(0);
+      }
+      return false;
+    }
+    return true;
+  }
+
+#if BUILDFLAG(IS_WIN)
+  // A wheel's tick: one Space, with the slide of a swipe that went on to it.
+  void StepOnce(int direction) {
+    if (tracking_ || animation_.is_animating() || !Begin()) return;
+    tracking_ = false;
+    if (!(direction < 0 ? has_previous_ : has_next_)) return;
+    if (gfx::Animation::PrefersReducedMotion()) {
+      Step(direction);
+      return;
+    }
+    const double to = direction < 0 ? width_ : -width_;
+    Animate(0, to, direction, SpacePagerDuration(0, to, width_) / 2);
+  }
+#endif
 
   static void SelectIconTarget(std::string space, int direction, std::optional<double> previous,
                                BrowserWindowInterface* target) {
@@ -1892,7 +2042,9 @@ void PrepareHiddenWindow(BrowserWindowInterface* hidden, BrowserWindowInterface*
   facts.source_fullscreen = source->IsFullscreen();
   facts.target_fullscreen = target->IsFullscreen();
   const base::TimeTicks start = base::TimeTicks::Now();
-  if (ShouldCopyBounds(facts) && target->GetBounds() != source->GetBounds()) target->SetBounds(source->GetBounds());
+  if (ShouldCopyBounds(facts) && MayPrepareBounds(IsMaximizedState(source), IsMaximizedState(target)) && target->GetBounds() != source->GetBounds()) {
+    target->SetBounds(source->GetBounds());
+  }
   const base::TimeTicks resized = base::TimeTicks::Now();
   widget->LayoutRootViewIfNecessary();
   LOG(INFO) << "CrescentSpaceSwitch prepared-layout resize=" << (resized - start).InMilliseconds()

@@ -100,6 +100,7 @@ class ExportTest(unittest.TestCase):
 class ChromiumExportTest(unittest.TestCase):
     """tools/export-chromium-patches.py with the Windows patches on the stack."""
     FIXED, MAIN = 'chrome/browser/fixed.cc', 'chrome/browser/both.cc'
+    STRINGS = 'chrome/app/chromium_strings.grd'
 
     def setUp(self):
         temporary = tempfile.TemporaryDirectory()
@@ -117,6 +118,7 @@ class ChromiumExportTest(unittest.TestCase):
         self.lines = [b'line %d\n' % number for number in range(30)]
         for path in (self.FIXED, self.MAIN, 'content/engine.cc', 'win_only.cc', 'chrome/app/other.txt'):
             self.write(path, b''.join(self.lines))
+        self.write(self.STRINGS, b'<message>Chromium</message>\n' + b''.join(self.lines[1:]))
         self.write(ICON, b'\0old')
         self.git('add', '-A')
         self.git('commit', '-qm', 'base')
@@ -244,6 +246,28 @@ class ChromiumExportTest(unittest.TestCase):
         (self.source / self.FIXED).chmod(0o755)
         self.export()
         self.assertIn(b'new mode 100755', self.stack()['0004-pinned-stash-lifecycle.patch'])
+
+    @unittest.skipIf(os.name == 'nt', 'Windows has no executable bit')
+    def test_an_executable_bit_on_a_product_string_file_is_kept(self):
+        self.edit(self.STRINGS, 0, b'<message>Crescent</message>\n')
+        self.edit(self.STRINGS, 10, b'crescent\n')
+        (self.source / self.STRINGS).chmod(0o755)
+        self.export()
+        after = self.stack()
+        self.assertNotIn(b'new mode', after['0003-crescent-product-strings.patch'])
+        self.assertIn(b'new mode 100755', after['0004-pinned-stash-lifecycle.patch'])
+
+    def test_patches_that_do_not_give_the_checkout_again_are_not_written(self):
+        # A tool that loses an edit: the comparison with the checkout finds it.
+        exporter = self.root / 'tools/export-chromium-patches.py'
+        text = exporter.read_text(encoding='utf-8')
+        lost = text.replace("return git('show', f'{tree}:{path}', env=scratch_env)", "return git('show', f'{tree}:{path}', env=scratch_env).replace('more', 'less')")
+        self.assertNotEqual(lost, text)
+        exporter.write_text(lost, encoding='utf-8')
+        before = self.stack()
+        self.edit(self.FIXED, 2, b'more\n')
+        self.assertIn('do not give the checkout again', self.export(status=1))
+        self.assertEqual(self.stack(), before)
 
 
 if __name__ == '__main__':

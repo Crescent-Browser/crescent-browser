@@ -211,6 +211,7 @@ class PeekView : public views::View,
   void Layout(PassKey) override;
   void OnPaint(gfx::Canvas* canvas) override;
   bool OnMousePressed(const ui::MouseEvent& event) override;
+  void AddedToWidget() override;
   void OnThemeChanged() override;
 
   // content::WebContentsObserver:
@@ -636,10 +637,14 @@ bool PeekView::OnMousePressed(const ui::MouseEvent& event) {
   return true;
 }
 
+void PeekView::AddedToWidget() {
+  // The page's holder takes its corners only once it is in a window, and the theme comes before that.
+  web_view_->holder()->SetNativeViewCornerRadii(gfx::RoundedCornersF(0, 0, kCardRadius, kCardRadius));
+}
+
 void PeekView::OnThemeChanged() {
   views::View::OnThemeChanged();
   card_->SetBackground(views::CreateRoundedRectBackground(ui::kColorDialogBackground, kCardRadius));
-  web_view_->holder()->SetNativeViewCornerRadii(gfx::RoundedCornersF(0, 0, kCardRadius, kCardRadius));
 }
 
 // --- PeekController --------------------------------------------------------

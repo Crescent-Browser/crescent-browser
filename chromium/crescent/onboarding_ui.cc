@@ -1779,6 +1779,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     Resolve(args[0], base::Value(base::DictValue()
                                      .Set("keys", std::move(keys))
                                      .Set("hub", hub)
+                                     .Set("syncAvailable", phone_sync::kPhoneSyncAvailable)
                                      .Set("archiveHours", EffectiveAutoArchiveHours(prefs()).value_or(0))
                                      .Set("mode", AppearanceModeName(ReadAppearanceMode(prefs())))));
   }

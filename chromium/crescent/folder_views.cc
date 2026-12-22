@@ -33,6 +33,7 @@
 #include "crescent/residency.h"
 #include "crescent/snooze_policy.h"
 #include "crescent/spaces_snoozed_policy.h"
+#include "crescent/spaces_board_policy.h"
 #include "crescent/snooze_icon.h"
 #include "crescent/all_snoozed_policy.h"
 #include "crescent/pinned_divider_policy.h"
@@ -1795,6 +1796,18 @@ class SpaceRowScrollView : public views::ScrollView {
     event->SetHandled();
     event->StopPropagation();
   }
+#if BUILDFLAG(IS_WIN)
+  // Windows sends wheels and touchpads as wheel messages, and a vertical wheel has to move this row too.
+  bool OnMouseWheel(const ui::MouseWheelEvent& event) override {
+    if (!contents()) return false;
+    const float limit = std::max(0, contents()->width() - GetVisibleRect().width());
+    const gfx::PointF before = CurrentOffset();
+    const float x = std::clamp(before.x() - SidewaysWheelDelta(event.x_offset(), event.y_offset()), 0.f, limit);
+    if (x == before.x()) return false;
+    ScrollToOffset(gfx::PointF(x, before.y()));
+    return true;
+  }
+#endif
 };
 BEGIN_METADATA(SpaceRowScrollView)
 END_METADATA
@@ -1810,6 +1823,9 @@ class SidebarFooter : public views::View {
   void OnScrollEvent(ui::ScrollEvent* event) override {
     if (row_) row_->OnScrollEvent(event);
   }
+#if BUILDFLAG(IS_WIN)
+  bool OnMouseWheel(const ui::MouseWheelEvent& event) override { return row_ && row_->OnMouseWheel(event); }
+#endif
  private:
   raw_ptr<SpaceRowScrollView> row_ = nullptr;
 };

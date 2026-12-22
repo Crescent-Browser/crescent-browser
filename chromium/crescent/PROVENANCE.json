@@ -1631,6 +1631,9 @@
     "sidebar_commands.h": {
       "provenance": "crescent"
     },
+    "sidebar_drag_interactive_uitest.cc": {
+      "provenance": "crescent"
+    },
     "sidebar_drop_resolver.h": {
       "provenance": "crescent"
     },
