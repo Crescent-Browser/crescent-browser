@@ -849,6 +849,7 @@ executable("file_keybindings_smoke") {
     "//components/prefs:test_support",
     "//ui/base",
     "//ui/events",
+    "//ui/strings:ui_strings",
   ]
 }
 
@@ -933,11 +934,12 @@ template("portable_cpp") {
 # native/core/** headers and did not rebuild an object when one changed. PR #347 added a field to struct Node in model.h; objects built earlier kept the old
 # layout, were linked with new ones, and every Hub or joined client aborted in ~Node ("pointer being freed was not allocated"). clang's -sys-header-deps puts
 # system headers in the -MMD depfile (a second -MD is refused by -Werror as an unused argument); every target that gets this config, through its configs or
-# through public_configs, is tracked. Windows builds record headers through /showIncludes:user and are not covered by this yet.
-# Check on the build machine: "ninja -t deps obj/crescent/sync_core/apply.o" must list native/core/sync/model.h.
+# through public_configs, is tracked. Windows builds record headers
+# through /showIncludes:user, which leaves them out in the same way and takes the same flag.
+# Check on the build machine: "ninja -t deps obj/crescent/sync_core/apply.o" (.obj on Windows) must list native/core/sync/publisher.h.
 config("sync_include") {
   if (is_win) {
-    cflags = [ "/imsvc" + rebase_path("//crescent", root_build_dir) ]  # clang-cl's spelling of -isystem
+    cflags = [ "/imsvc" + rebase_path("//crescent", root_build_dir), "-Xclang", "-sys-header-deps" ]  # /imsvc is clang-cl's spelling of -isystem
   } else {
     cflags = [ "-isystem", rebase_path("//crescent", root_build_dir), "-Xclang", "-sys-header-deps" ]
   }

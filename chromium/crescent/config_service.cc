@@ -441,14 +441,16 @@ bool KeepMetadata(const base::FilePath& from, const base::FilePath& to) {
   return fchmod(copy.get(), was.st_mode & 07777) == 0;  // last: a change of owner and an access list both move the mode
 }
 #elif BUILDFLAG(IS_WIN)
-// Gives `to` the security descriptor (owner, group and access list) and the attributes of `from`: the rename that follows keeps only what the new file has.
-// False when any of them is not kept, and for another user's file. Only an elevated process may give a file to the Administrators group or the system: the copy of
-// such a file stays this user's and keeps its access list (callers have asked first whether this user may write the original).
+// Gives `to` the access list and the attributes of `from`: the rename that follows keeps only what the new file has. False when any of them is not kept, and for
+// another user's file. The owner is not set where it is right already: that takes a right of its own, which a folder a person may only modify (the usual one on a
+// second drive) does not give. Only an elevated process may give a file to the Administrators group or the system: the copy of such a file stays this user's
+// (callers have asked first whether this user may write the original). The group means nothing to Windows itself.
 bool KeepMetadata(const base::FilePath& from, const base::FilePath& to) {
   const Owner owner = OwnerOf(from);
   if (owner != Owner::kThisUser && owner != Owner::kSystem) return false;
+  // An elevated process's new files can be the Administrators group's.
   const SECURITY_INFORMATION parts =
-      DACL_SECURITY_INFORMATION | (owner == Owner::kThisUser ? OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION : 0);
+      DACL_SECURITY_INFORMATION | (owner == Owner::kThisUser && OwnerOf(to) != Owner::kThisUser ? OWNER_SECURITY_INFORMATION : 0);
   DWORD size = 0;
   ::GetFileSecurityW(from.value().c_str(), parts, nullptr, 0, &size);
   if (!size) return false;
