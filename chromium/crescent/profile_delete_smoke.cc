@@ -2,7 +2,6 @@
 // The pure rules of deleting a Profile (crescent/profile_delete_policy.h): the typed name, the sentence that counts what goes, the choice for Spaces, what a failing send before the delete
 // does, and the host's list of deleted Profiles with what a start does with it. Synthetic values.
 #include <stdio.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <array>
