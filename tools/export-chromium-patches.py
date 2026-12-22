@@ -84,7 +84,8 @@ if args.fold_windows:
 
 
 def git(*command, cwd=source, check=True, env=None):
-    return subprocess.run(['git', *command], cwd=cwd, capture_output=True, encoding='utf-8', check=check, env=env).stdout
+    # Without optional locks a diff does not rewrite the checkout's index with fresh file times.
+    return subprocess.run(['git', '--no-optional-locks', *command], cwd=cwd, capture_output=True, encoding='utf-8', check=check, env=env).stdout
 
 
 def files_in(patch):
@@ -95,6 +96,8 @@ def files_in(patch):
     return names
 
 
+if git('diff', '--cached', '--name-only'):
+    sys.exit('The checkout has staged changes, so nothing was written; unstage them first.')
 fixed_files = set().union(*(files_in(p) for p in FIXED))
 modified = [f for f in git('diff', '--name-only').split() if f]
 # Files an earlier Chromium's own build steps left in a checkout that has since moved on: 157's DEPS hook wrote
@@ -116,7 +119,7 @@ scratch_env = {**os.environ, 'GIT_INDEX_FILE': str(objects.parent / 'index'), 'G
 def tree_without_windows(paths):
     """The git tree of the checkout's `paths` over upstream, with the Windows patches taken off."""
     settings = ['-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', '-c', 'core.splitIndex=false']
-    git(*settings, 'read-tree', 'HEAD', env=scratch_env)  # not the checkout's index, which may hold staged changes
+    git(*settings, 'read-tree', 'HEAD', env=scratch_env)
     for start in range(0, len(paths), 100):  # Windows limits a command line's length
         git(*settings, 'add', '-A', '-f', '--', *paths[start:start + 100], env=scratch_env)
     for name in reversed([n for n in WINDOWS if (patches / n).exists()]):
@@ -236,7 +239,7 @@ for name, text in outputs.items():
     path = patches / name
     if not text and not path.exists():
         continue
-    if not path.exists() or path.read_text(encoding='utf-8') != text:
+    if not path.exists() or path.read_bytes() != text.encode():
         changed.append(name)
         if not args.check:
             if text:

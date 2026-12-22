@@ -203,15 +203,32 @@ class ChromiumExportTest(unittest.TestCase):
             self.assertIn('nothing was written', self.export(*arguments, status=1))
             self.assertEqual(self.stack(), before)
 
-    def test_staged_changes_stay_out_and_the_git_folder_is_left_alone(self):
+    def test_staged_changes_are_refused(self):
         before = self.stack()
-        self.write('chrome/browser/staged.cc', b'// staged\n')
-        self.git('add', 'chrome/browser/staged.cc')
+        self.git('add', 'content/engine.cc')
+        self.edit('content/engine.cc', 2, b'more\n')
+        self.assertIn('unstage', self.export(status=1))
+        self.assertEqual(self.stack(), before)
+
+    def test_the_git_folder_is_left_alone(self):
         self.git('config', 'core.splitIndex', 'true')
-        files = sorted((self.source / '.git').rglob('*'))
+        self.git('config', 'splitIndex.maxPercentChange', '0')
+        self.git('update-index', '--split-index')
+        os.utime(self.source / 'win_only.cc', (1, 1))  # a new time, the same text: git diff would note it in the index
+        os.utime(self.source / 'chrome/app/other.txt', (1, 1))
+
+        def folder():
+            return {path: path.read_bytes() for path in (self.source / '.git').rglob('*') if path.is_file()}
+        before = folder()
+        self.assertIn('Would update: nothing', self.export('--check'))
+        self.assertEqual(folder(), before)
+
+    def test_a_patch_with_other_line_ends_is_written_again(self):
+        before = self.stack()
+        patch = self.patches / '0009-engine-media-and-network.patch'
+        patch.write_bytes(patch.read_bytes().replace(b'\n', b'\r\n'))
         self.export()
         self.assertEqual(self.stack(), before)
-        self.assertEqual(sorted((self.source / '.git').rglob('*')), files)
 
     def test_objects_the_environment_names_are_found(self):
         away = self.root / 'objects'
