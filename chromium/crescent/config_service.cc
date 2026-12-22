@@ -457,6 +457,8 @@ bool KeepMetadata(const base::FilePath& from, const base::FilePath& to) {
       !::SetFileSecurityW(to.value().c_str(), parts, descriptor.data())) {
     return false;
   }
+  // An access list may say less for the owner than for others, and this user owns the copy now: it must not lock them out of the next save.
+  if (owner == Owner::kSystem && !base::PathIsWritable(to)) return false;
   const DWORD attributes = ::GetFileAttributesW(from.value().c_str());
   return attributes != INVALID_FILE_ATTRIBUTES && ::SetFileAttributesW(to.value().c_str(), attributes);
 }
