@@ -982,7 +982,11 @@ class ShortcutEditor : public views::View,
     field_ = field_row->AddChildView(std::make_unique<views::Textfield>());
     field_row->SetFlexView(field_);
     field_->GetViewAccessibility().SetName(u"Shortcut combination");
+#if BUILDFLAG(IS_WIN)
+    field_->SetPlaceholderText(u"For example, Ctrl+Shift+Y or Alt+Shift+Y");
+#else
     field_->SetPlaceholderText(u"For example, Cmd+Shift+Y or Ctrl+Shift+Y");
+#endif
     if (binding) field_->SetText(FormatShortcut(*binding));
     initial_binding_ = binding;
     initial_text_ = std::u16string(field_->GetText());
@@ -2807,7 +2811,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     const SnapshotListing& listing = snapshots_;
     list->RemoveAllChildViews();
     const size_t count = listing.entries.size();
-    std::u16string text = count == 0 ? u"No snapshots yet. Take one with Shift-Command-D."
+#if BUILDFLAG(IS_WIN)
+    const std::u16string key = CurrentShortcutText(browser_.get(), kTakeSnapshotCommand);
+    const std::u16string none = key.empty() ? u"No snapshots yet. Take one from the Command Bar." : u"No snapshots yet. Take one with " + key + u".";
+#else
+    const std::u16string none = u"No snapshots yet. Take one with Shift-Command-D.";
+#endif
+    std::u16string text = count == 0 ? none
                                      : base::UTF8ToUTF16(SnapshotBytesText(listing.used)) + u" in " + base::NumberToString16(count) +
                                            (count == 1 ? u" snapshot." : u" snapshots.");
     text += u" Snapshots always leave 5 GB of the disk free.";
@@ -3103,15 +3113,6 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
 #endif
   }
   void Icons() {
-    auto* prefs = g_browser_process->local_state();
-    const auto* pref = prefs->FindPreference(kAppIconStyle);
-    bool supported = pref && pref->IsUserModifiable();
-#if !BUILDFLAG(IS_MAC)
-    supported = false;
-#endif
-    int selected = prefs->GetInteger(kAppIconStyle);
-    if (!IsAppIconStyle(selected)) selected = kAppIconMatchMode;
-    const AppearanceMode mode = ReadAppearanceMode(ProfilePrefs());
     // The theme is a Profile's setting: it is chosen on the Profile's own page.
     auto* theme_row = Row(Card(), u"Theme");
     const std::u16string theme_name = ThemeName(ReadTheme(ProfilePrefs()));
@@ -3170,6 +3171,16 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
            /*resettable=*/true);
     Bool(sidebar, u"Dim tabs that aren’t loaded", ProfilePrefs(), kDimUnloadedPref, /*resettable=*/true);
     Label(sidebar, u"A pinned page that hasn’t been opened this session, and a tab put to sleep, are drawn dimmer until you open them.", true);
+#if !BUILDFLAG(IS_WIN)  // Windows has no icon choice: the whole part is left out there
+    auto* prefs = g_browser_process->local_state();
+    const auto* pref = prefs->FindPreference(kAppIconStyle);
+    bool supported = pref && pref->IsUserModifiable();
+#if !BUILDFLAG(IS_MAC)
+    supported = false;
+#endif
+    int selected = prefs->GetInteger(kAppIconStyle);
+    if (!IsAppIconStyle(selected)) selected = kAppIconMatchMode;
+    const AppearanceMode mode = ReadAppearanceMode(ProfilePrefs());
     Label(body_, u"With Match Colour Mode, the Dock icon follows the Profile you are using.", true);
     Label(body_, u"Choose your Crescent icon", false);
     auto* card = Card();
@@ -3206,6 +3217,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }
 #if !BUILDFLAG(IS_MAC)
     Label(body_, u"Icon changes are available on macOS.", true);
+#endif
 #endif
     Action(Card(), u"Look, import, privacy and shortcuts", u"Welcome to Crescent Browser…",
            base::BindRepeating([](base::WeakPtr<BrowserWindowInterface> browser) {
