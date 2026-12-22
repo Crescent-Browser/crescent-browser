@@ -28,6 +28,7 @@
 #include "base/containers/span.h"
 #include "base/json/json_writer.h"
 #include "base/files/file_path.h"
+#include "base/files/file.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
@@ -1724,20 +1725,21 @@ void CommitThen(PrefService* prefs, base::OnceClosure then) {
   prefs->CommitPendingWrite(std::move(then));
 }
 
-// What the disk holds of a move's three files: Local State and the two Profiles' Preferences, read back (off the UI thread). nullopt when one cannot be read.
+// What the disk holds of a move's three files: Local State and the two Profiles' Preferences, read back (off the UI thread). nullopt when one cannot be read (profile_delete_policy.h:
+// MoveDiskFrom; a Profile made for the move has no Preferences file until Chromium first writes it).
 std::optional<MoveDisk> ReadMoveDisk(base::FilePath user_data_dir, MoveJournalEntry entry) {
-  std::string local_state, receiving, old;
-  if (!base::ReadFileToString(user_data_dir.Append(FILE_PATH_LITERAL("Local State")), &local_state) ||
-      !base::ReadFileToString(user_data_dir.Append(base::FilePath::FromUTF8Unsafe(entry.target)).Append(FILE_PATH_LITERAL("Preferences")), &receiving) ||
-      !base::ReadFileToString(user_data_dir.Append(base::FilePath::FromUTF8Unsafe(entry.source)).Append(FILE_PATH_LITERAL("Preferences")), &old)) {
-    return std::nullopt;
-  }
-  if (!IsJsonObjectText(local_state) || !IsJsonObjectText(receiving) || !IsJsonObjectText(old)) return std::nullopt;  // (a file that cannot be read says nothing: the step that waited does not hold)
-  MoveDisk disk;
-  disk.journal_present = LocalStateHasEntry(local_state, entry);
-  disk.receiving_has_adopted = PreferencesHaveSpace(receiving, entry.adopted);
-  disk.old_has_space = PreferencesHaveSpace(old, entry.space);
-  return disk;
+  const auto read = [](const base::FilePath& path) {
+    MoveFile file;
+    std::string text;
+    if (base::ReadFileToString(path, &text)) {
+      file.text = std::move(text);
+    } else {
+      file.missing = base::File(path, base::File::FLAG_OPEN | base::File::FLAG_READ).error_details() == base::File::FILE_ERROR_NOT_FOUND;
+    }
+    return file;
+  };
+  const auto preferences = [&](const std::string& profile) { return user_data_dir.Append(base::FilePath::FromUTF8Unsafe(profile)).Append(FILE_PATH_LITERAL("Preferences")); };
+  return MoveDiskFrom(entry, read(user_data_dir.Append(FILE_PATH_LITERAL("Local State"))), read(preferences(entry.target)), read(preferences(entry.source)));
 }
 
 // Commits the Preferences and, once the reply comes, reads the files back and says (`then(held)`) whether what `step` was to put on disk is there. The reply comes whether or not the write
@@ -2825,8 +2827,12 @@ void WriteJournalAndAdopt(Window from, std::shared_ptr<SpaceMove> move, base::We
     return;
   }
   WriteMoveJournal(move->journal);
-  CommitVerified(g_browser_process->local_state(), move->journal, MoveStep::kJournalCommitted,
-             base::BindOnce(&AfterJournalCommitted, from, move, target_weak, std::move(registry), std::move(folders), std::move(registry_before), std::move(folders_before), std::move(adopted)));
+  // The old Profile is on disk as it is now before the other takes anything: in the first seconds of a first start it has no Preferences file yet, and an interrupted move is taken back to that file.
+  Profile* source = LoadedProfile(move->source);
+  CommitThen(source ? source->GetPrefs() : nullptr,
+             base::BindOnce(&CommitVerified, g_browser_process->local_state(), move->journal, MoveStep::kJournalCommitted,
+                            base::BindOnce(&AfterJournalCommitted, from, move, target_weak, std::move(registry), std::move(folders), std::move(registry_before), std::move(folders_before),
+                                           std::move(adopted))));
 }
 
 // The Space is worked out for the receiving Profile and the Hub ids are resolved.
