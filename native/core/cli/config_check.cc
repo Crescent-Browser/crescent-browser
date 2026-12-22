@@ -13,12 +13,14 @@
 #include <array>
 #include <cerrno>
 #include <map>
+#include <optional>
 #include <ostream>
 #include <set>
 
 #include "native/core/cli/cli.h"
 #include "native/core/cli/commands.h"
 #include "native/core/fs/fs.h"
+#include "native/core/config/boost_files.h"
 #include "native/core/config/commands_map.h"
 #include "native/core/config/downloads_map.h"
 #include "native/core/config/live_folders_map.h"
@@ -798,6 +800,177 @@ std::string BuildPagesJson(const PagesStatus& pages) {
   return out;
 }
 
+// ---- SuperBoosts: superboosts/<id>/boost.toml, style.css and zap.css ----
+
+struct SuperBoostCheck {
+  std::string id;  // the folder's name, which is a boost id
+  bool ok = false;
+  std::string error;
+  bool enabled = true;
+  std::string loads;  // where its CSS loads from (config::BoostLoadsText); empty when nothing
+  std::vector<std::string> warnings;
+  size_t more_warnings = 0;
+};
+
+struct SuperBoostsStatus {
+  std::string folder_error;                  // superboosts/ could not be listed
+  std::vector<SuperBoostCheck> boosts;       // in byte order of the id
+  std::vector<BoostFolderSkip> skipped;      // folders that are not read, with the reason
+  bool listing_cut_short = false;
+  bool Any() const { return !folder_error.empty() || !boosts.empty() || !skipped.empty(); }
+  size_t WarningCount() const {
+    size_t count = skipped.size();
+    for (const SuperBoostCheck& boost : boosts) count += boost.warnings.size() + boost.more_warnings;
+    return count;
+  }
+};
+
+constexpr size_t kMaxLoadWarningsPerFile = 5;
+
+// One line for what a stylesheet would fetch, naming the file and the line, and for a var() what to do about it.
+std::string LoadWarning(const std::string& file, const CssLoad& load) {
+  std::string out = file + (load.line ? " line " + std::to_string(load.line) : std::string()) + ": ";
+  const std::string property = load.property.empty() ? std::string("a rule") : load.property;
+  switch (load.kind) {
+    case CssLoadKind::kVariable:
+      out += property + " takes var(), env() or attr(), which the page can point at an image or another resource. ";
+      out += property == "background" ? "Use background-color for a colour, or put the address in the CSS itself." : "Put the address in the CSS itself.";
+      return out;
+    case CssLoadKind::kProperty:
+      return out + property + " holds a web address as text, which another rule's image-set() can load.";
+    case CssLoadKind::kUrl:
+    case CssLoadKind::kImport:
+    case CssLoadKind::kImageSet:
+      break;
+  }
+  if (load.host.empty()) return out + "loads from the page's own site.";
+  if (load.host == "?") return out + "loads an address that is made from a variable.";
+  return out + "loads from " + load.host + ".";
+}
+
+// Reads one file of a boost's folder as the browser does (a link is followed). A file that is there and cannot be read is a problem of the boost, and a link that leads
+// nowhere is one too: it is never "no file", which would give a boost.toml's defaults, the whole host, to a boost that has lost its file.
+ReadOutcome ReadBoostText(const std::string& folder, const char* name, size_t max_bytes, std::optional<std::string>* out, std::string* problem) {
+  std::string text;
+  const std::string path = Join(folder, name);
+  const ReadOutcome outcome = ReadRegularFile(path, max_bytes, &text);
+  switch (outcome) {
+    case ReadOutcome::kOk: *out = std::move(text); break;
+    case ReadOutcome::kAbsent:
+      if (KindOf(path) == PathKind::kLink && problem->empty()) *problem = std::string(name) + " is a link that leads nowhere";
+      break;
+    case ReadOutcome::kNotRegular:
+      if (problem->empty()) *problem = std::string(name) + " is not a regular file";
+      break;
+    case ReadOutcome::kTooLarge:
+      if (problem->empty()) *problem = std::string(name) + " is larger than " + std::to_string(max_bytes / 1024) + " KiB";
+      break;
+    case ReadOutcome::kFailed:
+      if (problem->empty()) *problem = std::string(name) + " cannot be read";
+      break;
+  }
+  return outcome;
+}
+
+void ReadSuperBoostsFolder(const std::string& config_folder, Os os, SuperBoostsStatus* status) {
+  const std::string root = Join(config_folder, kSuperBoostsFolderName);
+  Listing listing = ListFolders(root, kMaxSuperBoostFolderEntries);
+  if (listing.error != 0) {
+    status->folder_error = "your superboosts folder can't be read (" + ErrnoText(listing.error) + ")";
+    return;
+  }
+  status->listing_cut_short = listing.cut_short;
+  BoostFolders chosen = SelectBoostFolders(std::move(listing.names), listing.cut_short);
+  for (const std::string& id : chosen.read) {
+    SuperBoostCheck check;
+    check.id = id;
+    const std::string folder = Join(root, id);
+    std::optional<std::string> toml;
+    std::optional<std::string> style;
+    std::optional<std::string> zap;
+    std::string problem;
+    ReadBoostText(folder, kBoostFileName, kMaxBoostFileBytes, &toml, &problem);
+    ReadBoostText(folder, kBoostStyleFileName, kMaxBoostCssBytes, &style, &problem);
+    ReadBoostText(folder, kBoostZapFileName, kMaxBoostCssBytes, &zap, &problem);
+    if (!problem.empty()) {
+      check.error = problem;
+      status->boosts.push_back(std::move(check));
+      continue;
+    }
+    // No public suffix list here: a site with "*." is told to be checked by the browser.
+    std::optional<std::string_view> toml_view;
+    if (toml) toml_view = std::string_view(*toml);
+    const BoostFile file = ReadBoostFile(id, toml_view, os, nullptr);
+    if (!file.ok) {
+      check.error = "boost.toml: " + file.error;
+      status->boosts.push_back(std::move(check));
+      continue;
+    }
+    check.enabled = file.enabled;
+    check.warnings = file.warnings;
+    check.more_warnings = file.more_warnings;
+    // What the CSS would fetch, from style.css, zap.css and the variables: a stylesheet that loads from a host is code, and the person is told where from, and which line.
+    BoostCssCheck all;
+    std::vector<std::string> load_lines;
+    const auto note = [&](const char* name, const std::optional<std::string>& text) {
+      if (!text) return true;
+      const BoostCssCheck one = CheckBoostCss(*text);
+      if (!one.problem.empty()) {
+        check.error = std::string(name) + " is " + one.problem;
+        return false;
+      }
+      size_t shown = 0;
+      for (const CssLoad& load : one.loads) {
+        if (++shown > kMaxLoadWarningsPerFile) break;
+        load_lines.push_back(LoadWarning(name, load));
+      }
+      if (one.loads.size() + one.more_loads > kMaxLoadWarningsPerFile) load_lines.push_back(std::string(name) + ": and " + std::to_string(one.loads.size() + one.more_loads - kMaxLoadWarningsPerFile) + " more loads");
+      for (const std::string& host : one.hosts) {
+        if (std::find(all.hosts.begin(), all.hosts.end(), host) == all.hosts.end() && all.hosts.size() < kMaxBoostCssLoads) all.hosts.push_back(host);
+      }
+      return true;
+    };
+    if (!note(kBoostStyleFileName, style) || !note(kBoostZapFileName, zap)) {
+      status->boosts.push_back(std::move(check));
+      continue;
+    }
+    size_t shown_vars = 0;
+    for (const CssLoad& load : file.var_loads) {
+      if (++shown_vars > kMaxLoadWarningsPerFile) break;
+      load_lines.push_back(std::string("boost.toml [vars]: ") + LoadWarning(kBoostFileName, load).substr(std::string(kBoostFileName).size() + 2));
+      if (std::find(all.hosts.begin(), all.hosts.end(), load.host) == all.hosts.end() && all.hosts.size() < kMaxBoostCssLoads) all.hosts.push_back(load.host);
+    }
+    check.loads = BoostLoadsText(all);
+    if (!check.loads.empty()) {
+      // First, so that the summary of a boost is what matters most about it.
+      check.warnings.insert(check.warnings.begin(), "Its CSS " + check.loads + ". CSS that loads from a host is code: that host can tell which page of yours it was used on.");
+    }
+    for (std::string& line : load_lines) check.warnings.push_back(std::move(line));
+    check.ok = true;
+    status->boosts.push_back(std::move(check));
+  }
+  status->skipped = std::move(chosen.skipped);
+}
+
+std::string BuildSuperBoostsJson(const SuperBoostsStatus& boosts) {
+  std::string out = "{\n    \"folderError\": " + (boosts.folder_error.empty() ? std::string("null") : JsonString(boosts.folder_error));
+  out += ",\n    \"boosts\": [";
+  for (size_t i = 0; i < boosts.boosts.size(); ++i) {
+    const SuperBoostCheck& boost = boosts.boosts[i];
+    out += std::string(i ? ",\n      " : "\n      ") + "{\"id\": " + JsonString(boost.id) + ", \"state\": " + JsonString(!boost.ok ? "error" : boost.enabled ? "on" : "off");
+    out += ", \"error\": " + (boost.error.empty() ? std::string("null") : JsonString(boost.error));
+    out += ", \"loads\": " + (boost.loads.empty() ? std::string("null") : JsonString(boost.loads));
+    out += ", \"warnings\": " + JsonStringList(boost.warnings) + ", \"moreWarnings\": " + std::to_string(boost.more_warnings) + "}";
+  }
+  out += boosts.boosts.empty() ? "]" : "\n    ]";
+  out += ",\n    \"skipped\": [";
+  for (size_t i = 0; i < boosts.skipped.size(); ++i) {
+    out += (i ? ", " : "") + std::string("{\"name\": ") + (boosts.skipped[i].name.empty() ? std::string("null") : JsonString(boosts.skipped[i].name)) + ", \"reason\": " + JsonString(boosts.skipped[i].reason) + "}";
+  }
+  out += "]\n  }";
+  return out;
+}
+
 bool IsFileProblem(const FileStatus& file) {
   return file.state == FileState::kError || file.state == FileState::kUnreadable || file.state == FileState::kTooLarge;
 }
@@ -814,6 +987,7 @@ struct Report {
   StatusLine summary;
   std::vector<std::string> notes;
   PagesStatus pages;
+  SuperBoostsStatus superboosts;
 };
 
 const char* SummaryKind(StatusLine::Kind kind) {
@@ -839,7 +1013,8 @@ std::string BuildJson(const Report& report) {
   std::string status = BuildStatusJson(report.document);
   while (!status.empty() && status.back() == '\n') status.pop_back();
   out += ",\n  \"status\": " + Indented(status, "  ");
-  out += ",\n  \"pages\": " + BuildPagesJson(report.pages) + "\n}\n";
+  out += ",\n  \"pages\": " + BuildPagesJson(report.pages);
+  out += ",\n  \"superboosts\": " + BuildSuperBoostsJson(report.superboosts) + "\n}\n";
   return out;
 }
 
@@ -913,6 +1088,18 @@ void WriteText(const Report& report, std::ostream& out) {
       warnings_of(page.warnings, page.more_warnings);
     }
     for (const PageFolderSkip& skip : pages.skipped) out << "  " << PageFolderSkipLabel(skip) << "  skipped: " << shown(skip.reason) << "\n";
+  }
+  if (report.superboosts.Any()) {
+    const SuperBoostsStatus& boosts = report.superboosts;
+    out << "\nSuperBoosts\n";
+    if (!boosts.folder_error.empty()) out << "  superboosts/  ERROR: " << shown(boosts.folder_error) << "\n";
+    for (const SuperBoostCheck& boost : boosts.boosts) {
+      if (boost.ok) out << "  " << shown(boost.id) << "  " << (boost.enabled ? "ok" : "ok (switched off)") << "\n";
+      else out << "  " << shown(boost.id) << "  ERROR: " << shown(boost.error) << "\n";
+      for (const std::string& warning : boost.warnings) out << "      warning: " << shown(warning) << "\n";
+      if (boost.more_warnings > 0) out << "      warning: and " << boost.more_warnings << " more\n";
+    }
+    for (const BoostFolderSkip& skip : boosts.skipped) out << "  " << shown(skip.name.empty() ? std::string("superboosts/") : skip.name) << "  skipped: " << shown(skip.reason) << "\n";
   }
   if (!report.fs_problems.empty()) out << "\nCould not be checked\n";
   for (const std::string& line : report.fs_problems) out << "  " << shown(line) << "\n";
@@ -1082,6 +1269,7 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
     ReadOmarchy(env, shipped_files, &document.themes, &report.notes);
 
     ReadPagesFolder(document.folder, &report.pages, &report.notes);
+    ReadSuperBoostsFolder(document.folder, env.os, &report.superboosts);
 
     report.summary = SummarizeStatus(document.files, document.themes);
     // Pages and pages.toml are files of the folder too: a folder with only those is not "no files", and their warnings are the summary when nothing before them is.
@@ -1094,6 +1282,23 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
         if (first.empty() && !page.warnings.empty()) first = "pages/" + page.id + ": " + page.warnings.front();
       }
       if (first.empty() && !pages.skipped.empty()) first = "pages/" + (pages.skipped.front().name.empty() ? std::string() : pages.skipped.front().name + ": ") + pages.skipped.front().reason;
+      if (count > 0 && !first.empty()) {
+        report.summary.kind = StatusLine::Kind::kWarning;
+        report.summary.text = first + (count > 1 ? " (and " + std::to_string(count - 1) + " more)" : std::string());
+      } else {
+        report.summary.kind = StatusLine::Kind::kAllLoaded;
+        report.summary.text = "All config files loaded";
+      }
+    }
+    // Boosts are files of the folder too: a folder with only those is not "no files", and their warnings are the summary when nothing before them is.
+    if (report.superboosts.Any() && (report.summary.kind == StatusLine::Kind::kNoFiles || report.summary.kind == StatusLine::Kind::kAllLoaded)) {
+      const SuperBoostsStatus& boosts = report.superboosts;
+      const size_t count = boosts.WarningCount();
+      std::string first;
+      for (const SuperBoostCheck& boost : boosts.boosts) {
+        if (first.empty() && !boost.warnings.empty()) first = "superboosts/" + boost.id + ": " + boost.warnings.front();
+      }
+      if (first.empty() && !boosts.skipped.empty()) first = "superboosts/" + (boosts.skipped.front().name.empty() ? std::string() : boosts.skipped.front().name + ": ") + boosts.skipped.front().reason;
       if (count > 0 && !first.empty()) {
         report.summary.kind = StatusLine::Kind::kWarning;
         report.summary.text = first + (count > 1 ? " (and " + std::to_string(count - 1) + " more)" : std::string());
@@ -1121,6 +1326,14 @@ int RunConfigCheck(const Invocation& invocation, Context& context) {
         if (!page.ok) report.problems.push_back("pages/" + page.id + ": " + PositionedError(page.error, page.error_line, page.error_column));
       }
       report.warning_count += pages.WarningCount();
+    }
+    {
+      const SuperBoostsStatus& boosts = report.superboosts;
+      if (!boosts.folder_error.empty()) report.problems.push_back(boosts.folder_error);
+      for (const SuperBoostCheck& boost : boosts.boosts) {
+        if (!boost.ok) report.problems.push_back("superboosts/" + boost.id + ": " + boost.error);
+      }
+      report.warning_count += boosts.WarningCount();
     }
     for (const std::string& line : fs_problems) report.problems.push_back(line);
     if (report.defaults_folder.empty() && located.error.empty()) report.problems.push_back("Crescent's shipped defaults were not found, so the themes that come with Crescent could not be read");

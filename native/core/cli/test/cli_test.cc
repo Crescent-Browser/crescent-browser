@@ -4180,6 +4180,90 @@ void PagesFiles(const Sandbox& box) {
   CheckEq(pages_of(RunCli(box, {"config", "check", "--json", "--dir", nothing.string()}).out, "nothing").GetString({"summary", "kind"}).value_or(""), "no_files", "an empty pages folder is no files");
 }
 
+// superboosts/<id>/boost.toml, style.css and zap.css: read by the same code the browser uses, with a warning for CSS that loads from a host (style.css, zap.css and the
+// variables alike), and a read that fails is a problem (a link to nowhere included).
+void SuperBoostFiles(const Sandbox& box) {
+  g_section = "superboosts";
+  const auto find = [](const config::Value& document, const std::string& id) -> const config::Value* {
+    const config::Value* list = At(document, {"superboosts", "boosts"});
+    for (size_t i = 0; list && i < list->size(); ++i) {
+      if (list->item(i).GetString({"id"}) == id) return &list->item(i);
+    }
+    return nullptr;
+  };
+  const auto warned = [](const config::Value* boost, const std::string& part) {
+    const config::Value* list = boost ? boost->Get({"warnings"}) : nullptr;
+    for (size_t i = 0; list && i < list->size(); ++i) {
+      if (list->item(i).string_value().find(part) != std::string::npos) return true;
+    }
+    return false;
+  };
+
+  const fs::path none = box.root / "superboosts-none";
+  Write(none / "settings.toml", "[appearance]\ntab_size = \"compact\"\n");
+  Result none_run = RunCli(box, {"config", "check", "--json", "--dir", none.string()});
+  CheckCode(none_run.code, 0, "a folder with no superboosts");
+  const config::Value none_document = Json(none_run.out, "no superboosts");
+  Check(At(none_document, {"superboosts", "boosts"}) && At(none_document, {"superboosts", "boosts"})->size() == 0, "no boosts");
+  CheckNo(RunCli(box, {"config", "check", "--dir", none.string()}).out, "SuperBoosts", "the text says nothing of them");
+
+  const fs::path dir = box.root / "superboosts-some";
+  Write(dir / "superboosts" / "quiet.example" / "boost.toml", "sites = [\"quiet.example\"]\n");
+  Write(dir / "superboosts" / "quiet.example" / "style.css", "a { color: red }\n");
+  Write(dir / "superboosts" / "style.example" / "boost.toml", "sites = [\"style.example\"]\n");
+  Write(dir / "superboosts" / "style.example" / "style.css", "@import url(\"https://style-cdn.example.net/x.css\");\n");
+  Write(dir / "superboosts" / "zap.example" / "boost.toml", "sites = [\"zap.example\"]\n");
+  Write(dir / "superboosts" / "zap.example" / "zap.css", ".ad { background: url(https://zap-cdn.example.net/x.png) }\n");
+  Write(dir / "superboosts" / "vars.example" / "boost.toml", "sites = [\"vars.example\"]\n[vars]\nbg = \"url(https://vars-cdn.example.net/x.png)\"\n");
+  Write(dir / "superboosts" / "vars.example" / "style.css", "a { color: red }\n");
+  Write(dir / "superboosts" / "var-use.example" / "boost.toml", "sites = [\"var-use.example\"]\n");
+  Write(dir / "superboosts" / "var-use.example" / "style.css", "a { background: var(--x) }\n");
+  Write(dir / "superboosts" / "off.example" / "boost.toml", "enabled = false\nsites = [\"off.example\"]\n");
+  const std::map<std::string, std::string> before = Snapshot(dir);
+  Result run = RunCli(box, {"config", "check", "--json", "--dir", dir.string()});
+  CheckCode(run.code, 0, "boosts with warnings are not problems");
+  const config::Value document = Json(run.out, "boosts");
+  const config::Value* quiet = find(document, "quiet.example");
+  Check(quiet && quiet->GetString({"state"}) == "on" && quiet->Get({"warnings"}) && quiet->Get({"warnings"})->size() == 0, "a boost with CSS that loads nothing is on, and has no warning");
+  const config::Value* style = find(document, "style.example");
+  Check(warned(style, "style-cdn.example.net") && warned(style, "style.css line 1"), "CSS that style.css loads from a host is a warning, with the host and the line");
+  const config::Value* zap = find(document, "zap.example");
+  Check(warned(zap, "zap-cdn.example.net") && warned(zap, "zap.css line 1"), "and so is zap.css's");
+  const config::Value* vars = find(document, "vars.example");
+  Check(warned(vars, "vars-cdn.example.net") && warned(vars, "[vars]"), "and so is an address in the variables");
+  const config::Value* var_use = find(document, "var-use.example");
+  Check(warned(var_use, "background takes var()") && warned(var_use, "Use background-color"), "a var() in background says what to use");
+  const config::Value* off = find(document, "off.example");
+  Check(off && off->GetString({"state"}) == "off", "a boost that is switched off says so");
+  Check(document.GetInteger({"warningCount"}).value_or(0) >= 4, "the warnings are counted");
+  Check(before == Snapshot(dir), "nothing in the folder changed");
+  Result text = RunCli(box, {"config", "check", "--dir", dir.string()});
+  CheckHas(text.out, "SuperBoosts", "the text has a SuperBoosts block");
+  CheckHas(text.out, "style.example  ok", "it lists the boost");
+  CheckHas(text.out, "warning: Its CSS loads from style-cdn.example.net", "and the warning, in plain words");
+
+  // A boost that does not load is a problem; so is a link that leads nowhere in place of a file.
+  const fs::path broken = box.root / "superboosts-broken";
+  Write(broken / "superboosts" / "bad.example" / "boost.toml", "sites = [\n");
+  Result broken_run = RunCli(box, {"config", "check", "--json", "--dir", broken.string()});
+  CheckCode(broken_run.code, 1, "a boost.toml that does not parse is a problem");
+  Check(find(Json(broken_run.out, "broken"), "bad.example") && find(Json(broken_run.out, "broken"), "bad.example")->GetString({"state"}) == "error", "and the boost is an error");
+  const fs::path link = box.root / "superboosts-link";
+  Write(link / "superboosts" / "gone.example" / "boost.toml", "sites = [\"gone.example\"]\n");
+  std::error_code ec;
+  fs::create_symlink(link / "nowhere", link / "superboosts" / "gone.example" / "style.css", ec);
+  Result link_run = RunCli(box, {"config", "check", "--json", "--dir", link.string()});
+  CheckCode(link_run.code, 1, "a style.css that is a link to nowhere is a problem, not no file");
+  CheckHas(link_run.out, "style.css is a link that leads nowhere", "and says so");
+  const fs::path link_toml = box.root / "superboosts-link-toml";
+  fs::create_directories(link_toml / "superboosts" / "gone.example");
+  fs::create_symlink(link_toml / "nowhere", link_toml / "superboosts" / "gone.example" / "boost.toml", ec);
+  Result toml_run = RunCli(box, {"config", "check", "--json", "--dir", link_toml.string()});
+  CheckCode(toml_run.code, 1, "and so is a boost.toml that is one: it is never the defaults for the whole host");
+  CheckHas(toml_run.out, "boost.toml is a link that leads nowhere", "and says so");
+}
+
+
 void LayoutFiles(const Sandbox& box) {
   g_section = "layout";
   const fs::path folder = box.root / "layout-files";
@@ -5936,6 +6020,7 @@ int main(int argc, char** argv) {
   DownloadsFiles(box);
   LayoutFiles(box);
   PagesFiles(box);
+  SuperBoostFiles(box);
   ModsFiles(box);
   Skills(box);
   OldLinks(box);
