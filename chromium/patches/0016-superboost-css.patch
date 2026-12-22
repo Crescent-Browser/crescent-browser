@@ -128,7 +128,7 @@
 +  deps += [ "//crescent:superboost_service" ]
    if (!is_win) {
      deps += [ "//crescent:control_service" ]
-   }
+     # code_trust_prompt.cc starts and stops mods (crescent/mods_engine.h): a copy of a mod that is approved is turned off in every Profile first.
 --- a/extensions/browser/extension_user_script_loader.cc
 +++ b/extensions/browser/extension_user_script_loader.cc
 @@ -516,6 +516,18 @@

@@ -207,6 +207,8 @@ bool IsHiddenCodePath(std::string_view path);
 bool IsNativeBinary(std::string_view head);
 // `text` as it can be shown in one line: what is not plain text, and every invisible character, is written as \u{AD} or \x.., and a long text is cut with "…".
 std::string PrintableCodeText(std::string_view text);
+// The same, never cut: for what a person reads in full before agreeing (a file shown in the approval prompt, a name).
+std::string WholeCodeText(std::string_view text);
 
 // ---- What changed ----
 

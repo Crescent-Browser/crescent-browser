@@ -250,6 +250,30 @@
     "cloud_social_auth_page.h": {
       "provenance": "crescent"
     },
+    "code_trust.cc": {
+      "provenance": "crescent"
+    },
+    "code_trust.h": {
+      "provenance": "crescent"
+    },
+    "code_trust_prompt.cc": {
+      "provenance": "crescent"
+    },
+    "code_trust_prompt.h": {
+      "provenance": "crescent"
+    },
+    "code_trust_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "code_trust_store.cc": {
+      "provenance": "crescent"
+    },
+    "code_trust_store.h": {
+      "provenance": "crescent"
+    },
+    "code_trust_test_support.cc": {
+      "provenance": "crescent"
+    },
     "collapsed_folder_policy.h": {
       "provenance": "crescent"
     },

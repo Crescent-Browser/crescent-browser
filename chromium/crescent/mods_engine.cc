@@ -3,12 +3,16 @@
 
 #include <algorithm>
 #include <iterator>
+#include <set>
+#include <string>
 #include <utility>
 
 #include "base/check.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/logging.h"
+#include "base/memory/raw_ptr.h"
+#include "base/no_destructor.h"
 #include "base/values.h"
 #include "crescent/staged_mod_policy.h"
 #include "components/prefs/pref_registry_simple.h"
@@ -61,10 +65,57 @@ struct ModsEngine::ScanResult {
   base::FilePath canonical_root;
 };
 
-ModsEngine::ModsEngine(ModsEngineOptions options, PrefService* prefs, ModsHost* host, scoped_refptr<base::SequencedTaskRunner> blocking_runner)
-    : options_(std::move(options)), prefs_(prefs), host_(host), runner_(std::move(blocking_runner)), canonical_root_(options_.staging_root) {}
+namespace {
 
-ModsEngine::~ModsEngine() { ForgetStagedMods(options_.profile_path); }
+// Every engine that is alive, for the one thing that has to reach all of them (TurnOffInAllEngines). Used on the sequence the engines are made on, the browser's UI thread.
+std::vector<raw_ptr<ModsEngine>>& LiveEngines() {
+  static base::NoDestructor<std::vector<raw_ptr<ModsEngine>>> engines;
+  return *engines;
+}
+
+// The mods whose approval is under way, by id (HoldOff).
+std::set<std::string>& HeldMods() {
+  static base::NoDestructor<std::set<std::string>> held;
+  return *held;
+}
+
+}  // namespace
+
+ModsEngine::ModsEngine(ModsEngineOptions options, PrefService* prefs, ModsHost* host, scoped_refptr<base::SequencedTaskRunner> blocking_runner)
+    : options_(std::move(options)), prefs_(prefs), host_(host), runner_(std::move(blocking_runner)), canonical_root_(options_.staging_root) {
+  LiveEngines().push_back(this);
+  // An approval of a mod is under way: this engine starts with the mod off, whatever its own record says.
+  const std::set<std::string> held = HeldMods();
+  for (const std::string& mod_id : held) TurnOff(mod_id, base::OnceClosure());
+}
+
+ModsEngine::~ModsEngine() {
+  std::erase(LiveEngines(), this);
+  ForgetStagedMods(options_.profile_path);
+}
+
+// static
+void ModsEngine::TurnOffInAllEngines(const std::string& mod_id) {
+  // A copy: turning a mod off may change what is alive.
+  const std::vector<raw_ptr<ModsEngine>> engines = LiveEngines();
+  for (const raw_ptr<ModsEngine>& engine : engines) engine->TurnOff(mod_id, base::OnceClosure());
+}
+
+// static
+void ModsEngine::HoldOff(const std::string& mod_id) {
+  HeldMods().insert(mod_id);
+  TurnOffInAllEngines(mod_id);
+}
+
+// static
+void ModsEngine::ReleaseHold(const std::string& mod_id) {
+  HeldMods().erase(mod_id);
+}
+
+// static
+bool ModsEngine::IsHeld(const std::string& mod_id) {
+  return HeldMods().contains(mod_id);
+}
 
 void ModsEngine::SetBeforeVerifyForTesting(base::RepeatingClosure callback) { before_verify_ = std::move(callback); }
 
@@ -626,6 +677,10 @@ void ModsEngine::TurnOn(const std::string& mod_id, const std::string& shown_hash
 }
 
 void ModsEngine::FinishTurnOn(const std::string& mod_id, const std::string& shown_hash, uint64_t revision, TurnOnDone done) {
+  if (IsHeld(mod_id)) {
+    std::move(done).Run(false, "A copy of this mod is being approved, so it cannot be turned on until that is done.");
+    return;
+  }
   if (request_[mod_id] != revision) {
     // The person turned the mod off (or asked again) while this was waiting for the scan: the later request is the one that counts.
     std::move(done).Run(false, "This mod was turned off, or asked for again, before it could be turned on.");

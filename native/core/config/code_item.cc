@@ -1188,6 +1188,8 @@ std::optional<CodeKind> CodeKindFromName(std::string_view name) {
 
 std::string PrintableCodeText(std::string_view text) { return Escaped(text, kMaxShownBytes); }
 
+std::string WholeCodeText(std::string_view text) { return Whole(text); }
+
 std::string CheckCodePath(std::string_view path) {
   if (path.empty()) return "has an empty name";
   if (path.size() > kMaxCodePathBytes) return "is longer than " + std::to_string(kMaxCodePathBytes) + " bytes";
