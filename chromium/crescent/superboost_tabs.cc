@@ -146,6 +146,19 @@ bool EligibleFrame(content::WebContents* contents, content::RenderFrameHost* fra
   return true;
 }
 
+// The address of a frame whose document Chromium's own injection may have styled, shown or not: a page that is prerendered gets the registered CSS when it loads, before it
+// is shown. What it was given has to be remembered then, because what is registered can change before it is.
+bool StyledAddress(content::RenderFrameHost* frame, PageAddress* address) {
+  if (!frame || frame->IsNestedWithinFencedFrame() || frame->IsErrorDocument()) return false;
+  const GURL& url = frame->GetLastCommittedURL();
+  if (!url.SchemeIsHTTPOrHTTPS() || url.host().empty()) return false;
+  address->scheme = url.scheme();
+  address->host = url.host();
+  address->path = url.path();
+  address->path_and_query = url.PathForRequest();
+  return true;
+}
+
 // Carries the SuperBoost out on one page's frames. It stays with the page (a tab, or a Peek's or Quick Window's), whatever window it is in. What it knows each document has
 // is kept for the document (its token), so a page restored from the back-forward cache, which was styled when it was left, is put right when it comes back.
 //
@@ -230,19 +243,18 @@ class SuperBoostTabHelper : public content::WebContentsObserver, public content:
   // null when that is not known) says. One seen before (back from the cache) keeps what it had.
   FrameDocument* NewDocument(content::RenderFrameHost* frame, const std::shared_ptr<const SuperBoostRegisteredSet>& start) {
     PageAddress address;
-    if (!EligibleFrame(web_contents(), frame, &address)) return nullptr;
+    if (!StyledAddress(frame, &address)) return nullptr;
     SuperBoostEngine* engine = Engine();
     if (!engine) return nullptr;
     if (FrameDocument* known = Find(frame->GetDocumentToken())) return known;
     // The frame's earlier document is gone for good, unless the frame itself is kept (the cache keeps its own).
     const content::GlobalRenderFrameHostId id = frame->GetGlobalId();
     std::erase_if(documents_, [&](const std::unique_ptr<FrameDocument>& document) { return document->frame == id && !document->busy; });
-    // The newest few: a document that is still in the back-forward cache is among them.
-    if (documents_.size() >= 64) documents_.erase(documents_.begin());
+    // No limit of our own: each is dropped with its frame (RenderFrameDeleted), and one that was forgotten earlier would keep CSS that nothing takes off again.
     auto document = std::make_unique<FrameDocument>();
     document->token = frame->GetDocumentToken();
     document->frame = id;
-    document->main_frame = frame->IsInPrimaryMainFrame();
+    document->main_frame = frame->GetParent() == nullptr;  // of its page, which may not be shown yet
     const SuperBoostRegisteredSet none;
     document->state = SuperBoostTabStateAtCommit(start ? *start : none, *engine->registered(), address.scheme, address.host, address.path_and_query, document->main_frame);
     documents_.push_back(std::move(document));
