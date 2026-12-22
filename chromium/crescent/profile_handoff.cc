@@ -107,6 +107,7 @@
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/events/event.h"
+#include "ui/events/event_target.h"
 #include "ui/events/event_handler.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
@@ -734,23 +735,7 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
   }
 
   void OnScrollEvent(ui::ScrollEvent* event) override {
-    if (event->type() != ui::EventType::kScroll || !window_) return;
-    // Over the sidebar footer (its padding included) a sideways swipe scrolls
-    // the Space icons instead.
-    for (auto* view = static_cast<views::View*>(event->target()); view; view = view->parent()) {
-      if (view->GetID() == kSidebarFooterViewID) return;
-    }
-    // The Library covers the lists: the Space swipe is not for it, and one that was
-    // already tracking is called off by its last phase as usual.
-    if (IsInLibraryPanel(static_cast<views::View*>(event->target()))) {
-      if (tracking_) {  // a swipe the Library took over from: the lists settle back
-        idle_.Stop();
-        animation_.Stop();
-        tracking_ = false;
-        Shift(0);
-      }
-      return;
-    }
+    if (event->type() != ui::EventType::kScroll || !window_ || !SwipeMayTake(event->target())) return;
     // Restore the lists before routing this very event to the pager or list.
     CancelIconSlide();
     const float dx = event->x_offset();
@@ -808,6 +793,59 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
     Shift(offset_);
   }
 
+#if BUILDFLAG(IS_WIN)
+  // The same swipe from Windows' wheel messages (SpaceWheelGesture, space_pager_policy.h).
+  void OnMouseEvent(ui::MouseEvent* event) override {
+    if (event->type() != ui::EventType::kMousewheel || !window_ || event->IsControlDown() || event->IsShiftDown()) return;
+    // A wheel event no view has handled is sent again for every parent of the view under the pointer: it counts once.
+    static constexpr char kSeen[] = "crescent_space_swipe";
+    if (event->properties() && event->properties()->contains(kSeen)) return;
+    event->SetProperty(kSeen, {});
+    if (!SwipeMayTake(event->target())) return;
+    CancelIconSlide();
+    const auto* wheel = event->AsMouseWheelEvent();
+    const int64_t time = event->time_stamp().since_origin().InMilliseconds();
+    static SpaceWheelGesture gesture;
+    // Not a new swipe while the last one is still sliding, nor the rest of one that something else ended.
+    if ((gesture.idle(time) && animation_.is_animating()) || (gesture.following() && !gesture.idle(time) && !tracking_)) {
+      gesture.Spend(time);
+    }
+    const SpaceWheelResult result = gesture.Add(wheel->x_offset(), wheel->y_offset(), time);
+    if (result.use == SpaceWheelUse::kLeave) return;
+    if (result.use == SpaceWheelUse::kTake) {
+      event->SetHandled();
+    } else if (result.use == SpaceWheelUse::kNotch) {
+      event->SetHandled();
+      StepOnce(result.direction);
+    } else if (tracking_ || Begin()) {
+      event->SetHandled();
+      travel_ = result.travel;
+      if (gfx::Animation::PrefersReducedMotion()) {
+        if (std::abs(travel_) >= kReducedMotionThreshold) {
+          tracking_ = false;
+          gesture.Spend(time);
+          Step(travel_ > 0 ? -1 : 1);
+        }
+      } else {
+        offset_ = SpacePagerOffset(travel_, width_, has_previous_, has_next_);
+        Shift(offset_);
+        // Windows does not say when the fingers lift, and momentum looks like them: past the distance that goes on to a Space
+        // the swipe goes on at once.
+        if (SpacePagerTarget(offset_, /*velocity=*/0, width_, has_previous_, has_next_) != 0) {
+          gesture.Spend(time);
+          Release();
+          return;
+        }
+      }
+      // Short of it, a pause springs back.
+      idle_.Start(FROM_HERE, base::Milliseconds(SpaceWheelMetrics().pause_ms),
+                  base::BindOnce(&SwipeHandler::WheelEnded, base::Unretained(this)));
+    } else {
+      gesture.Leave();
+    }
+  }
+#endif
+
   // gfx::AnimationDelegate:
   void AnimationProgressed(const gfx::Animation* animation) override {
     if (click_offset_ && (!window_ || !window_->GetWindow()->IsVisible() ||
@@ -849,6 +887,42 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
 
  private:
   static constexpr float kReducedMotionThreshold = 60;
+
+  // Whether a swipe over `target` is the pager's to read.
+  bool SwipeMayTake(ui::EventTarget* target) {
+    // Over the sidebar footer (its padding included) a sideways swipe scrolls
+    // the Space icons instead.
+    for (auto* view = static_cast<views::View*>(target); view; view = view->parent()) {
+      if (view->GetID() == kSidebarFooterViewID) return false;
+    }
+    // The Library covers the lists: the Space swipe is not for it, and one that was
+    // already tracking is called off by its last phase as usual.
+    if (IsInLibraryPanel(static_cast<views::View*>(target))) {
+      if (tracking_) {  // a swipe the Library took over from: the lists settle back
+        idle_.Stop();
+        animation_.Stop();
+        tracking_ = false;
+        Shift(0);
+      }
+      return false;
+    }
+    return true;
+  }
+
+#if BUILDFLAG(IS_WIN)
+  // A wheel's tick: one Space, with the slide of a swipe that went on to it.
+  void StepOnce(int direction) {
+    if (tracking_ || animation_.is_animating() || !Begin()) return;
+    tracking_ = false;
+    if (!(direction < 0 ? has_previous_ : has_next_)) return;
+    if (gfx::Animation::PrefersReducedMotion()) {
+      Step(direction);
+      return;
+    }
+    const double to = direction < 0 ? width_ : -width_;
+    Animate(0, to, direction, SpacePagerDuration(0, to, width_) / 2);
+  }
+#endif
 
   static void SelectIconTarget(std::string space, int direction, std::optional<double> previous,
                                BrowserWindowInterface* target) {

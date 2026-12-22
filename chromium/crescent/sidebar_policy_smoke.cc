@@ -1797,6 +1797,62 @@ void SpacePager() {
   CHECK_EQ(crescent::SpacePagerDuration(150, 300, 300), base::Milliseconds(160));
   CHECK_EQ(crescent::SpacePagerDuration(290, 300, 300), base::Milliseconds(80));
   CHECK_EQ(crescent::SpacePagerDuration(0, 900, 300), base::Milliseconds(320));
+
+  // Windows' wheel messages. A tilt wheel's tick is one step, and what follows it at once (the wheel held) does nothing.
+  using crescent::SpaceWheelUse;
+  crescent::SpaceWheelGesture wheel;
+  auto result = wheel.Add(120, 0, 1000);
+  CHECK(result.use == SpaceWheelUse::kNotch && result.direction == 1);
+  CHECK(wheel.Add(120, 0, 1100).use == SpaceWheelUse::kTake);
+  CHECK(wheel.Add(-240, 0, 1150).use == SpaceWheelUse::kTake);
+  result = wheel.Add(-120, 0, 1350);  // After a pause, a new gesture.
+  CHECK(result.use == SpaceWheelUse::kNotch && result.direction == -1);
+  // A vertical wheel is left alone, and so is what comes on its heels.
+  wheel.Reset();
+  CHECK(wheel.Add(0, -120, 2000).use == SpaceWheelUse::kLeave);
+  CHECK(wheel.Add(120, 0, 2050).use == SpaceWheelUse::kLeave);
+  CHECK(wheel.Add(0, -12, 2500).use == SpaceWheelUse::kLeave);
+  // A touchpad: small messages, one axis each. The lists follow once enough has moved sideways, the way the fingers go
+  // (a scroll to the left, negative, is the fingers going right: towards the previous Space).
+  wheel.Reset();
+  CHECK(wheel.Add(-12, 0, 3000).use == SpaceWheelUse::kTake);
+  CHECK(!wheel.following());
+  CHECK(wheel.Add(0, 4, 3008).use == SpaceWheelUse::kLeave);
+  result = wheel.Add(-24, 0, 3016);
+  CHECK(result.use == SpaceWheelUse::kFollow && wheel.following());
+  CHECK_EQ(result.travel, 30);
+  result = wheel.Add(12, 0, 3024);  // Back again: the lists follow back.
+  CHECK_EQ(result.travel, 20);
+  result = wheel.Add(0, 30, 3032);  // A vertical wobble while following is the swipe's too.
+  CHECK(result.use == SpaceWheelUse::kFollow);
+  CHECK_EQ(result.travel, 20);
+  CHECK(wheel.Add(0, 0, 3040).use == SpaceWheelUse::kTake);
+  // Diagonal movement is not a swipe: a gesture that is not clearly sideways scrolls the list until a pause.
+  wheel.Reset();
+  CHECK(wheel.Add(20, 0, 4000).use == SpaceWheelUse::kTake);
+  CHECK(wheel.Add(0, -16, 4008).use == SpaceWheelUse::kLeave);
+  CHECK(wheel.Add(300, 0, 4016).use == SpaceWheelUse::kLeave);
+  CHECK(wheel.Add(30, 0, 4300).use == SpaceWheelUse::kFollow);
+  // Momentum goes on after the step, with no mark of its own: all of it is taken and does nothing, a little vertical drift
+  // included, until a pause.
+  wheel.Spend(5000);
+  for (int time = 5008; time < 6000; time += 16) {
+    CHECK(wheel.Add(-30, 0, time).use == SpaceWheelUse::kTake);
+    CHECK(wheel.Add(0, 6, time).use == SpaceWheelUse::kTake);
+  }
+  CHECK(wheel.Add(-30, 0, 6300).use == SpaceWheelUse::kFollow);
+  // A vertical scroll that starts before the momentum ends becomes a scroll of its own.
+  wheel.Spend(7000);
+  CHECK(wheel.Add(0, -40, 7010).use == SpaceWheelUse::kTake);
+  CHECK(wheel.Add(0, -40, 7020).use == SpaceWheelUse::kTake);
+  CHECK(wheel.Add(0, -40, 7030).use == SpaceWheelUse::kLeave);
+  CHECK(wheel.Add(-120, 0, 7040).use == SpaceWheelUse::kLeave);
+  // Nothing to swipe to: left alone.
+  wheel.Reset();
+  CHECK(wheel.Add(-40, 0, 8000).use == SpaceWheelUse::kFollow);
+  wheel.Leave();
+  CHECK(wheel.Add(-40, 0, 8010).use == SpaceWheelUse::kLeave);
+  CHECK(wheel.idle(8300) && !wheel.idle(8100));
   std::cout << "SPACE_PAGER_PASS\n";
 }
 
