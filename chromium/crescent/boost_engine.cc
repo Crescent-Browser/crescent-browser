@@ -36,6 +36,7 @@
 #include "content/public/browser/web_contents_user_data.h"
 #include "crescent/boost_policy.h"
 #include "crescent/boost_store.h"
+#include "crescent/superboost_tabs.h"
 #include "ui/base/class_property.h"
 #include "url/gurl.h"
 
@@ -277,6 +278,8 @@ void AttachBoosts(content::WebContents* contents) {
   Profile* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
   if (!profile || profile->IsOffTheRecord()) return;
   BoostPageHelper::CreateForWebContents(contents);
+  // The pages of the boost folders (superboosts/) are looked after by their own helper.
+  AttachSuperBoosts(contents);
 }
 
 std::optional<blink::DocumentToken> BoostDocumentFor(content::WebContents* contents, std::string_view host) {

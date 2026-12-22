@@ -2201,6 +2201,50 @@
     "subtle_scroll_policy.h": {
       "provenance": "crescent"
     },
+    "superboost/extension/manifest.json": {
+      "provenance": "third-party",
+      "license": "MIT",
+      "source": "Crescent Authors; the built-in SuperBoost extension's manifest (JSON takes no license comment)"
+    },
+    "superboost_engine.cc": {
+      "provenance": "crescent"
+    },
+    "superboost_engine.h": {
+      "provenance": "crescent"
+    },
+    "superboost_plan.cc": {
+      "provenance": "crescent"
+    },
+    "superboost_plan.h": {
+      "provenance": "crescent"
+    },
+    "superboost_read.cc": {
+      "provenance": "crescent"
+    },
+    "superboost_read.h": {
+      "provenance": "crescent"
+    },
+    "superboost_scripts.cc": {
+      "provenance": "crescent"
+    },
+    "superboost_scripts.h": {
+      "provenance": "crescent"
+    },
+    "superboost_service.cc": {
+      "provenance": "crescent"
+    },
+    "superboost_service.h": {
+      "provenance": "crescent"
+    },
+    "superboost_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "superboost_tabs.cc": {
+      "provenance": "crescent"
+    },
+    "superboost_tabs.h": {
+      "provenance": "crescent"
+    },
     "sync_backups.cc": {
       "provenance": "crescent"
     },
@@ -2525,7 +2569,8 @@
       "0012-onboarding-native.patch",
       "0013-control-channel.patch",
       "0014-page-sessions.patch",
-      "0015-mods-load.patch"
+      "0015-mods-load.patch",
+      "0016-superboost-css.patch"
     ]
   }
 }

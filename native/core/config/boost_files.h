@@ -212,7 +212,7 @@ std::string BoostVarsCss(const BoostFile& file);
 
 // The match patterns to register in Chromium, for the host only: "https://<host>/*" (and "http://" with `http`) for each site, "*." before a host that covers
 // subdomains. The path is always "/*", because Chromium is not asked about the path or the query. Empty: the boost is off, not loaded or applies to no page,
-// and nothing may be registered for it. Do not use include_globs or exclude patterns: for a user script Chromium takes a page that matches a glob OR a
+// and nothing may be registered for it. Do not use include_globs, or exclude patterns for `paths` and `exclude` (BoostRefusedMatchPatterns below is the one use): for a user script Chromium takes a page that matches a glob OR a
 // pattern, and it compares a path unescaped, falls back to the raw text and lets "*" run from the path into the query.
 std::vector<std::string> BoostMatchPatterns(const BoostFile& file);
 
@@ -227,6 +227,19 @@ std::vector<std::string> BoostMatchPatterns(const BoostFile& file);
 // "/pay.html" takes "/pay%2Ehtml". A character of a glob matches only the same single character, and "*" any run of units. An address of more than
 // kMaxBoostAddressBytes in either part is in no scope.
 bool BoostPageInScope(const BoostFile& file, std::string_view host, std::string_view path, std::string_view query);
+
+// Whether a boost is refused this page whatever its sites say: the Chrome Web Store (chromewebstore.google.com, and the first part of the path "/webstore" on
+// chrome.google.com, however it is written). The browser asks it before it puts anything on a page, so a page that BoostPageInScope refuses is refused on every path.
+// `host` is the address's host(), `path` GURL's canonical path().
+bool BoostPageRefused(std::string_view host, std::string_view path);
+
+// The match patterns (Chromium's) of what BoostPageRefused refuses, for the exclude patterns of a script that is registered. They may refuse more than it does
+// (a path they do not read in units), never less for a host they name.
+std::vector<std::string> BoostRefusedMatchPatterns();
+
+// Whether any site of the boost may be a host that BoostPageRefused refuses on some path ("*.google.com" is: chromewebstore.google.com is under it). A boost like that
+// is not registered with Chromium: its pages are looked at one by one (BoostPageInScope), where the refusal is complete.
+bool BoostSitesMayBeRefused(const BoostFile& file);
 
 // Whether the boost is for this page: its scheme, its sites, and BoostPageInScope (which refuses the Chrome Web Store). `enabled` is not looked at: this is
 // also what shows the switch of a boost that is off. `scheme` is "https" or "http", `host` the address's host, `path_and_query` what follows it without the

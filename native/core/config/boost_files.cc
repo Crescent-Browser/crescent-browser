@@ -1276,6 +1276,29 @@ bool BoostPageInScope(const BoostFile& file, std::string_view host, std::string_
   return file.paths.empty() || std::any_of(file.paths.begin(), file.paths.end(), matches);
 }
 
+bool BoostPageRefused(std::string_view host, std::string_view path) {
+  return IsWebStore(HostName(host), path.empty() ? std::string("/") : UnitsOf(path));
+}
+
+std::vector<std::string> BoostRefusedMatchPatterns() {
+  std::vector<std::string> out;
+  for (const char* scheme : {"https://", "http://"}) {
+    out.push_back(std::string(scheme) + "chromewebstore.google.com/*");
+    // "/webstore*" also takes "/webstore2": more refused, never less.
+    out.push_back(std::string(scheme) + "chrome.google.com/webstore*");
+  }
+  return out;
+}
+
+bool BoostSitesMayBeRefused(const BoostFile& file) {
+  return std::any_of(file.sites.begin(), file.sites.end(), [](const BoostSite& s) {
+    for (const char* refused : {"chromewebstore.google.com", "chrome.google.com"}) {
+      if (s.subdomains ? SiteMatches(s.host, refused) : s.host == refused) return true;
+    }
+    return false;
+  });
+}
+
 bool BoostMatchesPage(const BoostFile& file, std::string_view scheme, std::string_view host, std::string_view path_and_query) {
   if (scheme != "https" && !(scheme == "http" && file.http)) return false;
   const std::string name = HostName(host);

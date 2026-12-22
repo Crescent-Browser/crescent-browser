@@ -1453,6 +1453,50 @@ source_set("mods_service") {
     public_deps += [ ":mods_engine" ]
   }
 }
+# ---- SuperBoost CSS (v0.2 step 6, PR 5) ----
+# What the boosts in superboosts/ are and what each page is to have (pure), the reader of the folders, the content scripts Chromium is given, the engine that keeps the
+# built-in "Crescent SuperBoost" extension's script loader told, and the keyed service that connects it to Chromium's extension system. Registered by 0016-superboost-css.patch
+# (chrome_browser_main_extra_parts_profiles.cc); the tabs' helper (superboost_tabs.cc) is compiled with the browser view.
+source_set("superboost_plan") {
+  sources = [ "superboost_plan.cc", "superboost_plan.h" ]
+  public_deps = [ ":config_core" ]
+}
+source_set("superboost_read") {
+  sources = [ "superboost_read.cc", "superboost_read.h" ]
+  public_deps = [ ":superboost_plan", "//base" ]
+  deps = [ ":read_regular_file", ":theme_files", "//net" ]
+}
+source_set("superboost_scripts") {
+  sources = [ "superboost_scripts.cc", "superboost_scripts.h" ]
+  public_deps = [ ":superboost_plan", "//base", "//extensions/common", "//url" ]
+}
+source_set("superboost_engine") {
+  sources = [ "superboost_engine.cc", "superboost_engine.h" ]
+  public_deps = [ ":superboost_plan", ":superboost_scripts", "//base", "//extensions/common" ]
+  deps = [ ":superboost_read" ]
+}
+source_set("superboost_service") {
+  sources = [ "superboost_service.cc", "superboost_service.h", "superboost_tabs.h" ]
+  public_deps = [ ":config_service", ":superboost_engine", "//base", "//chrome/browser/profiles:profile", "//components/keyed_service/content", "//extensions/browser" ]
+  deps = [ ":superboost_read", "//content/public/browser", "//extensions/common" ]
+}
+# The engine with a stand-in for the script loader, the real folders, the real config service and thread pool; the scripts as Chromium's own types.
+executable("superboost_smoke") {
+  testonly = true
+  sources = [ "superboost_smoke.cc" ]
+  deps = [
+    ":config_core",
+    ":config_service",
+    ":superboost_engine",
+    ":superboost_plan",
+    ":superboost_read",
+    ":superboost_scripts",
+    "//base",
+    "//base/test:test_support",
+    "//extensions/common",
+    "//url",
+  ]
+}
 # ---- The file layer (native/core/fs, moved from native/core/cli): every question to the file system has three answers (present, absent, error), and tests can make a call fail on
 # purpose (fs::ScopedFaults). The command-line tool and the browser's sync file code (theme_sync_files, theme_sync_host) share it. POSIX only; Windows needs its own half (design
 # docs/plans/v0.2/sync-phase-1.md question 6).
@@ -1715,6 +1759,19 @@ if (is_mac) {
       "content_blocking/extension/service_worker.js",
     ]
     outputs = [ "{{bundle_resources_dir}}/crescent_blocking/{{source_file_part}}" ]
+  }
+}
+# The SuperBoost extension's manifest, in the folder the browser loads it from as a component extension, "crescent_superboost" in chrome::DIR_RESOURCES (it has no other
+# file: the boosts' CSS is registered from C++). On macOS that is the Chromium framework's Resources folder; on Windows and Linux it is resources/ beside the program.
+if (is_mac) {
+  bundle_data("crescent_superboost_extension") {
+    sources = [ "superboost/extension/manifest.json" ]
+    outputs = [ "{{bundle_resources_dir}}/crescent_superboost/{{source_file_part}}" ]
+  }
+} else if (is_win || is_linux || is_chromeos) {
+  copy("crescent_superboost_extension") {
+    sources = [ "superboost/extension/manifest.json" ]
+    outputs = [ "$root_out_dir/resources/crescent_superboost/{{source_file_part}}" ]
   }
 }
 # The All Snoozed panel's list, row words and empty state (all_snoozed_policy.h).

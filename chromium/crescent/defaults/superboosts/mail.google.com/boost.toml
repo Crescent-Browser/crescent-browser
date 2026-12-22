@@ -1,8 +1,9 @@
 # Copyright 2026 Crescent Authors. MIT License.
 #
-# An example of a SuperBoost's boost.toml. This version of Crescent does not read SuperBoost folders yet: a later version will.
+# An example of a SuperBoost's boost.toml. Crescent applies the CSS of a boost that is in your own config folder (style.css and zap.css); script.js and the commands are
+# read and checked, and nothing runs them yet.
 #
-# Nothing in this folder is applied to any page. A boost of your own is a folder in your config folder, superboosts/<name>/, with any of:
+# Nothing in this folder is applied to any page: it is the example that comes with Crescent. A boost of your own is a folder in your config folder, superboosts/<name>/, with any of:
 #   boost.toml  this file (optional)
 #   style.css   your CSS
 #   zap.css     the elements you have zapped

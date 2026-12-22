@@ -39,8 +39,9 @@ struct UserThemeFiles {
 UserThemeFiles ReadUserThemes(const base::FilePath& config_folder, const std::map<std::string, config::ThemeFile, std::less<>>& shipped);
 
 // The names of the folders in `themes` (a link to a folder is one, as in the rest of the config folder), looking at no more than kMaxThemeFolderEntries entries;
-// `cut_short` where there are more, `unreadable` where the folder is there and cannot be listed, `dangling` where an entry is a link that points nowhere. May block.
-std::vector<std::string> ListThemeFolders(const base::FilePath& themes, bool* cut_short, bool* unreadable = nullptr, bool* dangling = nullptr);
+// `cut_short` where there are more (than `max_entries`, which the SuperBoost reader gives its own), `unreadable` where the folder is there and cannot be listed, `dangling` where an entry is a link that points nowhere. May block.
+std::vector<std::string> ListThemeFolders(const base::FilePath& themes, bool* cut_short, bool* unreadable = nullptr, bool* dangling = nullptr,
+                                          size_t max_entries = config::kMaxThemeFolderEntries);
 
 // What SetUserThemes is to install and what config-status.json says of it.
 struct LoadedThemes {

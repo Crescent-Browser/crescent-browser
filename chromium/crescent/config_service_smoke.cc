@@ -499,6 +499,42 @@ void ModsFolderSignal() {
 #endif
 }
 
+// What the SuperBoost service is told (v0.2 step 6, PR 5): a file edited, added or removed under superboosts/ is news for SubscribeToSuperBoosts; a first look, a file
+// elsewhere, a change under mods/ and one that is not under superboosts/ are not.
+void SuperBoostFolderSignal() {
+#if BUILDFLAG(IS_POSIX)
+  World w;
+  Write(w.Defaults().AppendASCII("settings.toml"), kDefaultsSettings);
+  Write(w.Config().AppendASCII("superboosts").AppendASCII("wiki").AppendASCII("style.css"), "body { color: red }");
+  ConfigService service(w.Options());
+  Recorder recorder;
+  Start(&service, &recorder);
+  int told = 0;
+  base::CallbackListSubscription subscription = service.SubscribeToSuperBoosts(base::BindLambdaForTesting([&] { ++told; }));
+  Settle(base::Milliseconds(300));
+  Check(told == 0, "the first look at superboosts/ is not news");
+  Write(w.Config().AppendASCII("superboosts").AppendASCII("wiki").AppendASCII("style.css"), "body { color: blue; margin: 0 }");
+  Check(WaitUntil([&] { return told > 0; }), "a file edited under superboosts/ tells the SuperBoost subscribers");
+  const int after_edit = told;
+  Write(w.Config().AppendASCII("superboosts").AppendASCII("docs").AppendASCII("boost.toml"), "sites = [\"docs.example\"]\n");
+  Check(WaitUntil([&] { return told > after_edit; }), "a folder added under superboosts/ does too");
+  const int after_add = told;
+  base::DeletePathRecursively(w.Config().AppendASCII("superboosts").AppendASCII("docs"));
+  Check(WaitUntil([&] { return told > after_add; }), "and a folder removed");
+  // Something that is not under superboosts/ is not news for them, and a change under mods/ is news for the mods subscribers only.
+  Settle(base::Milliseconds(300));
+  int mods_told = 0;
+  base::CallbackListSubscription mods = service.SubscribeToMods(base::BindLambdaForTesting([&] { ++mods_told; }));
+  const int before_other = told;
+  Write(w.Config().AppendASCII("settings.toml"), "[sidebar]\nwidth = 322\n");
+  Check(WaitUntil([&] { return Int(service.merged("settings.toml"), {"sidebar", "width"}) == 322; }), "a settings edit is read");
+  Write(w.Config().AppendASCII("mods").AppendASCII("alex.hello").AppendASCII("panel.html"), "<html>one</html>");
+  Check(WaitUntil([&] { return mods_told > 0; }), "a mod's file is news for the mods subscribers");
+  Settle(base::Milliseconds(300));
+  Check(told == before_other, "and tells the SuperBoost subscribers nothing");
+#endif
+}
+
 // A mods/ that the stamp could not look at whole (deeper than its walk goes) cannot say that nothing changed: an edit below the cut leaves its stamp as it was. So the mods
 // subscribers are told at every look, and the mods service reads the mods it tracks again by name.
 void ModsFolderPartialSignal() {
@@ -2464,6 +2500,7 @@ int main(int argc, char** argv) {
   FolderCreatedAfterStart();
   ModsFolderSignal();
   ModsFolderPartialSignal();
+  SuperBoostFolderSignal();
   SymlinkTargetEdited();
   WriteRoundTrip();
   WriteRefusals();

@@ -165,7 +165,7 @@ void LoadOmarchy(const base::FilePath& omarchy_folder, const std::map<std::strin
 // The names of the folders in `themes` (a link to a folder is one, as in the rest of the config folder), looking at no more than kMaxThemeFolderEntries entries;
 // `cut_short` where there are more, `unreadable` where the folder is there and cannot be listed, `dangling` where an entry is a link that points nowhere.
 // The Windows branch, and LinkedThemeTargets below, need checking with the Windows port (#264).
-std::vector<std::string> ListThemeFolders(const base::FilePath& themes, bool* cut_short, bool* unreadable, bool* dangling) {
+std::vector<std::string> ListThemeFolders(const base::FilePath& themes, bool* cut_short, bool* unreadable, bool* dangling, size_t max_entries) {
   std::vector<std::string> names;
   size_t entries = 0;
 #if BUILDFLAG(IS_POSIX)
@@ -180,7 +180,7 @@ std::vector<std::string> ListThemeFolders(const base::FilePath& themes, bool* cu
   while (const dirent* entry = readdir(folder.get())) {
     const std::string name(entry->d_name);
     if (name == "." || name == "..") continue;
-    if (++entries > config::kMaxThemeFolderEntries) {
+    if (++entries > max_entries) {
       *cut_short = true;
       break;
     }
@@ -193,7 +193,7 @@ std::vector<std::string> ListThemeFolders(const base::FilePath& themes, bool* cu
 #else
   base::FileEnumerator folder(themes, /*recursive=*/false, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
   for (base::FilePath path = folder.Next(); !path.empty(); path = folder.Next()) {
-    if (++entries > config::kMaxThemeFolderEntries) {
+    if (++entries > max_entries) {
       *cut_short = true;
       break;
     }
