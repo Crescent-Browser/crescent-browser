@@ -1177,6 +1177,13 @@ void IdleWatch::Check() {
   const auto* pref = prefs->FindPreference(kQuickWindowIdlePref);
   const int minutes = pref && pref->GetValue()->is_int() ? pref->GetValue()->GetInt() : 0;
   if (!QuickWindowIdleExpired(minutes, now - inactive_since_)) return;
+#if !BUILDFLAG(IS_MAC)
+  // The only window on screen, with other Profiles' behind it: closing it would quit the browser, which nobody asked for.
+  if (OnlyHiddenWindowsWouldBeLeft(window_.get())) {
+    inactive_since_ = now;
+    return;
+  }
+#endif
   if (!ArchiveQuickWindowPage(window_.get())) {
     inactive_since_ = now;  // nothing to keep: stay, and look again a whole interval from now
     return;

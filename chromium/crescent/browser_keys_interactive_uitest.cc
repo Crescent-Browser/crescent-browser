@@ -2,7 +2,6 @@
 // The main window's keys, pressed for real, in Chromium's interactive_ui_tests (--gtest_filter=BrowserKeysTest.*). keybindings_reference and command_registry_defaults_test say which key a command has;
 // this is for whether pressing it does what it says while a page has the keyboard.
 #include "base/files/file_util.h"
-#include "base/functional/callback_helpers.h"
 #include "base/scoped_observation.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
@@ -10,6 +9,7 @@
 #include "base/test/test_future.h"
 #include "base/threading/thread_restrictions.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/browser_close_manager.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_manager.h"
@@ -279,10 +279,7 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ASpaceMovesIntoAProfileJustMade) {
   EXPECT_TRUE(has(&profile));
   EXPECT_FALSE(has(browser()->GetProfile()));
   EXPECT_NE(first, second);
-  const auto saved = [](Profile* of) {
-    base::test::TestFuture<void> written;
-    of->GetPrefs()->CommitPendingWrite(base::DoNothing(), written.GetCallback());
-    EXPECT_TRUE(written.Wait());
+  const auto saved = [](Profile* of) {  // (as the move left them: nothing is written for it here)
     std::string text;
     EXPECT_TRUE(base::ReadFileToString(of->GetPath().AppendASCII("Preferences"), &text));
     return text.contains("\"Second\"");
@@ -363,6 +360,25 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, AWindowOpenedAsTheShownOneClosesStays) {
   EXPECT_TRUE(IsHiddenByHandOff(browser()));
 }
 
+// Exit chosen in the moment between: one question, and "Cancel" leaves everything as it was.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ExitWhileTheCloseIsOnItsWayAsksOnce) {
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  content::WebContents* const page = other_->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(page, GURL("data:text/html,<script>onbeforeunload=e=>e.preventDefault()</script>")));
+  content::PrepContentsForBeforeUnloadTest(page);
+  other_->GetWindow()->Close();
+  chrome::AttemptUserExit();
+  ui_test_utils::WaitForAppModalDialog()->view()->CancelAppModalDialog();
+  Pause(base::Seconds(1));
+  EXPECT_FALSE(javascript_dialogs::AppModalDialogQueue::GetInstance()->HasActiveDialog());
+  EXPECT_FALSE(BrowserCloseManager::IsWaitingForAnswer());
+  EXPECT_TRUE(Shows(other_));
+  EXPECT_TRUE(IsHiddenByHandOff(browser()));
+  ASSERT_TRUE(content::ExecJs(page, "onbeforeunload = null"));  // (or the test's own end would be asked)
+}
+
 // The last window on screen may be a Guest's.
 IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingAGuestWindowLastQuits) {
   PointAtSidebar();
@@ -391,7 +407,7 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingTwiceAsksOnce) {
   question->view()->CancelAppModalDialog();
   Pause(base::Seconds(1));
   EXPECT_FALSE(javascript_dialogs::AppModalDialogQueue::GetInstance()->HasActiveDialog());
-  EXPECT_FALSE(BrowserCloseManager::IsClosingAllBrowsers());
+  EXPECT_FALSE(BrowserCloseManager::IsWaitingForAnswer());
   EXPECT_TRUE(Shows(other_));
   EXPECT_TRUE(IsHiddenByHandOff(browser()));
   other_.ExtractAsDangling()->GetWindow()->Close();

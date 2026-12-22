@@ -1808,9 +1808,6 @@ bool IsHiddenByHandOff(BrowserWindowInterface* browser) {
 }
 
 #if !BUILDFLAG(IS_MAC)
-namespace {
-
-// Whether, `closing` gone, only windows a Profile switch hid would be left, in a browser that is not on its way out.
 bool OnlyHiddenWindowsWouldBeLeft(BrowserWindowInterface* closing) {
   if (browser_shutdown::IsTryingToQuit() || IsHiddenByHandOff(closing)) return false;
   bool hidden = false;
@@ -1828,16 +1825,14 @@ bool OnlyHiddenWindowsWouldBeLeft(BrowserWindowInterface* closing) {
   return hidden;
 }
 
-}  // namespace
-
 bool QuitsInsteadOfClosing(BrowserWindowInterface* closing) {
   static bool asked = false;  // the quit is a task that has not run yet
   if (!OnlyHiddenWindowsWouldBeLeft(closing)) return false;
-  if (asked || BrowserCloseManager::IsClosingAllBrowsers()) return true;  // one quit: it may be waiting for the answer about a page or a download
+  if (asked || BrowserCloseManager::IsWaitingForAnswer()) return true;  // one quit: it may be waiting for the answer about a page or a download
   asked = true;
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window) {
     asked = false;
-    if (!window) return;
+    if (!window || browser_shutdown::IsTryingToQuit() || BrowserCloseManager::IsWaitingForAnswer()) return;  // Exit or Restart came first: this window goes, or stays, with its answer
     if (!OnlyHiddenWindowsWouldBeLeft(window.get())) {  // another window came up meanwhile: this one is only closed
       window->GetWindow()->Close();
       return;
