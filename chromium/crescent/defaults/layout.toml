@@ -13,7 +13,8 @@
 # in the file's writing itself (a bracket or a quote that is not closed) is different: the file cannot be read at all, and the line is named.
 #
 # A widget is a small line of text in the sidebar that a mod fills, or one of your own programs prints. Write one [widget.<id>] table for each. The id is lowercase letters,
-# digits, "-" and "_", starting with a letter or a digit, at most 48 characters. layout.toml holds widgets only: any other table is refused.
+# digits, "-" and "_", starting with a letter or a digit, at most 48 characters. The only other table is [panel.<id>]: where a mod's side panel sits (mod, side, width,
+# open_at_start). Any other is refused.
 #
 #   slot      needed. "sidebar.top" (above the tabs) or "sidebar.bottom" (above the footer).
 #   source    "mod:<mod id>/<widget id>": a line that a mod declares and fills. A widget has `source` or `exec`, never both, and one with `source` takes no

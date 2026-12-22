@@ -38,7 +38,10 @@
 #include "native/core/cli/control_client.h"
 #include "native/core/fs/fs.h"
 #include "native/core/config/commands_map.h"
+#include "native/core/config/boost_files.h"
 #include "native/core/config/pages_map.h"
+#include "native/core/config/pages_schedule.h"
+#include "native/core/config/zap_css.h"
 #include "native/core/config/mod_manifest.h"
 #include "native/core/config/downloads_map.h"
 #include "native/core/config/hooks.h"
@@ -661,9 +664,10 @@ void Skills(const Sandbox& box) {
   const config::Value before = Json(status.out, "skills status");
   Check(At(before, {"agents"}) && At(before, {"agents"})->size() == 5, "all five agents are listed");
   CheckEq(before.GetString({"skillsFolder"}).value_or(""), source, "the shipped skills folder");
-  Check(At(before, {"skills"}) && At(before, {"skills"})->size() == 2 && At(before, {"skills"})->item(0).string_value() == "crescent" &&
-            At(before, {"skills"})->item(1).string_value() == "crescent-make-theme",
-        "the two skills that ship");
+  Check(At(before, {"skills"}) && At(before, {"skills"})->size() == 5 && At(before, {"skills"})->item(0).string_value() == "crescent" &&
+            At(before, {"skills"})->item(1).string_value() == "crescent-make-boost" && At(before, {"skills"})->item(2).string_value() == "crescent-make-mod" &&
+            At(before, {"skills"})->item(3).string_value() == "crescent-make-page" && At(before, {"skills"})->item(4).string_value() == "crescent-make-theme",
+        "the five skills that ship");
   CheckEq(StateOf(before, "claude", "crescent"), "missing", "not installed yet");
   Check(AgentNamed(before, "claude") && AgentNamed(before, "claude")->GetBool({"homeExists"}) == true, "Claude's folder is there");
   Check(AgentNamed(before, "pi") && AgentNamed(before, "pi")->GetBool({"homeExists"}) == false, "Pi's is not");
@@ -1192,7 +1196,8 @@ void Changes(const Sandbox& box) {
   fs::create_directory_symlink(box.root / "outside" / "crescent", app / "agents" / "skills" / "crescent");
   const config::Value listed = Json(RunApp(box, home, app, {"skills", "status", "--json"}).out, "listed");
   const config::Value* skills = listed.Get({"skills"});
-  Check(skills && skills->size() == 1 && skills->item(0).string_value() == "crescent-make-theme", "a skill that is a link out of the app does not ship");
+  Check(skills && skills->size() == 4 && skills->item(0).string_value() == "crescent-make-boost" && skills->item(3).string_value() == "crescent-make-theme",
+        "a skill that is a link out of the app does not ship");
   CheckCode(RunApp(box, home, app, {"skills", "install", "--agent", "claude"}).code, 0, "install from it");
   Check(fs::is_symlink(home / ".claude" / "skills" / "crescent-make-theme") && !fs::exists(home / ".claude" / "skills" / "crescent"), "links only the real one");
 }
@@ -1282,27 +1287,102 @@ std::vector<Block> CodeBlocks(const std::string& text) {
   return blocks;
 }
 
-// Every example in a guide names its file in its first line ("# settings.toml" or "// commands.jsonc"), and has to be read by the code that reads that file.
-void CheckExample(const Block& block, const std::string& where) {
-  const std::string label = where + " line " + std::to_string(block.line);
-  std::string first = Lines(block.text).empty() ? std::string() : Lines(block.text)[0];
-  std::string file;
-  for (const char* name : {"settings.toml", "links.toml", "commands.jsonc", "keybindings.toml", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml", "layout.toml", "crescent.toml", "colors.toml", "local/paths.toml"}) {
-    if (Has(first, name)) file = name;
+// Every example in a guide names its file in its first line ("# settings.toml", "// commands.jsonc", "/* superboosts/x/style.css */", "<!-- mods/x/panel.html -->")
+// or, where the format has no comment, after its language ("json manifest.json", "json page-data"), and has to be read by the code that reads that file. False: it
+// names no file, so it was not read (a shell example or a fragment).
+struct ExampleName {
+  std::string file, first, body;
+};
+
+ExampleName NameOfExample(const Block& block) {
+  ExampleName name;
+  const size_t space = block.language.find(' ');
+  const std::string info = space == std::string::npos ? std::string() : block.language.substr(space + 1);
+  const size_t newline = block.text.find('\n');
+  name.first = block.text.substr(0, newline);
+  for (const char* known : {"settings.toml", "links.toml", "commands.jsonc", "keybindings.toml", "menus.toml", "live-folders.toml", "rules.toml", "downloads.toml", "layout.toml",
+                            "crescent.toml", "colors.toml", "local/paths.toml", "boost.toml", "style.css", "zap.css", "script.js", "page.toml", "pages.toml",
+                            "manifest.json", "page-data", ".html", "panel.js", "worker.js", "start.js"}) {
+    if (Has(info, known)) {
+      name.file = known;
+      name.body = block.text;
+      return name;
+    }
+    if (Has(name.first, known)) {
+      name.file = known;
+      name.body = newline == std::string::npos ? std::string() : block.text.substr(newline + 1);
+    }
   }
-  if (Has(first, "manifest.json")) {
-    // A mod's manifest in a guide: read by the code that reads a mod's, for the id the example uses. Not an error, not a warning.
-    const config::ModParse mod = config::ParseModManifest(block.text.substr(first.size() + 1), "alex.pomodoro");
+  return name;
+}
+
+// "notes.example" of "superboosts/notes.example/style.css".
+std::string FolderAfter(const std::string& line, const std::string& parent) {
+  const size_t at = line.find(parent + "/");
+  if (at == std::string::npos) return std::string();
+  const size_t begin = at + parent.size() + 1;
+  return line.substr(begin, line.find('/', begin) - begin);
+}
+
+// The examples of SuperBoosts, pages and mods: not one problem, warning or load from the web.
+bool CheckFolderExample(const ExampleName& name, const std::string& label) {
+  if (name.file == "manifest.json") {
+    // A mod's manifest in a guide: read by the code that reads a mod's, for the id the example uses.
+    const config::ModParse mod = config::ParseModManifest(name.body, "alex.pomodoro");
     Check(mod.ok && !mod.needs_newer, label + ": the manifest example is a mod");
     for (const config::ModProblem& problem : mod.problems) Check(false, label + ": the code finds a problem in the manifest example: " + problem.message);
-    return;
+  } else if (name.file == "boost.toml") {
+    const std::string id = FolderAfter(name.first, "superboosts");
+    Check(config::IsBoostId(id), label + ": the boost example names its folder");
+    const config::BoostFile boost = config::ReadBoostFile(id, name.body, config::Os::kMac, +[](std::string_view) { return false; });
+    Check(boost.ok && !boost.sites.empty(), label + ": the boost is read and applies somewhere: " + boost.error);
+    for (const std::string& warning : boost.warnings) Check(false, label + ": the code warns about the boost example: " + warning);
+    Check(boost.var_loads.empty(), label + ": the vars load nothing");
+  } else if (name.file == "style.css" || name.file == "zap.css") {
+    const config::BoostCssCheck css = config::CheckBoostCss(name.body);
+    Check(css.problem.empty() && css.loads.empty(), label + ": the CSS is used and loads nothing: " + css.problem);
+    if (name.file == "zap.css") Check(!config::ListZaps(name.body).empty(), label + ": the zap.css example holds a Zap as Zap writes it");
+  } else if (name.file == "script.js") {
+    Check(config::BoostScriptProblem(name.body).empty(), label + ": the script can be used");
+  } else if (name.file == "page.toml") {
+    const std::string id = FolderAfter(name.first, "pages");
+    Check(config::IsPageId(id), label + ": the page example names its folder");
+    const config::PageFile page = config::ReadPageFile(id, name.body);
+    Check(page.ok && !page.sections.empty(), label + ": the page is read and has sections: " + page.error);
+    for (const std::string& warning : page.warnings) Check(false, label + ": the code warns about the page example: " + warning);
+  } else if (name.file == "pages.toml") {
+    const config::PagesSchedule schedule = config::ReadPagesFile(name.body);
+    Check(schedule.ok && (!schedule.entries.empty() || !schedule.default_page.empty()), label + ": pages.toml is read and opens something: " + schedule.error);
+    for (const std::string& warning : schedule.warnings) Check(false, label + ": the code warns about the pages.toml example: " + warning);
+  } else if (name.file == "page-data") {
+    const config::SectionData data = config::ReadSectionData(name.body);
+    Check(data.ok && data.dropped == 0 && data.ignored == 0, label + ": what the script prints is read whole: " + data.problem);
+    for (const std::string& warning : data.warnings) Check(false, label + ": the code warns about the printed example: " + warning);
+  } else if (name.file == ".html") {
+    if (Has(name.first, "pages/")) {
+      Check(config::CheckHtmlSection(name.body).empty(), label + ": the html can be shown: " + config::CheckHtmlSection(name.body));
+    } else {
+      // A mod's page may not run inline script.
+      CheckNo(name.body, "<script>", label + ": no inline script in an extension page");
+      CheckNo(name.body, "onclick=", label + ": no inline handler in an extension page");
+    }
+  } else if (name.file != "panel.js" && name.file != "worker.js" && name.file != "start.js") {
+    return false;  // the mod's scripts are compiled by tests/skill_examples.test.mjs
   }
-  if (file.empty()) return;  // a shell example, or a fragment
-  std::string body = block.text.substr(first.size() + 1);
+  return true;
+}
+
+bool CheckExample(const Block& block, const std::string& where) {
+  const std::string label = where + " line " + std::to_string(block.line);
+  const ExampleName name = NameOfExample(block);
+  const std::string& file = name.file;
+  if (file.empty()) return false;
+  if (CheckFolderExample(name, label)) return true;
+  const std::string& body = name.body;
   const bool jsonc = file == "commands.jsonc";
   config::ParseResult parsed = jsonc ? config::ParseJsonc(body) : config::Parse(body);
   Check(parsed.ok, label + ": the example parses (" + parsed.error.message + ", line " + std::to_string(parsed.error.line) + ")");
-  if (!parsed.ok) return;
+  if (!parsed.ok) return true;
   std::vector<std::string> warnings;
   if (file == "settings.toml") {
     warnings = config::ResolveSettings(parsed.value).warnings;
@@ -1338,6 +1418,102 @@ void CheckExample(const Block& block, const std::string& where) {
     warnings = config::ResolvePaths(parsed.value, config::Os::kMac).warnings;
   }
   for (const std::string& warning : warnings) Check(false, label + ": the code warns about the example: " + warning);
+  return true;
+}
+
+// The guides of SuperBoosts, mods and pages, and the examples each one must have: by the file a block's first line or info names. A guide or an example that is
+// missing fails.
+struct ExampleGuide {
+  const char* path;  // below defaults/agents/skills, or "docs/<page>" for a page of the manual
+  std::vector<const char*> needs;
+};
+
+const std::vector<ExampleGuide>& ExampleGuides() {
+  static const std::vector<ExampleGuide> guides = {
+      {"crescent-make-boost/SKILL.md", {"boost.toml", "style.css", "zap.css", "script.js", "keybindings.toml"}},
+      {"crescent-make-mod/SKILL.md", {"manifest.json", "panel.html", "panel.js", "start.html", "worker.js", "layout.toml", "pages.toml"}},
+      {"crescent-make-page/SKILL.md", {"page.toml", "note.html", "pages.toml", "page-data", "scripts/ci-status", "scripts/quotes"}},
+      {"crescent/superboosts.md", {"boost.toml", "style.css"}},
+      {"crescent/mods.md", {"manifest.json"}},
+      {"crescent/pages.md", {"page.toml", "pages.toml"}},
+      {"docs/superboost.md", {"boost.toml", "style.css", "zap.css", "script.js"}},
+      {"docs/mods.md", {"manifest.json", "worker.js", "layout.toml"}},
+      {"docs/pages.md", {"page.toml", "page-data", "pages.toml"}},
+  };
+  return guides;
+}
+
+bool IsExampleGuide(const std::string& path) {
+  return std::any_of(ExampleGuides().begin(), ExampleGuides().end(), [&](const ExampleGuide& guide) { return path == guide.path; });
+}
+
+// Every block of these languages is one the code above reads, so that none goes unchecked. What an example names (a mod's file, a page's program or html file) is
+// in the guide too, or in the files of `mods new` for the one kind the guide says it starts from. The test adds nothing else.
+void CheckGuideExamples(const ExampleGuide& guide, const std::string& text) {
+  const std::string where = guide.path;
+  std::string named;  // every block's info and first line
+  std::map<std::string, std::string> mod_files;
+  std::set<std::string> page_needs;
+  std::string manifest;
+  for (const Block& block : CodeBlocks(text)) {
+    const bool read = CheckExample(block, where);
+    const std::string language = block.language.substr(0, block.language.find(' '));
+    if (language == "toml" || language == "json" || language == "jsonc" || language == "css" || language == "js" || language == "javascript" || language == "html") {
+      Check(read, where + " line " + std::to_string(block.line) + ": an example names the file it is for, so that the test reads it");
+    }
+    const ExampleName name = NameOfExample(block);
+    const std::string first = block.text.substr(0, block.text.find('\n'));
+    named += block.language + "\n" + (first.rfind("#!", 0) == 0 && Lines(block.text).size() > 1 ? Lines(block.text)[1] : first) + "\n";
+    if (name.file == "manifest.json") manifest = name.body;
+    const size_t at = first.find("mods/alex.pomodoro/");
+    if (at != std::string::npos) {
+      std::string path = first.substr(at + std::string("mods/alex.pomodoro/").size());
+      mod_files[path.substr(0, path.find(' '))] = name.body;
+    }
+    if (name.file == "page.toml") {
+      const std::string id = FolderAfter(first, "pages");
+      for (const config::PageSection& section : config::ReadPageFile(id, name.body).sections) {
+        if (!section.run.empty()) page_needs.insert("scripts/" + section.run);
+        if (section.source == config::SectionSource::kScript) page_needs.insert("scripts/" + section.source_name);
+        if (!section.file.empty()) page_needs.insert("pages/" + id + "/" + section.file);
+      }
+    }
+  }
+  for (const char* need : guide.needs) CheckHas(named, need, where + " has its example of " + need);
+  // The short references and the manual's chapter name no program: only the skill that makes a page has to give every file.
+  if (where == "crescent-make-page/SKILL.md") {
+    for (const std::string& need : page_needs) CheckHas(named, need, where + " gives " + need + ", which its page names");
+  }
+  if (manifest.empty()) return;
+  const std::string command = "mods new alex.pomodoro --kind ";
+  const size_t at = text.find(command);
+  Check(at != std::string::npos, where + " says which kind its mod starts from");
+  if (at == std::string::npos) return;
+  const size_t begin = at + command.size();
+  const std::optional<config::ModKind> kind = config::ModKindFromName(text.substr(begin, text.find_first_not_of("abcdefghijklmnopqrstuvwxyz_", begin) - begin));
+  Check(kind.has_value(), where + ": the kind it starts from is one");
+  if (!kind) return;
+  std::map<std::string, std::string> files;
+  for (const config::ModSkeletonFile& file : config::ModSkeleton("alex.pomodoro", *kind)) files[file.path] = file.text;
+  for (const auto& [path, body] : mod_files) files[path] = body;
+  files["manifest.json"] = manifest;
+  config::ModFolderInput input;
+  input.folder_name = "alex.pomodoro";
+  for (const auto& [path, body] : files) {
+    config::CodeFileInput file;
+    file.path = path;
+    file.bytes = body;
+    input.files.push_back(std::move(file));
+    // A script a page asks for is there too.
+    for (size_t src = body.find("<script src=\""); src != std::string::npos; src = body.find("<script src=\"", src + 1)) {
+      const size_t open = src + std::string("<script src=\"").size();
+      const std::string wanted = body.substr(open, body.find('"', open) - open);
+      Check(files.count(wanted) == 1, where + ": " + path + " loads " + wanted + ", which the guide does not give");
+    }
+  }
+  const config::ModReading reading = config::ReadModFolder(input);
+  Check(reading.ok, where + ": the guide's mod passes");
+  for (const config::ModProblem& problem : reading.problems) Check(false, where + ": " + problem.message);
 }
 
 
@@ -2587,11 +2763,11 @@ void Round5(const Sandbox& box) {
     }
     fs::path home = FreshHome(box, "r5-many");
     Result whole = RunFaulty(box, home, {"skills", "install", "--agent", "claude", "--json"}, nullptr, defaults.string());
-    CheckCode(whole.code, 0, "1: all 302 skills are installed when nothing fails");
-    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "302", "1: 302 links");
+    CheckCode(whole.code, 0, "1: all 305 skills are installed when nothing fails");
+    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "305", "1: 305 links");
     home = FreshHome(box, "r5-many");
     Result cut = RunFaulty(box, home, {"skills", "install", "--agent", "claude", "--json"}, FailNth("readdir", skills.string(), 49, EIO), defaults.string());
-    CheckCode(cut.code, 1, "1: a read that fails after 48 of 302 entries");
+    CheckCode(cut.code, 1, "1: a read that fails after 48 of 305 entries");
     CheckHas(cut.out, "all the way through", "1: says the list is not whole");
     Check(!fs::exists(home / ".claude" / "skills") || LinksIn(home / ".claude" / "skills") == 0, "1: nothing was linked");
     // The same for remove and status: no list, nothing classified.
@@ -2602,7 +2778,7 @@ void Round5(const Sandbox& box) {
       CheckCode(result.code, 1, std::string("1: ") + verb + " with a cut-short list of the shipped skills");
       CheckNo(result.out, "\"oldLinks\": [\n", std::string("1: ") + verb + " lists no old links");
     }
-    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "302", "1: remove left every link");
+    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "305", "1: remove left every link");
   }
 
   // 2. A SKILL.md that cannot be opened is no skill and no success.
@@ -2637,7 +2813,7 @@ void Round5(const Sandbox& box) {
     }
     CheckCode(RunFaulty(box, home, {"skills", "install", "--agent", "claude"}, nullptr, defaults.string()).code, 1, "3: install too");
     Allow(defaults / "agents");
-    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "2", "3: the links were left");
+    CheckEq(std::to_string(LinksIn(home / ".claude" / "skills")), "5", "3: the links were left");
     // And the same by a fault on the folder, for a system that cannot make one of those.
     Result faulty = RunFaulty(box, home, {"skills", "status", "--agent", "claude", "--json"}, FailNth("stat", "/agents/skills", 1, EACCES), defaults.string());
     CheckCode(faulty.code, 1, "3: a stat of defaults/agents/skills that fails");
@@ -2658,7 +2834,7 @@ void Round5(const Sandbox& box) {
       CheckHas(result.out, "could not be looked at", std::string("4: ") + verb + " says so");
     }
     Allow(skills);
-    CheckEq(std::to_string(LinksIn(skills)), "2", "4: the links were left");
+    CheckEq(std::to_string(LinksIn(skills)), "5", "4: the links were left");
     // A folder with nothing in it, closed the same way: the names are not listed, and are not absent either.
     home = FreshHome(box, "r5-closed-empty");
     fs::create_directories(home / ".claude" / "skills");
@@ -2940,7 +3116,7 @@ void Round6(const Sandbox& box) {
       CheckNo(result.out, "\"state\": \"yours\"", std::string("4: ") + verb + " has no yours");
     }
     Allow(skills);
-    CheckEq(std::to_string(LinksIn(skills)), "2", "4: the links were left");
+    CheckEq(std::to_string(LinksIn(skills)), "5", "4: the links were left");
   }
 
   // 5. A file-system problem shows in the text and in the summary, and whether the folder exists can be unknown.
@@ -3278,7 +3454,7 @@ void SyncNames(const Sandbox& box) {
 void ShippedSkills(const Sandbox& box) {
   g_section = "shipped skills";
   const fs::path skills = box.defaults / "agents" / "skills";
-  for (const char* name : {"crescent", "crescent-make-theme"}) {
+  for (const char* name : {"crescent", "crescent-make-boost", "crescent-make-mod", "crescent-make-page", "crescent-make-theme"}) {
     const fs::path folder = skills / name;
     const std::string text = Read(folder / "SKILL.md");
     Check(!text.empty(), std::string(name) + " has a SKILL.md");
@@ -3310,7 +3486,9 @@ void ShippedSkills(const Sandbox& box) {
     for (const std::string& entry : crescent::fs::ListEntries(folder.string()).names) {
       if (entry.size() < 3 || entry.substr(entry.size() - 3) != ".md") continue;
       const std::string guide = Read(folder / entry);
-      for (const Block& block : CodeBlocks(guide)) CheckExample(block, std::string(name) + "/" + entry);
+      const std::string where = std::string(name) + "/" + entry;
+      if (IsExampleGuide(where)) continue;  // checked below
+      for (const Block& block : CodeBlocks(guide)) CheckExample(block, where);
     }
   }
 
@@ -3325,12 +3503,22 @@ void ShippedSkills(const Sandbox& box) {
     for (const fs::path& page : all) {
       const std::string text = Read(page);
       Check(!text.empty(), page.filename().string() + " can be read");
+      const std::string file_name = page.filename().string();
       for (const Block& block : CodeBlocks(text)) {
-        CheckExample(block, "docs " + page.filename().string());
+        if (!IsExampleGuide("docs/" + file_name)) CheckExample(block, "docs " + file_name);
         if (page.filename() == "commands.md" && Has(Lines(block.text).empty() ? std::string() : Lines(block.text)[0], "commands.jsonc")) ++commands_examples;
       }
     }
     Check(commands_examples >= 3, "the commands page has its examples, and each was read: " + std::to_string(commands_examples));
+  }
+
+  for (const ExampleGuide& guide : ExampleGuides()) {
+    const std::string path = guide.path;
+    const bool manual = path.rfind("docs/", 0) == 0;
+    if (manual && g_source_root.empty()) continue;
+    const std::string text = Read(manual ? fs::path(g_source_root) / "docs" / "manual" / path.substr(5) : skills / path);
+    Check(!text.empty(), path + " is there");
+    CheckGuideExamples(guide, text);
   }
 
   // BUILD.gn ships every file of the skills: one that is not listed is in the source and not in the app.

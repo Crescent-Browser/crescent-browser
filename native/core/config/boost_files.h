@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // SuperBoost folders (v0.2 step 6, PR 4): the portable half. A boost is a folder `superboosts/<id>/` in the config folder with an optional boost.toml,
 // style.css, zap.css and script.js. This reads and checks boost.toml, says which pages a boost is for, finds what a stylesheet would load, and makes the key
-// that the Scripts switch is kept with. The browser does not read the folders yet (PR 5 and later). Design: docs/plans/v0.2/themes-boosts-mods.md, A3.
+// that the Scripts switch is kept with. The browser reads them in chromium/crescent/superboost_read.cc. Design: docs/plans/v0.2/themes-boosts-mods.md, A3.
 //
 //   # superboosts/mail.google.com/boost.toml
 //   v = 1

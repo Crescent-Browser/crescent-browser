@@ -716,7 +716,7 @@ A look's colours and sizes as CSS custom properties, for Crescent's own pages (t
 
 ## SuperBoost folders (`boost_files.h`)
 
-A boost is a folder `superboosts/<id>/` in the config folder, with an optional `boost.toml`, `style.css`, `zap.css` and `script.js` (v0.2 step 6; design: [themes-boosts-mods.md](../../../docs/plans/v0.2/themes-boosts-mods.md), A3). This is the portable half. It reads no file: the caller passes names and text. **The browser does not read these folders yet.** It is not the older Boosts feature, which is kept in preferences (`chromium/crescent/boost_policy.h`).
+A boost is a folder `superboosts/<id>/` in the config folder, with an optional `boost.toml`, `style.css`, `zap.css` and `script.js` (v0.2 step 6; design: [themes-boosts-mods.md](../../../docs/plans/v0.2/themes-boosts-mods.md), A3). This is the portable half. It reads no file: the caller passes names and text. The browser reads them in `chromium/crescent/superboost_read.cc`. It is not the older Boosts feature, which is kept in preferences (`chromium/crescent/boost_policy.h`).
 
 * **Folders.** `IsBoostId`: 1 to 64 of `a-z`, `0-9`, `.` and `-`, starting with a letter or a digit. `SelectBoostFolders` takes the first 200 by name and says why it skips the others.
 * **`boost.toml`.** `ReadBoostFile` checks each key on its own. A file that does not parse, is over 64 KiB or has `v` above 1 is not loaded (`ok == false`); the caller keeps the last good one. Anything else wrong is a warning (at most 20), and the key or the list item is ignored, unless that could widen the boost. With no file, or with `sites` left out, the folder's name is the site.
@@ -781,7 +781,7 @@ Limits the design does not give: 64 entries, 64 KiB for `pages.toml`, 256 entrie
 
 ## Code items (`code_item.h`)
 
-A code item is what a person approves before code runs (v0.2 step 7, [themes-boosts-mods.md](../../../docs/plans/v0.2/themes-boosts-mods.md), B5). Its manifest is canonical JSON, and the SHA-256 of that text is the content hash. The browser does not use it yet.
+A code item is what a person approves before code runs (v0.2 step 7, [themes-boosts-mods.md](../../../docs/plans/v0.2/themes-boosts-mods.md), B5). Its manifest is canonical JSON, and the SHA-256 of that text is the content hash. The browser uses it in `chromium/crescent/code_trust.cc`.
 
 ```
 {"files":[{"bytes":912,"exec":false,"path":"manifest.json","sha256":"…"}],"id":"alex.pomodoro","kind":"mod","match":null,"permissions":{…},"v":1}

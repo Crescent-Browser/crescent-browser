@@ -1,5 +1,22 @@
 # Implementation status — 2026-11-13
 
+## Skills and manual chapters for SuperBoost, mods and pages (2026-12-22, v0.2 step 7, row 24, branch `v0.2/make-skills`)
+
+**What was built.**
+- **Skills:** `crescent-make-boost`, `crescent-make-mod` and `crescent-make-page`, shipped like the theme skill; `superboosts.md` and `pages.md` beside the main skill; `mods.md` and the main `SKILL.md` brought up to date.
+- **Manual:** new [mods](manual/mods.md) and [pages](manual/pages.md) chapters (moved out of `agents.md` and `config-folder.md`, with the start page), `superboost.md` with `boost.toml`, and the index.
+- **Examples are tested.** `crescent_cli` reads every example of the skills and the manual with the core's own readers and fails on a warning. In the SuperBoost, mod and page guides every `toml`, `json`, `css`, `js` and `html` block must name its file, and each mod manifest is checked as a whole mod. `tests/skill_examples.test.mjs` compiles the scripts, checks their calls and runs the page program. A block named after its language (`json manifest.json`) was skipped silently before.
+
+**Checks.** The core's tests (the CLI test also under AddressSanitizer), the Node and Python tests (one known Python failure: the ad-hoc release pipeline) and provenance. No Chromium code changed; `BUILD.gn` got three skill folders and two files, and was not run.
+
+**Live checks no test reaches** (packaged development browser): `crescent skills install` links five skills and each file is in the app. Follow each skill from an empty folder: the boost styles its page, the mod's panel, sidebar line and start page show, the page draws.
+
+**Departures and cuts.**
+- No `crescent agent look`: it is a later step.
+- The `page` kind of a mod is documented as not openable, because nothing opens it.
+
+**After review.** The page skill drafts with `html` only and adds what runs or loads after the person agrees; the boost and mod skills and the chapters say which mistakes stop a boost, what to do without a config folder, and what `config check` shows; `programs.md` includes pages; the header of the shipped `layout.toml` names `[panel.<id>]`. The text left for row 23 is filled from its code. A guide, an example it must have, a program or file a page names, and a permission a script needs are each checked by name. No migration for the `layout.toml` comment: a copy someone already has keeps the old sentence until **Reset…**.
+
 ## `unwatched` and history for mods (2026-12-22, v0.2 step 7, row 23, branch `v0.2/pages-unwatched-2`)
 
 **What was built.**

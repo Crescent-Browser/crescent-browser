@@ -1,6 +1,6 @@
 ---
 name: crescent
-description: "Customize the person's installed Crescent Browser by editing plain-text files in its config folder, without rebuilding it: settings, link rules that send links to a Space, command-bar entries, command-bar menus, keyboard shortcuts, Live Folders that a program fills, downloads, themes and hooks. Use it whenever someone wants to change how Crescent looks, behaves or responds to keys, and say plainly when a request is not supported yet. Triggers: customize Crescent, change a Crescent setting, make Crescent tabs smaller, move the Crescent sidebar, route links to a Space, add a command-bar entry, add a search shortcut to Crescent, rebind a Crescent keyboard shortcut, rename a Crescent command, hide a command from the Crescent command bar, group commands in the Crescent command bar, make a Crescent folder that a script fills, show my pull requests in a Crescent folder, sort downloads, write a Crescent hook, run a script when a download finishes, name a folder on this computer, edit the Crescent config folder."
+description: "Customize the person's installed Crescent Browser by editing plain-text files in its config folder, without rebuilding it: settings, link rules that send links to a Space, command-bar entries, command-bar menus, keyboard shortcuts, Live Folders that a program fills, downloads, themes, SuperBoosts for sites, mods, pages of your own and hooks. Use it to change how Crescent looks, behaves or responds to keys, and say plainly when something is not supported yet. Triggers: customize Crescent, change a Crescent setting, make Crescent tabs smaller, move the Crescent sidebar, route links to a Space, add a command-bar entry, rebind a Crescent keyboard shortcut, rename a Crescent command, hide a command from the Crescent command bar, show my pull requests in a Crescent folder, sort downloads, run a script when a download finishes, edit the Crescent config folder."
 ---
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 
@@ -28,17 +28,19 @@ Decide what kind of change it is, then read the guide for that file.
 | A setting that Settings also has: tab size, sidebar side, Peek, Little Crescent, search options, content blocking | `settings.toml` | [settings.md](settings.md) |
 | Links from other apps to open in a chosen Space | `links.toml` | [links.md](links.md) |
 | Rules about a site's pages (where Cmd+D pins them, Peek, archiving, staying loaded): written and checked now, **not applied by the browser yet** | `rules.toml` | [rules.md](rules.md) |
-| Widgets in the sidebar: declared and checked now, **not drawn and not run yet**. Say so before you write one | `layout.toml` | The comments at the top of the shipped example |
+| A line in the sidebar that a mod fills, or where a mod's panel sits. (A widget that runs your own program is checked, **not run yet**.) | `layout.toml` | The comments at the top of the shipped example, and the `crescent-make-mod` skill |
+| A site restyled, parts of it hidden, or a script on it | `superboosts/<name>/` | [superboosts.md](superboosts.md), and the `crescent-make-boost` skill |
+| A page of their own (feeds, calendar, prices, a script) and when a new tab opens it | `pages/<name>/`, `pages.toml` | [pages.md](pages.md), and the `crescent-make-page` skill |
 | An entry in the command bar: a page, a search, an action on the current page, a page in a split or a Space, a file, a list of Crescent's own commands, your own program | `commands.jsonc` | [commands.md](commands.md) |
 | A keyboard shortcut | `keybindings.toml` | [keybindings.md](keybindings.md) |
 | Another name for one of Crescent's commands in the command bar, a command hidden from it, or a group of your own commands in it | `menus.toml` | [menus.md](menus.md) |
 | A sidebar folder that one of the person's programs fills with pages | `live-folders.toml` | [live-folders.md](live-folders.md) |
 | Rules for where downloads go and what they are called (the browser does not apply them yet) | `downloads.toml` | [downloads.md](downloads.md) |
 | New colours or a new look | `themes/<name>/` | [themes.md](themes.md), and the `crescent-make-theme` skill |
-| A mod: a side panel, a sidebar line, a start page or a page of the person's own (checked and listed now, **not loaded by the browser yet**) | `mods/<id>/` | [mods.md](mods.md) |
+| A mod: a side panel, a sidebar line or a start page (only the person turns one on) | `mods/<id>/` | [mods.md](mods.md), and the `crescent-make-mod` skill |
 | A program to run when something happens (a download finishes, the Space changes) | `hooks/` | [hooks.md](hooks.md) |
 | A folder or a program that exists only on this computer | `local/paths.toml` | [This computer](#this-computer) |
-| A program that a command, a provider or a Live Folder runs (widgets do not run one yet) | `scripts/` | [programs.md](programs.md), [commands.md](commands.md), [live-folders.md](live-folders.md) |
+| A program that a command, a provider, a Live Folder or a page runs (widgets do not run one yet) | `scripts/` | [programs.md](programs.md), [commands.md](commands.md), [live-folders.md](live-folders.md) |
 
 **Anything else is not supported yet.** Say so plainly, and say what the nearest supported thing is, if there is one. Do not reach for a workaround: do not edit Crescent's preferences or `Local State`, do not write browser policies, do not patch the app, and do not add an extension to fake it.
 
@@ -70,7 +72,11 @@ Decide what kind of change it is, then read the guide for that file.
 
 **"Give me a dark blue theme."** Use the `crescent-make-theme` skill.
 
-**"Block this website," "change how the tab strip works," "run a script on every page."** None of these is supported yet. Say so.
+**"Hide the ads bar on this site" or "make this site wider."** Use the `crescent-make-boost` skill.
+
+**"Show my feeds and calendar in the morning."** Use the `crescent-make-page` skill.
+
+**"Block this website," "change how the tab strip works," "run a script on every page."** None of these is supported yet. Say so. (A SuperBoost's script runs on the sites it names.)
 
 ## This computer
 
@@ -103,4 +109,4 @@ Only the browser skips the folder in safe mode. `crescent config check` always r
 
 `config-status.json` is in Crescent's data folder (on macOS `~/Library/Application Support/Crescent/`). Read it, never write it. It lists each file with its state, errors and warnings, each theme, and how each hook last ended. It is written by the running browser, so it shows what the browser itself made of your edit, including the things `crescent config check` cannot know: the names of the Profiles and Spaces, and the shortcuts saved in Settings.
 
-The full manual is in Crescent's source under `docs/manual/` (the config folder, keyboard shortcuts, themes).
+The full manual is in Crescent's source under `docs/manual/` (the config folder, keyboard shortcuts, themes, SuperBoost, mods, pages).

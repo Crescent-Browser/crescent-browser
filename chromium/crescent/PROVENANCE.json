@@ -576,6 +576,15 @@
     "default_keys_mac.mm": {
       "provenance": "crescent"
     },
+    "defaults/agents/skills/crescent-make-boost/SKILL.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent-make-mod/SKILL.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent-make-page/SKILL.md": {
+      "provenance": "crescent"
+    },
     "defaults/agents/skills/crescent-make-theme/SKILL.md": {
       "provenance": "crescent"
     },
@@ -606,6 +615,9 @@
     "defaults/agents/skills/crescent/mods.md": {
       "provenance": "crescent"
     },
+    "defaults/agents/skills/crescent/pages.md": {
+      "provenance": "crescent"
+    },
     "defaults/agents/skills/crescent/programs.md": {
       "provenance": "crescent"
     },
@@ -613,6 +625,9 @@
       "provenance": "crescent"
     },
     "defaults/agents/skills/crescent/settings.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent/superboosts.md": {
       "provenance": "crescent"
     },
     "defaults/agents/skills/crescent/themes.md": {
