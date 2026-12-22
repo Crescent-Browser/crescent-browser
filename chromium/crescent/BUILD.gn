@@ -1008,8 +1008,11 @@ portable_cpp("sync_core") {
     "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/sweep_report.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
   ]
   deps = [ ":config_core" ]  # theme_sync.cc checks theme folders with it
-  if (is_mac) {
+  if (is_mac || is_win) {
     sources += [ "native/core/sync/desktop_transport.cc", "native/core/sync/desktop_transport.h" ]
+  }
+  if (is_win) {
+    libs = [ "ws2_32.lib" ]
   }
   public_configs = [ ":sync_include" ]
 }
@@ -1772,7 +1775,7 @@ if (is_posix) {
     deps = [ ":sync_sqlite_store", "//base" ]
   }
 }
-if (is_mac) {
+if (is_mac || is_win) {
   portable_cpp("sync_desktop_replica_smoke") {
     kind = "executable"
     testonly = true
@@ -1846,8 +1849,10 @@ group("sync_core_smokes") {
   if (is_mac) {
     deps += [
       ":sync_bonjour_smoke",  # needs the system's mDNS responder and /usr/bin/dns-sd
-      ":sync_desktop_replica_smoke",
     ]
+  }
+  if (is_mac || is_win) {
+    deps += [ ":sync_desktop_replica_smoke" ]  # the joining computer's replica and its transport, over loopback
   }
   if (is_posix) {
     # These use POSIX sockets, fork and files directly, like the CMake build, which skips them on Windows.

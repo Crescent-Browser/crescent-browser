@@ -1,13 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "native/core/sync/desktop_replica.h"
 
-#include <arpa/inet.h>
-#include <net/if.h>
-#include <netinet/in.h>
-#include <poll.h>
-#include <sys/socket.h>
-#include <unistd.h>
-
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -34,6 +27,19 @@
 #include CRESCENT_E2E_HOST
 #else
 #include "native/core/sync/test/e2e_host.h"
+#endif
+
+// The raw sockets of the transport tests below, after the headers above (on Windows <winsock2.h> brings <windows.h> and its macros).
+#if defined(_WIN32)
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#else
+#include <arpa/inet.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#include <poll.h>
+#include <sys/socket.h>
+#include <unistd.h>
 #endif
 
 namespace {
@@ -1196,10 +1202,30 @@ void UnlinkAndRelink() {
   CHECK_TEST(Str(mac.replica->Status(), "phase") == "ready");
 }
 
+#if defined(_WIN32)
+using RawSocket = SOCKET;
+void CloseRaw(RawSocket fd) { closesocket(fd); }
+bool Readable(RawSocket fd, int milliseconds) {
+  WSAPOLLFD ready{fd, POLLRDNORM, 0};
+  return WSAPoll(&ready, 1, milliseconds) == 1;
+}
+#else
+using RawSocket = int;
+void CloseRaw(RawSocket fd) { close(fd); }
+bool Readable(RawSocket fd, int milliseconds) {
+  pollfd ready{fd, POLLIN, 0};
+  return poll(&ready, 1, milliseconds) == 1;
+}
+#endif
+
 struct RawListener {
   RawListener() {
+#if defined(_WIN32)
+    WSADATA data;
+    CHECK_TEST(WSAStartup(MAKEWORD(2, 2), &data) == 0);
+#endif
     fd = socket(AF_INET, SOCK_STREAM, 0);
-    CHECK_TEST(fd >= 0);
+    CHECK_TEST(IsSocket(fd));
     sockaddr_in local{};
     local.sin_family = AF_INET;
     local.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
@@ -1211,17 +1237,24 @@ struct RawListener {
     CHECK_TEST(route.has_value());
   }
 
-  ~RawListener() { close(fd); }
+  ~RawListener() { CloseRaw(fd); }
 
-  int Accept() const {
-    pollfd ready{fd, POLLIN, 0};
-    CHECK_TEST(poll(&ready, 1, 1000) == 1);
-    const int peer = accept(fd, nullptr, nullptr);
-    CHECK_TEST(peer >= 0);
+  static bool IsSocket(RawSocket value) {
+#if defined(_WIN32)
+    return value != INVALID_SOCKET;
+#else
+    return value >= 0;
+#endif
+  }
+
+  RawSocket Accept() const {
+    CHECK_TEST(Readable(fd, 1000));
+    const RawSocket peer = accept(fd, nullptr, nullptr);
+    CHECK_TEST(IsSocket(peer));
     return peer;
   }
 
-  int fd = -1;
+  RawSocket fd{};
   std::optional<DesktopHubRoute> route;
 };
 
@@ -1534,11 +1567,11 @@ void TransportStops() {
   auto waiting = std::async(std::launch::async, [&] {
     return SendToDesktopHub(*listener.route, request, start + std::chrono::seconds(20), cancelled, true);
   });
-  const int accepted = listener.Accept();
+  const RawSocket accepted = listener.Accept();
   cancelled = true;
   CHECK_TEST(waiting.wait_for(std::chrono::seconds(1)) == std::future_status::ready);
   CHECK_TEST(waiting.get().status == 0);
-  close(accepted);
+  CloseRaw(accepted);
 
   cancelled = false;
   const auto deadline = Clock::now() + std::chrono::milliseconds(100);
@@ -1584,9 +1617,8 @@ void TransportBindsToTheInterface() {
     DesktopHubRoute route = *listener.route;
     route.interface_index = interface_index;
     auto waiting = std::async(std::launch::async, [&] { return SendToDesktopHub(route, request, Clock::now() + std::chrono::milliseconds(1500), cancelled, true); });
-    pollfd ready{listener.fd, POLLIN, 0};
-    const bool connected = poll(&ready, 1, 700) == 1;
-    if (connected) close(accept(listener.fd, nullptr, nullptr));
+    const bool connected = Readable(listener.fd, 700);
+    if (connected) CloseRaw(accept(listener.fd, nullptr, nullptr));
     waiting.wait();
     return connected;
   };
@@ -1614,15 +1646,14 @@ void TransportRejectsBadFraming() {
       return SendToDesktopHub(*listener.route, request, Clock::now() + std::chrono::seconds(3),
                               cancelled, true);
     });
-    const int peer = listener.Accept();
-    pollfd ready{peer, POLLIN, 0};
-    CHECK_TEST(poll(&ready, 1, 1000) == 1);
+    const RawSocket peer = listener.Accept();
+    CHECK_TEST(Readable(peer, 1000));
     std::array<char, 512> buffer;
-    CHECK_TEST(recv(peer, buffer.data(), buffer.size(), 0) > 0);
-    CHECK_TEST(send(peer, answer.data(), answer.size(), 0) == static_cast<ssize_t>(answer.size()));
+    CHECK_TEST(recv(peer, buffer.data(), static_cast<int>(buffer.size()), 0) > 0);
+    CHECK_TEST(send(peer, answer.data(), static_cast<int>(answer.size()), 0) == static_cast<int>(answer.size()));
     CHECK_TEST(waiting.wait_for(std::chrono::seconds(1)) == std::future_status::ready);
     CHECK_TEST(waiting.get().status == 0);
-    close(peer);
+    CloseRaw(peer);
   }
 }
 }  // namespace

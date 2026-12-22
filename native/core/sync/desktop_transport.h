@@ -8,8 +8,8 @@
 
 namespace crescent::sync {
 
-// POSIX direct transport used on the joining Mac's worker. Each operation
-// gives all requests one pass deadline. Stop marks that pass's cancellation
+// Direct transport used on the joining computer's worker, on POSIX sockets or
+// Winsock. Each operation gives all requests one pass deadline. Stop marks that pass's cancellation
 // flag from any sequence. A later pass needs a fresh flag.
 HttpResponse SendToDesktopHub(
     const DesktopHubRoute& route, const HttpRequest& request,
