@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -112,7 +113,11 @@ class PagesHandler : public content::WebUIMessageHandler, public content::WebCon
   PagesHandler& operator=(const PagesHandler&) = delete;
   ~PagesHandler() override { Leave(); }
 
-  void RegisterMessages() override { web_ui()->RegisterMessageCallback("pageReady", base::BindRepeating(&PagesHandler::Ready, base::Unretained(this))); }
+  void RegisterMessages() override {
+    web_ui()->RegisterMessageCallback("pageReady", base::BindRepeating(&PagesHandler::Ready, base::Unretained(this)));
+    web_ui()->RegisterMessageCallback("pageAllow", base::BindRepeating(&PagesHandler::Allow, base::Unretained(this)));
+    web_ui()->RegisterMessageCallback("pageRevoke", base::BindRepeating(&PagesHandler::Revoke, base::Unretained(this)));
+  }
   void OnJavascriptDisallowed() override { Leave(); }
   void PrimaryMainFrameRenderProcessGone(base::TerminationStatus) override { Leave(); }
 
@@ -147,6 +152,23 @@ class PagesHandler : public content::WebUIMessageHandler, public content::WebCon
     sent_ = service->PageDict(name_);
     ResolveJavascriptCallback(args[0], sent_);
     service->WhenLoaded(base::BindOnce(&PagesHandler::TellShown, weak_.GetWeakPtr()));
+  }
+
+  // The person's OK for the hosts the page named to them. It is taken only from a page that is shown and was just clicked: a message that no click stands behind is
+  // ignored. The hosts must still be the page's own.
+  void Allow(const base::ListValue& args) {
+    if (!viewing_ || !service_ || args.size() < 1 || !args[0].is_list()) return;
+    content::WebContents* contents = web_ui()->GetWebContents();
+    if (contents->GetVisibility() != content::Visibility::VISIBLE || !contents->GetPrimaryMainFrame()->ConsumeTransientUserActivation()) return;
+    std::set<std::string> hosts;
+    for (const base::Value& host : args[0].GetList()) {
+      if (host.is_string()) hosts.insert(host.GetString());
+    }
+    service_->Allow(name_, hosts);
+  }
+
+  void Revoke(const base::ListValue&) {
+    if (viewing_ && service_) service_->Revoke(name_);
   }
 
   void Update() {

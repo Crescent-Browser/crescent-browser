@@ -66,6 +66,8 @@ constexpr auto kDirected = std::to_array<int32_t>({
     AnnotationHash("omnibox_zerosuggest"),
     AnnotationHash("translate_url_fetcher"),
     AnnotationHash("crescent_live_folder"),
+    // A feed or calendar of a page of the person's own, from a host they allowed in that page (crescent/pages_fetch.cc).
+    AnnotationHash("crescent_page_section"),
 });
 
 // Background services Crescent keeps, after review.

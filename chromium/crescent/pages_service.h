@@ -2,9 +2,12 @@
 // Your own pages in a regular Profile (v0.2 step 7, row 20; docs/plans/v0.2/themes-boosts-mods.md, B4): what pages/ holds, what each section has to show, and the runs of
 // the `script` sections. A Private or Guest window has no service and is told nothing (pages_profile.h). UI thread; the files are read on a sequence of its own.
 //
+// A `feed` or `calendar` section is fetched (crescent/pages_fetch.h) only for a page that is shown, and only from a host the person allowed in that page: the host
+// keeps the answer with the page's id in Local State, never in the config folder. A new host asks again.
+//
 // A script runs only for a page that is shown (the visible tab of a shown window): at once when it never ran, then when its `every` has passed since it last ran, however
 // often the page is opened again. It runs through the script runner (crescent/script_runner.h), so "Run my programs" and the checks of the file that declares it are the
-// ones every program of yours gets. A page that does not read as it is now runs nothing.
+// ones every program of yours gets. A page that does not read as it is now runs and loads nothing.
 #ifndef CRESCENT_PAGES_SERVICE_H_
 #define CRESCENT_PAGES_SERVICE_H_
 
@@ -26,9 +29,14 @@
 #include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "base/values.h"
+#include "crescent/pages_fetch.h"
 #include "crescent/pages_read.h"
 #include "crescent/pages_view.h"
 #include "crescent/script_runner.h"
+
+namespace network {
+class SharedURLLoaderFactory;
+}  // namespace network
 
 namespace crescent {
 
@@ -36,6 +44,8 @@ namespace crescent {
 inline constexpr base::TimeDelta kHiddenPageGrace = base::Seconds(5);
 // What mods send reaches an open page this long after the first of it: at most four times a second.
 inline constexpr base::TimeDelta kModNewsDelay = base::Milliseconds(250);
+// The bytes of fetched answers that may wait to be read, all of them together. One that does not fit is loaded again a moment later.
+inline constexpr size_t kMaxParsingBytes = 8 * 1024 * 1024;
 
 // What the service asks of the browser. The smoke has a stand-in.
 class PagesHost {
@@ -47,6 +57,13 @@ class PagesHost {
   virtual std::string ProgramsRefusal() = 0;
   virtual uint64_t RunScript(ScriptRequest request, base::OnceCallback<void(ScriptResult)> done) = 0;
   virtual void CancelScript(uint64_t run) = 0;
+  // The hosts the person allowed the page `page` to load from; SetAllowedHosts with none forgets the page.
+  virtual std::set<std::string> AllowedHosts(const std::string& page) = 0;
+  virtual void SetAllowedHosts(const std::string& page, const std::set<std::string>& hosts) = 0;
+  // The Profile's network; null when there is none to use.
+  // `changed` runs whenever a consent of any page changes, also one made or taken back in another Profile.
+  virtual void WatchAllowed(base::RepeatingClosure changed) = 0;
+  virtual scoped_refptr<network::SharedURLLoaderFactory> LoaderFactory() = 0;
 };
 
 class PagesService : public base::SupportsUserData::Data {
@@ -75,6 +92,14 @@ class PagesService : public base::SupportsUserData::Data {
   // The bytes of an `html` section that may be shown; null for anything else.
   scoped_refptr<base::RefCountedString> HtmlFor(std::string_view page, std::string_view section) const;
 
+  // ---- What a page fetches ----
+
+  // The person allowed the page to load. `hosts` are those the page named to them, and must be exactly those it fetches from now: else nothing is recorded and the
+  // answer is false. Only the page's own handler calls this, after it saw the person's click.
+  bool Allow(const std::string& page, const std::set<std::string>& hosts);
+  // Takes the OK back: what was loaded for the page is dropped and its requests are ended.
+  void Revoke(const std::string& page);
+
   // ---- Mods ----
 
   // The mods that are installed and on. What a mod that is no longer among them sent is dropped.
@@ -92,6 +117,8 @@ class PagesService : public base::SupportsUserData::Data {
 
   // For the smoke: what the timer does.
   void TickForTesting() { Tick(); }
+  size_t kept_for_testing() const { return fetch_ ? fetch_->kept_for_testing() : 0; }
+  size_t& parsing_bytes_for_testing() { return parsing_bytes_; }
 
  private:
   struct Runtime {
@@ -102,6 +129,9 @@ class PagesService : public base::SupportsUserData::Data {
     uint64_t token = 0;  // says which Runtime an answer is for
     uint64_t run = 0;    // the runner's number while a script runs, else 0
     bool running = false;
+    base::TimeTicks ran;      // when the last run or load was asked; null to run at once
+    uint64_t ask = 0;         // the fetcher's number while a load is out, else 0
+    std::string discovered;   // the feed a web page at the section's address named; empty until one did
   };
 
   void Read(SharedPagesSnapshot snapshot);
@@ -113,6 +143,18 @@ class PagesService : public base::SupportsUserData::Data {
   Runtime& RuntimeFor(const std::string& page, const config::PageSection& section);
   void Drop(const std::string& key);
   void Ran(const std::string& key, uint64_t token, ScriptResult result);
+  void RunSection(const std::string& page, const config::PageSection& section, Runtime& runtime);
+  void Load(const std::string& key, Runtime& runtime);
+  void Loaded(const std::string& key, uint64_t token, PageAnswer answer);
+  void Parsed(const std::string& key, uint64_t token, size_t bytes, ParsedSection parsed);
+  // Whether the person's consent covers what this section loads: its own host, and that of the feed its page named.
+  bool Consented(const std::string& page, const Runtime& runtime) const;
+  // The one question before any request: is the page open (hidden for less than kHiddenPageGrace counts), does it read, and does the consent stand? Static, so that
+  // it can answer "no" for a service that is gone.
+  static bool Wanted(base::WeakPtr<PagesService> service, const std::string& key, uint64_t token);
+  // A load that was stopped before it answered: asked again a minute after it was asked.
+  void Unloaded(Runtime& runtime);
+  void ConsentChanged();
   SectionState StateOf(const std::string& page, const config::PageSection& section) const;
   void Changed();
 
@@ -129,6 +171,8 @@ class PagesService : public base::SupportsUserData::Data {
   std::map<std::string, base::TimeTicks> ran_;
   base::OneShotTimer mod_news_;  // what mods sent reaches the pages when it fires
   std::set<std::string> mods_on_;
+  std::unique_ptr<PagesFetch> fetch_;  // made at the first load
+  size_t parsing_bytes_ = 0;           // of the answers now waiting to be read
   uint64_t last_token_ = 0;
   std::vector<base::OnceClosure> waiting_;
   base::RepeatingClosureList changed_;

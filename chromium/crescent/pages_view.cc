@@ -14,6 +14,24 @@ SectionState& SectionState::operator=(const SectionState&) = default;
 SectionState::SectionState(SectionState&&) = default;
 SectionState& SectionState::operator=(SectionState&&) = default;
 SectionState::~SectionState() = default;
+FetchedItem::FetchedItem() = default;
+FetchedItem::FetchedItem(const FetchedItem&) = default;
+FetchedItem& FetchedItem::operator=(const FetchedItem&) = default;
+FetchedItem::FetchedItem(FetchedItem&&) = default;
+FetchedItem& FetchedItem::operator=(FetchedItem&&) = default;
+FetchedItem::~FetchedItem() = default;
+FetchedList::FetchedList() = default;
+FetchedList::FetchedList(const FetchedList&) = default;
+FetchedList& FetchedList::operator=(const FetchedList&) = default;
+FetchedList::FetchedList(FetchedList&&) = default;
+FetchedList& FetchedList::operator=(FetchedList&&) = default;
+FetchedList::~FetchedList() = default;
+ParsedSection::ParsedSection() = default;
+ParsedSection::ParsedSection(const ParsedSection&) = default;
+ParsedSection& ParsedSection::operator=(const ParsedSection&) = default;
+ParsedSection::ParsedSection(ParsedSection&&) = default;
+ParsedSection& ParsedSection::operator=(ParsedSection&&) = default;
+ParsedSection::~ParsedSection() = default;
 
 namespace {
 
@@ -74,8 +92,15 @@ void ShowData(const config::PageSection& definition, const config::SectionData& 
       section.Set("text", data.text);
       break;
     case config::DataLayout::kQuotes: {
+      // A `quotes` section shows its own symbols in its order; a script or a mod section shows the rows it gave.
       base::ListValue rows;
-      for (const config::DataQuote& quote : data.quotes) rows.Append(base::ListValue().Append(quote.symbol).Append(quote.price).Append(quote.change));
+      if (definition.kind == config::SectionKind::kQuotes) {
+        for (const config::QuoteRow& row : config::QuoteRowsFor(definition, data)) {
+          rows.Append(base::ListValue().Append(row.symbol).Append(row.present ? row.price : std::string("\u2014")).Append(row.change));
+        }
+      } else {
+        for (const config::DataQuote& quote : data.quotes) rows.Append(base::ListValue().Append(quote.symbol).Append(quote.price).Append(quote.change));
+      }
       empty = rows.empty();
       section.Set("layout", "table");
       section.Set("columns", base::ListValue().Append("Symbol").Append("Price").Append("Change"));
@@ -99,13 +124,37 @@ std::string LeftOut(const config::SectionData& data) {
   return note;
 }
 
+void ShowFetched(const config::PageSection& definition, const SectionState& state, base::DictValue& section) {
+  const FetchedList& list = *state.fetched;
+  base::ListValue items;
+  for (const FetchedItem& item : list.items) {
+    base::DictValue one = base::DictValue().Set("title", item.title).Set("subtitle", item.detail).Set("url", item.url).Set("badge", "").Set("tone", "normal");
+    if (item.when.has_value()) one.Set("when", static_cast<double>(*item.when));
+    if (item.end.has_value()) one.Set("end", static_cast<double>(*item.end));
+    if (!item.day.empty()) one.Set("day", item.day);
+    if (!item.last_day.empty()) one.Set("lastDay", item.last_day);
+    items.Append(std::move(one));
+  }
+  if (items.empty()) {
+    Say(section, "empty", definition.kind == config::SectionKind::kCalendar ? "Nothing on these days." : "Nothing to show.");
+  } else {
+    section.Set("state", "ok");
+    section.Set("layout", "list");
+    section.Set("items", std::move(items));
+  }
+  std::string note = state.error.empty() ? list.note : "Could not load it again, so this is what it last had: " + state.error;
+  if (!note.empty()) section.Set("note", note);
+  section.Set("updated", static_cast<double>(list.loaded));
+}
+
 base::DictValue Section(const LoadedPage& page, const config::PageSection& definition, base::FunctionRef<SectionState(const config::PageSection&)> state_of) {
   base::DictValue section;
   section.Set("id", definition.id);
   section.Set("kind", config::SectionKindName(definition.kind));
   section.Set("title", definition.title);
-  if (IsLaterSectionKind(definition.kind)) {
-    Say(section, "later", "This kind of section comes in a later version.");
+  if (IsLaterSection(definition)) {
+    Say(section, "later",
+        definition.ics_secret.empty() ? "This kind of section comes in a later version." : "This calendar needs a secret, which comes in a later version.");
     return section;
   }
   if (definition.kind == config::SectionKind::kHtml) {
@@ -121,8 +170,21 @@ base::DictValue Section(const LoadedPage& page, const config::PageSection& defin
     return section;
   }
   const SectionState state = state_of(definition);
-  if (definition.kind == config::SectionKind::kMod && !state.mod_on) {
-    Say(section, "off", "The mod " + definition.mod + " is off or not installed.");
+  if (definition.kind == config::SectionKind::kFeed || definition.kind == config::SectionKind::kCalendar) {
+    if (!state.allowed) {
+      Say(section, "waiting", "Nothing is loaded from " + definition.host + " until you allow it.");
+    } else if (state.fetched.has_value()) {
+      ShowFetched(definition, state, section);
+    } else if (!state.error.empty()) {
+      Say(section, "error", "Could not load it from " + definition.host + ": " + state.error);
+    } else {
+      Say(section, "loading", "Loading from " + definition.host);
+    }
+    return section;
+  }
+  const std::string mod = ModOf(definition);
+  if (!mod.empty() && !state.mod_on) {
+    Say(section, "off", "The mod " + mod + " is off or not installed.");
     return section;
   }
   if (state.data.has_value()) {
@@ -136,29 +198,37 @@ base::DictValue Section(const LoadedPage& page, const config::PageSection& defin
     Say(section, "waiting", state.waiting);
   } else if (!state.error.empty()) {
     Say(section, "error", state.error);
-  } else if (definition.kind == config::SectionKind::kMod) {
+  } else if (!mod.empty()) {
     Say(section, "empty", "The mod has sent nothing for this section yet.");
   } else {
-    Say(section, "loading", "Running scripts/" + definition.run);
+    Say(section, "loading", "Running scripts/" + ScriptOf(definition));
   }
   return section;
 }
 
 }  // namespace
 
-bool IsLaterSectionKind(config::SectionKind kind) {
-  switch (kind) {
-    case config::SectionKind::kUnwatched:
-    case config::SectionKind::kQuotes:
-    case config::SectionKind::kCalendar:
-    case config::SectionKind::kFeed:
-      return true;
-    case config::SectionKind::kScript:
-    case config::SectionKind::kHtml:
-    case config::SectionKind::kMod:
-      return false;
+bool IsLaterSection(const config::PageSection& section) {
+  return section.kind == config::SectionKind::kUnwatched || (section.kind == config::SectionKind::kCalendar && !section.ics_secret.empty());
+}
+
+std::string ModOf(const config::PageSection& section) {
+  if (section.kind == config::SectionKind::kMod) return section.mod;
+  return section.source == config::SectionSource::kMod ? section.source_name : std::string();
+}
+
+std::string ScriptOf(const config::PageSection& section) {
+  if (section.kind == config::SectionKind::kScript) return section.run;
+  return section.source == config::SectionSource::kScript ? section.source_name : std::string();
+}
+
+std::set<std::string> FetchHosts(const config::PageFile& file) {
+  std::set<std::string> hosts;
+  for (const config::PageSection& section : file.sections) {
+    if (IsLaterSection(section)) continue;  // row 23: `unwatched` adds its feed's host here
+    if (section.kind == config::SectionKind::kFeed || section.kind == config::SectionKind::kCalendar) hosts.insert(section.host);
   }
-  return true;
+  return hosts;
 }
 
 base::DictValue PageView(const LoadedPage& page, const std::string& folder_error, base::FunctionRef<SectionState(const config::PageSection&)> state_of) {

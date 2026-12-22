@@ -1650,6 +1650,15 @@
     "pages/page.js": {
       "provenance": "crescent"
     },
+    "pages_consent_prefs.h": {
+      "provenance": "crescent"
+    },
+    "pages_fetch.cc": {
+      "provenance": "crescent"
+    },
+    "pages_fetch.h": {
+      "provenance": "crescent"
+    },
     "pages_profile.cc": {
       "provenance": "crescent"
     },

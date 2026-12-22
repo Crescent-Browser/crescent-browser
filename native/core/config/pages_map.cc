@@ -173,15 +173,19 @@ bool IsFetchHostName(std::string_view host) {
   return true;
 }
 
-// A name that is this computer's own, which a page never fetches: "localhost" and every name under it, the old names of it, with or without the dot at the end, in any
-// capitals. (A host that ends in a number is refused above, which takes the 127.x.x.x addresses.) What a name resolves to is the fetcher's to check, after it resolves.
-bool IsLoopbackName(std::string_view host) {
+// A name of this computer or of a local network, which a page never fetches: a name of one label ("localhost", "router") and every name under a suffix that is kept for
+// local use, with or without the dot at the end, in any capitals. A proxy is never asked for one either. (A host that ends in a number is refused above, which takes the
+// 127.x.x.x addresses.) What another name resolves to is the fetcher's to check, after it resolves.
+bool IsLocalName(std::string_view host) {
   if (host.ends_with('.')) host.remove_suffix(1);
+  if (host.find('.') == std::string_view::npos) return true;
   const std::string lower = Lower(host);
-  for (const std::string_view own : {std::string_view("localhost"), std::string_view("localhost.localdomain"), std::string_view("ip6-localhost"), std::string_view("ip6-loopback")}) {
-    if (lower == own) return true;
+  if (lower == "home.arpa") return true;
+  for (const std::string_view suffix : {std::string_view(".localhost"), std::string_view(".local"), std::string_view(".internal"), std::string_view(".home.arpa"), std::string_view(".lan"),
+                                        std::string_view(".localdomain")}) {
+    if (lower.ends_with(suffix)) return true;
   }
-  return lower.ends_with(".localhost");
+  return false;
 }
 
 // `{secret:NAME}` as the whole text: the name, or none.
@@ -238,8 +242,8 @@ bool ReadAddress(const Value& value, std::string_view key, bool allow_secret, Pa
     *problem = name + "'s host must be a name in ASCII letters, digits, - and . (another script is written in its xn-- form) that does not end in a number";
     return false;
   }
-  if (IsLoopbackName(host)) {
-    *problem = name + "'s host is this computer's own name (localhost), which is never fetched";
+  if (IsLocalName(host)) {
+    *problem = name + "'s host is this computer's own name or a local network's (localhost, .local, a name with no dot), which is never fetched";
     return false;
   }
   if (host.ends_with('.')) host.remove_suffix(1);
@@ -462,6 +466,13 @@ bool ReadSection(const Value& table, int64_t page_refresh, PageSection* section,
 }
 
 }  // namespace
+
+std::optional<std::string> PageFetchHost(std::string_view url) {
+  PageSection section;
+  std::string problem;
+  if (!ReadAddress(Value::MakeString(std::string(url)), "the address", false, &section, &problem) || section.address != url) return std::nullopt;
+  return section.host;
+}
 
 PageFile ReadPageFile(std::string_view id, std::optional<std::string_view> text) {
   PageFile file;
@@ -728,7 +739,7 @@ int DaysInMonth(int64_t year, int month) {
 }
 
 // 2026-12-13T08:00:00Z, with an optional fraction of a second and, in place of Z, an offset such as +08:00. Seconds since 1970-01-01 UTC, or none.
-std::optional<int64_t> ParseUpdated(std::string_view text) {
+std::optional<int64_t> ParseIsoTime(std::string_view text) {
   const auto digits = [&](size_t at, size_t count) -> std::optional<int64_t> {
     if (at + count > text.size()) return std::nullopt;
     int64_t number = 0;
@@ -945,6 +956,8 @@ bool ReadTable(const Value& root, SectionData* data) {
 
 }  // namespace
 
+std::optional<int64_t> ParsePageTime(std::string_view text) { return ParseIsoTime(text); }
+
 bool LayoutFitsSection(SectionKind kind, DataLayout layout) {
   switch (kind) {
     case SectionKind::kQuotes: return layout == DataLayout::kQuotes;
@@ -1008,7 +1021,7 @@ SectionData ReadSectionData(std::string_view text) {
     if (data.warnings.size() < kMaxDataWarnings) data.warnings.push_back(std::move(line));
   };
   if (const Value* updated = root.Find("updated")) {
-    data.updated = updated->IsString() ? ParseUpdated(updated->string_value()) : std::nullopt;
+    data.updated = updated->IsString() ? ParseIsoTime(updated->string_value()) : std::nullopt;
     if (!data.updated) warn("updated is not a time such as 2026-12-13T08:00:00Z, so it is ignored");
   }
   if (layout_name == "list") {

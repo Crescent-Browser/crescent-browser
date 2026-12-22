@@ -368,7 +368,7 @@ void Addresses() {
   g_section = "addresses";
   const auto feed = [](const std::string& address) { return "id = \"a\"\nkind = \"feed\"\nfeed = \"" + address + "\""; };
   for (const char* good : {"https://example.com", "https://example.com/", "https://sub.example.co.uk/a/b?c=d#e", "https://example.com:8443/x", "https://example.com.:443/x", "HTTPS://Example.COM/Path",
-                           "https://a_b.example.com/x", "https://xn--nxasmq6b.example/x", "https://intranet/x", "https://example.com/%7Bx%7D", "https://1password.com/x",
+                           "https://a_b.example.com/x", "https://xn--nxasmq6b.example/x", "https://example.com/%7Bx%7D", "https://1password.com/x",
                            "https://a-b.example/x", "https://example.com/a%20b", "https://example.com?x=1"}) {
     OnlySection(feed(good), good);
   }
@@ -700,7 +700,7 @@ void Loopback() {
     SectionLeftOut(calendar(address), "ics", std::string("a calendar at ") + host);
   }
   // Other names are not.
-  for (const char* host : {"notlocalhost.com", "localhost.example.com", "mylocalhost.example", "localhostx.com", "xlocalhost", "local-host.example", "localhost-x.example", "ip6-localhost.example", "localhost2.example"}) {
+  for (const char* host : {"notlocalhost.com", "localhost.example.com", "mylocalhost.example", "localhostx.com", "local-host.example", "localhost-x.example", "ip6-localhost.example", "localhost2.example"}) {
     OnlySection(feed(std::string("https://") + host + "/x"), host);
   }
   CheckEq(OnlySection(feed("https://example.com/x"), "plain").host, "example.com", "an ordinary host is read");

@@ -146,9 +146,9 @@ source_set("pages_ui_public") {
 }
 # Your own pages (v0.2 step 7, row 20): the reading of pages/, what a page is sent and the runs of its scripts. It knows nothing of mods.
 source_set("pages_service") {
-  sources = [ "pages_read.cc", "pages_read.h", "pages_service.cc", "pages_service.h", "pages_urls.h", "pages_view.cc", "pages_view.h" ]
-  public_deps = [ ":config_core", ":config_service", "//base", "//url" ]
-  deps = []
+  sources = [ "pages_fetch.cc", "pages_fetch.h", "pages_read.cc", "pages_read.h", "pages_service.cc", "pages_service.h", "pages_urls.h", "pages_view.cc", "pages_view.h" ]
+  public_deps = [ ":config_core", ":config_service", "//base", "//services/network/public/cpp", "//url" ]
+  deps = [ "//net", "//services/network/public/mojom", "//third_party/icu" ]
   if (!is_win) {
     deps += [ ":fs_core" ]
   }
@@ -157,13 +157,15 @@ source_set("pages_service") {
 source_set("pages_profile") {
   sources = [ "pages_profile.cc", "pages_profile.h" ]
   public_deps = [ ":pages_service" ]
-  deps = [ ":config_service", "//base", "//chrome/browser/profiles:profile" ]
+  deps = [ ":config_service", ":pages_consent_prefs", "//base", "//chrome/browser:browser_process", "//chrome/browser/profiles:profile", "//components/prefs", "//content/public/browser",
+           "//services/network/public/cpp" ]
 }
 # The last good page, an edit, a bad section beside good ones, the limits, output that lies about its shape and what a page is sent.
 executable("pages_smoke") {
   testonly = true
   sources = [ "pages_smoke.cc" ]
-  deps = [ ":config_core", ":pages_service", "//base", "//base/test:test_support", "//url" ]
+  deps = [ ":config_core", ":pages_service", "//base", "//base/test:test_support", "//mojo/core/embedder", "//net", "//services/network:test_support",
+           "//services/network/public/cpp", "//services/network/public/mojom", "//url" ]
 }
 action("start_page_resources") {
   script = "onboarding/embed_resources.py"
@@ -864,10 +866,14 @@ source_set("prism") {
   public_deps = [ ":appearance", "//skia", "//ui/gfx" ]
   deps = [ "//base", "//cc/paint" ]
 }
+# Which hosts each of your own pages may load from (v0.2 step 7, row 22): the preference's name.
+source_set("pages_consent_prefs") {
+  public = [ "pages_consent_prefs.h" ]
+}
 source_set("workspace_prefs") {
   sources = [ "settings_pref_observations.cc", "settings_profile_counts.cc" ]
   public = [ "workspace_prefs.h", "space_move_row.h", "space_row_order_policy.h", "replica_slots_prefs.h", "snapshot_policy.h", "settings_policy.h", "app_icon_catalog.h", "settings_icon_policy.h", "settings_actions.h", "settings_pref_observations.h", "settings_features.h", "settings_profile_counts.h", "crescent_export.h", "archive_export.h", "boost_policy.h", "boost_store.h" ]
-  public_deps = [ ":appearance", ":command_bar_rank", ":cloud_account_policy", ":start_page_core", ":themes", ":url_display", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
+  public_deps = [ ":pages_consent_prefs", ":appearance", ":command_bar_rank", ":cloud_account_policy", ":start_page_core", ":themes", ":url_display", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
 }
 
 # The registry's default keys in Chromium's accelerator tables (issue #282): linked by the three files that hold those tables.
@@ -1319,8 +1325,14 @@ portable_cpp("config_core") {
     "native/core/config/normalization_table.h",
     "native/core/config/numeric.cc",
     "native/core/config/parser.cc",
+    "native/core/config/pages_calendar.cc",
+    "native/core/config/pages_calendar.h",
+    "native/core/config/pages_feed.cc",
+    "native/core/config/pages_feed.h",
     "native/core/config/pages_map.cc",
     "native/core/config/pages_map.h",
+    "native/core/config/pages_net.cc",
+    "native/core/config/pages_net.h",
     "native/core/config/pages_schedule.cc",
     "native/core/config/pages_schedule.h",
     "native/core/config/places.cc",
