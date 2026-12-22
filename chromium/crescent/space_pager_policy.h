@@ -155,8 +155,6 @@ class SpaceWheelGesture {
     }
     return {};
   }
-  // A message that can begin a swipe the lists follow: neither a wheel's whole tick nor a vertical scroll.
-  static bool MaySwipe(int x, int y, const SpaceWheelMetrics& m = {}) { return x != 0 && (y != 0 || x % m.notch != 0); }
   bool idle(int64_t time_ms, const SpaceWheelMetrics& m = {}) const { return state_ == State::kIdle || time_ms - last_ms_ >= m.pause_ms; }
   bool following() const { return state_ == State::kSideways; }
   // The gesture has stepped, or may not: what is left of it is taken and does nothing.
