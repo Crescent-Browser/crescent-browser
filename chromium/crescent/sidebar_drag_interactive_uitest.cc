@@ -5,13 +5,21 @@
 
 #include "base/functional/bind.h"
 #include "base/test/bind.h"
+#include "base/test/run_until.h"
 #include "base/test/scoped_feature_list.h"
+#include "build/build_config.h"
+#include "chrome/app/chrome_command_ids.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_element_identifiers.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
+#include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
+#include "chrome/browser/ui/toasts/api/toast_id.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
 #include "chrome/browser/ui/views/frame/base_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/tabs/common/root_tab_collection_node.h"
@@ -23,6 +31,7 @@
 #include "content/public/browser/web_contents.h"
 #include "content/public/test/browser_test.h"
 #include "ui/base/test/ui_controls.h"
+#include "ui/display/screen.h"
 #include "ui/gfx/animation/animation.h"
 #include "ui/gfx/animation/animation_test_api.h"
 #include "ui/views/accessibility/view_accessibility.h"
@@ -155,6 +164,63 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, TodaysRowsChangePlaces) {
   RunTestSequence(PressRow(0), MoveBy({0, 14}), WaitForDrag(true), MoveTo(base::BindLambdaForTesting([this] { return RowBounds(2).bottom_center() + gfx::Vector2d(0, 6); })), WindowHasNotMoved(),
                   DropAndWaitFor(base::BindLambdaForTesting([this, page] { return model()->GetIndexOfWebContents(page) == 2; })), WindowHasNotMoved());
 }
+
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, ChosenRowsMoveTogether) {
+  AddTab("data:text/html,<title>second</title>");
+  AddTab("data:text/html,<title>third</title>");
+  AddTab("data:text/html,<title>fourth</title>");
+  content::WebContents* const first = model()->GetWebContentsAt(0);
+  content::WebContents* const third = model()->GetWebContentsAt(2);
+  content::WebContents* const fourth = model()->GetWebContentsAt(3);
+  model()->ActivateTabAt(2);
+  model()->SelectTabAt(3);
+  ASSERT_TRUE(model()->IsTabSelected(2) && model()->IsTabSelected(3));
+  RunTestSequence(PressRow(3), MoveBy({0, -14}), WaitForDrag(true), MoveTo(base::BindLambdaForTesting([this, first] { return RowBounds(model()->GetIndexOfWebContents(first)).top_center() + gfx::Vector2d(0, 4); })),
+                  WindowHasNotMoved(), DropAndWaitFor(base::BindLambdaForTesting([=, this] { return model()->GetIndexOfWebContents(third) == 0 && model()->GetIndexOfWebContents(fourth) == 1; })), WindowHasNotMoved());
+}
+
+// F11: the window stays full screen while its only row is dragged over the sidebar, and leaves it when the row leaves the sidebar, as a window's only tab does in Chromium.
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, TheOnlyRowMovesInFullScreen) {
+  ui_test_utils::ToggleFullscreenModeAndWait(browser());
+  ASSERT_FALSE(RowBounds(0).IsEmpty());
+  RunTestSequence(PressRow(0), MoveBy({6, 30}), MoveBy({12, 60}), WaitForDrag(true), WindowHasNotMoved(), ReleaseMouse(), WaitForDrag(false), WindowHasNotMoved());
+  EXPECT_TRUE(browser()->GetWindow()->IsFullscreen());
+
+  // Out of the sidebar. The drag now moves the window, in a loop of its own.
+  RunTestSequence(PressRow(0), MoveBy({6, 30}), WaitForDrag(true), MoveBy({500, 60}), PollState(kDropped, [this] { return !browser()->GetWindow()->IsFullscreen(); }), WaitForState(kDropped, true), StopObservingState(kDropped), ReleaseMouse(), WaitForDrag(false));
+  EXPECT_EQ(GlobalBrowserCollection::GetInstance()->GetSize(), 1u);
+}
+
+#if BUILDFLAG(IS_WIN)
+// On macOS the tool bar's own setting decides what full screen keeps.
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, ThePagesFullScreenInsideF11TakesTheBarsAndGivesThemBack) {
+  auto* controller = ExclusiveAccessManager::From(browser())->fullscreen_controller();
+  content::WebContents* const page = model()->GetWebContentsAt(0);
+  const gfx::Size display = display::Screen::Get()->GetDisplayNearestWindow(browser()->GetWindow()->GetNativeWindow()).bounds().size();
+  ui_test_utils::ToggleFullscreenModeAndWait(browser());
+  EXPECT_TRUE(chrome::IsCommandEnabled(browser(), IDC_FOCUS_LOCATION));
+  EXPECT_TRUE(base::test::RunUntil([&] { return window_bounds().size() == display && page->GetViewBounds().width() < display.width(); }));
+
+  controller->EnterFullscreenModeForTab(page->GetPrimaryMainFrame(), {});
+  EXPECT_TRUE(base::test::RunUntil([&] { return page->GetViewBounds().size() == display; }));
+  EXPECT_FALSE(chrome::IsCommandEnabled(browser(), IDC_FOCUS_LOCATION));
+
+  controller->ExitFullscreenModeForTab(page);
+  EXPECT_TRUE(base::test::RunUntil([&] { return page->GetViewBounds().width() < display.width(); }));
+  EXPECT_TRUE(browser()->GetWindow()->IsFullscreen());
+  EXPECT_TRUE(chrome::IsCommandEnabled(browser(), IDC_FOCUS_LOCATION));
+}
+
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, AToastInFullScreenIsOnTheDisplay) {
+  ui_test_utils::ToggleFullscreenModeAndWait(browser());
+  views::test::RunScheduledLayout(&browser_view());
+  ToastController* const toasts = ToastController::From(browser());
+  ASSERT_TRUE(toasts->MaybeShowToast(ToastParams(ToastId::kLinkCopied)));
+  views::Widget* const toast = toasts->GetToastWidgetForTesting();
+  ASSERT_TRUE(toast);
+  EXPECT_TRUE(window_bounds().Contains(toast->GetWindowBoundsInScreen())) << toast->GetWindowBoundsInScreen().ToString();
+}
+#endif
 
 }  // namespace
 }  // namespace crescent

@@ -82,6 +82,71 @@ index 63d9acc51f..040642b449 100644
    return crescent::IsCrescentWindowCommand(command_id) ||
           IsReservedCommand(command_id);
  }
+diff --git a/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc b/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc
+index 9f57d54c46..f15d7d1764 100644
+--- a/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc
++++ b/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc
+@@ -2434,17 +2434,17 @@ class StartFullscreenInteractiveTest : public InProcessBrowserTest {
+       if (!browser->GetWindow()->IsFullscreen()) {
+         return false;
+       }
+-      if (!BrowserWindowFullscreenController::From(browser)
+-               ->ShouldHideUIForFullscreen()) {
+-        return false;
+-      }
+       gfx::Rect display_bounds =
+           display::Screen::Get()
+               ->GetDisplayNearestWindow(browser->GetWindow()->GetNativeWindow())
+               .bounds();
+       gfx::Rect web_contents_bounds =
+           browser->GetTabStripModel()->GetActiveWebContents()->GetViewBounds();
+-      return display_bounds.size() == web_contents_bounds.size();
++      // Crescent: a normal window keeps its sidebar and page bars, so the
++      // window has the display's size and the page has the rest of it.
++      return display_bounds == browser->GetWindow()->GetBounds() &&
++             display_bounds.Contains(web_contents_bounds) &&
++             web_contents_bounds.height() > display_bounds.height() * 3 / 4;
+     }));
+   }
+ };
+@@ -2465,8 +2465,7 @@ IN_PROC_BROWSER_TEST_F(StartFullscreenInteractiveTest,
+   // Show the browser and wait for it to become fully initialized.
+   AddBlankTabAndShow(new_browser);
+ 
+-  // Verify the WebContents bounds eventually match the display bounds, proving
+-  // no space was reserved for the top UI.
++  // Verify the WebContents bounds eventually fit the display bounds.
+   WaitForViewportSizeToMatchDisplay(new_browser);
+ }
+ #endif  // BUILDFLAG(IS_WIN)
+diff --git a/chrome/browser/ui/toasts/toast_controller.cc b/chrome/browser/ui/toasts/toast_controller.cc
+index 3ad170662f..52383fa5a7 100644
+--- a/chrome/browser/ui/toasts/toast_controller.cc
++++ b/chrome/browser/ui/toasts/toast_controller.cc
+@@ -50,6 +50,7 @@
+ #include "components/prefs/pref_service.h"
+ #include "components/tabs/public/tab_interface.h"
+ #include "content/public/browser/web_contents.h"
++#include "crescent/page_bar.h"
+ #include "ui/base/l10n/l10n_util.h"
+ #include "ui/base/unowned_user_data/unowned_user_data_host.h"
+ #include "ui/views/bubble/bubble_dialog_delegate_view.h"
+@@ -532,6 +533,15 @@ views::View* ToastController::GetAnchorView(bool global_scope) {
+     bool browser_full_screen = exclusive_access_manager->context() &&
+                                exclusive_access_manager->fullscreen_controller()
+                                    ->IsFullscreenForBrowser();
++#if BUILDFLAG(IS_WIN)
++    // Crescent: F11 keeps the page bars and has nothing above the page, so a
++    // toast at the top container would be partly off the display.
++    if (browser_full_screen &&
++        crescent::UsesPageBars(base::to_address(browser_window_interface_))) {
++      global_scope = false;
++      browser_full_screen = false;
++    }
++#endif
+     BrowserElementsViews* browser_elements_views =
+         BrowserElementsViews::From(browser_window_interface_);
+     if (global_scope || browser_full_screen) {
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
 index 435af88d36..4fb34e8241 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
@@ -105,10 +170,16 @@ index 435af88d36..4fb34e8241 100644
      ":custom_corners_background",
      ":custom_floating_corner",
 diff --git a/chrome/browser/ui/views/frame/browser_frame_view_win.cc b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
-index 8bcc77c6b9..35dd908612 100644
+index 8bcc77c6b9..8783b33fc1 100644
 --- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
 +++ b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
-@@ -23,6 +23,7 @@
+@@ -19,10 +19,13 @@
+ #include "chrome/browser/themes/theme_properties.h"
+ #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
++#include "chrome/browser/ui/exclusive_access/exclusive_access_manager.h"
++#include "chrome/browser/ui/exclusive_access/fullscreen_controller.h"
+ #include "chrome/browser/ui/layout_constants.h"
  #include "chrome/browser/ui/ui_features.h"
  #include "chrome/browser/ui/view_ids.h"
  #include "chrome/browser/ui/views/frame/browser_caption_button_container_win.h"
@@ -116,7 +187,7 @@ index 8bcc77c6b9..35dd908612 100644
  #include "chrome/browser/ui/views/frame/browser_view.h"
  #include "chrome/browser/ui/views/frame/minimize_button_metrics_win.h"
  #include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
-@@ -45,6 +46,7 @@
+@@ -45,6 +48,7 @@
  #include "ui/base/ui_base_features.h"
  #include "ui/base/win/hwnd_metrics.h"
  #include "ui/color/color_provider_key.h"
@@ -124,7 +195,7 @@ index 8bcc77c6b9..35dd908612 100644
  #include "ui/display/win/dpi.h"
  #include "ui/display/win/screen_win.h"
  #include "ui/gfx/canvas.h"
-@@ -302,6 +304,17 @@ int BrowserFrameViewWin::NonClientHitTest(const gfx::Point& point) {
+@@ -302,6 +306,17 @@ int BrowserFrameViewWin::NonClientHitTest(const gfx::Point& point) {
        top_border_thickness, kResizeCornerWidth - FrameBorderThickness(),
        browser_widget()->widget_delegate()->CanResize());
  
@@ -142,7 +213,7 @@ index 8bcc77c6b9..35dd908612 100644
    const int frame_component =
        browser_widget()->client_view()->NonClientHitTest(point);
  
-@@ -464,6 +477,11 @@ bool BrowserFrameViewWin::IsMaximized() const {
+@@ -464,6 +479,11 @@ bool BrowserFrameViewWin::IsMaximized() const {
  
  void BrowserFrameViewWin::OnPaint(gfx::Canvas* canvas) {
    TRACE_EVENT0("views.frame", "BrowserFrameViewWin::OnPaint");
@@ -154,7 +225,7 @@ index 8bcc77c6b9..35dd908612 100644
    PaintTitlebar(canvas);
  }
  
-@@ -479,6 +497,13 @@ void BrowserFrameViewWin::Layout(PassKey) {
+@@ -479,6 +499,24 @@ void BrowserFrameViewWin::Layout(PassKey) {
  }
  
  
@@ -165,10 +236,21 @@ index 8bcc77c6b9..35dd908612 100644
 +  return !crescent::UsesPageBars(GetBrowserView());
 +}
 +
++// The page's full screen inside F11 takes the bars away and gives them back
++// without a change of the window, so the bookmark bar and the commands that go
++// with them are told here, as BrowserFrameViewMac does.
++void BrowserFrameViewWin::UpdateFullscreenTopUI() {
++  if (GetBrowserView()->IsFullscreen()) {
++    ExclusiveAccessManager::From(GetBrowserView()->browser())
++        ->fullscreen_controller()
++        ->FullscreenTopUIStateChanged();
++  }
++}
++
  ///////////////////////////////////////////////////////////////////////////////
  // BrowserFrameViewWin, private:
  
-@@ -731,12 +756,29 @@ void BrowserFrameViewWin::LayoutCaptionButtons() {
+@@ -731,12 +769,29 @@ void BrowserFrameViewWin::LayoutCaptionButtons() {
        !browser_widget()->IsFullscreen() ||
        GetBrowserView()->IsWindowControlsOverlayEnabled());
  
@@ -199,14 +281,15 @@ index 8bcc77c6b9..35dd908612 100644
  
    caption_button_container_->SetBounds(width() - preferred_size.width(),
 diff --git a/chrome/browser/ui/views/frame/browser_frame_view_win.h b/chrome/browser/ui/views/frame/browser_frame_view_win.h
-index e731b2c4c1..623f96183e 100644
+index e731b2c4c1..7a3db669f9 100644
 --- a/chrome/browser/ui/views/frame/browser_frame_view_win.h
 +++ b/chrome/browser/ui/views/frame/browser_frame_view_win.h
-@@ -42,6 +42,7 @@ class BrowserFrameViewWin : public BrowserFrameView, public TabIconViewModel {
+@@ -42,6 +42,8 @@ class BrowserFrameViewWin : public BrowserFrameView, public TabIconViewModel {
    void UpdateThrobber(bool running) override;
    gfx::Size GetMinimumSize() const override;
    void WindowControlsOverlayEnabledChanged() override;
 +  bool ShouldHideTopUIInFullscreen() const override;
++  void UpdateFullscreenTopUI() override;
  
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
@@ -348,6 +431,29 @@ index e92db18621..70710b0553 100644
        if (ShouldDragWindowUsingSystemDnD()) {
          return StartSystemDnDSessionIfNecessary(attached_context_,
                                                  point_in_screen);
+diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller_interactive_uitest.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller_interactive_uitest.cc
+index fbf5eda6a0..7b56471791 100644
+--- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller_interactive_uitest.cc
++++ b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller_interactive_uitest.cc
+@@ -3942,7 +3942,8 @@ IN_PROC_BROWSER_TEST_P(VerticalTabsFullscreenDragTest,
+   ui_test_utils::FullscreenWaiter fullscreen_waiter(
+       browser(), ui_test_utils::FullscreenWaiter::kNoFullscreen);
+ 
+-  // Drag the only tab. Since VT allows fullscreen restore, this will:
++  // Drag the only tab. Crescent: out of the sidebar, inside which only the row
++  // moves. Since VT allows fullscreen restore, this will:
+   // 1. Call RestoreAttachedWindowForDrag(), which exits fullscreen.
+   // 2. Enter RunMoveLoop(), the nested run loop.
+   ASSERT_TRUE(PressInputAtCenter(tab_view));
+@@ -3957,7 +3958,7 @@ IN_PROC_BROWSER_TEST_P(VerticalTabsFullscreenDragTest,
+         // Now release the mouse. This cleanly ends RunMoveLoop.
+         ASSERT_TRUE(ReleaseInput(0, /*async=*/true));
+       }),
+-      gfx::Vector2d(0, 20)));
++      gfx::Vector2d(500, 20)));
+ 
+   // Wait for the drag to fully end.
+   ASSERT_TRUE(
 diff --git a/chrome/install_static/chromium_install_modes.h b/chrome/install_static/chromium_install_modes.h
 index a6d969df56..57c48bfd0b 100644
 --- a/chrome/install_static/chromium_install_modes.h
