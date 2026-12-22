@@ -4252,9 +4252,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (auto* service = ControlService::OfBrowser()) service->grants().AllowRefused({command::ActorType::kUser, "settings"}, actor, capability, profile);
   }
 #endif
-  // Settings > Advanced: "Run my programs" (docs/plans/v0.2/files-and-rules.md 0.5), the one switch for the programs that commands, command-bar providers and Live Folders
+  // Settings > Advanced: "Run my programs" (docs/plans/v0.2/files-and-rules.md 0.5), the one switch for the programs that commands, command-bar providers, Live Folders and pages
   // name (crescent/script_runner.h). It is this computer's own, kept in Local State and never in a file, so that only a person in Crescent's own window can turn it on.
-  // Hooks are not under it. Commands and the Live Folders that a program fills use it today.
+  // Hooks are not under it.
   void ProgramsCard() {
     PrefService* local = g_browser_process->local_state();
     if (!local || !local->FindPreference(kProgramsAllowedPref) || browser_->GetProfile()->IsGuestSession()) return;
@@ -4262,10 +4262,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     auto* card = Card();
     Bool(card, u"Run my programs", local, kProgramsAllowedPref);
     Label(card,
-          u"Lets commands, command-bar providers and Live Folders in your config folder start programs you wrote or chose. A program starts only if you or root own it "
+          u"Lets commands, command-bar providers, Live Folders and your own pages in your config folder start programs you wrote or chose. A program starts only if you or root own it "
           u"and nobody else can change it or the file that names it, it is named in full (nothing is looked up on PATH), and it stops when its time is up. A "
-          u"script starts with #!; a compiled program does not need to. At most 64 Live Folder runs wait for their turn. Hooks are not affected. So far two things use it: commands (run "
-          u"entries, command-bar providers, and open paths that start a program) and Live Folders filled by a program.",
+          u"script starts with #!; a compiled program does not need to. At most 64 Live Folder runs wait for their turn. Hooks are not affected.",
           true);
 #if BUILDFLAG(IS_WIN)
     Label(card, u"Programs run on macOS and Linux for now.", true);

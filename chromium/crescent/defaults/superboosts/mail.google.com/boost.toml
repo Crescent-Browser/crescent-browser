@@ -29,7 +29,8 @@ exclude = ["/mail/u/*/popout*"]
 # "top" (left out) or "all".
 frames = "top"
 
-# When script.js runs: "start", "end" or "idle" (left out). CSS is always there from the start.
+# When script.js runs: "start", "end" or "idle" (left out). CSS does not follow this: it is there before the first paint only for a boost with no paths, no exclude and no
+# site that takes in the Chrome Web Store (*.google.com). This one has paths, so its CSS goes on once the page has loaded.
 run_at = "idle"
 # Where script.js runs: "isolated" (left out), a world of its own, or "main", the page's own.
 world = "isolated"

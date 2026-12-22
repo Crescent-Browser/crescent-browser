@@ -1985,6 +1985,9 @@ if (is_mac) {
       ":crescent_default_pages",
       ":crescent_default_scripts",
       ":crescent_default_skill_crescent",
+      ":crescent_default_skill_make_boost",
+      ":crescent_default_skill_make_mod",
+      ":crescent_default_skill_make_page",
       ":crescent_default_skill_make_theme",
       ":crescent_default_themed",
     ]
@@ -2041,12 +2044,26 @@ if (is_mac) {
       "defaults/agents/skills/crescent/live-folders.md",
       "defaults/agents/skills/crescent/menus.md",
       "defaults/agents/skills/crescent/mods.md",
+      "defaults/agents/skills/crescent/pages.md",
       "defaults/agents/skills/crescent/programs.md",
       "defaults/agents/skills/crescent/rules.md",
       "defaults/agents/skills/crescent/settings.md",
+      "defaults/agents/skills/crescent/superboosts.md",
       "defaults/agents/skills/crescent/themes.md",
     ]
     outputs = [ "{{bundle_resources_dir}}/defaults/agents/skills/crescent/{{source_file_part}}" ]
+  }
+  bundle_data("crescent_default_skill_make_boost") {
+    sources = [ "defaults/agents/skills/crescent-make-boost/SKILL.md" ]
+    outputs = [ "{{bundle_resources_dir}}/defaults/agents/skills/crescent-make-boost/{{source_file_part}}" ]
+  }
+  bundle_data("crescent_default_skill_make_mod") {
+    sources = [ "defaults/agents/skills/crescent-make-mod/SKILL.md" ]
+    outputs = [ "{{bundle_resources_dir}}/defaults/agents/skills/crescent-make-mod/{{source_file_part}}" ]
+  }
+  bundle_data("crescent_default_skill_make_page") {
+    sources = [ "defaults/agents/skills/crescent-make-page/SKILL.md" ]
+    outputs = [ "{{bundle_resources_dir}}/defaults/agents/skills/crescent-make-page/{{source_file_part}}" ]
   }
   bundle_data("crescent_default_skill_make_theme") {
     sources = [ "defaults/agents/skills/crescent-make-theme/SKILL.md" ]

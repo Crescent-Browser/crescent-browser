@@ -1,9 +1,9 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # mods/
 
-A mod is a folder in `mods/` of the config folder: a Chrome extension's `manifest.json` with a `crescent` key, plus the pages and scripts it names. **A mod is code that runs in the browser. Never turn one on, and never tell the person it is on: only a click in Crescent's own window does, where what the mod asks for is shown first.** A person turns a mod on in **Settings › Mods**, after reading what it asks for.
+A mod is a folder in `mods/` of the config folder: a Chrome extension's `manifest.json` with a `crescent` key, plus the pages and scripts it names. **A mod is code that runs in the browser. Never turn one on, and never tell the person it is on: only a click in Crescent's own window does, where what the mod asks for is shown first.** A person turns a mod on in **Settings › Mods**, after reading what it asks for. To make one, use the `crescent-make-mod` skill; this page is the reference.
 
-These commands work on the folder. None of them writes outside `mods/`, and none turns anything on.
+`new`, `validate` and `list` work on `mods/`. `add` and `update` do not write there: they put the mod where code from elsewhere waits, and the person's approval puts it in `mods/`. None of them turns anything on.
 
 ```sh
 crescent mods new alex.pomodoro            # a small working mod, switched off
@@ -13,13 +13,13 @@ crescent mods add <folder | https git url>   # puts a mod where the person revie
 crescent mods update <id>                    # fetches it again from where it came from, for review
 ```
 
-`mods add` and `mods update` need the running browser and the person's permission. Neither installs or turns on anything: tell the person to open Settings › Mods and press Review.
+`mods add` and `mods update` need the running browser and the person's permission (they allow it there the first time). Neither installs or turns on anything: tell the person to open Settings › Mods and press Review.
 
 Start from `crescent mods new <id>`. The id is `<user>.<name>`, each of 1 to 32 of `a-z`, `0-9` and `-`, and it is also the folder's name. Ids that start with `crescent.` are for the mods Crescent ships; do not use one. `--kind` is `panel` (the default), `sidebar_widget`, `start_page` or `page`. Edit the files it made, then run `crescent mods validate` on the folder after every edit. Exit 0 means no error; a warning means one thing is ignored or odd, so read it.
 
 ## manifest.json
 
-This is the file `mods new` makes for a panel, with a permission added.
+This is the file `crescent mods new alex.pomodoro --kind panel` makes, with a permission added.
 
 ```json manifest.json
 {
@@ -47,9 +47,9 @@ This is the file `mods new` makes for a panel, with a permission added.
 * A file with more than one name (a hard link) is an error, and `manifest.json` with one is not read at all.
 * `crescent.v` is 1. A mod with a higher number needs a newer Crescent, and nothing else of it is read. `crescent.id` is the mod's id and must be the folder's name.
 * `kinds` lists what the mod fills, and `entries` has one entry for each. `panel` needs `side_panel.default_path` and the `sidePanel` permission. `sidebar_widget` is a list of lines (`id`, `title`, and `on_click`: `"event"`, `"panel"` or `{ "open": "https://..." }`). `start_page` is `{ "path", "title" }`. `page` is a list of `{ "id", "path", "title" }`.
-* A mod's own code may always use `chrome.crescent.theme.get()` and `theme.onChanged` (the event has no argument: call `theme.get()` when it fires, because each page of a mod can be in a differently themed Space; a page also gets the theme as `--crescent-*` CSS variables from `crescent-theme.js`). Every other part of `chrome.crescent` needs its permission listed in `crescent.permissions`, or in `crescent.optional_permissions`, which this version does not give yet: a call that needs one fails.
+* A mod's own code may always use `chrome.crescent.theme.get()` and `theme.onChanged` (the event has no argument: call `theme.get()` when it fires, because each page of a mod can be in a differently themed Space; a page also gets the theme as `--crescent-*` CSS variables from `crescent-theme.js`). Every other part of `chrome.crescent` needs its permission listed in `crescent.permissions`, or, for the two history ones, in `crescent.optional_permissions`: the first call fails with `PERMISSION` and Crescent asks the person in its window; call again after they answer.
 
-What can be called now, and what each call needs. Nothing else is there yet, whatever the table below names. Every call returns a promise.
+What can be called now, and what each call needs. Nothing else is there yet. Every call returns a promise.
 
 | Call | Permission |
 | --- | --- |
@@ -61,7 +61,16 @@ What can be called now, and what each call needs. Nothing else is there yet, wha
 | `pins.list({space?})` gives `[{id, title, url, spaceId, folderId, favorite}]` | `pins.read` |
 | `pins.add({tabId, folder?})` pins an open tab and gives the pin's id | `pins.write` |
 | `folders.list({space?})` gives `[{id, name, spaceId, parentId}]` | `folders.read` |
+| `widgets.set(id, {text, badge?, tooltip?, tone?})`, event `widgets.onClicked` with `{id}` (for `on_click: "event"`) | `widgets` |
+| `pages.list()`, `pages.setSection(page, section, data)`, event `pages.onShown` with `{page}` | `pages` |
+| `history.visited({urls})` gives a `true` or `false` for each of 1 to 200 addresses | `history.visited` (optional) |
+| `history.search({host, text?, since?, max?})` gives up to 100 `{url, title, lastVisit}` of one site | `history.search` (optional) |
 
+* `widgets.set` fills a line the manifest declares. `text` is at most 80 characters, `badge` 4, `tooltip` 200, `tone` `normal`, `accent` or `warn`; an empty text and badge take the line away; at most 120 calls in 10 seconds. The line shows only where `layout.toml` places it (`[widget.<id>]`, `slot`, `source = "mod:<mod id>/<widget id>"`), and the text is gone after a restart until the mod sends it again.
+* `pages.setSection` fills a `kind = "mod"` section of one of the person's pages that names this mod; `data` is what a page's script prints, at most 64 KiB.
+* A `page` entry of a mod is checked and listed, but nothing in this version opens it. A `start_page` opens from `pages.toml` (`page` or `default = "mod:<mod id>"`).
+
+* History calls see only the sites in `crescent.history_hosts` (and names under them), the last 90 days of this Profile on this computer; at most 20 calls in 10 seconds. `BUSY: ...` means history was deleted during the call.
 * There are no events for tabs, pins or folders. Read them when you need them.
 * `tabs.open` and `pins.add` take only `http` and `https` addresses, with no user name or password. `tabs.open` with a `space` the window does not show opens the tab behind; `active: true` there also needs `spaces.switch`. While the window is making a Space, the tab goes behind and `active: true` answers `BUSY: ...`.
 * `pins.add` refuses a tab that is already pinned, with the same message as for a tab it cannot pin or cannot find.

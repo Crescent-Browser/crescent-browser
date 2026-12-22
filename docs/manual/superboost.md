@@ -1,7 +1,7 @@
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 # SuperBoost
 
-A SuperBoost is your own CSS, and if you want a script, for a site. It is a folder in your [config folder](config-folder.md), and Crescent puts them on the site's pages. There is nothing to install: write a file, and the page changes. A script also needs you to [turn it on](#scripts).
+A SuperBoost is your own CSS, and if you want a script, for a site. It is a folder in your [config folder](config-folder.md), and Crescent puts it on the site's pages. There is nothing to install: write a file, and the page changes. A script also needs you to [turn it on](#scripts). An agent can write one for you with the `crescent-make-boost` skill ([agents](agents.md#skills-for-agents)). To add something of your own to Crescent itself, see [Mods](mods.md) and [your own pages](pages.md).
 
 ## Make one
 
@@ -9,10 +9,11 @@ A SuperBoost is your own CSS, and if you want a script, for a site. It is a fold
 2. In it, write a file called `style.css`:
 
 ```css
+/* superboosts/notes.example/style.css */
 body { max-width: 60rem; margin: 0 auto; }
 ```
 
-3. Save the file. Every page of `notes.example` that is open changes within about a second, and so does every page you open. There is no need to restart or to reload.
+3. Save the file. Every page of `notes.example` that is open changes within about a second (on Windows, at the next start), and so does every page you open. There is no need to restart or to reload.
 
 With no `boost.toml`, or one without `sites`, the folder's name is the site. That is the smallest SuperBoost: a folder named after a site, with a `style.css` in it.
 
@@ -28,6 +29,34 @@ With no `boost.toml`, or one without `sites`, the folder's name is the site. Tha
 The CSS goes on in this order: the `[vars]` of `boost.toml`, then `style.css`, then `zap.css`. A `[vars]` entry `density = "compact"` is `var(--boost-density)` in your CSS.
 
 An example with every key of `boost.toml` explained comes with Crescent, in `Contents/Resources/defaults/superboosts/` on macOS. Copy it into your own `superboosts/` folder under a new name; do not edit the original, an update replaces it.
+
+## boost.toml
+
+Every key is optional. The boost applies to no page when a top key is unknown; `sites`, `paths`, `exclude` or `enabled` is under a `[table]`; no entry of `sites` or `paths` reads; an entry of `exclude` does not read; or the file does not parse (a boost that worked keeps its last good version). An `enabled` that is not `true` or `false` turns it off. Any other mistake is a warning: that part is left out or takes its default, and the boost still runs.
+
+```toml
+# superboosts/notes.example/boost.toml
+v = 1
+name = "Calm notes"
+sites = ["notes.example"]
+paths = ["/app/*"]
+permissions = ["tabs.open"]
+
+[command.new-note]
+title = "New note"
+
+[vars]
+leading = 1.6
+```
+
+```js
+// superboosts/notes.example/script.js
+crescent.onCommand.addListener(name => {
+  if (name === 'new-note') crescent.tabs.open({url: 'https://notes.example/app/new'});
+});
+```
+
+`crescent config check` reads your boosts and says what is wrong with each.
 
 ## Switch one on or off
 
@@ -58,6 +87,7 @@ Picking also ends when you leave the page, when its tab or split pane is no long
 A Zap is one rule in `superboosts/<site>/zap.css`, where `<site>` is the page's host:
 
 ```css
+/* superboosts/notes.example/zap.css */
 /* zapped 2026-12-22 */
 div[data-testid="meet-sidebar"] { display: none !important; }
 ```

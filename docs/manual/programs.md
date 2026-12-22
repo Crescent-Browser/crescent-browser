@@ -3,7 +3,7 @@
 
 Some entries in your config files can name a program of yours: a command that runs something, a search provider, a Live Folder, a widget. This page is about the one switch that lets any of them run, and the rules every program must meet first.
 
-**So far three things use this: commands, Live Folders filled by a program and `script` sections of your pages.** A command uses it for a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)), a `provider`'s program ([Live results](commands.md#live-results-providers)) and an `open` path that starts a program ([which paths](commands.md#a-path-that-starts-a-program)). A Live Folder uses it when a program fills it ([Live Folders](live-folders.md)). A `script` section of a page runs its program while the page is shown ([pages](config-folder.md#pages-and-pagestoml)): 30 seconds, at most 64 KiB, two at once. Widget programs are not run yet.
+**So far three things use this: commands, Live Folders filled by a program and your pages (`script` sections, and `quotes` sections filled by a script).** A command uses it for a `run` entry of `commands.jsonc`, a `run` step of a `steps` entry ([Commands](commands.md#run)), a `provider`'s program ([Live results](commands.md#live-results-providers)) and an `open` path that starts a program ([which paths](commands.md#a-path-that-starts-a-program)). A Live Folder uses it when a program fills it ([Live Folders](live-folders.md)). A page runs its programs while it is shown ([pages](pages.md)). Widget programs are only checked, not run.
 
 ## Run my programs
 
@@ -27,7 +27,7 @@ An `open` path of `commands.jsonc` that would start a program is held to the swi
 
 * Directly, with no shell. Each argument is its own text, byte for byte. Never paste an argument into `sh -c`.
 * In the config folder, with nothing on its input, in a process group of its own.
-* With a small environment (`HOME`, `PATH`, `LANG` and a few more), `CRESCENT_CONFIG_DIR`, `CRESCENT_KIND` (`command`, `provider`, `live_folder` or `widget`) and `CRESCENT_ID` (the entry's id).
+* With a small environment (`HOME`, `PATH`, `LANG` and a few more), `CRESCENT_CONFIG_DIR`, `CRESCENT_KIND` (`command`, `provider`, `live_folder`, `page` or `widget`) and `CRESCENT_ID` (the entry's id; for a page `<page>/<section id>`).
 * At most 32 arguments (the program counts as one), each at most 4,096 bytes.
 * When its time is up, Crescent sends TERM to its process group, then KILL five seconds later. If the program ends at TERM but left something running that ignores TERM, that is killed at the same moment: the group is not let go before then. The same when it prints too much or you cancel it.
 * When Crescent quits, it sends TERM to every program that is running, and the ones that wait never start. A program that ended at that TERM but left something running is not taken for one that ended by itself: its group is kept, and whatever ignores TERM is killed. A closing browser runs no timers, so the KILL does not wait for five seconds: it goes out at the last step of the shutdown, right after the TERM, and the programs are reaped there. **Do not count on any time to clean up when Crescent quits.**
@@ -42,9 +42,10 @@ An `open` path of `commands.jsonc` that would start a program is held to the swi
 | Command | 30 seconds (the entry's `timeout`, 1 to 300 seconds) | the last 64 KiB | 4 | the 5th waits; 16 can wait, then the next is refused |
 | Provider | 2 seconds (200 ms to 10 s) | the first 64 KiB | 1 for each provider, 2 in all | a newer query replaces the one that waits |
 | Live Folder | 30 seconds | the first 256 KiB | 1 | the others queue; 64 can wait, then the next refresh is refused ("too many Live Folder refreshes are waiting") and asked for again a minute later, which is not a failure |
+| Page | 30 seconds | the first 64 KiB | 2 | the others wait; 48 can wait, then the next is refused ("too many page sections are waiting") |
 | Widget | 10 seconds | the first 8 KiB | 2 | the next tick is skipped |
 
-A provider, Live Folder or widget that prints more than it may keep **fails**: Crescent stops it and says "printed more than 64 KiB" (256 for a Live Folder, 8 for a widget). A command keeps the end of its output and does not fail for printing a lot.
+A provider, Live Folder, page or widget program that prints more than it may keep **fails**: Crescent stops it and says "printed more than 64 KiB" (256 for a Live Folder, 8 for a widget). A command keeps the end of its output and does not fail for printing a lot.
 
 A provider run that is stopped because you typed again does not hold back the next query of the same provider. It still counts among the 2 while any process it started is running, up to the 5 seconds after which it is ended.
 
