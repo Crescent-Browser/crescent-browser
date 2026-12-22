@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include <iterator>
+#include "build/build_config.h"
 #include "crescent/boost_views.h"
 #include "crescent/subtle_scroll.h"
 #include "base/trace_event/trace_event.h"
@@ -2534,6 +2535,37 @@ class SpacesTabFeed : public TabStripModelObserver {
   base::RepeatingCallback<void(TabStripModel*)> today_changed_;
   std::map<raw_ptr<TabStripModel>,int> observed_;  // each strip watched, and how many of its tabs were pinned
 };
+// The board scrolls sideways only: on Windows a mouse wheel moves it too.
+class BoardScrollView : public views::ScrollView {
+ METADATA_HEADER(BoardScrollView,views::ScrollView)
+ public:
+#if BUILDFLAG(IS_WIN)
+ bool OnMouseWheel(const ui::MouseWheelEvent& event) override {
+  if(!contents()) return false;
+  const float limit=std::max(0,contents()->width()-GetVisibleRect().width());
+  const gfx::PointF before=CurrentOffset();
+  const float x=std::clamp(before.x()-SidewaysWheelDelta(event.x_offset(),event.y_offset()),0.f,limit);
+  if(x==before.x()) return false;
+  ScrollToOffset(gfx::PointF(x,before.y()));
+  return true;
+ }
+#endif
+};
+BEGIN_METADATA(BoardScrollView)
+END_METADATA
+// A card's list: a wheel it cannot use goes on to the board.
+class BoardListScrollView : public views::ScrollView {
+ METADATA_HEADER(BoardListScrollView,views::ScrollView)
+ public:
+#if BUILDFLAG(IS_WIN)
+ bool OnMouseWheel(const ui::MouseWheelEvent& event) override {
+  if(!contents() || !ListKeepsWheel(event.x_offset(),event.y_offset(),CurrentOffset().y(),contents()->height(),GetVisibleRect().height())) return false;
+  return views::ScrollView::OnMouseWheel(event);
+ }
+#endif
+};
+BEGIN_METADATA(BoardListScrollView)
+END_METADATA
 // The lifted card is about 3% larger than its place.
 constexpr float kCardLiftScale=1.03f;
 constexpr auto kCardSlide=base::Milliseconds(150);
@@ -2546,7 +2578,7 @@ class SpacesPage : public views::View, public ui::EventObserver, public views::W
   feed_->Sync();
   // The time left on the snoozed rows counts down, and a pin comes due while the page is open: looked at as slowly as the sidebar's own Snoozed section is (CheckSnoozed).
   snooze_tick_.Start(FROM_HERE,base::Seconds(20),this,&SpacesPage::CheckSnoozed);
-  auto scroll=std::make_unique<views::ScrollView>();
+  auto scroll=std::make_unique<BoardScrollView>();
   scroll->SetBackgroundColor(std::nullopt);scroll->SetUseContentsPreferredSize(true);
   // A bar that stays: the sideways scroll must be seen. The cards' own lists scroll up and down.
   // Crescent's own bar (not one painted through NativeTheme): it stays in view while the cards overflow.
@@ -3720,7 +3752,7 @@ SpaceCard* BuildSpaceCard(SpacesPage* page,BrowserWindowInterface* browser,views
     button->SetImageModel(views::Button::STATE_DISABLED,ui::ImageModel::FromVectorIcon(kBrushFilledIcon,SkColorSetA(tokens.text,90),16));
   },base::Unretained(brush)));
 
-  auto items=std::make_unique<views::ScrollView>();crescent::UseSubtleScrollBars(items.get());items->SetBackgroundColor(std::nullopt);
+  auto items=std::make_unique<BoardListScrollView>();crescent::UseSubtleScrollBars(items.get());items->SetBackgroundColor(std::nullopt);
   // The rows are as wide as the card; a long title ends in an ellipsis, never a bar.
   items->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
   // The card's rows: a list that builds views only for the rows that show (sidebar_row_list.h). A click on a row does what ActivateCardRow says; a press, a drag and a release are the page's.

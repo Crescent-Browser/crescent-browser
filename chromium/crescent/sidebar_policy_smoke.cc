@@ -863,6 +863,19 @@ void SpacesBoardRows() {
   CHECK(crescent::BoardListScrollStep(100, 400, 399) > crescent::BoardListScrollStep(100, 400, 380));
   CHECK_EQ(crescent::BoardListScrollStep(100, 400, 99), 0);
   CHECK_EQ(crescent::BoardListScrollStep(100, 400, 400), 0);
+  // Windows' wheel over a row that only scrolls sideways: a notch down or a tilt to the right goes further along.
+  CHECK_EQ(crescent::SidewaysWheelDelta(0, -120), -120);
+  CHECK_EQ(crescent::SidewaysWheelDelta(0, 120), 120);
+  CHECK_EQ(crescent::SidewaysWheelDelta(120, 0), -120);
+  CHECK_EQ(crescent::SidewaysWheelDelta(-40, 3), 40);
+  // A card's list keeps a vertical wheel while it can scroll that way; at its end, and for a sideways wheel, the board gets it.
+  CHECK(crescent::ListKeepsWheel(0, -120, 0, 900, 300));
+  CHECK(!crescent::ListKeepsWheel(0, 120, 0, 900, 300));
+  CHECK(crescent::ListKeepsWheel(0, 120, 200, 900, 300));
+  CHECK(!crescent::ListKeepsWheel(0, -120, 600, 900, 300));
+  CHECK(!crescent::ListKeepsWheel(0, -120, 0, 300, 300));
+  CHECK(!crescent::ListKeepsWheel(120, 0, 200, 900, 300));
+  CHECK(!crescent::ListKeepsWheel(60, -30, 200, 900, 300));
   std::cout << "SPACES_BOARD_PASS\n";
 }
 
