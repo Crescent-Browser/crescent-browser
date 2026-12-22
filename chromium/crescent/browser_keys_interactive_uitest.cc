@@ -6,6 +6,7 @@
 #include "base/test/test_future.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
+#include "chrome/browser/ui/views/frame/browser_widget.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/prefs/pref_service.h"
 #include "content/public/test/browser_test_utils.h"
@@ -17,6 +18,7 @@
 #include "crescent/workspace_registry.h"
 #include "ui/base/clipboard/test/test_clipboard.h"
 #include "ui/base/test/ui_controls.h"
+#include "ui/views/controls/menu/menu_controller.h"
 
 #if BUILDFLAG(IS_WIN)
 #include <windows.h>
@@ -156,25 +158,66 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, CtrlTabGoesToTheTabBeforeOnceCtrlIsLetGo
   EXPECT_TRUE(Soon([&] { return page() == first; }));
 }
 
+void TurnSideways(int amount) {
+  INPUT input = {.type = INPUT_MOUSE};
+  input.mi.mouseData = static_cast<DWORD>(amount);
+  input.mi.dwFlags = MOUSEEVENTF_HWHEEL;
+  ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
+}
+
 // A mouse's sideways wheel or a touchpad's two fingers, over the sidebar.
 IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ASidewaysWheelChangesSpace) {
   OpenEditor();
   const std::string first = ActiveSpace(browser());
   const std::string second = AddSpace(u"Second");
-  const gfx::Point over = RowBounds(0).CenterPoint();
-  ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(over));
-  const auto wheel = [](int amount) {
-    INPUT input = {.type = INPUT_MOUSE};
-    input.mi.mouseData = static_cast<DWORD>(amount);
-    input.mi.dwFlags = MOUSEEVENTF_HWHEEL;
-    ASSERT_EQ(::SendInput(1, &input, sizeof(input)), 1u);
-  };
-  wheel(WHEEL_DELTA);
+  // Windows takes the whole view tree out of the window and puts it back when the theme changes.
+  browser_view().browser_widget()->UserChangedTheme(BrowserThemeChangeType::kBrowserTheme);
+  ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(RowBounds(0).CenterPoint()));
+  TurnSideways(WHEEL_DELTA);
   EXPECT_TRUE(Soon([&] { return ActiveSpace(browser()) == second; }));
   EXPECT_FALSE(IsHiddenByHandOff(browser()));
   Pause(base::Seconds(1));  // one gesture is one step
-  wheel(-WHEEL_DELTA);
+  TurnSideways(-WHEEL_DELTA);
   EXPECT_TRUE(Soon([&] { return ActiveSpace(browser()) == first; }));
+}
+
+// A tick back while the lists still slide is not lost, nor is a second one the same way.
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ATickDuringTheSlideHasItsTurn) {
+  gfx::Animation::SetPrefersReducedMotionForTesting(false);
+  no_animation_.reset();
+  OpenEditor();
+  const std::string first = ActiveSpace(browser());
+  const std::string second = AddSpace(u"Second");
+  const std::string third = AddSpace(u"Third");
+  ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(RowBounds(0).CenterPoint()));
+  TurnSideways(WHEEL_DELTA);
+  Pause(base::Milliseconds(50));
+  TurnSideways(-WHEEL_DELTA);
+  EXPECT_TRUE(Soon([&] { return ActiveSpace(browser()) == second; }));
+  EXPECT_TRUE(Soon([&] { return ActiveSpace(browser()) == first; }));
+  Pause(base::Seconds(1));
+  TurnSideways(WHEEL_DELTA);
+  Pause(base::Milliseconds(210));
+  TurnSideways(WHEEL_DELTA);
+  EXPECT_TRUE(Soon([&] { return ActiveSpace(browser()) == third; }));
+}
+
+// The app menu has no button of its own: Page Controls > More opens it.
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, MoreOpensTheAppMenu) {
+  gfx::Animation::SetPrefersReducedMotionForTesting(false);
+  no_animation_.reset();  // with the panel's way out, which must not take the menu with it
+  OpenEditor();
+  const auto click = [&](std::u16string_view name) {
+    ASSERT_TRUE(Soon([&] { return FindAnywhere(name); })) << name;
+    ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(FindAnywhere(name)->GetBoundsInScreen().CenterPoint()));
+    ASSERT_TRUE(ui_test_utils::SendMouseEventsSync(ui_controls::LEFT, ui_controls::DOWN | ui_controls::UP));
+  };
+  click(u"Page Controls");
+  click(u"More");
+  EXPECT_TRUE(Soon([] { return views::MenuController::GetActiveInstance() != nullptr; }));
+  Pause(base::Milliseconds(500));
+  ASSERT_TRUE(views::MenuController::GetActiveInstance());  // and it stays
+  views::MenuController::GetActiveInstance()->Cancel(views::MenuController::ExitType::kAll);
 }
 #endif
 

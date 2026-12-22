@@ -222,15 +222,13 @@ class SitePanel : public views::BoxLayoutView {
     return base::BindRepeating(
         [](base::WeakPtr<PageBar> bar, Action action) {
           if (!bar) return;
-          bar->CloseSitePanel();
-          base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-              FROM_HERE, base::BindOnce(
-                             [](base::WeakPtr<PageBar> bar, Action action) {
-                               if (!bar || !bar->page()) return;
-                               bar->ActivatePage();
-                               action(bar.get());
-                             },
-                             bar, action));
+          bar->CloseSitePanelThen(base::BindOnce(
+              [](base::WeakPtr<PageBar> bar, Action action) {
+                if (!bar || !bar->page()) return;
+                bar->ActivatePage();
+                action(bar.get());
+              },
+              bar, action));
         },
         bar_, action);
   }

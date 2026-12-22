@@ -523,6 +523,7 @@ void FinishTakeOver(Window from, Selection select, Window target_weak) {
     // The key window may be a dialog or bubble of the source: the source is not "active" then, yet the target must be.
     facts.source_active = CrescentIsActiveApp() && HoldsKey(from.get());
     if (ShouldCopyBounds(facts)) taken = TakeWindowPlace(from.get(), target);
+    if (!target_weak) return;  // Its bounds changed at once, and whoever watches them may have closed it.
     wait = ShouldAwaitFirstFrame(facts);
     stack = ShouldStackAboveSource(facts);
     activate = ShouldActivateTarget(facts);
@@ -553,6 +554,7 @@ void FinishTakeOver(Window from, Selection select, Window target_weak) {
   RememberFront(target);
   MarkHidden(target, false);
   if (select.apply) std::move(select.apply).Run(target);
+  if (!target_weak) return;
   TraceSwitch("applied", select.trace.get());
   // The window may have been left with a Create a Space panel of its own that is gone: a draft with no panel in any window of its Profile is removed.
   SweepOrphanDraftsSoon(target->GetProfile()->GetPath());
@@ -817,7 +819,7 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
     const int64_t time = event->time_stamp().since_origin().InMilliseconds();
     static SpaceWheelGesture gesture;
     // Not a new swipe while the last one is still sliding, nor the rest of one that something else ended.
-    if ((gesture.idle(time) && animation_.is_animating()) || (gesture.following() && !gesture.idle(time) && !tracking_)) {
+    if ((gesture.idle(time) && animation_.is_animating() && SpaceWheelGesture::MaySwipe(wheel->x_offset(), wheel->y_offset())) || (gesture.following() && !gesture.idle(time) && !tracking_)) {
       gesture.Spend(time);
     }
     const SpaceWheelResult result = gesture.Add(wheel->x_offset(), wheel->y_offset(), time);
@@ -879,10 +881,12 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
     if (direction_ == 0) {
       incoming_ = false;
       if (to_ == 0) Capture();  // Settled: remember how this Space looks.
+      Settled();
       return;
     }
     TraceSwitch("slide-ended");
     const int direction = std::exchange(direction_, 0);
+    stepping_since_ = base::TimeTicks::Now();
     if (neighbour_ == direction) {
       // The neighbour's picture covers the lists: switch under it, then show
       // the real lists in its place.
@@ -922,7 +926,14 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
 #if BUILDFLAG(IS_WIN)
   // A wheel's tick: one Space, with the slide of a swipe that went on to it.
   void StepOnce(int direction) {
-    if (tracking_ || animation_.is_animating() || !Begin()) return;
+    if (tracking_) return;
+    // One more tick, or one back, while the lists still slide: it is stepped once they have settled.
+    if (animation_.is_animating() || (!stepping_since_.is_null() && base::TimeTicks::Now() - stepping_since_ < base::Seconds(2))) {
+      queued_step_ = direction;
+      return;
+    }
+    queued_step_ = 0;
+    if (!Begin()) return;
     tracking_ = false;
     if (!(direction < 0 ? has_previous_ : has_next_)) return;
     if (gfx::Animation::PrefersReducedMotion()) {
@@ -1392,17 +1403,30 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
                        weak_.GetWeakPtr(), direction < 0 ? previous_stop_ : next_stop_, std::move(done)));
   }
 
+  // The lists stand still: a wheel's tick that came meanwhile has its turn, unless another Profile's window took this one's place.
+  void Settled() {
+    stepping_since_ = base::TimeTicks();
+#if BUILDFLAG(IS_WIN)
+    const int queued = std::exchange(queued_step_, 0);
+    if (queued && window_ && window_->GetWindow()->IsVisible())
+      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&SwipeHandler::StepOnce, weak_.GetWeakPtr(), queued));
+#endif
+  }
+
   // The switch happened (in this window, or another Profile's took over).
   void Arrived() {
     Shift(0);
     // A window another Profile's took over from is hidden: nothing to remember or show.
     if (window_ && window_->GetWindow()->IsVisible()) Capture();
+    Settled();
   }
   void SlideIn(int direction) {
     if (!window_ || !window_->GetWindow()->IsVisible()) {
       Shift(0);
+      Settled();
       return;
     }
+    stepping_since_ = base::TimeTicks();
     // Nothing beside the new content: the old Space has gone.
     incoming_ = true;
     Animate(direction > 0 ? width_ : -width_, 0, 0, SpacePagerMetrics().page / 2);
@@ -1531,6 +1555,8 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
   double travel_ = 0, offset_ = 0, velocity_ = 0;
   int samples_ = 0;
   base::TimeTicks last_time_;
+  base::TimeTicks stepping_since_;  // From the end of a slide out until the new Space's lists stand or slide in.
+  int queued_step_ = 0;             // A wheel's tick that came meanwhile.
   double from_ = 0, to_ = 0;
   int direction_ = 0;  // Where the running slide goes on to; 0 to stay.
   gfx::CubicBezier curve_{kSpacePagerCurve[0], kSpacePagerCurve[1], kSpacePagerCurve[2], kSpacePagerCurve[3]};

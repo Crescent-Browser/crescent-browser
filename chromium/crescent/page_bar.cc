@@ -1223,8 +1223,22 @@ void PageBar::CloseSitePanel() {
   if (panel_ && !panel_->IsClosed()) panel_->Close();
 }
 
+void PageBar::CloseSitePanelThen(base::OnceClosure then) {
+#if BUILDFLAG(IS_WIN)
+  if (panel_) {
+    after_panel_ = std::move(then);
+    CloseSitePanel();
+    return;
+  }
+#else
+  CloseSitePanel();
+#endif
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(then));
+}
+
 void PageBar::OnWidgetDestroying(views::Widget* widget) {
   widget->RemoveObserver(this);
+  if (after_panel_) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, std::move(after_panel_));
   // Released on a later task: the widget is still being torn down here.
   base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(panel_));
   base::SingleThreadTaskRunner::GetCurrentDefault()->DeleteSoon(FROM_HERE, std::move(panel_delegate_));

@@ -285,7 +285,7 @@ index aaa4eb7779..bcef11b9ab 100644
    AddSeparator(ui::NORMAL_SEPARATOR);
  
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 435af88d36..4fb34e8241 100644
+index 435af88d36..2172c2f259 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -764,6 +764,9 @@ source_set("browser_view") {
@@ -298,7 +298,15 @@ index 435af88d36..4fb34e8241 100644
    # Crescent: the in-app updater's sidebar row and prefs everywhere (the row is an empty view off macOS), its service and macOS half on macOS only
    # (crescent/updater, docs/plans/in-app-updater.md).
    sources += [ "//crescent/updater/updater_prefs.cc", "//crescent/updater/updater_row.cc" ]
-@@ -3188,6 +3191,7 @@ source_set("browser_view_tabbed_layout_impl") {
+@@ -1134,6 +1137,7 @@ source_set("browser_view") {
+   if (is_win) {
+     deps += [
+       "//chrome/browser/taskbar",
++      "//chrome/browser/webshare",
+       "//chrome/browser/win:jumplist",
+       "//ui/native_theme",
+     ]
+@@ -3188,6 +3192,7 @@ source_set("browser_view_tabbed_layout_impl") {
    deps = [
      "//crescent:page_bar_public",
      "//crescent:onboarding_public",
@@ -430,6 +438,27 @@ index e731b2c4c1..7a3db669f9 100644
  
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index 4681fc3fde..93098583a7 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -3931,9 +3931,15 @@ bool BrowserView::CanActivate() const {
+ }
+ 
+ std::u16string BrowserView::GetWindowTitle() const {
++  bool include_app_name = true;
++#if BUILDFLAG(IS_WIN)
++  // Crescent: Windows shows this title in the window and the taskbar; Little
++  // Crescent's own name below already says which browser it is.
++  include_app_name = !crescent::IsQuickWindow(browser_.get());
++#endif
+   std::u16string title =
+       WindowMetadataController::From(browser_.get())
+-          ->GetWindowTitleForCurrentTab(true /* include_app_name */);
++          ->GetWindowTitleForCurrentTab(include_app_name);
+   if (crescent::IsQuickWindow(browser_.get())) {
+     title.append(u" — Little Crescent");
+   }
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
 index 59255f78f9..dfaf490be3 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
@@ -533,29 +562,59 @@ index b6755f801d..438114a13b 100644
      }
    }
    return sizes;
+diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+index 8a13dfcf20..9cc1cfc548 100644
+--- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
++++ b/chrome/browser/ui/views/location_bar/location_bar_view.cc
+@@ -127,6 +127,7 @@
+ #include "third_party/metrics_proto/omnibox_event.pb.h"
+ #include "third_party/skia/include/core/SkColor.h"
+ #include "crescent/page_bar.h"
++#include "crescent/quick_window.h"
+ #include "crescent/url_display.h"
+ #include "ui/accessibility/ax_enums.mojom.h"
+ #include "ui/actions/actions.h"
+@@ -1883,6 +1884,13 @@ void LocationBarView::OnPaintBorder(gfx::Canvas* canvas) {
+   if (!is_popup_mode_) {
+     return;  // The border is painted by our Background.
+   }
++#if BUILDFLAG(IS_WIN)
++  // Crescent: Little Crescent's address stands on its toolbar, whose lines
++  // these would double (its toolbar is not under a title bar as on macOS).
++  if (crescent::IsQuickWindow(browser_)) {
++    return;
++  }
++#endif
+ 
+   gfx::Rect bounds(GetContentsBounds());
+   const SkColor border_color =
 diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/views/tabs/common/BUILD.gn
-index 432dd10978..37223e2a3b 100644
+index 432dd10978..49d4d81f13 100644
 --- a/chrome/browser/ui/views/tabs/common/BUILD.gn
 +++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
-@@ -286,6 +286,10 @@ source_set("interactive_ui_tests") {
+@@ -286,6 +286,9 @@ source_set("interactive_ui_tests") {
    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
    sources = [
      "//chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper_interactive_uitest.cc",
-+    "//crescent/browser_keys_interactive_uitest.cc",
 +    "//crescent/sidebar_drag_interactive_uitest.cc",
 +    "//crescent/sidebar_interactive_test.cc",
 +    "//crescent/sidebar_interactive_test.h",
      "split_tab_view_interactive_uitest.cc",
      "tab_collection_animating_layout_manager_interactive_uitest.cc",
      "tab_collection_node_interactive_uitest.cc",
-@@ -316,6 +320,7 @@ source_set("interactive_ui_tests") {
-     "//ui/base:ozone_buildflags",
-     "//ui/events:test_support",
+@@ -318,6 +321,12 @@ source_set("interactive_ui_tests") {
      "//ui/views",
-+    "//ui/base/clipboard:clipboard_test_support",
    ]
  
++  if (is_win) {
++    # Crescent: its keys as Windows has them (Ctrl where macOS has Command).
++    sources += [ "//crescent/browser_keys_interactive_uitest.cc" ]
++    deps += [ "//ui/base/clipboard:clipboard_test_support" ]
++  }
++
    if (use_ozone) {
+     deps += [ "//ui/ozone" ]
+   }
 diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
 index e92db18621..70710b0553 100644
 --- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
