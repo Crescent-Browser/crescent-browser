@@ -8,7 +8,8 @@
 //                                       registry as the sidebar) gives, in the same order; spaces.getActive() gives one of those ids (and an id for a window
 //                                       number that is not there is an error); every refusal is "<CODE>: ...".
 //   holderEvents                        the same mod: after `crescent spaces switch Work` the active Space of the window is Work (getActive) and onActiveChanged came
-//                                       with {windowId, spaceId}; theme.onChanged came with no argument, because Afterglow takes the colours of the Space, and theme.get() after it gives the look now; after `crescent spaces new
+//                                       with {windowId, spaceId}; theme.onChanged did not come, because the page's tab stays in its own Space;
+//                                       after the theme's file is edited it came, with no argument, and theme.get() gives another look; after `crescent spaces new
 //                                       Trips` onChanged came with the three Spaces and spaces.list has them.
 //   noPermissionGetsNoSpaces            a mod that is on and does not hold spaces.read: theme.get works; spaces.list and spaces.getActive are refused with
 //                                       "PERMISSION(spaces.read): ..."; no Spaces event reaches it while Spaces change, and theme.onChanged does.
@@ -84,7 +85,7 @@ const childEnvironment = () => {
   return env;
 };
 
-// A Profile of this run: the browser's data folder and the config folder. Afterglow is the theme, so a Space's colours are the look (a switch of Space changes
+// A Profile of this run: the browser's data folder and the config folder. A theme of the person's own (Harbor, on Afterglow) is the Profile's, and one Space has Afterglow's look (an edit of the theme's file changes
 // the variables), and the control channel is on, so the tool can make and switch Spaces, which is what the person does in the sidebar.
 async function makeProfile(name, record = null) {
   const path = resolve(scratch, name);
@@ -92,14 +93,20 @@ async function makeProfile(name, record = null) {
   await mkdir(resolve(path, 'Default'), {recursive: true});
   await mkdir(config, {recursive: true});
   await writeFile(resolve(config, 'settings.toml'), '[scripts]\ncontrol = true\n');
-  const profile = {name, path, config, dataFolder: resolve(path, 'Default'), staging: resolve(path, 'Default', 'Crescent Mods')};
+  // The Profile's theme. The Space Home has no colour of its own, which would win over the theme's; the Space Work has a look of its own.
+  const theme = frame => writeFile(resolve(config, 'themes/harbor/crescent.toml'), `name = "Harbor"\nbase = "afterglow"\n\n[tokens]\nframe = "${frame}"\n`);
+  await mkdir(resolve(config, 'themes/harbor'), {recursive: true});
+  await theme('#102030');
+  const profile = {name, path, config, dataFolder: resolve(path, 'Default'), staging: resolve(path, 'Default', 'Crescent Mods'),
+    // What a person does to change their theme: an edit of its file, while the browser runs.
+    editTheme: () => theme('#445566')};
   profile.writePreferences = async mods => writeFile(resolve(profile.dataFolder, 'Preferences'), JSON.stringify({
     session: {restore_on_startup: 1},
     crescent: {
-      theme: {id: 'afterglow'},
+      theme: {id: 'harbor'},
       workspace_registry: {version: 1, spaces: [
-        {name: 'Home', id: HOME_SPACE, color: '#3366cc'},
-        {name: 'Work', id: WORK_SPACE, color: '#cc6633'}]},
+        {name: 'Home', id: HOME_SPACE},
+        {name: 'Work', id: WORK_SPACE, color: '#cc6633', look: {theme: 'afterglow'}}]},
       ...(mods ? {mods} : {}),
     },
   }));
@@ -301,18 +308,23 @@ try {
         const changed = await waitFor(async () => (await page.events()).slice(before).find(e => e.name === 'spaces.onActiveChanged' && e.spaceId === otherId),
           'onActiveChanged did not come after the switch to ' + other, 15000);
         assert.equal(typeof changed.windowId, 'number');
+        // The page is in a tab, and the tab stays in its own Space: the window showing another one is no change of the page's look, and nothing is said.
+        await sleep(3000);
+        const look = (await page.call('theme.get')).ok;
+        assert.deepEqual((await page.events()).slice(before).filter(e => e.name === 'theme.onChanged'), [], 'theme.onChanged came though the look of the page is the same');
+        await holder.editTheme();
         const theme = await waitFor(async () => (await page.events()).slice(before).find(e => e.name === 'theme.onChanged' && typeof e.accent === 'string'),
-          'theme.onChanged did not come after the switch (Afterglow takes the Space\'s colours), or theme.get() after it gave no look', 15000);
+          'theme.onChanged did not come after the theme was edited, or theme.get() after it gave no look', 15000);
         assert.equal(theme.argc, 0, 'theme.onChanged carried an argument');
         const now = (await page.call('theme.get')).ok;
-        assert.equal(now.variables['--crescent-accent'], theme.accent, 'the look theme.get() gave after the event is not the look it gives now');
+        assert.notEqual(now.variables['--crescent-frame'], look.variables['--crescent-frame'], 'theme.get() gives the same look after the theme was edited');
         const made = await crescent(holder, 'spaces', 'new', 'Trips');
         assert.equal(made.success, true, 'spaces new said ' + JSON.stringify(made).slice(0, 300));
         const listEvent = await waitFor(async () => (await page.events()).find(e => e.name === 'spaces.onChanged' && e.ids.length === 3),
           'spaces.onChanged did not come with three Spaces', 15000);
         const listed = (await page.call('spaces.list')).ok;
         assert.deepEqual(listed.map(s => s.id), listEvent.ids, 'the event\'s list is not the list spaces.list gives');
-        return {switchedTo: other, windowId: changed.windowId, themeEventAccent: theme.accent, spacesAfterNew: listEvent.ids.length};
+        return {switchedTo: other, windowId: changed.windowId, frames: [look.variables['--crescent-frame'], now.variables['--crescent-frame']], spacesAfterNew: listEvent.ids.length};
       });
       await check('noManifestWarning', async () => {
         const unknown = warnings(find(await browser.extensions(), EXTENSION) || mod);
@@ -343,6 +355,7 @@ try {
         const other = await crescent(bare, 'spaces', 'switch', 'Work');
         assert.equal(other.success, true, 'spaces switch said ' + JSON.stringify(other).slice(0, 300));
         await crescent(bare, 'spaces', 'new', 'Trips');
+        await bare.editTheme();
         // The theme event comes (it needs no permission); give the Spaces events as long to come as that took, and a little more.
         await waitFor(async () => (await page.events()).some(e => e.name === 'theme.onChanged'), 'theme.onChanged did not come to a mod that needs no permission for it', 15000);
         await sleep(4000);
