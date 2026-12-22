@@ -563,7 +563,7 @@ void DesktopSyncJoin::QaPairStep() {
     SyncNow();
   } else if (view_.phase == "idle" && !qa_pair_read_) {
     qa_pair_read_ = true;
-    const base::FilePath file = base::CommandLine::ForCurrentProcess()->GetSwitchValuePath("crescent-join-hub-qa-pair");
+    const base::FilePath file = SyncQaFile("crescent-join-hub-qa-pair", "join-code.txt");
     runner_->PostTaskAndReplyWithResult(
         FROM_HERE,
         base::BindOnce([](base::FilePath file) {
@@ -1014,6 +1014,7 @@ void DesktopSyncJoin::Shutdown() {
   shut_down_ = true;
   if (cancelled_) *cancelled_ = true;
   weak_.InvalidateWeakPtrs();
+  qa_pair_timer_.Stop();
   if (vpn_done_) std::move(vpn_done_).Run("UNAVAILABLE");
   if (find_done_) std::move(find_done_).Run("UNAVAILABLE");
   worker_.reset();

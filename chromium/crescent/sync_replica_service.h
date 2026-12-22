@@ -86,7 +86,7 @@ class SyncReplicaService {
                      scoped_refptr<const os_crypt_async::Encryptor> encryptor,
                      std::shared_ptr<std::atomic<bool>> cancelled,
                      scoped_refptr<HostedNetwork> hosted = {},
-                     // For a test run of two browsers on one computer only (desktop_sync_join.cc): the Hub it joins listens on 127.0.0.1.
+                     // For a test run of two browsers on one computer only (desktop_sync_join.cc): the Hub it joins listens on 127.0.0.1, and nothing else is asked.
                      bool loopback_hub = false);
   ~SyncReplicaService();
 
@@ -162,9 +162,9 @@ std::string StageReplicaFromHub(const base::FilePath& hub_dir, const base::FileP
                                 const std::string& host, int port, const std::string& links_json);
 
 // Asks the address what a Hub's unauthenticated /v2/hello says (over the same bounded transport a joining Mac syncs with): the public key of the Hub that answered, "" when
-// something answered that is not a Hub, nullopt when nothing did (or `host` is not a private IPv4 address). Blocking: a worker sequence only. With `allow_loopback`, 127.0.0.1 is
-// allowed too (the Hub on this Mac, to compare with what its VPN address answers).
-std::optional<std::string> HubKeyAt(const std::string& host, int port, bool allow_loopback);
+// something answered that is not a Hub, nullopt when nothing did (or `host` is not a private IPv4 address). Blocking: a worker sequence only. With `loopback_only`, only
+// 127.0.0.1 is asked (the Hub on this Mac, to compare with what its VPN address answers).
+std::optional<std::string> HubKeyAt(const std::string& host, int port, bool loopback_only);
 
 }  // namespace crescent
 

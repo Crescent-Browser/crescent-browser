@@ -4274,7 +4274,8 @@ void MacSync::QaState(const phone_sync::NodeIds& ids) {
 
 void MacSync::Qa(base::DictValue event) {
   if (!QaOn()) return;
-  const base::FilePath file = base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kQaSwitch);
+  const base::FilePath file = SyncQaFile(kQaSwitch, "client-trace.jsonl");
+  if (file.empty()) return;
   event.Set("phase", static_cast<int>(view_.phase));
   base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock(), base::TaskShutdownBehavior::BLOCK_SHUTDOWN},
                              base::BindOnce(
@@ -4295,7 +4296,11 @@ void MacSync::RunQaEdits() {
   const auto* command_line = base::CommandLine::ForCurrentProcess();
   if (!command_line->HasSwitch(kQaEditsSwitch)) return;
   qa_edits_pending_ = true;
-  const base::FilePath file = command_line->GetSwitchValuePath(kQaEditsSwitch);
+  const base::FilePath file = SyncQaFile(kQaEditsSwitch, "client-edits.json");
+  if (file.empty()) {
+    qa_edits_pending_ = false;
+    return;
+  }
   const bool queued = DesktopSyncJoin::Get()->PostToReplica<std::string>(
       base::BindOnce(
           [](base::FilePath file, SyncReplicaService*, base::FilePath) {
@@ -4317,18 +4322,40 @@ void MacSync::ProcessQaEdits(std::string text) {
   qa_edits_text_.clear();
   const auto parsed = base::JSONReader::Read(text, base::JSON_PARSE_RFC);
   if (!parsed || !parsed->is_list()) return;
-  const std::set<std::string> folders = LinkedFolders();
-  sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &ids_cache_, &folders, nullptr);
+  // Before the choice is answered nothing is linked: what is made then is the person's own, in the Profile the question is about.
+  const bool own = links_.empty();
+  std::set<std::string> folders = LinkedFolders();
+  if (Profile* asked = own ? SignedInProfile() : nullptr) folders.insert(FolderOf(asked));
+  phone_sync::NodeIds own_ids;
+  phone_sync::NodeIds& ids = own ? own_ids : ids_cache_;
+  sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &ids, &folders, nullptr);
   sync::ApplyPlan plan;
-  const std::string profile = links_.empty() ? std::string() : links_.front().second;
+  std::string profile = own ? std::string() : links_.front().second, first_space;
+  for (const sync::PublishNode& node : snapshot.nodes) {
+    if (own && profile.empty() && node.type == "profile") profile = node.id;
+    if (own && first_space.empty() && node.type == "space") first_space = node.id;
+  }
   for (const base::Value& value : parsed->GetList()) {
     const base::DictValue* edit = value.GetIfDict();
     if (!edit) continue;
-    sync::ApplyAction action;
     const std::string op = StringOf(*edit, "op");
     // What the person does in Settings (the answer to a held removal, an Add row): the same entry points the rows call.
     if (op == "answer") {
       AnswerHeld(StringOf(*edit, "direction") == "send" ? mass_removal::Direction::kSend : mass_removal::Direction::kApply, StringOf(*edit, "profile"), edit->FindBool("remove").value_or(false));
+      continue;
+    }
+    if (op == "own-state") {
+      // What the Profiles that are not linked have (after "keep", the person's own library stays in them).
+      std::set<std::string> unlinked;
+      for (Profile* one : g_browser_process->profile_manager()->GetLoadedProfiles()) {
+        if (one->IsRegularProfile() && !IsLinkedProfile(one)) unlinked.insert(FolderOf(one));
+      }
+      phone_sync::NodeIds scratch;
+      base::ListValue nodes;
+      for (const sync::PublishNode& node : phone_sync::CollectPublishSnapshot(nullptr, &scratch, &unlinked, nullptr).nodes) {
+        if (phone_sync::IsQaTracedNode(node.type)) nodes.Append(base::DictValue().Set("type", node.type).Set("name", node.name).Set("url", node.url));
+      }
+      Qa(base::DictValue().Set("event", "own-state").Set("nodes", std::move(nodes)));
       continue;
     }
     if (op == "stop") {
@@ -4402,24 +4429,16 @@ void MacSync::ProcessQaEdits(std::string text) {
       AddHubProfile(StringOf(*edit, "remote"), window);
       continue;
     }
-    action.id = StringOf(*edit, "id");
-    action.type = StringOf(*edit, "type");
-    action.profile = StringOf(*edit, "profile").empty() ? profile : StringOf(*edit, "profile");
-    action.parent = StringOf(*edit, "parent");
-    action.name = StringOf(*edit, "name");
-    action.url = StringOf(*edit, "url");
-    action.title = StringOf(*edit, "title");
-    action.url_changed = !action.url.empty();
-    action.title_changed = !action.title.empty();
-    action.kind = op == "create" ? sync::ApplyAction::Kind::kCreate : op == "remove" ? sync::ApplyAction::Kind::kRemove
-                : action.type == "pin" ? sync::ApplyAction::Kind::kSetContent : sync::ApplyAction::Kind::kSetMeta;
+    sync::ApplyAction action = phone_sync::QaEditAction(*edit);
+    if (action.profile.empty()) action.profile = profile;
+    if (own && action.parent.empty()) action.parent = first_space;
     plan.actions.push_back(std::move(action));
   }
-  if (links_.empty()) return;  // (nothing is linked yet: only the answer to the choice could be made)
+  if (plan.actions.empty()) return;
   size_t refused = 0;
-  const std::vector<bool> done = phone_sync::ApplyToBrowser(plan, snapshot, &ids_cache_, nullptr, &refused);
+  const std::vector<bool> done = phone_sync::ApplyToBrowser(plan, snapshot, &ids, nullptr, &refused);
   if (std::find(done.begin(), done.end(), true) != done.end()) FlushPinSync();
-  DesktopSyncJoin::Get()->PostToReplica<bool>(base::BindOnce(&WriteIdsTask, ids_cache_.Serialize()), base::BindOnce([](bool) {}));
+  if (!own) DesktopSyncJoin::Get()->PostToReplica<bool>(base::BindOnce(&WriteIdsTask, ids_cache_.Serialize()), base::BindOnce([](bool) {}));
   Qa(base::DictValue().Set("event", "qa-edits").Set("edits", static_cast<int>(plan.actions.size())).Set("made", static_cast<int>(std::count(done.begin(), done.end(), true))));
 }
 

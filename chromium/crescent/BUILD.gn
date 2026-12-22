@@ -630,6 +630,24 @@ if (is_win) {
     sources = [ "private_folder_smoke.cc" ]
     deps = [ ":private_folder", "//base" ]
   }
+  # The Hub's folder is closed before anything in it is opened (sync_hub_service.h: PrepareHubFolder).
+  executable("sync_hub_folder_smoke") {
+    testonly = true
+    sources = [ "sync_hub_folder_smoke.cc" ]
+    deps = [ ":sync_hub_service", "//base" ]
+  }
+}
+# The data folder a test run of sync may work in, on Windows (sync_qa_folder.h).
+source_set("sync_qa_folder") {
+  sources = [ "sync_qa_folder.cc", "sync_qa_folder.h" ]
+  public_deps = [ "//base" ]
+}
+if (is_win) {
+  executable("sync_qa_folder_smoke") {
+    testonly = true
+    sources = [ "sync_qa_folder_smoke.cc" ]
+    deps = [ ":sync_qa_folder", "//base" ]
+  }
 }
 source_set("cloud_session_store") {
   sources = [ "cloud_session_store.cc", "cloud_session_store.h" ]
@@ -1282,6 +1300,10 @@ source_set("config_service") {
   if (is_mac) {
     frameworks = [ "CoreFoundation.framework" ]
   }
+  if (is_win) {
+    deps += [ ":private_folder" ]  # (the start finishes what a replacement of a folder left)
+    public_deps += [ ":sync_qa_folder" ]  # (the start marks a test run's data folder; browser code asks which it is)
+  }
 }
 executable("config_reset_smoke") {
   testonly = true
@@ -1518,7 +1540,7 @@ if (is_mac || is_win) {
       frameworks = [ "AppKit.framework" ]
     } else {
       sources += [ "join_prompt_win.cc" ]
-      deps = [ "//ui/base", "//ui/gfx", "//ui/views" ]
+      deps = [ "//ui/base", "//ui/events", "//ui/events:events_base", "//ui/gfx", "//ui/views" ]
     }
   }
 }

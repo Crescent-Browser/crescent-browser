@@ -11,6 +11,8 @@
 
 #include <native/core/sync/apply.h>
 
+#include "base/values.h"
+
 #include "crescent/mass_removal_policy.h"
 #include "crescent/phone_sync_collect.h"
 
@@ -23,6 +25,9 @@ namespace crescent::phone_sync {
 // `archived` gets, for each Space removed, the Space whose Archive has its pages.
 std::vector<bool> ApplyToBrowser(const crescent::sync::ApplyPlan& plan, const crescent::sync::PublishSnapshot& snapshot, NodeIds* ids,
                                  const std::set<std::string>* excluded_folders, size_t* refused = nullptr, crescent::mass_removal::ArchivedSpaces* archived = nullptr, size_t limit = static_cast<size_t>(-1));
+
+// One change as a test run writes it in its edits file (phone_sync_qa.h): {"op":"create"|"rename"|"remove"|"move"|"order","type","id","parent","name"|"url","title","profile","order":[ids]}.
+crescent::sync::ApplyAction QaEditAction(const base::DictValue& edit);
 
 }  // namespace crescent::phone_sync
 

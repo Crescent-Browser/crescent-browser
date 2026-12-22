@@ -110,6 +110,15 @@ void SetAsideHistoryOnlyHub(const base::FilePath& directory) {
 
 }  // namespace
 
+bool PrepareHubFolder(const base::FilePath& directory) {
+  // Closed before anything in it is opened: opening a database writes beside it and takes in a journal it finds there, which in a folder that others can write to
+  // may be theirs. A folder they could get into is replaced here (crescent/private_folder.h).
+  if (!MakePrivateFolder(directory, /*mode_required=*/false)) return false;
+  SetAsideHistoryOnlyHub(directory);
+  // The one that will be used, which is a new one after a set-aside.
+  return MakePrivateFolder(directory, /*mode_required=*/false);
+}
+
 HubLoan::HubLoan() = default;
 HubLoan::~HubLoan() = default;
 
@@ -212,13 +221,11 @@ bool SyncHubService::OpenVault(bool existing_only) {
                         !base::PathExists(options_.directory.AppendASCII("hub.sqlite")))) {
     return Fail("STORE_UNAVAILABLE");
   }
-  if (!existing_only) SetAsideHistoryOnlyHub(options_.directory);
+  if (!(existing_only ? MakePrivateFolder(options_.directory, /*mode_required=*/false) : PrepareHubFolder(options_.directory))) {
+    return Fail("STORE_UNAVAILABLE");
+  }
   state_ = std::make_unique<State>();
 
-  if (!MakePrivateFolder(options_.directory, /*mode_required=*/false)) {
-    Fail("STORE_UNAVAILABLE");
-    return false;
-  }
   if (!state_->device_file.Open(options_.directory.AppendASCII("device.sqlite")) || !state_->hub_file.Open(options_.directory.AppendASCII("hub.sqlite"))) {
     Fail("STORE_UNAVAILABLE");
     return false;

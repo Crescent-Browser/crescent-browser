@@ -17,11 +17,24 @@ namespace crescent {
 // protected from the folders above it, with this user, SYSTEM and the Administrators, inherited by what is made in it. Refused, with no access list changed: a
 // folder that is a link, another person's, under a link another person owns, on a disk without access lists, or holding a link or something another person made
 // or was given by itself. True only when the folder and everything in it, read back, let in nobody else. `mode_required` does not change this.
+//
+// A new access list does not take back what was opened under the old one: a handle keeps the rights it was given. So a folder that others could get into is not
+// closed where it is. What is in it is copied into a new folder that was closed from the moment it was made, the copy is read back against it, and the new one
+// takes its name; the old one (`<name>.crescent-old`, then deleted) is all that an earlier handle reaches. Refused while something in it is held open. Cut short
+// at any point, one of the two is whole, and the next call, or RecoverPrivateFolders, finishes or drops the copy (`<name>.crescent-new`).
 [[nodiscard]] bool MakePrivateFolder(const base::FilePath& folder, bool mode_required = true);
 
 #if BUILDFLAG(IS_WIN)
 // Gives a file that is there an access list of its own, protected from the folder's: this Windows account's, and nobody else's. False when it cannot.
 bool MakePrivateFile(const base::FilePath& file);
+
+// Finishes what a stopped browser left of the replacement of a folder directly under `parent`. For the start, before anything looks whether a folder is there:
+// one that was between its two names is not. Blocks.
+void RecoverPrivateFolders(const base::FilePath& parent);
+
+// private_folder_smoke only: where a replacement is stopped as a crash would stop it, with nothing tidied, when `at` answers true. Null: nowhere.
+enum class ReplaceStep { kCopying, kCopied, kOldAside, kNewInPlace };
+void CrashPrivateFolderForTesting(bool (*at)(ReplaceStep));
 #endif
 
 }  // namespace crescent

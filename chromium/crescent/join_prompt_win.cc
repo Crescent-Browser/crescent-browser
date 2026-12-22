@@ -12,6 +12,9 @@
 #include "base/task/sequenced_task_runner.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/ui_base_types.h"
+#include "ui/events/event.h"
+#include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/views/controls/button/md_text_button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/layout/layout_provider.h"
 #include "ui/views/widget/widget.h"
@@ -82,6 +85,12 @@ void CloseJoinPrompt() {
   if (!Current()) return;
   Current()->answer.Reset();
   Remove();
+}
+
+bool PressJoinPromptButton(bool allow) {
+  if (!Current() || !Current()->widget->IsVisible()) return false;
+  views::Button* button = allow ? Current()->delegate->GetOkButton() : Current()->delegate->GetCancelButton();
+  return button && button->GetVisible() && button->GetEnabled() && button->OnKeyPressed(ui::KeyEvent(ui::EventType::kKeyPressed, ui::VKEY_RETURN, ui::EF_NONE));
 }
 
 }  // namespace crescent::phone_sync

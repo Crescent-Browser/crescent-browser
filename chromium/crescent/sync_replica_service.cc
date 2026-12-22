@@ -707,15 +707,15 @@ std::string StageReplicaFromHub(const base::FilePath& hub_dir, const base::FileP
   }
 }
 
-std::optional<std::string> HubKeyAt(const std::string& host, int port, bool allow_loopback) {
+std::optional<std::string> HubKeyAt(const std::string& host, int port, bool loopback_only) {
   try {
-    const auto route = sync::DesktopHubRoute::Parse(host, port, allow_loopback);
+    const auto route = sync::DesktopHubRoute::Parse(host, port, loopback_only);
     if (!route) return std::nullopt;
     sync::HttpRequest hello;
     hello.method = "GET";
     hello.target = "/v2/hello";
     const std::atomic<bool> cancelled(false);
-    const auto answer = sync::SendToDesktopHub(*route, hello, Clock::now() + std::chrono::seconds(4), cancelled, allow_loopback);
+    const auto answer = sync::SendToDesktopHub(*route, hello, Clock::now() + std::chrono::seconds(4), cancelled, loopback_only);
     if (answer.status == 0) return std::nullopt;
     try {
       const sync::Json body = sync::ParseJson(answer.body);

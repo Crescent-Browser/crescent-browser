@@ -51,6 +51,10 @@
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/profiles/profile_attributes_storage.h"
 #include "chrome/browser/profiles/profile_manager.h"
+#if BUILDFLAG(IS_WIN)
+#include "chrome/browser/profiles/profile_avatar_icon_util.h"
+#include "chrome/browser/profiles/profile_window.h"
+#endif
 #include "chrome/common/chrome_paths.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/profiles/profile_attributes_entry.h"
@@ -288,7 +292,8 @@ void PhoneSync::Qa(base::DictValue event) {
       traced.Set(key, value.Clone());
     }
   }
-  AppendQaLine(command_line->GetSwitchValuePath(kQaSwitch), Json(std::move(traced)), /*owner_only=*/false);
+  const base::FilePath file = SyncQaFile(kQaSwitch, "hub-trace.jsonl");
+  if (!file.empty()) AppendQaLine(file, Json(std::move(traced)), /*owner_only=*/false);
 }
 
 // The Recovery Kit or a pairing code, for a test that plays the phone (crescent/phone_sync_qa.h): compiled into nothing but a Mac or Windows build that is not released.
@@ -298,7 +303,7 @@ void PhoneSync::QaSecret(base::DictValue secret) {
   if (!SyncQaRun(kSecretsSwitch)) {
     return;
   }
-  AppendQaLine(base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kSecretsSwitch), Json(std::move(secret)), /*owner_only=*/true);
+  AppendQaLine(SyncQaFile(kSecretsSwitch, "hub-secrets.jsonl"), Json(std::move(secret)), /*owner_only=*/true);
 #endif
 }
 
@@ -3004,8 +3009,9 @@ void PhoneSync::WithdrawLinkRequest() {
 }
 
 namespace {
-// Tests with two browsers on one computer cannot press the window's buttons: --crescent-join-prompt-qa=allow (or deny) answers it a second after it opens. Like the other QA switches, never in an
-// official (release) build, and only with --use-mock-keychain, under which no vault made with the real Keychain opens.
+// Tests with two browsers on one computer have no hand to press the window's buttons: --crescent-join-prompt-qa=allow (or deny) answers it a moment after it opens. On Windows the window is made as always and
+// its own button is pressed, and the trace says whether that could be done; on a Mac the answer is given without the window. Like the other QA switches, never in an official (release) build, and only with
+// --use-mock-keychain, under which no vault made with the real Keychain opens.
 std::optional<bool> QaJoinAnswer() {
   if (!SyncQaRun("crescent-join-prompt-qa")) return std::nullopt;
   return base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII("crescent-join-prompt-qa") == "allow";
@@ -3020,13 +3026,25 @@ void PhoneSync::UpdateJoinPrompt() {
   CloseJoinPrompt();
 #endif
   if (wanted.empty()) return;
-  if (const std::optional<bool> qa = QaJoinAnswer()) {
-    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted, *qa), base::Seconds(1));
-  }
+  const std::optional<bool> qa = QaJoinAnswer();
+#if !BUILDFLAG(IS_WIN)
+  if (qa) base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted, *qa), base::Seconds(1));
+#endif
   const AskToJoin ask = AskToJoinText(*view_.request);
   auto answer = base::BindOnce(&PhoneSync::AnswerJoinPrompt, weak_factory_.GetWeakPtr(), wanted);
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   ShowJoinPrompt(ask.title, ask.text, std::move(answer));
+#if BUILDFLAG(IS_WIN)
+  if (qa) {
+    // (Two seconds: a dialog takes no press in the first moment it is on screen.)
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(
+                                                                           [](base::WeakPtr<PhoneSync> self, std::string id, bool allow) {
+                                                                             if (!self || self->prompt_shown_ != id) return;
+                                                                             self->Qa(base::DictValue().Set("event", "join-prompt").Set("made", PressJoinPromptButton(allow) ? 1 : 0));
+                                                                           },
+                                                                           weak_factory_.GetWeakPtr(), wanted, *qa), base::Seconds(2));
+  }
+#endif
 #else
   chrome::ShowQuestionMessageBoxAsync(gfx::NativeWindow(), ask.title, ask.text + u"\n\nAllow it?",
                                       base::BindOnce([](base::OnceCallback<void(bool)> answer, chrome::MessageBoxResult result) {
@@ -3062,7 +3080,7 @@ void PhoneSync::QaHubStep() {
             if (!base::ReadFileToString(file, &text) || !base::DeleteFile(file)) return std::string();
             return text;
           },
-          base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kQaEditsSwitch)),
+          SyncQaFile(kQaEditsSwitch, "hub-edits.json")),
       base::BindOnce(&PhoneSync::OnQaHubEdits, weak_factory_.GetWeakPtr()));
 }
 
@@ -3093,6 +3111,17 @@ bool PhoneSync::MakeQaHubEdit(const base::DictValue& edit) {
     return true;
   }
   if (view_.kind != View::Kind::kOn || !holder_) return false;
+  if (op == "answer") {
+    // What the person does in Settings with a held removal.
+    AnswerHeld(text("direction") == "send" ? mass_removal::Direction::kSend : mass_removal::Direction::kApply, text("profile"), edit.FindBool("remove").value_or(false));
+    return true;
+  }
+  if (op == "new-profile") {
+    ProfileManager::CreateMultiProfileAsync(u"QA second Profile", profiles::GetPlaceholderAvatarIndex(), /*is_hidden=*/false, base::BindOnce([](Profile* profile) {
+      if (profile) profiles::OpenBrowserWindowForProfile(base::DoNothing(), /*always_create=*/false, /*is_new_profile=*/false, /*open_command_line_urls=*/false, profile);
+    }));
+    return true;
+  }
   if (op == "confirm-kit") {
     if (!view_.kit.empty()) ConfirmKit();
     return true;
@@ -3111,24 +3140,10 @@ bool PhoneSync::MakeQaHubEdit(const base::DictValue& edit) {
   const std::set<std::string> excluded = ExcludedFolders();
   std::map<std::string, std::string> seen;
   const crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(&seen, &node_ids_, nullptr, &excluded);
-  crescent::sync::ApplyAction action;
-  action.id = text("id");
-  action.type = text("type");
-  action.parent = text("parent");
-  action.name = text("name");
-  action.url = text("url");
-  action.title = text("title");
-  action.url_changed = !action.url.empty();
-  action.title_changed = !action.title.empty();
-  action.kind = op == "create" ? crescent::sync::ApplyAction::Kind::kCreate
-                : op == "remove" ? crescent::sync::ApplyAction::Kind::kRemove
-                : action.type == "pin" ? crescent::sync::ApplyAction::Kind::kSetContent
-                                       : crescent::sync::ApplyAction::Kind::kSetMeta;
+  crescent::sync::ApplyAction action = QaEditAction(edit);
+  // In the Profile the change names, else the first.
   for (const auto& node : snapshot.nodes) {
-    if (node.type == "profile") {
-      action.profile = node.id;
-      break;
-    }
+    if (action.profile.empty() && node.type == "profile") action.profile = node.id;
   }
   if (action.profile.empty()) return false;
   crescent::sync::ApplyPlan plan;
@@ -3142,7 +3157,8 @@ bool PhoneSync::MakeQaHubEdit(const base::DictValue& edit) {
 }
 
 void PhoneSync::WriteQaHubState() {
-  const base::FilePath file = base::CommandLine::ForCurrentProcess()->GetSwitchValuePath(kQaStateSwitch);
+  if (!base::CommandLine::ForCurrentProcess()->HasSwitch(kQaStateSwitch)) return;
+  const base::FilePath file = SyncQaFile(kQaStateSwitch, "hub-state.json");
   if (file.empty() || view_.kind != View::Kind::kOn || !profile_folders_loaded_ || !node_ids_loaded_ || applying_ || record_commit_pending_) return;
   const std::set<std::string> excluded = ExcludedFolders();
   std::map<std::string, std::string> seen;
@@ -3154,7 +3170,11 @@ void PhoneSync::WriteQaHubState() {
   }
   base::ListValue devices;
   for (const Device& device : view_.phones) devices.Append(base::DictValue().Set("name", device.name).Set("platform", device.platform));
-  std::string state = Json(base::DictValue().Set("nodes", std::move(nodes)).Set("devices", std::move(devices)));
+  base::ListValue held;
+  for (const mass_removal::Held& one : view_.held) {
+    held.Append(base::DictValue().Set("direction", one.direction == mass_removal::Direction::kSend ? "send" : "apply").Set("profile", one.profile).Set("removed", static_cast<int>(one.removed)));
+  }
+  std::string state = Json(base::DictValue().Set("nodes", std::move(nodes)).Set("devices", std::move(devices)).Set("held", std::move(held)));
   if (state == qa_hub_state_) return;
   qa_hub_state_ = state;
   runner_->PostTask(FROM_HERE, base::BindOnce(
@@ -3757,6 +3777,9 @@ void PhoneSync::Shutdown() {
   publish_check_.Stop();
   purge_timer_.Stop();
   reconcile_timer_.Stop();
+#if BUILDFLAG(IS_WIN)
+  qa_hub_timer_.Stop();
+#endif
   if (!holder_) {
     return;
   }

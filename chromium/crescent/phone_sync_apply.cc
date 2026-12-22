@@ -890,4 +890,29 @@ std::vector<bool> ApplyToBrowser(const ApplyPlan& plan, const crescent::sync::Pu
   return RunApplyActions(plan, snapshot, [&executor](const ApplyAction& action) { return executor.Run(action); }, refused, limit);
 }
 
+crescent::sync::ApplyAction QaEditAction(const base::DictValue& edit) {
+  const auto text = [&edit](const char* key) {
+    const std::string* value = edit.FindString(key);
+    return value ? *value : std::string();
+  };
+  const std::string op = text("op");
+  crescent::sync::ApplyAction action;
+  action.id = text("id");
+  action.type = text("type");
+  action.profile = text("profile");
+  action.parent = text("parent");
+  action.name = text("name");
+  action.url = text("url");
+  action.title = text("title");
+  action.url_changed = !action.url.empty();
+  action.title_changed = !action.title.empty();
+  if (const base::ListValue* order = edit.FindList("order")) {
+    for (const base::Value& id : *order) {
+      if (id.is_string()) action.order.push_back(id.GetString());
+    }
+  }
+  action.kind = op == "create" ? Kind::kCreate : op == "remove" ? Kind::kRemove : op == "move" ? Kind::kMove : op == "order" ? Kind::kOrder : action.type == "pin" ? Kind::kSetContent : Kind::kSetMeta;
+  return action;
+}
+
 }  // namespace crescent::phone_sync

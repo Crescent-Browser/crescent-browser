@@ -2008,6 +2008,9 @@
     "sync_http_host_smoke.cc": {
       "provenance": "crescent"
     },
+    "sync_hub_folder_smoke.cc": {
+      "provenance": "crescent"
+    },
     "sync_hub_keys.h": {
       "provenance": "crescent"
     },
@@ -2027,6 +2030,15 @@
       "provenance": "crescent"
     },
     "sync_network_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "sync_qa_folder.cc": {
+      "provenance": "crescent"
+    },
+    "sync_qa_folder.h": {
+      "provenance": "crescent"
+    },
+    "sync_qa_folder_smoke.cc": {
       "provenance": "crescent"
     },
     "sync_qa_run.h": {
