@@ -927,6 +927,16 @@ void DecideModTests() {
   Check(!d.want_loaded && d.unload && d.turned_off && !d.record.on && d.record.approved == "h1" && d.record.changed == "h2" && d.state == ModState::kChanged && d.status == kModChangedStatus && d.keep_record,
         "a mod that is on and changed is turned off and recorded as changed, with what was approved kept");
   Check(Has(d.status, "Changed") && Has(d.status, "turn it on again"), "and says in words what the person sees");
+  // Whatever turns it off takes what was allowed at run time.
+  ModRecord allowed = on;
+  allowed.granted = {"history.visited"};
+  allowed.granted_for = "h1";
+  d = DecideMod(&allowed, Valid("h2"), normal);
+  Check(!d.record.on && d.record.granted.empty() && d.record.granted_for.empty(), "a change takes the grant away");
+  ModRead broken = Valid("h2");
+  broken.kind = ModReadKind::kInvalid;
+  d = DecideMod(&allowed, broken, normal);
+  Check(!d.record.on && d.record.granted.empty() && d.record.granted_for.empty(), "and so does a folder that cannot run");
   // Off, was approved before, changed since.
   ModRecord off_changed;
   off_changed.approved = "h1";

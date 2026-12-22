@@ -9,10 +9,12 @@
 #include "base/json/json_writer.h"
 #include "base/task/thread_pool.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
+#include "url/gurl.h"
 #include "third_party/icu/source/common/unicode/stringpiece.h"
 #include "third_party/icu/source/common/unicode/unistr.h"
 #include "third_party/icu/source/i18n/unicode/gregocal.h"
 #include "third_party/icu/source/i18n/unicode/timezone.h"
+#include <native/core/config/history_match.h>
 #include <native/core/config/pages_calendar.h>
 #include <native/core/config/pages_feed.h>
 
@@ -63,7 +65,8 @@ bool IsSmallEnough(const base::DictValue& data) {
 std::string Key(std::string_view page, std::string_view section) { return std::string(page) + "/" + std::string(section); }
 
 bool IsFetched(const config::PageSection& section) {
-  return (section.kind == config::SectionKind::kFeed || section.kind == config::SectionKind::kCalendar) && !IsLaterSection(section);
+  return (section.kind == config::SectionKind::kFeed || section.kind == config::SectionKind::kUnwatched || section.kind == config::SectionKind::kCalendar) &&
+         !IsLaterSection(section);
 }
 
 // The instant at which the wall clock of a zone reads `time`: the zone by its IANA name or, as Outlook writes it, its Windows name; empty is the computer's own.
@@ -101,7 +104,9 @@ std::string DayText(int64_t days) {
 
 ParsedSection ParseFeed(const config::PageSection& section, const PageAnswer& answer, int64_t now) {
   ParsedSection parsed;
-  const config::Feed feed = config::ReadFeed(answer.body->as_string(), answer.address, static_cast<size_t>(section.show), now);
+  // An `unwatched` section looks for its entries among all the newest: it shows `show` of those not in the history.
+  const int64_t limit = section.kind == config::SectionKind::kUnwatched ? config::kMaxFeedShow : section.show;
+  const config::Feed feed = config::ReadFeed(answer.body->as_string(), answer.address, static_cast<size_t>(limit), now);
   if (feed.web_page) {
     parsed.discovered = config::FindFeedLink(answer.body->as_string(), answer.address);
     if (parsed.discovered.empty()) parsed.error = "it is a web page that names no feed. Give the feed's own address";
@@ -159,11 +164,62 @@ ParsedSection ParseCalendar(const config::PageSection& section, const PageAnswer
 
 // On a sequence of its own: it reads up to 2 MiB.
 ParsedSection ParseAnswer(config::PageSection section, PageAnswer answer, int64_t now, config::CivilDate today) {
-  return section.kind == config::SectionKind::kFeed ? ParseFeed(section, answer, now) : ParseCalendar(section, answer, now, today);
+  return section.kind == config::SectionKind::kCalendar ? ParseCalendar(section, answer, now, today) : ParseFeed(section, answer, now);
 }
 
 }  // namespace
 
+// What the worker sequence is given of one section, and what it gives back.
+struct ComparedSection {
+  ComparedSection();
+  ComparedSection(const ComparedSection&);
+  ComparedSection& operator=(const ComparedSection&);
+  ComparedSection(ComparedSection&&);
+  ComparedSection& operator=(ComparedSection&&);
+  ~ComparedSection();
+  std::string key;
+  uint64_t comparison = 0;
+  int64_t show = 0;
+  std::vector<FetchedItem> items;  // the feed's in, the unopened out
+  size_t elsewhere = 0;
+};
+ComparedSection::ComparedSection() = default;
+ComparedSection::ComparedSection(const ComparedSection&) = default;
+ComparedSection& ComparedSection::operator=(const ComparedSection&) = default;
+ComparedSection::ComparedSection(ComparedSection&&) = default;
+ComparedSection& ComparedSection::operator=(ComparedSection&&) = default;
+ComparedSection::~ComparedSection() = default;
+
+namespace {
+
+// On a worker sequence: up to 20000 addresses of each site are made into keys.
+std::vector<ComparedSection> CompareHistory(std::vector<std::string> sites, std::vector<HistoryVisit> visits, std::vector<ComparedSection> sections) {
+  std::set<std::string> seen;
+  for (const HistoryVisit& visit : visits) {
+    if (std::optional<std::string> watched = config::WatchKey(visit.url)) seen.insert(std::move(*watched));
+  }
+  for (ComparedSection& section : sections) {
+    std::vector<FetchedItem> unopened;
+    for (FetchedItem& item : section.items) {
+      if (static_cast<int64_t>(unopened.size()) >= section.show) break;
+      // As history writes it. An entry with no address cannot have been opened.
+      const GURL address(item.url);
+      const std::string url = address.is_valid() ? address.spec() : std::string();
+      const bool looked_up = config::IsOnHistorySites(url, sites);
+      const std::optional<std::string> watched = config::WatchKey(url);
+      if (looked_up && watched && seen.contains(*watched)) continue;
+      if (!url.empty() && !looked_up) ++section.elsewhere;
+      unopened.push_back(std::move(item));
+    }
+    section.items = std::move(unopened);
+  }
+  return sections;
+}
+
+}  // namespace
+
+PagesService::HistoryQuery::HistoryQuery() = default;
+PagesService::HistoryQuery::~HistoryQuery() = default;
 PagesService::Runtime::Runtime() = default;
 PagesService::Runtime::~Runtime() = default;
 
@@ -172,6 +228,7 @@ PagesService::PagesService(std::unique_ptr<PagesHost> host)
       files_(base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN})),
       snapshot_(base::MakeRefCounted<base::RefCountedData<PagesSnapshot>>()) {
   host_->WatchAllowed(base::BindRepeating(&PagesService::ConsentChanged, weak_.GetWeakPtr()));
+  if (HistorySource* history = host_->History()) deletions_ = history->OnDeleted(base::BindRepeating(&PagesService::HistoryDeleted, weak_.GetWeakPtr()));
 }
 
 PagesService::~PagesService() {
@@ -210,6 +267,8 @@ void PagesService::Read(SharedPagesSnapshot snapshot) {
   for (const LoadedPage& page : snapshot_->data.pages) {
     if (Unread(page)) StopRuns(page.id);
   }
+  PruneAgreements();
+  CancelUnwanted();
   if (read_again_) {
     read_again_ = false;
     Reload();
@@ -242,6 +301,8 @@ void PagesService::AddViewer(const std::string& page) {
   ++viewers_[page];
   if (!timer_.IsRunning()) timer_.Start(FROM_HERE, kTick, this, &PagesService::Tick);
   Tick();
+  // A page that comes into view again shows what was opened since.
+  CompareShown(page);
 }
 
 void PagesService::HideViewer(const std::string& page) {
@@ -251,6 +312,7 @@ void PagesService::HideViewer(const std::string& page) {
   if (--found->second > 0) return;
   viewers_.erase(found);
   if (viewers_.empty()) timer_.Stop();
+  CancelUnwanted();
   // The timer is the service's own, so it goes with the service.
   leaving_[page].Start(FROM_HERE, kHiddenPageGrace, base::BindOnce(&PagesService::StopRuns, base::Unretained(this), page));
 }
@@ -348,6 +410,7 @@ void PagesService::Drop(const std::string& key) {
   const uint64_t run = found->second->run;
   const uint64_t ask = found->second->ask;
   runtimes_.erase(found);
+  CancelUnwanted();
   if (running && run != 0) host_->CancelScript(run);
   if (ask != 0) fetch_->Cancel(ask);
 }
@@ -374,6 +437,8 @@ void PagesService::Tick() {
           continue;
         }
         Runtime& runtime = RuntimeFor(name, section);
+        // Loaded, and nothing worked out of it yet: after the agreement, or after history was deleted.
+        if (section.kind == config::SectionKind::kUnwatched && !runtime.state.unopened.has_value() && runtime.comparison == 0) Compare(key, runtime);
         if (runtime.running || (!runtime.ran.is_null() && now - runtime.ran < base::Seconds(section.refresh_seconds))) continue;
         runtime.ran = now;
         Load(key, runtime);
@@ -491,6 +556,7 @@ void PagesService::Parsed(const std::string& key, uint64_t token, size_t bytes, 
   if (parsed.list.has_value()) {
     runtime.state.fetched = std::move(parsed.list);
     runtime.state.error.clear();
+    if (runtime.definition.kind == config::SectionKind::kUnwatched) Compare(key, runtime);
   } else {
     runtime.state.error = parsed.error;
   }
@@ -509,6 +575,156 @@ bool PagesService::Allow(const std::string& page_id, const std::set<std::string>
 void PagesService::Revoke(const std::string& page_id) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   host_->SetAllowedHosts(page_id, {});  // every Profile's service hears of it (ConsentChanged)
+}
+
+bool PagesService::HistoryStands(const std::string& page_id) const {
+  const LoadedPage* page = snapshot_->data.Find(page_id);
+  return page && !Unread(*page) && config::HistoryAgreementStands(host_->AllowedHistory(page_id), config::UnwatchedHistoryHosts(page->file));
+}
+
+void PagesService::PruneAgreements() {
+  const PagesSnapshot& pages = snapshot_->data;
+  // Only a listing that succeeded says that a page is gone.
+  const auto removed = [&pages](const std::string& id) { return pages.listed && !std::ranges::contains(pages.names, id); };
+  for (const std::string& page_id : host_->AllowedPages()) {
+    if (removed(page_id)) host_->SetAllowedHosts(page_id, {});
+  }
+  for (const std::string& page_id : host_->AllowedHistoryPages()) {
+    const LoadedPage* page = pages.Find(page_id);
+    if (removed(page_id) || (page && !Unread(*page) && !config::HistoryAgreementStands(host_->AllowedHistory(page_id), config::UnwatchedHistoryHosts(page->file)))) {
+      host_->SetAllowedHistory(page_id, {});
+    }
+  }
+}
+
+bool PagesService::AllowHistory(const std::string& page_id, const std::vector<std::string>& hosts) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const LoadedPage* page = snapshot_->data.Find(page_id);
+  if (!page || Unread(*page) || hosts.empty() || config::UnwatchedHistoryHosts(page->file) != hosts) return false;
+  host_->SetAllowedHistory(page_id, hosts);
+  CompareShown(page_id);
+  Changed();
+  return true;
+}
+
+void PagesService::RevokeHistory(const std::string& page_id) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  host_->SetAllowedHistory(page_id, {});
+  const std::string prefix = page_id + "/";
+  for (auto& [key, runtime] : runtimes_) {
+    if (key.starts_with(prefix)) DropComparison(*runtime);
+  }
+  CancelUnwanted();
+  Changed();
+}
+
+void PagesService::DropComparison(Runtime& runtime) {
+  runtime.comparison = 0;
+  runtime.state.unopened.reset();
+  runtime.state.elsewhere = 0;
+}
+
+void PagesService::HistoryDeleted() {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  // What was worked out from what is gone now goes first, shown or not.
+  for (auto& [key, runtime] : runtimes_) DropComparison(*runtime);
+  queries_.clear();
+  CompareShown(std::string());
+  Changed();
+}
+
+void PagesService::CompareShown(const std::string& page_id) {
+  for (const auto& [key, runtime] : runtimes_) {
+    const std::string page = key.substr(0, key.find('/'));
+    if ((!page_id.empty() && page != page_id) || !viewers_.contains(page)) continue;
+    Compare(key, *runtime);
+  }
+}
+
+bool PagesService::HistoryWanted(const std::string& page) const { return viewers_.contains(page) && HistoryStands(page); }
+
+void PagesService::Compare(const std::string& key, Runtime& runtime) {
+  if (runtime.definition.kind != config::SectionKind::kUnwatched || !runtime.state.fetched.has_value()) return;
+  if (!host_->History() || !HistoryWanted(key.substr(0, key.find('/')))) return;
+  runtime.comparison = ++last_token_;
+  const std::vector<std::string> sites = config::HistorySitesFor(runtime.definition.host);
+  std::unique_ptr<HistoryQuery>& query = queries_[sites];
+  if (query) {
+    query->waiting.insert(key);
+    return;
+  }
+  query = std::make_unique<HistoryQuery>();
+  query->id = ++last_token_;
+  query->left = sites;
+  query->waiting.insert(key);
+  AskHistory(sites);
+}
+
+void PagesService::CancelUnwanted() {
+  for (auto query = queries_.begin(); query != queries_.end();) {
+    std::erase_if(query->second->waiting, [this](const std::string& key) {
+      const auto found = runtimes_.find(key);
+      if (found == runtimes_.end() || found->second->comparison == 0) return true;
+      if (HistoryWanted(key.substr(0, key.find('/')))) return false;
+      found->second->comparison = 0;
+      return true;
+    });
+    // The tracker goes with the query, and with it what is queued in the history.
+    query = query->second->waiting.empty() ? queries_.erase(query) : std::next(query);
+  }
+}
+
+void PagesService::AskHistory(const std::vector<std::string>& sites) {
+  CancelUnwanted();
+  const auto found = queries_.find(sites);
+  if (found == queries_.end()) return;
+  HistoryQuery& query = *found->second;
+  if (!query.left.empty()) {
+    const std::string site = query.left.back();
+    query.left.pop_back();
+    host_->History()->Query(site, base::Time(), config::kMaxUnwatchedHistory, &query.tracker,
+                            base::BindOnce(&PagesService::Heard, weak_.GetWeakPtr(), found->first, query.id, site));
+    return;
+  }
+  std::vector<ComparedSection> sections;
+  for (const std::string& key : query.waiting) {
+    const Runtime& runtime = *runtimes_.at(key);
+    ComparedSection section;
+    section.key = key;
+    section.comparison = runtime.comparison;
+    section.show = runtime.definition.show;
+    section.items = runtime.state.fetched->items;
+    sections.push_back(std::move(section));
+  }
+  files_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&CompareHistory, found->first, std::move(query.visits), std::move(sections)),
+                                     base::BindOnce(&PagesService::Compared, weak_.GetWeakPtr()));
+  queries_.erase(found);
+}
+
+void PagesService::Heard(const std::vector<std::string>& sites, uint64_t query, const std::string& site, std::vector<HistoryVisit> visits) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const auto found = queries_.find(sites);
+  if (found == queries_.end() || found->second->id != query) return;
+  // The history answers for the names under a site too: of those, nothing is kept.
+  for (HistoryVisit& visit : visits) {
+    if (config::IsOnHistorySites(visit.url, {site})) found->second->visits.push_back(std::move(visit));
+  }
+  AskHistory(sites);
+}
+
+void PagesService::Compared(std::vector<ComparedSection> sections) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  bool changed = false;
+  for (ComparedSection& section : sections) {
+    const auto found = runtimes_.find(section.key);
+    // Taken back, closed, deleted, loaded again or gone meanwhile.
+    if (found == runtimes_.end() || found->second->comparison != section.comparison || !HistoryWanted(section.key.substr(0, section.key.find('/')))) continue;
+    found->second->comparison = 0;
+    found->second->state.unopened = std::move(section.items);
+    found->second->state.elsewhere = section.elsewhere;
+    changed = true;
+  }
+  if (changed) Changed();
 }
 
 void PagesService::Ran(const std::string& key, uint64_t token, ScriptResult result) {
@@ -548,6 +764,10 @@ SectionState PagesService::StateOf(const std::string& page, const config::PageSe
   }
   if (const std::string mod = ModOf(section); !mod.empty()) state.mod_on = mods_on_.contains(mod);
   if (IsFetched(section)) state.allowed = host_->AllowedHosts(page).contains(section.host);
+  if (section.kind == config::SectionKind::kUnwatched) {
+    state.history_allowed = HistoryStands(page);
+    if (!state.history_allowed) state.unopened.reset();
+  }
   return state;
 }
 
@@ -566,6 +786,11 @@ base::DictValue PagesService::PageDict(const std::string& name) {
     base::ListValue list;
     for (const std::string& host : hosts) list.Append(host);
     view.Set("consent", base::DictValue().Set("hosts", std::move(list)).Set("allowed", std::ranges::includes(allowed, hosts)));
+  }
+  if (const std::vector<std::string> hosts = config::UnwatchedHistoryHosts(page->file); !hosts.empty()) {
+    base::ListValue list;
+    for (const std::string& host : hosts) list.Append(host);
+    view.Set("history", base::DictValue().Set("hosts", std::move(list)).Set("allowed", HistoryStands(name)));
   }
   return view;
 }

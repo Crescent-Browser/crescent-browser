@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include "base/callback_list.h"
 #include "base/functional/bind.h"
@@ -16,6 +17,7 @@
 #include "components/prefs/scoped_user_pref_update.h"
 #include "content/public/browser/storage_partition.h"
 #include "crescent/config_service.h"
+#include "crescent/history_source_browser.h"
 #include "crescent/pages_consent_prefs.h"
 #include "crescent/pages_service.h"
 #include "crescent/script_runner.h"
@@ -53,6 +55,13 @@ class BrowserPagesHost : public PagesHost {
     }
     return hosts;
   }
+  std::vector<std::string> AllowedPages() override {
+    std::vector<std::string> pages;
+    if (PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr) {
+      for (const auto [page, hosts] : local->GetDict(kPagesAllowedHostsPref)) pages.push_back(page);
+    }
+    return pages;
+  }
   void SetAllowedHosts(const std::string& page, const std::set<std::string>& hosts) override {
     PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
     if (!local) return;
@@ -71,6 +80,35 @@ class BrowserPagesHost : public PagesHost {
     allowed_.Init(g_browser_process->local_state());
     allowed_.Add(kPagesAllowedHostsPref, std::move(changed));
   }
+  // The history agreements are the Profile's: each Profile has its own history.
+  std::vector<std::string> AllowedHistory(const std::string& page) override {
+    std::vector<std::string> hosts;
+    if (const base::ListValue* kept = profile_->GetPrefs()->GetDict(kPagesHistoryHostsPref).FindList(page)) {
+      for (const base::Value& host : *kept) {
+        if (host.is_string()) hosts.push_back(host.GetString());
+      }
+    }
+    return hosts;
+  }
+  void SetAllowedHistory(const std::string& page, const std::vector<std::string>& hosts) override {
+    ScopedDictPrefUpdate update(profile_->GetPrefs(), kPagesHistoryHostsPref);
+    if (hosts.empty()) {
+      update->Remove(page);
+      return;
+    }
+    base::ListValue kept;
+    for (const std::string& host : hosts) kept.Append(host);
+    update->Set(page, std::move(kept));
+  }
+  std::vector<std::string> AllowedHistoryPages() override {
+    std::vector<std::string> pages;
+    for (const auto [page, hosts] : profile_->GetPrefs()->GetDict(kPagesHistoryHostsPref)) pages.push_back(page);
+    return pages;
+  }
+  HistorySource* History() override {
+    if (!history_) history_ = MakeHistorySource(profile_);
+    return history_.get();
+  }
   scoped_refptr<network::SharedURLLoaderFactory> LoaderFactory() override {
     return profile_->GetDefaultStoragePartition()->GetURLLoaderFactoryForBrowserProcess();
   }
@@ -81,6 +119,7 @@ class BrowserPagesHost : public PagesHost {
   const raw_ptr<Profile> profile_;  // the service that owns this is the Profile's own data
   base::CallbackListSubscription changes_;
   PrefChangeRegistrar allowed_;
+  std::unique_ptr<HistorySource> history_;
 };
 
 }  // namespace

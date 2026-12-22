@@ -8,6 +8,7 @@
 #ifndef CRESCENT_MOD_API_GATE_H_
 #define CRESCENT_MOD_API_GATE_H_
 
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -26,6 +27,8 @@ class WebContents;
 }
 
 namespace crescent {
+
+class HistorySource;
 
 class ModApiGate {
  public:
@@ -49,6 +52,14 @@ class ModApiGate {
   // not the component is refused. Run() alone never identifies a boost, so the component calling chrome.crescent itself is refused (not even theme.get is allowed).
   static ModApiResult RunForBoost(::ExtensionFunction* function, std::optional<std::vector<std::string>> permissions, content::WebContents* page, std::string_view method,
                                   const base::ListValue& args);
+  // ---- chrome.crescent.history (row 23) ----
+  // The history of the Profile the call is in (null for one that is not regular), and the count of its mods' questions about it (null where there is no service).
+  static std::unique_ptr<HistorySource> HistoryOf(const ::ExtensionFunction* function);
+  static config::ModActionLimit* HistoryLimitOf(const ::ExtensionFunction* function);
+  // What a call that was refused or failed is told, and the refusal kept. A mod that declares the history permission it lacks has the person asked for it, in Crescent's
+  // window, once per start of the browser and turn-on of the mod, and is told so.
+  static std::string HistoryRefused(::ExtensionFunction* function, std::string_view method, std::string error);
+
 };
 
 }  // namespace crescent

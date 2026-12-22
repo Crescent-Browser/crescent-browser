@@ -39,6 +39,8 @@ config::ModApiCaller ClassifyCaller(const ModCallerFacts& facts) {
     caller.mod_is_on = facts.live_record;
     caller.manifest_ok = facts.manifest_valid;
     caller.permissions = facts.permissions;
+    caller.permissions.insert(caller.permissions.end(), facts.granted.begin(), facts.granted.end());
+    caller.history_hosts = facts.history_hosts;
     return caller;
   }
   caller.kind = config::ModCallerKind::kOther;

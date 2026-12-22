@@ -7,9 +7,12 @@
 #ifndef CRESCENT_MODS_SERVICE_H_
 #define CRESCENT_MODS_SERVICE_H_
 
+#include <cstdint>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "base/callback_list.h"
@@ -70,6 +73,9 @@ class ModsService : public KeyedService, public ModsHost, public extensions::Ext
   config::ModRefusalLog* refusals() { return refusals_.get(); }
   // How often each mod of this Profile has acted through chrome.crescent (mod_api_refusals.h), so that one that loops is stopped.
   config::ModActionLimit* action_limit() { return action_limit_.get(); }
+  // The same count for the questions about history (chrome.crescent.history), and the turn-ons (mod id and generation) the person has been asked about it for.
+  config::ModActionLimit* history_limit() { return history_limit_.get(); }
+  std::set<std::pair<std::string, uint64_t>>& history_asked() { return history_asked_; }
   // What tells the mods of changes; null before the extension system is ready and after Shutdown.
   ModApiEvents* api_events() { return api_events_.get(); }
 
@@ -109,6 +115,8 @@ class ModsService : public KeyedService, public ModsHost, public extensions::Ext
   std::unique_ptr<ModsEngine> engine_;
   std::unique_ptr<config::ModRefusalLog> refusals_;
   std::unique_ptr<config::ModActionLimit> action_limit_;
+  std::unique_ptr<config::ModActionLimit> history_limit_;
+  std::set<std::pair<std::string, uint64_t>> history_asked_;
   // Crescent's management-policy provider: what Chromium asks where it acts (mods_service.cc). Registered in Chromium's ManagementPolicy once the extension system is ready.
   std::unique_ptr<ModsPolicyProvider> provider_;
   // The events of chrome.crescent (mod_api_events.h): they ask the engine whether an extension is a mod that is on, so they are made after it and end before it.

@@ -6,6 +6,7 @@
 
 #include "native/core/config/migrations.h"
 #include "native/core/config/mod_manifest.h"
+#include "native/core/config/mod_permissions.h"
 
 namespace crescent::config {
 
@@ -150,7 +151,7 @@ ModDecision DecideMod(const ModRecord* before, const ModRead& read, const ModEnv
     decision.status = read.kind == ModReadKind::kNeedsNewer ? kModNeedsNewerStatus : "Can't be loaded: " + read.reason;
     decision.unload = true;
     if (record.on) {
-      decision.record.on = false;
+      decision.record = DecideTurnOff(&decision.record);
       decision.turned_off = true;
     }
     decision.keep_record = !decision.record.Empty();
@@ -177,7 +178,7 @@ ModDecision DecideMod(const ModRecord* before, const ModRead& read, const ModEnv
   }
   if (record.on) {
     // On, and the folder is not what the person turned on: nothing but the person's click lets other code run.
-    decision.record.on = false;
+    decision.record = DecideTurnOff(&decision.record);
     decision.record.changed = read.hash;
     decision.state = ModState::kChanged;
     decision.status = kModChangedStatus;
@@ -246,13 +247,36 @@ TurnOnDecision DecideTurnOn(const ModRecord* before, const ModRead& read, std::s
   decision.record.grant = read.permissions_hash;
   decision.record.asked = read.asks;
   decision.record.changed.clear();
+  // Each turn-on starts with nothing of the history allowed: it is asked for again when first needed.
+  decision.record.granted.clear();
+  decision.record.granted_for.clear();
   return decision;
 }
 
 ModRecord DecideTurnOff(const ModRecord* before) {
   ModRecord record = before != nullptr ? *before : ModRecord();
   record.on = false;
+  record.granted.clear();
+  record.granted_for.clear();
   return record;
+}
+
+std::vector<std::string> GrantedHistory(const ModRecord* record, std::string_view content_hash) {
+  if (record == nullptr || !record->on || content_hash.empty() || record->approved != content_hash || record->granted_for != content_hash) return {};
+  return record->granted;
+}
+
+std::optional<ModRecord> DecideGrant(const ModRecord* record, std::string_view shown_hash, const std::vector<std::string>& permissions) {
+  if (record == nullptr || !record->on || shown_hash.empty() || record->approved != shown_hash) return std::nullopt;
+  ModRecord next = *record;
+  next.granted = GrantedHistory(record, shown_hash);
+  next.granted_for = std::string(shown_hash);
+  for (const std::string& name : permissions) {
+    const CrescentPermission* permission = FindCrescentPermission(name);
+    if (permission == nullptr || !permission->needs_sites) continue;
+    if (std::find(next.granted.begin(), next.granted.end(), name) == next.granted.end()) next.granted.push_back(name);
+  }
+  return next;
 }
 
 OutsideDecision DecideOutside(const ModRecord* record, OutsideEvent event, bool from_approved_copy, bool safe_mode) {

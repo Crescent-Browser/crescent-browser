@@ -237,3 +237,9 @@ Round 2 adds the history lines: `CRESCENT_THEME_ON_CHANGED`, `CRESCENT_SPACES_ON
 - **`crescentBoosts.call`.** A schema of its own (`crescent_boosts.json`), allowed to the SuperBoost component alone by the SHA-1 of its id, in `_api_features.json`, `_permission_features.json` (where it replaces the placeholder of `0008`), and the function registration.
 - **The history lines** `CRESCENTBOOSTS_CALL = 2010` in `extension_function_histogram_value.h` and `enums.xml`. Their context is the last line before them, `CRESCENTWIDGETS_SET = 2009` of `0018-mod-widgets.patch`, with no gap. When lines are added above them, renumber and re-make these two hunks.
 
+## History for mods (0020, hand-written, not compiled)
+
+`0020-mod-history.patch` is made against the stack through `0019`. It adds `chrome.crescent.history`. Its code is in `chromium/crescent/mod_api_history*`, `history_source*` and `mod_history_prompt.h`.
+
+- The API: `chrome/common/extensions/api/crescent_history.json` (new), `api_sources.gni`, `chrome/browser/extensions/api/BUILD.gn` and `_api_features.json` (`crescent.history`).
+- **The history lines** `CRESCENTHISTORY_VISITED` (2011) and `CRESCENTHISTORY_SEARCH` (2012). Their context is `CRESCENTBOOSTS_CALL = 2010` of `0019`, with no gap. When lines are added above them, renumber and re-make these hunks.

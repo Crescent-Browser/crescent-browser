@@ -9,7 +9,9 @@
 //   * the events: each goes only to the extensions the gate lets call the method of the same name, so a mod without `spaces.read` never gets a Spaces event, and an
 //     extension loaded by hand gets none;
 //   * the ids `spaces.list` gives are the registry's own, as the sidebar and the control channel read it (HasRealSpaceID, ResolveSpaceID), and every one is a Space a window can
-//     be in.
+//     be in;
+//   * chrome.crescent.history over a stand-in history: each refusal, each bound, the rate, what is left out of an answer, and a mod or an Allow that goes while the
+//     history is being asked.
 // The page side (a real mod calling it, the events arriving, chrome://extensions showing no warning) is tools/chromium-crescent-api-live-smoke.mjs.
 #include <algorithm>
 #include <cstdint>
@@ -21,12 +23,18 @@
 #include <vector>
 
 #include "base/at_exit.h"
+#include "base/functional/bind.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/time/time.h"
 #include "base/values.h"
+#include "crescent/history_source.h"
+#include "crescent/mod_api_history_run.h"
 #include "crescent/mod_api_methods.h"
 #include "crescent/mod_api_permissions.h"
 #include "crescent/theme_vars_policy.h"
 #include "crescent/themes.h"
 #include "crescent/workspace_registry.h"
+#include <native/core/config/history_match.h>
 #include <native/core/config/mod_api_refusals.h>
 #include <native/core/config/mod_permissions.h>
 #include <native/core/config/mod_widgets.h>
@@ -1075,6 +1083,226 @@ void Windows() {
   Require(crescent::ActiveSpaceTold(nullptr, work) && !crescent::ActiveSpaceTold(nullptr, none), "a new window is told only when it has a Space");
 }
 
+// ---- chrome.crescent.history ----
+
+// A history that answers when the test says so.
+class FakeHistory : public crescent::HistorySource {
+ public:
+  FakeHistory();
+  ~FakeHistory() override;
+  void Query(const std::string& host, base::Time since, int max, base::CancelableTaskTracker*, Visits done) override {
+    queried = host + " " + std::to_string(max);
+    queried_since = since;
+    looked.push_back(host);
+    search = std::move(done);
+  }
+  base::CallbackListSubscription OnDeleted(base::RepeatingClosure callback) override { return deleted.Add(std::move(callback)); }
+  bool waiting() const { return !search.is_null(); }
+
+  std::string queried;
+  base::Time queried_since;
+  Visits search;
+  std::vector<std::string> looked;
+  base::RepeatingClosureList deleted;
+};
+FakeHistory::FakeHistory() = default;
+FakeHistory::~FakeHistory() = default;
+
+// A mod as the browser would classify it now, its answer, and the count of its calls.
+struct HistoryWorld {
+  HistoryWorld();
+  ~HistoryWorld();
+
+  void Call(const char* method, const base::ListValue& args, crescent::HistorySource* source) {
+    answered = 0;
+    ok = false;
+    error.clear();
+    answer = base::Value();
+    crescent::RunModHistory(method, args, base::BindRepeating(&HistoryWorld::Caller, base::Unretained(this)), &limit, "mod", source,
+                            base::BindOnce(&HistoryWorld::Done, base::Unretained(this)));
+  }
+  void Call(const char* method, base::DictValue wanted) { Call(method, base::ListValue().Append(std::move(wanted)), &history); }
+  config::ModApiCaller Caller() {
+    crescent::ModCallerFacts facts;
+    facts.has_extension = true;
+    facts.installed_by_engine = true;
+    facts.live_record = on;
+    facts.manifest_valid = true;
+    facts.regular_profile = regular;
+    facts.history_hosts = hosts;
+    facts.granted = granted;
+    return crescent::ClassifyCaller(facts);
+  }
+  void Done(ModApiResult result) {
+    ++answered;
+    ok = result.ok;
+    error = result.error;
+    if (result.ok && !result.values.empty()) answer = result.values[0].Clone();
+  }
+  bool Refused(const std::string& prefix) const { return answered == 1 && !ok && error.starts_with(prefix) && !history.waiting(); }
+
+  bool on = true;
+  bool regular = true;
+  std::vector<std::string> hosts = {"site.test", "co.uk", "github.io"};
+  std::vector<std::string> granted = {"history.visited", "history.search"};
+  config::ModActionLimit limit;
+  FakeHistory history;
+  int answered = 0;
+  bool ok = false;
+  std::string error;
+  base::Value answer;
+};
+HistoryWorld::HistoryWorld() = default;
+HistoryWorld::~HistoryWorld() = default;
+
+base::DictValue Urls(const std::vector<std::string>& urls) {
+  base::ListValue list;
+  for (const std::string& url : urls) list.Append(url);
+  return base::DictValue().Set("urls", std::move(list));
+}
+
+base::DictValue Host(const std::string& host) { return base::DictValue().Set("host", host); }
+
+void HistoryRefusals() {
+  HistoryWorld world;
+  world.granted = {};
+  world.Call("history.visited", Urls({"https://site.test/a"}));
+  Require(world.Refused("PERMISSION(history.visited): "), "history: nothing before the person allowed it");
+  world.Call("history.search", Host("site.test"));
+  Require(world.Refused("PERMISSION(history.search): "), "history: nor a search");
+  world.granted = {"history.visited"};
+  world.Call("history.search", Host("site.test"));
+  Require(world.Refused("PERMISSION(history.search): "), "history: one permission is not the other");
+  world.granted = {"history.visited", "history.search"};
+  world.on = false;
+  world.Call("history.search", Host("site.test"));
+  Require(world.Refused("NOT_AVAILABLE: "), "history: a mod that is off");
+  world.on = true;
+  world.regular = false;
+  world.Call("history.search", Host("site.test"));
+  Require(world.Refused("NOT_AVAILABLE: "), "history: a Private window");
+  world.regular = true;
+
+  for (const char* other : {"other.test", "sub.site.test", "asite.test", "SITE.test", "co.uk", "github.io", "*", ""}) {
+    world.Call("history.search", Host(other));
+    Require(world.Refused("PERMISSION(history.search): "), std::string("history: a host it did not name, or one many own: ") + other);
+  }
+  for (const char* other : {"https://other.test/a", "https://asite.test/a", "https://site.test.other.test/a", "https://a.co.uk/", "file:///site.test", "https://u@site.test/", "nonsense"}) {
+    world.Call("history.visited", Urls({"https://site.test/a", other}));
+    Require(world.Refused("PERMISSION(history.visited): ") && world.history.looked.empty() && world.error.find(other) == std::string::npos,
+            std::string("history: one address outside refuses all, and is not said back: ") + other);
+  }
+  world.hosts = {};
+  world.Call("history.search", Host("site.test"));
+  Require(world.Refused("PERMISSION(history.search): "), "history: a mod with no history_hosts");
+  world.hosts = {"site.test"};
+
+  world.Call("history.visited", base::DictValue());
+  Require(world.Refused("BAD_ARGUMENTS: "), "history: no urls");
+  world.Call("history.visited", Urls({}));
+  Require(world.Refused("BAD_ARGUMENTS: "), "history: an empty list");
+  world.Call("history.visited", Urls(std::vector<std::string>(config::kMaxModHistoryUrls + 1, "https://site.test/a")));
+  Require(world.Refused("BAD_ARGUMENTS: "), "history: more than 200 addresses");
+  world.Call("history.visited", Urls({"https://site.test/" + std::string(config::kMaxModHistoryUrlBytes, 'a')}));
+  Require(world.Refused("BAD_ARGUMENTS: "), "history: an address too long");
+  for (const int max : {0, -1, config::kMaxModHistoryResults + 1}) {
+    world.Call("history.search", Host("site.test").Set("max", max));
+    Require(world.Refused("BAD_ARGUMENTS: "), "history: max out of range");
+  }
+  world.Call("history.search", Host("site.test").Set("text", std::string(config::kMaxModHistoryText + 1, 'a')));
+  Require(world.Refused("BAD_ARGUMENTS: "), "history: text too long");
+  world.Call("history.search", base::ListValue(), &world.history);
+  Require(world.Refused("BAD_ARGUMENTS: "), "history: no query");
+  world.Call("history.search", base::ListValue().Append(Host("site.test")), nullptr);
+  Require(world.Refused("NOT_AVAILABLE: "), "history: a Profile with none");
+}
+
+void HistoryAnswers() {
+  HistoryWorld world;
+  const base::Time now = base::Time::Now();
+  const base::Time oldest = now - base::Days(config::kModHistoryDays);
+  const std::string read = std::to_string(config::kMaxModHistoryRead);
+  world.Call("history.search", Host("site.test").Set("since", 0).Set("max", 2));
+  Require(world.history.queried == "site.test " + read && world.answered == 0, "history.search asks for the site and a bounded number, and no words");
+  Require(world.history.queried_since >= oldest && world.history.queried_since < oldest + base::Minutes(1), "history: never further back than 90 days");
+  std::vector<crescent::HistoryVisit> visits = {{"https://asite.test/", u"not it", now},
+                                                {"https://site.test/old", u"too old", now - base::Days(config::kModHistoryDays + 1)},
+                                                {"https://www.site.test/a", u"one", now},
+                                                {"http://site.test:8080/b", u"two", now},
+                                                {"https://site.test/c", u"three", now}};
+  std::move(world.history.search).Run(std::move(visits));
+  const base::ListValue* list = world.answer.GetIfList();
+  Require(world.ok && list && list->size() == 2 && *(*list)[0].GetDict().FindString("title") == "one" && *(*list)[1].GetDict().FindString("title") == "two" &&
+              (*list)[0].GetDict().size() == 3,
+          "history.search: only the site and the names under it, within the days, to max, as {url, title, lastVisit}");
+
+  world.Call("history.search", Host("site.test").Set("text", " CATS  video ").Set("max", 1));
+  Require(world.history.queried == "site.test " + read, "history.search: the words are not asked of the history");
+  std::move(world.history.search).Run({{"https://site.test/dogs", u"A video", now}, {"https://site.test/cats", u"Video one", now}, {"https://site.test/x", u"Cats video", now}});
+  list = world.answer.GetIfList();
+  Require(world.ok && list && list->size() == 1 && *(*list)[0].GetDict().FindString("url") == "https://site.test/cats",
+          "history.search: every word, in the title or the address, whatever its case, and max counts the matches");
+
+  world.Call("history.search", Host("site.test").Set("since", static_cast<double>((now - base::Days(1)).InMillisecondsSinceUnixEpoch())));
+  Require(world.history.queried_since > now - base::Days(2), "history.search: since when later");
+  std::move(world.history.search).Run({});
+
+  world.hosts = {"site.test", "other.test", "unused.test"};
+  world.history.looked.clear();
+  world.Call("history.visited", Urls({"https://SITE.test/a", "https://deep.site.test/b", "https://other.test"}));
+  Require(world.history.looked.size() == 1 && world.history.queried.ends_with(" " + read), "history.visited: one question at a time, of the site as a search reads it");
+  std::vector<crescent::HistoryVisit> first = {{"https://other.test/", u"", now}, {"https://site.test/a", u"", now}};
+  std::move(world.history.search).Run(std::move(first));
+  Require(world.history.waiting() && world.answered == 0, "history.visited: the next site");
+  std::move(world.history.search).Run({{"https://site.test/a", u"", now}, {"https://deep.site.test/b", u"", now - base::Days(config::kModHistoryDays + 1)}});
+  list = world.answer.GetIfList();
+  Require(world.ok && list && list->size() == 3 && (*list)[0].GetBool() && !(*list)[1].GetBool() && (*list)[2].GetBool() && world.history.looked.size() == 2,
+          "history.visited: a yes or a no for each, in order, the address as history writes it, only the sites asked about");
+
+  // Deleted while the call is out: nothing gathered is given.
+  world.Call("history.visited", Urls({"https://site.test/a", "https://other.test/"}));
+  std::move(world.history.search).Run({{"https://site.test/a", u"", now}});
+  world.history.deleted.Notify();
+  std::move(world.history.search).Run({});
+  Require(world.Refused("BUSY: ") && world.answer.is_none(), "history: deleted during the call");
+  world.Call("history.search", Host("site.test"));
+  world.history.deleted.Notify();
+  std::move(world.history.search).Run({{"https://site.test/a", u"one", now}});
+  Require(world.Refused("BUSY: ") && world.answer.is_none(), "history: deleted during a search");
+  world.history.deleted.Notify();
+  world.Call("history.search", Host("site.test"));
+  std::move(world.history.search).Run({});
+  Require(world.ok, "history: a deletion before a call is nothing to it");
+
+  // Turned off, or the Allow gone, while the history is asked: nothing is given.
+  world.Call("history.search", Host("site.test"));
+  world.on = false;
+  std::move(world.history.search).Run({{"https://site.test/a", u"one", now}});
+  Require(world.Refused("NOT_AVAILABLE: ") && world.answer.is_none(), "history: turned off meanwhile");
+  world.on = true;
+  world.history.looked.clear();
+  world.Call("history.visited", Urls({"https://site.test/a", "https://other.test/"}));
+  world.granted = {};
+  std::move(world.history.search).Run({});
+  Require(world.Refused("PERMISSION(history.visited): ") && world.history.looked.size() == 1, "history: taken back after the first site");
+  world.granted = {"history.visited", "history.search"};
+  world.Call("history.search", Host("site.test"));
+  world.hosts = {"other.test"};
+  std::move(world.history.search).Run({{"https://site.test/a", u"one", now}});
+  Require(world.Refused("PERMISSION(history.search): "), "history: the hosts changed meanwhile");
+}
+
+void HistoryRate() {
+  HistoryWorld world;
+  for (size_t i = 0; i < config::kModActionsPerWindow; ++i) {
+    world.Call("history.search", Host("site.test"));
+    Require(world.history.waiting(), "history: within the rate");
+    std::move(world.history.search).Run({});
+  }
+  world.Call("history.search", Host("site.test"));
+  Require(world.Refused("LIMIT: "), "history: 20 questions in 10 seconds, no more");
+}
+
 }  // namespace
 
 int main() {
@@ -1096,6 +1324,9 @@ int main() {
   Drafts();
   ThemeEvents();
   Windows();
+  HistoryRefusals();
+  HistoryAnswers();
+  HistoryRate();
   std::cout << "mod_api_smoke: " << checks << " checks, " << failures << " failures\n";
   return failures == 0 ? 0 : 1;
 }

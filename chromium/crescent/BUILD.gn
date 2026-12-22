@@ -144,10 +144,20 @@ source_set("pages_ui_public") {
   public = [ "pages_ui.h" ]
   public_deps = [ "//content/public/browser" ]
 }
+# What `unwatched` and chrome.crescent.history ask of a Profile's history (row 23), and the browser's answer over its history service.
+source_set("history_source") {
+  sources = [ "history_source.cc", "history_source.h" ]
+  public_deps = [ "//base" ]
+}
+source_set("history_source_browser") {
+  sources = [ "history_source_browser.cc", "history_source_browser.h" ]
+  public_deps = [ ":history_source" ]
+  deps = [ "//base", "//chrome/browser/history", "//chrome/browser/profiles:profile", "//components/history/core/browser", "//components/keyed_service/core", "//url" ]
+}
 # Your own pages (v0.2 step 7, row 20): the reading of pages/, what a page is sent and the runs of its scripts. It knows nothing of mods.
 source_set("pages_service") {
   sources = [ "pages_fetch.cc", "pages_fetch.h", "pages_read.cc", "pages_read.h", "pages_service.cc", "pages_service.h", "pages_urls.h", "pages_view.cc", "pages_view.h" ]
-  public_deps = [ ":config_core", ":config_service", "//base", "//services/network/public/cpp", "//url" ]
+  public_deps = [ ":config_core", ":config_service", ":history_source", "//base", "//services/network/public/cpp", "//url" ]
   deps = [ "//net", "//services/network/public/mojom", "//third_party/icu" ]
   if (!is_win) {
     deps += [ ":fs_core" ]
@@ -177,7 +187,7 @@ executable("start_pages_smoke") {
 source_set("pages_profile") {
   sources = [ "pages_profile.cc", "pages_profile.h", "start_pages_profile.h" ]
   public_deps = [ ":pages_service", ":start_pages", "//chrome/browser/ui/startup" ]
-  deps = [ ":config_service", ":pages_consent_prefs", "//base", "//chrome/browser:browser_process", "//chrome/browser/profiles:profile", "//components/prefs", "//content/public/browser",
+  deps = [ ":config_service", ":history_source_browser", ":pages_consent_prefs", "//base", "//chrome/browser:browser_process", "//chrome/browser/profiles:profile", "//components/prefs", "//content/public/browser",
            "//services/network/public/cpp" ]
 }
 # The last good page, an edit, a bad section beside good ones, the limits, output that lies about its shape and what a page is sent.
@@ -1331,6 +1341,8 @@ portable_cpp("config_core") {
     "native/core/config/menus_map.h",
     "native/core/config/migrations.cc",
     "native/core/config/migrations.h",
+    "native/core/config/history_match.cc",
+    "native/core/config/history_match.h",
     "native/core/config/mod_api_gate.cc",
     "native/core/config/mod_api_gate.h",
     "native/core/config/mod_api_refusals.cc",
@@ -1624,7 +1636,9 @@ source_set("mods_service") {
 # Spaces as the registry lists them, and who gets an event. The gate itself is the core's (native/core/config/mod_api_gate.h, in config_core).
 source_set("mod_api_core") {
   sources = [ "mod_api_methods.cc", "mod_api_methods.h", "mod_api_permissions.cc", "mod_api_permissions.h" ]
-  public_deps = [ ":config_core", ":superboost_plan", ":workspace_registry", "//base" ]
+  sources += [ "mod_api_history_run.cc", "mod_api_history_run.h" ]  # chrome.crescent.history
+  public_deps = [ ":config_core", ":history_source", ":superboost_plan", ":workspace_registry", "//base" ]
+  deps = [ "//base:i18n", "//net", "//url" ]
 }
 # Every method as every kind of caller, the events' recipients and the Spaces' ids against the registry, over Chromium's real base.
 executable("mod_api_smoke") {
@@ -1714,6 +1728,10 @@ if (!is_win) {
     ]
   }
 }
+# The window that asks for a mod's history permissions; defined in code_trust_prompt.cc.
+source_set("mod_history_prompt") {
+  public = [ "mod_history_prompt.h" ]
+}
 # The functions of chrome.crescent. Registered by 0008-browser-services-and-features.patch (chrome/browser/extensions/api/BUILD.gn, with the schemas in
 # chrome/common/extensions/api/api_sources.gni).
 source_set("mod_api") {
@@ -1721,10 +1739,11 @@ source_set("mod_api") {
   # pages
   sources += [ "mod_api_pages.cc", "mod_api_pages.h" ]
   sources += [ "mod_api_widgets.cc", "mod_api_widgets.h" ]  # widgets
+  sources += [ "mod_api_history.cc", "mod_api_history.h" ]
   public_deps = [ ":mod_api_core", "//base", "//extensions/browser" ]
-  deps = [ ":pages_profile", ":config_core", ":mod_api_backend", ":mod_api_caller", ":mod_manifest_handler", "//chrome/browser/profiles:profile", "//content/public/browser", "//extensions/common" ]
+  deps = [ ":history_source", ":history_source_browser", ":pages_profile", ":config_core", ":mod_api_backend", ":mod_api_caller", ":mod_manifest_handler", "//chrome/browser/profiles:profile", "//content/public/browser", "//extensions/common" ]
   if (!is_win) {
-    deps += [ ":mod_api_events", ":mods_engine", ":mods_service" ]
+    deps += [ ":mod_api_events", ":mod_history_prompt", ":mods_engine", ":mods_service", "//chrome/browser/ui/browser_window" ]
   }
 }
 # ---- Mods' side panels (v0.2 step 7, PR 17) ----

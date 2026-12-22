@@ -64,7 +64,7 @@ struct ParsedSection {
   std::string discovered;
 };
 
-// The hosts a page fetches from in this version: its `feed` sections and its `calendar` sections with an address.
+// The hosts a page fetches from: its `feed` and `unwatched` sections and its `calendar` sections with an address.
 std::set<std::string> FetchHosts(const config::PageFile& file);
 
 // What the service knows of one section that runs, is sent or is fetched.
@@ -81,9 +81,13 @@ struct SectionState {
   bool mod_on = false;                      // the section's mod is installed and on
   std::optional<FetchedList> fetched;       // the last load that read cleanly
   bool allowed = false;                     // the person allowed the section's host
+  // `unwatched` only. The entries of the loaded feed that are not in the history, at most `show`: all a page is ever given of it. None until it was compared.
+  bool history_allowed = false;  // the person let the page read the history of its hosts
+  std::optional<std::vector<FetchedItem>> unopened;
+  size_t elsewhere = 0;          // of those, on a host whose history is not read
 };
 
-// The kinds, and the sources, that are not built yet: `unwatched`, and a calendar whose address is a secret.
+// The sources that are not built yet: a calendar whose address is a secret.
 bool IsLaterSection(const config::PageSection& section);
 // The mod a section is filled by: a `mod` section's, or the source of `quotes`; empty for any other.
 std::string ModOf(const config::PageSection& section);

@@ -43,6 +43,8 @@ bool ModManifestHandler::Parse(Extension* extension, std::u16string*) {
         if (widget.click != crescent::config::ModWidgetClick::kOpen || GURL(widget.open).is_valid()) continue;
         info->address_problems.push_back("the widget \"" + widget.id + "\" opens an address that cannot be read");
       }
+      info->optional_permissions = parsed.manifest->crescent_optional_permissions;
+      info->history_hosts = parsed.manifest->history_hosts;
     } else {
       info->problem = "the manifest is not a mod's";
       for (const crescent::config::ModProblem& problem : parsed.problems) {

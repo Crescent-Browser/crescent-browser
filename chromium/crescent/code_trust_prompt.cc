@@ -35,6 +35,7 @@
 #include "components/os_crypt/async/common/encryptor.h"
 #include "crescent/config_service.h"
 #include "crescent/keychain_retry.h"
+#include "crescent/mod_history_prompt.h"
 #include "crescent/mods_engine.h"
 #include "crescent/subtle_scroll.h"
 #include "crescent/superboost_service.h"
@@ -877,6 +878,11 @@ void OnTurnOnRead(base::WeakPtr<BrowserWindowInterface> window, base::RepeatingC
   content.after = "Only in this Profile. You can turn it off here at any time.";
   content.Add(view.kind_line);
   if (!view.replaces_line.empty()) content.Add(view.replaces_line);
+  if (!view.history.empty()) {
+    content.Add("The strongest thing it asks for: your browsing history.");
+    for (const std::string& line : view.history) content.Add("  " + line);
+    content.Add("A mod is a program: Crescent cannot promise what it does with what it reads. Nothing is read until you allow it when it first asks.");
+  }
   content.Add(view.can.empty() ? "As soon as it is on it asks for nothing beyond running." : "As soon as it is on it can:");
   for (const std::string& line : view.can) content.Add("  " + line);
   if (!view.later.empty()) {
@@ -910,6 +916,27 @@ void OnFilesRead(base::WeakPtr<BrowserWindowInterface> window, base::RepeatingCa
 }
 
 }  // namespace
+
+bool AskForModHistory(BrowserWindowInterface* window, const std::string& mod_id, const std::string& content_hash, uint64_t turn_on, const std::string& name,
+                      const std::vector<std::string>& optional, const std::vector<std::string>& hosts) {
+  const config::ModHistoryAsk ask = config::BuildHistoryAsk(name, optional, hosts);
+  if (g_review_open || ask.permissions.empty() || !window || !EngineOf(window)) return false;
+  g_review_open = true;
+  PromptContent content;
+  content.title = base::UTF8ToUTF16(ask.title);
+  content.button = u"Allow";
+  content.close = u"Don\u2019t allow";
+  for (const std::string& line : ask.lines) content.Add(line);
+  auto confirmed = base::BindOnce(
+      [](base::WeakPtr<BrowserWindowInterface> window, std::string id, std::string hash, uint64_t turn_on, std::vector<std::string> permissions) {
+        g_review_open = false;
+        // The engine refuses when the mod is off by now, runs other content, or was turned off and on since the question.
+        if (ModsEngine* const engine = window ? EngineOf(window.get()) : nullptr) engine->GrantHistory(id, hash, turn_on, permissions);
+      },
+      window->GetWeakPtr(), mod_id, content_hash, turn_on, ask.permissions);
+  ShowPromptDialog(window, content, CodeTrustPrompt::Approved(), std::move(confirmed), base::BindOnce([]() { g_review_open = false; }));
+  return true;
+}
 
 void AddModFromElsewhere(ModAddRequest request, base::OnceCallback<void(ModAddResult)> done) {
   // Nobody is at the browser to answer a Keychain prompt: ask quietly.

@@ -55,7 +55,9 @@ void Rows() {
   on.on = true;
   on.state = ModState::kOn;
   row = BuildModPageRow(on);
-  Check(row.switch_on && row.switch_enabled && !row.review, "on: it can be turned off");
+  Check(row.switch_on && row.switch_enabled && !row.review && !Has(row.detail, "history"), "on: it can be turned off");
+  on.reads_history = true;
+  Check(Has(BuildModPageRow(on).detail, "may read your history"), "a mod that may read history says so");
 
   ModPageFacts changed = Facts();
   changed.state = ModState::kChanged;
@@ -94,7 +96,8 @@ void Rows() {
 }
 
 // The reading of a panel mod whose manifest also has `extra` (JSON members, each ending in a comma).
-ModReading Read(const std::string& extra) {
+// `in_key`: more members of the `crescent` key, each ending in a comma.
+ModReading Read(const std::string& extra, const std::string& in_key = std::string()) {
   std::vector<std::string> storage;
   ModFolderInput input;
   input.folder_name = "alex.pomodoro";
@@ -108,6 +111,7 @@ ModReading Read(const std::string& extra) {
         text.erase(at, text.find('\n', at) - at);
       }
       text.insert(text.find('{') + 1, extra);
+      if (!in_key.empty()) text.insert(text.find('{', text.find("\"crescent\": {")) + 1, in_key);
     }
     storage.push_back(text);
     CodeFileInput one;
@@ -167,6 +171,14 @@ void Prompt() {
         "the whole pattern, allowed earlier, is shown once");
   Check(BuildTurnOnView(plain, nullptr, {"https://example.org/*"}).can == BuildTurnOnView(plain, nullptr, {}).can, "a stored site with nothing optional to cover it does not come back");
   Check(!HoldsMoreThan({}, {}) && !HoldsMoreThan({"a"}, {"b", "a"}) && HoldsMoreThan({"a", "c"}, {"a", "b"}), "more than was shown");
+
+  // History (row 23): the strongest ask, with every site, and never listed as never given.
+  const ModReading history = Read("", R"("optional_permissions": ["history.visited", "spaces.switch"], "history_hosts": ["youtube.com", "example.org"], )");
+  Check(history.ok, "a mod that asks about history reads");
+  view = BuildTurnOnView(history, nullptr, {});
+  Check(view.history == std::vector<std::string>{"See which pages on youtube.com and example.org you have visited"}, "the history ask names its sites");
+  Check(view.not_given.size() == 1 && !Has(view.not_given[0], "visited"), "history is not listed as never given");
+  Check(BuildTurnOnView(plain, nullptr, {}).history.empty(), "a mod with no history permission");
 
   ModReading broken = plain;
   broken.ok = false;
