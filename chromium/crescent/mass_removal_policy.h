@@ -32,19 +32,28 @@ struct Held {
   size_t removed = 0, total = 0;
   std::string main_space;  // apply side: the name of the Profile's main Space, where the pages of a Space that goes are kept in the Archive; "" when it is not known
   bool first_that_stays = false;  // apply side: which Space that is is not certain yet, so the question names none (HeldApply)
+  std::set<std::string> ids = {};  // the nodes the question is about: "remove" agrees to these and no others. Another set is another question, even with the same numbers.
   bool operator==(const Held&) const = default;
 };
 
-// What the person has answered, per Profile and direction. `remove`: go on, it is meant. `keep`: undo it (the Hub gets the pages back, or this Mac gets them back from the Hub).
+// What the person has answered, per Profile and direction. `remove`: go on, it is meant, for the nodes the question was about. `keep`: undo it (the Hub gets the pages back, or this Mac gets them
+// back from the Hub): that removes nothing, so it is for the Profile, whatever has been added since.
 struct Answers {
-  std::set<std::string> apply_remove, apply_keep, send_remove, send_keep;
+  sync::ApprovedRemovals apply_remove, send_remove;
+  std::set<std::string> apply_keep, send_keep;
   bool empty() const { return apply_remove.empty() && apply_keep.empty() && send_remove.empty() && send_keep.empty(); }
 };
-inline void Answer(Answers* answers, Direction direction, const std::string& profile, bool remove) {
-  std::set<std::string>& chosen = direction == Direction::kApply ? (remove ? answers->apply_remove : answers->apply_keep) : (remove ? answers->send_remove : answers->send_keep);
-  std::set<std::string>& other = direction == Direction::kApply ? (remove ? answers->apply_keep : answers->apply_remove) : (remove ? answers->send_keep : answers->send_remove);
-  other.erase(profile);
-  chosen.insert(profile);
+// `shown`: the question as the person had it in front of them.
+inline void Answer(Answers* answers, const Held& shown, bool remove) {
+  sync::ApprovedRemovals& removing = shown.direction == Direction::kApply ? answers->apply_remove : answers->send_remove;
+  std::set<std::string>& keeping = shown.direction == Direction::kApply ? answers->apply_keep : answers->send_keep;
+  if (remove) {
+    keeping.erase(shown.profile);
+    removing[shown.profile] = shown.ids;
+  } else {
+    removing.erase(shown.profile);
+    keeping.insert(shown.profile);
+  }
 }
 
 // The lines in Settings. `who` is what removed them: "your Hub" for a joined Mac, "a phone or another Mac" for a Hub Mac.
@@ -170,6 +179,7 @@ inline std::string NameIn(const sync::PublishSnapshot& snapshot, const std::stri
 // leaves out, is the first one, not when the one it would name is itself among those to go, and not when the pull also reorders the Profile's Spaces.
 inline Held HeldApply(const sync::PublishSnapshot& snapshot, const sync::ApplyPlan::Held& held) {
   Held out{Direction::kApply, held.profile, NameIn(snapshot, held.profile), held.removed, held.total};
+  out.ids = held.ids;
   if (const sync::PublishNode* main = MainSpaceIn(snapshot, held.profile)) {
     out.first_that_stays = snapshot.unfinished_first.count(held.profile) || held.reorders_spaces || std::find(held.spaces.begin(), held.spaces.end(), main->id) != held.spaces.end();
     if (!out.first_that_stays) out.main_space = main->name;
@@ -184,13 +194,14 @@ inline SendFilter FilterSend(sync::PublishSnapshot* snapshot, const std::string&
   std::set<std::string> held_ids, keep_ids;
   // `hub`: what the Hub already has in the Trash is not a removal this send would make (the browser took it from the Hub).
   for (const sync::DroppedCount& count : sync::CountDropped(*snapshot, sync::Published::Parse(record_text), hub)) {
-    if (!count.mass() || answers.send_remove.count(count.profile)) continue;
+    if (!count.mass() || sync::RemovalApproved(answers.send_remove, count.profile, count.ids)) continue;
     if (answers.send_keep.count(count.profile)) {
       keep_ids.insert(count.profile);
       continue;
     }
     held_ids.insert(count.profile);
     out.held.push_back({Direction::kSend, count.profile, NameIn(*snapshot, count.profile), count.dropped, count.total});
+    out.held.back().ids = count.ids;
   }
   if (!keep_ids.empty()) {
     const sync::ForgetDroppedResult forgotten = sync::ForgetDropped(record_text, *snapshot, keep_ids);
@@ -237,7 +248,7 @@ inline SendAftermath AfterSend(std::vector<Held>* shown, Answers* answers, const
     out.held_changed = true;
   }
   if (!failed) {
-    for (const std::string& profile : used.send_remove) answers->send_remove.erase(profile);
+    for (const auto& [profile, ids] : used.send_remove) answers->send_remove.erase(profile);
     for (const std::string& profile : used.send_keep) answers->send_keep.erase(profile);
     out.apply_again = !kept.empty();
   }

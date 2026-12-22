@@ -171,7 +171,7 @@ source_set("download_names") {
 # Declarations of Crescent notice and "Use Both" functions; the definitions
 # are compiled into //chrome/browser/ui/views/frame:browser_view.
 source_set("notices_public") {
-  public = [ "notices.h", "page_capture.h", "use_both.h", "residency.h", "residency_policy.h", "window_pins.h" ]
+  public = [ "notices.h", "page_capture.h", "use_both.h", "residency.h", "residency_policy.h", "window_pins.h", "kept_pins.h" ]
   public_deps = [ ":sidebar_commands", "//base", "//ui/base" ]
 }
 # The download indicator: what Chromium's download UI calls when a download

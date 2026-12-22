@@ -1693,9 +1693,9 @@ void MacSync::DismissNotice(const std::string& id) {
   Notify();
 }
 
-void MacSync::AnswerHeld(mass_removal::Direction direction, const std::string& profile, bool remove) {
-  mass_removal::Answer(&answers_, direction, profile, remove);
-  view_.held.erase(std::remove_if(view_.held.begin(), view_.held.end(), [&](const mass_removal::Held& held) { return held.direction == direction && held.profile == profile; }), view_.held.end());
+void MacSync::AnswerHeld(mass_removal::Held shown, bool remove) {  // (by value: it may be one of view_.held)
+  mass_removal::Answer(&answers_, shown, remove);
+  view_.held.erase(std::remove_if(view_.held.begin(), view_.held.end(), [&](const mass_removal::Held& held) { return held.direction == shown.direction && held.profile == shown.profile; }), view_.held.end());
   requested_ = true;  // a round that uses the answer, at once
   not_before_ms_ = 0;
   Notify();
@@ -2808,7 +2808,7 @@ void MacSync::ApplyStep(uint64_t id) {
   options.hold_mass_removals = true;
   options.device = r.device;  // a pin another computer or a phone unpinned is unpinned here too, and stays open (owner decision 2026-12-09)
   options.last_space_follows_trash = true;  // a Profile's last Space deleted on another computer is deleted here too (Delete Space, the pages in the Archive)
-  options.confirmed_profiles = answers_.apply_remove;
+  options.confirmed_removals = answers_.apply_remove;
   options.keep_profiles = answers_.apply_keep;
   const sync::ApplyPlan plan = sync::PlanApply(snapshot, record, r.hub, options);
   {
@@ -3183,7 +3183,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
       Notify();
     }
     if (!failed) {
-      for (const std::string& profile : sent.used.send_remove) answers_.send_remove.erase(profile);
+      for (const auto& [profile, ids] : sent.used.send_remove) answers_.send_remove.erase(profile);
       for (const std::string& profile : sent.used.send_keep) answers_.send_keep.erase(profile);
     }
     if (!sent.kept.empty() && !failed) {
@@ -4341,7 +4341,13 @@ void MacSync::ProcessQaEdits(std::string text) {
     const std::string op = StringOf(*edit, "op");
     // What the person does in Settings (the answer to a held removal, an Add row): the same entry points the rows call.
     if (op == "answer") {
-      AnswerHeld(StringOf(*edit, "direction") == "send" ? mass_removal::Direction::kSend : mass_removal::Direction::kApply, StringOf(*edit, "profile"), edit->FindBool("remove").value_or(false));
+      const mass_removal::Direction direction = StringOf(*edit, "direction") == "send" ? mass_removal::Direction::kSend : mass_removal::Direction::kApply;
+      const std::string asked = StringOf(*edit, "profile");
+      for (const mass_removal::Held& held : view_.held) {  // the question as Settings would show it; none, nothing to answer
+        if (held.direction != direction || held.profile != asked) continue;
+        AnswerHeld(held, edit->FindBool("remove").value_or(false));
+        break;  // (view_.held has changed)
+      }
       continue;
     }
     if (op == "own-state") {

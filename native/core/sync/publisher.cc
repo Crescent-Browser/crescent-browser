@@ -2773,7 +2773,10 @@ std::vector<DroppedCount> CountDropped(const PublishSnapshot& now, const Publish
       DroppedCount& count = by_profile[e.owner];
       count.profile = e.owner;
       ++count.total;
-      if (!have.count(id) && !hub_hidden(id)) ++count.dropped;
+      if (!have.count(id) && !hub_hidden(id)) {
+        ++count.dropped;
+        count.ids.insert(id);
+      }
     }
     // A snapshot that names nobody covers every Profile it lists (publisher.h: covered): nothing it does not list is dropped.
     std::set<std::string> listed;

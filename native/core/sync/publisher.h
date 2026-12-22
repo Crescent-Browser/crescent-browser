@@ -415,9 +415,24 @@ TabsResult ForgetThisDevice(const std::string& record_text, const HubCall& call,
 constexpr size_t kMassRemovalNodes = 25;
 inline bool IsMassRemoval(size_t removed, size_t of_total) { return removed > kMassRemovalNodes && removed * 4 > of_total; }
 
+// What the person has agreed to have removed: per Profile node id, the node ids their question was about.
+using ApprovedRemovals = std::map<std::string, std::set<std::string>>;
+// Whether that covers `removing`, what would now be removed from `profile`. One id more than the person saw and it does not: they are asked again. Fewer is covered (a removal made in batches, or
+// one that partly went through).
+template <typename Ids>
+bool RemovalApproved(const ApprovedRemovals& approved, const std::string& profile, const Ids& removing) {
+  const auto it = approved.find(profile);
+  if (it == approved.end()) return false;
+  for (const std::string& id : removing) {
+    if (!it->second.count(id)) return false;
+  }
+  return true;
+}
+
 struct DroppedCount {
   std::string profile;     // the Profile's node id
   size_t dropped = 0;      // nodes the record says the Hub was told of, live, that the browser (a Profile it speaks for) no longer has: a send would trash them
+  std::set<std::string> ids;  // those nodes
   size_t total = 0;        // what the record holds live in that Profile
   bool mass() const { return IsMassRemoval(dropped, total); }
 };
