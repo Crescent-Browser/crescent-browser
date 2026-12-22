@@ -7,10 +7,19 @@
 
 #include "base/callback_list.h"
 #include "base/functional/bind.h"
+#include "base/memory/raw_ptr.h"
+#include "base/values.h"
+#include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
+#include "components/prefs/pref_change_registrar.h"
+#include "components/prefs/pref_service.h"
+#include "components/prefs/scoped_user_pref_update.h"
+#include "content/public/browser/storage_partition.h"
 #include "crescent/config_service.h"
+#include "crescent/pages_consent_prefs.h"
 #include "crescent/pages_service.h"
 #include "crescent/script_runner.h"
+#include "services/network/public/cpp/shared_url_loader_factory.h"
 
 namespace crescent {
 
@@ -20,7 +29,7 @@ const char kPagesServiceKey[] = "crescent.pages_service";
 
 class BrowserPagesHost : public PagesHost {
  public:
-  BrowserPagesHost() = default;
+  explicit BrowserPagesHost(Profile* profile) : profile_(profile) {}
   ~BrowserPagesHost() override = default;
 
   base::FilePath ConfigFolder() override {
@@ -32,11 +41,46 @@ class BrowserPagesHost : public PagesHost {
     return ScriptRunner::Get().Run(std::move(request), std::move(done));
   }
   void CancelScript(uint64_t run) override { ScriptRunner::Get().Cancel(run); }
+  // The answer is Local State's: it is this computer's, never a file of the config folder and never synced.
+  std::set<std::string> AllowedHosts(const std::string& page) override {
+    std::set<std::string> hosts;
+    PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+    if (!local) return hosts;
+    if (const base::ListValue* kept = local->GetDict(kPagesAllowedHostsPref).FindList(page)) {
+      for (const base::Value& host : *kept) {
+        if (host.is_string()) hosts.insert(host.GetString());
+      }
+    }
+    return hosts;
+  }
+  void SetAllowedHosts(const std::string& page, const std::set<std::string>& hosts) override {
+    PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+    if (!local) return;
+    ScopedDictPrefUpdate update(local, kPagesAllowedHostsPref);
+    if (hosts.empty()) {
+      update->Remove(page);
+      return;
+    }
+    base::ListValue kept;
+    for (const std::string& host : hosts) kept.Append(host);
+    update->Set(page, std::move(kept));
+  }
+  void WatchAllowed(base::RepeatingClosure changed) override {
+    // Local State is the browser's, one for every Profile: a change made through any of them is heard here.
+    if (!g_browser_process || !g_browser_process->local_state()) return;
+    allowed_.Init(g_browser_process->local_state());
+    allowed_.Add(kPagesAllowedHostsPref, std::move(changed));
+  }
+  scoped_refptr<network::SharedURLLoaderFactory> LoaderFactory() override {
+    return profile_->GetDefaultStoragePartition()->GetURLLoaderFactoryForBrowserProcess();
+  }
 
   void Follow(base::CallbackListSubscription changes) { changes_ = std::move(changes); }
 
  private:
+  const raw_ptr<Profile> profile_;  // the service that owns this is the Profile's own data
   base::CallbackListSubscription changes_;
+  PrefChangeRegistrar allowed_;
 };
 
 }  // namespace
@@ -48,7 +92,7 @@ PagesService* PagesServiceIfExists(Profile* profile) {
 PagesService* PagesServiceFor(Profile* profile) {
   if (!profile || !profile->IsRegularProfile()) return nullptr;
   if (PagesService* service = PagesServiceIfExists(profile)) return service;
-  auto host = std::make_unique<BrowserPagesHost>();
+  auto host = std::make_unique<BrowserPagesHost>(profile);
   BrowserPagesHost* browser_host = host.get();
   auto owned = std::make_unique<PagesService>(std::move(host));
   PagesService* service = owned.get();

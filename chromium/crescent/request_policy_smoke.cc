@@ -47,6 +47,7 @@ void Decisions() {
   CHECK(Allowed("navigation_url_loader", "https://www.google.com/search?q=x"));
   CHECK(Allowed("omnibox_suggest", "https://www.google.com/complete/search?q=x"));
   CHECK(Allowed("download_manager_resume", "https://dl.google.com/x.dmg"));
+  CHECK(Allowed("crescent_page_section", "https://www.youtube.com/feeds/videos.xml?channel_id=x"));
   CHECK(Allowed("dns_over_https", "https://dns.google/dns-query"));
   CHECK(Allowed("certificate_verifier_url_loader", "http://pki.goog/x.crt"));
   // Reviewed services.

@@ -201,8 +201,9 @@ On an open page:
 * `html` shows a file of the page's folder, up to 256 KiB, in a frame where nothing runs: no script, no form, nothing loaded from the web. Inline styles and `data:` pictures work. Links in it do not open. A file with a `<link>` or `<base>` element or an `http-equiv` attribute is refused. All the html files of all pages together are at most 16 MiB. A link to a file is not followed.
 * `script` shows what `scripts/<run>` prints, at most 64 KiB, within 30 seconds. It runs only while its page is shown (the visible tab of a window that is shown): when the page is first shown and then once every `every`, however often the page is opened or reloaded, and only with [Run my programs](programs.md) on. A page that is closed, or hidden for 5 seconds, has its running program stopped. Until then the section says it needs your OK.
 * `mod` shows what a mod sends with [`chrome.crescent.pages`](agents.md#what-a-mod-can-call-chromecrescent).
-* `unwatched`, `quotes`, `calendar` and `feed` fetch from the web. **They come in a later version** and the page says so.
-* A Private or Guest window shows nothing of your pages.
+* `feed` shows the newest items of an RSS, Atom or JSON Feed address. `calendar` shows the events of an iCalendar address for today, or for the next `days`. `quotes` shows the prices your own script or a mod sends.
+* `unwatched` **comes in a later version** and the page says so. So does a calendar whose address is a secret, `{secret:NAME}`.
+* A Private or Guest window shows nothing of your pages and fetches nothing for them.
 * You can pin a page like any other. Its pin stays on this computer: it is never synced or sent to a phone.
 * Pages are not shown on Windows yet.
 
@@ -213,6 +214,25 @@ What a script prints is one JSON object:
 ```
 
 `layout` is `list` (`items`), `table` (`columns` and `rows`), `stat` (`stats`, each a `label`, a `value` and a `delta`), `text` (`text`) or `quotes` (`quotes`, each a `symbol`, a `price` and a `change`). Every text is shown as plain text. An item, row or stat that is wrong is left out, and the section says how many. `updated`, a time such as `2026-12-13T08:00:00Z`, is optional.
+
+#### What a page loads from the web
+
+A `feed` or `calendar` section loads nothing until you press **Allow** on the page. The page names the sites first. Your answer is kept on this computer only. It is not in the config folder and is never synced, so no file, script or mod can give it. A new site in the page asks again. **Stop loading** takes it back. The answer is for the page's name, and every Profile of this browser shares it.
+
+Once you allow a site:
+
+* A request goes to an `https` address only, with no cookie, sign-in or referrer. The site sees your network address, the name `CrescentPages/1.0` and `Accept-Language: en`, the same for everyone.
+* Addresses on this computer or your local network are never loaded, also when a public name points to one. Behind a proxy, the proxy looks up names, so Crescent can only refuse the names and numbers that are local as written.
+* Limit: a few special addresses (a translated or multicast one) are only seen to be special after the site answered. The request has been sent by then; the answer is thrown away.
+* Closing the page, or **Stop loading** anywhere, stops what is on its way.
+* At most 3 redirects, each to `https`. A redirect may lead to another public site.
+* At most 2 MiB and 20 seconds. At most four requests at once. One address is loaded at most once a minute.
+* A section loads again every `refresh` while its page is open. Nothing loaded is written to disk.
+* If a load fails, the section keeps what it last had and says so.
+
+A `feed` may be the address of a web page that names its feed. That feed is loaded only if its site is one you allowed for the page. Otherwise the section names the site, and you put the feed's own address in `page.toml`. Feeds must be UTF-8. RSS 1.0 is not read. A network log that you start yourself (`chrome://net-export`) records these requests like any other.
+
+A calendar shows single events and repeats by day, week, month and year, with `EXDATE` and changed single dates. An event with a rule Crescent cannot follow is not shown, and the section says how many. A time with no zone is in your computer's zone.
 
 When pages open:
 
@@ -232,7 +252,7 @@ on = ["new_tab"]      # "launch", "new_tab". Left out: both
 * The first entry that matches wins.
 * Write each entry as `[[open]]`. That is the only form. If `open` is anything else (`[open]`, `[open.<name>]` tables, a number, or a mix of the two forms), the whole file is rejected, and `config check` says so. When Crescent reads `pages.toml`, it keeps using the schedule it had until you fix the file.
 * `pages.toml` must be a file of its own with one name. A link to a file, or a second name for one, is not read. Your config folder itself may be a link.
-* A web address of `localhost`, or a name under it, is not allowed.
+* A web address on this computer or your local network is not allowed: `localhost`, a name with no dot, and names ending in `.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan` or `.localdomain`.
 * The clock is the one of the time zone. When the clocks change, an hour that does not exist matches nothing, and an hour that happens twice matches both times.
 * An entry with any mistake is left out, and `config check` says why. It is never kept with the wrong key ignored, so a misspelled `from` does not turn a morning rule into an all-day one.
 * A private window and safe mode always show Crescent's own start page.

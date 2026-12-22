@@ -1,10 +1,11 @@
 // Your own pages (pages/<name>/), in an isolated packaged macOS development browser.
 // node tools/chromium-pages-live-smoke.mjs <packaged binary> [report]
 //
-//   sectionsDrawn          chrome://crescent-page/<name> draws the page from page.toml: an html section (a frame), a script section whose program printed a list, a kind that
-//                          fetches ("comes in a later version") and a mod section of a mod that is not installed ("off"). A title that looks like markup is text: no element of
+//   sectionsDrawn          chrome://crescent-page/<name> draws the page from page.toml: an html section (a frame), a script section whose program printed a list, a feed that
+//                          waits for the person's OK and a mod section of a mod that is not installed ("off"). A title that looks like markup is text: no element of
 //                          it is in the page.
-//   htmlRunsNoScript       the html section's words are in its frame and neither its <script> nor its onerror handler ran there or in the page.
+//   htmlRunsNoScript       the html section's words are in its frame and neither its <script> nor its onerror handler ran there or in the page;
+//                          opened by itself it is the same sandboxed document (its origin is null).
 //   noNetwork              the html section names pictures, styles, scripts and frames on a server of this computer, and the script's list names an address there: after
 //                          the page is drawn the server has been asked for nothing.
 //   editsShowWithoutReload an edit of page.toml and of the html file shows on the open page, which is the same document as before; a page.toml that stops reading keeps the
@@ -181,6 +182,7 @@ async function start(profile) {
   };
   browser.targets = async () => (await send('Target.getTargets', {filter: [{}]})).targetInfos;
   browser.open = async url => (await send('Target.createTarget', {url})).targetId;
+  browser.close = targetId => send('Target.closeTarget', {targetId});
   // What a page of yours shows now.
   browser.read = id => browser.evaluate(id, `(() => ({
     mark: (window.__mark ??= Math.random()), title: document.getElementById('title')?.textContent, problem: document.getElementById('problem')?.textContent,
@@ -248,8 +250,8 @@ try {
         }, 'The page was not drawn: ' + JSON.stringify(await browser.read(page)).slice(0, 600));
         assert.equal(seen.title, 'Morning');
         assert.deepEqual(Object.keys(seen.sections), ['words', 'printed', 'news', 'sent']);
-        assert.equal(seen.sections.news.state, 'later');
-        assert.match(seen.sections.news.text, /later version/);
+        assert.equal(seen.sections.news.state, 'waiting');  // a feed waits for the person's OK (chromium-pages-network-live-smoke.mjs)
+        assert.match(seen.sections.news.text, /until you allow it/);
         assert.ok(seen.sections.printed.text.includes(MARKUP) && seen.sections.printed.text.includes('from the script'), 'the markup is not shown as text');
         assert.equal(seen.markup, 0, 'text became an element');
         assert.equal(seen.ran, false);
@@ -265,6 +267,14 @@ try {
         await sleep(2000);
         const after = await browser.frame();
         assert.ok(!after.text.includes('SCRIPT RAN') && after.ran === false, 'a script of the section ran: ' + JSON.stringify(after));
+        // Opened by itself, with no frame around it that is sandboxed: the response says the same.
+        const alone = await browser.open('chrome-untrusted://crescent-page-html/morning/words');
+        const itself = await waitFor(async () => {
+          const now = await browser.evaluate(alone, `({text: document.body?.innerText ?? '', origin: self.origin, ran: window.__ran === 1})`);
+          return now.text.includes('Static words') && now;
+        }, 'The section opened by itself did not show the file');
+        assert.deepEqual({origin: itself.origin, ran: itself.ran}, {origin: 'null', ran: false}, 'the section opened by itself is not sandboxed');
+        await browser.close(alone);
         return {words: frame.text.split('\n')[0]};
       });
       await check('noNetwork', async () => {

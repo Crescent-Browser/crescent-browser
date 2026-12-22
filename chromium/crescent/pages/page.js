@@ -19,6 +19,45 @@
     }
   };
 
+  const dayFormat = {weekday: 'short', month: 'short', day: 'numeric'};
+  const timeFormat = {hour: 'numeric', minute: '2-digit'};
+
+  // "2026-12-22" as that day here, whatever the zone.
+  const dayOf = (text) => {
+    const [year, month, day] = String(text).split('-').map(Number);
+    return new Date(year, month - 1, day).toLocaleDateString(undefined, dayFormat);
+  };
+
+  // When an item was published, or an event is.
+  function timeOf(item) {
+    if (item.day) return item.lastDay ? `${dayOf(item.day)} \u2013 ${dayOf(item.lastDay)}` : dayOf(item.day);
+    if (typeof item.when !== 'number') return '';
+    const start = new Date(item.when * 1000);
+    const text = start.toLocaleString(undefined, {...dayFormat, ...timeFormat});
+    if (typeof item.end !== 'number' || item.end <= item.when) return text;
+    const end = new Date(item.end * 1000);
+    return `${text} \u2013 ${end.toDateString() === start.toDateString() ? end.toLocaleTimeString(undefined, timeFormat) : end.toLocaleString(undefined, {...dayFormat, ...timeFormat})}`;
+  }
+
+  // What the page loads from, and the person's OK for it. The browser takes the OK only from a click.
+  function consentOf(page) {
+    const consent = page.consent;
+    const node = document.getElementById('consent');
+    const key = JSON.stringify(consent || null);
+    if (node.drawn === key) return;
+    node.drawn = key;
+    node.hidden = !consent;
+    node.replaceChildren();
+    if (!consent) return;
+    const hosts = consent.hosts.length > 1 ? `${consent.hosts.slice(0, -1).join(', ')} and ${consent.hosts.at(-1)}` : consent.hosts[0];
+    node.dataset.allowed = String(consent.allowed);
+    node.append(make('span', '', consent.allowed ? `Loads from ${hosts}.` : `${page.title} loads from ${hosts}. Nothing is fetched until you allow it.`));
+    const button = make('button', '', consent.allowed ? 'Stop loading' : 'Allow');
+    button.type = 'button';
+    button.addEventListener('click', () => chrome.send(consent.allowed ? 'pageRevoke' : 'pageAllow', consent.allowed ? [] : [consent.hosts]));
+    node.append(button);
+  }
+
   function list(section) {
     const node = make('ul', 'list');
     for (const item of section.items) {
@@ -32,7 +71,8 @@
       } else {
         words.append(make('span', 'name', item.title));
       }
-      if (item.subtitle) words.append(make('span', 'subtitle', item.subtitle));
+      const under = [timeOf(item), item.subtitle].filter(Boolean).join(' \u00b7 ');
+      if (under) words.append(make('span', 'subtitle', under));
       row.append(words);
       if (item.badge) row.append(make('span', 'badge', item.badge));
       node.append(row);
@@ -106,6 +146,7 @@
     const problem = document.getElementById('problem');
     problem.textContent = page.problem || '';
     problem.hidden = !page.problem;
+    consentOf(page);
     const notes = document.getElementById('notes');
     notes.replaceChildren(...(page.notes || []).map((note) => make('li', '', note)));
     notes.hidden = !notes.childElementCount;

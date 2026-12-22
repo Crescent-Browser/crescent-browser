@@ -2,7 +2,7 @@
 // Source guards for your own pages (v0.2 step 7, row 20): the page draws text as text, its policy loads nothing, a Private window is told nothing and the wiring
 // no smoke without Chromium's build can see. The rules of pages/ are in the core's tests and in pages_smoke; the page itself is tools/chromium-pages-live-smoke.mjs.
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {readFileSync, readdirSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, resolve} from 'node:path';
 import test from 'node:test';
@@ -95,4 +95,31 @@ test('a mod that goes takes its data in the same call, and nothing of a call is 
   assert.match(unloaded, /api_events_->OnModGone\(\*extension\);\s*if \(!engine_\) return;/);
   assert.match(crescent('mod_api_events.cc'), /pages->ForgetMod\(manifest->mod_id\)/);
   assert.doesNotMatch(crescent('mod_api_pages.cc'), /WhenLoaded|RespondLater/);
+});
+
+test('a page fetches only after a click of the person in the page: nothing else records the OK', () => {
+  const ui = crescent('pages_ui.cc');
+  assert.match(ui, /contents->GetVisibility\(\) != content::Visibility::VISIBLE \|\| !contents->GetPrimaryMainFrame\(\)->ConsumeTransientUserActivation\(\)\) return;[\s\S]{0,200}service_->Allow\(name_, hosts\);/);
+  assert.equal((ui.match(/->Allow\(/g) || []).length, 1);
+  const others = readdirSync(resolve(root, 'chromium/crescent'), {recursive: true}).map(String)
+    .filter(name => /\.(cc|h|mm)$/.test(name) && !/_smoke\./.test(name));
+  const writers = others.filter(name => /SetAllowedHosts\(|kPagesAllowedHostsPref/.test(crescent(name))).sort();
+  assert.deepEqual(writers, ['pages_consent_prefs.h', 'pages_profile.cc', 'pages_service.cc', 'pages_service.h', 'workspace_prefs.h']);
+  const service = code(crescent('pages_service.cc'));
+  assert.deepEqual([...service.matchAll(/SetAllowedHosts\((\w+), (\{\}|\w+)\)/g)].map(m => m[2]), ['hosts', '{}'], 'recorded by Allow, forgotten by Revoke');
+  assert.match(service, /if \(!page \|\| hosts\.empty\(\) \|\| FetchHosts\(page->file\) != hosts\) return false;/);
+  assert.doesNotMatch(read('native/core/config/settings_map.cc'), /pages/);
+});
+
+test('what a page fetches carries nothing of the person and is kept nowhere', () => {
+  const fetch = code(crescent('pages_fetch.cc'));
+  for (const line of ['request->credentials_mode = network::mojom::CredentialsMode::kOmit;', 'request->referrer_policy = net::ReferrerPolicy::NO_REFERRER;',
+    'request->load_flags = net::LOAD_DISABLE_CACHE | net::LOAD_DO_NOT_SAVE_COOKIES;', 'request->headers.SetHeader(net::HttpRequestHeaders::kUserAgent, kPagesUserAgent);',
+    'local_network_access_request_policy = network::mojom::LocalNetworkAccessRequestPolicy::kBlock;', 'SetURLLoaderFactoryOptions(network::mojom::kURLLoadOptionBlockLocalRequest);',
+    'request->headers.SetHeader(net::HttpRequestHeaders::kAcceptLanguage, kPagesAcceptLanguage);']) {
+    assert.ok(fetch.includes(line), line);
+  }
+  assert.doesNotMatch(fetch + code(crescent('pages_service.cc')), /WriteFile|DownloadToFile|ImportantFileWriter/);
+  assert.match(crescent('request_policy.cc'), /AnnotationHash\("crescent_page_section"\)/);
+  assert.match(fetch, /DefineNetworkTrafficAnnotation\("crescent_page_section"/);
 });

@@ -5,12 +5,16 @@
 //   { state: "ok" | "missing" | "private" | "error", name, title, columns, problem, notes: [text], sections: [ section ] }
 //   section = { id, kind, title, state: "loading" | "ok" | "empty" | "error" | "waiting" | "off" | "later", message, note,
 //               layout: "list" | "table" | "stat" | "text" | "frame", items | columns + rows | stats | text | frame, updated (seconds) }
+// An item of a fetched list may carry when, end (seconds) or day, lastDay ("2026-12-22"). The service adds consent: { hosts: [text], allowed } for a page that fetches.
 #ifndef CRESCENT_PAGES_VIEW_H_
 #define CRESCENT_PAGES_VIEW_H_
 
+#include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "base/functional/function_ref.h"
 #include "base/values.h"
@@ -18,7 +22,52 @@
 
 namespace crescent {
 
-// What the service knows of one `script` or `mod` section now.
+// One line of what a `feed` or `calendar` section loaded. Every text is plain text and `url` is http, https or empty.
+struct FetchedItem {
+  FetchedItem();
+  FetchedItem(const FetchedItem&);
+  FetchedItem& operator=(const FetchedItem&);
+  FetchedItem(FetchedItem&&);
+  FetchedItem& operator=(FetchedItem&&);
+  ~FetchedItem();
+  std::string title;
+  std::string url;
+  std::string detail;            // an event's place
+  std::optional<int64_t> when;   // an instant: published, or the event's start
+  std::optional<int64_t> end;    // the event's end
+  std::string day;               // an all-day event's first day, "2026-12-22"
+  std::string last_day;          // and its last, when it has more than one
+};
+
+struct FetchedList {
+  FetchedList();
+  FetchedList(const FetchedList&);
+  FetchedList& operator=(const FetchedList&);
+  FetchedList(FetchedList&&);
+  FetchedList& operator=(FetchedList&&);
+  ~FetchedList();
+  std::vector<FetchedItem> items;
+  std::string note;     // what was left out
+  int64_t loaded = 0;   // when, in seconds since 1970
+};
+
+// What was read from a `feed` or `calendar` answer: a list, or why not, or the feed a web page named.
+struct ParsedSection {
+  ParsedSection();
+  ParsedSection(const ParsedSection&);
+  ParsedSection& operator=(const ParsedSection&);
+  ParsedSection(ParsedSection&&);
+  ParsedSection& operator=(ParsedSection&&);
+  ~ParsedSection();
+  std::optional<FetchedList> list;
+  std::string error;
+  std::string discovered;
+};
+
+// The hosts a page fetches from in this version: its `feed` sections and its `calendar` sections with an address.
+std::set<std::string> FetchHosts(const config::PageFile& file);
+
+// What the service knows of one section that runs, is sent or is fetched.
 struct SectionState {
   SectionState();
   SectionState(const SectionState&);
@@ -30,10 +79,16 @@ struct SectionState {
   std::string error;                        // why the last run gave none
   std::string waiting;                      // why a script may not run now, in a sentence: it waits for the person
   bool mod_on = false;                      // the section's mod is installed and on
+  std::optional<FetchedList> fetched;       // the last load that read cleanly
+  bool allowed = false;                     // the person allowed the section's host
 };
 
-// The kinds that fetch are not built yet.
-bool IsLaterSectionKind(config::SectionKind kind);
+// The kinds, and the sources, that are not built yet: `unwatched`, and a calendar whose address is a secret.
+bool IsLaterSection(const config::PageSection& section);
+// The mod a section is filled by: a `mod` section's, or the source of `quotes`; empty for any other.
+std::string ModOf(const config::PageSection& section);
+// The script a section runs: a `script` section's, or the source of `quotes`; empty for any other.
+std::string ScriptOf(const config::PageSection& section);
 
 // `folder_error`: why pages/ as a whole could not be read now, so that an open page says it too.
 base::DictValue PageView(const LoadedPage& page, const std::string& folder_error, base::FunctionRef<SectionState(const config::PageSection&)> state_of);

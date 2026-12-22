@@ -1,5 +1,44 @@
 # Implementation status — 2026-11-13
 
+## What your own pages fetch (2026-12-22, v0.2 step 7, row 22, branch `v0.2/pages-network`)
+
+**What was built.**
+- **Core, pure:** `pages_net` (which addresses are public), `pages_feed` (RSS 2.0, Atom, JSON Feed, and the feed a web page names), `pages_calendar` (iCalendar with time zones and repeats). `crescent_config_pages_fetch_test`.
+- **The fetcher** (`pages_fetch`): `https` only; no cookie, sign-in, referrer or cache; `CrescentPages/1.0` and `Accept-Language: en`; 2 MiB; 3 redirects; 20 s; four at once; one address at most once a minute. Before every request, a redirect included, the page must be open and its consent stand; closing it, or taking consent back in any Profile, ends what is queued or on its way. Local names are refused from the address alone. At most 8 MiB waits to be read. A local address is refused by Chromium's Local Network Access check, asked for on the request, on every connection. An address that is special but that Chromium counts as public is refused after the answer. The annotation is in `request_policy.cc`'s list.
+- **Consent:** Local State `crescent.pages.allowed_hosts`, page id to hosts. Written only by **Allow** and **Stop loading** on the page. **Allow** needs a visible page with a person's click, and the hosts shown must still be the page's.
+- **Sections:** `feed`, `calendar`, and `quotes` from a script or a mod. States: waiting, loading, showing with the time, stale, error.
+
+**Checks that ran (2026-12-22).** See the pull request for the counts. **Nothing that includes a Chromium header was built or run**: not the browser, not `pages_smoke` or `request_policy_smoke`, and not `tools/chromium-pages-network-live-smoke.mjs` (only `node --check`).
+
+**The live check** needs no switch of Crescent's own. It serves on this computer and names one port public with Chromium's `--ip-address-space-overrides`; another port stays local and must never be asked.
+
+**Live checks no smoke reaches** (packaged development browser):
+1. A real RSS feed, a real Atom feed, a YouTube channel page and a real calendar address: they show, and their times are right for this computer's zone.
+2. Behind a proxy, and with a VPN: feeds still load.
+3. A name that resolves to a local address: refused, with the reason.
+4. A Private window: nothing is asked of any server.
+5. Change a `feed` host in `page.toml` with the page open: that section waits again, the others keep showing.
+6. Quit and reopen: the consent is still there.
+7. Close the page: no more requests.
+
+**Departures from the plan and cuts.**
+- The plan's `local/` rule is not built (`local/pages/` is not read): every page is refused local addresses.
+- Limit: an address Chromium counts as public but that is special or carries a private one (multicast, reserved, NAT64, 6to4) is seen only with the answer: the request was sent, and the answer is read and thrown away.
+- Limit: a network log the person starts (`chrome://net-export`) records these requests.
+- A page hidden for less than five seconds still counts as open, as for its programs. A load stopped by closing is asked again a minute after it was first asked.
+- A redirect may go to another public `https` host, which the consent did not name.
+- A feed a web page names is followed only on a host the person agreed to for the page.
+- Feeds are UTF-8 only; RSS 1.0 is not read.
+- `EXDATE` and `RECURRENCE-ID` are followed (the plan leaves them out). `RDATE`, `RANGE` and other rule parts are not: the event is counted as not shown. `VTIMEZONE` is not read; zone names are ICU's or Windows'.
+- `{secret:NAME}` is not built.
+- Sections load only while their page is open, not also for an hour after.
+- No list of allowed pages in Settings > Pages. The page's own button takes it back.
+- A mod can no longer send a layout the section cannot show: `quotes` takes `quotes` only.
+- An answer is kept in memory for a minute, at most 8 MiB in all.
+
+**What later rows need to know.**
+- **Row 23 (`unwatched`):** `IsLaterSection` and `FetchHosts` in `pages_view.cc` are the two places to change; `FetchHosts` is what the consent names. A YouTube consent page says only that it names no feed.
+
 ## Zap: hide a part of a page for good (2026-12-22, v0.2 step 6, PR 7, branch `v0.2/superboost-zap`)
 
 **Round 2 (same day).**

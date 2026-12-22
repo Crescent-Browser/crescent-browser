@@ -197,6 +197,15 @@ std::string PageNeedsSummary(const PageNeeds& needs);
 // removed from it here.
 std::string CheckHtmlSection(std::string_view bytes);
 
+// ---- Addresses and times ----
+
+// The rule of a section's `feed` and `ics`, for an address the browser comes to on its own (a redirect, a feed named by a page): https, a host that is a name and not
+// this computer's, no user name or password, at most kMaxPageAddressBytes. The host, or none.
+std::optional<std::string> PageFetchHost(std::string_view url);
+
+// A time such as 2026-12-13T08:00:00Z (a Z or an offset, an optional fraction), as seconds since 1970-01-01 UTC. None when it is not one, or before 1970.
+std::optional<int64_t> ParsePageTime(std::string_view text);
+
 // ---- What a script prints and a mod sets ----
 
 enum class DataLayout { kList, kTable, kStat, kText, kQuotes };

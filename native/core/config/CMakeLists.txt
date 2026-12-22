@@ -254,6 +254,13 @@ target_compile_options(crescent_config_pages_test PRIVATE ${CRESCENT_STRICT} ${C
 add_test(NAME crescent_config_pages COMMAND crescent_config_pages_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/pages/morning/page.toml)
 set_tests_properties(crescent_config_pages PROPERTIES TIMEOUT 120)
 
+# What a page of yours fetches (v0.2 step 7, row 22): the classes of addresses, RSS, Atom, JSON Feed and iCalendar, real and hostile.
+add_executable(crescent_config_pages_fetch_test ${CMAKE_CURRENT_SOURCE_DIR}/test/pages_fetch_test.cc)
+target_link_libraries(crescent_config_pages_fetch_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_pages_fetch_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_pages_fetch COMMAND crescent_config_pages_fetch_test)
+set_tests_properties(crescent_config_pages_fetch PROPERTIES TIMEOUT 120)
+
 # pages.toml and the schedule (v0.2 step 7, row 19): dates and weekdays, zone names and zone data, every key of an entry with its wrong values, which page opens when over day
 # boundaries, weekdays, past midnight, overlaps, skipped pages, launch and new tab, daylight saving in both directions, "when it next changes" against a minute-by-minute
 # search, and hostile input. The last argument is the shipped example, which the test parses.

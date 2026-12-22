@@ -11,6 +11,9 @@ body {
 header, main { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
 header { padding-top: 32px; }
 h1 { font-size: 22px; margin: 0 0 16px; }
+#consent { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; margin: 0 0 16px; }
+#consent button { font: inherit; border: 1px solid var(--crescent-panel-line); border-radius: 8px; padding: 3px 12px; background: var(--crescent-panel); color: var(--crescent-panel-text); cursor: pointer; }
+#consent[data-allowed="false"] button { background: var(--crescent-accent); color: var(--crescent-accent-ink); }
 #problem, #notes { color: var(--crescent-page-bar-danger); }
 #notes { padding-left: 18px; }
 main { display: grid; gap: 16px; align-items: start; padding-bottom: 32px; grid-template-columns: minmax(0, 1fr); }
