@@ -70,6 +70,12 @@ inline bool HasSpaceID(const base::DictValue& data, std::string_view id) {
 // until the person renames it, gives it an icon, or puts a pin or a folder in it (phone_sync_collect.cc), so that a Mac that joins an empty Profile does not make it a Space on every computer.
 inline constexpr char kSpaceStandInKey[] = "standin";
 inline bool IsStandInSpaceRecord(const base::DictValue& record) { return record.FindBool(kSpaceStandInKey).value_or(false); }
+// Whether nothing of this Space is the person's: it is as the browser made it (NewSpaceRecord: an id and the name Home), with or without the stand-in flag, which the person did not choose. A name,
+// an icon, a colour or a look of their own makes it theirs.
+inline bool IsUntouchedSpaceRecord(const base::DictValue& record) {
+  const std::string* name = record.FindString("name");
+  return name && *name == "Home" && record.size() == (record.contains(kSpaceStandInKey) ? 3u : 2u);
+}
 // The registry record's flag for a Space that is still being made (the sidebar's Create a Space panel owns it: space_create_policy.h). A draft is invisible to everything but that one panel:
 // no list, chooser or destination (Export, Move to, Delete, sync, the native menus) offers it or lands in it.
 inline constexpr char kSpaceDraftKey[] = "draft";

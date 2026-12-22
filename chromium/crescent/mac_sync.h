@@ -147,8 +147,11 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   // of it (the links, the answers, the choice, what it was about to send) goes, so that a Profile is not taken for linked to a Hub it no longer has. The Profiles themselves are not touched.
   void PairingRetired();
   // Signing out: this computer's open tabs are taken off the Hub first (publisher.h: ForgetThisDevice), then `done` runs, whether or not that worked (a Hub that cannot be reached must not keep the person
-  // signed in). Without a Hub to ask (nothing open) `done` runs at once. A sign-out the Hub never heard of leaves the tabs on the other devices' lists until this computer signs in again.
+  // signed in). Without a Hub to ask (nothing open) `done` runs at once. A sign-out the Hub never heard of leaves the tabs on the other devices' lists until this computer signs in again,
+  // and so does one with library edits still unsent: they are not published by a sign-out, and the Hub takes this computer's commands in order (desktop_replica.h: publish_held).
   void ForgetBeforeSignOut(base::OnceClosure done);
+  // A sign-out started (DesktopSyncJoin::HoldPublishing): the round under way is given up and none starts while the hold stands. ForgetBeforeSignOut does not go through a round.
+  void StopForSignOut();
   // The active pairing was closed by any path (DesktopSyncJoin::CloseActive: sign-out, a pairing the account service called stale and forgot, a switch of account, a move of the Hub, a rejoin): the
   // other computers' tabs it had are cleared, a round under way ends, and a reply it was still waiting for (the generation it was asked under is no longer current) is refused. Idempotent.
   void PairingClosed();

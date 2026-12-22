@@ -15,6 +15,7 @@
 #include "base/values.h"
 #include "build/build_config.h"
 #include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/cloud_endpoints.h"
 #include "crescent/private_folder.h"
 
 namespace crescent::cloud {
@@ -22,10 +23,13 @@ namespace {
 constexpr int kVersion = 1;
 constexpr size_t kMaxFileBytes = 64 * 1024;
 
+constexpr base::FilePath::CharType kLocalSessionName[] = FILE_PATH_LITERAL("session-local");
+
 // In the Profile directory, beside the session's folder: what is saved there was
 // signed out and could not be removed.
 base::FilePath SignedOutMarker(const base::FilePath& path) {
-  return path.DirName().DirName().Append(FILE_PATH_LITERAL("Crescent Cloud Signed Out"));
+  return path.DirName().DirName().Append(path.BaseName().value() == kLocalSessionName ? FILE_PATH_LITERAL("Crescent Cloud Signed Out Local")
+                                                                                     : FILE_PATH_LITERAL("Crescent Cloud Signed Out"));
 }
 
 std::optional<StoredSession> VerifiedSession(std::string token, const base::DictValue* user) {
@@ -64,9 +68,13 @@ std::optional<StoredSession> ParseNativeSession(std::string token, std::string_v
   return VerifiedSession(std::move(token), json->FindDict("user"));
 }
 
-base::FilePath SessionFilePath(const base::FilePath& profile_dir) {
+bool SessionBelongsTo(const StoredSession& session, const GURL& accounts_origin) {
+  return GURL(session.origin.empty() ? std::string(kProductionAccountsOrigin) : session.origin) == accounts_origin;
+}
+
+base::FilePath SessionFilePath(const base::FilePath& profile_dir, const GURL& accounts_origin) {
   return profile_dir.Append(FILE_PATH_LITERAL("Crescent Cloud"))
-      .Append(FILE_PATH_LITERAL("session"));
+      .Append(IsLoopbackHost(accounts_origin.host()) ? kLocalSessionName : FILE_PATH_LITERAL("session"));
 }
 
 std::optional<std::vector<uint8_t>> SealSession(const os_crypt_async::Encryptor& encryptor,
@@ -80,6 +88,7 @@ std::optional<std::vector<uint8_t>> SealSession(const os_crypt_async::Encryptor&
   dict.Set("email", session.email);
   if (!session.account_id.empty()) dict.Set("accountId", session.account_id);
   if (!session.relationship.empty()) dict.Set("relationship", session.relationship);
+  if (!session.origin.empty()) dict.Set("origin", session.origin);
   const std::optional<std::string> json = base::WriteJson(dict);
   if (!json) return std::nullopt;
   std::optional<std::vector<uint8_t>> sealed = encryptor.EncryptString(*json);
@@ -105,6 +114,7 @@ std::optional<StoredSession> OpenSession(const os_crypt_async::Encryptor& encryp
   if (const std::string* name = dict->FindString("name")) session.name = *name;
   if (const std::string* email = dict->FindString("email")) session.email = *email;
   if (const auto* id = dict->FindString("relationship")) session.relationship = *id;
+  if (const auto* origin = dict->FindString("origin")) session.origin = *origin;
   if (const auto* id = dict->FindString("accountId"); id && IsValidAccountId(*id)) session.account_id = *id;
   return session;
 }

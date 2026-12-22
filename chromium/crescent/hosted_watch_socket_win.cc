@@ -74,7 +74,7 @@ struct HostedWatchSocket::State : public network::mojom::WebSocketHandshakeClien
     context->CreateWebSocket(
         url, /*requested_protocols=*/{}, net::StorageAccessApiStatus::kNone, net::IsolationInfo::CreateForInternalRequest(origin), std::move(headers),
         network::OriginatingProcessId::browser(), origin, network::mojom::ClientSecurityState::New(),
-        network::mojom::kWebSocketOptionBlockAllCookies, net::MutableNetworkTrafficAnnotationTag(kHostedTraffic), std::move(handshake),
+        network::mojom::kWebSocketOptionBlockAllCookies, net::MutableNetworkTrafficAnnotationTag(HostedTrafficFor(url)), std::move(handshake),
         // With none of these, a server's question (a password, a certificate) is answered by nothing and the connection fails.
         /*url_loader_network_observer=*/mojo::NullRemote(), /*auth_handler=*/mojo::NullRemote(), /*header_client=*/mojo::NullRemote(),
         /*throttling_profile_id=*/std::nullopt, network::GetNoOpNetworkRestrictionsId(),

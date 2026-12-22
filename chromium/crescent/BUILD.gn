@@ -639,8 +639,9 @@ if (is_win) {
 }
 # The data folder a test run of sync may work in, on Windows (sync_qa_folder.h).
 source_set("sync_qa_folder") {
-  sources = [ "sync_qa_folder.cc", "sync_qa_folder.h" ]
+  sources = [ "cloud_endpoints.h", "sync_qa_folder.cc", "sync_qa_folder.h" ]
   public_deps = [ "//base" ]
+  deps = [ "//url" ]
 }
 if (is_win) {
   executable("sync_qa_folder_smoke") {
@@ -650,9 +651,15 @@ if (is_win) {
   }
 }
 source_set("cloud_session_store") {
-  sources = [ "cloud_session_store.cc", "cloud_session_store.h" ]
-  public_deps = [ "//base" ]
+  sources = [ "cloud_endpoints.h", "cloud_session_store.cc", "cloud_session_store.h" ]
+  public_deps = [ "//base", "//url" ]
   deps = [ ":private_folder", "//components/os_crypt/async/common" ]
+}
+# The social sign-in listener on 127.0.0.1 (cloud_social_auth_server.h), with real connections to it on this computer only.
+executable("cloud_social_auth_server_smoke") {
+  testonly = true
+  sources = [ "cloud_social_auth.h", "cloud_social_auth_server.h", "cloud_social_auth_server_smoke.cc" ]
+  deps = [ ":cloud_account_policy", "//base", "//net", "//ui/gfx:native_ui_types" ]
 }
 executable("cloud_account_smoke") {
   testonly = true
@@ -1114,7 +1121,7 @@ executable("profile_delete_smoke") {
 # A joined Mac's sync rules (mac_sync_policy.h, change_origin.h, the collector's limits): pure, with synthetic values.
 executable("mac_sync_smoke") {
   testonly = true
-  sources = [ "mac_sync_smoke.cc", "mac_sync_policy.h", "first_pull_policy.h", "change_origin.cc", "change_origin.h", "welcome_window_policy.h", "site_icon_sync_policy.h" ]
+  sources = [ "mac_sync_smoke.cc", "mac_sync_policy.h", "first_pull_policy.h", "change_origin.cc", "change_origin.h", "welcome_window_policy.h", "site_icon_sync_policy.h", "workspace_registry.h" ]
   deps = [ ":phone_sync_collect", ":sync_crypto", ":sync_core", "//base" ]
 }
 # Moving the Hub to another computer (issue #274): the two state machines, the preconditions, the words and the swap and demote steps (hub_move_policy.h), pure.

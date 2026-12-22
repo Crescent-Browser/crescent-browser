@@ -37,6 +37,12 @@ inline bool MayRun(const Eligibility& e) {
   return e.joined && e.saved_replica_is_this_accounts;  // a signed-in Mac cannot be stopped: `join_paused` is not looked at
 }
 
+// Whether a test run may make its edits (--crescent-mac-sync-qa-edits) in the library that is open: only a test library, never a person's. That is the Hub of the manual QA enrollment
+// (`test_enrollment`), or a hosted library whose sync service is the one on this computer that this run named (`run_origin`, empty when it named none).
+inline bool MayEditForTest(bool test_enrollment, std::string_view open_hosted_origin, std::string_view run_origin) {
+  return test_enrollment || (!run_origin.empty() && open_hosted_origin == run_origin);
+}
+
 // ---- Which card Settings > Account shows for the sync of this Mac ----
 // A Mac that joined a Hub shows the joined Mac's card (JoinHubCard), which has the sync's rows. (Until 2026-12-06 it also had "Stop syncing this Mac" and, once stopped, the words and a Connect
 // button; a Mac signed in to an account that has a Hub cannot stop any more, so that state no longer exists.)
@@ -362,6 +368,7 @@ struct ProfileFacts {
   bool registry_valid = false;         // the Space registry reads
   bool has_import_library = false;     // an Arc / Chrome / Zen import left its library in the Profile
   size_t spaces = 0;                   // Spaces in the registry
+  bool space_customized = false;       // a Space of the registry is not as the browser made it (workspace_registry.h: IsUntouchedSpaceRecord)
   bool folders_known = false;          // the folders record reads
   size_t folders = 0;                  // sidebar folders (the Welcome folder excluded)
   bool pins_known = false;             // the pins can be counted (a window is open)
@@ -374,7 +381,7 @@ inline bool StarterSpaceIsStandIn(bool starter, bool hub_has_a_space, size_t spa
   return starter && !hub_has_a_space && spaces <= 1 && pins == 0 && folders == 0;
 }
 inline bool IsStarterProfile(const ProfileFacts& p) {
-  return p.may_be_published && p.registry_valid && !p.has_import_library && p.spaces <= 1 && p.folders_known && p.folders == 0 && p.pins_known && p.pins == 0 && p.favorites == 0;
+  return p.may_be_published && p.registry_valid && !p.has_import_library && p.spaces <= 1 && !p.space_customized && p.folders_known && p.folders == 0 && p.pins_known && p.pins == 0 && p.favorites == 0;
 }
 // A Profile with Spaces, folders or pins of its own (what the choice in Welcome step 11 is about). Not one that cannot be read yet.
 inline bool HasOwnLibrary(const ProfileFacts& p) {

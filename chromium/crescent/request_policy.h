@@ -18,6 +18,8 @@
 // accounts annotation (crescent_cloud_accounts, which carries an account
 // token) may reach only the accounts service, and the hosted sync annotation
 // (crescent_hosted_sync) only the two sync services (crescent/cloud_endpoints.h).
+// A test run of a developer build on Windows has its own (crescent_hosted_sync_qa), which may reach only the server this computer's browser named to
+// this process.
 // Disable with --disable-features=CrescentRequestPolicy for debugging.
 #pragma once
 #include <cstdint>
@@ -47,8 +49,9 @@ constexpr int32_t AnnotationHash(std::string_view id) {
 bool IsGoogleOwnedHost(std::string_view host);
 
 // Policy alone, without the feature switch. `from_renderer` is true when the
-// request's loader belongs to a renderer (not the browser process).
-RequestDecision DecideRequest(int32_t annotation_hash, const GURL& url, bool from_renderer);
+// request's loader belongs to a renderer (not the browser process). `run_endpoint` is the test run's sync server as this process was told it, empty
+// for none.
+RequestDecision DecideRequest(int32_t annotation_hash, const GURL& url, bool from_renderer, std::string_view run_endpoint = {});
 
 // What the network service applies: DecideRequest() when the feature is on.
 RequestDecision ApplyRequestPolicy(int32_t annotation_hash, const GURL& url, bool from_renderer);

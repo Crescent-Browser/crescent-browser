@@ -175,6 +175,7 @@ struct World {
   Json prompt;
   bool up = true;          // the Hub answers the joined Mac
   int fail_every = 0;      // not 0: one request in this many gets no answer
+  bool held = false;       // the joined Mac is signing out (DesktopReplica::Config::publish_held)
   size_t requests = 0, posts = 0;
   std::string last_refusal;
   size_t refused = 0;      // commands the joined Mac's guard or the Hub refused
@@ -208,7 +209,7 @@ struct World {
           answer.headers = lowered;
           return answer;
         },
-        .now = Now, .allow_loopback = true};
+        .now = Now, .allow_loopback = true, .publish_held = [this] { return held; }};
     join = std::make_unique<DesktopReplica>(join_config);
   }
   Json Call(const std::string& action, const Json& args = Json::MakeObject()) { return hub->Call(action, args); }
@@ -1103,6 +1104,30 @@ std::unique_ptr<Scene> SpaceScene(const std::vector<std::string>& names) {
   Settle(scene.get(), "linked");
   return scene;
 }
+// While the joined computer signs out, nothing of its library goes to the Hub any more; its own open tabs still come off (DesktopReplica::Config::publish_held).
+void HeldWhileSigningOut() {
+  const std::unique_ptr<Scene> scene = SpaceScene({"A"});
+  World& w = scene->w;
+  const std::string joined_id = S(ParseJson(w.join->CallText("status", "{}")), "device");
+  w.held = true;
+  // Its own tabs' command goes while nothing else is queued.
+  Json forget = Json::MakeObject();
+  forget.Set("command", ForgetDeviceCommand(joined_id, 0));
+  size_t posts = w.posts;
+  Check(Ok(ParseJson(w.join->CallText("command", CanonicalJson(forget)))) && Ok(ParseJson(w.join->CallText("sync", "{}"))) && w.posts == posts + 1, "its own tabs still come off while it signs out");
+  // A library edit is queued, and stays here.
+  Json pin = Json::MakeObject();
+  pin.Set("op", "node.create"); pin.Set("id", "pa_held"); pin.Set("type", "pin"); pin.Set("parent", "pa_A"); pin.Set("pos", "z"); pin.Set("content", Content("https://example.com/held", "Held"));
+  Json edit = Json::MakeObject();
+  edit.Set("command", PhoneCommand({pin}));
+  Check(Ok(ParseJson(w.join->CallText("command", CanonicalJson(edit)))), "an edit is queued");
+  posts = w.posts;
+  const Json held = ParseJson(w.join->CallText("sync", "{}"));
+  Check(!Ok(held) && S(held, "error") == "SIGNING_OUT" && w.posts == posts && !w.HubTree().count("pa_held"), "the edit is not sent while it signs out: " + CanonicalJson(held));
+  w.held = false;  // (the sign-out failed, or the account signed in again)
+  Check(Ok(ParseJson(w.join->CallText("sync", "{}"))) && w.HubTree().count("pa_held"), "and goes once the hold is let go");
+}
+
 void SpaceOrder() {
   g_scenario = "the order of Spaces";
   auto scene = SpaceScene({"a", "b", "c", "d"});
@@ -2086,6 +2111,7 @@ int main() {
   g_apply.last_space_follows_trash = true;
   OpenTabsOnBothComputers();
   RevokedMemberSeenByAnotherMember();
+  HeldWhileSigningOut();
   // CRESCENT_TWO_DESKTOP_ADDED=1: only the scenarios of a Profile made on the Hub Mac and added on the joined Mac.
   if (std::getenv("CRESCENT_TWO_DESKTOP_ADDED")) {
     AddedProfile(false, false);

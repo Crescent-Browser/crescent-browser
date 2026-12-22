@@ -1,14 +1,19 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // The one-time listener on 127.0.0.1 that the browser is sent back to after a social sign-in. Included by the two platform halves only (cloud_social_auth.h), and used on the
-// browser's IO sequence. It answers one request that carries this attempt's state, with a page that loads nothing, and nothing else.
+// browser's IO sequence. It answers one request that carries this attempt's state, with a page that loads nothing, and nothing else. Any local process can reach the port, so no
+// connection may hold it: each has a few seconds to send a complete request, a refused one is closed after its answer, and when all are taken the oldest makes room.
 #ifndef CRESCENT_CLOUD_SOCIAL_AUTH_SERVER_H_
 #define CRESCENT_CLOUD_SOCIAL_AUTH_SERVER_H_
 
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
 
+#include "base/functional/bind.h"
 #include "base/functional/callback.h"
+#include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "crescent/cloud_social_auth.h"
 #include "crescent/cloud_social_auth_page.h"
 #include "net/base/ip_address.h"
@@ -24,6 +29,8 @@ namespace crescent::cloud::social_server {
 
 inline constexpr int kMaxConnections = 8;
 inline constexpr int kMaxRequestBytes = 8 * 1024;
+// A browser sends its request as soon as it has connected.
+inline constexpr base::TimeDelta kRequestDeadline = base::Seconds(5);
 inline constexpr auto kLoopbackAnnotation = net::DefineNetworkTrafficAnnotation(
     "crescent_social_loopback", R"(
       semantics {
@@ -42,7 +49,9 @@ inline constexpr auto kLoopbackAnnotation = net::DefineNetworkTrafficAnnotation(
 
 class LoopbackServer final : public net::HttpServer::Delegate {
  public:
-  LoopbackServer(std::string state, SocialAuthLoopback::Completion completion);
+  LoopbackServer(std::string state,
+                 SocialAuthLoopback::Completion completion,
+                 base::TimeDelta request_deadline = kRequestDeadline);
   ~LoopbackServer() override;
 
   // The port listened on, or 0.
@@ -55,16 +64,20 @@ class LoopbackServer final : public net::HttpServer::Delegate {
   void OnWebSocketMessage(int id, std::string message) override;
   void OnHttpRequest(int id, const net::HttpServerRequestInfo& request) override;
 
+  void Refuse(int id);
+
   const std::string state_;
   SocialAuthLoopback::Completion completion_;
+  const base::TimeDelta request_deadline_;
   int port_ = 0;
-  int connections_ = 0;
   std::unique_ptr<net::HttpServer> server_;
+  // The connections still to send their request, by id, which grows with each one.
+  std::map<int, std::unique_ptr<base::OneShotTimer>> awaiting_;
 };
 
 // (Outside the class, as Chromium asks of a header.)
-inline LoopbackServer::LoopbackServer(std::string state, SocialAuthLoopback::Completion completion)
-    : state_(std::move(state)), completion_(std::move(completion)) {}
+inline LoopbackServer::LoopbackServer(std::string state, SocialAuthLoopback::Completion completion, base::TimeDelta request_deadline)
+    : state_(std::move(state)), completion_(std::move(completion)), request_deadline_(request_deadline) {}
 
 inline LoopbackServer::~LoopbackServer() = default;
 
@@ -85,14 +98,23 @@ inline int LoopbackServer::Listen() {
 }
 
 inline void LoopbackServer::OnConnect(int id) {
-  if (++connections_ > kMaxConnections) {
-    server_->Close(id);
-    return;
+  // The newest is the one that can still be the browser coming back.
+  if (awaiting_.size() >= kMaxConnections) {
+    server_->Close(awaiting_.begin()->first);
   }
   server_->SetReceiveBufferSize(id, kMaxRequestBytes);
+  auto& deadline = awaiting_[id];
+  deadline = std::make_unique<base::OneShotTimer>();
+  // |this| owns the timer, so it cannot fire after it.
+  deadline->Start(FROM_HERE, request_deadline_, base::BindOnce(&net::HttpServer::Close, base::Unretained(server_.get()), id));
 }
 
-inline void LoopbackServer::OnClose(int id) { --connections_; }
+inline void LoopbackServer::OnClose(int id) { awaiting_.erase(id); }
+
+inline void LoopbackServer::Refuse(int id) {
+  server_->Send404(id, kLoopbackAnnotation);
+  server_->Close(id);
+}
 
 inline void LoopbackServer::OnWebSocketRequest(int id, const net::HttpServerRequestInfo&) {
   server_->Close(id);
@@ -101,15 +123,16 @@ inline void LoopbackServer::OnWebSocketRequest(int id, const net::HttpServerRequ
 inline void LoopbackServer::OnWebSocketMessage(int id, std::string) { server_->Close(id); }
 
 inline void LoopbackServer::OnHttpRequest(int id, const net::HttpServerRequestInfo& request) {
+  awaiting_.erase(id);
   if (!completion_ || !request.data.empty() ||
       !request.GetHeaderValue("transfer-encoding").empty()) {
-    server_->Send404(id, kLoopbackAnnotation);
+    Refuse(id);
     return;
   }
   auto callback = ParseNativeLoopbackRequest(request.method, request.GetHeaderValue("host"),
                                              request.path, port_, state_);
   if (!callback) {
-    server_->Send404(id, kLoopbackAnnotation);
+    Refuse(id);
     return;
   }
 
