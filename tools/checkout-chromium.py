@@ -4,19 +4,25 @@ Default is a read-only preflight; --fetch performs the source/dependency downloa
 """
 import argparse,ast,json,os,pathlib,shutil,subprocess,sys,signal,time,re
 root=pathlib.Path(__file__).resolve().parents[1]
+windows=os.name=='nt'
+if windows:import windows_job
 parser=argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--fetch',action='store_true')
 parser.add_argument('--no-hooks',action='store_true',help='skip gclient runhooks after the sync (clang, PGO profiles, ...): the build needs them')
 args=parser.parse_args()
-pin=json.loads((root/'tools/chromium-target.json').read_text())
+pin=json.loads((root/'tools/chromium-target.json').read_text(encoding='utf-8'))
 for name in ('revision','depotToolsRevision'):
  if not re.fullmatch(r'[0-9a-f]{40}',pin[name]):sys.exit(f'Malformed {name}: expected an exact 40-character Git commit.')
-depot=root/'.cache/depot_tools';checkout=root/'.cache/chromium';source=checkout/'src'
+cache=root/'.cache'
+if windows:cache=cache.resolve()  # a junction to a short path keeps the tree under Windows' path limit only if the tools use that spelling
+depot=cache/'depot_tools';checkout=cache/'chromium';source=checkout/'src'
+gclient=depot/('gclient.bat' if windows else 'gclient')
 preflight=subprocess.run([sys.executable,str(root/'tools/chromium-preflight.py')],capture_output=True,text=True)
 state=json.loads(preflight.stdout)
+os.environ.update(state.get('toolchainEnvironment',{}))  # Windows: toolchain and git settings for this process and its children
 blockers=[]
-if not state['readyToAttemptCheckout']:blockers.append('Xcode license, SDK or first-launch setup is not ready.')
-if not (depot/'gclient').is_file():blockers.append('Pinned depot_tools checkout is missing.')
+if not state['readyToAttemptCheckout']:blockers.append('git is not on PATH.' if windows else 'Xcode license, SDK or first-launch setup is not ready.')
+if not gclient.is_file():blockers.append('Pinned depot_tools checkout is missing.')
 else:
  actual=subprocess.check_output(['git','-C',str(depot),'rev-parse','HEAD'],text=True).strip()
  if actual!=pin['depotToolsRevision']:blockers.append('depot_tools revision differs from the recorded pin.')
@@ -51,16 +57,24 @@ legacy_spec=gclient_spec({},False,False)
 spec=gclient_spec(swift,True,True)
 known=(legacy_spec,gclient_spec({},False,True),gclient_spec(swift,False,True),spec)
 config=checkout/'.gclient'
-if config.exists() and config.read_text() not in known:sys.exit('Existing .gclient differs from every configuration this tool knows; refusing overwrite.')
-config.write_text(spec)
-env=os.environ.copy();env.update({'PATH':str(depot)+os.pathsep+env.get('PATH',''),'DEPOT_TOOLS_UPDATE':'0','DEPOT_TOOLS_METRICS':'0','DEPOT_TOOLS_COLLECT_METRICS':'0','PYTHONUNBUFFERED':'1','DEVELOPER_DIR':state['developerDirectory'],'CIPD_CACHE_DIR':str(root/'.cache/cipd'),'VPYTHON_VIRTUALENV_ROOT':str(root/'.cache/vpython')})
+if config.exists() and config.read_text(encoding='utf-8') not in known:sys.exit('Existing .gclient differs from every configuration this tool knows; refusing overwrite.')
+config.write_bytes(spec.encode())
+env=os.environ.copy();env.update({'PATH':str(depot)+os.pathsep+env.get('PATH',''),'DEPOT_TOOLS_UPDATE':'0','DEPOT_TOOLS_METRICS':'0','DEPOT_TOOLS_COLLECT_METRICS':'0','PYTHONUNBUFFERED':'1','CIPD_CACHE_DIR':str(cache/'cipd'),'VPYTHON_VIRTUALENV_ROOT':str(cache/'vpython')})
+if not windows:env['DEVELOPER_DIR']=state['developerDirectory']
 env.pop('GIT_CACHE_PATH',None)
 # Old cache-seeded clones already own their shallow objects. Point their fetch
 # remotes at the same upstream before gclient runs: gclient treats a URL switch
 # as a request to fetch every branch, even when --no-history was requested.
 cache_root=(root/'.cache/chromium-git-cache').resolve()
-git_dirs=subprocess.check_output(['find',str(source),'-type','d','-name','.git','-prune','-print'],text=True).splitlines() if source.exists() else []
+git_dirs=[]
+junction=getattr(os.path,'isjunction',lambda path:False)
+for folder,names,_ in os.walk(source):  # `find -type d -name .git -prune`, which Windows does not have
+ names[:]=[name for name in names if not junction(os.path.join(folder,name))]  # os.walk follows Windows junctions into other checkouts
+ if '.git' in names:
+  names.remove('.git')
+  if not os.path.islink(os.path.join(folder,'.git')):git_dirs.append(os.path.join(folder,'.git'))
 for git_dir in git_dirs:
+ if source.resolve() not in pathlib.Path(git_dir).resolve().parents:continue  # another checkout's settings are not ours to change
  repo=pathlib.Path(git_dir).parent
  remote=subprocess.run(['git','-C',str(repo),'remote','get-url','origin'],capture_output=True,text=True)
  cached=pathlib.Path(remote.stdout.strip())
@@ -68,25 +82,35 @@ for git_dir in git_dirs:
  upstream=subprocess.check_output(['git','--git-dir='+str(cached),'config','--get','remote.origin.url'],text=True).strip()
  if not upstream.startswith('https://'):sys.exit('Unexpected cache upstream; refusing remote migration.')
  subprocess.run(['git','-C',str(repo),'remote','set-url','origin',upstream],check=True)
-command=[str(depot/'gclient'),'sync','--no-history','--nohooks','--revision','src@'+pin['revision']]
+command=[str(gclient),'sync','--no-history','--nohooks','--revision','src@'+pin['revision']]
 log_path=root/'build/chromium-sync.log';log_path.parent.mkdir(exist_ok=True)
-log=log_path.open('a')
+log=log_path.open('a',encoding='utf-8')
+if windows:
+ # With DEPOT_TOOLS_UPDATE=0 nothing else installs depot_tools' own Python and its python3.bat and git.bat.
+ bootstrap=subprocess.run(['cmd','/c',str(depot/'bootstrap/win_tools.bat')],cwd=depot,env=env,stdin=subprocess.DEVNULL,stdout=log,stderr=subprocess.STDOUT)
+ if bootstrap.returncode:sys.exit(f'depot_tools bootstrap failed ({bootstrap.returncode}); inspect {log_path}.')
 log.write('\nStarting pinned sync at '+time.strftime('%Y-%m-%d %H:%M:%S')+'\n');log.flush()
-child=subprocess.Popen(command,cwd=checkout,env=env,start_new_session=True,stdout=log,stderr=subprocess.STDOUT)
-print(f'Sync output: {log_path}',flush=True)
+# Its own process group, so it can be stopped as one. On Windows an empty stdin answers cmd's "Terminate batch job?".
+group={'creationflags':subprocess.CREATE_NEW_PROCESS_GROUP,'stdin':subprocess.DEVNULL} if windows else {'start_new_session':True}
+child=subprocess.Popen(command,cwd=checkout,env=env,stdout=log,stderr=subprocess.STDOUT,**group)
+job=None
 def stop_child(*_):
- if child.poll() is None:
+ if windows:windows_job.stop(child,job,20)
+ elif child.poll() is None:
   os.killpg(child.pid,signal.SIGTERM)
   try:child.wait(timeout=20)
   except subprocess.TimeoutExpired:os.killpg(child.pid,signal.SIGKILL);child.wait()
-signal.signal(signal.SIGTERM,lambda *_:(stop_child(),sys.exit(143)))
+disk=cache if windows else root  # the junction's target may be on another drive
 try:
+ if windows:job=windows_job.Job(child)
+ for name in ('SIGTERM','SIGBREAK') if windows else ('SIGTERM',):signal.signal(getattr(signal,name),lambda *_:(stop_child(),sys.exit(143)))
+ print(f'Sync output: {log_path}',flush=True)
  last_report=time.monotonic()
  while child.poll() is None:
-  if shutil.disk_usage(root).free<15*1024**3:
+  if shutil.disk_usage(disk).free<15*1024**3:
    stop_child();sys.exit('Stopped source sync at the 15 GiB free-space floor; partial checkout retained for resume.')
   if time.monotonic()-last_report>=30:
-   print(f'Sync running; {shutil.disk_usage(root).free/1024**3:.1f} GiB free.',flush=True);last_report=time.monotonic()
+   print(f'Sync running; {shutil.disk_usage(disk).free/1024**3:.1f} GiB free.',flush=True);last_report=time.monotonic()
   time.sleep(2)
  if child.returncode:
   print(f'Sync failed ({child.returncode}); inspect {log_path}.',flush=True);sys.exit(child.returncode)
@@ -96,7 +120,7 @@ actual=subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD'],text=
 if actual!=pin['revision']:sys.exit('Checkout revision mismatch.')
 # A successful gclient exit can still leave an interrupted submodule checkout
 # unresolved. Verify actual dependency HEADs rather than trusting its index.
-entries=ast.literal_eval(ast.parse((checkout/'.gclient_entries').read_text()).body[0].value)
+entries=ast.literal_eval(ast.parse((checkout/'.gclient_entries').read_text(encoding='utf-8')).body[0].value)
 checked=0;mismatches=[]
 for name,url in entries.items():
  if not isinstance(url,str) or not url.startswith('https://') or '@' not in url or ':' in name:continue
@@ -108,13 +132,13 @@ for name,url in entries.items():
  checked+=1
  if result.returncode or result.stdout.strip()!=revision:mismatches.append({'path':name,'expected':revision,'actual':result.stdout.strip()})
 report={'sourceRevision':actual,'checked':checked,'mismatches':mismatches}
-(root/'build/chromium-dependency-check.json').write_text(json.dumps(report,indent=2)+'\n')
+(root/'build/chromium-dependency-check.json').write_bytes((json.dumps(report,indent=2)+'\n').encode())
 if mismatches:sys.exit('Dependency check failed; inspect build/chromium-dependency-check.json. No source files reset.')
 print(f'Pinned checkout and {checked} Git dependencies verified.',flush=True)
 if args.no_hooks:sys.exit(print('Hooks skipped (--no-hooks): run gclient runhooks before building.') or 0)
 # The sync ran with --nohooks. The hooks download the clang that matches this Chromium, the PGO profiles and other tools.
-log=log_path.open('a');log.write('\nStarting runhooks at '+time.strftime('%Y-%m-%d %H:%M:%S')+'\n');log.flush()
-hooks=subprocess.run([str(depot/'gclient'),'runhooks'],cwd=checkout,env=env,stdout=log,stderr=subprocess.STDOUT)
+log=log_path.open('a',encoding='utf-8');log.write('\nStarting runhooks at '+time.strftime('%Y-%m-%d %H:%M:%S')+'\n');log.flush()
+hooks=subprocess.run([str(gclient),'runhooks'],cwd=checkout,env=env,stdout=log,stderr=subprocess.STDOUT)
 log.close()
 if hooks.returncode:sys.exit(f'gclient runhooks failed ({hooks.returncode}); inspect {log_path}.')
 print('Hooks done. Next: stage and apply the patches, then build.')

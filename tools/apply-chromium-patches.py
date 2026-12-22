@@ -2,6 +2,7 @@
 """Apply Crescent's reviewed patches to the pinned, project-local Chromium tree."""
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -11,11 +12,13 @@ import patch_stream
 
 root = Path(__file__).resolve().parents[1]
 source = root / '.cache/chromium/src'
+if os.name == 'nt':
+    source = source.resolve()  # through the .cache junction: the short path keeps file names under Windows' limit
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--check', action='store_true', help='Verify applicability without editing source')
 parser.add_argument('--reverse', action='store_true', help='Undo the whole stack, last patch to first, as one unit (with --check: only verify that it can be undone)')
 args = parser.parse_args()
-pin = json.loads((root / 'tools/chromium-target.json').read_text())
+pin = json.loads((root / 'tools/chromium-target.json').read_text(encoding='utf-8'))
 revision = subprocess.check_output(['git', '-C', str(source), 'rev-parse', 'HEAD'], text=True).strip()
 if revision != pin['revision']:
     sys.exit('Source revision differs from the verified pin.')
