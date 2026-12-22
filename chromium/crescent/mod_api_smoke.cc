@@ -299,7 +299,7 @@ std::vector<Case> Cases() {
   cases.emplace_back("a mod that is on, with no permission at all", Mod(true, true, true, {}), true, false, "PERMISSION(spaces.read): ");
   cases.emplace_back("a mod that is on, with the permission", Mod(true, true, true, {"spaces.read"}), true, true, "");
   {
-    crescent::ModCallerFacts facts;  // the SuperBoost component, as the adapter reports it (no component has an id yet, IsSuperBoostExtensionId): a boost's permissions, judged as a mod's are
+    crescent::ModCallerFacts facts;  // the SuperBoost component, as the adapter reports it: a boost's permissions, judged as a mod's are
     facts.has_extension = true;
     facts.is_super_boost = true;
     facts.boost_verified = true;
@@ -361,12 +361,13 @@ void Classification() {
     facts.boost_verified = true;
     Require(crescent::ClassifyCaller(facts).boost_verified, "an identified boost comes through");
   }
-  Require(!crescent::IsSuperBoostExtensionId(""), "no id is the SuperBoost component's while there is no component");
+  Require(!crescent::IsSuperBoostExtensionId(""), "no id is not the SuperBoost component's");
   Require(crescent::IsSuperBoostExtensionIdOf("abcdefghijklmnopabcdefghijklmnop", "abcdefghijklmnopabcdefghijklmnop"), "the component's id is the component's");
   Require(!crescent::IsSuperBoostExtensionIdOf("abcdefghijklmnopabcdefghijklmnop", "ponmlkjihgfedcbaponmlkjihgfedcba") && !crescent::IsSuperBoostExtensionIdOf("", "") &&
               !crescent::IsSuperBoostExtensionIdOf("abcdefghijklmnopabcdefghijklmnop", ""),
           "another id, and no id at all, are not the component's");
-  Require(!crescent::IsSuperBoostExtensionId("abcdefghijklmnopabcdefghijklmnop"), "an id is not the SuperBoost component's while there is none");
+  Require(!crescent::IsSuperBoostExtensionId("abcdefghijklmnopabcdefghijklmnop"), "another id is not the SuperBoost component's");
+  Require(crescent::IsSuperBoostExtensionId("pghoofgodmipoaapiibacekpmjmcicgg"), "the SuperBoost component's id is its own");
   Require(crescent::ModApiMethodOfEvent(crescent::kModApiThemeChangedEvent) == "theme.onChanged", "the theme event's method");
   Require(crescent::ModApiMethodOfEvent(crescent::kModApiSpacesChangedEvent) == "spaces.onChanged", "the Spaces event's method");
   Require(crescent::ModApiMethodOfEvent(crescent::kModApiSpacesActiveChangedEvent) == "spaces.onActiveChanged", "the active-Space event's method");

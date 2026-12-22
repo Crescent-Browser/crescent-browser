@@ -11,11 +11,12 @@
 
 #include <native/core/config/mod_api_gate.h>
 
+#include "crescent/superboost_plan.h"
+
 namespace crescent {
 
-// The extension id of the SuperBoost component (v0.2 rows 5 and 10, which are not in this tree yet). Empty means there is no such component: no caller is it. When row 5 makes the
-// component's key, this is the one line that changes, together with the allowlist of the component entry of `crescent` in _permission_features.json (0008 patch).
-inline constexpr char kSuperBoostExtensionId[] = "";
+// The extension id of the SuperBoost component is kSuperBoostExtensionId (superboost_plan.h). The component entry of `crescent` in _permission_features.json and
+// `crescentBoosts` in _api_features.json allow it by the SHA-1 of that id (0017-superboost-js.patch); tests/mod_api_wiring.test.mjs holds them together.
 
 // The events of version 1, by the name Chromium dispatches them under (the schemas' names, crescent_theme.json and crescent_spaces.json).
 inline constexpr char kModApiThemeChangedEvent[] = "crescent.theme.onChanged";
@@ -29,8 +30,7 @@ inline constexpr char kModApiWidgetClickedEvent[] = "crescent.widgets.onClicked"
 // "spaces.onChanged" for "crescent.spaces.onChanged": the name the gate and the permission table use. An empty view when `event` is not under "crescent.".
 std::string_view ModApiMethodOfEvent(std::string_view event);
 
-// Whether `id` is the id of the SuperBoost component, `known` (an empty `known`: there is none, and nothing is it). Takes the id as an argument so that the check is not a
-// constant while kSuperBoostExtensionId is empty (the strict build refuses code that is never reached).
+// Whether `id` is the id of the SuperBoost component, `known` (an empty `known`: nothing is it).
 bool IsSuperBoostExtensionIdOf(std::string_view id, std::string_view known);
 // Whether `id` is the SuperBoost component's (kSuperBoostExtensionId).
 bool IsSuperBoostExtensionId(std::string_view id);
@@ -45,7 +45,7 @@ struct ModCallerFacts {
   bool has_extension = false;
   // The component with kSuperBoostExtensionId (its location is the component's, and its id is that one).
   bool is_super_boost = false;
-  // The call is made for a boost the browser has identified (ModApiGate::BoostPermissionsFor). The component alone is not one: without it nothing is allowed.
+  // The call is made for a boost the browser has identified (ModApiGate::RunForBoost). The component alone is not one: without it nothing is allowed.
   bool boost_verified = false;
   // The mods engine installed this extension id (kModsInstalledPref): it is a mod's.
   bool installed_by_engine = false;

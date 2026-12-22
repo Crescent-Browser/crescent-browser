@@ -227,3 +227,13 @@ Round 2 adds the history lines: `CRESCENT_THEME_ON_CHANGED`, `CRESCENT_SPACES_ON
 - History values: `CRESCENTWIDGETS_SET` (2009) and `CRESCENT_WIDGETS_ON_CLICKED` (590), appended lines like `0008`'s, with the same rule at a rebase (and when another patch has taken the number).
 
 `git apply` passes on pristine copies of the files with `0001` to `0016` applied. It has not been compiled.
+## SuperBoost scripts (0019)
+
+`0019-superboost-js.patch` is written by hand, against the stack through `0018`. It is what the scripts of the boosts need from Chromium beyond what `0016` gave. Its code is in `chromium/crescent/superboost_*` and `superboost/extension/service_worker.js`.
+
+- **`runtime.json`** names `userScriptWorldId` in `MessageSender`: a build with DCHECKs ends a worker that is given a sender with a field its schema does not have.
+
+- **Which world sent a message.** This Chromium tells an extension that a user script sent a message, and not from which world. The patch adds `user_script_world_id` to the messaging endpoint (`message_port.mojom`, `messaging_endpoint.h` and its traits), sets it in the sending renderer from the world the script runs in (`ipc_message_sender.cc`, with `IsolatedWorldManager::GetUserScriptWorldId` and an accessor in `script_context.h`), and shows it to the receiver as `sender.userScriptWorldId` (`native_renderer_messaging_service.cc`). Only the SuperBoost component's own id is given it: the sender of every other extension is as Chromium makes it. The SuperBoost worker names the boost by it, never by anything in the message. A renderer that was taken over could still name another world, so the browser checks each call against the document it came from.
+- **`crescentBoosts.call`.** A schema of its own (`crescent_boosts.json`), allowed to the SuperBoost component alone by the SHA-1 of its id, in `_api_features.json`, `_permission_features.json` (where it replaces the placeholder of `0008`), and the function registration.
+- **The history lines** `CRESCENTBOOSTS_CALL = 2010` in `extension_function_histogram_value.h` and `enums.xml`. Their context is the last line before them, `CRESCENTWIDGETS_SET = 2009` of `0018-mod-widgets.patch`, with no gap. When lines are added above them, renumber and re-make these two hunks.
+

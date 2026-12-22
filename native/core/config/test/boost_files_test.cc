@@ -1221,7 +1221,7 @@ void ShippedExample(const char* path) {
     CheckLines(file.paths, {"/mail/*"}, "paths");
     CheckLines(file.exclude, {"/mail/u/*/popout*"}, "exclude");
     CheckLines(file.permissions, {"tabs.open"}, "permissions");
-    Check(file.commands.size() == 1 && file.commands[0].name == "snooze-monday" && file.commands[0].key.has_value(), "the command and its key");
+    Check(file.commands.size() == 1 && file.commands[0].name == "open-calendar" && file.commands[0].key.has_value(), "the command and its key");
     Check(file.vars.size() == 1 && file.vars[0].name == "density" && file.var_loads.empty(), "the var");
     Check(BoostMatchesPage(file, "https", "mail.google.com", "/mail/u/0/") && !BoostMatchesPage(file, "https", "mail.google.com", "/mail/u/0/popout?x"),
           "its pages");

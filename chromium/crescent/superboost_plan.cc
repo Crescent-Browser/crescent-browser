@@ -5,6 +5,8 @@
 #include <cstdint>
 #include <utility>
 
+#include <native/core/config/migrations.h>
+
 namespace crescent {
 
 SuperBoostStatus::SuperBoostStatus() = default;
@@ -112,12 +114,27 @@ void AddCss(SuperBoostEntry* entry, std::string_view part, const std::string& cs
   entry->css.push_back(std::move(one));
 }
 
+// The script of an entry is what this read found, never an earlier one: what runs is what is on disk and was approved.
+void SetScript(const SuperBoostFiles& files, SuperBoostEntry* entry) {
+  entry->has_script = files.script.has_value() || !files.script_problem.empty();
+  entry->script.clear();
+  entry->script_hash.clear();
+  entry->script_problem = files.script_problem;
+  // Not a hash of any bytes: it differs from every approved one.
+  if (files.script_too_large) entry->script_hash = "too-large";
+  if (!files.script || !entry->script_problem.empty()) return;
+  entry->script_hash = config::Sha256Hex(*files.script);
+  entry->script_problem = config::BoostScriptProblem(*files.script);
+  if (entry->script_problem.empty()) entry->script = *files.script;
+}
+
 // The entry of a boost whose files did not read cleanly: the last good one with a status that says why, or none loaded.
 SuperBoostEntry Unclean(const SuperBoostFiles& files, const SuperBoostEntry* before, const std::string& reason) {
   if (before && before->file.ok) {
     SuperBoostEntry kept = *before;
     kept.status.state = SuperBoostState::kKept;
     kept.status.message = "Using the last version that read cleanly: " + reason + ".";
+    SetScript(files, &kept);
     return kept;
   }
   SuperBoostEntry entry;
@@ -127,7 +144,7 @@ SuperBoostEntry Unclean(const SuperBoostFiles& files, const SuperBoostEntry* bef
   entry.status.name = files.id;
   entry.status.state = SuperBoostState::kNotLoaded;
   entry.status.message = "Not loaded: " + reason + ".";
-  entry.has_script = files.has_script;
+  SetScript(files, &entry);
   return entry;
 }
 
@@ -160,10 +177,10 @@ SuperBoostEntry ReadEntry(const SuperBoostFiles& files, config::Os os, config::B
 
   SuperBoostEntry entry;
   entry.file = std::move(file);
-  entry.has_script = files.has_script;
   if (files.zap) {
     for (config::ZapRule& rule : config::ListZaps(*files.zap)) entry.zaps.push_back(std::move(rule.selector));
   }
+  SetScript(files, &entry);
   // Variables first (the CSS may use them), then the person's CSS, then Zap's rules, which hide things and so come last.
   AddCss(&entry, "vars", config::BoostVarsCss(entry.file));
   if (files.style) AddCss(&entry, "style", *files.style);
@@ -185,13 +202,13 @@ SuperBoostEntry ReadEntry(const SuperBoostFiles& files, config::Os os, config::B
   } else if (!has_pages) {
     entry.status.state = SuperBoostState::kNoPage;
     entry.status.message = "It is for no page" + (entry.file.warnings.empty() ? std::string() : ": " + entry.file.warnings.front()) + ".";
-  } else if (!has_css) {
+  } else if (!has_css && !entry.has_script) {
     entry.status.state = SuperBoostState::kNoPage;
-    entry.status.message = "It has no CSS to apply.";
+    entry.status.message = "It has no CSS and no script.";
   } else {
     entry.status.state = SuperBoostState::kOn;
     entry.status.message = loads.empty() ? std::string() : "Its CSS " + loads + ".";
-    entry.applies = true;
+    entry.applies = has_css;
   }
   return entry;
 }
@@ -232,6 +249,8 @@ std::string SuperBoostSnapshotKey(const SuperBoostSnapshot& snapshot) {
     put_status(entry.status);
     put(entry.applies ? "applies" : "no");
     put(entry.has_script ? "script" : "no-script");
+    put(entry.script_hash);
+    put(entry.script_problem);
     put(file.ok ? "ok" : "not-ok");
     put(file.enabled ? "on" : "off");
     put(file.http ? "http" : "https");
@@ -242,6 +261,15 @@ std::string SuperBoostSnapshotKey(const SuperBoostSnapshot& snapshot) {
     put(std::to_string(static_cast<int>(file.run_at)));
     put(std::to_string(static_cast<int>(file.world)));
     put_all(file.permissions);
+    for (const config::BoostVar& var : file.vars) {
+      put(var.name);
+      put(var.value);
+    }
+    for (const config::BoostCommand& command : file.commands) {
+      put(command.name);
+      put(command.title);
+      put(command.key ? std::to_string(command.key->modifiers) + command.key->key : std::string());
+    }
     for (const SuperBoostCss& css : entry.css) put(css.url);
   }
   return key;

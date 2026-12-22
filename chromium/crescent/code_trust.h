@@ -9,7 +9,9 @@
 #ifndef CRESCENT_CODE_TRUST_H_
 #define CRESCENT_CODE_TRUST_H_
 
+#include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "base/files/file_path.h"
@@ -81,6 +83,8 @@ class PreparedApproval {
   ~PreparedApproval();
   bool ok() const { return ok_; }
   const std::string& error() const { return error_; }
+  // The bytes of one file of the version that was read, which are the bytes Finish installs; none when it has no such file.
+  std::optional<std::string> File(std::string_view path) const;
 
  private:
   friend class CodeTrust;

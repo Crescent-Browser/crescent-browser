@@ -3,6 +3,7 @@
 // runs without Chromium's build can see. The rules themselves are in the core's crescent_config_mod_api_gate test and in mod_api_smoke; the page side is
 // tools/chromium-crescent-api-live-smoke.mjs.
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
 import {dirname, resolve} from 'node:path';
@@ -50,10 +51,19 @@ test('the permission is for an unpacked extension, and for the SuperBoost compon
   assert.ok(!('allowlist' in unpacked), 'an unpacked extension needs no allowlist: the gate decides');
   assert.equal(component.location, 'component');
   assert.equal(component.allowlist.length, 1);
-  // One line changes when row 5 gives the component an id: this is the check that the other changes with it.
-  const id = /kSuperBoostExtensionId\[\] = "([a-p]*)";/.exec(crescent('mod_api_permissions.h'))[1];
-  const placeholder = /^0{40}$/.test(component.allowlist[0]);
-  assert.equal(id === '', placeholder, 'the SuperBoost id is empty exactly while the allowlist holds the placeholder');
+  // 0008 holds a placeholder; 0019 puts the SuperBoost component's id there, hashed as Chromium compares it.
+  const id = /kSuperBoostExtensionId\[\] = "([a-p]{32})";/.exec(crescent('superboost_plan.h'))[1];
+  const hashed = createHash('sha1').update(id).digest('hex').toUpperCase();
+  const later = read('chromium/patches/0019-superboost-js.patch');
+  assert.ok(later.includes(`-      "${component.allowlist[0]}"  // SuperBoost (placeholder)\n`), '0019 takes the placeholder out');
+  assert.ok(later.includes(`+      "${hashed}"  // Crescent SuperBoost\n`), '0019 allows the component');
+  // The internal namespace: the component only.
+  const start = later.indexOf('+  "crescentBoosts": {');
+  const boosts = later.slice(start, later.indexOf('+  },', start));
+  assert.match(boosts, /"location": "component",/);
+  assert.match(boosts, /"dependencies": \["permission:crescent"\],/);
+  assert.ok(boosts.includes(`"${hashed}"`), 'allowed to that id alone');
+  assert.equal(boosts.match(/"[0-9A-F]{40}"/g).length, 1);
 });
 
 test('the features: every namespace needs the permission, in an extension page only, and the manifest key is unpacked and MV3', () => {

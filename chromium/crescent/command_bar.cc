@@ -132,7 +132,9 @@
 #include "crescent/split_widths.h"
 #include "crescent/start_pages_profile.h"
 #include "crescent/start_page_policy.h"
+#include "crescent/superboost_service.h"
 #include "crescent/superboost_site.h"
+#include "crescent/superboost_tabs.h"
 #include "crescent/superboost_zap.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
@@ -314,6 +316,8 @@ constexpr int kMenuNoteAction = -2153;
 constexpr int kProviderRowAction = -2154;
 // A mod's panel command (mod_panels.h): `user_id` is its id.
 constexpr int kModPanelAction = -2155;
+// A command of a boost whose script runs on the page in front (crescent/superboost_script_policy.h); `user_id` is its id.
+constexpr int kBoostCommandAction = -2156;
 
 const std::array<ActionSpec, 14>& Actions() {
   static const std::array<ActionSpec, 14> actions{{
@@ -1225,6 +1229,7 @@ class CommandBar : public AutocompleteController::Observer,
   void AppendUserCommandRows(std::u16string_view query, std::vector<Row>* rows, std::vector<int>* found) const;
   void RunUserCommand(const Row& row);
   void RunModPanelRow(std::string id);
+  void AppendBoostCommandRows(std::u16string_view query, std::vector<Row>* rows, std::vector<int>* found) const;
   // commands.jsonc changed (or was read) while the bar is open: the rows are made again from the entries as they are now.
   void OnCommandEntriesChanged();
   void RebuildRowViews();
@@ -1849,6 +1854,7 @@ std::vector<Row> CommandBar::ActionRows(std::u16string_view query, size_t limit,
     found.push_back(score);
   }
   AppendUserCommandRows(query, &rows, &found);
+  AppendBoostCommandRows(query, &rows, &found);
   // Typed text also finds the groups of menus.toml (by title and alias) and its rows outside any group.
   if (!query.empty()) AppendMenuRows("", query, &rows, &found);
   // @actions lists every entry of commands.jsonc that is offered here and that the text finds, and every group of menus.toml; the bar's list scrolls, so they are not cut
@@ -1999,6 +2005,31 @@ std::vector<Row> CommandBar::MenuRows(std::u16string_view query, std::vector<int
   }
   if (scores) scores->insert(scores->end(), found.begin(), found.end());
   return rows;
+}
+
+// The commands of the boosts whose script runs on the page in front: found by their title or their boost's name; all of them for @actions with nothing typed. A
+// private or guest window has no SuperBoost service, and so none.
+void CommandBar::AppendBoostCommandRows(std::u16string_view query, std::vector<Row>* rows, std::vector<int>* found) const {
+  if (query.empty() && scope_ != BarScope::kActions) return;
+  auto* active = browser_->GetTabStripModel()->GetActiveTab();
+  SuperBoostService* service = active ? SuperBoostService::Get(browser_->GetProfile()) : nullptr;
+  if (!service) return;
+  for (const SuperBoostCommandRow& command : service->CommandsFor(active->GetContents())) {
+    const std::u16string title = base::UTF8ToUTF16(command.title);
+    const std::u16string boost = base::UTF8ToUTF16(command.boost_name);
+    const int score = query.empty() ? 0 : MenuNodeScore(query, nullptr, title, {boost});
+    if (!query.empty() && !score) continue;
+    Row row;
+    row.kind = RowKind::kAction;
+    row.command = kBoostCommandAction;
+    row.title = title;
+    row.detail = boost;
+    row.user_id = command.id;
+    row.hint = EntryKeyText(command.id);
+    row.icon = Icon(vector_icons::kKeyboardIcon);
+    rows->push_back(std::move(row));
+    found->push_back(score);
+  }
 }
 
 // commands.jsonc: one row for each entry the typed text finds (all of them for @actions with nothing typed). A template with text after its alias leads; one
@@ -2918,6 +2949,12 @@ void CommandBar::RunRow(int index) {
       if (row.command == kMenuNoteAction) return;  // "Nothing in this menu yet" is no command
       if (row.command == kModPanelAction) {
         RunModPanelRow(row.user_id);
+      } else if (row.command == kBoostCommandAction) {
+        auto* active = browser_->GetTabStripModel()->GetActiveTab();
+        content::WebContents* page = active ? active->GetContents() : nullptr;
+        const std::string id = row.user_id;
+        Close(false);
+        RunSuperBoostCommand(page, id);
       } else if (row.command == kUserCommandAction || row.command == kProviderRowAction) {
         RunUserCommand(row);
       } else {
@@ -3803,6 +3840,11 @@ void RunCommandFileEntry(BrowserWindowInterface* browser, const std::string& id)
   // A key of keybindings.toml bound to a mod's panel (mod_panel_ids.h).
   if (config::IsModPanelCommandId(id)) {
     RunModPanelCommand(browser, id);
+    return;
+  }
+  // A key bound to a boost's command: nothing where no boost that runs on the page has it.
+  if (id.starts_with("boost.")) {
+    if (auto* active = browser->GetTabStripModel()->GetActiveTab()) RunSuperBoostCommand(active->GetContents(), id);
     return;
   }
   const config::CommandEntry* entry = CommandFileEntries::Get().Find(id);

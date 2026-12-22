@@ -1624,7 +1624,7 @@ source_set("mods_service") {
 # Spaces as the registry lists them, and who gets an event. The gate itself is the core's (native/core/config/mod_api_gate.h, in config_core).
 source_set("mod_api_core") {
   sources = [ "mod_api_methods.cc", "mod_api_methods.h", "mod_api_permissions.cc", "mod_api_permissions.h" ]
-  public_deps = [ ":config_core", ":workspace_registry", "//base" ]
+  public_deps = [ ":config_core", ":superboost_plan", ":workspace_registry", "//base" ]
 }
 # Every method as every kind of caller, the events' recipients and the Spaces' ids against the registry, over Chromium's real base.
 executable("mod_api_smoke") {
@@ -1748,7 +1748,7 @@ executable("mod_panels_smoke") {
 # built-in "Crescent SuperBoost" extension's script loader told, and the keyed service that connects it to Chromium's extension system. Registered by 0016-superboost-css.patch
 # (chrome_browser_main_extra_parts_profiles.cc); the tabs' helper (superboost_tabs.cc) is compiled with the browser view.
 source_set("superboost_plan") {
-  sources = [ "superboost_plan.cc", "superboost_plan.h", "superboost_policy.h", "superboost_zap_policy.h" ]
+  sources = [ "superboost_plan.cc", "superboost_plan.h", "superboost_policy.h", "superboost_script_policy.cc", "superboost_script_policy.h", "superboost_shim.cc", "superboost_shim.h", "superboost_zap_policy.h" ]
   public_deps = [ ":config_core" ]
 }
 source_set("superboost_read") {
@@ -1767,8 +1767,14 @@ source_set("superboost_engine") {
 }
 source_set("superboost_service") {
   sources = [ "superboost_service.cc", "superboost_service.h", "superboost_site.h", "superboost_tabs.h", "superboost_zap.h" ]
-  public_deps = [ ":config_service", ":superboost_engine", ":superboost_read", "//base", "//chrome/browser/profiles:profile", "//components/keyed_service/content", "//extensions/browser", "//skia" ]
-  deps = [ "//content/public/browser", "//extensions/common", "//url" ]
+  public_deps = [ ":config_service", ":superboost_engine", ":superboost_read", "//base", "//chrome/browser/profiles:profile", "//components/keyed_service/content", "//components/prefs", "//extensions/browser", "//skia" ]
+  deps = [ "//components/pref_registry", "//content/public/browser", "//extensions/common", "//url" ]
+}
+# crescentBoosts.call, what the SuperBoost component's worker asks for a boost (schema and registration: 0019-superboost-js.patch).
+source_set("superboost_api") {
+  sources = [ "superboost_api.cc", "superboost_api.h" ]
+  public_deps = [ "//extensions/browser" ]
+  deps = [ ":mod_api", ":superboost_service", "//base", "//chrome/browser/profiles:profile", "//content/public/browser" ]
 }
 # The engine with a stand-in for the script loader, the real folders, the real config service and thread pool; the scripts as Chromium's own types.
 executable("superboost_smoke") {
@@ -2057,16 +2063,16 @@ if (is_mac) {
     outputs = [ "{{bundle_resources_dir}}/crescent_blocking/{{source_file_part}}" ]
   }
 }
-# The SuperBoost extension's manifest and Zap's picker (zap.js, which superboost_zap.cc reads), in the folder the browser loads it from as a component extension, "crescent_superboost" in chrome::DIR_RESOURCES (the boosts' CSS is
+# The SuperBoost extension's manifest, its worker and Zap's picker (zap.js, which superboost_zap.cc reads), in the folder the browser loads it from as a component extension, "crescent_superboost" in chrome::DIR_RESOURCES (the boosts' CSS is
 # registered from C++). On macOS that is the Chromium framework's Resources folder; on Windows and Linux it is resources/ beside the program.
 if (is_mac) {
   bundle_data("crescent_superboost_extension") {
-    sources = [ "superboost/extension/manifest.json", "superboost/extension/zap.js" ]
+    sources = [ "superboost/extension/manifest.json", "superboost/extension/service_worker.js", "superboost/extension/zap.js" ]
     outputs = [ "{{bundle_resources_dir}}/crescent_superboost/{{source_file_part}}" ]
   }
 } else if (is_win || is_linux || is_chromeos) {
   copy("crescent_superboost_extension") {
-    sources = [ "superboost/extension/manifest.json", "superboost/extension/zap.js" ]
+    sources = [ "superboost/extension/manifest.json", "superboost/extension/service_worker.js", "superboost/extension/zap.js" ]
     outputs = [ "$root_out_dir/resources/crescent_superboost/{{source_file_part}}" ]
   }
 }

@@ -240,6 +240,15 @@ FileKeymap& MutableFileKeymap() {
   static base::NoDestructor<FileKeymap> keymap;
   return *keymap;
 }
+// What SetFileKeymap was given, and the boosts' default keys: the browser's keymap is the first with those of the second that are free.
+FileKeymap& KeymapOfFile() {
+  static base::NoDestructor<FileKeymap> keymap;
+  return *keymap;
+}
+std::vector<std::pair<std::vector<std::string>, config::KeyChord>>& SuperBoostKeys() {
+  static base::NoDestructor<std::vector<std::pair<std::vector<std::string>, config::KeyChord>>> keys;
+  return *keys;
+}
 base::RepeatingClosureList& FileKeymapSubscribers() {
   static base::NoDestructor<base::RepeatingClosureList> subscribers;
   return *subscribers;
@@ -324,7 +333,49 @@ FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved) {
 
 const FileKeymap& ActiveFileKeymap() { return MutableFileKeymap(); }
 
+namespace {
+
+FileKeymap WithSuperBoostKeys(FileKeymap keymap) {
+  int next = kFirstEntryKeyId;
+  for (const auto& [number, id] : keymap.targets) {
+    if (number >= next && number <= kLastEntryKeyId) next = number + 1;
+  }
+  for (const auto& [ids, chord] : SuperBoostKeys()) {
+    const auto accelerator = AcceleratorForChord(chord);
+    // A command that keybindings.toml gives its own key has no default.
+    std::string target;
+    for (const std::string& id : ids) {
+      if (std::ranges::any_of(keymap.targets, [&id](const auto& bound) { return bound.second == id; })) continue;
+      target += (target.empty() ? "" : " ") + id;
+    }
+    if (!accelerator || target.empty() || next > kLastEntryKeyId || keymap.keys.contains(*accelerator) ||
+        !config::DefaultKeyIsFree(chord, ids.front(), nullptr, kKeySystem)) {
+      continue;
+    }
+    FileKey key;
+    key.command = next;
+    // The page has a boost's default key first; only one it does not handle reaches the boost.
+    key.priority = ShortcutPriority::kWebsite;
+    keymap.targets[next++] = target;
+    keymap.keys[*accelerator] = key;
+  }
+  return keymap;
+}
+
+}  // namespace
+
+void SetSuperBoostKeys(std::vector<std::pair<std::vector<std::string>, config::KeyChord>> keys) {
+  if (keys == SuperBoostKeys()) return;
+  SuperBoostKeys() = std::move(keys);
+  FileKeymap keymap = WithSuperBoostKeys(KeymapOfFile());
+  if (keymap == MutableFileKeymap()) return;
+  MutableFileKeymap() = std::move(keymap);
+  FileKeymapSubscribers().Notify();
+}
+
 void SetFileKeymap(FileKeymap keymap) {
+  KeymapOfFile() = keymap;
+  keymap = WithSuperBoostKeys(std::move(keymap));
   if (keymap == MutableFileKeymap()) return;
   MutableFileKeymap() = std::move(keymap);
   FileKeymapSubscribers().Notify();

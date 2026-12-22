@@ -52,6 +52,7 @@
 #include "crescent/superboost_policy.h"
 #include "crescent/superboost_read.h"
 #include "crescent/superboost_scripts.h"
+#include "crescent/superboost_shim.h"
 #include "extensions/common/mojom/execution_world.mojom.h"
 #include "extensions/common/mojom/run_location.mojom.h"
 #include "extensions/common/url_pattern.h"
@@ -149,7 +150,7 @@ void Reading() {
   const SuperBoostEntry* notes = first.Find("notes.example");
   Check(notes && notes->applies && notes->status.state == SuperBoostState::kOn && notes->status.name == "Notes", "a boost with its files reads and is on");
   Check(notes && notes->css.size() == 2 && notes->css[0].part == "style" && notes->css[0].css == "body { color: red }" && notes->css[1].part == "zap", "with its style.css and zap.css as its CSS");
-  Check(notes && notes->has_script, "and knows it has a script.js (nothing runs it yet)");
+  Check(notes && notes->has_script, "and holds its script.js, which runs only once it is approved");
   const SuperBoostEntry* off = first.Find("off.example");
   Check(off && !off->applies && off->status.state == SuperBoostState::kOff, "a boost that is off is not applied");
   const SuperBoostEntry* bare = first.Find("bare.example");
@@ -242,7 +243,9 @@ void Reading() {
     chmod(folder.AppendASCII("superboosts").value().c_str(), 0000);
     SuperBoostSnapshot unlisted = crescent::ReadSuperBoosts(folder, crescent::SuperBoostOs(), after_delete);
     chmod(folder.AppendASCII("superboosts").value().c_str(), 0755);
-    Check(!unlisted.folder_error.empty() && unlisted.boosts.size() == after_delete.boosts.size() && unlisted.Find("notes.example"), "a superboosts/ that cannot be listed changes nothing and says why");
+    Check(!unlisted.folder_error.empty() && unlisted.boosts.size() == after_delete.boosts.size() && unlisted.Find("notes.example"), "a superboosts/ that cannot be listed keeps every boost and says why");
+    const SuperBoostEntry* held = unlisted.Find("notes.example");
+    Check(held && held->has_script && held->script.empty() && held->script_hash.empty() && !held->script_problem.empty() && held->applies, "and only its CSS stays: the script cannot be read");
   }
 #endif
 }
@@ -337,7 +340,7 @@ void Scripts() {
   const std::optional<crescent::SuperBoostUserScript> user = crescent::PlanUserScript(file);
   Check(user.has_value(), "a script is planned for a boost that is on");
   if (user) {
-    std::unique_ptr<extensions::UserScript> js = crescent::BuildSuperBoostUserScript(*user, "console.log(1)", nullptr);
+    std::unique_ptr<extensions::UserScript> js = crescent::BuildSuperBoostUserScript(*user, "", "console.log(1)", nullptr);
     Check(js && js->id() == "_du_crescent-superboost-js.notes.example" && js->GetSource() == extensions::UserScript::Source::kDynamicUserScript, "the user-scripts API's id prefix");
     Check(js && js->execution_world() == extensions::mojom::ExecutionWorld::kUserScript && js->world_id() == std::optional<std::string>("notes.example"), "a user-script world named for the boost");
     Check(js && js->run_location() == extensions::mojom::RunLocation::kDocumentStart && js->match_all_frames() && js->css_scripts().empty(), "at the boost's run_at, in all frames, with no CSS");
@@ -349,7 +352,7 @@ void Scripts() {
                                                        &crescent::SuperBoostIsPublicSuffix);
   const std::optional<crescent::SuperBoostUserScript> main_user = crescent::PlanUserScript(main_file);
   if (main_user) {
-    std::unique_ptr<extensions::UserScript> js = crescent::BuildSuperBoostUserScript(*main_user, "x", nullptr);
+    std::unique_ptr<extensions::UserScript> js = crescent::BuildSuperBoostUserScript(*main_user, "", "x", nullptr);
     Check(js && js->execution_world() == extensions::mojom::ExecutionWorld::kMain && !js->world_id() && js->run_location() == extensions::mojom::RunLocation::kDocumentEnd, "the main world, at document end");
   } else {
     Check(false, "a script is planned for a main-world boost");
@@ -382,6 +385,8 @@ class FakeLoader : public crescent::SuperBoostLoader {
     Finish(std::move(done));
   }
 
+  void ConfigureWorlds(const std::set<std::string>& ids) override { worlds = ids; }
+
   // Answers the calls that were held.
   void Release() {
     held_ = false;
@@ -404,6 +409,7 @@ class FakeLoader : public crescent::SuperBoostLoader {
   }
 
   Answer answer = Answer::kLater;
+  std::set<std::string> worlds;
   std::map<std::string, std::unique_ptr<extensions::UserScript>> scripts;
   int replaces = 0;
   int removes = 0;
@@ -461,6 +467,128 @@ bool ReadDone(SuperBoostEngine* engine, int reads) { return engine->reads_for_te
 bool Registered(SuperBoostEngine* engine) { return WaitUntil([&] { return engine->registration_current(); }); }
 
 std::string Id(const std::string& boost) { return std::string("_dc_") + crescent::kSuperBoostCssScriptIdBase + boost; }
+
+// ---- The Scripts switch (row 10) ----
+
+std::string UserId(const std::string& boost) { return std::string("_du_") + crescent::kSuperBoostUserScriptIdBase + boost; }
+
+crescent::SuperBoostScriptGate ApprovalsOf(SuperBoostEngine* engine, const std::vector<std::string>& ids) {
+  crescent::SuperBoostScriptGate gate;
+  for (const std::string& id : ids) {
+    const SuperBoostEntry* entry = engine->snapshot()->Find(id);
+    const std::optional<crescent::SuperBoostScriptApproval> approval = entry ? crescent::SuperBoostApprovalFor(*entry) : std::nullopt;
+    Check(approval.has_value(), "there is a script to approve in " + id);
+    if (approval) gate.approvals[id] = *approval;
+  }
+  return gate;
+}
+
+std::string Code(const FakeLoader& loader, const std::string& id) {
+  const auto found = loader.scripts.find(id);
+  if (found == loader.scripts.end() || found->second->js_scripts().empty()) return std::string();
+  return std::string(found->second->js_scripts().back()->GetContent());
+}
+
+// The boosts that have a world, whatever their versions.
+std::set<std::string> WorldBoosts(const FakeLoader& loader) {
+  std::set<std::string> boosts;
+  for (const std::string& world : loader.worlds) boosts.insert(std::string(crescent::SuperBoostWorldBoost(world)));
+  return boosts;
+}
+
+void ScriptSwitch() {
+  World w;
+  w.Put("a.example", "boost.toml", Sites("a.example") + "run_at = \"start\"\n");
+  w.Put("a.example", "script.js", "one();");
+  w.Put("b.example", "boost.toml", Sites("b.example") + "world = \"main\"\n");
+  w.Put("b.example", "script.js", "two();");
+  w.Put("scoped.example", "boost.toml", Sites("scoped.example") + "paths = [\"/x/*\"]\n");
+  w.Put("scoped.example", "script.js", "three();");
+
+  SuperBoostEngine engine(w.Config(), crescent::SuperBoostOs(), BlockingRunner());
+  FakeLoader loader;
+  engine.SetLoader(&loader);
+  engine.Rescan();
+  Check(Registered(&engine) && loader.scripts.empty() && loader.worlds.empty(), "with no record no script is given to Chromium, and no world is set up");
+
+  engine.SetScriptGate(ApprovalsOf(&engine, {"a.example", "b.example", "scoped.example"}));
+  Check(Registered(&engine) && loader.Ids() == std::set<std::string>({UserId("a.example"), UserId("b.example")}), "an approved script is registered; one with paths is not");
+  Check(WorldBoosts(loader) == std::set<std::string>({"a.example", "scoped.example"}), "each boost that is not in the page's world has one of its own, set up also for the one put on tabs");
+  const auto* a = loader.scripts.count(UserId("a.example")) ? loader.scripts.at(UserId("a.example")).get() : nullptr;
+  Check(a && a->world_id() && a->world_id()->starts_with("a.example/") && loader.worlds.count(*a->world_id()) == 1 && a->execution_world() == extensions::mojom::ExecutionWorld::kUserScript &&
+            a->run_location() == extensions::mojom::RunLocation::kDocumentStart && !a->is_incognito_enabled() && a->js_scripts().size() == 2,
+        "in its own world, at its run_at, never in a private window, the shim before the code");
+  Check(Code(loader, UserId("a.example")) == crescent::SuperBoostGuardedCode("one();"), "the bytes are the ones that were approved");
+  const auto* b = loader.scripts.count(UserId("b.example")) ? loader.scripts.at(UserId("b.example")).get() : nullptr;
+  Check(b && b->execution_world() == extensions::mojom::ExecutionWorld::kMain && b->js_scripts().size() == 1, "the page's own world gets no shim");
+
+  std::vector<std::string> revoked;
+  engine.SetRevokedCallback(base::BindRepeating([](std::vector<std::string>* out, const std::vector<std::string>& ids) { out->insert(out->end(), ids.begin(), ids.end()); }, base::Unretained(&revoked)));
+  const std::string first_world = a ? a->world_id().value_or(std::string()) : std::string();
+  w.Put("a.example", "script.js", "one(); more();");
+  engine.Rescan();
+  Check(WaitUntil([&] { return engine.registration_current() && !loader.scripts.count(UserId("a.example")); }), "an edited script is taken out until it is approved again");
+  Check(loader.scripts.count(UserId("b.example")) == 1, "and the others stay");
+  Check(revoked == std::vector<std::string>({"a.example"}) && !engine.script_gate().approvals.count("a.example"), "its record is taken away");
+  engine.SetScriptGate(ApprovalsOf(&engine, {"a.example", "b.example", "scoped.example"}));
+  Check(Registered(&engine) && Code(loader, UserId("a.example")) == crescent::SuperBoostGuardedCode("one(); more();"), "approved again, the new bytes are registered");
+  Check(loader.scripts.count(UserId("a.example")) && loader.scripts.at(UserId("a.example"))->world_id() != std::optional<std::string>(first_world), "in another world");
+
+  // Changed and changed back: it stays off, though the bytes are those that were approved.
+  w.Put("a.example", "script.js", "other();");
+  engine.Rescan();
+  Check(WaitUntil([&] { return engine.registration_current() && !loader.scripts.count(UserId("a.example")); }), "other bytes take it out");
+  w.Put("a.example", "script.js", "one(); more();");
+  const int reads_before = engine.reads_for_testing();
+  engine.Rescan();
+  Check(WaitUntil([&] { return ReadDone(&engine, reads_before + 1) && engine.registration_current(); }) && !loader.scripts.count(UserId("a.example")),
+        "and the old bytes do not bring it back");
+  engine.SetScriptGate(ApprovalsOf(&engine, {"a.example", "b.example", "scoped.example"}));
+  Check(Registered(&engine) && loader.scripts.size() == 2, "until it is turned on again");
+
+  crescent::SuperBoostScriptGate windows = engine.script_gate();
+  windows.unsupported = true;
+  engine.SetScriptGate(windows);
+  Check(Registered(&engine) && loader.scripts.empty() && loader.worlds.empty(), "where code trust is not built nothing is registered");
+  windows.unsupported = false;
+  engine.SetScriptGate(windows);
+  Check(Registered(&engine) && loader.scripts.size() == 2, "and back");
+
+  // Switched off while the registration is on its way: what was added comes out again.
+  const crescent::SuperBoostScriptGate on = engine.script_gate();
+  engine.SetScriptGate(crescent::SuperBoostScriptGate());
+  Check(Registered(&engine) && loader.scripts.empty(), "off");
+  loader.answer = FakeLoader::Answer::kHeld;
+  engine.SetScriptGate(on);
+  Check(WaitUntil([&] { return loader.in_flight == 1; }) && !loader.scripts.empty(), "a registration under way");
+  engine.SetScriptGate(crescent::SuperBoostScriptGate());
+  loader.answer = FakeLoader::Answer::kNow;
+  loader.Release();
+  Check(Registered(&engine) && loader.scripts.empty() && loader.worlds.empty(), "the switch off wins over it");
+  engine.SetScriptGate(on);
+  Check(Registered(&engine) && loader.scripts.size() == 2, "and on");
+
+  crescent::SuperBoostScriptGate safe = engine.script_gate();
+  safe.safe_mode = true;
+  engine.SetScriptGate(safe);
+  Check(Registered(&engine) && loader.scripts.empty() && loader.worlds.empty(), "safe mode takes every script and world out");
+  safe.safe_mode = false;
+  engine.SetScriptGate(safe);
+  Check(Registered(&engine) && loader.scripts.size() == 2, "and back");
+
+  // A replacement that fails leaves the script in an unknown state: turned off, it is still removed.
+  loader.answer = FakeLoader::Answer::kFail;
+  w.Put("a.example", "script.js", "one(); last();");
+  engine.Rescan();
+  Check(WaitUntil([&] { return ReadDone(&engine, 3); }), "read");
+  const int passes = engine.passes_for_testing();
+  engine.SetScriptGate(ApprovalsOf(&engine, {"a.example"}));
+  Check(WaitUntil([&] { return engine.passes_for_testing() > passes; }), "a pass that fails");
+  loader.answer = FakeLoader::Answer::kLater;
+  loader.last_removed.clear();
+  engine.SetScriptGate(crescent::SuperBoostScriptGate());
+  Check(Registered(&engine) && loader.last_removed.count(UserId("a.example")) == 1 && loader.scripts.empty(), "a script that may be registered is removed when it is to run no more");
+}
 
 // ---- Registration ----
 
@@ -1270,6 +1398,7 @@ int main(int argc, char** argv) {
   base::test::TaskEnvironment task_environment;
   Reading();
   Scripts();
+  ScriptSwitch();
   Registration();
   LoaderComes();
   Answers();

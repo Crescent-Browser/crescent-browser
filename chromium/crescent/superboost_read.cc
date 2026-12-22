@@ -17,7 +17,7 @@ namespace crescent {
 namespace {
 
 // Reads one file of a boost's folder. Absent is a clean answer (none); a file that is there and cannot be read sets `problem` (once) and says which.
-void ReadBoostText(const base::FilePath& folder, const char* name, size_t max_bytes, std::optional<std::string>* out, std::string* problem) {
+void ReadBoostText(const base::FilePath& folder, const char* name, size_t max_bytes, std::optional<std::string>* out, std::string* problem, bool* too_large = nullptr) {
   std::string text;
   switch (ReadRegularFile(folder.AppendASCII(name), max_bytes, &text)) {
     case ReadOutcome::kOk:
@@ -34,6 +34,7 @@ void ReadBoostText(const base::FilePath& folder, const char* name, size_t max_by
       if (problem->empty()) *problem = std::string(name) + " is not a regular file";
       return;
     case ReadOutcome::kTooLarge:
+      if (too_large) *too_large = true;
       if (problem->empty()) *problem = std::string(name) + " is larger than " + std::to_string(max_bytes / 1024) + " KiB";
       return;
     case ReadOutcome::kFailed:
@@ -68,6 +69,13 @@ SuperBoostSnapshot ReadSuperBoosts(const base::FilePath& config_folder, config::
   if (unreadable) {
     SuperBoostSnapshot kept = before;
     kept.folder_error = "superboosts/ cannot be listed, so every boost stays as it was";
+    // Its CSS stays. A script runs only from a file that can be read now.
+    for (SuperBoostEntry& entry : kept.boosts) {
+      if (!entry.has_script) continue;
+      entry.script.clear();
+      entry.script_hash.clear();
+      entry.script_problem = "in a folder that cannot be listed";
+    }
     return kept;
   }
 
@@ -79,7 +87,7 @@ SuperBoostSnapshot ReadSuperBoosts(const base::FilePath& config_folder, config::
     ReadBoostText(folder, config::kBoostFileName, config::kMaxBoostFileBytes, &files.toml, &files.problem);
     ReadBoostText(folder, config::kBoostStyleFileName, config::kMaxBoostCssBytes, &files.style, &files.problem);
     ReadBoostText(folder, config::kBoostZapFileName, config::kMaxBoostCssBytes, &files.zap, &files.problem);
-    files.has_script = base::PathExists(folder.AppendASCII(config::kBoostScriptFileName));
+    ReadBoostText(folder, config::kBoostScriptFileName, config::kMaxBoostScriptBytes, &files.script, &files.script_problem, &files.script_too_large);
     SuperBoostEntry entry = MakeSuperBoostEntry(files, os, &SuperBoostIsPublicSuffix, before.Find(id));
     entry.status.write_block = CheckBoostWrite(config_folder, home, id).message;
     now.statuses.push_back(entry.status);

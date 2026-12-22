@@ -7,6 +7,7 @@
 #include <set>
 #include <utility>
 
+#include "native/core/config/boost_files.h"
 #include "native/core/config/internal.h"
 #include "native/core/config/mod_panel_ids.h"
 
@@ -617,7 +618,8 @@ std::vector<KeyBinding> ReadSection(const Value& table, const std::string& secti
       if (const CommandInfo* command = FindCommand(id)) {
         binding.target = command->is_action ? KeyTarget::kAction : KeyTarget::kCommand;
         usual = command->priority;
-      } else if (id != kModPanelsKnown && std::ranges::find(entry_ids, id) != entry_ids.end()) {
+      } else if (id != kModPanelsKnown && (std::ranges::find(entry_ids, id) != entry_ids.end() || ParseBoostCommandId(id))) {
+        // A SuperBoost's command ("boost.<id>.<name>") is one whether or not its boost is here now: the key does nothing where there is no such command.
         binding.target = KeyTarget::kEntry;
       } else if (IsModPanelCommandId(id) && std::ranges::find(entry_ids, kModPanelsKnown) == entry_ids.end()) {
         binding.target = KeyTarget::kEntry;  // nothing is known of mods here (mod_panel_ids.h)
@@ -822,6 +824,25 @@ std::vector<KeyChord> DefaultKeyChords(const CommandInfo& command, Os os) {
 }
 
 std::span<const PresetKey> ChromePresetKeys() { return kChromePreset; }
+
+bool DefaultKeyIsFree(const KeyChord& chord, std::string_view command_id, const KeybindingsResolved* resolved, Os os) {
+  if (ReservedKeyUse(chord, os)) return false;
+  const uint8_t mod = os == Os::kMac ? kKeyMeta : kKeyCtrl;
+  const bool edits = (chord.modifiers == mod && (chord.key == "C" || chord.key == "V" || chord.key == "X" || chord.key == "A" || chord.key == "Z")) ||
+                     (chord.modifiers == (mod | kKeyShift) && (chord.key == "V" || chord.key == "Z"));
+  if (edits) return false;
+  for (const CommandInfo& command : Commands()) {
+    const std::vector<KeyChord> shipped = DefaultKeyChords(command, os);
+    if (std::ranges::find(shipped, chord) != shipped.end()) return false;
+  }
+  for (const PresetKey& preset : kChromePreset) {
+    const bool here = os == Os::kMac ? preset.macos : os == Os::kWindows ? preset.windows : preset.linux_keys;
+    if (here && ParseKeyChord(preset.chord, os).chord == chord) return false;
+  }
+  if (!resolved) return true;
+  if (resolved->Find(chord)) return false;
+  return std::ranges::none_of(resolved->keys, [&](const KeyBinding& binding) { return binding.source == KeySource::kFile && binding.id == command_id; });
+}
 
 const KeyBinding* KeybindingsResolved::Find(const KeyChord& chord) const {
   for (const KeyBinding& binding : keys) {

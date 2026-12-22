@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 #include <vector>
 
@@ -22,6 +23,8 @@
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
 #include "components/tabs/public/tab_interface.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/reload_type.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "crescent/config_service.h"
@@ -96,22 +99,25 @@ std::unique_ptr<views::Label> PlainLabel(const std::u16string& text) {
   return label;
 }
 
-// One boost of the popover: its name and switch, why the switch is off, "Edit CSS…" and its Zaps with a button to take each back. The view stays while the boost is listed and is brought up to date in place, so
+// One boost of the popover: its name and switch, why the switch is off, "Edit CSS…", its Zaps with a button to take each back, and its Scripts switch. The view stays while the boost is listed and is brought up to date in place, so
 // that the keyboard focus and a screen reader's place stay where they are.
 class SuperBoostRowView : public views::View {
   METADATA_HEADER(SuperBoostRowView, views::View)
 
  public:
   using RemoveZap = base::RepeatingCallback<void(size_t index)>;
-  SuperBoostRowView(SkColor dim, views::Button::PressedCallback toggled, views::Button::PressedCallback edit, RemoveZap remove);
+  SuperBoostRowView(SkColor dim, views::Button::PressedCallback toggled, views::Button::PressedCallback edit, RemoveZap remove,
+                    views::Button::PressedCallback scripts_toggled, views::Button::PressedCallback reload);
   SuperBoostRowView(const SuperBoostRowView&) = delete;
   SuperBoostRowView& operator=(const SuperBoostRowView&) = delete;
   ~SuperBoostRowView() override;
 
-  void Update(const SuperBoostRow& row);
+  // `offer_reload`: the Scripts switch was moved while the popover was open, and a page takes the change when it is loaded again.
+  void Update(const SuperBoostRow& row, bool offer_reload);
   // What is shown.
   const SuperBoostRow& row() const { return row_; }
   bool switched_on() const { return toggle_->GetIsOn(); }
+  bool scripts_switched_on() const { return scripts_toggle_->GetIsOn(); }
 
  private:
   // A Zap's line, kept across a refresh by what it names (SuperBoostZapKeys).
@@ -134,6 +140,12 @@ class SuperBoostRowView : public views::View {
   raw_ptr<views::Label> block_ = nullptr;
   raw_ptr<views::Label> status_ = nullptr;
   raw_ptr<views::MdTextButton> edit_ = nullptr;
+  // The Scripts switch (row 10), under its boost: shown for a boost with a script.js.
+  raw_ptr<views::View> scripts_ = nullptr;
+  raw_ptr<views::ToggleButton> scripts_toggle_ = nullptr;
+  raw_ptr<views::Label> scripts_summary_ = nullptr;
+  raw_ptr<views::Label> scripts_status_ = nullptr;
+  raw_ptr<views::MdTextButton> reload_ = nullptr;
 };
 
 std::unique_ptr<views::Label> NoteLabel(SkColor dim) {
@@ -149,7 +161,8 @@ void SetNote(views::Label* label, const std::string& text) {
   label->SetVisible(!text.empty());
 }
 
-SuperBoostRowView::SuperBoostRowView(SkColor dim, views::Button::PressedCallback toggled, views::Button::PressedCallback edit, RemoveZap remove)
+SuperBoostRowView::SuperBoostRowView(SkColor dim, views::Button::PressedCallback toggled, views::Button::PressedCallback edit, RemoveZap remove,
+                                     views::Button::PressedCallback scripts_toggled, views::Button::PressedCallback reload)
     : remove_(std::move(remove)) {
   SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 10));
   auto* line = AddChildView(std::make_unique<views::View>());
@@ -170,12 +183,23 @@ SuperBoostRowView::SuperBoostRowView(SkColor dim, views::Button::PressedCallback
   zap_list_->SetVisible(false);
   auto* heading = zap_list_->AddChildView(NoteLabel(dim));
   SetNote(heading, "Zapped on this site:");
-  // The Scripts switch (row 10) goes here, under its boost.
+  scripts_ = AddChildView(std::make_unique<views::View>());
+  scripts_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 6));
+  auto* scripts_line = scripts_->AddChildView(std::make_unique<views::View>());
+  auto* scripts_layout = scripts_line->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 12));
+  scripts_layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+  scripts_layout->SetFlexForView(scripts_line->AddChildView(PlainLabel(u"Scripts")), 1);
+  auto scripts_toggle = std::make_unique<views::ToggleButton>();
+  scripts_toggle->SetCallback(std::move(scripts_toggled));
+  scripts_toggle_ = scripts_line->AddChildView(std::move(scripts_toggle));
+  scripts_summary_ = scripts_->AddChildView(NoteLabel(dim));
+  scripts_status_ = scripts_->AddChildView(NoteLabel(dim));
+  reload_ = scripts_->AddChildView(std::make_unique<views::MdTextButton>(std::move(reload), u"Reload"));
 }
 
 SuperBoostRowView::~SuperBoostRowView() = default;
 
-void SuperBoostRowView::Update(const SuperBoostRow& row) {
+void SuperBoostRowView::Update(const SuperBoostRow& row, bool offer_reload) {
   row_ = row;
   const std::u16string name = base::UTF8ToUTF16(row.name);
   name_->SetText(name);
@@ -186,6 +210,13 @@ void SuperBoostRowView::Update(const SuperBoostRow& row) {
   SetNote(block_, row.block);
   SetNote(status_, row.status_line);
   ShowZaps(row.zaps, row.block.empty());
+  scripts_->SetVisible(row.script.shown);
+  scripts_toggle_->GetViewAccessibility().SetName(u"Scripts of " + name);
+  scripts_toggle_->SetIsOn(row.script.on);
+  scripts_toggle_->SetEnabled(row.script.on || row.script.block.empty());
+  SetNote(scripts_summary_, row.script.summary);
+  SetNote(scripts_status_, row.script.on || row.script.block.empty() ? row.script.status : row.script.block);
+  reload_->SetVisible(offer_reload);
 }
 
 void SuperBoostRowView::ShowZaps(const std::vector<std::string>& zaps, bool can_remove) {
@@ -325,6 +356,26 @@ class SuperBoostPopover : public views::View, public content::WebContentsObserve
     RemoveSuperBoostZap(browser_.get(), id, index, row.zaps[index], row.seen, row.zap_seen);
   }
 
+  // The person's click on a boost's Scripts switch.
+  void ScriptsToggled(const std::string& id) {
+    const auto shown = rows_.find(id);
+    SuperBoostService* service = browser_ ? SuperBoostService::Get(browser_->GetProfile()) : nullptr;
+    if (!service || shown == rows_.end()) return;
+    const std::vector<SuperBoostRow> now = PageRows();
+    const bool on = shown->second->scripts_switched_on();
+    if (std::ranges::find(now, id, &SuperBoostRow::id) == now.end() || !service->SetScriptsOn(id, on, shown->second->row().script.seen)) {
+      RefreshSoon();
+      ShowTextNotice(browser_.get(), u"Scripts not changed: the boost or the page changed. Look again.");
+      return;
+    }
+    reload_.insert(id);
+    Refresh();
+  }
+
+  void Reload() {
+    if (web_contents()) web_contents()->GetController().Reload(content::ReloadType::NORMAL, /*check_for_repost=*/true);
+  }
+
   void Edit(const std::string& id) {
     if (browser_) OpenSuperBoostFolder(browser_->GetProfile(), id);
   }
@@ -347,10 +398,12 @@ class SuperBoostPopover : public views::View, public content::WebContentsObserve
       if (found == rows_.end()) {
         auto view = std::make_unique<SuperBoostRowView>(dim_, base::BindRepeating(&SuperBoostPopover::Toggled, weak_.GetWeakPtr(), row.id),
                                                         base::BindRepeating(&SuperBoostPopover::Edit, weak_.GetWeakPtr(), row.id),
-                                                        base::BindRepeating(&SuperBoostPopover::Remove, weak_.GetWeakPtr(), row.id));
+                                                        base::BindRepeating(&SuperBoostPopover::Remove, weak_.GetWeakPtr(), row.id),
+                                                        base::BindRepeating(&SuperBoostPopover::ScriptsToggled, weak_.GetWeakPtr(), row.id),
+                                                        base::BindRepeating(&SuperBoostPopover::Reload, weak_.GetWeakPtr()));
         found = rows_.emplace(row.id, list_->AddChildView(std::move(view))).first;
       }
-      found->second->Update(row);
+      found->second->Update(row, reload_.contains(row.id));
       list_->ReorderChildView(found->second, index++);
     }
     SetNote(none_, rows.empty() ? "No SuperBoost is for this page." : "");
@@ -367,6 +420,7 @@ class SuperBoostPopover : public views::View, public content::WebContentsObserve
   raw_ptr<views::MdTextButton> zap_ = nullptr;
   raw_ptr<views::View> list_ = nullptr;
   std::map<std::string, raw_ptr<SuperBoostRowView>> rows_;
+  std::set<std::string> reload_;  // the boosts whose Scripts switch was moved here
   base::CallbackListSubscription changed_;
   base::WeakPtrFactory<SuperBoostPopover> weak_{this};
 };

@@ -225,7 +225,8 @@ add_test(NAME crescent_config_zap_css COMMAND crescent_config_zap_css_test)
 
 # What the browser makes of the boost folders (chromium/crescent/superboost_plan.cc, v0.2 step 6, PR 5): entries and their status, the last good version, what is
 # registered with Chromium and what is put on each tab, the keys that take a stylesheet off again and the theme variables. The plan is pure, so it is compiled here.
-add_executable(crescent_config_superboost_plan_test ${CMAKE_CURRENT_SOURCE_DIR}/test/superboost_plan_test.cc ${PROJECT_SOURCE_DIR}/chromium/crescent/superboost_plan.cc)
+add_executable(crescent_config_superboost_plan_test ${CMAKE_CURRENT_SOURCE_DIR}/test/superboost_plan_test.cc ${PROJECT_SOURCE_DIR}/chromium/crescent/superboost_plan.cc
+  ${PROJECT_SOURCE_DIR}/chromium/crescent/superboost_script_policy.cc ${PROJECT_SOURCE_DIR}/chromium/crescent/superboost_shim.cc)
 target_include_directories(crescent_config_superboost_plan_test PRIVATE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/chromium)
 target_link_libraries(crescent_config_superboost_plan_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_superboost_plan_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
@@ -237,6 +238,14 @@ target_include_directories(crescent_config_start_slot_test PRIVATE ${PROJECT_SOU
 target_link_libraries(crescent_config_start_slot_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_start_slot_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_start_slot COMMAND crescent_config_start_slot_test)
+
+# When a boost's script.js runs, what a call from it may do, and its commands and keys (superboost_script_policy.cc, v0.2 step 6, PR 10). Pure, so compiled here.
+add_executable(crescent_config_superboost_script_test ${CMAKE_CURRENT_SOURCE_DIR}/test/superboost_script_test.cc ${PROJECT_SOURCE_DIR}/chromium/crescent/superboost_plan.cc
+  ${PROJECT_SOURCE_DIR}/chromium/crescent/superboost_script_policy.cc ${PROJECT_SOURCE_DIR}/chromium/crescent/superboost_shim.cc)
+target_include_directories(crescent_config_superboost_script_test PRIVATE ${PROJECT_SOURCE_DIR} ${PROJECT_SOURCE_DIR}/chromium)
+target_link_libraries(crescent_config_superboost_script_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_superboost_script_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_superboost_script COMMAND crescent_config_superboost_script_test)
 
 # NFC and NFD (unicode_normalize.cc) against the data their tables are made from, and against a part of Unicode's NormalizationTest.txt. The arguments are
 # unicode/ and the test cases; the whole NormalizationTest.txt can be given as the second.

@@ -1,6 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/superboost_scripts.h"
 
+#include <native/core/config/migrations.h>
+
 #include <optional>
 #include <utility>
 
@@ -49,13 +51,13 @@ std::unique_ptr<extensions::UserScript> NewScript(std::string id,
   return script;
 }
 
-extensions::mojom::RunLocation RunLocationFor(config::BoostRunAt run_at) {
+}  // namespace
+
+extensions::mojom::RunLocation SuperBoostRunLocation(config::BoostRunAt run_at) {
   if (run_at == config::BoostRunAt::kStart) return extensions::mojom::RunLocation::kDocumentStart;
   if (run_at == config::BoostRunAt::kEnd) return extensions::mojom::RunLocation::kDocumentEnd;
   return extensions::mojom::RunLocation::kDocumentIdle;
 }
-
-}  // namespace
 
 std::string SuperBoostCssFullId(std::string_view plan_id) {
   return std::string(extensions::UserScript::kDynamicContentScriptPrefix) + std::string(plan_id);
@@ -80,16 +82,25 @@ std::unique_ptr<extensions::UserScript> BuildSuperBoostCssScript(const SuperBoos
   return script;
 }
 
-std::unique_ptr<extensions::UserScript> BuildSuperBoostUserScript(const SuperBoostUserScript& plan, const std::string& code, std::vector<std::string>* refused) {
-  std::unique_ptr<extensions::UserScript> script = NewScript(SuperBoostUserFullId(plan.script_id), plan.patterns, plan.all_frames, RunLocationFor(plan.run_at), refused);
+std::string SuperBoostScriptUrl(const std::string& script_id, bool shim, const std::string& text) {
+  // No id holds a "/", so no boost's shim can be another boost's script.
+  return std::string(kSuperBoostCssUrlBase) + script_id + (shim ? "/shim-" : "/code-") + config::Sha256Hex(text) + ".js";
+}
+
+std::unique_ptr<extensions::UserScript> BuildSuperBoostUserScript(const SuperBoostUserScript& plan, const std::string& shim, const std::string& code,
+                                                                  std::vector<std::string>* refused) {
+  std::unique_ptr<extensions::UserScript> script = NewScript(SuperBoostUserFullId(plan.script_id), plan.patterns, plan.all_frames, SuperBoostRunLocation(plan.run_at), refused);
   if (!script) return nullptr;
   script->set_execution_world(plan.main_world ? extensions::mojom::ExecutionWorld::kMain : extensions::mojom::ExecutionWorld::kUserScript);
   if (!plan.main_world) script->set_world_id(plan.world_id);
   // Inline code needs an address of its own, which is only its name: Chromium reads no file for it.
-  std::unique_ptr<extensions::UserScript::Content> content =
-      extensions::UserScript::Content::CreateInlineCode(GURL(std::string(kSuperBoostCssUrlBase) + plan.script_id + ".js"));
-  content->set_content(code);
-  script->js_scripts().push_back(std::move(content));
+  const auto add = [&script](const std::string& url, const std::string& text) {
+    std::unique_ptr<extensions::UserScript::Content> content = extensions::UserScript::Content::CreateInlineCode(GURL(url));
+    content->set_content(text);
+    script->js_scripts().push_back(std::move(content));
+  };
+  if (!shim.empty()) add(SuperBoostScriptUrl(plan.script_id, true, shim), shim);
+  add(SuperBoostScriptUrl(plan.script_id, false, code), code);
   return script;
 }
 

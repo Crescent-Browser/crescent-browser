@@ -15,8 +15,45 @@
 #include <vector>
 
 #include "crescent/superboost_plan.h"
+#include "crescent/superboost_script_policy.h"
 
 namespace crescent {
+
+// The Scripts switch of one boost, in the popover and in Settings. `shown` only for a boost with a script.js.
+struct SuperBoostScriptRow {
+  SuperBoostScriptRow();
+  SuperBoostScriptRow(const SuperBoostScriptRow&);
+  SuperBoostScriptRow& operator=(const SuperBoostScriptRow&);
+  SuperBoostScriptRow(SuperBoostScriptRow&&);
+  SuperBoostScriptRow& operator=(SuperBoostScriptRow&&);
+  ~SuperBoostScriptRow();
+  bool operator==(const SuperBoostScriptRow&) const = default;
+
+  bool shown = false;
+  bool on = false;      // what was approved is what was read
+  std::string block;    // why it cannot be turned on; empty when it can. It can always be turned off.
+  std::string status;   // whether the script runs, and why not
+  std::string summary;  // what turning it on allows
+  std::string seen;     // SuperBoostScriptSeen: a click carries it
+};
+inline SuperBoostScriptRow::SuperBoostScriptRow() = default;
+inline SuperBoostScriptRow::SuperBoostScriptRow(const SuperBoostScriptRow&) = default;
+inline SuperBoostScriptRow& SuperBoostScriptRow::operator=(const SuperBoostScriptRow&) = default;
+inline SuperBoostScriptRow::SuperBoostScriptRow(SuperBoostScriptRow&&) = default;
+inline SuperBoostScriptRow& SuperBoostScriptRow::operator=(SuperBoostScriptRow&&) = default;
+inline SuperBoostScriptRow::~SuperBoostScriptRow() = default;
+
+inline SuperBoostScriptRow SuperBoostScriptRowFor(const SuperBoostEntry& entry, const SuperBoostScriptGate& gate) {
+  SuperBoostScriptRow row;
+  if (!entry.has_script) return row;
+  row.shown = true;
+  row.on = SuperBoostScriptSwitchOn(entry, gate);
+  row.block = SuperBoostScriptBlock(entry, gate);
+  row.status = SuperBoostScriptStatusText(entry, gate);
+  row.summary = SuperBoostScriptSummary(entry.file);
+  row.seen = SuperBoostScriptSeen(entry);
+  return row;
+}
 
 // One boost of the popover.
 struct SuperBoostRow {
@@ -36,6 +73,7 @@ struct SuperBoostRow {
   std::string seen;         // SuperBoostStatus::toml_seen: the switch of this row writes only over that file
   std::string zap_seen;     // SuperBoostStatus::zap_seen: taking a Zap out writes only over that file
   std::vector<std::string> zaps;  // SuperBoostEntry::zaps
+  SuperBoostScriptRow script;
 };
 inline SuperBoostRow::SuperBoostRow() = default;
 inline SuperBoostRow::SuperBoostRow(const SuperBoostRow&) = default;
@@ -66,7 +104,7 @@ inline std::string SuperBoostSwitchBlock(const SuperBoostSnapshot& snapshot, con
 
 // The boosts that are for the page at `scheme`, `host` and `path_and_query` (GURL's scheme(), host() and PathForRequest()), in the snapshot's order.
 inline std::vector<SuperBoostRow> SuperBoostRows(const SuperBoostSnapshot& snapshot, std::string_view scheme, std::string_view host, std::string_view path_and_query,
-                                                 bool may_write) {
+                                                 bool may_write, const SuperBoostScriptGate& gate = SuperBoostScriptGate()) {
   std::vector<SuperBoostRow> rows;
   for (const SuperBoostEntry& entry : snapshot.boosts) {
     if (!entry.file.ok || !config::BoostMatchesPage(entry.file, scheme, host, path_and_query)) continue;
@@ -78,6 +116,7 @@ inline std::vector<SuperBoostRow> SuperBoostRows(const SuperBoostSnapshot& snaps
     row.seen = entry.status.toml_seen;
     row.zap_seen = entry.status.zap_seen;
     row.zaps = entry.zaps;
+    row.script = SuperBoostScriptRowFor(entry, gate);
     if (entry.status.state == SuperBoostState::kKept || entry.status.state == SuperBoostState::kNotLoaded) row.status_line = entry.status.message;
     rows.push_back(std::move(row));
   }

@@ -36,7 +36,8 @@ int ModPanelTop(const views::View* panel, bool panel_leading, int top, int area_
 // A window has `extension_id`'s side panel to show. A mod's may be the one that layout.toml opens at start.
 void ModPanelAvailable(BrowserWindowInterface* browser, const std::string& extension_id);
 
-// Says of a target of keybindings.toml whether its key is not bound in `browser`'s window (ResolveBoundShortcut): a mod's panel that is not on in its Profile.
+// Says of a target of the keymap whether its key is not bound in `browser`'s window (ResolveBoundShortcut): a mod's panel that is not on in its Profile, and a
+// SuperBoost's command that no script on the page in front has.
 base::RepeatingCallback<bool(const std::string&)> ModPanelKeyAbsentFor(BrowserWindowInterface* browser);
 
 }  // namespace crescent

@@ -2,6 +2,7 @@
 #include "crescent/code_trust_prompt.h"
 
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
 #include <utility>
@@ -36,6 +37,8 @@
 #include "crescent/keychain_retry.h"
 #include "crescent/mods_engine.h"
 #include "crescent/subtle_scroll.h"
+#include "crescent/superboost_service.h"
+#include "native/core/config/boost_files.h"
 #include "native/core/control/grants.h"
 #include "ui/base/mojom/dialog_button.mojom.h"
 #include "ui/base/mojom/ui_base_types.mojom-shared.h"
@@ -594,18 +597,42 @@ struct Asked {
   std::string hash;
   config::CodeOrigin origin;
   std::string title;
+  // The Profile of the window the click was in, and its switch-off mark then (superboost_service.h), for an approved boost's Scripts switch.
+  base::WeakPtr<Profile> profile;
+  int off_mark = 0;
 };
 Asked::Asked() = default;
 Asked::Asked(const Asked&) = default;
 Asked& Asked::operator=(const Asked&) = default;
 Asked::~Asked() = default;
 
+// What the person approved of a boost, for its Scripts switch.
+struct ApprovedBoost {
+  ApprovedBoost();
+  ApprovedBoost(const ApprovedBoost&);
+  ApprovedBoost& operator=(const ApprovedBoost&);
+  ~ApprovedBoost();
+  std::optional<std::string> toml;
+  std::optional<std::string> script;
+};
+ApprovedBoost::ApprovedBoost() = default;
+ApprovedBoost::ApprovedBoost(const ApprovedBoost&) = default;
+ApprovedBoost& ApprovedBoost::operator=(const ApprovedBoost&) = default;
+ApprovedBoost::~ApprovedBoost() = default;
+
+using Done = base::OnceCallback<void(config::ApprovalOutcome, ApprovedBoost)>;
+
 // On the UI thread, when the approval ended in any way: the hold of the approval ends (the one of a record that is left does not), and the person is told. A version that now says
 // another origin than the one shown is shown again.
-void OnApproved(Asked asked, base::OnceCallback<void(std::string)> finished, config::ApprovalOutcome outcome) {
+void OnApproved(Asked asked, base::OnceCallback<void(std::string)> finished, config::ApprovalOutcome outcome, ApprovedBoost boost) {
   const bool is_mod = asked.kind == config::CodeKind::kMod;
   if (is_mod) ModsEngine::ReleaseHold(asked.id, outcome.record_left);
   QuarantineListeners().Notify();
+  if (outcome.ok && asked.kind == config::CodeKind::kBoost && asked.profile) {
+    if (SuperBoostService* service = SuperBoostServiceFactory::GetForProfile(asked.profile.get())) {
+      service->ApproveScriptsFromElsewhere(asked.id, boost.toml, boost.script, asked.off_mark);
+    }
+  }
   if (outcome.origin_changed && asked.window && asked.still_wanted.Run()) {
     StartReview(std::move(asked.window), asked.kind, std::move(asked.id), std::move(asked.hash), std::move(asked.still_wanted), outcome.error, std::move(finished));
     return;
@@ -614,23 +641,32 @@ void OnApproved(Asked asked, base::OnceCallback<void(std::string)> finished, con
 }
 
 // On the file sequence: settles an approval left over for this item, installs, records.
-void FinishNow(Folders folders, scoped_refptr<os_crypt_async::Encryptor> encryptor, PreparedApproval prepared, base::OnceCallback<void(config::ApprovalOutcome)> done) {
+void FinishNow(Folders folders, scoped_refptr<os_crypt_async::Encryptor> encryptor, config::CodeKind kind, std::string id, PreparedApproval prepared, Done done) {
   CodeTrust trust(folders.data, folders.config, std::move(encryptor));
-  std::move(done).Run(trust.Finish(std::move(prepared), base::Time::Now()));
+  ApprovedBoost boost;
+  boost.toml = prepared.File(config::kBoostFileName);
+  boost.script = prepared.File(config::kBoostScriptFileName);
+  config::ApprovalOutcome outcome = trust.Finish(std::move(prepared), base::Time::Now());
+  // Finish says ok when the files are in place, also if the approval could not be recorded yet. A script is switched on only for one that is on record.
+  if (boost.script && outcome.ok && trust.StateOf(kind, id) != CodeTrust::State::kApproved) {
+    boost = ApprovedBoost();
+    outcome.note += (outcome.note.empty() ? "" : " ") + std::string("Its Scripts switch was not turned on.");
+  }
+  std::move(done).Run(std::move(outcome), std::move(boost));
 }
 
 // On the read sequence: the click is a person's, the version is read from quarantine and built again (the hash); then the install goes to the file sequence.
 // `files` was taken on the UI thread: the config service, which has it, may be gone by the time this runs.
 void PrepareNow(scoped_refptr<base::SequencedTaskRunner> files, Folders folders, scoped_refptr<os_crypt_async::Encryptor> encryptor, config::CodeKind kind, std::string id,
-                std::string hash, config::CodeOrigin origin, ApprovalClick click, base::OnceCallback<void(config::ApprovalOutcome)> done) {
+                std::string hash, config::CodeOrigin origin, ApprovalClick click, Done done) {
   CodeTrust trust(folders.data, folders.config, encryptor);
   PreparedApproval prepared = trust.Prepare(std::move(click), kind, id, hash, origin);
   auto answer = base::SplitOnceCallback(std::move(done));
-  if (!files->PostTask(FROM_HERE, base::BindOnce(&FinishNow, std::move(folders), std::move(encryptor), std::move(prepared), std::move(answer.first)))) {
+  if (!files->PostTask(FROM_HERE, base::BindOnce(&FinishNow, std::move(folders), std::move(encryptor), kind, std::move(id), std::move(prepared), std::move(answer.first)))) {
     config::ApprovalOutcome closing;
     closing.error = "The browser is closing.";
     closing.record_left = true;  // nothing looked, so nothing says there is none
-    std::move(answer.second).Run(closing);
+    std::move(answer.second).Run(std::move(closing), ApprovedBoost());
   }
 }
 
@@ -644,6 +680,14 @@ void StartApproval(scoped_refptr<FinishedHolder> shared, scoped_refptr<os_crypt_
   }
   const config::CodeKind kind = asked.kind;
   std::string id = asked.id;
+  // Where the script is switched on: the Profile of this click, if the window is still there and that Profile runs boosts.
+  if (kind == config::CodeKind::kBoost && asked.window) {
+    Profile* const profile = asked.window->GetProfile();
+    if (SuperBoostService* service = SuperBoostServiceFactory::GetForProfile(profile)) {
+      asked.profile = profile->GetWeakPtr();
+      asked.off_mark = service->ScriptsOffMark(id);
+    }
+  }
   std::string hash = asked.hash;
   config::CodeOrigin origin = asked.origin;
   // A mod that is on in a Profile (an identical copy, say) is a new decision: it is turned off in every Profile, and kept off while this is under way, before anything is
