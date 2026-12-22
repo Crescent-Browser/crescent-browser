@@ -270,6 +270,7 @@ void PhoneSync::QaSecret(base::DictValue secret) {
 }
 
 void PhoneSync::StartIfEnabled() {
+  if (!kPhoneSyncAvailable) return;
   if (checked_at_launch_ || holder_ || view_.kind != View::Kind::kOff) {
     return;
   }
@@ -320,6 +321,7 @@ void PhoneSync::TurnOnQuietly() {
 }
 
 void PhoneSync::TurnOnAs(keychain_retry::Ask ask) {
+  if (!kPhoneSyncAvailable) return;
   if (stopping_ || view_.kind == View::Kind::kStarting || view_.kind == View::Kind::kOn) {
     return;  // (a start must not overtake a stop that is still being carried out; a second click while the first start waits for the Keychain adds no second prompt)
   }

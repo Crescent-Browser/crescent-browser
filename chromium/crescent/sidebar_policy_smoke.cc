@@ -3923,7 +3923,7 @@ void QuickWindowIdleAndHotkey() {
         crescent::QuickWindowHotkeyFromInt(2) == QuickWindowHotkey::kControlOptionCommandSpace);
   for (const int odd : {-1, 3, 99}) CHECK(crescent::QuickWindowHotkeyFromInt(odd) == QuickWindowHotkey::kOff);
   CHECK(crescent::QuickWindowHotkeyLabel(QuickWindowHotkey::kOff) == u"Off" &&
-        crescent::QuickWindowHotkeyLabel(QuickWindowHotkey::kControlOptionSpace) == u"⌃⌥Space");
+        crescent::QuickWindowHotkeyLabel(QuickWindowHotkey::kControlOptionSpace) == (BUILDFLAG(IS_MAC) ? u"⌃⌥Space" : u"Ctrl+Alt+Space"));
   std::cout << "QUICK_WINDOW_IDLE_PASS\n";
 }
 

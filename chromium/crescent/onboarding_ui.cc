@@ -207,7 +207,7 @@ base::FilePath ApplicationSupport() {
 // The source's default data folder (empty when unknown on this platform).
 base::FilePath SourceFolder(const ImportSourceInfo& source) {
   const auto root = ApplicationSupport();
-  return root.empty() ? root : root.Append(source.folder);
+  return root.empty() ? root : root.AppendASCII(source.folder);
 }
 
 // Existence checks only: no source file is opened or read here.
@@ -217,7 +217,7 @@ base::ListValue DetectSources() {
     if (source.file) continue;  // A file the person picks, never found.
     const auto folder = SourceFolder(source);
     const bool found = !folder.empty() && base::DirectoryExists(folder) &&
-                       base::PathExists(folder.Append(source.marker));
+                       base::PathExists(folder.AppendASCII(source.marker));
     // The main sources always, any other only when it is on this Mac.
     if (!found && !source.primary) continue;
     base::ListValue tags;

@@ -1271,7 +1271,7 @@ executable("config_service_smoke") {
   deps = [ ":config_service", "//base", "//base/test:test_support" ]
 }
 # The shipped defaults, inside the app as Contents/Resources/defaults (read-only; an update replaces them with the app).
-# Only macOS packages them so far. Linux and Windows packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, keybindings.reference.toml, migrations, themes):
+# macOS and Windows package them. On Windows they are the folder "defaults" next to chrome.exe (ConfigService::DefaultsFolderForApp). Linux packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, keybindings.reference.toml, migrations, themes):
 # without it there are no example files and every theme is drawn as one that could not be read.
 # The built-in theme folders (issue #281). List every folder of defaults/themes here.
 crescent_shipped_themes = [ "afterglow", "eclipse", "lumen", "meridian", "prism" ]
@@ -1304,22 +1304,62 @@ if (is_mac) {
     outputs = [ "{{bundle_resources_dir}}/defaults/migrations/{{source_file_part}}" ]
   }
 }
+if (is_win) {
+  copy("crescent_default_files") {
+    sources = [ "defaults/commands.jsonc", "defaults/keybindings.reference.toml", "defaults/links.toml", "defaults/settings.toml" ]
+    outputs = [ "$root_out_dir/defaults/{{source_file_part}}" ]
+  }
+  foreach(theme, crescent_shipped_themes) {
+    copy("crescent_default_theme_$theme") {
+      sources = [ "defaults/themes/$theme/crescent.toml" ]
+      outputs = [ "$root_out_dir/defaults/themes/$theme/{{source_file_part}}" ]
+    }
+  }
+  copy("crescent_default_hooks") {
+    sources = [ "defaults/hooks/README" ]
+    outputs = [ "$root_out_dir/defaults/hooks/{{source_file_part}}" ]
+  }
+  # The same list as crescent_default_migrations above: a new migration goes in both.
+  copy("crescent_default_migrations") {
+    sources = [ "defaults/migrations/README" ]
+    outputs = [ "$root_out_dir/defaults/migrations/{{source_file_part}}" ]
+  }
+  group("crescent_defaults") {
+    data_deps = [
+      ":crescent_default_files",
+      ":crescent_default_hooks",
+      ":crescent_default_migrations",
+    ]
+    foreach(theme, crescent_shipped_themes) {
+      data_deps += [ ":crescent_default_theme_$theme" ]
+    }
+  }
+}
 # The built-in extension's files, inside the app's resources folder as "crescent_blocking" (the browser loads it from there as a component extension).
+# chrome::DIR_RESOURCES is the framework's Resources folder on macOS and the folder "resources" next to chrome.exe on Windows.
+if (is_mac || is_win) {
+  crescent_blocking_extension_files = [
+    "content_blocking/extension/LICENSE.txt",
+    "content_blocking/extension/NOTICE.txt",
+    "content_blocking/extension/content_script.js",
+    "content_blocking/extension/hiding-cookie-banners.json",
+    "content_blocking/extension/lists-manifest.json",
+    "content_blocking/extension/manifest.json",
+    "content_blocking/extension/rules-ads.json",
+    "content_blocking/extension/rules-cookie-banners.json",
+    "content_blocking/extension/rules-trackers.json",
+    "content_blocking/extension/service_worker.js",
+  ]
+}
 if (is_mac) {
   bundle_data("crescent_blocking_extension") {
-    sources = [
-      "content_blocking/extension/LICENSE.txt",
-      "content_blocking/extension/NOTICE.txt",
-      "content_blocking/extension/content_script.js",
-      "content_blocking/extension/hiding-cookie-banners.json",
-      "content_blocking/extension/lists-manifest.json",
-      "content_blocking/extension/manifest.json",
-      "content_blocking/extension/rules-ads.json",
-      "content_blocking/extension/rules-cookie-banners.json",
-      "content_blocking/extension/rules-trackers.json",
-      "content_blocking/extension/service_worker.js",
-    ]
+    sources = crescent_blocking_extension_files
     outputs = [ "{{bundle_resources_dir}}/crescent_blocking/{{source_file_part}}" ]
+  }
+} else if (is_win) {
+  copy("crescent_blocking_extension") {
+    sources = crescent_blocking_extension_files
+    outputs = [ "$root_out_dir/resources/crescent_blocking/{{source_file_part}}" ]
   }
 }
 # The All Snoozed panel's list, row words and empty state (all_snoozed_policy.h).

@@ -547,8 +547,8 @@ bool IsProblem(const config::FileStatus& status) {
   return status.state == config::FileState::kError || status.state == config::FileState::kUnreadable || status.state == config::FileState::kTooLarge;
 }
 
-// Crescent's own version, for post-update: on macOS the app's CFBundleShortVersionString (a release sets its own there, over the engine's); on Linux the
-// release version that tools/release/ci_build.py writes next to the program. A Linux build without that file has none, and runs no post-update.
+// Crescent's own version, for post-update: on macOS the app's CFBundleShortVersionString (a release sets its own there, over the engine's); on Linux and
+// Windows the release version that the release tools write next to the program. A build without that file has none, and runs no post-update.
 std::string BrowserVersion() {
 #if BUILDFLAG(IS_MAC)
   CFTypeRef value = CFBundleGetValueForInfoDictionaryKey(CFBundleGetMainBundle(), CFSTR("CFBundleShortVersionString"));
@@ -556,7 +556,7 @@ std::string BrowserVersion() {
   return text ? base::SysCFStringRefToUTF8(text) : std::string();
 #else
   std::string text;
-#if BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
   base::FilePath folder;
   if (!base::PathService::Get(base::DIR_EXE, &folder) || !base::ReadFileToStringWithMaxSize(folder.AppendASCII("crescent-version"), &text, 64)) {
     return std::string();
@@ -2099,7 +2099,9 @@ class ConfigService::Worker {
     }
     const base::FilePath path = UserPath(name);
     base::FilePath target = base::MakeAbsoluteFilePath(path);
+#if BUILDFLAG(IS_POSIX)
     if (target.empty()) target = base::ReadSymbolicLinkAbsolute(path).value_or(base::FilePath());
+#endif
     if (target.empty()) {
       entry->target_watcher.reset();
       entry->watched_target.clear();

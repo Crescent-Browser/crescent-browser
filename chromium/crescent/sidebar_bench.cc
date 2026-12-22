@@ -273,7 +273,7 @@ class SidebarBench {
   void WaitForGo() {
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE, {base::MayBlock()},
-        base::BindOnce([](base::FilePath path) { return base::PathExists(path); }, out_.AddExtension("go")),
+        base::BindOnce([](base::FilePath path) { return base::PathExists(path); }, out_.AddExtensionASCII("go")),
         base::BindOnce(&SidebarBench::OnGo, weak_.GetWeakPtr()));
   }
   void OnGo(bool go) {
@@ -588,7 +588,7 @@ class SidebarBench {
     base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock()},
         base::BindOnce([](base::FilePath path, std::string json) {
           base::WriteFile(path, json);
-          base::WriteFile(path.AddExtension("done"), "1");
+          base::WriteFile(path.AddExtensionASCII("done"), "1");
         }, out_, std::move(json)));
   }
 
@@ -617,7 +617,7 @@ void MaybeStartSidebarBench(BrowserWindowInterface* browser) {
     return;
   started = true;
   base::FilePath out = command_line->GetSwitchValuePath(kBenchOutSwitch);
-  if (out.empty()) out = browser->GetProfile()->GetPath().DirName().Append("sidebar-bench.json");
+  if (out.empty()) out = browser->GetProfile()->GetPath().DirName().AppendASCII("sidebar-bench.json");
   // Never freed: it runs once per process, for QA.
   auto* bench = new SidebarBench(browser, ParseSpec(command_line->GetSwitchValueASCII(kBenchSwitch)), out);
   bench->Start();

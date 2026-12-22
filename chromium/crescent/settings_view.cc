@@ -3630,9 +3630,12 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       ThemeSyncCard();
     }
 #else
-    PhoneSyncCard();
-    VpnCard();
-    ThemeSyncCard();
+    if (phone_sync::kPhoneSyncAvailable) {
+      PhoneSyncCard();  // (no VpnCard: the VPN route is only built on macOS, vpn_route.h)
+      ThemeSyncCard();
+    } else {
+      Label(Card(), u"Syncing with your phone and your other computers isn’t available on Windows yet.", true);
+    }
 #endif
     Header(u"Profile");
     Action(Card(), u"Your browsing Profile", u"Manage Profile…", Page("manageProfile"));
@@ -3716,9 +3719,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Choice(quick, u"Close Little Crescent when left alone", kQuickWindowIdlePref,
            {u"Never", u"After 10 minutes", u"After 1 hour", u"After 12 hours"}, {0, 10, 60, 720});
     Label(quick, u"Its page goes to the Archive, in your window’s current Space, so nothing is lost.", true);
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
     Choice(quick, u"Open Little Crescent from any app with", kQuickWindowHotkeyPref,
-           {u"Off", u"⌃⌥Space", u"⌃⌥⌘Space"}, {0, 1, 2});
+           {u"Off", QuickWindowHotkeyLabel(QuickWindowHotkey::kControlOptionSpace), QuickWindowHotkeyLabel(QuickWindowHotkey::kControlOptionCommandSpace)}, {0, 1, 2});
     Label(quick, u"Opens a small window on the Start Page; type to search or enter an address. If another app already uses the keys, nothing happens.", true);
 #endif
     QuickWindowSites(quick);
