@@ -62,6 +62,26 @@ index 22fe33a44c..e9588cbceb 100644
      "//ui/base",
      "//ui/base:features",
    ]
+diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
+index 63d9acc51f..040642b449 100644
+--- a/chrome/browser/ui/browser_command_controller.cc
++++ b/chrome/browser/ui/browser_command_controller.cc
+@@ -738,7 +738,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
+ 
+   // Arc-parity keys (Ctrl+1–9, Ctrl+Shift splits, Opt+Cmd arrows) reach the
+   // page when they cannot act, e.g. with one Space or no split.
+-  if (crescent::IsKeyboardParityCommand(command_id)) return IsCommandEnabled(command_id);
++  if (crescent::IsKeyboardParityCommand(command_id)) {
++#if BUILDFLAG(IS_WIN)
++    // Docked DevTools uses some of the Windows ones itself (Alt+Page Up and
++    // Alt+Page Down change a number by ten).
++    if (crescent::DevToolsFrontEndHasFocus(browser_)) return false;
++#endif
++    return IsCommandEnabled(command_id);
++  }
+   return crescent::IsCrescentWindowCommand(command_id) ||
+          IsReservedCommand(command_id);
+ }
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
 index 435af88d36..b50b6952c5 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
@@ -427,3 +447,18 @@ index bae3831eaa..49484a9674 100755
  PLATFORM_STRINGS = {
    'chrome_frame': ['win'],
    'chrome_os': ['chrome_os'],
+diff --git a/ui/base/ui_base_features.cc b/ui/base/ui_base_features.cc
+index 1b93620a63..b3ea6c8456 100644
+--- a/ui/base/ui_base_features.cc
++++ b/ui/base/ui_base_features.cc
+@@ -189,7 +189,9 @@ bool IsUiGpuRasterizationEnabled() {
+ // Enables scrolling with layers under ui using the ui::Compositor.
+ BASE_FEATURE(kUiCompositorScrollWithLayers,
+ // TODO(crbug.com/40471184): Use composited scrolling on all platforms.
+-#if BUILDFLAG(IS_APPLE)
++// Crescent: on Windows too. Its scroll views are made for this mode, the only
++// one in which a ScrollView gives its contents their size.
++#if BUILDFLAG(IS_APPLE) || BUILDFLAG(IS_WIN)
+              base::FEATURE_ENABLED_BY_DEFAULT
+ #else
+              base::FEATURE_DISABLED_BY_DEFAULT

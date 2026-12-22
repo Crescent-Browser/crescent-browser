@@ -173,6 +173,7 @@
 #include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/focus/focus_manager.h"
 #include "ui/base/accelerators/accelerator.h"
+#include "ui/color/color_provider_key.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "ui/views/widget/widget.h"
@@ -5694,6 +5695,9 @@ bool ShowCrescentSettingsAt(BrowserWindowInterface* browser, size_t section, siz
   ConfigureSettingsWindowChrome(widget->GetNativeWindow());
 #else
   auto* widget = views::DialogDelegate::CreateDialogWidget(std::move(dialog), browser->GetWindow()->GetNativeWindow(), gfx::NativeView());
+  // Settings is dark whatever the system's mode is. Told so, its labels keep their light colours (they are otherwise darkened to read on a light window) and
+  // its title bar is dark too.
+  widget->SetColorModeOverride(ui::ColorProviderKey::ColorMode::kDark);
 #endif
   state->widget = widget->GetWeakPtr();
   widget->Show();
