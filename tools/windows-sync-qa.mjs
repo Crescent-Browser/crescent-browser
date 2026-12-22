@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// Windows only. Two real browsers on one computer keep one library in step: a Hub and a computer that joins it, over this computer's own private network address. No account and no account server: every
-// host name resolves to nothing, and both browsers get a data folder and a config folder of their own under the scratch folder (never the person's). A build that is not official only: the switches this
+// Windows only. Two real browsers on one computer keep one library in step: a Hub and a computer that joins it, over 127.0.0.1 (the Hub of a test run listens nowhere else, so Windows Firewall has nothing to
+// ask). No account and no account server: every host name resolves to nothing, and both browsers get a data folder and a config folder of their own under the scratch folder (never the person's). A build that is not official only: the switches this
 // drives are compiled into no other (chromium/crescent/sync_qa_run.h, phone_sync_qa.h, mac_sync.h).
 // What it checks:
 //   1. the Hub turns sync on, a second computer asks with a code made for it, the question window opens on the Hub and is answered (--crescent-join-prompt-qa=allow);
@@ -57,6 +57,7 @@ async function start(side) {
   const log = createWriteStream(at(side.name + '-output.txt'), {flags: 'a'});
   const child = spawn(binary, [
     '--user-data-dir=' + side.data, '--use-mock-keychain', '--no-first-run', '--no-default-browser-check', '--disable-background-networking', '--disable-component-update',
+    '--media-router=0', '--disable-features=MediaRouter,DialMediaRouteProvider',  // (looking for cast devices opens a listener, which the firewall asks about)
     '--crescent-safe-browsing-proxy=off', '--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost', '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1',
     '--enable-logging=stderr', ...side.switches, 'about:blank',
   ], {stdio: ['ignore', 'pipe', 'pipe'], env: {...process.env, CRESCENT_CONFIG_DIR: at(side.name + '-config')}});

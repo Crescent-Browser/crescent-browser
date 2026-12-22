@@ -85,7 +85,9 @@ class SyncReplicaService {
   SyncReplicaService(base::FilePath directory,
                      scoped_refptr<const os_crypt_async::Encryptor> encryptor,
                      std::shared_ptr<std::atomic<bool>> cancelled,
-                     scoped_refptr<HostedNetwork> hosted = {});
+                     scoped_refptr<HostedNetwork> hosted = {},
+                     // For a test run of two browsers on one computer only (desktop_sync_join.cc): the Hub it joins listens on 127.0.0.1.
+                     bool loopback_hub = false);
   ~SyncReplicaService();
 
   std::string Open();
@@ -149,6 +151,7 @@ class SyncReplicaService {
   scoped_refptr<const os_crypt_async::Encryptor> encryptor_;
   std::shared_ptr<std::atomic<bool>> cancelled_;
   const scoped_refptr<HostedNetwork> hosted_;
+  const bool loopback_hub_;
   std::unique_ptr<State> state_;
 };
 

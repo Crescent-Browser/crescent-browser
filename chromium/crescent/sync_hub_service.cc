@@ -352,6 +352,8 @@ int SyncHubService::Start() {
         return hub->Handle(request, continuation);
       },
       [](const std::string&, const std::string& target) { return sync::RequestBodyLimit(target); }, limits);
+  // The one place the Hub starts listening. On Windows, a first listener on any address but 127.0.0.1 makes Windows Firewall ask the person, so this must be reached from their turning the Hub on; a resume at
+  // launch reaches it too, and a Windows Hub that ships needs its firewall rule in place by then.
   const int port = host_->Start(options_.bind_address, options_.port);
   if (port < 0) {
     open_result_.clear();

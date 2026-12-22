@@ -436,6 +436,10 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
   options.encryptor = std::move(encryptor);
   options.software = "Crescent Browser";
   options.bonjour_name = "Crescent Browser";
+#if BUILDFLAG(IS_WIN)
+  // A test run's Hub listens on this computer only, and its codes say 127.0.0.1: nothing outside reaches it, and Windows Firewall has nothing to ask (tools/windows-sync-qa.mjs).
+  if (SyncQaRun(kQaSwitch)) options.bind_address = "127.0.0.1";
+#endif
   options.device_label = [box = label_box_](const std::string& device) {
     base::AutoLock lock(box->lock);
     const auto found = box->json.find(device);

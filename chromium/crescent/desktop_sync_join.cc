@@ -737,7 +737,12 @@ void DesktopSyncJoin::OnEncryptor(Request request,
     cancelled_ = std::make_shared<std::atomic<bool>>(false);
     WarnBeforeFolderUse(dir);
     worker_can_seal_ = keychain_retry::CanSeal(encryptor.get());
-    worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_, hosted_));
+#if BUILDFLAG(IS_WIN)
+    const bool loopback_hub = QaEnabled();  // (a test run's Hub listens on this computer only: phone_sync.cc)
+#else
+    const bool loopback_hub = false;
+#endif
+    worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_, hosted_, loopback_hub));
   }
   const Action action = request.action;
   runner_->PostTaskAndReplyWithResult(

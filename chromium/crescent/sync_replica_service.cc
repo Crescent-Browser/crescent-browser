@@ -285,11 +285,13 @@ SyncReplicaService::SyncReplicaService(
     base::FilePath directory,
     scoped_refptr<const os_crypt_async::Encryptor> encryptor,
     std::shared_ptr<std::atomic<bool>> cancelled,
-    scoped_refptr<HostedNetwork> hosted)
+    scoped_refptr<HostedNetwork> hosted,
+    bool loopback_hub)
     : directory_(std::move(directory)),
       encryptor_(std::move(encryptor)),
       cancelled_(std::move(cancelled)),
-      hosted_(std::move(hosted)) {}
+      hosted_(std::move(hosted)),
+      loopback_hub_(loopback_hub) {}
 SyncReplicaService::~SyncReplicaService() = default;
 
 std::string SyncReplicaService::Open() {
@@ -307,11 +309,12 @@ std::string SyncReplicaService::Open() {
     sync::DesktopReplica::Config config{
           .crypto = state->crypto.table(),
           .store = state->protected_store->table(),
-          .transport = [state = state.get(), cancelled = cancelled_](
+          .transport = [state = state.get(), cancelled = cancelled_, loopback = loopback_hub_](
               const sync::DesktopHubRoute& route, const sync::HttpRequest& request) {
-            return sync::SendToDesktopHub(route, request, state->deadline, *cancelled);
+            return sync::SendToDesktopHub(route, request, state->deadline, *cancelled, loopback);
           },
           .now = [] { return base::Time::Now().InMillisecondsSinceUnixEpoch(); },
+          .allow_loopback = loopback_hub_,
         };
     if (hosted_) {
       config.hosted_realm = hosted_->realm();
