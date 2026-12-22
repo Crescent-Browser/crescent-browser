@@ -117,6 +117,7 @@ constexpr auto kClasses = std::to_array<CommandClassEntry>({
     {"caret_browsing.toggle", kSafe, kKeeps},
     {"site.toggle_blocking", kNever, kKeeps},  // turns content blocking off for a site, which only the person changes
     {"superboost.toggle_site", kAsk, kKeeps},  // writes a file in the config folder
+    {"superboost.zap", kNever, kKeeps},        // the person's next click is taken to hide something: only the person arms that
     // Links
     {"url.copy_clean", kAsk, kKeeps},
     {"url.copy_markdown", kAsk, kKeeps},

@@ -12,6 +12,7 @@
 
 #include "chromium/crescent/superboost_plan.h"
 #include "chromium/crescent/superboost_policy.h"
+#include "chromium/crescent/superboost_zap_policy.h"
 
 using namespace crescent;
 
@@ -583,6 +584,92 @@ void Documents() {
   Check(SuperBoostsForDocument(snapshot, "https", "example.com", "/", true, true).size() == 1, "an HTML page has its boost");
 }
 
+SuperBoostZapTarget Target(const SuperBoostSnapshot& snapshot, const std::string& scheme, const std::string& host, const std::string& path = "/", bool may_write = true) {
+  return SuperBoostZapTargetFor(snapshot, scheme, host, path, path, may_write, config::Os::kMac, TestSuffix);
+}
+
+void Zaps() {
+  g_section = "zaps";
+  const std::string zap = "#by-hand { color: red }\n/* zapped 2026-12-22 */\ndiv#ad { display: none !important; }\n";
+  const SuperBoostEntry entry = Make(Files("example.com", std::nullopt, std::nullopt, zap));
+  Check(entry.zaps == std::vector<std::string>({"div#ad"}), "the Zaps of zap.css are listed, other rules are not");
+  Check(entry.status.zap_seen == config::BoostFileSeen(zap) && Make(Files("example.com", std::nullopt)).status.zap_seen == "none", "with what zap.css was");
+  const std::vector<SuperBoostRow> rows = SuperBoostRows(Snapshot({entry}), "https", "example.com", "/", true);
+  Check(rows.size() == 1 && rows[0].zaps == entry.zaps && rows[0].zap_seen == entry.status.zap_seen, "and a row of the popover carries them");
+
+  // No boost: a new folder, with no boost.toml on https, so that it turns on nothing but the rule.
+  const SuperBoostSnapshot none;
+  SuperBoostZapTarget target = Target(none, "https", "example.com");
+  Check(target.block.empty() && target.id == "example.com" && target.create && !target.http_toml && target.toml_seen == "none" && target.zap_seen == "none", "a new boost on https");
+  target = Target(none, "http", "127.0.0.1");
+  Check(target.block.empty() && target.create && target.http_toml && target.toml_seen == config::BoostFileSeen(config::NewZapBoostToml()), "on http it needs a boost.toml");
+  const config::BoostFile made = config::ReadBoostFile("127.0.0.1", config::NewZapBoostToml(), config::Os::kMac, TestSuffix);
+  Check(made.ok && made.warnings.empty() && made.enabled && made.http && made.sites.size() == 1 && made.sites[0].host == "127.0.0.1" && !made.sites[0].subdomains &&
+            made.paths.empty() && made.exclude.empty() && !made.all_frames && made.permissions.empty() && made.commands.empty() && made.vars.empty(),
+        "and that boost.toml turns on nothing but http for the folder's own site");
+
+  Check(!Target(none, "ftp", "example.com").block.empty(), "not another scheme");
+  Check(!Target(none, "https", "chromewebstore.google.com").block.empty(), "not the Web Store");
+  Check(!Target(none, "https", "chrome.google.com", "/webstore/x").block.empty(), "not the old Web Store");
+  Check(!Target(none, "https", "example.com", "/", false).block.empty(), "not where Crescent may not write");
+  Check(!Target(none, "https", "[::1]").block.empty(), "a host that is no folder name");
+  Check(!Target(none, "https", std::string(65, 'a')).block.empty(), "a name too long for a folder");
+  SuperBoostSnapshot unlisted;
+  unlisted.folder_error = "superboosts/ cannot be listed";
+  Check(Target(unlisted, "https", "example.com").block == unlisted.folder_error, "not while superboosts/ cannot be listed");
+
+  // A boost that is there.
+  target = Target(Snapshot({entry}), "https", "example.com");
+  Check(target.block.empty() && !target.create && target.toml_seen == "none" && target.zap_seen == entry.status.zap_seen, "into the boost that is there, over what was read");
+  Check(!Target(Snapshot({entry}), "http", "example.com").block.empty(), "not on a page it is not for");
+  const SuperBoostEntry off = Make(Files("example.com", std::string("enabled = false\n"), std::string("a { b: c }")));
+  Check(Contains(Target(Snapshot({off}), "https", "example.com").block, "Turn it on"), "not into a boost that is off");
+  const SuperBoostEntry narrowed = Make(Files("example.com", std::string("paths = [\"/mail/*\"]\n")));
+  Check(!Target(Snapshot({narrowed}), "https", "example.com", "/other").block.empty() && Target(Snapshot({narrowed}), "https", "example.com", "/mail/1").block.empty(),
+        "its paths hold");
+  const SuperBoostEntry broken = Make(Files("example.com", std::string("enabled = \"")));
+  Check(!Target(Snapshot({broken}), "https", "example.com").block.empty(), "not into a boost that cannot be read");
+  SuperBoostSnapshot refused = Snapshot({entry});
+  refused.boosts[0].status.write_block = "example.com is a link";
+  Check(Target(refused, "https", "example.com").block == "example.com is a link", "not into a folder that cannot be written");
+
+  // Where it hides things, said before the first press.
+  target = Target(none, "https", "example.com", "/a/page");
+  Check(target.line == "Hidden on all of example.com" && target.more.empty(), "a new boost is for the whole site");
+  const SuperBoostEntry wide = Make(Files("example.com", std::string("sites = [\"example.com\", \"other.org\", \"*.example.net\"]\nframes = \"all\"\n")));
+  target = Target(Snapshot({wide}), "https", "example.com");
+  Check(target.line == "Hidden on all of example.com" && target.more == ", also on other.org, *.example.net, and in frames", "a boost of more sites and frames names them: " + target.more);
+  const SuperBoostEntry framed = Make(Files("example.com", std::string("frames = \"all\"\n")));
+  Check(Target(Snapshot({framed}), "https", "example.com").more == ", also in frames", "frames alone");
+  Check(Target(Snapshot({narrowed}), "https", "example.com", "/mail/1").line == "Hidden on the pages of example.com that its SuperBoost is for", "a narrowed boost is not the whole site");
+  const SuperBoostEntry many = Make(Files("example.com", std::string("sites = [\"example.com\", \"a.org\", \"b.org\", \"c.org\", \"d.org\", \"e.org\", \"f.org\", \"g.org\"]\n")));
+  Check(Target(Snapshot({many}), "https", "example.com").more == ", also on a.org, b.org, c.org, d.org, e.org and 2 more", "a long list is counted");
+
+  // A press and an undo wait for each other.
+  SuperBoostZapTurns turns;
+  Check(!turns.Undo() && !turns.writing(), "nothing to undo");
+  Check(turns.Add() && !turns.Add() && !turns.Undo(), "while a rule is being written, a second press and an undo are dropped");
+  turns.Written("div#a", false, true);
+  Check(turns.Add(), "and the next press is taken once it is done");
+  turns.Written("div#b", false, true);
+  Check(turns.Undo() == "div#b" && !turns.Add() && !turns.Undo(), "while an undo is being written, the same");
+  turns.Written("div#b", true, true);
+  Check(turns.Add(), "after it too");
+  turns.Written("div#a", false, false);
+  Check(turns.Undo() == "div#a", "a Zap that was there already is not one to undo twice");
+  turns.Written("div#a", true, true);
+  Check(!turns.Undo(), "and each is undone once");
+
+  // The popover's rows are kept by what they name, and the focus of one that goes moves on.
+  const auto abc = SuperBoostZapKeys({"a", "b", "c"});
+  Check(SuperBoostZapKeys({"a", "b", "a"})[2] == std::pair<std::string, size_t>("a", 1), "the second of the same has its own key");
+  Check(SuperBoostZapFocusAfter(abc, SuperBoostZapKeys({"z", "a", "b", "c"}), 1) == 2u, "a row that stays keeps the focus");
+  Check(SuperBoostZapFocusAfter(abc, SuperBoostZapKeys({"a", "c"}), 1) == 1u, "one that goes passes it to the next");
+  Check(SuperBoostZapFocusAfter(abc, SuperBoostZapKeys({"a", "b"}), 2) == 1u, "the last to the one before");
+  Check(SuperBoostZapFocusAfter(abc, SuperBoostZapKeys({"c"}), 0) == 0u, "past others that went too");
+  Check(!SuperBoostZapFocusAfter(abc, {}, 1), "nowhere when none is left");
+}
+
 }  // namespace
 
 int main() {
@@ -599,6 +686,7 @@ int main() {
   Keys();
   Switches();
   Documents();
+  Zaps();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

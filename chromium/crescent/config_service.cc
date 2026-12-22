@@ -64,6 +64,7 @@
 #include <native/core/config/migrations.h>
 #include <native/core/config/boost_files.h>
 #include <native/core/config/boost_write.h>
+#include <native/core/config/zap_css.h>
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include <native/core/config/mod_manifest.h>
 #include <native/core/config/pages_map.h>
@@ -930,6 +931,15 @@ bool IsBoostPublicSuffix(std::string_view host) {
   return net::registry_controlled_domains::GetDomainAndRegistry(host, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES).empty();
 }
 
+BoostZapChange::BoostZapChange() = default;
+BoostZapChange::BoostZapChange(const BoostZapChange&) = default;
+BoostZapChange& BoostZapChange::operator=(const BoostZapChange&) = default;
+BoostZapChange::~BoostZapChange() = default;
+BoostZapResult::BoostZapResult() = default;
+BoostZapResult::BoostZapResult(const BoostZapResult&) = default;
+BoostZapResult& BoostZapResult::operator=(const BoostZapResult&) = default;
+BoostZapResult::~BoostZapResult() = default;
+
 BoostWriteBlock CheckBoostWrite(const base::FilePath& config_folder, const base::FilePath& home, const std::string& id) {
   auto block = [](config::WriteStatus status, std::string message) { return BoostWriteBlock{status, std::move(message)}; };
   if (config_folder.empty()) return block(config::WriteStatus::kIoError, "There is no config folder.");
@@ -1182,6 +1192,12 @@ class ConfigService::Worker {
         });
   }
 
+  // A second file that a write depends on: its bytes, as config::BoostFileSeen names them, are what they were right before the rename, or nothing is written.
+  struct Unchanged {
+    base::FilePath path;
+    std::string seen;
+  };
+
   // A file that is not one of the known files: a SuperBoost's boost.toml.
   struct WriteTarget {
     base::FilePath path;
@@ -1221,6 +1237,133 @@ class ConfigService::Worker {
           return now != nullptr && config::Equivalent(*now, value);
         },
         /*guard_links=*/true, /*plan_only=*/false, &target);
+  }
+
+  BoostZapResult WriteBoostZap(BoostZapChange change) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    BoostZapResult result;
+    result.toml_seen = change.toml_seen;
+    result.zap_seen = change.zap_seen;
+    auto refuse = [&result](config::WriteStatus status, std::string message) {
+      result.write.status = status;
+      result.write.message = std::move(message);
+      return result;
+    };
+    if (!options_.may_save_themes) return refuse(config::WriteStatus::kEditRefused, NoWriteReason() + ".");
+    if (!config::IsBoostId(change.id)) return refuse(config::WriteStatus::kEditRefused, "That is not a SuperBoost's folder name");
+    if (options_.config_folder.empty()) return refuse(config::WriteStatus::kIoError, "There is no config folder: " + options_.folder_error);
+    const base::FilePath root = options_.config_folder.AppendASCII(config::kSuperBoostsFolderName);
+    const base::FilePath folder = root.AppendASCII(change.id);
+    const std::string shown = std::string(config::kSuperBoostsFolderName) + "/" + change.id + "/";
+    const base::FilePath toml_path = folder.AppendASCII(config::kBoostFileName);
+    const std::string toml = change.http_toml ? config::NewZapBoostToml() : std::string();
+
+    bool made_folder = false;
+    if (change.create) {
+      if (change.remove) return refuse(config::WriteStatus::kEditRefused, "There is nothing to take out of a boost that is not there");
+      // Nothing is made where the rule would be refused.
+      if (const config::PreparedWrite dry = config::AddZap(std::nullopt, change.selector, change.date); dry.status != config::WriteStatus::kOk) {
+        return refuse(dry.status, dry.message);
+      }
+      if (ConfigFolderIsLinked(options_.config_folder, options_.home_folder)) {
+        return refuse(config::WriteStatus::kRefusedSymlink, "Your config folder is a link (managed elsewhere), so Crescent doesn't write to it.");
+      }
+      if (base::IsLink(root)) return refuse(config::WriteStatus::kRefusedSymlink, "superboosts is a link (managed elsewhere), so Crescent doesn't write to it.");
+      if (!base::CreateDirectory(root)) return refuse(config::WriteStatus::kIoError, "superboosts could not be made in your config folder");
+      // A folder that has appeared since the page was looked at is somebody's: what is in it decides what a rule there would do.
+      switch (CreateNewFolder(folder)) {
+        case config::CreateOutcome::kCreated:
+          made_folder = true;
+          break;
+        case config::CreateOutcome::kExists:
+          return refuse(config::WriteStatus::kFileChanged, shown + " has appeared since; try again");
+        case config::CreateOutcome::kFailed:
+          return refuse(config::WriteStatus::kIoError, shown + " could not be made");
+      }
+    }
+    // Takes away what was made here, when the Zap cannot be written. A folder that has anything else in it stays.
+    const auto undo_folder = [&] {
+      if (!made_folder) return;
+      if (change.http_toml) {
+        std::string now;
+        if (ReadRegularFile(toml_path, config::kMaxBoostFileBytes + 1, &now) == ReadOutcome::kOk && now == toml) base::DeleteFile(toml_path);
+      }
+      base::DeleteFile(folder);  // only when it is empty
+    };
+    auto refuse_and_undo = [&](config::WriteStatus status, std::string message) {
+      undo_folder();
+      return refuse(status, std::move(message));
+    };
+    if (const BoostWriteBlock block = CheckBoostWrite(options_.config_folder, options_.home_folder, change.id); block.status != config::WriteStatus::kOk) {
+      return refuse_and_undo(block.status, block.message);
+    }
+    if (change.create && change.http_toml) {
+      const WriteTarget target{toml_path, shown + config::kBoostFileName, change.id};
+      ConfigWriteResult made = ReplaceUserFile(
+          target.shown,
+          [&](const std::optional<std::string>& existing) {
+            config::PreparedWrite out;
+            if (existing) {
+              out.status = config::WriteStatus::kFileChanged;
+              out.message = target.shown + " has appeared since; try again";
+            } else {
+              out.text = toml;
+            }
+            return out;
+          },
+          [&](const std::string& back) { return back == toml; }, /*guard_links=*/true, /*plan_only=*/false, &target);
+      if (!made.ok()) return refuse_and_undo(made.status, made.message);
+    }
+
+    // boost.toml says which pages the rule acts on, so it has to be what was looked at.
+    std::optional<std::string> boost_file;
+    {
+      std::string text;
+      switch (ReadRegularFile(toml_path, config::kMaxBoostFileBytes + 1, &text)) {
+        case ReadOutcome::kOk:
+          boost_file = std::move(text);
+          break;
+        case ReadOutcome::kAbsent:
+          break;
+        default:
+          return refuse_and_undo(config::WriteStatus::kIoError, shown + config::kBoostFileName + " could not be read");
+      }
+    }
+    if (config::BoostFileSeen(boost_file) != change.toml_seen) {
+      return refuse_and_undo(config::WriteStatus::kFileChanged, shown + config::kBoostFileName + " changed since it was looked at; try again");
+    }
+
+    const WriteTarget target{folder.AppendASCII(config::kBoostZapFileName), shown + config::kBoostZapFileName, change.id};
+    if (OwnedByAnother(target.path)) {
+      return refuse_and_undo(config::WriteStatus::kRefusedReadOnly, target.shown + " belongs to another user, so Crescent does not change it.");
+    }
+    std::string written;
+    const Unchanged boost_toml{toml_path, change.toml_seen};
+    result.write = ReplaceUserFile(
+        target.shown,
+        [&](const std::optional<std::string>& existing) {
+          config::PreparedWrite out;
+          if (config::BoostFileSeen(existing) != change.zap_seen) {
+            out.status = config::WriteStatus::kFileChanged;
+            out.message = target.shown + " changed since it was looked at; try again";
+          } else if (!change.remove) {
+            out = config::AddZap(existing, change.selector, change.date);
+          } else if (existing) {
+            out = config::RemoveZap(*existing, change.selector, change.index);
+          } else {
+            out.status = config::WriteStatus::kUnchanged;
+          }
+          written = out.text;
+          return out;
+        },
+        [&](const std::string& back) { return back == written; }, /*guard_links=*/true, /*plan_only=*/false, &target, &boost_toml);
+    if (!result.write.replaced) {
+      if (result.write.status != config::WriteStatus::kUnchanged) undo_folder();
+      return result;
+    }
+    result.toml_seen = change.toml_seen;
+    result.zap_seen = config::BoostFileSeen(written);
+    return result;
   }
 
   // Why this run does not write the person's files by itself: safe mode, or a copy with a data folder of its own.
@@ -1507,7 +1650,7 @@ class ConfigService::Worker {
   ConfigWriteResult ReplaceUserFile(const std::string& file,
                                     base::FunctionRef<config::PreparedWrite(const std::optional<std::string>&)> make,
                                     base::FunctionRef<bool(const std::string&)> verify, bool guard_links = false, bool plan_only = false,
-                                    const WriteTarget* target = nullptr) {
+                                    const WriteTarget* target = nullptr, const Unchanged* also = nullptr) {
     ConfigWriteResult result;
     auto refuse = [&result](config::WriteStatus status, std::string message) {
       result.status = status;
@@ -1605,6 +1748,12 @@ class ConfigService::Worker {
     hook(1);
     auto changed_meanwhile = [&] {
       if (MakeFingerprint(user_path) != before_read || (guard_links && !link_problem(before_read).empty())) return true;
+      if (also) {
+        std::string other;
+        const ReadOutcome outcome = ReadRegularFile(also->path, config::kMaxBoostFileBytes + 1, &other);
+        if (outcome != ReadOutcome::kOk && outcome != ReadOutcome::kAbsent) return true;
+        if (config::BoostFileSeen(outcome == ReadOutcome::kOk ? std::optional<std::string>(std::move(other)) : std::nullopt) != also->seen) return true;
+      }
       std::string now;
       return existing.has_value() && (ReadRegularFile(user_path, config::kMaxUserFileBytes + 1, &now) != ReadOutcome::kOk || now != *existing);
     };
@@ -3173,6 +3322,30 @@ void ConfigService::WriteBoostValue(const std::string& id, config::Path path, co
   worker_.AsyncCall(&Worker::WriteBoost)
       .WithArgs(id, std::move(path), std::move(value), seen)
       .Then(base::BindOnce(&ConfigService::BoostWritten, weak_factory_.GetWeakPtr(), id, std::move(callback)));
+}
+
+void ConfigService::WriteBoostZap(BoostZapChange change, BoostZapCallback callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const std::string id = change.id;
+  if (!boost_writes_.insert(id).second) {
+    BoostZapResult busy;
+    busy.write.status = config::WriteStatus::kFileChanged;
+    busy.write.message = "That SuperBoost is still being written";
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(callback), std::move(busy)));
+    return;
+  }
+  worker_.AsyncCall(&Worker::WriteBoostZap)
+      .WithArgs(std::move(change))
+      .Then(base::BindOnce(&ConfigService::BoostZapWritten, weak_factory_.GetWeakPtr(), id, std::move(callback)));
+}
+
+// static
+void ConfigService::BoostZapWritten(base::WeakPtr<ConfigService> service, const std::string& id, BoostZapCallback callback, BoostZapResult result) {
+  if (service) {
+    service->boost_writes_.erase(id);
+    service->superboost_subscribers_.Notify();
+  }
+  std::move(callback).Run(std::move(result));
 }
 
 // static

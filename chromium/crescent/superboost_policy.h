@@ -7,6 +7,8 @@
 #ifndef CRESCENT_SUPERBOOST_POLICY_H_
 #define CRESCENT_SUPERBOOST_POLICY_H_
 
+#include <cstddef>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -32,6 +34,8 @@ struct SuperBoostRow {
   std::string block;        // why the switch is off and cannot be moved; empty when it can
   std::string status_line;  // why the boost is not what its files say (it kept its last good version); empty otherwise
   std::string seen;         // SuperBoostStatus::toml_seen: the switch of this row writes only over that file
+  std::string zap_seen;     // SuperBoostStatus::zap_seen: taking a Zap out writes only over that file
+  std::vector<std::string> zaps;  // SuperBoostEntry::zaps
 };
 inline SuperBoostRow::SuperBoostRow() = default;
 inline SuperBoostRow::SuperBoostRow(const SuperBoostRow&) = default;
@@ -72,6 +76,8 @@ inline std::vector<SuperBoostRow> SuperBoostRows(const SuperBoostSnapshot& snaps
     row.on = entry.file.enabled;
     row.block = SuperBoostSwitchBlock(snapshot, entry, may_write);
     row.seen = entry.status.toml_seen;
+    row.zap_seen = entry.status.zap_seen;
+    row.zaps = entry.zaps;
     if (entry.status.state == SuperBoostState::kKept || entry.status.state == SuperBoostState::kNotLoaded) row.status_line = entry.status.message;
     rows.push_back(std::move(row));
   }
@@ -126,6 +132,35 @@ inline const char* SuperBoostStateText(SuperBoostState state) {
     case SuperBoostState::kKept: return "Using its last good version";
     case SuperBoostState::kNotLoaded: return "Not loaded";
   }
+}
+
+// The popover's Zap rows by what each names: its selector, and which of the same it is. A row keeps its view across a refresh by this.
+inline std::vector<std::pair<std::string, size_t>> SuperBoostZapKeys(const std::vector<std::string>& zaps) {
+  std::vector<std::pair<std::string, size_t>> keys;
+  for (const std::string& selector : zaps) {
+    size_t before = 0;
+    for (const auto& key : keys) before += key.first == selector ? 1 : 0;
+    keys.emplace_back(selector, before);
+  }
+  return keys;
+}
+
+// Where the focus goes when the row at `focused` of `before` had it: the same row if it is still there, else the next that is, else the one before. None when no row is left.
+inline std::optional<size_t> SuperBoostZapFocusAfter(const std::vector<std::pair<std::string, size_t>>& before, const std::vector<std::pair<std::string, size_t>>& after,
+                                                     size_t focused) {
+  const auto now = [&after](const std::pair<std::string, size_t>& key) -> std::optional<size_t> {
+    for (size_t i = 0; i < after.size(); ++i) {
+      if (after[i] == key) return i;
+    }
+    return std::nullopt;
+  };
+  for (size_t i = focused; i < before.size(); ++i) {
+    if (const std::optional<size_t> at = now(before[i])) return at;
+  }
+  for (size_t i = focused < before.size() ? focused : before.size(); i > 0; --i) {
+    if (const std::optional<size_t> at = now(before[i - 1])) return at;
+  }
+  return std::nullopt;
 }
 
 }  // namespace crescent

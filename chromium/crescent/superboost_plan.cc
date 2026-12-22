@@ -161,6 +161,9 @@ SuperBoostEntry ReadEntry(const SuperBoostFiles& files, config::Os os, config::B
   SuperBoostEntry entry;
   entry.file = std::move(file);
   entry.has_script = files.has_script;
+  if (files.zap) {
+    for (config::ZapRule& rule : config::ListZaps(*files.zap)) entry.zaps.push_back(std::move(rule.selector));
+  }
   // Variables first (the CSS may use them), then the person's CSS, then Zap's rules, which hide things and so come last.
   AddCss(&entry, "vars", config::BoostVarsCss(entry.file));
   if (files.style) AddCss(&entry, "style", *files.style);
@@ -198,6 +201,7 @@ SuperBoostEntry ReadEntry(const SuperBoostFiles& files, config::Os os, config::B
 SuperBoostEntry MakeSuperBoostEntry(const SuperBoostFiles& files, config::Os os, config::BoostSuffixCheck is_public_suffix, const SuperBoostEntry* before) {
   SuperBoostEntry entry = ReadEntry(files, os, is_public_suffix, before);
   entry.status.toml_seen = config::BoostFileSeen(files.toml);
+  entry.status.zap_seen = config::BoostFileSeen(files.zap);
   return entry;
 }
 

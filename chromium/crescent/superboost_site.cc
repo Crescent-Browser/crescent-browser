@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <map>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -29,7 +30,9 @@
 #include "crescent/subtle_scroll.h"
 #include "crescent/superboost_policy.h"
 #include "crescent/superboost_service.h"
+#include "crescent/superboost_zap.h"
 #include "ui/base/metadata/metadata_header_macros.h"
+#include "ui/gfx/text_constants.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
@@ -37,6 +40,7 @@
 #include "ui/views/controls/button/toggle_button.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/scroll_view.h"
+#include "ui/views/focus/focus_manager.h"
 #include "ui/views/layout/box_layout.h"
 #include "ui/views/view.h"
 #include "ui/views/widget/widget.h"
@@ -81,6 +85,10 @@ void ShowPopover(base::WeakPtr<BrowserWindowInterface> browser) {
   if (!first) ShowTextNotice(browser.get(), text);
 }
 
+void StartZap(base::WeakPtr<BrowserWindowInterface> browser) {
+  if (browser && !IsSuperBoostZapping(browser.get())) ToggleSuperBoostZap(browser.get());
+}
+
 std::unique_ptr<views::Label> PlainLabel(const std::u16string& text) {
   auto label = std::make_unique<views::Label>(text);
   label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
@@ -88,13 +96,14 @@ std::unique_ptr<views::Label> PlainLabel(const std::u16string& text) {
   return label;
 }
 
-// One boost of the popover: its name and switch, why the switch is off, and "Edit CSS…". The view stays while the boost is listed and is brought up to date in place, so
+// One boost of the popover: its name and switch, why the switch is off, "Edit CSS…" and its Zaps with a button to take each back. The view stays while the boost is listed and is brought up to date in place, so
 // that the keyboard focus and a screen reader's place stay where they are.
 class SuperBoostRowView : public views::View {
   METADATA_HEADER(SuperBoostRowView, views::View)
 
  public:
-  SuperBoostRowView(SkColor dim, views::Button::PressedCallback toggled, views::Button::PressedCallback edit);
+  using RemoveZap = base::RepeatingCallback<void(size_t index)>;
+  SuperBoostRowView(SkColor dim, views::Button::PressedCallback toggled, views::Button::PressedCallback edit, RemoveZap remove);
   SuperBoostRowView(const SuperBoostRowView&) = delete;
   SuperBoostRowView& operator=(const SuperBoostRowView&) = delete;
   ~SuperBoostRowView() override;
@@ -105,7 +114,21 @@ class SuperBoostRowView : public views::View {
   bool switched_on() const { return toggle_->GetIsOn(); }
 
  private:
+  // A Zap's line, kept across a refresh by what it names (SuperBoostZapKeys).
+  struct ZapLine {
+    std::pair<std::string, size_t> key;
+    raw_ptr<views::View> line;
+    raw_ptr<views::MdTextButton> remove;
+  };
+
+  // Brings the lines up to date. One that stays keeps its view; where the one with the focus goes, the focus moves to the next.
+  void ShowZaps(const std::vector<std::string>& zaps, bool can_remove);
+  void RemovePressed(const std::pair<std::string, size_t>& key);
+
+  const RemoveZap remove_;
+  std::vector<ZapLine> lines_;
   SuperBoostRow row_;
+  raw_ptr<views::View> zap_list_ = nullptr;
   raw_ptr<views::Label> name_ = nullptr;
   raw_ptr<views::ToggleButton> toggle_ = nullptr;
   raw_ptr<views::Label> block_ = nullptr;
@@ -126,7 +149,8 @@ void SetNote(views::Label* label, const std::string& text) {
   label->SetVisible(!text.empty());
 }
 
-SuperBoostRowView::SuperBoostRowView(SkColor dim, views::Button::PressedCallback toggled, views::Button::PressedCallback edit) {
+SuperBoostRowView::SuperBoostRowView(SkColor dim, views::Button::PressedCallback toggled, views::Button::PressedCallback edit, RemoveZap remove)
+    : remove_(std::move(remove)) {
   SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 10));
   auto* line = AddChildView(std::make_unique<views::View>());
   auto* line_layout = line->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 12));
@@ -141,7 +165,12 @@ SuperBoostRowView::SuperBoostRowView(SkColor dim, views::Button::PressedCallback
   auto* buttons = AddChildView(std::make_unique<views::View>());
   buttons->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 8));
   edit_ = buttons->AddChildView(std::make_unique<views::MdTextButton>(std::move(edit), u"Edit CSS…"));
-  // Zap… (row 7) goes here, beside Edit CSS. The Scripts switch (row 10) goes here, under its boost.
+  zap_list_ = AddChildView(std::make_unique<views::View>());
+  zap_list_->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 4));
+  zap_list_->SetVisible(false);
+  auto* heading = zap_list_->AddChildView(NoteLabel(dim));
+  SetNote(heading, "Zapped on this site:");
+  // The Scripts switch (row 10) goes here, under its boost.
 }
 
 SuperBoostRowView::~SuperBoostRowView() = default;
@@ -156,6 +185,65 @@ void SuperBoostRowView::Update(const SuperBoostRow& row) {
   edit_->GetViewAccessibility().SetName(u"Edit CSS of " + name);
   SetNote(block_, row.block);
   SetNote(status_, row.status_line);
+  ShowZaps(row.zaps, row.block.empty());
+}
+
+void SuperBoostRowView::ShowZaps(const std::vector<std::string>& zaps, bool can_remove) {
+  const std::vector<std::pair<std::string, size_t>> keys = SuperBoostZapKeys(zaps);
+  std::vector<std::pair<std::string, size_t>> before;
+  std::optional<size_t> focused;
+  views::FocusManager* focus = GetFocusManager();
+  for (const ZapLine& line : lines_) {
+    if (focus && focus->GetFocusedView() == line.remove) focused = before.size();
+    before.push_back(line.key);
+  }
+  std::vector<ZapLine> kept;
+  for (ZapLine& line : lines_) {
+    if (std::ranges::find(keys, line.key) != keys.end()) {
+      kept.push_back(line);
+      continue;
+    }
+    views::View* gone = line.line;
+    line.remove = nullptr;
+    line.line = nullptr;
+    zap_list_->RemoveChildViewT(gone);
+  }
+  lines_.clear();
+  for (size_t index = 0; index < keys.size(); ++index) {
+    auto found = std::ranges::find(kept, keys[index], &ZapLine::key);
+    if (found == kept.end()) {
+      const std::u16string selector = base::UTF8ToUTF16(keys[index].first);
+      auto* line = zap_list_->AddChildView(std::make_unique<views::View>());
+      auto* layout = line->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kHorizontal, gfx::Insets(), 8));
+      layout->set_cross_axis_alignment(views::BoxLayout::CrossAxisAlignment::kCenter);
+      // What it hides, as the file says it.
+      auto* text = line->AddChildView(PlainLabel(selector));
+      text->SetElideBehavior(gfx::ELIDE_MIDDLE);
+      text->SetMaximumWidthSingleLine(kPopoverWidth - 90);  // room for the button
+      text->SetCustomTooltipText(selector);
+      layout->SetFlexForView(text, 1);
+      auto* remove = line->AddChildView(std::make_unique<views::MdTextButton>(
+          base::BindRepeating(&SuperBoostRowView::RemovePressed, base::Unretained(this), keys[index]), u"Remove"));
+      remove->GetViewAccessibility().SetName(u"Remove the Zap of " + selector);
+      lines_.push_back({keys[index], line, remove});
+    } else {
+      lines_.push_back(*found);
+    }
+    lines_.back().remove->SetEnabled(can_remove);
+    zap_list_->ReorderChildView(lines_.back().line, index + 1);  // after the heading
+  }
+  zap_list_->SetVisible(!lines_.empty());
+  if (!focused) return;
+  if (const std::optional<size_t> next = SuperBoostZapFocusAfter(before, keys, *focused)) {
+    lines_[*next].remove->RequestFocus();
+  } else {
+    edit_->RequestFocus();
+  }
+}
+
+void SuperBoostRowView::RemovePressed(const std::pair<std::string, size_t>& key) {
+  const auto found = std::ranges::find(lines_, key, &ZapLine::key);
+  if (found != lines_.end()) remove_.Run(static_cast<size_t>(found - lines_.begin()));
 }
 
 BEGIN_METADATA(SuperBoostRowView)
@@ -178,6 +266,8 @@ class SuperBoostPopover : public views::View, public content::WebContentsObserve
     auto list = std::make_unique<views::View>();
     list->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), 16));
     list_ = scroll->SetContents(std::move(list));
+    zap_ = AddChildView(std::make_unique<views::MdTextButton>(base::BindRepeating(&SuperBoostPopover::Zap, weak_.GetWeakPtr()), u"Zap…"));
+    zap_->SetTooltipText(u"Hide a part of this page for good");
     auto* footnote = AddChildView(NoteLabel(dim_));
     footnote->SetText(u"Looks saved for this site in Library › Boosts are separate. Both apply.");
     if (SuperBoostService* service = SuperBoostService::Get(browser->GetProfile())) {
@@ -220,6 +310,21 @@ class SuperBoostPopover : public views::View, public content::WebContentsObserve
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&SuperBoostPopover::Refresh, weak_.GetWeakPtr()));
   }
 
+  // Picking takes the page's clicks, so the popover goes first. Not from inside the button's own call: closing may take this view with it.
+  void Zap() {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&StartZap, browser_));
+    if (views::Widget* widget = GetWidget()) widget->Close();
+  }
+
+  void Remove(const std::string& id, size_t index) {
+    const auto shown = rows_.find(id);
+    if (!browser_ || shown == rows_.end()) return;
+    const SuperBoostRow& row = shown->second->row();
+    if (index >= row.zaps.size()) return;
+    // The write is only over the two files this row was drawn from.
+    RemoveSuperBoostZap(browser_.get(), id, index, row.zaps[index], row.seen, row.zap_seen);
+  }
+
   void Edit(const std::string& id) {
     if (browser_) OpenSuperBoostFolder(browser_->GetProfile(), id);
   }
@@ -241,13 +346,15 @@ class SuperBoostPopover : public views::View, public content::WebContentsObserve
       auto found = rows_.find(row.id);
       if (found == rows_.end()) {
         auto view = std::make_unique<SuperBoostRowView>(dim_, base::BindRepeating(&SuperBoostPopover::Toggled, weak_.GetWeakPtr(), row.id),
-                                                        base::BindRepeating(&SuperBoostPopover::Edit, weak_.GetWeakPtr(), row.id));
+                                                        base::BindRepeating(&SuperBoostPopover::Edit, weak_.GetWeakPtr(), row.id),
+                                                        base::BindRepeating(&SuperBoostPopover::Remove, weak_.GetWeakPtr(), row.id));
         found = rows_.emplace(row.id, list_->AddChildView(std::move(view))).first;
       }
       found->second->Update(row);
       list_->ReorderChildView(found->second, index++);
     }
     SetNote(none_, rows.empty() ? "No SuperBoost is for this page." : "");
+    zap_->SetVisible(browser_ && CanZapSuperBoost(browser_.get()));
     PreferredSizeChanged();
     if (views::Widget* widget = GetWidget()) {
       if (views::BubbleDialogDelegate* bubble = widget->widget_delegate()->AsBubbleDialogDelegate()) bubble->SizeToContents();
@@ -257,6 +364,7 @@ class SuperBoostPopover : public views::View, public content::WebContentsObserve
   const base::WeakPtr<BrowserWindowInterface> browser_;
   const SkColor dim_;
   raw_ptr<views::Label> none_ = nullptr;
+  raw_ptr<views::MdTextButton> zap_ = nullptr;
   raw_ptr<views::View> list_ = nullptr;
   std::map<std::string, raw_ptr<SuperBoostRowView>> rows_;
   base::CallbackListSubscription changed_;

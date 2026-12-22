@@ -58,6 +58,7 @@ test('patch 0016 adds the component, keeps inline CSS and gives each stylesheet 
   assert.match(patch, /\+\s+"\/\/crescent:superboost_service",/);
   assert.match(patch, /\+\s+sources \+= \[ "\/\/crescent\/superboost_tabs\.cc" \]/);
   assert.match(patch, /\+\s+"\/\/crescent:crescent_superboost_extension",/);
+  assert.match(patch, /\+\s+sources \+= \[ "\/\/crescent\/superboost_zap\.cc" \]/);
   // The extension is added where the blocking one is: not in a test run that skips session components.
   assert.match(patch, /if \(!skip_session_components\) \{\n\s+AddCrescentBlockingExtension\(\);\n\+\s+\/\/[^\n]*\n\+\s+\/\/[^\n]*\n\+\s+AddCrescentSuperBoostExtension\(\);/);
 });
@@ -67,13 +68,14 @@ test('every source file is a target, the smoke is buildable, and the bundle carr
   for (const target of ['superboost_plan', 'superboost_read', 'superboost_scripts', 'superboost_engine', 'superboost_service'])
     assert.match(gn, new RegExp(`source_set\\("${target}"\\)`), `${target} is a target`);
   assert.match(gn, /executable\("superboost_smoke"\)/);
-  assert.match(gn, /bundle_data\("crescent_superboost_extension"\) \{\n\s+sources = \[ "superboost\/extension\/manifest\.json" \]\n\s+outputs = \[ "\{\{bundle_resources_dir\}\}\/crescent_superboost\//);
-  assert.match(gn, /\} else if \(is_win \|\| is_linux \|\| is_chromeos\) \{\n\s+copy\("crescent_superboost_extension"\) \{\n\s+sources = \[ "superboost\/extension\/manifest\.json" \]\n\s+outputs = \[ "\$root_out_dir\/resources\/crescent_superboost\//);
+  assert.match(gn, /bundle_data\("crescent_superboost_extension"\) \{\n\s+sources = \[ "superboost\/extension\/manifest\.json", "superboost\/extension\/zap\.js" \]\n\s+outputs = \[ "\{\{bundle_resources_dir\}\}\/crescent_superboost\//);
+  assert.match(gn, /\} else if \(is_win \|\| is_linux \|\| is_chromeos\) \{\n\s+copy\("crescent_superboost_extension"\) \{\n\s+sources = \[ "superboost\/extension\/manifest\.json", "superboost\/extension\/zap\.js" \]\n\s+outputs = \[ "\$root_out_dir\/resources\/crescent_superboost\//);
   assert.match(read('tools/build-chromium.py'), /'superboost_smoke'/);
   assert.match(read('native/core/config/CMakeLists.txt'), /crescent_config_superboost_plan_test/);
   const manifest = JSON.parse(crescent('PROVENANCE.json')).files;
   for (const file of ['superboost_plan.h', 'superboost_plan.cc', 'superboost_read.h', 'superboost_read.cc', 'superboost_scripts.h', 'superboost_scripts.cc', 'superboost_engine.h',
-                      'superboost_engine.cc', 'superboost_service.h', 'superboost_service.cc', 'superboost_tabs.h', 'superboost_tabs.cc', 'superboost_smoke.cc', 'superboost/extension/manifest.json'])
+                      'superboost_engine.cc', 'superboost_service.h', 'superboost_service.cc', 'superboost_tabs.h', 'superboost_tabs.cc', 'superboost_smoke.cc', 'superboost/extension/manifest.json',
+                      'superboost/extension/zap.js', 'superboost_zap.h', 'superboost_zap.cc', 'superboost_zap_policy.h'])
     assert.ok(manifest[file], `${file} has a provenance entry`);
 });
 
@@ -99,4 +101,26 @@ test('the manual has the SuperBoost page, and the index links it', () => {
   const page = read('docs/manual/superboost.md');
   assert.match(page, /superboosts\//);
   assert.match(page, /style\.css/);
+});
+
+test('Zap: the picker runs only when the person asks, in the extension\'s isolated world, and only what the core builds again is written', () => {
+  const zap = crescent('superboost_zap.cc');
+  assert.match(zap, /extensions::mojom::ExecutionWorld::kIsolated/);
+  assert.match(zap, /config::ReportedZapSelector\(\*text\)/);
+  // Picking ends with its tab's turn, the extension and Escape anywhere in the window; the page is told only its own line.
+  assert.match(zap, /tab->RegisterWillDeactivate\(/);
+  assert.match(zap, /tab->RegisterWillDetach\(/);
+  assert.match(zap, /CreateWindowMonitor\(this, browser->GetWindow\(\)->GetNativeWindow\(\), \{ui::EventType::kKeyPressed\}\)/);
+  assert.match(zap, /if \(extension->id\(\) == kSuperBoostExtensionId\) End\(\);/);
+  assert.match(zap, /GetQuotedJSONString\(target_\.line\)/);
+  assert.ok(!/GetQuotedJSONString\(target_\.(more|line \+)/.test(zap));
+  assert.match(zap, /AddKeyPressEventCallback/);
+  assert.match(zap, /config::BoostPageRefused\(url\.host\(\), url\.path\(\)\)/);
+  assert.match(zap, /if \(!SuperBoostMayAct\(page, main\)|if \(!service \|\| !SuperBoostMayAct\(page, main\)\)/);
+  // No script, file or command of a script starts it.
+  assert.match(read('native/core/control/command_classes.cc'), /\{"superboost\.zap", kNever, kKeeps\}/);
+  assert.match(crescent('defaults/keybindings.reference.toml'), /id = "superboost\.zap"[\s\S]{0,120}macos = \[\]/);
+  // The picker is not a content script and the manifest asks for no more than before.
+  const manifest = JSON.parse(crescent('superboost/extension/manifest.json'));
+  assert.ok(!manifest.content_scripts && !manifest.web_accessible_resources);
 });

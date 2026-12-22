@@ -75,6 +75,7 @@ inline constexpr SettingsShortcutCommand kSettingsShortcutCommands[] = {
     SettingsCommand("snoozed.show"),
     SettingsCommand("site.toggle_blocking"),
     SettingsCommand("superboost.toggle_site"),
+    SettingsCommand("superboost.zap"),
     SettingsCommand("window.new_blank"),
     SettingsCommand("tab.duplicate"),
     SettingsCommand("capture.select_area"),

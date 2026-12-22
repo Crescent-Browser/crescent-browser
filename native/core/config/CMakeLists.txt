@@ -217,6 +217,12 @@ target_link_libraries(crescent_config_boost_write_test PRIVATE crescent_config_c
 target_compile_options(crescent_config_boost_write_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_boost_write COMMAND crescent_config_boost_write_test)
 
+# Zap (zap_css.cc, v0.2 step 6, PR 7): the selector grammar, adding and taking out one rule, hand-edited files.
+add_executable(crescent_config_zap_css_test ${CMAKE_CURRENT_SOURCE_DIR}/test/zap_css_test.cc)
+target_link_libraries(crescent_config_zap_css_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_zap_css_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_zap_css COMMAND crescent_config_zap_css_test)
+
 # What the browser makes of the boost folders (chromium/crescent/superboost_plan.cc, v0.2 step 6, PR 5): entries and their status, the last good version, what is
 # registered with Chromium and what is put on each tab, the keys that take a stylesheet off again and the theme variables. The plan is pure, so it is compiled here.
 add_executable(crescent_config_superboost_plan_test ${CMAKE_CURRENT_SOURCE_DIR}/test/superboost_plan_test.cc ${PROJECT_SOURCE_DIR}/chromium/crescent/superboost_plan.cc)
