@@ -45,7 +45,15 @@ test('patch 0016 adds the component, keeps inline CSS and gives each stylesheet 
   assert.match(patch, /\+\s+AddCrescentSuperBoostExtension\(\);/);
   assert.match(patch, /resources\.AppendASCII\("crescent_superboost"\)/);
   assert.match(patch, /\+\s+for \(size_t i = 0; i < script_metadata->css_scripts\(\)\.size\(\); i\+\+\)/);
-  assert.match(patch, /blink::WebStyleSheetKey\(blink::WebString::FromAscii\(file->url\(\)\.spec\(\)\)\)/);
+  assert.match(patch, /blink::WebStyleSheetKey\([\s+]*blink::WebString::FromAscii\(file->url\(\)\.spec\(\)\)\)/);
+  // The key is the SuperBoost extension's only: its id and its scripts' prefix, so another extension's stylesheets have none, as before.
+  assert.match(patch, /if \(script_->host_id\(\)\.id == "pghoofgodmipoaapiibacekpmjmcicgg" &&[\s+]*script_->id\(\)\.starts_with\("_dc_crescent-superboost\."\)\)/);
+  assert.ok(!/^\+\s+sources\.push_back\(CSSSource\{[^\n]*\n?\s*blink::WebStyleSheetKey\(blink::WebString/m.test(patch), 'the key is not given to every script');
+  // The copy keeps the whole text: by its length, not up to a NUL byte.
+  assert.match(patch, /\+\s+std::string inline_code\(script\.css_scripts\(\)\.at\(i\)->GetContent\(\)\);/);
+  assert.ok(!/css_scripts\(\)\.at\(i\)->GetContent\(\)\.data\(\)/.test(patch), 'no copy through data()');
+  // Linux and Windows have the manifest in the build output too.
+  assert.match(patch, /\+\s+data_deps \+= \[ "\/\/crescent:crescent_superboost_extension" \]/);
   assert.match(patch, /\+\s+crescent::SuperBoostServiceFactory::GetInstance\(\);/);
   assert.match(patch, /\+\s+"\/\/crescent:superboost_service",/);
   assert.match(patch, /\+\s+sources \+= \[ "\/\/crescent\/superboost_tabs\.cc" \]/);
@@ -60,6 +68,7 @@ test('every source file is a target, the smoke is buildable, and the bundle carr
     assert.match(gn, new RegExp(`source_set\\("${target}"\\)`), `${target} is a target`);
   assert.match(gn, /executable\("superboost_smoke"\)/);
   assert.match(gn, /bundle_data\("crescent_superboost_extension"\) \{\n\s+sources = \[ "superboost\/extension\/manifest\.json" \]\n\s+outputs = \[ "\{\{bundle_resources_dir\}\}\/crescent_superboost\//);
+  assert.match(gn, /\} else if \(is_win \|\| is_linux \|\| is_chromeos\) \{\n\s+copy\("crescent_superboost_extension"\) \{\n\s+sources = \[ "superboost\/extension\/manifest\.json" \]\n\s+outputs = \[ "\$root_out_dir\/resources\/crescent_superboost\//);
   assert.match(read('tools/build-chromium.py'), /'superboost_smoke'/);
   assert.match(read('native/core/config/CMakeLists.txt'), /crescent_config_superboost_plan_test/);
   const manifest = JSON.parse(crescent('PROVENANCE.json')).files;

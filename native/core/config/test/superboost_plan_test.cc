@@ -2,6 +2,7 @@
 // Tests for the SuperBoost rules of the browser (chromium/crescent/superboost_plan.h, v0.2 step 6, PR 5), which are pure and so run here, with the portable core they sit on:
 // what an entry is made of and why a boost is on, off or kept, which CSS Chromium is given and which the browser puts on each tab, the keys that take a stylesheet off
 // again, the theme variables that go only where a boost is, and what a document is known to have when it commits.
+#include <algorithm>
 #include <cstdio>
 #include <optional>
 #include <set>
@@ -86,6 +87,15 @@ void Entries() {
 
   const SuperBoostEntry loading = Make(Files("loads", kSites, "@import url(\"https://cdn.example.net/x.css\");\na { b: c }"));
   Check(loading.applies && Contains(loading.status.message, "cdn.example.net"), "CSS that loads from a host is applied and the person is told where from");
+  // Round 2, item 10: the same notice for zap.css and for the variables, not style.css alone.
+  const SuperBoostEntry zap_loads = Make(Files("zaploads", kSites, "a { b: c }", "@import url(\"https://zap.example.net/z.css\");"));
+  Check(zap_loads.applies && Contains(zap_loads.status.message, "zap.example.net"), "CSS that zap.css loads from a host is told too");
+  const SuperBoostEntry var_loads = Make(Files("varloads", kSites + "[vars]\nbg = \"url(https://vars.example.net/x.png)\"\n", "a { background: var(--boost-bg) }"));
+  Check(var_loads.applies && Contains(var_loads.status.message, "vars.example.net"), "and so is an address in the variables");
+  const SuperBoostEntry many = Make(Files("many", kSites + "[vars]\nbg = \"url(https://vars.example.net/x.png)\"\n", "@import url(\"https://a.example.net/s.css\");", "@import url(\"https://z.example.net/z.css\");"));
+  Check(Contains(many.status.message, "a.example.net") && Contains(many.status.message, "z.example.net") && Contains(many.status.message, "vars.example.net"), "all three are in one sentence");
+  const SuperBoostEntry quiet = Make(Files("quiet", kSites + "[vars]\ndensity = \"compact\"\n", "a { b: c }", "d { display: none }"));
+  Check(quiet.status.message.empty(), "CSS that loads nothing says nothing");
 }
 
 void LastGoodVersion() {
@@ -126,7 +136,11 @@ SuperBoostSnapshot Several() {
                    Make(Files("off", "enabled = false\nsites = [\"example.com\"]\n", "m { n: o }")),
                    Make(Files("nothing", "sites = []\n", "p { q: r }")),
                    Make(Files("nocss.example", "sites = [\"nocss.example\"]\n")),
-                   Make(Files("insecure", "sites = [\"old.example.com\"]\nhttp = true\n", "s { t: u }"))});
+                   Make(Files("insecure", "sites = [\"old.example.com\"]\nhttp = true\n", "s { t: u }")),
+                   // Every site of a host the Web Store is under: host-only, but never registered with Chromium.
+                   Make(Files("goog", "sites = [\"*.google.com\"]\n", "v { w: x }")),
+                   // Path-scoped and for all frames.
+                   Make(Files("deep", "sites = [\"docs.example.net\"]\npaths = [\"/deep/*\"]\nframes = \"all\"\n", "y { z: 1 }"))});
 }
 
 void Registrations() {
@@ -135,7 +149,7 @@ void Registrations() {
   const std::vector<SuperBoostRegistration> plan = PlanRegistrations(snapshot);
   std::set<std::string> ids;
   for (const SuperBoostRegistration& r : plan) ids.insert(r.boost_id);
-  Check(ids == std::set<std::string>({"plain", "wide", "insecure"}), "only the boosts that apply and have no paths and no exclude are registered");
+  Check(ids == std::set<std::string>({"plain", "wide", "insecure"}), "only the boosts that apply, have no paths and no exclude and cannot be for the Web Store are registered");
   for (const SuperBoostRegistration& r : plan) {
     Check(!r.patterns.empty(), r.boost_id + ": every registration has a pattern (Chromium takes none for every page)");
     Check(r.script_id == std::string(kSuperBoostCssScriptIdBase) + r.boost_id, r.boost_id + ": its script id");
@@ -194,19 +208,64 @@ void Pages() {
   Check(ids_for("https", "x.example.org", "/") == "wide," && ids_for("https", "example.org", "/") == "wide,", "*. covers the site and its subdomains");
   Check(ids_for("http", "example.com", "/") == "", "an http page gets nothing unless the boost says http = true");
   Check(ids_for("http", "old.example.com", "/") == "insecure,", "http = true takes http pages");
+  Check(ids_for("https", "mail.google.com", "/") == "goog,", "a boost for *.google.com is for a page of it");
+  Check(ids_for("https", "chromewebstore.google.com", "/detail/x") == "" && ids_for("https", "chrome.google.com", "/webstore/category/extensions") == "" &&
+            ids_for("https", "chrome.google.com", "/WebStore") == "" && ids_for("https", "chrome.google.com", "/%57ebstore/x") == "",
+        "the Web Store is refused whatever the sites say, in any case and with its escapes read");
+  Check(ids_for("https", "chrome.google.com", "/other") == "goog,", "and the rest of that host is not");
   Check(ids_for("https", "docs.example.net", "/guide/a") == "scoped,hidden,", "a page in a boost's paths gets it, and one not excluded");
   Check(ids_for("https", "docs.example.net", "/other") == "hidden,", "a page outside paths does not");
   Check(ids_for("https", "docs.example.net", "/guide/print-me") == "scoped,", "an excluded path is not for the boost");
   Check(ids_for("https", "elsewhere.test", "/") == "", "a page of no boost gets nothing");
-  Check(ids_for("https", "chromewebstore.google.com", "/") == "", "the Chrome Web Store is refused");
   Check(ids_for("ftp", "example.com", "/") == "", "another scheme is refused");
   Check(SuperBoostCssForPage(SuperBoostsForPage(snapshot, "https", "docs.example.net", "/guide/a")).size() == 2, "the stylesheets of a page are those of its boosts, in order");
+}
+
+// ---- The Web Store ----
+
+void WebStore() {
+  g_section = "web store";
+  Check(config::BoostPageRefused("chromewebstore.google.com", "/") && config::BoostPageRefused("chromewebstore.google.com", "/detail/x/abc"), "chromewebstore.google.com is refused at every path");
+  Check(config::BoostPageRefused("chrome.google.com", "/webstore") && config::BoostPageRefused("chrome.google.com", "/webstore/detail/x") && config::BoostPageRefused("chrome.google.com", "/WebStore/a") &&
+            config::BoostPageRefused("chrome.google.com", "/%57ebstore"),
+        "so is the legacy store's path, in any case and with an escape");
+  Check(!config::BoostPageRefused("chrome.google.com", "/other") && !config::BoostPageRefused("mail.google.com", "/webstore") && !config::BoostPageRefused("example.com", "/"), "and nothing else");
+  Check(config::BoostPageRefused("CHROMEWEBSTORE.GOOGLE.COM", "/") && config::BoostPageRefused("chromewebstore.google.com.", "/"), "a host in capitals, or with a dot at its end, is the same host");
+
+  const std::vector<std::string> patterns = config::BoostRefusedMatchPatterns();
+  const std::set<std::string> set(patterns.begin(), patterns.end());
+  Check(set.contains("https://chromewebstore.google.com/*") && set.contains("http://chromewebstore.google.com/*") && set.contains("https://chrome.google.com/webstore*") &&
+            set.contains("http://chrome.google.com/webstore*"),
+        "the exclude patterns of a registered script name both stores, on both schemes");
+
+  auto file_for = [](const std::string& sites) { return config::ReadBoostFile("t", std::string_view("sites = [" + sites + "]\n"), config::Os::kMac, TestSuffix); };
+  Check(config::BoostSitesMayBeRefused(file_for("\"*.google.com\"")) && config::BoostSitesMayBeRefused(file_for("\"chrome.google.com\"")) &&
+            config::BoostSitesMayBeRefused(file_for("\"chromewebstore.google.com\"")) && config::BoostSitesMayBeRefused(file_for("\"example.com\", \"*.google.com\"")),
+        "a boost whose sites may be a store host is told");
+  Check(!config::BoostSitesMayBeRefused(file_for("\"mail.google.com\"")) && !config::BoostSitesMayBeRefused(file_for("\"google.com\"")) && !config::BoostSitesMayBeRefused(file_for("\"*.example.com\"")),
+        "a boost that cannot be for one is not");
+
+  // Registered or not: a boost for *.google.com is looked at page by page.
+  const SuperBoostEntry wide = Make(Files("wide-google", "sites = [\"*.google.com\"]\n", "a { b: c }"));
+  const SuperBoostEntry mail = Make(Files("mail", "sites = [\"mail.google.com\"]\n", "a { b: c }"));
+  Check(wide.applies && !SuperBoostIsRegistered(wide.file) && SuperBoostIsRegistered(mail.file), "a boost for *.google.com is not registered, one for mail.google.com is");
+  Check(PlanRegistrations(Snapshot({wide})).empty() && PlanRegistrations(Snapshot({mail})).size() == 1, "so only the second is given to Chromium");
+  const SuperBoostSnapshot snapshot = Snapshot({wide, mail});
+  Check(SuperBoostsForPage(snapshot, "https", "chromewebstore.google.com", "/").empty() && SuperBoostsForPage(snapshot, "https", "chrome.google.com", "/webstore/x").empty(),
+        "and neither is for a store page");
+  Check(SuperBoostsForPage(snapshot, "https", "mail.google.com", "/").size() == 2, "both are for the mail page");
 }
 
 // ---- Tabs ----
 
 const std::string kThemeA = ":root { --crescent-accent: #111111; }";
 const std::string kThemeB = ":root { --crescent-accent: #222222; }";
+
+SuperBoostRegisteredSet Confirmed(const SuperBoostSnapshot& snapshot) {
+  SuperBoostRegisteredSet set;
+  set.confirmed = PlanRegistrations(snapshot);
+  return set;
+}
 
 std::set<std::string> RegisteredUrls(const SuperBoostSnapshot& snapshot) {
   std::set<std::string> urls;
@@ -218,32 +277,43 @@ std::set<std::string> RegisteredUrls(const SuperBoostSnapshot& snapshot) {
 
 int Adds(const SuperBoostTabPlan& plan) {
   int n = 0;
-  for (const SuperBoostCssOp& op : plan.ops) n += op.remove ? 0 : 1;
+  for (const SuperBoostCssOp& op : plan.ops) n += (op.remove || op.theme) ? 0 : 1;
   return n;
 }
 int Removals(const SuperBoostTabPlan& plan) {
   int n = 0;
-  for (const SuperBoostCssOp& op : plan.ops) n += op.remove ? 1 : 0;
+  for (const SuperBoostCssOp& op : plan.ops) n += (op.remove && !op.theme) ? 1 : 0;
   return n;
+}
+bool ThemeAdd(const SuperBoostTabPlan& plan) {
+  return std::ranges::any_of(plan.ops, [](const SuperBoostCssOp& op) { return op.theme && !op.remove; });
+}
+bool ThemeRemove(const SuperBoostTabPlan& plan) {
+  return std::ranges::any_of(plan.ops, [](const SuperBoostCssOp& op) { return op.theme && op.remove; });
+}
+// Every op of the plan, as the renderer answered it.
+void ApplyAll(const SuperBoostTabPlan& plan, SuperBoostTabState* state) {
+  for (const SuperBoostCssOp& op : plan.ops) SuperBoostApplyOp(op, SuperBoostOpResult::kDone, state);
 }
 
 void Tabs() {
   g_section = "tabs";
   const SuperBoostSnapshot snapshot = Several();
-  const std::set<std::string> registered = RegisteredUrls(snapshot);
+  const SuperBoostRegisteredSet registered = Confirmed(snapshot);
 
   // A page of a registered boost, loaded after the scripts were registered: Chromium put the CSS on it; the browser adds the theme only.
-  SuperBoostTabState state = SuperBoostTabStateAtCommit(snapshot, registered, snapshot, registered, "https", "example.com", "/");
+  SuperBoostTabState state = SuperBoostTabStateAtCommit(registered, registered, "https", "example.com", "/", true);
   auto boosts = SuperBoostsForPage(snapshot, "https", "example.com", "/");
   SuperBoostTabPlan plan = PlanSuperBoostTab(boosts, state, kThemeA);
-  Check(plan.ops.empty() && plan.theme_add && !plan.theme_remove && plan.theme_css == kThemeA, "a page Chromium has put the CSS on gets only the theme variables");
-  ApplySuperBoostTabPlan(boosts, plan, &state);
+  Check(plan.ops.size() == 1 && ThemeAdd(plan) && !ThemeRemove(plan) && plan.ops[0].css == kThemeA && plan.ops[0].key == kSuperBoostThemeKey, "a page Chromium has put the CSS on gets only the theme variables");
+  Check(plan.ops[0].theme && !state.theme && state.theme_css.empty(), "and planning changes nothing: the state moves only when an op is recorded");
+  ApplyAll(plan, &state);
   Check(PlanSuperBoostTab(boosts, state, kThemeA).empty(), "and then there is nothing more to do");
 
   // The Space's look changed: the sheet is replaced, once.
   plan = PlanSuperBoostTab(boosts, state, kThemeB);
-  Check(plan.theme_remove && plan.theme_add && plan.theme_css == kThemeB && plan.ops.empty(), "a changed look replaces the theme sheet");
-  ApplySuperBoostTabPlan(boosts, plan, &state);
+  Check(ThemeRemove(plan) && ThemeAdd(plan) && plan.ops.size() == 2 && plan.ops[1].css == kThemeB && Removals(plan) == 0 && Adds(plan) == 0, "a changed look replaces the theme sheet");
+  ApplyAll(plan, &state);
   Check(state.theme && state.theme_css == kThemeB && PlanSuperBoostTab(boosts, state, kThemeB).empty(), "and is done once");
 
   // A page that no boost is for never has the variables, and loses them when it leaves a boost's scope.
@@ -251,27 +321,27 @@ void Tabs() {
   SuperBoostTabState bare;
   Check(PlanSuperBoostTab(none, bare, kThemeA).empty(), "a page with no boost is given nothing, not the variables either");
   plan = PlanSuperBoostTab(none, state, kThemeA);
-  Check(plan.theme_remove && !plan.theme_add, "a page that leaves a boost's scope loses the theme sheet");
+  Check(ThemeRemove(plan) && !ThemeAdd(plan), "a page that leaves a boost's scope loses the theme sheet");
   Check(Removals(plan) == 1 && plan.ops[0].remove && plan.ops[0].key == snapshot.Find("plain")->css[0].url, "and the stylesheet it had");
-  ApplySuperBoostTabPlan(none, plan, &state);
+  ApplyAll(plan, &state);
   Check(!state.theme && state.applied.empty(), "and the state says it has none");
 
   // Turning a boost off takes its CSS off an open page, with no reload.
-  SuperBoostTabState open = SuperBoostTabStateAtCommit(snapshot, registered, snapshot, registered, "https", "example.com", "/");
-  ApplySuperBoostTabPlan(boosts, PlanSuperBoostTab(boosts, open, kThemeA), &open);
+  SuperBoostTabState open = SuperBoostTabStateAtCommit(registered, registered, "https", "example.com", "/", true);
+  ApplyAll(PlanSuperBoostTab(boosts, open, kThemeA), &open);
   SuperBoostSnapshot switched_off = Snapshot({Make(Files("plain", "enabled = false\n" + kSites, "a { b: c }"))});
   auto after_off = SuperBoostsForPage(switched_off, "https", "example.com", "/");
   plan = PlanSuperBoostTab(after_off, open, kThemeA);
-  Check(after_off.empty() && Removals(plan) == 1 && Adds(plan) == 0 && plan.theme_remove && !plan.theme_add, "turning a boost off removes its stylesheet and the variables from an open page");
+  Check(after_off.empty() && Removals(plan) == 1 && Adds(plan) == 0 && ThemeRemove(plan) && !ThemeAdd(plan), "turning a boost off removes its stylesheet and the variables from an open page");
   // Turning it on again puts them back.
   SuperBoostTabState emptied;
   plan = PlanSuperBoostTab(boosts, emptied, kThemeA);
-  Check(Adds(plan) == 1 && plan.theme_add && !plan.theme_remove, "turning it on puts its CSS and the variables on an open page");
+  Check(Adds(plan) == 1 && ThemeAdd(plan) && !ThemeRemove(plan), "turning it on puts its CSS and the variables on an open page");
 
   // A changed stylesheet has another address: the old one comes off, the new one goes on.
   SuperBoostSnapshot edited = Snapshot({Make(Files("plain", kSites, "a { b: changed }"))});
   auto after_edit = SuperBoostsForPage(edited, "https", "example.com", "/");
-  SuperBoostTabState before_edit = SuperBoostTabStateAtCommit(snapshot, registered, snapshot, registered, "https", "example.com", "/");
+  SuperBoostTabState before_edit = SuperBoostTabStateAtCommit(registered, registered, "https", "example.com", "/", true);
   plan = PlanSuperBoostTab(after_edit, before_edit, kThemeA);
   Check(Removals(plan) == 1 && Adds(plan) == 1 && plan.ops[0].remove && !plan.ops[1].remove, "an edited stylesheet is taken off and the new one put on, the removal first");
 
@@ -282,40 +352,161 @@ void Tabs() {
 
   // A page of a boost with paths: applied by the browser, by scope.
   auto in_scope = SuperBoostsForPage(snapshot, "https", "docs.example.net", "/guide/a");
-  SuperBoostTabState scoped = SuperBoostTabStateAtCommit(snapshot, registered, snapshot, registered, "https", "docs.example.net", "/guide/a");
+  SuperBoostTabState scoped = SuperBoostTabStateAtCommit(registered, registered, "https", "docs.example.net", "/guide/a", true);
   Check(scoped.applied.empty(), "a boost with paths is not on the page when it commits: Chromium registered nothing for it");
   plan = PlanSuperBoostTab(in_scope, scoped, kThemeA);
-  Check(Adds(plan) == 2 && plan.theme_add, "the browser puts the CSS of the boosts whose scope the page is in on it");
-  ApplySuperBoostTabPlan(in_scope, plan, &scoped);
+  Check(Adds(plan) == 2 && ThemeAdd(plan), "the browser puts the CSS of the boosts whose scope the page is in on it");
+  ApplyAll(plan, &scoped);
   auto out_of_scope = SuperBoostsForPage(snapshot, "https", "docs.example.net", "/other");
   plan = PlanSuperBoostTab(out_of_scope, scoped, kThemeA);
-  Check(Removals(plan) == 1 && Adds(plan) == 0 && !plan.theme_remove, "a page that moves to a path outside one boost's scope loses that one's CSS and keeps the other's");
+  Check(Removals(plan) == 1 && Adds(plan) == 0 && !ThemeRemove(plan), "a page that moves to a path outside one boost's scope loses that one's CSS and keeps the other's");
+}
+
+// The renderer's answer is what the state follows: an op that was not answered cleanly, or landed on a page that left the scope, is not taken to be done.
+void Acknowledged() {
+  g_section = "acknowledged";
+  // Round 2, item 4: a page that moves from /notes/1 to an excluded /public with the add request on its way.
+  const SuperBoostSnapshot snapshot = Snapshot({Make(Files("notes", "sites = [\"example.com\"]\nexclude = [\"/public*\"]\n", "a { b: c }"))});
+  const std::string key = snapshot.Find("notes")->css[0].url;
+  auto at_notes = SuperBoostsForPage(snapshot, "https", "example.com", "/notes/1");
+  auto at_public = SuperBoostsForPage(snapshot, "https", "example.com", "/public");
+  SuperBoostTabState state;
+  SuperBoostTabPlan plan = PlanSuperBoostTab(at_notes, state, kThemeA);
+  Check(Adds(plan) == 1 && ThemeAdd(plan), "a page in the boost's scope gets its CSS");
+  const SuperBoostCssOp add = plan.ops[0];
+  Check(!add.remove && SuperBoostOpStillWanted(add, at_notes, kThemeA) && !SuperBoostOpStillWanted(add, at_public, ""), "it is still wanted at /notes/1, and no longer at /public");
+  Check(SuperBoostOpStillWanted(add, at_notes, kThemeA) && !SuperBoostOpStillWanted(plan.ops[1], at_public, ""), "and the theme sheet is wanted only where a boost is");
+
+  // Nothing recorded until the answer: planning again gives the same.
+  Check(PlanSuperBoostTab(at_notes, state, kThemeA) == plan, "an op that is not answered leaves the state as it was, so it is planned again");
+  // It landed on /public: not done. The stylesheet is uncertain, and the plan for /public takes it off.
+  SuperBoostApplyOp(add, SuperBoostOpResult::kUnknown, &state);
+  Check(!state.applied.contains(key) && state.uncertain.contains(key), "an addition that is not known to be right is uncertain, not applied");
+  SuperBoostTabPlan fix = PlanSuperBoostTab(at_public, state, kThemeA);
+  Check(fix.ops.size() == 1 && fix.ops[0].remove && fix.ops[0].key == key, "and the page that left the scope has it taken off, once");
+  SuperBoostApplyOp(fix.ops[0], SuperBoostOpResult::kDone, &state);
+  Check(state.applied.empty() && state.uncertain.empty() && PlanSuperBoostTab(at_public, state, kThemeA).empty(), "and then it has nothing");
+
+  // An uncertain stylesheet that is still wanted is taken off and put on again, so that it is there once whatever happened.
+  SuperBoostTabState maybe;
+  SuperBoostApplyOp(add, SuperBoostOpResult::kUnknown, &maybe);
+  plan = PlanSuperBoostTab(at_notes, maybe, kThemeA);
+  Check(plan.ops.size() >= 2 && plan.ops[0].remove && plan.ops[0].key == key && !plan.ops[1].remove && plan.ops[1].key == key, "an addition that may have landed is removed before it is added again");
+  ApplyAll(plan, &maybe);
+  Check(maybe.applied.count(key) == 1 && maybe.uncertain.empty() && PlanSuperBoostTab(at_notes, maybe, kThemeA).empty(), "and is then known, and done");
+  // Idempotent: carrying a plan out and planning again asks for nothing more, however many times.
+  SuperBoostTabState again;
+  for (int i = 0; i < 3; ++i) ApplyAll(PlanSuperBoostTab(at_notes, again, kThemeA), &again);
+  Check(PlanSuperBoostTab(at_notes, again, kThemeA).empty() && again.applied.size() == 1, "a plan carried out is not asked for twice");
+
+  // The theme sheet follows the same rule.
+  SuperBoostTabState themed;
+  plan = PlanSuperBoostTab(at_notes, themed, kThemeA);
+  SuperBoostApplyOp(plan.ops.back(), SuperBoostOpResult::kUnknown, &themed);
+  Check(themed.theme_uncertain && !themed.theme, "a theme sheet that was not answered is uncertain");
+  plan = PlanSuperBoostTab(at_notes, themed, kThemeA);
+  Check(ThemeRemove(plan) && ThemeAdd(plan), "and is replaced, not added over");
+  plan = PlanSuperBoostTab(at_public, themed, kThemeA);
+  Check(ThemeRemove(plan) && !ThemeAdd(plan), "or taken off where no boost is");
+}
+
+// What a registered script means for a frame.
+void Covers() {
+  g_section = "covers";
+  const SuperBoostSnapshot snapshot = Several();
+  const SuperBoostRegistration* plain = nullptr;
+  const SuperBoostRegistration* wide = nullptr;
+  const std::vector<SuperBoostRegistration> plan = PlanRegistrations(snapshot);
+  for (const SuperBoostRegistration& r : plan) {
+    if (r.boost_id == "plain") plain = &r;
+    if (r.boost_id == "wide") wide = &r;
+  }
+  Check(plain && wide, "the registrations are there");
+  if (!plain || !wide) return;
+  Check(SuperBoostRegistrationCovers(*plain, "https", "example.com", "/a?b=c", true) && !SuperBoostRegistrationCovers(*plain, "https", "www.example.com", "/", true) &&
+            !SuperBoostRegistrationCovers(*plain, "http", "example.com", "/", true),
+        "a registered script covers its scheme and host");
+  Check(SuperBoostRegistrationCovers(*wide, "https", "example.org", "/", true) && SuperBoostRegistrationCovers(*wide, "https", "a.b.example.org", "/", true) &&
+            !SuperBoostRegistrationCovers(*wide, "https", "notexample.org", "/", true),
+        "*. covers the site and its subdomains, not a host that only ends the same");
+  Check(!SuperBoostRegistrationCovers(*plain, "https", "example.com", "/", false) && SuperBoostRegistrationCovers(*wide, "https", "example.org", "/", false),
+        "a frame that is not the top one has only the scripts for all frames");
+  SuperBoostRegistration google = *plain;
+  google.patterns = {"https://*.google.com/*"};
+  Check(SuperBoostRegistrationCovers(google, "https", "mail.google.com", "/", true) && !SuperBoostRegistrationCovers(google, "https", "chromewebstore.google.com", "/", true) &&
+            !SuperBoostRegistrationCovers(google, "https", "chrome.google.com", "/webstore/x", true),
+        "and never the Web Store, as the script's own exclude patterns say");
+
+  // Frames: the boosts of a frame are those for all frames, by its own address.
+  auto ids = [&](std::string_view host, std::string_view path, bool main_frame) {
+    std::string out;
+    for (const SuperBoostEntry* entry : SuperBoostsForFrame(snapshot, "https", host, path, main_frame)) out += entry->file.id + ",";
+    return out;
+  };
+  Check(ids("example.com", "/", true) == "plain," && ids("example.com", "/", false) == "", "a boost for the top frame only is not for a frame inside");
+  Check(ids("x.example.org", "/", false) == "wide,", "a boost for all frames is, by the frame's own address");
+  Check(ids("docs.example.net", "/deep/a", true) == "hidden,deep," && ids("docs.example.net", "/deep/a", false) == "deep,", "a boost with paths and frames = \"all\" is for a frame by the frame's path");
+  Check(ids("docs.example.net", "/other", false) == "", "and not for one outside it");
 }
 
 void Commit() {
   g_section = "commit";
-  SuperBoostSnapshot empty;
-  const SuperBoostSnapshot one = Snapshot({Make(Files("plain", kSites, "a { b: c }"))});
-  const std::set<std::string> urls = RegisteredUrls(one);
+  const SuperBoostRegisteredSet nothing;
+  const SuperBoostSnapshot one_snapshot = Snapshot({Make(Files("plain", kSites, "a { b: c }"))});
+  const SuperBoostRegisteredSet one = Confirmed(one_snapshot);
+  const std::set<std::string> urls = RegisteredUrls(one_snapshot);
 
   // Registered before the navigation began: the document has it.
-  SuperBoostTabState state = SuperBoostTabStateAtCommit(one, urls, one, urls, "https", "example.com", "/");
+  SuperBoostTabState state = SuperBoostTabStateAtCommit(one, one, "https", "example.com", "/", true);
   Check(state.applied == urls && state.uncertain.empty(), "CSS registered when the navigation began is on the document");
   // Registered while the navigation was under way: it may be on the document or not.
-  state = SuperBoostTabStateAtCommit(empty, {}, one, urls, "https", "example.com", "/");
+  state = SuperBoostTabStateAtCommit(nothing, one, "https", "example.com", "/", true);
   Check(state.applied.empty() && state.uncertain == urls, "CSS registered after the navigation began may or may not be on the document");
-  const SuperBoostTabPlan plan = PlanSuperBoostTab(SuperBoostsForPage(one, "https", "example.com", "/"), state, kThemeA);
+  const SuperBoostTabPlan plan = PlanSuperBoostTab(SuperBoostsForPage(one_snapshot, "https", "example.com", "/"), state, kThemeA);
   Check(Removals(plan) == 1 && Adds(plan) == 1 && plan.ops[0].remove && plan.ops[0].key == plan.ops[1].key, "an uncertain stylesheet is taken off and put on, so that it is there once");
   // A boost that was registered and is gone: its CSS was on the document, and goes.
-  state = SuperBoostTabStateAtCommit(one, urls, empty, {}, "https", "example.com", "/");
+  state = SuperBoostTabStateAtCommit(one, nothing, "https", "example.com", "/", true);
   const SuperBoostTabPlan gone = PlanSuperBoostTab({}, state, kThemeA);
   Check(Removals(gone) == 1 && Adds(gone) == 0, "CSS that was on a document and is registered no longer is taken off");
   // Not registered at the start (a boost with paths), whatever happened since.
-  state = SuperBoostTabStateAtCommit(one, {}, one, {}, "https", "example.com", "/");
+  state = SuperBoostTabStateAtCommit(nothing, nothing, "https", "example.com", "/", true);
   Check(state.applied.empty() && state.uncertain.empty(), "a stylesheet that is not registered is not on a document");
   // A page that is not the boost's.
-  state = SuperBoostTabStateAtCommit(one, urls, one, urls, "https", "elsewhere.test", "/");
+  state = SuperBoostTabStateAtCommit(one, one, "https", "elsewhere.test", "/", true);
   Check(state.applied.empty() && state.uncertain.empty(), "a document of another site has nothing");
+
+  // Round 2, item 3: a boost is switched off, and the page begins to load while Chromium is still taking its script away. The snapshot no longer has the boost, but the
+  // renderer may still have given the page its CSS: it is looked for among what may be registered, not among what is wanted.
+  SuperBoostRegisteredSet leaving;
+  leaving.possible = PlanRegistrations(one_snapshot);
+  const SuperBoostSnapshot switched_off = Snapshot({Make(Files("plain", "enabled = false\n" + kSites, "a { b: c }"))});
+  Check(PlanRegistrations(switched_off).empty(), "a boost that is off has no registration, but Chromium may still have its script");
+  state = SuperBoostTabStateAtCommit(leaving, leaving, "https", "example.com", "/", true);
+  Check(state.applied.empty() && state.uncertain == urls, "a script that is being removed may have put its CSS on the document");
+  const SuperBoostTabPlan cleaned = PlanSuperBoostTab(SuperBoostsForPage(switched_off, "https", "example.com", "/"), state, kThemeA);
+  Check(cleaned.ops.size() == 1 && cleaned.ops[0].remove && cleaned.ops[0].key == *urls.begin(), "and it is taken off, though nothing is wanted");
+  // A script a pass left in an unknown state (it failed) is the same.
+  SuperBoostRegisteredSet unknown;
+  unknown.possible = PlanRegistrations(one_snapshot);
+  state = SuperBoostTabStateAtCommit(nothing, unknown, "https", "example.com", "/", true);
+  Check(state.uncertain == urls, "so is one that a failed pass left in an unknown state");
+  // A version of a script that Chromium is replacing: both versions are looked for.
+  const SuperBoostSnapshot edited = Snapshot({Make(Files("plain", kSites, "a { b: changed }"))});
+  SuperBoostRegisteredSet replacing;
+  replacing.possible = PlanRegistrations(one_snapshot);
+  for (const SuperBoostRegistration& r : PlanRegistrations(edited)) replacing.possible.push_back(r);
+  state = SuperBoostTabStateAtCommit(nothing, replacing, "https", "example.com", "/", true);
+  Check(state.uncertain.size() == 2, "a script that is being replaced may have either version on the document");
+  const SuperBoostTabPlan settled = PlanSuperBoostTab(SuperBoostsForPage(edited, "https", "example.com", "/"), state, kThemeA);
+  Check(Removals(settled) == 2 && Adds(settled) == 1, "the old one comes off, the new one is taken off and put on");
+
+  // Frames inside: only the scripts for all frames put anything on them.
+  const SuperBoostSnapshot snapshot = Several();
+  const SuperBoostRegisteredSet registered = Confirmed(snapshot);
+  state = SuperBoostTabStateAtCommit(registered, registered, "https", "example.org", "/", false);
+  Check(state.applied.size() == snapshot.Find("wide")->css.size(), "a frame inside a page has the CSS of a script for all frames");
+  state = SuperBoostTabStateAtCommit(registered, registered, "https", "example.com", "/", false);
+  Check(state.applied.empty(), "and none from a script for the top frame");
 }
 
 void Keys() {
@@ -351,7 +542,10 @@ int main() {
   Registrations();
   UserScripts();
   Pages();
+  WebStore();
   Tabs();
+  Acknowledged();
+  Covers();
   Commit();
   Keys();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/superboost_read.h"
 
+#include <algorithm>
 #include <string>
 #include <utility>
 #include <vector>
@@ -23,6 +24,11 @@ void ReadBoostText(const base::FilePath& folder, const char* name, size_t max_by
       *out = std::move(text);
       return;
     case ReadOutcome::kAbsent:
+      // A link that leads nowhere is not "no file": the file may be on a drive that is not there for now, and a boost with no style.css or boost.toml is another boost (its
+      // defaults are the whole host). It is a read that failed, so the last good version stays.
+      if (base::IsLink(folder.AppendASCII(name))) {
+        if (problem->empty()) *problem = std::string(name) + " is a link that leads nowhere";
+      }
       return;
     case ReadOutcome::kNotRegular:
       if (problem->empty()) *problem = std::string(name) + " is not a regular file";
@@ -80,6 +86,21 @@ SuperBoostSnapshot ReadSuperBoosts(const base::FilePath& config_folder, config::
     now.statuses.push_back(entry.status);
     now.boosts.push_back(std::move(entry));
   }
+  // A boost's folder that is a link to nowhere is not listed (it is no folder), but it is not a boost that was taken away: what was read from it last stays.
+  for (const SuperBoostEntry& earlier : before.boosts) {
+    const std::string& id = earlier.file.id;
+    if (std::ranges::find(chosen.read, id) != chosen.read.end()) continue;
+    const base::FilePath folder = root.AppendASCII(id);
+    if (!base::IsLink(folder) || base::PathExists(folder)) continue;
+    SuperBoostFiles files;
+    files.id = id;
+    files.problem = "the folder is a link that leads nowhere";
+    SuperBoostEntry entry = MakeSuperBoostEntry(files, os, &SuperBoostIsPublicSuffix, &earlier);
+    now.statuses.push_back(entry.status);
+    now.boosts.push_back(std::move(entry));
+  }
+  std::ranges::sort(now.boosts, [](const SuperBoostEntry& a, const SuperBoostEntry& b) { return a.file.id < b.file.id; });
+  std::ranges::sort(now.statuses, [](const SuperBoostStatus& a, const SuperBoostStatus& b) { return a.id < b.id; });
   for (const config::BoostFolderSkip& skip : chosen.skipped) {
     SuperBoostStatus status;
     status.id = skip.name;

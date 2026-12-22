@@ -1,6 +1,17 @@
 --- a/chrome/BUILD.gn
 +++ b/chrome/BUILD.gn
-@@ -1055,6 +1055,7 @@
+@@ -386,6 +386,10 @@
+     # Instead, group("chrome") exposes it via public_deps for installers.
+     data_deps += [ ":packed_resources" ]
+ 
++    # Crescent: the SuperBoost extension's manifest, in resources/ beside the
++    # program (chrome::DIR_RESOURCES), where the browser loads it from.
++    data_deps += [ "//crescent:crescent_superboost_extension" ]
++
+     # ChromeOS by design is safe to have rpath=$ORIGIN. This simplifies shared
+     # library usage.
+     if (is_chromeos && !is_component_build) {
+@@ -1055,6 +1059,7 @@
        "//chrome/app_shim:app_mode_loader_plist_bundle_data",
        "//chrome/browser/mac:install",
        "//crescent:crescent_blocking_extension",
@@ -120,7 +131,7 @@
    }
 --- a/extensions/browser/extension_user_script_loader.cc
 +++ b/extensions/browser/extension_user_script_loader.cc
-@@ -516,6 +516,16 @@
+@@ -516,6 +516,18 @@
      auto& content = script_metadata->js_scripts().at(i);
      if (content->source() == UserScript::Content::Source::kInlineCode) {
        std::string inline_code = script.js_scripts().at(i)->GetContent().data();
@@ -133,23 +144,32 @@
 +  for (size_t i = 0; i < script_metadata->css_scripts().size(); i++) {
 +    auto& content = script_metadata->css_scripts().at(i);
 +    if (content->source() == UserScript::Content::Source::kInlineCode) {
-+      std::string inline_code = script.css_scripts().at(i)->GetContent().data();
++      // The whole text, by its length: a stylesheet with a NUL byte in it is
++      // not cut there.
++      std::string inline_code(script.css_scripts().at(i)->GetContent());
        content->set_content(std::move(inline_code));
      }
    }
 --- a/extensions/renderer/user_script_injector.cc
 +++ b/extensions/renderer/user_script_injector.cc
-@@ -313,8 +313,11 @@
+@@ -313,8 +313,18 @@
        continue;
      }
  
 -    sources.push_back(CSSSource{user_script_set_->GetCssSource(*file),
 -                                blink::WebStyleSheetKey()});
-+    // Crescent: the stylesheet's own address is its key (it had none), so the
-+    // browser can take it off an open page again (crescent/superboost_tabs.cc).
-+    sources.push_back(CSSSource{
-+        user_script_set_->GetCssSource(*file),
-+        blink::WebStyleSheetKey(blink::WebString::FromAscii(file->url().spec()))});
++    // Crescent: a stylesheet of the SuperBoost extension's own scripts has
++    // its address for a key, so the browser can take it off an open page
++    // again (crescent/superboost_tabs.cc). Every other script's stylesheets
++    // have no key, as before: a key makes Blink take off one sheet of a key
++    // at a time, which is not what another extension has asked for.
++    blink::WebStyleSheetKey key;
++    if (script_->host_id().id == "pghoofgodmipoaapiibacekpmjmcicgg" &&
++        script_->id().starts_with("_dc_crescent-superboost.")) {
++      key = blink::WebStyleSheetKey(
++          blink::WebString::FromAscii(file->url().spec()));
++    }
++    sources.push_back(CSSSource{user_script_set_->GetCssSource(*file), key});
      injected_stylesheets->insert(stylesheet_path);
    }
    *num_injected_stylesheets += sources.size();

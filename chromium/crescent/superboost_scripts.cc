@@ -39,18 +39,19 @@ std::unique_ptr<extensions::UserScript> NewScript(std::string id,
   }
   // A script with no pattern is taken by Chromium for one that is for every page: never hand one over.
   if (script->url_patterns().is_empty()) return nullptr;
+  // The Chrome Web Store is refused whatever the sites say. Chromium's own restricted-URL check does not hold a component extension back, so the script says it itself.
+  for (const std::string& text : config::BoostRefusedMatchPatterns()) {
+    URLPattern pattern(URLPattern::SCHEME_HTTP | URLPattern::SCHEME_HTTPS);
+    if (pattern.Parse(text) == URLPattern::ParseResult::kSuccess) script->add_exclude_url_pattern(pattern);
+  }
+  // A script that cannot say what it refuses is not handed over either.
+  if (script->exclude_url_patterns().is_empty()) return nullptr;
   return script;
 }
 
 extensions::mojom::RunLocation RunLocationFor(config::BoostRunAt run_at) {
-  switch (run_at) {
-    case config::BoostRunAt::kStart:
-      return extensions::mojom::RunLocation::kDocumentStart;
-    case config::BoostRunAt::kEnd:
-      return extensions::mojom::RunLocation::kDocumentEnd;
-    case config::BoostRunAt::kIdle:
-      return extensions::mojom::RunLocation::kDocumentIdle;
-  }
+  if (run_at == config::BoostRunAt::kStart) return extensions::mojom::RunLocation::kDocumentStart;
+  if (run_at == config::BoostRunAt::kEnd) return extensions::mojom::RunLocation::kDocumentEnd;
   return extensions::mojom::RunLocation::kDocumentIdle;
 }
 

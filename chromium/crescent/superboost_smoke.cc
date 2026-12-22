@@ -181,6 +181,47 @@ void Reading() {
   SuperBoostSnapshot fixed = crescent::ReadSuperBoosts(folder, crescent::SuperBoostOs(), kept);
   Check(fixed.Find("notes.example") && fixed.Find("notes.example")->status.state == SuperBoostState::kOn && fixed.Find("notes.example")->css[0].css == "body { color: green }", "a fixed file is read again");
 
+#if BUILDFLAG(IS_POSIX)
+  // Round 2, item 5: a link that leads nowhere is not "no file". A boost.toml that is one would give the boost its defaults, which is the whole host; a style.css that is
+  // one would drop the person's CSS. Each is a read that failed, and the last good version stays.
+  {
+    const base::FilePath nowhere = w.dir.GetPath().AppendASCII("not-there");
+    base::DeleteFile(w.Boost("notes.example").AppendASCII("boost.toml"));
+    Check(symlink(nowhere.value().c_str(), w.Boost("notes.example").AppendASCII("boost.toml").value().c_str()) == 0, "a boost.toml that is a link to nowhere");
+    SuperBoostSnapshot dangling = crescent::ReadSuperBoosts(folder, crescent::SuperBoostOs(), fixed);
+    const SuperBoostEntry* held = dangling.Find("notes.example");
+    Check(held && held->status.state == SuperBoostState::kKept && Has(held->status.message, "boost.toml") && Has(held->status.message, "leads nowhere") && held->file.sites == fixed.Find("notes.example")->file.sites,
+          "it keeps the last good version, with the sites it had, and says which file");
+    SuperBoostSnapshot never = crescent::ReadSuperBoosts(folder, crescent::SuperBoostOs(), SuperBoostSnapshot());
+    Check(never.Find("notes.example") && !never.Find("notes.example")->applies && never.Find("notes.example")->status.state == SuperBoostState::kNotLoaded,
+          "and with no version before it the boost is not loaded, not applied to its folder's name");
+    base::DeleteFile(w.Boost("notes.example").AppendASCII("boost.toml"));
+    w.Put("notes.example", "boost.toml", Sites("notes.example"));
+    base::DeleteFile(w.Boost("notes.example").AppendASCII("style.css"));
+    Check(symlink(nowhere.value().c_str(), w.Boost("notes.example").AppendASCII("style.css").value().c_str()) == 0, "a style.css that is a link to nowhere");
+    dangling = crescent::ReadSuperBoosts(folder, crescent::SuperBoostOs(), fixed);
+    held = dangling.Find("notes.example");
+    Check(held && held->status.state == SuperBoostState::kKept && Has(held->status.message, "style.css") && held->css == fixed.Find("notes.example")->css, "so does a style.css, and its CSS stays");
+    base::DeleteFile(w.Boost("notes.example").AppendASCII("style.css"));
+    w.Put("notes.example", "style.css", "body { color: green }");
+    // A zap.css that is a link to nowhere, and a folder that is.
+    Check(symlink(nowhere.value().c_str(), w.Boost("notes.example").AppendASCII("zap.css").value().c_str()) == 0, "a zap.css that is a link to nowhere");
+    dangling = crescent::ReadSuperBoosts(folder, crescent::SuperBoostOs(), fixed);
+    Check(dangling.Find("notes.example") && dangling.Find("notes.example")->status.state == SuperBoostState::kKept && Has(dangling.Find("notes.example")->status.message, "zap.css"), "and a zap.css");
+    base::DeleteFile(w.Boost("notes.example").AppendASCII("zap.css"));
+    base::DeletePathRecursively(w.Boost("bare.example"));
+    Check(symlink(nowhere.value().c_str(), w.Boost("bare.example").value().c_str()) == 0, "a boost's folder that is a link to nowhere");
+    dangling = crescent::ReadSuperBoosts(folder, crescent::SuperBoostOs(), fixed);
+    Check(dangling.Find("bare.example") && dangling.Find("bare.example")->status.state == SuperBoostState::kKept && dangling.Find("bare.example")->applies &&
+              Has(dangling.Find("bare.example")->status.message, "leads nowhere"),
+          "is not a boost that was taken away: its last version stays");
+    Check(StatusOf(dangling, "bare.example") && dangling.boosts.size() == fixed.boosts.size(), "and it is listed once");
+    base::DeleteFile(w.Boost("bare.example"));
+    w.Put("bare.example", "style.css", "p { q: r }");
+    fixed = crescent::ReadSuperBoosts(folder, crescent::SuperBoostOs(), fixed);
+  }
+#endif
+
   // Never loaded, never good: nothing applies.
   w.Put("broken.example", "boost.toml", "sites = [\n");
   SuperBoostSnapshot with_broken = crescent::ReadSuperBoosts(folder, crescent::SuperBoostOs(), fixed);
@@ -235,7 +276,7 @@ void Scripts() {
   Check(script->js_scripts().empty() && script->css_scripts().size() == 3, "no JS, and three stylesheets: variables, style and zap");
   bool contents_ok = script->css_scripts().size() == 3;
   for (size_t i = 0; i < script->css_scripts().size() && i < plan[0].css.size(); ++i) {
-    const extensions::UserScript::Content& content = *script->css_scripts()[i];
+    extensions::UserScript::Content& content = *script->css_scripts()[i];
     contents_ok = contents_ok && content.source() == extensions::UserScript::Content::Source::kInlineCode && std::string(content.GetContent()) == plan[0].css[i].css &&
                   content.url().spec() == plan[0].css[i].url && GURL(plan[0].css[i].url).spec() == plan[0].css[i].url && crescent::SuperBoostCssKey(plan[0].css[i].url) == plan[0].css[i].url;
   }
@@ -252,6 +293,19 @@ void Scripts() {
   for (size_t i = 0; urls_ok && i < 3; ++i) urls_ok = read_back.css_scripts()[i]->url() == script->css_scripts()[i]->url();
   Check(read_back.id() == script->id() && PatternsOf(read_back) == PatternsOf(*script) && urls_ok && read_back.match_all_frames(),
         "and reads back from a pickle, with the addresses the renderer finds each stylesheet's text by");
+
+  // Round 2, item 2: a script for every site of google.com is never for the Chrome Web Store, in Chromium's own matching.
+  crescent::SuperBoostRegistration google = plan[0];
+  google.patterns = {"https://*.google.com/*", "http://*.google.com/*"};
+  std::unique_ptr<extensions::UserScript> google_script = crescent::BuildSuperBoostCssScript(google, nullptr);
+  Check(google_script && !google_script->exclude_url_patterns().is_empty(), "a registered script carries exclude patterns");
+  if (google_script) {
+    Check(google_script->MatchesURL(GURL("https://mail.google.com/mail/u/0/")) && google_script->MatchesURL(GURL("https://chrome.google.com/other")), "it is for the pages of the site");
+    Check(!google_script->MatchesURL(GURL("https://chromewebstore.google.com/")) && !google_script->MatchesURL(GURL("https://chromewebstore.google.com/detail/x/abc")) &&
+              !google_script->MatchesURL(GURL("https://chrome.google.com/webstore")) && !google_script->MatchesURL(GURL("https://chrome.google.com/webstore/detail/x")) &&
+              !google_script->MatchesURL(GURL("http://chromewebstore.google.com/")),
+          "and for neither Web Store, on either scheme");
+  }
 
   // A one-site boost with the top frame only.
   crescent::SuperBoostRegistration top = plan[0];
@@ -391,6 +445,14 @@ class FakeLoader : public crescent::SuperBoostLoader {
 
 scoped_refptr<base::SequencedTaskRunner> BlockingRunner() { return base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock()}); }
 
+size_t ConfirmedCss(SuperBoostEngine* engine) {
+  size_t count = 0;
+  for (const crescent::SuperBoostRegistration& registration : engine->registered()->confirmed) count += registration.css.size();
+  return count;
+}
+
+bool NothingRegistered(SuperBoostEngine* engine) { return engine->registered()->confirmed.empty() && engine->registered()->possible.empty(); }
+
 bool ReadDone(SuperBoostEngine* engine, int reads) { return engine->reads_for_testing() >= reads && engine->has_read(); }
 
 bool Registered(SuperBoostEngine* engine) { return WaitUntil([&] { return engine->registration_current(); }); }
@@ -411,6 +473,9 @@ void Registration() {
   w.Put("hidden.example", "style.css", "g { h: i }");
   w.Put("off.example", "boost.toml", "enabled = false\n" + Sites("off.example"));
   w.Put("off.example", "style.css", "j { k: l }");
+  // A boost for every site of google.com: its hosts could be the Web Store's, so Chromium is not given it.
+  w.Put("google.com", "boost.toml", "sites = [\"*.google.com\"]\n");
+  w.Put("google.com", "style.css", "s { t: u }");
   w.Put("empty.example", "boost.toml", Sites("empty.example"));
   w.Put("nopage.example", "boost.toml", "sites = []\n");
   w.Put("nopage.example", "style.css", "m { n: o }");
@@ -424,16 +489,17 @@ void Registration() {
   // No loader yet: the engine reads and holds the answer, and registers nothing.
   engine.Rescan();
   Check(WaitUntil([&] { return ReadDone(&engine, 1); }), "the folders are read");
-  Check(engine.snapshot()->boosts.size() == 7 && told > 0, "all seven boosts are held, and the subscribers are told");
-  Check(loader.scripts.empty() && engine.registered_urls()->empty() && !engine.registration_current(), "and with no loader nothing is registered");
+  Check(engine.snapshot()->boosts.size() == 8 && told > 0, "all eight boosts are held, and the subscribers are told");
+  Check(loader.scripts.empty() && NothingRegistered(&engine) && !engine.registration_current(), "and with no loader nothing is registered");
 
   engine.SetLoader(&loader);
   Check(Registered(&engine), "with a loader everything that is to be registered is");
   Check(loader.Ids() == std::set<std::string>({Id("plain.example"), Id("wide.example")}),
-        "only the boosts that are on and have no paths and no exclude are registered (not a boost that is off, one for no page, one with no CSS, or one the tabs carry)");
+        "only the boosts that are on and have no paths and no exclude are registered (not a boost that is off, one for no page, one with no CSS, one the tabs carry, or one for *.google.com, which could be the Web Store)");
+  Check(engine.snapshot()->Find("google.com")->applies, "the *.google.com boost still applies: the tabs carry it, page by page");
   Check(loader.Css(Id("plain.example")) == "a { b: c }|" && loader.Css(Id("wide.example")) == "d { e: f }|", "each with its CSS");
   Check(loader.scripts[Id("wide.example")]->match_all_frames() && !loader.scripts[Id("plain.example")]->match_all_frames(), "and its frames");
-  Check(engine.registered_urls()->size() == 2, "the stylesheets registered are known to the tabs");
+  Check(ConfirmedCss(&engine) == 2, "the stylesheets registered are known to the tabs");
   Check(loader.replaces == 1 && loader.removes == 0 && loader.max_in_flight == 1, "in one pass, one call");
   Check(engine.snapshot()->Find("scoped.example")->applies && engine.snapshot()->Find("hidden.example")->applies && !engine.snapshot()->Find("off.example")->applies,
         "the boosts with paths and exclude are applying, and left to the tabs; the boost that is off is not applying");
@@ -466,7 +532,7 @@ void Registration() {
   engine.Rescan();
   Check(WaitUntil([&] { return !loader.scripts.count(Id("plain.example")) && engine.registration_current(); }), "a boost turned off is unregistered");
   Check(loader.removes >= 1 && loader.last_removed == std::set<std::string>({Id("plain.example")}) && loader.scripts.count(Id("wide.example")) == 1, "and only that one");
-  Check(engine.registered_urls()->size() == 1, "and its stylesheet is no longer known as registered");
+  Check(ConfirmedCss(&engine) == 1, "and its stylesheet is no longer known as registered");
 
   // Turned on again, registered again.
   w.Put("plain.example", "boost.toml", Sites("plain.example"));
@@ -506,10 +572,10 @@ void LoaderComes() {
   int told = 0;
   base::CallbackListSubscription subscription = engine.Subscribe(base::BindLambdaForTesting([&] { ++told; }));
   engine.SetLoader(nullptr);
-  Check(engine.registered_urls()->empty() && !engine.registration_current() && told > 0, "when the loader goes the registered stylesheets are forgotten, and the subscribers told");
+  Check(NothingRegistered(&engine) && !engine.registration_current() && told > 0, "when the loader goes the registered stylesheets are forgotten, and the subscribers told");
   FakeLoader second;
   engine.SetLoader(&second);
-  Check(WaitUntil([&] { return engine.registration_current(); }) && second.Ids() == std::set<std::string>({Id("plain.example")}) && engine.registered_urls()->size() == 1,
+  Check(WaitUntil([&] { return engine.registration_current(); }) && second.Ids() == std::set<std::string>({Id("plain.example")}) && ConfirmedCss(&engine) == 1,
         "the next loader is given everything");
   Check(first.removes == 0, "and the old one is not asked anything");
 }
@@ -562,7 +628,7 @@ void Answers() {
     engine.Rescan();
     Check(WaitUntil([&] { return engine.passes_for_testing() >= 1; }), "a pass ends");
     Settle(base::Milliseconds(100));
-    Check(loader.replaces == 1 && engine.passes_for_testing() == 1 && !engine.registration_current() && engine.registered_urls()->empty(), "a loader that fails is not asked again, and nothing is taken to be registered");
+    Check(loader.replaces == 1 && engine.passes_for_testing() == 1 && !engine.registration_current() && engine.registered()->confirmed.empty(), "a loader that fails is not asked again, and nothing is taken to be registered");
     loader.answer = FakeLoader::Answer::kLater;
     w.Put("plain.example", "style.css", "a { b: e }");
     engine.Rescan();
@@ -583,7 +649,135 @@ void Answers() {
     gone.answer = FakeLoader::Answer::kLater;
     gone.Release();
     Settle(base::Milliseconds(50));
-    Check(engine.registration_current() && engine.registered_urls()->size() == 1, "and the old loader's late answer changes nothing");
+    Check(engine.registration_current() && ConfirmedCss(&engine) == 1, "and the old loader's late answer changes nothing");
+  }
+}
+
+bool Possible(SuperBoostEngine* engine, const std::string& boost) {
+  for (const crescent::SuperBoostRegistration& registration : engine->registered()->possible) {
+    if (registration.boost_id == boost) return true;
+  }
+  return false;
+}
+bool Confirmed(SuperBoostEngine* engine, const std::string& boost) {
+  for (const crescent::SuperBoostRegistration& registration : engine->registered()->confirmed) {
+    if (registration.boost_id == boost) return true;
+  }
+  return false;
+}
+
+// ---- What may be registered, and a loader that does not answer ----
+
+void Reconciling() {
+  World w;
+  w.Put("plain.example", "boost.toml", Sites("plain.example"));
+  w.Put("plain.example", "style.css", "a { b: c }");
+
+  // Round 2, item 3: a boost is turned off while Chromium is taking its script away. A page that begins to load then may be given its CSS, and the pages have to know that
+  // the script may still be there although nothing wants it.
+  {
+    SuperBoostEngine engine(w.Config(), crescent::SuperBoostOs(), BlockingRunner());
+    FakeLoader loader;
+    engine.SetLoader(&loader);
+    engine.Rescan();
+    Check(WaitUntil([&] { return engine.registration_current(); }) && Confirmed(&engine, "plain.example") && !Possible(&engine, "plain.example"), "a registered boost is confirmed, and not only possible");
+    loader.answer = FakeLoader::Answer::kHeld;
+    w.Put("plain.example", "boost.toml", "enabled = false\n" + Sites("plain.example"));
+    engine.Rescan();
+    Check(WaitUntil([&] { return loader.removes == 1; }), "the removal is asked of the loader");
+    Check(!engine.snapshot()->Find("plain.example")->applies, "the snapshot no longer wants the boost");
+    Check(Possible(&engine, "plain.example") && !Confirmed(&engine, "plain.example") && loader.scripts.empty(), "but the script may be registered until the loader answers, and is no longer taken for certain");
+    loader.answer = FakeLoader::Answer::kLater;
+    loader.Release();
+    Check(WaitUntil([&] { return engine.registration_current(); }) && NothingRegistered(&engine), "when it answers nothing is registered, or possible");
+  }
+
+  // The same while a changed script is being put in its place: both versions may be there.
+  {
+    w.Put("plain.example", "boost.toml", Sites("plain.example"));
+    SuperBoostEngine engine(w.Config(), crescent::SuperBoostOs(), BlockingRunner());
+    FakeLoader loader;
+    engine.SetLoader(&loader);
+    engine.Rescan();
+    Check(WaitUntil([&] { return engine.registration_current(); }), "registered");
+    const std::string old_url = engine.registered()->confirmed[0].css[0].url;
+    loader.answer = FakeLoader::Answer::kHeld;
+    w.Put("plain.example", "style.css", "a { b: new }");
+    engine.Rescan();
+    Check(WaitUntil([&] { return loader.replaces == 2; }), "the replacement is asked of the loader");
+    size_t versions = 0;
+    bool old_kept = false;
+    for (const crescent::SuperBoostRegistration& registration : engine.registered()->possible) {
+      ++versions;
+      old_kept = old_kept || registration.css[0].url == old_url;
+    }
+    Check(versions == 2 && old_kept && engine.registered()->confirmed.empty(), "both the old and the new version may be registered meanwhile");
+    loader.answer = FakeLoader::Answer::kLater;
+    loader.Release();
+    Check(WaitUntil([&] { return engine.registration_current(); }) && ConfirmedCss(&engine) == 1 && engine.registered()->possible.empty() && engine.registered()->confirmed[0].css[0].url != old_url,
+          "and afterwards only the new one, for certain");
+  }
+
+  // A loader that fails leaves the script in an unknown state, and the pages are told so: it is never taken to be absent.
+  {
+    SuperBoostEngine engine(w.Config(), crescent::SuperBoostOs(), BlockingRunner());
+    SuperBoostEngine::Timing timing;
+    timing.answer = base::Seconds(30);
+    timing.retry_first = base::Seconds(30);
+    timing.retry_max = base::Seconds(30);
+    engine.SetTimingForTesting(timing);
+    FakeLoader loader;
+    loader.answer = FakeLoader::Answer::kFail;
+    engine.SetLoader(&loader);
+    engine.Rescan();
+    Check(WaitUntil([&] { return engine.passes_for_testing() >= 1; }), "a pass fails");
+    Check(Possible(&engine, "plain.example") && engine.registered()->confirmed.empty(), "and the script may or may not be registered");
+  }
+
+  // Round 2, item 8: Chromium keeps the old scripts and never answers (it could not allocate the memory it hands its renderers). The pass ends as a failure, what it asked
+  // for is not taken to be done, and it is tried again until the loader takes it.
+  {
+    SuperBoostEngine engine(w.Config(), crescent::SuperBoostOs(), BlockingRunner());
+    SuperBoostEngine::Timing timing;
+    timing.answer = base::Milliseconds(150);
+    timing.retry_first = base::Milliseconds(100);
+    timing.retry_max = base::Milliseconds(200);
+    engine.SetTimingForTesting(timing);
+    FakeLoader loader;
+    loader.answer = FakeLoader::Answer::kHeld;
+    engine.SetLoader(&loader);
+    engine.Rescan();
+    Check(WaitUntil([&] { return loader.replaces == 1; }), "the first pass asks the loader, which never answers");
+    Check(WaitUntil([&] { return engine.passes_for_testing() >= 1; }), "the pass ends anyway");
+    Check(!engine.registration_current() && Possible(&engine, "plain.example") && engine.registered()->confirmed.empty(), "as a failure: nothing is taken to be registered");
+    Check(WaitUntil([&] { return loader.replaces >= 2; }), "and the loader is asked again");
+    // The old call is answered late: it is no longer the engine's.
+    const int passes = engine.passes_for_testing();
+    loader.answer = FakeLoader::Answer::kLater;
+    loader.Release();
+    Check(WaitUntil([&] { return engine.registration_current(); }) && ConfirmedCss(&engine) == 1 && !Possible(&engine, "plain.example"), "when the loader answers, the boost is registered, for certain");
+    Check(engine.passes_for_testing() >= passes, "and a late answer to an earlier call changed nothing");
+    // A change comes in the meantime, and is taken up.
+    w.Put("plain.example", "style.css", "a { b: later }");
+    engine.Rescan();
+    Check(WaitUntil([&] { return engine.registration_current() && loader.Css(Id("plain.example")) == "a { b: later }|"; }), "and the engine goes on as before");
+  }
+
+  // The retry does not wait for a change: nothing needs to happen for a boost to be registered after a failure.
+  {
+    SuperBoostEngine engine(w.Config(), crescent::SuperBoostOs(), BlockingRunner());
+    SuperBoostEngine::Timing timing;
+    timing.answer = base::Seconds(30);
+    timing.retry_first = base::Milliseconds(80);
+    timing.retry_max = base::Milliseconds(160);
+    engine.SetTimingForTesting(timing);
+    FakeLoader loader;
+    loader.answer = FakeLoader::Answer::kFail;
+    engine.SetLoader(&loader);
+    engine.Rescan();
+    Check(WaitUntil([&] { return loader.replaces >= 3; }), "a loader that keeps failing is asked again, and again");
+    loader.answer = FakeLoader::Answer::kLater;
+    Check(WaitUntil([&] { return engine.registration_current(); }) && Confirmed(&engine, "plain.example"), "and the first time it works the boost is registered, with no edit");
   }
 }
 
@@ -645,6 +839,7 @@ int main(int argc, char** argv) {
   Registration();
   LoaderComes();
   Answers();
+  Reconciling();
   ThroughStartup();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

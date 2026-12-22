@@ -52,6 +52,11 @@ SuperBoostUserScript::SuperBoostUserScript(const SuperBoostUserScript&) = defaul
 SuperBoostUserScript& SuperBoostUserScript::operator=(const SuperBoostUserScript&) = default;
 SuperBoostUserScript::~SuperBoostUserScript() = default;
 
+SuperBoostRegisteredSet::SuperBoostRegisteredSet() = default;
+SuperBoostRegisteredSet::SuperBoostRegisteredSet(const SuperBoostRegisteredSet&) = default;
+SuperBoostRegisteredSet& SuperBoostRegisteredSet::operator=(const SuperBoostRegisteredSet&) = default;
+SuperBoostRegisteredSet::~SuperBoostRegisteredSet() = default;
+
 SuperBoostTabState::SuperBoostTabState() = default;
 SuperBoostTabState::SuperBoostTabState(const SuperBoostTabState&) = default;
 SuperBoostTabState& SuperBoostTabState::operator=(const SuperBoostTabState&) = default;
@@ -137,14 +142,22 @@ SuperBoostEntry MakeSuperBoostEntry(const SuperBoostFiles& files, config::Os os,
   if (!file.ok) return Unclean(files, before, "boost.toml: " + file.error);
 
   // Each stylesheet must read as UTF-8 text of a size that is allowed. One that does not is a stylesheet that stopped reading cleanly, not an empty one.
-  config::BoostCssCheck style_check;
+  // What the CSS would fetch is told from all of it: style.css, zap.css and the variables. Each can load from a host, and the person is told about each.
+  config::BoostCssCheck loads_check;
+  const auto note_hosts = [&loads_check](const std::vector<std::string>& hosts) {
+    for (const std::string& host : hosts) {
+      if (loads_check.hosts.size() < config::kMaxBoostCssLoads && std::ranges::find(loads_check.hosts, host) == loads_check.hosts.end()) loads_check.hosts.push_back(host);
+    }
+  };
   if (files.style) {
-    style_check = config::CheckBoostCss(*files.style);
+    const config::BoostCssCheck style_check = config::CheckBoostCss(*files.style);
     if (!style_check.problem.empty()) return Unclean(files, before, "style.css is " + style_check.problem);
+    note_hosts(style_check.hosts);
   }
   if (files.zap) {
     const config::BoostCssCheck zap_check = config::CheckBoostCss(*files.zap);
     if (!zap_check.problem.empty()) return Unclean(files, before, "zap.css is " + zap_check.problem);
+    note_hosts(zap_check.hosts);
   }
 
   SuperBoostEntry entry;
@@ -159,7 +172,10 @@ SuperBoostEntry MakeSuperBoostEntry(const SuperBoostFiles& files, config::Os os,
   entry.status.name = entry.file.name;
   entry.status.warnings = entry.file.warnings;
   // CSS that loads something is code, which applies here because the file is on this computer; the person is told where from.
-  const std::string loads = config::BoostLoadsText(style_check);
+  std::vector<std::string> var_hosts;
+  for (const config::CssLoad& load : entry.file.var_loads) var_hosts.push_back(load.host);
+  note_hosts(var_hosts);
+  const std::string loads = config::BoostLoadsText(loads_check);
   const bool has_pages = !config::BoostMatchPatterns(entry.file).empty();
   const bool has_css = std::ranges::any_of(entry.css, [](const SuperBoostCss& css) { return css.part != "vars"; });
   if (!entry.file.enabled) {
@@ -219,7 +235,7 @@ std::string SuperBoostSnapshotKey(const SuperBoostSnapshot& snapshot) {
   return key;
 }
 
-bool SuperBoostIsRegistered(const config::BoostFile& file) { return file.paths.empty() && file.exclude.empty(); }
+bool SuperBoostIsRegistered(const config::BoostFile& file) { return file.paths.empty() && file.exclude.empty() && !config::BoostSitesMayBeRefused(file); }
 
 std::vector<SuperBoostRegistration> PlanRegistrations(const SuperBoostSnapshot& snapshot) {
   std::vector<SuperBoostRegistration> plan;
@@ -252,9 +268,16 @@ std::optional<SuperBoostUserScript> PlanUserScript(const config::BoostFile& file
 
 std::vector<const SuperBoostEntry*> SuperBoostsForPage(const SuperBoostSnapshot& snapshot, std::string_view scheme, std::string_view host,
                                                        std::string_view path_and_query) {
+  return SuperBoostsForFrame(snapshot, scheme, host, path_and_query, /*main_frame=*/true);
+}
+
+std::vector<const SuperBoostEntry*> SuperBoostsForFrame(const SuperBoostSnapshot& snapshot, std::string_view scheme, std::string_view host,
+                                                        std::string_view path_and_query, bool main_frame) {
   std::vector<const SuperBoostEntry*> boosts;
   for (const SuperBoostEntry& entry : snapshot.boosts) {
-    if (entry.applies && config::BoostMatchesPage(entry.file, scheme, host, path_and_query)) boosts.push_back(&entry);
+    if (!entry.applies || !(main_frame || entry.file.all_frames)) continue;
+    // The core refuses the Web Store here too, whatever the boost's sites: the one place that does not depend on Chromium's patterns.
+    if (config::BoostMatchesPage(entry.file, scheme, host, path_and_query)) boosts.push_back(&entry);
   }
   return boosts;
 }
@@ -267,22 +290,45 @@ std::vector<const SuperBoostCss*> SuperBoostCssForPage(const std::vector<const S
   return css;
 }
 
-SuperBoostTabState SuperBoostTabStateAtCommit(const SuperBoostSnapshot& at_start, const std::set<std::string>& registered_at_start, const SuperBoostSnapshot& now,
-                                              const std::set<std::string>& registered_now, std::string_view scheme, std::string_view host,
-                                              std::string_view path_and_query) {
+namespace {
+
+// Whether `pattern` ("https://example.com/*", "https://*.example.com/*") takes a page of this scheme and host.
+bool PatternTakes(std::string_view pattern, std::string_view scheme, std::string_view host) {
+  const size_t colon = pattern.find("://");
+  if (colon == std::string_view::npos || pattern.substr(0, colon) != scheme) return false;
+  const std::string_view rest = pattern.substr(colon + 3);
+  const std::string_view pattern_host = rest.substr(0, rest.find('/'));
+  if (!pattern_host.starts_with("*.")) return pattern_host == host;
+  const std::string_view base = pattern_host.substr(2);
+  return host == base || (host.size() > base.size() && host.ends_with(base) && host[host.size() - base.size() - 1] == '.');
+}
+
+std::string_view PathOf(std::string_view path_and_query) { return path_and_query.substr(0, path_and_query.find('?')); }
+
+}  // namespace
+
+bool SuperBoostRegistrationCovers(const SuperBoostRegistration& registration, std::string_view scheme, std::string_view host, std::string_view path_and_query,
+                                  bool main_frame) {
+  if (!main_frame && !registration.all_frames) return false;
+  if (config::BoostPageRefused(host, PathOf(path_and_query))) return false;
+  return std::ranges::any_of(registration.patterns, [&](const std::string& pattern) { return PatternTakes(pattern, scheme, host); });
+}
+
+SuperBoostTabState SuperBoostTabStateAtCommit(const SuperBoostRegisteredSet& at_start, const SuperBoostRegisteredSet& now, std::string_view scheme, std::string_view host,
+                                              std::string_view path_and_query, bool main_frame) {
   SuperBoostTabState state;
-  // What Chromium put on the document: the registered CSS that was registered when the navigation began and was then for the page.
-  for (const SuperBoostEntry* entry : SuperBoostsForPage(at_start, scheme, host, path_and_query)) {
-    if (!SuperBoostIsRegistered(entry->file)) continue;
-    for (const SuperBoostCss& css : entry->css) {
-      if (registered_at_start.contains(css.url)) state.applied.insert(css.url);
-    }
+  // What Chromium put on the document: what was registered, for certain, when the navigation began, and was then for the frame.
+  for (const SuperBoostRegistration& registration : at_start.confirmed) {
+    if (!SuperBoostRegistrationCovers(registration, scheme, host, path_and_query, main_frame)) continue;
+    for (const SuperBoostCss& css : registration.css) state.applied.insert(css.url);
   }
-  // What may or may not be on it: registered since.
-  for (const SuperBoostEntry* entry : SuperBoostsForPage(now, scheme, host, path_and_query)) {
-    if (!SuperBoostIsRegistered(entry->file)) continue;
-    for (const SuperBoostCss& css : entry->css) {
-      if (registered_now.contains(css.url) && !registered_at_start.contains(css.url)) state.uncertain.insert(css.url);
+  // What may or may not be on it: what was being changed when it began, and what is registered, or being, now.
+  for (const std::vector<SuperBoostRegistration>* list : {&at_start.possible, &now.confirmed, &now.possible}) {
+    for (const SuperBoostRegistration& registration : *list) {
+      if (!SuperBoostRegistrationCovers(registration, scheme, host, path_and_query, main_frame)) continue;
+      for (const SuperBoostCss& css : registration.css) {
+        if (!state.applied.contains(css.url)) state.uncertain.insert(css.url);
+      }
     }
   }
   return state;
@@ -295,9 +341,10 @@ SuperBoostTabPlan PlanSuperBoostTab(const std::vector<const SuperBoostEntry*>& b
     for (const SuperBoostCss& css : entry->css) wanted.insert(css.url);
   }
   // Removals first: what the document has that it is not to have, and what may be on it that it is not to have.
+  std::set<std::string> removed;
   for (const std::set<std::string>* held : {&state.applied, &state.uncertain}) {
     for (const std::string& key : *held) {
-      if (wanted.contains(key)) continue;
+      if (wanted.contains(key) || !removed.insert(key).second) continue;
       SuperBoostCssOp op;
       op.key = key;
       op.remove = true;
@@ -319,29 +366,65 @@ SuperBoostTabPlan PlanSuperBoostTab(const std::vector<const SuperBoostEntry*>& b
       plan.ops.push_back(std::move(op));
     }
   }
-  if (boosts.empty()) {
-    plan.theme_remove = state.theme;
-  } else if (!state.theme || state.theme_css != theme_css) {
-    plan.theme_remove = state.theme;
-    plan.theme_add = true;
-    plan.theme_css = theme_css;
+  const bool has_theme = state.theme || state.theme_uncertain;
+  const bool replace = has_theme && (boosts.empty() || state.theme_uncertain || state.theme_css != theme_css);
+  if (replace) {
+    SuperBoostCssOp op;
+    op.key = kSuperBoostThemeKey;
+    op.css = state.theme_css;
+    op.remove = true;
+    op.theme = true;
+    plan.ops.push_back(std::move(op));
+  }
+  if (!boosts.empty() && (!has_theme || replace)) {
+    SuperBoostCssOp op;
+    op.key = kSuperBoostThemeKey;
+    op.css = theme_css;
+    op.theme = true;
+    plan.ops.push_back(std::move(op));
   }
   return plan;
 }
 
-void ApplySuperBoostTabPlan(const std::vector<const SuperBoostEntry*>& boosts, const SuperBoostTabPlan& plan, SuperBoostTabState* state) {
-  state->applied.clear();
-  state->uncertain.clear();
+void SuperBoostApplyOp(const SuperBoostCssOp& op, SuperBoostOpResult result, SuperBoostTabState* state) {
+  const bool done = result == SuperBoostOpResult::kDone;
+  if (op.theme) {
+    if (!done) {
+      state->theme = false;
+      state->theme_css.clear();
+      state->theme_uncertain = true;
+    } else if (op.remove) {
+      state->theme = false;
+      state->theme_css.clear();
+      state->theme_uncertain = false;
+    } else {
+      state->theme = true;
+      state->theme_css = op.css;
+      state->theme_uncertain = false;
+    }
+    return;
+  }
+  if (!done) {
+    state->applied.erase(op.key);
+    state->uncertain.insert(op.key);
+  } else if (op.remove) {
+    state->applied.erase(op.key);
+    state->uncertain.erase(op.key);
+  } else {
+    state->applied.insert(op.key);
+    state->uncertain.erase(op.key);
+  }
+}
+
+bool SuperBoostOpStillWanted(const SuperBoostCssOp& op, const std::vector<const SuperBoostEntry*>& boosts, const std::string& theme_css) {
+  if (op.remove) return true;
+  if (op.theme) return !boosts.empty() && op.css == theme_css;
   for (const SuperBoostEntry* entry : boosts) {
-    for (const SuperBoostCss& css : entry->css) state->applied.insert(css.url);
+    for (const SuperBoostCss& css : entry->css) {
+      if (css.url == op.key) return true;
+    }
   }
-  if (plan.theme_add) {
-    state->theme = true;
-    state->theme_css = plan.theme_css;
-  } else if (plan.theme_remove) {
-    state->theme = false;
-    state->theme_css.clear();
-  }
+  return false;
 }
 
 }  // namespace crescent

@@ -4,10 +4,15 @@
 // (superboost_service.h) gives them to the extension system and to the tabs, and the smoke (superboost_smoke.cc) holds the rules here.
 //
 // How a boost's CSS reaches a page. Chromium is given the host only (config::BoostMatchPatterns); the core decides `paths` and `exclude` (BoostPageInScope), so:
-//   * a boost with no `paths` and no `exclude` is REGISTERED: one content script of the SuperBoost extension, its CSS inline, at document start. It is on the page
-//     before the first paint and no page can remove it or block it. Every page of its hosts is a page it is for.
+//   * a boost with no `paths` and no `exclude`, whose sites cannot be the Chrome Web Store, is REGISTERED: one content script of the SuperBoost extension, its CSS
+//     inline, at document start. It is on the page before the first paint and no page can remove it or block it. Every page of its hosts is a page it is for. The
+//     script also carries exclude patterns for the Web Store (config::BoostRefusedMatchPatterns), which is a second wall: a component extension is not held back by
+//     Chromium's own restricted-URL check.
 //   * a boost with `paths` or `exclude` is applied PER TAB, after the page has committed, by the browser (a short flash is possible), and taken off again when the tab
-//     leaves its scope. Chromium's patterns cannot say its paths.
+//     leaves its scope. Chromium's patterns cannot say its paths. A boost whose sites may be the Web Store ("*.google.com") is of this kind too: the core's
+//     check (config::BoostPageInScope) refuses the Web Store on every address, which no pattern can.
+//   * `frames = "all"` is honoured by both kinds: a registered script runs in every frame of the pages it is for, and the browser looks at each frame of an open page
+//     by that frame's own address.
 // Both kinds carry a key (the address given to the CSS), so the browser can take a boost's CSS off an open page, or put a changed one on it, with no reload.
 // The theme variables are never registered: they are put into a tab, with the key kSuperBoostThemeKey, only where a boost that applies is for the page.
 #ifndef CRESCENT_SUPERBOOST_PLAN_H_
@@ -164,7 +169,8 @@ struct SuperBoostRegistration {
 // loaded, for no page or without CSS: nothing is ever registered with no pattern (Chromium would take it for every page).
 std::vector<SuperBoostRegistration> PlanRegistrations(const SuperBoostSnapshot& snapshot);
 
-// Whether the boost's CSS is registered (true) or put on each tab by the browser (false). Not meaningful for a boost that does not apply.
+// Whether the boost's CSS is registered (true) or put on each tab by the browser (false): it has no `paths` and no `exclude`, and no site that may be the Web Store.
+// Not meaningful for a boost that does not apply.
 bool SuperBoostIsRegistered(const config::BoostFile& file);
 
 // The script.js of a boost, as PR 10 registers it: a user-script world of its own named for the boost (or the page's own world), at the boost's `run_at`. Not used by
@@ -192,6 +198,10 @@ std::optional<SuperBoostUserScript> PlanUserScript(const config::BoostFile& file
 // and `exclude` and refuses the Chrome Web Store). `path_and_query` is what follows the host without the fragment. In the order of the snapshot.
 std::vector<const SuperBoostEntry*> SuperBoostsForPage(const SuperBoostSnapshot& snapshot, std::string_view scheme, std::string_view host,
                                                        std::string_view path_and_query);
+// The same for one frame of a page: the top frame has the boosts that are for the page; another frame has those of them that are for all frames (`frames = "all"`),
+// by that frame's own address.
+std::vector<const SuperBoostEntry*> SuperBoostsForFrame(const SuperBoostSnapshot& snapshot, std::string_view scheme, std::string_view host,
+                                                        std::string_view path_and_query, bool main_frame);
 
 // Every stylesheet those boosts give the page, in order.
 std::vector<const SuperBoostCss*> SuperBoostCssForPage(const std::vector<const SuperBoostEntry*>& boosts);
@@ -209,14 +219,34 @@ struct SuperBoostTabState {
   std::set<std::string> uncertain;  // urls that may be on the document twice or not at all: they were registered while its navigation was under way
   bool theme = false;               // the theme sheet (kSuperBoostThemeKey) is on the document
   std::string theme_css;            // what it holds
+  bool theme_uncertain = false;     // a change to the theme sheet was not acknowledged: it may be on the document or not
 };
 
-// The state of a document that has just committed, for the page at `scheme`, `host` and `path_and_query`. `at_start` is the snapshot and `registered_at_start` the
-// stylesheets registered when its navigation began: the registered CSS that was then for the page is on it, put there by Chromium's own injection. `now` and
-// `registered_now` are the same as they are: a stylesheet registered since is not known to be on the document or off it (uncertain).
-SuperBoostTabState SuperBoostTabStateAtCommit(const SuperBoostSnapshot& at_start, const std::set<std::string>& registered_at_start, const SuperBoostSnapshot& now,
-                                              const std::set<std::string>& registered_now, std::string_view scheme, std::string_view host,
-                                              std::string_view path_and_query);
+// What Chromium has been given to register for the extension, as far as the browser knows. `confirmed`: scripts the loader acknowledged, no change to them under way.
+// `possible`: a version of a script that a pass is changing or removing, or that a pass that did not end well left in an unknown state; each may or may not be
+// registered, so a document that began to load then may or may not have had its CSS. A script is in one list or both; never trust `possible` as present.
+struct SuperBoostRegisteredSet {
+  SuperBoostRegisteredSet();
+  SuperBoostRegisteredSet(const SuperBoostRegisteredSet&);
+  SuperBoostRegisteredSet& operator=(const SuperBoostRegisteredSet&);
+  ~SuperBoostRegisteredSet();
+  bool operator==(const SuperBoostRegisteredSet&) const = default;
+
+  std::vector<SuperBoostRegistration> confirmed;
+  std::vector<SuperBoostRegistration> possible;
+};
+
+// Whether Chromium would put this registered script on a frame at `scheme`, `host` and `path_and_query`: one of its patterns takes the scheme and host, the frame is
+// the top one or the script is for all frames, and the page is not one the core refuses (config::BoostPageRefused).
+bool SuperBoostRegistrationCovers(const SuperBoostRegistration& registration, std::string_view scheme, std::string_view host, std::string_view path_and_query,
+                                  bool main_frame);
+
+// The state of a document (a frame's) that has just committed, at `scheme`, `host` and `path_and_query`. `at_start` is what was registered when its navigation began:
+// what was confirmed then and is for the frame is on it, put there by Chromium's own injection. What else may have been registered then or since (`possible` at the
+// start, and everything `now` has that was not confirmed at the start) is not known to be on the document or off it, or to be on it twice: uncertain. Reconciling
+// against these keys, not against what is wanted, is what takes a stylesheet off a document that Chromium gave one for a boost that was switched off a moment before.
+SuperBoostTabState SuperBoostTabStateAtCommit(const SuperBoostRegisteredSet& at_start, const SuperBoostRegisteredSet& now, std::string_view scheme, std::string_view host,
+                                              std::string_view path_and_query, bool main_frame);
 
 struct SuperBoostCssOp {
   SuperBoostCssOp();
@@ -227,9 +257,10 @@ struct SuperBoostCssOp {
   ~SuperBoostCssOp();
   bool operator==(const SuperBoostCssOp&) const = default;
 
-  std::string key;  // the stylesheet's url
-  std::string css;  // empty for a removal
+  std::string key;  // the stylesheet's url (kSuperBoostThemeKey for the theme sheet)
+  std::string css;  // empty for a removal of a boost's stylesheet
   bool remove = false;
+  bool theme = false;  // the theme sheet: user origin, not author
 };
 
 struct SuperBoostTabPlan {
@@ -239,18 +270,28 @@ struct SuperBoostTabPlan {
   ~SuperBoostTabPlan();
   bool operator==(const SuperBoostTabPlan&) const = default;
 
-  std::vector<SuperBoostCssOp> ops;  // the boosts' stylesheets, removals first, in order
-  bool theme_remove = false;         // take the theme sheet off (kSuperBoostThemeKey, user origin)
-  bool theme_add = false;            // put `theme_css` on (after the removal, when both)
-  std::string theme_css;
-  bool empty() const { return ops.empty() && !theme_remove && !theme_add; }
+  // The boosts' stylesheets, removals first, in order; then the theme sheet's removal, then its addition. A stylesheet that may be on the document is removed before it is
+  // put on, so it is there once (Blink takes off only one sheet of a key).
+  std::vector<SuperBoostCssOp> ops;
+  bool empty() const { return ops.empty(); }
 };
 
-// What to do to a document so that it has what `boosts` (SuperBoostsForPage) give the page, and the theme variables `theme_css` if there is a boost at all, and nothing of
+// What to do to a document so that it has what `boosts` (SuperBoostsForFrame) give the frame, and the theme variables `theme_css` if there is a boost at all, and nothing of
 // either if there is none. A stylesheet it has that is no longer wanted is removed; one it lacks is put on; one that is uncertain is removed and put on, so it is there
-// once. The theme sheet is replaced only when its text changed. `state` is not changed: ApplySuperBoostTabPlan does that, once the plan has been carried out.
+// once; one that is uncertain and not wanted is removed. The theme sheet is replaced only when its text changed or it is uncertain. `state` is not changed: the
+// caller carries the ops out one at a time and tells SuperBoostApplyOp how each ended.
 SuperBoostTabPlan PlanSuperBoostTab(const std::vector<const SuperBoostEntry*>& boosts, const SuperBoostTabState& state, const std::string& theme_css);
-void ApplySuperBoostTabPlan(const std::vector<const SuperBoostEntry*>& boosts, const SuperBoostTabPlan& plan, SuperBoostTabState* state);
+
+// How one op ended. kDone: the renderer answered for the document it was sent to, with no error, and the frame was still in scope. kUnknown: no answer, an error, another
+// document, or a frame that had left the scope by the time it answered: the op may have been done.
+enum class SuperBoostOpResult { kDone, kUnknown };
+// Records the end of one op: a boost's stylesheet or the theme sheet is applied, absent, or (kUnknown) uncertain, so that the next plan takes it off before it puts it on.
+void SuperBoostApplyOp(const SuperBoostCssOp& op, SuperBoostOpResult result, SuperBoostTabState* state);
+
+// Whether an op that is about to be sent is still wanted: a removal always; an addition only if `boosts` (SuperBoostsForFrame for the frame as it is now) still give that
+// stylesheet, or, for the theme sheet, there is a boost and the look is still `theme_css`. Asked again at the moment of sending, and with the address the renderer says
+// the frame had when it answered.
+bool SuperBoostOpStillWanted(const SuperBoostCssOp& op, const std::vector<const SuperBoostEntry*>& boosts, const std::string& theme_css);
 
 }  // namespace crescent
 

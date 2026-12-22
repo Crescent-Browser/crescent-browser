@@ -17,8 +17,11 @@
 //   pathsAreAppliedPerTab      6: a boost with `paths` styles a page in its scope (by the browser, after the page committed), not one outside it, and a page that moves
 //                              out of the scope by a same-document navigation loses the CSS.
 //   restoredTabGetsCss         7: a tab restored at start from the last session, loaded before or after the scripts were registered, has the CSS and the variables.
+//   framesAreReconciled        8: a boost with `frames = "all"` styles a frame inside a page as well as the page (for a boost with paths, by the frame's own address), and
+//                              switching it off, and on again, with nothing reloaded, takes the CSS off, and puts it back on, in the frame too.
 // Not reachable here: a change of a Space's look while the page is open (the replacement of the theme sheet needs a window the person changes; the plan's rules for it are
-// in the ctest), a private window (needs a window), `frames = "all"` in a frame of another site (checked by hand), and Windows, where the folder watch does not see an edit
+// in the ctest), a private window (needs a window), a boost switched off while a page is loading and a page that moves out of a scope as the request for CSS reaches it (races: the
+// plan's rules for them are in the ctest and the smoke), the Web Store (this run reaches no other host), `frames = "all"` in a frame of another site (checked by hand), and Windows, where the folder watch does not see an edit
 // until the next start.
 //
 // Rules of the run: the browser is always --headless=new, so no window is ever shown. HOME, the browser's data folder and the config folder are made new in a
@@ -27,7 +30,7 @@
 import assert from 'node:assert/strict';
 import {execFile} from 'node:child_process';
 import {createServer} from 'node:http';
-import {access, mkdir, mkdtemp, readFile, realpath, rm, writeFile} from 'node:fs/promises';
+import {access, mkdir, mkdtemp, readdir, readFile, realpath, rm, writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {dirname, resolve} from 'node:path';
 import {promisify} from 'node:util';
@@ -42,15 +45,19 @@ const binary = resolve(process.argv[2]);
 const contents = resolve(dirname(binary), '..');
 assert.equal((await exec('plutil', ['-extract', 'CFBundleIdentifier', 'raw', '-o', '-', resolve(contents, 'Info.plist')])).stdout.trim(), 'com.crescentbrowser.macos.dev');
 await access(resolve(contents, 'Frameworks/libbase.dylib'));
-// The extension's manifest is in the app's resources (BUILD.gn crescent_superboost_extension): without it nothing below can pass, and the reason is not a mystery.
-await access(resolve(contents, 'Resources/crescent_superboost/manifest.json'));
+// The extension's manifest is where the browser loads it from: chrome::DIR_RESOURCES, which on macOS is the Resources folder of the Chromium framework (not the outer
+// app's, where nothing is put), under "crescent_superboost" (BUILD.gn crescent_superboost_extension). Without it nothing below can pass, and the reason is not a mystery.
+const frameworks = resolve(contents, 'Frameworks');
+const framework = (await readdir(frameworks)).find(name => name.endsWith('.framework') && name.includes('Framework'));
+assert.ok(framework, 'No Chromium framework in ' + frameworks);
+await access(resolve(frameworks, framework, 'Resources/crescent_superboost/manifest.json'));
 const report = resolve(process.argv[3] || 'build/chromium-superboost-live-result.json');
 const scratch = await mkdtemp(resolve(await realpath(tmpdir()), 'crescent-superboost-live-'));
 const home = resolve(scratch, 'home');
 await mkdir(home);
 
 const NAMES = ['cssBeforeTheFirstScript', 'strictCspStillGetsCss', 'switchingOffTakesCssOff', 'editChangesOpenPage', 'variablesOnlyWhereBoosted', 'pathsAreAppliedPerTab',
-  'restoredTabGetsCss'];
+  'restoredTabGetsCss', 'framesAreReconciled'];
 
 // ---- The pages of this run ----
 // Every page is written to say, for the test, what it had at its first script (in the head: before the parser has made a body) and a marker that is new at every load,
@@ -67,7 +74,8 @@ const server = createServer((request, response) => {
   requests.push(request.url);
   const csp = request.url.startsWith('/csp');
   response.writeHead(200, {'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store', ...(csp ? {'content-security-policy': "default-src 'none'; style-src 'none'; script-src 'unsafe-inline'"} : {})});
-  response.end(page(request.url));
+  // A page with a frame of its own site inside it.
+  response.end(request.url.startsWith('/frames-parent') ? page(request.url).replace('</body>', '<iframe id="inner" src="/frames-child"></iframe></body>') : page(request.url));
 });
 await new Promise(r => server.listen(0, '127.0.0.1', r));
 const port = server.address().port;
@@ -76,6 +84,7 @@ const url = (host, path = '/') => `http://${host}.test:${port}${path}`;
 const BOOSTED = 'boosted';   // boosted.test: a boost with no paths (registered)
 const SCOPED = 'scoped';     // scoped.test: a boost with paths (applied per tab)
 const PLAIN = 'plain';       // plain.test: no boost
+const FRAMES = 'frames';     // frames.test: a boost with paths and frames = "all"
 const BOOST_COLOR = 'rgb(1, 2, 3)';
 const SCOPED_COLOR = 'rgb(4, 5, 6)';
 const PAGE_COLOR = 'rgb(250, 0, 0)';
@@ -197,6 +206,7 @@ try {
   const one = await makeProfile('one');
   await writeBoost(one, BOOSTED + '.test', {'boost.toml': tomlFor(BOOSTED), 'style.css': cssFor(BOOST_COLOR)});
   await writeBoost(one, SCOPED + '.test', {'boost.toml': tomlFor(SCOPED, 'paths = ["/in/*"]\n'), 'style.css': cssFor(SCOPED_COLOR)});
+  await writeBoost(one, FRAMES + '.test', {'boost.toml': tomlFor(FRAMES, 'paths = ["/frames-*"]\nframes = "all"\n'), 'style.css': cssFor(BOOST_COLOR)});
   const browser = await start(one);
   let boosted;
   try {
@@ -287,6 +297,22 @@ try {
       // Back to the first colour: the stylesheet it replaced is gone, not stacked under the new one.
       await writeBoost(one, BOOSTED + '.test', {'style.css': cssFor(BOOST_COLOR)});
       await waitFor(async () => (await boosted.look()).background === BOOST_COLOR, 'The first style.css did not come back');
+      return {reloaded: false};
+    });
+
+    await check('framesAreReconciled', async () => {
+      const inner = tab => tab.evaluate(`(() => { const d = document.getElementById('inner').contentDocument; return d ? getComputedStyle(d.documentElement).backgroundColor : null; })()`);
+      const parent = await browser.open(url(FRAMES, '/frames-parent'));
+      await waitFor(async () => (await parent.look()).background === BOOST_COLOR, 'The page of a boost with frames = "all" was not styled');
+      await waitFor(async () => (await inner(parent)) === BOOST_COLOR, 'The frame inside it was not styled: ' + (await inner(parent)));
+      const marker = (await parent.look()).marker;
+      await writeBoost(one, FRAMES + '.test', {'boost.toml': tomlFor(FRAMES, 'enabled = false\npaths = ["/frames-*"]\nframes = "all"\n')});
+      await waitFor(async () => (await parent.look()).background === PAGE_COLOR, 'The boost was turned off and the page kept the CSS');
+      await waitFor(async () => (await inner(parent)) !== BOOST_COLOR, 'The boost was turned off and the frame inside the page kept the CSS');
+      await writeBoost(one, FRAMES + '.test', {'boost.toml': tomlFor(FRAMES, 'paths = ["/frames-*"]\nframes = "all"\n')});
+      await waitFor(async () => (await parent.look()).background === BOOST_COLOR && (await inner(parent)) === BOOST_COLOR, 'The CSS did not come back to the page and its frame');
+      assert.equal((await parent.look()).marker, marker, 'the page was reloaded');
+      await parent.close();
       return {reloaded: false};
     });
 

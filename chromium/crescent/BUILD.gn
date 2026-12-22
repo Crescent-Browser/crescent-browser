@@ -1761,12 +1761,17 @@ if (is_mac) {
     outputs = [ "{{bundle_resources_dir}}/crescent_blocking/{{source_file_part}}" ]
   }
 }
-# The SuperBoost extension's manifest, inside the app's resources folder as "crescent_superboost" (the browser loads it from there as a component extension; it has no other
-# file: the boosts' CSS is registered from C++).
+# The SuperBoost extension's manifest, in the folder the browser loads it from as a component extension, "crescent_superboost" in chrome::DIR_RESOURCES (it has no other
+# file: the boosts' CSS is registered from C++). On macOS that is the Chromium framework's Resources folder; on Windows and Linux it is resources/ beside the program.
 if (is_mac) {
   bundle_data("crescent_superboost_extension") {
     sources = [ "superboost/extension/manifest.json" ]
     outputs = [ "{{bundle_resources_dir}}/crescent_superboost/{{source_file_part}}" ]
+  }
+} else if (is_win || is_linux || is_chromeos) {
+  copy("crescent_superboost_extension") {
+    sources = [ "superboost/extension/manifest.json" ]
+    outputs = [ "$root_out_dir/resources/crescent_superboost/{{source_file_part}}" ]
   }
 }
 # The All Snoozed panel's list, row words and empty state (all_snoozed_policy.h).

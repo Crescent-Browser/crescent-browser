@@ -22,8 +22,8 @@ struct SuperBoostEngine::Pass {
   std::set<std::string> to_remove;
   extensions::UserScriptList scripts;
   std::set<std::string> to_replace;
-  std::map<std::string, std::string> fingerprints;
-  std::map<std::string, std::vector<std::string>> urls;
+  std::map<std::string, std::string> fingerprints;           // of every script the plan wants, by id
+  std::map<std::string, SuperBoostRegistration> registrations;  // of every script the plan wants, by id
 };
 
 namespace {
@@ -63,7 +63,7 @@ SuperBoostEngine::SuperBoostEngine(base::FilePath config_folder, config::Os os, 
       os_(os),
       runner_(std::move(blocking_runner)),
       snapshot_(std::make_shared<const SuperBoostSnapshot>()),
-      registered_urls_(std::make_shared<const std::set<std::string>>()) {
+      registered_(std::make_shared<const SuperBoostRegisteredSet>()) {
   snapshot_key_ = SuperBoostSnapshotKey(*snapshot_);
 }
 
@@ -103,21 +103,34 @@ void SuperBoostEngine::OnRead(SuperBoostSnapshot read) {
 void SuperBoostEngine::SetLoader(SuperBoostLoader* loader) {
   // A pass that was under way belongs to the loader that went.
   pass_factory_.InvalidateWeakPtrs();
+  answer_timer_.Stop();
+  retry_timer_.Stop();
+  retry_after_ = base::TimeDelta();
   pass_.reset();
   registering_ = false;
   register_again_ = false;
-  registered_.clear();
-  registered_by_id_.clear();
+  fingerprints_.clear();
+  acknowledged_.clear();
+  possible_.clear();
   registered_for_ = -1;
   loader_ = loader;
-  registered_urls_ = std::make_shared<const std::set<std::string>>();
+  registered_ = std::make_shared<const SuperBoostRegisteredSet>();
   // The pages are told whether anything was registered or not: with a loader they may put a boost on a page, and without one they cannot.
   changed_.Notify();
   if (loader_) Register();
 }
 
+namespace {
+
+void AddOnce(std::vector<SuperBoostRegistration>* list, const SuperBoostRegistration& registration) {
+  if (std::ranges::find(*list, registration) == list->end()) list->push_back(registration);
+}
+
+}  // namespace
+
 void SuperBoostEngine::Register() {
   if (!loader_ || !has_read_) return;
+  retry_timer_.Stop();
   if (registering_) {
     register_again_ = true;
     return;
@@ -131,21 +144,33 @@ void SuperBoostEngine::Register() {
     if (!script) continue;
     const std::string id = script->id();
     std::string fingerprint = FingerprintOf(registration);
-    const auto have = registered_.find(id);
-    if (have == registered_.end() || have->second != fingerprint) {
+    const auto have = fingerprints_.find(id);
+    // A script that a pass left in an unknown state is asked for again, whatever it was.
+    if (have == fingerprints_.end() || have->second != fingerprint || possible_.contains(id)) {
       pass->scripts.push_back(std::move(script));
       pass->to_replace.insert(id);
     }
-    std::vector<std::string> urls;
-    for (const SuperBoostCss& css : registration.css) urls.push_back(css.url);
-    pass->urls[id] = std::move(urls);
     pass->fingerprints[id] = std::move(fingerprint);
+    pass->registrations[id] = registration;
   }
-  for (const auto& [id, fingerprint] : registered_) {
+  // What may be registered and is no longer wanted: what the loader took, and what a pass left in an unknown state.
+  for (const auto& [id, fingerprint] : fingerprints_) {
     if (!pass->fingerprints.contains(id)) pass->to_remove.insert(id);
+  }
+  for (const auto& [id, versions] : possible_) {
+    if (!pass->fingerprints.contains(id)) pass->to_remove.insert(id);
+  }
+  // From now on each of these may or may not be registered, until the loader says: a page that begins to load meanwhile may or may not be given its CSS.
+  for (const std::string& id : pass->to_remove) {
+    if (const auto found = acknowledged_.find(id); found != acknowledged_.end()) AddOnce(&possible_[id], found->second);
+  }
+  for (const std::string& id : pass->to_replace) {
+    if (const auto found = acknowledged_.find(id); found != acknowledged_.end()) AddOnce(&possible_[id], found->second);
+    AddOnce(&possible_[id], pass->registrations[id]);
   }
   pass_ = std::move(pass);
   registering_ = true;
+  PublishRegistered();
   StepRemove();
 }
 
@@ -155,17 +180,20 @@ void SuperBoostEngine::StepRemove() {
     return;
   }
   std::set<std::string> ids = pass_->to_remove;
+  StartAnswerTimer(/*replacing=*/false);
   loader_->Remove(std::move(ids), base::BindOnce(&SuperBoostEngine::OnRemoved, pass_factory_.GetWeakPtr()));
 }
 
 void SuperBoostEngine::OnRemoved(bool ok) {
+  answer_timer_.Stop();
   if (!ok) {
     FinishPass(false);
     return;
   }
   for (const std::string& id : pass_->to_remove) {
-    registered_.erase(id);
-    registered_by_id_.erase(id);
+    fingerprints_.erase(id);
+    acknowledged_.erase(id);
+    possible_.erase(id);
   }
   StepReplace();
 }
@@ -178,39 +206,72 @@ void SuperBoostEngine::StepReplace() {
   // Taken out first: the loader may answer before it returns, and the answer ends the pass.
   extensions::UserScriptList scripts = std::move(pass_->scripts);
   std::set<std::string> ids = pass_->to_replace;
+  StartAnswerTimer(/*replacing=*/true);
   loader_->Replace(std::move(scripts), std::move(ids), base::BindOnce(&SuperBoostEngine::OnReplaced, pass_factory_.GetWeakPtr()));
 }
 
 void SuperBoostEngine::OnReplaced(bool ok) {
+  answer_timer_.Stop();
   for (const std::string& id : pass_->to_replace) {
     if (ok) {
-      registered_[id] = pass_->fingerprints[id];
-      registered_by_id_[id] = pass_->urls[id];
+      fingerprints_[id] = pass_->fingerprints[id];
+      acknowledged_[id] = pass_->registrations[id];
+      possible_.erase(id);
     } else {
-      // Not known to be there, and not known to be gone: asked again at the next pass.
-      registered_.erase(id);
-      registered_by_id_.erase(id);
+      // Not known to be there, and not known to be gone: asked again at the next pass, and meanwhile in `possible_`.
+      fingerprints_.erase(id);
+      acknowledged_.erase(id);
     }
   }
   FinishPass(ok);
 }
 
+void SuperBoostEngine::StartAnswerTimer(bool replacing) {
+  replacing_ = replacing;
+  answer_timer_.Start(FROM_HERE, timing_.answer, base::BindOnce(&SuperBoostEngine::OnAnswerTimeout, base::Unretained(this)));
+}
+
+void SuperBoostEngine::OnAnswerTimeout() {
+  LOG(WARNING) << "Crescent: the SuperBoost extension did not answer a change to its scripts.";
+  // A late answer is not listened to: what this pass asked for is taken as not known, and asked again.
+  pass_factory_.InvalidateWeakPtrs();
+  if (!registering_ || !pass_) return;
+  if (replacing_) {
+    OnReplaced(false);
+  } else {
+    FinishPass(false);
+  }
+}
+
 void SuperBoostEngine::FinishPass(bool ok) {
   if (!ok) LOG(WARNING) << "Crescent: the SuperBoost extension did not take a change to its scripts.";
+  answer_timer_.Stop();
   pass_.reset();
   registering_ = false;
   ++passes_;
   registered_for_ = ok ? pass_generation_ : -1;
   PublishRegistered();
-  // A change that came while this pass ran, or one that this pass did not see, is taken up now. A pass that failed is not repeated until something changes.
-  if (register_again_ || (ok && pass_generation_ != snapshot_generation_)) Register();
+  if (ok) retry_after_ = base::TimeDelta();
+  // A change that came while this pass ran, or one that this pass did not see, is taken up now.
+  if (register_again_ || (ok && pass_generation_ != snapshot_generation_)) {
+    Register();
+  } else if (!ok && loader_) {
+    // A pass that failed is tried again, later each time, until the loader takes it: a person's boost is not to stay off because Chromium was busy once.
+    retry_after_ = retry_after_.is_zero() ? timing_.retry_first : std::min(retry_after_ * 2, timing_.retry_max);
+    retry_timer_.Start(FROM_HERE, retry_after_, base::BindOnce(&SuperBoostEngine::Retry, base::Unretained(this)));
+  }
 }
 
+void SuperBoostEngine::Retry() { Register(); }
+
 void SuperBoostEngine::PublishRegistered() {
-  auto urls = std::make_shared<std::set<std::string>>();
-  for (const auto& [id, list] : registered_by_id_) urls->insert(list.begin(), list.end());
-  if (*urls == *registered_urls_) return;
-  registered_urls_ = std::move(urls);
+  auto set = std::make_shared<SuperBoostRegisteredSet>();
+  for (const auto& [id, registration] : acknowledged_) {
+    if (!possible_.contains(id)) set->confirmed.push_back(registration);
+  }
+  for (const auto& [id, versions] : possible_) set->possible.insert(set->possible.end(), versions.begin(), versions.end());
+  if (*set == *registered_) return;
+  registered_ = std::move(set);
   changed_.Notify();
 }
 
