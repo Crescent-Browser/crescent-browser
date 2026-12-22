@@ -35,13 +35,14 @@ An example with every key of `boost.toml` explained comes with Crescent, in `Con
 
 `sites` names the hosts. `"*.example.com"` covers `example.com` and its subdomains. Only `https` pages, unless `http = true`. `paths` limits the boost to some paths of the site (`"/mail/*"`) and `exclude` takes some out. `enabled = false` keeps the boost in its folder and applies none of it.
 
-A SuperBoost applies to web pages that are HTML. It does not apply to a PDF, an image, the source of a page (`view-source:`), Crescent's own pages, the Chrome Web Store, a private window or a Guest window.
+A SuperBoost applies to web pages that are HTML. It does not apply to a PDF, an image, the source of a page (`view-source:`), Crescent's own pages, the Chrome Web Store (`chromewebstore.google.com`, and `chrome.google.com/webstore`), a private window or a Guest window. A boost for `*.google.com` is for every Google site except the store.
 
 ## When the CSS arrives
 
 * **A boost with no `paths` and no `exclude`** is handed to the browser's own engine. Its CSS is on the page before the page's first script runs and before the first paint, so the page never shows in its own colours first. A page cannot remove it, and a page whose security policy allows no style of its own (`style-src 'none'`) is still styled: the CSS is yours, not the page's.
 * **A boost with `paths` or `exclude`** is put on each page by Crescent once the page has loaded, because the engine cannot tell paths. A page can show in its own colours for a moment first. When a page moves out of the boost's paths without a reload (a single-page site), the CSS comes off, and when it moves back it goes on again.
-* `frames = "all"` styles frames inside the page too. This works only for a boost with no `paths` and no `exclude`; the other kind styles the top page only.
+* **A boost for a whole family of sites that includes the Chrome Web Store** (`*.google.com`) is put on each page by Crescent too, in the same way: that is how the store stays out of it, whatever the pattern says.
+* `frames = "all"` styles frames inside the page too, for both kinds. A frame is judged by its own address: in a boost with `paths`, a frame is styled only when its own path is one of them. Turning the boost off takes the CSS off every frame.
 
 A boost that is turned off, or whose file you change, changes the pages that are open at once, without a reload.
 
@@ -54,9 +55,10 @@ A page that a SuperBoost applies to also gets the same `--crescent-*` variables 
 * **A file that stops reading cleanly** (a `boost.toml` that does not parse, a CSS file that is too large or is not UTF-8 text, a file that is a pipe) leaves the boost as it last worked. Crescent keeps that version until you fix the file, or until you quit: a boost that has never read cleanly is not applied.
 * **A folder you remove** takes the boost away.
 * **A folder whose name is not an id** (capitals, spaces) is skipped.
-* **CSS that loads something** (a `url()` or an `@import` of another host) is applied; a stylesheet that loads from a host sends that host a request for each page. Use CSS that stands on its own where you can.
+* **A link that leads nowhere** (a `boost.toml`, `style.css` or `zap.css`, or the boost's folder, that is a link to a file that is not there) counts as a file that cannot be read, not as no file: the boost stays as it last worked. A boost whose `boost.toml` goes missing in this way never falls back to the folder's name as its site.
+* **CSS that loads something** (a `url()` or an `@import` of another host, in `style.css`, in `zap.css` or in a `[vars]` value) is applied; a stylesheet that loads from a host sends that host a request for each page. Crescent says where from. Use CSS that stands on its own where you can.
 
-This version does not show these messages in a window yet. They are kept, and a later version shows them where you switch a boost on and off.
+This version does not show these messages in a window yet. They are kept, and a later version shows them where you switch a boost on and off. `crescent config check` reads your `superboosts/` folder too, and lists each boost with its warnings, among them CSS that loads from a host (with the file and line, and what to do about a `var()` that the page can point at an image). A boost that does not load is an error there.
 
 ## Together with Boosts in Library
 
