@@ -309,7 +309,7 @@ index aaa4eb7779..bcef11b9ab 100644
    AddSeparator(ui::NORMAL_SEPARATOR);
  
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 435af88d36..433f41c101 100644
+index 435af88d36..8401f05682 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -764,6 +764,9 @@ source_set("browser_view") {
