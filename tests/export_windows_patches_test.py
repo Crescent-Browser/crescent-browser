@@ -1,7 +1,10 @@
-"""tools/export-windows-patches.py on a small repository: what it writes, and what it refuses to lose or pick up."""
+"""tools/export-windows-patches.py on a small repository: what it writes, and what it refuses to lose or pick up; and that
+tools/export-chromium-patches.py leaves the Windows patches alone."""
 import importlib.util
 from pathlib import Path
+import shutil
 import subprocess
+import sys
 import tempfile
 import unittest
 
@@ -90,6 +93,101 @@ class ExportTest(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, 'quoted path'):
             tool.export(self.source, self.patches, add=['caf\u00e9.cc'])
         self.assertFalse((self.patches / tool.CODE).exists())
+
+
+class ChromiumExportTest(unittest.TestCase):
+    """tools/export-chromium-patches.py with the Windows patches on the stack."""
+    FIXED, MAIN = 'chrome/browser/fixed.cc', 'chrome/browser/both.cc'
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name).resolve()
+        self.source, self.patches = self.root / '.cache/chromium/src', self.root / 'chromium/patches'
+        self.source.mkdir(parents=True)
+        self.patches.mkdir(parents=True)
+        (self.root / 'tools').mkdir()
+        for name in ('export-chromium-patches.py', 'generate_product_strings.py', 'patch_stream.py'):
+            shutil.copy(ROOT / 'tools' / name, self.root / 'tools' / name)
+        self.git('init', '-q')
+        for name, value in (('user.name', 'test'), ('user.email', 'test@example.com'), ('core.autocrlf', 'false')):
+            self.git('config', name, value)
+        self.lines = [b'line %d\n' % number for number in range(30)]
+        for path in (self.FIXED, self.MAIN, 'content/engine.cc', 'win_only.cc', 'chrome/app/other.txt'):
+            self.write(path, b''.join(self.lines))
+        self.write(ICON, b'\0old')
+        self.git('add', '-A')
+        self.git('commit', '-qm', 'base')
+        # The two fixed patches, then one edit of each area, then the Windows layer over some of the same files.
+        self.edit(self.FIXED, 0, b'fixed\n')
+        (self.patches / '0001-native-vertical-tabs-and-pin-shortcut.patch').write_bytes(self.git('diff'))
+        self.edit('chrome/app/other.txt', 0, b'other\n')
+        (self.patches / '0002-macos-crescent-brand-and-data-directory.patch').write_bytes(self.git('diff', '--', 'chrome/app/other.txt'))
+        self.edit(self.FIXED, 10, b'crescent\n')
+        self.edit(self.MAIN, 10, b'crescent\n')
+        self.edit('content/engine.cc', 10, b'crescent\n')
+        self.write('chrome/browser/new.cc', b'// new\n')
+        self.export()
+        self.areas = self.stack()
+        self.edit(self.FIXED, 20, b'windows\n')
+        self.edit(self.MAIN, 20, b'windows\n')
+        self.edit('win_only.cc', 20, b'windows\n')
+        self.write('new_win.cc', b'// windows\n')
+        self.write(ICON, b'\0new')
+        tool.export(self.source, self.patches, add=[self.FIXED, self.MAIN, 'win_only.cc', 'new_win.cc', ICON])
+
+    git, write = ExportTest.git, ExportTest.write
+
+    def edit(self, path, line, text):
+        lines = (self.source / path).read_bytes().splitlines(keepends=True)
+        lines[line] = text
+        self.write(path, b''.join(lines))
+
+    def stack(self):
+        return {patch.name: patch.read_bytes() for patch in self.patches.glob('*.patch')}
+
+    def export(self, *arguments, status=0):
+        result = subprocess.run([sys.executable, '-B', 'tools/export-chromium-patches.py', *arguments], cwd=self.root,
+                                capture_output=True, encoding='utf-8')
+        self.assertEqual(result.returncode, status, result.stdout + result.stderr)
+        return result.stdout + result.stderr
+
+    def test_the_windows_patches_stay_and_their_edits_go_into_no_other_patch(self):
+        before = self.stack()
+        self.assertEqual(set(before) - set(self.areas), {tool.CODE, tool.ICONS})
+        self.assertIn('Would update: nothing', self.export('--check'))
+        self.export()
+        self.assertEqual(self.stack(), before)
+        self.assertEqual({name: text for name, text in before.items() if name in self.areas}, self.areas)
+        self.assertEqual(self.git('diff', '--cached', '--name-only'), b'')
+
+    def test_a_new_edit_goes_to_its_area_and_the_whole_stack_still_gives_the_checkout(self):
+        before = self.stack()
+        self.edit(self.MAIN, 2, b'more\n')
+        self.edit('win_only.cc', 2, b'more\n')
+        self.export()
+        after = self.stack()
+        self.assertEqual({name for name in after if after[name] != before.get(name)}, {'0004-pinned-stash-lifecycle.patch'})
+        self.assertEqual(after['0004-pinned-stash-lifecycle.patch'].count(b'+more'), 2)
+        names = (self.FIXED, self.MAIN, 'content/engine.cc', 'win_only.cc', 'new_win.cc', 'chrome/browser/new.cc', ICON)
+        checkout = {name: (self.source / name).read_bytes() for name in names}
+        self.git('stash', '-qu')
+        for patch in sorted(self.patches.glob('*.patch')):
+            self.git('apply', str(patch))
+        self.assertEqual({name: (self.source / name).read_bytes() for name in names}, checkout)
+
+    def test_a_checkout_the_windows_patches_do_not_come_off_changes_nothing(self):
+        before = self.stack()
+        self.edit(self.MAIN, 2, b'more\n')
+        self.edit(self.MAIN, 20, b'line 20\n')
+        self.assertIn('0020-windows.patch does not come off the checkout', self.export(status=1))
+        self.assertEqual(self.stack(), before)
+        self.export('--fold-windows')  # asked for by name: their edits move to the area patches, and none is lost
+        after = self.stack()
+        self.assertEqual(set(before) - set(after), {tool.CODE, tool.ICONS})
+        self.assertIn(b'+windows', after['0004-pinned-stash-lifecycle.patch'])
+        self.assertIn(b'win_only.cc', after['0004-pinned-stash-lifecycle.patch'])
+        self.assertIn(b'chromium.ico', after['0005-crescent-prism-brand-assets.patch'])
 
 
 if __name__ == '__main__':

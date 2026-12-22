@@ -358,7 +358,9 @@ class ToolProcessTests(unittest.TestCase):
         link(other, self.source / 'third_party/linked')
         link(borrowed / '.git', self.source / 'third_party/borrowed/.git')
         pid = self.root / 'pid'
-        report = self.run_tool('checkout-chromium.py', 'gclient', LEAVES_A_PROCESS.format(str(pid)), ['--fetch', '--no-hooks'])
+        # Only Windows stops what gclient left running (its job object), so only there is something left to look at.
+        program = LEAVES_A_PROCESS.format(str(pid)) if WINDOWS else 'pass'
+        report = self.run_tool('checkout-chromium.py', 'gclient', program, ['--fetch', '--no-hooks'])
         self.assertEqual((report['status'], report['started']), (0, 1))
         self.assertEqual(self.git(inside, 'remote', 'get-url', 'origin'), 'https://example.invalid/dep.git')
         for repository in (other, borrowed):

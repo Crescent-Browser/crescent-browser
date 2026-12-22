@@ -606,8 +606,9 @@ SyncStatusPhase StatusPhaseOf(mac_sync::View::Phase phase) {
 
 SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
   SyncStatusFacts facts;
-#if BUILDFLAG(IS_MAC)  // The sync services are only built on macOS so far: elsewhere sync is off, and the chip stays hidden.
   if (!profile || !profile->IsRegularProfile()) return facts;  // Incognito and Guest do not sync
+  Profile* account_profile = nullptr;
+#if BUILDFLAG(IS_MAC)  // Sync between computers is only built on macOS so far; elsewhere the chip shows only a Hub that runs here.
   auto* sync = mac_sync::MacSync::Get();
   const mac_sync::View view = sync->view();
   facts.phase = StatusPhaseOf(view.phase);
@@ -619,7 +620,8 @@ SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
   facts.cloud = join.hosted;
   facts.paused = join.phase == "paused";
   facts.hub_silent = join.reach == DesktopSyncJoin::View::Reach::kSilent;
-  Profile* account_profile = sync->AccountProfile();
+  account_profile = sync->AccountProfile();
+#endif
   if (auto* account = cloud::CloudAccount::ForProfile(account_profile ? account_profile : profile)) facts.hub_mac = account->HostsHubHere();
   // The Hub that runs on this Mac, whoever started it (the account's, or phone sync turned on here), and the devices connected to it now.
   using HubKind = phone_sync::View::Kind;
@@ -630,6 +632,7 @@ SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
     case HubKind::kError: facts.hub_service = HubService::kError; break;
   }
   facts.hub_devices = hub_presence::HubPresence::Get()->connected();
+#if BUILDFLAG(IS_MAC)
   const hosted_move::View& move = hosted_move::HostedMove::Get()->view();
   facts.move = hosted_move::NeedFor(move.state, move.problem);
   facts.plan = plan_end::NeedFor(plan_end::PlanEnd::Get()->view());
@@ -726,9 +729,9 @@ class SyncStatusButton : public views::Button {
     move_subscription_ = hosted_move::HostedMove::Get()->Subscribe(changed);
     plan_subscription_ = plan_end::PlanEnd::Get()->Subscribe(changed);
     follow_subscription_ = HostedFollow::Get()->Subscribe(changed);
+#endif
     hub_subscription_ = phone_sync::PhoneSync::Get()->Subscribe(changed);               // the Hub on this Mac starting, running, stopped
     presence_subscription_ = hub_presence::HubPresence::Get()->Subscribe(changed);     // and the devices connected to it
-#endif
     if (auto* account = cloud::CloudAccount::ForProfile(browser->GetProfile())) account_subscription_ = account->Subscribe(changed);
     SetVisible(false);  // until the Profile's state says there is something to show
     Update();

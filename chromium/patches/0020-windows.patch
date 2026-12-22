@@ -83,7 +83,7 @@ index 63d9acc51f..040642b449 100644
           IsReservedCommand(command_id);
  }
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
-index 435af88d36..b50b6952c5 100644
+index 435af88d36..4fb34e8241 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
 +++ b/chrome/browser/ui/views/frame/BUILD.gn
 @@ -764,6 +764,9 @@ source_set("browser_view") {
@@ -96,6 +96,14 @@ index 435af88d36..b50b6952c5 100644
    # Crescent: the in-app updater's sidebar row and prefs everywhere (the row is an empty view off macOS), its service and macOS half on macOS only
    # (crescent/updater, docs/plans/in-app-updater.md).
    sources += [ "//crescent/updater/updater_prefs.cc", "//crescent/updater/updater_row.cc" ]
+@@ -3188,6 +3191,7 @@ source_set("browser_view_tabbed_layout_impl") {
+   deps = [
+     "//crescent:page_bar_public",
+     "//crescent:onboarding_public",
++    "//crescent:tab_appearance",
+     ":custom_corners",
+     ":custom_corners_background",
+     ":custom_floating_corner",
 diff --git a/chrome/browser/ui/views/frame/browser_frame_view_win.cc b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
 index 8bcc77c6b9..cf927b7c5f 100644
 --- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
