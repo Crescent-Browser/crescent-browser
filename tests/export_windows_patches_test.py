@@ -1,12 +1,14 @@
 """tools/export-windows-patches.py on a small repository: what it writes, and what it refuses to lose or pick up; and that
 tools/export-chromium-patches.py leaves the Windows patches alone."""
 import importlib.util
+import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+import unittest.mock
 
 ROOT = Path(__file__).resolve().parents[1]
 spec = importlib.util.spec_from_file_location('export_windows_patches', ROOT / 'tools/export-windows-patches.py')
@@ -182,12 +184,49 @@ class ChromiumExportTest(unittest.TestCase):
         self.edit(self.MAIN, 20, b'line 20\n')
         self.assertIn('0020-windows.patch does not come off the checkout', self.export(status=1))
         self.assertEqual(self.stack(), before)
+        self.export('--fold-windows', '--check')
+        self.assertEqual(self.stack(), before)
         self.export('--fold-windows')  # asked for by name: their edits move to the area patches, and none is lost
         after = self.stack()
         self.assertEqual(set(before) - set(after), {tool.CODE, tool.ICONS})
         self.assertIn(b'+windows', after['0004-pinned-stash-lifecycle.patch'])
         self.assertIn(b'win_only.cc', after['0004-pinned-stash-lifecycle.patch'])
         self.assertIn(b'chromium.ico', after['0005-crescent-prism-brand-assets.patch'])
+
+    def test_a_stack_that_does_not_come_off_the_files_is_not_written(self):
+        # git's index takes the CRLF for LF, so the Windows patches come off there but not off the file itself.
+        before = self.stack()
+        (self.source / '.git/info/attributes').write_bytes(b'*.cc text eol=lf\n')
+        self.edit(self.MAIN, 2, b'more\n')
+        self.write(self.MAIN, (self.source / self.MAIN).read_bytes().replace(b'\n', b'\r\n'))
+        for arguments in (('--check',), ()):
+            self.assertIn('nothing was written', self.export(*arguments, status=1))
+            self.assertEqual(self.stack(), before)
+
+    def test_staged_changes_stay_out_and_the_git_folder_is_left_alone(self):
+        before = self.stack()
+        self.write('chrome/browser/staged.cc', b'// staged\n')
+        self.git('add', 'chrome/browser/staged.cc')
+        self.git('config', 'core.splitIndex', 'true')
+        files = sorted((self.source / '.git').rglob('*'))
+        self.export()
+        self.assertEqual(self.stack(), before)
+        self.assertEqual(sorted((self.source / '.git').rglob('*')), files)
+
+    def test_objects_the_environment_names_are_found(self):
+        away = self.root / 'objects'
+        shutil.copytree(self.source / '.git/objects', away)
+        for path in sorted((self.source / '.git/objects').rglob('*'), reverse=True):
+            path.chmod(0o700)  # git writes objects read-only, which Windows does not delete
+            path.rmdir() if path.is_dir() else path.unlink()
+        with unittest.mock.patch.dict(os.environ, GIT_ALTERNATE_OBJECT_DIRECTORIES=str(away)):
+            self.assertIn('Would update: nothing', self.export('--check'))
+
+    @unittest.skipIf(os.name == 'nt', 'Windows has no executable bit')
+    def test_an_executable_bit_on_a_file_the_fixed_patches_have_is_kept(self):
+        (self.source / self.FIXED).chmod(0o755)
+        self.export()
+        self.assertIn(b'new mode 100755', self.stack()['0004-pinned-stash-lifecycle.patch'])
 
 
 if __name__ == '__main__':

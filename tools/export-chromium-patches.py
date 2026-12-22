@@ -25,17 +25,16 @@ by one; a patch file this tool doesn't produce is removed):
                                         profiles, WebUI and component edits
   0009-engine-media-and-network.patch  content, services, blink and the
                                         quarantine service
-The Windows patches (0020, 0021) are kept: tools/export-windows-patches.py writes them. They are taken off a
-temporary copy of the git index first, so their edits do not go into the area patches; the checkout and its own
-index are not touched. If they do not come off, nothing is written; after a move to another Chromium, where that can
+The Windows patches (0020, 0021) are kept: tools/export-windows-patches.py writes them. They are taken off in a
+temporary git index first, so their edits do not go into the area patches; the checkout and its own index are not
+touched. If they do not come off, nothing is written; after a move to another Chromium, where that can
 happen, --fold-windows puts the Windows edits into the area patches instead and removes the two files.
 The staged crescent/ overlay is excluded (tools/stage-chromium.py owns it).
-Afterwards every patch must reverse-apply cleanly, which this tool verifies.
+The new patches must come off the checkout as one stack, which this tool verifies before it writes any.
 """
 import argparse
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 import tempfile
@@ -109,15 +108,15 @@ untracked = [f for f in git('ls-files', '--others', '--exclude-standard').split(
 scratch = tempfile.TemporaryDirectory()
 objects = Path(scratch.name).resolve() / 'objects'
 objects.mkdir()
+alternates = [str((source / git('rev-parse', '--git-path', 'objects').strip()).resolve()), os.environ.get('GIT_ALTERNATE_OBJECT_DIRECTORIES')]
 scratch_env = {**os.environ, 'GIT_INDEX_FILE': str(objects.parent / 'index'), 'GIT_OBJECT_DIRECTORY': str(objects),
-               'GIT_ALTERNATE_OBJECT_DIRECTORIES': str((source / git('rev-parse', '--git-path', 'objects').strip()).resolve())}
+               'GIT_ALTERNATE_OBJECT_DIRECTORIES': os.pathsep.join(filter(None, alternates))}
 
 
 def tree_without_windows(paths):
     """The git tree of the checkout's `paths` over upstream, with the Windows patches taken off."""
-    index = (source / git('rev-parse', '--git-path', 'index').strip()).resolve()
-    shutil.copy2(index, scratch_env['GIT_INDEX_FILE'])  # copy2: git compares the file times
-    settings = ['-c', 'core.autocrlf=false', '-c', 'core.longpaths=true']
+    settings = ['-c', 'core.autocrlf=false', '-c', 'core.longpaths=true', '-c', 'core.splitIndex=false']
+    git(*settings, 'read-tree', 'HEAD', env=scratch_env)  # not the checkout's index, which may hold staged changes
     for start in range(0, len(paths), 100):  # Windows limits a command line's length
         git(*settings, 'add', '-A', '-f', '--', *paths[start:start + 100], env=scratch_env)
     for name in reversed([n for n in WINDOWS if (patches / n).exists()]):
@@ -144,26 +143,32 @@ def current_text(path):
     return git('show', f'{tree}:{path}', env=scratch_env)
 
 
+def file_mode(revision, path):
+    return 0o755 if git('ls-tree', revision, '--', path, env=scratch_env).startswith('100755') else 0o644
+
+
 def stacked_diff(path):
     """Diff `path` against upstream plus the fixed patches' edits to it."""
     with tempfile.TemporaryDirectory() as directory:
         base = Path(directory) / path
         base.parent.mkdir(parents=True, exist_ok=True)
         base.write_bytes(git('show', f'HEAD:{path}').encode())
+        base.chmod(file_mode('HEAD', path))
         for patch in FIXED:
             if path in files_in(patch):
                 subprocess.run(['git', 'apply', f'--include={path}', str(patches / patch)],
                                cwd=directory, check=True, capture_output=True)
-        return text_diff(path, base.read_bytes().decode(), current_text(path))
+        return text_diff(path, base.read_bytes().decode(), current_text(path), (base.stat().st_mode, file_mode(tree, path)))
 
 
-def text_diff(path, old, new):
-    """The diff of `path` from text `old` to text `new`, made in a scratch folder (the checkout's file is not read)."""
+def text_diff(path, old, new, modes=(0o644, 0o644)):
+    """The diff of `path` from text `old` to text `new` (with their file modes), made in a scratch folder (the checkout's file is not read)."""
     with tempfile.TemporaryDirectory() as directory:
         a, b = Path(directory) / 'a' / path, Path(directory) / 'b' / path
-        for file, text in ((a, old), (b, new)):
+        for file, text, mode in ((a, old, modes[0]), (b, new, modes[1])):
             file.parent.mkdir(parents=True, exist_ok=True)
             file.write_bytes(text.encode())
+            file.chmod(mode)
         result = subprocess.run(['git', 'diff', '--no-index', '--', a.as_posix(), b.as_posix()], cwd=source,
                                 capture_output=True, encoding='utf-8')
         # git names an absolute path "a/tmp/..." (or "a/C:/..." on Windows).
@@ -213,6 +218,19 @@ outputs = {
     BRAND_ASSETS: ''.join(brand),
 }
 outputs.update({name: ''.join(texts) for name, texts in parts.items()})
+# As one stack, last patch first (see patch_stream.py), and before anything is written: this catches a file in two
+# patches, which checking each patch alone does not, and a checkout the Windows patches come off only in git's own form.
+stack = Path(scratch.name) / 'patches'
+stack.mkdir()
+for name in FIXED + WINDOWS:
+    if (patches / name).exists():
+        (stack / name).write_bytes((patches / name).read_bytes())
+for name, text in outputs.items():
+    if text:
+        (stack / name).write_bytes(text.encode())
+ok, message = patch_stream.check(source, sorted(stack.glob('*.patch')), reverse=True)
+if not ok:
+    sys.exit('The new patches do not reverse-apply as one stack, so nothing was written:\n' + message)
 changed = []
 for name, text in outputs.items():
     path = patches / name
@@ -234,9 +252,4 @@ for name in strays:
         (patches / name).unlink()
 print(('Would update: ' if args.check else 'Updated: ') + (', '.join(changed) or 'nothing'))
 if not args.check:
-    # As one stack, last patch first (see patch_stream.py): this catches a file in
-    # two patches, which checking each patch alone does not.
-    ok, message = patch_stream.check(source, sorted(patches.glob('*.patch')), reverse=True)
-    if not ok:
-        sys.exit('The patches do not reverse-apply as one stack:\n' + message)
     print('All patches reverse-apply cleanly against the checkout, as one stack.')

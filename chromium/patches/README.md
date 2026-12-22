@@ -161,7 +161,7 @@ the Windows sources and the packaged `defaults` and `resources/crescent_blocking
 tracing service IDs are still Chromium's: they are tied to its `.idl` files and only an installer registers them, so they
 must change before a Windows installer ships.
 
-`tools/export-chromium-patches.py` keeps these two files. It takes them off a temporary copy of the git index and exports
+`tools/export-chromium-patches.py` keeps these two files. It takes them off in a temporary git index and exports
 the rest. Neither tool can tell whose a new edit is: the one you run takes the edits that are in no patch yet (the Windows one
 only in its own files), so export one kind before you start on the other. If `0020` or `0021` does not come off the checkout,
 `export-chromium-patches.py` writes nothing; after a move to another Chromium, `--fold-windows` puts the Windows edits into the
