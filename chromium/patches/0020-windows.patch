@@ -494,10 +494,18 @@ index e731b2c4c1..7a3db669f9 100644
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 4681fc3fde..93098583a7 100644
+index 4681fc3fde..0ca2e78f6c 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
-@@ -3931,9 +3931,15 @@ bool BrowserView::CanActivate() const {
+@@ -20,6 +20,7 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "crescent/peek.h"
++#include "crescent/profile_handoff.h"
+ #include "crescent/plan_end_gate.h"
+ #include "crescent/quick_window.h"
+ #include "base/task/single_thread_task_runner.h"
+@@ -3931,9 +3932,15 @@ bool BrowserView::CanActivate() const {
  }
  
  std::u16string BrowserView::GetWindowTitle() const {
@@ -514,6 +522,20 @@ index 4681fc3fde..93098583a7 100644
    if (crescent::IsQuickWindow(browser_.get())) {
      title.append(u" — Little Crescent");
    }
+@@ -4886,6 +4893,13 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+     return views::CloseRequestResult::kCannotClose;
+   }
+ 
++#if !BUILDFLAG(IS_MAC)
++  // Only windows a Profile switch hid would be left: the browser quits instead.
++  if (crescent::QuitsInsteadOfClosing(browser_)) {
++    return views::CloseRequestResult::kCannotClose;
++  }
++#endif
++
+   // Give beforeunload handlers, the user, or policy the chance to cancel the
+   // close before we hide the window below.
+   if (!UnloadController::From(browser_)->HandleBeforeClose()) {
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
 index 59255f78f9..dfaf490be3 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc

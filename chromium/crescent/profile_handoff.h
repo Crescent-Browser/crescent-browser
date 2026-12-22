@@ -53,6 +53,12 @@ void ShowHandedOffWindow(BrowserWindowInterface* window);
 // Whether a hand-off hid `browser` (it is hidden now, and marked as one that was): it no longer shows what it showed.
 bool IsHiddenByHandOff(BrowserWindowInterface* browser);
 
+#if !BUILDFLAG(IS_MAC)
+// Closing `closing` would leave only windows a Profile switch hid: a browser that runs with nothing on screen (on a Mac the Dock brings a window back). True: the browser quits as with Exit, once
+// this call is over, and the window stays until then; every Profile's windows are in its session, and the next start shows the one in front.
+bool QuitsInsteadOfClosing(BrowserWindowInterface* closing);
+#endif
+
 // The first pull of a Mac that joined a Hub (first_pull_policy.h): a regular browser window of `profile` that is created and never shown, so that the Profile can be read and filled while the
 // pull screen is the only thing on screen. It carries one new tab page and is marked as a handed-off window, so that a restart restores it hidden. Null when none could be made: the browser is asked first
 // (GetBrowserWindowCreationStatusForProfile), so shutdown, forced private browsing, a policy that forbids browser windows and a Profile being deleted give null, never a crash.
