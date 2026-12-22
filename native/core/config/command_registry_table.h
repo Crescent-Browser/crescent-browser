@@ -102,8 +102,8 @@ CRESCENT_COMMAND("folder.expand_all", kExpandAllFoldersCommand, "sidebar", kBrow
 // ---- Windows ----
 CRESCENT_COMMAND("window.new", IDC_NEW_WINDOW, "windows", kBrowser, "New Window", "Mod+N", "Mod+N", "Mod+N")
 CRESCENT_COMMAND("window.new_private", IDC_NEW_INCOGNITO_WINDOW, "windows", kBrowser, "New Private Window", "Mod+Shift+N", "Mod+Shift+N", "Mod+Shift+N")
-CRESCENT_COMMAND("window.new_blank", kBlankWindowCommand, "windows", kBrowser, "Blank Window", "Mod+Ctrl+N", "", "")
-CRESCENT_COMMAND("window.new_little", kNewLittleCrescentWindowCommand, "windows", kBrowser, "New Little Crescent Window", "Mod+Alt+N", "", "")
+CRESCENT_COMMAND("window.new_blank", kBlankWindowCommand, "windows", kBrowser, "Blank Window", "Mod+Ctrl+N", "", "Alt+Shift+E")
+CRESCENT_COMMAND("window.new_little", kNewLittleCrescentWindowCommand, "windows", kBrowser, "New Little Crescent Window", "Mod+Alt+N", "", "Alt+Shift+L")
 CRESCENT_COMMAND("window.close", IDC_CLOSE_WINDOW, "windows", kBrowser, "Close Window", "Mod+Shift+W", "Mod+Shift+W Alt+F4", "Mod+Shift+W Alt+F4")
 CRESCENT_COMMAND("window.minimize", IDC_MINIMIZE_WINDOW, "windows", kWebsite, "Minimize Window", "Mod+M", "", "")
 CRESCENT_COMMAND("window.toggle_fullscreen", IDC_FULLSCREEN, "windows", kWebsite, "Full Screen", "Fn+F Mod+Ctrl+F", "F11", "F11")

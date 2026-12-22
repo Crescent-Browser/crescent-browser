@@ -1372,6 +1372,28 @@ void PublishProfileNamesForLinkRoutes() {
   LinkFileRoutes::Get().SetProfileNames(std::move(names));
 }
 
+#if BUILDFLAG(IS_WIN)
+bool TakesCommandLineLink(Profile* profile, const GURL& url, bool untrusted_launch) {
+  if (!profile || !CanOpenWindowFor(profile)) return false;
+  const ExternalLinkFacts link{.setting_on = profile->GetPrefs()->GetBoolean(kQuickWindowPref),
+                               .off_the_record = profile->IsOffTheRecord(),
+                               .untrusted_launch = untrusted_launch,
+                               .web = url.SchemeIsHTTPOrHTTPS(),
+                               .window_open = true};  // the start ends with one
+  const bool routed = !link.off_the_record && RoutedSpace(profile, url).has_value();
+  return ExternalLinkDestinationFor(link, routed) != ExternalLinkDestination::kAsBefore;
+}
+
+void OpenCommandLineLink(Profile* profile, const GURL& url) {
+  OpenAfterRestore(profile, url);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&OpenPendingLinks, false));
+}
+
+bool HasMainWindow(Profile* profile) {
+  return profile && MainWindow(profile);
+}
+#endif
+
 bool MaybeOpenExternalLink(Profile* profile, const GURL& url, bool untrusted_launch) {
   if (!profile) return false;
 #if BUILDFLAG(IS_MAC)

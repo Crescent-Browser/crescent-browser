@@ -1183,6 +1183,7 @@
     const remove = event.target.closest('.favorite-remove');
     if (remove && !remove.disabled) removeFavorite(remove.closest('.favorite').dataset.favorite);
   });
+  if (navigator.platform.startsWith('Win')) $('favorites-help').textContent = 'Arrow keys move between sites. Alt and an arrow key moves the site. Delete removes it.';
   // The keys of a grid: arrows move between tiles; with Option (Alt) they move the tile, as a drag does.
   favoriteGrid.addEventListener('keydown', event => {
     const node = event.target.closest('.favorite');
@@ -1366,7 +1367,9 @@
   // --- Privacy's first switch: "Make Crescent your default browser". ON until the person turns it off; Finish applies it (native setDefaultBrowser: macOS shows its own confirmation). It asks only
   // when the browser says Crescent is not the default already and may be offered; where it cannot be offered the row is not shown, and the look-only window (opened from Settings) has no such row.
   const unknownDefault = {state: 'unknown', detail: 'Crescent Browser couldn’t check your default browser.', offer: false};
-  const DEFAULT_SUB = 'Links from Mail, Slack and Messages open in your Spaces. macOS asks you to confirm.';
+  const DEFAULT_SUB = navigator.platform.startsWith('Win')
+    ? 'Links from Mail, Slack and other apps open in your Spaces. Windows Settings opens so you can choose Crescent.'
+    : 'Links from Mail, Slack and Messages open in your Spaces. macOS asks you to confirm.';
   const defaultChoice = {on: true, info: null, asked: false};
   const alreadyDefault = info => ['default', 'trial'].includes(info?.state);
   async function loadDefaultInfo() {

@@ -227,7 +227,7 @@
   };
   const LESSONS = [
     {title: 'Keep everyday apps as Favorites',
-     text: () => 'Favorites are the icons at the top of the sidebar, the same in every Space. Drag a tab up there, or choose Tab › Add or Remove Favorite in the menu bar.',
+     text: () => `Favorites are the icons at the top of the sidebar, the same in every Space. Drag a tab up there${navigator.platform.startsWith('Win') ? '' : ', or choose Tab › Add or Remove Favorite in the menu bar'}.`,
      actions: () => [el('button', {class: 'btn btn-prism cut', type: 'button', 'data-key': 'do-favorite', onclick: () => act('favorite', 'mail'), text: 'Add Mail to Favorites'})]},
     {title: 'Pin what you come back to',
      text: () => 'Pinned tabs stay above the line until you unpin them. Drag a tab above the line to pin it.',
@@ -333,7 +333,7 @@
      how: 'Choose New Folder from the sidebar’s + menu, then drag a pin onto it, or choose Move to… in a pinned tab’s menu.',
      status: (f) => `${plural(f.folders, 'folder')}, ${f.inFolder} ${f.inFolder === 1 ? 'pin' : 'pins'} inside`},
     {id: 'nest', title: 'Nest a folder', done: (f) => f.nested > 0, folders: true,
-     how: 'Make a second folder, then choose Move Folder… in its ⋯ menu and pick the first one.',
+     how: 'Make a second folder, then right-click it, choose Move Folder… and pick the first one.',
      status: (f) => plural(f.nested, 'folder inside another', 'folders inside others')},
     {id: 'split', title: 'Open a split view', done: (f) => f.splitPanes >= 2,
      how: () => `Select a tab below the line (not a pin), then choose New Split from the + menu${keys('splitRight') ? `, or press ${keys('splitRight')} to split right with a new page` : ''}.`,

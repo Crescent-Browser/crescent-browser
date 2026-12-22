@@ -863,6 +863,19 @@ void SpacesBoardRows() {
   CHECK(crescent::BoardListScrollStep(100, 400, 399) > crescent::BoardListScrollStep(100, 400, 380));
   CHECK_EQ(crescent::BoardListScrollStep(100, 400, 99), 0);
   CHECK_EQ(crescent::BoardListScrollStep(100, 400, 400), 0);
+  // Windows' wheel over a row that only scrolls sideways: a notch down or a tilt to the right goes further along.
+  CHECK_EQ(crescent::SidewaysWheelDelta(0, -120), -120);
+  CHECK_EQ(crescent::SidewaysWheelDelta(0, 120), 120);
+  CHECK_EQ(crescent::SidewaysWheelDelta(120, 0), -120);
+  CHECK_EQ(crescent::SidewaysWheelDelta(-40, 3), 40);
+  // A card's list keeps a vertical wheel while it can scroll that way; at its end, and for a sideways wheel, the board gets it.
+  CHECK(crescent::ListKeepsWheel(0, -120, 0, 900, 300));
+  CHECK(!crescent::ListKeepsWheel(0, 120, 0, 900, 300));
+  CHECK(crescent::ListKeepsWheel(0, 120, 200, 900, 300));
+  CHECK(!crescent::ListKeepsWheel(0, -120, 600, 900, 300));
+  CHECK(!crescent::ListKeepsWheel(0, -120, 0, 300, 300));
+  CHECK(!crescent::ListKeepsWheel(120, 0, 200, 900, 300));
+  CHECK(!crescent::ListKeepsWheel(60, -30, 200, 900, 300));
   std::cout << "SPACES_BOARD_PASS\n";
 }
 
@@ -1085,6 +1098,49 @@ void SpacePictures() {
   facts = {};
   facts.target_fullscreen = true;
   CHECK(!crescent::ShouldAwaitFirstFrame(facts));
+  // The window state a switch carries. Without a maximized or minimized window it only copies the bounds.
+  crescent::WindowStateFacts state;
+  crescent::WindowStatePlan plan = crescent::PlanWindowState(state);
+  CHECK(plan.set_bounds && !plan.use_restored_bounds && !plan.changes_state());
+  state.target_minimized = true;
+  plan = crescent::PlanWindowState(state);
+  CHECK(plan.restore && plan.set_bounds && !plan.use_restored_bounds && !plan.maximize);
+  // A maximized source maximizes the target, from the source's restored place.
+  state = {};
+  state.source_maximized = true;
+  plan = crescent::PlanWindowState(state);
+  CHECK(!plan.restore && plan.set_bounds && plan.use_restored_bounds && plan.maximize);
+  state.target_maximized = true;  // Maximized elsewhere: restored, moved, maximized again.
+  plan = crescent::PlanWindowState(state);
+  CHECK(plan.restore && plan.set_bounds && plan.use_restored_bounds && plan.maximize);
+  state.same_place = true;  // Already right: left alone.
+  plan = crescent::PlanWindowState(state);
+  CHECK(!plan.set_bounds && !plan.changes_state());
+  state.target_minimized = true;  // Right place but minimized.
+  plan = crescent::PlanWindowState(state);
+  CHECK(plan.restore && plan.maximize);
+  // A restored (or snapped) source un-maximizes the target first.
+  state = {};
+  state.target_maximized = true;
+  plan = crescent::PlanWindowState(state);
+  CHECK(plan.restore && plan.set_bounds && !plan.use_restored_bounds && !plan.maximize);
+  // A minimized source's bounds are off the screen: its restored ones are copied, maximized or not.
+  state = {};
+  state.source_minimized = true;
+  plan = crescent::PlanWindowState(state);
+  CHECK(plan.set_bounds && plan.use_restored_bounds && !plan.changes_state());
+  state.source_maximized = true;
+  plan = crescent::PlanWindowState(state);
+  CHECK(plan.use_restored_bounds && plan.maximize);
+  // Maximizing happens on the screen the bounds are on.
+  const crescent::PictureRect screen{1920, 0, 1920, 1040};
+  CHECK((crescent::RectToMaximizeFrom({2000, 100, 800, 600}, screen) == crescent::PictureRect{2000, 100, 800, 600}));
+  CHECK((crescent::RectToMaximizeFrom({100, 100, 800, 600}, screen) == crescent::PictureRect{2480, 220, 800, 600}));
+  CHECK((crescent::RectToMaximizeFrom({0, 0, 3000, 2000}, screen) == crescent::PictureRect{1920, 0, 1920, 1040}));
+  // A hidden window's bounds are prepared only between windows that are not maximized.
+  CHECK(crescent::MayPrepareBounds(false, false));
+  CHECK(!crescent::MayPrepareBounds(true, false));
+  CHECK(!crescent::MayPrepareBounds(false, true));
   facts = {};
   facts.source_visible = false;
   CHECK(!crescent::ShouldAwaitFirstFrame(facts));
@@ -1754,6 +1810,62 @@ void SpacePager() {
   CHECK_EQ(crescent::SpacePagerDuration(150, 300, 300), base::Milliseconds(160));
   CHECK_EQ(crescent::SpacePagerDuration(290, 300, 300), base::Milliseconds(80));
   CHECK_EQ(crescent::SpacePagerDuration(0, 900, 300), base::Milliseconds(320));
+
+  // Windows' wheel messages. A tilt wheel's tick is one step, and what follows it at once (the wheel held) does nothing.
+  using crescent::SpaceWheelUse;
+  crescent::SpaceWheelGesture wheel;
+  auto result = wheel.Add(120, 0, 1000);
+  CHECK(result.use == SpaceWheelUse::kNotch && result.direction == 1);
+  CHECK(wheel.Add(120, 0, 1100).use == SpaceWheelUse::kTake);
+  CHECK(wheel.Add(-240, 0, 1150).use == SpaceWheelUse::kTake);
+  result = wheel.Add(-120, 0, 1350);  // After a pause, a new gesture.
+  CHECK(result.use == SpaceWheelUse::kNotch && result.direction == -1);
+  // A vertical wheel is left alone, and so is what comes on its heels.
+  wheel.Reset();
+  CHECK(wheel.Add(0, -120, 2000).use == SpaceWheelUse::kLeave);
+  CHECK(wheel.Add(120, 0, 2050).use == SpaceWheelUse::kLeave);
+  CHECK(wheel.Add(0, -12, 2500).use == SpaceWheelUse::kLeave);
+  // A touchpad: small messages, one axis each. The lists follow once enough has moved sideways, the way the fingers go
+  // (a scroll to the left, negative, is the fingers going right: towards the previous Space).
+  wheel.Reset();
+  CHECK(wheel.Add(-12, 0, 3000).use == SpaceWheelUse::kTake);
+  CHECK(!wheel.following());
+  CHECK(wheel.Add(0, 4, 3008).use == SpaceWheelUse::kLeave);
+  result = wheel.Add(-24, 0, 3016);
+  CHECK(result.use == SpaceWheelUse::kFollow && wheel.following());
+  CHECK_EQ(result.travel, 30);
+  result = wheel.Add(12, 0, 3024);  // Back again: the lists follow back.
+  CHECK_EQ(result.travel, 20);
+  result = wheel.Add(0, 30, 3032);  // A vertical wobble while following is the swipe's too.
+  CHECK(result.use == SpaceWheelUse::kFollow);
+  CHECK_EQ(result.travel, 20);
+  CHECK(wheel.Add(0, 0, 3040).use == SpaceWheelUse::kTake);
+  // Diagonal movement is not a swipe: a gesture that is not clearly sideways scrolls the list until a pause.
+  wheel.Reset();
+  CHECK(wheel.Add(20, 0, 4000).use == SpaceWheelUse::kTake);
+  CHECK(wheel.Add(0, -16, 4008).use == SpaceWheelUse::kLeave);
+  CHECK(wheel.Add(300, 0, 4016).use == SpaceWheelUse::kLeave);
+  CHECK(wheel.Add(30, 0, 4300).use == SpaceWheelUse::kFollow);
+  // Momentum goes on after the step, with no mark of its own: all of it is taken and does nothing, a little vertical drift
+  // included, until a pause.
+  wheel.Spend(5000);
+  for (int time = 5008; time < 6000; time += 16) {
+    CHECK(wheel.Add(-30, 0, time).use == SpaceWheelUse::kTake);
+    CHECK(wheel.Add(0, 6, time).use == SpaceWheelUse::kTake);
+  }
+  CHECK(wheel.Add(-30, 0, 6300).use == SpaceWheelUse::kFollow);
+  // A vertical scroll that starts before the momentum ends becomes a scroll of its own.
+  wheel.Spend(7000);
+  CHECK(wheel.Add(0, -40, 7010).use == SpaceWheelUse::kTake);
+  CHECK(wheel.Add(0, -40, 7020).use == SpaceWheelUse::kTake);
+  CHECK(wheel.Add(0, -40, 7030).use == SpaceWheelUse::kLeave);
+  CHECK(wheel.Add(-120, 0, 7040).use == SpaceWheelUse::kLeave);
+  // Nothing to swipe to: left alone.
+  wheel.Reset();
+  CHECK(wheel.Add(-40, 0, 8000).use == SpaceWheelUse::kFollow);
+  wheel.Leave();
+  CHECK(wheel.Add(-40, 0, 8010).use == SpaceWheelUse::kLeave);
+  CHECK(wheel.idle(8300) && !wheel.idle(8100));
   std::cout << "SPACE_PAGER_PASS\n";
 }
 
