@@ -1862,7 +1862,8 @@ class ProfileThemeSection : public views::View {
     if (!built_->problem.empty()) Footnote(built_->problem);
     if (ThemeMissing(current.theme)) Footnote(ThemeName(current.theme) + u" isn't on this computer");
     Footnote(u"Each Profile keeps its own theme. The whole window follows it: sidebar, page bars, command bar, toasts and the Start Page.");
-    Footnote(u"Your own themes come from the config folder's themes folder. Settings > Account can keep them the same on your computers.");
+    Footnote(phone_sync::kPhoneSyncAvailable ? u"Your own themes come from the config folder's themes folder. Settings > Account can keep them the same on your computers."
+                                             : u"Your own themes come from the config folder's themes folder.");
   }
 
   const gfx::ImageSkia& Picture(const ThemeRef& theme, AppearanceMode mode, bool dark) {
@@ -3638,8 +3639,6 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (phone_sync::kPhoneSyncAvailable) {
       PhoneSyncCard();  // (no VpnCard: the VPN route is only built on macOS, vpn_route.h)
       ThemeSyncCard();
-    } else {
-      Label(Card(), u"Syncing with your phone and your other computers isn’t available on Windows yet.", true);
     }
 #endif
     Header(u"Profile");
@@ -3965,6 +3964,10 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   void CloudAccountCard() {
     Header(u"Crescent Browser account");
     auto* card = Card();
+    if (!phone_sync::kPhoneSyncAvailable) {  // only Windows today: there is nothing to sign in for
+      Label(card, u"Accounts and sync aren’t on Windows yet. Your Spaces, folders and pins stay on this computer.", true);
+      return;
+    }
     auto* account = cloud::CloudAccount::ForProfile(browser_->GetProfile());
     if (!account) {
       Label(card, u"Crescent Cloud sign-in isn’t available in private and Guest windows.", true);

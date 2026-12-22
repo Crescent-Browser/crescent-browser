@@ -113,6 +113,7 @@ struct View {
 };
 
 // Whether this computer can be the Hub. Not on Windows yet: nothing there announces it on the network, opens the firewall or keeps the browser running for it.
+// While it is false, Settings > Account and Getting Started say sync is not here instead of offering a sign-in, and Welcome leaves the account steps out.
 inline constexpr bool kPhoneSyncAvailable = !BUILDFLAG(IS_WIN);
 
 class PhoneSync : private ProfileDeletionObserver {
