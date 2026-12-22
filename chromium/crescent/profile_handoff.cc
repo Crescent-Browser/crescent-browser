@@ -51,7 +51,6 @@
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_collection_observer.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
-#include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -1809,17 +1808,12 @@ bool IsHiddenByHandOff(BrowserWindowInterface* browser) {
 
 #if !BUILDFLAG(IS_MAC)
 bool OnlyHiddenWindowsWouldBeLeft(BrowserWindowInterface* closing) {
-  if (browser_shutdown::IsTryingToQuit() || IsHiddenByHandOff(closing)) return false;
+  // (a window that is off the screen is hidden, or closed already and called back once its pages have ended)
+  if (browser_shutdown::IsTryingToQuit() || BrowserCloseManager::IsClosingWindows() || !closing->GetWindow()->IsVisible()) return false;
   bool hidden = false;
   for (auto* other : GetAllBrowserWindowInterfaces()) {
-    if (other == closing) continue;
-    if (!IsHiddenByHandOff(other)) {
-      // (a window closed a moment ago is off the screen while its pages end)
-      if (!other->GetWindow()->IsVisible() && UnloadController::From(other)->is_attempting_to_close_browser()) continue;
-      return false;
-    }
-    // A quit every page has agreed to stops the session services and then closes each window: they close now. (Asked of the hidden window's Profile: a Guest has no such service.)
-    if (!SessionServiceFactory::GetForProfileIfExisting(other->GetProfile()->GetOriginalProfile())) return false;
+    if (other == closing || (!other->GetWindow()->IsVisible() && other->GetTabStripModel()->closing_all())) continue;
+    if (!IsHiddenByHandOff(other)) return false;
     hidden = true;
   }
   return hidden;
@@ -1829,6 +1823,19 @@ bool QuitsInsteadOfClosing(BrowserWindowInterface* closing) {
   static bool asked = false;  // the quit is a task that has not run yet
   if (!OnlyHiddenWindowsWouldBeLeft(closing)) return false;
   if (asked || BrowserCloseManager::IsWaitingForAnswer()) return true;  // one quit: it may be waiting for the answer about a page or a download
+  // A popup whose page closed itself (a sign-in that is done), not a click on Close: the browser goes on in a window of the popup's Profile, or else the one used last.
+  if (!IsHandOffWindow(closing) && closing->GetTabStripModel()->empty()) {
+    BrowserWindowInterface* back = nullptr;
+    bool same = false;
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* other) {
+      if (!IsHiddenByHandOff(other)) return true;
+      same = other->GetProfile() == closing->GetProfile()->GetOriginalProfile();
+      if (same || !back) back = other;
+      return !same;
+    });
+    ShowHandedOffWindow(back);
+    return false;
+  }
   asked = true;
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window) {
     asked = false;
