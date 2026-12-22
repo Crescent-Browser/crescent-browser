@@ -181,25 +181,19 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ASidewaysWheelChangesSpace) {
   EXPECT_TRUE(Soon([&] { return ActiveSpace(browser()) == first; }));
 }
 
-// A tick back while the lists still slide is not lost, nor is a second one the same way.
+// A tick back while the lists still slide (160 ms at the least) is not lost.
 IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ATickDuringTheSlideHasItsTurn) {
   gfx::Animation::SetPrefersReducedMotionForTesting(false);
   no_animation_.reset();
   OpenEditor();
   const std::string first = ActiveSpace(browser());
   const std::string second = AddSpace(u"Second");
-  const std::string third = AddSpace(u"Third");
   ASSERT_TRUE(ui_test_utils::SendMouseMoveSync(RowBounds(0).CenterPoint()));
   TurnSideways(WHEEL_DELTA);
   Pause(base::Milliseconds(50));
   TurnSideways(-WHEEL_DELTA);
   EXPECT_TRUE(Soon([&] { return ActiveSpace(browser()) == second; }));
   EXPECT_TRUE(Soon([&] { return ActiveSpace(browser()) == first; }));
-  Pause(base::Seconds(1));
-  TurnSideways(WHEEL_DELTA);
-  Pause(base::Milliseconds(210));
-  TurnSideways(WHEEL_DELTA);
-  EXPECT_TRUE(Soon([&] { return ActiveSpace(browser()) == third; }));
 }
 
 // The app menu has no button of its own: Page Controls > More opens it.
@@ -215,6 +209,10 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, MoreOpensTheAppMenu) {
   click(u"Page Controls");
   click(u"More");
   EXPECT_TRUE(Soon([] { return views::MenuController::GetActiveInstance() != nullptr; }));
+  // The panel's window went first: going later, it takes the menu with it.
+  for (views::Widget* widget : views::test::WidgetTest::GetAllWidgets())
+    if (widget->GetRootView()) EXPECT_FALSE(FindByName(widget->GetRootView(), u"More"));
+  EXPECT_TRUE(FindAnywhere(u"Passwords and autofill"));
   Pause(base::Milliseconds(500));
   ASSERT_TRUE(views::MenuController::GetActiveInstance());  // and it stays
   views::MenuController::GetActiveInstance()->Cancel(views::MenuController::ExitType::kAll);

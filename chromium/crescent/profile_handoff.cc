@@ -818,10 +818,8 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
     const auto* wheel = event->AsMouseWheelEvent();
     const int64_t time = event->time_stamp().since_origin().InMilliseconds();
     static SpaceWheelGesture gesture;
-    // Not a new swipe while the last one is still sliding, nor the rest of one that something else ended.
-    if ((gesture.idle(time) && animation_.is_animating() && SpaceWheelGesture::MaySwipe(wheel->x_offset(), wheel->y_offset())) || (gesture.following() && !gesture.idle(time) && !tracking_)) {
-      gesture.Spend(time);
-    }
+    // Not the rest of a swipe that something else ended.
+    if (gesture.following() && !gesture.idle(time) && !tracking_) gesture.Spend(time);
     const SpaceWheelResult result = gesture.Add(wheel->x_offset(), wheel->y_offset(), time);
     if (result.use == SpaceWheelUse::kLeave) return;
     if (result.use == SpaceWheelUse::kTake) {
@@ -829,6 +827,9 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
     } else if (result.use == SpaceWheelUse::kNotch) {
       event->SetHandled();
       StepOnce(result.direction);
+    } else if (!tracking_ && animation_.is_animating()) {  // Nor a new one while the last still slides.
+      event->SetHandled();
+      gesture.Spend(time);
     } else if (tracking_ || Begin()) {
       event->SetHandled();
       travel_ = result.travel;
@@ -1403,13 +1404,15 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
                        weak_.GetWeakPtr(), direction < 0 ? previous_stop_ : next_stop_, std::move(done)));
   }
 
-  // The lists stand still: a wheel's tick that came meanwhile has its turn, unless another Profile's window took this one's place.
+  // The lists stand still: a wheel's tick that came meanwhile has its turn, in the window that took this one's place if the Space was another Profile's.
   void Settled() {
     stepping_since_ = base::TimeTicks();
 #if BUILDFLAG(IS_WIN)
     const int queued = std::exchange(queued_step_, 0);
-    if (queued && window_ && window_->GetWindow()->IsVisible())
-      base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&SwipeHandler::StepOnce, weak_.GetWeakPtr(), queued));
+    if (!queued) return;
+    const bool here = window_ && window_->GetWindow()->IsVisible();
+    SwipeHandler* const shown = here ? this : ForWindow(FrontWindow().get());
+    if (shown) base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&SwipeHandler::StepOnce, shown->weak_.GetWeakPtr(), queued));
 #endif
   }
 
@@ -1740,8 +1743,9 @@ void HandOffToProfileThen(BrowserWindowInterface* from, const base::FilePath& pr
   HandOff(from, profile, {base::BindOnce([](std::string space, SelectCallback done,
                                            BrowserWindowInterface* target) {
     // Never into a Space that is still being made: it shows as an ordinary empty Space, with no Create a Space panel.
+    Window target_weak = target->GetWeakPtr();
     if (!space.empty() && !IsDraftSpaceId(target->GetProfile()->GetPrefs()->GetDict(kWorkspaceRegistryPref), space)) SwitchSpace(target, space);
-    if (done) std::move(done).Run(target);
+    if (done && target_weak) std::move(done).Run(target);
   }, space_id, std::move(done)), {}, std::move(settle)});
 }
 }  // namespace

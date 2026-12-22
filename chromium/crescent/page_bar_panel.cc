@@ -221,14 +221,17 @@ class SitePanel : public views::BoxLayoutView {
   views::Button::PressedCallback Then(Action action) {
     return base::BindRepeating(
         [](base::WeakPtr<PageBar> bar, Action action) {
-          if (!bar) return;
+          if (!bar || !bar->page()) return;
+          // The page the button was pressed for: the pane may show another by the time the panel is gone.
+          content::WebContents* const page = bar->page();
           bar->CloseSitePanelThen(base::BindOnce(
-              [](base::WeakPtr<PageBar> bar, Action action) {
-                if (!bar || !bar->page()) return;
+              [](base::WeakPtr<PageBar> bar, base::WeakPtr<content::WebContents> page, content::GlobalRenderFrameHostToken document, Action action) {
+                const auto same = [&] { return bar && page && bar->page() == page.get() && page->GetPrimaryMainFrame()->GetGlobalFrameToken() == document; };
+                if (!same()) return;
                 bar->ActivatePage();
-                action(bar.get());
+                if (same()) action(bar.get());
               },
-              bar, action));
+              bar, page->GetWeakPtr(), page->GetPrimaryMainFrame()->GetGlobalFrameToken(), action));
         },
         bar_, action);
   }
