@@ -67,6 +67,7 @@
 #include "url/gurl.h"
 #include "crescent/change_origin.h"
 #include "crescent/cloud_account.h"
+#include "crescent/computer_word.h"
 #include "crescent/cloud_account_policy.h"
 #include "crescent/appearance.h"
 #include "crescent/crescent_export_writer.h"
@@ -1668,13 +1669,13 @@ void MacSync::OnReleased(uint64_t id, std::string folder, std::string remote, bo
 
 // The person keeps being told until they dismiss it which Spaces went, and where their pages are (the Archive of the Profile's main Space: owner decision 2026-12-06).
 void MacSync::TellSpacesGone(const mass_removal::SpacesGone& gone) {
-  AddNotice(SpacesRemoved(gone.Text(view_.hub_name.empty() ? std::string("your Hub Mac") : view_.hub_name, &SpaceNameNow)));
+  AddNotice(SpacesRemoved(gone.Text(view_.hub_name.empty() ? std::string("your " CRESCENT_HUB_COMPUTER) : view_.hub_name, &SpaceNameNow)));
 }
 
 void MacSync::AddNotice(Notice notice) {
   if (DesktopSyncJoin::Get()->view().hosted) {
     // The notices are written for a Hub; on Crescent Cloud the library is there.
-    base::ReplaceSubstringsAfterOffset(&notice.text, 0, "your Hub Mac", "your first Mac");
+    base::ReplaceSubstringsAfterOffset(&notice.text, 0, "your " CRESCENT_HUB_COMPUTER, "your first " CRESCENT_PEER);
     base::ReplaceSubstringsAfterOffset(&notice.text, 0, "your Hub", "Crescent Cloud");
   }
   view_.notices = ::crescent::mac_sync::AddNotice(view_.notices, std::move(notice));
@@ -2341,7 +2342,7 @@ void MacSync::DoLinkStep(uint64_t id) {
               }
               self->round_->export_done = true;
               self->AddNotice({"export-before-merge:" + folder,
-                               "Before this Mac joined your Hub, its Spaces and pins were saved to " + file + ". To bring them back, use Settings > Profiles > Import from Browser, source Crescent."});
+                               "Before this " CRESCENT_COMPUTER " joined your Hub, its Spaces and pins were saved to " + file + ". To bring them back, use Settings > Profiles > Import from Browser, source Crescent."});
               self->DoLinkStep(id);
             },
             weak_.GetWeakPtr(), id, FolderOf(profile), file.AsUTF8Unsafe()));
