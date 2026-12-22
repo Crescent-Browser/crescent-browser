@@ -205,7 +205,7 @@ void HideWithoutAnimation(BrowserWindowInterface* browser) {
 // window closing and reopening.
 void ShowWithoutAnimation(BrowserWindowInterface* browser, bool activate = true) {
   auto* view = BrowserView::GetBrowserViewForBrowser(browser);
-  views::Widget* widget = view ? view->GetWidget() : nullptr;
+  base::WeakPtr<views::Widget> widget = view && view->GetWidget() ? view->GetWidget()->GetWeakPtr() : nullptr;
   if (widget) widget->SetVisibilityChangedAnimationsEnabled(false);
   if (activate) browser->GetWindow()->Show();  // Also activates.
   else browser->GetWindow()->ShowInactive();
@@ -222,9 +222,7 @@ bool CrescentIsActiveApp() {
 #if BUILDFLAG(IS_MAC)
   return ui::IsActiveApplication();
 #elif BUILDFLAG(IS_WIN)
-  DWORD process = 0;
-  ::GetWindowThreadProcessId(::GetForegroundWindow(), &process);
-  return process == ::GetCurrentProcessId();
+  return IsForegroundApp();
 #else
   return true;
 #endif
@@ -255,19 +253,21 @@ bool IsMaximizedState(ui::BaseWindow* window) {
 }
 
 // Brings `browser` to the planned state and bounds (PlanWindowState).
-void ApplyWindowPlace(BrowserWindowInterface* browser, const WindowStatePlan& plan, const gfx::Rect& bounds) {
+// A change of state runs the system's and other code's handlers, which may close the window.
+void ApplyWindowPlace(base::WeakPtr<BrowserWindowInterface> browser, const WindowStatePlan& plan, const gfx::Rect& bounds) {
+  if (!browser) return;
   ui::BaseWindow* window = browser->GetWindow();
-  views::Widget* widget = nullptr;
+  base::WeakPtr<views::Widget> widget;
 #if BUILDFLAG(IS_WIN)
-  if (plan.changes_state()) widget = WidgetOf(browser);  // Windows would animate the change.
+  if (views::Widget* shown = plan.changes_state() ? WidgetOf(browser.get()) : nullptr) widget = shown->GetWeakPtr();  // Windows would animate the change.
 #endif
   if (widget) widget->SetVisibilityChangedAnimationsEnabled(false);
   if (plan.restore) {
     if (window->IsMinimized()) window->Restore();
-    if (IsMaximizedState(window)) window->Restore();  // Un-minimizing may bring the maximized state back.
+    if (browser && IsMaximizedState(window)) window->Restore();  // Un-minimizing may bring the maximized state back.
   }
-  if (plan.set_bounds) window->SetBounds(bounds);
-  if (plan.maximize) window->Maximize();
+  if (browser && plan.set_bounds) window->SetBounds(bounds);
+  if (browser && plan.maximize) window->Maximize();
   if (widget) widget->SetVisibilityChangedAnimationsEnabled(true);
 }
 
@@ -301,12 +301,14 @@ PlaceTaken TakeWindowPlace(BrowserWindowInterface* from, BrowserWindowInterface*
 #if BUILDFLAG(IS_WIN)
   if (plan.changes_state()) {
     SetWindowCloaked(target->GetNativeWindow(), true);
-    taken.uncloak.ReplaceClosure(base::BindOnce(&SetWindowCloaked, base::Unretained(target->GetNativeWindow()), false));
-    taken.once_shown = base::BindOnce(&ApplyWindowPlace, base::Unretained(to), plan, bounds);
+    taken.uncloak.ReplaceClosure(base::BindOnce([](base::WeakPtr<BrowserWindowInterface> shown) {
+      if (shown) SetWindowCloaked(shown->GetWindow()->GetNativeWindow(), false);
+    }, to->GetWeakPtr()));
+    taken.once_shown = base::BindOnce(&ApplyWindowPlace, to->GetWeakPtr(), plan, bounds);
     return taken;
   }
 #endif
-  ApplyWindowPlace(to, plan, bounds);
+  ApplyWindowPlace(to->GetWeakPtr(), plan, bounds);
   return taken;
 }
 
@@ -530,19 +532,23 @@ void FinishTakeOver(Window from, Selection select, Window target_weak) {
   // stays the key window. Otherwise (fullscreen, or nothing on screen to take the place of) shown in front, as a window is.
   views::Widget* source_widget = stack ? WidgetOf(from.get()) : nullptr;
   views::Widget* target_widget = source_widget ? WidgetOf(target) : nullptr;
+  // Each step below can run code that closes either window; with the target gone, the source stays as it is.
   if (source_widget && target_widget) {
     ShowWithoutAnimation(target, /*activate=*/false);
     if (taken.once_shown) std::move(taken.once_shown).Run();
-    target_widget->StackAboveWidget(source_widget);
+    source_widget = target_weak ? WidgetOf(from.get()) : nullptr;
+    target_widget = source_widget ? WidgetOf(target_weak.get()) : nullptr;
+    if (target_widget) target_widget->StackAboveWidget(source_widget);
     TraceSwitch("stacked", select.trace.get());
     taken.uncloak.RunAndReset();
-    if (activate) window->Activate();
+    if (activate && target_weak) window->Activate();
   } else {
     ShowWithoutAnimation(target);  // Also activates.
     if (taken.once_shown) std::move(taken.once_shown).Run();
     taken.uncloak.RunAndReset();
     activate = true;
   }
+  if (!target_weak) return;
   TraceSwitch("shown", select.trace.get());
   RememberFront(target);
   MarkHidden(target, false);
@@ -1568,7 +1574,9 @@ class SidebarSwipe : public views::View, public views::ViewObserver {
   void OnViewBoundsChanged(views::View*) override { handler_.CancelIconSlide(); }
 
   void ViewHierarchyChanged(const views::ViewHierarchyChangedDetails& details) override {
-    if (details.child != this) return;
+    // On Windows a change of theme takes the window's whole view tree out and puts it back. Every view then hears that it was
+    // removed (`parent` is the tree's), but not that it was added again: this view never left the sidebar.
+    if (details.child != this || (!details.is_add && details.parent != host_)) return;
     Detach();
     host_ = details.is_add ? details.parent.get() : nullptr;
     if (host_) {

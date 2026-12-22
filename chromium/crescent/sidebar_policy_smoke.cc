@@ -1817,8 +1817,10 @@ void SpacePager() {
   auto result = wheel.Add(120, 0, 1000);
   CHECK(result.use == SpaceWheelUse::kNotch && result.direction == 1);
   CHECK(wheel.Add(120, 0, 1100).use == SpaceWheelUse::kTake);
-  CHECK(wheel.Add(-240, 0, 1150).use == SpaceWheelUse::kTake);
-  result = wheel.Add(-120, 0, 1350);  // After a pause, a new gesture.
+  result = wheel.Add(-240, 0, 1150);  // Turned back: back.
+  CHECK(result.use == SpaceWheelUse::kNotch && result.direction == -1);
+  CHECK(wheel.Add(0, -12, 1160).use == SpaceWheelUse::kLeave);  // Its vertical turn scrolls at once, however fine.
+  result = wheel.Add(-120, 0, 1400);  // After a pause, a new gesture.
   CHECK(result.use == SpaceWheelUse::kNotch && result.direction == -1);
   // A vertical wheel is left alone, and so is what comes on its heels.
   wheel.Reset();

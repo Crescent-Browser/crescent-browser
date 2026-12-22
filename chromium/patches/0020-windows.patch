@@ -83,10 +83,10 @@ index 63d9acc51f..040642b449 100644
           IsReservedCommand(command_id);
  }
 diff --git a/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc b/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc
-index 9f57d54c46..f15d7d1764 100644
+index 9f57d54c46..91325836b2 100644
 --- a/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc
 +++ b/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc
-@@ -2434,17 +2434,17 @@ class StartFullscreenInteractiveTest : public InProcessBrowserTest {
+@@ -2434,17 +2434,19 @@ class StartFullscreenInteractiveTest : public InProcessBrowserTest {
        if (!browser->GetWindow()->IsFullscreen()) {
          return false;
        }
@@ -105,11 +105,13 @@ index 9f57d54c46..f15d7d1764 100644
 +      // window has the display's size and the page has the rest of it.
 +      return display_bounds == browser->GetWindow()->GetBounds() &&
 +             display_bounds.Contains(web_contents_bounds) &&
-+             web_contents_bounds.height() > display_bounds.height() * 3 / 4;
++             web_contents_bounds.height() > display_bounds.height() * 3 / 4 &&
++             web_contents_bounds.height() < display_bounds.height() &&
++             web_contents_bounds.width() < display_bounds.width();
      }));
    }
  };
-@@ -2465,8 +2465,7 @@ IN_PROC_BROWSER_TEST_F(StartFullscreenInteractiveTest,
+@@ -2465,8 +2467,7 @@ IN_PROC_BROWSER_TEST_F(StartFullscreenInteractiveTest,
    // Show the browser and wait for it to become fully initialized.
    AddBlankTabAndShow(new_browser);
  
@@ -119,19 +121,100 @@ index 9f57d54c46..f15d7d1764 100644
    WaitForViewportSizeToMatchDisplay(new_browser);
  }
  #endif  // BUILDFLAG(IS_WIN)
+diff --git a/chrome/browser/ui/startup/startup_browser_creator_impl.cc b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+index 4f96f2427b..2df8a67dfa 100644
+--- a/chrome/browser/ui/startup/startup_browser_creator_impl.cc
++++ b/chrome/browser/ui/startup/startup_browser_creator_impl.cc
+@@ -63,6 +63,7 @@
+ #include "components/sessions/core/session_constants.h"
+ #include "crescent/archive_keys.h"
+ #include "crescent/crash_recovery.h"
++#include "crescent/quick_window.h"
+ #include "services/network/public/cpp/shared_url_loader_factory.h"
+ #include "content/public/common/referrer.h"
+ #include "content/public/browser/navigation_entry.h"
+@@ -117,6 +118,14 @@
+ 
+ namespace {
+ 
++#if BUILDFLAG(IS_WIN)
++// Crescent: a command line that says itself where its links go is followed.
++bool FollowsLinkSettings(const base::CommandLine& command_line) {
++  return !command_line.HasSwitch(switches::kOpenInNewWindow) &&
++         !command_line.HasSwitch(switches::kSameTab);
++}
++#endif
++
+ // Utility functions ----------------------------------------------------------
+ 
+ // On ChromeOS Ash check the previous apps launching history info to decide
+@@ -575,6 +584,20 @@ BrowserWindowInterface* StartupBrowserCreatorImpl::OpenTabsInBrowser(
+ void StartupBrowserCreatorImpl::DetermineURLsAndLaunch(
+     chrome::startup::IsProcessStartup process_startup,
+     bool restore_tabbed_browser) {
++#if BUILDFLAG(IS_WIN)
++  // Crescent: a command line's web links follow Settings > Links (crescent/quick_window.h).
++  if (FollowsLinkSettings(*command_line_)) {
++    const StartupTabs given = StartupTabProviderImpl().GetCommandLineTabs(*command_line_, cur_dir_, profile_);
++    size_t taken = 0;
++    for (const StartupTab& tab : given) {
++      if (!crescent::TakesCommandLineLink(profile_, tab.url, tab.is_untrusted_launch)) continue;
++      crescent::OpenCommandLineLink(profile_, tab.url);
++      ++taken;
++    }
++    // The running browser with nothing else to open: no window and no new tab of its own.
++    if (taken && taken == given.size() && crescent::HasMainWindow(profile_)) return;
++  }
++#endif
+   const bool is_incognito_or_guest = profile_->IsOffTheRecord();
+   bool is_post_crash_launch = HasPendingUncleanExit(profile_);
+ 
+@@ -741,6 +764,14 @@ StartupBrowserCreatorImpl::DetermineStartupTabs(
+     bool whats_new_enabled) {
+   StartupTabs tabs =
+       provider.GetCommandLineTabs(*command_line_, cur_dir_, profile_);
++#if BUILDFLAG(IS_WIN)
++  // Crescent: the links DetermineURLsAndLaunch handed on are not tabs of this start.
++  if (FollowsLinkSettings(*command_line_)) {
++    std::erase_if(tabs, [&](const StartupTab& tab) {
++      return crescent::TakesCommandLineLink(profile_, tab.url, tab.is_untrusted_launch);
++    });
++  }
++#endif
+   LaunchResult launch_result =
+       tabs.empty() ? LaunchResult::kNormally : LaunchResult::kWithGivenUrls;
+ 
+diff --git a/chrome/browser/ui/toasts/BUILD.gn b/chrome/browser/ui/toasts/BUILD.gn
+index e94a875c47..7bcc7f1595 100644
+--- a/chrome/browser/ui/toasts/BUILD.gn
++++ b/chrome/browser/ui/toasts/BUILD.gn
+@@ -93,6 +93,10 @@ source_set("impl") {
+   if (is_mac) {
+     deps += [ "//chrome/browser/ui:fullscreen_util_mac" ]
+   }
++
++  if (is_win) {
++    deps += [ "//crescent:page_bar_public" ]
++  }
+ }
+ 
+ source_set("test_support") {
 diff --git a/chrome/browser/ui/toasts/toast_controller.cc b/chrome/browser/ui/toasts/toast_controller.cc
-index 3ad170662f..52383fa5a7 100644
+index 3ad170662f..cf2dc536ea 100644
 --- a/chrome/browser/ui/toasts/toast_controller.cc
 +++ b/chrome/browser/ui/toasts/toast_controller.cc
-@@ -50,6 +50,7 @@
- #include "components/prefs/pref_service.h"
- #include "components/tabs/public/tab_interface.h"
- #include "content/public/browser/web_contents.h"
+@@ -57,6 +57,10 @@
+ #include "ui/views/view.h"
+ #include "ui/views/widget/widget.h"
+ 
++#if BUILDFLAG(IS_WIN)
 +#include "crescent/page_bar.h"
- #include "ui/base/l10n/l10n_util.h"
- #include "ui/base/unowned_user_data/unowned_user_data_host.h"
- #include "ui/views/bubble/bubble_dialog_delegate_view.h"
-@@ -532,6 +533,15 @@ views::View* ToastController::GetAnchorView(bool global_scope) {
++#endif
++
+ #if BUILDFLAG(IS_MAC)
+ #include "chrome/browser/ui/fullscreen_util_mac.h"
+ #include "ui/views/views_features.h"
+@@ -532,6 +536,15 @@ views::View* ToastController::GetAnchorView(bool global_scope) {
      bool browser_full_screen = exclusive_access_manager->context() &&
                                 exclusive_access_manager->fullscreen_controller()
                                     ->IsFullscreenForBrowser();
@@ -147,6 +230,60 @@ index 3ad170662f..52383fa5a7 100644
      BrowserElementsViews* browser_elements_views =
          BrowserElementsViews::From(browser_window_interface_);
      if (global_scope || browser_full_screen) {
+diff --git a/chrome/browser/ui/toolbar/BUILD.gn b/chrome/browser/ui/toolbar/BUILD.gn
+index 042afd1703..c69da17019 100644
+--- a/chrome/browser/ui/toolbar/BUILD.gn
++++ b/chrome/browser/ui/toolbar/BUILD.gn
+@@ -281,6 +281,10 @@ source_set("impl") {
+   if (is_win || is_mac || is_linux) {
+     deps += [ "//chrome/browser/ui/startup/default_browser_prompt" ]
+   }
++
++  if (is_win) {
++    deps += [ "//crescent:sidebar_commands" ]
++  }
+ }
+ 
+ source_set("test_support") {
+diff --git a/chrome/browser/ui/toolbar/app_menu_model.cc b/chrome/browser/ui/toolbar/app_menu_model.cc
+index aaa4eb7779..bcef11b9ab 100644
+--- a/chrome/browser/ui/toolbar/app_menu_model.cc
++++ b/chrome/browser/ui/toolbar/app_menu_model.cc
+@@ -182,6 +182,10 @@
+ #include "base/feature_list.h"
+ #endif
+ 
++#if BUILDFLAG(IS_WIN)
++#include "crescent/sidebar_commands.h"
++#endif
++
+ #if BUILDFLAG(IS_CHROMEOS)
+ #include "chrome/browser/policy/system_features_disable_list_policy_handler.h"
+ #include "components/policy/core/common/policy_pref_names.h"
+@@ -881,6 +885,11 @@ SaveAndShareSubMenuModel::SaveAndShareSubMenuModel(
+                                    features::IsRoundedIconsEnabled()
+                                        ? kFileSaveIcon
+                                        : kFileSaveChromeRefreshOldIcon);
++#if BUILDFLAG(IS_WIN)
++  for (const auto& item : crescent::kAppMenuCaptureCommands) {
++    AddItem(item.command, item.name);
++  }
++#endif
+   AddSeparator(ui::NORMAL_SEPARATOR);
+   if (std::u16string install_item = web_app::GetInstallPWALabel(browser);
+       !install_item.empty()) {
+@@ -2210,6 +2219,11 @@ void AppMenuModel::Build() {
+               : vector_icons::kBusinessChromeRefreshOldIcon);
+     }
+   }
++#if BUILDFLAG(IS_WIN)
++  for (const auto& item : crescent::kAppMenuNewCommands) {
++    AddItem(item.command, item.name);
++  }
++#endif
+ 
+   AddSeparator(ui::NORMAL_SEPARATOR);
+ 
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
 index 435af88d36..4fb34e8241 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
@@ -397,17 +534,28 @@ index b6755f801d..438114a13b 100644
    }
    return sizes;
 diff --git a/chrome/browser/ui/views/tabs/common/BUILD.gn b/chrome/browser/ui/views/tabs/common/BUILD.gn
-index 432dd10978..b9927d6457 100644
+index 432dd10978..37223e2a3b 100644
 --- a/chrome/browser/ui/views/tabs/common/BUILD.gn
 +++ b/chrome/browser/ui/views/tabs/common/BUILD.gn
-@@ -286,6 +286,7 @@ source_set("interactive_ui_tests") {
+@@ -286,6 +286,10 @@ source_set("interactive_ui_tests") {
    defines = [ "HAS_OUT_OF_PROC_TEST_RUNNER" ]
    sources = [
      "//chrome/browser/ui/views/tabs/horizontal/horizontal_tab_closing_helper_interactive_uitest.cc",
++    "//crescent/browser_keys_interactive_uitest.cc",
 +    "//crescent/sidebar_drag_interactive_uitest.cc",
++    "//crescent/sidebar_interactive_test.cc",
++    "//crescent/sidebar_interactive_test.h",
      "split_tab_view_interactive_uitest.cc",
      "tab_collection_animating_layout_manager_interactive_uitest.cc",
      "tab_collection_node_interactive_uitest.cc",
+@@ -316,6 +320,7 @@ source_set("interactive_ui_tests") {
+     "//ui/base:ozone_buildflags",
+     "//ui/events:test_support",
+     "//ui/views",
++    "//ui/base/clipboard:clipboard_test_support",
+   ]
+ 
+   if (use_ozone) {
 diff --git a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc b/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc
 index e92db18621..70710b0553 100644
 --- a/chrome/browser/ui/views/tabs/dragging/tab_drag_controller.cc

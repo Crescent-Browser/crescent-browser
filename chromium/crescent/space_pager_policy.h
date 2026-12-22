@@ -118,7 +118,7 @@ class SpaceWheelGesture {
   SpaceWheelResult Add(int x, int y, int64_t time_ms, const SpaceWheelMetrics& m = {}) {
     if (state_ != State::kIdle && time_ms - last_ms_ >= m.pause_ms) Reset();
     last_ms_ = time_ms;
-    if (x == 0 && y == 0) return {state_ == State::kSideways || state_ == State::kSpent ? SpaceWheelUse::kTake : SpaceWheelUse::kLeave};
+    if (x == 0 && y == 0) return {state_ == State::kSideways || state_ == State::kSpent || state_ == State::kNotched ? SpaceWheelUse::kTake : SpaceWheelUse::kLeave};
     switch (state_) {
       case State::kVertical:
         return {};
@@ -127,14 +127,18 @@ class SpaceWheelGesture {
         if (vertical_run_ < m.vertical_again) return {SpaceWheelUse::kTake};
         state_ = State::kVertical;
         return {};
+      case State::kNotched:  // A wheel has no momentum: turned back it steps back, and a vertical turn is a scroll at once.
+        if (x == 0) {
+          state_ = State::kVertical;
+          return {};
+        }
+        if (x % m.notch == 0 && (x > 0) != (notch_ > 0)) return Notch(x);
+        return {SpaceWheelUse::kTake};
       case State::kSideways:
         sum_x_ += x;
         return Follow(m);
       case State::kIdle:
-        if (y == 0 && x % m.notch == 0) {
-          state_ = State::kSpent;
-          return {SpaceWheelUse::kNotch, 0, x > 0 ? 1 : -1};
-        }
+        if (y == 0 && x % m.notch == 0) return Notch(x);
         state_ = State::kUndecided;
         [[fallthrough]];
       case State::kUndecided:
@@ -164,12 +168,17 @@ class SpaceWheelGesture {
   void Reset() { *this = SpaceWheelGesture(); }
 
  private:
-  enum class State { kIdle, kUndecided, kSideways, kSpent, kVertical };
+  enum class State { kIdle, kUndecided, kSideways, kSpent, kNotched, kVertical };
+  SpaceWheelResult Notch(int x) {
+    state_ = State::kNotched;
+    notch_ = x > 0 ? 1 : -1;
+    return {SpaceWheelUse::kNotch, 0, notch_};
+  }
   SpaceWheelResult Follow(const SpaceWheelMetrics& m) const { return {SpaceWheelUse::kFollow, -sum_x_ * m.dip_per_delta}; }
 
   State state_ = State::kIdle;
   int64_t last_ms_ = 0;
-  int sum_x_ = 0, abs_x_ = 0, abs_y_ = 0, vertical_run_ = 0;
+  int sum_x_ = 0, abs_x_ = 0, abs_y_ = 0, vertical_run_ = 0, notch_ = 0;
 };
 
 // The stop after `index` going `direction`, among `count` stops in order;

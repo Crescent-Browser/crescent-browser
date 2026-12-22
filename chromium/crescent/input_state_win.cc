@@ -72,6 +72,12 @@ void SetWindowCloaked(gfx::NativeWindow window, bool cloaked) {
   if (HWND handle = HandleOf(window)) ::DwmSetWindowAttribute(handle, DWMWA_CLOAK, &value, sizeof(value));
 }
 
+bool IsForegroundApp() {
+  DWORD process = 0;
+  ::GetWindowThreadProcessId(::GetForegroundWindow(), &process);
+  return process == ::GetCurrentProcessId();
+}
+
 bool IsControlKeyHeld() { return IsKeyDown(VK_CONTROL); }
 
 // Asked where macOS has the Command key change what a click does; Windows has Ctrl there, as Chromium's own link clicks do.
