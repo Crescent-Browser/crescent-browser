@@ -1382,7 +1382,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   options.hold_mass_removals = true;
   options.device = read.device;  // a pin another computer unpinned is unpinned here too, and stays open (owner decision 2026-12-09)
   options.last_space_follows_trash = true;  // a Profile's last Space deleted on another computer is deleted here too (Delete Space, the pages in the Archive)
-  options.confirmed_profiles = answers_.apply_remove;
+  options.confirmed_removals = answers_.apply_remove;
   options.keep_profiles = answers_.apply_keep;
   const crescent::sync::ApplyPlan plan = crescent::sync::PlanApply(snapshot, crescent::sync::Published::Parse(read.record), read.hub, options);
   {
@@ -1630,10 +1630,10 @@ void PhoneSync::DismissNotice() {
   Notify();
 }
 
-void PhoneSync::AnswerHeld(mass_removal::Direction direction, const std::string& profile, bool remove) {
-  mass_removal::Answer(&answers_, direction, profile, remove);
-  view_.held.erase(std::remove_if(view_.held.begin(), view_.held.end(), [&](const mass_removal::Held& held) { return held.direction == direction && held.profile == profile; }), view_.held.end());
-  if (direction == mass_removal::Direction::kApply) {
+void PhoneSync::AnswerHeld(mass_removal::Held shown, bool remove) {  // (by value: it may be one of view_.held)
+  mass_removal::Answer(&answers_, shown, remove);
+  view_.held.erase(std::remove_if(view_.held.begin(), view_.held.end(), [&](const mass_removal::Held& held) { return held.direction == shown.direction && held.profile == shown.profile; }), view_.held.end());
+  if (shown.direction == mass_removal::Direction::kApply) {
     apply_again_ = true;
     ApplyRound();
   } else {

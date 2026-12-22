@@ -622,11 +622,12 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     for (const std::string& id : removing) removing_by_profile[target_profile(id)].push_back(id);
     for (auto& [profile, ids] : removing_by_profile) {
       const size_t total = total_by_profile[profile];
-      if (!IsMassRemoval(ids.size(), total) || options.confirmed_profiles.count(profile)) continue;
+      if (!IsMassRemoval(ids.size(), total) || RemovalApproved(options.confirmed_removals, profile, ids)) continue;
       for (const std::string& id : ids) removing.erase(id);
       if (options.keep_profiles.count(profile)) continue;  // the person keeps them: they fall to the kept path below
       held_ids.insert(ids.begin(), ids.end());
       ApplyPlan::Held held{profile, ids.size(), total};
+      held.ids.insert(ids.begin(), ids.end());
       for (const std::string& id : ids) {
         if (type_at(id) == "space") held.spaces.push_back(id);
       }

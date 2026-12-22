@@ -210,7 +210,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void DismissNotice();
   // The person's answer to a held mass removal (Settings): `remove` goes on with it, otherwise it is undone (the pages stay here and go back to the Hub, or come back here from the Hub). The
   // answer is used by the next round and then forgotten.
-  void AnswerHeld(mass_removal::Direction direction, const std::string& profile, bool remove);
+  void AnswerHeld(mass_removal::Held shown, bool remove);  // `shown`: the question the person answered
 
   // ---- Moving the Hub to another computer (issue #274; crescent/hub_move.h) ----
   // While held, nothing this Hub does of its own runs: no send of the browser's state, no round that brings a device's changes in, no purge, no link code. Set by HubMove from the moment the Hub
