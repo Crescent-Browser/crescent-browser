@@ -616,11 +616,43 @@ void ControlDispatcher::Run(Pending pending) {
     const bool check = request.verb == "theme.check";  // before `pending` is moved: `request` is part of it
     host_->RenderThemes(check, only, base::BindOnce(&ControlDispatcher::ThemeRendered, weak_.GetWeakPtr(), std::move(pending)));
     return;
+  } else if (request.verb == "mods.list") {
+    std::string folder;
+    if (const std::optional<std::vector<control::ModFacts>> mods = host_->ModStates(pending.profile_dir, &folder)) {
+      answer.ok = true;
+      answer.data = control::ModsListData(folder, *mods);
+    } else {
+      answer.error = control::MakeError(control::ErrorCode::kNotFound, "This Profile runs no mods.");
+    }
+  } else if (request.verb == "mods.add" || request.verb == "mods.update") {
+    const bool update = request.verb == "mods.update";
+    const std::string named = request.args.Get(update ? "id" : "source")->as_string();
+    host_->AddMod(update ? std::string() : named, update ? named : std::string(), base::BindOnce(&ControlDispatcher::ModAddDone, weak_.GetWeakPtr(), std::move(pending)));
+    return;
   } else {
     answer.error = control::NotBuiltYet(*verb);
   }
   Finish(std::move(pending), std::move(answer));
 }
+
+void ControlDispatcher::ModAddDone(Pending pending, std::string error, control::ModAdded added) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  control::Reply answer;
+  answer.id = pending.call.line.id;
+  if (error.empty()) {
+    answer.ok = true;
+    answer.data = control::ModsAddData(added);
+  } else {
+    answer.error = control::MakeError(control::ErrorCode::kNotFound, error);
+  }
+  Finish(std::move(pending), std::move(answer));
+}
+
+void ControlHost::AddMod(const std::string&, const std::string&, base::OnceCallback<void(std::string, control::ModAdded)> done) {
+  std::move(done).Run("This Crescent cannot add mods.", control::ModAdded());
+}
+
+std::optional<std::vector<control::ModFacts>> ControlHost::ModStates(const std::string&, std::string*) { return std::nullopt; }
 
 void ControlDispatcher::Refuse(Pending pending, control::GrantRefusal why) {
   control::Reply answer;

@@ -193,6 +193,7 @@
 #if !BUILDFLAG(IS_WIN)
 #include "base/i18n/time_formatting.h"
 #include "crescent/code_trust_prompt.h"
+#include "crescent/mods_engine.h"
 #include "crescent/control_service.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/script_log.h"
@@ -332,15 +333,16 @@ END_METADATA
 // The pages, in the order of the sidebar.
 enum Page : size_t {
   kPageGeneral, kPageAccount, kPageTabs, kPagePrivacy, kPageProfiles, kPageLinks, kPageAppearance, kPageShortcuts, kPageAdvanced,
-  kPageSuperBoosts,  // Last, so that the pages other code names by number (kPagePrivacy) keep theirs.
+  kPageSuperBoosts,  // These two are last, so that the pages other code names by number (kPagePrivacy) keep theirs.
+  kPageMods,
 };
 static_assert(kPagePrivacy == kSettingsPrivacySection, "content_blocking_policy.h names the Privacy page by number");
-constexpr std::array<std::u16string_view, 10> kSections = {
-    u"General", u"Account", u"Tabs", u"Privacy", u"Profiles", u"Links", u"Appearance", u"Shortcuts", u"Advanced", u"SuperBoosts"};
-constexpr std::array<const gfx::VectorIcon*, 10> kSectionIcons = {
+constexpr std::array<std::u16string_view, 11> kSections = {
+    u"General", u"Account", u"Tabs", u"Privacy", u"Profiles", u"Links", u"Appearance", u"Shortcuts", u"Advanced", u"SuperBoosts", u"Mods"};
+constexpr std::array<const gfx::VectorIcon*, 11> kSectionIcons = {
     &vector_icons::kSettingsIcon, &vector_icons::kAccountCircleIcon, &kTabIcon, &vector_icons::kShieldIcon,
     &vector_icons::kPersonTextIcon, &vector_icons::kLinkIcon, &kBrushFilledIcon, &vector_icons::kKeyboardIcon,
-    &vector_icons::kTuneIcon, &kBoltIcon};
+    &vector_icons::kTuneIcon, &kBoltIcon, &vector_icons::kExtensionFilledIcon};
 
 void StyleLabel(views::Label* label, SkColor color, int size_delta) {
   label->SetSubpixelRenderingEnabled(false);
@@ -3551,6 +3553,9 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     const int scroll_y = (moved || !scroll_) ? 0 : scroll_->GetVisibleRect().y();
     if (moved && section == kPageAdvanced) snapshots_stale_ = true;
 #if !BUILDFLAG(IS_WIN)
+    if (moved && section == kPageMods) code_waiting_requested_ = false;  // listed again each time the page is opened
+#endif
+#if !BUILDFLAG(IS_WIN)
     if (moved && section == kPageAdvanced) script_log_stale_ = true;
 #endif
     shortcut_search_changed_ = {};
@@ -3582,6 +3587,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       case kPageShortcuts: Shortcuts(); break;
       case kPageAdvanced: AdvancedPage(); break;
       case kPageSuperBoosts: SuperBoostsPage(); break;
+      case kPageMods: ModsPage(); break;
       default: Icons(); break;
     }
     InvalidateLayout();
@@ -3723,6 +3729,96 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   void EditSuperBoost(const std::string& id) {
     if (browser_) OpenSuperBoostFolder(browser_->GetProfile(), id);
   }
+
+  // Settings > Mods (docs/plans/v0.2/themes-boosts-mods.md, B1 and B5): every folder of mods/ with what the engine knows of it. mods_page.h says what each row shows and what its
+  // buttons may do; a mod is turned on only in the prompt (code_trust_prompt.h), by a person's press.
+  void ModsPage() {
+#if BUILDFLAG(IS_WIN)
+    Label(Card(), u"Mods aren’t available on Windows yet.", true);
+#else
+    Profile* const profile = browser_->GetProfile();
+    if (!profile->IsRegularProfile()) {
+      Label(Card(), u"Mods aren’t available in private and Guest windows.", true);
+      return;
+    }
+    Label(body_, u"Each folder in mods/ in your config folder is a mod. A mod is off until you turn it on here, and each Profile has its own switch.", true);
+    const ConfigService* config = ConfigService::Get();
+    if (config && config->safe_mode_on()) Note(Card(), u"Safe mode is on: no mod runs.");
+    ModsEngine* const engine = ModsEngine::ForProfile(profile->GetPath());
+    if (engine && !mods_subscription_) {
+      mods_subscription_ = engine->AddChangedCallback(base::BindRepeating(
+          [](base::WeakPtr<SettingsView> view) {
+            if (view && view->section_ == kPageMods) view->QueueSelect(kPageMods);
+          },
+          weak_.GetWeakPtr()));
+    }
+    if (!engine || !engine->has_scan()) {
+      Note(Card(), u"Looking…");
+    } else {
+      if (!engine->scan_problem().empty()) Note(Card(), base::UTF8ToUTF16(engine->scan_problem()));
+      const std::vector<config::ModPageFacts> mods = engine->PageFacts();
+      if (mods.empty()) Note(Card(), u"No mods yet. `crescent mods new <id>` makes one.");
+      for (const config::ModPageFacts& facts : mods) ModCard(config::BuildModPageRow(facts));
+    }
+    if (!mods_result_.empty()) Label(body_, base::UTF8ToUTF16(mods_result_), true);
+    CodeFromElsewhereCard();
+#endif
+  }
+#if !BUILDFLAG(IS_WIN)
+  void ModCard(const config::ModPageRow& mod) {
+    auto* card = Card();
+    const std::u16string title = base::UTF8ToUTF16(mod.title);
+    auto* row = Row(card, title);
+    row->AddSubtitle(base::UTF8ToUTF16(mod.detail));
+    auto* toggle = row->AddChildView(std::make_unique<SettingsSwitch>());
+    StyleToggle(toggle);
+    toggle->GetViewAccessibility().SetName(u"Mod " + title);
+    toggle->SetIsOn(mod.switch_on);
+    toggle->SetEnabled(mod.switch_enabled);
+    toggle->SetCallback(base::BindRepeating(&SettingsView::SwitchMod, weak_.GetWeakPtr(), mod.id, base::Unretained(toggle)));
+    if (!mod.state.empty()) Note(card, base::UTF8ToUTF16(mod.state));
+    if (!mod.problem.empty()) Note(card, base::UTF8ToUTF16(mod.problem));
+    if (mod.review) {
+      Action(card, u"Read what it asks for now", u"Review…", base::BindRepeating(&SettingsView::TurnOnMod, weak_.GetWeakPtr(), mod.id), u"Review " + title);
+    }
+    if (mod.show_files) {
+      Action(card, u"What is in its folder", u"Show files", base::BindRepeating(&SettingsView::ShowFilesOfMod, weak_.GetWeakPtr(), mod.id), u"Show files of " + title);
+    }
+    if (mod.open_folder) {
+      Action(card, u"Its folder in your config folder", u"Open folder", base::BindRepeating(&SettingsView::OpenModFolder, weak_.GetWeakPtr(), mod.id), u"Open folder of " + title);
+    }
+  }
+  // Off needs no question. On is only ever asked in the prompt: the switch goes back until the mod is on.
+  void SwitchMod(const std::string& id, views::ToggleButton* toggle) {
+    if (!browser_) return;
+    if (toggle->GetIsOn()) {
+      toggle->SetIsOn(false);
+      TurnOnMod(id);
+      return;
+    }
+    if (ModsEngine* const engine = ModsEngine::ForProfile(browser_->GetProfile()->GetPath())) engine->TurnOff(id, base::OnceClosure());
+  }
+  void TurnOnMod(const std::string& id) {
+    if (!browser_) return;
+    ReviewModTurnOn(browser_.get(), id, base::BindRepeating([](base::WeakPtr<SettingsView> view) { return !!view; }, weak_.GetWeakPtr()),
+                    base::BindOnce(&SettingsView::ModSaid, weak_.GetWeakPtr()));
+  }
+  void ShowFilesOfMod(const std::string& id) {
+    if (!browser_) return;
+    ShowModFiles(browser_.get(), id, base::BindRepeating([](base::WeakPtr<SettingsView> view) { return !!view; }, weak_.GetWeakPtr()),
+                 base::BindOnce(&SettingsView::ModSaid, weak_.GetWeakPtr()));
+  }
+  void ModSaid(std::string said) {
+    mods_result_ = std::move(said);
+    if (section_ == kPageMods) QueueSelect(kPageMods);
+  }
+  void OpenModFolder(const std::string& id) {
+    const ConfigService* config = ConfigService::Get();
+    if (!browser_ || !config) return;
+    platform_util::OpenItem(browser_->GetProfile(), config->config_folder().AppendASCII(config::kModsFolderName).Append(base::FilePath::FromUTF8Unsafe(id)),
+                            platform_util::OPEN_FOLDER, base::DoNothing());
+  }
+#endif
 
   // This window's Profile's account while it is signed in; "" when it is not, or the account service has not told its id yet.
   std::string ProfileAccountId() {
@@ -3896,12 +3992,11 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     ProgramsCard();
 #if !BUILDFLAG(IS_WIN)
     ScriptsCard();
-    CodeFromElsewhereCard();
 #endif
   }
 #if !BUILDFLAG(IS_WIN)
-  // Settings > Advanced > Code from elsewhere (docs/plans/v0.2/themes-boosts-mods.md, B5): what waits in quarantine, and the one way out of it, the Review dialog with its Approve.
-  // Settings > Mods (row 14) will list the same versions beside each mod; this is the entry that exists until then, and the only one for a boost's script and a script.
+  // Settings > Mods > Code from elsewhere (docs/plans/v0.2/themes-boosts-mods.md, B5): what waits in quarantine, and the one way out of it, the Review dialog with its Approve.
+  // It is the only way for a boost's script and a script too.
   void CodeFromElsewhereCard() {
     if (!ConfigService::Get() || browser_->GetProfile()->IsGuestSession() || browser_->GetProfile()->IsOffTheRecord()) return;
     Header(u"Code from elsewhere");
@@ -3910,6 +4005,15 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
           u"Mods, SuperBoosts and scripts that came from another folder wait here, switched off and never run. You read them, and only your click on Approve puts them in your "
           u"config folder. Not now changes nothing.",
           true);
+    if (!code_subscription_) {
+      code_subscription_ = AddQuarantineChangedCallback(base::BindRepeating(
+          [](base::WeakPtr<SettingsView> view) {
+            if (!view) return;
+            view->code_waiting_requested_ = false;
+            if (view->section_ == kPageMods) view->QueueSelect(kPageMods);
+          },
+          weak_.GetWeakPtr()));
+    }
     if (!code_waiting_requested_) {
       code_waiting_requested_ = true;
       ListCodeFromElsewhere(base::BindOnce(
@@ -3917,7 +4021,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
             if (!view) return;
             view->code_waiting_ = std::move(waiting);
             view->code_waiting_read_ = true;
-            if (view->section_ == kPageAdvanced) view->QueueSelect(kPageAdvanced);
+            if (view->section_ == kPageMods) view->QueueSelect(kPageMods);
           },
           weak_.GetWeakPtr()));
     }
@@ -3927,10 +4031,10 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }
     if (!code_waiting_.whole && !code_waiting_.note.empty()) Note(card, base::UTF8ToUTF16(code_waiting_.note));
     if (code_waiting_.versions.empty()) Note(card, u"Nothing is waiting.");
-    size_t shown = 0;
+    // Every waiting version has its row: the page scrolls.
     for (const config::QuarantinedVersion& version : code_waiting_.versions) {
       const std::optional<config::QuarantineKey> key = config::ParseQuarantineName(version.item);
-      if (!key || ++shown > 20) continue;
+      if (!key) continue;
       std::string title = std::string(config::CodeKindName(key->kind)) + " " + key->id;
       if (version.origin) title += " · " + config::OriginLine(*version.origin);
       const std::u16string text = base::UTF8ToUTF16(title);
@@ -3947,7 +4051,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
                                   if (!view) return;
                                   view->code_result_ = std::move(result);
                                   view->code_waiting_requested_ = false;  // listed again: an approved version leaves the list
-                                  if (view->section_ == kPageAdvanced) view->QueueSelect(kPageAdvanced);
+                                  if (view->section_ == kPageMods) view->QueueSelect(kPageMods);
                                 },
                                 weak_.GetWeakPtr()));
   }
@@ -5990,7 +6094,12 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   std::vector<control::LogGroup> script_log_;
   bool script_log_read_ = false;
   bool script_log_stale_ = true;
-  config::WaitingVersions code_waiting_;  // Settings > Advanced > Code from elsewhere
+  config::WaitingVersions code_waiting_;  // Settings > Mods > Code from elsewhere
+  base::CallbackListSubscription code_subscription_;  // listed again when what waits changes
+#if !BUILDFLAG(IS_WIN)
+  base::CallbackListSubscription mods_subscription_;  // Settings > Mods is drawn again when the engine's statuses change
+  std::string mods_result_;                            // what came of the last turn-on or Show files
+#endif
   bool code_waiting_requested_ = false;
   bool code_waiting_read_ = false;
   std::string code_result_;

@@ -36,6 +36,9 @@
 #include "extensions/browser/unloaded_extension_reason.h"
 #include "extensions/browser/unpacked_installer.h"
 #include "extensions/common/extension.h"
+#include "extensions/common/permissions/api_permission.h"
+#include "extensions/common/permissions/permission_set.h"
+#include "extensions/common/url_pattern.h"
 
 namespace crescent {
 
@@ -97,6 +100,10 @@ void ModsService::Shutdown() {
     if (policy) policy->UnregisterProvider(provider_.get());
     provider_.reset();
   }
+  engine_subscription_ = base::CallbackListSubscription();
+  status_timer_.Stop();
+  // A Profile that is unloaded runs no mod any more: its rows leave config-status.json.
+  if (ConfigService* config = ConfigService::Get(); config && engine_) config->SetModStatuses(profile_->GetPath().BaseName().AsUTF8Unsafe(), {});
   engine_.reset();
 }
 
@@ -117,6 +124,10 @@ void ModsService::OnExtensionsReady() {
   if (extensions::ManagementPolicy* policy = extensions::ExtensionSystem::Get(profile_)->management_policy()) policy->RegisterProvider(provider_.get());
   registry_observation_.Observe(registry_);
   api_events_ = std::make_unique<ModApiEvents>(profile_, engine_.get());
+  engine_subscription_ = engine_->AddChangedCallback(base::BindRepeating(&ModsService::StatusLater, base::Unretained(this)));
+  refusals_->SetChangedCallback([service = weak_factory_.GetWeakPtr()] {
+    if (service) service->StatusLater();
+  });
   mods_subscription_ = config->SubscribeToMods(base::BindRepeating(&ModsService::OnModsChanged, base::Unretained(this)));
   // What Chromium loaded from its own memory of last time: turned off first where this run may not load mods at all, then everything is read.
   if (config->safe_mode_on() || !profile_->IsRegularProfile()) engine_->UnloadAll();
@@ -125,6 +136,17 @@ void ModsService::OnExtensionsReady() {
 
 void ModsService::OnModsChanged() {
   if (engine_) engine_->Rescan();
+}
+
+void ModsService::StatusLater() {
+  if (!engine_ || status_timer_.IsRunning()) return;
+  status_timer_.Start(FROM_HERE, base::Seconds(1), base::BindOnce(&ModsService::PublishStatus, base::Unretained(this)));
+}
+
+void ModsService::PublishStatus() {
+  ConfigService* config = ConfigService::Get();
+  if (!config || !engine_) return;
+  config->SetModStatuses(profile_->GetPath().BaseName().AsUTF8Unsafe(), engine_->StatusEntries(profile_->GetPath().BaseName().AsUTF8Unsafe(), refusals_.get()));
 }
 
 // ---- ModsHost, on Chromium's extension system ----
@@ -148,6 +170,18 @@ std::string ModsService::DisabledBecause(const std::string& extension_id) const 
     words += (words.empty() ? "" : ", ") + one;
   }
   return words;
+}
+
+std::vector<std::string> ModsService::StoredGrants(const std::string& extension_id) {
+  std::vector<std::string> out;
+  extensions::ExtensionPrefs* prefs = extensions::ExtensionPrefs::Get(profile_);
+  if (!prefs) return out;
+  // The set Chromium intersects with the manifest when it activates the extension (PermissionsManager, the bounded desired permissions).
+  const std::unique_ptr<extensions::PermissionSet> stored = prefs->GetDesiredActivePermissions(extension_id);
+  if (!stored) return out;
+  for (const extensions::APIPermission* api : stored->apis()) out.emplace_back(api->name());
+  for (const URLPattern& pattern : stored->explicit_hosts()) out.push_back(pattern.GetAsString());
+  return out;
 }
 
 ModsHost::Installed ModsService::Find(const std::string& extension_id) {

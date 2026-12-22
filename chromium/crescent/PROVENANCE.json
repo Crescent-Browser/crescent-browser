@@ -1301,6 +1301,12 @@
     "mod_manifest_handler.h": {
       "provenance": "crescent"
     },
+    "mods_add.cc": {
+      "provenance": "crescent"
+    },
+    "mods_add.h": {
+      "provenance": "crescent"
+    },
     "mods_engine.cc": {
       "provenance": "crescent"
     },
@@ -1320,6 +1326,9 @@
       "provenance": "crescent"
     },
     "mods_service_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "mods_settings_smoke.cc": {
       "provenance": "crescent"
     },
     "move_to_panel.cc": {

@@ -67,3 +67,6 @@ tab.adopt tab adopt
 eval eval
 theme.check theme check
 theme.render theme render
+mods.list mods list
+mods.add mods add
+mods.update mods update

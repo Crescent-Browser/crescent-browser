@@ -303,6 +303,22 @@ struct ConfigSyncReport {
 // so a reader can still tell the computers apart. The browser applies the same rule before it writes a computer record (ConfigSyncLink::RecordName).
 std::string StatusDeviceName(std::string_view name);
 
+// One mod of one Profile (docs/plans/v0.2/themes-boosts-mods.md, B2 "Refusals"): what it is, why it does not run, and the last calls of chrome.crescent that were refused.
+struct ModStatusRefusal {
+  std::string method, code, permission, time;  // permission empty for NOT_AVAILABLE
+  bool operator==(const ModStatusRefusal&) const = default;
+};
+struct ModStatusEntry {
+  std::string profile;  // the Profile's folder
+  std::string id;
+  std::string state;  // ModStateName
+  bool on = false;
+  bool running = false;
+  std::vector<std::string> problems;
+  std::vector<ModStatusRefusal> refused;  // the oldest first
+  bool operator==(const ModStatusEntry&) const = default;
+};
+
 struct StatusDocument {
   std::string folder;        // empty when no folder could be chosen
   bool folder_exists = false;
@@ -317,6 +333,7 @@ struct StatusDocument {
   std::optional<ConfigSyncReport> config_sync = std::nullopt;  // not listed when not given
   std::optional<ThemedStatus> themed = std::nullopt;  // the theme templates and their targets (themed_status.h); not listed when the browser has not run a pass
   std::optional<SafeModeStatus> safe_mode = std::nullopt;  // listed only while safe mode is on (safe_mode.h)
+  std::vector<ModStatusEntry> mods = {};  // every mod of every Profile that is open; not listed when there are none
   bool folder_exists_unknown = false;  // whether it exists could not be found out (the file system gave an error): JSON says null; `folder_exists` is then false
 };
 inline constexpr int kStatusVersion = 1;

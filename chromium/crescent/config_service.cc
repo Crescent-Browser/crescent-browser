@@ -6,6 +6,7 @@
 #include <atomic>
 #include <bit>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <string_view>
@@ -1099,6 +1100,13 @@ class ConfigService::Worker {
     DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
     if (folders == live_folder_statuses_) return;
     live_folder_statuses_ = std::move(folders);
+    if (status_written_) WriteStatusFile();
+  }
+
+  void SetModStatuses(std::string profile, std::vector<config::ModStatusEntry> mods) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    if (mods == mod_statuses_[profile]) return;
+    mod_statuses_[profile] = std::move(mods);
     if (status_written_) WriteStatusFile();
   }
 
@@ -2511,6 +2519,7 @@ class ConfigService::Worker {
       }
     }
     document.live_folders = live_folder_statuses_;
+    for (const auto& [profile, mods] : mod_statuses_) document.mods.insert(document.mods.end(), mods.begin(), mods.end());
     document.migrations = options_.migrations;
     document.theme_sync = theme_sync_;
     document.themed = themed_;
@@ -2939,6 +2948,7 @@ class ConfigService::Worker {
   // The programs the files declare, and the last run of each kind and id, by "<kind>:<id>", for this run of the browser.
   std::vector<config::ProgramEntry> declared_programs_;
   std::vector<config::LiveFolderStatus> live_folder_statuses_;
+  std::map<std::string, std::vector<config::ModStatusEntry>> mod_statuses_;  // by Profile folder
   std::map<std::string, config::ProgramLastRun> last_program_runs_;
   std::map<base::FilePath, std::unique_ptr<HeardWatcher>> hook_watchers_;  // by the target of a linked hooks folder
   std::unique_ptr<HeardWatcher> folder_watcher_;
@@ -3025,6 +3035,11 @@ void ConfigService::SetDeclaredProgramsOfKind(std::string kind, std::vector<conf
 void ConfigService::SetLiveFolderStatuses(std::vector<config::LiveFolderStatus> folders) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   worker_.AsyncCall(&Worker::SetLiveFolderStatuses).WithArgs(std::move(folders));
+}
+
+void ConfigService::SetModStatuses(std::string profile, std::vector<config::ModStatusEntry> mods) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::SetModStatuses).WithArgs(std::move(profile), std::move(mods));
 }
 
 void ConfigService::ReportProgramRun(config::ProgramLastRun last) {

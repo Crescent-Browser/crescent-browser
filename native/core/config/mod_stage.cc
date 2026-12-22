@@ -11,6 +11,7 @@
 #include <utility>
 
 #include "native/core/config/migrations.h"
+#include "native/core/config/mods_page.h"
 
 namespace crescent::config {
 
@@ -506,6 +507,7 @@ ModsScan ScanMods(const std::string& config_folder, const std::string& staging_r
       mod.kind = ScanKind::kValid;
       mod.hash = read.reading.hash;
       mod.permissions_hash = CodePermissionsHash(*read.reading.item);
+      mod.asks = ModAskKeys(*read.reading.item);
       mod.file_count = read.reading.item->files.size();
       if (!staging_root.ok()) {
         mod.stage_error = staging_error;

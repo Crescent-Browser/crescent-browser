@@ -210,6 +210,8 @@ struct ApprovalOutcome {
   bool replaced = false;   // what was in the config folder was kept in config-backups/ and replaced
   std::string error;       // when not ok: one sentence
   std::string note;        // when ok: something that is not finished, as a sentence
+  bool origin_changed = false;  // not ok: the waiting version says another origin than the one shown; it is to be shown again
+  bool record_left = false;     // a record of an approval of this item is still in the store (or that could not be told): a mod stays held
 };
 
 // ---- Building the item from what is in a folder ----

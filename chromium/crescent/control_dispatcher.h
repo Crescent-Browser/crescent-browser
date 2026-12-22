@@ -94,6 +94,11 @@ class ControlHost : public control::ActionHost, public control::PageHost, public
   // runs once, later, with what the pass did, or with none when this browser has no theme templates running yet. Nothing else is asked of the pass: a Replace or a Leave
   // is the person's, from Settings (crescent/themed_service.h, Answer), and no verb carries one.
   virtual void RenderThemes(bool check, const std::string& only, base::OnceCallback<void(std::optional<config::ThemedStatus>)> done) = 0;
+  // `mods add` (`source`) and `mods update` (`update_id`): puts a version where a person reviews it (crescent/mods_add.h), and never approves or turns on. `done` has why
+  // not, or nothing and the version. A host that cannot says so.
+  virtual void AddMod(const std::string& source, const std::string& update_id, base::OnceCallback<void(std::string, control::ModAdded)> done);
+  // The mods of the Profile in `profile_dir` as its engine knows them, and the config folder they are in; nullopt when the Profile has no engine.
+  virtual std::optional<std::vector<control::ModFacts>> ModStates(const std::string& profile_dir, std::string* folder);
 };
 
 class ControlDispatcher {
@@ -259,6 +264,7 @@ class ControlDispatcher {
   void Abandon(Pending pending);
   void Reloaded(Pending pending);
   void ThemeRendered(Pending pending, std::optional<config::ThemedStatus> status);
+  void ModAddDone(Pending pending, std::string error, control::ModAdded added);
   void LogRead(Pending pending, std::vector<std::string> lines);
   // What a list or `log` may show this request's caller.
   control::ListContext ListContextFor(const Pending& pending) const;

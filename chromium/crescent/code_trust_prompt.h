@@ -11,8 +11,10 @@
 
 #include <string>
 
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "crescent/code_trust.h"
+#include "crescent/mods_add.h"
 #include <native/core/config/code_trust.h>
 
 class BrowserWindowInterface;
@@ -31,12 +33,28 @@ class CodeTrustPrompt {
 // the config service's file sequence, from its record; what cannot be settled is said in the note, and a mod that is in that state stays off.
 void ListCodeFromElsewhere(base::OnceCallback<void(config::WaitingVersions)> done);
 
+// `callback` runs on the UI thread after what waits may have changed (a `mods add`, an approval), until the subscription is dropped.
+base::CallbackListSubscription AddQuarantineChangedCallback(base::RepeatingClosure callback);
+
 // Reads one waiting version, shows the dialog and, on Approve, approves it (off the UI thread). `finished` says in a sentence what came of it (also for Not now: "Nothing was changed.").
 // One review is open at a time; another is refused with a sentence. The review belongs to whoever asked: `still_wanted` is asked before the dialog opens (after the keys came and
 // after the version was read), and a review nobody wants any more is dropped there ("Nothing was changed."). Reading, hashing and comparing run on a background sequence; only
 // the install and the backup run on the config service's file sequence.
 void ReviewCodeFromElsewhere(BrowserWindowInterface* window, config::CodeKind kind, const std::string& id, const std::string& hash, base::RepeatingCallback<bool()> still_wanted,
                              base::OnceCallback<void(std::string)> finished);
+
+// ---- Mods (PR 14) ----
+
+// `mods add` and `mods update` (mods_add.h): `request` without its folders, which are filled in here. Runs off the UI thread; `done` runs on it. It only puts a version where
+// it waits.
+void AddModFromElsewhere(ModAddRequest request, base::OnceCallback<void(ModAddResult)> done);
+
+// The turn-on prompt of mods/<mod_id> for the window's Profile: what the mod asks for, and **Turn on**, which takes only a person's press (the button of the approval window)
+// and turns on exactly the content the prompt was made from (ModsEngine::TurnOn refuses anything else). `finished` says what came of it. Shares "one review at a time".
+void ReviewModTurnOn(BrowserWindowInterface* window, const std::string& mod_id, base::RepeatingCallback<bool()> still_wanted, base::OnceCallback<void(std::string)> finished);
+
+// The mod's files, whole, in a window with nothing but Close.
+void ShowModFiles(BrowserWindowInterface* window, const std::string& mod_id, base::RepeatingCallback<bool()> still_wanted, base::OnceCallback<void(std::string)> finished);
 
 }  // namespace crescent
 

@@ -49,6 +49,7 @@ struct CodeDescription {
   config::CodeKind kind = config::CodeKind::kMod;
   std::string id;
   std::string hash;
+  config::CodeOrigin origin;  // where the view says it came from: the approval is bound to it
   config::ApprovalView view;
   CodeDescription();
   CodeDescription(const CodeDescription&);
@@ -61,6 +62,7 @@ struct CodeRecovery {
   size_t committed = 0;    // the new files were in place: the approval is recorded now
   size_t rolled_back = 0;  // they were not: the old copy is as it was
   std::vector<std::string> stuck_mods;  // ids of mods whose approval could not be settled: they stay off until it is
+  bool whole = true;  // every record of an approval that was under way could be read: only then does a mod that is not in `stuck_mods` count as settled
   std::vector<std::string> problems;  // sentences: what could not be settled, and the paths a person has to look at
   CodeRecovery();
   CodeRecovery(const CodeRecovery&);
@@ -83,6 +85,7 @@ class PreparedApproval {
  private:
   friend class CodeTrust;
   bool ok_ = false;
+  bool origin_changed_ = false;
   std::string error_;
   config::CodeKind kind_ = config::CodeKind::kMod;
   std::string id_;
@@ -107,6 +110,8 @@ class CodeTrust {
   // The one transport of this version: a local folder. What is in it is read, checked and put in quarantine; nothing reaches the config folder. Refused when the approvals
   // cannot be read (the versions that are approved must not be evicted).
   config::QuarantinePut PutFolder(config::CodeKind kind, const std::string& id, const std::string& source, base::Time now);
+  // The same for a folder the browser fetched (a git clone, mods_add.h): `source` is that temporary folder, and `origin` says where it came from. The same refusals.
+  config::QuarantinePut PutFetched(config::CodeKind kind, const std::string& id, const std::string& source, config::CodeOrigin origin, base::Time now);
 
   // What is waiting for a person: every version in quarantine that is not the approved one.
   config::WaitingVersions Waiting();
@@ -114,16 +119,16 @@ class CodeTrust {
   // What the prompt shows for one version in quarantine.
   CodeDescription Describe(config::CodeKind kind, const std::string& id, const std::string& hash);
 
-  // Approves the version `hash` of the item, in two parts so that the slow one can be done anywhere.
+  // Approves the version `hash` of the item, and the origin `shown` with it (another origin is refused with `origin_changed`), in two parts so that the slow one can be done anywhere.
   //   Prepare: the click is a person's, the version is read from quarantine and built again (reading and hashing). It changes nothing and does not touch the trust store.
   //   Finish: (on the config service's file sequence) first what an earlier approval of this item left is settled from its record; then the key that seals has to be there, a
   //   transaction record naming the two random names the install will use is written, sealed; then exactly the files are copied into the config folder (keeping what was
   //   there in config-backups/); then the destination is read back and equals the hash; and only then the approval becomes the one on record and the transaction record goes.
   //   When the install fails, what it did is undone from the record's own rules and the transaction record goes; when that cannot be done, the record stays and the next
   //   approval, or a listing, settles it. The item is not turned on by this: a mod stays off, a boost script and a script are on as any file there is.
-  PreparedApproval Prepare(ApprovalClick click, config::CodeKind kind, const std::string& id, const std::string& hash);
+  PreparedApproval Prepare(ApprovalClick click, config::CodeKind kind, const std::string& id, const std::string& hash, const config::CodeOrigin& shown);
   config::ApprovalOutcome Finish(PreparedApproval prepared, base::Time now);
-  config::ApprovalOutcome Approve(ApprovalClick click, config::CodeKind kind, const std::string& id, const std::string& hash, base::Time now);
+  config::ApprovalOutcome Approve(ApprovalClick click, config::CodeKind kind, const std::string& id, const std::string& hash, const config::CodeOrigin& shown, base::Time now);
 
   // Settles every approval that was under way (a record in the store), from that record's names and from nothing else: the new files in place are recorded as approved, the
   // old copy is put back otherwise, and what cannot be settled is left as it is and named. A folder without a record is never touched. A listing does this, and Finish does it for
@@ -137,6 +142,8 @@ class CodeTrust {
   const base::FilePath& config_folder() const { return config_folder_; }
 
  private:
+  config::ApprovalOutcome Install(PreparedApproval prepared, base::Time now);
+
   base::FilePath data_folder_;
   base::FilePath config_folder_;
   CodeTrustStore store_;

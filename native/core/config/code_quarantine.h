@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "native/core/config/code_trust.h"
+#include "native/core/fs/fs.h"
 
 namespace crescent::config {
 
@@ -43,6 +44,33 @@ struct QuarantinePut {
 // is approved now: those versions are never removed. `now` is the time put in origin.json (its `at` is set from it; the rest of `origin` is the caller's).
 QuarantinePut PutFolderInQuarantine(const std::string& data_folder, CodeKind kind, const std::string& id, const std::string& source, CodeOrigin origin, int64_t now,
                                     const std::vector<std::string>& approved_hashes);
+
+// The id a mod's folder says it has (crescent.id of its manifest.json), for naming what `PutFolderInQuarantine` is to take: empty, with `why`, when it says none that can be
+// taken from elsewhere. It decides nothing else: the put reads and checks the whole folder again.
+std::string ModIdOfFolder(const std::string& source, std::string* why);
+
+// The scratch folder a `mods add` clones into: <data>/Crescent Sync/fetch/<name>, mode 0700. The parents are opened one from the other without following a link, the folder
+// itself has to be new, and only it is ever removed, from the parent that was opened. Removed when this goes (a crash or a quit in the middle leaves it).
+class FetchFolder {
+ public:
+  FetchFolder();
+  ~FetchFolder();
+  FetchFolder(const FetchFolder&) = delete;
+  FetchFolder& operator=(const FetchFolder&) = delete;
+  // False, with `why` a sentence: a link or something else on the way, or `name` is taken. `name` is one path part that nothing has had.
+  bool Make(const std::string& data_folder, const std::string& name, std::string* why);
+  const std::string& path() const { return path_; }  // empty before a Make that succeeded
+  // Makes the folder `name` in it, mode 0700.
+  bool MakeChild(const std::string& name);
+  // Removes `entry`, and everything in it, from the folder `child` of this one. True also when there is none.
+  bool RemoveIn(const std::string& child, const std::string& entry);
+
+ private:
+  fs::Folder parent_;
+  fs::Folder folder_;
+  std::string name_;
+  std::string path_;
+};
 
 // ---- Looking at it ----
 

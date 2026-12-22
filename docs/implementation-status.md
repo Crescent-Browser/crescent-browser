@@ -1,5 +1,45 @@
 # Implementation status — 2026-11-13
 
+## Settings > Mods (2026-12-22, v0.2 step 7, PR 14, branch `v0.2/mods-settings`)
+
+**What was built.**
+- **Settings > Mods**, a new page, last in the sidebar: every folder of `mods/` with name, version, kinds, state and problem, a switch per Profile, **Show files**, **Open folder**, **Review…** on a mod that changed, and **Code from elsewhere**, which moved here from Advanced. The rows are decided in `native/core/config/mods_page.{h,cc}`.
+- **The turn-on prompt** (`code_trust_prompt.cc`): the approval window with the button **Turn on** and its guard. It shows what the mod can do at once, what Chromium asks later, what replaces what, and marks new asks. `ModsEngine::TurnOn` takes only the hash it showed. The approval window now also says when a mod of the same id is on.
+- **`crescent mods add <folder | https git url>` and `mods update <id>`** (`mods_add.{h,cc}`): into quarantine through `CodeTrust`, nothing else. git runs with no configuration of the person's, no hooks, submodules, templates or password, https only, 60 s and 64 MiB, `.git` removed, in `<data>/Crescent Sync/fetch/`, and is killed at quit. New verbs `mods.list`, `mods.add`, `mods.update`; new capability `mods.add`, which prompts.
+- **`crescent mods list`** says which mods are on in the Profile. **`config-status.json`** has `mods[]`: id, profile, state, on, running, problems, refused.
+
+**Checks that ran (2026-12-22).** ctest, the touched tests under AddressSanitizer, the Python and node tests (one known Python failure: the ad-hoc release pipeline). Nothing in `chromium/crescent` that includes a Chromium header **was built or run**: `mods_settings_smoke`, the page, the prompt, the service's status writing and the control verbs need the Chromium build.
+
+**Live checks on a packaged development browser.** `tools/chromium-mods-settings-live-smoke.mjs` (headless): `mods list` gives the states, `config-status.json` has them, a changed mod is seen as changed, and `mods add` with no grant puts nothing anywhere. By hand:
+1. Settings > Mods lists a new mod as off; the switch opens the prompt and the switch stays off until it is turned on. A Private and a Guest window say mods are not available.
+2. In the prompt, Return, an early press and an accessibility press do nothing; a click after half a second turns it on. Edit a file while the prompt is up and press: nothing is turned on.
+3. Add a permission: the row says it changed, **Review…** marks the one new ask and says what it replaces.
+4. **Show files** shows each file whole and has only Close. **Open folder** opens the folder.
+5. `crescent mods add` of a folder and of a public https repository, allowing the prompt: each waits under Code from elsewhere; **Review…**, approve, turn on. Then `mods update` with a new permission.
+6. Refuse the grant: nothing is fetched. Quit during a slow clone: no git process is left.
+7. A mod of the same id that is on: the approval window says it is replaced, and it is off afterwards.
+8. After a refused `chrome.crescent` call, `config-status.json` has it under `refused`.
+
+**Second round (2026-12-22).**
+- `mods add` makes a new scratch folder under `Crescent Sync/fetch/`, never through a link, and removes only that. git follows no redirect, and everything it writes counts against the size.
+- A turn-on shows the optional permissions and sites the Profile's browser already has stored for the mod's id as "Allowed earlier, and allowed again", and refuses when more is stored at the press.
+- An approval is bound to the origin shown. A mod has two holds: the approval under way, and an unsettled record.
+- The file runner is taken on the UI thread. **Code from elsewhere** is read again after each change and each visit, with a row for every version. An unloaded Profile takes its rows out of `config-status.json`. Every text of a mod on the page is bounded and escaped.
+- Checks that fail without each: `crescent_config_code_trust` (scratch folder), `crescent_config_mods_page` (stored grants, holds, bounded text), `tests/mods-settings-wiring.test.mjs` (file runner, GN dependency, list, unloaded Profile: it reads the source, it does not run it), and the Chromium smokes `mods_settings_smoke` and `code_trust_smoke`, which were not built.
+- By hand, too: allow an optional permission, turn the mod off and on again (the prompt says it was allowed earlier); run `mods add` while Settings > Mods is open (the list grows); unload a Profile (its `mods[]` rows go).
+
+**Departures and cuts.**
+- A scratch folder left by a crash or a quit in the middle of a fetch is not removed later.
+- A stored site shows as Chromium stores it, so a required site written with a path can also be listed as allowed earlier when the mod has optional sites.
+- A redirect is recognised by git's sentence ("returned error: 30x"); another git's wording gives git's own line.
+- The list of what waits has no paging: the page scrolls.
+- `chrome.crescent` **optional permissions** (history) are not asked for: `crescent.history` is not built, and asking needs grants at run time and a second prompt. The turn-on prompt lists them as never given.
+- The prompt says only that the mod is in `mods/`; where an approved copy came from is shown when it is approved, not again.
+- `mods add` takes no bundle file, and from git only a mod at the top of the repository. It does not use the browser's proxy settings.
+- On macOS `mods add` needs the developer tools' git (it never starts `/usr/bin/git`, which would ask to install them).
+
+**For later rows.** Row 8 (bundles) puts into quarantine with `CodeTrust::PutFetched` and an origin of kind bundle; the review and the page need no change. A view that needs the engine uses `ModsEngine::ForProfile` and `AddChangedCallback`.
+
 ## chrome.crescent, the parts that act (2026-12-22, v0.2 step 7, PR 16, branch `v0.2/chrome-crescent-act`)
 
 **What was built.**

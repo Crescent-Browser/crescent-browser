@@ -186,6 +186,27 @@ std::string BuildLiveFoldersJson(const std::vector<LiveFolderStatus>& folders) {
   return out;
 }
 
+std::string BuildModsJson(const std::vector<ModStatusEntry>& mods) {
+  std::string out = "[";
+  for (size_t i = 0; i < mods.size(); ++i) {
+    const ModStatusEntry& mod = mods[i];
+    out += i == 0 ? "\n    {" : ",\n    {";
+    out += "\"id\": " + JsonString(mod.id) + ", \"profile\": " + JsonString(mod.profile) + ", \"state\": " + JsonString(mod.state) + ", \"on\": " + (mod.on ? "true" : "false") +
+           ", \"running\": " + (mod.running ? "true" : "false") + ", \"problems\": [";
+    for (size_t p = 0; p < mod.problems.size(); ++p) out += (p ? ", " : "") + JsonString(mod.problems[p]);
+    out += "], \"refused\": [";
+    for (size_t r = 0; r < mod.refused.size(); ++r) {
+      const ModStatusRefusal& refusal = mod.refused[r];
+      out += std::string(r ? ", " : "") + "{\"method\": " + JsonString(refusal.method) + ", \"code\": " + JsonString(refusal.code);
+      if (!refusal.permission.empty()) out += ", \"permission\": " + JsonString(refusal.permission);
+      out += ", \"time\": " + JsonString(refusal.time) + "}";
+    }
+    out += "]}";
+  }
+  out += "\n  ]";
+  return out;
+}
+
 std::string BuildStatusJson(const StatusDocument& document) {
   std::string out = "{\n  \"version\": " + std::to_string(kStatusVersion) + ",\n  \"folder\": ";
   if (document.folder.empty()) {
@@ -247,6 +268,7 @@ std::string BuildStatusJson(const StatusDocument& document) {
   if (document.config_sync.has_value()) out += ",\n  \"configSync\": " + BuildConfigSyncJson(*document.config_sync);
   if (document.themed.has_value()) out += ",\n  \"themed\": " + BuildThemedJson(*document.themed, 2);
   if (document.safe_mode.has_value() && document.safe_mode->on) out += ",\n  \"safeMode\": " + BuildSafeModeJson(*document.safe_mode);
+  if (!document.mods.empty()) out += ",\n  \"mods\": " + BuildModsJson(document.mods);
   out += "\n}\n";
   return out;
 }

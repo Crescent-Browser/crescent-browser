@@ -30,6 +30,7 @@ void ModRefusalLog::Store(std::string_view mod_id, std::string_view method, std:
   record.permission = std::string(permission);
   record.time_ms = now_ms;
   records.push_back(std::move(record));
+  if (changed_) changed_();
 }
 
 ModRefusalParts ModApiRefusalParts(std::string_view message) {

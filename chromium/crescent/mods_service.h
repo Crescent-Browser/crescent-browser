@@ -9,12 +9,14 @@
 
 #include <memory>
 #include <string>
+#include <vector>
 
 #include "base/callback_list.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile_keyed_service_factory.h"
 #include "components/keyed_service/core/keyed_service.h"
@@ -64,6 +66,7 @@ class ModsService : public KeyedService, public ModsHost, public extensions::Ext
   void Enable(const std::string& extension_id) override;
   void Disable(const std::string& extension_id) override;
   void Uninstall(const std::string& extension_id) override;
+  std::vector<std::string> StoredGrants(const std::string& extension_id) override;
 
   // extensions::ExtensionRegistryObserver:
   void OnExtensionLoaded(content::BrowserContext* browser_context, const extensions::Extension* extension) override;
@@ -80,6 +83,9 @@ class ModsService : public KeyedService, public ModsHost, public extensions::Ext
   void OnExtensionsReady();
   std::string DisabledBecause(const std::string& extension_id) const;
   void OnModsChanged();
+  // config-status.json's `mods`: the engine's statuses and the last refusals, written a moment after they change (a mod that is refused in a loop writes once a second).
+  void StatusLater();
+  void PublishStatus();
   void OnInstallerDone(LoadDone done, const extensions::Extension* extension, const base::FilePath& path, const std::u16string& error);
 
   raw_ptr<Profile> profile_;
@@ -93,6 +99,8 @@ class ModsService : public KeyedService, public ModsHost, public extensions::Ext
   std::unique_ptr<ModApiEvents> api_events_;
   base::ScopedObservation<extensions::ExtensionRegistry, extensions::ExtensionRegistryObserver> registry_observation_{this};
   base::CallbackListSubscription mods_subscription_;
+  base::CallbackListSubscription engine_subscription_;
+  base::OneShotTimer status_timer_;
   base::WeakPtrFactory<ModsService> weak_factory_{this};
 };
 #endif  // !BUILDFLAG(IS_WIN)

@@ -94,6 +94,7 @@ struct ScannedMod {
   std::vector<ModKind> kinds;
   std::string hash;              // the content hash, when valid
   std::string permissions_hash;  // CodePermissionsHash of the item, when valid
+  std::vector<std::string> asks;  // ModAskKeys of the item, when valid
   size_t file_count = 0;
   size_t error_count = 0, warning_count = 0;
   std::vector<std::string> warnings;  // the first few warnings, as "KEY: message"

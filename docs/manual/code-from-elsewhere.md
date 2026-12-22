@@ -13,11 +13,11 @@ Code from elsewhere waits in the folder `Crescent Sync/incoming/` inside Crescen
 * At most five versions of one item are kept, and 64 MiB in all. A version you approved is never the one that is dropped to make room.
 * Nothing that loads or runs code looks there: not the mods, not the SuperBoosts, not your scripts and hooks, not the file watcher. They look in your config folder only.
 
-The only way in is a folder on this computer. There is no command or button to bring one in yet: that comes with the Mods page of Settings, so for now this page describes what happens once something is waiting. Records from other computers, bundles and git come later. Hooks are not taken from elsewhere at all.
+A mod comes in with `crescent mods add <folder | https git address>`, and a newer version with `crescent mods update <id>` ([agents and mods](agents.md#adding-a-mod-from-a-folder-or-a-git-repository)). Both only put it here. There is no command yet for a SuperBoost or a script. Records from other computers and bundles come later. Hooks are not taken from elsewhere at all.
 
 ## Looking at it
 
-**Settings > Advanced > Code from elsewhere** lists what waits. **Review…** opens a window that says:
+**Settings > Mods**, under **Code from elsewhere**, lists what waits. **Review…** opens a window that says:
 
 * what it is (a mod, a SuperBoost or a script), how many files, and how big;
 * where it came from, in words, and that it is not signed;
@@ -45,6 +45,7 @@ Only your click does it. No command of the `crescent` tool, no script, no mod, n
 * Then the files are put in place and read back from where they are. Only then is the approval recorded (which version, which counter, where from, and when) and the note removed. It is never synced and never in your config folder.
 * If the files cannot be put in place, they are put back as they were and the note goes. A mod that was on is off then, and Crescent says so; it stays off until you turn it on.
 * A mod that was turned on in a Profile starts off again when you approve a copy of it, even a copy identical to the one that was on.
+* The approval is for the origin the window showed too. If the waiting version says another origin when you press, it is not approved and the window is shown again.
 * **A mod stays off.** Approving copies it; you turn it on yourself in Settings. A SuperBoost's script and a script are as on as any file in your config folder, and a script still needs **Run my programs** ([Programs Crescent runs](programs.md)).
 
 ## After you edit it
@@ -55,7 +56,7 @@ An item you approved and then changed by hand, even by one letter, is yours from
 
 * If Crescent cannot read its record of what you approved (the Keychain refused, or the file is damaged), it says so, puts nothing aside and approves nothing. It never takes an unreadable record for "never approved".
 * If the note cannot be written, nothing is copied. If the files cannot be put in place, the old copy is as it was. Either way Crescent says so.
-* If Crescent stopped in the middle of an approval, the next approval of that item, or opening this list in Settings, reads the note and finishes the job: when the new files are in place they are recorded as approved, and otherwise the old copy is put back and what was half done is removed. It acts on the names in the note and nothing else. A folder in your config folder whose name only looks like one of these (such as `.approving-draft`) is yours and is never touched. If the note cannot be acted on (someone changed the folder meanwhile), Crescent changes nothing, names the paths that need you, and a mod in that state stays off.
+* If Crescent stopped in the middle of an approval, the next approval of that item, or opening this list in Settings, reads the note and finishes the job: when the new files are in place they are recorded as approved, and otherwise the old copy is put back and what was half done is removed. It acts on the names in the note and nothing else. A folder in your config folder whose name only looks like one of these (such as `.approving-draft`) is yours and is never touched. If the note cannot be acted on (someone changed the folder meanwhile), Crescent changes nothing, names the paths that need you, and a mod in that state stays off until Crescent finds the note settled.
 * A review belongs to the Settings window that asked for it. If that window is closed before the review opens, the review is dropped and nothing changes. Reading and comparing a big version does not hold up the browser.
 * The `Crescent Sync` folder, the config folder, and `mods/`, `superboosts/` and `scripts/` in it must be real folders. If one of them is a link, Crescent writes nothing through it and says so. (A config folder that a dotfile manager links in from elsewhere cannot take approvals; point Crescent at the real folder.)
 * A Profile that is not open when you approve a mod keeps its own record of whether the mod is on, and decides at its first scan.

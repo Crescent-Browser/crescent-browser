@@ -199,6 +199,28 @@ ModDecision DecideMod(const ModRecord* before, const ModRead& read, const ModEnv
   return decision;
 }
 
+ModHolds::ModHolds() = default;
+ModHolds::~ModHolds() = default;
+void ModHolds::Approving(const std::string& id) { approving_.insert(id); }
+void ModHolds::Ended(const std::string& id, bool record_left) {
+  approving_.erase(id);
+  if (record_left) {
+    unsettled_.insert(id);
+  } else {
+    unsettled_.erase(id);
+  }
+}
+void ModHolds::Recovered(const std::vector<std::string>& stuck, bool whole) {
+  if (whole) unsettled_.clear();
+  unsettled_.insert(stuck.begin(), stuck.end());
+}
+bool ModHolds::Held(const std::string& id) const { return approving_.contains(id) || unsettled_.contains(id); }
+std::vector<std::string> ModHolds::All() const {
+  std::set<std::string> all = approving_;
+  all.insert(unsettled_.begin(), unsettled_.end());
+  return std::vector<std::string>(all.begin(), all.end());
+}
+
 TurnOnDecision DecideTurnOn(const ModRecord* before, const ModRead& read, std::string_view shown_hash, const ModEnvironment& environment) {
   TurnOnDecision decision;
   if (!environment.regular_profile) {
@@ -222,6 +244,7 @@ TurnOnDecision DecideTurnOn(const ModRecord* before, const ModRead& read, std::s
   decision.record.on = true;
   decision.record.approved = read.hash;
   decision.record.grant = read.permissions_hash;
+  decision.record.asked = read.asks;
   decision.record.changed.clear();
   return decision;
 }

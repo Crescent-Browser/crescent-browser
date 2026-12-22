@@ -98,15 +98,19 @@ CodeTrust::CodeTrust(base::FilePath data_folder, base::FilePath config_folder, s
 CodeTrust::~CodeTrust() = default;
 
 config::QuarantinePut CodeTrust::PutFolder(config::CodeKind kind, const std::string& id, const std::string& source, base::Time now) {
+  config::CodeOrigin origin;
+  origin.from = config::OriginFrom::kFolder;
+  origin.folder = source;
+  return PutFetched(kind, id, source, std::move(origin), now);
+}
+
+config::QuarantinePut CodeTrust::PutFetched(config::CodeKind kind, const std::string& id, const std::string& source, config::CodeOrigin origin, base::Time now) {
   const TrustListing approved = store_.List();
   if (!approved.whole) {
     config::QuarantinePut put;
     put.problems.push_back("The approvals could not be read, so nothing was put aside: " + approved.error);
     return put;
   }
-  config::CodeOrigin origin;
-  origin.from = config::OriginFrom::kFolder;
-  origin.folder = source;
   return config::PutFolderInQuarantine(data_folder_.AsUTF8Unsafe(), kind, id, source, origin, Seconds(now), ApprovedKeys(approved));
 }
 
@@ -174,6 +178,7 @@ CodeDescription CodeTrust::Describe(config::CodeKind kind, const std::string& id
   input.origin = &next.value.origin;
   input.name = next.value.name;
   input.in_config_folder_now = ConfigPlace(config_folder_, kind, id) != There::kNothing;
+  description.origin = next.value.origin;
   description.view = config::BuildApprovalView(input);
   description.ok = true;
   return description;
@@ -217,6 +222,7 @@ Settled Settle(CodeTrustStore& store, const base::FilePath& config_folder, const
 CodeRecovery CodeTrust::RecoverTransactions() {
   CodeRecovery report;
   const TransactionListing listing = store_.ListTransactions();
+  report.whole = listing.whole;
   if (!listing.whole) report.problems.push_back("The records of approvals that were under way could not be read: " + listing.error);
   for (const config::TrustTransaction& transaction : listing.transactions) {
     std::string said;
@@ -232,8 +238,10 @@ CodeRecovery CodeTrust::RecoverTransactions() {
   return report;
 }
 
-PreparedApproval CodeTrust::Prepare(ApprovalClick click, config::CodeKind kind, const std::string& id, const std::string& hash) {
+PreparedApproval CodeTrust::Prepare(ApprovalClick click, config::CodeKind kind, const std::string& id, const std::string& hash, const config::CodeOrigin& shown) {
   PreparedApproval prepared;
+  prepared.kind_ = kind;
+  prepared.id_ = id;
   if (!click.valid()) {
     prepared.error_ = "Only a click of the person approves.";
     return prepared;
@@ -243,8 +251,11 @@ PreparedApproval CodeTrust::Prepare(ApprovalClick click, config::CodeKind kind, 
     prepared.error_ = next.absent ? "That version is not waiting any more." : next.error;
     return prepared;
   }
-  prepared.kind_ = kind;
-  prepared.id_ = id;
+  if (next.value.origin != shown) {
+    prepared.origin_changed_ = true;
+    prepared.error_ = "Where this version came from changed after it was shown to you, so it was not approved.";
+    return prepared;
+  }
   prepared.read_ = std::move(next.value);
   prepared.ok_ = true;
   return prepared;
@@ -253,6 +264,17 @@ PreparedApproval CodeTrust::Prepare(ApprovalClick click, config::CodeKind kind, 
 // The record of the approval is written before anything in the config folder changes, the files are published, and the approval is the one on record only after the destination
 // was read back. Recovery acts on that record's names and on nothing else.
 config::ApprovalOutcome CodeTrust::Finish(PreparedApproval prepared, base::Time now) {
+  const config::CodeKind kind = prepared.kind_;
+  const std::string id = prepared.id_;
+  const bool origin_changed = prepared.origin_changed_;
+  config::ApprovalOutcome outcome = Install(std::move(prepared), now);
+  outcome.origin_changed = origin_changed;
+  // Asked of the store after all of it, however it ended: a record that is still there (or cannot be read) keeps a mod held until a recovery settles it.
+  outcome.record_left = !id.empty() && store_.GetTransaction(kind, id).kind != TransactionLookup::Kind::kAbsent;
+  return outcome;
+}
+
+config::ApprovalOutcome CodeTrust::Install(PreparedApproval prepared, base::Time now) {
   config::ApprovalOutcome outcome;
   if (!prepared.ok_) {
     outcome.error = prepared.error_.empty() ? "Nothing was prepared." : prepared.error_;
@@ -332,8 +354,8 @@ config::ApprovalOutcome CodeTrust::Finish(PreparedApproval prepared, base::Time 
   return outcome;
 }
 
-config::ApprovalOutcome CodeTrust::Approve(ApprovalClick click, config::CodeKind kind, const std::string& id, const std::string& hash, base::Time now) {
-  return Finish(Prepare(std::move(click), kind, id, hash), now);
+config::ApprovalOutcome CodeTrust::Approve(ApprovalClick click, config::CodeKind kind, const std::string& id, const std::string& hash, const config::CodeOrigin& shown, base::Time now) {
+  return Finish(Prepare(std::move(click), kind, id, hash, shown), now);
 }
 
 CodeTrust::State CodeTrust::StateOf(config::CodeKind kind, const std::string& id) {

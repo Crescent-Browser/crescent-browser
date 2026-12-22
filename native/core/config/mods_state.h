@@ -14,6 +14,7 @@
 // Pure, C++20, standard library only, no exceptions, no file I/O.
 #pragma once
 
+#include <set>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -52,8 +53,31 @@ struct ModRecord {
   std::string approved;  // the content hash the person turned on; empty if never
   std::string grant;     // CodePermissionsHash of that content
   std::string changed;   // the content hash read now when it is not `approved`; empty when it is
+  // The asks of what was turned on (mods_page.h, ModAskKeys), so the next prompt can mark what is new. Empty if never.
+  std::vector<std::string> asked;
   bool operator==(const ModRecord&) const = default;
   bool Empty() const { return !on && approved.empty() && grant.empty() && changed.empty(); }
+};
+
+// The mods that are held off because of an approval (B5), by id. Two separate holds: an approval that is under way, and an approval whose record could not be settled. The
+// second ends only when recovery, or a later approval, says the record is gone.
+class ModHolds {
+ public:
+  ModHolds();
+  ~ModHolds();
+  ModHolds(const ModHolds&) = delete;
+  ModHolds& operator=(const ModHolds&) = delete;
+  void Approving(const std::string& id);
+  // The approval of `id` ended. `record_left`: a record of it is still in the store, or that could not be told.
+  void Ended(const std::string& id, bool record_left);
+  // What a recovery found: `stuck` ids have a record that could not be settled. Only a `whole` recovery (every record was read) releases the ones it does not name.
+  void Recovered(const std::vector<std::string>& stuck, bool whole);
+  bool Held(const std::string& id) const;
+  std::vector<std::string> All() const;
+
+ private:
+  std::set<std::string> approving_;
+  std::set<std::string> unsettled_;
 };
 
 enum class ModState {
@@ -88,6 +112,7 @@ struct ModRead {
   std::string hash;              // the content hash, when valid
   std::string permissions_hash;  // CodePermissionsHash, when valid
   std::string reason;            // one line, when not valid
+  std::vector<std::string> asks;  // ModAskKeys of it, when valid
   bool staged_ok = false;        // a valid mod's staged copy is there and was read back as it should be
   std::string stage_error;       // why not, when it is valid and not staged
 };

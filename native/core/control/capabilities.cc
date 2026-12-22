@@ -27,6 +27,7 @@ constexpr auto kCapabilities = std::to_array<CapabilityInfo>({
     {"tabs.adopt", kPrompt, false, "hand one tab the person has open to a page session"},
     {"organize", kPrompt, false, "move tabs, pins and folders; mute"},
     {"commands.all", kPrompt, false, "commands run for ids of class ask"},
+    {"mods.add", kPrompt, false, "mods add and mods update: put a mod where a person reviews it"},
     {"page.read", kPrompt, true, "see a site's pages and take pictures of them"},
     {"page.act", kPrompt, true, "also click, type and submit on a site's pages"},
     {"page.isolated", kGranted, false, "every page verb, and eval, in a throwaway session"},
