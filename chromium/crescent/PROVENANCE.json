@@ -1966,6 +1966,9 @@
     "sync_bonjour_smoke.cc": {
       "provenance": "crescent"
     },
+    "sync_client_available.h": {
+      "provenance": "crescent"
+    },
     "sync_e2e_host.h": {
       "provenance": "crescent"
     },
