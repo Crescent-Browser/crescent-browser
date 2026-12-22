@@ -331,6 +331,7 @@ export async function loadWelcome(options = {}) {
   const flush = () => new Promise(done => setImmediate(done));
 
   const sent = [];
+  const observers = [];
   const answers = {getState: options.server ?? {importAvailable: true, mode: 'spectrum', theme: 'prism', socialProviders: []}, ...(options.answers || {})};
   const pendingAnswers = new Map();
   const window = {};
@@ -342,9 +343,11 @@ export async function loadWelcome(options = {}) {
     setTimeout: (fn, ms) => timer(fn, ms), clearTimeout: clear, setInterval: (fn, ms) => timer(fn, ms, true), clearInterval: clear,
     requestAnimationFrame: fn => timer(fn, 16), cancelAnimationFrame: clear,
     location: {hash: options.hash || '', search: options.search || ''},
-    navigator: {platform: 'MacIntel', clipboard: {writeText: async () => {}}},
+    navigator: {platform: options.platform || 'MacIntel', clipboard: {writeText: async () => {}}},
     matchMedia: query => ({matches: !!options.reducedMotion && /reduce/.test(query), addEventListener() {}, removeEventListener() {}}),
     ResizeObserver: class { observe() {} disconnect() {} },
+    // Nothing is delivered by itself: a test that cares calls mutated().
+    MutationObserver: class { constructor(report) { this.report = report; } observe() { observers.push(this.report); } disconnect() {} },
     CSS: {escape: value => String(value)},
     crypto: {randomUUID: () => 'id-' + nextTimer},
     scrollTo() {},
@@ -378,6 +381,8 @@ export async function loadWelcome(options = {}) {
     page: window.crescentWelcome,
     // Let every promise chain run, then the timers that are due now.
     async settle() { for (let i = 0; i < 4; i++) await flush(); },
+    // Tells the page's observers that everything under the body may have changed.
+    mutated() { for (const report of observers) report([{type: 'childList', addedNodes: [document.body]}]); },
     // Move the virtual clock, running each timer in its time and letting the page's promises settle after each.
     async advance(ms) {
       const target = now + ms;
