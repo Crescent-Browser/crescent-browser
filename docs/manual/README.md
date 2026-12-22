@@ -11,4 +11,5 @@
 * [SuperBoost](superboost.md): your own CSS for a site, in a folder of the config folder, applied to the site's pages as you save it.
 * [The Archive](archive.md): archived tabs are kept for 60 days, what that does and does not remove, and the saved pages that go with them.
 * [Keyboard shortcuts](keybindings.md): the names of Crescent's commands, their default keys and your own `keybindings.toml`.
+* [Code that comes from elsewhere](code-from-elsewhere.md): where a mod, SuperBoost or script from another place waits, what you are shown before you approve it, and what approving does.
 * [Crescent and your coding agents](agents.md): the `crescent` command-line tool, `crescent config check`, and the skills that let Claude Code, Codex, Pi and Gemini CLI edit your config folder.

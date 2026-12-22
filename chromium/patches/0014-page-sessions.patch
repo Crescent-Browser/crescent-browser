@@ -14,7 +14,7 @@ diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/fr
    # Crescent: the control channel in the browser (crescent/control_browser.h). macOS and Linux, like its portable half.
    if (!is_win) {
 -    sources += [ "//crescent/control_browser.cc", "//crescent/control_prompt.cc" ]
-+    sources += [ "//crescent/control_browser.cc", "//crescent/control_prompt.cc", "//crescent/page_devtools_client.cc" ]
++    sources += [ "//crescent/code_trust_prompt.cc", "//crescent/control_browser.cc", "//crescent/control_prompt.cc", "//crescent/page_devtools_client.cc" ]
    }
 +  # Crescent: the sidebar footer's row while a script has a page session (crescent/script_row.h); it is never there where the channel isn't built.
 +  sources += [ "//crescent/script_row.cc" ]
@@ -35,7 +35,16 @@ diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/fr
      "//chrome/browser/ui:tab_ui_helper",
      "//crescent:download_choices",
      "//crescent:download_count",
-@@ -3331,6 +3336,7 @@ source_set("contents_container_view_impl") {
+@@ -1098,6 +1103,8 @@ source_set("browser_view") {
+   deps += [ "//crescent:onboarding_native" ]
+   if (!is_win) {
+     deps += [ "//crescent:control_service" ]
++    # code_trust_prompt.cc starts and stops mods (crescent/mods_engine.h): a copy of a mod that is approved is turned off in every Profile first.
++    deps += [ "//crescent:mods_engine" ]
+   }
+   if (use_aura) {
+     deps += [
+@@ -3331,6 +3338,7 @@ source_set("contents_container_view_impl") {
    public_deps = [ ":contents_container_view" ]
    deps = [
      "//crescent:page_bar_public",

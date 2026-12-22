@@ -140,6 +140,18 @@ class ModsEngine {
   // Turns a mod off (what was approved stays on record), and unloads it.
   void TurnOff(const std::string& mod_id, base::OnceClosure done);
 
+  // Turns the mod off in every Profile that has an engine now (each Profile keeps its own record of what is on). For the approval of a copy of a mod that may be the one that is on
+  // in a Profile: what is on stays on only while its copy is the approved one, and a copy approved by a person is a new decision, so it starts off. A Profile that is not
+  // loaded is not reached; it keeps its own record, and decides on its own at its first scan (row 13's rule for a mod that changed). UI thread, as the engines are.
+  static void TurnOffInAllEngines(const std::string& mod_id);
+
+  // The approval of a copy of a mod is under way (or could not be settled): the mod is turned off in every engine that is alive, every engine made while the hold lasts turns it
+  // off as it starts, and TurnOn refuses it. The hold ends with ReleaseHold (the prompt does it when the approval ends, whatever came of it). A Profile that is not loaded when an
+  // approval ends keeps whatever its own record says; if the files came out the same bytes as before, they are still approved and on, and if not, row 13's rule turns it off.
+  static void HoldOff(const std::string& mod_id);
+  static void ReleaseHold(const std::string& mod_id);
+  static bool IsHeld(const std::string& mod_id);
+
   // Turns off every mod that is registered from this Profile's staged copies (without recording anything): for a run that may not load mods (safe mode), at startup, where
   // Chromium has loaded what it remembered.
   void UnloadAll();

@@ -282,3 +282,14 @@ add_executable(crescent_config_themed_test ${CMAKE_CURRENT_SOURCE_DIR}/test/them
 target_link_libraries(crescent_config_themed_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_themed_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_themed COMMAND crescent_config_themed_test ${PROJECT_SOURCE_DIR}/chromium/crescent/defaults/themed)
+
+# The code trust path (v0.2 step 7, PR 9): the names and limits of quarantine, origin.json and the trust record, what may be approved, an item built again from files, the words of the
+# approval prompt, quarantine on a disk (modes, links, leftovers, a version that is not what its name says), the copy an approval makes, and that no verb, command or permission names
+# an approval. The arguments are the control protocol's verb list and the command id list. POSIX only, like the file layer.
+if(NOT WIN32)
+  add_executable(crescent_config_code_trust_test ${CMAKE_CURRENT_SOURCE_DIR}/test/code_trust_test.cc)
+  target_link_libraries(crescent_config_code_trust_test PRIVATE crescent_config_core)
+  target_compile_options(crescent_config_code_trust_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+  add_test(NAME crescent_config_code_trust COMMAND crescent_config_code_trust_test ${PROJECT_SOURCE_DIR}/native/core/control/verbs.lock ${CMAKE_CURRENT_SOURCE_DIR}/command_ids.lock)
+  set_tests_properties(crescent_config_code_trust PROPERTIES TIMEOUT 300)
+endif()

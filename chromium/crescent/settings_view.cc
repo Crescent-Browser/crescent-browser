@@ -189,6 +189,7 @@
 #include <native/core/config/command_registry.h>
 #if !BUILDFLAG(IS_WIN)
 #include "base/i18n/time_formatting.h"
+#include "crescent/code_trust_prompt.h"
 #include "crescent/control_service.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/script_log.h"
@@ -3831,9 +3832,61 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     ProgramsCard();
 #if !BUILDFLAG(IS_WIN)
     ScriptsCard();
+    CodeFromElsewhereCard();
 #endif
   }
 #if !BUILDFLAG(IS_WIN)
+  // Settings > Advanced > Code from elsewhere (docs/plans/v0.2/themes-boosts-mods.md, B5): what waits in quarantine, and the one way out of it, the Review dialog with its Approve.
+  // Settings > Mods (row 14) will list the same versions beside each mod; this is the entry that exists until then, and the only one for a boost's script and a script.
+  void CodeFromElsewhereCard() {
+    if (!ConfigService::Get() || browser_->GetProfile()->IsGuestSession() || browser_->GetProfile()->IsOffTheRecord()) return;
+    Header(u"Code from elsewhere");
+    auto* card = Card();
+    Label(card,
+          u"Mods, SuperBoosts and scripts that came from another folder wait here, switched off and never run. You read them, and only your click on Approve puts them in your "
+          u"config folder. Not now changes nothing.",
+          true);
+    if (!code_waiting_requested_) {
+      code_waiting_requested_ = true;
+      ListCodeFromElsewhere(base::BindOnce(
+          [](base::WeakPtr<SettingsView> view, config::WaitingVersions waiting) {
+            if (!view) return;
+            view->code_waiting_ = std::move(waiting);
+            view->code_waiting_read_ = true;
+            if (view->section_ == kPageAdvanced) view->QueueSelect(kPageAdvanced);
+          },
+          weak_.GetWeakPtr()));
+    }
+    if (!code_waiting_read_) {
+      Note(card, u"Looking…");
+      return;
+    }
+    if (!code_waiting_.whole && !code_waiting_.note.empty()) Note(card, base::UTF8ToUTF16(code_waiting_.note));
+    if (code_waiting_.versions.empty()) Note(card, u"Nothing is waiting.");
+    size_t shown = 0;
+    for (const config::QuarantinedVersion& version : code_waiting_.versions) {
+      const std::optional<config::QuarantineKey> key = config::ParseQuarantineName(version.item);
+      if (!key || ++shown > 20) continue;
+      std::string title = std::string(config::CodeKindName(key->kind)) + " " + key->id;
+      if (version.origin) title += " · " + config::OriginLine(*version.origin);
+      const std::u16string text = base::UTF8ToUTF16(title);
+      Action(card, text, u"Review…",
+             base::BindRepeating(&SettingsView::ReviewCode, weak_.GetWeakPtr(), key->kind, key->id, version.hash), base::StrCat({u"Review: ", text}));
+    }
+    if (!code_result_.empty()) Label(card, base::UTF8ToUTF16(code_result_), true);
+  }
+  void ReviewCode(config::CodeKind kind, std::string id, std::string hash) {
+    if (!browser_) return;
+    ReviewCodeFromElsewhere(browser_.get(), kind, id, hash, base::BindRepeating([](base::WeakPtr<SettingsView> view) { return !!view; }, weak_.GetWeakPtr()),
+                            base::BindOnce(
+                                [](base::WeakPtr<SettingsView> view, std::string result) {
+                                  if (!view) return;
+                                  view->code_result_ = std::move(result);
+                                  view->code_waiting_requested_ = false;  // listed again: an approved version leaves the list
+                                  if (view->section_ == kPageAdvanced) view->QueueSelect(kPageAdvanced);
+                                },
+                                weak_.GetWeakPtr()));
+  }
   // Settings > Advanced > Scripts (docs/plans/v0.2/cli-and-agents.md, sections 2.6, 2.7 and 2.10): the switch of the control channel, what scripts were allowed and
   // refused, and what they did. Remove and Allow change the grants with the person as the one acting, which no request of the channel is.
   void ScriptsCard() {
@@ -5872,6 +5925,10 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   std::vector<control::LogGroup> script_log_;
   bool script_log_read_ = false;
   bool script_log_stale_ = true;
+  config::WaitingVersions code_waiting_;  // Settings > Advanced > Code from elsewhere
+  bool code_waiting_requested_ = false;
+  bool code_waiting_read_ = false;
+  std::string code_result_;
 #endif
   views::ViewTracker snapshot_usage_;
   views::ViewTracker snapshot_list_;
