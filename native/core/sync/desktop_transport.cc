@@ -336,9 +336,11 @@ HttpResponse Read(Handle fd, const HttpRequest& request, const Deadline& deadlin
 
 HttpResponse SendToDesktopHub(const DesktopHubRoute& route, const HttpRequest& request,
                               Clock::time_point pass_deadline, const std::atomic<bool>& cancelled,
-                              bool allow_loopback) {
+                              bool loopback_only) {
   const Deadline deadline(pass_deadline, cancelled);
-  if (deadline.expired() || !DesktopHubRoute::Parse(route.Host(), route.port, allow_loopback)) {
+  const auto allowed = DesktopHubRoute::Parse(route.Host(), route.port, loopback_only);
+  // Every request to a Hub leaves through here, so this is where a test run is held to this computer: whatever a join code, the saved route or the alternative address says.
+  if (deadline.expired() || !allowed || (loopback_only && allowed->address[0] != 127)) {
     return NoAnswer();
   }
   const Socket socket;

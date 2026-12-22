@@ -257,6 +257,16 @@ void NothingListens() {
   CHECK_TEST(SendToDesktopHub(*route, Get(), Clock::now() + seconds(3), already, true).status == 0);
 }
 
+// A test run's requests never leave this computer: an address on a network, which a real Hub may have, is not even tried (before, it was waited for until the deadline).
+void TestRunStaysOnThisComputer() {
+  const auto route = DesktopHubRoute::Parse("10.255.255.254", 9, true);
+  CHECK_TEST(route);
+  const std::atomic<bool> cancelled(false);
+  const auto start = Clock::now();
+  CHECK_TEST(SendToDesktopHub(*route, Get(), start + seconds(5), cancelled, true).status == 0);
+  CHECK_TEST(Clock::now() - start < milliseconds(500));
+}
+
 #if defined(_WIN32)
 // No interface is bound to on Windows: a route that names one is refused, and nothing connects.
 void NamedInterface() {
@@ -279,6 +289,7 @@ int main() {
   AnswersThatDoNotFinish();
   LargeRequests();
   NothingListens();
+  TestRunStaysOnThisComputer();
 #if defined(_WIN32)
   NamedInterface();
 #endif

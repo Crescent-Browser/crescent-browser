@@ -257,9 +257,9 @@ void DescribeWith(std::string provider_hint, Reply reply) {
 // Does the Hub that runs here answer on `address` as the Hub it answers as on this Mac's own loopback? Blocking (a worker).
 Probe ProbeOwnHub(std::string address, int port) {
 #if BUILDFLAG(IS_MAC)
-  const auto own = HubKeyAt("127.0.0.1", port, /*allow_loopback=*/true);
+  const auto own = HubKeyAt("127.0.0.1", port, /*loopback_only=*/true);
   if (!own || own->empty()) return Probe::kNoAnswer;
-  const auto there = HubKeyAt(address, port, /*allow_loopback=*/false);
+  const auto there = HubKeyAt(address, port, /*loopback_only=*/false);
   if (!there) return Probe::kNoAnswer;
   return *there == *own ? Probe::kOk : Probe::kWrongDevice;
 #else
