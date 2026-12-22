@@ -13,11 +13,16 @@
     if (window.chrome && chrome.send) chrome.send('openBar', [text, pasted]);
   }
 
+  // On a page of yours (crescent/pages_ui.cc) Space scrolls and Enter follows the link that has the focus, so only characters and a paste go to the bar; what is typed
+  // into a field stays in it.
+  const page = document.querySelector('main') !== null;
+  const editing = (target) => !!(target && target.closest && target.closest('input,textarea,select,[contenteditable]'));
+
   // Option makes characters on a Mac; elsewhere Alt runs menu accelerators.
   // AltGr (Ctrl and Alt together on Windows) makes characters everywhere.
   const mac = /Mac/.test(navigator.platform);
   document.addEventListener('keydown', (event) => {
-    if (event.defaultPrevented || event.isComposing) return;
+    if (event.defaultPrevented || event.isComposing || editing(event.target)) return;
     const altGraph = event.getModifierState && event.getModifierState('AltGraph');
     if (event.metaKey || (event.ctrlKey && !altGraph) || (event.altKey && !mac && !altGraph)) return;
     // An input method or an accent key: open the bar empty, so the rest of
@@ -27,6 +32,7 @@
       return;
     }
     if (event.key === 'Enter' || event.key === ' ') {
+      if (page) return;
       event.preventDefault();
       openBar('');
       return;
@@ -40,6 +46,7 @@
 
   // ⌘V with nothing to paste into: the text goes into the bar.
   document.addEventListener('paste', (event) => {
+    if (editing(event.target)) return;
     const text = event.clipboardData ? event.clipboardData.getData('text/plain') : '';
     if (!text.trim()) return;
     event.preventDefault();

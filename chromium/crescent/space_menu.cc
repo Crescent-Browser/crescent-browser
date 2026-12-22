@@ -2746,7 +2746,7 @@ void FinishMove(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, BrowserWi
           auto* contents = tab->GetContents();
           const GURL url = contents->GetVisibleURL();
           if (!tab->IsPinned() && contents->GetController().GetEntryCount() <= 1 &&
-              ((url.SchemeIs("chrome") && url.host() == "newtab") || IsStartPageURL(url) ||
+              ((url.SchemeIs("chrome") && url.host() == "newtab") || IsNewTabPageURL(url) ||
                url.SchemeIs("chrome-search"))) {
             empty.push_back(contents->GetWeakPtr());
           }

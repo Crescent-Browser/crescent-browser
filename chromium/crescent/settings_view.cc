@@ -194,6 +194,10 @@
 #include "base/i18n/time_formatting.h"
 #include "crescent/code_trust_prompt.h"
 #include "crescent/mods_engine.h"
+#include "crescent/start_pages.h"
+#include "crescent/start_pages_profile.h"
+#include "crescent/start_slot.h"
+#include <native/core/config/pages_map.h>
 #include "crescent/control_service.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/script_log.h"
@@ -335,14 +339,15 @@ enum Page : size_t {
   kPageGeneral, kPageAccount, kPageTabs, kPagePrivacy, kPageProfiles, kPageLinks, kPageAppearance, kPageShortcuts, kPageAdvanced,
   kPageSuperBoosts,  // These two are last, so that the pages other code names by number (kPagePrivacy) keep theirs.
   kPageMods,
+  kPagePages,
 };
 static_assert(kPagePrivacy == kSettingsPrivacySection, "content_blocking_policy.h names the Privacy page by number");
-constexpr std::array<std::u16string_view, 11> kSections = {
-    u"General", u"Account", u"Tabs", u"Privacy", u"Profiles", u"Links", u"Appearance", u"Shortcuts", u"Advanced", u"SuperBoosts", u"Mods"};
-constexpr std::array<const gfx::VectorIcon*, 11> kSectionIcons = {
+constexpr std::array<std::u16string_view, 12> kSections = {
+    u"General", u"Account", u"Tabs", u"Privacy", u"Profiles", u"Links", u"Appearance", u"Shortcuts", u"Advanced", u"SuperBoosts", u"Mods", u"Pages"};
+constexpr std::array<const gfx::VectorIcon*, 12> kSectionIcons = {
     &vector_icons::kSettingsIcon, &vector_icons::kAccountCircleIcon, &kTabIcon, &vector_icons::kShieldIcon,
     &vector_icons::kPersonTextIcon, &vector_icons::kLinkIcon, &kBrushFilledIcon, &vector_icons::kKeyboardIcon,
-    &vector_icons::kTuneIcon, &kBoltIcon, &vector_icons::kExtensionFilledIcon};
+    &vector_icons::kTuneIcon, &kBoltIcon, &vector_icons::kExtensionFilledIcon, &vector_icons::kDescriptionIcon};
 
 void StyleLabel(views::Label* label, SkColor color, int size_delta) {
   label->SetSubpixelRenderingEnabled(false);
@@ -3588,6 +3593,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
       case kPageAdvanced: AdvancedPage(); break;
       case kPageSuperBoosts: SuperBoostsPage(); break;
       case kPageMods: ModsPage(); break;
+      case kPagePages: PagesPage(); break;
       default: Icons(); break;
     }
     InvalidateLayout();
@@ -3728,6 +3734,66 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   }
   void EditSuperBoost(const std::string& id) {
     if (browser_) OpenSuperBoostFolder(browser_->GetProfile(), id);
+  }
+
+  // Settings > Pages (v0.2 step 7, row 21): the person's pages with their state, which one a new tab opens now and why, and what comes next (crescent/start_slot.h decides the
+  // words). What a page may fetch is allowed and taken back on the page itself.
+  void PagesPage() {
+    Profile* const profile = browser_->GetProfile();
+    StartPages* const pages = StartPagesFor(profile);
+    if (!pages) {
+      Label(Card(), u"Your pages aren’t shown in private and Guest windows.", true);
+      return;
+    }
+    Label(body_, u"Each folder in pages/ in your config folder is a page. pages.toml says which one a new tab opens, and when.", true);
+    if (!pages_subscription_) {
+      pages_subscription_ = pages->Subscribe(base::BindRepeating(
+          [](base::WeakPtr<SettingsView> view) {
+            if (view && view->section_ == kPagePages) view->QueueSelect(kPagePages);
+          },
+          weak_.GetWeakPtr()));
+    }
+    if (!pages->read()) {
+      Note(Card(), u"Looking…");
+      return;
+    }
+    const PagesSettings shown = pages->Settings();
+    auto* now = Card();
+    Note(now, base::UTF8ToUTF16(shown.now));
+    Note(now, base::UTF8ToUTF16(shown.why));
+    Note(now, base::UTF8ToUTF16(shown.next));
+    for (const std::string& note : shown.notes) Note(now, base::UTF8ToUTF16(note));
+    if (!shown.problem.empty()) Note(Card(), base::UTF8ToUTF16(shown.problem));
+    if (shown.rows.empty()) Note(Card(), u"No pages yet.");
+    for (const PagesSettingsRow& page : shown.rows) {
+      auto* card = Card();
+      const std::u16string title = base::UTF8ToUTF16(page.title);
+      auto* row = Row(card, title);
+      row->AddSubtitle(base::UTF8ToUTF16(page.state));
+      if (page.open) Action(card, u"Show it in a new tab", u"Open", base::BindRepeating(&SettingsView::OpenPage, weak_.GetWeakPtr(), page.id), u"Open " + title);
+      if (page.folder) {
+        Action(card, u"Its folder in your config folder", u"Open folder", base::BindRepeating(&SettingsView::OpenPageFolder, weak_.GetWeakPtr(), page.id), u"Open folder of " + title);
+      }
+    }
+  }
+  void OpenPage(const std::string& id) {
+    if (!browser_) return;
+    GURL url("chrome://crescent-page/" + id);
+    if (id.starts_with("mod:")) {
+      const ModStartAddresses mods = ModStartPagesOf(browser_->GetProfile()->GetPath().AsUTF8Unsafe());
+      const auto found = mods.find(id.substr(4));
+      if (found == mods.end()) return;
+      url = GURL(found->second);
+    }
+    NavigateParams params(browser_.get(), url, ui::PAGE_TRANSITION_AUTO_TOPLEVEL);
+    params.disposition = WindowOpenDisposition::kNewForegroundTab;
+    Navigate(&params);
+  }
+  void OpenPageFolder(const std::string& id) {
+    const ConfigService* config = ConfigService::Get();
+    if (!browser_ || !config) return;
+    platform_util::OpenItem(browser_->GetProfile(), config->config_folder().AppendASCII(config::kPagesFolderName).Append(base::FilePath::FromUTF8Unsafe(id)),
+                            platform_util::OPEN_FOLDER, base::DoNothing());
   }
 
   // Settings > Mods (docs/plans/v0.2/themes-boosts-mods.md, B1 and B5): every folder of mods/ with what the engine knows of it. mods_page.h says what each row shows and what its
@@ -6096,6 +6162,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   bool script_log_stale_ = true;
   config::WaitingVersions code_waiting_;  // Settings > Mods > Code from elsewhere
   base::CallbackListSubscription code_subscription_;  // listed again when what waits changes
+  base::CallbackListSubscription pages_subscription_;  // Settings > Pages is drawn again when the schedule, the pages or the mods change
 #if !BUILDFLAG(IS_WIN)
   base::CallbackListSubscription mods_subscription_;  // Settings > Mods is drawn again when the engine's statuses change
   std::string mods_result_;                            // what came of the last turn-on or Show files

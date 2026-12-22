@@ -1,7 +1,7 @@
 # Copyright 2026 Crescent Authors. MIT License.
 #
-# An example of pages.toml, which says which of your pages opens when. This version of Crescent does not read it yet: a later version will. It is called
-# pages.example.toml here so that nothing takes it for yours; yours is pages.toml in your config folder.
+# An example of pages.toml, which says which of your pages opens when. It is called pages.example.toml here so that nothing takes it for yours; yours is pages.toml in
+# your config folder.
 #
 # The first [[open]] entry that matches wins. Write every entry as [[open]]: that is the only form. An entry left out of the file because of a mistake is not used, with a
 # warning. If "open" is written in any other form (such as [open.morning]), the whole file is not read.

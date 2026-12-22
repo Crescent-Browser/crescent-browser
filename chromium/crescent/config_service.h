@@ -312,6 +312,9 @@ class ConfigService {
   // What the last pass of the theme templates did (crescent/themed_service.h), for config-status.json (`themed`) and Settings; none before the first. Subscribe callbacks run
   // after it is set.
   void SetThemedStatus(config::ThemedStatus status);
+  // What is wrong with pages.toml and what it names (crescent/start_pages.h), for config-status.json (`pagesSchedule`). One for each Profile, by its folder; none takes a
+  // Profile's away.
+  void SetPagesScheduleStatus(const std::string& profile, std::optional<config::PagesScheduleStatus> status);
   const std::optional<config::ThemedStatus>& themed_status() const { return themed_; }
 
   // What the UI thread has been told so far (empty before the first load finishes).

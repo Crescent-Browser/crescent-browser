@@ -1,6 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // pages.toml and the schedule (v0.2 step 7, row 19): which of your own pages opens when. The portable half. It reads no file and asks no clock: the caller passes the text
-// of pages.toml, the time as a number, and what its time zone's offsets are. **The browser does not ask the schedule yet.** Design: docs/plans/v0.2/themes-boosts-mods.md,
+// of pages.toml, the time as a number, and what its time zone's offsets are. The browser asks it when a new tab opens (chromium/crescent/start_pages.h). Design: docs/plans/v0.2/themes-boosts-mods.md,
 // B4 ("pages.toml: which page opens when") and B3 ("Start page"). The page files are in pages_map.h.
 //
 //   # pages.toml
@@ -169,6 +169,8 @@ struct ScheduleInputs {
   // The pages that cannot be shown right now: missing, not loaded, a mod that is off or waits for approval. Each as an entry names it ("morning", "mod:alex.dashboard").
   // An entry that names one is skipped and the next that matches is tried; `default` that names one is not used.
   std::span<const std::string> unavailable;
+  // False for a caller that wants only the present answer: nothing later is looked at, `next_change` is none and `check_again_by` is `now`.
+  bool find_next_change = true;
 };
 
 enum class ScheduleWhy {

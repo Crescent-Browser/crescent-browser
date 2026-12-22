@@ -190,7 +190,7 @@ Your own keyboard shortcuts, one line for each key:
 
 Your own pages, one folder each: `pages/<name>/page.toml`. A page is a few sections on one screen, such as the newest video of a channel you follow, a few prices, a calendar or a page of your own. `pages.toml` says which page opens when.
 
-Open a page at `chrome://crescent-page/<name>`, or at `chrome://crescent-start/?page=<name>`. **Pages do not open by themselves yet**: `pages.toml` is checked, not followed. `crescent config check` does the checking: it reads `pages.toml` and every `page.toml`, says what is wrong with the line and column, and says in counts what each page would load from the web and what it would run. What it says about your pages and `pages.toml` never repeats a title, an address, a name, a key or a value you wrote; it gives the line and column instead. The rest of the report does not promise that: other files' messages can name a key, and the report starts with the path of your config folder. Read it before you paste it. The check itself fetches and runs nothing.
+Open a page at `chrome://crescent-page/<name>`, or at `chrome://crescent-start/?page=<name>`, or let `pages.toml` open one in every new tab. **Settings > Pages** lists your pages, says which one opens now and why, and what comes next, with **Open** and **Open folder**. `crescent config check` checks the files: it reads `pages.toml` and every `page.toml`, says what is wrong with the line and column, and says in counts what each page would load from the web and what it would run. What it says about your pages and `pages.toml` never repeats a title, an address, a name, a key or a value you wrote; it gives the line and column instead. The rest of the report does not promise that: other files' messages can name a key, and the report starts with the path of your config folder. Read it before you paste it. The check itself fetches and runs nothing.
 
 A page:
 
@@ -272,9 +272,17 @@ on = ["new_tab"]      # "launch", "new_tab". Left out: both
 * Write each entry as `[[open]]`. That is the only form. If `open` is anything else (`[open]`, `[open.<name>]` tables, a number, or a mix of the two forms), the whole file is rejected, and `config check` says so. When Crescent reads `pages.toml`, it keeps using the schedule it had until you fix the file.
 * `pages.toml` must be a file of its own with one name. A link to a file, or a second name for one, is not read. Your config folder itself may be a link.
 * A web address on this computer or your local network is not allowed: `localhost`, a name with no dot, and names ending in `.localhost`, `.local`, `.internal`, `.home.arpa`, `.lan` or `.localdomain`.
+* A change to `pages.toml`, the clock passing a time, or a mod turned off changes only the next new tab. An open tab keeps what it shows. The one exception: a tab showing the start page of a mod that was turned off shows the empty page.
+* A tab showing a page from here is still a new tab until you use it: the address bar asks for an address, it is not kept or synced as a tab of its own, and typing on it opens the command bar. On a page of yours, Space scrolls and Enter follows a link.
+* A click, a scroll or a key press in the page makes it an ordinary tab: it gets its row, is kept and archived like others, and shows the page's address. Typing that goes to the command bar does not count, and neither does a shortcut of the browser.
+* A session saves a used tab as it is. An unused one asks `pages.toml` again when it is restored.
+* `page = "mod:<id>"` opens the start page of a mod that is on. On a mod's page, typing goes to the page.
+* A scheduled page that has no folder, does not read, or belongs to a mod that is off is passed over, and the next entry that matches is used, then `default`, then the empty page. Settings > Pages and `config-status.json` (`pagesSchedule`) say why.
+* Opening a new tab never waits for a file or a program. A tab opened before your files are read shows the empty page, and the scheduled page once they are, if nobody has touched the tab. If pages or mods take more than 5 seconds to load, what is not there is passed over.
+* `on = ["launch"]` is for the tabs that starting the browser opens. A tab you open afterwards is `new_tab`.
 * The clock is the one of the time zone. When the clocks change, an hour that does not exist matches nothing, and an hour that happens twice matches both times.
 * An entry with any mistake is left out, and `config check` says why. It is never kept with the wrong key ignored, so a misspelled `from` does not turn a morning rule into an all-day one.
-* A private window and safe mode always show Crescent's own start page.
+* A private or Guest window and safe mode always show Crescent's own start page. An extension's or a policy's own new tab page comes before `pages.toml`.
 * `defaults/pages/pages.example.toml` in the app is an example.
 
 ### hooks/

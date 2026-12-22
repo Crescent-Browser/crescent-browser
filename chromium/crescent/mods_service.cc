@@ -25,6 +25,7 @@
 #include "crescent/mod_widgets_profile.h"
 #endif
 #include "crescent/staged_mod_policy.h"
+#include "crescent/start_slot.h"
 #include "extensions/browser/blocklist_extension_prefs.h"
 #include "extensions/browser/blocklist_state.h"
 #include "extensions/browser/disable_reason.h"
@@ -41,6 +42,7 @@
 #include "extensions/browser/unloaded_extension_reason.h"
 #include "extensions/browser/unpacked_installer.h"
 #include "extensions/common/extension.h"
+#include "extensions/common/manifest.h"
 #include "extensions/common/permissions/api_permission.h"
 #include "extensions/common/permissions/permission_set.h"
 #include "extensions/common/url_pattern.h"
@@ -98,6 +100,7 @@ ModsService* ModsService::Get(Profile* profile) { return ModsServiceFactory::Get
 
 void ModsService::Shutdown() {
   if (ConfigService* config = ConfigService::Get(); config && engine_) config->SetModPanels(profile_->GetPath().BaseName().AsUTF8Unsafe(), {});
+  if (profile_) ForgetModStartPages(profile_->GetPath().AsUTF8Unsafe());
   mods_subscription_ = base::CallbackListSubscription();
   registry_observation_.Reset();
   api_events_.reset();
@@ -144,6 +147,20 @@ void ModsService::OnExtensionsReady() {
   engine_->Rescan();
 }
 
+void ModsService::PublishStartPages(const std::string& without) {
+  if (!engine_ || !registry_) return;
+  ModStartAddresses pages;
+  for (const ModStatus& status : engine_->Statuses()) {
+    if (!status.running || status.extension_id == without) continue;
+    // What Chromium runs now says which file it is, not the folder, which may have changed since. A crashed or unloaded one is not among the enabled.
+    const extensions::Extension* extension = registry_->enabled_extensions().GetByID(status.extension_id);
+    if (!extension) continue;
+    const std::string* path = extension->manifest()->FindStringPath("crescent.entries.start_page.path");
+    if (path && !path->empty()) pages[status.id] = extension->GetResourceURL(*path).spec();
+  }
+  SetModStartPages(profile_->GetPath().AsUTF8Unsafe(), std::move(pages));
+}
+
 void ModsService::OnModsChanged() {
   if (engine_) engine_->Rescan();
 }
@@ -164,6 +181,7 @@ base::CallbackListSubscription ModsService::SubscribeToChanges(base::RepeatingCl
 // The config service is told at once which mods' panels are on: a key or a menu row of one that was turned off stops with it.
 void ModsService::OnEngineChanged() {
   StatusLater();
+  PublishStartPages(std::string());
   if (!engine_->has_scan()) return;
   std::vector<std::string> panels;
   for (const ModStatus& status : engine_->Statuses()) {
@@ -295,12 +313,15 @@ void ModsService::OnExtensionLoaded(content::BrowserContext*, const extensions::
   if (engine_) engine_->OnExtensionEvent(config::OutsideEvent::kLoaded, extension->id(), extension->path());
   // After the engine has been told: what the events judge a mod by is what the engine knows.
   if (api_events_) api_events_->OnModsChanged();
+  PublishStartPages(std::string());
 }
 
 void ModsService::OnExtensionUnloaded(content::BrowserContext*, const extensions::Extension* extension, extensions::UnloadedExtensionReason reason) {
   // Every reason: off, changed (the new one is loaded after) or removed.
   if (api_events_) api_events_->OnModGone(*extension);
   if (!engine_) return;
+  // Off, crashed or being replaced: its start page is not one to open. A Profile that is going is forgotten as a whole (Shutdown).
+  if (reason != extensions::UnloadedExtensionReason::PROFILE_SHUTDOWN) PublishStartPages(extension->id());
   // Only what a person (or Chromium acting for one) did: a profile that is shutting down, a crash or an update says nothing of whether the mod is wanted.
   if (reason == extensions::UnloadedExtensionReason::DISABLE) {
     engine_->OnExtensionEvent(config::OutsideEvent::kDisabled, extension->id(), extension->path());

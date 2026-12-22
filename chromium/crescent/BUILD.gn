@@ -153,10 +153,30 @@ source_set("pages_service") {
     deps += [ ":fs_core" ]
   }
 }
+# The start page slot (v0.2 step 7, row 21). The decision and the list of mod start pages are pure; the service reads pages.toml and asks ICU for the zone. The browser
+# side of it is start_page_ui.cc, which reaches them through pages_profile.
+source_set("start_slot") {
+  sources = [ "start_slot.cc", "start_slot.h" ]
+  public_deps = [ ":config_core" ]
+}
+source_set("start_pages") {
+  sources = [ "start_pages.cc", "start_pages.h" ]
+  public_deps = [ ":config_core", ":start_page_core", ":start_slot", "//base", "//url" ]
+  deps = [ "//third_party/icu" ]
+  if (!is_win) {
+    deps += [ ":fs_core" ]
+  }
+}
+# Every kind of answer and fallback, the zones at their edges, the empty-page checks and the Settings page's model, with real files and a stand-in for the browser.
+executable("start_pages_smoke") {
+  testonly = true
+  sources = [ "pages_urls.h", "start_pages_smoke.cc" ]
+  deps = [ ":config_core", ":page_bar_public", ":start_page_policy", ":start_pages", ":start_slot", "//base", "//base:i18n", "//base/test:test_support", "//url" ]
+}
 # The service of a Profile, for the page and for chrome.crescent.
 source_set("pages_profile") {
-  sources = [ "pages_profile.cc", "pages_profile.h" ]
-  public_deps = [ ":pages_service" ]
+  sources = [ "pages_profile.cc", "pages_profile.h", "start_pages_profile.h" ]
+  public_deps = [ ":pages_service", ":start_pages", "//chrome/browser/ui/startup" ]
   deps = [ ":config_service", ":pages_consent_prefs", "//base", "//chrome/browser:browser_process", "//chrome/browser/profiles:profile", "//components/prefs", "//content/public/browser",
            "//services/network/public/cpp" ]
 }
@@ -320,6 +340,7 @@ source_set("url_display") {
   public_deps = [ "//base", "//url" ]
 }
 source_set("start_page_core") {
+  sources = [ "start_page.cc" ]
   public = [ "start_page.h", "start_page_urls.h" ]
   public_deps = [ "//base", "//components/prefs", "//url" ]
 }
@@ -1589,7 +1610,7 @@ if (!is_win) {
 # makes no service.
 source_set("mods_service") {
   sources = [ "mods_service.cc", "mods_service.h" ]
-  public_deps = [ ":config_service", "//base", "//chrome/browser/profiles:profile", "//components/keyed_service/content", "//components/prefs", "//extensions/browser" ]
+  public_deps = [ ":config_service", ":start_slot", "//base", "//chrome/browser/profiles:profile", "//components/keyed_service/content", "//components/prefs", "//extensions/browser" ]
   deps = [ "//components/pref_registry", "//components/user_prefs", "//content/public/browser", "//extensions/common" ]
   if (!is_win) {
     public_deps += [ ":mods_engine" ]

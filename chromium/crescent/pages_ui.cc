@@ -256,7 +256,15 @@ bool IsNamedPageRequest(const std::string& path) {
 
 void ServeNamedPageFile(const std::string& path, content::WebUIDataSource::GotDataCallback callback) {
   const std::string_view file = WithoutQuery(path);
-  Send(std::move(callback), FindResource(file) ? file : std::string_view(kDocument));
+  const pages::Resource* document = FindResource(kDocument);
+  if (FindResource(file) || !document) {
+    Send(std::move(callback), file);
+    return;
+  }
+  // In the empty page's place typing still opens the command bar: the document gets the empty page's own script too, served by that host.
+  std::string html(document->data.begin(), document->data.end());
+  if (const size_t end = html.find("</body>"); end != std::string::npos) html.insert(end, "<script src=\"/start.js\"></script>\n");
+  std::move(callback).Run(base::MakeRefCounted<base::RefCountedString>(std::move(html)));
 }
 
 void SetUpNamedPage(content::WebUI* web_ui, content::WebUIDataSource* source) {

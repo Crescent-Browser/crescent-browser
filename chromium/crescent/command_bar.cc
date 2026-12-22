@@ -130,6 +130,7 @@
 #include "crescent/split_row_policy.h"
 #include "chrome/browser/ui/tabs/split_tab_util.h"
 #include "crescent/split_widths.h"
+#include "crescent/start_pages_profile.h"
 #include "crescent/start_page_policy.h"
 #include "crescent/superboost_site.h"
 #include "crescent/superboost_zap.h"
@@ -498,16 +499,18 @@ bool IsSpaceFiller(const tabs::TabInterface* tab) {
   if (!contents) return false;
   auto& controller = contents->GetController();
   if (controller.GetEntryCount() > 1) return false;
-  // A page on its way in (Enter in the bar, a link on the Start Page) makes it a tab of its own.
+  // A page on its way in (Enter in the bar, a link on the Start Page) makes it a tab of its own. A page of the person's or a mod's that a new tab shows, with the mark
+  // (start_slot.h), is still the new tab's own.
   if (const auto* pending = controller.GetPendingEntry()) {
-    if (!IsNewTabPageURL(pending->GetURL())) return false;
+    if (!IsNewTabPageURL(pending->GetURL()) && !IsScheduledNewTab(contents, pending)) return false;
     // A second Close Tab can arrive before the last-tab blank commits.
     if (controller.IsInitialBlankNavigation() && IsBlankStartPageURL(pending->GetURL())) return true;
   }
   // The page's own address: the tab's (virtual) one reads chrome://newtab for an extension's or a policy's
   // new tab page too, which is a page of its own, not an empty state.
-  if (const GURL& page = contents->GetPrimaryMainFrame()->GetLastCommittedURL(); !page.is_empty())
-    return IsNewTabPageURL(page);
+  if (const GURL& page = contents->GetPrimaryMainFrame()->GetLastCommittedURL(); !page.is_empty()) {
+    return IsNewTabPageURL(page) || IsScheduledNewTab(contents, controller.GetLastCommittedEntry());
+  }
   // Not committed yet (a new tab's first page on its way in): what it is about to show.
   return IsNewTabPageURL(contents->GetVisibleURL());
 }
@@ -518,8 +521,10 @@ namespace {
 bool IsUntouchedNewTab(tabs::TabInterface* tab) {
   auto& controller = tab->GetContents()->GetController();
   const auto* pending = controller.GetPendingEntry();
+  auto* contents = tab->GetContents();
   return !tab->IsPinned() && controller.GetEntryCount() <= 1 &&
-         !(pending && !IsNewTabLike(pending->GetURL())) && IsNewTabLike(PageURL(tab));
+         !(pending && !IsNewTabLike(pending->GetURL()) && !IsScheduledNewTab(contents, pending)) &&
+         (IsNewTabLike(PageURL(tab)) || IsScheduledNewTab(contents, controller.GetLastCommittedEntry()));
 }
 
 const base::ListValue* SpaceRecords(BrowserWindowInterface* browser) {
@@ -3525,7 +3530,7 @@ tabs::TabInterface* StartPageTab(base::WeakPtr<content::WebContents> contents) {
   // an extension's new tab page does too.
   if (!IsStartPageURL(contents->GetPrimaryMainFrame()->GetLastCommittedURL())) return nullptr;
   const auto* pending = contents->GetController().GetPendingEntry();
-  if (pending && !IsNewTabLike(pending->GetURL())) return nullptr;
+  if (pending && !IsNewTabLike(pending->GetURL()) && !IsScheduledNewTab(contents.get(), pending)) return nullptr;
   return tab;
 }
 

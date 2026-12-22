@@ -530,6 +530,10 @@ ScheduleAnswer AnswerSchedule(const PagesSchedule& schedule, const ScheduleInput
   answer.page = now.page;
   answer.entry = now.entry;
   answer.skipped = std::move(now.skipped);
+  if (!inputs.find_next_change) {
+    answer.check_again_by = inputs.now;
+    return answer;
+  }
 
   // When does the page change? The answer is a function of the wall clock, so it changes only when the clock reaches a time an entry names (or midnight, which moves the
   // day), or where the zone's offset changes and the clock jumps. Those instants are listed for each stretch of constant offset, and the answer at each is compared. The

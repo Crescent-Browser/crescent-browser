@@ -240,6 +240,8 @@ bool ModsEngine::UnderStaging(const base::FilePath& path, const std::string& mod
   return !path.empty() && path.DirName() == Root().AppendASCII(mod_id) && LooksLikeHash(path.BaseName().AsUTF8Unsafe());
 }
 
+bool ModsEngine::Loading() const { return scanning_ || !loading_.empty() || !verifying_.empty(); }
+
 bool ModsEngine::Busy() const { return scanning_ || !loading_.empty() || !verifying_.empty() || sweeps_pending_ > 0; }
 
 // ---- What the Profile keeps ----
