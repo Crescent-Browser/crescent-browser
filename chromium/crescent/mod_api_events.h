@@ -91,6 +91,8 @@ class ModApiEvents : public TabStripModelObserver, public BrowserCollectionObser
   // Tells the page service which mods are on, and hears from it when a page is shown.
   void UpdatePages();
   void PageShown(const std::string& page, const std::set<std::string>& mods);
+  // ---- widgets ----
+  void WidgetClicked(const std::string& extension_id, const std::string& widget_id);
   // The pages of the extension `id` that are open and the look each shows, and for an extension with a service worker the look of the Profile (the worker has no page).
   std::vector<ThemeContext> ThemeContextsOf(const std::string& id) const;
   void DispatchTo(const std::string& id, const std::string& event, base::ListValue args);
@@ -109,6 +111,7 @@ class ModApiEvents : public TabStripModelObserver, public BrowserCollectionObser
   base::CallbackListSubscription look_changed_;
   base::CallbackListSubscription system_changed_;
   base::CallbackListSubscription pages_shown_;
+  base::CallbackListSubscription widget_clicked_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> browsers_{this};
   base::WeakPtrFactory<ModApiEvents> weak_factory_{this};
 };

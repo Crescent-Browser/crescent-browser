@@ -1,5 +1,38 @@
 # Implementation status — 2026-11-13
 
+## Widgets in the sidebar, filled by mods (2026-12-22, v0.2 step 7, row 18, branch `v0.2/mod-widgets`)
+
+**What was built.**
+- **Core:** `layout.toml` takes `source = "mod:<mod id>/<widget id>"`; `mod_widgets.{h,cc}` keeps what mods send, bounds it and makes the rows of a slot (`WidgetSource`, `ModWidgetSource`); `config-status.json` lists each mod's lines under `mods[].widgets`.
+- **`chrome.crescent.widgets`:** `set` and `onClicked`, permission `widgets`, behind the gate, only for widgets the mod's manifest declares. Function value 2009, event value 590.
+- **The rows** (`sidebar_widgets.{h,cc}`, `0018-mod-widgets.patch`): under the Favorites and above the footer, one line each, a button. A click opens the mod's panel by the command `mods.panel.<id>` (a note where there is no such command), an `https` page, or sends the event. Redrawn at most four times a second; a mod that goes is removed in the same call.
+
+**Rules of a row.** A press acts only on the same layout entry, mod, widget and click action, still shown, with content and since the mod last came on; else it does nothing. The tooltip and the accessible name end "from <mod name>", and a mark drawn by Crescent is on every row. Every `widgets.set` counts against the rate, also a refused one. A call Chromium's schema refuses never reaches Crescent and is not counted.
+
+**Checks.** The core's tests (the touched ones also under AddressSanitizer), the Python and Node tests, provenance, and `git apply` of the 17 patches' chain over pristine copies of what 0017 touches. **Nothing that includes a Chromium header was built or run**: not the browser, not `mod_api_smoke`, not `tools/chromium-mod-widgets-live-smoke.mjs`.
+
+**Live checks no smoke reaches** (packaged development browser):
+1. A line under the Favorites and one above the footer, in a Space with and without pins; scroll with many tabs.
+2. A collapsed sidebar shows the badge or a dot; the tooltip has the title and text. A floating sidebar shows the rows.
+3. Theme, Space and dark mode changes recolour the rows, `accent` and `warn` included.
+4. Tab reaches a row, Return and Space click it, focus stays while the text changes; VoiceOver reads "title: text, badge".
+5. A click for each kind: event, `https` page, panel (and the note while there is no panel command).
+6. A Private window has no rows. Two windows of one Profile show the same.
+7. Dragging tabs and Favorites around the rows, and the sidebar's context menu, work as before.
+8. The worker asleep: the text stays.
+9. Hold the mouse on a row, change its `source` in `layout.toml`, let go: nothing runs.
+10. With the keyboard on a row, another row coming or going leaves the focus; hiding the focused one moves it to the next row.
+11. A row with a long, cut-off text shows only the row's tooltip.
+
+**Departures and cuts.**
+- Script widgets (`exec`) are still not run or drawn: a source for them needs a scheduler, visibility rules and placeholder expansion, which is not a thin layer.
+- `layout.toml` keeps `exec`/`interval` and gains `source`; the plan's `run`, `every` and `after` are not used.
+- Turning a mod on does not write its `[widget.<id>]` into `layout.toml`.
+- A widget's `{"open": ...}` must be `https` (was `http` or `https`).
+- The upstream edits are a new patch, not more of 0006 and 0008.
+
+**For later rows.** A source of program output implements `WidgetSource`. A panel row must register `mods.panel.<mod id>`.
+
 ## Mods' side panels (2026-12-22, v0.2 step 7, PR 17, branch `v0.2/mod-panels-2`)
 
 **What was built.**

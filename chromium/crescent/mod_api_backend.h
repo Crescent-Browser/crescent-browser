@@ -55,6 +55,9 @@ class BrowserModApiBackend : public ModApiBackend {
   bool PagesReady() override;
   base::ListValue PagesList() override;
   std::string PagesSetSection(const std::string& page, const std::string& section, const base::DictValue& data) override;
+  // ---- widgets ----
+  std::string WidgetsSet(const std::string& widget_id, config::ModWidgetContent content) override;
+  std::string WidgetsRefused() override;
 
   // The same answers for the event router, which has no call to answer.
   // The look the page `contents` shows: that of its tab's Space, or for a page that is no tab (a side panel) of its window's active Space (the same resolver Crescent's own pages

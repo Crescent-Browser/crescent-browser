@@ -2,6 +2,8 @@
 // layout.toml and what a widget's program prints: see layout_map.h.
 #include "native/core/config/layout_map.h"
 
+#include "native/core/config/mod_manifest.h"
+
 #include <algorithm>
 #include <optional>
 #include <set>
@@ -250,12 +252,56 @@ bool ReadOnClick(const Value& value, const EntryIds& ids, WidgetEntry* entry, st
   return false;
 }
 
+// 1 to 32 of a-z, 0-9 and "-", starting with a letter or a digit: a widget's id in a mod's manifest (mod_manifest.h).
+bool IsModWidgetId(std::string_view id) {
+  const auto alnum = [](char c) { return (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9'); };
+  if (id.empty() || id.size() > 32 || !alnum(id[0])) return false;
+  return std::all_of(id.begin(), id.end(), [&alnum](char c) { return alnum(c) || c == '-'; });
+}
+
+bool ReadOrder(const Value& table, WidgetEntry* entry, std::string* problem) {
+  const Value* order = table.Find("order");
+  if (order == nullptr) return true;
+  if (!order->IsInteger()) {
+    *problem = "order must be a whole number, without quotes";
+    return false;
+  }
+  entry->order = order->integer_value();
+  return true;
+}
+
+// A line that a mod fills: source = "mod:<mod id>/<widget id>". The mod's manifest says what a click does and the mod says when the text changes, so the keys of a
+// program are refused.
+bool ReadModSource(const Value& table, const Value& source, WidgetEntry* entry, std::string* problem) {
+  constexpr std::string_view kPrefix = "mod:";
+  for (const char* key : {"exec", "interval", "on_click"}) {
+    if (table.Find(key) != nullptr) {
+      *problem = std::string("a widget with source takes no ") + key + "; the mod fills it and its manifest says what a click does";
+      return false;
+    }
+  }
+  if (!source.IsString() || !source.string_value().starts_with(kPrefix)) {
+    *problem = "source must be \"mod:<mod id>/<widget id>\", such as \"mod:alex.pomodoro/timer\"";
+    return false;
+  }
+  const std::string_view name = std::string_view(source.string_value()).substr(kPrefix.size());
+  const size_t slash = name.find('/');
+  if (slash == std::string_view::npos || !IsModId(name.substr(0, slash)) || !IsModWidgetId(name.substr(slash + 1))) {
+    *problem = "source must be \"mod:<mod id>/<widget id>\", such as \"mod:alex.pomodoro/timer\"";
+    return false;
+  }
+  entry->mod_id = std::string(name.substr(0, slash));
+  entry->mod_widget = std::string(name.substr(slash + 1));
+  return ReadOrder(table, entry, problem);
+}
+
 // The table of one widget. False, with `problem` set, when it is ignored.
 bool ReadWidget(const Value& table, const EntryIds& ids, const CommandContext* context, WidgetEntry* entry, std::vector<std::string>* notes, std::string* problem) {
   if (!ReadSlot(table, &entry->slot, problem)) return false;
   bool present = false;
   if (!ReadTitleKey(table, "title", kMaxWidgetTitleBytes, &entry->title, &present, problem)) return false;
   const Value* exec = table.Find("exec");
+  if (const Value* source = table.Find("source")) return ReadModSource(table, *source, entry, problem);
   if (exec == nullptr) {
     *problem = "needs exec, the program to run: exec = [\"scripts/open-prs\"]";
     return false;
@@ -284,14 +330,7 @@ bool ReadWidget(const Value& table, const EntryIds& ids, const CommandContext* c
     if (!ReadOnClick(*click, ids, entry, &note, problem)) return false;
     if (!note.empty()) notes->push_back(std::move(note));
   }
-  if (const Value* order = table.Find("order")) {
-    if (!order->IsInteger()) {
-      *problem = "order must be a whole number, without quotes";
-      return false;
-    }
-    entry->order = order->integer_value();
-  }
-  return true;
+  return ReadOrder(table, entry, problem);
 }
 
 // ---- One panel ----
@@ -422,7 +461,7 @@ Read ReadLayout(const Value& merged, const EntryIds& ids, const CommandContext* 
       if (key == kReservedSecretsKey) {
         warn(kSecretsMessage, false);
         unknown_key = true;
-      } else if (key != "slot" && key != "title" && key != "exec" && key != "interval" && key != "on_click" && key != "order" && key != "hidden") {
+      } else if (key != "slot" && key != "title" && key != "exec" && key != "source" && key != "interval" && key != "on_click" && key != "order" && key != "hidden") {
         warn("unknown key " + Quoted(key) + "; use " + kWidgetEntryKeys, false);
         unknown_key = true;
       }
@@ -558,6 +597,7 @@ std::vector<std::string> LayoutPanelNotes(const LayoutResolved& resolved, std::s
 std::vector<ProgramEntry> LayoutProgramEntries(const LayoutResolved& file) {
   std::vector<ProgramEntry> programs;
   for (const WidgetEntry& widget : file.widgets) {
+    if (!widget.mod_id.empty()) continue;  // a mod's line is no program
     ProgramEntry program;
     program.kind = ScriptKindName(ScriptKind::kWidget);
     program.id = widget.id;

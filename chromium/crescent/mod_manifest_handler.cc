@@ -9,6 +9,7 @@
 #include "base/files/file_path.h"
 #include "base/json/json_writer.h"
 #include "extensions/common/manifest.h"
+#include "url/gurl.h"
 #include <native/core/config/mod_manifest.h>
 
 namespace extensions {
@@ -37,6 +38,11 @@ bool ModManifestHandler::Parse(Extension* extension, std::u16string*) {
       info->valid = true;
       info->mod_id = parsed.manifest->id;
       info->permissions = parsed.manifest->crescent_permissions;
+      info->widgets = parsed.manifest->widgets;
+      for (const crescent::config::ModWidgetEntry& widget : info->widgets) {
+        if (widget.click != crescent::config::ModWidgetClick::kOpen || GURL(widget.open).is_valid()) continue;
+        info->address_problems.push_back("the widget \"" + widget.id + "\" opens an address that cannot be read");
+      }
     } else {
       info->problem = "the manifest is not a mod's";
       for (const crescent::config::ModProblem& problem : parsed.problems) {

@@ -216,3 +216,14 @@ Row 15 of the v0.2 plan adds fourteen hunks to `0008-browser-services-and-featur
 The implementation is `chromium/crescent/mod_api_*.{h,cc}` and `mod_manifest_handler.{h,cc}`. The live check is `tools/chromium-crescent-api-live-smoke.mjs`.
 
 Round 2 adds the history lines: `CRESCENT_THEME_ON_CHANGED`, `CRESCENT_SPACES_ON_CHANGED` and `CRESCENT_SPACES_ON_ACTIVE_CHANGED` (586 to 588) at the end of `extensions/browser/extension_event_histogram_value.h`, `CRESCENTTHEME_GET`, `CRESCENTSPACES_LIST` and `CRESCENTSPACES_GETACTIVE` (1997 to 1999) at the end of `extension_function_histogram_value.h`, and the same lines in `tools/metrics/histograms/metadata/extensions/enums.xml`. **They are append-only lines at the end of Chromium's own lists, so they conflict at a rebase onto a Chromium that appended its own.** Move ours after the new last value, in all three files and in `crescent/mod_api_theme.h`, `mod_api_spaces.h` and `mod_api_events.cc` (`HistogramValueOf`). The router refuses `events::UNKNOWN`, which is why they are there. Both permission entries and the manifest feature also have `"min_manifest_version": 3` and `"component_extensions_auto_granted": false`.
+
+## Widgets in the sidebar (0017, hand-written)
+
+`0018-mod-widgets.patch` is written by hand, against the stack through `0017`. It draws `layout.toml`'s mod widgets and adds `chrome.crescent.widgets`. Its code is in `chromium/crescent/sidebar_widgets.*`, `mod_widgets_profile.*` and `mod_api_widgets.*`.
+
+- The API: `chrome/common/extensions/api/crescent_widgets.json` (new), `api_sources.gni`, `chrome/browser/extensions/api/BUILD.gn` (the schema and the header in `inputs`) and `_api_features.json` (`crescent.widgets`).
+- `pinned_tab_container_view.{h,cc}` and `pinned_tab_container_view_vertical_layout.cc`: the sidebar.top rows are a child between the Favorites and the pins. `vertical_tab_strip_region_view.cc`: the sidebar.bottom rows, above the Now Playing card.
+- `chrome/browser/ui/views/frame/BUILD.gn`: `sidebar_widgets.cc` with the browser view and `//crescent:mod_widgets_profile`.
+- History values: `CRESCENTWIDGETS_SET` (2009) and `CRESCENT_WIDGETS_ON_CLICKED` (590), appended lines like `0008`'s, with the same rule at a rebase (and when another patch has taken the number).
+
+`git apply` passes on pristine copies of the files with `0001` to `0016` applied. It has not been compiled.

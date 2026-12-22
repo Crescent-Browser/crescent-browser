@@ -23,6 +23,8 @@ inline constexpr char kModApiSpacesChangedEvent[] = "crescent.spaces.onChanged";
 inline constexpr char kModApiSpacesActiveChangedEvent[] = "crescent.spaces.onActiveChanged";
 // crescent_pages.json.
 inline constexpr char kModApiPagesShownEvent[] = "crescent.pages.onShown";
+// crescent_widgets.json.
+inline constexpr char kModApiWidgetClickedEvent[] = "crescent.widgets.onClicked";
 
 // "spaces.onChanged" for "crescent.spaces.onChanged": the name the gate and the permission table use. An empty view when `event` is not under "crescent.".
 std::string_view ModApiMethodOfEvent(std::string_view event);

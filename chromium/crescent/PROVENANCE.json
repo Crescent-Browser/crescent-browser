@@ -1301,6 +1301,12 @@
     "mod_api_theme.h": {
       "provenance": "crescent"
     },
+    "mod_api_widgets.cc": {
+      "provenance": "crescent"
+    },
+    "mod_api_widgets.h": {
+      "provenance": "crescent"
+    },
     "mod_manifest_handler.cc": {
       "provenance": "crescent"
     },
@@ -1320,6 +1326,12 @@
       "provenance": "crescent"
     },
     "mod_panels_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "mod_widgets_profile.cc": {
+      "provenance": "crescent"
+    },
+    "mod_widgets_profile.h": {
       "provenance": "crescent"
     },
     "mods_add.cc": {
@@ -2144,6 +2156,12 @@
     "sidebar_visible_band.h": {
       "provenance": "crescent"
     },
+    "sidebar_widgets.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_widgets.h": {
+      "provenance": "crescent"
+    },
     "site_icon_fetch.cc": {
       "provenance": "crescent"
     },
@@ -2816,7 +2834,8 @@
       "0014-page-sessions.patch",
       "0015-mods-load.patch",
       "0016-superboost-css.patch",
-      "0017-mod-panels.patch"
+      "0017-mod-panels.patch",
+      "0018-mod-widgets.patch"
     ]
   }
 }

@@ -201,7 +201,15 @@ std::string BuildModsJson(const std::vector<ModStatusEntry>& mods) {
       if (!refusal.permission.empty()) out += ", \"permission\": " + JsonString(refusal.permission);
       out += ", \"time\": " + JsonString(refusal.time) + "}";
     }
-    out += "]}";
+    out += "]";
+    if (!mod.widgets.empty()) {
+      out += ", \"widgets\": [";
+      for (size_t w = 0; w < mod.widgets.size(); ++w) {
+        out += std::string(w ? ", " : "") + "{\"id\": " + JsonString(mod.widgets[w].id) + ", \"text\": " + JsonString(mod.widgets[w].text) + ", \"badge\": " + JsonString(mod.widgets[w].badge) + "}";
+      }
+      out += "]";
+    }
+    out += "}";
   }
   out += "\n  ]";
   return out;

@@ -1689,7 +1689,7 @@ void WidgetsAreDeclared() {
   Recorder recorder;
   Start(&service, &recorder);
 
-  const std::string not_drawn = ": widgets are drawn from Step 7\n";
+  const std::string not_drawn = ": Crescent does not run widget programs yet\n";
   const std::string disk_listed = "widget disk layout.toml scripts/disk" + not_drawn;
   const std::string prs_listed = "widget prs layout.toml scripts/open-prs" + not_drawn;
   const std::string slot_warning = "widget.bad: slot must be \"sidebar.top\" or \"sidebar.bottom\"";
@@ -1782,7 +1782,7 @@ void WidgetsOfThisComputer() {
     return service.layout_resolved() ? service.layout_resolved()->Find(id) : nullptr;
   };
 
-  const std::string not_drawn = ": widgets are drawn from Step 7\n";
+  const std::string not_drawn = ": Crescent does not run widget programs yet\n";
   const std::string prs_listed = "widget prs layout.toml scripts/open-prs" + not_drawn;
   const std::string disk_listed = "widget disk layout.toml {path:tools}/status" + not_drawn;
   Check(!StatusOf(service, "local/layout.toml") && recorder.Count("local/layout.toml") == 0, "without local/layout.toml nothing is said of it");

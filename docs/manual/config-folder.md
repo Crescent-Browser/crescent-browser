@@ -86,7 +86,12 @@ tag = ["+work"]
 
 ### layout.toml
 
-Where widgets will go: small pieces of text in the sidebar that one of your own programs prints, each a `[widget.<id>]` table with a `slot` (`sidebar.top` or `sidebar.bottom`) and `exec`, the program. **The file exists and is checked; widgets appear with mods, in a later version.** Nothing is drawn and no widget's program runs. The keys are written out in the example (**Copy example**). `crescent config check` and Settings report a widget that is wrong, and `config-status.json` lists each widget under `programs`. Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
+Widgets: small lines of text in the sidebar, each a `[widget.<id>]` table with a `slot` (`sidebar.top`, under the Favorites, or `sidebar.bottom`, above the footer) and one of `source` and `exec`.
+
+* `source = "mod:<mod id>/<widget id>"` places a line that a mod declares and fills ([mods](agents.md#what-a-mod-can-call-chromecrescent)). The mod must be on. Its manifest says what a click does: open its panel, open an `https` page, or tell the mod. `title`, `order` and `hidden` apply; `interval` and `on_click` are refused.
+* `exec` names a program of yours. **This version checks it and does not run it**, and draws nothing for it.
+
+A line shows a mark of a mod, a text, a badge and a tooltip as plain text; the tooltip says which mod it is from. It takes no room while its mod has sent nothing or an empty text, and there is none in a Private window. In a collapsed sidebar it shows the badge, or a dot. The last text stays while the mod sleeps, goes when the mod is turned off, and is empty again after Crescent restarts until the mod sends it. `config-status.json` lists under `mods` what each placed line says, up to about 5 seconds late. A mod that sends more often than it may keeps its last accepted value. The keys are written out in the example (**Copy example**). `crescent config check` and Settings report a widget that is wrong, and `config-status.json` lists each program widget under `programs`. Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
 
 #### Where a mod's panel sits
 

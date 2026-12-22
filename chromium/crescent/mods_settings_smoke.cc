@@ -235,7 +235,8 @@ void PageAndPrompt() {
   refusals.RecordFailure(extension_id, "spaces.list", "PERMISSION(spaces.read): no", 0);
   entries = engine.StatusEntries("Default", &refusals);
   Check(entries.front().id == id && entries.front().profile == "Default" && !entries.front().on && entries.front().refused.size() == 1 &&
-            entries.front().refused.front().permission == "spaces.read",
+            entries.front().refused.front().permission == "spaces.read" && entries.front().refused.front().method == "spaces.list" &&
+            entries.front().refused.front().code == "PERMISSION",
         "a status entry has the mod, its state and the last refusal");
   crescent::ConfigServiceOptions service_options;
   service_options.config_folder = w.config_folder;
