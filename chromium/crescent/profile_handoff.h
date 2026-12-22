@@ -87,6 +87,8 @@ std::unique_ptr<views::View> CreateSidebarSwipe(BrowserWindowInterface* browser)
 bool IsMinimizedFromMaximized(gfx::NativeWindow window);
 // Keeps `window` off the screen while its state changes, or gives it back.
 void SetWindowCloaked(gfx::NativeWindow window, bool cloaked);
+// Whether the window in front belongs to this process.
+bool IsForegroundApp();
 #endif
 
 }  // namespace crescent

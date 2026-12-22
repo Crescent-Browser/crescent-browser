@@ -200,6 +200,9 @@
     "browser_import_view.cc": {
       "provenance": "crescent"
     },
+    "browser_keys_interactive_uitest.cc": {
+      "provenance": "crescent"
+    },
     "bulk_tabs.h": {
       "provenance": "crescent"
     },
@@ -1632,6 +1635,12 @@
       "provenance": "crescent"
     },
     "sidebar_hover_cards.h": {
+      "provenance": "crescent"
+    },
+    "sidebar_interactive_test.cc": {
+      "provenance": "crescent"
+    },
+    "sidebar_interactive_test.h": {
       "provenance": "crescent"
     },
     "sidebar_keys.h": {
