@@ -50,8 +50,6 @@ namespace crescent {
 namespace {
 
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-// Windows builds the join and does not open it yet (issue #103): nothing there makes a replica, enrolls, pulls or sends.
-constexpr bool kOpensAccountPairings = !BUILDFLAG(IS_WIN);
 #if BUILDFLAG(IS_WIN)
 constexpr char kUnnamedDevice[] = "Crescent Browser on Windows";  // what the Hub calls a computer whose own name cannot be read
 #else
@@ -166,7 +164,7 @@ base::CallbackListSubscription DesktopSyncJoin::Subscribe(base::RepeatingClosure
 
 bool DesktopSyncJoin::UseAccountRelationship(const std::string& relationship, const std::string& account_id,
     scoped_refptr<HostedNetwork> hosted) {
-  if (!kOpensAccountPairings || !base::Uuid::ParseLowercase(relationship).is_valid() || shut_down_) return false;
+  if (!base::Uuid::ParseLowercase(relationship).is_valid() || shut_down_) return false;
   auto* prefs = g_browser_process->local_state();
   const std::string key = cloud::ReplicaSlotKey(account_id);
   // An id that names no folder cannot hold a pairing; nothing is opened for it.

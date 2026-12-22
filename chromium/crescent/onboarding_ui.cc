@@ -524,6 +524,9 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       // What the Hub's window shows beside Allow, while it asks about this Mac.
       if (!replica.hosted && replica.phase == "pairing" && !replica.check_number.empty()) result.Set("checkNumber", replica.check_number);
       result.Set("routeVerified", replica.route_verified);
+      // A pasted pairing code that the Hub did not take (the state "pairingCode").
+      // (PAIRING_DENIED is the Hub's person saying no, which has its own state.)
+      if (replica.phase == "idle" && !replica.busy && !replica.error.empty() && replica.error != "PAIRING_DENIED") result.Set("codeRefused", true);
       result.Set("routeError", replica.route_error);
       result.Set("routeBusy", replica.busy);
       if (replica.route_verified && !replica.host.empty() && replica.port > 0) {
@@ -930,6 +933,12 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       }
       return;
     }
+    if (action == "pairCode") {
+      const std::string* code = args.size() == 3 ? args[2].GetIfString() : nullptr;
+      if (!code || !IsWelcomeURL(web_ui()->GetWebContents()->GetLastCommittedURL())) std::move(reply).Run("unavailable");
+      else account->PairWithCode(*code, std::move(reply));
+      return;
+    }
     if (action == "retry" || action == "verifyRoute") {
       const std::string* endpoint = args.size() == 3 ? args[2].GetIfString() : nullptr;
       if (action == "verifyRoute" && (!endpoint || endpoint->empty())) {
@@ -1124,7 +1133,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     return AppearanceState()
         .Set("layout", prefs()->GetBoolean(prefs::kVerticalTabsEnabled) ? "sidebar" : "top")
         .Set("standalone", standalone() != nullptr)
-        .Set("socialAuthAvailable", profile()->IsRegularProfile() && BUILDFLAG(IS_MAC))
+        .Set("socialAuthAvailable", profile()->IsRegularProfile() && (BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)))
         // Crescent Cloud is offered only where this browser can sync through it.
         .Set("cloudCheckoutAvailable", CloudCheckoutAvailable())
         // The page's gates for the Local Network check and the 7-day default-browser trial (docs/plans/onboarding-cloud-checkout.md).

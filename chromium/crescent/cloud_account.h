@@ -134,6 +134,9 @@ class CloudAccount : public base::SupportsUserData::Data {
   // account sets the old connection aside and joins as a new Mac; the Profile links the old connection held are kept, so the same Profiles are linked again by ID (desktop_sync_join.h).
   void CheckRemovedByHub();
   void RetryOnboardingRoute(std::string endpoint, SetupReply done);
+  // The pairing code of the account's Hub, pasted by the person on a computer the account can't link by itself (cloud_account_policy.h: MayLinkThroughAccount; the state
+  // "pairingCode"). "connecting": the code is being used. "pairingCode": it was not one, or nothing waits for a code.
+  void PairWithCode(const std::string& code, SetupReply done);
   void ScheduleOnboardingCompletion();
   bool MayInitializeLocally() const;
   bool MayImportHere() const;

@@ -1224,6 +1224,21 @@ void CloudAccount::CheckRemovedByHub() {
 #endif
 }
 
+void CloudAccount::PairWithCode(const std::string& code, SetupReply done) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  const std::string text(base::TrimWhitespaceASCII(code, base::TRIM_ALL));
+  if (!HasAccountReplica() || !LinkCodeBody(text) || DesktopSyncJoin::Get()->view().phase != "idle" || DesktopSyncJoin::Get()->view().busy) {
+    std::move(done).Run("pairingCode");
+    return;
+  }
+  profile_->GetPrefs()->ClearPref(kHubDeniedPref);
+  DesktopSyncJoin::Get()->Pair(text);
+  std::move(done).Run("connecting");
+#else
+  std::move(done).Run("unavailable");
+#endif
+}
+
 bool CloudAccount::MayInitializeLocally() const {
   return MayImportHere() &&
          (!IsOnboardingHost() ||

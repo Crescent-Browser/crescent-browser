@@ -394,7 +394,8 @@ void HostedFollow::OnOwnNetwork(uint64_t run, std::function<void(std::vector<hf:
 void HostedFollow::AskForCode(uint64_t run, std::function<void(std::vector<hf::Address>)> done) {
   if (!Current(run)) return;
   cloud::CloudAccount* acting = Acting(account_);
-  if (!acting) return Found(std::move(done));
+  // (A computer that asks for no link through the account finds the library on the network or over the VPN.)
+  if (!acting || !cloud::MayLinkThroughAccount()) return Found(std::move(done));
   acting->HostedMoveCall("POST", kLinkPath, R"({"name":"Crescent Browser on Mac","platform":"macos"})",
                          base::BindOnce(
                              [](base::WeakPtr<HostedFollow> self, uint64_t run, std::function<void(std::vector<hf::Address>)> done, int status, std::string body) {

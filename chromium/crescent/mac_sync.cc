@@ -970,9 +970,7 @@ void MacSync::OnHostedWatchEvent(uint64_t generation, HostedWatchSocket::Event e
     case HostedWatchSocket::Event::kJoining:
       // Nothing of the library changed: a device asks to join, and this Mac may be the one that lets it in.
       Qa(base::DictValue().Set("event", "hosted-watch").Set("state", "joining"));
-#if BUILDFLAG(IS_MAC)  // the account side that lets a device in is macOS only so far (cloud_account.h)
       cloud::CloudAccount::LookForJoiningDevices();
-#endif
       return;
     case HostedWatchSocket::Event::kRevoked:
       // Only a signed HTTP answer can change membership.
