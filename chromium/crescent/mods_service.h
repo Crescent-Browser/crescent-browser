@@ -8,6 +8,7 @@
 #define CRESCENT_MODS_SERVICE_H_
 
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -16,6 +17,7 @@
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
+#include "base/time/time.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile_keyed_service_factory.h"
@@ -50,6 +52,17 @@ class ModsService : public KeyedService, public ModsHost, public extensions::Ext
   // The service of a regular Profile; null for any other.
   static ModsService* Get(Profile* profile);
 
+  // The mods that were on when this run first read mods/ (empty before that). For a panel that layout.toml opens at start.
+  const std::vector<std::string>& mods_on_at_start() const { return on_at_start_; }
+  bool start_noted() const { return start_noted_; }
+  // When the first Profile of this run first read mods/: the browser's start, as far as mods go. None before.
+  static std::optional<base::TimeTicks> FirstScanAt();
+  // `changed` runs after a change of which mods are on in this Profile, until what this returns is dropped.
+  base::CallbackListSubscription SubscribeToChanges(base::RepeatingClosure changed);
+  // `changed` runs after a change of which mods run, for every Profile's service (mod_panels.cc, which this target cannot name).
+  using PanelsChanged = void (*)(Profile* profile);
+  static void SetPanelsChanged(PanelsChanged changed);
+
   // Null until Chromium's extension system is ready.
   ModsEngine* engine() { return engine_.get(); }
   const ModsEngine* engine() const { return engine_.get(); }
@@ -83,6 +96,7 @@ class ModsService : public KeyedService, public ModsHost, public extensions::Ext
   void OnExtensionsReady();
   std::string DisabledBecause(const std::string& extension_id) const;
   void OnModsChanged();
+  void OnEngineChanged();
   // config-status.json's `mods`: the engine's statuses and the last refusals, written a moment after they change (a mod that is refused in a loop writes once a second).
   void StatusLater();
   void PublishStatus();
@@ -101,6 +115,8 @@ class ModsService : public KeyedService, public ModsHost, public extensions::Ext
   base::CallbackListSubscription mods_subscription_;
   base::CallbackListSubscription engine_subscription_;
   base::OneShotTimer status_timer_;
+  std::vector<std::string> on_at_start_;
+  bool start_noted_ = false;
   base::WeakPtrFactory<ModsService> weak_factory_{this};
 };
 #endif  // !BUILDFLAG(IS_WIN)

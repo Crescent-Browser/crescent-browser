@@ -2,6 +2,7 @@
 #import <Cocoa/Cocoa.h>
 #include <string_view>
 #include "crescent/mac_fn_key.h"
+#include "crescent/mod_panel_hooks.h"
 #include "crescent/native_menu_shortcuts_mac.h"
 #include "crescent/settings_icons.h"
 #include "crescent/settings_shortcut_catalog.h"
@@ -164,7 +165,7 @@ ShortcutResolution ResolveMacShortcut(NSEvent* event, int default_command) {
   auto* browser = collection->FindBrowserWithWindow(gfx::NativeWindow(event.window));
   if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return {false, fallback};
   const auto accelerator = AcceleratorWithHeldFn(EventAccelerator(event), event, file);
-  auto resolved = ResolveBoundShortcut(keys, file, accelerator, fallback);
+  auto resolved = ResolveBoundShortcut(keys, file, accelerator, fallback, ModPanelKeyAbsentFor(browser));
   if (resolved.customized) return resolved;
   // Moving a menu binding must not uncover a legacy alias it used to shadow.
   for (const auto& entry : GetPlatformShortcutDefaults()) {

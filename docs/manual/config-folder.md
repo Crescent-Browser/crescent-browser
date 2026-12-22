@@ -88,6 +88,20 @@ tag = ["+work"]
 
 Where widgets will go: small pieces of text in the sidebar that one of your own programs prints, each a `[widget.<id>]` table with a `slot` (`sidebar.top` or `sidebar.bottom`) and `exec`, the program. **The file exists and is checked; widgets appear with mods, in a later version.** Nothing is drawn and no widget's program runs. The keys are written out in the example (**Copy example**). `crescent config check` and Settings report a widget that is wrong, and `config-status.json` lists each widget under `programs`. Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
 
+#### Where a mod's panel sits
+
+A mod that has a side panel is opened by a command: `mods.panel.<mod id>` ("Pomodoro panel" in the command bar), with `mods.panel.close` and `mods.panel.toggle_last`. The commands are there while the mod is on. `layout.toml` can say where the panel sits, in a `[panel.<id>]` table:
+
+```toml
+[panel.pomodoro]
+mod = "alex.pomodoro"     # needed
+side = "right"            # "left" or "right" of the page
+width = 420               # of the panel's page, 360 to 1200
+open_at_start = true      # opens when Crescent starts, if the mod was on then
+```
+
+Without `side` or `width`, the panel sits where Crescent's other side panels do. A saved change applies to an open panel at once. A width you drag is never written to the file: without `width`, Crescent keeps it for that mod alone; with `width`, it lasts until the panel is closed. `open_at_start` counts only as Crescent starts, for the windows it starts with: it is read once, so editing the file later, or opening another window, opens nothing. A window with no room for the panel opens none. A table for a mod that is not on does nothing, and `config-status.json` says so. A table that is wrong is ignored on its own. There is no `key` here: bind the command in [`keybindings.toml`](keybindings.md#your-own-commands). An extension that is not a mod keeps its own side panel, and a Private window has no mods.
+
 ### commands.jsonc
 
 Your own entries in the command bar, in JSON with comments. Each entry has an `id` starting with `user.` that no other entry holds, a `title`, and exactly one of `url`, `open`, `steps`, `run` and `provider` (a `provider` may add one of `open`, `steps` or `run` next to it, as what Return does with a row). At most 200 entries are used, counted in file order. An entry with a mistake in it is ignored on its own, and it takes no place. The whole file, and which entries are kept when two share an id or there are more than 200, is described in [Commands](commands.md#which-entries-are-kept).
@@ -348,7 +362,7 @@ Nothing runs until you put a hook there; Crescent ships none and never copies, c
 
 `local/downloads.toml` is another download rules file, laid over the shared one by id in the same way. Its rules that replace nothing come after the shared ones. A folder written in it must still be inside your home folder. `crescent config check` reads it. **The browser does not read it yet.**
 
-`local/layout.toml` is another widgets file, laid over `layout.toml` by id: a widget there replaces the shared one with the same id as a whole, and one that holds only `hidden = true` hides it on this computer. Crescent and `crescent config check` both read it. It has its own line in the status, and while it cannot be read its last good widgets stay. If `local/` itself leads nowhere (a drive that is not connected, or a link to itself), Crescent says `local/layout.toml` cannot be reached only if it has read the file since it started, and keeps its last good widgets. Otherwise only `local/paths.toml` says so: a file that was never seen may well not exist, and most people have no `local/layout.toml`. `crescent config check` reads each file once, so it lists no `local/layout.toml` there; it still lists the other `local/` files as unreadable, as it did before there were widgets.
+`local/layout.toml` is another layout file, laid over `layout.toml` by id (a panel's table by its name, as a widget's is): a widget there replaces the shared one with the same id as a whole, and one that holds only `hidden = true` hides it on this computer. Crescent and `crescent config check` both read it. It has its own line in the status, and while it cannot be read its last good widgets stay. If `local/` itself leads nowhere (a drive that is not connected, or a link to itself), Crescent says `local/layout.toml` cannot be reached only if it has read the file since it started, and keeps its last good widgets. Otherwise only `local/paths.toml` says so: a file that was never seen may well not exist, and most people have no `local/layout.toml`. `crescent config check` reads each file once, so it lists no `local/layout.toml` there; it still lists the other `local/` files as unreadable, as it did before there were widgets.
 
 `crescent config check` reads `local/commands.jsonc` when the file is there. **The browser does not read `local/commands.jsonc` at all yet**: an entry that exists only there is checked and never offered, and an entry there that replaces a shared one has no effect in the browser. What the check says about `local/commands.jsonc` is what it will do once the browser reads it, which comes in a later release.
 

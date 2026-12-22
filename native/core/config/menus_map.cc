@@ -11,6 +11,7 @@
 #include "native/core/config/command_registry.h"
 #include "native/core/config/links_map.h"  // FoldName
 #include "native/core/config/loader.h"     // OverlayEntries, IsMenuNodeDefined
+#include "native/core/config/mod_panel_ids.h"
 
 namespace crescent::config {
 
@@ -214,6 +215,9 @@ class Reader {
  public:
   Reader(std::span<const std::string> entry_ids, std::span<const std::string> inert_entry_ids, MenusResolved* out)
       : runs_(entry_ids.begin(), entry_ids.end()), waits_(inert_entry_ids.begin(), inert_entry_ids.end()), out_(out) {
+    const auto known = runs_.find(kModPanelsKnown);
+    mods_known_ = known != runs_.end();
+    if (mods_known_) runs_.erase(known);
     for (const CommandInfo& command : Commands()) reserved_.emplace(command.id.substr(0, command.id.find('.')));
     reserved_.emplace("user");
     reserved_.emplace("crescent");
@@ -345,7 +349,7 @@ class Reader {
     const std::string id = id_of();
 
     const CommandInfo* command = FindCommand(id);
-    const bool runs = runs_.contains(id);
+    const bool runs = Runs(id);
     const bool waits = waits_.contains(id);
     if (command != nullptr || runs || waits) {
       ReadOverride(key, table, where, id, depth, command, waits);
@@ -429,13 +433,15 @@ class Reader {
       const CommandInfo* command = FindCommand(fields.command);
       if (command != nullptr) {
         node.target = command->is_action ? MenuTarget::kAction : MenuTarget::kCommand;
-      } else if (runs_.contains(fields.command)) {
+      } else if (Runs(fields.command)) {
         node.target = MenuTarget::kEntry;
       } else if (waits_.contains(fields.command)) {
         node.target = MenuTarget::kEntry;
         node.runs = false;
       } else {
-        return Refuse(where, key, table, "command " + Quoted(fields.command) + " is not a command or an entry of commands.jsonc");
+        return Refuse(where, key, table,
+                      IsModPanelCommandId(fields.command) ? ModPanelNotOnText(fields.command) + ", so this row cannot name " + Quoted(fields.command)
+                                                          : "command " + Quoted(fields.command) + " is not a command or an entry of commands.jsonc");
       }
     }
     if (!Keep(where, key)) return;
@@ -473,7 +479,11 @@ class Reader {
   }
 
   NameSet reserved_;
+  // A key runs it: an entry of commands.jsonc, or a mod's panel that is on, or could be (mod_panel_ids.h).
+  bool Runs(std::string_view id) const { return runs_.contains(id) || (!mods_known_ && IsModPanelCommandId(id)); }
+
   NameSet runs_;
+  bool mods_known_ = false;
   NameSet waits_;
   MenusResolved* out_;
   std::vector<Built> tree_;

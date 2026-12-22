@@ -191,6 +191,19 @@ Everything else is not in the patch. The question Chromium asks **where it acts*
 
 `git apply --check` passes on the pinned tree's files with `0001` to `0015` applied, and the strict Chromium build compiled the patched files.
 
+## Mods' side panels (0017, hand-written, not compiled)
+
+`0017-mod-panels.patch` is written by hand, against the stack through `0016`. It touches eight files. Every definition it calls is in `chromium/crescent/mod_panels.cc`, compiled into `browser_view`; the other targets depend on the header alone (`//crescent:mod_panel_hooks_public`). A panel that is not a mod's is shown as Chromium shows it.
+
+- `side_panel_coordinator.cc`: before a panel is shown, `NoteSidePanelEntry` marks the panel's view with what `layout.toml` says of a mod's.
+- `side_panel.cc`: the side and the width of the mark win over the person's one setting for all extension panels. A mod's panel reads and writes its dragged width under a name of its own, never the shared extension width, and writes none where `layout.toml` sets the width.
+- `extension_side_panel_manager.cc`: a window that gets a panel is told (`ModPanelAvailable`), for `open_at_start`.
+- `browser_view_tabbed_layout_impl.cc`: a mod's panel at the window's edge starts below the window's buttons, on whichever side they are.
+- `browser_view.cc`: a key of a mod's panel is not bound in a window whose Profile does not have that mod on (`ModPanelKeyAbsentFor`).
+- Three `BUILD.gn` files (`views/side_panel`, `ui/extensions`, `views/frame`).
+
+`git apply --check` passes on the pinned tree's files with `0001` to `0016` applied.
+
 ## `chrome.crescent` (0008, hand-written)
 
 Row 15 of the v0.2 plan adds fourteen hunks to `0008-browser-services-and-features.patch`. They apply with plain `git apply`, without fuzz, after `0003` and `0004` (which also touch `generated_resources.grd`). No other patch touches these files.

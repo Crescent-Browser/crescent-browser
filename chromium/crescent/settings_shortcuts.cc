@@ -370,14 +370,19 @@ bool HasKey(const std::vector<ShortcutOverride>& overrides, const FileKeymap& ke
 }  // namespace
 
 ShortcutResolution ResolveBoundShortcut(const std::vector<ShortcutOverride>& overrides, const FileKeymap& keymap,
-    const ui::Accelerator& accelerator, std::optional<int> default_command) {
+    const ui::Accelerator& accelerator, std::optional<int> default_command, const base::RepeatingCallback<bool(const std::string&)>& absent) {
   if (accelerator.key_state() != ui::Accelerator::KeyState::PRESSED) return {false, default_command};
   const ShortcutResolution saved = ResolveShortcut(overrides, accelerator, std::nullopt);
   if (saved.customized) return saved;
   const auto named = [&overrides](int command) {
     return std::ranges::any_of(overrides, [command](const auto& item) { return item.command == command; });
   };
-  if (const FileKey* key = FindFileKey(keymap, accelerator)) {
+  const FileKey* key = FindFileKey(keymap, accelerator);
+  if (key && key->command && absent) {
+    const auto target = keymap.targets.find(*key->command);
+    if (target != keymap.targets.end() && absent.Run(target->second)) key = nullptr;
+  }
+  if (key) {
     // A command Settings moved takes none of the file's keys with it.
     if (!key->command || named(*key->command)) return {true, std::nullopt};
     if (key->kept && default_command == key->command) return {false, default_command};
@@ -388,9 +393,10 @@ ShortcutResolution ResolveBoundShortcut(const std::vector<ShortcutOverride>& ove
   return ResolveShortcut(overrides, accelerator, default_command);
 }
 
-ShortcutResolution ResolveBoundShortcut(PrefService* prefs, const ui::Accelerator& accelerator, std::optional<int> default_command) {
+ShortcutResolution ResolveBoundShortcut(PrefService* prefs, const ui::Accelerator& accelerator, std::optional<int> default_command,
+    const base::RepeatingCallback<bool(const std::string&)>& absent) {
   const auto overrides = ReadShortcutOverrides(prefs);
-  return ResolveBoundShortcut(overrides ? *overrides : std::vector<ShortcutOverride>(), ActiveFileKeymap(), accelerator, default_command);
+  return ResolveBoundShortcut(overrides ? *overrides : std::vector<ShortcutOverride>(), ActiveFileKeymap(), accelerator, default_command, absent);
 }
 
 std::optional<std::optional<ui::Accelerator>> ChosenShortcut(PrefService* prefs, int command) {

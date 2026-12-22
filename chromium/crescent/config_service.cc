@@ -67,6 +67,7 @@
 #include <native/core/config/zap_css.h>
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include <native/core/config/mod_manifest.h>
+#include <native/core/config/mod_panel_ids.h>
 #include <native/core/config/pages_map.h>
 #include <native/core/config/places.h>
 #include <native/core/config/reset.h>
@@ -1622,6 +1623,22 @@ class ConfigService::Worker {
     return results;
   }
 
+  void SetModPanels(std::string profile, std::vector<std::string> mods) {
+    DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+    const bool known = !mod_panels_.empty();
+    const std::set<std::string> before = PanelMods();
+    mod_panels_[profile] = std::move(mods);
+    // Before the first load there is nothing to read again; that load uses them.
+    if ((known && PanelMods() == before) || !entries_[config::kLayoutFileName].loaded) return;
+    UpdateBatch batch;
+    batch.folder_exists = folder_exists_;
+    for (const char* name : {config::kKeybindingsFileName, config::kMenusFileName, config::kLayoutFileName}) {
+      if (LoadOne(name)) AddUpdate(&batch, name);
+    }
+    // The status document also says which panels of layout.toml do nothing.
+    Publish(std::move(batch), true);
+  }
+
  private:
   struct Entry {
     bool loaded = false;
@@ -1866,7 +1883,24 @@ class ConfigService::Worker {
   config::CommandKeyIds CommandEntryKeyIds() {
     config::CommandKeyIds ids;
     if (const auto& commands = entries_[config::kCommandsFileName].commands) ids = config::KeyIdsOf(commands->entries);
+    // The panels of the mods that are on, once a mods service has said which (mod_panel_ids.h). Until then every mod panel's id is taken.
+    if (!mod_panels_.empty()) {
+      ids.runs.emplace_back(config::kModPanelsKnown);
+      const std::set<std::string> mods = PanelMods();
+      for (const std::string& mod : mods) ids.runs.push_back(config::ModPanelCommandId(mod));
+      if (!mods.empty()) {
+        ids.runs.emplace_back(config::kModPanelCloseId);
+        ids.runs.emplace_back(config::kModPanelToggleLastId);
+      }
+    }
     return ids;
+  }
+
+  // The mods with a panel on in any Profile.
+  std::set<std::string> PanelMods() const {
+    std::set<std::string> all;
+    for (const auto& [profile, mods] : mod_panels_) all.insert(mods.begin(), mods.end());
+    return all;
   }
 
   void ReloadAfterChange(const std::string& file) {
@@ -2622,6 +2656,20 @@ class ConfigService::Worker {
   }
 
   // config-status.json: one small document, replaced atomically, rewritten only when its content would differ.
+  // The tables [panel.<id>] of `file` whose mod is not on with a panel, after the file's own warnings.
+  void AddPanelNotes(std::string_view file, config::FileStatus* status) {
+    const std::optional<config::LayoutResolved>& layout = entries_[config::kLayoutFileName].layout;
+    if (!layout || mod_panels_.empty()) return;
+    const std::set<std::string> on = PanelMods();
+    for (std::string& note : config::LayoutPanelNotes(*layout, file, std::vector<std::string>(on.begin(), on.end()))) {
+      if (status->warnings.size() < config::kMaxLayoutWarnings) {
+        status->warnings.push_back(std::move(note));
+      } else {
+        ++status->more_warnings;
+      }
+    }
+  }
+
   void WriteStatusFile() {
     if (options_.status_file.empty()) return;
     config::StatusDocument document;
@@ -2657,11 +2705,16 @@ class ConfigService::Worker {
           status.warnings.resize(config::kMaxKeybindingsWarnings);
         }
       }
+      if (std::string_view(name) == config::kLayoutFileName) AddPanelNotes(name, &status);
       document.files.push_back(std::move(status));
       // local/layout.toml is listed after its shared file, when it is there.
       if (std::string_view(name) == config::kLayoutFileName) {
         const Entry& local = entries_[config::kLocalLayoutFileName];
-        if (local.loaded && local.status.state != config::FileState::kMissing) document.files.push_back(local.status);
+        if (local.loaded && local.status.state != config::FileState::kMissing) {
+          config::FileStatus local_status = local.status;
+          AddPanelNotes(config::kLocalLayoutFileName, &local_status);
+          document.files.push_back(std::move(local_status));
+        }
       }
     }
     document.hooks = hooks_;
@@ -3122,6 +3175,7 @@ class ConfigService::Worker {
   std::vector<config::ProgramEntry> declared_programs_;
   std::vector<config::LiveFolderStatus> live_folder_statuses_;
   std::map<std::string, std::vector<config::ModStatusEntry>> mod_statuses_;  // by Profile folder
+  std::map<std::string, std::vector<std::string>> mod_panels_;                // the panel mods that are on, by Profile folder
   std::map<std::string, config::ProgramLastRun> last_program_runs_;
   std::map<base::FilePath, std::unique_ptr<HeardWatcher>> hook_watchers_;  // by the target of a linked hooks folder
   std::unique_ptr<HeardWatcher> folder_watcher_;
@@ -3213,6 +3267,11 @@ void ConfigService::SetLiveFolderStatuses(std::vector<config::LiveFolderStatus> 
 void ConfigService::SetModStatuses(std::string profile, std::vector<config::ModStatusEntry> mods) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   worker_.AsyncCall(&Worker::SetModStatuses).WithArgs(std::move(profile), std::move(mods));
+}
+
+void ConfigService::SetModPanels(std::string profile, std::vector<std::string> mods) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  worker_.AsyncCall(&Worker::SetModPanels).WithArgs(std::move(profile), std::move(mods));
 }
 
 void ConfigService::ReportProgramRun(config::ProgramLastRun last) {

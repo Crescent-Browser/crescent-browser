@@ -8,6 +8,7 @@
 #include <utility>
 
 #include "native/core/config/internal.h"
+#include "native/core/config/mod_panel_ids.h"
 
 namespace crescent::config {
 namespace {
@@ -616,8 +617,13 @@ std::vector<KeyBinding> ReadSection(const Value& table, const std::string& secti
       if (const CommandInfo* command = FindCommand(id)) {
         binding.target = command->is_action ? KeyTarget::kAction : KeyTarget::kCommand;
         usual = command->priority;
-      } else if (std::ranges::find(entry_ids, id) != entry_ids.end()) {
+      } else if (id != kModPanelsKnown && std::ranges::find(entry_ids, id) != entry_ids.end()) {
         binding.target = KeyTarget::kEntry;
+      } else if (IsModPanelCommandId(id) && std::ranges::find(entry_ids, kModPanelsKnown) == entry_ids.end()) {
+        binding.target = KeyTarget::kEntry;  // nothing is known of mods here (mod_panel_ids.h)
+      } else if (IsModPanelCommandId(id)) {
+        warnings.Add(line, ModPanelNotOnText(id) + ", so " + Quoted(id) + " is not used");
+        continue;
       } else if (std::ranges::find(inert_entry_ids, id) != inert_entry_ids.end()) {
         // The entry is there, and no key runs it (a provider). The line is read, says so, and binds nothing.
         warnings.Add(line, Quoted(id) + " is a provider, which runs only after its alias in the command bar, so this line is not used");
