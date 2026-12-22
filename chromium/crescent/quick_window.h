@@ -49,7 +49,7 @@ bool HasMainWindow(Profile* profile);
 // window starts and whenever a Profile is added, renamed or removed.
 void PublishProfileNamesForLinkRoutes();
 
-#if BUILDFLAG(IS_MAC)
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
 // Welcome can open the sign-in page, and Stripe's page for a Crescent Cloud
 // plan, before any main window exists. Use the initiating Profile and keep
 // this window out of automatic Archive.

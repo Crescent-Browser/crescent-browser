@@ -811,6 +811,11 @@ constexpr bool MayFoundCloudLibrary() { return !BUILDFLAG(IS_WIN); }
 constexpr bool MayMoveCloudLibrary() { return !BUILDFLAG(IS_WIN); }
 // Whether this computer may be an account's Personal Hub: claim it at the account service, or take the Hub over from another computer.
 constexpr bool MayBeAccountHub() { return !BUILDFLAG(IS_WIN); }
+// Whether a Crescent Cloud plan is sold here (the plan's library is made by the computer that buys it).
+constexpr bool MayBuyCloudPlan() { return !BUILDFLAG(IS_WIN); }
+// Whether this computer asks its account to be linked to the account's Personal Hub with no code (`/api/link`). Today's Crescent Cloud and Macs take that request from a Mac and
+// refuse it from Windows, so a PC is paired with the code the Hub shows.
+constexpr bool MayLinkThroughAccount() { return !BUILDFLAG(IS_WIN); }
 
 // The service's request ids: 16 to 64 of A-Z a-z 0-9 - _.
 inline bool IsLinkId(std::string_view id) {
