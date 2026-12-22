@@ -78,6 +78,7 @@ const char* ScriptKindName(ScriptKind kind) {
     case ScriptKind::kProvider: return "provider";
     case ScriptKind::kLiveFolder: return "live_folder";
     case ScriptKind::kWidget: return "widget";
+    case ScriptKind::kPage: return "page";
   }
   return "command";
 }
@@ -124,6 +125,17 @@ ProgramLimits LimitsFor(ScriptKind kind) {
       limits.at_once = 2;
       limits.at_once_all = 2;
       limits.waiting = 0;
+      break;
+    case ScriptKind::kPage:
+      // A section of one of the person's pages. It keeps as much as a section's data may hold (kMaxSectionDataBytes), so output over that is told as too much.
+      limits.timeout_ms = 30000;
+      limits.min_timeout_ms = 30000;
+      limits.max_timeout_ms = 30000;
+      limits.keep_bytes = 64u * 1024u;
+      limits.keep_head = true;
+      limits.at_once = 2;
+      limits.at_once_all = 2;
+      limits.waiting = kMaxWaitingPageRuns;
       break;
   }
   return limits;

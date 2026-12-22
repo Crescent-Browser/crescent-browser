@@ -192,8 +192,9 @@ std::string PageNeedsText(const PageNeeds& needs);
 // shows 1 html file". For a report that is printed or pasted (`config check`): those names are text the person wrote, and may hold a secret. Empty when nothing.
 std::string PageNeedsSummary(const PageNeeds& needs);
 
-// An `html` section's file (the whole file's bytes): empty when it may be shown, else why not (over kMaxPageHtmlBytes, not UTF-8, a NUL). The page is shown in a
-// frame that runs no script; nothing is removed from it here.
+// An `html` section's file (the whole file's bytes): empty when it may be shown, else why not (over kMaxPageHtmlBytes, not UTF-8, a NUL, a <link> or <base> element or an
+// http-equiv attribute, which could reach the network or navigate whatever the frame's policy says). The page is shown in a frame that runs no script; nothing is
+// removed from it here.
 std::string CheckHtmlSection(std::string_view bytes);
 
 // ---- What a script prints and a mod sets ----

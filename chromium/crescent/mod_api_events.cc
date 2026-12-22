@@ -24,6 +24,9 @@
 #include "crescent/mod_api_caller.h"
 #include "crescent/mod_api_methods.h"
 #include "crescent/mod_api_permissions.h"
+#include "crescent/mod_manifest_handler.h"
+#include "crescent/pages_profile.h"
+#include "crescent/pages_service.h"
 #include "crescent/prism_views.h"
 #include "crescent/workspace_registry.h"
 #include "extensions/browser/event_router.h"
@@ -51,6 +54,7 @@ namespace {
 extensions::events::HistogramValue HistogramValueOf(const std::string& event) {
   if (event == kModApiThemeChangedEvent) return extensions::events::CRESCENT_THEME_ON_CHANGED;
   if (event == kModApiSpacesChangedEvent) return extensions::events::CRESCENT_SPACES_ON_CHANGED;
+  if (event == kModApiPagesShownEvent) return extensions::events::CRESCENT_PAGES_ON_SHOWN;
   DCHECK(event == kModApiSpacesActiveChangedEvent);
   return extensions::events::CRESCENT_SPACES_ON_ACTIVE_CHANGED;
 }
@@ -114,6 +118,7 @@ void ModApiEvents::OnModsChanged() {
     Look(/*tell=*/false);
     has_state_ = true;
   }
+  UpdatePages();
   ScheduleCheck();
 }
 
@@ -127,6 +132,45 @@ bool ModApiEvents::HasPossibleRecipients() const {
   return false;
 }
 
+// ---- pages ----
+
+void ModApiEvents::OnModGone(const extensions::Extension& extension) {
+  PagesService* pages = PagesServiceIfExists(profile_);
+  const extensions::ModManifestInfo* manifest = extensions::ModManifestInfo::Get(&extension);
+  if (pages && manifest) pages->ForgetMod(manifest->mod_id);
+}
+
+void ModApiEvents::UpdatePages() {
+  extensions::ExtensionRegistry* registry = extensions::ExtensionRegistry::Get(profile_);
+  if (!registry) return;
+  std::set<std::string> on;
+  for (const auto& extension : registry->enabled_extensions()) {
+    const config::ModApiCaller caller = ClassifyExtension(profile_, extension.get(), engine_);
+    if (caller.kind != config::ModCallerKind::kMod || !caller.mod_is_on || !caller.manifest_ok) continue;
+    if (const extensions::ModManifestInfo* manifest = extensions::ModManifestInfo::Get(extension.get())) on.insert(manifest->mod_id);
+  }
+  // A Profile with no mod that is on reads no page for the mods' sake.
+  PagesService* pages = on.empty() ? PagesServiceIfExists(profile_) : PagesServiceFor(profile_);
+  if (!pages) return;
+  if (!pages_shown_) pages_shown_ = pages->OnPageShown(base::BindRepeating(&ModApiEvents::PageShown, weak_factory_.GetWeakPtr()));
+  pages->SetModsOn(std::move(on));
+}
+
+void ModApiEvents::PageShown(const std::string& page, const std::set<std::string>& mods) {
+  extensions::ExtensionRegistry* registry = extensions::ExtensionRegistry::Get(profile_);
+  extensions::EventRouter* router = extensions::EventRouter::Get(profile_);
+  if (!registry || !router) return;
+  // Those the gate lets hear it, and of them only the mods the page has a section of.
+  std::vector<std::pair<std::string, config::ModApiCaller>> callers;
+  for (const auto& extension : registry->enabled_extensions()) {
+    const extensions::ModManifestInfo* manifest = extensions::ModManifestInfo::Get(extension.get());
+    if (manifest && mods.contains(manifest->mod_id)) callers.emplace_back(extension->id(), ClassifyExtension(profile_, extension.get(), engine_));
+  }
+  for (const std::string& id : EventRecipients(kModApiPagesShownEvent, callers)) {
+    if (router->ExtensionHasEventListener(id, kModApiPagesShownEvent)) DispatchTo(id, kModApiPagesShownEvent, base::ListValue().Append(base::DictValue().Set("page", page)));
+  }
+}
+
 void ModApiEvents::ResetState() {
   has_state_ = false;
   last_theme_.clear();
@@ -136,6 +180,7 @@ void ModApiEvents::ResetState() {
 
 void ModApiEvents::Check() {
   check_scheduled_ = false;
+  UpdatePages();
   // With no mod to tell, nothing is read, and what was remembered is forgotten: the next mod's state is taken the moment it appears (OnModsChanged).
   if (!HasPossibleRecipients()) {
     ResetState();

@@ -16,6 +16,7 @@
 
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -34,6 +35,10 @@
 #include <native/core/config/mod_api_gate.h>
 
 class Profile;
+
+namespace extensions {
+class Extension;
+}  // namespace extensions
 
 namespace content {
 class WebContents;
@@ -67,6 +72,8 @@ class ModApiEvents : public TabStripModelObserver, public BrowserCollectionObser
   // An extension was loaded or enabled: when this is the first mod that could be told, what there is now is taken at once as what changes are told against (before any change
   // that follows can be seen), and a check is asked for.
   void OnModsChanged();
+  // An extension was unloaded: it was turned off, changed or removed. What it sent to pages is dropped in this call.
+  void OnModGone(const extensions::Extension& extension);
   // `theme.get()` gave `look` to the page `sender` of the extension `id` (null for its service worker): a change is told against that.
   void NoteTheme(const std::string& id, content::WebContents* sender, const base::DictValue& look);
 
@@ -80,6 +87,10 @@ class ModApiEvents : public TabStripModelObserver, public BrowserCollectionObser
   void CheckSpaces(bool tell);
   void CheckActiveSpaces(bool tell);
   void ResetState();
+  // ---- pages ----
+  // Tells the page service which mods are on, and hears from it when a page is shown.
+  void UpdatePages();
+  void PageShown(const std::string& page, const std::set<std::string>& mods);
   // The pages of the extension `id` that are open and the look each shows, and for an extension with a service worker the look of the Profile (the worker has no page).
   std::vector<ThemeContext> ThemeContextsOf(const std::string& id) const;
   void DispatchTo(const std::string& id, const std::string& event, base::ListValue args);
@@ -97,6 +108,7 @@ class ModApiEvents : public TabStripModelObserver, public BrowserCollectionObser
   PrefChangeRegistrar registry_;
   base::CallbackListSubscription look_changed_;
   base::CallbackListSubscription system_changed_;
+  base::CallbackListSubscription pages_shown_;
   base::ScopedObservation<GlobalBrowserCollection, BrowserCollectionObserver> browsers_{this};
   base::WeakPtrFactory<ModApiEvents> weak_factory_{this};
 };

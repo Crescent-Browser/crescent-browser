@@ -237,6 +237,8 @@ void ModsService::OnExtensionLoaded(content::BrowserContext*, const extensions::
 }
 
 void ModsService::OnExtensionUnloaded(content::BrowserContext*, const extensions::Extension* extension, extensions::UnloadedExtensionReason reason) {
+  // Every reason: off, changed (the new one is loaded after) or removed.
+  if (api_events_) api_events_->OnModGone(*extension);
   if (!engine_) return;
   // Only what a person (or Chromium acting for one) did: a profile that is shutting down, a crash or an update says nothing of whether the mod is wanted.
   if (reason == extensions::UnloadedExtensionReason::DISABLE) {

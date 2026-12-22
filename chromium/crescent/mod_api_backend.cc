@@ -21,6 +21,8 @@
 #include "crescent/change_origin.h"
 #include "crescent/command_bar.h"
 #include "crescent/folder_registry.h"
+#include "crescent/pages_profile.h"
+#include "crescent/pages_service.h"
 #include "crescent/prism_views.h"
 #include "crescent/theme_vars_handler.h"
 #include "crescent/theme_vars_policy.h"
@@ -122,6 +124,25 @@ void BrowserModApiBackend::ForgetWindow(int window_id) { Memory().Forget(window_
 base::DictValue BrowserModApiBackend::ThemeGet() { return ThemeFor(profile_, sender_); }
 
 base::ListValue BrowserModApiBackend::SpacesList() { return SpacesNow(profile_); }
+
+// ---- pages ----
+
+bool BrowserModApiBackend::PagesReady() {
+  // Asking makes the service, which reads pages/.
+  PagesService* pages = PagesServiceFor(profile_);
+  return !pages || pages->loaded();
+}
+
+base::ListValue BrowserModApiBackend::PagesList() {
+  PagesService* pages = PagesServiceFor(profile_);
+  return pages ? pages->ModPages(actor_) : base::ListValue();
+}
+
+std::string BrowserModApiBackend::PagesSetSection(const std::string& page, const std::string& section, const base::DictValue& data) {
+  PagesService* pages = PagesServiceFor(profile_);
+  if (!pages) return "NOT_AVAILABLE: there are no pages here";
+  return pages->SetModSection(actor_, page, section, data);
+}
 
 ModApiBackend::ActiveSpaceAnswer BrowserModApiBackend::SpacesGetActive(int window_id) {
   ActiveSpaceAnswer answer;

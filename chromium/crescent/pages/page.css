@@ -1,0 +1,46 @@
+/* Copyright 2026 Crescent Authors. MIT License. */
+/* A page of yours. Colours are the theme variables (theme.css, then theme_vars.js with the tab's Space). */
+html, body { margin: 0; padding: 0; }
+body {
+  min-height: 100vh;
+  background: linear-gradient(var(--crescent-page-top), var(--crescent-page-bottom)) fixed;
+  color: var(--crescent-page-text);
+  font: 14px/1.45 system-ui, sans-serif;
+}
+[hidden] { display: none !important; }
+header, main { max-width: 1100px; margin: 0 auto; padding: 0 24px; }
+header { padding-top: 32px; }
+h1 { font-size: 22px; margin: 0 0 16px; }
+#problem, #notes { color: var(--crescent-page-bar-danger); }
+#notes { padding-left: 18px; }
+main { display: grid; gap: 16px; align-items: start; padding-bottom: 32px; grid-template-columns: minmax(0, 1fr); }
+main[data-columns="2"] { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+main[data-columns="3"] { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+@media (max-width: 720px) { main[data-columns] { grid-template-columns: minmax(0, 1fr); } }
+section {
+  background: var(--crescent-panel);
+  color: var(--crescent-panel-text);
+  border: 1px solid var(--crescent-panel-line);
+  border-radius: var(--crescent-panel-radius, 12px);
+  padding: 14px 16px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+h2 { font-size: 13px; margin: 0 0 8px; color: var(--crescent-panel-dim); }
+.message, .note, .updated, .subtitle, dt { color: var(--crescent-panel-dim); }
+.note, .updated { font-size: 12px; margin: 8px 0 0; }
+.paragraph, .message { margin: 0; }
+ul.list { list-style: none; margin: 0; padding: 0; }
+ul.list li { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; padding: 4px 0; }
+ul.list .words { display: flex; flex-direction: column; min-width: 0; }
+a { color: inherit; text-decoration-color: var(--crescent-accent); }
+.badge { border: 1px solid var(--crescent-panel-line); border-radius: 8px; padding: 0 6px; font-size: 12px; }
+.tone-accent .badge { background: var(--crescent-accent); color: var(--crescent-accent-ink); }
+.tone-warn .badge, .tone-warn .name { color: var(--crescent-page-bar-danger); }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 3px 8px 3px 0; border-bottom: 1px solid var(--crescent-panel-line); }
+dl.stats { display: flex; flex-wrap: wrap; gap: 20px; margin: 0; }
+.stat dd { margin: 0; }
+.stat .value { font-size: 22px; }
+.stat .delta { font-size: 12px; }
+iframe { width: 100%; height: 320px; border: 0; background: #fff; border-radius: 8px; resize: vertical; }

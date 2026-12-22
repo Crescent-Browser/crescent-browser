@@ -58,7 +58,7 @@ test('the permission is for an unpacked extension, and for the SuperBoost compon
 
 test('the features: every namespace needs the permission, in an extension page only, and the manifest key is unpacked and MV3', () => {
   const api = features('chrome/common/extensions/api/_api_features.json');
-  for (const name of ['crescent.folders', 'crescent.pins', 'crescent.spaces', 'crescent.tabs', 'crescent.theme']) {
+  for (const name of ['crescent.folders', 'crescent.pages', 'crescent.pins', 'crescent.spaces', 'crescent.tabs', 'crescent.theme']) {
     assert.deepEqual(api[name].dependencies, ['permission:crescent'], name);
     assert.deepEqual(api[name].contexts, ['privileged_extension'], name);
   }
@@ -84,7 +84,7 @@ test('the manifest handler is registered, in the renderer too, and depends on th
 test('the schemas, the registration and the handlers agree on every function and event', () => {
   const functions = [];
   const events = [];
-  for (const [file, header] of ['folders', 'pins', 'spaces', 'tabs', 'theme'].map(name => [`crescent_${name}.json`, `mod_api_${name}.h`])) {
+  for (const [file, header] of ['folders', 'pages', 'pins', 'spaces', 'tabs', 'theme'].map(name => [`crescent_${name}.json`, `mod_api_${name}.h`])) {
     const api = schema(file);
     assert.equal(api.compiler_options.implemented_in, `crescent/${header}`);
     for (const fn of api.functions) functions.push(`${api.namespace}.${fn.name}`);
@@ -95,9 +95,9 @@ test('the schemas, the registration and the handlers agree on every function and
       assert.ok(declared.includes(`${api.namespace}.${fn.name}`), `${api.namespace}.${fn.name} is declared in ${header}`);
     }
   }
-  assert.deepEqual(functions.sort(), ['crescent.folders.list', 'crescent.pins.add', 'crescent.pins.list', 'crescent.spaces.getActive', 'crescent.spaces.list', 'crescent.spaces.switch',
+  assert.deepEqual(functions.sort(), ['crescent.folders.list', 'crescent.pages.list', 'crescent.pages.setSection', 'crescent.pins.add', 'crescent.pins.list', 'crescent.spaces.getActive', 'crescent.spaces.list', 'crescent.spaces.switch',
     'crescent.tabs.getSpace', 'crescent.tabs.list', 'crescent.tabs.open', 'crescent.theme.get']);
-  assert.deepEqual(events.sort(), ['crescent.spaces.onActiveChanged', 'crescent.spaces.onChanged', 'crescent.theme.onChanged']);
+  assert.deepEqual(events.sort(), ['crescent.pages.onShown', 'crescent.spaces.onActiveChanged', 'crescent.spaces.onChanged', 'crescent.theme.onChanged']);
   // The names the browser sends events under are the schema's.
   const constants = crescent('mod_api_permissions.h');
   for (const event of events) assert.ok(constants.includes(`"${event}"`), `${event} is a constant in mod_api_permissions.h`);
@@ -114,7 +114,7 @@ test('the schemas, the registration and the handlers agree on every function and
 
 test('the registration is generated and built: schemas, custom implementation paths, inputs and dependencies', () => {
   const sources = added('chrome/common/extensions/api/api_sources.gni');
-  const names = ['folders', 'pins', 'spaces', 'tabs', 'theme'];
+  const names = ['folders', 'pages', 'pins', 'spaces', 'tabs', 'theme'];
   for (const name of names) assert.ok(sources.includes(`"crescent_${name}.json"`), `crescent_${name}.json is built`);
   const api = added('chrome/browser/extensions/api/BUILD.gn');
   // A schema with its own implemented_in is named in custom_impl_schemas, and its header is an input: without them GN asks for crescent_theme/crescent_theme_api.h.
@@ -129,7 +129,7 @@ test('the registration is generated and built: schemas, custom implementation pa
 
 test('every new file has a provenance entry and a smoke target, and the smoke is a build target', () => {
   const manifest = JSON.parse(crescent('PROVENANCE.json')).files;
-  for (const file of ['browsing_actions', 'mod_api_backend', 'mod_api_caller', 'mod_api_events', 'mod_api_folders', 'mod_api_gate', 'mod_api_methods', 'mod_api_permissions', 'mod_api_pins', 'mod_api_spaces', 'mod_api_tabs', 'mod_api_theme', 'mod_manifest_handler']) {
+  for (const file of ['browsing_actions', 'mod_api_backend', 'mod_api_caller', 'mod_api_events', 'mod_api_folders', 'mod_api_gate', 'mod_api_methods', 'mod_api_pages', 'mod_api_permissions', 'mod_api_pins', 'mod_api_spaces', 'mod_api_tabs', 'mod_api_theme', 'mod_manifest_handler']) {
     for (const ext of ['h', 'cc']) assert.ok(manifest[`${file}.${ext}`], `${file}.${ext} has a provenance entry`);
   }
   assert.ok(manifest['mod_api_smoke.cc']);
@@ -179,8 +179,22 @@ test('every function and event has a real histogram value, added at the end of C
     assert.ok(enums.includes(`<int value="${value}" label="${name}"/>`), `${name} is in enums.xml`);
     assert.ok(headers.includes(`, ${name})`), `${name} is declared by a function`);
   }
+  // pages
+  assert.match(events, /^\s*CRESCENT_PAGES_ON_SHOWN = 589,$/m);
+  assert.ok(enums.includes('<int value="589" label="CRESCENT_PAGES_ON_SHOWN"/>'));
+  assert.ok(crescent('mod_api_events.cc').includes('extensions::events::CRESCENT_PAGES_ON_SHOWN'));
+  for (const [name, value] of [['CRESCENTPAGES_LIST', 2007], ['CRESCENTPAGES_SETSECTION', 2008]]) {
+    assert.match(functions, new RegExp(`^\\s*${name} = ${value},$`, 'm'));
+    assert.ok(enums.includes(`<int value="${value}" label="${name}"/>`), `${name} is in enums.xml`);
+    assert.ok(crescent('mod_api_pages.h').includes(`, ${name})`), `${name} is declared by a function`);
+  }
+  // No gap: extensions/browser's two unit tests want as many entries in enums.xml as ENUM_BOUNDARY.
+  for (const [added, first] of [[events, 586], [functions, 1997]]) {
+    const values = [...added.matchAll(/^\s*\w+ = (\d+),$/gm)].map(m => Number(m[1])).filter(v => v >= first).sort((a, b) => a - b);
+    assert.deepEqual(values, values.map((_, i) => first + i));
+  }
   // Nothing is sent or declared as UNKNOWN.
-  assert.ok(!/events::UNKNOWN|, UNKNOWN\)/.test(crescent('mod_api_events.cc') + headers));
+  assert.ok(!/events::UNKNOWN|, UNKNOWN\)/.test(crescent('mod_api_events.cc') + headers + crescent('mod_api_pages.h')));
 });
 
 test('a refusal carries its code and permission in a fixed form, and a bounded record of them is kept for each mod', () => {

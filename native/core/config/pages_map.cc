@@ -661,6 +661,20 @@ std::string CheckHtmlSection(std::string_view bytes) {
   if (bytes.size() > kMaxPageHtmlBytes) return "is larger than 256 KiB";
   if (bytes.find('\0') != std::string_view::npos) return "has a NUL character";
   if (!internal::ValidUtf8(bytes)) return "is not UTF-8";
+  // The frame runs no script and the policies of the two documents load nothing, but a <link> (a DNS prefetch, a preconnect) reaches the network under no policy, and
+  // http-equiv can navigate or set rules of its own. Tag and attribute names have no other spelling than these letters in any case, so looking for them finds every one.
+  const std::string lower = Lower(bytes);
+  const auto has_element = [&lower](std::string_view tag) {
+    for (size_t at = lower.find(tag); at != std::string::npos; at = lower.find(tag, at + 1)) {
+      const size_t end = at + tag.size();
+      const char next = end < lower.size() ? lower[end] : '>';
+      if (next == '>' || next == '/' || next == ' ' || next == '\t' || next == '\n' || next == '\r' || next == '\f') return true;
+    }
+    return false;
+  };
+  if (has_element("<link")) return "has a <link> element, which could reach the network";
+  if (has_element("<base")) return "has a <base> element, which a section may not have";
+  if (lower.find("http-equiv") != std::string::npos) return "has an http-equiv attribute, which a section may not have";
   return std::string();
 }
 

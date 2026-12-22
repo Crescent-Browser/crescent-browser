@@ -66,6 +66,7 @@
 #include <native/core/config/boost_write.h>
 #include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include <native/core/config/mod_manifest.h>
+#include <native/core/config/pages_map.h>
 #include <native/core/config/places.h>
 #include <native/core/config/reset.h>
 #include <native/core/config/settings_map.h>
@@ -985,6 +986,7 @@ struct ConfigService::UpdateBatch {
   std::optional<LoadedThemes> themes;        // likewise
   bool mods_changed = false;                 // the mods/ folder is not what it was when it was last looked at (never set by the first look: the mods service reads it itself)
   bool superboosts_changed = false;          // likewise for superboosts/ (the SuperBoost engine reads it itself the first time)
+  bool pages_changed = false;                // likewise for pages/ (the page service reads it itself the first time)
   bool themed_changed = false;               // themed/ or local/themed.toml is not what it was (themed_stamp.h; never set by the first look: the themed service reads them itself)
 };
 
@@ -1028,6 +1030,7 @@ class ConfigService::Worker {
     if (LookAtThemes(/*wait_for_swap=*/true)) batch.themes = themes_;
     LookAtMods();  // the first look only takes the stamp
     LookAtSuperBoosts();  // likewise
+    LookAtPages();        // likewise
     LookAtThemed();
     Publish(std::move(batch), /*status_changed=*/true);
     EnsureWatchers();
@@ -2264,7 +2267,8 @@ class ConfigService::Worker {
     batch.mods_changed = LookAtMods();
     batch.superboosts_changed = LookAtSuperBoosts();
     batch.themed_changed = LookAtThemed();
-    if (!batch.files.empty() || status_changed || batch.mods_changed || batch.superboosts_changed || batch.themed_changed) Publish(std::move(batch), status_changed);
+    batch.pages_changed = LookAtPages();
+    if (!batch.files.empty() || status_changed || batch.mods_changed || batch.superboosts_changed || batch.themed_changed || batch.pages_changed) Publish(std::move(batch), status_changed);
     EnsureWatchers();
   }
 
@@ -2396,6 +2400,15 @@ class ConfigService::Worker {
     const bool first = !superboosts_stamp_.has_value();
     const bool differs = !first && (*superboosts_stamp_ != stamp || ModsFolderStampIsPartial(stamp));
     superboosts_stamp_ = std::move(stamp);
+    return differs;
+  }
+
+  // The pages/ folder, by the same stamp. True when that differs from the last look (the first look is not a difference: the page service reads pages/ itself).
+  bool LookAtPages() {
+    if (options_.config_folder.empty() || startup_read_only_) return false;
+    std::string stamp = ModsFolderStamp(options_.config_folder.AppendASCII(config::kPagesFolderName));
+    const bool differs = pages_stamp_.has_value() && (*pages_stamp_ != stamp || ModsFolderStampIsPartial(stamp));
+    pages_stamp_ = std::move(stamp);
     return differs;
   }
 
@@ -2629,8 +2642,17 @@ class ConfigService::Worker {
         partial_superboosts_recheck_ = base::TimeTicks::Now() + kPartialModsRecheck;
       }
     }
+    bool pages_differ = false;
+    if (pages_stamp_.has_value() && !options_.config_folder.empty()) {
+      const std::string now = ModsFolderStamp(options_.config_folder.AppendASCII(config::kPagesFolderName));
+      pages_differ = now != *pages_stamp_;
+      if (!pages_differ && ModsFolderStampIsPartial(now) && base::TimeTicks::Now() >= partial_pages_recheck_) {
+        pages_differ = true;
+        partial_pages_recheck_ = base::TimeTicks::Now() + kPartialModsRecheck;
+      }
+    }
     const bool themed_differs = themed_stamp_.has_value() && !options_.config_folder.empty() && ThemedStamp(options_.config_folder) != *themed_stamp_;
-    const bool differs = mods_differ || superboosts_differ || themed_differs ||
+    const bool differs = mods_differ || superboosts_differ || themed_differs || pages_differ ||
                          std::ranges::any_of(FilesRead(), [this](const std::string& name) { return MakeFingerprint(UserPath(name)) != entries_[name].fingerprint; });
     // As for OnUnheard: no watcher's debounce waits for an editor that is saving a file in place, so the look does.
     if (differs && look_put_offs_ < kUnheardPutOffs && JustWritten()) {
@@ -2940,9 +2962,11 @@ class ConfigService::Worker {
   std::optional<std::string> mods_stamp_;  // ModsFolderStamp at the last look; none before the first
   std::optional<std::string> superboosts_stamp_;  // the same stamp of superboosts/
   std::optional<std::string> themed_stamp_;  // ThemedStamp at the last look; none before the first
+  std::optional<std::string> pages_stamp_;   // the same stamp as mods/, of pages/
 #if BUILDFLAG(IS_MAC)
   base::TimeTicks partial_mods_recheck_;   // not before this time is a partial stamp a difference again (Worker::OnLook)
   base::TimeTicks partial_superboosts_recheck_;
+  base::TimeTicks partial_pages_recheck_;
 #endif
   std::map<std::string, config::HookRun> last_hook_runs_;  // by path under hooks/, for this run of the browser
   // The programs the files declare, and the last run of each kind and id, by "<kind>:<id>", for this run of the browser.
@@ -3090,6 +3114,11 @@ base::CallbackListSubscription ConfigService::SubscribeToMods(base::RepeatingClo
 base::CallbackListSubscription ConfigService::SubscribeToSuperBoosts(base::RepeatingClosure callback) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   return superboost_subscribers_.Add(std::move(callback));
+}
+
+base::CallbackListSubscription ConfigService::SubscribeToPages(base::RepeatingClosure callback) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  return pages_subscribers_.Add(std::move(callback));
 }
 
 base::CallbackListSubscription ConfigService::SubscribeToThemed(base::RepeatingClosure callback) {
@@ -3332,6 +3361,7 @@ void ConfigService::OnUpdates(UpdateBatch batch) {
   subscribers_.Notify();
   if (mods_changed) mods_subscribers_.Notify();
   if (superboosts_changed) superboost_subscribers_.Notify();
+  if (batch.pages_changed) pages_subscribers_.Notify();
   if (batch.themed_changed) themed_subscribers_.Notify();
 }
 

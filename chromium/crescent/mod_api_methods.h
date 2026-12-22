@@ -116,6 +116,14 @@ class ModApiBackend {
   virtual std::string PinTab(int tab_id, const std::string& space, const std::string& folder) = 0;
   // Shows the Space in a listed window.
   virtual bool SwitchSpace(int window_id, const std::string& space) = 0;
+
+  // ---- pages ----
+  // Whether pages/ has been read. Until it has, a call of pages is refused.
+  virtual bool PagesReady() = 0;
+  // The pages that have a section of the calling mod, and those sections only: [{name, title, sections: [{id}]}].
+  virtual base::ListValue PagesList() = 0;
+  // Fills one `mod` section of the calling mod. Empty when taken, else the error ("<CODE>: <sentence>").
+  virtual std::string PagesSetSection(const std::string& page, const std::string& section, const base::DictValue& data) = 0;
 };
 
 // chrome.windows.WINDOW_ID_CURRENT, the value a missing windowId means.

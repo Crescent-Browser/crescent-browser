@@ -193,6 +193,14 @@ void LiveFoldersAndWidgets() {
   Check(w.queue.waiting() == 0, "a skipped tick does not wait");
   w.queue.Done(1);
   Check(w.queue.Add(4, ScriptKind::kWidget, "").admission == ProgramAdmission::kStart, "room again");
+
+  Fixture p;
+  Check(p.queue.Add(1, ScriptKind::kPage, "").admission == ProgramAdmission::kStart, "a page section starts");
+  Check(p.queue.Add(2, ScriptKind::kPage, "").admission == ProgramAdmission::kStart, "so does a second");
+  for (size_t i = 0; i < kMaxWaitingPageRuns; ++i) Check(p.queue.Add(3 + i, ScriptKind::kPage, "").admission == ProgramAdmission::kWait, "the others wait");
+  const ProgramAdmitted over = p.queue.Add(100, ScriptKind::kPage, "");
+  Check(over.admission == ProgramAdmission::kRefused && kMaxWaitingPageRuns == 48, "and the queue has a cap");
+  CheckEq(over.message, "too many page sections are waiting", "and says so");
 }
 
 // Each kind counts its own: four commands, two providers, a Live Folder and two widgets can all run at once.
@@ -239,9 +247,9 @@ void Environment() {
   size_t shared = 0;
   for (const auto& [name, value] : program) shared += hook.count(name) != 0 && hook.at(name) == value ? 1 : 0;
   Check(shared == program.size() - 2 && hook.size() == shared + 1, "a hook and a program are given the same names and values, but for what names the run");
-  const char* const kinds[] = {"command", "provider", "live_folder", "widget"};
-  const ScriptKind all[] = {ScriptKind::kCommand, ScriptKind::kProvider, ScriptKind::kLiveFolder, ScriptKind::kWidget};
-  for (size_t i = 0; i < 4; ++i) CheckEq(ProgramEnvironment({}, "/c", all[i], "x", false).at("CRESCENT_KIND"), kinds[i], std::string("kind ") + kinds[i]);
+  const char* const kinds[] = {"command", "provider", "live_folder", "widget", "page"};
+  const ScriptKind all[] = {ScriptKind::kCommand, ScriptKind::kProvider, ScriptKind::kLiveFolder, ScriptKind::kWidget, ScriptKind::kPage};
+  for (size_t i = 0; i < 5; ++i) CheckEq(ProgramEnvironment({}, "/c", all[i], "x", false).at("CRESCENT_KIND"), kinds[i], std::string("kind ") + kinds[i]);
   CheckEq(ProgramEnvironment({}, "/c", ScriptKind::kCommand, std::string_view("a\0b", 3), false).at("CRESCENT_ID"), "a", "an id ends at a NUL");
   Check(ProgramEnvironment({}, "/c", ScriptKind::kCommand, "x", true).size() == 3, "a name the browser does not have is not made up");
 }

@@ -171,7 +171,7 @@ Your own keyboard shortcuts, one line for each key:
 
 Your own pages, one folder each: `pages/<name>/page.toml`. A page is a few sections on one screen, such as the newest video of a channel you follow, a few prices, a calendar or a page of your own. `pages.toml` says which page opens when.
 
-**This version of Crescent does not show pages yet.** It only checks the files. Run `crescent config check`: it reads `pages.toml` and every `page.toml`, says what is wrong with the line and column, and says in counts what each page would load from the web and what it would run. What it says about your pages and `pages.toml` never repeats a title, an address, a name, a key or a value you wrote; it gives the line and column instead. The rest of the report does not promise that: other files' messages can name a key, and the report starts with the path of your config folder. Read it before you paste it. Nothing is fetched and nothing is run.
+Open a page at `chrome://crescent-page/<name>`, or at `chrome://crescent-start/?page=<name>`. **Pages do not open by themselves yet**: `pages.toml` is checked, not followed. `crescent config check` does the checking: it reads `pages.toml` and every `page.toml`, says what is wrong with the line and column, and says in counts what each page would load from the web and what it would run. What it says about your pages and `pages.toml` never repeats a title, an address, a name, a key or a value you wrote; it gives the line and column instead. The rest of the report does not promise that: other files' messages can name a key, and the report starts with the path of your config folder. Read it before you paste it. The check itself fetches and runs nothing.
 
 A page:
 
@@ -191,7 +191,28 @@ show = 1
 * The folder's name is the page's name: 1 to 32 of `a-z`, `0-9` and `-`. At most 16 pages are read, out of the first 256 entries of `pages/`. A folder that is skipped for its name is told by its place in `pages/`, not by its name.
 * A page has up to 24 sections. Each has an `id` that is its own on that page and a `kind`: `unwatched`, `quotes`, `calendar`, `feed`, `script`, `html` or `mod`. The file `defaults/pages/morning/page.toml` in the app shows every kind and key.
 * Web addresses must be `https`. An address of a computer on your own network, or one written as numbers, is not allowed.
-* A section that has a mistake is left out, and `config check` says why. The rest of the page still works. A file that does not parse is not read at all.
+* A section that has a mistake is left out, and the page and `config check` say why. The rest of the page still works. A file that does not parse is not read at all.
+
+Pages come from your config folder, so every Profile of yours shows the same pages (not a Private or Guest window), and a pin of a page may be moved with its Space between Profiles.
+
+On an open page:
+
+* An edit of `page.toml` or of an html file shows within a few seconds, with no reload. A `page.toml` that stops reading keeps its last good version, and the page says why; it runs none of its programs until it reads again. So too while `pages/` cannot be listed. (A browser that has just started has no earlier version, and shows only the reason.)
+* `html` shows a file of the page's folder, up to 256 KiB, in a frame where nothing runs: no script, no form, nothing loaded from the web. Inline styles and `data:` pictures work. Links in it do not open. A file with a `<link>` or `<base>` element or an `http-equiv` attribute is refused. All the html files of all pages together are at most 16 MiB. A link to a file is not followed.
+* `script` shows what `scripts/<run>` prints, at most 64 KiB, within 30 seconds. It runs only while its page is shown (the visible tab of a window that is shown): when the page is first shown and then once every `every`, however often the page is opened or reloaded, and only with [Run my programs](programs.md) on. A page that is closed, or hidden for 5 seconds, has its running program stopped. Until then the section says it needs your OK.
+* `mod` shows what a mod sends with [`chrome.crescent.pages`](agents.md#what-a-mod-can-call-chromecrescent).
+* `unwatched`, `quotes`, `calendar` and `feed` fetch from the web. **They come in a later version** and the page says so.
+* A Private or Guest window shows nothing of your pages.
+* You can pin a page like any other. Its pin stays on this computer: it is never synced or sent to a phone.
+* Pages are not shown on Windows yet.
+
+What a script prints is one JSON object:
+
+```json
+{"v": 1, "layout": "list", "items": [{"title": "Build passed", "subtitle": "main", "url": "https://example.com/1", "badge": "ok", "tone": "accent"}]}
+```
+
+`layout` is `list` (`items`), `table` (`columns` and `rows`), `stat` (`stats`, each a `label`, a `value` and a `delta`), `text` (`text`) or `quotes` (`quotes`, each a `symbol`, a `price` and a `change`). Every text is shown as plain text. An item, row or stat that is wrong is left out, and the section says how many. `updated`, a time such as `2026-12-13T08:00:00Z`, is optional.
 
 When pages open:
 
