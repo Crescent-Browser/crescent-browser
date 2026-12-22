@@ -18,6 +18,7 @@
 
 #include "base/command_line.h"
 #include "base/functional/bind.h"
+#include "base/i18n/rtl.h"
 #include "base/location.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/timer/timer.h"
@@ -60,6 +61,11 @@
 #include "ui/views/widget/widget.h"
 #if BUILDFLAG(IS_MAC)
 #include "crescent/page_bar_mac.h"
+#elif BUILDFLAG(IS_WIN)
+#include "chrome/browser/ui/views/frame/browser_frame_view.h"
+#include "chrome/browser/ui/views/frame/browser_widget.h"
+#include "chrome/browser/ui/views/frame/layout/browser_view_layout_params.h"
+#include "ui/gfx/geometry/size_conversions.h"
 #endif
 
 namespace crescent {
@@ -111,7 +117,7 @@ class PageBarWindow : public ui::EventObserver, public TabStripModelObserver {
   void FollowHeader() {
     const int header = PageBarWindowHeader(view_);
     if (header == header_) return;
-    const bool placed = header_ != 0;
+    [[maybe_unused]] const bool placed = header_ != 0;
     header_ = header;
 #if BUILDFLAG(IS_MAC)
     views::Widget* widget = view_->GetWidget();
@@ -120,9 +126,10 @@ class PageBarWindow : public ui::EventObserver, public TabStripModelObserver {
 #endif
   }
 
-  // The room the window buttons can take at the leading end of the first pane's
-  // bar, whether or not they show now, in a side-by-side split.
-  int LeadingPaneRoom() const {
+  // The room the window buttons can take in a side-by-side split, whether or not
+  // they show now: at the leading end of the first pane's bar, or on Windows at
+  // the trailing end of the last one's.
+  int SplitPaneRoom() const {
     views::Widget* widget = view_->GetWidget();
     MultiContentsView* panes = view_->multi_contents_view();
     if (!widget || widget->IsFullscreen() || !panes) return 0;
@@ -231,10 +238,25 @@ class PageBarWindow : public ui::EventObserver, public TabStripModelObserver {
 #if BUILDFLAG(IS_MAC)
     views::Widget* widget = view_->GetWidget();
     if (widget && widget->GetNativeWindow()) return WindowButtonsBounds(widget->GetNativeWindow());
+#elif BUILDFLAG(IS_WIN)
+    BrowserWidget* widget = view_->browser_widget();
+    if (BrowserFrameView* frame = widget ? widget->GetFrameView() : nullptr) {
+      const BrowserLayoutParams params = frame->GetBrowserLayoutParams();
+      const gfx::Size size = gfx::ToCeiledSize(params.trailing_exclusion.content);
+      const gfx::Rect area = params.visual_client_area;
+      return views::View::ConvertRectToTarget(frame, widget->GetRootView(), gfx::Rect(area.right() - size.width(), area.y(), size.width(), size.height()));
+    }
 #endif
     return gfx::Rect();
   }
-  bool HideWanted() const { return UsesPageBars(view_) && IsSidebarHidden(view_); }
+  // On Windows the buttons stay with the sidebar hidden: a window there always has its close button, and they are at the other end from the sidebar.
+  bool HideWanted() const {
+#if BUILDFLAG(IS_WIN)
+    return false;
+#else
+    return UsesPageBars(view_) && IsSidebarHidden(view_);
+#endif
+  }
   void SetRevealed(bool revealed) {
     hide_.Stop();
     if (revealed_ == revealed) return;
@@ -259,7 +281,7 @@ class PageBarWindow : public ui::EventObserver, public TabStripModelObserver {
   std::unique_ptr<views::EventMonitor> events_;
   base::OneShotTimer hide_;
   bool revealed_ = false;
-  bool hidden_ = false;
+  [[maybe_unused]] bool hidden_ = false;  // (only macOS hides its window buttons)
   bool posted_ = false;
   int header_ = 0;  // PageBarWindowHeader as the buttons were last placed.
   std::unique_ptr<AppMenuModel> menu_model_;
@@ -377,6 +399,7 @@ void LayoutPageBars(BrowserView* view) {
     role.toggle = container == leading && IsSidebarHidden(view);
     role.private_label = container == leading && private_window;
     role.buttons_room = PageBarWindowButtonsRoom(buttons, BarRect(view, container), buttons_on_right);
+    role.buttons_trailing = role.buttons_room > 0 && buttons_on_right != base::i18n::IsRTL();
     bar->SetRole(role);
   }
 }
@@ -494,15 +517,27 @@ bool IsPageBarDragPoint(BrowserView* view, const gfx::Point& point) {
 
 int PageBarPaneFloor(const BrowserView* view, int index) {
   if (!view || !UsesPageBars(view)) return 0;
+#if BUILDFLAG(IS_WIN)
+  // The window buttons are over the last pane, not the first.
+  if (index != 0) {
+    PageBarWindow* window = WindowState(const_cast<BrowserView*>(view));
+    return std::max(kPageBarPaneFloor, PageBarFirstPaneNeed(window ? window->SplitPaneRoom() : 0, false, false));
+  }
+#endif
   if (index != 0) return kPageBarPaneFloor;
   return std::max(kPageBarFirstPaneFloor, PageBarLeadingPaneNeed(view));
 }
 
 int PageBarLeadingPaneNeed(const BrowserView* view) {
   if (!view || !UsesPageBars(view)) return 0;
+#if BUILDFLAG(IS_WIN)
+  const int room = 0;  // the window buttons are at the other end
+#else
   PageBarWindow* window = WindowState(const_cast<BrowserView*>(view));
+  const int room = window ? window->SplitPaneRoom() : 0;
+#endif
   Profile* profile = const_cast<BrowserView*>(view)->GetProfile();
-  return PageBarFirstPaneNeed(window ? window->LeadingPaneRoom() : 0, IsSidebarHidden(view),
+  return PageBarFirstPaneNeed(room, IsSidebarHidden(view),
                               profile->IsIncognitoProfile() || profile->IsGuestSession());
 }
 

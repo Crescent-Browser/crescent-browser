@@ -1103,12 +1103,12 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     return AppearanceState()
         .Set("layout", prefs()->GetBoolean(prefs::kVerticalTabsEnabled) ? "sidebar" : "top")
         .Set("standalone", standalone() != nullptr)
-        .Set("socialAuthAvailable", BUILDFLAG(IS_MAC) && profile()->IsRegularProfile())
+        .Set("socialAuthAvailable", profile()->IsRegularProfile() && BUILDFLAG(IS_MAC))
         // Crescent Cloud is offered only where this browser can sync through it.
         .Set("cloudCheckoutAvailable", CloudCheckoutAvailable())
         // The page's gates for the Local Network check and the 7-day default-browser trial (docs/plans/onboarding-cloud-checkout.md).
         .Set("localNetworkStatusAvailable", BUILDFLAG(IS_MAC))
-        .Set("defaultBrowserTrialAvailable", BUILDFLAG(IS_MAC) && profile()->IsRegularProfile())
+        .Set("defaultBrowserTrialAvailable", profile()->IsRegularProfile() && BUILDFLAG(IS_MAC))
         .Set("socialProviders", SocialProviderList())
         .Set("layoutAvailable", profile()->IsRegularProfile() && (tabs || standalone()) &&
                                 PrefWritable(prefs(), prefs::kVerticalTabsEnabled))
@@ -1677,7 +1677,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
   void SetDefaultBrowser(const base::ListValue& args) {
     AllowJavascript();
     DefaultBrowserMode mode = DefaultBrowserMode::kAlways;
-    int days = kDefaultTrialDays;
+    [[maybe_unused]] int days = kDefaultTrialDays;
     if (args.size() >= 2 && args[1].is_dict()) {
       const base::DictValue& request = args[1].GetDict();
       if (const std::string* word = request.FindString("mode")) mode = ParseDefaultBrowserMode(*word).value_or(DefaultBrowserMode::kAlways);

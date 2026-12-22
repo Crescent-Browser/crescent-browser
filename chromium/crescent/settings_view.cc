@@ -79,6 +79,8 @@
 #include "base/task/thread_pool.h"
 #include "base/json/json_writer.h"
 #include "build/build_config.h"
+#include "crescent/mass_removal_policy.h"
+#include "crescent/user_file_save.h"
 #if BUILDFLAG(IS_MAC)
 #include "crescent/desktop_sync_join.h"
 #include "crescent/hosted_follow.h"
@@ -90,9 +92,7 @@
 #include "crescent/plan_end_text.h"
 #include "crescent/hub_move.h"
 #include "crescent/mac_sync.h"
-#include "crescent/mass_removal_policy.h"
 #include "crescent/phone_sync_collector.h"
-#include "crescent/user_file_save.h"
 #include "crescent/folder_registry.h"
 #include "chrome/browser/profiles/nuke_profile_directory_utils.h"
 #include "chrome/browser/sessions/session_restore.h"
@@ -4106,6 +4106,17 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     social_cancelling_ = true;
     account->CancelSocialAuth();  // the answer, "cancelled", ends it (SocialSignInEnded)
   }
+  // A mass removal that waits for the person (mass_removal_policy.h): what is held, and the two answers. `who`: what removed it (the apply side), `to`: who would be told (the send side).
+  void HeldRows(views::View* card, const std::vector<mass_removal::Held>& held, const std::string& who, const std::string& to, bool on_hub_mac,
+                base::RepeatingCallback<void(mass_removal::Direction, std::string, bool)> answer) {
+    for (const mass_removal::Held& one : held) {
+      Note(card, base::UTF8ToUTF16(mass_removal::Question(one, one.direction == mass_removal::Direction::kApply ? who : to, on_hub_mac)));
+      Action(card, base::UTF8ToUTF16(mass_removal::RemoveHint(one.direction)), base::UTF8ToUTF16(mass_removal::RemoveLabel(one.direction)),
+             base::BindRepeating(answer, one.direction, one.profile, true));
+      Action(card, base::UTF8ToUTF16(mass_removal::KeepHint(one.direction)), base::UTF8ToUTF16(mass_removal::KeepLabel(one.direction)),
+             base::BindRepeating(answer, one.direction, one.profile, false));
+    }
+  }
 #if BUILDFLAG(IS_MAC)
   bool EmptyProfileForJoin() const {
     if (!browser_) return false;
@@ -4153,18 +4164,6 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   void ToggleHubRoute() {
     join_route_open_ = !join_route_open_;
     QueueSelect(kPageAccount);
-  }
-
-  // A mass removal that waits for the person (mass_removal_policy.h): what is held, and the two answers. `who`: what removed it (the apply side), `to`: who would be told (the send side).
-  void HeldRows(views::View* card, const std::vector<mass_removal::Held>& held, const std::string& who, const std::string& to, bool on_hub_mac,
-                base::RepeatingCallback<void(mass_removal::Direction, std::string, bool)> answer) {
-    for (const mass_removal::Held& one : held) {
-      Note(card, base::UTF8ToUTF16(mass_removal::Question(one, one.direction == mass_removal::Direction::kApply ? who : to, on_hub_mac)));
-      Action(card, base::UTF8ToUTF16(mass_removal::RemoveHint(one.direction)), base::UTF8ToUTF16(mass_removal::RemoveLabel(one.direction)),
-             base::BindRepeating(answer, one.direction, one.profile, true));
-      Action(card, base::UTF8ToUTF16(mass_removal::KeepHint(one.direction)), base::UTF8ToUTF16(mass_removal::KeepLabel(one.direction)),
-             base::BindRepeating(answer, one.direction, one.profile, false));
-    }
   }
 
   // Moving the Hub to this computer (issue #274; crescent/hub_move.h, docs/design/hub-switch.md section 8): on a joined computer, the row that makes it the Hub, what the move is doing, and what it ended in.
@@ -5548,13 +5547,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   VpnCardMode vpn_card_mode_ = VpnCardMode::kNone;
   views::ViewTracker vpn_address_;
   views::ViewTracker computer_name_;  // the field of "This computer’s name" while the phone sync card shows it
+  base::CallbackListSubscription theme_sync_subscription_;
   base::CallbackListSubscription share_subscription_;  // the choice of sharing open tabs was read, or a save of it ended
 #if BUILDFLAG(IS_MAC)
   base::CallbackListSubscription join_subscription_;
   base::CallbackListSubscription mac_sync_subscription_;
   base::CallbackListSubscription hub_move_subscription_;
   base::CallbackListSubscription follow_subscription_;
-  base::CallbackListSubscription theme_sync_subscription_;
   bool hub_move_checking_ = false;  // the Hub has been asked whether it can be moved (before the confirmation)
 #if BUILDFLAG(IS_MAC)
   base::CallbackListSubscription hosted_move_subscription_;

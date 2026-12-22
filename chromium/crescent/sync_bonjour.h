@@ -120,7 +120,7 @@ class SyncBonjourBrowser {
   Done done_;
   bool running_ = false;
   bool permission_denied_ = false;
-  uint64_t look_ = 0;
+  [[maybe_unused]] uint64_t look_ = 0;  // (only the macOS browser has looks to number)
   base::WeakPtrFactory<SyncBonjourBrowser> weak_{this};
 };
 

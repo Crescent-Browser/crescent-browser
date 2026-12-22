@@ -26,6 +26,42 @@ index 78fc5f8122..a3ae3f3200 100644
  
    return std::find(kChromeProgIds.begin(), kChromeProgIds.end(), prog_id) !=
           kChromeProgIds.end();
+diff --git a/chrome/browser/download/download_target_determiner.cc b/chrome/browser/download/download_target_determiner.cc
+index f3551fadd4..7f6f56cb22 100644
+--- a/chrome/browser/download/download_target_determiner.cc
++++ b/chrome/browser/download/download_target_determiner.cc
+@@ -1409,7 +1409,8 @@ DownloadFileType::DangerLevel DownloadTargetDeterminer::GetDangerLevel(
+   if (danger_level == DownloadFileType::ALLOW_ON_USER_GESTURE &&
+       crescent::ContentTypeContradictsFile(
+           download_->GetOriginalMimeType(),
+-          file_display_name.FinalExtension())) {
++          base::FilePath(file_display_name.FinalExtension())
++              .AsUTF8Unsafe())) {
+     return DownloadFileType::DANGEROUS;
+   }
+ 
+@@ -1524,7 +1525,8 @@ bool DownloadTargetDeterminer::ShouldSuppressDangerousFileWarning() const {
+   // PDF) keeps its warning: see GetDangerLevel().
+   if (crescent::ContentTypeContradictsFile(
+           download_->GetOriginalMimeType(),
+-          GetFileDisplayName().FinalExtension())) {
++          base::FilePath(GetFileDisplayName().FinalExtension())
++              .AsUTF8Unsafe())) {
+     return false;
+   }
+   const PrefService& prefs = *GetProfile()->GetPrefs();
+diff --git a/chrome/browser/ui/BUILD.gn b/chrome/browser/ui/BUILD.gn
+index 22fe33a44c..e9588cbceb 100644
+--- a/chrome/browser/ui/BUILD.gn
++++ b/chrome/browser/ui/BUILD.gn
+@@ -1483,6 +1483,7 @@ source_set("layout_constants") {
+     "//chrome/browser/ui:ui_features",
+     "//chrome/common:chrome_features",
+     "//components/omnibox/common",
++    "//crescent:tab_appearance",
+     "//ui/base",
+     "//ui/base:features",
+   ]
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
 index 435af88d36..b50b6952c5 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
@@ -40,6 +76,116 @@ index 435af88d36..b50b6952c5 100644
    # Crescent: the in-app updater's sidebar row and prefs everywhere (the row is an empty view off macOS), its service and macOS half on macOS only
    # (crescent/updater, docs/plans/in-app-updater.md).
    sources += [ "//crescent/updater/updater_prefs.cc", "//crescent/updater/updater_row.cc" ]
+diff --git a/chrome/browser/ui/views/frame/browser_frame_view_win.cc b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
+index 8bcc77c6b9..cf927b7c5f 100644
+--- a/chrome/browser/ui/views/frame/browser_frame_view_win.cc
++++ b/chrome/browser/ui/views/frame/browser_frame_view_win.cc
+@@ -23,6 +23,7 @@
+ #include "chrome/browser/ui/ui_features.h"
+ #include "chrome/browser/ui/view_ids.h"
+ #include "chrome/browser/ui/views/frame/browser_caption_button_container_win.h"
++#include "crescent/page_bar.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
+ #include "chrome/browser/ui/views/frame/minimize_button_metrics_win.h"
+ #include "chrome/browser/ui/views/frame/safe_invoke/safe_invoke.h"
+@@ -45,6 +46,7 @@
+ #include "ui/base/ui_base_features.h"
+ #include "ui/base/win/hwnd_metrics.h"
+ #include "ui/color/color_provider_key.h"
++#include "ui/compositor/layer.h"
+ #include "ui/display/win/dpi.h"
+ #include "ui/display/win/screen_win.h"
+ #include "ui/gfx/canvas.h"
+@@ -302,6 +304,17 @@ int BrowserFrameViewWin::NonClientHitTest(const gfx::Point& point) {
+       top_border_thickness, kResizeCornerWidth - FrameBorderThickness(),
+       browser_widget()->widget_delegate()->CanResize());
+ 
++  // Crescent: the buttons over the page bar come before the bar, whose empty
++  // space drags the window.
++  if (crescent::PageBarTitleHeight(GetBrowserView()) &&
++      caption_button_container_->GetVisible()) {
++    const gfx::Point in_buttons =
++        ConvertPointToTarget(parent(), caption_button_container_, point);
++    if (caption_button_container_->HitTestPoint(in_buttons)) {
++      return caption_button_container_->NonClientHitTest(in_buttons);
++    }
++  }
++
+   const int frame_component =
+       browser_widget()->client_view()->NonClientHitTest(point);
+ 
+@@ -464,6 +477,11 @@ bool BrowserFrameViewWin::IsMaximized() const {
+ 
+ void BrowserFrameViewWin::OnPaint(gfx::Canvas* canvas) {
+   TRACE_EVENT0("views.frame", "BrowserFrameViewWin::OnPaint");
++  // Crescent: the frame shows around the page card, not only in the title bar,
++  // as it does on macOS (BrowserFrameViewMac::OnPaint).
++  if (GetBrowserView()->GetIsNormalType()) {
++    canvas->DrawColor(GetTitlebarColor());
++  }
+   PaintTitlebar(canvas);
+ }
+ 
+@@ -731,12 +749,29 @@ void BrowserFrameViewWin::LayoutCaptionButtons() {
+       !browser_widget()->IsFullscreen() ||
+       GetBrowserView()->IsWindowControlsOverlayEnabled());
+ 
++  // Crescent: with the sidebar there is no title bar: the buttons lie over the
++  // end of the first page bar, which leaves them room (crescent/page_bar.h).
++  // The bar has a layer, so they need one to be drawn above it.
++  const std::optional<int> crescent_header =
++      crescent::PageBarTitleHeight(GetBrowserView());
++  if (!GetBrowserView()->IsWindowControlsOverlayEnabled() &&
++      crescent_header.has_value() != !!caption_button_container_->layer()) {
++    if (crescent_header) {
++      caption_button_container_->SetPaintToLayer();
++      caption_button_container_->layer()->SetFillsBoundsOpaquely(false);
++    } else {
++      caption_button_container_->DestroyLayer();
++    }
++  }
++
+   const gfx::Size preferred_size =
+       caption_button_container_->GetPreferredSize();
+ 
+   const int height =
+       !GetBrowserView()->GetWebAppFrameToolbarPreferredSize().IsEmpty()
+           ? (TitlebarHeight(false) - WindowTopY())
++      : crescent_header
++          ? std::max(0, GetTopInset(false) + *crescent_header - WindowTopY())
+           : GetFrameHeight();
+ 
+   caption_button_container_->SetBounds(width() - preferred_size.width(),
+diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+index db24eea4a0..07dd2172fd 100644
+--- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
++++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
+@@ -1290,6 +1290,12 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+           infobar_bounds.Inset(gfx::Insets::TLBR(
+               0, base::ClampCeil(leading.width()), 0, 0));
+         }
++        // (On Windows they are at the other end.)
++        const auto trailing = params.trailing_exclusion.ContentWithPadding();
++        if (trailing.height() > additional_offset) {
++          infobar_bounds.Inset(gfx::Insets::TLBR(
++              0, 0, 0, base::ClampCeil(trailing.width())));
++        }
+       }
+       params.SetTop(params.visual_client_area.y() + infobar_height);
+     }
+@@ -1622,8 +1628,10 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
+     if (bookmarks_visible && needs_exclusion &&
+         crescent::UsesPageBars(views().browser_view)) {
+       const auto leading = params.leading_exclusion.ContentWithPadding();
+-      bookmarks_bounds.Inset(gfx::Insets::TLBR(
+-          0, base::ClampCeil(leading.width()), 0, 0));
++      const auto trailing = params.trailing_exclusion.ContentWithPadding();
++      bookmarks_bounds.Inset(
++          gfx::Insets::TLBR(0, base::ClampCeil(leading.width()), 0,
++                            base::ClampCeil(trailing.width())));
+     }
+     layout.AddChild(views().bookmark_bar, bookmarks_bounds, bookmarks_visible);
+     params.SetTop(bookmarks_bounds.bottom());
 diff --git a/chrome/install_static/chromium_install_modes.h b/chrome/install_static/chromium_install_modes.h
 index a6d969df56..57c48bfd0b 100644
 --- a/chrome/install_static/chromium_install_modes.h

@@ -734,6 +734,14 @@ source_set("appearance") {
   public = [ "appearance.h" ]
   public_deps = [ "//components/prefs" ]
 }
+# The sidebar's row sizes and its edge: the rules, and the one set of metrics the whole browser reads.
+component("tab_appearance") {
+  output_name = "crescent_tab_appearance"
+  public = [ "tab_appearance.h" ]
+  sources = [ "tab_appearance.cc" ]
+  defines = [ "IS_CRESCENT_TAB_APPEARANCE_IMPL" ]
+  public_deps = [ "//base" ]
+}
 # Whole-window themes: per-Profile settings, the theme catalog and resolved
 # tokens. Skia-free like :appearance, and reads no file (:theme_files does).
 source_set("themes") {
@@ -767,8 +775,8 @@ source_set("theme_test_support") {
 }
 executable("theme_smoke") {
   testonly = true
-  sources = [ "look_history.h", "page_frame.h", "tab_appearance.h", "theme_slots.h", "theme_smoke.cc" ]
-  deps = [ ":theme_mixer", ":theme_test_support", ":workspace_registry", "//base", "//chrome/browser/ui/color:color_headers", "//components/prefs", "//components/prefs:test_support", "//ui/color", "//ui/gfx" ]
+  sources = [ "look_history.h", "page_frame.h", "theme_slots.h", "theme_smoke.cc" ]
+  deps = [ ":tab_appearance", ":theme_mixer", ":theme_test_support", ":workspace_registry", "//base", "//chrome/browser/ui/color:color_headers", "//components/prefs", "//components/prefs:test_support", "//ui/color", "//ui/gfx" ]
 }
 # The built-in themes read from files give exactly what the constexpr tables gave, and a damaged install still works.
 executable("theme_files_smoke") {
@@ -804,7 +812,7 @@ source_set("prism") {
 source_set("workspace_prefs") {
   sources = [ "settings_pref_observations.cc", "settings_profile_counts.cc" ]
   public = [ "workspace_prefs.h", "space_move_row.h", "space_row_order_policy.h", "replica_slots_prefs.h", "snapshot_policy.h", "settings_policy.h", "app_icon_catalog.h", "settings_icon_policy.h", "settings_actions.h", "settings_pref_observations.h", "settings_features.h", "settings_profile_counts.h", "crescent_export.h", "archive_export.h", "boost_policy.h", "boost_store.h" ]
-  public_deps = [ ":appearance", ":command_bar_rank", ":cloud_account_policy", ":themes", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
+  public_deps = [ ":appearance", ":tab_appearance", ":command_bar_rank", ":cloud_account_policy", ":themes", ":workspace_registry", ":core", ":profile_delete_policy", "//components/prefs", "//url" ]
 }
 
 # The registry's default keys in Chromium's accelerator tables (issue #282): linked by the three files that hold those tables.

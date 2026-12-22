@@ -83,7 +83,9 @@
 
 #include <aclapi.h>
 
+#include "base/win/access_token.h"
 #include "base/win/scoped_handle.h"
+#include "base/win/sid.h"
 #endif
 
 #if BUILDFLAG(IS_MAC)
@@ -276,7 +278,7 @@ Fingerprint MakeFingerprint(const base::FilePath& folder, const base::FilePath& 
   base::win::ScopedHandle handle(::CreateFileW(path.value().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                                OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
   BY_HANDLE_FILE_INFORMATION by_handle;
-  if (!handle.IsValid() || !::GetFileInformationByHandle(handle.Get(), &by_handle)) {
+  if (!handle.is_valid() || !::GetFileInformationByHandle(handle.Get(), &by_handle)) {
     fingerprint.presence = Presence::kUnreadable;
     return fingerprint;
   }
@@ -296,21 +298,12 @@ bool OwnedByAnother(const base::FilePath& path) {
 #elif BUILDFLAG(IS_WIN)
   base::win::ScopedHandle file(::CreateFileW(path.value().c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
                                              FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-  if (!file.IsValid()) return base::PathExists(path);
+  if (!file.is_valid()) return base::PathExists(path);
   PSID owner = nullptr;
   PSECURITY_DESCRIPTOR descriptor = nullptr;
   if (::GetSecurityInfo(file.Get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor) != ERROR_SUCCESS) return true;
-  bool another = true;
-  HANDLE token = nullptr;
-  if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token)) {
-    base::win::ScopedHandle closes(token);
-    DWORD size = 0;
-    ::GetTokenInformation(token, TokenUser, nullptr, 0, &size);
-    std::vector<uint8_t> user(size);
-    if (size && ::GetTokenInformation(token, TokenUser, user.data(), size, &size)) {
-      another = !::EqualSid(owner, reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid);
-    }
-  }
+  const std::optional<base::win::AccessToken> token = base::win::AccessToken::FromCurrentProcess();
+  const bool another = !token || !token->User().Equal(owner);
   ::LocalFree(descriptor);
   return another;
 #else

@@ -241,10 +241,8 @@ class SyncHttpHost::Impl {
   // False: stop accepting (the listener failed). Defined after Connection.
   bool Accepted(int rv);
 
-  // A connection that is done asks to be deleted after its own callback has returned.
-  void Retire(Connection* connection) {
-    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&Impl::Erase, weak_factory_.GetWeakPtr(), connection));
-  }
+  // A connection that is done asks to be deleted after its own callback has returned. Defined after Connection.
+  void Retire(Connection* connection);
   void Erase(Connection* connection) { connections_.erase(connection); }
 
   const base::raw_ref<const Handler> handler_;
@@ -511,6 +509,10 @@ class SyncHttpHost::Impl::Connection {
 };
 
 SyncHttpHost::Impl::~Impl() = default;
+
+void SyncHttpHost::Impl::Retire(Connection* connection) {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&Impl::Erase, weak_factory_.GetWeakPtr(), connection));
+}
 
 bool SyncHttpHost::Impl::Accepted(int rv) {
   if (rv != net::OK) {

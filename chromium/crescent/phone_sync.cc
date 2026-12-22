@@ -65,11 +65,11 @@
 #include "crescent/hub_move.h"
 #include "crescent/join_prompt.h"
 #include "chrome/browser/ui/profiles/profile_picker.h"
-#include "crescent/keychain_retry.h"
 #include "crescent/profile_handoff.h"
 #else
 #include "chrome/browser/ui/simple_message_box.h"
 #endif
+#include "crescent/keychain_retry.h"
 #include "crescent/phone_sync_qa.h"
 #include "crescent/browser_import.h"
 #include "crescent/mac_sync_policy.h"
