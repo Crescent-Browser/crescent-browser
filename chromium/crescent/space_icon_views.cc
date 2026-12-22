@@ -65,6 +65,7 @@
 #include "ui/views/border.h"
 #include "ui/views/bubble/bubble_dialog_delegate_view.h"
 #include "ui/views/context_menu_controller.h"
+#include "ui/views/controls/focus_ring.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/event_monitor.h"
@@ -232,6 +233,9 @@ class SpaceIconButton : public LibraryTextButton, public views::ContextMenuContr
   SetPreferredSize(gfx::Size(28,28)); SetMinSize(gfx::Size(28,28));
   label()->SetFontList(label()->font_list().DeriveWithSizeDelta(icon.empty()?-5:-1));
   set_context_menu_controller(this);
+  // The row's scroller is as high as the icons: a ring outside them is cut off above and below.
+  views::FocusRing::Install(this);
+  views::FocusRing::Get(this)->SetOutsetFocusRingDisabled(true);
   GetViewAccessibility().SetName(u"Switch to "+name+u" — "+profile_name);
   // The bubble: the Space, its Profile and its Go to Space key, the Nth icon of
   // the row (crescent/shortcut_tooltip.h).

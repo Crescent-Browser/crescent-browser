@@ -75,7 +75,7 @@ void StartSyncQaRun(const base::FilePath& user_data_dir) {
   RunFolder().clear();
 #if !defined(OFFICIAL_BUILD)
   const base::CommandLine& command = *base::CommandLine::ForCurrentProcess();
-  if (!command.HasSwitch("use-mock-keychain") || (!command.HasSwitch("crescent-phone-sync-qa") && !command.HasSwitch("crescent-join-hub-qa"))) return;
+  if (!command.HasSwitch("use-mock-keychain") || (!command.HasSwitch("crescent-phone-sync-qa") && !command.HasSwitch("crescent-join-hub-qa") && !command.HasSwitch("crescent-mac-sync-qa"))) return;
   if (AcceptSyncQaFolder(user_data_dir)) RunFolder() = user_data_dir.AppendASCII(kSyncQaFolderName);
 #endif
 }

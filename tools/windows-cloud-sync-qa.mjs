@@ -165,7 +165,7 @@ function front(forward, upgrade) {
 
 let workers, accountsFront, syncFront, founder;
 const account = {email: `pc-qa-${randomUUID().slice(0, 8)}@example.com`, password: 'made up for this run only', installation: randomUUID(), token: '', id: ''};
-const PROFILE = 'profile1', WORK = 'profile2';
+const PROFILE = randomUUID(), WORK = randomUUID();  // (as every browser makes them: it does not keep an id that is not one)
 
 async function web(jar, path, json) {
   const headers = {Origin: accountsFront.origin, ...(json ? {'Content-Type': 'application/json'} : {}), ...(jar.size ? {Cookie: [...jar].map(([k, v]) => `${k}=${v}`).join('; ')} : {})};
@@ -321,11 +321,20 @@ async function founderRows(profiles = [PROFILE, WORK]) {
 
 // ---- the browsers ----
 
-const side = (name, spaces) => ({name, spaces, data: at(name + '-data'), trace: at(name + '-trace.jsonl'), edits: at(name + '-edits.json'), welcome: true});
+const inside = (name, file) => at(name + '-data', 'Crescent Sync QA', file);
+const side = (name, spaces) => ({name, spaces, data: at(name + '-data'), trace: inside(name, 'client-trace.jsonl'), edits: inside(name, 'client-edits.json'), welcome: true});
 const first = side('first-pc', ['Desk', 'Desk two']), second = side('second-pc', ['Space 1']);
 const sides = [first, second];
 
+// The first start of a data folder is on nothing: the browser marks it as a test run's (chromium/crescent/sync_qa_folder.h), and honours no QA switch in any other.
 async function seed(pc) {
+  await mkdir(pc.data, {recursive: true});
+  pc.welcome = false;
+  await start(pc);
+  await until(() => access(inside(pc.name, 'mark')).then(() => true, () => false), `${pc.name} did not mark its data folder`, 60000);
+  await stop(pc);
+  pc.welcome = true;
+  for (const file of [pc.trace, pc.edits]) await rm(file, {force: true});
   await mkdir(join(pc.data, 'Default'), {recursive: true});
   await writeFile(join(pc.data, 'Default', 'Preferences'), JSON.stringify({crescent: {workspace_registry: {version: 1, spaces: pc.spaces.map(name => ({id: randomUUID(), name}))}}}));
 }
@@ -336,7 +345,7 @@ const switches = pc => [
   '--no-proxy-server', '--crescent-safe-browsing-proxy=off', '--host-resolver-rules=MAP * ^NOTFOUND, EXCLUDE 127.0.0.1, EXCLUDE localhost',
   '--remote-debugging-port=0', '--remote-debugging-address=127.0.0.1', '--enable-logging=stderr', '--crescent-import-source-root=' + at('no-other-browsers'),
   '--crescent-accounts-origin=' + accountsFront.origin, '--crescent-sync-origin-qa=' + syncFront.origin,
-  '--crescent-mac-sync-qa=' + pc.trace, '--crescent-mac-sync-qa-edits=' + pc.edits,
+  '--crescent-mac-sync-qa', '--crescent-mac-sync-qa-edits',
 ];
 const environment = pc => ({...process.env, CRESCENT_CONFIG_DIR: at(pc.name + '-config')});
 
@@ -627,12 +636,16 @@ async function withBrowsers() {
 
   await check('the first PC signs out, keeping its library, and signs in again', async () => {
     const before = await founderRows();
+    // Welcome's sign-out button is on step 11, which the page has left: what the button sends to the browser is sent here, again if a check of the account was under way.
+    const from = accountsFront.log.length;
     await until(async () => {
-      // The button is on step 11, which the page has left; it is shown for the click, and the click is made again if a check of the account was under way.
-      await page(first, "if (window.crescentWelcome.step !== 1) { document.querySelector('[data-step=\"11\"]').hidden = false; const b = document.getElementById('client-signout'); b.hidden = false; b.click(); } true");
+      await page(first, "chrome.send('accountSetup', ['qa-sign-out', 'signOut']); true");
       await pause(5000);
-      return page(first, "window.crescentWelcome.step === 1 && !document.getElementById('setup-signin').closest('[hidden]')");
+      return accountsFront.log.slice(from).some(l => l.startsWith('POST /api/auth/sign-out 200'));
     }, async () => `the PC did not sign out: ${await welcomeSays(first)}`);
+    // (Welcome begins with the account again.)
+    await stop(first);
+    await start(first);
     assert.deepEqual(await founderRows(), before, 'signing out changed the library');
     const away = id();
     await change([pin(away, library.home, 'while-signed-out', 'Made while the PC was signed out', 'x')]);

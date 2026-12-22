@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/private_folder.h"
 
+#include "base/compiler_specific.h"
 #include "base/files/file_util.h"
 #include "build/build_config.h"
 
@@ -250,7 +251,8 @@ bool CopyInto(const base::FilePath& from, const base::FilePath& to, const Allowe
 bool Rename(HANDLE handle, const base::FilePath& to) {
   const std::wstring& name = to.value();
   std::vector<uint8_t> buffer(sizeof(FILE_RENAME_INFO) + name.size() * sizeof(wchar_t));
-  auto* info = reinterpret_cast<FILE_RENAME_INFO*>(buffer.data());
+  // SAFETY: the buffer holds the structure and the whole name after it.
+  auto* info = UNSAFE_BUFFERS(reinterpret_cast<FILE_RENAME_INFO*>(buffer.data()));
   info->ReplaceIfExists = FALSE;
   info->RootDirectory = nullptr;
   info->FileNameLength = static_cast<DWORD>(name.size() * sizeof(wchar_t));
