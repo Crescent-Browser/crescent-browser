@@ -978,7 +978,7 @@ index 7dcb9271d7..4f34ee9a04 100644
  
    if (chrome::CanOpenTaskManager()) {
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index 009dd83dc7..ac9faa31b8 100644
+index 009dd83dc7..e8bd25d326 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 @@ -358,6 +358,11 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
@@ -1015,7 +1015,23 @@ index 009dd83dc7..ac9faa31b8 100644
             blending_with_organizer_tray
                 ? button_size.width()
                 : std::max(0, available.width() - 2 * horizontal_padding),
-@@ -925,6 +931,14 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
+@@ -575,11 +581,12 @@ void VerticalTabStripRegionView::Layout(PassKey) {
+   // Manually position the resize area as it overlaps views handled by the flex
+   // layout.
+   // Crescent: on the sidebar's inner edge, which is its left edge when the
+-  // sidebar is on the right (crescent/tab_appearance.h).
++  // sidebar is on the right (crescent/tab_appearance.h), and below the space
++  // beside the caption buttons, which moves the window.
+   const bool crescent_right = crescent::SidebarIsOnRight() && !base::i18n::IsRTL();
+   resize_area_->SetBoundsRect(gfx::Rect(crescent_right ? 0 : bounds().right() - resize_area_width_,
+-                                        0, resize_area_width_,
+-                                        bounds().height()));
++                                        crescent_top_space_, resize_area_width_,
++                                        bounds().height() - crescent_top_space_));
+   resize_area_->SetVisible(ShouldShowResizeArea());
+   shadow_frame_->SetBoundsRect(GetLocalBounds());
+ 
+@@ -925,6 +932,14 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
    InvalidateLayout(/*avoid_propagate_during_layout=*/true);
  }
  
@@ -1030,7 +1046,7 @@ index 009dd83dc7..ac9faa31b8 100644
  void VerticalTabStripRegionView::UpdatePanelClipAndOpacity() {
    auto* const bg = background()->AsA<CustomCornersBackground>();
    if (auto* wash = GetViewByID(crescent::kSidebarFacetWashViewId);
-@@ -983,6 +997,14 @@ void VerticalTabStripRegionView::AddTabStripView(
+@@ -983,6 +998,14 @@ void VerticalTabStripRegionView::AddTabStripView(
      list->SetBackgroundColor(std::nullopt);
      list->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
      list->SetOverflowGradientMask(views::ScrollView::GradientDirection::kVertical);
