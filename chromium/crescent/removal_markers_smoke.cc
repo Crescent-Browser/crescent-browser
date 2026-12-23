@@ -40,8 +40,8 @@ void Ids() {
   using namespace crescent::removals;
   Check(ValidMarkerId("a1B_-9"), "an id of letters, digits, _ and - is valid");
   Check(!ValidMarkerId(""), "an empty id is not valid");
-  Check(ValidMarkerId(std::string(29, 'a')), "29 characters is valid");
-  Check(!ValidMarkerId(std::string(30, 'a')), "30 characters is not valid");
+  Check(ValidMarkerId(std::string(20, 'a')), "20 characters is valid");
+  Check(!ValidMarkerId(std::string(21, 'a')), "21 characters is not valid");
   Check(!ValidMarkerId("a b"), "a space is not valid");
   Check(!ValidMarkerId("a/b"), "a slash is not valid");
   Check(MarkerIsWhole(M("a", kPin, "x")), "a marker with no vault and no Hub id is whole");
@@ -120,29 +120,9 @@ void Files() {
   Check(!file.IsFinished("a") && file.IsFinished("m" + std::to_string(1000000 + kFinishedKept + 9)), "the oldest go");
 
   File other = ForVault(file, "w");
-  Check(other.vault == "w" && other.finished.empty() && other.watches.empty(), "a file of another vault is an empty one");
+  Check(other.vault == "w" && other.finished.empty(), "a file of another vault is an empty one");
   Check(ForVault(file, "v").finished.size() == kFinishedKept, "a file of this vault is as it is");
 
-  crescent::sync::RemovalWatch watch;
-  watch.root = "r";
-  watch.deletion = "d";
-  watch.at = 1000;
-  KeepWatches(&file, {watch});
-  watch.in_trash = true;
-  KeepWatches(&file, {watch});
-  Check(file.watches.size() == 1 && file.watches[0].in_trash, "a watch for the same root and deletion is replaced");
-  watch.deletion = "e";
-  KeepWatches(&file, {watch});
-  Check(file.watches.size() == 2, "another deletion of the same root is another watch");
-  crescent::sync::RemovalWatch untimed;
-  untimed.root = "u";
-  untimed.deletion = "d";
-  KeepWatches(&file, {untimed});
-  Check(!ExpireWatches(&file, 1000 + kWatchKeptMs) && file.watches.size() == 3, "a watch is kept for 30 days");
-  Check(ExpireWatches(&file, 1001 + kWatchKeptMs) && file.watches.size() == 1 && file.watches[0].root == "u", "and ends after them, one with no time not");
-  // The watches do not depend on the finished markers: a delayed command outlives any number of later deletions.
-  Finish(&file, many);
-  Check(file.watches.size() == 1, "the watches are kept apart from the finished markers");
 }
 
 void Ends() {

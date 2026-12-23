@@ -21,7 +21,7 @@ namespace crescent {
 
 inline constexpr char kRemovalsFile[] = "removals.json";
 
-// removals.json: what has come of the markers (finished ones, and the watches of 7.4), one file for the sync data of this role and vault. The ledger is read before anything is sent or applied;
+// removals.json: what has come of the markers (the ids of the finished ones), one file for the sync data of this role and vault. The ledger is read before anything is sent or applied;
 // a marker is dropped from the preferences only after the file that says it is finished is written.
 class RemovalLedger {
  public:
@@ -42,11 +42,6 @@ class RemovalLedger {
 
   // These markers have ended (carried out, or withdrawn). The file is written first; then the markers are dropped from the loaded Profiles' preferences. Asked before the ledger is ready, they wait.
   void Ended(const std::set<std::string>& ids);
-  // The watches of the plan, and what is left of them after a repair (a repair asks for the whole list).
-  void AddWatches(const std::vector<sync::RemovalWatch>& watches, int64_t now_ms);
-  // A repair that was asked about `asked` left `rest` (RepairRemovals): the watches added since it was asked stay. The ones that are older than 30 days are let go of.
-  void WatchesRepaired(const std::vector<sync::RemovalWatch>& asked, std::vector<sync::RemovalWatch> rest, int64_t now_ms);
-  const std::vector<sync::RemovalWatch>& watches() const { return file_.watches; }
 
  private:
   friend class base::NoDestructor<RemovalLedger>;

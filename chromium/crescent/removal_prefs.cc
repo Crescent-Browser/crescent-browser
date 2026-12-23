@@ -145,7 +145,7 @@ void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>
 
 removals::Marker NewMarker(const char* type, const std::string& thing) {
   removals::Marker marker;
-  marker.id = base::HexEncode(base::RandBytesAsVector(12));  // 24 characters of 0-9 and A-F
+  marker.id = base::HexEncode(base::RandBytesAsVector(8));  // 16 characters of 0-9 and A-F
   marker.type = type;
   marker.thing = thing;
   return marker;
@@ -243,7 +243,6 @@ std::string Serialize(const removals::File& file) {
   base::ListValue finished;
   for (const std::string& id : file.finished) finished.Append(id);
   dict.Set("finished", std::move(finished));
-  dict.Set("watches", sync::WatchesToJson(file.watches));  // (the core's own text of them, kept as one string)
   std::string text;
   base::JSONWriter::Write(dict, &text);
   return text;
@@ -258,7 +257,6 @@ std::optional<removals::File> Parse(const std::string& text) {
     for (const base::Value& value : *finished)
       if (value.is_string() && removals::ValidMarkerId(value.GetString())) file.finished.push_back(value.GetString());
   }
-  file.watches = sync::WatchesFromJson(Text(*dict, "watches"));
   return file;
 }
 
@@ -331,7 +329,6 @@ void RemovalLedger::OnRead(uint64_t generation, base::FilePath file, std::string
     }
   }
   file_ = removals::ForVault(std::move(read), vault);
-  removals::ExpireWatches(&file_, base::Time::Now().InMillisecondsSinceUnixEpoch());
   ready_ = true;
   reading_vault_.clear();
   if (!waiting_ended_.empty()) {
@@ -365,27 +362,6 @@ void RemovalLedger::Ended(const std::set<std::string>& ids) {
   } else {
     DropEnded(ids);
   }
-}
-
-void RemovalLedger::AddWatches(const std::vector<sync::RemovalWatch>& watches, int64_t now_ms) {
-  if (!ready_) return;
-  const std::string before = sync::WatchesToJson(file_.watches);
-  removals::KeepWatches(&file_, watches);
-  removals::ExpireWatches(&file_, now_ms);
-  if (sync::WatchesToJson(file_.watches) != before) Write(base::OnceClosure());
-}
-
-void RemovalLedger::WatchesRepaired(const std::vector<sync::RemovalWatch>& asked, std::vector<sync::RemovalWatch> rest, int64_t now_ms) {
-  if (!ready_) return;
-  const auto same = [](const sync::RemovalWatch& a, const sync::RemovalWatch& b) { return a.root == b.root && a.deletion == b.deletion; };
-  for (const sync::RemovalWatch& have : file_.watches) {
-    const bool was_asked = std::any_of(asked.begin(), asked.end(), [&](const sync::RemovalWatch& one) { return same(one, have); });
-    if (!was_asked) rest.push_back(have);  // made since the repair was asked
-  }
-  const std::string before = sync::WatchesToJson(file_.watches);
-  file_.watches = std::move(rest);
-  removals::ExpireWatches(&file_, now_ms);
-  if (sync::WatchesToJson(file_.watches) != before) Write(base::OnceClosure());
 }
 
 void RemovalLedger::DropEnded(const std::set<std::string>& ids) {

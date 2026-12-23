@@ -54,7 +54,6 @@
 #include "crescent/prefs_on_disk.h"
 #include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
-#include "crescent/removal_repair.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/startup/startup_tab.h"
 #include "chrome/browser/ui/startup/startup_tab_provider.h"
@@ -388,7 +387,6 @@ struct MacSync::SendResult {
   bool apply_owed = false;
   std::vector<std::string> purged_profiles, purged_ids;
   std::set<std::string> carried_out;     // the markers this send's deletions came to (the Hub has the thing in the Trash or purged), and the ones the Hub kept: both end (crescent/removal_prefs.h)
-  std::vector<sync::RemovalWatch> watches;  // the Spaces and folders this send trashed with a marker, watched for a page that arrives late
   std::vector<std::pair<std::string, std::string>> refused;  // (Hub Profile id, name) of the Profiles whose own send was refused: they rest, the others went
 };
 
@@ -758,14 +756,7 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, SyncRep
   out.purged_ids = result.purged_ids;
   out.carried_out = result.carried_out;
   out.carried_out.insert(result.kept.begin(), result.kept.end());
-  out.watches = result.watches;
   return out;
-}
-
-// The repair of a deletion that something arrived under (removal_repair.h), on the replica's own sequence.
-removals::RepairOutcome RepairTask(std::vector<sync::RemovalWatch> watches, SyncReplicaService* service, base::FilePath) {
-  const sync::HubCall call = [service](const std::string& action, const std::string& args) { return service->CallText(action, args); };
-  return removals::RepairWatches(call, watches);
 }
 
 }  // namespace
@@ -1357,27 +1348,6 @@ void MacSync::StartRound(RoundReason kind) {
   if (!DesktopSyncJoin::Get()->PostToReplica<ReadResult>(base::BindOnce(&ReadTask, true), base::BindOnce(&MacSync::OnRead, weak_.GetWeakPtr(), id))) {
     EndRound(id, true);
   }
-}
-
-void MacSync::RepairRemovalWatches() {
-  RemovalLedger* ledger = RemovalLedger::Get();
-  if (!ledger->ready() || ledger->watches().empty() || repairing_) return;
-  repairing_ = true;
-  std::vector<sync::RemovalWatch> asked = ledger->watches();
-  if (!DesktopSyncJoin::Get()->PostToReplica<removals::RepairOutcome>(
-          base::BindOnce(&RepairTask, asked),
-          base::BindOnce(
-              [](base::WeakPtr<MacSync> self, std::vector<sync::RemovalWatch> asked, removals::RepairOutcome outcome) {
-                if (!self) return;
-                self->repairing_ = false;
-                if (outcome.ran) RemovalLedger::Get()->WatchesRepaired(asked, std::move(outcome.watches), NowMs());
-                if (outcome.commands > 0) {
-                  self->requested_ = true;  // what the repair moved comes into the browser
-                  self->not_before_ms_ = 0;
-                }
-              },
-              weak_.GetWeakPtr(), asked)))
-    repairing_ = false;
 }
 
 void MacSync::EndRound(uint64_t id, bool failed) {
@@ -3104,7 +3074,6 @@ void MacSync::SendStep(uint64_t id) {
   // none, and icons this Mac has that the vault lacks are written (crescent/site_icon_sync.h). It looks later, on its own turn, so it does not hold this round.
   SiteIconSyncRoundApplied();
   LookSyncRoundApplied();
-  RepairRemovalWatches();  // (a Space or folder this computer threw away that something arrived under after the fact: 7.4)
   if (folders.empty() && r.reached && OwnTabsOwed(id, {})) return;
   if (!MaySend(r.reached, /*record_readable=*/true, /*ids_readable=*/true, r.actions_left > 0, wanted) || folders.empty()) {
     SetPhase(r.reached ? View::Phase::kUpToDate : view_.phase);
@@ -3225,9 +3194,8 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
   // in the Hub's Trash would wait for the next change the person makes.
   send_owed_ = (failed || sent.left_out) && (r.send_owed || send_owed_);
   {
-    // What the markers came to (the file first, then the preferences) and the watches of what was trashed (7.2, 7.4).
+    // What the markers came to (the file first, then the preferences; 7.2).
     RemovalLedger* ledger = RemovalLedger::Get();
-    ledger->AddWatches(sent.watches, NowMs());
     ledger->Ended(sent.carried_out);
   }
   if (!failed) {

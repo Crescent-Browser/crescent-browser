@@ -284,7 +284,6 @@ class PhoneSync : private ProfileDeletionObserver {
   void ApplyRound();
   // removals.json is read for this Hub's vault before anything is sent or applied (docs/plans/removals-without-questions.md, 7.2); false while it is being read.
   bool EnsureRemovalLedger();
-  void RepairRemovalWatches();
   void OnApplyRead(ApplyRead read);
   void SaveNodeIds();
   // The sharing choice (ShareStore): publishing and applying wait for it to be read; a change of it is sent at the next look.
@@ -456,7 +455,6 @@ class PhoneSync : private ProfileDeletionObserver {
   uint64_t hub_generation_ = 0;  // bumped each time a Hub service is opened (OnEncryptor): an apply read belongs to the one it was asked of
   bool node_ids_loaded_ = false;
   bool ledger_reading_ = false;  // removals.json is being read
-  bool repairing_ = false;       // a repair of a deletion that something arrived under is under way
   bool node_ids_loading_ = false;
   bool record_unreadable_ = false;  // the person has been told that the record, or the ids, cannot be read
   bool applying_ = false;     // an apply round is under way

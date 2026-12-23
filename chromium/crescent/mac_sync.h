@@ -225,8 +225,6 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   void RetryHostedWatch(uint64_t generation);
   void QueueHostedTick();
   bool ReleaseGone(uint64_t round);
-  // The watches of 7.4 (docs/plans/removals-without-questions.md): what a late command put under a Space or folder this computer threw away is moved out.
-  void RepairRemovalWatches();
   void OnReleased(uint64_t round, std::string folder, std::string remote, bool hub_deleted, std::string name, bool ok);
   bool ProfileReadable(Profile* profile);
   void RollBackLinkId();
@@ -375,7 +373,6 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   bool local_change_ready_ = false;
   bool send_owed_ = false;
   bool requested_ = false;
-  bool repairing_ = false;  // a repair of a deletion that something arrived under is under way
   bool merge_actor_pending_ = false;  // the next send is the link's merge: its commands carry the actor sync / mac-link
   bool hub_mac_known_absent_ = false;
   bool move_paused_ = false;              // PauseForMove

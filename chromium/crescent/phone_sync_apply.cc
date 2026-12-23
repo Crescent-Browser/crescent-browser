@@ -466,6 +466,54 @@ class Executor {
     return true;
   }
 
+  // Whether anything is left in the Space or folder `container` (the browser's id), looked at now and never taken from a plan (docs/plans/removals-own-mark.md): a folder inside it, a pin the Profile
+  // keeps, a pin or page any window of the Profile holds there, or an imported page not opened yet. A Space or folder is removed only when none is left; a page made meanwhile survives.
+  bool ContentsLeft(const Place& place, const std::string& container, bool container_is_space) const {
+    PrefService* prefs = place.profile->GetPrefs();
+    const base::DictValue& folders = prefs->GetDict(kSidebarFoldersPref);
+    // Whether the folder `at` is `container` or is inside it (a Space's folders carry the Space's id).
+    const auto in_container = [&](std::string at) {
+      for (size_t depth = 0; !at.empty() && depth <= 64; ++depth) {
+        if (!container_is_space && at == container) return true;
+        const base::DictValue* record = FindSidebarFolder(folders, at);
+        if (!record) return false;
+        if (container_is_space && record->FindString("space_id") && *record->FindString("space_id") == container) return true;
+        const std::string* parent = record->FindString("parent_id");
+        at = parent ? *parent : std::string();
+      }
+      return false;
+    };
+    if (const base::ListValue* records = folders.FindList("folders")) {
+      for (const base::Value& value : *records) {
+        const base::DictValue* record = value.GetIfDict();
+        const std::string* id = record ? record->FindString("id") : nullptr;
+        if (id && *id != container && in_container(*id)) return true;
+      }
+    }
+    if (const std::optional<std::vector<RetainedPin>> kept = RetainedProfilePins(place.profile)) {
+      for (const RetainedPin& pin : *kept) {
+        if (!pin.favorite && ((container_is_space && pin.space == container) || (!pin.folder.empty() && in_container(pin.folder)))) return true;
+      }
+    }
+    for (BrowserWindowInterface* window : place.windows) {
+      for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+        if (!tab->IsPinned() || IsFavorite(tab->GetContents())) continue;
+        const std::string folder = TabFolder(tab->GetContents());
+        if ((container_is_space && TabSpace(tab->GetContents()) == container) || (!folder.empty() && in_container(folder))) return true;
+      }
+    }
+    if (const base::ListValue* nodes = prefs->GetDict(kImportedLibraryPref).FindList("nodes")) {
+      for (const base::Value& value : *nodes) {
+        const base::DictValue* node = value.GetIfDict();
+        if (!node || node->FindBool("removed").value_or(false) || node->FindBool("materialized").value_or(false)) continue;
+        const std::string* space = node->FindString("space_id");
+        const std::string* parent = node->FindString("parent_id");
+        if ((container_is_space && space && *space == container) || (parent && !parent->empty() && in_container(*parent))) return true;
+      }
+    }
+    return false;
+  }
+
   bool RemoveFolder(const Place& place, const ApplyAction& a) {
     const std::optional<std::string> raw = Raw(a, a.id);
     PrefService* prefs = place.profile->GetPrefs();
@@ -534,12 +582,19 @@ class Executor {
     if (!to || copies.empty()) {
       return false;  // a pin no window holds (an import's that has not been made yet) is not moved
     }
+    // A page of a split view moves with the whole split: all its pages go to the new place together, and it stays a split (the others' own actions then find them there already).
+    std::vector<tabs::TabInterface*> pages;
     for (tabs::TabInterface* copy : copies) {
-      if (copy->IsSplit()) {
-        return false;  // one page of a split view: it stays where its split is
+      pages.push_back(copy);
+      if (!copy->IsSplit()) continue;
+      BrowserWindowInterface* window = copy->GetBrowserWindowInterface();
+      const std::optional<split_tabs::SplitTabId> split = copy->GetSplit();
+      if (!window || !split || !window->GetTabStripModel()->ContainsSplit(*split)) return false;
+      for (tabs::TabInterface* page : window->GetTabStripModel()->GetSplitData(*split)->ListTabs()) {
+        if (page && page->IsPinned() && std::find(pages.begin(), pages.end(), page) == pages.end()) pages.push_back(page);
       }
     }
-    for (tabs::TabInterface* copy : copies) {
+    for (tabs::TabInterface* copy : pages) {
       content::WebContents* contents = copy->GetContents();
       BrowserWindowInterface* window = copy->GetBrowserWindowInterface();
       // The page the window shows, moved to a Space the window does not show: the window goes with it, so the person keeps the page they were on.

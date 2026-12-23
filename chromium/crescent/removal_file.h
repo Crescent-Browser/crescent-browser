@@ -13,22 +13,17 @@
 #include <string>
 #include <vector>
 
-#include <native/core/sync/removals.h>
-
 #include "crescent/removal_markers.h"
 
 namespace crescent::removals {
 
-// How many finished markers removals.json keeps (the newest), and how long a watch is kept.
+// How many finished markers removals.json keeps (the newest).
 inline constexpr size_t kFinishedKept = 4096;
-inline constexpr int64_t kWatchKeptMs = 30LL * 24 * 60 * 60 * 1000;
 
-// What the file removals.json holds: the ids of markers that are finished (carried out, withdrawn, kept; the newest kFinishedKept, oldest first) and the watches (removals.h), kept apart from them
-// because a delayed command can outlive any number of later deletions. It belongs to one vault: a file of another is of no use.
+// What the file removals.json holds: the ids of markers that are finished (carried out, withdrawn; the newest kFinishedKept, oldest first). It belongs to one vault: a file of another is of no use.
 struct File {
   std::string vault;
   std::vector<std::string> finished;
-  std::vector<sync::RemovalWatch> watches;
   bool IsFinished(const std::string& id) const { return std::find(finished.begin(), finished.end(), id) != finished.end(); }
 };
 // The file as it is for `vault`: a file of another vault (a new pairing, another Hub) is an empty one.
@@ -50,26 +45,6 @@ inline bool Finish(File* file, const std::set<std::string>& ids) {
   if (file->finished.size() > kFinishedKept) file->finished.erase(file->finished.begin(), file->finished.begin() + static_cast<std::ptrdiff_t>(file->finished.size() - kFinishedKept));
   return added;
 }
-// Keeps `watches` (the plan's, or the repair's rest): one for a root and deletion is the newest told.
-inline void KeepWatches(File* file, const std::vector<sync::RemovalWatch>& watches) {
-  for (const sync::RemovalWatch& add : watches) {
-    bool replaced = false;
-    for (sync::RemovalWatch& have : file->watches) {
-      if (have.root == add.root && have.deletion == add.deletion) {
-        have = add;
-        replaced = true;
-      }
-    }
-    if (!replaced) file->watches.push_back(add);
-  }
-}
-// Ends the watches older than kWatchKeptMs (`at` 0: one made with no time: kept until it is told it is over). True when any ended.
-inline bool ExpireWatches(File* file, int64_t now_ms) {
-  const size_t before = file->watches.size();
-  std::erase_if(file->watches, [&](const sync::RemovalWatch& w) { return w.at != 0 && now_ms - w.at > kWatchKeptMs; });
-  return file->watches.size() != before;
-}
-
 // The markers a snapshot may use (PublishSnapshot::removals: by the Hub id of the thing, the marker's id).
 //   - one in `file` as finished does nothing;
 //   - one made for another vault does nothing (and is dropped after a new pairing);

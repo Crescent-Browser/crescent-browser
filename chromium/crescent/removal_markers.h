@@ -52,7 +52,7 @@ constexpr const char* WhyName(Why why) {
 }
 
 struct Marker {
-  std::string id;     // 1-29 of A-Za-z0-9_-: random; it is the deletion's id in the Trash position (removals.h MakeRemovalPos)
+  std::string id;     // 1-20 of A-Za-z0-9_-: random; it is the deletion's id in the Trash position (removals.h MakeRemovalPos)
   std::string thing;  // the browser's own id of the thing (a pin's identity, a folder's or Space's id)
   std::string type;   // kPin, kFolder or kSpace
   // Set by the first round that reads the marker, and never changed after (so that an older ids.json cannot point the marker at another thing): the vault it was made for and the Hub's id of the thing.
@@ -60,7 +60,7 @@ struct Marker {
 };
 
 inline bool ValidMarkerId(const std::string& id) {
-  if (id.empty() || id.size() > 29) return false;
+  if (id.empty() || id.size() > 20) return false;
   return std::all_of(id.begin(), id.end(), [](char c) { return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-'; });
 }
 inline bool ValidMarkerType(const std::string& type) { return type == kPin || type == kFolder || type == kSpace; }

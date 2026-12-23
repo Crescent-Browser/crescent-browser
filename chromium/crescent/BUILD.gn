@@ -440,7 +440,7 @@ source_set("core") {
   if (is_mac) {
     sources += [ "source_safe_storage_mac.mm" ]
   }
-  public_deps = [ ":sync_core", "//base", "//base:i18n", "//third_party/icu", "//url", "//components/sessions", "//components/prefs", "//crypto" ]  # (sync_core: the record of deletions, removal_prefs.h, uses native/core/sync/removals.h)
+  public_deps = [ "//base", "//base:i18n", "//third_party/icu", "//url", "//components/sessions", "//components/prefs", "//crypto" ]
   include_dirs = [ "." ]
 }
 
@@ -455,7 +455,6 @@ executable("prefs_on_disk_smoke") {
 executable("removal_markers_smoke") {
   testonly = true
   sources = [ "removal_file.h", "removal_markers.h", "removal_markers_smoke.cc" ]
-  deps = [ ":sync_core" ]
 }
 
 executable("pin_state_smoke") {
@@ -1028,7 +1027,6 @@ portable_cpp("sync_core") {
     "native/core/sync/kit.h", "native/core/sync/membership.h", "native/core/sync/model.h", "native/core/sync/pairing.h", "native/core/sync/pos.h", "native/core/sync/publisher.h",
     "native/core/sync/removals.h", "native/core/sync/replica.h", "native/core/sync/store.h", "native/core/sync/sweep_report.h", "native/core/sync/theme_host.h", "native/core/sync/theme_sync.h", "native/core/sync/transport.h",
   ]
-  sources += [ "removal_repair.cc", "removal_repair.h" ]  # the repair of a deletion something arrived under, for the hosts (built with the core: the commands are written as the core writes them)
   deps = [ ":config_core" ]  # theme_sync.cc checks theme folders with it
   if (is_mac) {
     sources += [ "native/core/sync/desktop_transport.cc", "native/core/sync/desktop_transport.h" ]

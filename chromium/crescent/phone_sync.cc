@@ -4,7 +4,6 @@
 #include "crescent/prefs_on_disk.h"
 #include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
-#include "crescent/removal_repair.h"
 #include "crescent/site_icon_sync.h"
 #include "crescent/recovery_kit_file.h"
 #include "crescent/recovery_kit_name.h"
@@ -164,7 +163,6 @@ struct PhoneSync::PublishOutcome {
   std::vector<std::string> purged_profiles, purged_ids;  // nodes of what was sent whose ids the Hub has purged: they get new ids
   std::map<std::string, std::string> profile_of;         // each node of what was sent -> its Profile, for telling whose a purged one was
   std::set<std::string> carried_out;                     // the markers this send's deletions came to (the Hub has the thing in the Trash or purged), and the ones the Hub kept: both end (crescent/removal_prefs.h)
-  std::vector<crescent::sync::RemovalWatch> watches;     // the Spaces and folders this send trashed with a marker, watched for a page that arrives late (native/core/sync/removals.h)
 };
 
 // What an operation on the record answered (ForgetDeletedProfile, UnmarkDeletedProfile, PurgeNow).
@@ -905,34 +903,6 @@ bool PhoneSync::EnsureRemovalLedger() {
   return false;
 }
 
-// The watches of 7.4 are looked at once a round has brought the Hub's state in: what a late command put under a Space or folder this computer threw away is moved out, and the root ends its watch. Nothing is asked of the Hub
-// while it has none.
-void PhoneSync::RepairRemovalWatches() {
-  RemovalLedger* ledger = RemovalLedger::Get();
-  if (!ledger->ready() || ledger->watches().empty() || repairing_ || !holder_) return;
-  repairing_ = true;
-  runner_->PostTaskAndReplyWithResult(
-      FROM_HERE,
-      base::BindOnce(
-          [](Holder* holder, std::vector<crescent::sync::RemovalWatch> watches) {
-            crescent::removals::RepairOutcome outcome;
-            outcome.watches = watches;
-            if (!holder->service) return outcome;
-            SyncHubService* service = holder->service.get();
-            const crescent::sync::HubCall call = [service](const std::string& action, const std::string& args) { return service->Call(action, args); };
-            return crescent::removals::RepairWatches(call, watches);
-          },
-          holder_.get(), ledger->watches()),
-      base::BindOnce(
-          [](base::WeakPtr<PhoneSync> self, std::vector<crescent::sync::RemovalWatch> asked, crescent::removals::RepairOutcome outcome) {
-            if (!self) return;
-            self->repairing_ = false;
-            if (outcome.ran) RemovalLedger::Get()->WatchesRepaired(asked, std::move(outcome.watches), base::Time::Now().InMillisecondsSinceUnixEpoch());
-            if (outcome.commands > 0) self->apply_again_ = true;  // what the repair moved comes into the browser
-          },
-          weak_factory_.GetWeakPtr(), ledger->watches()));
-}
-
 void PhoneSync::PublishTick() {
   if (view_.kind == View::Kind::kOn && holder_ && (held_unreadable_ || link_unreadable_) && !move_hold_ && !profile_folders_loading_ && base::TimeTicks::Now() >= next_held_retry_) {
     next_held_retry_ = base::TimeTicks::Now() + base::Seconds(30);
@@ -1266,7 +1236,6 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
             outcome.purged_ids = result.purged_ids;
             outcome.carried_out = result.carried_out;
             outcome.carried_out.insert(result.kept.begin(), result.kept.end());
-            outcome.watches = result.watches;
             return outcome;
           },
           holder_.get(), std::move(snapshot), file, std::move(profile_of)),
@@ -1312,9 +1281,8 @@ void PhoneSync::AfterSend(const PublishOutcome& outcome) {
          .Set("undeclared", UndeclaredDropCount())  // (ids that left a list with no marker and no named reason: always 0 when the check is off)
          .Set("error", outcome.error));
   NoteRecordReadable(outcome.error != "RECORD_UNREADABLE");
-  // What the markers came to (the file first, then the preferences) and the watches of what was trashed (docs/plans/removals-without-questions.md, 7.2 and 7.4).
+  // What the markers came to (the file first, then the preferences; docs/plans/removals-without-questions.md, 7.2).
   RemovalLedger* ledger = RemovalLedger::Get();
-  ledger->AddWatches(outcome.watches, base::Time::Now().InMillisecondsSinceUnixEpoch());
   ledger->Ended(outcome.carried_out);
   if (outcome.apply_owed) {
     apply_again_ = true;  // PublishResult::apply_owed: no event from the Hub will ask for the round
@@ -1626,7 +1594,6 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   // and icons this computer has that the vault lacks are written (crescent/site_icon_sync.h).
   crescent::SiteIconSyncRoundApplied();
   crescent::LookSyncRoundApplied();
-  RepairRemovalWatches();  // (a Space or folder this computer threw away that something arrived under after the fact: 7.4)
   // A Space another computer deleted that is still here (refused: a page the Archive cannot hold, no Archive, no other Profile to take the window; or the window is moving): a Profile's last one is tried once in
   // five minutes (space_delete_policy.h), and nothing else asks for another round, so one is scheduled for when the wait is over. Closing the page that held it back lets the deletion finish on that round.
   if (!last_space_retry_scheduled_) {
