@@ -1782,6 +1782,29 @@ void IdsAreKeptTwice() {
   Check(ChooseIdsText(std::nullopt, std::nullopt) == std::nullopt, "and an unreadable one stays unreadable");
 }
 
+// What the publisher is told for 7.6 and 7.9: the pins and folders put in the first Space only because their own place is missing here, and the untouched stand-in Homes (Hub ids).
+void DisplacedAndStandIn() {
+  CollectedProfile p = Full();
+  p.pins.push_back({"pin-lost", "https://example.com/l", "Lost", "", "aaaaaaaa-0000-4000-8000-0000000000ff", "", false});   // its Space is not here
+  p.pins.push_back({"pin-in-folder", "https://example.com/m", "M", "", "aaaaaaaa-0000-4000-8000-0000000000ff", "f1", false});  // its Space is not here, its folder is
+  p.folders.push_back({"f-lost", "Lost folder", "aaaaaaaa-0000-4000-8000-0000000000ff", "", std::nullopt, std::nullopt});
+  crescent::removals::Noted noted;
+  PublishSnapshot s;
+  AppendProfile(p, &s, nullptr, true, &noted);
+  const auto hub = [&](const std::string& raw) { return std::string(kProfile) + "_" + raw; };
+  Check(noted.displaced == std::set<std::string>({hub("pin-lost"), hub("f-lost")}), "a pin or folder whose Space and folder are both missing is displaced; one whose folder is here is not; nor one in a Space that is");
+  Check(noted.stand_in_spaces.empty(), "no stand-in, none told");
+  p.spaces.push_back({"aaaaaaaa-0000-4000-8000-0000000000aa", "Home", "", /*stand_in=*/true});
+  crescent::removals::Noted with_stand_in;
+  PublishSnapshot t;
+  AppendProfile(p, &t, nullptr, true, &with_stand_in);
+  Check(with_stand_in.stand_in_spaces == std::set<std::string>({hub("aaaaaaaa-0000-4000-8000-0000000000aa")}), "an untouched stand-in Home is told, by its Hub id");
+  Check(!Find(t, hub("aaaaaaaa-0000-4000-8000-0000000000aa")), "and is not published");
+  PublishSnapshot off;
+  AppendProfile(p, &off);
+  Check(Find(off, hub("pin-lost")) != nullptr, "with no record asked for, the snapshot is what it was");
+}
+
 int main(int argc, char** argv) {
   base::AtExitManager at_exit;
   base::CommandLine::Init(argc, argv);
@@ -1820,6 +1843,7 @@ int main(int argc, char** argv) {
   DeletionsAreNoted();
   ProfileIdFile();
   IdsAreKeptTwice();
+  DisplacedAndStandIn();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
