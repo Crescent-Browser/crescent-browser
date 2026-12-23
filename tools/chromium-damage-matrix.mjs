@@ -82,9 +82,9 @@ const rawS1 = randomUUID(), rawOnly = randomUUID();
 const S1 = ownLibrary ? `${P}_${rawS1}` : id(), S2 = id(), F1 = id(), A = id(), B = id(), C = id(), FAV = id(), R1 = id();
 const ONLY = `${P}_${rawOnly}`;
 
-async function startBrowser() {
+async function startBrowser(folder = 'Default') {
   await rm(join(profile, 'DevToolsActivePort'), {force: true});
-  browser = launchTestBrowser(binary, profile, null, 'Default', [
+  browser = launchTestBrowser(binary, profile, null, folder, [
     '--crescent-join-hub-qa', '--crescent-join-hub-qa-pair=' + files.code, '--crescent-mac-sync-qa=' + files.trace, '--crescent-mac-sync-qa-edits=' + files.edits,
     ...(headed ? [] : ['--headless=new']), '--disable-features=SystemNotifications,MacAppCodeSignClone',
     // Page-level test: the choice is answered through Welcome's own message from a tab. The app never opens Welcome as a tab (it moves one out); this switch only turns that guard off.
@@ -277,11 +277,11 @@ try {
     const {cp} = await import('node:fs/promises');
     await cp(join(profile, 'Default'), join(profile, 'Profile 2'), {recursive: true});
     const copied = JSON.parse(await readFile(join(profile, 'Profile 2', 'Preferences'), 'utf8')); delete copied.crescent.profile_id; await writeFile(join(profile, 'Profile 2', 'Preferences'), JSON.stringify(copied));
-    await editLocalState(state => { state.profile.info_cache['Profile 2'] = {...state.profile.info_cache.Default, name: 'A copy'}; state.profile.last_active_profiles = ['Default', 'Profile 2']; });
+    await editLocalState(state => { state.profile.info_cache['Profile 2'] = {...state.profile.info_cache.Default, name: 'A copy'}; });
   }
   if (scenario === 'new-profile') {
     // A Profile made now (its folder does not exist): it gets its id within a moment, on a computer that has joined a Hub.
-    await editLocalState(state => { state.profile.info_cache['Profile 9'] = {name: 'Brand new'}; state.profile.last_active_profiles = ['Default', 'Profile 9']; });
+    await editLocalState(state => { state.profile.info_cache['Profile 9'] = {name: 'Brand new'}; });
   }
   if (flag('--ledger') === 'drop') await rm(join(profile, 'Crescent Sync Client', 'removals.json'), {force: true});
   for (const f of (flag('--drop-file') ?? '').split(',').filter(Boolean)) await rm(join(profile, 'Crescent Sync Client', f), {force: true});
@@ -302,7 +302,15 @@ try {
     if (scenario.startsWith('profile-id') || scenario === 'copied-folder' || scenario === 'new-profile') report(`the Profile has the Hub's id again, and its file says it`, pf.profile_id === P && idFile.trim() === P && end?.nodes?.find(n => n.type === 'profile')?.id === P); }
   if (scenario === 'copied-folder' || scenario === 'new-profile') {
     await browser.stop(); await pause(1500);
+    // The browser is started again with the other Profile (the copy; the one made now) in front: Default is not loaded, so its id is what the Preferences file of its folder says.
     const folder = scenario === 'copied-folder' ? 'Profile 2' : 'Profile 9';
+    const began = Date.now();
+    await startBrowser(folder);
+    const idInPrefs = async () => JSON.parse(await readFile(join(profile, folder, 'Preferences'), 'utf8')).crescent?.profile_id;
+    const settled = await until(async () => idInPrefs().catch(() => ''), `${folder} gets its id`, 90000).catch(() => '');
+    report(`${folder} got its id (${Date.now() - began} ms after the start, the browser's own start and the write of its Preferences included)`, !!settled);
+    await pause(5000);
+    await browser.stop(); await pause(1500);
     const other = JSON.parse(await readFile(join(profile, folder, 'Preferences'), 'utf8').catch(() => '{}')).crescent ?? {};
     const otherFile = (await readFile(join(profile, folder, 'crescent-profile-id.txt'), 'utf8').catch(() => '')).trim();
     const valid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;

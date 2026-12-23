@@ -85,6 +85,8 @@ try {
   await until(async () => await step() === 9, 'hub choices'); await until(() => page("!!document.getElementById('plan-go-free')&&!document.getElementById('plan-go-free').disabled"), 'free');
   await page("document.getElementById('devices-panel').hidden&&document.getElementById('use-devices').click()"); await click('plan-go-free'); await until(async () => await step() === 10, 'kit'); await until(() => page("!document.getElementById('kit-save').disabled"), 'kit ready');
   await click('kit-continue'); await until(() => hub.ready, 'hub ready'); await pause(2000); cdp.send('Browser.close').catch(() => {}); await new Promise(ok => child.once('exit', ok)); child = null; cdp.close(); await pause(1500);
+  { const first = JSON.parse(await readFile(join(profile, 'Default/Preferences'), 'utf8')).crescent?.profile_id, file = (await readFile(join(profile, 'Default/crescent-profile-id.txt'), 'utf8').catch(() => '')).trim();
+    report('a brand-new Profile that signed in and set up the Hub at once has its id, and its file says it', /^[0-9a-f-]{36}$/.test(first ?? '') && first === file); }
   const pf = join(profile, 'Default/Preferences'); const defaults = JSON.parse(await readFile(pf, 'utf8')); defaults.crescent ??= {}; defaults.crescent.onboarding = {...defaults.crescent.onboarding, completed: true}; await writeFile(pf, JSON.stringify(defaults));
 
   // Profiles for the deletions the person asks for, and for the ones nobody asked for, and a control that nothing touches.
