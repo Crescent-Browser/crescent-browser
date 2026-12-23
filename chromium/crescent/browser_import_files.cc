@@ -6,11 +6,13 @@
 #include "crescent/chromium_session_import.h"
 #include "crescent/source_safe_storage.h"
 #include "crescent/login_import.h"
+#include "base/base_paths.h"
 #include "base/json/json_writer.h"
 #include "base/base64.h"
 #include <algorithm>
 #include <array>
 #include "base/files/file_enumerator.h"
+#include "base/path_service.h"
 #include "base/files/file_util.h"
 #include "base/json/string_escape.h"
 #include "base/strings/string_number_conversions.h"
@@ -46,9 +48,20 @@ base::File OpenNoLinks(const base::FilePath& path) {
   }
   return base::File(directory.release());
 #else
-  return base::File(path,base::File::FLAG_OPEN|base::File::FLAG_READ);
+  // On Windows the other browser may be running: share writing and deleting,
+  // so its own opens, renames and deletes don't fail while we read, and so a
+  // file it opened to write can be read at all.
+  return base::File(path,base::File::FLAG_OPEN|base::File::FLAG_READ|base::File::FLAG_WIN_SHARE_DELETE);
 #endif
 }
+#if BUILDFLAG(IS_WIN)
+// Windows refuses to open a file another process holds without sharing it.
+bool HeldByAnother(const base::File& file,const base::FilePath& path) {
+  return !file.IsValid() && !base::DirectoryExists(path) &&
+         (file.error_details()==base::File::FILE_ERROR_IN_USE ||
+          file.error_details()==base::File::FILE_ERROR_ACCESS_DENIED);
+}
+#endif
 bool Linked(const base::FilePath& path) {
   for(auto p=path; p!=p.DirName(); p=p.DirName()) if(base::IsLink(p)) return true;
   return false;
@@ -58,6 +71,10 @@ bool Locked(const base::FilePath& path) {
     const auto p=path.AppendASCII(name);
     if(base::PathExists(p) || base::IsLink(p)) return true;
   }
+#if BUILDFLAG(IS_WIN)
+  // Chromium's on Windows, in the data folder: deleted when it exits.
+  if(base::PathExists(path.AppendASCII("lockfile"))) return true;
+#endif
   // A regular LevelDB LOCK file persists after exit (case-insensitive macOS
   // also resolves "lock" to "LOCK"). Only Gecko’s symlink form is a process lock.
   if(base::IsLink(path.AppendASCII("lock"))) return true;
@@ -147,6 +164,12 @@ base::FilePath ProfilesRoot(const base::FilePath& selected,const ImportSourceInf
   auto root=selected;
   if(source.family==ImportFamily::kGecko && base::DirectoryExists(root.AppendASCII("Profiles"))) root=root.AppendASCII("Profiles");
   if(source.family==ImportFamily::kArc && base::DirectoryExists(root.AppendASCII("User Data"))) root=root.AppendASCII("User Data");
+#if BUILDFLAG(IS_WIN)
+  // On a PC a Chromium browser keeps its data in a "User Data" folder inside
+  // its own, and the one above is easily picked instead.
+  if(source.family==ImportFamily::kChromium && !base::PathExists(root.AppendASCII("Local State")) &&
+      base::PathExists(root.AppendASCII("User Data").AppendASCII("Local State"))) root=root.AppendASCII("User Data");
+#endif
   return root;
 }
 // Opera's older layout keeps its only Profile in the data folder itself; a
@@ -175,11 +198,86 @@ std::vector<std::pair<std::string,base::FilePath>> ProfileCandidates(const base:
   std::sort(candidates.begin(),candidates.end());
   return candidates;
 }
+#if BUILDFLAG(IS_WIN)
+// A source's folder under %LOCALAPPDATA% or %APPDATA%; empty when its table
+// entry names none, or that folder isn't known.
+base::FilePath WindowsBase(const ImportSourceInfo& source,const ImportFolders& folders) {
+  if(source.windows.base==ImportWinBase::kLocal) return folders.local;
+  if(source.windows.base==ImportWinBase::kRoaming) return folders.roaming;
+  return base::FilePath();
+}
+base::FilePath Below(const base::FilePath& folder,std::string_view relative) {
+  return folder.AppendASCII(relative).NormalizePathSeparators();
+}
+// A packaged app's data folder: the package whose name starts as the table
+// says (its end is the publisher's hash). With several, the one that holds the
+// marker and changed it last.
+base::FilePath PackagedFolder(const base::FilePath& local,const ImportSourceInfo& source) {
+  const auto pattern=base::FilePath::FromASCII(std::string(source.windows.package)+"*");
+  base::FileEnumerator packages(local.AppendASCII("Packages"),false,base::FileEnumerator::DIRECTORIES,pattern.value());
+  base::FilePath best;
+  base::Time latest;
+  for(auto package=packages.Next();!package.empty();package=packages.Next()) {
+    const auto folder=Below(package,source.windows.folder);
+    const auto marker=folder.AppendASCII(source.marker);
+    if(!base::PathExists(marker)) continue;
+    if(best.empty() || Modified(marker)>latest) {best=folder;latest=Modified(marker);}
+  }
+  return best;
+}
+#endif
+}
+ImportFolders::ImportFolders()=default;
+ImportFolders::ImportFolders(const ImportFolders&)=default;
+ImportFolders::ImportFolders(ImportFolders&&)=default;
+ImportFolders& ImportFolders::operator=(ImportFolders&&)=default;
+ImportFolders::~ImportFolders()=default;
+ImportFolders SystemImportFolders() {
+  ImportFolders out;
+#if BUILDFLAG(IS_MAC)
+  out.support=base::GetHomeDir().Append("Library").Append("Application Support");
+#elif BUILDFLAG(IS_WIN)
+  base::PathService::Get(base::DIR_LOCAL_APP_DATA,&out.local);
+  base::PathService::Get(base::DIR_ROAMING_APP_DATA,&out.roaming);
+#endif
+  return out;
+}
+base::FilePath UsualSourceFolder(const ImportSourceInfo& source,const ImportFolders& folders) {
+  if(source.file) return base::FilePath();
+#if BUILDFLAG(IS_WIN)
+  const auto under=WindowsBase(source,folders);
+  if(under.empty()) return base::FilePath();
+  if(!source.windows.package.empty()) return PackagedFolder(under,source);
+  return Below(under,source.windows.folder);
+#else
+  return folders.support.empty() ? base::FilePath() : folders.support.AppendASCII(source.folder);
+#endif
+}
+base::FilePath SourcePickerStart(const ImportSourceInfo& source,const ImportFolders& folders) {
+#if BUILDFLAG(IS_WIN)
+  const auto under=WindowsBase(source,folders);
+  if(source.file || under.empty()) return base::FilePath();
+  return source.windows.package.empty() ? Below(under,source.windows.folder) : under.AppendASCII("Packages");
+#else
+  return base::FilePath();
+#endif
+}
+std::string UsualSourceFolderWords(const ImportSourceInfo& source) {
+  if(source.file) return std::string();
+#if BUILDFLAG(IS_WIN)
+  if(source.windows.base==ImportWinBase::kNone) return std::string();
+  std::string folder(source.windows.folder);
+  if(!source.windows.package.empty()) folder="Packages/"+std::string(source.windows.package)+"…/"+folder;
+  base::ReplaceChars(folder,"/","\\",&folder);
+  return (source.windows.base==ImportWinBase::kLocal?"%LOCALAPPDATA%\\":"%APPDATA%\\")+folder;
+#else
+  return "~/Library/Application Support/"+std::string(source.folder);
+#endif
 }
 bool SourceNeedsKey(const base::FilePath& selected,const std::string& browser) {
   const auto* source=FindImportSource(browser);
-  if(!source || source->safe_storage.empty() || !selected.IsAbsolute() || selected.ReferencesParent() ||
-      Linked(selected)) return false;
+  if(!SourceSafeStorage::CanRead() || !source || source->safe_storage.empty() || !selected.IsAbsolute() ||
+      selected.ReferencesParent() || Linked(selected)) return false;
   const auto root=ProfilesRoot(selected,*source);
   if(Linked(root)) return false;
   // The Profiles the read would read, in its order and up to its limit.
@@ -217,18 +315,40 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
   // atomically and append to session files; import only reads. Locks are
   // reported in the preview, never removed.
   out.source_running=Locked(selected) || Locked(root);
-  out.instance=ImportUUID(selected.AsUTF8Unsafe()+"/"+browser);
+#if BUILDFLAG(IS_WIN)
+  // A Chromium data folder picked itself or one level up is one source.
+  const auto identity=(source->family==ImportFamily::kChromium?root:selected).NormalizePathSeparators().StripTrailingSeparators();
+#else
+  const auto& identity=selected;
+#endif
+  out.instance=ImportUUID(identity.AsUTF8Unsafe()+"/"+browser);
   // Asks the Keychain only if a Profile's files are encrypted-only.
   if(!shared_key || shared_key->account()!=source->safe_storage)
     shared_key=base::MakeRefCounted<SourceSafeStorage>(source->safe_storage);
   SourceSafeStorage& safe_storage=*shared_key;
   size_t bytes=0;
-  auto read=[&](const base::FilePath& path)->std::string {
+  // `held`, where given, is set instead of failing the import when the running
+  // browser holds the file and Windows won't let us open it.
+  auto read=[&](const base::FilePath& path,bool* held=nullptr)->std::string {
     if(Linked(path)) {out.error="Linked source files are not supported. Nothing imported.";return "null";}
     if(!base::PathExists(path)) return "null";
     base::File::Info before,after;
     std::string text;
     auto file=OpenNoLinks(path);
+#if BUILDFLAG(IS_WIN)
+    // A file being replaced refuses for a moment; one the browser holds stays so.
+    for(int wait=0;wait<3 && HeldByAnother(file,path);++wait) {
+      base::PlatformThread::Sleep(base::Milliseconds(100));
+      file=OpenNoLinks(path);
+    }
+    if(HeldByAnother(file,path)) {
+      if(held) *held=true;
+      else if(source->file) out.error="Another program is using that file. Close it, then preview again. Nothing has been imported.";
+      else out.error=std::string(source->name)+" is using a file Crescent needs. Quit "+std::string(source->name)+
+          ", then preview again. Nothing has been imported.";
+      return "null";
+    }
+#endif
 #if BUILDFLAG(IS_POSIX)
     struct stat status={};
     if(!file.IsValid() || fstat(file.GetPlatformFile(),&status)!=0 || !S_ISREG(status.st_mode)) {
@@ -275,7 +395,10 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
     else out.json=std::move(json);
     return out;
   }
-  std::string json="{\"browser\":"+Quote(browser)+",\"local_state\":"+read(root.AppendASCII("Local State"));
+  bool names_held=false;
+  const auto local_state=read(root.AppendASCII("Local State"),&names_held);
+  std::string json="{\"browser\":"+Quote(browser)+",\"local_state\":"+local_state;
+  if(names_held) json+=",\"local_state_held\":true";
   if(arc) json+=",\"arc\":"+read(selected.AppendASCII("StorableSidebar.json"));
   json+=",\"profiles\":[";
   bool first=true; size_t profiles=0;
@@ -288,18 +411,31 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
     if(++profiles>256) {out.error="More than 256 source Profiles; choose a smaller explicit source snapshot.";break;}
     if(!first) json+=",";
     first=false;
+    // What the running browser held open, so it wasn't read (Windows).
+    std::vector<std::string> held_files;
+    auto read_or_note=[&](const base::FilePath& file,const char* name)->std::string {
+      bool held=false;
+      auto text=read(file,&held);
+      if(held) held_files.push_back(name);
+      return text;
+    };
     std::string encoded_session;
     if(gecko) {
+#if BUILDFLAG(IS_WIN)
+      // Firefox's lock is in each Profile.
+      if(Locked(path)) out.source_running=true;
+#endif
       for(const char* filename:{"zen-sessions.jsonlz4","sessionstore.jsonlz4"}) {
         if(!base::PathExists(path.AppendASCII(filename)) && !Linked(path.AppendASCII(filename))) continue;
-        encoded_session=base::Base64Encode(read(path.AppendASCII(filename)));
+        const auto text=read_or_note(path.AppendASCII(filename),"session");
+        if(held_files.empty()) encoded_session=base::Base64Encode(text);
         break;
       }
     }
     std::string encoded_chromium;
     bool session_truncated=false;
     std::string bookmarks="null",account_bookmarks="null";
-    bool bookmarks_locked=false;
+    bool bookmarks_locked=false,session_encrypted=false;
     std::vector<std::string> older_copies;
     if(!gecko) {
       if(Linked(path.AppendASCII("Sessions")) || Linked(path.AppendASCII(kEncryptedSessions))) {
@@ -309,20 +445,37 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
       // A file read from its encrypted copy when that decrypts, else from its
       // plain copy (perhaps older), else not at all.
       auto bookmarks_from=[&](const PlainOrEncrypted& file,const char* name)->std::string {
+        bool older=false;
         if(!file.encrypted.empty()) {
-          const auto bytes=read(file.encrypted);
-          if(!out.error.empty()) return "null";
-          auto plain=bytes=="null"?std::nullopt:safe_storage.Decrypt(base::as_byte_span(bytes));
-          if(plain && LooksLikeJsonObject(*plain)) return std::move(*plain);
+          // Not even opened where no key can be had (a PC).
+          if(SourceSafeStorage::CanRead()) {
+            const auto bytes=read(file.encrypted);
+            if(!out.error.empty()) return "null";
+            auto plain=bytes=="null"?std::nullopt:safe_storage.Decrypt(base::as_byte_span(bytes));
+            if(plain && LooksLikeJsonObject(*plain)) return std::move(*plain);
+          }
           if(file.plain.empty()) {bookmarks_locked=true;return "null";}
-          older_copies.push_back(name);
+          older=true;
         }
-        return file.plain.empty() ? "null" : read(file.plain);
+        if(file.plain.empty()) return "null";
+        bool held=false;
+        auto text=read(file.plain,&held);
+        if(held) held_files.push_back(name);
+        else if(older) older_copies.push_back(name);
+        return text;
       };
       bookmarks=bookmarks_from(files.bookmarks,"bookmarks");
       account_bookmarks=bookmarks_from(files.account_bookmarks,"account_bookmarks");
       std::string session;
-      if(!files.session.encrypted.empty()) {
+      if(!files.session.encrypted.empty() && !SourceSafeStorage::CanRead()) {
+        if(files.session.plain.empty()) session_encrypted=true;
+        else {
+          bool held=false;
+          session=read(files.session.plain,&held);
+          if(held) held_files.push_back("session");
+          else older_copies.push_back("session");
+        }
+      } else if(!files.session.encrypted.empty()) {
         session=read(files.session.encrypted);
         if(session!="null") {
           if(auto decrypted=DecryptChromiumSession(session,safe_storage)) {
@@ -335,12 +488,14 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
           // Otherwise left encrypted: the parser reports it.
         }
       } else if(!files.session.plain.empty()) {
-        session=read(files.session.plain);
+        session=read_or_note(files.session.plain,"session");
       }
       if(!session.empty() && session!="null") encoded_chromium=base::Base64Encode(session);
     } else {
-      bookmarks=read(path.AppendASCII("Bookmarks"));
+      bookmarks=read_or_note(path.AppendASCII("Bookmarks"),"bookmarks");
     }
+    const auto preferences=read_or_note(path.AppendASCII("Preferences"),"preferences");
+    const auto secure_preferences=read_or_note(path.AppendASCII("Secure Preferences"),"secure_preferences");
     const bool opaque_store=!source->opaque_tab_store.empty() &&
         base::PathExists(path.AppendASCII(source->opaque_tab_store));
     json+="{\"key\":"+Quote(key)+",\"opaque_tab_store\":"+(opaque_store?"true":"false");
@@ -348,6 +503,12 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
     if(!encoded_chromium.empty()) json+=",\"chromium_session_bytes\":"+Quote(encoded_chromium);
     if(session_truncated) json+=",\"chromium_session_truncated\":true";
     if(bookmarks_locked) json+=",\"bookmarks_locked\":true";
+    if(session_encrypted) json+=",\"session_encrypted\":true";
+    if(!held_files.empty()) {
+      json+=",\"held_files\":[";
+      for(size_t i=0;i<held_files.size();++i) json+=(i?",":"")+Quote(held_files[i]);
+      json+="]";
+    }
     if(!older_copies.empty()) {
       json+=",\"older_copies\":[";
       for(size_t i=0;i<older_copies.size();++i) json+=(i?",":"")+Quote(older_copies[i]);
@@ -355,14 +516,15 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
     }
     if(account_bookmarks!="null") json+=",\"account_bookmarks\":"+account_bookmarks;
     json+=",\"bookmarks\":"+bookmarks+
-        ",\"preferences\":"+read(path.AppendASCII("Preferences"))+
-        ",\"secure_preferences\":"+read(path.AppendASCII("Secure Preferences"))+"}";
+        ",\"preferences\":"+preferences+
+        ",\"secure_preferences\":"+secure_preferences+"}";
   }
   json+="]}";
   if(profiles==0 && !base::PathExists(root.AppendASCII("Local State")) && out.error.empty()) {
     // Usually the wrong folder, or another browser's: say which one is expected.
+    const auto usual=UsualSourceFolderWords(*source);
     out.error="No "+std::string(source->name)+" Profiles in that folder. Choose "+std::string(source->name)+
-        "'s data folder, usually ~/Library/Application Support/"+std::string(source->folder)+".";
+        "'s data folder"+(usual.empty()?", the one that holds its “Local State” file":", usually "+usual)+".";
   }
   // Raw reads are budgeted above; encoded session files grow by a third, so
   // check what is actually sent.
@@ -378,6 +540,10 @@ base::FilePath SourceProfileFolder(const base::FilePath& selected,const ImportSo
                                    const std::string& profile_key) {
   if(!selected.IsAbsolute() || selected.ReferencesParent() || Linked(selected) || profile_key.empty() ||
       profile_key.find('/')!=std::string::npos || profile_key.starts_with(".")) return base::FilePath();
+#if BUILDFLAG(IS_WIN)
+  // Windows' other separator, and a drive or stream.
+  if(profile_key.find_first_of("\\:")!=std::string::npos) return base::FilePath();
+#endif
   const auto root=ProfilesRoot(selected,source);
   // The older single-Profile layout (see RootIsProfile).
   if(profile_key==kRootProfileKey && RootIsProfile(root,source)) return root;
@@ -394,8 +560,17 @@ std::string ReadDatabaseFile(const base::FilePath& path,size_t limit,bool* busy)
   if(Linked(path) || !base::PathExists(path)) return std::string();
   const base::FilePath journal(path.value()+FILE_PATH_LITERAL("-journal"));
   auto writing=[&] {
+    if(Linked(journal)) return true;
+#if BUILDFLAG(IS_WIN)
+    // The size Windows reports for a path lags behind while another process has
+    // the file open, so ask an open handle. One that can't be opened is in use.
+    if(!base::PathExists(journal)) return false;
+    const auto file=OpenNoLinks(journal);
+    return !file.IsValid() || file.GetLength()!=0;
+#else
     const auto size=base::GetFileSize(journal);
-    return Linked(journal) || (size && *size>0);
+    return size && *size>0;
+#endif
   };
   for(int attempt=0;attempt<4;++attempt) {
     if(attempt>0) base::PlatformThread::Sleep(base::Milliseconds(250));
@@ -424,7 +599,8 @@ LoginDataFiles ReadSourceLoginData(const base::FilePath& selected,const std::str
                                    const std::string& profile_key) {
   LoginDataFiles out;
   const auto* source=FindImportSource(browser);
-  if(!source || source->family==ImportFamily::kGecko || source->safe_storage.empty()) return out;
+  if(!source || source->family==ImportFamily::kGecko || source->safe_storage.empty() ||
+      !SourceSafeStorage::CanRead()) return out;
   const auto profile=SourceProfileFolder(selected,*source,profile_key);
   if(profile.empty()) return out;
   for(const char* name:{"Login Data","Login Data For Account"}) {

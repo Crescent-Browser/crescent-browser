@@ -45,6 +45,10 @@ bool Derive(const std::string& password, base::span<const uint8_t> salt,
 
 }  // namespace
 
+bool SourceSafeStorage::CanRead() {
+  return BUILDFLAG(IS_MAC) || base::CommandLine::ForCurrentProcess()->HasSwitch(kMockKeychainSwitch);
+}
+
 SourceSafeStorage::SourceSafeStorage(std::string_view account) : account_(account) {}
 
 SourceSafeStorage::~SourceSafeStorage() {

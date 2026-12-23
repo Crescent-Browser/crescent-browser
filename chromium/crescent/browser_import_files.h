@@ -8,6 +8,30 @@
 #include "base/memory/scoped_refptr.h"
 namespace crescent {
 class SourceSafeStorage;
+struct ImportSourceInfo;
+// The folders browsers keep their data under on this computer; those of
+// another platform are empty.
+struct ImportFolders {
+  ImportFolders();
+  ImportFolders(const ImportFolders&);
+  ImportFolders(ImportFolders&&);
+  ImportFolders& operator=(ImportFolders&&);
+  ~ImportFolders();
+  base::FilePath support;  // macOS: ~/Library/Application Support.
+  base::FilePath local;    // Windows: %LOCALAPPDATA%.
+  base::FilePath roaming;  // Windows: %APPDATA%.
+};
+ImportFolders SystemImportFolders();
+// `source`'s usual data folder: empty when none is known on this platform, or
+// for a packaged app that isn't installed. Looks for a packaged app's folder,
+// so call it where blocking is allowed.
+base::FilePath UsualSourceFolder(const ImportSourceInfo& source, const ImportFolders& folders);
+// Where the folder picker starts, from paths alone (no file is looked at):
+// empty leaves it to the system, as on macOS.
+base::FilePath SourcePickerStart(const ImportSourceInfo& source, const ImportFolders& folders);
+// The usual folder as a person reads it ("%LOCALAPPDATA%\Google\Chrome\User
+// Data"), or empty when none is known on this platform.
+std::string UsualSourceFolderWords(const ImportSourceInfo& source);
 struct ImportSnapshotBytes {
   std::string json, instance, error;
   bool source_running = false;  // The source held its lock while read.
