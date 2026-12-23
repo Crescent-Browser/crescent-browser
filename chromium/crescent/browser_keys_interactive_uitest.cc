@@ -677,6 +677,9 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ASidebarOnTheRightReachesTheTopAndMovesT
   gfx::Point strip(40, 12);
   views::View::ConvertPointToTarget(sidebar, window, &strip);
   EXPECT_EQ(window->NonClientHitTest(strip), HTCAPTION);
+  gfx::Point edge(2, 20);  // the handle that sizes the sidebar starts below the strip
+  views::View::ConvertPointToTarget(sidebar, window, &edge);
+  EXPECT_EQ(window->NonClientHitTest(edge), HTCAPTION);
   views::View* const list = sidebar->GetViewByID(kSidebarListScrollViewId);
   ASSERT_TRUE(list);
   EXPECT_GT(list->GetBoundsInScreen().y(), sidebar->GetBoundsInScreen().y() + 60);  // below the buttons and the header
