@@ -1051,6 +1051,9 @@ void ProfileKeptForSync() {
   CHECK(!KeepsProfileForSync({.signed_in = true}));
   CHECK(!KeepsProfileForSync({.hosts_hub = true, .joined = true}));
   CHECK(!KeepsProfileForSync({.signed_in = true, .hosts_hub = true, .joined = true, .being_deleted = true}));
+  CHECK(!KeepsProfileForSync({.signed_in = true, .joined = true, .ephemeral = true}));
+  // Two Profiles signed in: neither is kept, so that closing one leaves the other to sync.
+  CHECK(!KeepsProfileForSync({.signed_in = true, .joined = true, .other_signed_in = true}));
 }
 
 int main() {

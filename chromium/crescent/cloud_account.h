@@ -406,6 +406,8 @@ class CloudAccount : public base::SupportsUserData::Data {
   bool linking_ = false;       // looking: signed in and phone sync on
   // This Profile stays loaded with no window open while it syncs (cloud_account_policy.h: KeepsProfileForSync); called whenever that may have changed.
   void HoldProfileForSync();
+  // The same for every loaded Profile: one that signs in, signs out or closes changes what the others do.
+  static void RefreshSyncHolds();
   std::unique_ptr<ScopedProfileKeepAlive> sync_hold_;
   bool link_busy_ = false;     // a look (and its answer) is under way
   base::TimeTicks link_started_;

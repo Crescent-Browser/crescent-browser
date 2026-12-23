@@ -168,9 +168,11 @@ struct SyncHoldFacts {
   bool hosts_hub = false;      // the account's Hub is on this computer
   bool joined = false;         // this computer joined the account's library, on Crescent Cloud or on a Hub
   bool being_deleted = false;  // the person deletes this Profile
+  bool ephemeral = false;      // this Profile goes when its last window closes, and is only then deleted
+  bool other_signed_in = false;  // another loaded Profile is signed in too: a Mac that joined syncs with one, and closing either window is how the person says which
 };
 inline bool KeepsProfileForSync(const SyncHoldFacts& f) {
-  return f.signed_in && (f.hosts_hub || f.joined) && !f.being_deleted;
+  return f.signed_in && (f.hosts_hub || f.joined) && !f.being_deleted && !f.ephemeral && !f.other_signed_in;
 }
 
 // The "error" of an OAuth error response, or empty.
