@@ -64,7 +64,8 @@ struct PageBarColors {
 struct PageBarRole {
   bool toggle = false;         // The sidebar toggle: the leading bar, sidebar hidden.
   bool private_label = false;  // The leading bar of a private window.
-  int buttons_room = 0;        // The window buttons' room at the leading end.
+  int buttons_room = 0;        // The window buttons' room at one end:
+  bool buttons_trailing = false;  // the leading one (macOS) or the trailing one (Windows).
   int view = 1;                // This pane, from 1, of `views`.
   int views = 1;
   bool stacked = false;

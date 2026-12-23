@@ -116,6 +116,7 @@ jobs:
           persist-credentials: false
       - run: python3 -B tests/release_gate_test.py
       - run: python3 -B tests/patch_stream_test.py
+      - run: python3 -B tests/export_windows_patches_test.py
       - run: python3 -B tests/sign_plan_test.py
       - run: python3 -B tests/record_layout_test.py
       - run: python3 -B tests/install_qa_retire_test.py

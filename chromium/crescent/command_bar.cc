@@ -2861,8 +2861,10 @@ void ShowInBlankWindow(base::WeakPtr<BrowserWindowInterface> window, int attempt
   if (tab && !tab->IsPinned() && IsNewTabLike(tab->GetContents()->GetLastCommittedURL()) &&
       tab->GetContents()->GetController().GetEntryCount() <= 1)
     targets.target = tab->GetWeakPtr();
+  // Read before the call, whose arguments are made in any order.
+  const Mode mode = targets.target ? Mode::kBlankWindow : Mode::kNewTab;
   if (auto* host = HostFor(window.get(), true))
-    host->Open(targets.target ? Mode::kBlankWindow : Mode::kNewTab, std::move(targets));
+    host->Open(mode, std::move(targets));
 }
 
 void OpenCommandBarForCommand(BrowserWindowInterface* browser, int command) {

@@ -80,7 +80,7 @@ ReadOutcome ReadOwnRegularFile(const base::FilePath& path, size_t max_bytes, std
   // The reparse point itself is opened, never what it leads to.
   base::win::ScopedHandle file(::CreateFileW(path.value().c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                              OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
-  if (!file.IsValid()) {
+  if (!file.is_valid()) {
     const DWORD error = ::GetLastError();
     return error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND ? ReadOutcome::kAbsent : ReadOutcome::kFailed;
   }

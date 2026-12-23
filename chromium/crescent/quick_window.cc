@@ -1355,7 +1355,7 @@ void OpenQuickWindowFromHotkey(Profile* profile) {
   OpenQuickWindow(profile, GURL("chrome://newtab/"));
 }
 
-#if !BUILDFLAG(IS_MAC)
+#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_WIN)
 void SyncQuickWindowHotkey(Profile*) {}
 bool QuickWindowHotkeyRegistered() { return false; }
 #endif

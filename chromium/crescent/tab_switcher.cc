@@ -69,7 +69,7 @@
 
 namespace crescent {
 
-#if !BUILDFLAG(IS_MAC)
+#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_WIN)
 bool IsControlKeyHeld() {
   return false;
 }

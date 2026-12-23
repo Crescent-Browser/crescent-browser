@@ -92,7 +92,7 @@
 
 namespace crescent {
 
-#if !BUILDFLAG(IS_MAC)
+#if !BUILDFLAG(IS_MAC) && !BUILDFLAG(IS_WIN)
 std::vector<gfx::Rect> WindowsAbove(gfx::NativeWindow) {
   return {};
 }
@@ -866,9 +866,9 @@ class NowPlayingTracker : public TabStripModelObserver, public BrowserCollection
       const bool playing = Playing(entry);
       bool seen = entry.contents->GetVisibility() == content::Visibility::VISIBLE;
       // Only pages that could have a card are measured, and only where
-      // another of the Profile's windows could show it; only macOS reports
-      // the windows in front.
-      if (BUILDFLAG(IS_MAC) && observed_.size() > 1 && seen && (playing || entry.held) &&
+      // another of the Profile's windows could show it; only macOS and Windows
+      // report the windows in front.
+      if ((BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)) && observed_.size() > 1 && seen && (playing || entry.held) &&
           !entry.dismissed) {
         seen = MostlyUncovered(entry, above, look_again);
       }

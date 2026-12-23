@@ -154,7 +154,7 @@ def set_env(name, value):
 
 
 def load_pin(path=PIN):
-    pin = json.loads(Path(path).read_text())
+    pin = json.loads(Path(path).read_text(encoding='utf-8'))
     for name in ('revision', 'depotToolsRevision'):
         if not re.fullmatch(r'[0-9a-f]{40}', pin.get(name, '')):
             raise BuildError(f'tools/chromium-target.json: {name} must be a full 40-character commit.')
@@ -189,7 +189,7 @@ def release_args(name, release=False, preset_text=None):
     """The args.gn of a stage: the production preset, without the import smoke tests (a release does not ship them),
     without mac-only keys elsewhere, with the platform's CPU. `release` is not an argument: the identity is in BRANDING."""
     spec = require_platform(name)
-    text = PRESET.read_text() if preset_text is None else preset_text
+    text = PRESET.read_text(encoding='utf-8') if preset_text is None else preset_text
     values = check_args_preset.parse(text, PRESET.name)
     if 'target_cpu' in values or 'target_os' in values:
         raise BuildError('The production preset must not set target_cpu or target_os: the platform chooses them.')
@@ -626,7 +626,7 @@ def build_env(name):
     env.update(DEPOT_TOOLS_UPDATE='0', DEPOT_TOOLS_METRICS='0', DEPOT_TOOLS_COLLECT_METRICS='0', PYTHONUNBUFFERED='1')
     env.pop('GIT_CACHE_PATH', None)
     if name == 'windows':
-        env.update(DEPOT_TOOLS_WIN_TOOLCHAIN='0', GYP_MSVS_VERSION='2022')
+        env.update(DEPOT_TOOLS_WIN_TOOLCHAIN='0')
     if name == 'macos':
         env['DEVELOPER_DIR'] = str(select_xcode())
     return env
@@ -645,7 +645,7 @@ def missing_pgo_profiles(name, source):
     source = Path(source)
     missing = []
     pointer = source / 'chrome/build' / (PLATFORMS[name]['pgo'] + '.pgo.txt')
-    profile = pointer.read_text().strip() if pointer.is_file() else ''
+    profile = pointer.read_text(encoding='utf-8').strip() if pointer.is_file() else ''
     if not profile or not (source / 'chrome/build/pgo_profiles' / profile).is_file():
         missing.append('chrome/build/pgo_profiles/' + (profile or f'(named in {pointer.name})'))
     v8_profile = V8_PGO_DIRECTORY + '/' + PLATFORMS[name]['v8_pgo']
@@ -671,7 +671,7 @@ def pgo_digests(name, source):
         raise BuildError('An official build needs its PGO profiles: missing ' + ', '.join(missing))
     source = Path(source)
     pointer = 'chrome/build/' + PLATFORMS[name]['pgo'] + '.pgo.txt'
-    profile = (source / pointer).read_text().strip()
+    profile = (source / pointer).read_text(encoding='utf-8').strip()
     named = BROWSER_PROFILE.fullmatch(profile)
     if not named:
         raise BuildError(f'{pointer} names {profile!r}, which does not carry a SHA-1 where Chromium profile names do, so '
@@ -797,18 +797,18 @@ def command_prepare(args):
     run([sys.executable, ROOT / 'tools/apply-chromium-patches.py'], env=env)
     if args.platform == 'macos':
         branding = SOURCE / BRANDING
-        branding.write_text(branding_text(branding.read_text(), args.release))
+        branding.write_text(branding_text(branding.read_text(encoding='utf-8'), args.release), encoding='utf-8')
         plist = SOURCE / APP_PLIST
-        plist.write_text(app_plist_text(plist.read_text(), args.release))
+        plist.write_text(app_plist_text(plist.read_text(encoding='utf-8'), args.release), encoding='utf-8')
     out = SOURCE / OUT_NAME
     text = release_args(args.platform, args.release)
     settings = out / 'args.gn'
     if settings.exists():
-        if settings.read_text() != text:
+        if settings.read_text(encoding='utf-8') != text:
             raise BuildError('The restored output folder was configured with other settings; start the release again.')
     else:
         out.mkdir(parents=True, exist_ok=True)
-        settings.write_text(text)
+        settings.write_bytes(text.encode())
     log(text)
     missing = missing_pgo_profiles(args.platform, SOURCE)
     if missing:
@@ -914,7 +914,7 @@ def collect_product(name, out, destination, source=None, version=None, info=None
                 tar.add(icon, arcname='crescent-browser.png')
     shutil.copy2(out / 'args.gn', destination / 'args.gn')
     record = dict(info or {}, payload=file_record(payload), argsSha256=file_record(destination / 'args.gn')['sha256'])
-    (destination / 'build.json').write_text(json.dumps(record, indent=2, sort_keys=True) + '\n')
+    (destination / 'build.json').write_bytes((json.dumps(record, indent=2, sort_keys=True) + '\n').encode())
     return sorted(p.name for p in destination.iterdir())
 
 

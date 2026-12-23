@@ -197,6 +197,79 @@ for external libraries in Downloads and slow code validation. No privacy grant,
 Gatekeeper exception or sandbox-disabling flag was used. Executable-based runtime
 probes passed; native launch behavior is recorded separately from API results.
 
+## Building on Windows
+
+The tools run on Windows, but no Windows build of Crescent has been completed with them yet. On a Windows 11 x64 PC
+(16 threads, 32 GB) the preflight found the toolchain, the unit tests of the tools passed, and `build-chromium.py` ran
+`gn gen` against the pinned Chromium source. A sync, staging, patching and a finished compile through these scripts were
+tried only against stand-ins for depot_tools, GN, Ninja and the Chromium source.
+
+### Toolchain
+
+- Visual Studio 2026 (18.x) with the C++ desktop tools and the ATL and MFC components.
+- Windows SDK 10.0.28000.0 with "Debugging Tools for Windows".
+- Git, and Python 3 from python.org. The `python` and `python3` that a new Windows has on `PATH` only open the Microsoft
+  Store.
+
+`tools/chromium-preflight.py` looks for Visual Studio in the folder named by `vs2026_install`, then in
+`%ProgramFiles%\Microsoft Visual Studio\18\*`, then through `vswhere.exe`; and for the
+SDK in `WINDOWSSDKDIR`, then in the registry, then in its default folder. The checkout and build scripts set
+`vs2026_install`, `GYP_MSVS_OVERRIDE_PATH` (the same folder), `WINDOWSSDKDIR`, `DEPOT_TOOLS_WIN_TOOLCHAIN=0` (use the installed toolchain) and the Git settings
+`core.longpaths=true`, `core.autocrlf=false`, `core.filemode=false` for their own processes only. When running depot_tools
+or GN by hand, set them yourself.
+
+### A short path for `.cache`
+
+Chromium's file paths are long. Keep the cache in a short folder and point `.cache` at it with a directory junction, which
+needs no administrator rights (with `.cache` not yet there):
+
+```
+New-Item -ItemType Directory D:\crescent-cache
+New-Item -ItemType Junction -Path .cache -Target D:\crescent-cache
+```
+
+On Windows the tools resolve the junction and work in `D:\crescent-cache`, and measure free space on that drive.
+
+### Disk
+
+The scripts need 75 GiB free to start a source sync (30 GiB to resume one) and 25 GiB to start an output folder (17 GiB
+to resume). The 15 GiB floor covers only the source sync loop and the GN and Ninja runs that `build-chromium.py` watches:
+those are stopped below it, while the depot_tools bootstrap, the hooks, staging and patching are not watched. These are
+the macOS limits; what a Windows checkout and build really take has not been measured, so leave far more.
+
+### Speed
+
+Run the build at normal priority. At below-normal priority Windows starves it: on an 8-core PC one test file took 39 seconds
+instead of 1.2 (2026-12-22).
+
+Microsoft Defender scans the files a build opens. Excluding only the cache folder (Settings > Windows Security > Virus &
+threat protection > Manage settings > Exclusions) is a choice for the PC's owner; the tools never change it. How much time it
+saves has not been measured.
+
+### Commands
+
+In PowerShell, from the repository root. `.cache\depot_tools` must be a depot_tools checkout at `depotToolsRevision` of
+`tools/chromium-target.json`; no script creates it (the first two commands after `$py` were not run as written).
+
+```
+$py = "$env:LOCALAPPDATA\Programs\Python\Python312\python.exe"   # your Python
+
+git clone -c core.autocrlf=false https://chromium.googlesource.com/chromium/tools/depot_tools.git .cache\depot_tools
+git -C .cache\depot_tools checkout (Get-Content tools\chromium-target.json | ConvertFrom-Json).depotToolsRevision
+
+& $py -B tools\chromium-preflight.py          # readyToBuild must be true
+& $py -B tools\checkout-chromium.py           # read-only check
+& $py -B tools\checkout-chromium.py --fetch   # sync and hooks; log in build\chromium-sync.log
+& $py -B tools\stage-chromium.py
+& $py -B tools\apply-chromium-patches.py
+& $py -B tools\build-chromium.py              # log in build\chromium-build.log
+```
+
+The build uses `tools/chromium-args.windows.gn`, which is `tools/chromium-args.gn` without the two macOS keys and with
+`target_cpu = "x64"`; `tools/check_args_preset.py` keeps the two in step. `--jobs` defaults to 6 and may go up to the
+number of processors; how many this PC's 32 GB allows has not been measured. The result would be
+`.cache\chromium\src\out\Crescent\chrome.exe` with its libraries. There is no Windows packaging step.
+
 ## Future source updates and integration
 
 `tools/checkout-chromium.py` is read-only by default; `--fetch` runs a pinned sync

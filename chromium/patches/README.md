@@ -152,3 +152,20 @@ next export.
 Chromium's extension updater and of the toolbar's buttons, the start and stop of `BlockingPackService` next to the updater's in `chrome_browser_main.cc`, and the build
 lines. All of it does nothing while no pack is pinned. The code is in `chromium/crescent/blocking_pack*`; see `docs/plans/blocking-pack.md`. As with `0012`, the exporter
 does not produce this file.
+
+## Windows (0020 and 0021)
+
+`0020-windows.patch` holds the Windows edits to upstream files, and `0021-windows-brand-assets.patch` the Windows icons
+(`node tools/render-prism-icons.mjs --windows`, which runs with any Chromium browser on any system). They are the last
+patches of the stack and are written by their own tool, so that Windows work and other work do not rewrite the same files:
+with the whole stack applied, edit the checkout and run `python3 tools/export-windows-patches.py`. It writes what the
+checkout holds beyond the patches numbered below 0020, only for the files these two patches already have: name a new one
+with `--add`, and one to take out with `--drop`.
+
+`0020` gives a development build its own Windows identity in `chrome/install_static/chromium_install_modes.h` (see
+`docs/identifiers.md`), so that it shares no data folder, taskbar group, file type or sandbox name with Chromium, and adds
+the Windows sources and the packaged `defaults` and `resources/crescent_blocking` folders to the build. The elevation and
+tracing service IDs are still Chromium's: they are tied to its `.idl` files and only an installer registers them, so they
+must change before a Windows installer ships.
+
+`tools/export-chromium-patches.py` does not know these files: like `0010` and later, it would fold them into the area patches.

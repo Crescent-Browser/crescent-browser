@@ -2527,13 +2527,13 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
       return;
     }
   }
-#endif
-  setup_client_ = *role == "client";
-  setup_unclaimed_ = *role == "none";
   {
     const auto* placed = row->FindString("hosting");
     personal_hub_ = *role != "none" && placed && *placed == "personal";
   }
+#endif
+  setup_client_ = *role == "client";
+  setup_unclaimed_ = *role == "none";
   if (!setup_unclaimed_) setup_local_ = false;
   const auto* registered = row->FindString("relationship");
   const bool pending_owner = *role == "host" && registered &&

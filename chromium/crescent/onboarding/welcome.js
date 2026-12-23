@@ -78,8 +78,13 @@
   }
 
   const sections = [...document.querySelectorAll('.step')];
+  // A browser without sync (Windows today) has nothing to sign in for: Welcome starts at the first step that does something there, with no way back before it.
+  const SYNC_STEPS = new Set([1, 9, 10, 11, 13, 14, 15]);
+  const syncOffered = () => state.server?.syncAvailable !== false;
+  const firstStep = () => syncOffered() ? 1 : state.server.importAvailable ? 2 : 5;
+  const reachable = step => syncOffered() || !(SYNC_STEPS.has(step) || (step < firstStep()));
   function show(step, {focus = true, load = true} = {}) {
-    const nextStep = TITLES[step] ? step : 1;
+    const nextStep = TITLES[step] && reachable(step) ? step : firstStep();
     if (state.step === 9 && nextStep !== 9) stayOnHubChoices = false;
     const enteringLoader = state.step !== 13 && nextStep === 13;
     const leavingLoader = state.step === 13 && nextStep !== 13;
@@ -404,7 +409,8 @@
     if (state.step !== 2) { importHover = importFocus = ''; showImportPreview(); }
     $('scene-note').hidden = !sticker;
     $('route-stage').hidden = !routeStage;
-    $('import-back').hidden = state.cloudMade;
+    $('import-back').hidden = state.cloudMade || state.step === 2 && !syncOffered();
+    if (!syncOffered() && firstStep() === 5) $('look-back').hidden = true;
     $('mark').hidden = preview || !!sticker || introOpen || routeStage;
     scheduleIntro();
     if (sticker) {
@@ -438,7 +444,7 @@
       5: beforeLook(),
       6: lookSkipped() ? beforeLook() : 5,
     }[state.step];
-    if (previous) show(previous);
+    if (previous && reachable(previous)) show(previous);
   }
 
   const importChosen = () => state.server?.importAvailable && state.selected.size > 0;
@@ -3500,7 +3506,7 @@
       show(5);
     });
     // A start that finds a pull pending (the browser quit during it) goes straight back to the pull screen.
-    show(state.lookOnly ? 5 : state.server?.pull ? 14 : Number(new URLSearchParams(location.search).get('step')) || 1);
+    show(state.lookOnly ? 5 : state.server?.pull ? 14 : Number(new URLSearchParams(location.search).get('step')) || firstStep());
     if (state.step !== 1) document.body.dataset.ready = 'true';
   }
   init();

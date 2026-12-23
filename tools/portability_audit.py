@@ -54,18 +54,19 @@ def audit(root=ROOT):
     root = Path(root)
     result = {name: [] for name, _, _ in CLASSES}
     totals = {'files': 0, 'with_no_marker': 0}
-    for path in sorted((root / 'chromium/crescent').rglob('*')):
+    # Ordered and named the same on every system (Windows would sort without case and join with backslashes).
+    for path in sorted((root / 'chromium/crescent').rglob('*'), key=lambda item: item.parts):
         if not path.is_file() or path.suffix not in ('.cc', '.h', '.mm', '.js', '.html', '.css', '.mojom'):
             continue
         totals['files'] += 1
-        found = classify(path, path.read_text(errors='replace'))
+        found = classify(path, path.read_text(encoding='utf-8', errors='replace'))
         if not [name for name in found if name != 'windows_ready']:
             totals['with_no_marker'] += 1
         for name in found:
-            result[name].append(str(path.relative_to(root / 'chromium/crescent')))
+            result[name].append(path.relative_to(root / 'chromium/crescent').as_posix())
     patches = {}
     for patch in sorted((root / 'chromium/patches').glob('*.patch')):
-        text = patch.read_text(errors='replace')
+        text = patch.read_text(encoding='utf-8', errors='replace')
         added = [line for line in text.splitlines() if line.startswith('+') and not line.startswith('+++')]
         patches[patch.name] = {
             'added_lines': len(added),
