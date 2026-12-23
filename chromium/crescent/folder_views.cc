@@ -818,6 +818,10 @@ class FolderSplitRow : public views::View {
   // In the collapsed sidebar: the first page's icon stands for the split.
   void SetOneIcon(bool one_icon) {
     static_cast<views::BoxLayout*>(GetLayoutManager())->set_inside_border_insets(gfx::Insets::TLBR(0, one_icon ? 0 : 12, 0, 0));
+    // What is about to hide gives the keyboard to the page that stays.
+    const views::FocusManager* focus = GetFocusManager();
+    const views::View* const focused = focus ? focus->GetFocusedView() : nullptr;
+    if (one_icon && focused && Contains(focused) && !children().front()->Contains(focused)) children().front()->RequestFocus();
     for (views::View* page : children())
       if (page != children().front() && page != button_) page->SetVisible(!one_icon);
     one_icon_ = one_icon;
@@ -1374,7 +1378,12 @@ END_METADATA
 
 void SidebarFolderGroup::FitRows() {
   for (views::View* row : children()) {
-    if (row == children().front()) continue;  // the header
+    if (row == children().front()) {
+      // The header: its icon alone, without the "2 due" beside it (its name says it).
+      for (views::View* part : row->children())
+        if (views::IsViewClass<views::Label>(part)) part->SetVisible(!one_icon_);
+      continue;
+    }
     row->SetProperty(views::kMarginsKey, one_icon_ ? gfx::Insets() : row_insets_);
     if (auto* page = views::AsViewClass<FolderPinButton>(row)) page->SetOneIcon(one_icon_);
     else if (auto* split = views::AsViewClass<FolderSplitRow>(row)) split->SetOneIcon(one_icon_);
@@ -2966,14 +2975,16 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
       title->UseMediumWeight();
       title->KeepTextColor();
       title->set_collapsed(collapsed);
-      title->GetViewAccessibility().SetName((collapsed ? u"Expand folder: " : u"Collapse folder: ") + name);
+      const size_t due = DueInFolder(children, pins, id);
+      const std::u16string due_words = due ? u", " + base::NumberToString16(due) + (due == 1 ? u" tab due" : u" tabs due") : std::u16string();
+      title->GetViewAccessibility().SetName((collapsed ? u"Expand folder: " : u"Collapse folder: ") + name + due_words);
       if (collapsed) title->GetViewAccessibility().SetIsCollapsed();
       else title->GetViewAccessibility().SetIsExpanded();
       title->SetHorizontalAlignment(gfx::ALIGN_LEFT);
       title->SetMinSize(gfx::Size(0, RowHeight()));
       title->SetTooltipText(name);
       layout->SetFlexForView(title, 1);
-      if (const size_t due = DueInFolder(children, pins, id); due > 0) {
+      if (due > 0) {
         // Shown whether the folder is open or shut, so a folder that was closed still says.
         auto* pill = header->AddChildView(std::make_unique<views::Label>(base::NumberToString16(due) + u" due"));
         pill->SetFontList(gfx::FontList().DeriveWithSizeDelta(-2));
@@ -2984,7 +2995,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         pill->SetBackground(views::CreateRoundedRectBackground(ui::kColorSysPrimary, 9));
         // The header row is as tall as a tab row: the pill is a small label in it.
         pill->SetProperty(views::kMarginsKey, gfx::Insets::TLBR(8, 4, 8, 2));
-        pill->GetViewAccessibility().SetName(base::NumberToString16(due) + (due == 1 ? u" tab due" : u" tabs due"));
+        pill->GetViewAccessibility().SetIsIgnored(true);  // the folder's own name says it
       }
       // Arc keeps the tabs you were using visible under a collapsed folder.
       const std::set<int32_t>* filter = only;
@@ -2994,7 +3005,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
         filter = &kept->second;
         const size_t shown = kept->second.size();
         title->GetViewAccessibility().SetName(u"Expand folder: " + name + u", " +
-            base::NumberToString16(shown) + (shown == 1 ? u" tab shown" : u" tabs shown"));
+            base::NumberToString16(shown) + (shown == 1 ? u" tab shown" : u" tabs shown") + due_words);
       }
       AppendList(group, browser, children, pins, kept_tabs, id, depth + 1, filter);
       group->SetRowInsets(FolderChildRowInsets(depth + 1));

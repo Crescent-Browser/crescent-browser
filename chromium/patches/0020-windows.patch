@@ -260,7 +260,7 @@ index 22fe33a44c..e9588cbceb 100644
      "//ui/base:features",
    ]
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 63d9acc51f..74277622f5 100644
+index 63d9acc51f..606368640c 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -738,7 +738,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
@@ -279,13 +279,20 @@ index 63d9acc51f..74277622f5 100644
    return crescent::IsCrescentWindowCommand(command_id) ||
           IsReservedCommand(command_id);
  }
-@@ -1466,7 +1473,11 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
+@@ -1466,7 +1473,18 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
  
    if (!IsShowingMainUI()) {
      command_updater_->UpdateCommandEnabled(IDC_IMPORT_SETTINGS, false);
-+#if !BUILDFLAG(IS_WIN)
++#if BUILDFLAG(IS_WIN)
 +    // Crescent: Ctrl+, opens Settings from Little Crescent and from a popup
-+    // too. On macOS its menu item does, which is the application's.
++    // too (on macOS the application's menu item does), but not from a private
++    // one, an app's window or DevTools.
++    const bool options =
++        browser_->GetType() == BrowserWindowInterface::TYPE_POPUP &&
++        !profile()->IsOffTheRecord() && !profile()->IsGuestSession() &&
++        command_updater_->IsCommandEnabled(IDC_OPTIONS);
++    command_updater_->UpdateCommandEnabled(IDC_OPTIONS, options);
++#else
      command_updater_->UpdateCommandEnabled(IDC_OPTIONS, false);
 +#endif
    }
