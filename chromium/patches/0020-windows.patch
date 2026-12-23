@@ -1184,6 +1184,32 @@ index c9a4a701a7..5094f4a692 100644
  
    const std::wstring html_prog_id(GetBrowserProgId(suffix));
    for (auto association : ShellUtil::kPotentialFileAssociations) {
+diff --git a/components/constrained_window/constrained_window_views.cc b/components/constrained_window/constrained_window_views.cc
+index cd235694d9..8df860d1a2 100644
+--- a/components/constrained_window/constrained_window_views.cc
++++ b/components/constrained_window/constrained_window_views.cc
+@@ -367,6 +367,21 @@ views::Widget* CreateBrowserModalDialogViews(views::DialogDelegate* dialog,
+         ->OnPositionRequiresUpdate();
+     ConfigureDesiredBoundsDelegate(dialog, host);
+   }
++#if BUILDFLAG(IS_WIN)
++  // A window that is not a browser window (Crescent's Settings) has no dialog
++  // host. Without one the dialog would stay in the corner of the screen where
++  // it was made: it goes over the middle of its window.
++  views::Widget* const over =
++      host || !parent ? nullptr
++                      : views::Widget::GetWidgetForNativeWindow(parent);
++  if (over) {
++    const gfx::Size size = widget->GetRootView()->GetPreferredSize({});
++    const gfx::Point middle = over->GetWindowBoundsInScreen().CenterPoint();
++    widget->SetBoundsConstrained(
++        gfx::Rect(middle.x() - size.width() / 2, middle.y() - size.height() / 2,
++                  size.width(), size.height()));
++  }
++#endif
+ 
+   return widget;
+ }
 diff --git a/components/policy/tools/generate_policy_source.py b/components/policy/tools/generate_policy_source.py
 index bae3831eaa..49484a9674 100755
 --- a/components/policy/tools/generate_policy_source.py
