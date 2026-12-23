@@ -351,6 +351,7 @@ class PhoneSync : private ProfileDeletionObserver {
   // The record lets go of the Profile `id` with nothing marked deleted and nothing purged: the Hub keeps it (docs/plans/removals-without-questions.md, 7.5). Once for each id at this start.
   void LetGo(const std::string& id);
   void GoneAtStart(const DeletedProfile& profile);
+  bool AskedFor(const std::string& id) const;
   void KeepAskedFolders();                 // writes asked-deletions.json (before anything is scheduled), or removes it when nothing is asked
   void ForgetAsked(const std::string& folder);
   base::OnceCallback<void(bool)> ForgetAskedWhenWritten(std::string folder);  // for NoteDeleted: the intent is dropped once the list of deleted Profiles has the Profile

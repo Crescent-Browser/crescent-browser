@@ -1159,7 +1159,9 @@ void PhoneSync::AddGoneAndDeleted(crescent::sync::PublishSnapshot* snapshot, con
       return manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path) && !IsProfileDirectoryMarkedForDeletion(path);
     };
     // A Profile whose folder is gone, or whose id changed, is no deletion anyone asked for: the record lets go of it and the Hub keeps it (it is no longer covered with nothing in it, which would trash it).
-    for (const std::string& id : GoneProfiles(profile_folders_, seen, exists)) LetGo(id);
+    for (const std::string& id : GoneProfiles(profile_folders_, seen, exists)) {
+      if (!AskedFor(id)) LetGo(id);
+    }
   }
   for (const std::string& id : DeletedToCover(CoverableDeletedIds(deleted_), *snapshot)) {
     snapshot->covered.insert(id);  // not one the browser lists: a Profile it lists exists, and the list is walked at the next look
@@ -2121,6 +2123,15 @@ void PhoneSync::GoneAtStart(const DeletedProfile& profile) {
   AddDeleted(&deleted_, profile);
   SaveDeletedList();
   if (forgotten_.insert(profile.id).second) RunRecordOp(base::BindOnce(&PhoneSync::ForgetOp, weak_factory_.GetWeakPtr(), profile.id));
+}
+
+// Whether the person asked to delete the Profile `id`, as far as is known now: it is on the host's list of deleted Profiles, or its folder is one whose deletion the person pressed. Such a Profile is never let go of
+// (that would take its text out of the record before the deletion has trashed it); the list of deleted Profiles has to be loaded to say no, so until it is the answer is "yes, maybe" and the look is made again.
+bool PhoneSync::AskedFor(const std::string& id) const {
+  if (!deleted_loaded_) return true;
+  if (std::any_of(deleted_.begin(), deleted_.end(), [&](const DeletedProfile& profile) { return profile.id == id; })) return true;
+  const auto folder = profile_folders_.find(id);
+  return folder != profile_folders_.end() && asked_folders_.contains(folder->second);
 }
 
 void PhoneSync::LetGo(const std::string& id) {
