@@ -2205,6 +2205,8 @@ if (is_mac) {
   bundle_data("crescent_default_skill_crescent") {
     sources = [
       "defaults/agents/skills/crescent/SKILL.md",
+      "defaults/agents/skills/crescent/cli-examples.md",
+      "defaults/agents/skills/crescent/cli.md",
       "defaults/agents/skills/crescent/commands.md",
       "defaults/agents/skills/crescent/downloads.md",
       "defaults/agents/skills/crescent/hooks.md",

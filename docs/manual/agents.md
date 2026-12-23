@@ -46,6 +46,8 @@ A mod is a small Chrome extension in your config folder that can put a side pane
 
 ## The running browser
 
+If you have not used the tool before, start with [The command line](cli.md). This part is the full reference.
+
 Some commands are about a Crescent that is running:
 
 ```sh
@@ -183,7 +185,7 @@ A script never closes or unloads a pin, however it names the tab (by its id, by 
 | **`crescent tabs move <id>... --space S`** `[--folder F] [--pin]` | Moves tabs to a Space, as the sidebar's **Move To** does. With `--folder` or `--pin` they become pins there. | Crescent asks you (`organize`). |
 | **`crescent pins add <url>`** `[--space S] [--folder F] [--name N] [--favorite]` | Adds a pin that is not loaded. | None needed (`pins.add`). |
 | **`crescent pin <tab>`** `[--folder F]` | Pins an open tab where it is, and puts it in a folder. | Crescent asks you (`organize`). |
-| **`crescent pins move <id>`** `[--space S] [--folder F]` | Moves a pin to another Space or folder. Give at least one of the two. | Crescent asks you (`organize`). |
+| **`crescent pins move <id> --space S`**, **`crescent pins move <id> --folder F`** | Moves a pin to another Space or folder. Give either option, or both. | Crescent asks you (`organize`). |
 | **`crescent folders new <name>`** `[--space S] [--parent F]` | Makes a folder. | None needed (`pins.add`). |
 | **`crescent folders move <folder> --parent P`** | Puts a folder inside another. `--parent ""` puts it at the top of its Space. | Crescent asks you (`organize`). |
 
@@ -230,7 +232,7 @@ A **page session** is a set of tabs that a script works in. It is how a script o
 | **`crescent tab new [url]`** `[--label L] [--focus] [--isolated]` | Opens another tab and makes it the active one. | None. |
 | **`crescent tab <tN\|label>`** | Makes that tab the active one. | None. |
 | **`crescent tab close [tN\|label]`** | Closes a tab, the active one by default. | None for a tab the session opened. A tab you handed over needs `tabs.close`. |
-| **`crescent tab adopt <id\|active>`** | Hands the session a tab you have open. | Crescent asks you every time. |
+| **`crescent tab adopt <id\|active>`** | Hands the session a tab you have open. | Crescent asks you when the session first takes the tab. |
 | **`crescent close`** `[--tabs]` | Ends the session. With `--tabs` it first closes the tabs the session opened. | None. |
 
 All take `--session <name>` (the default name is `default`), `--profile` and `--json`. A name is 1 to 64 letters, digits, `.`, `-` and `_`.
@@ -304,7 +306,7 @@ While a session holds a tab:
 `crescent open --isolated <url>` (or `tab new --isolated`) starts a session in a window of its own that has nothing of yours: no cookie, no sign-in, no saved password or card, no extension, no mod and no SuperBoost, and it does not sign in to a site with your computer's account or with a certificate of yours. It is for a script that checks a page you are building, or a site that needs no sign-in. Nothing in it is yours, so Crescent does not ask about any site in it, and `eval` works there.
 
 ```sh
-crescent open --isolated localhost:3000 --session check
+crescent open --isolated http://localhost:3000 --session check
 crescent snapshot -i --session check
 crescent eval "document.querySelectorAll('li').length" --session check
 crescent close --session check
@@ -389,7 +391,7 @@ crescent screenshot page.png --full
 
 ### Acting on a page
 
-A script presses, writes and scrolls in the active tab of its session, with the same mouse and keyboard input a person gives, so it also works in a tab behind yours. It needs **Act** on the page's site (see [Allowing a site](#allowing-a-site)). Crescent never runs a script of the caller in one of your pages (see [`eval`](#throwaway-sessions)).
+A script presses, writes and scrolls in the active tab of its session, with the same mouse and keyboard input a person gives, so it also works in a tab behind yours. It needs **Read and control** of the page's site (see [Allowing a site](#allowing-a-site)). Crescent never runs a script of the caller in one of your pages (see [`eval`](#throwaway-sessions)).
 
 | Command | What it does |
 | --- | --- |
@@ -507,9 +509,9 @@ Set `CRESCENT_CAUSE` to give several runs one id in the browser's script log (at
 
 ## Skills for agents
 
-A skill is a folder with a `SKILL.md` that an agent reads when your request matches it. Crescent ships two:
+A skill is a folder with a `SKILL.md` that an agent reads when your request matches it. Crescent ships five:
 
-* `crescent` is the guide to your config folder. It lists every setting, link rule, command, shortcut and theme key that exists, the hard rules (the agent never edits the app, never touches your Profiles, cookies, passwords or sync keys, backs a file up before changing it, and runs `crescent config check` after every edit), and example requests with the exact edits.
+* `crescent` is the guide to your config folder, and to [the command line](cli.md) of the running browser, with whole scripts to start from. It lists every setting, link rule, command, shortcut and theme key that exists, the hard rules (the agent never edits the app, never touches your Profiles, cookies, passwords or sync keys, backs a file up before changing it, and runs `crescent config check` after every edit), and example requests with the exact edits.
 * `crescent-make-theme` makes a theme from a description, keeps the text readable (contrast 7:1 for text on its background, 3:1 for accents) and checks the result.
 * `crescent-make-boost` makes a [SuperBoost](superboost.md) for a site. You turn its script on yourself.
 * `crescent-make-mod` makes a [mod](mods.md) from `crescent mods new`. You turn it on yourself.
@@ -989,6 +991,8 @@ If you move or delete Crescent Browser, run `crescent skills remove` first. Link
 
 ## What an agent can do with them
 
-With the skills, an agent can change anything that lives in your config folder: add, change and remove settings, link rules, command-bar entries, shortcuts and Live Folders that a program fills, and write or adjust a theme. It checks each change with `crescent config check` and reads `config-status.json` to see what the browser made of it. It cannot do more than the files allow: it cannot approve code that came from somewhere else, read your pages, or change your Profiles. A request the files cannot do is declined in plain words, without a workaround. A theme an agent writes is applied from Settings, where you choose it.
+In the running browser, an agent can do what any script can, and Crescent asks you about it in the same way: see [What Crescent asks you](cli.md#what-crescent-asks-you) and [What a script can never do](cli.md#what-a-script-can-never-do).
+
+In your files, an agent can change anything that lives in your config folder: add, change and remove settings, link rules, command-bar entries, shortcuts and Live Folders that a program fills, and write or adjust a theme. It checks each change with `crescent config check` and reads `config-status.json` to see what the browser made of it. It cannot do more than the files allow: it cannot approve code that came from somewhere else, or change your Profiles. A request the files cannot do is declined in plain words, without a workaround. A theme an agent writes is applied from Settings, where you choose it.
 
 The paths of Codex, the shared agents folder, Pi and Gemini CLI have not been confirmed against those tools' own documentation yet; Claude Code's is. If one of them does not pick up the skills, tell us which folder it reads.

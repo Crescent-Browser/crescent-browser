@@ -806,7 +806,7 @@ CommandTable DefaultCommands() {
   add_page("open", "Show an address in the session's tab, opening one when it has none",
            {{"url", Arg::Kind::kPositional, "", "The address; \"example.com\" means https://example.com.", true}, focus, isolated},
            {{"crescent open example.com", "The session's tab, or a new one behind yours, loads the page."},
-            {"crescent open --isolated localhost:3000 --session check", "A throwaway session called check. `crescent close --session check` ends it."}}, "The page loaded, or is still loading.", RunOpen, {"goto", "navigate"});
+            {"crescent open --isolated http://localhost:3000 --session check", "A throwaway session called check. `crescent close --session check` ends it."}}, "The page loaded, or is still loading.", RunOpen, {"goto", "navigate"});
   add_page("back", "Go back in the session's tab", {}, {{"crescent back", "The page before. Crescent asks you about the site first."}},
            "The page loaded, or is still loading.", RunBack);
   add_page("forward", "Go forward in the session's tab", {}, {{"crescent forward", "The page after."}}, "The page loaded, or is still loading.", RunForward);

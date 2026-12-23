@@ -1,12 +1,14 @@
 ---
 name: crescent
-description: "Customize the person's installed Crescent Browser by editing plain-text files in its config folder, without rebuilding it: settings, link rules that send links to a Space, command-bar entries, command-bar menus, keyboard shortcuts, Live Folders that a program fills, downloads, themes, SuperBoosts for sites, mods, pages of your own and hooks. Use it to change how Crescent looks, behaves or responds to keys, and say plainly when something is not supported yet. Triggers: customize Crescent, change a Crescent setting, make Crescent tabs smaller, move the Crescent sidebar, route links to a Space, add a command-bar entry, rebind a Crescent keyboard shortcut, rename a Crescent command, hide a command from the Crescent command bar, show my pull requests in a Crescent folder, sort downloads, run a script when a download finishes, edit the Crescent config folder."
+description: "Customize the person's installed Crescent Browser by editing plain-text files in its config folder, without rebuilding it: settings, link rules that send links to a Space, command-bar entries, command-bar menus, keyboard shortcuts, Live Folders that a program fills, downloads, themes, SuperBoosts for sites, mods, pages of your own and hooks. Also drive the running browser with the `crescent` tool: tabs, Spaces and web pages. Say plainly when something is not supported yet. Triggers: customize Crescent, change a Crescent setting, make Crescent tabs smaller, move the Crescent sidebar, route links to a Space, add a command-bar entry, rebind a Crescent keyboard shortcut, rename a Crescent command, hide a command from the Crescent command bar, show my pull requests in a Crescent folder, sort downloads, run a script when a download finishes, edit the Crescent config folder, list my Crescent tabs, open or read a page in Crescent, take a picture of a page in Crescent."
 ---
 <!-- Copyright 2026 Crescent Authors. MIT License. -->
 
-# Customize Crescent
+# Customize Crescent, and use it from the command line
 
 Crescent Browser reads its customizations from a few plain-text files in one folder, the config folder, and picks up a saved change within about a second while it runs. You change what the person asked for by editing those files. You never change Crescent itself.
+
+**For work in the running browser** (list or move tabs, open a page, read it, fill in a form, take a picture), read [cli.md](cli.md) before the first command. Three of its rules hold always: never repeat an act that could not be confirmed (exit code 6), never work round a refusal (exit code 4), and ask the person in words when they said no to a question of Crescent. [cli-examples.md](cli-examples.md) has whole scripts. The rest of this page is about the config folder.
 
 ## Hard rules
 
@@ -110,4 +112,4 @@ Only the browser skips the folder in safe mode. `crescent config check` always r
 
 `config-status.json` is in Crescent's data folder (on macOS `~/Library/Application Support/Crescent/`). Read it, never write it. It lists each file with its state, errors and warnings, each theme, and how each hook last ended. It is written by the running browser, so it shows what the browser itself made of your edit, including the things `crescent config check` cannot know: the names of the Profiles and Spaces, and the shortcuts saved in Settings.
 
-The full manual is in Crescent's source under `docs/manual/` (the config folder, keyboard shortcuts, themes, SuperBoost, mods, pages).
+The full manual is in Crescent's source under `docs/manual/` (the config folder, the command line, keyboard shortcuts, themes, SuperBoost, mods, pages).
