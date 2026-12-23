@@ -26,6 +26,7 @@
 #include <set>
 #include <sstream>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -60,6 +61,7 @@
 #include "native/core/control/page_read.h"
 #include "native/core/control/protocol.h"
 #include "native/core/control/run_dir.h"
+#include "native/core/control/server.h"
 
 using namespace crescent;
 
@@ -6587,6 +6589,475 @@ void ControlBundle() {
 #endif
 }
 
+// ---- The command lines of the manual and the skills ----
+
+// The simple commands of a shell text, each as its words, also those inside `$( )`. It knows what the examples use: quotes, a backslash, comments, the joins and
+// groups, redirections and assignments. What a variable or a `$( )` stands for is not known, so it becomes the word "word"; `"$@"` stands for options that are not
+// known, and is left out. Not known: here documents.
+class ShellReader {
+ public:
+  explicit ShellReader(std::string text) : text_(std::move(text)) {}
+
+  std::vector<std::vector<std::string>> Commands() {
+    ReadUntil('\0');
+    return std::move(commands_);
+  }
+
+ private:
+  bool AtEnd() const { return at_ >= text_.size(); }
+  char Next() const { return AtEnd() ? '\0' : text_[at_]; }
+
+  void EndWord() {
+    if (in_word_) words_.push_back(word_);
+    word_.clear();
+    in_word_ = false;
+  }
+
+  void EndCommand() {
+    EndWord();
+    static constexpr std::string_view kReserved = " if then else elif fi for while until do done case esac in ! { } time exec ";
+    size_t first = 0;
+    for (; first < words_.size(); ++first) {
+      const std::string& word = words_[first];
+      const size_t equals = word.find('=');
+      const bool assigns = equals != std::string::npos && equals > 0 && std::all_of(word.begin(), word.begin() + static_cast<std::ptrdiff_t>(equals), [](char c) {
+        return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+      });
+      if (!assigns && kReserved.find(" " + word + " ") == std::string_view::npos) break;
+    }
+    if (first < words_.size()) commands_.emplace_back(words_.begin() + static_cast<std::ptrdiff_t>(first), words_.end());
+    words_.clear();
+  }
+
+  // After a `$`: a name, a digit, one of `$#?@*!-`, `${ }`, or a whole command.
+  void Expand() {
+    in_word_ = true;
+    if (Next() == '(') {
+      ++at_;
+      // The command inside is one of its own; this one goes on after it.
+      std::vector<std::string> words = std::move(words_);
+      std::string word = std::move(word_);
+      words_.clear();
+      word_.clear();
+      in_word_ = false;
+      ReadUntil(')');
+      words_ = std::move(words);
+      word_ = std::move(word);
+      in_word_ = true;
+    } else if (Next() == '{') {
+      while (!AtEnd() && Next() != '}') ++at_;
+      ++at_;
+    } else if (std::string_view("$#?@*!-0123456789").find(Next()) != std::string_view::npos && !AtEnd()) {
+      ++at_;
+    } else {
+      const size_t start = at_;
+      while ((Next() >= 'a' && Next() <= 'z') || (Next() >= 'A' && Next() <= 'Z') || (Next() >= '0' && Next() <= '9') || Next() == '_') ++at_;
+      if (at_ == start) {
+        word_ += '$';
+        return;
+      }
+    }
+    word_ += "word";
+  }
+
+  void DoubleQuoted() {
+    if (!in_word_ && text_.compare(at_, 3, "$@\"") == 0) {
+      at_ += 3;
+      return;
+    }
+    in_word_ = true;
+    while (!AtEnd() && Next() != '"') {
+      const char c = text_[at_++];
+      if (c == '$') {
+        Expand();
+      } else if (c == '\\' && std::string_view("$`\"\\").find(Next()) != std::string_view::npos && !AtEnd()) {
+        word_ += text_[at_++];
+      } else {
+        word_ += c;
+      }
+    }
+    ++at_;
+  }
+
+  // The file of `>`, `>>`, `<` or `2>&1` is no word of the command, nor is the number before it.
+  void Redirection() {
+    if (in_word_ && word_.find_first_not_of("0123456789") == std::string::npos) {
+      word_.clear();
+      in_word_ = false;
+    }
+    EndWord();
+    while (Next() == '>' || Next() == '<' || Next() == '&' || Next() == ' ') ++at_;
+    while (!AtEnd() && std::string_view(" \t\n;|&()").find(Next()) == std::string_view::npos) ++at_;
+  }
+
+  void ReadUntil(char close) {
+    while (!AtEnd()) {
+      const char c = text_[at_++];
+      if (c == close && close != '\0') break;
+      if (c == '\'') {
+        in_word_ = true;
+        while (!AtEnd() && Next() != '\'') word_ += text_[at_++];
+        ++at_;
+      } else if (c == '"') {
+        DoubleQuoted();
+      } else if (c == '$') {
+        Expand();
+      } else if (c == '\\') {
+        if (Next() == '\n') {
+          ++at_;
+        } else if (!AtEnd()) {
+          in_word_ = true;
+          word_ += text_[at_++];
+        }
+      } else if (c == '#' && !in_word_) {
+        while (!AtEnd() && Next() != '\n') ++at_;
+      } else if (c == ' ' || c == '\t') {
+        EndWord();
+      } else if (c == '>' || c == '<') {
+        Redirection();
+      } else if (std::string_view("\n;|&()").find(c) != std::string_view::npos) {
+        EndCommand();
+      } else {
+        in_word_ = true;
+        word_ += c;
+      }
+    }
+    EndCommand();
+  }
+
+  std::string text_, word_;
+  size_t at_ = 0;
+  bool in_word_ = false;
+  std::vector<std::string> words_;
+  std::vector<std::vector<std::string>> commands_;
+};
+
+void ReplaceAll(std::string* text, const std::string& from, const std::string& to) {
+  for (size_t at = text->find(from); at != std::string::npos; at = text->find(from, at + to.size())) text->replace(at, from.size(), to);
+}
+
+// What stands for a placeholder of the running text: `<ms>` is a number, `<what>` an element.
+std::string PlaceholderValue(const std::string& name) {
+  static const std::map<std::string, std::string> kValues = {
+      {"url", "https://example.com/"}, {"id", "1a2b3c4d"}, {"id|active", "active"}, {"tN", "t1"}, {"tN|label", "t1"}, {"what", "h1"}, {"selector", "h1"},
+      {"key", "Enter"}, {"action", "click"}, {"ms", "500"}, {"script", "1"}, {"folder", "word"}, {"folder | https git address", "word"},
+      {"folder | https git url", "word"},
+      {"name", "title"}, {"text", "word"}, {"value", "word"}, {"space", "Work"}, {"tab", "active"},
+  };
+  const auto found = kValues.find(name);
+  Check(found != kValues.end(), "a placeholder this test knows: <" + name + ">");
+  return found == kValues.end() ? "word" : found->second;
+}
+
+// The command lines a code span of the running text stands for: `crescent is visible|enabled <what>` is two. What is in `[ ]` may be left out, and is.
+std::vector<std::vector<std::string>> SpanCommands(std::string span) {
+  ReplaceAll(&span, "\\|", "|");
+  std::string plain;
+  for (size_t i = 0; i < span.size(); ++i) {
+    if (span[i] == '[' && plain.ends_with(' ')) {
+      while (i < span.size() && span[i] != ']') ++i;
+    } else if (span[i] == '<') {
+      const size_t end = std::min(span.find('>', i), span.size());
+      plain += PlaceholderValue(span.substr(i + 1, end - i - 1));
+      i = end;
+    } else {
+      plain += span[i];
+    }
+  }
+  ReplaceAll(&plain, "...", "");
+  // One line for each of the words that `|` joins.
+  std::vector<std::vector<std::string>> lines = {{}};
+  std::istringstream words(plain);
+  const std::vector<std::vector<std::string>> quoted = ShellReader(plain).Commands();
+  if (plain.find('|') == std::string::npos) return quoted;
+  for (std::string word; words >> word;) {
+    std::vector<std::vector<std::string>> longer;
+    std::istringstream choices(word);
+    for (std::string choice; std::getline(choices, choice, '|');) {
+      for (std::vector<std::string> line : lines) {
+        line.push_back(choice);
+        longer.push_back(std::move(line));
+      }
+    }
+    lines = std::move(longer);
+  }
+  return lines;
+}
+
+// Runs one command line with the tool's own parser and commands, against a browser that says "busy" to all. What the tool then sent has to be what the browser
+// takes: `CheckRequest` is the browser's own look at a request, before anybody is asked. Returns what was sent: the verb, its arguments and the session.
+std::string CheckCommandLine(const std::vector<std::string>& line, const std::string& root, const Launch& launch, const std::string& where) {
+  std::string shown = where + ": crescent";
+  for (const std::string& word : line) shown += " " + word;
+  // The commands about files are parsed by the same table, with a stand-in that does nothing: `mods new` makes a folder, and `skills install` links.
+  const cli::CommandTable real = cli::DefaultCommands();
+  cli::CommandTable table;
+  bool asks_browser = false, ran = false;
+  for (cli::Command command : real.commands()) {
+    const bool files = !command.envelope || command.route.starts_with("mods ") || command.route == "instances";
+    const cli::Handler handler = command.run;
+    command.run = [&asks_browser, &ran, files, handler](const cli::Invocation& invocation, cli::Context& context) {
+      ran = true;
+      asks_browser = !files;
+      return files ? 0 : handler(invocation, context);
+    };
+    table.Add(std::move(command));
+  }
+  cli::Environment env;
+  env.os = config::Os::kMac;
+  env.vars = {{"HOME", root + "/home"}, {"CRESCENT_USER_DATA_DIR", launch.data}};
+  env.darwin_temp_dir = root;
+  std::ostringstream out, err;
+  cli::Context context{env, out, err};
+  context.control_timeouts = {10000, 30000};
+  FakeBrowser browser(launch.socket, Answering({R"({"v":1,"id":"1","ok":false,"error":{"code":"busy","message":"Not now."}})"}));
+  std::vector<std::string> args = line;
+  // A data folder that a line names is a stand-in for this one.
+  if (const auto option = std::find(args.begin(), args.end(), "--user-data-dir"); option != args.end() && option + 1 != args.end()) *(option + 1) = launch.data;
+  const int code = cli::Run(args, table, context);
+  const std::vector<std::string> seen = browser.Stop();
+  const std::vector<std::string> said = Lines(out.str() + err.str());
+  const std::string answer = "exit code " + std::to_string(code) + (said.empty() ? "" : ", " + said[0]);
+  const bool help = std::find(line.begin(), line.end(), "--help") != line.end();
+  if (help || !asks_browser) {
+    Check(code == 0 && ran != help, shown + ": the tool takes it: " + answer);
+    return {};
+  }
+  if (seen.size() != 2) {
+    // Two things the pages name to say that they are not there yet. The tool answers for them itself.
+    const bool not_yet = (line.size() > 1 && line[1] == "html") || (!line.empty() && line.back() == "networkidle");
+    Check(not_yet && code == 1 && Has(answer, "unsupported"), shown + ": the tool asks the browser: " + answer);
+    return {};
+  }
+  CheckCode(code, control::ExitCodeForName("busy"), shown + ": what the browser said comes back");
+  const control::Parsed<control::Request> request = control::ParseRequest(seen[1]);
+  Check(static_cast<bool>(request), shown + ": a request");
+  if (!request) return {};
+  const std::vector<control::ProfileFacts> profiles = {{"Default", "Personal", true, true}, {"Profile 1", "Work", true, false}};
+  std::string profile, capability;
+  const std::optional<control::Error> error = control::CheckRequest(*request.value, profiles, &profile, &capability);
+  Check(!error, shown + ": the browser takes it: " + (error ? error->code + ", " + error->message : std::string()));
+  std::string sent;
+  control::WriteJson(request.value->args, &sent);
+  return request.value->verb + " " + sent + " @" + request.value->session;
+}
+
+// The code spans of a line of Markdown.
+std::vector<std::string> CodeSpans(const std::string& line) {
+  std::vector<std::string> spans;
+  for (size_t open = line.find('`'); open != std::string::npos;) {
+    const size_t close = line.find('`', open + 1);
+    if (close == std::string::npos) break;
+    spans.push_back(line.substr(open + 1, close - open - 1));
+    open = line.find('`', close + 1);
+  }
+  return spans;
+}
+
+// A table whose first column is an exit code and whose second holds codes, such as `busy`: every one of them exists and ends the tool with that code. Returns the
+// codes, and adds the exit codes to `exits`.
+std::set<std::string> CheckExitTable(const std::string& text, size_t codes_column, const std::string& where, std::set<int>* exits) {
+  std::set<std::string> known, named;
+  for (const control::ErrorCode code : control::AllErrorCodes()) known.emplace(control::ErrorCodeName(code));
+  for (const std::string& line : Lines(text)) {
+    if (!line.starts_with("| ") || line.size() < 4 || line[2] < '0' || line[2] > '9') continue;
+    std::vector<std::string> cells;
+    std::istringstream row(line.substr(1));
+    for (std::string cell; std::getline(row, cell, '|');) cells.push_back(cell);
+    if (cells.size() <= codes_column) {
+      Check(false, where + ": a row with its codes: " + line);
+      continue;
+    }
+    const int exit = std::atoi(cells[0].c_str());
+    exits->insert(exit);
+    for (const std::string& name : CodeSpans(cells[codes_column])) {
+      Check(known.contains(name), where + " names a code that exists: " + name);
+      Check(named.insert(name).second, where + " names it once: " + name);
+      CheckEq(std::to_string(control::ExitCodeForName(name)), std::to_string(exit), where + " gives the exit code of " + name);
+    }
+  }
+  return named;
+}
+
+void CommandLines(const Sandbox& box) {
+  g_section = "command lines";
+  // The reader itself, so that a line it cannot read does not pass as one that is not there.
+  const auto read = [](const std::string& text) {
+    std::string all;
+    for (const std::vector<std::string>& words : ShellReader(text).Commands()) {
+      for (const std::string& word : words) all += "<" + word + ">";
+      all += "\n";
+    }
+    return all;
+  };
+  CheckEq(read("a 'b c' \"d $e\" f\\ g # h\n"), "<a><b c><d word><f g>\n", "quotes, a variable, a comment");
+  CheckEq(read("x=$(a b --c=\"$1\" | d) || exit\n"), "<a><b><--c=word>\n<d>\n<exit>\n", "a command inside another");
+  CheckEq(read("if ! a >/dev/null 2>&1; then b >&2; fi\nK=\"$v\" c \\\n  d\n"), "<a>\n<b>\n<c><d>\n", "a condition, redirections, an assignment, a long line");
+  CheckEq(read("f() { a \"$s\" \"$@\" || true; }\n"), "<f>\n<a><word>\n<true>\n", "a function, and options that are not known");
+
+  ShortFolder root;
+  Check(!root.path.empty(), "a temporary folder");
+  const Launch launch = Launched(root.path, root.path + "/data");
+  const cli::CommandTable table = cli::DefaultCommands();
+  const std::vector<std::string> groups = table.Groups();
+  std::set<std::vector<std::string>> done;  // a line that is on many pages is run once
+  std::map<std::string, size_t> found;      // the command lines of each page
+  std::map<std::string, std::string> sent;  // what each line, its words in < >, sent
+  const auto check = [&](const std::vector<std::string>& line, const std::string& where) {
+    ++found[where];
+    if (!done.insert(line).second) return;
+    std::string shown;
+    for (const std::string& word : line) shown += "<" + word + ">";
+    sent[shown] = CheckCommandLine(line, root.path, launch, where);
+  };
+
+  std::vector<std::pair<std::string, std::string>> pages;  // its name, its text
+  const auto add = [&pages](const fs::path& folder, const std::string& prefix) {
+    for (const std::string& entry : crescent::fs::ListEntries(folder.string()).names) {
+      if (entry.ends_with(".md")) pages.emplace_back(prefix + entry, Read(folder / entry));
+    }
+  };
+  const fs::path skills = box.defaults / "agents" / "skills";
+  for (const std::string& name : crescent::fs::ListEntries(skills.string()).names) add(skills / name, name + "/");
+  if (!g_source_root.empty()) add(fs::path(g_source_root) / "docs" / "manual", "docs/");
+
+  for (const auto& [name, text] : pages) {
+    std::string prose;
+    bool in_block = false;
+    for (const std::string& line : Lines(text)) {
+      if (line.starts_with("```")) in_block = !in_block;
+      if (!in_block) prose += line + "\n";
+    }
+    for (const Block& block : CodeBlocks(text)) {
+      if (block.language != "sh") continue;
+      std::string script;
+      for (const std::string& line : Lines(block.text)) {
+        // `crescent mods update <id>  # …` shows how a command is written; it is no line of a script.
+        const size_t open = line.find('<');
+        if (!line.starts_with("crescent ") || open == std::string::npos || open + 1 >= line.size() || line[open + 1] < 'a' || line[open + 1] > 'z') {
+          script += line + "\n";
+          continue;
+        }
+        for (const std::vector<std::string>& words : SpanCommands(line.substr(0, line.find(" #")))) check({words.begin() + 1, words.end()}, name);
+      }
+      for (const std::vector<std::string>& words : ShellReader(script).Commands()) {
+        if (words[0] == "crescent") check({words.begin() + 1, words.end()}, name);
+      }
+    }
+    for (const std::string& line : Lines(prose)) {
+      for (const std::string& span : CodeSpans(line)) {
+        if (!span.starts_with("crescent ") || span.starts_with("crescent <")) continue;
+        for (std::vector<std::string> words : SpanCommands(span)) {
+          words.erase(words.begin());
+          // A command that is only named, without what it needs, has to be there, and no more.
+          std::string route;
+          for (const std::string& word : words) route += (route.empty() ? "" : " ") + word;
+          if (table.Find(route) || std::find(groups.begin(), groups.end(), route) != groups.end()) {
+            ++found[name];
+          } else {
+            check(words, name);
+          }
+        }
+      }
+    }
+  }
+  // The help's own examples, which agents read as the reference.
+  for (const cli::Command& command : table.commands()) {
+    for (const cli::Example& example : command.examples) {
+      for (const std::vector<std::string>& words : ShellReader(example.command).Commands()) {
+        if (words[0] == "crescent") check({words.begin() + 1, words.end()}, "--help of " + command.route);
+      }
+    }
+  }
+  Check(found["crescent/cli.md"] > 15, "the skill's command lines were read: " + std::to_string(found["crescent/cli.md"]));
+  Check(found["crescent/cli-examples.md"] > 15, "and those of its scripts: " + std::to_string(found["crescent/cli-examples.md"]));
+
+  // What a line does is what it sends, whole: for the lines with values of the manual's page, the skill's and its scripts.
+  const std::vector<std::pair<std::string, std::string>> whole = {
+      {R"(<tabs><list><--urls>)", R"(tabs.list {"urls":true} @default)"},
+      {R"(<tabs><list><--space><Work><--today><--json>)", R"(tabs.list {"space":"Work","today":true} @default)"},
+      {R"(<tabs><open><https://example.com/><--space><Reading><--background>)", R"(tabs.open {"url":"https://example.com/","space":"Reading","background":true} @default)"},
+      {R"(<spaces><new><Reading>)", R"(spaces.new {"name":"Reading"} @default)"},
+      {R"(<spaces><switch><Reading>)", R"(spaces.switch {"space":"Reading"} @default)"},
+      {R"(<folders><new><Reviews><--space><Reading>)", R"(folders.new {"name":"Reviews","space":"Reading"} @default)"},
+      {R"(<pins><add><https://example.com/><--name><Example><--folder><Reviews>)", R"(pins.add {"url":"https://example.com/","folder":"Reviews","name":"Example"} @default)"},
+      {R"(<pins><move><1a2b3c4d><--space><S>)", R"(pins.move {"id":"1a2b3c4d","space":"S"} @default)"},
+      {R"(<pins><move><1a2b3c4d><--folder><F>)", R"(pins.move {"id":"1a2b3c4d","folder":"F"} @default)"},
+      {R"(<tabs><mute><active>)", R"(tabs.mute {"ids":["active"]} @default)"},
+      {R"(<tabs><move><active><--space><Reading>)", R"(tabs.move {"ids":["active"],"space":"Reading"} @default)"},
+      {R"(<commands><run><sidebar.toggle>)", R"(commands.run {"id":"sidebar.toggle"} @default)"},
+      {R"(<open><https://example.com/><--session><notes>)", R"(open {"url":"https://example.com/"} @notes)"},
+      {R"(<tab><adopt><active><--session><notes>)", R"(tab.adopt {"tab":"active"} @notes)"},
+      {R"(<get><text><h1><--session><notes>)", R"(get.text {"selector":"h1"} @notes)"},
+      {R"(<wait><--text><Example Domain><--timeout><5000><--session><notes>)", R"(wait {"text":"Example Domain","timeout":5000} @notes)"},
+      {R"(<close><--tabs><--session><notes>)", R"(close {"tabs":true} @notes)"},
+      {R"(<open><--isolated><https://example.com/><--session><form>)", R"(open {"url":"https://example.com/","isolated":true} @form)"},
+      {R"(<eval><document.title><--session><form>)", R"(eval {"script":"document.title"} @form)"},
+      {R"(<fill><#name><Ada Lovelace><--session><form>)", R"(fill {"selector":"#name","text":"Ada Lovelace"} @form)"},
+      {R"(<fill><#name><--session><form><--json><--><word>)", R"(fill {"selector":"#name","text":"word"} @form)"},
+      {R"(<find><label><Email><fill><ada@example.com><--session><form>)", R"(find.label {"query":"Email","action":"fill","value":"ada@example.com"} @form)"},
+      {R"(<find><role><button><click><--name><Send><--session><form>)", R"(find.role {"query":"button","action":"click","name":"Send"} @form)"},
+      {R"(<select><#country><Portugal><--session><form>)", R"(select {"selector":"#country","value":"Portugal"} @form)"},
+      {R"(<check><#agree><--session><form>)", R"(check {"selector":"#agree"} @form)"},
+      {R"(<press><Tab><--session><form>)", R"(press {"key":"Tab"} @form)"},
+      {R"(<scroll><down><--session><form>)", R"(scroll {"direction":"down"} @form)"},
+      {R"(<click><@e12><--session><form>)", R"(click {"selector":"@e12"} @form)"},
+      {R"(<screenshot><page.png><--full><--session><form>)", R"(screenshot {"full":true} @form)"},
+      {R"(<click><@e3><--session><work>)", R"(click {"selector":"@e3"} @work)"},
+      {R"(<wait><#results><--session><work>)", R"(wait {"selector":"#results"} @work)"},
+      {R"(<wait><--text><Saved><--session><work>)", R"(wait {"text":"Saved"} @work)"},
+      {R"(<wait><--url><**/done*><--session><work>)", R"(wait {"url":"**/done*"} @work)"},
+      {R"(<open><--isolated><http://localhost:3000><--session><check>)", R"(open {"url":"http://localhost:3000","isolated":true} @check)"},
+      {R"(<tabs><list><--space=word><--urls><--json>)", R"(tabs.list {"space":"word","urls":true} @default)"},
+      {R"(<open><--isolated><--><word>)", R"(open {"url":"https://word","isolated":true} @default)"},
+      {R"(<find><label><Name><fill><--exact><--><word>)", R"(find.label {"query":"Name","action":"fill","value":"word","exact":true} @default)"},
+      {R"(<find><role><button><click><--name><Send><--exact><--json>)", R"(find.role {"query":"button","action":"click","name":"Send","exact":true} @default)"},
+      {R"(<wait><--url><wordword**>)", R"(wait {"url":"wordword**"} @default)"},
+      {R"(<wait><--load><load>)", R"(wait {"load":"load"} @default)"},
+  };
+  for (const auto& [line, request] : whole) {
+    if (g_source_root.empty() && !sent.contains(line)) continue;  // it is in the manual
+    Check(sent.contains(line), "a line of the pages: " + line);
+    CheckEq(sent[line], request, "what is sent for " + line);
+  }
+
+  // What the pages say of replies: a tab that is left open is no failure, a permission that was taken back meanwhile is a refusal with no `prompt`, and a command
+  // that does not exist has no `code`.
+  const auto answered = [&](const std::vector<std::string>& args, const std::string& answer) {
+    FakeBrowser browser(launch.socket, Answering({answer}));
+    return RunControl(root.path, args, {{"CRESCENT_USER_DATA_DIR", launch.data}});
+  };
+  const Result open = answered({"tabs", "close", "1a2b3c4d", "--json"},
+                               R"({"v":1,"id":"1","ok":true,"data":{"tabs":[],"tabsLeft":[{"id":"1a2b3c4d","reason":"pinned"}]}})");
+  CheckCode(open.code, 0, "a tab left open: " + open.out);
+  CheckHas(open.out, R"("success":true)", "is no failure");
+  CheckHas(open.out, R"("tabsLeft":[{"id":"1a2b3c4d","reason":"pinned"}])", "and is said");
+  const Result back = answered({"click", "h1", "--json"}, R"({"v":1,"id":"1","ok":false,"error":{"code":"grant_required","message":"The permission was taken back."}})");
+  CheckCode(back.code, 4, "a permission taken back: " + back.out);
+  CheckHas(back.out, R"("code":"grant_required")", "its code");
+  CheckNo(back.out, "\"prompt\"", "it was no answer to a question");
+  const Result none = RunControl(root.path, {"nothing", "--json"});
+  CheckCode(none.code, cli::kExitUnknownCommand, "no such command");
+  CheckHas(none.out, "\"exitCode\": 127", "its own shape");
+  CheckNo(none.out, "\"code\"", "with no code");
+
+  // The exit codes. Two codes are in the list of the protocol and no part of Crescent answers with them.
+  std::set<int> exits;
+  const std::set<std::string> skill = CheckExitTable(Read(skills / "crescent" / "cli.md"), 1, "the skill", &exits);
+  Check(skill.size() > 25, "the skill's table was read: " + std::to_string(skill.size()));
+  if (g_source_root.empty()) return;
+  Check(found["docs/cli.md"] > 50, "the manual's command lines were read: " + std::to_string(found["docs/cli.md"]));
+  Check(found["docs/agents.md"] > 60, "and those of the reference: " + std::to_string(found["docs/agents.md"]));
+  exits.clear();
+  const std::set<std::string> manual = CheckExitTable(Read(fs::path(g_source_root) / "docs" / "manual" / "cli.md"), 2, "the manual", &exits);
+  Check(exits == std::set<int>({0, 1, 2, 3, 4, 5, 6, cli::kExitUnknownCommand}), "the manual has every exit code, and no other");
+  for (const control::ErrorCode code : control::AllErrorCodes()) {
+    const std::string name(control::ErrorCodeName(code));
+    if (name == "last_space" || name == "not_multiple") continue;
+    Check(manual.contains(name), "the manual's table has " + name);
+  }
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -6639,6 +7110,7 @@ int main(int argc, char** argv) {
   ControlScreenshot();
   ControlInstances();
   ControlBundle();
+  CommandLines(box);
   std::error_code ec;
   std::filesystem::remove_all(box.root, ec);
   if (build_gn.empty()) std::fprintf(stderr, "note: no BUILD.gn was given; its list of the skills was not checked\n");

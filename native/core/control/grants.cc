@@ -71,7 +71,7 @@ Words WordsFor(const Capability& capability) {
   if (capability.name == "page.act") {
     return {"A script wants to use pages on " + site,
             "It could read whatever you can see on " + site + " while you are signed in. It asks to control these pages too: to go back, forward or reload, "
-            "and later to click, type and submit.",
+            "and to click, type and submit.",
             "Control pages on " + site};
   }
   if (capability.name == kAdoptCapability) {

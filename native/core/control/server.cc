@@ -452,9 +452,9 @@ std::optional<Error> CheckRequest(const Request& request, std::span<const Profil
   // The command decides what `commands run` needs.
   const std::string& id = request.args.Get("id")->as_string();
   const std::optional<CommandClass> command_class = ClassOf(id);
-  if (!command_class) return MakeError(ErrorCode::kUnknownCommand, "No command has that id. `crescent commands list` lists them.");
+  if (!command_class) return MakeError(ErrorCode::kUnknownCommand, "No command has that id. keybindings.reference.toml, in the app's defaults folder, lists them.");
   const std::optional<std::string_view> needed = CapabilityForCommand(id);
-  if (!needed) return MakeError(ErrorCode::kNeverAllowed, "No script may run " + id + ". `crescent commands list` shows each command's class.");
+  if (!needed) return MakeError(ErrorCode::kNeverAllowed, "No script may run " + id + ".");
   // Closing is the script's own tabs' business (tab close, tabs close), never a command's: the browser's handlers would take a tab out of a split view, or a
   // whole group or window, with nobody asked. Split views are the person's: a command that makes or changes one opens pickers and drops panes the script
   // cannot see.

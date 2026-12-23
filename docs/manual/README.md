@@ -16,4 +16,5 @@
 * [The Archive](archive.md): archived tabs are kept for 60 days, what that does and does not remove, and the saved pages that go with them.
 * [Keyboard shortcuts](keybindings.md): the names of Crescent's commands, their default keys and your own `keybindings.toml`.
 * [Code that comes from elsewhere](code-from-elsewhere.md): where a mod, SuperBoost or script from another place waits, what you are shown before you approve it, and what approving does.
-* [Crescent and your coding agents](agents.md): the `crescent` command-line tool, `crescent config check`, letting programs talk to the browser, and the five skills that let Claude Code, Codex, Pi and Gemini CLI edit your config folder.
+* [The command line](cli.md): start here with the `crescent` tool. Tabs, reading and acting on pages, throwaway sessions, pictures, what you are asked, how to stop a script, and exit codes.
+* [Crescent and your coding agents](agents.md): the reference of the `crescent` command-line tool, `crescent config check`, letting programs talk to the browser, and the five skills that let Claude Code, Codex, Pi and Gemini CLI edit your config folder.

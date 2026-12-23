@@ -597,6 +597,12 @@
     "defaults/agents/skills/crescent/SKILL.md": {
       "provenance": "crescent"
     },
+    "defaults/agents/skills/crescent/cli-examples.md": {
+      "provenance": "crescent"
+    },
+    "defaults/agents/skills/crescent/cli.md": {
+      "provenance": "crescent"
+    },
     "defaults/agents/skills/crescent/commands.md": {
       "provenance": "crescent"
     },

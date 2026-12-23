@@ -1,5 +1,42 @@
 # Implementation status — 2026-11-13
 
+## The manual page of the command line, the skill and examples (2026-12-23, v0.2 step 4, row 4.11, branch `v0.2/control-docs`)
+
+Row 4.11 of [the plan](plans/v0.2/cli-and-agents.md), and use case 21. No new command. Nothing on the Chromium side but the two new files of the skill in `BUILD.gn`, which has not been built.
+
+**What was built.**
+- [The command line](manual/cli.md), a manual page for someone who has never used `crescent`: where it is, the switch, the first command, tabs and Spaces, reading and acting on a page, throwaway sessions, pictures, what is asked and how to take it back, what a script can never do, the log, one table of exit codes and error codes, and limits. `manual/agents.md` stays the full reference, and the two link to each other.
+- The `crescent` skill has two new files. `cli.md` is for the running browser: rules, finding a tab, look, act and look again, waiting, what to do for each error, and when a throwaway session is right. `cli-examples.md` has four whole scripts: the tabs of a Space as JSON, a table of a page as JSON, a form that is filled in and sent once, and a picture of a page. `SKILL.md` names both and holds the three rules that matter most.
+- What is said about `--isolated`, `eval` and `screenshot` is in few places, in case they change: the sections Throwaway sessions, Act on a page (its sample form is made with `eval`) and Pictures of `manual/cli.md`, one section of the skill's `cli.md`, and three of the scripts.
+- The scripts take `--profile <name>` first and give it to every call, the last `close` too. A session is found only in its own Profile, and without the option each call is for the Profile of the window used last.
+- `send-form.sh` presses once. Only a page at exactly the receipt's path, on the form's own site, counts as the receipt; a form that is itself at that path is refused before anything is filled in. When it cannot tell, it says "The form may have been sent. Look before you run this again." and ends with 6.
+
+**Texts that were wrong, now changed.**
+- Two refusals of `commands run` told the reader to run `crescent commands list`, which the tool does not have. One names `keybindings.reference.toml` now, and the other says no more than that no script may run the command.
+- The question about controlling a site said "and later to click, type and submit". It is now: "and to click, type and submit".
+- The help of `open` and the manual had `localhost:3000` as an example, which the tool loads with `https`. They say `http://localhost:3000`.
+- `manual/agents.md` said that there are two skills (five), and called **Read and control** "Act".
+
+**Where the tool and the plan differ.** The page follows the tool.
+- The plan's "Allow this time" is **Allow once**, one run of the tool, and for a site **Allow for this script session** when the script shows the session's key.
+- `commands list` and `config reload` are requests of the channel, and the tool has no command for them.
+- The protocol has the codes `last_space` and `not_multiple`, and nothing answers with them. The manual leaves them out.
+
+**Checks.** `crescent_cli` has a new part, `CommandLines`. Every line that begins with `crescent` in an `sh` block or a code span of the manual and of all five skills, and every example of the help, goes through the tool's own parser and commands to a fake browser, and the browser's own `CheckRequest` has to accept what was sent. Every error code in the two tables exists and has the exit code it stands beside, and the manual's table has every code. `tests/skill_examples.test.mjs` runs the four scripts with a stand-in for `crescent`: hard values arrive unchanged, a failure ends with its exit code, the form is sent once whatever the press answers, and the session is closed on every way out. They also try a named Profile, forms and pages whose address only looks like the receipt, and a tab or a permission that is taken away after the press. For the lines with values, `CommandLines` compares the whole request.
+
+**Departures and cuts.**
+- The scripts are in the skill only. The manual says where they are.
+- A script that is given no `--profile` does not look for the Profile itself.
+- After the press, `send-form.sh` calls every error but a few "may have been sent", also some with which nothing was pressed: too many warnings, and never a second form.
+- They need `plutil`, so they are for macOS. `jq` is not on every Mac.
+- The test's reader of shell text does not know here documents, and says nothing of a command it cannot see, such as one in a variable. It counts the lines of the main pages, so that a page with none fails.
+- The commands about files are parsed and not run by this test. Others run them.
+- The code spans of the manual that begin with another word, such as `tabs list`, are not checked.
+
+**Live checks.** `tools/chromium-cli-examples-live-smoke.mjs` passes headless, with no person (12 checks), on a packaged development browser of the last commit before this branch: the four scripts, and the commands of the manual with the addresses replaced by local ones. That app does not have the skill's new files yet, so the scripts were those of the source; the test takes them from the app when it has them. `--assisted` has not been run: it needs one **Allow once**, for the list of tabs. Not run by it, since each asks a person: `tabs list --urls` as the manual has it, `pin`, `tabs move` and `mute` of a tab that is open, `tab adopt`, and reading a page of the Profile; the reading commands run in a throwaway session of the same name instead. By hand: a script with `--profile` goes on, and one without it ends, when a window of another Profile comes to the front meanwhile (headless Chromium opens no second Profile); **Stop** while `send-form.sh` waits; the walk through the manual page from the top, by someone who has not used the tool; and a coding agent that is asked to "read this page in Crescent" with the skill installed.
+
+**For later rows.** A new command needs a line in `manual/agents.md`, and one in `manual/cli.md` if a beginner needs it. A new error code has to go in the table of `manual/cli.md`, or `crescent_cli` fails.
+
 ## Secrets (2026-12-23, v0.2 step 5, branch `v0.2/secrets`)
 
 **What was built.** A person keeps secrets by name in Settings > Advanced > Secrets. Config files hold only the names.
