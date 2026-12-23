@@ -9,8 +9,11 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <vector>
 
 #include "base/functional/callback.h"
+#include "base/functional/function_ref.h"
+#include "base/values.h"
 
 #include <native/core/sync/publisher.h>
 
@@ -31,6 +34,22 @@ namespace crescent::phone_sync {
 // and passes nullptr here.
 crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
                                                        const std::set<std::string>* excluded_folders);
+
+// Whether the record has `id` as a node this computer still has (not one it dropped, which the Hub has in the Trash or has since brought back).
+bool HasLiveEntry(const crescent::sync::Published& published, const std::string& id);
+// The first Space, by position, of the Hub's Profile `remote` ("" for none): the one a stand-in or a starter Space stands for. `held`: one another Profile here still has (moved on the Hub, not here yet) is never
+// taken, one Hub id being one node.
+std::string FirstHubSpace(const std::string& remote, const std::map<std::string, crescent::sync::HubNode>& hub, base::FunctionRef<bool(const std::string&)> held);
+
+// A Profile of this browser (its folder in the user data directory) and the Hub Profile it is.
+struct StandInProfile {
+  std::string folder, remote;
+};
+// A Profile that lost its Spaces has a stand-in Home (workspace_registry.h: kSpaceStandInKey), never sent while it is untouched. Once the Hub's Profile has a Space, the stand-in becomes that one (the first the Hub
+// has that the Profile does not have): ids and `record` are changed so that nothing of it is sent as a new Space (docs/plans/removals-without-questions.md, 7.9). The same on a joined computer (its linked Profiles)
+// and on the computer that hosts the Hub (all its Profiles). True when `ids` or `record` changed: the caller saves the ids, then the record, and ends the round with nothing changed in the browser and nothing sent.
+// `trace` gets the QA lines: each binding, and why a stand-in was not bound (once for each reason a folder gives).
+bool BindStandIns(const std::vector<StandInProfile>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, std::string& record, base::FunctionRef<void(base::DictValue)> trace);
 
 // How many pins the Profile has (what the snapshot would list of it: the pins its windows hold, the ones it keeps and an import's not made yet) and how many of them are Favorites, for the
 // dialog that deletes it; nullopt for a Profile with no window open that the browser keeps no pins for (never opened since it started): not known, not 0.

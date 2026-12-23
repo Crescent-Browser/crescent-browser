@@ -12,6 +12,7 @@
 #include <cstdint>
 #include <memory>
 #include <set>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -100,6 +101,11 @@ bool NoteIfSpaceCannotMove(BrowserWindowInterface* window, const std::string& sp
 void RemoveSpaceNow(BrowserWindowInterface* window, const std::string& space_id, removals::Why why, const std::string& into = std::string());
 
 
+
+// The only way a Profile gets its first Space (a registry with none: a new Profile, a Profile whose Spaces were lost, one that is being linked; a window, Welcome, a new folder, the link all call this). Returns the id of its
+// first Space, made now when it had none; "" for a Profile that has no Spaces (Incognito, Guest) or whose registry cannot be written. A Profile that has a sync id and was not emptied on purpose gets a stand-in Home
+// (workspace_registry.h: kSpaceStandInKey): never sent while untouched, and bound to the first Space the Hub has for the Profile. `stand_in` says it for a caller that knows (the link). `why` is for the QA trace.
+std::string GiveProfileItsFirstSpace(Profile* profile, std::string_view why, std::optional<bool> stand_in = std::nullopt);
 
 // Removes a Profile's last Space for sync (native/core/sync/apply.h: ApplyAction::may_be_last), the way Delete Space does: the window moves to a Space of another Profile first (so the deletion may be
 // under way when this returns, and asking again meanwhile is quiet), every page of the Space (pins and Today tabs) goes into the Archive of the same Profile, and the Profile is left with no Space

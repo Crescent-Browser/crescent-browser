@@ -1427,6 +1427,27 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   if (!read.tree_read) {
     return;  // the next look asks again, for the Profiles that are owed a round
   }
+  // A Profile that lost its Spaces has a stand-in Home: it becomes the first Space the Hub has for the Profile, before anything is planned or sent, as on a joined computer (BindStandIns). The ids, then the record, are
+  // saved and the round comes again, with nothing changed in the browser and nothing sent.
+  {
+    std::vector<StandInProfile> profiles;
+    const std::set<std::string> kept_out = ExcludedFolders();
+    for (const auto& [id, folder] : profile_folders_) {
+      if (!kept_out.contains(folder)) profiles.push_back({folder, id});
+    }
+    std::string bound_record = read.record;
+    if (BindStandIns(profiles, node_ids_, read.hub, bound_record, [this](base::DictValue event) { Qa(std::move(event)); })) {
+      SaveNodeIds();
+      runner_->PostTask(FROM_HERE, base::BindOnce(
+                                       [](base::FilePath file, std::string text) {
+                                         if (!base::ImportantFileWriter::WriteFileAtomically(file, text, "CrescentSyncPublished")) LOG(WARNING) << "phone sync: the record could not be kept; the next round binds again";
+                                       },
+                                       Directory().AppendASCII(kPublishedFile), std::move(bound_record)));
+      apply_again_ = true;
+      publish_gate_.Invalidate();
+      return;
+    }
+  }
   open_tab_saved_ = crescent::sync::OpenTabSavedRows(crescent::sync::Published::Parse(read.record), read.hub, read.device);  // (the tree was read: this is what the Hub shows now)
   const std::set<std::string> excluded = ExcludedFolders();
   crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(nullptr, &node_ids_, nullptr, &excluded);

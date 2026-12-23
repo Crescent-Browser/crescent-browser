@@ -333,6 +333,17 @@ void AStandInSpaceIsNotPublishedUntilClaimed() {
   PublishSnapshot pinned;
   AppendProfile(p, &pinned);
   Check(Find(pinned, Id(p, space)) && Find(pinned, Id(p, "p1")) && Find(pinned, Id(p, "p1"))->parent == Id(p, space), "a pin in it makes it a Space of the Profile, published with the pin");
+  // The pins the browser put into it because their own Space was lost (the kept pins come back into the first Space) are not the person's: they do not make it theirs. A pin made after that does.
+  {
+    CollectedProfile back = p;
+    back.spaces[0].inherited_pins = {"p1"};
+    Check(!StandInIsClaimed(back, back.spaces[0]), "a pin the browser carried into a stand-in does not claim it");
+    PublishSnapshot carried;
+    AppendProfile(back, &carried);
+    Check(!Find(carried, Id(back, space)) && !Find(carried, Id(back, "p1")), "and it is not published, nor is the pin");
+    back.pins.push_back({"p2", "https://example.com/2", "Two", "", space, "", false});
+    Check(StandInIsClaimed(back, back.spaces[0]), "a pin the person made in it does");
+  }
   // An open web tab in an unclaimed stand-in is neither published under it nor under another Space, and does not claim it.
   {
     const std::string other_space = "cccccccc-0000-4000-8000-000000000002";

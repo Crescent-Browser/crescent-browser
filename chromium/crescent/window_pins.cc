@@ -997,8 +997,20 @@ void BringBackKeptPins(Profile* profile) {
   if (!folders.empty() && !spaces.empty() && IsValidSidebarFolders(folders, registry)) {
     for (const base::Value& folder : *folders.FindList("folders")) folder_space.emplace(*folder.GetDict().FindString("id"), *folder.GetDict().FindString("space_id"));
   }
-  std::vector<RetainedPin> missing = PinsToBringBack(CarriedPins(profile), pinned, spaces, folder_space);
+  const std::vector<RetainedPin> carried = CarriedPins(profile);
+  std::vector<RetainedPin> missing = PinsToBringBack(carried, pinned, spaces, folder_space);
   std::erase_if(missing, [&](const RetainedPin& pin) { return UnpinReported(profile, pin.identity) || !GURL(pin.url).is_valid(); });
+  // A pin whose Space was lost goes to the first Space. When that Space is a stand-in (a Home made for a Profile that lost its Spaces: workspace_registry.h) the pin is not the person's pin in it, and does not
+  // make the Home theirs: it would be sent as a new Space of the Hub, with the pins moved into it.
+  if (!spaces.empty() && !missing.empty() && profile->GetPrefs()->IsUserModifiablePreference(kWorkspaceRegistryPref)) {
+    const std::set<std::string> real(spaces.begin(), spaces.end());
+    std::map<std::string, std::string> was;
+    for (const RetainedPin& pin : carried) was[pin.identity] = pin.space;
+    std::set<std::string> inherited;
+    for (const RetainedPin& pin : missing) if (!pin.favorite && !real.contains(was[pin.identity])) inherited.insert(pin.identity);
+    base::DictValue noted = registry.Clone();
+    if (!inherited.empty() && NoteStandInInheritedPins(noted, spaces.front(), inherited)) profile->GetPrefs()->SetDict(kWorkspaceRegistryPref, std::move(noted));
+  }
   // An ordinary tab of an older session may have a pin's identity (it was pinned after that session was written): a kept pin that comes back beside it now, or one another window shows. The tab
   // goes on as a page of its own; with the pin's identity, moving it to another Space would read as unpinning the pin. One the person unpinned a moment ago is left to its pass.
   std::set<std::string> pins = pinned;

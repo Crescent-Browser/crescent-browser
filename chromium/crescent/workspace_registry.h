@@ -76,6 +76,35 @@ inline bool HasSpaceID(const base::DictValue& data, std::string_view id) {
 // until the person renames it, gives it an icon, or puts a pin or a folder in it (phone_sync_collect.cc), so that a Mac that joins an empty Profile does not make it a Space on every computer.
 inline constexpr char kSpaceStandInKey[] = "standin";
 inline bool IsStandInSpaceRecord(const base::DictValue& record) { return record.FindBool(kSpaceStandInKey).value_or(false); }
+// The pins the browser put into a stand-in because the Space they were in was lost (the kept pins that come back into the first Space): they are not the person's own pins in it, so they do not make it theirs
+// (phone_sync_collect.cc: StandInIsClaimed). A list of the pins' identities, in the stand-in's record; it goes with the flag.
+inline constexpr char kSpaceStandInPinsKey[] = "standin_pins";
+inline std::set<std::string> StandInInheritedPins(const base::DictValue& record) {
+  std::set<std::string> out;
+  if (const base::ListValue* list = record.FindList(kSpaceStandInPinsKey)) {
+    for (const base::Value& value : *list) if (value.is_string()) out.insert(value.GetString());
+  }
+  return out;
+}
+// True when `space` is a stand-in of `registry` and its list of such pins changed.
+inline bool NoteStandInInheritedPins(base::DictValue& registry, std::string_view space, const std::set<std::string>& identities) {
+  base::ListValue* spaces = registry.FindList("spaces");
+  if (!spaces) return false;
+  for (base::Value& value : *spaces) {
+    base::DictValue* record = value.GetIfDict();
+    const std::string* id = record ? record->FindString("id") : nullptr;
+    if (!id || *id != space || !IsStandInSpaceRecord(*record)) continue;
+    std::set<std::string> all = StandInInheritedPins(*record);
+    const size_t before = all.size();
+    all.insert(identities.begin(), identities.end());
+    if (all.size() == before) return false;
+    base::ListValue list;
+    for (const std::string& identity : all) list.Append(identity);
+    record->Set(kSpaceStandInPinsKey, std::move(list));
+    return true;
+  }
+  return false;
+}
 // The registry record's flag for a Space that is still being made (the sidebar's Create a Space panel owns it: space_create_policy.h). A draft is invisible to everything but that one panel:
 // no list, chooser or destination (Export, Move to, Delete, sync, the native menus) offers it or lands in it.
 inline constexpr char kSpaceDraftKey[] = "draft";

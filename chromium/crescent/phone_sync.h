@@ -125,6 +125,8 @@ inline constexpr bool kPhoneSyncAvailable = !BUILDFLAG(IS_WIN);
 class PhoneSync : private ProfileDeletionObserver {
  public:
   static PhoneSync* Get();
+  // A line for the QA trace (the browser's own parts that are not in this class: a first Space made, a stand-in bound). Nothing unless the QA switch is set.
+  void Trace(base::DictValue event) { Qa(std::move(event)); }
   // The Profile folders a Hub computer must not read for publishing (held pairs, a damaged list, a Hub link under way): the site icon pass leaves them out as the
   // publish does (mac_sync_policy.h, "Held folders"). Empty on a computer that is not the Hub.
   std::set<std::string> FoldersNotToRead() const { return ExcludedFolders(); }

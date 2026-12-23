@@ -498,7 +498,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
     if (!space.stand_in || !StandInIsClaimed(out, space) || !prefs->IsUserModifiablePreference(kWorkspaceRegistryPref)) continue;
     base::DictValue registry_copy = prefs->GetDict(kWorkspaceRegistryPref).Clone();
     for (base::Value& value : *registry_copy.FindList("spaces")) {
-      if (base::DictValue* record = value.GetIfDict(); record && Str(*record, "id") == space.id) record->Remove(kSpaceStandInKey);
+      if (base::DictValue* record = value.GetIfDict(); record && Str(*record, "id") == space.id) { record->Remove(kSpaceStandInKey); record->Remove(kSpaceStandInPinsKey); }
     }
     prefs->SetDict(kWorkspaceRegistryPref, std::move(registry_copy));
     space.stand_in = false;
@@ -915,6 +915,104 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
     if (!noted.use.contradicted.empty()) LOG(WARNING) << "removals: " << noted.use.contradicted.size() << " marker(s) do not agree with the ids kept; they are not used";
   }
   return snapshot;
+}
+
+bool HasLiveEntry(const crescent::sync::Published& published, const std::string& id) {
+  const auto entry = published.entries.find(id);
+  return entry != published.entries.end() && entry->second.gone_at == 0;
+}
+
+std::string FirstHubSpace(const std::string& remote, const std::map<std::string, crescent::sync::HubNode>& hub, base::FunctionRef<bool(const std::string&)> held) {
+  std::string first;
+  std::pair<std::string, std::string> best;
+  for (const auto& [node_id, node] : hub) {
+    if (!crescent::sync::IsHubSpaceOf(node_id, remote, hub) || (!first.empty() && best < std::make_pair(node.pos, node_id)) || held(node_id)) continue;
+    first = node_id;
+    best = {node.pos, node_id};
+  }
+  return first;
+}
+
+namespace {
+Profile* LoadedProfileOfFolder(const std::string& folder) {
+  auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  return manager ? manager->GetProfileByPath(manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder))) : nullptr;
+}
+}  // namespace
+
+bool BindStandIns(const std::vector<StandInProfile>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, std::string& record, base::FunctionRef<void(base::DictValue)> trace) {
+  static base::NoDestructor<std::map<std::string, std::string>> last_said;  // the reason each folder gave last: said again only when it changes
+  bool bound = false;
+  for (const StandInProfile& one : profiles) {
+    const std::string& folder = one.folder;
+    const std::string& remote = one.remote;
+    const auto skip = [&](const char* why) {
+      std::string& said = (*last_said)[folder];
+      if (said == why) return;
+      said = why;
+      trace(base::DictValue().Set("event", "stand-in-skip").Set("folder", folder).Set("why", why));
+    };
+    Profile* profile = LoadedProfileOfFolder(folder);
+    if (!profile || !profile->IsRegularProfile()) continue;
+    const base::DictValue& registry = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref);
+    const base::ListValue* spaces = registry.FindList("spaces");
+    if (!spaces || spaces->empty()) { skip("no-spaces"); continue; }
+    if (spaces->size() != 1 || !spaces->front().is_dict()) { skip("several-spaces"); continue; }
+    if (!IsStandInSpaceRecord(spaces->front().GetDict())) { skip("not-a-stand-in"); continue; }
+    const std::string* raw = spaces->front().GetDict().FindString("id");
+    if (!raw) continue;
+    // Bound already: done, unless the record was not saved after the ids (a quit between the two), in which case it is seeded now, before anything of this computer's could be sent for it.
+    const std::string now_id = ids.IsBound(remote, *raw) ? ids.HubId(remote, *raw) : std::string();
+    const crescent::sync::Published published = crescent::sync::Published::Parse(record);
+    if (!now_id.empty() && published.entries.contains(now_id)) { skip("bound"); continue; }
+    // A Space of another Profile here that still has it (moved on the Hub, not here yet) is never taken.
+    const auto held_by_another = [&](const std::string& space) {
+      for (const StandInProfile& other : profiles) {
+        if (other.folder == folder) continue;
+        const std::optional<std::string> there = ids.RawId(other.remote, space);
+        if (!there) continue;
+        Profile* other_profile = LoadedProfileOfFolder(other.folder);
+        if (!other_profile || HasSpaceID(other_profile->GetPrefs()->GetDict(kWorkspaceRegistryPref), *there)) return true;
+      }
+      return false;
+    };
+    // Never a Space the record has as this computer's (one of another Profile here, deleted there but not yet sent, say; one whose deletion was sent can come back, moved, and is free): its entry would be taken as
+    // the record of the stand-in, and the stand-in's name and icon sent over it as an edit.
+    const std::string space = !now_id.empty() && crescent::sync::IsHubSpaceOf(now_id, remote, hub) ? now_id
+        : FirstHubSpace(remote, hub, [&](const std::string& id) {
+          // A Space the record has as this computer's and this Profile still has is taken; one the record has and the Profile lost (its registry was lost: nothing says it was deleted) is free for the Home to stand for.
+          const std::optional<std::string> there = ids.RawId(remote, id);
+          const bool here = there && HasSpaceID(registry, *there);
+          return (HasLiveEntry(published, id) && here) || held_by_another(id);
+        });
+    if (space.empty()) {
+      // A binding whose record was not saved, to a Space the Hub no longer has (it went to the Trash meanwhile): let go, so the stand-in is a stand-in again and never sent as that Space, out of the Trash.
+      if (!now_id.empty()) {
+        ids.Keep(remote, *raw, remote + "_" + *raw);
+        bound = true;
+        trace(base::DictValue().Set("event", "stand-in-released").Set("space", now_id));
+      } else {
+        skip("hub-has-no-space");
+      }
+      continue;
+    }
+    const std::set<std::string> only = {folder};
+    const crescent::sync::PublishSnapshot before = CollectPublishSnapshot(nullptr, &ids, &only, nullptr);
+    // Not one that cannot be read now, not one the person has put something in (it is theirs, and is sent), and never for a Space they deleted here.
+    if (!before.covered.contains(remote)) { skip("not-read"); continue; }
+    if (before.removed_spaces.contains(space)) { skip("space-deleted-here"); continue; }
+    if (std::ranges::any_of(before.nodes, [&](const crescent::sync::PublishNode& node) { return node.type == "space" && node.id != now_id && !before.made_up_spaces.contains(node.id); })) { skip("home-is-the-persons"); continue; }
+    ids.Keep(remote, *raw, space);
+    crescent::sync::PublishSnapshot now = CollectPublishSnapshot(nullptr, &ids, &only, nullptr);
+    crescent::sync::MatchProfileText(&now, hub, {remote});
+    const crescent::sync::LinkResult baseline = crescent::sync::LinkBaseline(record, remote, now, hub);
+    if (!baseline.error.empty() || !baseline.changed) { skip("record-not-changed"); continue; }  // (the record cannot be read: the round says so and writes nothing)
+    record = baseline.record;
+    bound = true;
+    (*last_said).erase(folder);
+    trace(base::DictValue().Set("event", "stand-in").Set("folder", folder).Set("space", space));
+  }
+  return bound;
 }
 
 }  // namespace crescent::phone_sync

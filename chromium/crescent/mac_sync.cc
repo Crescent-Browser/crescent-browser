@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/mac_sync.h"
+#include "crescent/space_menu.h"
 #include "crescent/look_sync_browser.h"
 #include "crescent/site_icon_sync.h"
 
@@ -250,16 +251,7 @@ ProfileFacts FactsOf(Profile* profile) {
 
 // A Profile with no Space yet (an empty registry: the sidebar gives it its first one only when something needs it) gets its first Space now, as the sidebar does, because the planners cannot make a
 // Space in a Profile that has none (apply.h: a Profile with no Space of its own yet); that Space then becomes the Hub Profile's first.
-bool GiveFirstSpace(Profile* profile, bool stand_in = false) {
-  PrefService* prefs = profile->GetPrefs();
-  if (!prefs->IsUserModifiablePreference(kWorkspaceRegistryPref)) return false;
-  base::DictValue registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
-  if (!registry.empty()) return true;  // it has its Spaces
-  if (!InitializeWorkspaceRegistry(registry)) return false;
-  if (stand_in) registry.FindList("spaces")->front().GetDict().Set(kSpaceStandInKey, true);
-  prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
-  return true;
-}
+bool GiveFirstSpace(Profile* profile, bool stand_in) { return !GiveProfileItsFirstSpace(profile, "link", stand_in).empty(); }
 
 // The starter Profile's one Space is only a place to open pages in (kSpaceStandInKey): not sent until it is the person's.
 void MarkStarterSpaceStandIn(Profile* profile) {
@@ -269,25 +261,6 @@ void MarkStarterSpaceStandIn(Profile* profile) {
   if (registry.empty() || !IsValidWorkspaceRegistry(registry) || registry.FindList("spaces")->size() != 1) return;
   registry.FindList("spaces")->front().GetDict().Set(kSpaceStandInKey, true);
   prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
-}
-
-// The first Space, by position, of the Hub's Profile `remote` ("" for none): the one a starter Space stands for. `held`: one another Profile here still has (moved on the Hub, not here yet) is never taken,
-// one Hub id being one node.
-// Whether the record has `id` as a node this Mac still has (not one it dropped, which the Hub has in the Trash or has since brought back).
-bool HasLiveEntry(const sync::Published& published, const std::string& id) {
-  const auto entry = published.entries.find(id);
-  return entry != published.entries.end() && entry->second.gone_at == 0;
-}
-
-std::string FirstHubSpace(const std::string& remote, const std::map<std::string, sync::HubNode>& hub, base::FunctionRef<bool(const std::string&)> held) {
-  std::string first;
-  std::pair<std::string, std::string> best;
-  for (const auto& [node_id, node] : hub) {
-    if (!sync::IsHubSpaceOf(node_id, remote, hub) || (!first.empty() && best < std::make_pair(node.pos, node_id)) || held(node_id)) continue;
-    first = node_id;
-    best = {node.pos, node_id};
-  }
-  return first;
 }
 
 // A Profile whose last Space was deleted (here, or on another computer): it has none on purpose, and a window made for it would give it a new one (space_menu.cc: GiveProfileItsFirstSpace).
@@ -2344,7 +2317,7 @@ void MacSync::DoLinkStep(uint64_t id) {
     // The starter Space is the Hub Profile's first Space: the same node, so that the pages open in it stay where they are and the Hub gets no extra Space.
     // (never one the record has: see BindStandIns)
     const sync::Published published = sync::Published::Parse(r.record);
-    const std::string first_hub_space = FirstHubSpace(remote, r.hub, [&](const std::string& space) { return HasLiveEntry(published, space) || HeldByAnother(r.ids, FolderOf(profile), space); });
+    const std::string first_hub_space = phone_sync::FirstHubSpace(remote, r.hub, [&](const std::string& space) { return phone_sync::HasLiveEntry(published, space) || HeldByAnother(r.ids, FolderOf(profile), space); });
     if (!first_hub_space.empty()) {
       const sync::PublishSnapshot with_new_id = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
       for (const sync::PublishNode& node : with_new_id.nodes) {
@@ -2689,54 +2662,13 @@ bool MacSync::HeldByAnother(const phone_sync::NodeIds& ids, const std::string& f
   return false;
 }
 
-// A Profile linked while the Hub's had no Space keeps its own first one as a stand-in (StarterSpaceIsStandIn). Once the Hub's Profile gets a Space, the stand-in becomes that one, as it does when a Profile is
-// linked (DoLinkStep): without it the planner has no Space of this Profile's to put the Hub's beside, and nothing the Hub's Profile gets from then on would ever arrive. True when one was bound: the round then
-// saves the ids and the record and ends (SaveStandIns), with nothing changed in the browser and nothing sent.
+// A Profile linked while the Hub's had no Space keeps its own first one as a stand-in (StarterSpaceIsStandIn); a Profile that lost its Spaces has one too (GiveProfileItsFirstSpace). Once the Hub's Profile has a Space,
+// the stand-in becomes that one (phone_sync::BindStandIns, the same on the computer that hosts the Hub): without it the planner has no Space of this Profile's to put the Hub's beside, and nothing the Hub's
+// Profile gets from then on would ever arrive. True when one was bound: the round then saves the ids and the record and ends (SaveStandIns), with nothing changed in the browser and nothing sent.
 bool MacSync::BindStandIns(Round& r) {
-  bool bound = false;
-  for (const auto& [folder, remote] : links_) {
-    Profile* profile = ProfileOfFolder(folder);
-    const base::ListValue* spaces = profile ? profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces") : nullptr;
-    if (!spaces || spaces->size() != 1 || !spaces->front().is_dict() || !IsStandInSpaceRecord(spaces->front().GetDict())) continue;
-    const std::string* raw = spaces->front().GetDict().FindString("id");
-    if (!raw) continue;
-    // Bound already: done, unless the record was not saved after the ids (a quit between the two), in which case it is seeded now, before anything of this Mac's could be sent for it.
-    const std::string now_id = r.ids.IsBound(remote, *raw) ? r.ids.HubId(remote, *raw) : std::string();
-    const sync::Published published = sync::Published::Parse(r.record);
-    if (!now_id.empty() && published.entries.contains(now_id)) continue;
-    // Never a Space the record has as this Mac's (one of another Profile here, deleted there but not yet sent, say; one whose deletion was sent can come back, moved, and is free): its entry would be taken as the record of the stand-in, and the stand-in's name and
-    // icon sent over it as an edit.
-    const std::string space = !now_id.empty() && sync::IsHubSpaceOf(now_id, remote, r.hub) ? now_id
-        : FirstHubSpace(remote, r.hub, [&](const std::string& id) {
-          // A Space the record has as this Mac's and this Profile still has is taken; one the record has and the Profile lost (its registry was lost: nothing says it was deleted) is free for the Home to stand for.
-          const std::optional<std::string> there = r.ids.RawId(remote, id);
-          const bool here = there && HasSpaceID(profile->GetPrefs()->GetDict(kWorkspaceRegistryPref), *there);
-          return (HasLiveEntry(published, id) && here) || HeldByAnother(r.ids, folder, id);
-        });
-    if (space.empty()) {
-      // A binding whose record was not saved, to a Space the Hub no longer has (it went to the Trash meanwhile): let go, so the stand-in is a stand-in again and never sent as that Space, out of the Trash.
-      if (!now_id.empty()) {
-        r.ids.Keep(remote, *raw, remote + "_" + *raw);
-        bound = true;
-        Qa(base::DictValue().Set("event", "stand-in-released").Set("space", now_id));
-      }
-      continue;
-    }
-    const std::set<std::string> only = {folder};
-    const sync::PublishSnapshot before = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
-    // Not one that cannot be read now, not one the person has put something in (it is theirs, and is sent), and never for a Space they deleted here.
-    if (!before.covered.contains(remote) || before.removed_spaces.contains(space) ||
-        std::ranges::any_of(before.nodes, [&](const sync::PublishNode& node) { return node.type == "space" && node.id != now_id && !before.made_up_spaces.contains(node.id); })) continue;
-    r.ids.Keep(remote, *raw, space);
-    sync::PublishSnapshot now = phone_sync::CollectPublishSnapshot(nullptr, &r.ids, &only, nullptr);
-    sync::MatchProfileText(&now, r.hub, {remote});
-    const sync::LinkResult baseline = sync::LinkBaseline(r.record, remote, now, r.hub);
-    if (!baseline.error.empty() || !baseline.changed) continue;  // (the record cannot be read: the round says so and writes nothing)
-    r.record = baseline.record;
-    bound = true;
-    Qa(base::DictValue().Set("event", "stand-in").Set("space", space));
-  }
-  return bound;
+  std::vector<phone_sync::StandInProfile> profiles;
+  for (const auto& [folder, remote] : links_) profiles.push_back({folder, remote});
+  return phone_sync::BindStandIns(profiles, r.ids, r.hub, r.record, [this](base::DictValue event) { Qa(std::move(event)); });
 }
 
 // The ids, then the record; then a fresh round, which brings the Hub's library in. A save that fails leaves a stand-in (no ids) or one whose record is seeded again (BindStandIns).

@@ -44,19 +44,6 @@ bool CanStage(Profile* profile) {
          HasWritableWorkspaceRegistry(profile->GetPrefs());
 }
 
-std::string EnsureHomeSpace(PrefService* prefs) {
-  auto registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
-  if (!InitializeWorkspaceRegistry(registry)) {
-    return {};
-  }
-  const std::string home = ResolveSpaceID(registry, "");
-  if (prefs->GetDict(kWorkspaceRegistryPref).empty()) {
-    MarkStandInIfSpacesWereLost(registry, !prefs->GetString(kProfileSyncIdPref).empty(), prefs->GetBoolean(kProfileSpacesRemovedPref));
-    prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
-  }
-  return home;
-}
-
 void AppendPin(base::ListValue& pending,
                const std::string& space,
                const std::string& folder,
@@ -149,7 +136,7 @@ void SeedCrescentWelcomeLibrary(Profile* profile, BrowserWindowInterface* browse
   }
 
   // The first Space of the registry: Default's Home, or, after an import into Default, the first imported Space (import keeps the source's order).
-  const std::string home = EnsureHomeSpace(prefs);
+  const std::string home = GiveProfileItsFirstSpace(profile, "welcome");
   auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
   const auto folder = CreateSidebarFolder(
       folders, prefs->GetDict(kWorkspaceRegistryPref), home,
@@ -205,7 +192,7 @@ void StageWelcomeFavorites(Profile* profile,
     return;
   }
   if (!favorites.empty()) {
-    const std::string home = EnsureHomeSpace(prefs);
+    const std::string home = GiveProfileItsFirstSpace(profile, "welcome");
     if (home.empty()) {
       return;
     }

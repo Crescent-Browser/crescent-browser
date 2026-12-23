@@ -37,6 +37,7 @@ namespace crescent::phone_sync {
 struct CollectedSpace {
   std::string id, name, icon;
   bool stand_in = false;  // a Space kept only as a place to open pages in (workspace_registry.h: kSpaceStandInKey): not published until a pin, a folder, a name or an icon of the person's is in it
+  std::set<std::string> inherited_pins;  // a stand-in's pins that the browser put in it because their own Space was lost (workspace_registry.h: kSpaceStandInPinsKey): none of them makes it the person's
 };
 struct CollectedFolder {
   std::string id, name;
