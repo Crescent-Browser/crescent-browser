@@ -1,6 +1,6 @@
 # Removing things on the other computers, without questions
 
-Status: idea, 2026-12-24, for two independent reviews. Nothing here is built. Written against main 1e5dd8d9.
+Status: 2026-12-24. Section 7 is the joint version after two independent reviews (Fable 5.2, GPT-6.3 Astra); sections 4 and 5 are the ideas they were given. Nothing here is built. Written against main 1e5dd8d9.
 
 ## 1. What the owner wants
 
@@ -70,3 +70,46 @@ Sketch, open to change:
 11. Removal by another device while this one lost the thing: neither side may revive or trash it against what the person did.
 12. The joined computer and the Hub's computer; a move of the Hub from one to the other; a phone.
 13. A thing that is brought back again and again because something here cannot hold it (refused, over a limit): no loop.
+
+## 7. The joint version
+
+Both reviews came to the same rule before they read section 4: **what is missing with no record that it was deleted here is kept, and brought back; no question.** Both rejected step 1 of the sketch (a watcher of the
+preferences), because a rolled-back import, a move taken back, a linked registry and the apply round also make ids leave a valid list. What follows takes that in. "Marker" is the record of one deletion.
+
+**7.1 A marker is written by the deletion itself.** The few operations that delete for the person write it, in the same change of preferences as the list, committed at once: Delete Space, Delete Folder (with or without its pages),
+the last Space, a removed import, a pin's removal. Everything else that drops an id writes none, and none is the default: moves and moves taken back, import into a Profile and its rollback, linking, drafts, the
+apply round (Spaces, folders and pins; the pins' present funnel `SnapshotRemove` and the comparison in `SaveKeptPins` say which caller it is). In debug and test builds an id that leaves either list with neither a marker nor a named reason fails the test.
+
+**7.2 A marker is an errand, not a history.** It has a random id of its own. It is dropped when the thing is present again, and when the Hub shows the thing in its Trash (or purged) and the record is written. The record keeps the
+ids of the markers it has carried out, so that a marker that comes back with old preferences does nothing. No limit in number for those not carried out. Never dropped by age.
+
+**7.3 The core.** `LostPin` becomes "lost node", for pins, folders and Spaces of a covered Profile: released from the record, not trashed, not counted, brought back by the apply round. Every path that can write `node.trash` for this
+computer's own deletion asks for the marker, `clean_below` too.
+
+**7.4 A deletion takes only what the person had.** A Space (as a folder now) that holds, on the Hub, a page this computer never had stays with only that in it; the rest of it goes. Another device's open tabs do not hold it.
+Checked against the Hub's tree when the plan is made. A page added in the seconds between plan and arrival goes to the Trash with the Space, from where it can be put back: accepted, no protocol change. A deleted Profile takes everything,
+as its dialog says.
+
+**7.5 Profiles.** Only a deletion somebody made trashes and purges a Profile: Crescent's dialog, or Chromium's own delete record. `GoneProfiles` and `DeletedByAbsence` only let go: the Hub keeps the Profile, nothing is purged. Of Chromium's
+records, a deletion for a failed sign-in or by policy lets go too, if the reason can be told; else it counts as a deletion, as today. The Profile's sync id is also kept in a small file of its own in the Profile's folder; when the preference lacks it, it is read from there, else
+from the map of folders if exactly one id was last seen in that folder and no other Profile uses it, else a new one is made. This is asked before any id is made, on both roles.
+
+**7.6 Children of something lost are not re-homed on the Hub.** The collector says which nodes it placed for want of their parent. The publisher leaves those where the Hub has them, the apply round takes the Hub's place for them.
+
+**7.7 The other direction.** The apply round removes a thing here only when the Hub shows it in the Trash or in its list of purged ids. One that is merely not there is lost by the Hub (a restored Hub): the record lets go, and it is sent again.
+
+**7.8 Before a send** the read-back covers every input of a deletion: the marker lists, the Profile id, the last-Space marks, the import's library. `ids.json` missing while the record has bound ids: nothing is sent until the ids are
+read from the Hub again (or, if that cannot be done safely, nothing is trashed).
+
+**7.9 The starter Home** that a reset Profile gets is a stand-in while untouched: not sent, and gone when the real Spaces are back.
+
+**7.10 The question.** On the sending side it goes, in the same change: it could only ask about the person's own deletion. On the receiving side it goes for removals placed by a computer that says it follows this plan (a `settings`
+record per device), and stays for those of an older version, until none is in use.
+
+**7.11 Accepted, written down.** Old preferences put back bring back what was deleted since (it can be deleted again; the other rule, removing what is present and was deleted once, could take something made again on purpose). A deletion made offline on
+v0.1.5, or whose every trace is lost, comes back once. A Profile whose folder was deleted by hand stays on the Hub. Open tabs of a device are its own rows and close by absence, as now.
+
+**7.12 The phone.** Its library, its baseline and its queue are to be checked for being saved together (then a loss is a loss of all, and nothing is sent). If they are not, the same rule comes to the phone, as its own change.
+
+**Order.** (1) Core: 7.3, 7.4, 7.7 and the counting, behind the snapshot's flag, with tests that fail without them. (2) Host: 7.1, 7.2, 7.6, 7.8 on both roles, and the flag; ships with (1). (3) Profiles: 7.5, 7.9. (4) The question: 7.10. (5) 7.12. No release has a part
+of (1) to (3) without the others.
