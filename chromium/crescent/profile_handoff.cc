@@ -1593,7 +1593,9 @@ class SwipeHandler : public ui::EventHandler, public gfx::AnimationDelegate {
   int samples_ = 0;
   base::TimeTicks last_time_;
   base::TimeTicks stepping_since_;  // From the end of a slide out until the new Space's lists stand or slide in.
+#if BUILDFLAG(IS_WIN)
   int queued_step_ = 0;             // A wheel's tick that came meanwhile.
+#endif
   int queued_for_testing_ = 0;
   Window stepped_to_;  // The window the last step went to (this one, or another Profile's).
   double from_ = 0, to_ = 0;
