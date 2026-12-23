@@ -1831,6 +1831,19 @@ class ConfigService::Worker {
         if (!target.empty() && base::DirectoryExists(target)) wanted.emplace_back(target, base::FilePathWatcher::Type::kRecursive);
       }
     }
+#if BUILDFLAG(IS_WIN)
+    // A watch here stays with the folder it was opened on: when another takes its place, or it is moved away, only the folder around it says so.
+    link_target_folders_.clear();
+    const size_t targets = wanted.size();
+    for (size_t i = 0; i < targets; ++i) {
+      base::FilePath folder;
+      if (wanted[i].second != base::FilePathWatcher::Type::kRecursive || !base::NormalizeFilePath(wanted[i].first, &folder)) continue;
+      const base::FilePath around = folder.DirName();
+      if (std::ranges::any_of(wanted, [&](const auto& other) { return other.first == around && other.second == base::FilePathWatcher::Type::kRecursive; })) continue;
+      link_target_folders_[around].emplace_back(folder, FolderMade(folder));
+      wanted.emplace_back(around, base::FilePathWatcher::Type::kNonRecursive);
+    }
+#endif
     std::map<base::FilePath, std::unique_ptr<HeardWatcher>> watchers;
     bool made = false;
     for (const auto& [path, type] : wanted) {
@@ -1885,9 +1898,27 @@ class ConfigService::Worker {
     // In place of a folder that is not there Windows watches the nearest one that is, and reports all that happens in it (Omarchy writes its other files beside
     // current/). Nothing has changed while the folder is still not there.
     if (!error && absent_theme_watches_.contains(path) && !base::PathExists(path)) return;
+    // The folder around a link's target has other things in it: only the target's own coming and going counts.
+    if (const auto around = link_target_folders_.find(path); !error && around != link_target_folders_.end()) {
+      bool same = true;
+      for (const auto& [folder, made] : around->second) {
+        if (FolderMade(folder) == made) continue;
+        same = false;
+        // Its watch is still on the folder that was there.
+        std::erase_if(theme_watchers_, [&](const auto& watcher) { return !link_target_folders_.contains(watcher.first); });
+      }
+      if (same) return;
+    }
 #endif
     ScheduleReload();
   }
+#if BUILDFLAG(IS_WIN)
+  // When the folder at `path` was made, which tells it from another in its place; none when nothing is there.
+  static base::Time FolderMade(const base::FilePath& path) {
+    base::File::Info info;
+    return base::GetFileInfo(path, &info) ? info.creation_time : base::Time();
+  }
+#endif
 
   // The hooks folder as it is now, with what is known of each hook's last run. True when that differs from before.
   bool LookAtHooks() {
@@ -2191,6 +2222,8 @@ class ConfigService::Worker {
   std::optional<ShippedThemes> shipped_;
   std::map<base::FilePath, std::unique_ptr<HeardWatcher>> theme_watchers_;
 #if BUILDFLAG(IS_WIN)
+  // By the folder around them: the folders that themes/ and the themes in it link to, and when each was made.
+  std::map<base::FilePath, std::vector<std::pair<base::FilePath, base::Time>>> link_target_folders_;
   std::set<base::FilePath> absent_theme_watches_;  // watched paths that were not there at the last reload
 #endif
   bool omarchy_seen_ = false;

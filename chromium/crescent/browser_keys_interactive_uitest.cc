@@ -24,6 +24,7 @@
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/browser_widget.h"
 #include "chrome/test/base/ui_test_utils.h"
+#include "components/constrained_window/constrained_window_views.h"
 #include "components/javascript_dialogs/app_modal_dialog_controller.h"
 #include "components/javascript_dialogs/app_modal_dialog_queue.h"
 #include "components/javascript_dialogs/app_modal_dialog_view.h"
@@ -38,6 +39,7 @@
 #include "crescent/workspace_registry.h"
 #include "ui/base/clipboard/test/test_clipboard.h"
 #include "ui/base/base_window.h"
+#include "ui/base/models/dialog_model.h"
 #include "ui/base/test/ui_controls.h"
 #include "ui/events/event_handler.h"
 #include "ui/views/controls/menu/menu_controller.h"
@@ -613,6 +615,23 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, OnlyAnOrdinaryPopupOffersSettings) {
   EXPECT_FALSE(offers(BrowserWindowCreateParams(BrowserWindowInterface::TYPE_POPUP, *profile->GetPrimaryOTRProfile(/*create_if_needed=*/true), true)));
   EXPECT_FALSE(offers(BrowserWindowCreateParams::CreateForApp("an app", true, gfx::Rect(), profile, true)));
   EXPECT_FALSE(offers(BrowserWindowCreateParams::CreateForDevTools(profile)));
+}
+
+// What Settings asks opens over the middle of Settings, which is not a browser window: Chromium left such a dialog in the corner of the screen.
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ADialogOpensOverTheWindowThatAsks) {
+  views::Widget window;
+  views::Widget::InitParams params(views::Widget::InitParams::CLIENT_OWNS_WIDGET, views::Widget::InitParams::TYPE_WINDOW);
+  params.bounds = gfx::Rect(300, 80, 700, 500);
+  window.Init(std::move(params));
+  window.Show();
+  views::Widget* const dialog = constrained_window::ShowBrowserModal(
+      ui::DialogModel::Builder().SetTitle(u"Reset all shortcuts?").AddOkButton(base::DoNothing()).AddCancelButton(base::DoNothing()).Build(), window.GetNativeWindow());
+  const gfx::Rect over = window.GetWindowBoundsInScreen();
+  const gfx::Rect asks = dialog->GetWindowBoundsInScreen();
+  EXPECT_TRUE(over.Contains(asks)) << over.ToString() << " " << asks.ToString();
+  EXPECT_NEAR(over.CenterPoint().x(), asks.CenterPoint().x(), 2);
+  EXPECT_NEAR(over.CenterPoint().y(), asks.CenterPoint().y(), 2);
+  dialog->CloseNow();
 }
 #endif
 

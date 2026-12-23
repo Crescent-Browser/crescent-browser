@@ -430,6 +430,13 @@ void LinkedFolders() {
     Require(Primary("harbor") == kSecond, "as they were");
     Require(base::Move(browser.Outside().AppendASCII("away"), elsewhere), "and comes back");
     Require(WaitUntil([&] { return browser.StatusOf("harbor") && browser.StatusOf("harbor")->error.empty(); }), "read again");
+    // Another folder takes the target's place, as a tool that writes a folder anew does; an edit in that one is seen too.
+    const base::FilePath next = browser.Outside().AppendASCII("next");
+    Write(next.AppendASCII("harbor").AppendASCII("crescent.toml"), Harbor("#5F7894"));
+    Require(base::Move(elsewhere, browser.Outside().AppendASCII("before")) && base::Move(next, elsewhere), "another folder in the target's place");
+    Require(WaitUntil([] { return Primary("harbor") == kFirst; }), "the folder that took the target's place is read");
+    Write(elsewhere.AppendASCII("harbor").AppendASCII("crescent.toml"), Harbor("#A03050"));
+    Require(WaitUntil([] { return Primary("harbor") == kSecond; }), "and watched");
   }
   {
     // A theme folder, and a theme's file, that are links.
