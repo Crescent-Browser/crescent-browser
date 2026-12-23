@@ -90,7 +90,7 @@ test('a PC that can only join: it signs in first, page 2 offers only this comput
   }
 });
 
-test('a PC needs no account: “Use just this PC” on page 1 goes past Import, which has nothing to offer yet, to Appearance and claims nothing', async () => {
+test('a PC needs no account: “Use just this PC” on page 1 goes past Import where the browser offers none, to Appearance, and claims nothing', async () => {
   const page = await load({accountSetup: account({lookup: {state: 'guest'}})}, PC);
   assert.ok(page.visible('setup-local'));
   page.click('setup-local');
@@ -98,11 +98,38 @@ test('a PC needs no account: “Use just this PC” on page 1 goes past Import, 
   assert.equal(page.step, 5);
   assert.ok(page.visible('look-back'));
   assert.deepEqual(page.messages('accountSetup').filter(m => m.args[0] !== 'lookup'), []);
-  // A Mac shows the step in any case, and so does a PC once it can import.
+  // A Mac shows the step in any case, and so does a PC that can import.
   const importing = await load({accountSetup: account({lookup: {state: 'guest'}})}, {...PC, server: {...PC.server, importAvailable: true}});
   importing.click('setup-local');
   await importing.settle();
   assert.equal(importing.step, 2);
+});
+
+test('on a PC, Import says “PC”, offers no passwords and says what the open browser held', async () => {
+  // What the browser answers there: no Keychain note and no passwords item (onboarding_ui.cc DetectSources).
+  const sources = [
+    {id: 'chrome', name: 'Chrome', found: true, letter: 'C', color: '#4a8', tags: ['Bookmarks'], keychainNote: '', passwordsItem: ''},
+    {id: 'firefox', name: 'Firefox', found: false, letter: 'F', color: '#e66', tags: []},
+  ];
+  const previewSources = [{id: 'chrome', name: 'Chrome', profiles: [{token: 'one', name: 'One', items: 3}],
+    heldNote: 'Chrome is open, so some of its files couldn’t be read. Quit it, then go Back and choose Review import again.'}];
+  const page = await load({accountSetup: account({lookup: {state: 'guest'}}), detectSources: sources, previewSources},
+    {...PC, server: {...PC.server, importAvailable: true}});
+  page.click('setup-local');
+  await page.settle();
+  page.mutated();  // (what the script has written since the page was read is worded as it arrives)
+  assert.equal(page.step, 2);
+  assert.match(page.$('sources-status').textContent, /on this PC/);
+  assert.match(page.$('sources').textContent, /Not on this PC/);
+  const chooser = page.document.querySelector('.step[data-step="2"]').textContent;
+  page.click('sources-continue');
+  await page.settle();
+  page.mutated();
+  assert.equal(page.step, 3);
+  const review = page.$('review').textContent;
+  assert.match(review, /Chrome is open, so some of its files couldn’t be read/);
+  assert.equal(page.$('review').querySelectorAll('[data-passwords]').length, 0);
+  assert.doesNotMatch(chooser + review, /\bMac\b|macOS|Keychain|password/i);
 });
 
 test('only a signed-out PC is offered that: not a Mac, and not once there is an account to answer for', async () => {

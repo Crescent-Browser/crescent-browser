@@ -101,6 +101,7 @@
 #include "crescent/browser_import_files.h"
 #include "crescent/source_safe_storage.h"
 #include "crescent/import_keychain.h"
+#include "crescent/import_review.h"
 #include "crescent/browser_import_parser.mojom.h"
 #include "crescent/mac_notifications.h"
 #include "crescent/onboarding_resources.h"
@@ -189,43 +190,44 @@ const ImportSourceInfo* SourceById(std::string_view id) {
   return FindImportSourceById(id);
 }
 
-// Automated QA passes a synthetic "Application Support" folder here, so
-// detection never looks at a person's real browser data. (On macOS
-// base::GetHomeDir() is NSHomeDirectory() and ignores HOME.)
+// Automated QA passes a synthetic folder here, so detection never looks at a
+// person's real browser data: "Application Support" itself on macOS, and on
+// Windows a folder holding "Local" and "Roaming". (On macOS base::GetHomeDir()
+// is NSHomeDirectory() and ignores HOME.)
 constexpr char kImportSourceRootSwitch[] = "crescent-import-source-root";
 
-base::FilePath ApplicationSupport() {
+ImportFolders SourceRoots() {
   const auto* command_line = base::CommandLine::ForCurrentProcess();
-  if (command_line->HasSwitch(kImportSourceRootSwitch)) {
-    const auto root = command_line->GetSwitchValuePath(kImportSourceRootSwitch);
-    return root.IsAbsolute() && !root.ReferencesParent() ? root : base::FilePath();
-  }
-#if BUILDFLAG(IS_MAC)
-  return base::GetHomeDir().Append("Library").Append("Application Support");
-#else
-  return base::FilePath();
-#endif
+  if (!command_line->HasSwitch(kImportSourceRootSwitch)) return SystemImportFolders();
+  ImportFolders out;
+  const auto root = command_line->GetSwitchValuePath(kImportSourceRootSwitch);
+  if (!root.IsAbsolute() || root.ReferencesParent()) return out;
+  out.support = root;
+  out.local = root.AppendASCII("Local");
+  out.roaming = root.AppendASCII("Roaming");
+  return out;
 }
 
-// The source's default data folder (empty when unknown on this platform).
-base::FilePath SourceFolder(const ImportSourceInfo& source) {
-  const auto root = ApplicationSupport();
-  return root.empty() ? root : root.AppendASCII(source.folder);
-}
+// The sources to list, and where each one found is (by id).
+using DetectedSources = std::pair<base::ListValue, std::map<std::string, base::FilePath>>;
 
 // Existence checks only: no source file is opened or read here.
-base::ListValue DetectSources() {
-  base::ListValue list;
+DetectedSources DetectSources() {
+  const auto roots = SourceRoots();
+  DetectedSources detected;
   for (const auto& source : kImportSources) {
     if (source.file) continue;  // A file the person picks, never found.
-    const auto folder = SourceFolder(source);
+    const auto folder = UsualSourceFolder(source, roots);
     const bool found = !folder.empty() && base::DirectoryExists(folder) &&
                        base::PathExists(folder.AppendASCII(source.marker));
     // The main sources always, any other only when it is on this Mac.
     if (!found && !source.primary) continue;
+    if (found) detected.second.emplace(source.id, folder);
+    // Saved passwords can't be read on a PC, so none are offered there.
+    const bool passwords = !BUILDFLAG(IS_WIN) && !source.safe_storage.empty();
     base::ListValue tags;
     ForEachImportTag(source, [&](std::string_view tag) { tags.Append(std::string(tag)); });
-    list.Append(base::DictValue()
+    detected.first.Append(base::DictValue()
                     .Set("id", std::string(source.id))
                     .Set("name", std::string(source.name))
                     .Set("found", found)
@@ -240,9 +242,17 @@ base::ListValue DetectSources() {
                                              : std::string())
                     // Its saved passwords can come too (the import sheet's "Also import saved passwords"), and the
                     // Keychain item macOS will ask about for them. Empty: none Crescent can read (Firefox, Zen).
-                    .Set("passwordsItem", source.safe_storage.empty() ? std::string() : KeychainItem(source)));
+                    .Set("passwordsItem", passwords ? KeychainItem(source) : std::string()));
   }
-  return list;
+  return detected;
+}
+
+// Reads a source from its usual folder; off the UI thread, where finding that
+// folder may look for it.
+ImportSnapshotBytes ReadUsualSource(const std::string& id, scoped_refptr<SourceSafeStorage> key) {
+  const auto* source = SourceById(id);  // Checked before it was queued.
+  return ReadBrowserImportSnapshot(UsualSourceFolder(*source, SourceRoots()), std::string(source->name),
+                                   std::move(key));
 }
 
 // --- Handler -----------------------------------------------------------------
@@ -1360,14 +1370,9 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         base::BindOnce(&DetectSources),
         base::BindOnce(&WelcomeHandler::Detected, weak_.GetWeakPtr(), args[0].Clone()));
   }
-  void Detected(base::Value id, base::ListValue sources) {
-    detected_.clear();
-    for (const auto& source : sources) {
-      const auto* dict = source.GetIfDict();
-      if (dict && dict->FindBool("found").value_or(false) && dict->FindString("id"))
-        detected_.insert(*dict->FindString("id"));
-    }
-    Resolve(id, base::Value(std::move(sources)));
+  void Detected(base::Value id, DetectedSources detected) {
+    detected_ = std::move(detected.second);
+    Resolve(id, base::Value(std::move(detected.first)));
   }
 
   // Previews the selected detected sources through the existing read-only
@@ -1396,8 +1401,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     const auto* source = SourceById(preview_queue_.front());
     base::ThreadPool::PostTaskAndReplyWithResult(
         FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
-        base::BindOnce(&ReadBrowserImportSnapshot, SourceFolder(*source), std::string(source->name),
-                       KeyFor(*source)),
+        base::BindOnce(&ReadUsualSource, std::string(source->id), KeyFor(*source)),
         base::BindOnce(&WelcomeHandler::SnapshotRead, weak_.GetWeakPtr(), preview_generation_));
   }
   // One key per Keychain item while this page is open, so macOS asks once
@@ -1452,6 +1456,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     }
     base::ListValue list;
     EncryptedFiles encrypted;
+    bool held = false;
     for (const auto& value : *profiles) {
       const auto* library = value.GetIfDict();
       if (!library || !IsValidImportedLibrary(*library)) continue;
@@ -1463,6 +1468,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
       const auto* issues = library->FindList("issues");
       if (!name || !token) continue;
       const auto files = FindEncryptedFiles(issues);
+      held |= issues && ImportSourceHeldFiles(*issues);
       encrypted.not_read |= files.not_read;
       encrypted.older_copy |= files.older_copy;
       list.Append(base::DictValue()
@@ -1480,6 +1486,11 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     const auto note = EncryptedFilesNote(*source, key ? key->state() : SourceSafeStorage::State::kNotAsked,
                                          encrypted, "Open the import sheet");
     if (!note.empty()) result.Set("encryptedNote", note);
+    // Windows: what the open browser held, such as the tabs it has open.
+    if (held)
+      result.Set("heldNote", std::string(source->name) +
+                                 " is open, so some of its files couldn’t be read. Quit it, then go Back and choose "
+                                 "Review import again.");
     PreviewDone(std::move(result).Set("profiles", std::move(list)));
   }
 
@@ -1492,7 +1503,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     const auto* source = args.size() > 1 && args[1].is_string() ? SourceById(args[1].GetString()) : nullptr;
     if ((window || standalone()) && ImportAvailable() && MayImport()) {
       // From the last (off-thread) detection; no file access on this thread.
-      const bool found = source && detected_.contains(std::string(source->id));
+      const auto found = source ? detected_.find(std::string(source->id)) : detected_.end();
       // The page's id for this sheet (what becomes of it is recorded under it: importRuns) and its own choices
       // (Profiles by source token, and saved passwords): with Profiles the sheet starts with them and closes
       // itself when the import is saved. Without them the person confirms in the sheet as before.
@@ -1503,11 +1514,12 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         if (args.size() > 3 && args[3].is_list())
           for (const auto& token : args[3].GetList())
             if (token.is_string() && !token.GetString().empty()) run.tokens.push_back(token.GetString());
-        run.passwords = args.size() > 4 && args[4].is_bool() && args[4].GetBool() && source && !source->safe_storage.empty();
+        run.passwords = !BUILDFLAG(IS_WIN) && args.size() > 4 && args[4].is_bool() && args[4].GetBool() && source &&
+                        !source->safe_storage.empty();
         auto_run = std::move(run);
       }
       switch (ShowBrowserImportFor(web_ui()->GetWebContents(), window, source ? std::string(source->name) : std::string(),
-                                   found ? SourceFolder(*source) : base::FilePath(),
+                                   found != detected_.end() ? found->second : base::FilePath(),
                                    source ? KeyFor(*source) : nullptr, std::move(auto_run))) {
         case ImportSheetResult::kOpened: status = "opened"; break;
         case ImportSheetResult::kAlreadyOpen: status = "already-open"; break;
@@ -1921,7 +1933,7 @@ class WelcomeHandler : public content::WebUIMessageHandler {
     contents->GetController().LoadURLWithParams(params);
   }
 
-  std::set<std::string> detected_;
+  std::map<std::string, base::FilePath> detected_;  // Found sources' folders, by id.
   std::vector<WelcomePin> favorite_draft_;
   std::vector<std::string> preview_queue_;
   // Source Safe Storage keys by Keychain account (see KeyFor).
