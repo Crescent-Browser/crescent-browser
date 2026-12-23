@@ -190,6 +190,45 @@ std::string Str(const base::DictValue& record, const char* key) {
   return value ? *value : std::string();
 }
 
+// Lets go of the folder records that cannot be placed: their Space is not in the registry, or the folder they are in is not kept. False when nothing was changed (the list is fine, the registry cannot be read, or what is
+// left would still not be valid).
+bool RepairFoldersWithoutSpaces(PrefService* prefs) {
+  const base::DictValue& folders = prefs->GetDict(kSidebarFoldersPref);
+  const base::DictValue& registry = prefs->GetDict(kWorkspaceRegistryPref);
+  if (folders.empty() || !prefs->IsUserModifiablePreference(kSidebarFoldersPref)) return false;
+  if (!registry.empty() && !IsValidWorkspaceRegistry(registry)) return false;
+  if (!registry.empty() && IsValidSidebarFolders(folders, registry)) return false;
+  const base::ListValue* records = folders.FindList("folders");
+  if (!records) return false;
+  std::set<std::string> kept;
+  for (bool grew = true; grew;) {
+    grew = false;
+    for (const base::Value& value : *records) {
+      const base::DictValue* record = value.GetIfDict();
+      const std::string* id = record ? record->FindString("id") : nullptr;
+      const std::string* space = record ? record->FindString("space_id") : nullptr;
+      const std::string* parent = record ? record->FindString("parent_id") : nullptr;
+      if (!id || !space || !parent || kept.contains(*id) || !HasSpaceID(registry, *space) || (!parent->empty() && !kept.contains(*parent))) continue;
+      kept.insert(*id);
+      grew = true;
+    }
+  }
+  base::ListValue left;
+  for (const base::Value& value : *records) {
+    const base::DictValue* record = value.GetIfDict();
+    const std::string* id = record ? record->FindString("id") : nullptr;
+    if (id && kept.contains(*id)) left.Append(value.Clone());
+  }
+  base::DictValue repaired;
+  if (!left.empty()) {
+    repaired.Set("version", 1);
+    repaired.Set("folders", std::move(left));
+  }
+  if (!repaired.empty() && !IsValidSidebarFolders(repaired, registry)) return false;
+  SetSidebarFolders(prefs, std::move(repaired), removals::Why::kRepaired);
+  return true;
+}
+
 // nullopt when what the Profile has cannot be read as it is meant to be: a Space registry or a folder list that is there but not valid (damaged, or from a newer version) is not "no Spaces":
 // leaving it out of the snapshot leaves what the Hub was told as it is, where an empty list would have the Hub's Spaces trashed.
 std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<BrowserWindowInterface*>& windows, bool with_tabs = false) {
@@ -226,6 +265,9 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
       out.spaces.push_back(CollectedSpaceOf(*space));  // (the flag of a stand-in Space is read here too: the live path must not publish the untouched starter)
     }
   }
+  // Folders whose Space is not in the registry (the registry was lost or put back older) are lost, not deleted: they are let go of here, which is no deletion (no marker), and the Hub, which still has them, brings
+  // them back with their Space in an apply round. Left as they were, the Profile could not be read at all and nothing would ever come back (docs/plans/removals-without-questions.md, 7.9).
+  RepairFoldersWithoutSpaces(prefs);
   const base::DictValue& folders = prefs->GetDict(kSidebarFoldersPref);
   if (!folders.empty() && (!registry_ok || !IsValidSidebarFolders(folders, registry))) {
     return std::nullopt;
@@ -800,8 +842,9 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
     }
   }
   if (noted.on) {
-    // Markers that are finished, or whose thing is here again, end (the file first). Those made for another vault do nothing and are left; one the ids contradict is never used.
+    // Markers that are finished, or whose thing is here again, end (the file first). Those made for another vault (an earlier pairing) do nothing, and are dropped; one the ids contradict is never used.
     std::set<std::string> ended = noted.use.finished;
+    ended.insert(noted.use.other_vault.begin(), noted.use.other_vault.end());
     ended.insert(noted.withdrawn.begin(), noted.withdrawn.end());
     ledger->Ended(ended);
     if (!noted.use.contradicted.empty()) LOG(WARNING) << "removals: " << noted.use.contradicted.size() << " marker(s) do not agree with the ids kept; they are not used";
