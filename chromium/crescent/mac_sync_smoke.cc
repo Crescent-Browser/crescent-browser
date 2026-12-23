@@ -457,21 +457,31 @@ void MassRemovals() {
   Check(FilterSend(&snapshot, record.Serialize(), none, &hub).held[0].removed == 29, "one the Hub no longer has (purged) is not counted");
   // The person said remove: the send goes as it is.
   Answers remove;
-  Answer(&remove, Direction::kSend, "p", true);
+  Answer(&remove, held.held[0], true);
   snapshot = now;
   SendFilter confirmed = FilterSend(&snapshot, record.Serialize(), remove);
   Check(confirmed.held.empty() && confirmed.send && snapshot.covered.count("p") && !confirmed.record_changed, "confirmed: the send goes, nothing is held");
+  // The answer is for what the question showed: five more pages lost before the send, and it asks again. Fewer than shown (a send that partly went through) is still agreed to.
+  snapshot = now;
+  snapshot.nodes.erase(std::remove_if(snapshot.nodes.begin(), snapshot.nodes.end(), [](const csync::PublishNode& n) { return n.id >= "n45" && n.id <= "n49"; }), snapshot.nodes.end());
+  const SendFilter grown = FilterSend(&snapshot, record.Serialize(), remove);
+  Check(grown.held.size() == 1 && grown.held[0].removed == 50 && !grown.send, "45 confirmed, 50 gone: held again, nothing sent");
+  Check(grown.held.size() == 1 && grown.held[0] != held.held[0], "and it is a new question");
+  snapshot = now;
+  snapshot.nodes.push_back(PNode("n0", "pin", "s"));
+  Check(FilterSend(&snapshot, record.Serialize(), remove).held.empty(), "45 confirmed, 44 left: the answer covers them");
   // The person said bring them back: the record lets go of what the browser lost, so nothing is trashed.
   Answers keep;
-  Answer(&keep, Direction::kSend, "p", false);
+  Answer(&keep, held.held[0], false);
   snapshot = now;
   SendFilter kept = FilterSend(&snapshot, record.Serialize(), keep);
   Check(kept.held.empty() && kept.record_changed && kept.kept.count("p") && csync::Published::Parse(kept.record).entries.size() == 2 + 15, "keep: the record forgets the 45 lost pages and keeps the rest");
   Check(csync::CountDropped(snapshot, csync::Published::Parse(kept.record)).empty(), "and nothing is dropped any more");
   // An answer changes sides, never both.
   Answers both_ways;
-  Answer(&both_ways, Direction::kApply, "p", true);
-  Answer(&both_ways, Direction::kApply, "p", false);
+  const Held both_question{Direction::kApply, "p", "Work", 45, 61};
+  Answer(&both_ways, both_question, true);
+  Answer(&both_ways, both_question, false);
   Check(both_ways.apply_keep.count("p") && !both_ways.apply_remove.count("p") && both_ways.send_remove.empty(), "the last answer for a Profile and a direction is the one that stands");
   // A Profile that is not listed (deleted) is not a mass removal.
   csync::PublishSnapshot deleted = now;
@@ -674,7 +684,7 @@ void RealMacRun() {
   using namespace crescent::mass_removal;
   std::vector<Held> shown = {{Direction::kSend, "pa", "Work", 33, 45}, {Direction::kApply, "pb", "Reading", 30, 40}};
   Answers answers;
-  Answer(&answers, Direction::kSend, "pa", /*remove=*/false);
+  Answer(&answers, shown[0], /*remove=*/false);
   const Answers used = answers;
   // The question was cleared by the answer; the send then finds nothing held, and the Profile's lost pages were let go of in the record (kept).
   shown.erase(shown.begin());
@@ -683,15 +693,53 @@ void RealMacRun() {
   Check(answers.send_keep.empty() && answers.send_remove.empty(), "the answer is used up by the send that went through");
   Check(shown.size() == 1 && shown[0].direction == Direction::kApply, "the apply side's question is not touched by a send");
   Answers again;
-  Answer(&again, Direction::kSend, "pa", /*remove=*/true);
+  const Held send_question{Direction::kSend, "pa", "Work", 33, 45};
+  Answer(&again, send_question, /*remove=*/true);
   after = AfterSend(&shown, &again, {}, again, {}, /*failed=*/false);
   Check(!after.apply_again && again.send_remove.empty(), "\"Remove them everywhere\": no apply round, and the answer does not stay to be used by the next mass removal");
   Answers kept_for_later;
-  Answer(&kept_for_later, Direction::kSend, "pa", /*remove=*/false);
+  Answer(&kept_for_later, send_question, /*remove=*/false);
   after = AfterSend(&shown, &kept_for_later, {}, kept_for_later, {"pa"}, /*failed=*/true);
   Check(!after.apply_again && kept_for_later.send_keep.count("pa") == 1, "a send that failed uses nothing up and asks for nothing (the next send does)");
   after = AfterSend(&shown, &kept_for_later, {{Direction::kSend, "pa", "Work", 33, 45}}, {}, {}, /*failed=*/false);
   Check(after.held_changed && shown.size() == 2, "a send that still finds a mass removal shows its question again");
+  // An answer is used up only by a round or a send that looked at its Profile.
+  Answers two;
+  Answer(&two, {Direction::kSend, "pa", "Work", 33, 45, "", false, {"n1"}}, /*remove=*/true);
+  Answer(&two, {Direction::kSend, "pb", "Reading", 33, 45}, /*remove=*/false);
+  Answer(&two, {Direction::kApply, "pb", "Reading", 30, 40, "", false, {"n2"}}, /*remove=*/true);
+  Answer(&two, {Direction::kApply, "pa", "Work", 30, 40}, /*remove=*/false);
+  crescent::sync::PublishSnapshot looked;
+  for (const char* id : {"pa", "pb"}) {
+    crescent::sync::PublishNode node;
+    node.id = id;
+    node.type = "profile";
+    looked.nodes.push_back(node);
+  }
+  looked.removed_spaces = {{"s1", "pa"}, {"s2", "pb"}};
+  looked.emptied = {"pb"};
+  Check(SpokenFor(looked) == std::set<std::string>{"pa", "pb"}, "a snapshot that names no Profile speaks for each it lists");
+  for (const char* id : {"pa", "pb"}) {
+    crescent::sync::PublishNode space, tab;
+    space.id = std::string("space-") + id;
+    space.type = "space";
+    space.parent = id;
+    tab.id = std::string("tab-") + id;
+    tab.type = "tab";
+    tab.parent = "today:" + space.id;
+    looked.nodes.push_back(space);
+    looked.nodes.push_back(tab);
+  }
+  crescent::sync::PublishSnapshot none_left = looked;
+  Check(!LeaveOut(&none_left, {"pa", "pb"}), "with every Profile left out nothing may be sent");
+  Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
+  const Answers of_pa = AnswersFor(two, SpokenFor(looked));
+  Check(of_pa.send_remove.size() == 1 && of_pa.send_keep.empty() && of_pa.apply_remove.empty() && of_pa.apply_keep.count("pa"), "the answers of the Profile that is sent");
+  std::vector<Held> none_shown;
+  AfterSend(&none_shown, &two, {}, of_pa, {}, /*failed=*/false);
+  Check(two.send_remove.empty() && two.send_keep.count("pb"), "the other Profile's answer waits for its own send");
+  UseApplyAnswers(&two, {"pa"});
+  Check(two.apply_keep.empty() && two.apply_remove.count("pb"), "and for a round that reaches it");
   // Bug 5: the held question on the Hub Mac says the Hub still has the pages.
   const Held send{Direction::kSend, "pa", "Work", 33, 45};
   Check(Question(send, "your Hub").find("than it last told your Hub") != std::string::npos, "a joined Mac: what it last told its Hub");

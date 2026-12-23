@@ -4130,13 +4130,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   }
   // A mass removal that waits for the person (mass_removal_policy.h): what is held, and the two answers. `who`: what removed it (the apply side), `to`: who would be told (the send side).
   void HeldRows(views::View* card, const std::vector<mass_removal::Held>& held, const std::string& who, const std::string& to, bool on_hub_mac,
-                base::RepeatingCallback<void(mass_removal::Direction, std::string, bool)> answer) {
+                base::RepeatingCallback<void(mass_removal::Held, bool)> answer) {
     for (const mass_removal::Held& one : held) {
       Note(card, base::UTF8ToUTF16(mass_removal::Question(one, one.direction == mass_removal::Direction::kApply ? who : to, on_hub_mac)));
       Action(card, base::UTF8ToUTF16(mass_removal::RemoveHint(one.direction)), base::UTF8ToUTF16(mass_removal::RemoveLabel(one.direction)),
-             base::BindRepeating(answer, one.direction, one.profile, true));
+             base::BindRepeating(answer, one, true));
       Action(card, base::UTF8ToUTF16(mass_removal::KeepHint(one.direction)), base::UTF8ToUTF16(mass_removal::KeepLabel(one.direction)),
-             base::BindRepeating(answer, one.direction, one.profile, false));
+             base::BindRepeating(answer, one, false));
     }
   }
 #if BUILDFLAG(IS_MAC)
@@ -4609,7 +4609,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }
     // A removal that waits for the person (a Hub that removed most of a Profile, or a Mac that lost most of its pages).
     HeldRows(card, view.held, view.hub_name.empty() ? holder : view.hub_name, view.hub_name.empty() ? holder : view.hub_name, /*on_hub_mac=*/false,
-             base::BindRepeating([](mass_removal::Direction direction, std::string profile, bool remove) { crescent::mac_sync::MacSync::Get()->AnswerHeld(direction, profile, remove); }));
+             base::BindRepeating([](mass_removal::Held shown, bool remove) { crescent::mac_sync::MacSync::Get()->AnswerHeld(std::move(shown), remove); }));
     // Hub Profiles this Mac has no Profile for: an Add row each. A Profile that was made for one and has no window yet says so.
     for (const auto& profile : view.addable) {
       Action(card, base::UTF8ToUTF16((profile.name.empty() ? std::string("A Profile") : profile.name) + " · on " + holder + ", not on this Mac"), u"Add",
@@ -5217,7 +5217,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     }
     for (const std::string& line : state.unplaced) Note(card, base::UTF8ToUTF16(line));  // syncing, but not getting everything: never silent
     HeldRows(card, state.held, "a phone or another Mac", "your Hub", /*on_hub_mac=*/true,
-             base::BindRepeating([](mass_removal::Direction direction, std::string profile, bool remove) { phone_sync::PhoneSync::Get()->AnswerHeld(direction, profile, remove); }));
+             base::BindRepeating([](mass_removal::Held shown, bool remove) { phone_sync::PhoneSync::Get()->AnswerHeld(std::move(shown), remove); }));
     vpn_card_mode_ = VpnCardMode::kHost;  // (shown as its own card after this one: VpnCard)
     // The Hub of an account has no Turn Off: it is where every Mac and phone of the account syncs (owner decision 2026-12-06). The row is only a status then.
     if (OffersPhoneSyncTurnOff()) Action(card, u"Phone sync is on", u"Turn Off", call(&phone_sync::PhoneSync::TurnOff));

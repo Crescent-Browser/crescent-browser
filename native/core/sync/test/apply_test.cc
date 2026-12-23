@@ -964,7 +964,8 @@ void MassRemoval() {
     Publish(&host, snap, &record, "after the new page");
     // "Remove them here".
     ApplyOptions confirmed = g_options;
-    confirmed.confirmed_profiles = {"p1"};
+    confirmed.confirmed_removals = {{"p1", plan.held[0].ids}};
+    Check(plan.held[0].ids.size() == 40 && plan.held[0].ids.count("p1_n0") && !plan.held[0].ids.count("p1_n40"), "the question is about the 40");
     plan = PlanApply(snap, record, host.Nodes(), confirmed);
     Check(plan.held.empty() && Count(plan, ApplyAction::Kind::kRemove) == 40, "confirmed: the 40 are removed");
     std::vector<bool> done;
@@ -973,6 +974,25 @@ void MassRemoval() {
     record = AdoptBrowserForms(snap, record);
     Check(Publish(&host, snap, &record, "after the confirmed removal") == 0, "and nothing is sent back");
     CheckMirror(&host, snap, "confirmed");
+  }
+  {
+    // The person's "remove" is for what the question showed: 30 confirmed, 30 more thrown away before the round that uses the answer.
+    Host host;
+    PublishSnapshot snap = Many(80);
+    Published record;
+    Publish(&host, snap, &record, "first publish");
+    Check(trash_pins(&host, 0, 30), "30 of 80 pages thrown away");
+    const ApplyPlan asked = PlanApply(snap, record, host.Nodes(), g_options);
+    Check(asked.held.size() == 1 && asked.held[0].removed == 30, "30 are asked about");
+    ApplyOptions confirmed = g_options;
+    confirmed.confirmed_removals = {{"p1", asked.held[0].ids}};
+    Check(trash_pins(&host, 30, 60), "30 more thrown away");
+    const ApplyPlan grown = PlanApply(snap, record, host.Nodes(), confirmed);
+    Check(grown.held.size() == 1 && grown.held[0].removed == 60 && Count(grown, ApplyAction::Kind::kRemove) == 0, "a removal that has grown is asked about again, and nothing goes meanwhile");
+    confirmed.confirmed_removals = {{"p1", grown.held[0].ids}};
+    Check(Count(PlanApply(snap, record, host.Nodes(), confirmed), ApplyAction::Kind::kRemove) == 60, "confirmed again: the 60 are removed");
+    confirmed.confirmed_removals["p1"].insert("p1_n70");
+    Check(PlanApply(snap, record, host.Nodes(), confirmed).held.empty(), "an answer that covers more than is left still stands");
   }
   {
     Host host;
@@ -1041,8 +1061,10 @@ void MassRemoval() {
       Published mirrored;
       Publish(&other, mirror, &mirrored, "first publish");
       Check(trash_pins(&other, 0, 40), "40 pages thrown away on the Hub");
+      const ApplyPlan asked = PlanApply(mirror, mirrored, other.Nodes(), g_options);
+      Check(asked.held.size() == 1, "which the other side asks about");
       ApplyOptions confirmed = g_options;
-      confirmed.confirmed_profiles = {"p1"};
+      if (!asked.held.empty()) confirmed.confirmed_removals = {{"p1", asked.held[0].ids}};
       const ApplyPlan plan = PlanApply(mirror, mirrored, other.Nodes(), confirmed);
       std::vector<bool> done;
       for (const ApplyAction& a : plan.actions) done.push_back(Execute(&mirror, a));

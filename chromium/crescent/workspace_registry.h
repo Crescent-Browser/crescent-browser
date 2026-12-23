@@ -22,6 +22,12 @@ inline constexpr char kProfileRemovedSpacePref[] = "crescent.removed_space";
 // The id of the last Space the person deleted from the Profile, kept after the Profile has a Space again (nothing clears it; the next such deletion replaces it): the publisher trashes what the Hub still holds in THAT Space,
 // with the Hub's own places checked (a Favorite a phone promoted out of it stays), whether the Profile has a window open or not and whether it was reopened before the deletion was sent (phone_sync_collect.h removed_space).
 inline constexpr char kProfileTrashedSpacePref[] = "crescent.trashed_space";
+// The pins the Profile keeps (crescent/kept_pins.h), as a list: what its windows are built from is lost when the browser quits, and a session restore that brings back only some of
+// them must not read as the person having unpinned the rest.
+inline constexpr char kKeptPinsPref[] = "crescent.kept_pins";
+// The identities of the pins removed from the Profile on this computer (a list, newest last, the last 4096): what tells sync a removal from a pin the last session lost
+// (native/core/sync/publisher.h: PublishSnapshot::removed_pins).
+inline constexpr char kRemovedPinsPref[] = "crescent.removed_pins";
 inline constexpr size_t kMaxSpaces = 1024;
 inline std::optional<std::u16string> NormalizeSpaceName(std::u16string_view value) {
   std::u16string name;

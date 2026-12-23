@@ -737,6 +737,276 @@ Json MoveOp(const char* id, const char* parent, const char* pos) {
   return op;
 }
 
+// A folder the browser deletes may hold on the Hub a page the browser never had there: it is not trashed with that page in it, and what the person did delete still goes.
+void UnseenInADeletedFolder() {
+  g_scenario = "unseen in a deleted folder";
+  auto create = [](const char* id, const char* type, const char* parent) {
+    Json op = Json::MakeObject();
+    op.Set("op", "node.create"); op.Set("id", id); op.Set("type", type); op.Set("parent", parent); op.Set("pos", "t");
+    Json group = Json::MakeObject();
+    if (std::string(type) == "pin") { group.Set("url", "https://example.com/phone"); group.Set("title", "From the phone"); op.Set("content", group); }
+    else { group.Set("name", "Folder"); op.Set("meta", group); }
+    return op;
+  };
+  auto erase = [](PublishSnapshot* snap, const std::set<std::string>& ids) { std::erase_if(snap->nodes, [&](const PublishNode& n) { return ids.count(n.id) > 0; }); };
+  auto places = [](Host* host) {
+    std::map<std::string, std::string> at;
+    for (const Json& n : host->Nodes()) at[S(n, "id")] = S(n, "parent");
+    return at;
+  };
+  // The phone's page in the folder itself; then in a folder inside it (both stay); then the whole Space, which takes all of it.
+  enum class Where { kFolder, kInnerFolder, kSpaceDeleted };
+  for (const Where where : {Where::kFolder, Where::kInnerFolder, Where::kSpaceDeleted}) {
+    const bool inner = where == Where::kInnerFolder, space = where == Where::kSpaceDeleted;
+    Host host;
+    Published record;
+    PublishSnapshot snap = Basic();
+    if (inner) snap.nodes.push_back(Group("fold2", "folder", "fold1", "Inner"));
+    PlanAndApply(&host, snap, &record, "base");
+    Json ops = Json::MakeArray(); ops.Push(create("phone-pin", "pin", inner ? "fold2" : "fold1"));
+    Check(Ok(host.Command(PhoneCommand(ops))), "the phone adds a pin to the folder");
+    erase(&snap, space ? std::set<std::string>{"space1", "fold1", "pin1", "pin2", "pin3"} : std::set<std::string>{"fold1", "fold2", "pin3"});
+    const PublishPlan plan = PlanAndApply(&host, snap, &record, "deleted");
+    std::map<std::string, std::string> at = places(&host);
+    if (space) {
+      Check(at["space1"] == "trash" && at["fold1"] == "space1" && at["phone-pin"] == "fold1" && Count(plan, "node.trash") == 1, "a deleted Space takes what is in its folders");
+      continue;
+    }
+    Check(at["fold1"] == "space1" && at["phone-pin"] == (inner ? "fold2" : "fold1") && (!inner || at["fold2"] == "fold1"), "the folder stays live with the phone's pin in it");
+    Check(at["pin3"] == "trash" && Count(plan, "node.trash") == 1, "what the person deleted is in the Trash");
+    Check(plan.released.count("fold1") && !record.entries.count("fold1") && plan.released.count("fold2") == (inner ? 1u : 0u), "the record lets go of what stays, so apply brings it back");
+    Check(PlanPublish(snap, record, "br0wser1").ops == 0, "and nothing more is sent about it before it is back");
+    std::set<std::string> made;
+    for (const ApplyAction& action : PlanApply(snap, record, HubNodes(host.hub->Call("tree", Json::MakeObject()))).actions)
+      if (action.kind == ApplyAction::Kind::kCreate) made.insert(action.id);
+    Check(made == (inner ? std::set<std::string>{"fold1", "fold2", "phone-pin"} : std::set<std::string>{"fold1", "phone-pin"}), "the browser makes the folder again, with only what it never had");
+  }
+  // A published page a phone moved into the folder, which the browser still has elsewhere, is the same case: it would be trashed with the folder.
+  Host host;
+  Published record;
+  PublishSnapshot snap = Basic();
+  PlanAndApply(&host, snap, &record, "base");
+  Json ops = Json::MakeArray(); ops.Push(MoveOp("pin1", "fold1", "t"));
+  Check(Ok(host.Command(PhoneCommand(ops))), "the phone moves a pin into the folder");
+  erase(&snap, {"fold1", "pin3"});
+  PlanAndApply(&host, snap, &record, "folder deleted around a moved pin");
+  std::map<std::string, std::string> at = places(&host);
+  Check(at["fold1"] == "space1" && at["pin1"] == "fold1" && at["pin3"] == "trash", "the folder stays for the pin moved into it");
+}
+
+// The same page, arriving while the send is under way: after the tree was read and before the Trash is taken. The Hub refuses the command, and the next send keeps the folder.
+void ArrivesWhileAFolderIsTrashed() {
+  g_scenario = "arrives while a folder is trashed";
+  auto places = [](Host* host) {
+    std::map<std::string, std::string> at;
+    for (const Json& n : host->Nodes()) at[S(n, "id")] = S(n, "parent");
+    return at;
+  };
+  // A new page of the phone's; then a page of the library that the phone moves in.
+  for (const bool moved : {false, true}) {
+    Host host;
+    Published record;
+    PublishSnapshot snap = Basic();
+    PlanAndApply(&host, snap, &record, "base");
+    Json ops = Json::MakeArray();
+    if (moved) {
+      ops.Push(MoveOp("pin1", "fold1", "t"));
+    } else {
+      Json content = Json::MakeObject();
+      content.Set("url", "https://example.com/phone"); content.Set("title", "From the phone");
+      Json create = Json::MakeObject();
+      create.Set("op", "node.create"); create.Set("id", "phone-pin"); create.Set("type", "pin"); create.Set("parent", "fold1"); create.Set("pos", "t"); create.Set("content", content);
+      ops.Push(create);
+    }
+    const std::string page = moved ? "pin1" : "phone-pin";
+    std::erase_if(snap.nodes, [](const PublishNode& n) { return n.id == "fold1" || n.id == "pin3"; });
+    bool arrived = false;
+    const HubCall call = [&](const std::string& action, const std::string& args) {
+      if (action == "command" && !arrived) {
+        arrived = true;
+        Check(Ok(host.Command(PhoneCommand(ops))), "the phone's change arrives");
+      }
+      return host.hub->CallText(action, args);
+    };
+    const PublishResult refused = PublishNow(snap, record.Serialize(), "br0wser1", call);
+    std::map<std::string, std::string> at = places(&host);
+    Check(refused.error == "COMMAND_REFUSED:CHANGED", "the Trash is refused: " + refused.error);
+    Check(at["fold1"] == "space1" && at[page] == "fold1", "the folder and the page in it stay live");
+    const PublishResult next = PublishNow(snap, refused.record, "br0wser1", call);
+    at = places(&host);
+    Check(next.error.empty(), "the next send goes through: " + next.error);
+    Check(at["fold1"] == "space1" && at[page] == "fold1" && at["pin3"] == "trash", "it keeps the folder for that page, and trashes what was deleted");
+  }
+  // A send of more than one command: the first moves a page elsewhere, and the phone moves that very page into the folder before the command that trashes it. That the send
+  // had moved it is no reason to take it to the Trash with the folder.
+  {
+    Host many;
+    Published kept;
+    PublishSnapshot big = Basic();
+    PlanAndApply(&many, big, &kept, "base");
+    std::erase_if(big.nodes, [](const PublishNode& n) { return n.id == "fold1" || n.id == "pin3" || n.id == "pin1"; });
+    big.nodes.push_back(Pin("pin1", "space2", "https://example.com/a"));
+    for (size_t i = 0; i < kMaxPublishOps; ++i) big.nodes.push_back(Pin("new" + std::to_string(i), "space2", "https://example.com/new/" + std::to_string(i)));
+    int commands = 0;
+    bool arrived = false;
+    const HubCall call = [&](const std::string& action, const std::string& args) {
+      if (action == "command") {
+        ++commands;
+        if (!arrived && args.find("\"node.trash\"") != std::string::npos) {
+          arrived = true;
+          Check(commands > 1 && places(&many)["pin1"] == "space2", "an earlier command of the send moved the page away");
+          Json ops = Json::MakeArray();
+          ops.Push(MoveOp("pin1", "fold1", "t"));
+          Check(Ok(many.Command(PhoneCommand(ops))), "the phone moves it into the folder");
+        }
+      }
+      return many.hub->CallText(action, args);
+    };
+    const PublishResult refused = PublishNow(big, kept.Serialize(), "br0wser1", call);
+    std::map<std::string, std::string> at = places(&many);
+    Check(arrived && refused.error == "COMMAND_REFUSED:CHANGED", "the Trash in a later command is refused: " + refused.error);
+    Check(at["fold1"] == "space1" && at["pin1"] == "fold1", "the folder and the page in it stay live");
+    const PublishResult next = PublishNow(big, refused.record, "br0wser1", call);
+    at = places(&many);
+    Check(next.error.empty(), "the next send goes through: " + next.error);
+    // The send's own move was overtaken by the phone's before it could be read back, so it is made again, and the folder, which the page has then left, goes.
+    Check(at["pin1"] == "space2" || (at["pin1"] == "fold1" && at["fold1"] == "space1"), "with the page still live: pin1 in " + at["pin1"] + ", fold1 in " + at["fold1"]);
+  }
+  // Nothing new in it: the same send with the condition goes through at once.
+  Host host;
+  Published record;
+  PublishSnapshot snap = Basic();
+  PlanAndApply(&host, snap, &record, "base");
+  std::erase_if(snap.nodes, [](const PublishNode& n) { return n.id == "fold1" || n.id == "pin3"; });
+  const PublishResult clean = PublishNow(snap, record.Serialize(), "br0wser1", [&](const std::string& a, const std::string& b) { return host.hub->CallText(a, b); });
+  Check(clean.error.empty() && places(&host)["fold1"] == "trash", "a folder that holds what was seen is trashed: " + clean.error);
+}
+
+// A host that keeps its pins across restarts and names the ones the person removed (PublishSnapshot::pins_kept): a pin the record holds that the browser lacks without having removed it
+// was lost, at the first start and at any later one, and comes back instead of being trashed.
+void LostPins() {
+  g_scenario = "lost pins";
+  Host host;
+  Published record;
+  PublishSnapshot snap = Basic();
+  PlanAndApply(&host, snap, &record, "base");
+  auto without = [](PublishSnapshot from, const std::set<std::string>& ids) {
+    std::erase_if(from.nodes, [&](const PublishNode& n) { return ids.count(n.id) > 0; });
+    return from;
+  };
+  PublishSnapshot now = without(snap, {"pin1", "pin2", "pin3", "fav1"});
+  now.pins_kept = true;
+  now.removed_pins = {{"prof1", {"pin2"}}, {"prof2", {"pin1"}}};  // (pin1 was moved here from another Profile, which noted that it went)
+  const PublishSnapshot part = SnapshotOfProfiles(now, {"prof1"});
+  Check(part.pins_kept && part.removed_pins == now.removed_pins, "a send for one Profile keeps both");
+  const std::map<std::string, HubNode> before = HubNodes(host.hub->Call("tree", Json::MakeObject()));
+  const std::vector<DroppedCount> counted = CountDropped(now, record, &before);
+  Check(counted.size() == 1 && counted[0].ids == std::set<std::string>{"pin2"}, "only what was removed is asked about");
+  PublishPlan plan = PlanAndApply(&host, now, &record, "a start that brought back nothing");
+  Check(Count(plan, "node.trash") == 1 && plan.ops == 1, "the removed pin is trashed, and nothing else");
+  Check(plan.released == std::set<std::string>{"pin1", "pin3", "fav1"}, "the record lets go of the lost ones");
+  std::set<std::string> made;
+  for (const ApplyAction& action : PlanApply(now, record, HubNodes(host.hub->Call("tree", Json::MakeObject()))).actions)
+    if (action.kind == ApplyAction::Kind::kCreate) made.insert(action.id);
+  Check(made == std::set<std::string>{"pin1", "pin3", "fav1"}, "the browser gets them back");
+  // At a later start, against a record made with the pins kept, it is the same: only what is named goes.
+  now = snap;
+  now.pins_kept = true;
+  record = Published();
+  Host again;
+  PlanAndApply(&again, now, &record, "base");
+  PublishSnapshot later = without(now, {"pin1", "fav1"});
+  later.removed_pins = {{"prof1", {"fav1"}}};
+  Check(CountDropped(later, record, nullptr).size() == 1 && CountDropped(later, record, nullptr)[0].ids == std::set<std::string>{"fav1"}, "a pin lost later is not counted as removed");
+  plan = PlanAndApply(&again, later, &record, "an unpin, and a pin lost at a later start");
+  Check(Count(plan, "node.trash") == 1 && plan.released == std::set<std::string>{"pin1"}, "the unpin is sent, the lost pin is let go of");
+  // An address the Hub does not take is not a removal: the Hub keeps the pin as it was, and so does the record.
+  PublishSnapshot changed = snap;
+  changed.pins_kept = true;
+  for (PublishNode& n : changed.nodes) if (n.id == "pin1") n.url = "https://example.com/" + std::string(9000, 'a');
+  Host long_address;
+  record = Published();
+  PlanAndApply(&long_address, snap, &record, "base");
+  plan = PlanAndApply(&long_address, changed, &record, "a pin whose address is too long now");
+  Check(plan.skipped.size() == 1 && plan.ops == 0 && plan.released.empty() && record.entries.count("pin1") && !record.entries.at("pin1").gone_at, "it is not trashed");
+  // The Space that held a lost pin was lost with it (preferences of an older day): it is not trashed over it. Removed by the person, with its pins named, it goes.
+  const std::map<std::string, HubNode> tree = HubNodes(long_address.hub->Call("tree", Json::MakeObject()));
+  const auto space_of = [&tree](std::string id) {
+    for (int step = 0; step < 20 && tree.count(id) && tree.at(id).type != "space"; ++step) id = tree.at(id).parent;
+    return id;
+  };
+  const std::string space = space_of("pin1");
+  std::set<std::string> in_space, pins_in_space;
+  for (const PublishNode& n : now.nodes) {
+    if (n.type == "profile" || space_of(n.id) != space) continue;
+    in_space.insert(n.id);
+    if (n.type == "pin") pins_in_space.insert(n.id);
+  }
+  PublishSnapshot older = without(now, in_space);
+  Check(tree.at(space).type == "space" && pins_in_space.size() >= 1, "a Space with pins in it");
+  Published kept_record = record;
+  plan = PlanAndApply(&long_address, older, &kept_record, "a Space the preferences lost");
+  Check(plan.released.count(space) && HubParents(long_address.hub->Call("tree", Json::MakeObject())).at(space) != "trash", "the Space stays with its pins");
+  older.removed_pins = {{"prof1", pins_in_space}};
+  plan = PlanAndApply(&long_address, older, &record, "a Space the person deleted");
+  Check(HubParents(long_address.hub->Call("tree", Json::MakeObject())).at(space) == "trash", "the Space deleted goes");
+  // An ordinary tab of an older session with a pin's id does not unpin it on the Hub; one the person unpinned does.
+  {
+    Host tabs;
+    record = Published();
+    PlanAndApply(&tabs, snap, &record, "base");
+    PublishSnapshot stale = without(now, {"pin1"});
+    stale.open_tabs = true;
+    stale.device = "device-1";
+    PublishNode tab;
+    tab.id = "pin1";
+    tab.type = "tab";
+    tab.parent = "today:" + space;
+    tab.url = "https://example.com/tab";
+    stale.nodes.push_back(tab);
+    const std::map<std::string, HubNode> hub = HubNodes(tabs.hub->Call("tree", Json::MakeObject()));
+    const std::map<std::string, std::string> parents = HubParents(tabs.hub->Call("tree", Json::MakeObject()));
+    const PublishPlan still = PlanPublish(stale, record, "br0wser1", &parents, &hub);
+    Check(still.opened.empty() && still.released.empty() && still.after.entries.count("pin1") && !still.after.entries.at("pin1").gone_at, "a tab of an older session leaves the pin alone");
+    // The Space it is in on the Hub was lost here, and the tab is in another one: the Space is not trashed over the pin.
+    PublishSnapshot elsewhere = without(now, in_space);
+    std::string other;
+    for (const PublishNode& n : elsewhere.nodes) if (n.type == "space") other = n.id;
+    elsewhere.open_tabs = true;
+    elsewhere.device = "device-1";
+    PublishNode moved = tab;
+    moved.parent = "today:" + other;
+    elsewhere.nodes.push_back(moved);
+    for (const std::string& id : pins_in_space) if (id != "pin1") elsewhere.removed_pins["prof1"].insert(id);
+    const PublishPlan spared = PlanPublish(elsewhere, record, "br0wser1", &parents, &hub);
+    Check(!other.empty() && spared.released.count(space) && spared.after.entries.count("pin1"), "a Space that holds the pin on the Hub stays");
+    stale.removed_pins = {{"prof1", {"pin1"}}};
+    // Of a Profile left out of the send, not even a pin the person unpinned is changed.
+    PublishSnapshot left_out = stale;
+    left_out.covered = {"someone-else"};
+    const PublishPlan waits = PlanPublish(left_out, record, "br0wser1", &parents, &hub);
+    Check(waits.opened.empty() && waits.after.entries.count("pin1"), "a Profile left out of the send unpins nothing");
+    // With sharing off the tab is still in the snapshot, and is no reason to keep the pin.
+    PublishSnapshot off = stale;
+    off.open_tabs = false;
+    const PublishPlan unpinned = PlanPublish(off, record, "br0wser1", &parents, &hub);
+    Check(Count(unpinned, "node.trash") == 1 && unpinned.after.entries.at("pin1").gone_at, "with sharing off the unpinned page leaves the Hub");
+    Check(PlanPublish(stale, record, "br0wser1", &parents, &hub).opened == std::set<std::string>{"pin1"}, "a pin the person unpinned is this computer's open tab");
+  }
+  // A Profile with no window speaks for nothing.
+  record = Published();
+  PlanAndApply(&again, snap, &record, "again");
+  PublishSnapshot closed = without(now, {"pin1", "pin2", "pin3", "fav1"});
+  closed.covered = {"someone-else"};
+  Check(PlanPublish(closed, record, "br0wser1").released.empty() && PlanPublish(closed, record, "br0wser1").ops == 0, "nothing is let go of or sent");
+  // A Profile that was deleted takes its pins.
+  PublishSnapshot deleted;
+  deleted.pins_kept = true;
+  deleted.nodes = {Group("prof2", "profile", "root", "Other")};
+  Check(PlanPublish(deleted, record, "br0wser1").released.empty(), "the pins of a Profile that is gone are not lost ones");
+}
+
+
 void WhereThingsReallyAre() {
   g_scenario = "where things really are";
   auto nested = []() {
@@ -8345,6 +8615,9 @@ int main() {
   ComingBack();
   WhatAPhoneMoved();
   TheHubKnowsBest();
+  UnseenInADeletedFolder();
+  ArrivesWhileAFolderIsTrashed();
+  LostPins();
   WhereThingsReallyAre();
   ConfirmingWhatTheHubTook();
   ConfirmAgainstMadeUpNodes();
