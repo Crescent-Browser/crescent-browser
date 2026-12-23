@@ -2,6 +2,7 @@
 // The device core against a Hub, in one process and without a network: pairing, commands, an offline queue, concurrent edits, revocation, the Recovery
 // Kit, restarts and failing storage. The same scenarios run over real sockets in e2e_test.cc.
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <functional>
 #include <iostream>
@@ -707,11 +708,41 @@ void RemovalsAreNoted() {
   Expect(Catch(w.hub, w.desktop), "the desktop catches up");
   const Json closed = *w.desktop.core->RemovalEvidenceJson().Get("closed");
   Check(closed.items().size() == 41 && has(closed, "c39") && has(closed, "t1"), "all of them are noted, the oldest first (the limit is " + std::to_string(kRemovedNoted) + ")");
+  // An id that is made again is no longer one that was closed (a pin pinned again under the id of its closed tab); this computer's own closes are noted the same way and leave the same way.
+  Expect(phone.core->Command(Cmd(Arr({Create("t1", "pin", "home", "d", "content", Content("https://example.com/again", "Again"))}), "t-5")), "the phone makes t1 again, as a pin");
+  Sync(w.hub, phone);
+  Expect(Catch(w.hub, w.desktop), "the desktop catches up");
+  Check(!has(*w.desktop.core->RemovalEvidenceJson().Get("closed"), "t1") && has(*w.desktop.core->RemovalEvidenceJson().Get("closed"), "c39"), "t1 has left the list, the others have not");
+}
+
+// The evidence is read in one pass over the tree: a chain of 2000 folders, one in the other, does not take the square of that.
+void EvidenceOfALongChain() {
+  g_scenario = "evidence of a long chain";
+  World w; Found(w);
+  Expect(w.desktop.core->Command(Cmd(Arr({Create("prof", "profile", "root", "i", "meta", Meta("Personal")), Create("home", "space", "prof", "i", "meta", Meta("Home"))}), "d-0")), "a Space");
+  std::string parent = "home";
+  for (int block = 0; block < 8; ++block) {
+    Json ops = Json::MakeArray();
+    for (int i = 0; i < 250; ++i) {
+      const std::string id = "f" + std::to_string(block * 250 + i);
+      ops.Push(Create(id.c_str(), "folder", parent.c_str(), "i", "meta", Meta("F")));
+      parent = id;
+    }
+    Expect(w.desktop.core->Command(Cmd(ops, ("d-" + std::to_string(block + 1)).c_str())), "a block of folders");
+  }
+  Expect(w.desktop.core->Command(Cmd(Arr({Op("node.trash", {{"id", Json("f0")}})}), "d-trash")), "the chain goes to the Trash");
+  Sync(w.hub, w.desktop);
+  const auto began = std::chrono::steady_clock::now();
+  const Json evidence = w.desktop.core->RemovalEvidenceJson();
+  const double seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+  std::fprintf(stderr, "(evidence of 2000 folders in a chain: %.3f s)\n", seconds);
+  Check(evidence.Get("hidden")->items().size() == 2000 && seconds < 0.5, "all 2000 are in the Trash, found in " + std::to_string(seconds) + " s");
 }
 
 int main() {
   try {
     RemovalsAreNoted();
+    EvidenceOfALongChain();
     HeldAloneIsTold();
     DeviceLabelsAreTold();
     Pairing();

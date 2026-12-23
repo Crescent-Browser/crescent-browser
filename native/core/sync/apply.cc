@@ -147,6 +147,9 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     const auto n = hub.find(id);
     return n != hub.end() ? &n->second : nullptr;
   };
+  // The host has opted in to removals without questions (it reads the evidence of the confirmed state): what depends on a mark in the Trash, and on evidence, is done only then. A host that
+  // passes none gets what it always got.
+  const bool opted_in = options.evidence && options.evidence->known;
 
   // The Profiles looked at: the ones the snapshot speaks for that it has, less any the record has as deleted (publisher.h: ForgetDeletedProfile): nothing is brought into those.
   std::set<std::string> profiles;
@@ -181,7 +184,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
         // What is under a node that comes back comes back with it, except under a deletion the person made (a mark, 7.10): that keeps only what the browser has that was not sent, and what is
         // above it, and the rest of what went with the deletion is still removed.
         const HubNode* root = hub_at(at);
-        if (at == id || !root || root->parent != "trash" || !IsRemovalPos(root->pos)) return false;
+        if (!opted_in || at == id || !root || root->parent != "trash" || !IsRemovalPos(root->pos)) return false;
       }
       const HubNode* n = hub_at(at);
       if (!n) return false;
@@ -468,6 +471,13 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
         skip(id, "NOT_REPRESENTED");
         continue;
       }
+      // A thing the person removed here whose removal is not carried out yet (its marker is outstanding): never made again, whatever the record says (a lost outbox or a record that lost its entry), nor what
+      // is under it. The publisher sends the deletion again.
+      if (now.removals_noted && now.removals.count(id)) {
+        deleted_here.insert(id);
+        skip(id, "REMOVED_HERE");
+        continue;
+      }
       // Under a Space the person deleted here (below): not made either, and said by the same reason (not as a page this browser has no place for).
       if (h.type != "space" && deleted_here.count(Owner(h.parent))) {
         deleted_here.insert(id);
@@ -539,7 +549,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
   };
   // With the evidence of removals (7.7) the Hub's removal is what its CONFIRMED state shows: a node in the Trash there, a purged id, or an id an operation of another device removed. A node that is
   // only absent from the tree is kept (`absent`): the record lets go of it and the publisher sends it again.
-  const bool by_evidence = options.evidence && options.evidence->known;
+  const bool by_evidence = opted_in;
   const auto confirmed_removal = [&](const std::string& id) {
     if (!by_evidence) return true;
     return hub_at(id) ? options.evidence->hidden.count(id) > 0 : options.evidence->purged.count(id) > 0 || options.evidence->closed.count(id) > 0;
@@ -548,7 +558,8 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
   for (const std::string& id : browser_order) {
     if (!target.count(id) || !rec_live(id)) continue;
     const HubNode* h = hub_at(id);
-    if (!h && !confirmed_removal(id) && (type_at(id) == "pin" || type_at(id) == "folder" || type_at(id) == "space")) {
+    // (A Profile the Hub lacks, on the computer that makes Profiles: the record lets go of it too, so that the publisher makes it first. A joined computer never makes one.)
+    if (!h && !confirmed_removal(id) && (type_at(id) == "pin" || type_at(id) == "folder" || type_at(id) == "space" || (type_at(id) == "profile" && !now.keep_profile_places))) {
       absent.push_back(id);
       continue;
     }
@@ -590,6 +601,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
   };
   // The deletion this one went with was marked (7.10): the person made it, and the node that is the Trash's own carries the mark in its position.
   auto marked_removal = [&](const std::string& id) {
+    if (!opted_in) return false;
     const HubNode* root = hub_at(removed_with(id));
     return root && root->parent == "trash" && IsRemovalPos(root->pos);
   };
@@ -605,6 +617,9 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
   }
   std::map<std::string, std::vector<std::string>> target_kids;
   for (const auto& [id, place] : target) target_kids[place.first].push_back(id);
+  // What stays is worked out again whenever something is taken out of `removing`: a folder whose pins are held or kept stays with them, and a Profile's last Space is looked at again.
+  auto stabilise = [&]() {
+  last_removals.clear();
   for (bool changed = true; changed;) {
     changed = false;
     for (auto it = removing.begin(); it != removing.end();) {
@@ -632,8 +647,11 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       }
     }
   }
+  };
+  stabilise();
   // A mass removal waits for the person: held nodes are neither removed nor sent back; "keep" makes them kept (the Hub gets them back, as with any removal the browser refuses).
   std::set<std::string> held_ids;
+  bool taken_out = false;
   if (options.hold_mass_removals) {
     std::map<std::string, std::vector<std::string>> removing_by_profile;
     std::map<std::string, size_t> total_by_profile;
@@ -651,6 +669,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       }
       if (!IsMassRemoval(ids.size(), total) || RemovalApproved(options.confirmed_removals, profile, ids)) continue;
       for (const std::string& id : ids) removing.erase(id);
+      taken_out = true;
       if (options.keep_profiles.count(profile)) continue;  // the person keeps them: they fall to the kept path below
       held_ids.insert(ids.begin(), ids.end());
       ApplyPlan::Held held{profile, ids.size(), total};
@@ -661,6 +680,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       plan.held.push_back(std::move(held));
     }
   }
+  if (taken_out) stabilise();
   // Absent with nothing to say it was removed: kept, the record lets go of it, and the publisher sends it again.
   for (const std::string& id : absent) {
     skip(id, "ABSENT");
