@@ -2323,16 +2323,34 @@ std::set<std::string> Tombstones(const Json& tree) {
 
 std::string StringOf(const Json& o, const char* key);  // (defined with the purge's helpers)
 
-// What a send gives the Hub with a command that trashes folders (DesktopHub "command": "foldersHold"): the ids that may be in them when it does, which are what the tree
-// read for this send shows there and what the send itself puts anywhere. Null when the command trashes no folder.
-Json FoldersHold(const Json& command, const std::map<std::string, HubNode>& read, const std::set<std::string>& placed) {
+// Where a command the Hub has accepted put things: the tree read for a send, with the send's own earlier commands on it.
+void Follow(std::map<std::string, HubNode>* at, const Json& command) {
+  for (const Json& op : command.Get("ops")->items()) {
+    const std::string name = StringOf(op, "op"), id = StringOf(op, "id");
+    if (name == "node.create") {
+      (*at)[id].type = StringOf(op, "type");
+      (*at)[id].parent = StringOf(op, "parent");
+    } else if (name == "node.move") {
+      (*at)[id].parent = StringOf(op, "parent");
+    } else if (name == "node.trash") {
+      (*at)[id].parent = "trash";
+    } else if (name == "node.purge") {
+      at->erase(id);
+    }
+  }
+}
+
+// What a send gives the Hub with a command that trashes folders (DesktopHub "command": "foldersHold"): the ids that may be in them when it does, which are what `read` shows
+// there, the tree read for this send with its accepted commands followed. What the send has moved elsewhere is not among them: a phone may have moved it in since. Null when
+// the command trashes no folder.
+Json FoldersHold(const Json& command, const std::map<std::string, HubNode>& read) {
   std::set<std::string> folders;
   for (const Json& op : command.Get("ops")->items()) {
     if (StringOf(op, "op") != "node.trash") continue;
     if (const auto node = read.find(StringOf(op, "id")); node != read.end() && node->second.type == "folder") folders.insert(node->first);
   }
   if (folders.empty()) return Json();
-  std::set<std::string> held = placed;
+  std::set<std::string> held;
   for (const auto& [id, node] : read) {
     std::string at = node.parent;
     for (size_t step = 0; step <= read.size(); ++step) {
@@ -2400,12 +2418,7 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
     // A phone's page that arrives in a folder between the reading of the tree and the Trash of the folder would go with it, unseen. So the Hub of this computer is told what
     // the folders held, and refuses the command ("CHANGED") when one holds more: the next send reads the tree again and keeps that folder (PlanPublish). A computer whose Hub
     // is elsewhere cannot ask this of it: the protocol has no such condition (docs/design/mac-to-mac-sync.md).
-    std::set<std::string> placed;
-    for (const Json& planned : plan.commands) {
-      for (const Json& op : planned.Get("ops")->items()) {
-        if (const std::string name = StringOf(op, "op"); name == "node.create" || name == "node.move") placed.insert(StringOf(op, "id"));
-      }
-    }
+    std::map<std::string, HubNode> followed = nodes;
     for (const Json& planned : plan.commands) {
       Json command = planned;
       if (actor) {
@@ -2416,7 +2429,7 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
       }
       Json args = Json::MakeObject();
       args.Set("command", command);
-      if (Json held = FoldersHold(command, nodes, placed); !held.is_null()) args.Set("foldersHold", std::move(held));
+      if (Json held = FoldersHold(command, followed); !held.is_null()) args.Set("foldersHold", std::move(held));
       const std::string text = call("command", CanonicalJson(args));
       if (AnswerOf(text).is_null()) {
         std::string code = "UNKNOWN";
@@ -2430,6 +2443,7 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
         break;
       }
       result.ops += command.Get("ops")->items().size();
+      Follow(&followed, command);
     }
     // The Hub delivers each change as it is made, and when it cannot (its store refuses) the change waits in its outbox for the next write, which may not come: a phone reads what the Hub
     // delivered, not what it holds. So what is left is delivered here, every pass (a pass with no ops too, which is how an earlier failure is retried), and a pass that could not is an
