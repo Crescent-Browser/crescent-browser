@@ -216,6 +216,13 @@ int main() {
     CHECK(safe("https://www.google.com/search?q=a&unsafe=1") == "https://www.google.com/search?q=a&unsafe=1&safe=active");
     CHECK(crescent::QueryHasKey("a=1&safe=off", "safe") && !crescent::QueryHasKey("a=safe&b", "safe") &&
           !crescent::QueryHasKey("", "safe") && crescent::QueryHasKey("safe", "safe"));
+    // A file on this computer is offered to a typed path only.
+    const GURL preview("file:///private/var/folders/0b/bx5/T/preview/630c/index.html#camera=103.8500,1.5,11");
+    for (const char16_t* typed : {u"8500 x 5", u"5", u"x", u"preview", u"index", u"private/var", u"", u"a:b"})
+      CHECK(!crescent::CommandBarOffersAddress(typed, preview));
+    for (const char16_t* typed : {u"file:///private", u"FILE:", u"/private/var", u"  /private", u"~/notes", u"C:\\notes", u"c:/notes", u"\\\\server\\share"})
+      CHECK(crescent::CommandBarOffersAddress(typed, preview));
+    CHECK(crescent::CommandBarOffersAddress(u"8500 x 5", GURL("https://example.com/8500x5")));
     std::cout << "COMMAND_BAR_SCOPE_PASS\n";
   }
   return 0;

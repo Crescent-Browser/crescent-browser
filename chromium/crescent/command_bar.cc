@@ -1688,7 +1688,7 @@ void CommandBar::AppendZeroStateRows(std::vector<Row>* rows) {
   auto* service = TemplateURLServiceFactory::GetForProfile(browser_->GetProfile());
   for (const auto& match : autocomplete_->result()) {
     if (suggestions >= 2) break;
-    if (!IsPresentable(match, service)) continue;
+    if (!IsPresentable(match, service) || !CommandBarOffersAddress(user_text_, match.destination_url)) continue;
     if (mode_ == Mode::kCurrentURL && targets_.target &&
         SameURL(match.destination_url, PageURL(targets_.target.get())))
       continue;
@@ -1821,6 +1821,7 @@ void CommandBar::AppendTypedRows(std::vector<Row>* rows) {
   };
   for (const auto& match : autocomplete_->result()) {
     if (!IsPresentable(match, service)) continue;
+    if (!scoped && !CommandBarOffersAddress(user_text_, match.destination_url)) continue;
     // "gh crescent" is the entry whose alias is gh, not a search with an engine that has the keyword gh.
     if (!scoped && match.type == AutocompleteMatch::Type::kSearchOtherEngine && CommandEntriesHaveAlias(CommandFileEntries::Get().entries(), match.keyword)) continue;
     // In a scope, only its own results (providers mark them from_keyword),
