@@ -258,7 +258,8 @@ class DesktopSyncJoin {
   void CloseActive();
   void WarnBeforeFolderUse(const base::FilePath& folder);
   // The second half of RetireRevokedAccountReplica, once the old pairing's links have been read (`links_answer`: the replica's answer, "" when they could not be).
-  void SetAsideRevoked(base::OnceCallback<void(bool)> done, std::string key, std::string folder, std::string next_folder, std::string relationship, bool legacy, std::string links_answer);
+  void SetAsideRevoked(base::OnceCallback<void(bool)> done, std::string account_id, std::string key, std::string folder, std::string next_folder, std::string relationship, bool legacy,
+                       std::string links_answer);
   // QA only (--crescent-join-hub-qa-pair=<file>): pairs with the code in the file, checks for the approval and finishes the first pull, so that a test can join a Hub with no one at Settings.
   void QaPairStep();
   // This run's pairing as saved in Local State, if any.

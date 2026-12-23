@@ -394,13 +394,13 @@ void DesktopSyncJoin::RetireRevokedAccountReplica(const std::string& account_id,
   auto [first, second] = base::SplitOnceCallback(std::move(done));
   const bool queued = PostToReplica<std::string>(
       base::BindOnce([](SyncReplicaService* service, base::FilePath) { return service->Links(); }),
-      base::BindOnce(&DesktopSyncJoin::SetAsideRevoked, base::Unretained(this), std::move(first), key, folder, next_folder, relationship, legacy));
+      base::BindOnce(&DesktopSyncJoin::SetAsideRevoked, base::Unretained(this), std::move(first), account_id, key, folder, next_folder, relationship, legacy));
   forgetting_ = true;  // (the loop that follows this pairing rests while its folder moves; PostToReplica refuses once it is set)
-  if (!queued) SetAsideRevoked(std::move(second), key, folder, next_folder, relationship, legacy, std::string());
+  if (!queued) SetAsideRevoked(std::move(second), account_id, key, folder, next_folder, relationship, legacy, std::string());
 }
 
-void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::string key, std::string folder, std::string next_folder, std::string relationship, bool legacy,
-                                      std::string links_answer) {
+void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::string account_id, std::string key, std::string folder, std::string next_folder, std::string relationship,
+                                      bool legacy, std::string links_answer) {
   // (a reply that comes back after the browser began to quit, or with nothing to answer to, only ends here)
   if (shut_down_) {
     forgetting_ = false;
@@ -437,12 +437,15 @@ void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::
   const std::string stamp = base::StringPrintf("%04d%02d%02d-%02d%02d%02d", now.year, now.month, now.day_of_month, now.hour, now.minute, now.second);
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
-      base::BindOnce([](base::FilePath root, std::string folder, std::string next_folder, std::string stamp, std::string relink_text) {
+      base::BindOnce([](base::FilePath root, std::string account_id, std::string folder, std::string next_folder, std::string stamp, std::string relink_text) {
         const base::FilePath from = root.AppendASCII(folder);
         if (!base::PathExists(from)) return true;  // nothing on disk to set aside
         base::FilePath to = root.AppendASCII(cloud::RetiredClientFolder(stamp));
         for (int n = 2; base::PathExists(to) && n < 100; ++n) to = root.AppendASCII(cloud::RetiredClientFolder(stamp) + "-" + base::NumberToString(n));
-        if (base::PathExists(to) || !base::Move(from, to)) return false;
+        // Whose it was and what it had linked go into it before it is moved, with the Profiles made for the library that were not linked yet: a browser that quits between
+        // the move and the staging below still knows whose those Profiles are (synced_accounts.h).
+        base::ListValue pairs;
+        if (base::PathExists(to) || !mac_sync::SetAsideClient(from, to, account_id, relink_text, &pairs)) return false;
         // What the next pairing of this account finds in its own folder (the folder is made here and is not a pairing until it is paired): the marker that says the Hub's other Profiles were made for
         // this Mac at its first join, so that joining again does not make them a second time (MacSync: first-join.json), and the old Profile links, so that they are made again by ID.
         const base::FilePath next = root.AppendASCII(next_folder);
@@ -451,25 +454,12 @@ void DesktopSyncJoin::SetAsideRevoked(base::OnceCallback<void(bool)> done, std::
         // The Profiles the person chose to keep on this Mac only (MacSync: kept-apart.json) stay kept apart: joining again does not ask about them a second time.
         const base::FilePath kept_apart = to.AppendASCII("kept-apart.json");
         if (base::PathExists(kept_apart) && MakeNextFolder(next)) base::CopyFile(kept_apart, next.AppendASCII("kept-apart.json"));
-        // The Profiles made for the Hub's library that were not linked yet (pending-links.json, the same two keys) are the same kind of pair, so they go too.
-        base::ListValue pairs;
-        if (const auto kept = base::JSONReader::ReadDict(relink_text, base::JSON_PARSE_RFC)) {
-          if (const base::ListValue* list = kept->FindList("links")) pairs = list->Clone();
-        }
-        std::string pending_text;
-        if (base::ReadFileToString(to.AppendASCII("pending-links.json"), &pending_text)) {
-          if (const auto pending = base::JSONReader::ReadDict(pending_text, base::JSON_PARSE_RFC)) {
-            if (const base::ListValue* list = pending->FindList("links")) {
-              for (const base::Value& value : *list) pairs.Append(value.Clone());
-            }
-          }
-        }
         if (!pairs.empty() && MakeNextFolder(next)) {
           const std::string text = base::WriteJson(base::DictValue().Set("links", std::move(pairs))).value_or(std::string());
           if (!text.empty()) base::ImportantFileWriter::WriteFileAtomically(next.AppendASCII(mac_sync::kRelinkFile), text, "CrescentRelinkProfiles");
         }
         return true;
-      }, UserDataDirectory(), std::move(folder), std::move(next_folder), std::move(stamp), std::move(relink_text)),
+      }, UserDataDirectory(), std::move(account_id), std::move(folder), std::move(next_folder), std::move(stamp), std::move(relink_text)),
       base::BindOnce([](base::WeakPtr<DesktopSyncJoin> self, base::OnceCallback<void(bool)> done, std::string key, std::string relationship, bool legacy, bool moved) {
         if (!self) { if (done) std::move(done).Run(false); return; }
         self->forgetting_ = false;

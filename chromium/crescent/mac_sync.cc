@@ -894,6 +894,13 @@ void MacSync::LearnSyncedAccounts() {
   if (synced_accounts_known_ || learning_synced_accounts_ || !local || !base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) return;
   learning_synced_accounts_ = true;
   SavedPairings pairings = PairingsIn(local->GetDict(kAccountReplicasPref), cloud::ReadLegacy(local), local->GetString(kHubOwnerPref));
+  // (a saved pairing that is found set aside is asked for its links like the others)
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+      base::BindOnce(&WithSetAsidePairings, user_data, std::move(pairings)), base::BindOnce(&MacSync::ReadLinksForScan, weak_.GetWeakPtr(), user_data));
+}
+
+void MacSync::ReadLinksForScan(base::FilePath user_data, SavedPairings pairings) {
   std::vector<std::string> folders;
   for (const auto& [folder, account] : pairings.clients) folders.push_back(folder);
   if (folders.empty()) {

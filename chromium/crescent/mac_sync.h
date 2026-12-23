@@ -359,6 +359,7 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   base::RepeatingTimer timer_;
   base::OneShotTimer round_watchdog_;  // a round that never ends (a callback that never came back) is let go of after five minutes
   bool started_ = false;
+  void ReadLinksForScan(base::FilePath user_data, SavedPairings pairings);
   void ScanSyncedAccountsNow(base::FilePath user_data, SavedPairings pairings, SavedLinks links);
   void OnSyncedAccountsRead(SyncedScan scan);
   bool synced_accounts_known_ = false, learning_synced_accounts_ = false;  // LearnSyncedAccounts

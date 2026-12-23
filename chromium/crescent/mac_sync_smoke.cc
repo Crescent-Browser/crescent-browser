@@ -1005,6 +1005,58 @@ void SyncedAccountsOfARejoinCutShort() {
   Check(crescent::mac_sync::FillSyncedAccounts(&map, scan.found) && !HoldsAnotherAccountsLibrary(*map.FindString("Default"), "user@a"), "so the account that finishes the rejoin is not kept apart from its own library");
 }
 
+// A rejoin sets the old pairing aside before the old links are staged for the new one. Whose it was and what it had linked go into it first, so a browser that quits in between
+// still knows; one a released build interrupted is told apart by the relationship it is bound to.
+void SyncedAccountsOfASetAsideCutShort() {
+  using crescent::mac_sync::PairingsIn;
+  using crescent::mac_sync::SavedLinks;
+  using crescent::mac_sync::ScanSyncedAccounts;
+  using crescent::mac_sync::SetAsideClient;
+  using crescent::mac_sync::WithSetAsidePairings;
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a user data folder");
+  const base::FilePath root = dir.GetPath();
+  const auto put = [&root](const std::string& folder, const char* file, const std::string& text) {
+    const base::FilePath to = root.AppendASCII(folder);
+    return base::CreateDirectory(to) && base::WriteFile(to.AppendASCII(file), text);
+  };
+  const auto preferences = [](const std::string& id) { return "{\"crescent\":{\"profile_id\":\"" + id + "\"}}"; };
+  const std::string key = crescent::cloud::ReplicaSlotKey("user@a");
+  const std::string folder = crescent::cloud::ReplicaSlotFolder(key);
+  const std::string retired = "Crescent Retired Client 20261223-000000";
+  const base::DictValue slots = base::DictValue().Set(key, base::DictValue().Set("relationship", "rel-a").Set("folder", folder));
+  Check(put("Default", "Preferences", preferences("mine")) && put("Profile 1", "Preferences", preferences("one")) && put("Profile 2", "Preferences", preferences("two")) && put(folder, "account", "rel-a") &&
+            put(folder, "pending-links.json", "{\"links\":[{\"folder\":\"Profile 2\",\"remote\":\"two\"}]}"),
+        "a removed pairing with a linked Profile and one not linked yet");
+  base::ListValue links;
+  Check(SetAsideClient(root.AppendASCII(folder), root.AppendASCII(retired), "user@a", "{\"links\":[{\"folder\":\"Profile 1\",\"remote\":\"one\"}]}", &links) && links.size() == 2 &&
+            !base::PathExists(root.AppendASCII(folder)),
+        "it is set aside, and its pairs go on to the next pairing");
+  // Quit here: nothing is staged for the next pairing.
+  for (const base::DictValue* saved : {&slots, static_cast<const base::DictValue*>(nullptr)}) {
+    const auto pairings = WithSetAsidePairings(root, saved ? PairingsIn(*saved, {}, "") : PairingsIn({}, {}, ""));
+    const auto scan = ScanSyncedAccounts(root, pairings);
+    Check(scan.found.count("Profile 1") && scan.found.at("Profile 1") == "user@a" && scan.found.count("Profile 2") && scan.found.at("Profile 2") == "user@a" && !scan.found.count("Default"),
+          "quit after the rename: the Profiles it had linked are still that account's");
+  }
+  // A released build wrote no record: the saved relationship names the set-aside folder, whose replica is asked for its links.
+  Check(base::DeleteFile(root.AppendASCII(retired).AppendASCII(crescent::mac_sync::kSetAsideFile)) && base::DeleteFile(root.AppendASCII(retired).AppendASCII("pending-links.json")), "as a released build leaves it");
+  const SavedLinks stored{{retired, std::vector<std::string>{"Profile 1"}}};
+  const auto pairings = WithSetAsidePairings(root, PairingsIn(slots, {}, ""));
+  Check(std::ranges::any_of(pairings.clients, [&retired](const auto& client) { return client.first == retired && client.second == "user@a"; }), "the archive of a saved pairing is read as that pairing");
+  const auto found = ScanSyncedAccounts(root, pairings, stored).found;
+  Check(found.count("Profile 1") && found.at("Profile 1") == "user@a", "and what its replica names is that account's");
+  const base::DictValue other = base::DictValue().Set(key, base::DictValue().Set("relationship", "rel-b").Set("folder", folder));
+  Check(WithSetAsidePairings(root, PairingsIn(other, {}, "")).clients.size() == 1, "an archive bound to no saved relationship stays unnamed");
+  {  // a record that cannot be written: the pairing stays where it is
+    Check(put(folder, "account", "rel-a") && base::CreateDirectory(root.AppendASCII(folder).AppendASCII(crescent::mac_sync::kSetAsideFile).AppendASCII("in the way")), "a record that cannot be saved");
+    base::ListValue kept;
+    const base::FilePath to = root.AppendASCII("Crescent Retired Client 20261223-000001");
+    Check(!SetAsideClient(root.AppendASCII(folder), to, "user@a", "", &kept) && base::PathExists(root.AppendASCII(folder).AppendASCII("account")) && !base::PathExists(to),
+          "without its record the pairing is not moved");
+  }
+}
+
 // A Hub turned on with no account took every Profile there was. Before it is given to an account, what it holds is looked at: another account's library in it, and it is
 // set aside.
 void HubClaimLooksIntoTheVault() {
@@ -2860,6 +2912,7 @@ int main() {
   SyncedAccountsFromDisk();
   SyncedAccountsUnreadable();
   SyncedAccountsOfARejoinCutShort();
+  SyncedAccountsOfASetAsideCutShort();
   HubClaimLooksIntoTheVault();
   HubStartsFromAProfileItReads();
   HubRestsWhileItIsJudged();
