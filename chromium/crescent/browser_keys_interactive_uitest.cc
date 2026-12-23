@@ -8,6 +8,7 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/test/test_future.h"
 #include "base/threading/thread_restrictions.h"
+#include "chrome/app/chrome_command_ids.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/browser_close_manager.h"
@@ -16,6 +17,7 @@
 #include "chrome/browser/profiles/profile_test_util.h"
 #include "chrome/browser/ui/browser_window/public/create_browser_window.h"
 #include "chrome/browser/sessions/session_service_factory.h"
+#include "chrome/browser/ui/browser_commands.h"
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
@@ -596,6 +598,21 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, MoreOpensTheAppMenu) {
   Pause(base::Milliseconds(500));
   ASSERT_TRUE(views::MenuController::GetActiveInstance());  // and it stays
   views::MenuController::GetActiveInstance()->Cancel(views::MenuController::ExitType::kAll);
+}
+
+// Ctrl+, opens Settings from a popup and Little Crescent, which macOS's menu does there; not from a private popup, an app's window or DevTools.
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, OnlyAnOrdinaryPopupOffersSettings) {
+  Profile* const profile = browser()->GetProfile();
+  const auto offers = [](BrowserWindowCreateParams params) {
+    BrowserWindowInterface* const window = CreateBrowserWindow(std::move(params));
+    const bool offered = chrome::IsCommandEnabled(window, IDC_OPTIONS);
+    window->GetWindow()->Close();
+    return offered;
+  };
+  EXPECT_TRUE(offers(BrowserWindowCreateParams(BrowserWindowInterface::TYPE_POPUP, *profile, true)));
+  EXPECT_FALSE(offers(BrowserWindowCreateParams(BrowserWindowInterface::TYPE_POPUP, *profile->GetPrimaryOTRProfile(/*create_if_needed=*/true), true)));
+  EXPECT_FALSE(offers(BrowserWindowCreateParams::CreateForApp("an app", true, gfx::Rect(), profile, true)));
+  EXPECT_FALSE(offers(BrowserWindowCreateParams::CreateForDevTools(profile)));
 }
 #endif
 
