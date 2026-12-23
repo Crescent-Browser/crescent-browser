@@ -1820,23 +1820,27 @@ bool OnlyHiddenWindowsWouldBeLeft(BrowserWindowInterface* closing) {
   return hidden;
 }
 
+// A popup is closed by its page, by an extension's sign-in that is done, or by hand, and quits nothing.
+static bool IsPopup(BrowserWindowInterface* window) { return window->GetType() != BrowserWindowInterface::TYPE_NORMAL && !IsQuickWindow(window); }
+
+void BringWindowBackFor(BrowserWindowInterface* closing) {
+  if (!IsPopup(closing) || !OnlyHiddenWindowsWouldBeLeft(closing)) return;
+  BrowserWindowInterface* back = nullptr;
+  bool same = false;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* other) {
+    if (!IsHiddenByHandOff(other)) return true;
+    same = other->GetProfile() == closing->GetProfile()->GetOriginalProfile();
+    if (same || !back) back = other;
+    return !same;
+  });
+  ShowHandedOffWindow(back);
+}
+
 bool QuitsInsteadOfClosing(BrowserWindowInterface* closing) {
   static bool asked = false;  // the quit is a task that has not run yet
   if (!OnlyHiddenWindowsWouldBeLeft(closing)) return false;
+  if (IsPopup(closing) && !BrowserCloseManager::IsWaitingForAnswer()) return false;  // BringWindowBackFor, once its page lets it go
   if (asked || BrowserCloseManager::IsWaitingForAnswer()) return true;  // one quit: it may be waiting for the answer about a page or a download
-  // A popup is closed by its page, by an extension's sign-in that is done, or by hand, and quits nothing: the browser goes on in a window of the popup's Profile, or else the one used last.
-  if (closing->GetType() != BrowserWindowInterface::TYPE_NORMAL && !IsQuickWindow(closing)) {
-    BrowserWindowInterface* back = nullptr;
-    bool same = false;
-    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* other) {
-      if (!IsHiddenByHandOff(other)) return true;
-      same = other->GetProfile() == closing->GetProfile()->GetOriginalProfile();
-      if (same || !back) back = other;
-      return !same;
-    });
-    ShowHandedOffWindow(back);
-    return false;
-  }
   asked = true;
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce([](base::WeakPtr<BrowserWindowInterface> window) {
     asked = false;

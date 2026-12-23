@@ -585,7 +585,7 @@ index e731b2c4c1..7a3db669f9 100644
    // views::FrameView:
    gfx::Rect GetBoundsForClientView() const override;
 diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
-index 4681fc3fde..0ca2e78f6c 100644
+index 4681fc3fde..fc3b639058 100644
 --- a/chrome/browser/ui/views/frame/browser_view.cc
 +++ b/chrome/browser/ui/views/frame/browser_view.cc
 @@ -20,6 +20,7 @@
@@ -613,7 +613,7 @@ index 4681fc3fde..0ca2e78f6c 100644
    if (crescent::IsQuickWindow(browser_.get())) {
      title.append(u" — Little Crescent");
    }
-@@ -4886,6 +4893,13 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
+@@ -4886,12 +4893,23 @@ views::CloseRequestResult BrowserView::OnWindowCloseRequested() {
      return views::CloseRequestResult::kCannotClose;
    }
  
@@ -627,6 +627,16 @@ index 4681fc3fde..0ca2e78f6c 100644
    // Give beforeunload handlers, the user, or policy the chance to cancel the
    // close before we hide the window below.
    if (!UnloadController::From(browser_)->HandleBeforeClose()) {
+     return views::CloseRequestResult::kCannotClose;
+   }
+ 
++#if !BUILDFLAG(IS_MAC)
++  crescent::BringWindowBackFor(browser_);
++#endif
++
+   views::CloseRequestResult result = views::CloseRequestResult::kCanClose;
+   if (!browser_->GetTabStripModel()->empty()) {
+     // Tab strip isn't empty.  Hide the frame (so it appears to have closed
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
 index 59255f78f9..dfaf490be3 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
