@@ -498,6 +498,7 @@ void Report(Mac* m, const PublishResult& result) {
 }
 // What a computer does about orphans: asks RescueOrphans (from the confirmed tree, the view, its record and the Profiles it publishes), and sends what it gives. The clock is the test's own, a minute and more each time.
 int64_t g_rescue_clock = 0;
+std::set<std::string> g_rescued;  // what a rescue has moved: if somebody deletes it, the queued move can bring it out once (7.11)
 size_t RescueRound(Mac* m, const std::function<std::string(const std::string&, const std::string&)>& call) {
   if (!m->noted) return 0;
   const std::map<std::string, HubNode> confirmed = HubNodesOfAnswer(call("confirmedTree", "{}"));
@@ -511,6 +512,7 @@ size_t RescueRound(Mac* m, const std::function<std::string(const std::string&, c
     args.Set("command", command);
     call("command", CanonicalJson(args));
     ops += command.Get("ops")->items().size();
+    for (const Json& op : command.Get("ops")->items()) if (op.Get("op") && op.Get("op")->as_string() == "node.move") g_rescued.insert(op.Get("id")->as_string());
   }
   call("sync", "{}");
   return ops;
@@ -1048,6 +1050,7 @@ std::unique_ptr<Scene> RemovalScene(bool noted) {
   g_rng = 0x2545f4914f6cdd1dull;
   g_removed_by_person.clear();
   g_rescue_clock = 0;
+  g_rescued.clear();
   g_empty_folders_removed.clear();
   g_late.clear();
   auto scene = std::make_unique<Scene>();
@@ -1288,7 +1291,15 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer) {
     RemoveFrom(m, {root});
   };
   std::set<std::string> ever{"sp", "sp-a", "sp-b"};
-  const auto remember = [&] { for (const Mac* m : {&a, &b, &c}) for (const PublishNode& n : m->snap.nodes) ever.insert(n.id); };
+  std::set<std::string> orphan_while_deleted;  // deleted by somebody, and seen on the Hub as an orphan: a rescue that waits in a queue can move it once, after its deletion (7.11)
+  const auto remember = [&] {
+    for (const Mac* m : {&a, &b, &c}) for (const PublishNode& n : m->snap.nodes) ever.insert(n.id);
+    const std::map<std::string, HubNode> hub_now = w.HubTree();
+    for (const auto& [id, n] : hub_now) {
+      const auto up = hub_now.find(n.parent);
+      if (up != hub_now.end() && up->second.parent == "trash" && IsRemovalPos(up->second.pos) && g_removed_by_person.count(id)) orphan_while_deleted.insert(id);
+    }
+  };
   remember();
   const auto edit = [&](Mac* m) {
     std::vector<std::string> holders, pins, folders, spaces;
@@ -1450,7 +1461,7 @@ void RemovalsRandom(uint64_t seed, int rounds, bool old_computer) {
       if (had && had < by_device.size()) different = true;
     }
     const bool queued = overlap[id].count(hub.at(id).parent) != 0;
-    const char* why = queued ? "queued" : moved_meanwhile.count(id) ? "moved meanwhile" : different ? "different" : old_computer ? "old computer" : "unnamed";
+    const char* why = queued ? "queued" : moved_meanwhile.count(id) ? "moved meanwhile" : orphan_while_deleted.count(id) || g_rescued.count(id) ? "rescue queued" : different ? "different" : old_computer ? "old computer" : "unnamed";
     if (std::getenv("CRESCENT_TWO_DESKTOP_BACK")) std::fprintf(stderr, "BACK %llu %s under %s: %s\n", static_cast<unsigned long long>(seed), id.c_str(), hub.at(id).parent.c_str(), why);
     if (std::string(why) == "unnamed") { ++unnamed; Check(false, id + " is a deleted thing that is live, and no reason can be named for it (parent " + hub.at(id).parent + ")"); }
   }
