@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <memory>
 
+#include "base/callback_list.h"
 #include "base/functional/callback.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/events/event_handler.h"
@@ -43,6 +44,24 @@ inline views::ScrollView* ScrollViewOfSidebarList(views::ScrollView* scroll_view
   views::ScrollView* list = scroll_view ? SidebarListScrollOf(scroll_view) : nullptr;
   return list ? list : scroll_view;
 }
+
+// The list's scroll view. A layout that leaves less to scroll (the window made taller, rows closed) moves the scroll offset back
+// without running the scroll view's scrolled callbacks (ConstrainScrollToBounds in scroll_view.cc), after the contents are laid
+// out: what follows the scroll offset listens for the end of each layout too. (views::ScrollView has one post-layout callback, and
+// TabStripView::EnableOverflowVisuals clears it on this list.)
+class SidebarListScroll : public views::ScrollView {
+  METADATA_HEADER(SidebarListScroll, views::ScrollView)
+
+ public:
+  SidebarListScroll();
+  ~SidebarListScroll() override;
+  // (defined in subtle_scroll.cc)
+  void Layout(PassKey) override;
+  base::CallbackListSubscription AddLaidOutCallback(base::RepeatingClosure laid_out);
+
+ private:
+  base::RepeatingClosureList laid_out_;
+};
 
 // What the list scrolls: the tab strip, at the height all its rows need. A scroll view asks its contents how big they want to be with
 // the viewport's height as the bound, and a box layout would pass that bound on to the strip, which squeezes its pinned and Today rows into
