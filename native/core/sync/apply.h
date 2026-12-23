@@ -83,7 +83,7 @@ inline std::string ArchiveSpaceOf(const ApplyAction& removal, const std::functio
 
 struct ApplySkip {
   std::string id;
-  std::string reason;  // BROWSER_CHANGED, NOT_REPRESENTED (a place or a change the browser has no home for), OTHER_PROFILE, NO_PARENT, CYCLE, BAD_TEXT, BAD_URL, NO_NAME,
+  std::string reason;  // ABSENT (the Hub's tree lacks it and nothing says it was removed: kept, and sent again), BROWSER_CHANGED, NOT_REPRESENTED (a place or a change the browser has no home for), OTHER_PROFILE, NO_PARENT, CYCLE, BAD_TEXT, BAD_URL, NO_NAME,
                        // KEPT (a Space or Profile a phone deleted: the browser keeps it, and the Hub gets it back), KEPT_PURGED (the same, but the Hub has purged it: it cannot come back),
                        // EMPTY_MADE_UP_HOME (the Hub's pristine Home: not made), DELETED_HERE (a Space the person deleted here: not made again)
 };
@@ -156,6 +156,11 @@ struct ApplyOptions {
   // the Space must be in the Hub's own Trash (never merely missing from a tree) and the Hub must show the Profile with no live Space. The host deletes it as Delete Space does (its pages, Today tabs included,
   // in the Archive), and the Profile is left with no Space. Off, a Profile's last Space is kept and the Hub gets it back (the host must be able to delete it).
   bool last_space_follows_trash = false;
+  // What the confirmed state shows of removals (removals.h: RemovalEvidenceOfAnswer, from the same answer of "tree" as the nodes): with it, a node of the browser is removed only on evidence that it
+  // was removed (7.7): it is in the Hub's Trash in the confirmed state, or its id was purged, or an operation of another device removed it (tab.close, tab.forget). A node that is merely absent
+  // from the tree (a creation the Hub refused as STATE_FULL, a restored vault, this computer's own command lost with its store) is kept, and the record lets go of it (ApplyPlan::record, `forget`):
+  // the publisher sends it again. Not set (or not known): today's behaviour, an absent node is a removed one.
+  std::optional<RemovalEvidence> evidence;
 };
 
 // A "home-<profile>" the Hub has that nobody has claimed: named Home, no icon or theme, and nothing in it, under it in Today or in its Archive (what an older build made up for a Profile with no Space). The one rule
@@ -179,7 +184,8 @@ Published RecordAfterApply(const ApplyPlan& plan, const Published& before, const
 
 // ---- For a host that cannot unwind (the browser's own code is built without exceptions) ----
 
-// The Hub's answer to "tree" (DesktopHub::CallText) as HubNodes: empty when it is not an answer with a tree. Never throws.
+// The Hub's answer to "tree" (DesktopHub::CallText) as HubNodes: empty when it is not an answer with a tree. Never throws. (The evidence of removals.h comes from the same text:
+// RemovalEvidenceOfAnswer; a host that reads the answer for ApplyOptions::evidence passes it on.)
 std::map<std::string, HubNode> HubNodesOfAnswer(const std::string& tree_answer);
 
 // The same, and in the same parse of the answer, the open tabs the other devices hold (OtherDevicesTabs, publisher.h) into `other`: what the sidebar's "On your other computers" shows,

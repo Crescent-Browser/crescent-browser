@@ -18,6 +18,7 @@
 #include <vector>
 
 #include "native/core/sync/json.h"
+#include "native/core/sync/removals.h"
 
 namespace crescent::sync {
 
@@ -69,6 +70,14 @@ struct PublishSnapshot {
   // unpinning it. Such a pin is not trashed: the record lets go of it and apply.h brings it back.
   bool pins_kept = false;
   std::map<std::string, std::set<std::string>> removed_pins;  // by the Profile they were removed from (its node id): the Hub ids of the pins that were removed here (by the person, or a command made for them)
+  // The host notes every removal the person makes, for pins, folders and Spaces (docs/plans/removals-without-questions.md, 7.1). Set, a pin, folder or Space the record has and the browser lacks, with no
+  // marker in `removals` (and none of the notes above), was LOST and not removed: it is released from the record, not trashed, not counted by CountDropped, and what holds it stays; the apply side
+  // (apply.h) brings it back. Not set (the default): a folder or Space the browser lacks is trashed as it always was, and pins follow `pins_kept`.
+  bool removals_noted = false;
+  // The markers (7.2, 7.3), by the Hub id of the thing removed, whatever Profile the record names for it (a Space moved to another Profile and deleted before the move was sent is matched by its
+  // Hub id), each with the marker's own id (1-29 characters of A-Za-z0-9_-: it becomes the deletion's id in the Trash position, 7.10). Honoured for a Profile that is not covered too: its last window
+  // closed after its last Space was deleted. They stay with every part of a snapshot (SnapshotOfProfiles).
+  std::map<std::string, std::string> removals;
   // The "home-<profile>" ids that a real Space of the browser is (or was) bound to (the host's id binding: a starter Space a link bound to the Hub's Home, or a Home applied from the Hub). When such a Space is gone from the
   // snapshot, the person deleted it, and the Hub's node goes to the Trash as any Space does. An id not in here that the browser stops listing is just not claimed any more and is left on the Hub.
   std::set<std::string> bound_homes;
@@ -144,6 +153,9 @@ struct Published {
     // The Profile (its node id) the browser has the node in, or had it in: kept even when the places above stop saying (apply.h can leave an entry pointing into the Trash). "" only for
     // an entry of an earlier build whose places lead nowhere.
     std::string owner;
+    // The browser dropped it because a marker said the person removed it (not because the Hub's own removal was taken): the marker's id, "-" for a removal an older note (removed_pins, removed_spaces)
+    // names with no marker. Only what a marker once dropped is trashed again when a node comes back (PublishSnapshot::removals_noted); an older build's record has none, and the thing comes back (7.3).
+    std::string mark;
     // A Profile the person deleted (type "profile" only; set by ForgetDeletedProfile alone): PurgeNow removes it from the Hub in time. Cleared when the browser has the Profile again.
     // A Profile the publisher only stopped seeing is never marked: it goes to the Trash like anything else, and stays there.
     bool deleted_profile = false;
@@ -212,6 +224,11 @@ struct PublishPlan {
   std::set<std::string> released;  // dropped by the browser and left where the Hub has them, under another live Profile: out of the record, for apply.h to bring in
   // Dropped with a node that comes back into a Profile the snapshot cannot read (same generation): left on the Hub where it is, and live in the record again, as that Profile's (id -> Profile).
   std::map<std::string, std::string> revived;
+  // Per marker (PublishSnapshot::removals; the marker's id): carried out (the Hub has the thing in the Trash or purged, by this plan or already), or kept (the thing stays, with what the Hub has
+  // that this computer never had: 7.4). A marker for a thing the record never had is in neither. The host ends the marker on either.
+  std::set<std::string> carried_out, kept;
+  // The Spaces and folders THIS plan trashed with a marker (not one already in the Trash): what RepairRemovals watches (7.4).
+  std::vector<RemovalWatch> watches;
 };
 
 constexpr int64_t kSnoozeLimitMs = 4102444800000;  // the year 2100: a snooze is before it (SPEC 6.1)
@@ -313,6 +330,10 @@ struct PublishResult {
   // The Hub now holds something the browser has not taken (what was sent carries a phone's change, or a page stayed with the Profile a phone moved it to): the host runs an apply round
   // (apply.h) without waiting for the next event from the Hub.
   bool apply_owed = false;
+  // The markers' outcome and the watches of what was sent (PublishPlan), as the Hub's tree read after the commands shows them: carried out only when it is in the Trash or purged (its confirmed
+  // state when the tree has the evidence of 7.7, else the tree), a watch only for a trash that is in. Added up over the Profiles by PublishNowIsolated.
+  std::set<std::string> carried_out, kept;
+  std::vector<RemovalWatch> watches;
 };
 
 // Reads the Hub's tree, plans, applies the commands in order through `call` ("command"), reads the tree again and confirms: what a host does each time the browser's state may have
@@ -336,6 +357,20 @@ PublishSnapshot SnapshotOfProfiles(const PublishSnapshot& snapshot, const std::s
 // PublishNow. `refused` may be null.
 PublishResult PublishNowIsolated(const PublishSnapshot& snapshot, const std::string& record_text, const std::string& pos_suffix, const HubCall& call, const PublishActor* actor,
                                  std::vector<std::string>* refused, int64_t now_ms = 0);
+
+// ---- Repairing a deletion (7.4) ----
+// What the watches (PublishPlan::watches, kept by the host: WatchesToJson) ask of the Hub now, from the CONFIRMED tree (HubNodes of the answer of "confirmedTree"). A watch whose root is in the Trash
+// with this deletion's own mark and has something under it that did not go with it (a page, an empty folder or a Space's folder that another computer made and whose command came late) is
+// repaired in two steps that the next call tells apart by what the tree shows: first what went with the deletion, in the root and in each folder on the way to the new thing, is trashed one by one
+// while the root is hidden (commands of at most 256 ops each); when none is left, the root goes back where it was, with only the new things in it. The root's Trash position then ends the watch;
+// so do a root that is purged, one that is no longer in the Trash, and one the Trash holds with another deletion's mark (or none): a later deletion by someone else stands. Nothing here is
+// a change until a command is applied, so a call made twice, or after a restart between two commands, asks for the same again. `watches` is what to keep: those still waiting.
+struct RepairResult {
+  std::vector<Json> commands;          // for DesktopHub "command", in order
+  std::vector<RemovalWatch> watches;   // the ones that go on
+  std::vector<std::string> ended;      // the roots of the watches that ended (repaired, superseded, purged or gone)
+};
+RepairResult RepairRemovals(const std::vector<RemovalWatch>& watches, const std::map<std::string, HubNode>& confirmed);
 
 // ---- Open tabs (SPEC 6.10) ----
 // The command that removes every open tab of `device` from the Hub's lists and deletes its label (`tab.forget` and `collection.delete devices/<device>`): what a computer sends when the
@@ -462,7 +497,9 @@ struct HubProfileInfo {
 std::vector<HubProfileInfo> LiveHubProfiles(const std::map<std::string, HubNode>& hub);
 
 // The Profiles of `linked` (Hub Profile ids) that are no longer live on the Hub: not there at all (purged), or in the Trash, or not a Profile. An empty `hub` is a tree that could not be read: none.
-std::set<std::string> ProfilesGoneFromHub(const std::set<std::string>& linked, const std::map<std::string, HubNode>& hub);
+// `evidence` (RemovalEvidenceOfAnswer; null: a host that does not read it): a Profile that is not in the tree at all counts as gone only when it was purged (7.7), and one in the Trash only when the
+// confirmed state has it there. A Profile that is merely absent (a restored vault, a create the Hub refused) is not gone.
+std::set<std::string> ProfilesGoneFromHub(const std::set<std::string>& linked, const std::map<std::string, HubNode>& hub, const RemovalEvidence* evidence = nullptr);
 
 // ---- Deleting a Profile (docs/plans/profile-settings-parity.md, decision A2) ----
 // The publisher puts a deleted Profile in the Hub's Trash like anything else the browser dropped (the snapshot speaks for it and no longer has it). Two things more are the person's

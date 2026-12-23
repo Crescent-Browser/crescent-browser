@@ -532,10 +532,21 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     const HubNode* h = hub_at(id);
     return h && h->type == "space" && hub_hidden(id);
   };
-  std::vector<std::string> deleted;
+  // With the evidence of removals (7.7) the Hub's removal is what its CONFIRMED state shows: a node in the Trash there, a purged id, or an id an operation of another device removed. A node that is
+  // only absent from the tree is kept (`absent`): the record lets go of it and the publisher sends it again.
+  const bool by_evidence = options.evidence && options.evidence->known;
+  const auto confirmed_removal = [&](const std::string& id) {
+    if (!by_evidence) return true;
+    return hub_at(id) ? options.evidence->hidden.count(id) > 0 : options.evidence->purged.count(id) > 0 || options.evidence->closed.count(id) > 0;
+  };
+  std::vector<std::string> deleted, absent;
   for (const std::string& id : browser_order) {
     if (!target.count(id) || !rec_live(id)) continue;
     const HubNode* h = hub_at(id);
+    if (!h && !confirmed_removal(id) && (type_at(id) == "pin" || type_at(id) == "folder" || type_at(id) == "space")) {
+      absent.push_back(id);
+      continue;
+    }
     if (!h || hub_hidden(id)) deleted.push_back(id);
   }
   // A node in the Trash because it was put inside something the computer threw away (the record has it as dropped, or as a deleted Profile), or inside another Profile that is there:
@@ -572,11 +583,16 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     }
     return id;
   };
+  // The deletion this one went with was marked (7.10): the person made it, and the node that is the Trash's own carries the mark in its position.
+  auto marked_removal = [&](const std::string& id) {
+    const HubNode* root = hub_at(removed_with(id));
+    return root && root->parent == "trash" && IsRemovalPos(root->pos);
+  };
   std::set<std::string> removing;
   for (const std::string& id : deleted) {
     const Published::Entry* b = browser.at(id);
     const Published::Entry* rec = rec_live(id);
-    const bool removable = b->type == "pin" || b->type == "folder" || (options.spaces_follow_trash && b->type == "space");
+    const bool removable = (b->type == "pin" || b->type == "folder" || (options.spaces_follow_trash && b->type == "space")) && confirmed_removal(id);
     // A Space the person renamed here since the Hub was last told is theirs to keep, as a Space they moved is.
     const bool changed_here = b->type == "space" && b->meta != rec->meta;
     // (A Space under a Profile that is in the Trash is never removed here: it "went with something that stays", the Profile, which the stabilising pass below keeps whole.)
@@ -590,7 +606,8 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       bool keep = unpublished_under.count(*it) > 0;
       for (const std::string& kid : target_kids[*it]) keep = keep || !removing.count(kid);
       const std::string root = removed_with(*it);
-      keep = keep || (root != *it && target.count(root) && !removing.count(root));
+      // What went with something that stays is kept whole, unless the person's own marked deletion took it: then only what the browser has that was not sent stays, and what is above it.
+      keep = keep || (root != *it && target.count(root) && !removing.count(root) && !marked_removal(*it));
       // A Profile always keeps one Space: of those that would all go, the first (by id) stays, and the Hub gets it back.
       // That guards against losing a Space by accident (a Space the Hub just does not show). It does not stand in the way of a deletion the person made: when the Hub has the Profile with no live Space
       // at all, every Space of it is in the Trash or gone (a Profile's last Space deleted with Delete Space on another computer), and the browser's go too, the Profile being left with none
@@ -620,8 +637,13 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       ++total_by_profile[target_profile(id)];
     }
     for (const std::string& id : removing) removing_by_profile[target_profile(id)].push_back(id);
-    for (auto& [profile, ids] : removing_by_profile) {
+    for (auto& [profile, all_ids] : removing_by_profile) {
       const size_t total = total_by_profile[profile];
+      // A removal with a mark is the person's, made at any size: it is not counted, and not held (7.10).
+      std::vector<std::string> ids;
+      for (const std::string& id : all_ids) {
+        if (!marked_removal(id)) ids.push_back(id);
+      }
       if (!IsMassRemoval(ids.size(), total) || RemovalApproved(options.confirmed_removals, profile, ids)) continue;
       for (const std::string& id : ids) removing.erase(id);
       if (options.keep_profiles.count(profile)) continue;  // the person keeps them: they fall to the kept path below
@@ -633,6 +655,15 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       }
       plan.held.push_back(std::move(held));
     }
+  }
+  // Absent with nothing to say it was removed: kept, the record lets go of it, and the publisher sends it again.
+  for (const std::string& id : absent) {
+    skip(id, "ABSENT");
+    ApplyRecordChange change;
+    change.id = id;
+    change.forget = true;
+    plan.record.push_back(std::move(change));
+    plan.publish_owed = true;
   }
   std::vector<std::string> kept = deleted;
   kept.insert(kept.end(), restored.begin(), restored.end());

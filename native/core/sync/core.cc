@@ -115,6 +115,7 @@ void DeviceCore::Load() {
   const std::optional<Json> meta = store_.GetJson("core.meta", "state");
   records_.clear(); keys_.clear(); pending_.clear(); ids_.clear(); counters_.clear(); state_.reset(); replica_.reset();
   saved_records_ = 0; saved_keys_.clear(); saved_pending_.clear(); saved_ids_.clear(); dirty_pending_.clear(); state_dirty_ = true; k_ = 0;
+  removed_noted_.clear(); removed_dirty_ = false;
   hub_move_index_ = 0; hub_move_hash_ = kZeroHash; rebase_after_move_ = false;
   needs_bootstrap_ = false; last_snapshot_.reset(); blocked_.reset(); member_in_flight_.reset(); pending_kit_.reset(); phone_pairing_.reset(); hub_public_.clear(); hosting_index_ = 0; hosting_hash_.clear();
   hosted_hub_ = false;
@@ -156,6 +157,9 @@ void DeviceCore::Load() {
   saved_records_ = records_.size();
   for (const auto& kv : store_.Scan("core.keys")) { const int64_t e = std::stoll(kv.first, nullptr, 16); keys_[e] = DecodeBase64(kv.second, 32, 32); saved_keys_.insert(e); }
   for (const auto& kv : store_.Scan("core.ids")) { ids_[kv.first] = std::stoll(kv.second); saved_ids_.insert(kv.first); }
+  if (const std::optional<Json> noted = store_.GetJson("core.removed", "list"); noted && noted->is_array()) {
+    for (const Json& id : noted->items()) if (id.is_string()) removed_noted_.push_back(id.as_string());
+  }
   for (const auto& kv : store_.Scan("core.pending")) {
     const Json e = ParseStored(kv.second);
     const int64_t seq = std::stoll(kv.first, nullptr, 16);
@@ -194,6 +198,11 @@ void DeviceCore::Save(const CaptureReceipt* receipt, const std::vector<CaptureRe
     store_.PutJson("core.meta", "state", meta);
     if (state_dirty_) store_.PutJson("core.state", "confirmed", SerializeState(replica_->confirmed()));  // the state alone: a wrapper would cost a level of depth
     if (snapshot_dirty_ && last_snapshot_) store_.PutJson("core.snapshot", "last", *last_snapshot_);
+    if (removed_dirty_) {
+      Json list = Json::MakeArray();
+      for (const std::string& id : removed_noted_) list.Push(Json(id));
+      store_.PutJson("core.removed", "list", list);
+    }
     if (joiners_dirty_) {
       for (const std::string& id : saved_joiners_) if (!StoredJoiner(id)) store_.Del("core.pairings", id);
       for (const auto& kv : joiners_) {
@@ -229,6 +238,7 @@ void DeviceCore::Save(const CaptureReceipt* receipt, const std::vector<CaptureRe
   for (const auto& kv : pending_) saved_pending_.insert(kv.first);
   dirty_pending_.clear();
   state_dirty_ = false;
+  removed_dirty_ = false;
   snapshot_dirty_ = false;
   if (joiners_dirty_) {
     saved_joiners_.clear();
@@ -564,9 +574,21 @@ Json DeviceCore::ApplyJournal(const Json& input) {
         throw;
       }
     };
-    Replica::ChangeFn on_change;
-    if (record_) on_change = [&](int64_t seq, const State& state, const ApplyObserver::Change& change) {
-      if (change.removed) return;
+    // A node that left the tree with no tombstone was removed by tab.close or tab.forget of another device (SPEC 6.10): nothing in the tree shows it afterwards, so the id is noted here, as
+    // evidence that its absence is a removal and not a loss (removals.h: RemovalEvidence). A purge leaves a tombstone, which is that evidence itself.
+    const auto note_removed = [&](const State& state, const std::string& id) {
+      if (state.tombstones.count(id)) return;
+      removed_noted_.erase(std::remove(removed_noted_.begin(), removed_noted_.end(), id), removed_noted_.end());
+      removed_noted_.push_back(id);
+      if (removed_noted_.size() > kRemovedNoted) removed_noted_.erase(removed_noted_.begin(), removed_noted_.begin() + static_cast<std::ptrdiff_t>(removed_noted_.size() - kRemovedNoted));
+      removed_dirty_ = true;
+    };
+    const Replica::ChangeFn on_change = [&](int64_t seq, const State& state, const ApplyObserver::Change& change) {
+      if (change.removed) {
+        note_removed(state, change.id);
+        return;
+      }
+      if (!record_) return;
       const auto node = state.nodes.find(change.id);
       if (node != state.nodes.end()) record_->Changed(node->second, seq);
     };
@@ -890,6 +912,30 @@ Json DeviceCore::OpenCheckpoint(const Json& snapshot) const {
 // ---- views ----
 Json DeviceCore::ViewJson() const { Json r = Ok(); r.Set("state", SerializeState(replica_->View())); return r; }
 Json DeviceCore::ConfirmedViewJson() const { Json r = Ok(); r.Set("state", SerializeState(replica_->confirmed())); return r; }
+
+Json DeviceCore::RemovalEvidenceJson() const {
+  const State& confirmed = replica_->confirmed();
+  Json hidden = Json::MakeArray(), purged = Json::MakeArray(), closed = Json::MakeArray();
+  for (const auto& [id, node] : confirmed.nodes) {
+    std::string at = node.parent;
+    bool in_trash = at == "trash";
+    for (size_t step = 0; !in_trash && step <= confirmed.nodes.size(); ++step) {
+      const size_t colon = at.find(':');  // today:X, fav:X, archive:X belong to X
+      const auto up = confirmed.nodes.find(colon == std::string::npos ? at : at.substr(colon + 1));
+      if (up == confirmed.nodes.end()) break;
+      at = up->second.parent;
+      in_trash = at == "trash";
+    }
+    if (in_trash) hidden.Push(Json(id));
+  }
+  for (const std::string& id : confirmed.tombstones) purged.Push(Json(id));
+  for (const std::string& id : removed_noted_) closed.Push(Json(id));
+  Json r = Json::MakeObject();
+  r.Set("hidden", std::move(hidden));
+  r.Set("purged", std::move(purged));
+  r.Set("closed", std::move(closed));
+  return r;
+}
 Json DeviceCore::NodeJson(const std::string& id) const {
   const State view = replica_->View();
   auto it = view.nodes.find(id);

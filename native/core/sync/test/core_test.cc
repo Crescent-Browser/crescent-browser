@@ -660,8 +660,58 @@ void HeldAloneIsTold() {
   Check(same.empty(), "the same holder at the same time: nothing changed, nothing told");
 }
 
+// What the confirmed state shows of removals (removals.h: RemovalEvidence): a node in the Trash, a purged id, and a tab another device closed (which leaves no trace in the tree: the core notes it
+// as it applies the journal, and keeps the id across a restart). The view with this device's own waiting commands is not that evidence.
+void RemovalsAreNoted() {
+  g_scenario = "removals are noted";
+  World w; Found(w);
+  Device phone(&w.provider);
+  Pair(w, phone, "Phone");
+  const auto has = [](const Json& list, const char* id) {
+    for (const Json& item : list.items()) if (item.is_string() && item.as_string() == id) return true;
+    return false;
+  };
+  Expect(w.desktop.core->Command(Cmd(Arr({Create("prof", "profile", "root", "i", "meta", Meta("Personal")), Create("home", "space", "prof", "i", "meta", Meta("Home")),
+                                          Create("p1", "pin", "home", "a", "content", Content("https://example.com/1", "One")), Create("p2", "pin", "home", "b", "content", Content("https://example.com/2", "Two")),
+                                          Create("p3", "pin", "home", "c", "content", Content("https://example.com/3", "Three"))}), "d-1")), "the desktop builds a tree");
+  Sync(w.hub, w.desktop);
+  Expect(Catch(w.hub, phone), "the phone catches up");
+  // The phone opens a tab and closes it (tab.close: the tab is gone, with no tombstone); it trashes a pin; the desktop purges another.
+  Json made = Op("node.create", {{"id", Json("t1")}, {"type", Json("tab")}, {"parent", Json("today:home")}, {"pos", Json("a")}, {"content", Content("https://example.com/t", "Tab")}, {"hold", Json(true)}});
+  Expect(phone.core->Command(Cmd(Arr({made}), "t-1")), "the phone opens a tab");
+  Expect(phone.core->Command(Cmd(Arr({Op("tab.close", {{"id", Json("t1")}}), Op("node.trash", {{"id", Json("p1")}})}), "t-2")), "the phone closes it and trashes p1");
+  Sync(w.hub, phone);
+  Expect(Catch(w.hub, w.desktop), "the desktop catches up");
+  Expect(w.desktop.core->Command(Cmd(Arr({Op("node.trash", {{"id", Json("p2")}})}), "d-2")), "the desktop trashes p2, which is still waiting to be sent");
+  const Json evidence = w.desktop.core->RemovalEvidenceJson();
+  Check(has(*evidence.Get("closed"), "t1") && !has(*evidence.Get("closed"), "p1"), "the closed tab is noted, the trashed pin is not (it is in the tree)");
+  Check(has(*evidence.Get("hidden"), "p1") && !has(*evidence.Get("hidden"), "p2"), "the confirmed Trash has p1, and not p2, which only this computer's waiting command trashed");
+  Sync(w.hub, w.desktop);
+  Expect(w.desktop.core->Command(Cmd(Arr({Op("node.purge", {{"id", Json("p1")}})}), "d-3")), "the desktop purges p1");
+  Sync(w.hub, w.desktop);
+  Check(has(*w.desktop.core->RemovalEvidenceJson().Get("purged"), "p1") && has(*w.desktop.core->RemovalEvidenceJson().Get("hidden"), "p2"), "a purged id is evidence, and p2 is in the confirmed Trash now");
+  // A restart keeps what was noted; the noted ids are local, not part of the state: the same state hash as the phone's.
+  DeviceCore reopened(w.provider.table(), w.desktop.store.table());
+  Expect(reopened.SetDeviceKey(w.desktop.core->key_handle(), w.desktop.core->public_key()), "the key comes back");
+  Check(has(*reopened.RemovalEvidenceJson().Get("closed"), "t1"), "the closed tab is still noted after a restart");
+  Expect(Catch(w.hub, phone), "the phone catches up");
+  Check(Hash(phone) == Hash(w.desktop), "nothing of it is in the replicated state");
+  // Only the newest kRemovedNoted are kept.
+  Json ops = Json::MakeArray();
+  for (size_t i = 0; i < 40; ++i) ops.Push(Op("node.create", {{"id", Json("c" + std::to_string(i))}, {"type", Json("tab")}, {"parent", Json("today:home")}, {"pos", Json("a" + std::to_string(i % 10) + "z")}, {"content", Content("https://example.com/c", "C")}, {"hold", Json(true)}}));
+  Expect(phone.core->Command(Cmd(ops, "t-3")), "the phone opens forty tabs");
+  Json closes = Json::MakeArray();
+  for (size_t i = 0; i < 40; ++i) closes.Push(Op("tab.close", {{"id", Json("c" + std::to_string(i))}}));
+  Expect(phone.core->Command(Cmd(closes, "t-4")), "and closes them");
+  Sync(w.hub, phone);
+  Expect(Catch(w.hub, w.desktop), "the desktop catches up");
+  const Json closed = *w.desktop.core->RemovalEvidenceJson().Get("closed");
+  Check(closed.items().size() == 41 && has(closed, "c39") && has(closed, "t1"), "all of them are noted, the oldest first (the limit is " + std::to_string(kRemovedNoted) + ")");
+}
+
 int main() {
   try {
+    RemovalsAreNoted();
     HeldAloneIsTold();
     DeviceLabelsAreTold();
     Pairing();

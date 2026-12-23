@@ -31,6 +31,8 @@ constexpr int64_t kPairingKeepMs = 24LL * 60 * 60 * 1000;  // how long a finishe
 // The spaces of a device's store that hold secrets, which a host keeps in storage the platform protects: the vault keys (core.keys), the Recovery Kit until it is
 // confirmed saved (core.meta), and the key of each saved page's file (SPEC 6.9), which is part of the replicated tree (core.state) and of the commands waiting to be
 // delivered (core.pending). The other spaces hold ids, public records and sealed bytes.
+// How many ids of what tab.close and tab.forget removed the core keeps (the evidence of removals.h: a thing that is merely absent was not necessarily removed).
+constexpr size_t kRemovedNoted = 4096;
 constexpr const char* kSecretSpaces[] = {"core.keys", "core.meta", "core.state", "core.pending"};
 
 // What a member that reports the hosted vault's sweep keeps of the journal entries it applies (SPEC 8.8, the reporter's duties; sweep_report.h). The core tells it which nodes
@@ -115,6 +117,9 @@ class DeviceCore {
   Json OpenCheckpoint(const Json& snapshot) const;
   Json ViewJson() const;
   Json ConfirmedViewJson() const;
+  // What the CONFIRMED state shows of removals (removals.h: RemovalEvidence): {"hidden":[ids in the Trash or under something that is],"purged":[tombstones],"closed":[ids that tab.close or tab.forget
+  // of another device removed while this device applied the journal: the newest 4096, kept here in the store and not in the replicated state]}. For a tree answer to carry (desktop.cc).
+  Json RemovalEvidenceJson() const;
   Json NodeJson(const std::string& id) const;
   // Who last placed each node (made it, moved it, put it in the Trash): {"ok":true,"by":{"<node id>":"<device id>"}}. A node this device does not have, or whose placement this device did not see
   // written, is left out. Not part of the replicated state: for telling the person which device did something.
@@ -233,6 +238,8 @@ class DeviceCore {
   std::set<int64_t> saved_keys_;
   std::set<int64_t> saved_pending_;
   std::set<std::string> saved_ids_;
+  std::vector<std::string> removed_noted_;  // ids a tab.close or tab.forget removed from the confirmed tree as the journal was applied, oldest first (at most kRemovedNoted)
+  bool removed_dirty_ = false;               // removed_noted_ changed since it was stored
   std::set<int64_t> dirty_pending_;          // pending rows to rewrite on the next save
   bool state_dirty_ = true;                  // the confirmed state changed since it was stored
   bool needs_bootstrap_ = false;             // paired (enrolled by the desktop) but the first bootstrap has not completed
