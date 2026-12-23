@@ -6,6 +6,11 @@
 #include "crescent/sidebar_commands.h"
 #include "crescent/sidebar_list_scroll.h"
 #include "ui/views/controls/scroll_view.h"
+#if BUILDFLAG(IS_WIN)
+#include "third_party/skia/include/core/SkRegion.h"
+#include "ui/aura/window.h"
+#include "ui/aura/window_tree_host.h"
+#endif
 
 namespace crescent {
 namespace {
@@ -17,6 +22,17 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, TheOnlyRowMovesInTheSidebarAndNotTheWind
   RunTestSequence(PressRow(0), MoveBy({6, 30}), MoveBy({12, 60}), WaitForDrag(true), WindowHasNotMoved(), MoveBy({0, 90}), WindowHasNotMoved(), ReleaseMouse(), WaitForDrag(false), WindowHasNotMoved());
   EXPECT_EQ(model()->count(), 1);
 }
+
+#if BUILDFLAG(IS_WIN)
+// Windows' windows count as covered while the display is off, and a moment after the mouse has turned it on: a drag begun then moves the row too, and not the window.
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, TheRowMovesWhileTheWindowCountsAsCovered) {
+  AddTab("data:text/html,<title>second</title>");
+  aura::WindowTreeHost* const host = browser_view().GetWidget()->GetNativeWindow()->GetHost();
+  const auto covered = [host] { host->SetNativeWindowOcclusionState(aura::Window::OcclusionState::OCCLUDED, SkRegion()); };
+  RunTestSequence(PressRow(0), Do(covered), MoveBy({6, 30}), Do(covered), MoveBy({12, 60}), WaitForDrag(true), WindowHasNotMoved(), ReleaseMouse(), WaitForDrag(false), WindowHasNotMoved());
+  EXPECT_EQ(model()->count(), 2);
+}
+#endif
 
 // Both with the window's only row and with more: Chromium moves the window itself when a drag holds all its tabs.
 IN_PROC_BROWSER_TEST_F(SidebarDragTest, TheOnlyRowGoesToTheFavorites) {
