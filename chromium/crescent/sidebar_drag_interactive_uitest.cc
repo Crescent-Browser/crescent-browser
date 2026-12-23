@@ -75,6 +75,27 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, TheFavoritesStayOnTopWhenAScrolledListCh
   EXPECT_LT(list->GetVisibleRect().y(), end_low);
 }
 
+// With the rows' own animation: the list only grows by the new row while the row comes in.
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, ANewTabAtTheEndOfALongListComesIntoView) {
+  const auto animated = gfx::AnimationTestApi::SetRichAnimationRenderMode(gfx::Animation::RichAnimationRenderMode::FORCE_ENABLED);
+  while (model()->count() < 50) AddTab("data:text/html,<title>row</title>");
+  auto* const region = static_cast<BaseTabStripRegionView*>(browser_view().tab_strip_view());
+  const auto row = [&](int index) { return region->root_node_for_testing()->GetNodeForHandle(model()->GetTabAtIndex(index)->GetHandle())->view(); };
+  views::ScrollView* const list = SidebarListScrollOf(row(0));
+  ASSERT_TRUE(list);
+  for (int more = 0; more < 6; ++more) {
+    if (more % 2) list->ScrollToOffset({0, 0});
+    chrome::AddTabAt(browser(), GURL("data:text/html,<title>new</title>"), -1, /*foreground=*/true);
+    views::View* const added = row(model()->count() - 1);
+    // Come in, and at rest for a while.
+    base::RunLoop wait;
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, wait.QuitClosure(), base::Milliseconds(900));
+    wait.Run();
+    EXPECT_EQ(added->height(), row(model()->count() - 2)->height());
+    EXPECT_LE(added->GetBoundsInScreen().bottom(), list->GetBoundsInScreen().bottom()) << "tab " << more;
+  }
+}
+
 // Dropped between the Space's title and Today, a row becomes a pin of the Space.
 IN_PROC_BROWSER_TEST_F(SidebarDragTest, ARowGoesToThePins) {
   AddTab("data:text/html,<title>second</title>");

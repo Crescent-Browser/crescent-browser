@@ -131,6 +131,7 @@ std::atomic<int> g_reloads{0};  // ConfigService::ReloadsForTesting
 std::atomic<bool> g_hold_back_watchers{false};  // ConfigService::HoldBackWatchersForTesting
 std::atomic<int> g_unheard_watchers{0};  // ConfigService::AllWatchersHeardForTesting
 std::atomic<int> g_unheard_reloads{0};   // ConfigService::UnheardReloadsForTesting
+std::atomic<int> g_theme_watch_events{0};  // ConfigService::ThemeWatchEventsForTesting
 
 // A platform watcher that knows whether it has been heard from (kUnheardLook).
 class HeardWatcher {
@@ -1910,6 +1911,7 @@ class ConfigService::Worker {
       ScheduleReload();
       return;
     }
+    ++g_theme_watch_events;
 #if BUILDFLAG(IS_WIN)
     // In place of a folder that is not there Windows watches the nearest one that is, and reports all that happens in it (Omarchy writes its other files beside
     // current/). Nothing has changed while the folder is still not there.
@@ -1919,7 +1921,7 @@ class ConfigService::Worker {
   }
 #if BUILDFLAG(IS_WIN)
   // Which folder a path leads to now, links followed: the volume's serial number and the folder's own id on it. None when nothing is there. Not every
-  // file system has the long id, and some have none: then it is the short one, or else the time the folder was made.
+  // file system has the long id: then it is the short one, which some use again for the next folder (FAT), with the time the folder was made.
   using FolderId = std::pair<uint64_t, std::array<uint8_t, 16>>;
   static FolderId FolderIdAt(const base::FilePath& path) {
     FolderId id{};
@@ -1934,8 +1936,7 @@ class ConfigService::Worker {
     }
     BY_HANDLE_FILE_INFORMATION old;
     if (!::GetFileInformationByHandle(folder.get(), &old)) return id;
-    const bool has_index = old.nFileIndexHigh || old.nFileIndexLow;
-    const std::array<DWORD, 4> parts = {has_index ? old.nFileIndexLow : old.ftCreationTime.dwLowDateTime, has_index ? old.nFileIndexHigh : old.ftCreationTime.dwHighDateTime, has_index, 1};
+    const std::array<DWORD, 4> parts = {old.nFileIndexLow, old.nFileIndexHigh, old.ftCreationTime.dwLowDateTime, old.ftCreationTime.dwHighDateTime};
     id.first = old.dwVolumeSerialNumber;
     std::ranges::copy(base::as_byte_span(parts), id.second.begin());
     return id;
@@ -2461,6 +2462,9 @@ bool ConfigService::AllWatchersHeardForTesting() { return g_unheard_watchers.loa
 
 // static
 int ConfigService::UnheardReloadsForTesting() { return g_unheard_reloads.load(); }
+
+// static
+int ConfigService::ThemeWatchEventsForTesting() { return g_theme_watch_events.load(); }
 
 // static
 std::vector<config::MigrationResult> ConfigService::RunMigrations(const ConfigServiceOptions& options) {

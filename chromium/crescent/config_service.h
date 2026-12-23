@@ -192,6 +192,8 @@ class ConfigService {
   // Tests only: no watcher of any service is still unheard from (macOS), so nothing is read in a watcher's place; and how many of ReloadsForTesting were.
   static bool AllWatchersHeardForTesting();
   static int UnheardReloadsForTesting();
+  // What the watchers of linked themes have reported, errors not counted.
+  static int ThemeWatchEventsForTesting();
   // Tests only: DefaultsFolderForApp gives this folder (empty: the app's own again).
   static void SetDefaultsFolderForTesting(const base::FilePath& folder);
 

@@ -437,8 +437,10 @@ void LinkedFolders() {
     Require(WaitUntil([] { return Primary("harbor") == kFirst; }), "the folder that took the target's place is read");
     WatchersHeard();
     Settle(base::Seconds(3));  // past the looks a new watch asks for: the edit is the watch's to report
+    const int events = ConfigService::ThemeWatchEventsForTesting();
     Write(elsewhere.AppendASCII("harbor").AppendASCII("crescent.toml"), Harbor("#A03050"));
     Require(WaitUntil([] { return Primary("harbor") == kSecond; }), "and watched");
+    Require(ConfigService::ThemeWatchEventsForTesting() > events, "by a watcher, not by a look made for another reason");
   }
   {
     // A theme folder, and a theme's file, that are links.
