@@ -1266,6 +1266,12 @@
     "other_device_file_policy.h": {
       "provenance": "crescent"
     },
+    "own_copy.h": {
+      "provenance": "crescent"
+    },
+    "own_copy_smoke.cc": {
+      "provenance": "crescent"
+    },
     "page_bar.cc": {
       "provenance": "crescent"
     },

@@ -1528,6 +1528,12 @@ source_set("sync_bonjour") {
     libs = [ "dnsapi.lib", "ws2_32.lib" ]
   }
 }
+# A copied pairing code is taken off the clipboard again (own_copy.h, used by phone_sync.cc), on a stand-in clipboard.
+executable("own_copy_smoke") {
+  testonly = true
+  sources = [ "own_copy.h", "own_copy_smoke.cc" ]
+  deps = [ "//base", "//ui/base/clipboard", "//ui/base/clipboard:clipboard_test_support" ]
+}
 executable("sync_dns_sd_smoke") {
   testonly = true
   sources = [ "sync_dns_sd.h", "sync_dns_sd_smoke.cc" ]
@@ -1956,6 +1962,7 @@ group("sync_core_smokes") {
     ":sync_header_smoke",
     ":sync_network_smoke",
     ":sync_dns_sd_smoke",
+    ":own_copy_smoke",
     ":vpn_route_smoke",
     ":sync_vectors_smoke",
     ":update_logic_smoke",

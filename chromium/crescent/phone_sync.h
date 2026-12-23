@@ -36,6 +36,7 @@
 #include "crescent/keychain_retry_policy.h"
 #include "crescent/mass_removal_policy.h"
 #include "crescent/other_computers_rules.h"
+#include "crescent/own_copy.h"
 #include "crescent/unplaced_policy.h"
 #if BUILDFLAG(IS_WIN)
 #include "crescent/windows_firewall_policy.h"
@@ -158,6 +159,8 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   void Refresh();
   void NewPairingCode();
   void CancelPairing();
+  // The code showing goes to the clipboard, and is taken off it again when it ends (used, expired, cancelled, the Hub stopped, quit) if it is still there (own_copy.h).
+  void CopyPairingCode();
   void Approve();
   void Deny();
   void ConfirmKit();
@@ -313,9 +316,11 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   bool PersonCodeIdle() const { return view_.pairing_url.empty() && !view_.request && !person_code_requested_; }
   void OnEvent(const std::string& kind, const std::string& json);
   void Notify() {
+    RemoveEndedCode();
     UpdateJoinPrompt();
     callbacks_.Notify();
   }
+  void RemoveEndedCode();  // a copied code that is no longer the one showing comes off the clipboard
   // The window that asks about the device waiting on a link code: on screen exactly while one waits.
   void UpdateJoinPrompt();
   void AnswerJoinPrompt(std::string id, bool allow);
@@ -399,6 +404,8 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   base::RepeatingTimer bonjour_check_;  // the responder's state, read again every ten seconds while on
   base::RepeatingTimer bonjour_retry_;
   bool watching_network_ = false;
+  crescent::OwnCopy code_copy_;  // the pairing code on the clipboard
+  std::string copied_code_;      // and which it was; empty for none
 #if BUILDFLAG(IS_WIN)
   crescent::firewall::CheckGate firewall_gate_;  // which reading of the firewall counts
 #endif

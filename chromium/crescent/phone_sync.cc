@@ -1702,6 +1702,19 @@ void PhoneSync::FinishRecordOp() {
                      weak_factory_.GetWeakPtr()));
 }
 
+void PhoneSync::CopyPairingCode() {
+  if (view_.pairing_url.empty()) return;
+  code_copy_.Write(base::UTF8ToUTF16(view_.pairing_url));
+  copied_code_ = view_.pairing_url;
+  Tell(u"Code copied. Paste it on the other PC.");
+}
+
+void PhoneSync::RemoveEndedCode() {
+  if (copied_code_.empty() || view_.pairing_url == copied_code_) return;
+  copied_code_.clear();
+  code_copy_.Remove();
+}
+
 void PhoneSync::Tell(const std::u16string& message) {
   view_.message = message;
   Notify();
@@ -3882,6 +3895,8 @@ void PhoneSync::Shutdown() {
   ClearLink();
   UpdateJoinPrompt();  // (a question still on screen goes with it)
   pairing_expiry_.Stop();
+  copied_code_.clear();
+  code_copy_.Remove();  // (quitting ends the Hub, and with it the code)
   bonjour_check_.Stop();
   WatchNetwork(false);
   publish_check_.Stop();
