@@ -360,9 +360,10 @@ void RemovalLedger::Ended(const std::set<std::string>& ids) {
 
 void RemovalLedger::AddWatches(const std::vector<sync::RemovalWatch>& watches, int64_t now_ms) {
   if (!ready_) return;
+  const std::string before = sync::WatchesToJson(file_.watches);
   removals::KeepWatches(&file_, watches);
   removals::ExpireWatches(&file_, now_ms);
-  Write(base::OnceClosure());
+  if (sync::WatchesToJson(file_.watches) != before) Write(base::OnceClosure());
 }
 
 void RemovalLedger::WatchesRepaired(const std::vector<sync::RemovalWatch>& asked, std::vector<sync::RemovalWatch> rest, int64_t now_ms) {
@@ -372,9 +373,10 @@ void RemovalLedger::WatchesRepaired(const std::vector<sync::RemovalWatch>& asked
     const bool was_asked = std::any_of(asked.begin(), asked.end(), [&](const sync::RemovalWatch& one) { return same(one, have); });
     if (!was_asked) rest.push_back(have);  // made since the repair was asked
   }
+  const std::string before = sync::WatchesToJson(file_.watches);
   file_.watches = std::move(rest);
   removals::ExpireWatches(&file_, now_ms);
-  Write(base::OnceClosure());
+  if (sync::WatchesToJson(file_.watches) != before) Write(base::OnceClosure());
 }
 
 void RemovalLedger::DropEnded(const std::set<std::string>& ids) {

@@ -23,6 +23,7 @@
 #include "base/functional/bind.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/escape.h"
 #include "base/strings/utf_string_conversions.h"
@@ -732,7 +733,7 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
     std::string folder;
     CollectedProfile profile;
     bool read;  // with a window: its pins are read and it is covered
-    PrefService* prefs = nullptr;  // a loaded Profile's own preferences (null for one that is not loaded)
+    raw_ptr<PrefService> prefs;  // a loaded Profile's own preferences (null for one that is not loaded)
   };
   std::vector<Row> rows;
   std::set<std::string> ids_taken;
@@ -792,9 +793,9 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
     // The first round that reads a marker adds the vault and the Hub's id of the thing, which never change after; written before any send (the send's commit holds the preference).
     if (noted.on && row.prefs && ids) {
       const std::string made_up = MadeUpHomeId(row.profile.id);
-      std::vector<crescent::removals::Marker> held = ReadRemovalMarkers(row.prefs);
+      std::vector<crescent::removals::Marker> held = ReadRemovalMarkers(row.prefs.get());
       if (crescent::removals::BindMarkers(&held, noted.vault, [&](const std::string&, const std::string& thing) { return thing == made_up ? thing : ids->HubId(row.profile.id, thing); }) > 0) {
-        WriteRemovalMarkers(row.prefs, held);
+        WriteRemovalMarkers(row.prefs.get(), held);
       }
     }
   }
