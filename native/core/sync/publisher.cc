@@ -1508,18 +1508,35 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
   std::set<std::string> retained;  // before-entries that stay as they are (the id came back as another type)
   std::vector<PublishNode> open_tab_nodes;  // this device's open tabs (publisher.h: PublishSnapshot::open_tabs): planned apart from the pins, folders and Spaces
   std::set<std::string> pin_ids;            // the pins the snapshot has
-  std::set<std::string> still_pinned;       // the pins an ordinary tab of the browser has the id of, without having been unpinned here
   std::set<std::string> refused;            // what the browser has and the Hub cannot be given as it is
+  // What is under a Profile that is left out (publisher.h: PublishSnapshot::left_out), and the Profile.
+  std::set<std::string> unwritten = now.left_out;
+  if (!unwritten.empty()) {
+    std::map<std::string, std::vector<std::string>> kids;
+    for (const PublishNode& n : now.nodes) kids[OwnerOf(n.parent)].push_back(n.id);
+    std::vector<std::string> next(unwritten.begin(), unwritten.end());
+    while (!next.empty()) {
+      const std::string at = next.back();
+      next.pop_back();
+      for (const std::string& id : kids[at]) if (unwritten.insert(id).second) next.push_back(id);
+    }
+  }
   for (const PublishNode& given : now.nodes) {
+    if (unwritten.count(given.id)) {
+      plan.skipped.push_back({given.id, "NOT_WRITTEN"});
+      if (given.type != "tab") refused.insert(given.id);
+      if (given.type == "pin") pin_ids.insert(given.id);
+      continue;
+    }
     if (now.open_tabs && given.type == "tab") {
-      // An ordinary tab with a pin's id is the pin unpinned (SPEC 6.10) only when it was unpinned here; else it is a tab of an older session, and the pin stays as the Hub has it.
+      // An ordinary tab with a pin's id is the pin unpinned (SPEC 6.10) only when it was unpinned here; else it is a tab of an older session: not published, and the pin, if the browser lacks it,
+      // is one it lost (LostPin below).
       const auto pin = before.entries.find(given.id);
       // Nor does it unpin one of a Profile this snapshot does not speak for (one left out of the send).
       const bool a_pin = pin != before.entries.end() && !pin->second.gone_at && pin->second.type == "pin";
       const bool spoken_for = a_pin && (now.covered.empty() || now.covered.count(pin->second.owner));
       if (a_pin && (!spoken_for || (now.pins_kept && !RemovedHere(now, given.id, pin->second)))) {
         plan.skipped.push_back({given.id, "STILL_PINNED"});
-        still_pinned.insert(given.id);
         continue;
       }
       open_tab_nodes.push_back(given);
@@ -2062,7 +2079,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       continue;
     }
     // The browser has it (an address the Hub does not take, a folder that is not there): it was not removed, and the Hub keeps what it was last given.
-    if (refused.count(id) || still_pinned.count(id)) {
+    if (refused.count(id)) {
       after.entries[id] = e;
       in_place.push_back(id);
       continue;
@@ -2176,6 +2193,13 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
   // Profile's last Space deleted with a phone's pin).
   if (view.known()) {
     std::set<std::string> folders, staying;
+    const auto let_go_of_staying = [&] {
+      for (const std::string& id : staying) {
+        dropped_set.erase(id);
+        plan.released.insert(id);
+      }
+      std::erase_if(dropped_now, [&](const std::string& id) { return !dropped_set.count(id); });
+    };
     // What holds one of those on the Hub stays too, a Space as well as a folder: to trash it would take the pin along. (The person's own deletion of a Space or folder names its pins as removed.)
     for (const std::string& id : in_place) {
       std::vector<std::string> above;
@@ -2191,6 +2215,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
         if (dropped_set.count(at)) above.push_back(at);
       }
     }
+    let_go_of_staying();  // (before the folders are judged: a Space that stays does not take the folders in it along, so each is looked at)
     for (const std::string& id : dropped_now) {
       if (before.entries.at(id).type == "folder") folders.insert(id);
     }
@@ -2215,11 +2240,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
         }
       }
     }
-    for (const std::string& id : staying) {
-      dropped_set.erase(id);
-      plan.released.insert(id);
-    }
-    std::erase_if(dropped_now, [&](const std::string& id) { return !dropped_set.count(id); });
+    let_go_of_staying();
   }
   const uint64_t generation = before.generation + (dropped_now.empty() ? 0 : 1);
   after.generation = generation;
@@ -2522,6 +2543,7 @@ PublishSnapshot SnapshotOfProfiles(const PublishSnapshot& snapshot, const std::s
   PublishSnapshot out;
   out.keep_profile_places = snapshot.keep_profile_places;
   out.pins_kept = snapshot.pins_kept;
+  out.left_out = snapshot.left_out;
   out.removed_pins = snapshot.removed_pins;  // (ids of pins: only those of the Profiles this publish speaks for are looked at)
   out.open_tabs = snapshot.open_tabs;
   out.device_name = snapshot.device_name;
@@ -2539,7 +2561,8 @@ PublishSnapshot SnapshotOfProfiles(const PublishSnapshot& snapshot, const std::s
   for (const PublishNode& n : snapshot.nodes) {
     std::string at = n.id;
     for (size_t step = 0; step <= snapshot.nodes.size() && !at.empty(); ++step) {
-      if (profiles.count(at)) {
+      // (what moved into a Profile that is left out is not gone from this one)
+      if (profiles.count(at) || snapshot.left_out.count(at)) {
         out.nodes.push_back(n);
         break;
       }

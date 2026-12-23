@@ -561,6 +561,12 @@ std::map<base::FilePath, std::set<std::string>>& RestoredPins() {
   return *pins;
 }
 
+// What each of them was when it came back, by its identity: one that is unpinned or closed before the pass that finds the saved pin it is (PutBackKeptPins) is still that pin.
+std::map<base::FilePath, std::map<std::string, PinFacts>>& RestoredAs() {
+  static base::NoDestructor<std::map<base::FilePath, std::map<std::string, PinFacts>>> pins;
+  return *pins;
+}
+
 // Whether the Profile keeps the pin: by what its windows have built, by the list of the run before, or as one session restore has just brought back.
 bool KeepsPin(Profile* profile, const std::string& identity) {
   if (const auto restored = RestoredPins().find(profile->GetPath()); restored != RestoredPins().end() && restored->second.contains(identity)) return true;
@@ -1526,11 +1532,26 @@ void PutBackKeptPins(base::WeakPtr<Profile> profile, const base::FilePath& path)
     if (kept && !removed.contains(identity)) RenewIdentity(tab->GetContents());
     else held[window].identities.insert(identity);
   }
+  // A restored pin that was unpinned or closed before this pass stands for a saved one too, and takes it along: without this the saved one would be put back.
+  std::map<std::string, PinFacts>& restored_as = RestoredAs()[path];
+  for (const auto& [identity, facts] : restored_as) {
+    if (!removed.contains(identity) || pinned.contains(identity)) continue;
+    held.front().identities.insert(identity);
+    held.front().pins[identity] = {facts.space, facts.saved_url};
+    held.front().restored[identity] = {facts.folder, facts.favorite};
+  }
   const std::vector<RetainedPin> order = WithCarriedPins(SnapshotPins(profile.get()), carried, {});
   std::map<std::string, std::string> stands;
   const std::vector<std::vector<RetainedPin>> back =
       PinsToPutBack(order, carried, held, elsewhere, removed, spaces, folders, &PutBackPins()[path], &stands);
-  for (const auto& [restored, saved] : stands) TakeSavedIdentity(profile.get(), windows, restored, saved);
+  for (const auto& [restored, saved] : stands) {
+    if (removed.contains(restored) && !pinned.contains(restored)) SnapshotRemove(profile.get(), saved);
+    else TakeSavedIdentity(profile.get(), windows, restored, saved);
+  }
+  // Each is asked about once: later the page pinned at the same address is another pin.
+  for (const auto& [identity, facts] : restored_as)
+    if (removed.contains(identity) && !pinned.contains(identity)) RestoredPins()[path].erase(identity);
+  restored_as.clear();
   for (size_t i = 0; i < windows.size(); ++i)
     if (!back[i].empty()) AddPinsBack(windows[i], order, back[i]);
 }
@@ -1974,11 +1995,21 @@ void NotePinRestored(content::WebContents* contents, int pins_only_from) {
   if (!profile || profile->IsOffTheRecord()) return;
   const std::string identity = TabArchiveIdentity(contents);
   RestoredPins()[profile->GetPath()].insert(identity);
+  PinFacts facts = FactsOf(contents, identity);
+  if (facts.saved_url.empty()) facts.saved_url = contents->GetURL().spec();
+  RestoredAs()[profile->GetPath()][identity] = std::move(facts);
   // (under an identity the saved list does not have: a pass is to see it, also in a window that was there before)
   const std::vector<RetainedPin>& carried = CarriedPins(profile);
   if (std::ranges::find(carried, identity, &RetainedPin::identity) == carried.end()) SchedulePutBack(profile);
   const SessionID tab = sessions::SessionTabHelper::IdForTab(contents);
   if (pins_only_from > 0 && tab.is_valid()) RestoredFrom()[profile->GetPath()][tab.id()] = {pins_only_from, identity, identity};
+}
+
+void NoteTabRestored(content::WebContents* contents) {
+  Profile* profile = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
+  if (!profile || profile->IsOffTheRecord()) return;
+  const std::string identity = TabArchiveIdentity(contents);
+  if (std::ranges::find(CarriedPins(profile), identity, &RetainedPin::identity) != CarriedPins(profile).end() && !PinsRemovedHere(profile).contains(identity)) RenewIdentity(contents);
 }
 
 void AddRemovedPins(Profile* profile, PresentPins* present) {

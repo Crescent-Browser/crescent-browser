@@ -1141,7 +1141,7 @@ void PhoneSync::PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCal
 
 void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles) {
   if (!unwritten_profiles.empty()) LOG(WARNING) << "phone sync: " << unwritten_profiles.size() << " Profile(s) could not be written; nothing of theirs is sent";
-  if (!mass_removal::LeaveOut(&snapshot, unwritten_profiles)) {  // nothing is left to send: it waits, and the gate asks again
+  if (!mass_removal::LeaveOutUnwritten(&snapshot, unwritten_profiles)) {  // nothing is left to send: it waits, and the gate asks again
     PublishOutcome unwritten;
     unwritten.error = "PREFS_NOT_SAVED";
     std::move(done).Run(std::move(unwritten));
