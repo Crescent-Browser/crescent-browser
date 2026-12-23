@@ -37,6 +37,9 @@
 #include "crescent/mass_removal_policy.h"
 #include "crescent/other_computers_rules.h"
 #include "crescent/unplaced_policy.h"
+#if BUILDFLAG(IS_WIN)
+#include "crescent/windows_firewall_policy.h"
+#endif
 #include "crescent/phone_sync_collect.h"
 #include "crescent/phone_sync_model.h"
 #include "crescent/phone_sync_gate.h"
@@ -275,6 +278,7 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   void OnResume() override;
   // (Windows) Reads what Windows Firewall says of other devices reaching the Hub (windows_firewall.h) into the view. A no-op elsewhere, in a test run and while off.
   void CheckFirewall();
+  void ForgetFirewall();  // what was read says nothing any more (the Hub restarted or stopped, the network changed)
   void PublishTick();
   void SaveProfileFolders();
   void OnPublished(PublishOutcome outcome);
@@ -395,6 +399,9 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   base::RepeatingTimer bonjour_check_;  // the responder's state, read again every ten seconds while on
   base::RepeatingTimer bonjour_retry_;
   bool watching_network_ = false;
+#if BUILDFLAG(IS_WIN)
+  crescent::firewall::CheckGate firewall_gate_;  // which reading of the firewall counts
+#endif
   bool window_step_ = false;                     // PrepareLibraryWindow: one is being made,
   std::map<std::string, base::TimeTicks> window_after_;  // folder -> not before: one seen for the first time, or whose window could not be made
   std::set<std::string> window_settled_;         // the folders that have, had or were given a window

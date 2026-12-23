@@ -56,11 +56,17 @@ std::optional<Rule> ReadRule(INetFwRule* rule, const base::FilePath& program) {
   read.ports = base::WideToUTF8(Text(rule, &INetFwRule::get_LocalPorts));  // (fails, and stays empty, for a protocol with no ports)
   base::win::ScopedVariant interfaces;
   const bool some_interfaces = SUCCEEDED(rule->get_Interfaces(interfaces.Receive())) && interfaces.type() != VT_EMPTY && interfaces.type() != VT_NULL;
-  read.narrowed = some_interfaces || !Text(rule, &INetFwRule::get_ServiceName).empty() || !OpenTo(Text(rule, &INetFwRule::get_RemoteAddresses)) ||
+  const std::wstring remote_ports = Text(rule, &INetFwRule::get_RemotePorts);
+  read.narrowed = some_interfaces || (!remote_ports.empty() && remote_ports != L"*") || !OpenTo(Text(rule, &INetFwRule::get_RemoteAddresses)) ||
                   !OpenTo(Text(rule, &INetFwRule::get_LocalAddresses)) || !OpenTo(Text(rule, &INetFwRule::get_InterfaceTypes));
+  read.elsewhere = !Text(rule, &INetFwRule::get_ServiceName).empty();
   ComPtr<INetFwRule3> extended;
   if (SUCCEEDED(rule->QueryInterface(IID_PPV_ARGS(&extended)))) {
-    read.narrowed = read.narrowed || !Text(extended.Get(), &INetFwRule3::get_LocalAppPackageId).empty() || !Text(extended.Get(), &INetFwRule3::get_LocalUserOwner).empty();
+    long secure = 0;
+    read.narrowed = read.narrowed || !Text(extended.Get(), &INetFwRule3::get_LocalUserOwner).empty() || !Text(extended.Get(), &INetFwRule3::get_LocalUserAuthorizedList).empty() ||
+                    !Text(extended.Get(), &INetFwRule3::get_RemoteUserAuthorizedList).empty() || !Text(extended.Get(), &INetFwRule3::get_RemoteMachineAuthorizedList).empty() ||
+                    (SUCCEEDED(extended->get_SecureFlags(&secure)) && secure != 0);
+    read.elsewhere = read.elsewhere || (!read.this_program && !Text(extended.Get(), &INetFwRule3::get_LocalAppPackageId).empty());
   }
   return read;
 }

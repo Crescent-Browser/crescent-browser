@@ -540,6 +540,7 @@ void PhoneSync::OnStarted(uint64_t start, StartResult result) {
   view_.port = result.port;
   view_.advertising = false;  // not until the responder says so (RefreshBonjour)
   view_.bonjour_error = result.bonjour_error;
+  ForgetFirewall();  // (a reading under way was of the Hub before this one, and its port)
   view_.kit = opened.kit;
   view_.recovery_kit_saved = opened.recovery_kit_saved;
   Qa(base::DictValue().Set("event", "started").Set("port", result.port).Set("state", opened.state).Set("advertising", result.advertising).Set("bonjourError", result.bonjour_error));
@@ -2763,7 +2764,10 @@ void PhoneSync::RetryBonjour() {
 }
 
 void PhoneSync::OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) {
-  if (type != net::NetworkChangeNotifier::CONNECTION_NONE) RetryBonjour();
+  ForgetFirewall();
+  if (type == net::NetworkChangeNotifier::CONNECTION_NONE) return;
+  CheckFirewall();
+  RetryBonjour();
 }
 
 void PhoneSync::OnResume() {
@@ -2785,8 +2789,8 @@ void PhoneSync::CheckFirewall() {
   base::ThreadPool::CreateCOMSTATaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN})
       ->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&firewall::CheckHub, view_.port),
                                    base::BindOnce(
-                                       [](base::WeakPtr<PhoneSync> self, firewall::Verdict verdict) {
-                                         if (!self || self->view_.kind != View::Kind::kOn) {
+                                       [](base::WeakPtr<PhoneSync> self, uint64_t number, firewall::Verdict verdict) {
+                                         if (!self || self->view_.kind != View::Kind::kOn || !self->firewall_gate_.Current(number)) {
                                            return;
                                          }
                                          std::u16string line = firewall::Line(verdict);
@@ -2795,7 +2799,17 @@ void PhoneSync::CheckFirewall() {
                                            self->Notify();
                                          }
                                        },
-                                       weak_factory_.GetWeakPtr()));
+                                       weak_factory_.GetWeakPtr(), firewall_gate_.Begin()));
+#endif
+}
+
+// The Hub or the network is another now: what was read of the firewall no longer says anything, and is not shown until it has been read again.
+void PhoneSync::ForgetFirewall() {
+#if BUILDFLAG(IS_WIN)
+  firewall_gate_.Changed();
+  if (view_.firewall.empty()) return;
+  view_.firewall.clear();
+  Notify();
 #endif
 }
 
@@ -3801,6 +3815,7 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
             self->pairing_expiry_.Stop();
             self->bonjour_check_.Stop();
             self->WatchNetwork(false);
+            self->ForgetFirewall();
             self->publish_check_.Stop();
             self->purge_timer_.Stop();
             self->ClearLink();  // the Hub and its code are gone; a link starts afresh at the next Turn On
