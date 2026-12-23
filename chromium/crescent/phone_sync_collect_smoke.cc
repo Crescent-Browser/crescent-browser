@@ -1644,6 +1644,36 @@ void APartialRestoreIsNotAnUnpin() {
 
 }  // namespace
 
+// The session restore brought back fewer pins than the list has: those no window holds are put back (window_pins.cc: PutBackKeptPins), and never one removed here.
+void SavedPinsNoWindowHoldsArePutBack() {
+  using crescent::RetainedPin;
+  const auto pin = [](const char* identity, const char* space, const char* folder = "") {
+    RetainedPin out;
+    out.identity = identity;
+    out.url = std::string("https://example.com/") + identity;
+    out.space = space;
+    out.folder = folder;
+    return out;
+  };
+  const std::vector<RetainedPin> before = {pin("a", "home"), pin("b", "home", "read"), pin("c", "work", "read"), pin("d", "gone"), pin("e", "home"), pin("f", "home"), pin("g", "home")};
+  crescent::PinsHeld held;
+  held.identities = {"a"};
+  held.places = {{"home", "https://example.com/f"}};  // f came back under another identity
+  std::vector<RetainedPin> order = before;
+  order.push_back(pin("new", "home"));  // made in this run: not a saved one, whatever holds it
+  const std::vector<std::string> spaces = {"home", "work"};
+  const auto back = crescent::KeptPinsToPutBack(order, before, held, {"e"}, spaces, {{"read", "home"}});
+  std::string ids;
+  for (const RetainedPin& one : back) ids += one.identity + "/" + one.space + "/" + one.folder + " ";
+  Check(ids == "b/home/read c/work/ g/home/ ",
+        "the missing ones, in order; not one a window holds, one removed here or one of a deleted Space; a folder of another Space is left: " + ids);
+  RetainedPin favorite = pin("d", "gone");
+  favorite.favorite = true;
+  const auto kept = crescent::KeptPinsToPutBack({favorite}, {favorite}, {}, {}, spaces, {});
+  Check(kept.size() == 1 && kept.front().space == "home", "a Favorite is in every Space: it takes the first");
+  Check(crescent::KeptPinsToPutBack(order, {}, held, {}, spaces, {}).empty(), "with no saved list there is nothing to put back");
+}
+
 int main(int argc, char** argv) {
   base::AtExitManager at_exit;
   base::CommandLine::Init(argc, argv);
@@ -1679,6 +1709,7 @@ int main(int argc, char** argv) {
   StripOrder();
   OwnFiles();
   APartialRestoreIsNotAnUnpin();
+  SavedPinsNoWindowHoldsArePutBack();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

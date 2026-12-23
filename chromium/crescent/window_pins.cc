@@ -1246,9 +1246,104 @@ bool KeepTodayTabsOfClosingWindow(BrowserWindowInterface* window) {
   return model->empty();
 }
 
+namespace {
+
+// A session restore may bring back fewer pins than the Profile keeps (a window left out, a session file cut short): they stay saved, and sync reports them as the Profile's,
+// but no window shows them and no new one copies them. So once a run, when the windows of a Profile are back, each saved pin that none holds is put into each of them,
+// unloaded, in its Space, folder and place (crescent/kept_pins.h: KeptPinsToPutBack).
+constexpr base::TimeDelta kPutBackDelay = base::Seconds(3);
+
+// The Profiles this has been asked for, by directory.
+std::set<base::FilePath>& PutBackAsked() {
+  static base::NoDestructor<std::set<base::FilePath>> asked;
+  return *asked;
+}
+
+void PutBackKeptPins(base::WeakPtr<Profile> profile);
+
+void SchedulePutBack(Profile* profile) {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce(&PutBackKeptPins, profile->GetWeakPtr()), kPutBackDelay);
+}
+
+void PutBackKeptPins(base::WeakPtr<Profile> profile) {
+  if (!profile || browser_shutdown::IsTryingToQuit() || browser_shutdown::HasShutdownStarted()) return;
+  // (also while a tab is dragged: its pin may be between two windows)
+  if (ProfileIsRestoring(profile.get()) || TabDragController::IsActive()) {
+    SchedulePutBack(profile.get());
+    return;
+  }
+  std::vector<BrowserWindowInterface*> windows;
+  PinsHeld held;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+    if (window->GetProfile() != profile.get() || !window->GetTabStripModel()) return true;
+    const bool normal = IsNormalProfileWindow(window, profile.get()) && !IsQuickWindow(window) && CanUseSpaces(window) && !window->GetTabStripModel()->closing_all();
+    if (normal) windows.push_back(window);
+    for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+      content::WebContents* contents = tab->GetContents();
+      held.identities.insert(TabArchiveIdentity(contents));
+      if (!normal || !tab->IsPinned()) continue;
+      const GURL saved = SavedURL(contents);
+      held.places.insert({SpaceForTab(window, tab), (saved.is_empty() ? contents->GetURL() : saved).spec()});
+    }
+    return true;
+  });
+  if (windows.empty()) {  // (the next window asks again)
+    PutBackAsked().erase(profile->GetPath());
+    return;
+  }
+  std::vector<std::string> spaces;
+  if (const base::ListValue* list = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces")) {
+    for (const base::Value& space : *list)
+      if (const std::string* id = space.is_dict() ? space.GetDict().FindString("id") : nullptr) spaces.push_back(*id);
+  }
+  std::map<std::string, std::string> folders;
+  if (const base::ListValue* list = profile->GetPrefs()->GetDict(kSidebarFoldersPref).FindList("folders")) {
+    for (const base::Value& folder : *list) {
+      const std::string* id = folder.is_dict() ? folder.GetDict().FindString("id") : nullptr;
+      const std::string* space = folder.is_dict() ? folder.GetDict().FindString("space_id") : nullptr;
+      if (id && space) folders[*id] = *space;
+    }
+  }
+  const std::vector<RetainedPin>& carried = CarriedPins(profile.get());
+  const std::vector<RetainedPin> order = WithCarriedPins(SnapshotPins(profile.get()), carried, {});
+  std::vector<RetainedPin> missing = KeptPinsToPutBack(order, carried, held, RemovedProfilePins(profile.get()), spaces, folders);
+  std::erase_if(missing, [&](const RetainedPin& pin) { return UnpinReported(profile.get(), pin.identity); });
+  if (missing.empty()) return;
+
+  auto plan = std::make_shared<FillPlan>();
+  plan->refs = std::make_shared<FillRefs>(profile->GetPath());
+  for (const RetainedPin& pin : order) plan->order.push_back(pin.identity);
+  constexpr size_t kBatch = 25;
+  for (const RetainedPin& pin : missing) {
+    plan->refs->Name(pin.identity);
+    SpaceTabSpec spec;
+    spec.identity = pin.identity;
+    spec.url = pin.url;
+    spec.title = pin.title;
+    spec.folder = pin.folder;
+    spec.name = pin.name;
+    spec.emoji = pin.emoji;
+    spec.pinned = true;
+    spec.favorite = pin.favorite;
+    spec.snooze_until_ms = pin.snooze_until_ms;
+    spec.added_ms = pin.added_ms;
+    if (plan->batches.empty() || plan->batches.back().first != pin.space || plan->batches.back().second.size() == kBatch) plan->batches.push_back({pin.space, {}});
+    plan->batches.back().second.push_back(std::move(spec));
+  }
+  for (BrowserWindowInterface* window : windows) AddBatch(window->GetWeakPtr(), plan, 0);
+}
+
+}  // namespace
+
 static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls);
 
-void FillNewWindowPins(BrowserWindowInterface* window) { FillNewWindowPinsAfter(window, 0); }
+void FillNewWindowPins(BrowserWindowInterface* window) {
+  if (window && window->GetType() == BrowserWindowInterface::TYPE_NORMAL && !window->GetProfile()->IsOffTheRecord() &&
+      PutBackAsked().insert(window->GetProfile()->GetPath()).second) {
+    SchedulePutBack(window->GetProfile());
+  }
+  FillNewWindowPinsAfter(window, 0);
+}
 
 static void FillNewWindowPinsAfter(BrowserWindowInterface* window, int polls) {
   if (!window || window->IsDeleteScheduled() || window->GetType() != BrowserWindowInterface::TYPE_NORMAL) return;
