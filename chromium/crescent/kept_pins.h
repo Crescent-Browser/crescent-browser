@@ -134,8 +134,8 @@ inline bool PutBackMayRename(const std::vector<RetainedPin>& before, const std::
 // which (its identity -> the saved pin's). That is the one in the same folder, a Favorite for a Favorite; failing that, only when one saved pin and one such copy are left at that
 // place, since taking another's would leave its folder without it. Every other held pin stands for itself only: two pins of one page, in two folders, are two pins, and so is one
 // the person made of the same page since the start. `order` is the Profile's pins in their order; the result keeps it. Never one noted as removed
-// (`removed`), nor one whose Space is not among `spaces` (the Profile's, the first first), except a Favorite, which is in every Space and takes the first. A pin whose folder is
-// not one of its Space (`folders`: folder -> Space) goes to the top of it.
+// (`removed`). A pin whose Space is not among `spaces` (the Profile's, the first first) takes the first: that Space was lost, since one that is deleted takes its pins off the list.
+// One whose folder is not one of its Space (`folders`: folder -> Space) goes to the top of it.
 inline std::vector<RetainedPin> KeptPinsToPutBack(const std::vector<RetainedPin>& order, const std::vector<RetainedPin>& before, const PinsHeld& held,
                                                   const std::set<std::string>& removed, const std::vector<std::string>& spaces,
                                                   const std::map<std::string, std::string>& folders, std::map<std::string, std::string>* stands = nullptr) {
@@ -171,7 +171,7 @@ inline std::vector<RetainedPin> KeptPinsToPutBack(const std::vector<RetainedPin>
     if (stood.contains(pin->identity)) continue;
     RetainedPin back = *pin;
     if (std::find(spaces.begin(), spaces.end(), back.space) == spaces.end()) {
-      if (!back.favorite || spaces.empty()) continue;
+      if (spaces.empty()) continue;  // (nowhere to put it: it stays on the list)
       back.space = spaces.front();
     }
     if (const auto folder = folders.find(back.folder); folder == folders.end() || folder->second != back.space) back.folder.clear();

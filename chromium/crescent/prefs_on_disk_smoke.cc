@@ -3,6 +3,7 @@
 #include <cstdio>
 #include <iostream>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -14,6 +15,7 @@
 #include "base/run_loop.h"
 #include "base/task/single_thread_task_executor.h"
 #include "base/task/thread_pool/thread_pool_instance.h"
+#include "base/time/time.h"
 #include "base/values.h"
 #include "components/prefs/json_pref_store.h"
 #include "components/prefs/pref_registry_simple.h"
@@ -46,17 +48,19 @@ base::ListValue Pins(const std::vector<std::string>& ids) {
   return list;
 }
 
-bool Commit(PrefService* prefs, const base::FilePath& file) {
-  std::optional<bool> answer;
+std::set<base::FilePath> Missing(const std::vector<crescent::StoredPrefs>& stores, base::TimeDelta patience = crescent::kCommitPatience) {
+  std::optional<std::set<base::FilePath>> answer;
   base::RunLoop loop;
-  crescent::CommitAndCheckOnDisk({{prefs, file}}, {kPins, kRemoved}, base::BindOnce(
-      [](std::optional<bool>* answer, base::OnceClosure quit, bool on_disk) {
-        *answer = on_disk;
+  crescent::CommitAndCheckOnDisk(stores, {kPins, kRemoved}, base::BindOnce(
+      [](std::optional<std::set<base::FilePath>>* answer, base::OnceClosure quit, std::set<base::FilePath> missing) {
+        Check(!answer->has_value(), "answered once");
+        *answer = std::move(missing);
         std::move(quit).Run();
-      }, &answer, loop.QuitClosure()));
+      }, &answer, loop.QuitClosure()), patience);
   loop.Run();
   return *answer;
 }
+bool Commit(PrefService* prefs, const base::FilePath& file) { return Missing({{prefs, file}}).empty(); }
 
 }  // namespace
 
@@ -113,6 +117,20 @@ int main() {
   Check(Commit(prefs.get(), file), "written");
   Check(crescent::VerifyPreferencesAndAbsent(file, present, absent), "and the file holds them as expected, lists included");
 
+  // Two Profiles, one of which cannot be written: only that one is named.
+  const base::FilePath other_file = dir.GetPath().AppendASCII("Other");
+  Check(base::CreateDirectory(other_file), "the folder in the other file's place");
+  PrefServiceFactory other_factory;
+  other_factory.set_user_prefs(base::MakeRefCounted<JsonPrefStore>(other_file));
+  std::unique_ptr<PrefService> other = other_factory.Create(registry);
+  other->SetList(kPins, Pins({"z"}));
+  Check(Missing({{prefs.get(), file}, {other.get(), other_file}}) == std::set<base::FilePath>{other_file}, "the Profile that was not written, and not the other");
+
+  // Out of patience before the files are read: everything counts as not written, and the late answer is dropped.
+  Check(Missing({{prefs.get(), file}}, base::TimeDelta()) == std::set<base::FilePath>{file}, "a store that does not answer in time is not written");
+  Check(Commit(prefs.get(), file), "and the next look finds it");
+
+  other.reset();
   prefs.reset();
   base::ThreadPoolInstance::Get()->Shutdown();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

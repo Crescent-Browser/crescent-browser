@@ -376,6 +376,7 @@ struct MacSync::ReadResult {
 
 struct MacSync::SendResult {
   bool ran = false;
+  bool left_out = false;  // a Profile whose files could not be written was not sent: another round, after the wait of a failed one
   std::string error;
   size_t ops = 0;
   size_t tabs = 0;       // the open tabs the snapshot of this send held (a count, for the trace)
@@ -733,7 +734,7 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, mass_re
     out.error = "RECORD_UNREADABLE";  // sent without it, the browser's state would undo what the Hub has changed
     return out;
   }
-  out.used = answers;
+  out.used = mass_removal::AnswersFor(answers, mass_removal::SpokenFor(snapshot));
   // A send that would trash most of a Profile waits for the person; what they chose to keep is let go of in the record first (mass_removal_policy.h).
   const std::map<std::string, sync::HubNode> hub = sync::HubNodesOfAnswer(service->CallText("tree", "{}"));
   mass_removal::SendFilter filter = mass_removal::FilterSend(&snapshot, *record, answers, &hub);
@@ -2805,10 +2806,7 @@ void MacSync::ApplyStep(uint64_t id) {
       view_.held = std::move(held);
       Notify();
     }
-    if (AnswersUsedBy(plan.error.empty(), plan.actions.size())) {
-      answers_.apply_remove.clear();
-      answers_.apply_keep.clear();
-    }
+    if (AnswersUsedBy(plan.error.empty(), plan.actions.size())) mass_removal::UseApplyAnswers(&answers_, plan.reached);
   }
   NoteUnplaced(plan, snapshot, r.hub);
   size_t refused = 0;
@@ -3120,9 +3118,20 @@ void MacSync::SendStep(uint64_t id) {
   SetPhase(View::Phase::kSyncing);
   const bool merge = merge_actor_pending_;
   auto send = base::BindOnce(
-      [](base::WeakPtr<MacSync> self, uint64_t id, sync::PublishSnapshot snapshot, bool merge) {
+      [](base::WeakPtr<MacSync> self, uint64_t id, sync::PublishSnapshot snapshot, bool merge, std::set<std::string> unwritten) {
         if (!self || !self->round_ || self->round_->id != id) return;
-        if (!DesktopSyncJoin::Get()->PostToReplica<SendResult>(base::BindOnce(&SendTask, std::move(snapshot), merge, self->answers_), base::BindOnce(&MacSync::OnSent, self, id)))
+        if (!unwritten.empty()) LOG(WARNING) << "sync: " << unwritten.size() << " Profile(s) could not be written; nothing of theirs is sent";
+        if (!mass_removal::LeaveOut(&snapshot, unwritten)) {
+          self->EndRound(id, true);
+          return;
+        }
+        if (!DesktopSyncJoin::Get()->PostToReplica<SendResult>(base::BindOnce(&SendTask, std::move(snapshot), merge, self->answers_),
+                                                                base::BindOnce(
+                                                                    [](base::WeakPtr<MacSync> self, uint64_t id, bool whole, SendResult sent) {
+                                                                      sent.left_out = !whole;
+                                                                      if (self) self->OnSent(id, std::move(sent));
+                                                                    },
+                                                                    self, id, unwritten.empty())))
           self->EndRound(id, true);
       },
       weak_.GetWeakPtr(), id, std::move(snapshot), merge);
@@ -3130,23 +3139,24 @@ void MacSync::SendStep(uint64_t id) {
   // (native/core/sync/publisher.h: PublishSnapshot::pins_kept). A write that failed holds the send (crescent/prefs_on_disk.h).
   FlushPinSync();
   std::vector<StoredPrefs> stores;
+  std::map<base::FilePath, std::string> profile_of;
   for (const auto& [folder, remote] : links_) {
-    if (Profile* profile = ProfileOfFolder(folder)) stores.push_back({profile->GetPrefs(), profile->GetPath().Append(chrome::kPreferencesFilename)});
+    Profile* profile = ProfileOfFolder(folder);
+    if (!profile) continue;
+    stores.push_back({profile->GetPrefs(), profile->GetPath().Append(chrome::kPreferencesFilename)});
+    profile_of[stores.back().file] = remote;
   }
   if (stores.empty()) {
-    std::move(send).Run();
+    std::move(send).Run({});
     return;
   }
   CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kRemovedPinsPref}, base::BindOnce(
-      [](base::WeakPtr<MacSync> self, uint64_t id, base::OnceClosure send, bool on_disk) {
-        if (on_disk) {
-          std::move(send).Run();
-          return;
-        }
-        LOG(WARNING) << "sync: a Profile's pins could not be written; nothing is sent";
-        if (self) self->EndRound(id, true);
+      [](std::map<base::FilePath, std::string> profile_of, base::OnceCallback<void(std::set<std::string>)> send, std::set<base::FilePath> missing) {
+        std::set<std::string> unwritten;
+        for (const base::FilePath& file : missing) unwritten.insert(profile_of[file]);
+        std::move(send).Run(std::move(unwritten));
       },
-      weak_.GetWeakPtr(), id, std::move(send)));
+      std::move(profile_of), std::move(send)));
 }
 
 void MacSync::OnSent(uint64_t id, SendResult sent) {
@@ -3154,7 +3164,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
   Round& r = *round_;
   const bool failed = !sent.ran || !sent.error.empty();
   if (r.gate_pending) {
-    gate_.Done(failed, sent.ops);
+    gate_.Done(failed || sent.left_out, sent.ops);
     r.gate_pending = false;
   } else if (!failed && sent.ops > 0) {
     // A send this look did not ask for: the browser may have more; the next look decides.
@@ -3179,7 +3189,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
   }
   // Whatever the record says the publisher still has to answer is owed until a send that went through: a send that failed (the Hub went quiet) must not forget it, or what an apply round put back
   // in the Hub's Trash would wait for the next change the person makes.
-  send_owed_ = failed && (r.send_owed || send_owed_);
+  send_owed_ = (failed || sent.left_out) && (r.send_owed || send_owed_);
   {
     std::vector<mass_removal::Held> held = mass_removal::Replace(view_.held, mass_removal::Direction::kSend, sent.held);
     if (held != view_.held) {
@@ -3224,7 +3234,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
     // Nothing was sent: the browser and the Hub agree.
   }
   QaState(r.ids);
-  EndRound(id, failed);
+  EndRound(id, failed || sent.left_out);
 }
 
 // ---------------------------------------------------------------- what Welcome and Settings show --

@@ -1591,7 +1591,7 @@ void APartialRestoreIsNotAnUnpin() {
   };
 
   const std::vector<RetainedPin> restored(all.begin(), all.begin() + 80);
-  Check(trashed(restored) == 20 && !crescent::sync::IsMassRemoval(20, 100), "from the windows alone, the 20 pins not restored would be trashed, and without a question");
+  Check(trashed(restored) == 0 && crescent::sync::PlanPublish(SnapshotKeeping(restored), record, "phsync01").released.size() == 20, "from the windows alone, the 20 pins not restored are lost, not removed");
   const std::vector<RetainedPin> whole = crescent::WithCarriedPins(restored, crescent::DecodeKeptPins(saved), {});
   Check(whole.size() == 100 && trashed(whole) == 0 && crescent::sync::PlanPublish(SnapshotKeeping(whole), record, "phsync01").commands.empty(), "with the saved list, nothing is sent");
 
@@ -1607,23 +1607,30 @@ void APartialRestoreIsNotAnUnpin() {
   std::vector<RetainedPin> unpinned = all;
   unpinned.erase(unpinned.begin() + 90);
   const std::vector<RetainedPin> after = crescent::WithCarriedPins(restored, crescent::DecodeKeptPins(crescent::EncodeKeptPins(unpinned)), {});
-  Check(after.size() == 99 && trashed(after) == 1, "an unpin from before the restart is still sent");
+  CollectedProfile noted = Keeping(after);
+  noted.removed_pins = {"pin-90"};
+  PublishSnapshot unpin;
+  AppendProfile(noted, &unpin);
+  Check(after.size() == 99 && crescent::sync::PlanPublish(unpin, record, "phsync01").ops == 1, "an unpin from before the restart is still sent");
 
   // One a window holds that the list has not taken is read from the window, not from what was saved.
   Check(crescent::WithCarriedPins(restored, all, {"pin-85"}).size() == 99, "a pin a window holds is not carried beside it");
 
   // The first start with the list kept at all: there is none, so the record is what says what the Profile had. The pins not restored are not trashed; the record lets go of them, and
   // the apply side brings them back (publisher_test: lost pins). One removed here is still sent.
-  crescent::sync::Published earlier = record;
-  earlier.pins_checked.clear();  // as a build that kept no list left it
   CollectedProfile started = Keeping(restored);
   started.removed_pins = {"pin-90"};
   PublishSnapshot first;
   AppendProfile(started, &first);
-  const crescent::sync::PublishPlan lost = crescent::sync::PlanPublish(first, earlier, "phsync01");
-  Check(first.pins_kept && first.removed_pins.size() == 1 && lost.released.size() == 19 && lost.ops == 1 && lost.after.pins_checked.size() == 1,
+  const crescent::sync::PublishPlan lost = crescent::sync::PlanPublish(first, record, "phsync01");
+  Check(first.pins_kept && first.removed_pins.size() == 1 && first.removed_pins.begin()->second.size() == 1 && lost.released.size() == 19 && lost.ops == 1,
         "with no list yet only the pin removed here is sent as removed: " + std::to_string(lost.released.size()) + " kept, " + std::to_string(lost.ops) + " sent");
-  Check(crescent::sync::PlanPublish(SnapshotKeeping(restored), record, "phsync01").ops == 20, "once checked, a pin that is gone was removed");
+  // A saved list with a damaged entry loses that pin, on any start: nothing says it was removed, so it is not trashed either.
+  base::ListValue damaged = saved.Clone();
+  damaged[95].GetDict().Remove("url");
+  const std::vector<RetainedPin> read_damaged = crescent::WithCarriedPins(restored, crescent::DecodeKeptPins(damaged), {});
+  const crescent::sync::PublishPlan one_lost = crescent::sync::PlanPublish(SnapshotKeeping(read_damaged), record, "phsync01");
+  Check(read_damaged.size() == 99 && trashed(read_damaged) == 0 && one_lost.commands.empty() && one_lost.released.size() == 1, "a damaged entry of the saved list trashes nothing");
 
   // What is saved is read again as it was.
   RetainedPin full = all.front();
@@ -1667,8 +1674,9 @@ void SavedPinsNoWindowHoldsArePutBack() {
   const auto back = crescent::KeptPinsToPutBack(order, before, held, {"e"}, spaces, {{"read", "home"}});
   std::string ids;
   for (const RetainedPin& one : back) ids += one.identity + "/" + one.space + "/" + one.folder + " ";
-  Check(ids == "b/home/read c/work/ g/home/ ",
-        "the missing ones, in order; not one a window holds, one removed here or one of a deleted Space; a folder of another Space is left: " + ids);
+  Check(ids == "b/home/read c/work/ d/home/ g/home/ ",
+        "the missing ones, in order; not one a window holds or one removed here; a folder of another Space is left, and a Space that was lost for the first: " + ids);
+  Check(crescent::KeptPinsToPutBack(order, before, held, {}, {}, {}).empty(), "with no Space there is nowhere to put one");
   RetainedPin favorite = pin("d", "gone");
   favorite.favorite = true;
   const auto kept = crescent::KeptPinsToPutBack({favorite}, {favorite}, {}, {}, spaces, {});

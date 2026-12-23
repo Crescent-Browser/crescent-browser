@@ -57,6 +57,9 @@ test('the pins are put back after the windows are restored, never one removed, e
   const put = body('void PutBackKeptPins(base::WeakPtr<Profile> profile, const base::FilePath& path) {');
   assert.match(put, /if \(ProfileIsRestoring\(profile\.get\(\)\) \|\| TabDragController::IsActive\(\)\) \{\n\s*SchedulePutBack\(profile\.get\(\)\);\n\s*return;/);
   assert.match(put, /elsewhere\.insert\(own\.identities\.begin\(\), own\.identities\.end\(\)\);/);
-  assert.match(put, /PinsToPutBack\(order, carried, held, elsewhere, PinsRemovedHere\(profile\.get\(\)\), spaces, folders, &PutBackPins\(\)\[path\], &stands\)/);
+  assert.match(put, /PinsToPutBack\(order, carried, held, elsewhere, removed, spaces, folders, &PutBackPins\(\)\[path\], &stands\)/);
+  assert.match(put, /const std::set<std::string> removed = PinsRemovedHere\(profile\.get\(\)\);/);
+  // An ordinary tab with a kept pin's identity, not unpinned here, goes on as a page of its own.
+  assert.match(put, /if \(kept && !removed\.contains\(identity\)\) RenewIdentity\(tab->GetContents\(\)\);\n\s*else held\[window\]\.identities\.insert\(identity\);/);
   assert.match(put, /if \(!back\[i\]\.empty\(\)\) AddPinsBack\(windows\[i\], order, back\[i\]\);/);
 });

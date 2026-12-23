@@ -152,6 +152,7 @@ struct PhoneSync::Holder {
 
 struct PhoneSync::PublishOutcome {
   std::string error;  // "" when every command went through
+  bool left_out = false;  // a Profile whose files could not be written was not sent: it is owed, whatever became of the others
   size_t ops = 0;     // the ops the Hub took
   size_t skipped = 0;
   size_t tabs = 0;          // the open tabs the snapshot of this send held (a count, for the trace)
@@ -1138,13 +1139,21 @@ void PhoneSync::PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCal
   CommitProfilePrefs(base::BindOnce(&PhoneSync::SendCommitted, weak_factory_.GetWeakPtr(), hub_generation_, std::move(snapshot), std::move(done)));
 }
 
-void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, bool on_disk) {
-  if (!on_disk) {  // a write failed: the send waits, and the gate asks again
-    LOG(WARNING) << "phone sync: a Profile's pins could not be written; nothing is sent";
+void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done, std::set<std::string> unwritten_profiles) {
+  if (!unwritten_profiles.empty()) LOG(WARNING) << "phone sync: " << unwritten_profiles.size() << " Profile(s) could not be written; nothing of theirs is sent";
+  if (!mass_removal::LeaveOut(&snapshot, unwritten_profiles)) {  // nothing is left to send: it waits, and the gate asks again
     PublishOutcome unwritten;
-    unwritten.error = "PINS_NOT_SAVED";
+    unwritten.error = "PREFS_NOT_SAVED";
     std::move(done).Run(std::move(unwritten));
     return;
+  }
+  if (!unwritten_profiles.empty()) {  // the others are sent now, and the gate asks again for these after its wait
+    done = base::BindOnce(
+        [](base::OnceCallback<void(PublishOutcome)> done, PublishOutcome outcome) {
+          outcome.left_out = true;
+          std::move(done).Run(std::move(outcome));
+        },
+        std::move(done));
   }
   if (!holder_ || hub_generation != hub_generation_) {  // the Hub this send was for has stopped meanwhile
     PublishOutcome stopped;
@@ -1159,7 +1168,7 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
       base::BindOnce(
           [](Holder* holder, crescent::sync::PublishSnapshot snapshot, base::FilePath file, std::map<std::string, std::string> profile_of, mass_removal::Answers answers) {
             PublishOutcome outcome;
-            outcome.used = answers;
+            outcome.used = mass_removal::AnswersFor(answers, mass_removal::SpokenFor(snapshot));
             outcome.profile_of = std::move(profile_of);
             outcome.sharing = snapshot.open_tabs;
             outcome.tabs = static_cast<size_t>(std::count_if(snapshot.nodes.begin(), snapshot.nodes.end(), [](const crescent::sync::PublishNode& n) { return n.type == "tab"; }));
@@ -1225,7 +1234,7 @@ void PhoneSync::SaveProfileFolders() {
 
 void PhoneSync::OnPublished(PublishOutcome outcome) {
   // Ops that were sent may not all have been taken: the next pass says (it has none when they were). The gate counts the passes, so one the Hub keeps refusing is not sent for ever.
-  publish_gate_.Done(!outcome.error.empty(), outcome.ops);
+  publish_gate_.Done(!outcome.error.empty() || outcome.left_out, outcome.ops);
   NoteMassRemoval(outcome);
   AfterSend(outcome);
   if (apply_again_) {
@@ -1416,10 +1425,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
       view_.held = std::move(held);
       Notify();
     }
-    if (plan.error.empty()) {  // the answers were used by this round
-      answers_.apply_remove.clear();
-      answers_.apply_keep.clear();
-    }
+    if (plan.error.empty()) mass_removal::UseApplyAnswers(&answers_, plan.reached);  // the answers were used by this round
   }
   {
     // What the plan could not place (a page under a Space this Mac does not have): said in Settings, never silent.
@@ -1492,21 +1498,21 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
     // person having deleted them and trashes on every device. When the browser was changed here, the Profiles are committed first and the record is written when they are.
     const uint64_t generation = ++commit_generation_;
     auto write = base::BindOnce(
-        [](base::WeakPtr<PhoneSync> self, uint64_t generation, uint64_t read_from, base::FilePath file, std::string text, bool on_disk) {
+        [](base::WeakPtr<PhoneSync> self, uint64_t generation, uint64_t read_from, base::FilePath file, std::string text, std::set<std::string> unwritten) {
           if (!self || self->commit_generation_ != generation) {
             return;  // (the watchdog let go of this commit: a record written now would go over what was written since)
           }
           // The vault this record was planned from may have been set aside, and a new one made at the same path, while the Profiles were being written: the old record in the new
           // one would say its Profiles were sent already, and they never would be.
           if (self->hub_generation_ != read_from) {
-            self->prefs_unverified_ = !on_disk;
+            self->prefs_unverified_ = !unwritten.empty();
             ++self->commit_generation_;
             self->record_commit_pending_ = false;
             self->apply_again_ = true;
             self->DrainRecordOps();
             return;
           }
-          if (!on_disk) {
+          if (!unwritten.empty()) {
             // The record must not name what the Profiles' files lack. The hold is let go of without it: the next round plans the same actions and finds them made.
             LOG(WARNING) << "phone sync: what a phone changed could not be written; the record stays as it was";
             self->prefs_unverified_ = true;
@@ -1544,7 +1550,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
       }, weak_factory_.GetWeakPtr(), generation), base::Seconds(20));
       CommitProfilePrefs(std::move(write));
     } else {
-      std::move(write).Run(/*on_disk=*/true);  // nothing of the browser's changed
+      std::move(write).Run(/*unwritten=*/{});  // nothing of the browser's changed
     }
   }
   if (!plan.actions.empty() || !plan.error.empty() || record != read.record) {
@@ -1583,19 +1589,29 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   }
 }
 
-// Every loaded Profile's preferences are written (the browser keeps them in memory and writes them now and then); `then(false)` when what sync reads of them is not in the files.
-void PhoneSync::CommitProfilePrefs(base::OnceCallback<void(bool)> then) {
+// Every loaded Profile's preferences are written (the browser keeps them in memory and writes them now and then); `then` gets the Profiles (their node ids) whose files do not hold what sync
+// reads of them.
+void PhoneSync::CommitProfilePrefs(base::OnceCallback<void(std::set<std::string>)> then) {
   std::vector<StoredPrefs> stores;
+  std::map<base::FilePath, std::string> profile_of;
   if (ProfileManager* manager = g_browser_process->profile_manager()) {
     for (Profile* profile : manager->GetLoadedProfiles()) {
-      if (profile->IsRegularProfile()) stores.push_back({profile->GetPrefs(), profile->GetPath().Append(chrome::kPreferencesFilename)});
+      if (!profile->IsRegularProfile()) continue;
+      stores.push_back({profile->GetPrefs(), profile->GetPath().Append(chrome::kPreferencesFilename)});
+      profile_of[stores.back().file] = ProfileSyncIdOf(profile->GetPrefs());
     }
   }
   if (stores.empty()) {
-    std::move(then).Run(true);
+    std::move(then).Run({});
     return;
   }
-  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kRemovedPinsPref}, std::move(then));
+  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kRemovedPinsPref}, base::BindOnce(
+      [](std::map<base::FilePath, std::string> profile_of, base::OnceCallback<void(std::set<std::string>)> then, std::set<base::FilePath> missing) {
+        std::set<std::string> profiles;
+        for (const base::FilePath& file : missing) profiles.insert(profile_of[file]);
+        std::move(then).Run(std::move(profiles));
+      },
+      std::move(profile_of), std::move(then)));
 }
 
 void PhoneSync::SaveNodeIds() {
@@ -2524,6 +2540,13 @@ void PhoneSync::OnSendOp(int tries, int pass, base::FilePath deleted, SendDone d
     if (done) std::move(done).Run(what, error);
     FinishRecordOp();
   };
+  if (outcome.left_out && outcome.error.empty()) {
+    if (done) {
+      outcome.error = "PREFS_NOT_SAVED";  // a deletion waits for all of it
+    } else {
+      publish_gate_.Invalidate();  // the gate asks again for what was left out, at its own pace
+    }
+  }
   if (outcome.error.empty()) {
     if (outcome.ops > 0 && pass + 1 < crescent::phone_sync::PublishGate::kPasses) {
       SendOp(tries, pass + 1, std::move(deleted), std::move(done));  // the Hub may not have taken every op: another pass says

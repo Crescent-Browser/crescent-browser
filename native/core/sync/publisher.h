@@ -64,12 +64,11 @@ struct PublishSnapshot {
   // The Hub ids of Spaces the person deleted as their Profile's last Space (the host's kProfileTrashedSpacePref), whatever the Profile is now (covered, listed with no window, given a new Home). What the record holds in one of them is
   // trashed only if, on the Hub NOW, it is still in that Space (or is the Space): a phone may have moved it out since (a Favorite promoted from a pin). Harmless once the Space is in the Trash (its entries are gone), so the host leaves it set.
   std::map<std::string, std::string> removed_spaces;  // Space id → the id of the Profile it was the last Space of
-  // The host keeps each Profile's pins across restarts and says which the person removed (crescent/kept_pins.h). Set, a pin the record holds that the browser lacks and that is not in
-  // `removed_pins` is taken for lost, not removed, until the Profile has been planned once with this set (Published::pins_checked): a list the browser only started to keep with an update
-  // is empty at its first start, and a session restore that brings back part of the windows must not read as the person unpinning the rest. Such a pin is not trashed: the record lets go
-  // of it and apply.h brings it back.
+  // The host keeps each Profile's pins across restarts and says which were removed (crescent/kept_pins.h). Set, a pin is trashed only when `removed_pins` names it: one the record holds that
+  // the browser merely lacks was lost (a session restore that brought back part of the windows, a saved list that is damaged, one an older build never kept), which must not read as the person
+  // unpinning it. Such a pin is not trashed: the record lets go of it and apply.h brings it back.
   bool pins_kept = false;
-  std::set<std::string> removed_pins;  // the Hub ids of the pins that were removed here (by the person, or a command made for them)
+  std::map<std::string, std::set<std::string>> removed_pins;  // by the Profile they were removed from (its node id): the Hub ids of the pins that were removed here (by the person, or a command made for them)
   // The "home-<profile>" ids that a real Space of the browser is (or was) bound to (the host's id binding: a starter Space a link bound to the Hub's Home, or a Home applied from the Hub). When such a Space is gone from the
   // snapshot, the person deleted it, and the Hub's node goes to the Trash as any Space does. An id not in here that the browser stops listing is just not claimed any more and is left on the Hub.
   std::set<std::string> bound_homes;
@@ -184,9 +183,6 @@ struct Published {
   // from it when it is purged (ForgetPurged), or when the Hub's own tree no longer has it: a missing entry in the record is no proof (a record replaced after damage has none), and a
   // Profile marked as deleted keeps its entry (a deletion can be called off) but is not reported while it is marked.
   std::set<std::string> owed;
-  // The Profiles (their node ids) planned with PublishSnapshot::pins_kept: from then on a pin of theirs that the browser lacks was removed. A build that does not know of it drops it,
-  // and the next that does checks again.
-  std::set<std::string> pins_checked;
 
   // The record in `text`, as far as it can be read: empty for text that is not one, and without an entry that is not whole.
   static Published Parse(const std::string& text);
