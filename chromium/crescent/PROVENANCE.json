@@ -2034,6 +2034,21 @@
     "row_join.cc": {
       "provenance": "crescent"
     },
+    "rules_browser.cc": {
+      "provenance": "crescent"
+    },
+    "rules_browser.h": {
+      "provenance": "crescent"
+    },
+    "rules_file.cc": {
+      "provenance": "crescent"
+    },
+    "rules_file.h": {
+      "provenance": "crescent"
+    },
+    "rules_file_smoke.cc": {
+      "provenance": "crescent"
+    },
     "safe_browsing_availability.h": {
       "provenance": "crescent"
     },
@@ -2970,7 +2985,8 @@
       "0018-mod-widgets.patch",
       "0019-superboost-js.patch",
       "0020-mod-history.patch",
-      "0021-download-rules.patch"
+      "0021-download-rules.patch",
+      "0022-rules-browser.patch"
     ]
   }
 }

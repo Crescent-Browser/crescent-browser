@@ -1,4 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include "base/command_line.h"
+#include "base/strings/string_number_conversions.h"
 #include "crescent/boost_engine.h"
 #include "crescent/cloud_account.h"
 #include "crescent/hooks_browser.h"
@@ -24,6 +26,8 @@
 #include "crescent/settings_policy.h"
 #include "crescent/settings_icons.h"
 #include "crescent/quick_window.h"
+#include "crescent/rules_browser.h"
+#include "crescent/rules_file.h"
 #include "crescent/settings_features.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/command_file_entries.h"
@@ -153,6 +157,11 @@ class CrescentShortcutRegistration {
 };
 DEFINE_UI_CLASS_PROPERTY_TYPE(CrescentShortcutRegistration*)
 
+#if !defined(OFFICIAL_BUILD)
+// For a test that cannot wait for hours: how many seconds an hour of the auto-archive clock takes.
+constexpr char kArchiveHourSecondsSwitch[] = "crescent-qa-archive-hour-seconds";
+#endif
+
 class CrescentAutoArchive : public ProfileAttributesStorageObserver, public ProfileManagerObserver {
  public:
   explicit CrescentAutoArchive(BrowserWindowInterface* browser)
@@ -196,8 +205,18 @@ class CrescentAutoArchive : public ProfileAttributesStorageObserver, public Prof
       attributes_observation_.Observe(&manager->GetProfileAttributesStorage());
     }
     QueueLinkProfileNames();
-    timer_.Start(FROM_HERE, base::Minutes(1),
-                 base::BindRepeating(&CrescentAutoArchive::Run, base::Unretained(this)));
+    // rules.toml: what it names that this Profile lacks is said in config-status.json (crescent/rules_browser.h).
+    if (crescent::RulesApplyTo(browser->GetProfile())) rules_watch_ = std::make_unique<crescent::RulesWindowWatch>(browser);
+    base::TimeDelta every = base::Minutes(1);
+#if !defined(OFFICIAL_BUILD)
+    // Tests only: an hour of the archive's clock takes this many seconds, and the pass runs every second.
+    if (base::CommandLine::ForCurrentProcess()->HasSwitch(kArchiveHourSecondsSwitch) &&
+        base::StringToInt(base::CommandLine::ForCurrentProcess()->GetSwitchValueASCII(kArchiveHourSecondsSwitch), &hour_seconds_) &&
+        hour_seconds_ > 0) {
+      every = base::Seconds(1);
+    }
+#endif
+    timer_.Start(FROM_HERE, every, base::BindRepeating(&CrescentAutoArchive::Run, base::Unretained(this)));
     // Live Folders follow their feeds; each folder refreshes at most every
     // 30 minutes however many windows its Profile has.
     live_timer_.Start(FROM_HERE, base::Minutes(1), base::BindRepeating(
@@ -312,8 +331,13 @@ class CrescentAutoArchive : public ProfileAttributesStorageObserver, public Prof
       }
     }
   }
-  bool Eligible(tabs::TabInterface* tab, int hours, base::Time now) {
+  // `profile_hours` is the Profile's choice; a rule of rules.toml that matches the page now may set another (crescent/rules_browser.h).
+  bool Eligible(tabs::TabInterface* tab, int profile_hours, base::Time now) {
     auto* contents = tab->GetContents();
+    const int hours = crescent::ArchiveHoursFor(tab, profile_hours);
+#if !defined(OFFICIAL_BUILD)
+    if (hour_seconds_ > 0) now = tab->GetLastActiveTime() + (now - tab->GetLastActiveTime()) * 3600 / hour_seconds_;
+#endif
     return crescent::ShouldAutoArchive(hours, tab->GetLastActiveTime(), now,
         tab->IsActivated(), tab->IsPinned(), tab->GetGroup().has_value() || tab->IsSplit(),
         contents->IsCurrentlyAudible() || contents->IsBeingCaptured() ||
@@ -324,7 +348,9 @@ class CrescentAutoArchive : public ProfileAttributesStorageObserver, public Prof
   void Run() {
     if (!browser_ || browser_->GetProfile()->IsOffTheRecord()) return;
     const auto hours = crescent::EffectiveAutoArchiveHours(browser_->GetProfile()->GetPrefs());
-    if (!hours || *hours == 0) return;
+    // With the Profile's choice unknown, nothing is archived; with Never, only what a rule says.
+    if (!hours) return;
+    if (*hours == 0 && !(crescent::RulesApplyTo(browser_->GetProfile()) && crescent::AnyRuleSetsArchive(crescent::RulesFile::Get().rules()))) return;
     auto* model = browser_->GetTabStripModel();
     if (!model || model->closing_all()) return;
     const auto now = base::Time::Now();
@@ -347,6 +373,10 @@ class CrescentAutoArchive : public ProfileAttributesStorageObserver, public Prof
   base::CallbackListSubscription live_file_subscription_;
   base::ScopedObservation<ProfileManager, ProfileManagerObserver> manager_observation_{this};
   base::ScopedObservation<ProfileAttributesStorage, ProfileAttributesStorageObserver> attributes_observation_{this};
+  std::unique_ptr<crescent::RulesWindowWatch> rules_watch_;
+#if !defined(OFFICIAL_BUILD)
+  int hour_seconds_ = 0;  // kArchiveHourSecondsSwitch; 0: the real clock
+#endif
   base::WeakPtrFactory<CrescentAutoArchive> weak_import_{this};
 };
 DEFINE_UI_CLASS_PROPERTY_TYPE(CrescentAutoArchive*)

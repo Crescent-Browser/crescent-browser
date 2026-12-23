@@ -8,7 +8,8 @@
 // each entry, the cap and the name-matching rules are in native/core/config/links_map.h; this file adds what needs Chromium: GURL normalization of the patterns
 // (the same as Settings' "Site is" and "Link contains"), the Space registry, the service's live reload, and the model Settings › Links draws.
 //
-// Settings never writes links.toml, and a Profile's own rules are never copied into it.
+// Settings never writes links.toml, and a Profile's own rules are never copied into it. Settings > Links can copy the file's routes to the clipboard as rules.toml
+// text (config::LinksAsRules), which writes nothing.
 //
 // Everything here runs on the UI thread. The entries of the file are checked and normalized once, on the config service's file sequence (the service hands the result
 // over with the file's value, ConfigService::links_resolved); nothing here normalizes them again.
@@ -56,8 +57,8 @@ std::vector<config::SpaceName> SpaceNamesFromRegistry(const base::DictValue& reg
 // The rules a link is routed by: the file's rules that apply (`links`), then the Profile's own (`own`, kLinkRoutesPref). The first match wins (RouteLink).
 std::vector<LinkRoute> EffectiveLinkRoutes(const config::ProfileLinks& links, const base::ListValue& own);
 
-// The Space (its id) a link goes to for the Profile named `profile_name`, whose Spaces are in `registry` and whose own rules are `own`: links.toml's rules that apply
-// to it first (names looked up in the registry now), then its own; the first match wins. None when no rule matches (or a rule's Space no longer exists).
+// The Space (its id) a link goes to for the Profile named `profile_name`, whose Spaces are in `registry` and whose own rules are `own`: rules.toml's rules that set
+// `space` first (crescent/rules_file.h), then links.toml's rules that apply to it (names looked up in the registry now), then its own; the first match wins. None when no rule matches (or a rule's Space no longer exists).
 std::optional<std::string> RouteLinkForProfile(std::string_view profile_name, const base::DictValue& registry, const base::ListValue& own, const GURL& url);
 
 // What the Links page says when links.toml itself could not be read: "links.toml, line 3: <message>; the last rules that read cleanly are still used". Empty when the
@@ -68,6 +69,7 @@ std::string LinksFileProblem(const config::FileStatus& status);
 struct LinkRoutesPage {
   struct Row {
     LinkRoute route;
+    size_t number = 0;  // a row of links.toml: the route's number in the file
     std::u16string text;  // "Links to github.com open in Work"
     bool removable = false;  // Settings draws a Remove for this row: never for a row of the file, and for an own row only when the Profile's own rules may be changed
   };

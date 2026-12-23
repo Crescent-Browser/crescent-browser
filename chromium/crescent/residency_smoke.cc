@@ -56,6 +56,20 @@ void Residency() {
   busy.playing_media = true;
   busy.edited = true;
   CHECK(crescent::ManualUnloadBlock(busy) == UnloadBlock::kVisible);
+  // A rule's archive time waits for anything that keeps a page from being released.
+  CHECK(!crescent::ArchiveByRuleWaits(ResidencyFacts()));
+  for (auto member : {&ResidencyFacts::visible, &ResidencyFacts::visible_split_pane, &ResidencyFacts::capturing, &ResidencyFacts::picture_in_picture,
+                      &ResidencyFacts::playing_media, &ResidencyFacts::edited, &ResidencyFacts::beforeunload, &ResidencyFacts::kept_loaded, &ResidencyFacts::owns_peek}) {
+    ResidencyFacts f;
+    f.*member = true;
+    CHECK(crescent::ArchiveByRuleWaits(f));
+    // Unloaded or not: that alone decides nothing.
+    f.loaded = false;
+    CHECK(crescent::ArchiveByRuleWaits(f));
+  }
+  ResidencyFacts unloaded;
+  unloaded.loaded = false;
+  CHECK(!crescent::ArchiveByRuleWaits(unloaded));
   std::cout << "RESIDENCY_POLICY_PASS\n";
 }
 }  // namespace

@@ -10,6 +10,7 @@
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/utf_string_conversions.h"
+#include "crescent/rules_file.h"
 
 namespace crescent {
 
@@ -66,6 +67,8 @@ std::vector<LinkRoute> EffectiveLinkRoutes(const config::ProfileLinks& links, co
 }
 
 std::optional<std::string> RouteLinkForProfile(std::string_view profile_name, const base::DictValue& registry, const base::ListValue& own, const GURL& url) {
+  // rules.toml first, then links.toml, then the Profile's own rules; the first match wins.
+  if (std::optional<std::string> space = RuleSpaceForLink(profile_name, registry, url)) return space;
   const std::vector<config::SpaceName> spaces = SpaceNamesFromRegistry(registry);
   const std::vector<LinkRoute> routes = EffectiveLinkRoutes(LinkFileRoutes::Get().ForProfile(profile_name, spaces), own);
   if (routes.empty()) return std::nullopt;
@@ -84,10 +87,10 @@ LinkRoutesPage BuildLinkRoutesPage(const std::string& file_problem, const std::v
   LinkRoutesPage page;
   for (const config::AppliedRoute& applied : links.applied) {
     const LinkRoute route{ToRouteMatch(applied.route.match), applied.route.pattern, applied.space_id};
-    page.from_file.push_back({route, LinkRouteDescription(route, SpaceNameById(spaces, applied.space_id)), /*removable=*/false});
+    page.from_file.push_back({route, applied.route.number, LinkRouteDescription(route, SpaceNameById(spaces, applied.space_id)), /*removable=*/false});
   }
   const std::vector<LinkRoute> own_routes = ReadLinkRoutes(own);
-  for (const LinkRoute& route : own_routes) page.own.push_back({route, LinkRouteDescription(route, SpaceNameById(spaces, route.space)), own_writable});
+  for (const LinkRoute& route : own_routes) page.own.push_back({route, 0, LinkRouteDescription(route, SpaceNameById(spaces, route.space)), own_writable});
   page.own_removable = own_writable;
   page.can_add = own_writable && !spaces.empty() && own_routes.size() < kMaxLinkRoutes;
   // The status line and the page name the file in front of each, as they do for every file. The line that says the file itself could not be read already does.

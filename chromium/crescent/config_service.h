@@ -63,6 +63,7 @@
 #include <native/core/config/live_folders_map.h>
 #include <native/core/config/menus_map.h>
 #include <native/core/config/program_rules.h>
+#include <native/core/config/rules_map.h>
 #include <native/core/config/theme_files.h>
 #include <native/core/config/theme_save.h>
 #include <native/core/config/toml.h>
@@ -450,6 +451,12 @@ class ConfigService {
   // resolves it again. Null before the first load.
   const config::LinksResolved* links_resolved() const { return links_.has_value() ? &*links_ : nullptr; }
 
+  // rules.toml with local/rules.toml laid over it (config::CombineRuleFiles), delivered with rules.toml's value. Null before the first load.
+  const config::RulesResolved* rules_resolved() const { return rules_.has_value() ? &*rules_ : nullptr; }
+
+  // What the Profiles lack of what rules.toml names (crescent/rules_file.h): listed with rules.toml in config-status.json. Replaces what was said before.
+  void SetRulesNotes(std::vector<std::string> notes);
+
   // commands.jsonc as the file sequence resolved it (config::ResolveCommands, once for each change of the file), delivered with the file's value: the UI thread never
   // resolves it again. Null before the first load.
   const config::CommandsResolved* commands_resolved() const { return commands_.has_value() ? &*commands_ : nullptr; }
@@ -508,6 +515,7 @@ class ConfigService {
   std::optional<config::MenusResolved> menus_;
   std::optional<config::LiveFoldersResolved> live_folders_;
   std::optional<config::LayoutResolved> layout_;
+  std::optional<config::RulesResolved> rules_;
   config::HooksStatus hooks_;
   std::optional<config::ThemedStatus> themed_;
   base::ObserverList<ConfigObserver> observers_;

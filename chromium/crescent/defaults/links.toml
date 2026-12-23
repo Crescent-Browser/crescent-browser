@@ -28,14 +28,14 @@
 # Write exactly one of site and contains in each rule. A rule with both or neither, an empty or very long value, a key that is not listed above, or a value that is
 # not text in quotes is ignored. The file holds at most 50 rules.
 #
-# Order: for a link, the rules of this file that apply to the Profile come first, in the order they are written here, and then the Profile's own rules from Settings >
+# Order: for a link, the rules of rules.toml that set `space` come first. Then the rules of this file that apply to the Profile come, in the order they are written here, and then the Profile's own rules from Settings >
 # Links. The first rule that matches wins. A rule whose Space the Profile does not have is skipped for that Profile, and Settings > Links, opened in that Profile, says
 # so. A rule for another Profile is not used and not shown there. A link from another app arrives in the Profile that was used last and is routed by that Profile's
 # rules: a rule never moves a link to a different Profile. A rule whose `profile` names no Profile at all is reported in Settings and in config-status.json. Rules you
 # add in Settings stay with their Profile and are never copied into this file.
 #
-# rules.toml (with its own shipped example) can say more about a page, with these rules among other things. This version does not act on it yet, so keep your
-# link rules here.
+# rules.toml (with its own shipped example) can say more about a page, with these rules among other things. Settings > Links > Copy as Rules gives the routes of
+# this file as text to paste into it; then take them out of this file.
 #
 # Each line below is a comment that shows what a rule looks like.
 

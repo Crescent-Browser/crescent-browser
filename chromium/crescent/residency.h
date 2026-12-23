@@ -4,6 +4,7 @@
 #pragma once
 
 #include <optional>
+#include <string>
 
 #include "crescent/residency_policy.h"
 
@@ -26,6 +27,11 @@ ResidencyFacts TabResidencyFacts(tabs::TabInterface* tab);
 // freezing and closing a pin. Turning it on also unfreezes the page.
 bool IsTabKeptLoaded(tabs::TabInterface* tab);
 void SetTabKeptLoaded(tabs::TabInterface* tab, bool kept);
+// A rule of rules.toml keeps the tab loaded (`rule` is its id; empty: none does). Never saved with the tab.
+void SetTabKeptByRule(tabs::TabInterface* tab, const std::string& rule);
+bool IsTabKeptByRule(tabs::TabInterface* tab);
+// The tab menu's row: "Keep Loaded", or "Keep Loaded (rule figma)" when a rule does it.
+std::u16string KeepLoadedMenuLabel(tabs::TabInterface* tab);
 
 // Why the user's Unload can't run on this tab, if it can't.
 std::optional<UnloadBlock> TabUnloadBlock(tabs::TabInterface* tab);

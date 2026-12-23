@@ -248,3 +248,7 @@ Round 2 adds the history lines: `CRESCENT_THEME_ON_CHANGED`, `CRESCENT_SPACES_ON
 - **The history lines** `CRESCENTHISTORY_VISITED` (2011) and `CRESCENTHISTORY_SEARCH` (2012). Their context is `CRESCENTBOOSTS_CALL = 2010` of `0019`, with no gap. When lines are added above them, renumber and re-make these hunks.
 
 `0021-download-rules.patch` is made against the stack through `0020`. It is the download rules of `downloads.toml` in the target determiner and two GN files: the determiner asks `crescent/download_rules_hook.h` for a folder and name, has the folder looked at again before the path is reserved, makes a taken name unique where a rule placed the file, and says when an extension chose another place. No check, warning or prompt of Chromium's is changed. The code is in `chromium/crescent/download_rules*`.
+
+## rules.toml in the browser (0022)
+
+`0022-rules-browser.patch` is made against the stack through `0021`. It is small: `browser_actions.cc` (Cmd+D puts a new pin where `rules.toml`'s `pin_to` says) and `views/frame/BUILD.gn` (`rules_browser.cc`). The rest is in `chromium/crescent/rules_file.*` and `rules_browser.*`.

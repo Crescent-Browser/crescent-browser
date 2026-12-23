@@ -462,6 +462,8 @@ struct MoveTarget {
   // With `pin` false, pins among the tabs go too, as pins at the top level. The panel never asks this (it offers "Keep in Today" only when none is a pin);
   // the control channel's `tabs move` does, for a selection of pins and Today tabs.
   bool pins_too = false;
+  // False: the window stays in the Space it shows even when the tabs leave it (rules.toml's pin_to, crescent/rules_browser.h).
+  bool follow = true;
 };
 // Notes `folder` under Move To's "Recent", as a move into it does; nothing for the top level ("").
 void RememberMoveFolder(BrowserWindowInterface* browser, const std::string& folder);

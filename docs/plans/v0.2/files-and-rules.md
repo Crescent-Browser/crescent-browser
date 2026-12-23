@@ -701,7 +701,7 @@ A skipped action does not fall through to a later rule: the person wrote where t
 
 - `links.toml` keeps working unchanged and is not migrated automatically.
 - Settings > Links shows the three sources in that order; the file rules are read-only and named by id (`rules.toml: jira-links`) or number (`links.toml: route 2`).
-- A button there, **Move links.toml into rules.toml…**, converts on request: each route becomes `[rule.link-<n>]` with `order` kept, the old file is saved as `links.toml.bak.<time>`, and a diff is shown, as Reset does. It is refused for a linked or read-only file.
+- A button there, **Copy as Rules**, puts what the file amounts to on the clipboard as rules (`[rule.link-<n>]`), to paste into `rules.toml`; then the person takes the routes out of `links.toml`. No file is written (decided in review: converting two files safely was not worth it). It is off where a route names a Space name two Spaces share.
 - See open question 10.
 
 ### Core
@@ -1226,7 +1226,7 @@ Each has a recommendation. Building can start on 3.1, 3.3, 3.10 and 5.10 before 
 7. **Which rule wins?** Recommended: the first matching rule that sets an action, by `order` then file position, as `links.toml` already works. The alternative, "the most specific rule wins", is harder to predict.
 8. **Cmd+D into another Space: stay or follow?** Recommended: stay where you are, with a notice "Pinned to Work › Reviews". Following would move you away from the page you were reading.
 9. **A folder named by `pin_to` is missing: skip or create?** Recommended: skip and say so, as the sync design states. Creating folders from a rule would surprise on a computer where the names differ.
-10. **`links.toml`.** Recommended: keep it working, do not migrate automatically, and offer **Move links.toml into rules.toml…** on request. Decide on automatic migration when rules sync.
+10. **`links.toml`.** Recommended: keep it working, do not migrate automatically, and offer **Copy as Rules** on request. Decide on automatic migration when rules sync.
 11. **Does `space` in a rule apply only to links from other apps?** Recommended: yes, as `links.toml` does. Moving tabs between Spaces as you browse would be a different feature.
 12. **`hold:`.** Recommended: ship sequences, the two mouse buttons and the three-finger swipe first. Add `hold:` for one modifier on macOS last, firing once, and drop it from v0.2 if it misfires in live tests. Holding a chord, and actions that last while a key is held, are not planned.
 13. **Widgets are written `[widget.<id>]` with `slot = "sidebar.top"`, not `[[sidebar.widget]]`.** Recommended: yes; the sync design requires keyed tables and the editor cannot change arrays of tables.

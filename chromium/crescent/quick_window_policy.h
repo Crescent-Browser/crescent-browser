@@ -52,9 +52,10 @@ enum class ExternalLinkDestination {
 // an open window. Files, internal pages, wrapped links and private Profiles
 // keep Chromium's own handling. A matching routing rule applies even with
 // Quick Windows off.
-inline ExternalLinkDestination ExternalLinkDestinationFor(const ExternalLinkFacts& link, bool routed) {
-  if (link.off_the_record || link.untrusted_launch || !link.web || !link.window_open)
+inline ExternalLinkDestination ExternalLinkDestinationFor(const ExternalLinkFacts& link, bool routed, bool by_rule = false) {
+  if (link.off_the_record || link.untrusted_launch || !link.web)
     return ExternalLinkDestination::kAsBefore;
+  if (!link.window_open) return by_rule ? ExternalLinkDestination::kRoutedSpace : ExternalLinkDestination::kAsBefore;
   if (routed) return ExternalLinkDestination::kRoutedSpace;
   return link.setting_on ? ExternalLinkDestination::kQuickWindow : ExternalLinkDestination::kAsBefore;
 }

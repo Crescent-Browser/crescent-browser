@@ -51,6 +51,8 @@
 #include "crescent/browser_import.h"
 #include "crescent/settings_policy.h"
 #include "crescent/link_file_routes.h"
+#include "crescent/rules_browser.h"
+#include "crescent/rules_file.h"
 #include "crescent/link_routing.h"
 #include "crescent/settings_actions.h"
 #include "crescent/settings_pref_observations.h"
@@ -82,6 +84,7 @@
 #include "base/scoped_multi_source_observation.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
@@ -2379,10 +2382,12 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     return spaces;
   }
   // Link routing (crescent/link_routing.h): rules that send links from other
-  // apps to a Space, in order. First the rules of links.toml that apply to this
-  // Profile (read-only, each marked "From links.toml"; crescent/link_file_routes.h),
-  // then the Profile's own, each with Remove; then Add Rule…, what is wrong in
-  // links.toml for this Profile, and Open links.toml.
+  // apps to a Space, in the order they are asked. First the rules of rules.toml
+  // that set a Space (read-only; crescent/rules_file.h), then the rules of
+  // links.toml that apply to this Profile (read-only;
+  // crescent/link_file_routes.h), then the Profile's own, each with Remove;
+  // then Add Rule…, what is wrong in the two files for this Profile, Open
+  // links.toml, and Copy as Rules.
   void LinkRoutes() {
     auto* prefs = ProfilePrefs();
     const auto spaces = SpaceNames();
@@ -2390,18 +2395,47 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     std::vector<config::SpaceName> space_names;
     for (const auto& [id, name] : spaces) space_names.push_back({id, base::UTF16ToUTF8(name)});
     auto& file = LinkFileRoutes::Get();
+    auto& rules = RulesFile::Get();
     if (!link_file_subscription_)
       link_file_subscription_ = file.Subscribe(base::BindRepeating(&SettingsView::QueueProfilesRefresh, weak_.GetWeakPtr()));
+    if (!rules_file_subscription_)
+      rules_file_subscription_ = rules.Subscribe(base::BindRepeating(&SettingsView::QueueProfilesRefresh, weak_.GetWeakPtr()));
+    Profile* profile = browser_ ? browser_->GetProfile() : nullptr;
+    const std::string profile_name = profile ? LinkRouteProfileName(profile) : std::string();
     const auto links = file.ForProfile(browser_ ? LinkRouteProfileName(browser_->GetProfile()) : std::string(), space_names);
     const auto page = BuildLinkRoutesPage(file.file_problem(), file.warnings(), file.more_warnings(), links, space_names, prefs->GetList(kLinkRoutesPref),
                                           WritableSetting(prefs, kLinkRoutesPref, base::Value::Type::LIST));
+    // A Private window has no rules (crescent/rules_browser.h).
+    const bool with_rules = RulesApplyTo(profile);
+    const std::vector<RuleRouteRow> rule_rows = with_rules ? RuleRouteRows(rules.rules(), profile_name) : std::vector<RuleRouteRow>();
+    std::vector<std::u16string> rule_warnings;
+    if (with_rules) {
+      if (auto* service = ConfigService::Get()) {
+        for (const char* name : {config::kRulesFileName, config::kLocalRulesFileName}) {
+          const config::FileStatus* status = service->status(name);
+          if (!status) continue;
+          if (status->state == config::FileState::kError || status->state == config::FileState::kUnreadable ||
+              status->state == config::FileState::kTooLarge) {
+            rule_warnings.push_back(base::UTF8ToUTF16(config::SummarizeStatus({*status}).text + "; the last rules that read cleanly are still used"));
+          }
+          for (const std::string& line : status->warnings) rule_warnings.push_back(base::UTF8ToUTF16(std::string(name) + ": " + line));
+          if (status->more_warnings > 0)
+            rule_warnings.push_back(base::StrCat({u"(and ", base::NumberToString16(status->more_warnings), u" more)"}));
+        }
+      }
+      for (const std::string& note : RuleNotesFor(profile)) rule_warnings.push_back(base::UTF8ToUTF16("rules.toml: " + note));
+    }
     // A Profile without Spaces has nothing to route to and, with no file rule to explain, no card.
-    if (spaces.empty() && page.from_file.empty() && page.warnings.empty()) return;
+    if (spaces.empty() && rule_rows.empty() && rule_warnings.empty() && page.from_file.empty() && page.warnings.empty()) return;
     Header(u"Link Routing");
     auto* card = Card();
+    for (const auto& row : rule_rows) {
+      Label(card, row.text);
+      Label(card, row.source, true);
+    }
     for (const auto& row : page.from_file) {
       Label(card, row.text);
-      Label(card, u"From links.toml", true);
+      Label(card, base::StrCat({u"links.toml: route ", base::NumberToString16(row.number)}), true);
     }
     for (const auto& row : page.own) {
       if (row.removable) {
@@ -2410,17 +2444,51 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         Label(card, row.text);
       }
     }
-    if (page.empty()) Label(card, u"No rules yet.", true);
+    if (page.empty() && rule_rows.empty()) Label(card, u"No rules yet.", true);
     if (page.can_add)
       Action(card, u"Send links from other apps to a Space", u"Add Rule…",
              base::BindRepeating(&SettingsView::AddLinkRoute, weak_.GetWeakPtr()));
+    for (const std::u16string& warning : rule_warnings) Label(card, warning, true);
     for (const std::u16string& warning : page.warnings) Label(card, warning, true);
-    auto* open = Action(card, u"Rules for every Profile, written in a file. Settings never changes it.", u"Open links.toml",
+    auto* open = Action(card, u"Rules for every Profile, written in a file.", u"Open links.toml",
                         base::BindRepeating(&SettingsView::OpenLinksFile, weak_.GetWeakPtr()));
-    if (auto* service = ConfigService::Get()) open->SetEnabled(!service->config_folder().empty());
-    else open->SetEnabled(false);
-    Label(card, u"The rules of links.toml come first, then yours. The first rule that matches wins, even with Little Crescent off. Other links open in Little Crescent.",
+    auto* service = ConfigService::Get();
+    open->SetEnabled(service && !service->config_folder().empty());
+    if (with_rules && !file.routes().empty()) {
+      std::string text;
+      const std::u16string why = LinkRulesText(&text);
+      auto* copy = Action(card, u"Copy links.toml as text for rules.toml, then take its routes out of links.toml.", u"Copy as Rules",
+                          base::BindRepeating(&SettingsView::CopyLinksAsRules, weak_.GetWeakPtr()));
+      copy->SetEnabled(why.empty());
+      if (!why.empty()) Label(card, why, true);
+    }
+    Label(card,
+          u"The rules of rules.toml come first, then those of links.toml, then yours. The first rule that matches wins, even with Little Crescent off. Other links "
+          u"open in Little Crescent.",
           true);
+  }
+  // The rules that links.toml amounts to, into `text`; or why none are given. Nothing is read or written: the routes are the ones the service last read.
+  std::u16string LinkRulesText(std::string* text) {
+    auto* service = ConfigService::Get();
+    const config::LinksResolved* links = service ? service->links_resolved() : nullptr;
+    if (!links) return u"links.toml is not read yet.";
+    if (const std::string& problem = LinkFileRoutes::Get().file_problem(); !problem.empty()) return base::UTF8ToUTF16(problem);
+    if (std::u16string why = WhyLinksCannotBeCopied(); !why.empty()) return why;
+    config::LinksAsRulesText rules = config::LinksAsRules(*links, FileRouteNormalizer());
+    if (!rules.ok) return base::UTF8ToUTF16(rules.problem);
+    *text = std::move(rules.text);
+    return std::u16string();
+  }
+  // Settings > Links > Copy as Rules: a person's click puts the text on the clipboard. No file is written.
+  void CopyLinksAsRules() {
+    // Asked again: the file or a Space's name may have changed since the button was drawn.
+    std::string text;
+    if (!LinkRulesText(&text).empty()) {
+      QueueProfilesRefresh();
+      return;
+    }
+    ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste).WriteText(base::UTF8ToUTF16(text));
+    GetViewAccessibility().AnnouncePolitely(u"Copied as rules");
   }
   // Settings > Links > Open links.toml: the file in its editor when it exists, else the config folder in the file manager. Nothing is created here but the empty
   // folder (the same as Open config folder): a links.toml is written by the person, never by Settings.
@@ -6107,6 +6175,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   views::ViewTracker config_note_label_;
   base::WeakPtr<views::Widget> config_dialog_;                                    // the reset confirmation, then what it changed
   base::CallbackListSubscription link_file_subscription_;  // the Links page follows links.toml and the list of Profiles
+  base::CallbackListSubscription rules_file_subscription_;  // …and rules.toml
   base::CallbackListSubscription file_keys_subscription_;  // the Shortcuts page follows keybindings.toml
   base::CallbackListSubscription shortcut_file_subscription_;
   std::pair<std::string, config::KeybindingsResolved> shortcut_state_;

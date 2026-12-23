@@ -3,7 +3,7 @@
 
 * [The config folder](config-folder.md): your own settings in plain-text files, link rules, command-bar entries, hooks, backups and what updates may change.
 * [Commands](commands.md): `commands.jsonc`, including `open`, `steps` and `run`.
-* [Rules](rules.md): `rules.toml`, rules about pages. This version checks the file; the browser acts on it in a later one.
+* [Rules](rules.md): `rules.toml`, rules about pages. Which Space a link opens in, where Cmd+D pins, Peek, archiving, staying loaded.
 * [Live Folders](live-folders.md): a sidebar folder that follows a feed, or that one of your own programs fills, declared in `live-folders.toml`.
 * [Download rules](downloads.md): `downloads.toml`: where a download goes, what it is called, what opens it and when it is cleaned up.
 * [Programs Crescent runs](programs.md): the Run my programs switch, what a program must be before it starts, and the limits of each kind.
