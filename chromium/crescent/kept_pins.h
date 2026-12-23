@@ -5,9 +5,10 @@
 // alone that lasted until the browser quit: the next start rebuilt the list from the windows session restore brought back, so a restore that brought back only some of them
 // (a damaged or cut-short session, the window with the pins closed before quitting) read as the person having unpinned the rest, and sync trashed them on every device.
 // Fewer than the mass-removal threshold went without a question. So the list is also written to the Profile's preferences, and a pin that was in it at the start and is in
-// no window stays the Profile's until it is removed here.
+// no window stays the Profile's until it is removed here; once the windows are back it is put back into them (window_pins.cc: PutBackKeptPins).
 #pragma once
 
+#include <algorithm>
 #include <map>
 #include <set>
 #include <string>
@@ -108,6 +109,35 @@ inline std::vector<RetainedPin> WithCarriedPins(std::vector<RetainedPin> now, co
     const std::string identity = pin.identity;
     out.push_back(std::move(pin));
     put(identity);
+  }
+  return out;
+}
+
+// What the windows of a Profile hold once they are all back: the identities of their tabs, and the (Space, saved address) of their pins.
+struct PinsHeld {
+  std::set<std::string> identities;
+  std::set<std::pair<std::string, std::string>> places;
+};
+
+// The saved pins to put back then (window_pins.cc: PutBackKeptPins): those of `before` (as the list was saved, less what was removed since) that no window holds, by identity or,
+// for a copy that came back under another identity, by address in the same Space. `order` is the Profile's pins in their order; the result keeps it. Never one noted as removed
+// (`removed`), nor one whose Space is not among `spaces` (the Profile's, the first first), except a Favorite, which is in every Space and takes the first. A pin whose folder is
+// not one of its Space (`folders`: folder -> Space) goes to the top of it.
+inline std::vector<RetainedPin> KeptPinsToPutBack(const std::vector<RetainedPin>& order, const std::vector<RetainedPin>& before, const PinsHeld& held,
+                                                  const std::set<std::string>& removed, const std::vector<std::string>& spaces,
+                                                  const std::map<std::string, std::string>& folders) {
+  std::set<std::string> saved;
+  for (const RetainedPin& pin : before) saved.insert(pin.identity);
+  std::vector<RetainedPin> out;
+  for (const RetainedPin& pin : order) {
+    if (!saved.contains(pin.identity) || removed.contains(pin.identity) || held.identities.contains(pin.identity) || held.places.contains({pin.space, pin.url})) continue;
+    RetainedPin back = pin;
+    if (std::find(spaces.begin(), spaces.end(), back.space) == spaces.end()) {
+      if (!back.favorite || spaces.empty()) continue;
+      back.space = spaces.front();
+    }
+    if (const auto folder = folders.find(back.folder); folder == folders.end() || folder->second != back.space) back.folder.clear();
+    out.push_back(std::move(back));
   }
   return out;
 }
