@@ -296,6 +296,7 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
  // The left button went down on an icon. Until its release, or its capture is
  // lost, the row is not rebuilt under it (the button would be deleted), and the
  // window ceasing to be the active one calls the press off.
+ void ScrolledByHand() {reveal_timer_.Stop();}
  void Press() {
   EndPress();
   pressed_=true;
@@ -705,6 +706,7 @@ void SpaceIconButton::OnMouseCaptureLost() {
 }
 }
 std::unique_ptr<views::View> CreateSpaceSwitcher(BrowserWindowInterface* browser) {return std::make_unique<SpaceSwitcher>(browser);}
+void SpaceRowScrolledByHand(views::View* row) {if(auto* switcher=views::AsViewClass<SpaceSwitcher>(row)) switcher->ScrolledByHand();}
 void RefreshSpaceSwitcher(BrowserWindowInterface* browser) {
   TRACE_EVENT0("views", "Crescent.RefreshSpaceSwitcher");
  auto* view=BrowserView::GetBrowserViewForBrowser(browser);

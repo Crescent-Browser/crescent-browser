@@ -3,6 +3,10 @@
 // meanwhile. The rules themselves are in the smokes (sidebar_policy_smoke); this is for what only a window shows: that a row's drag moves the row and not the window, and where a drop puts it.
 #include "crescent/sidebar_interactive_test.h"
 
+#include "crescent/sidebar_commands.h"
+#include "crescent/sidebar_list_scroll.h"
+#include "ui/views/controls/scroll_view.h"
+
 namespace crescent {
 namespace {
 
@@ -27,6 +31,37 @@ IN_PROC_BROWSER_TEST_F(SidebarDragTest, ARowGoesToTheFavorites) {
   content::WebContents* const page = model()->GetWebContentsAt(2);
   RunTestSequence(PressRow(2), MoveBy({0, -14}), WaitForDrag(true), MoveTo(Center(u"Drag to add Favorites")), WindowHasNotMoved(), DropAndWaitFor(base::BindLambdaForTesting([page] { return IsFavorite(page); })), WindowHasNotMoved());
   EXPECT_EQ(model()->count(), 3);
+}
+
+// The Favorites are kept on top of the scrolled list. When rows go from its end, or the sidebar gets more height, the place of the list is corrected by the layout and not by a scroll, and the Favorites follow that too.
+IN_PROC_BROWSER_TEST_F(SidebarDragTest, TheFavoritesStayOnTopWhenAScrolledListChanges) {
+  content::WebContents* const page = model()->GetWebContentsAt(0);
+  RunTestSequence(PressRow(0), MoveBy({0, -14}), WaitForDrag(true), MoveTo(Center(u"Drag to add Favorites")), DropAndWaitFor(base::BindLambdaForTesting([page] { return IsFavorite(page); })));
+  while (model()->count() < 50) AddTab("data:text/html,<title>row</title>");
+  const gfx::Rect favorite = RowBounds(0);
+  auto* const region = static_cast<BaseTabStripRegionView*>(browser_view().tab_strip_view());
+  views::ScrollView* const list = SidebarListScrollOf(region->root_node_for_testing()->GetNodeForHandle(model()->GetTabAtIndex(0)->GetHandle())->view());
+  ASSERT_TRUE(list);
+  list->ScrollToOffset({0, static_cast<float>(list->contents()->height() - list->GetVisibleRect().height())});
+  ASSERT_GT(list->GetVisibleRect().y(), 300);
+  EXPECT_EQ(RowBounds(0), favorite);
+  const gfx::Rect shown = list->GetBoundsInScreen();
+  for (int round = 0; round < 3; ++round) {
+    chrome::ExecuteCommand(browser(), kToggleSidebarCommand);
+    ASSERT_TRUE(base::test::RunUntil([&] { views::test::RunScheduledLayout(&browser_view()); return list->GetBoundsInScreen() != shown; }));
+    chrome::ExecuteCommand(browser(), kToggleSidebarCommand);
+    ASSERT_TRUE(base::test::RunUntil([&] { views::test::RunScheduledLayout(&browser_view()); return list->GetBoundsInScreen() == shown; }));
+    EXPECT_EQ(RowBounds(0), favorite) << "round " << round;
+  }
+  // Rows that go from the end of the list, and a window that gets lower and higher again.
+  while (model()->count() > 30) model()->CloseWebContentsAt(model()->count() - 1, TabCloseTypes::CLOSE_NONE);
+  EXPECT_EQ(RowBounds(0), favorite) << "rows closed";
+  const gfx::Rect tall = window_bounds();
+  for (int height : {tall.height() - 150, tall.height()}) {
+    browser_view().GetWidget()->SetBounds({tall.origin(), {tall.width(), height}});
+    ASSERT_TRUE(base::test::RunUntil([&] { return window_bounds().height() == height; }));
+    EXPECT_EQ(RowBounds(0), favorite) << "height " << height;
+  }
 }
 
 // Dropped between the Space's title and Today, a row becomes a pin of the Space.
