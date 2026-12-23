@@ -21,6 +21,7 @@
 #include "base/task/cancelable_task_tracker.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -38,14 +39,15 @@
 #include "ui/base/clipboard/scoped_clipboard_writer.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/base/metadata/metadata_impl_macros.h"
+#include "ui/base/models/image_model.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/events/keycodes/keyboard_codes.h"
 #include "ui/compositor/layer.h"
-#include "ui/gfx/font_list.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/border.h"
 #include "ui/views/context_menu_controller.h"
 #include "ui/views/controls/button/label_button.h"
+#include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/controls/scroll_view.h"
@@ -147,14 +149,17 @@ void Grayscale(views::View* view) {
   for (views::View* child : view->children()) Grayscale(child);
 }
 
-// One page of another computer: grey, with its icon and title. Return opens none (the sidebar's rows, crescent/sidebar_keys.h). Its menu: Open, Copy Link, Pin.
+// The device icon at a row's end, and the room it takes there (the rows' own buttons are 16, 8 from the edge).
+constexpr int kDeviceIconSize = 14, kDeviceIconTail = 9, kDeviceIconRoom = kDeviceIconSize + kDeviceIconTail + 6;
+
+// One page of another computer: grey, with its icon and title, and the icon of the device that has it. Return opens none (the sidebar's rows, crescent/sidebar_keys.h). Its menu: Open, Copy Link, Pin.
 class OtherComputerRow : public views::LabelButton, public views::ContextMenuController, public ui::SimpleMenuModel::Delegate {
   METADATA_HEADER(OtherComputerRow, views::LabelButton)
 
  public:
   // `menus` counts the open menus of the section (a menu is balanced once, whether it ended, never started, or was reset); `balanced` tells the section a menu was balanced.
   OtherComputerRow(BrowserWindowInterface* window, std::string device, std::string id, std::string url, const std::u16string& title, const std::string& label,
-                   std::shared_ptr<other_computers::MenuTally> menus, base::RepeatingClosure balanced)
+                   const std::string& date, bool phone, std::shared_ptr<other_computers::MenuTally> menus, base::RepeatingClosure balanced)
       : LabelButton(views::Button::PressedCallback(), title),
         window_(window->GetWeakPtr()),
         device_(std::move(device)),
@@ -171,7 +176,13 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
     MarkSidebarTabRow(this);
     SetTextSubpixelRenderingEnabled(false);
     SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(3, 0, 3, 0)));
+    SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(3, 0, 3, kDeviceIconRoom)));
+    // Which device has the page: a computer's or a phone's icon, with its name when the pointer rests on it. A click on it is a click on the row.
+    device_icon_ = AddChildView(std::make_unique<views::ImageView>(
+        ui::ImageModel::FromVectorIcon(phone ? kMobileIcon : kDesktopWindowsIcon, kColorTabForegroundInactiveFrameActive, kDeviceIconSize)));
+    device_icon_->SetTooltipText(base::UTF8ToUTF16(other_computers::DeviceTooltip(label, date)));
+    device_icon_->GetViewAccessibility().SetIsIgnored(true);  // (the row's own name says it)
+    SetNotifyEnterExitOnChild(true);
     SetMinSize(gfx::Size(0, SidebarRowHeight()));  // As the sidebar's other rows (Settings > Appearance > Tab size).
     // Another device's tab: dimmed, as a page that is not loaded is.
     SetPaintToLayer();
@@ -179,11 +190,16 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
     layer()->SetOpacity(other_computers::kRowOpacity);
     // The page's address without a user name or password.
     SetTooltipText(base::UTF8ToUTF16(DisplaySpec(GURL(url_))));
-    GetViewAccessibility().SetName(base::UTF8ToUTF16(other_computers::RowAccessibleName(base::UTF16ToUTF8(title), label)));
+    GetViewAccessibility().SetName(base::UTF8ToUTF16(other_computers::RowAccessibleName(base::UTF16ToUTF8(title), label, date)));
     if (window_) LoadPageIcon(this, window_->GetProfile(), nullptr, GURL(url_), &icon_tasks_);
   }
 
   ~OtherComputerRow() override { EndMenu(); }
+
+  void Layout(PassKey) override {
+    LayoutSuperclass<views::LabelButton>(this);
+    device_icon_->SetBounds(width() - kDeviceIconTail - kDeviceIconSize, (height() - kDeviceIconSize) / 2, kDeviceIconSize, kDeviceIconSize);  // (mirrored by the view system)
+  }
 
   KeyClickAction GetKeyClickActionForEvent(const ui::KeyEvent& event) override {
     const KeyClickAction action = views::LabelButton::GetKeyClickActionForEvent(event);
@@ -247,6 +263,7 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
   ui::SimpleMenuModel menu_;
   std::shared_ptr<other_computers::MenuTally> menus_;
   base::RepeatingClosure balanced_;
+  raw_ptr<views::ImageView> device_icon_ = nullptr;
   uint64_t token_ = 0;  // the open menu of this row that has not been balanced, 0 for none
   base::CancelableTaskTracker icon_tasks_;
   std::unique_ptr<views::MenuRunner> runner_;
@@ -320,7 +337,7 @@ class OtherComputersSection : public views::View {
     std::string signature = open_ ? "o" : "c";
     signature += std::to_string(SidebarRowHeight()) + "/" + std::to_string(SidebarRowGap());
     for (const Group& group : section.groups) {
-      signature += "|" + group.device + "|" + group.label + (group.stale ? "s" : "") + std::to_string(group.updated_at);
+      signature += "|" + group.device + "|" + group.label + (group.phone ? "p" : "") + (group.stale ? "s" : "") + std::to_string(group.updated_at);
       for (const Row& row : group.rows) signature += "\n" + row.id + "\t" + row.url + "\t" + row.title;
     }
     return signature;
@@ -351,21 +368,11 @@ class OtherComputersSection : public views::View {
       auto list = std::make_unique<views::View>();
       list->SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets(), SidebarRowGap()));
       for (const Group& group : section.groups) {
-        std::u16string heading = base::UTF8ToUTF16(group.label);
-        std::string date;
-        if (group.stale && group.updated_at > 0) {
-          date = base::UTF16ToUTF8(base::TimeFormatShortDate(base::Time::FromMillisecondsSinceUnixEpoch(group.updated_at)));
-          heading += u"  ·  " + base::UTF8ToUTF16(other_computers::StaleNote(date));
-        }
-        auto* label = list->AddChildView(std::make_unique<views::Label>(heading));
-        label->SetFontList(gfx::FontList().DeriveWithSizeDelta(-1));
-        label->SetEnabledColor(kColorTabForegroundInactiveFrameActive);
-        label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-        label->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(4, 8, 0, 0)));
-        label->GetViewAccessibility().SetName(base::UTF8ToUTF16(other_computers::GroupAccessibleName(group.label, group.rows.size(), group.stale, date)));
+        const std::string date = group.stale && group.updated_at > 0
+            ? base::UTF16ToUTF8(base::TimeFormatShortDate(base::Time::FromMillisecondsSinceUnixEpoch(group.updated_at))) : std::string();
         for (const Row& row : group.rows) {
           const std::string title = other_computers::RowTitle(row.title, row.url);
-          list->AddChildView(std::make_unique<OtherComputerRow>(window_.get(), group.device, row.id, row.url, base::UTF8ToUTF16(title), group.label,
+          list->AddChildView(std::make_unique<OtherComputerRow>(window_.get(), group.device, row.id, row.url, base::UTF8ToUTF16(title), group.label, date, group.phone,
                                                                 menus_, base::BindRepeating(&OtherComputersSection::MenuBalanced, weak_.GetWeakPtr())));
         }
       }
