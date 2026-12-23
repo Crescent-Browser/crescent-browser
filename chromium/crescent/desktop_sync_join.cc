@@ -521,6 +521,39 @@ void DesktopSyncJoin::RetireForPromotion(const std::string& account_id, const st
       }, weak_.GetWeakPtr(), std::move(done), key, relationship, legacy));
 }
 
+void DesktopSyncJoin::ReadSavedLinks(std::vector<std::string> folders, base::OnceCallback<void(std::map<std::string, std::optional<std::vector<std::string>>>)> done) {
+  keychain_retry::GetEncryptor(g_browser_process->os_crypt_async(), keychain_retry::Ask::kQuietly,
+                               base::BindOnce(&DesktopSyncJoin::ReadSavedLinksWith, base::Unretained(this), std::move(folders), std::move(done)));  // (never destroyed)
+}
+
+void DesktopSyncJoin::ReadSavedLinksWith(std::vector<std::string> folders, base::OnceCallback<void(std::map<std::string, std::optional<std::vector<std::string>>>)> done,
+                                         scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+  runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce([](SyncReplicaService* open, base::FilePath open_folder, base::FilePath root, std::vector<std::string> folders, scoped_refptr<os_crypt_async::Encryptor> encryptor) {
+        std::map<std::string, std::optional<std::vector<std::string>>> out;
+        for (const std::string& folder : folders) {
+          const base::FilePath dir = root.AppendASCII(folder);
+          if (open && dir == open_folder) {
+            const auto answer = base::JSONReader::ReadDict(open->Links(), base::JSON_PARSE_RFC);
+            const base::ListValue* links = answer && answer->FindBool("ok").value_or(false) ? answer->FindList("links") : nullptr;
+            if (links) {
+              std::vector<std::string>& named = out[folder].emplace();
+              for (const base::Value& link : *links) {
+                if (const base::DictValue* one = link.GetIfDict()) {
+                  if (const std::string* local = one->FindString("local")) named.push_back(*local);
+                }
+              }
+              continue;
+            }  // (not opened yet: its store is free to read)
+          }
+          out[folder] = SavedLinkFoldersAt(dir, encryptor);
+        }
+        return out;
+      }, worker_ && !shut_down_ ? worker_.get() : nullptr, ClientDirectory(), UserDataDirectory(), std::move(folders), std::move(encryptor)),
+      std::move(done));
+}
+
 base::FilePath DesktopSyncJoin::ClientDirectory() const {
   return UserDataDirectory().AppendASCII(folder_);
 }

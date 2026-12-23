@@ -679,6 +679,23 @@ std::string SyncReplicaService::Status() const {
   }
 }
 
+std::optional<std::vector<std::string>> SavedLinkFoldersAt(const base::FilePath& client_dir, scoped_refptr<const os_crypt_async::Encryptor> encryptor) {
+  const base::FilePath database = client_dir.AppendASCII("replica.sqlite");
+  if (!base::PathExists(database)) return std::vector<std::string>();
+  try {
+    if (!encryptor) return std::nullopt;
+    SyncSqliteStore file;
+    sync::providers::OpenSslCrypto crypto;
+    if (!file.Open(database)) return std::nullopt;
+    SyncSealedStore sealed(file.table(), crypto.table(), encryptor, ReplicaSealedSpaces());
+    std::vector<std::string> folders;
+    for (const sync::DesktopReplica::Link& link : sync::DesktopReplica::SavedLinks(sealed.table())) folders.push_back(link.local);
+    return folders;
+  } catch (...) {
+    return std::nullopt;
+  }
+}
+
 std::string StageReplicaFromHub(const base::FilePath& hub_dir, const base::FilePath& client_dir, scoped_refptr<const os_crypt_async::Encryptor> encryptor, const std::string& move_json,
                                 const std::string& host, int port, const std::string& links_json) {
   try {

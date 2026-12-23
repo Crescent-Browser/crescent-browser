@@ -828,8 +828,7 @@ void SyncedAccountsFromDisk() {
               // user-a's pairing, saved by the released build: its record, and a link a rejoin kept.
               put("Crescent Sync Client user-a", "published.json", record({"hub-profile-a", "two-accounts", "a-profile-not-here"})) &&
               put("Crescent Sync Client user-a", "relink-profiles.json", "{\"links\":[{\"folder\":\"Profile 5\",\"remote\":\"x\"}]}") &&
-              // (user-c's record has a row nothing can read: the rest of it still counts.)
-              put("Crescent Sync Client user-c", "published.json", "{\"v\":1,\"nodes\":[{\"id\":\"row\"},{\"id\":\"two-accounts\",\"t\":\"profile\",\"p\":\"root\",\"o\":\"i\"}]}") &&
+              put("Crescent Sync Client user-c", "published.json", record({"two-accounts"})) &&
               // This computer's own Hub, and one it retired (whose owner is no longer written anywhere).
               put("Crescent Sync", "published.json", record({"own-hub-profile"})) &&
               put("Crescent Retired Hub 20261201-101010", "published.json", record({"retired-hub-profile", "hub-profile-a"}));
@@ -842,7 +841,9 @@ void SyncedAccountsFromDisk() {
     slot.relationship = "hub";
     slots = crescent::cloud::WriteSlot(std::move(slots), slot);
   }
-  const auto found = crescent::mac_sync::ReadSyncedAccounts(root, crescent::mac_sync::PairingsIn(slots, {}, "user-h"));
+  const auto scan = crescent::mac_sync::ScanSyncedAccounts(root, crescent::mac_sync::PairingsIn(slots, {}, "user-h"));
+  const auto& found = scan.found;
+  Check(scan.complete && scan.unsettled.empty(), "every file there is read, and a file that is not there is no gap");
   const auto owner = [&found](const std::string& folder) { return found.count(folder) ? found.at(folder) : std::string(); };
   Check(owner("Default") == "user-a", "a Profile an account's record names is that account's, also with a set-aside copy of no named owner");
   Check(owner("Profile 5") == "user-a", "and one its link list names");
@@ -864,8 +865,71 @@ void SyncedAccountsFromDisk() {
   Check(put("Crescent Sync Client", "published.json", record({"never-synced"})), "a pairing from before accounts were recorded");
   crescent::cloud::LegacyReplica legacy;
   legacy.relationship = "hub";
-  const auto with_legacy = crescent::mac_sync::ReadSyncedAccounts(root, crescent::mac_sync::PairingsIn({}, legacy, ""));
+  const auto with_legacy = crescent::mac_sync::ScanSyncedAccounts(root, crescent::mac_sync::PairingsIn({}, legacy, "")).found;
   Check(with_legacy.count("Profile 2") && with_legacy.at("Profile 2") == "?" && with_legacy.at("Profile 1") == "?", "an owner never recorded is unknown, for the pairing and for the Hub");
+}
+
+// A file that is there and cannot be read is not a file that names nothing: what it might have named is its owner's and no other account's, and the replica's own links count.
+void SyncedAccountsUnreadable() {
+  using crescent::mac_sync::PairingsIn;
+  using crescent::mac_sync::SavedLinks;
+  using crescent::mac_sync::ScanSyncedAccounts;
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a user data folder");
+  const base::FilePath root = dir.GetPath();
+  const auto put = [&root](const std::string& folder, const char* file, const std::string& text) {
+    const base::FilePath to = root.AppendASCII(folder);
+    return base::CreateDirectory(to) && base::WriteFile(to.AppendASCII(file), text);
+  };
+  const auto preferences = [](const std::string& id) { return "{\"crescent\":{\"profile_id\":\"" + id + "\"}}"; };
+  crescent::cloud::ReplicaSlot slot;
+  slot.key = crescent::cloud::ReplicaSlotKey("user-a");
+  slot.folder = crescent::cloud::ReplicaSlotFolder(slot.key);
+  slot.relationship = "hub";
+  const base::DictValue slots = crescent::cloud::WriteSlot(base::DictValue(), slot);
+  const auto pairings = PairingsIn(slots, {}, "");
+  const std::string client = slot.folder;
+  const auto owner = [](const std::map<std::string, std::string>& map, const std::string& folder) { return map.count(folder) ? map.at(folder) : std::string(); };
+  Check(put("Default", "Preferences", preferences("linked")) && put("Profile 1", "Preferences", preferences("unlinked")) && put("Profile 2", "Preferences", "{}"), "the Profiles");
+  // The first link is made and has left the pending list; no record yet. The replica's own link is all that says whose the Profile is.
+  auto scan = ScanSyncedAccounts(root, pairings, SavedLinks{{client, std::vector<std::string>{"Default"}}});
+  Check(scan.complete && owner(scan.found, "Default") == "user-a" && owner(scan.found, "Profile 1").empty(), "a link the replica holds names its Profile");
+  // The record is there and cannot be read (a folder stands where it belongs).
+  const base::FilePath record = root.AppendASCII(client).AppendASCII("published.json");
+  Check(base::CreateDirectory(record), "a record that cannot be read");
+  scan = ScanSyncedAccounts(root, pairings, SavedLinks{{client, std::vector<std::string>{"Default"}}});
+  Check(!scan.complete && owner(scan.found, "Default") == "user-a" && owner(scan.found, "Profile 1") == "user-a", "an unreadable record may name any Profile that has synced: its owner's");
+  Check(owner(scan.found, "Profile 2").empty(), "a Profile that never had a sync id is nobody's");
+  Check(!HoldsAnotherAccountsLibrary(owner(scan.found, "Profile 1"), "user-a") && HoldsAnotherAccountsLibrary(owner(scan.found, "Profile 1"), "user-b"),
+        "so its owner syncs it as before and no other account may");
+  // Cut short, and a link list that is no list: the same.
+  Check(base::DeletePathRecursively(record) && put(client, "published.json", "{\"v\":1,\"nodes\":[{\"id\""), "a record cut short");
+  Check(!ScanSyncedAccounts(root, pairings).complete, "a damaged record is not a missing one");
+  Check(base::DeleteFile(record) && put(client, "pending-links.json", "not json"), "a damaged list");
+  scan = ScanSyncedAccounts(root, pairings);
+  Check(!scan.complete && owner(scan.found, "Default") == "user-a", "a damaged list is not a missing one");
+  // The replica cannot be opened.
+  Check(base::DeleteFile(root.AppendASCII(client).AppendASCII("pending-links.json")), "the list gone");
+  scan = ScanSyncedAccounts(root, pairings, SavedLinks{{client, std::nullopt}});
+  Check(!scan.complete && owner(scan.found, "Default") == "user-a" && owner(scan.found, "Profile 1") == "user-a", "links that cannot be read are not no links");
+  scan = ScanSyncedAccounts(root, pairings, SavedLinks{{client, std::vector<std::string>()}});
+  Check(scan.complete && scan.found.empty(), "read again, nothing is held");
+  // A set-aside copy names no owner: what it might name is held while it cannot be read, and not written down.
+  const base::FilePath retired = root.AppendASCII("Crescent Retired Client 20261201-101010");
+  Check(base::CreateDirectory(retired.AppendASCII("published.json")), "an unreadable set-aside copy");
+  scan = ScanSyncedAccounts(root, pairings, SavedLinks{{client, std::vector<std::string>{"Default"}}});
+  Check(!scan.complete && owner(scan.found, "Profile 1").empty() && owner(scan.unsettled, "Profile 1") == "?", "held, and not written down");
+  Check(owner(scan.found, "Default") == "user-a" && !scan.unsettled.count("Default"), "what an account is known to have synced stays that account's");
+  Check(base::DeletePathRecursively(retired), "the copy gone");
+  // This computer's Hub: its record is its owner's.
+  Check(base::CreateDirectory(root.AppendASCII("Crescent Sync").AppendASCII("published.json")), "an unreadable Hub record");
+  scan = ScanSyncedAccounts(root, PairingsIn({}, {}, "user-h"));
+  Check(!scan.complete && owner(scan.found, "Default") == "user-h" && owner(scan.found, "Profile 1") == "user-h", "what a Hub might have published is its owner's");
+  // A Profile whose own file cannot be read may be any library's.
+  Check(base::DeletePathRecursively(root.AppendASCII("Crescent Sync")) && base::CreateDirectory(root.AppendASCII("Profile 3").AppendASCII("Preferences")), "unreadable Preferences");
+  scan = ScanSyncedAccounts(root, pairings, SavedLinks{{client, std::vector<std::string>()}});
+  Check(!scan.complete && owner(scan.found, "Profile 3") == "user-a" && owner(scan.found, "Profile 1").empty(), "a Profile that cannot be read is held for the pairing's account");
+  Check(ScanSyncedAccounts(root, PairingsIn({}, {}, "")).complete, "with nothing that ever synced here there is nothing to hold");
 }
 
 // 2026-12-06 (real two-Mac run, fixed): the Hub Mac's J16/J13 and the added Profile's words.
@@ -2385,6 +2449,7 @@ int main() {
   RealMacRun();
   RemovedRejoinAndKeep();
   SyncedAccountsFromDisk();
+  SyncedAccountsUnreadable();
   AddedProfileRun();
   MassRemovals();
   HostedRounds();

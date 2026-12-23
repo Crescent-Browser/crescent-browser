@@ -7,6 +7,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -190,6 +191,9 @@ class DesktopSyncJoin {
   bool QaTestHub() const;
   // The folder of this pairing's replica (replica.sqlite, and what MacSync keeps beside it: published.json, ids.json).
   base::FilePath ClientDirectory() const;
+  // The Profile folders each saved pairing's replica names as linked (synced_accounts.h: SavedLinks), by client folder, with or without an account signed in. Read on the
+  // replica's own sequence: the open pairing is asked, and another's store (its lock is exclusive) is opened and closed again before anything else runs there.
+  void ReadSavedLinks(std::vector<std::string> folders, base::OnceCallback<void(std::map<std::string, std::optional<std::vector<std::string>>>)> done);
 #endif
   void Pair(std::string code);
   void CheckApproval();
@@ -219,6 +223,8 @@ class DesktopSyncJoin {
   void CaptureQaPin(std::string local_profile, std::string event_id);
 
  private:
+  void ReadSavedLinksWith(std::vector<std::string> folders, base::OnceCallback<void(std::map<std::string, std::optional<std::vector<std::string>>>)> done,
+                          scoped_refptr<os_crypt_async::Encryptor> encryptor);
   friend class base::NoDestructor<DesktopSyncJoin>;
   enum class Action { kOpen, kPair, kApproval, kCancelPairing, kSync, kRoute, kFind, kVpn, kVpnClear, kHosted, kBind, kConfirm, kCapture };
   struct Request {

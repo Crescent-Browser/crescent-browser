@@ -819,6 +819,10 @@ void LinkedProfiles() {
   CHECK_TEST(Str(r.Status(), "phase") == "ready" && r.Status().Get("links")->items().size() == 1);
   mac.Reopen();
   CHECK_TEST(mac.replica->LinkedProfiles().size() == 1 && Str(mac.replica->Status(), "phase") == "ready");
+  // Read from the store alone, without opening the pairing: what a host asks before any account is signed in.
+  CHECK_TEST(DesktopReplica::SavedLinks(mac.disk.table()) == mac.replica->LinkedProfiles());
+  MemoryStore no_pairing;
+  CHECK_TEST(DesktopReplica::SavedLinks(no_pairing.table()).empty());
   DesktopReplica& m = *mac.replica;
 
   // A pull pushes nothing, though something waits in the outbox; a sync does.

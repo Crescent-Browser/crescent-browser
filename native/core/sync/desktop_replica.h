@@ -160,6 +160,9 @@ class DesktopReplica {
     bool operator==(const Link&) const = default;
   };
   std::vector<Link> LinkedProfiles() const;
+  // The links a saved pairing holds, read from its store (the host's sealed table) without opening the pairing: none when it holds no pairing. A host asks before it knows
+  // which account may use a Profile. Throws ProtocolError when the store cannot be read, which is never the same as no links.
+  static std::vector<Link> SavedLinks(const crescent_store* table);
   // Idempotent for the same pair. Errors: NOT_READY, BAD_LINK, PROFILE_MISSING (the Hub has no live Profile with that id), ALREADY_LINKED (either side is in another link).
   Json LinkProfile(const std::string& local_profile, const std::string& remote_profile);
   // Errors: NOT_READY, NOT_LINKED, UNSENT_CHANGES (commands wait in the outbox: send them first, or they would be refused once the link is gone).
@@ -206,6 +209,7 @@ class DesktopReplica {
                   const std::string& parent, const std::string& url, const std::string& title);
 
  private:
+  static std::vector<Link> LinksIn(const Json& state);
   bool LoadIdentity();
   void ConfigureClient();
   Json HostedPrepare(bool founder);

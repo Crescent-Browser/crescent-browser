@@ -358,9 +358,7 @@ void ForgetSynced(const std::string& folder) {
 }
 
 bool HoldsAnotherAccounts(const std::string& folder) {
-  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
-  const std::string* synced = local ? local->GetDict(kSyncedAccountsPref).FindString(folder) : nullptr;
-  return synced && HoldsAnotherAccountsLibrary(*synced, DesktopSyncJoin::Get()->account_owner());
+  return HoldsAnotherAccountsLibrary(MacSync::Get()->SyncedAccountOf(folder), DesktopSyncJoin::Get()->account_owner());
 }
 
 // Whether a regular Profile of this browser other than the one in `folder` already holds `id` as its Hub id (as its pref says: nothing is made). Two Profiles here never hold one id.
@@ -888,28 +886,60 @@ void MacSync::Start() {
 }
 
 // Which account's library each Profile synced, from what is on this computer (synced_accounts.h): once a start. Until it is written down no round runs and no Profile is added
-// to a library, so that nothing is linked without knowing whose pages a Profile holds.
+// to a library, so that nothing is linked without knowing whose pages a Profile holds. The saved pairings' replicas are asked for their links first: a link may be in no file.
+// What a look could not read is written down as far as it can be (the owner of a pairing or a Hub), and looked at again a little later; after the last look what is held stays held.
 void MacSync::LearnSyncedAccounts() {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
   base::FilePath user_data;
   if (synced_accounts_known_ || learning_synced_accounts_ || !local || !base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) return;
   learning_synced_accounts_ = true;
   SavedPairings pairings = PairingsIn(local->GetDict(kAccountReplicasPref), cloud::ReadLegacy(local), local->GetString(kHubOwnerPref));
-  base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
-      base::BindOnce(&ReadSyncedAccounts, user_data, std::move(pairings)), base::BindOnce(&MacSync::OnSyncedAccountsRead, weak_.GetWeakPtr()));
+  std::vector<std::string> folders;
+  for (const auto& [folder, account] : pairings.clients) folders.push_back(folder);
+  if (folders.empty()) {
+    ScanSyncedAccountsNow(std::move(user_data), std::move(pairings), SavedLinks());
+    return;
+  }
+  DesktopSyncJoin::Get()->ReadSavedLinks(std::move(folders), base::BindOnce(&MacSync::ScanSyncedAccountsNow, weak_.GetWeakPtr(), std::move(user_data), std::move(pairings)));
 }
 
-void MacSync::OnSyncedAccountsRead(std::map<std::string, std::string> found) {
-  learning_synced_accounts_ = false;
+void MacSync::ScanSyncedAccountsNow(base::FilePath user_data, SavedPairings pairings, SavedLinks links) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+      base::BindOnce(&ScanSyncedAccounts, std::move(user_data), std::move(pairings), std::move(links)), base::BindOnce(&MacSync::OnSyncedAccountsRead, weak_.GetWeakPtr()));
+}
+
+void MacSync::OnSyncedAccountsRead(SyncedScan scan) {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
-  if (!local) return;
+  if (!local) {
+    learning_synced_accounts_ = false;
+    return;
+  }
   base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
-  if (FillSyncedAccounts(&all, found)) {
+  if (FillSyncedAccounts(&all, scan.found)) {
     local->SetDict(kSyncedAccountsPref, std::move(all));
     local->CommitPendingWrite();
   }
+  unsettled_accounts_ = std::move(scan.unsettled);
+  if (!scan.complete && synced_account_looks_ < 2) {
+    // (a file held open by another program, or a replica still being closed: a moment later)
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<MacSync> self) {
+      if (!self) return;
+      self->learning_synced_accounts_ = false;
+      self->LearnSyncedAccounts();
+    }, weak_.GetWeakPtr()), base::Seconds(++synced_account_looks_ == 1 ? 2 : 8));
+    return;
+  }
+  if (!scan.complete) LOG(WARNING) << "mac sync: not every sync file here can be read; Profiles they might name are kept apart from other accounts";
+  learning_synced_accounts_ = false;
   synced_accounts_known_ = true;
+}
+
+std::string MacSync::SyncedAccountOf(const std::string& folder) const {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (const std::string* synced = local ? local->GetDict(kSyncedAccountsPref).FindString(folder) : nullptr) return *synced;
+  const auto held = unsettled_accounts_.find(folder);
+  return held == unsettled_accounts_.end() ? std::string() : held->second;
 }
 
 void MacSync::OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) {
