@@ -1023,6 +1023,19 @@ const KIT_DOWNLOADED = {state: 'kitDownloaded', kitFile: 'Crescent Recovery Kit.
 const KIT_CONFIRMED = {state: 'host', recoveryKitSaved: true, recoveryKitAvailable: true, canRelease: false};
 const UNDO = 'I changed my mind — just use this Mac (no sync)';
 const actionsSent = page => page.messages('accountSetup').map(m => m.args[0]);
+test('reopened after the kit was saved: a PC goes on to Appearance, a Mac to Import, and Appearance on its own has no Back', async () => {
+  const pc = await load({accountSetup: account({lookup: KIT_CONFIRMED})}, HOSTING_PC);
+  assert.equal(pc.step, 5);
+  assert.ok(pc.visible('look-back'));
+  const mac = await load({accountSetup: account({lookup: KIT_CONFIRMED})});
+  assert.equal(mac.step, 2);
+  for (const options of [{hash: '#look'}, {...HOSTING_PC, hash: '#look'}]) {
+    const look = await load({accountSetup: account({lookup: {state: 'choose'}})}, options);
+    assert.equal(look.step, 5);
+    assert.ok(look.$('look-back').hidden);
+  }
+});
+
 // The Mac claims its Hub and lands on the Recovery Kit step; from then on every look at the account says the Hub is held.
 async function atKit(replies = {}) {
   const page = await load({accountSetup: account({lookup: {state: 'choose'}, claim: KIT_REPLY})});

@@ -457,7 +457,7 @@
     $('scene-note').hidden = !sticker;
     $('route-stage').hidden = !routeStage;
     $('import-back').hidden = state.cloudMade || state.step === 2 && !syncOffered();
-    $('look-back').hidden = !syncOffered() && firstStep() === 5 || state.route !== 'client' && !state.importBack;
+    $('look-back').hidden = state.lookOnly || !syncOffered() && firstStep() === 5 || state.route !== 'client' && !state.importBack;
     $('mark').hidden = preview || !!sticker || introOpen || routeStage;
     scheduleIntro();
     if (sticker) {
@@ -495,8 +495,9 @@
   }
 
   // The way into Import (step 2). A PC cannot import from another browser yet, and the step would say only that: it goes on to Appearance, whose Back leads where Import's would.
+  const importSkipped = () => onPc() && !state.server?.importAvailable && !hubReusedNote;
   function toImport() {
-    if (!onPc() || state.server?.importAvailable || hubReusedNote) return show(2);
+    if (!importSkipped()) return show(2);
     const done = afterImport(state.step);
     state.importBack = state.cloudMade ? 0 : state.route === 'host' ? 10 : 9;
     return done;
@@ -2619,7 +2620,8 @@
     const pastKit = setupState === 'host' && !stayOnHubChoices && [1, 13].includes(requestStep);
     if (pastKit) {
       state.route = 'host';
-      destination = 2;
+      destination = importSkipped() ? 5 : 2;
+      if (destination === 5) state.importBack = 10;
     }
     // The same Hub did not start by itself: that is the loader's page (Try again), not the Hub choices (they would ask the person to claim again).
     const finishedStartFailed = setupState === 'hostError' && result.hubFinished === true && !stayOnHubChoices && requestStep !== 13;
