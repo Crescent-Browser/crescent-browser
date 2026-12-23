@@ -2788,8 +2788,9 @@ index 87b2cca2a3..db24eea4a0 100644
 +                     ? views().vertical_tab_strip_region_view->crescent_floating()
 +                     : nullptr;
 +             floating && floating->shown() > 0.0) {
-+    // Crescent: the floating sidebar is an opaque card, rounded on every
-+    // corner, outlined and lifted off the page by the expand-on-hover shadow.
++    // Crescent: the floating sidebar is an opaque card that hangs from the bar
++    // above the page: rounded at the bottom, square and with no line at the
++    // top, and lifted off the page by the expand-on-hover shadow.
 +    auto* const region = views().vertical_tab_strip_region_view.get();
 +    auto* const background =
 +        region->background()->AsA<CustomCornersBackground>();
@@ -2798,8 +2799,7 @@ index 87b2cca2a3..db24eea4a0 100644
 +    const int radius = floating->corner_radius();
 +    CustomCornersBackground::Corners corners;
 +    for (const auto orientation :
-+         {CornerOrientation::kTopLeading, CornerOrientation::kTopTrailing,
-+          CornerOrientation::kBottomLeading,
++         {CornerOrientation::kBottomLeading,
 +          CornerOrientation::kBottomTrailing}) {
 +      corners[orientation].type = CustomCornersBackground::CornerType::kRounded;
 +      corners[orientation].radius = radius;
@@ -2807,13 +2807,13 @@ index 87b2cca2a3..db24eea4a0 100644
 +    background->SetCorners(corners);
 +    CustomCornersBackground::Outline outline;
 +    outline.color = {.color = kColorVerticalTabStripShadow, .opacity = 1.0f};
-+    outline.top = outline.leading = outline.bottom = outline.trailing = true;
++    outline.leading = outline.bottom = outline.trailing = true;
 +    background->SetOutline(outline);
 +    if (features::IsGlassFrameEnabled()) {
 +      background->SetUseBackgroundBlur(false);
 +    }
 +    auto* const shadow = region->shadow_frame();
-+    shadow->SetShadowCornerRadius(radius);
++    shadow->SetShadowCornerRadii(gfx::RoundedCornersF(0, 0, radius, radius));
 +    shadow->SetShadowOpacity(1.0);
 +    shadow->SetShadowVisible(true);
 +    region->UpdatePanelClipAndOpacity();

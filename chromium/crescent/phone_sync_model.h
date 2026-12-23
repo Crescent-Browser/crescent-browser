@@ -105,6 +105,9 @@ int NextJoinedNumber(const DeviceLabels& labels);
 // `kept` (a Hub's devices.json) with the labels the vault holds under `devices` over it (`tree`: the answer of the "tree" action): what a device that shares its open tabs last called itself,
 // which is newer than a list kept while the vault was somewhere else. A device the list had keeps its number; one it had not is numbered after them. Text that is no tree changes nothing.
 DeviceLabels WithTreeLabels(DeviceLabels kept, std::string_view tree);
+// Devices on the list that call themselves something else now (`said`: device id -> its label in the vault): a computer renamed since it joined. Only the name changes, only of a device that is
+// listed; no name, and the "Computer" of a version that did not know the computer's name, change nothing. True when a name did.
+bool TakeNewNames(DeviceLabels* kept, const std::map<std::string, std::string>& said);
 std::string SerializeDeviceLabels(const DeviceLabels& labels);
 DeviceLabels ParseDeviceLabels(std::string_view text);  // text that is not a record gives none
 // Which device an approval made: the one id of `now` that is not in `before` and not labelled yet. "" when there is none yet, or more than one (nothing is labelled by guessing).
