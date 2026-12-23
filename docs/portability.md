@@ -33,10 +33,11 @@ downloads, the engine) and have `IS_MAC` in only a handful of lines (0004: 1, 00
 
 ## What is macOS only by nature, and what to do about it
 
-- **Importing from Arc**: Arc is a macOS app, so the importer's Arc source is macOS only. Importing from Chromium-family
-  browsers, Firefox-family browsers and a Crescent export is not: only the data folder locations and the OS's secret store
-  (Keychain on macOS, DPAPI on Windows, the Secret Service or kwallet on Linux; `source_safe_storage*`, `login_import.h`)
-  differ.
+- **Import on Windows** (written 2026-12-23, not yet built or run): on by default. Each source's folder under
+  `%LOCALAPPDATA%` or `%APPDATA%` is in `import_sources.h` (Arc's inside its package folder; Comet's and Dia's are not
+  known, so they are only chosen by hand). Passwords are not imported and nothing encrypted is decrypted: a PC reads the
+  plain files only, and says what it left. A file the running browser holds (Chromium's current session file) is reported,
+  and the rest still comes: quit that browser to bring everything. Linux has no source folders yet.
 - **The Keychain namespace** (`keychain_namespace`) protects Crescent's own safe-storage key on macOS; Windows and Linux have
   their own Chromium mechanisms and need their own design.
 - **Now Playing, the floating sidebar's window level, the ⌃Tab switcher's event tap, the Dock click** are macOS
