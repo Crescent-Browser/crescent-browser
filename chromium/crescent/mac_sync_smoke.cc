@@ -719,9 +719,20 @@ void RealMacRun() {
   looked.removed_spaces = {{"s1", "pa"}, {"s2", "pb"}};
   looked.emptied = {"pb"};
   Check(SpokenFor(looked) == std::set<std::string>{"pa", "pb"}, "a snapshot that names no Profile speaks for each it lists");
+  for (const char* id : {"pa", "pb"}) {
+    crescent::sync::PublishNode space, tab;
+    space.id = std::string("space-") + id;
+    space.type = "space";
+    space.parent = id;
+    tab.id = std::string("tab-") + id;
+    tab.type = "tab";
+    tab.parent = "today:" + space.id;
+    looked.nodes.push_back(space);
+    looked.nodes.push_back(tab);
+  }
   crescent::sync::PublishSnapshot none_left = looked;
   Check(!LeaveOut(&none_left, {"pa", "pb"}), "with every Profile left out nothing may be sent");
-  Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 2, "one that could not be written is left out, the other is sent");
+  Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
   const Answers of_pa = AnswersFor(two, SpokenFor(looked));
   Check(of_pa.send_remove.size() == 1 && of_pa.send_keep.empty() && of_pa.apply_remove.empty() && of_pa.apply_keep.count("pa"), "the answers of the Profile that is sent");
   std::vector<Held> none_shown;

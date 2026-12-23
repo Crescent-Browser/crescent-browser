@@ -504,6 +504,13 @@ class Executor {
     if (!Copies(place, raw).empty()) {
       return true;  // made already
     }
+    // An ordinary tab with the pin's identity (a tab of an older session, whose pin was lost here and comes back now) goes on as a page of its own: sharing it, moving the tab to another Space
+    // would read as unpinning the pin (window_pins.cc: BringBackKeptPins does the same at the start).
+    for (BrowserWindowInterface* window : place.windows) {
+      for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
+        if (!tab->IsPinned() && TabArchiveIdentity(tab->GetContents()) == raw) RenewIdentity(tab->GetContents());
+      }
+    }
     SpaceTabSpec spec;
     spec.identity = raw;
     spec.url = url.spec();
