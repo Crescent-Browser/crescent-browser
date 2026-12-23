@@ -193,8 +193,9 @@ says which phone joined, with Remove.
 
 A computer that shares its open tabs tells the person's other devices its name: the
 one typed in Settings > Account, or the name its system has for it, which can hold a
-person's name. It travels sealed, as the tabs do, so the Hub or Crescent Cloud keeps
-ciphertext only.
+person's name. For this it travels sealed, as the tabs do, so the Hub or Crescent Cloud keeps
+ciphertext only. (Separately, and as before, a signed-in Mac tells the accounts service
+its name, so that the account can list the person's computers.)
 
 A signed-in phone also reads its account each time the app is opened, which says
 where a Crescent Cloud plan stands. After its library has moved, it reads the

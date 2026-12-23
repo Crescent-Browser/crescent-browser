@@ -115,7 +115,8 @@ The normative text is SPEC 6.10. The vectors are named in section 7.
   - A computer's default name is **the name its system has for it** (macOS: System Settings > General > About > Name). Owner decision 2026-12-24, which
     replaces "Computer" (2026-12-09): rows from two computers could not be told apart. It is read once, when the browser starts, so a new name is taken at the
     next start. A name typed in Settings goes before it, and "Computer" is left for a system that gives none. A phone's default is its model, or "iPhone",
-    "iPad" or "Android phone" (iOS does not tell an app the phone's own name). Either can be a person's name; it goes only to that person's own devices, sealed.
+    "iPad" or "Android phone" (iOS does not tell an app the phone's own name). Either can be a person's name; this label goes
+    only to that person's own devices, sealed. (Apart from sync, a signed-in Mac tells the accounts service its name for the list of computers: `docs/privacy.md`.)
   - The label travels only inside sealed commands and snapshots, never in plaintext.
   - Rows whose device has no label show the platform's word ("Computer" for `macos`, `windows` or `linux`), else "Another device" on a phone and "Another computer" on a computer.
   - (The pairing request's `name`, SPEC 9.3, is seen only by the Hub's own approval prompt. It is not stored in the journal and must not be used as the label.)
