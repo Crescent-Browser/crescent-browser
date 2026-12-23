@@ -714,6 +714,21 @@ index aaa4eb7779..bcef11b9ab 100644
  
    AddSeparator(ui::NORMAL_SEPARATOR);
  
+diff --git a/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc b/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
+index 515e31ba90..863e61291e 100644
+--- a/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
++++ b/chrome/browser/ui/views/bookmarks/bookmark_bar_view.cc
+@@ -723,7 +723,9 @@ void BookmarkBarView::Layout(PassKey) {
+   // bottom margin of the toolbar into the button position.
+   int toolbar_bottom_margin = 0;
+   // Note: |browser_view_| may be null during tests.
+-  if (browser_view_ && !browser_view_->IsFullscreen()) {
++  // Crescent: with page bars there is no toolbar above it to line up with.
++  if (browser_view_ && !browser_view_->IsFullscreen() &&
++      browser_view_->toolbar()->GetVisible()) {
+     toolbar_bottom_margin = browser_view_->toolbar()->height() -
+                             browser_view_->GetLocationBar()->Bounds().bottom();
+   }
 diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
 index 435af88d36..8401f05682 100644
 --- a/chrome/browser/ui/views/frame/BUILD.gn
