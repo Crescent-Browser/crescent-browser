@@ -794,6 +794,30 @@ void UnseenInADeletedFolder() {
   Check(at["fold1"] == "space1" && at["pin1"] == "fold1" && at["pin3"] == "trash", "the folder stays for the pin moved into it");
 }
 
+// A folder of one Profile and a Space of another are deleted, and before the send a phone moves a pin of that Space into the folder. The pin is the first Profile's now: it is not
+// trashed on its own, and not with the folder either.
+void MovedFromAnotherProfileIntoADeletedFolder() {
+  g_scenario = "moved from another Profile into a deleted folder";
+  for (const bool inner : {false, true}) {
+    Host host;
+    Published record;
+    PublishSnapshot snap = Basic();
+    if (inner) snap.nodes.push_back(Group("fold2", "folder", "fold1", "Inner"));
+    for (const PublishNode& node : {Group("prof2", "profile", "root", "Other"), Group("space3", "space", "prof2", "Gone"), Group("space4", "space", "prof2", "Stays"), Pin("pin4", "space3", "https://example.com/d")})
+      snap.nodes.push_back(node);
+    PlanAndApply(&host, snap, &record, "base");
+    Json ops = Json::MakeArray(); ops.Push(MoveOp("pin4", inner ? "fold2" : "fold1", "t"));
+    Check(Ok(host.Command(PhoneCommand(ops))), "the phone moves the other Profile's pin into the folder");
+    std::erase_if(snap.nodes, [](const PublishNode& n) { return std::set<std::string>{"fold1", "fold2", "pin3", "space3", "pin4"}.count(n.id) > 0; });
+    const PublishPlan plan = PlanAndApply(&host, snap, &record, "folder and Space deleted");
+    std::map<std::string, std::string> at;
+    for (const Json& n : host.Nodes()) at[S(n, "id")] = S(n, "parent");
+    Check(at["pin4"] == (inner ? "fold2" : "fold1") && at["fold1"] == "space1" && (!inner || at["fold2"] == "fold1"), "the pin and the folders it is in stay live");
+    Check(at["pin3"] == "trash" && at["space3"] == "trash", "what the person deleted is in the Trash");
+    Check(plan.released.count("pin4") && plan.released.count("fold1") && !record.entries.count("pin4") && !record.entries.count("fold1"), "the record lets go of both, so apply brings them in");
+  }
+}
+
 // The same page, arriving while the send is under way: after the tree was read and before the Trash is taken. The Hub refuses the command, and the next send keeps the folder.
 void ArrivesWhileAFolderIsTrashed() {
   g_scenario = "arrives while a folder is trashed";
@@ -8542,6 +8566,7 @@ int main() {
   WhatAPhoneMoved();
   TheHubKnowsBest();
   UnseenInADeletedFolder();
+  MovedFromAnotherProfileIntoADeletedFolder();
   ArrivesWhileAFolderIsTrashed();
   LostPins();
   WhereThingsReallyAre();
