@@ -207,19 +207,60 @@ void TestUnpinned() {
 }
 
 // A second crash while "Restore pages?" is still open: the pin the pins-only start put back has a new tab id, nothing is saved, and the session to recover is still the
-// first one. The unpin is noted under both.
+// first one. The unpin is noted as that session knows the tab too.
 void TestUnpinnedAfterSecondCrash() {
   sessions::SessionWindow window;
-  window.tabs.push_back(Saved(true, "a", 11, "https://a.example/"));  // the first run's session
-  const std::map<int, int> restored_from = {{501, 11}};               // the pins-only start: its tab 501 is that session's 11
-  CHECK(crescent::SessionTabIds(501, restored_from) == std::vector<int>({501, 11}));
-  CHECK(crescent::SessionTabIds(502, restored_from) == std::vector<int>({502}));
+  window.tabs.push_back(Saved(true, "b", 11, "https://a.example/"));  // the first run's session, which has the pin as b
+  // The pins-only start: its tab 501 is that session's 11. The put-back pass has since renamed b to the saved a.
+  const std::map<int, crescent::SessionOrigin> restored_from = {{501, {11, "b", "a"}}};
+  const std::vector<std::pair<std::string, int>> notes = crescent::UnpinNotes("a", 501, restored_from);
+  CHECK(notes == (std::vector<std::pair<std::string, int>>{{"a", 501}, {"b", 11}}));
+  CHECK(crescent::UnpinNotes("a", 502, restored_from).size() == 1u);
+  std::set<std::string> gone = {"a"};
+  crescent::AddFormerIdentities(gone, restored_from);
+  CHECK(gone == (std::set<std::string>{"a", "b"}));
+  std::set<std::string> other = {"c"};
+  crescent::AddFormerIdentities(other, restored_from);
+  CHECK(other == (std::set<std::string>{"c"}));
   PresentPins present;
-  present.Removed("a");
-  for (const int id : crescent::SessionTabIds(501, restored_from)) present.Unpinned("a", id);
+  for (const std::string& identity : gone) present.Removed(identity);
+  for (const auto& [identity, tab] : notes) present.Unpinned(identity, tab);
+  // The next pins-only start leaves it out, and its Restore brings the ordinary tab.
+  CHECK(crescent::TabsToRestore(AsRecovery(window), RecoveryMode::kPinsOnly, present) == std::vector<bool>({false}));
   crescent::MakeUnpinned(window, present);
   CHECK(!window.tabs[0]->pinned);
   CHECK(crescent::TabsToRestore(AsRecovery(window), RecoveryMode::kAll, present) == std::vector<bool>({true}));
+}
+
+// The same run, no second crash: the pins-only start put the pin back, the person unpinned it (its tab stays open) and then answers Restore. The note matches the saved tab, which is
+// open already, or was closed by the person since: it is not restored either way.
+void TestUnpinnedThenRestore() {
+  sessions::SessionWindow window;
+  window.tabs.push_back(Saved(true, "a", 11, "https://a.example/"));
+  window.tabs.push_back(Saved(true, "b", 12, "https://b.example/", 0));  // two panes, pinned: the person separates them and unpins one
+  window.tabs.push_back(Saved(true, "c", 13, "https://c.example/", 0));
+  window.tabs.push_back(Saved(true, "d", 14, "https://d.example/"));     // removed by another computer before this run: not put back
+  const std::map<int, crescent::SessionOrigin> restored_from = {{501, {11, "a", "a"}}, {502, {12, "b", "b"}}, {503, {13, "c", "c"}}};
+  PresentPins present;
+  present.Removed("a");
+  present.Removed("b");
+  present.Removed("d");
+  present.Unpinned("a", 11);
+  present.Unpinned("b", 12);
+  present.Unpinned("d", 14);
+  present.Add("c", "https://c.example/", "space-a");
+  crescent::AddPutBack(present, restored_from);
+  crescent::MakeUnpinned(window, present);
+  CHECK(window.tabs[0]->pinned && window.tabs[1]->pinned && !window.tabs[3]->pinned);
+  CHECK(crescent::TabsToRestore(AsRecovery(window), RecoveryMode::kAll, present) == std::vector<bool>({false, false, false, true}));
+  // Renamed by the put-back pass and still a pin: the saved entry has the old identity, and is that pin, not a second one.
+  sessions::SessionWindow renamed;
+  renamed.tabs.push_back(Saved(true, "b", 11, "https://a.example/"));
+  PresentPins live;
+  live.Add("a", "https://a.example/", "space-a");
+  crescent::AddPutBack(live, {{501, {11, "b", "a"}}});
+  crescent::MakeUnpinned(renamed, live);
+  CHECK(crescent::TabsToRestore(AsRecovery(renamed), RecoveryMode::kAll, live) == std::vector<bool>({false}));
 }
 
 void TestSelectedTab() {
@@ -331,6 +372,7 @@ int main() {
   TestRemoved();
   TestUnpinned();
   TestUnpinnedAfterSecondCrash();
+  TestUnpinnedThenRestore();
   TestSelectedTab();
   TestTodayOnly();
   TestGuardLifecycle();

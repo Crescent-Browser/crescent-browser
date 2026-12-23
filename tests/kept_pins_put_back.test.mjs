@@ -34,6 +34,10 @@ test('a Profile is neither sent nor applied to while the pass may still rename a
   assert.match(collector, /profile->IsRegularProfile\(\) && NotSettled\(profile\)/);
   assert.match(collector, /ProfileMayBePublished\(profile->IsRegularProfile\(\), NotSettled\(profile\),/);
   assert.match(read('phone_sync_apply.cc'), /crescent::RestoredPinsAwaitPutBack\(profile\)/);
+  // The send before a delete knows which Profile it is for, and waits while that one is left out.
+  assert.match(read('profile_delete_view.cc'), /SendBeforeDeletion\(path_, /);
+  assert.match(collector, /bool ProfilePinsUnread\([^}]*return profile && NotSettled\(profile\);/);
+  assert.match(read('phone_sync.cc'), /SyncStateBeforeDelete\(view, turned_on \|\| view_\.kind != View::Kind::kOff, waits, ProfilePinsUnread\(deleted\)\);/);
 });
 
 test('a pin session restore brought back is told from one made since, and takes the saved identity it stands for', () => {
