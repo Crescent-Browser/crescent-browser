@@ -1660,6 +1660,7 @@ void SavedPinsNoWindowHoldsArePutBack() {
   crescent::PinsHeld held;
   held.identities = {"a", "other"};
   held.pins = {{"a", {"home", "https://example.com/a"}}, {"other", {"home", "https://example.com/f"}}};  // f came back under another identity
+  held.restored = {"a", "other"};
   std::vector<RetainedPin> order = before;
   order.push_back(pin("new", "home"));  // made in this run: not a saved one, whatever holds it
   const std::vector<std::string> spaces = {"home", "work"};
@@ -1685,10 +1686,36 @@ void SavedPinsNoWindowHoldsArePutBack() {
   crescent::PinsHeld copy;
   copy.identities = {"x"};
   copy.pins = {{"x", {"home", first.url}}};
+  copy.restored = {"x"};
   Check(crescent::KeptPinsToPutBack(two, two, copy, {}, spaces, {}).size() == 1, "a copy under an unknown identity stands for one of them, not both");
   copy.identities.insert("y");
   copy.pins["y"] = {"home", first.url};
+  copy.restored.insert("y");
   Check(crescent::KeptPinsToPutBack(two, two, copy, {}, spaces, {}).empty(), "two such copies stand for both");
+  // As it is in the browser: the pass comes after the window's snapshot, so the pin restored as B is one of the Profile's pins by then.
+  const std::vector<RetainedPin> kept_a = {pin("A", "home")};
+  std::vector<RetainedPin> with_b = kept_a;
+  with_b.push_back(pin("B", "home"));
+  with_b.back().url = kept_a.front().url;
+  crescent::PinsHeld as_b;
+  as_b.identities = {"B"};
+  as_b.pins = {{"B", {"home", kept_a.front().url}}};
+  as_b.restored = {"B"};
+  std::map<std::string, std::string> stands;
+  Check(crescent::KeptPinsToPutBack(with_b, kept_a, as_b, {}, spaces, {}, &stands).empty() && stands == std::map<std::string, std::string>({{"B", "A"}}),
+        "a saved pin restored under another identity is not put back beside itself: the restored one is it");
+  // The same page pinned by the person since the start is a pin of its own.
+  crescent::PinsHeld made = as_b;
+  made.restored.clear();
+  stands.clear();
+  Check(crescent::KeptPinsToPutBack(with_b, kept_a, made, {}, spaces, {}, &stands).size() == 1 && stands.empty(), "a pin made since the start stands for no saved pin");
+  // A removed pin is stood for by nothing: the restored pin keeps its own identity.
+  Check(crescent::KeptPinsToPutBack(with_b, kept_a, as_b, {"A"}, spaces, {}, &stands).empty() && stands.empty(), "nothing stands for a removed pin");
+  // Through a pass: the window that holds B gets nothing, and neither does one that lacks it (the pin is there, under B).
+  std::set<std::string> put_back;
+  const auto passed = crescent::PinsToPutBack(with_b, kept_a, {as_b, crescent::PinsHeld()}, {}, {}, spaces, {}, &put_back, &stands);
+  Check(passed.size() == 2 && passed[0].empty() && passed[1].empty() && put_back.empty() && stands == std::map<std::string, std::string>({{"B", "A"}}),
+        "a pass says which restored pin is which saved one");
 }
 
 // The passes of a run (kept_pins.h: PinsToPutBack): a popup's tab holds a pin while it is open only, and a window made after the pin was put back gets it too.

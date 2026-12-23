@@ -24,6 +24,12 @@
 #include "base/time/time.h"
 
 class Profile;
+namespace sessions {
+struct SessionWindow;
+}
+namespace content {
+class WebContents;
+}
 
 namespace crescent {
 
@@ -84,15 +90,38 @@ class PresentPins {
     if (!identity.empty()) removed_.insert(identity);
   }
   bool IsRemoved(const RecoveryTab& tab) const { return removed_.contains(tab.identity); }
+  // A removed pin whose page an unpin left open, by its tab's id in the session: that one tab of the saved session is an ordinary tab now (MakeUnpinned).
+  void Unpinned(const std::string& identity, int session_tab) {
+    if (!identity.empty()) unpinned_.insert({identity, session_tab});
+  }
+  bool WasUnpinned(const std::string& identity, int session_tab) const { return unpinned_.contains({identity, session_tab}); }
   bool empty() const { return keys_.empty() && removed_.empty(); }
 
  private:
   std::set<std::string> keys_, removed_;
+  std::set<std::pair<std::string, int>> unpinned_;
 };
+
+// The keys of a saved tab's data that only a pin has (chrome/browser/ui/tabs/crescent_stash.h, which this does not see; window_pins.cc checks they are the same).
+inline constexpr char kRecoverySavedURLKey[] = "crescent.saved_url.v1";
+inline constexpr char kRecoveryKeptPinKey[] = "crescent.kept_pin.v1";
+inline constexpr char kRecoveryStashedKey[] = "crescent.stashed.v1";
+inline constexpr char kRecoveryFavoriteKey[] = "crescent.favorite.v1";
+inline constexpr char kRecoveryFolderKey[] = "crescent.folder_id.v1";
+inline constexpr char kRecoverySnoozeKey[] = "crescent.snooze_until.v1";
+inline constexpr char kRecoveryPinAddedKey[] = "crescent.pin_added.v1";
+inline constexpr char kRecoveryPinOpenedKey[] = "crescent.pin_opened.v1";
+
+// The session was written while a page was still a pin and the person unpinned it just before a crash: its saved tab is made the ordinary tab the unpin left, with its
+// history. It keeps its name and emoji and waits to be pinned again at its saved address, as after any unpin (crescent_stash.cc SetPinned), and takes an identity of
+// its own when restored: the pin's is a removed one.
+void MakeUnpinned(sessions::SessionWindow& window, const PresentPins& present);
 
 // Tells `present` the pins removed from `profile` that a saved session may still hold, an unpin still waiting to be carried out included. Every restore asks it
 // (chrome/browser/sessions/session_restore.cc); it is defined with the window pins (window_pins.cc).
 void AddRemovedPins(Profile* profile, PresentPins* present);
+// Says a pin was brought back by a session restore, which tells it from one made since (kept_pins.h). Defined with the window pins too.
+void NotePinRestored(content::WebContents* contents);
 
 // Which tabs of a saved window to restore, in order. The panes of a split view
 // are kept or skipped together: the split is skipped when any pane of it is

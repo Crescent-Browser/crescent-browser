@@ -1,6 +1,8 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // Synthetic checks of what the start after an unclean exit restores (crash_recovery.h): pins only, not twice.
 #include <iostream>
+#include <map>
+#include <memory>
 #include <string>
 #include <vector>
 
@@ -10,7 +12,11 @@
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/time/time.h"
+#include "components/sessions/core/session_types.h"
+#include "crescent/archive_keys.h"
 #include "crescent/crash_recovery.h"
+#include "crescent/pin_state.h"
+#include "url/gurl.h"
 
 namespace {
 
@@ -98,6 +104,93 @@ void TestRemoved() {
   PresentPins one_pane;
   one_pane.Removed("d");
   CHECK(crescent::TabsToRestore(tabs, RecoveryMode::kAll, one_pane) == std::vector<bool>({true, true, true, false, true}));
+}
+
+// A tab as the session saved it: a pin at its saved address, with two pages of history and the second in front.
+std::unique_ptr<sessions::SessionTab> Saved(bool pinned, const std::string& identity, int id, const std::string& url, int split = -1) {
+  auto tab = std::make_unique<sessions::SessionTab>();
+  tab->tab_id = SessionID::FromSerializedValue(id);
+  tab->pinned = pinned;
+  for (const std::string& page : {url, url + "later"}) {
+    sessions::SerializedNavigationEntry entry;
+    entry.set_virtual_url(GURL(page));
+    tab->navigations.push_back(entry);
+  }
+  tab->current_navigation_index = 1;
+  tab->extra_data = {{crescent::kArchiveTabIdentityKey, identity}, {"crescent.space_id.v1", "space-a"}, {"crescent.pin_name.v1", "Mine"},
+                     {crescent::kRecoverySavedURLKey, url}, {crescent::kRecoveryStashedKey, "1"}, {crescent::kRecoveryFavoriteKey, "1"},
+                     {crescent::kRecoveryFolderKey, "folder-a"}, {crescent::kRecoverySnoozeKey, "5"}, {crescent::kRecoveryPinAddedKey, "6"},
+                     {crescent::kRecoveryPinOpenedKey, "7"}};
+  if (split >= 0) tab->split_id = split_tabs::SplitTabId::GenerateNew();
+  return tab;
+}
+std::vector<RecoveryTab> AsRecovery(const sessions::SessionWindow& window) {
+  std::vector<RecoveryTab> out;
+  for (const auto& tab : window.tabs) {
+    const auto identity = tab->extra_data.find(crescent::kArchiveTabIdentityKey);
+    out.push_back(Make(tab->pinned, identity == tab->extra_data.end() ? std::string() : identity->second,
+                       tab->navigations.back().virtual_url().spec(), "space-a", -1));
+  }
+  return out;
+}
+
+// A crash just after an unpin: the session still says "pinned", the removal is written. The page left open comes back as the ordinary tab it was, with its history;
+// a closed pin, the copies another window held and a note of some other tab do not.
+void TestUnpinned() {
+  sessions::SessionWindow window;
+  window.tabs.push_back(Saved(true, "a", 11, "https://a.example/"));      // unpinned: its page stayed open
+  window.tabs.push_back(Saved(true, "a", 21, "https://a.example/"));      // another window's copy of it, never loaded
+  window.tabs.push_back(Saved(true, "b", 12, "https://b.example/"));      // closed, or removed by another computer
+  window.tabs.push_back(Saved(true, "kept", 13, "https://k.example/"));   // still a pin
+  window.tabs.push_back(Saved(true, "b", 14, "https://b.example/", 0));   // (a note of another pin's tab under this id)
+  PresentPins present;
+  present.Removed("a");
+  present.Removed("b");
+  present.Unpinned("a", 11);
+  present.Unpinned("a", 14);
+  present.Unpinned("", 13);
+  CHECK(!present.WasUnpinned("b", 14));
+  CHECK(!present.WasUnpinned("", 13));
+  // Before it is made ordinary (the pins-only start): no removed pin comes back, the unpinned one neither.
+  CHECK(crescent::TabsToRestore(AsRecovery(window), RecoveryMode::kPinsOnly, present) == std::vector<bool>({false, false, false, true, false}));
+  crescent::MakeUnpinned(window, present);
+  // The bubble's Restore: that one tab, once, and not as a pin.
+  CHECK(crescent::TabsToRestore(AsRecovery(window), RecoveryMode::kAll, present) == std::vector<bool>({true, false, false, true, false}));
+  const sessions::SessionTab& tab = *window.tabs[0];
+  CHECK(!tab.pinned);
+  CHECK_EQ(tab.navigations.size(), 2u);
+  CHECK_EQ(tab.current_navigation_index, 1);
+  CHECK_EQ(tab.navigations[0].virtual_url().spec(), "https://a.example/");
+  // Nothing of the pin but what an unpin leaves: the name, and the saved address waiting to be taken back.
+  CHECK(!tab.extra_data.contains(crescent::kArchiveTabIdentityKey));
+  CHECK_EQ(tab.extra_data.at("crescent.pin_name.v1"), "Mine");
+  CHECK_EQ(tab.extra_data.at("crescent.space_id.v1"), "space-a");
+  CHECK_EQ(tab.extra_data.at(crescent::kRecoverySavedURLKey), "");
+  CHECK_EQ(tab.extra_data.at(crescent::kRecoveryFolderKey), "");
+  for (const char* key : {crescent::kRecoveryStashedKey, crescent::kRecoveryFavoriteKey, crescent::kRecoverySnoozeKey, crescent::kRecoveryPinAddedKey,
+                          crescent::kRecoveryPinOpenedKey})
+    CHECK_EQ(tab.extra_data.at(key), "0");
+  const auto kept = crescent::ReadKeptPin(tab.extra_data.at(crescent::kRecoveryKeptPinKey));
+  CHECK(kept && kept->saved_url == GURL("https://a.example/"));
+  // Every other tab is as it was saved.
+  for (size_t i = 1; i < window.tabs.size(); ++i) {
+    CHECK(window.tabs[i]->pinned);
+    CHECK(window.tabs[i]->extra_data.contains(crescent::kArchiveTabIdentityKey));
+  }
+  // A pinned split view unpinned: both pages come back.
+  sessions::SessionWindow split;
+  split.tabs.push_back(Saved(true, "l", 31, "https://l.example/", 0));
+  split.tabs.push_back(Saved(true, "r", 32, "https://r.example/", 0));
+  split.tabs[1]->split_id = split.tabs[0]->split_id;
+  PresentPins both;
+  both.Removed("l");
+  both.Removed("r");
+  both.Unpinned("l", 31);
+  both.Unpinned("r", 32);
+  crescent::MakeUnpinned(split, both);
+  std::vector<RecoveryTab> panes = AsRecovery(split);
+  panes[0].split = panes[1].split = 0;
+  CHECK(crescent::TabsToRestore(panes, RecoveryMode::kAll, both) == std::vector<bool>({true, true}));
 }
 
 void TestSelectedTab() {
@@ -207,6 +300,7 @@ int main() {
   TestPinsOnlyAndPresent();
   TestSplits();
   TestRemoved();
+  TestUnpinned();
   TestSelectedTab();
   TestTodayOnly();
   TestGuardLifecycle();

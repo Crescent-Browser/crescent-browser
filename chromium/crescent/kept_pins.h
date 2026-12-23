@@ -118,27 +118,29 @@ inline std::vector<RetainedPin> WithCarriedPins(std::vector<RetainedPin> now, co
 struct PinsHeld {
   std::set<std::string> identities;
   std::map<std::string, std::pair<std::string, std::string>> pins;
+  std::set<std::string> restored;  // those of `pins` that session restore brought back in this run
 };
 
-// The saved pins to put back then (window_pins.cc: PutBackKeptPins): those of `before` (as the list was saved, less what was removed since) that no window holds, by identity or,
-// for a copy that came back under another identity, by address in the same Space. Such a copy stands for one saved pin, and a held pin whose identity is one of the Profile's
-// stands for that one only (two pins of one page, in two folders, are two pins). `order` is the Profile's pins in their order; the result keeps it. Never one noted as removed
+// The saved pins to put back then (window_pins.cc: PutBackKeptPins): those of `before` (as the list was saved, less what was removed since) that no window holds. A pin that session
+// restore brought back under an identity the list never had is, by its address in the same Space, one of the missing ones: it stands for that one and no other, and `stands` says
+// which (its identity -> the saved pin's). Every other held pin stands for itself only: two pins of one page, in two folders, are two pins, and so is one the person made of the
+// same page since the start. `order` is the Profile's pins in their order; the result keeps it. Never one noted as removed
 // (`removed`), nor one whose Space is not among `spaces` (the Profile's, the first first), except a Favorite, which is in every Space and takes the first. A pin whose folder is
 // not one of its Space (`folders`: folder -> Space) goes to the top of it.
 inline std::vector<RetainedPin> KeptPinsToPutBack(const std::vector<RetainedPin>& order, const std::vector<RetainedPin>& before, const PinsHeld& held,
                                                   const std::set<std::string>& removed, const std::vector<std::string>& spaces,
-                                                  const std::map<std::string, std::string>& folders) {
-  std::set<std::string> saved, known;
+                                                  const std::map<std::string, std::string>& folders, std::map<std::string, std::string>* stands = nullptr) {
+  std::set<std::string> saved;
   for (const RetainedPin& pin : before) saved.insert(pin.identity);
-  for (const RetainedPin& pin : order) known.insert(pin.identity);
-  std::map<std::pair<std::string, std::string>, int> copies;  // the held pins that are none of the Profile's by identity, per place
+  std::map<std::pair<std::string, std::string>, std::vector<std::string>> copies;  // the restored pins under identities never saved, per place
   for (const auto& [identity, place] : held.pins)
-    if (!known.contains(identity) && !saved.contains(identity)) ++copies[place];
+    if (held.restored.contains(identity) && !saved.contains(identity)) copies[place].push_back(identity);
   std::vector<RetainedPin> out;
   for (const RetainedPin& pin : order) {
     if (!saved.contains(pin.identity) || removed.contains(pin.identity) || held.identities.contains(pin.identity)) continue;
-    if (const auto copy = copies.find({pin.space, pin.url}); copy != copies.end() && copy->second > 0) {
-      --copy->second;
+    if (const auto copy = copies.find({pin.space, pin.url}); copy != copies.end() && !copy->second.empty()) {
+      if (stands) (*stands)[copy->second.back()] = pin.identity;
+      copy->second.pop_back();
       continue;
     }
     RetainedPin back = pin;
@@ -158,14 +160,16 @@ inline std::vector<RetainedPin> KeptPinsToPutBack(const std::vector<RetainedPin>
 // KeptPinsToPutBack leaves out, a removed pin first of all, is left out here too.
 inline std::vector<std::vector<RetainedPin>> PinsToPutBack(const std::vector<RetainedPin>& order, const std::vector<RetainedPin>& before, const std::vector<PinsHeld>& windows,
                                                            const std::set<std::string>& elsewhere, const std::set<std::string>& removed, const std::vector<std::string>& spaces,
-                                                           const std::map<std::string, std::string>& folders, std::set<std::string>* put_back) {
+                                                           const std::map<std::string, std::string>& folders, std::set<std::string>* put_back,
+                                                           std::map<std::string, std::string>* stands = nullptr) {
   PinsHeld all;
   all.identities = elsewhere;
   for (const PinsHeld& window : windows) {
     all.identities.insert(window.identities.begin(), window.identities.end());
     all.pins.insert(window.pins.begin(), window.pins.end());
+    all.restored.insert(window.restored.begin(), window.restored.end());
   }
-  for (const RetainedPin& pin : KeptPinsToPutBack(order, before, all, removed, spaces, folders)) put_back->insert(pin.identity);
+  for (const RetainedPin& pin : KeptPinsToPutBack(order, before, all, removed, spaces, folders, stands)) put_back->insert(pin.identity);
   std::vector<RetainedPin> recovered;
   for (const RetainedPin& pin : order)
     if (put_back->contains(pin.identity)) recovered.push_back(pin);
