@@ -2,16 +2,17 @@
 // The DNS-SD registration's parts (sync_dns_sd.h). No network, nothing registered.
 #include "crescent/sync_dns_sd.h"
 
-#include <cstdio>
+#include <iostream>
 #include <string>
+#include <string_view>
 
 namespace {
 
 int failures = 0;
 
-void Check(bool ok, const char* what) {
+void Check(bool ok, std::string_view what) {
   if (!ok) ++failures;
-  std::printf("%s %s\n", ok ? "ok  " : "FAIL", what);
+  std::cout << (ok ? "ok   " : "FAIL ") << what << "\n";
 }
 
 }  // namespace
@@ -46,6 +47,6 @@ int main() {
   Check(DnsSdInstanceLabel("x._http._tcp.local").empty() && DnsSdInstanceLabel("_crescent-hub._tcp.local").empty() && DnsSdInstanceLabel("").empty(),
         "another service, or no instance at all");
 
-  std::printf("%s\n", failures ? "FAILED" : "all ok");
+  std::cout << (failures ? "FAILED" : "all ok") << "\n";
   return failures ? 1 : 0;
 }
