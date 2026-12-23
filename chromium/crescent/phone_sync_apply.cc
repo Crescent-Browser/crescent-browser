@@ -714,6 +714,7 @@ class Executor {
         crescent::SetPinned(tab->GetContents(), false);
       }
       // After the unpin, not before: the pass above names the pin by the identity it had when it was reported, and renewing first would leave the other windows' copies alone.
+      NotePinLeftOpen(tab->GetContents(), *raw);
       RenewIdentity(tab->GetContents());
     }
     // Nothing to unpin (no copy here), or the placeholders are closed: the Profile stops keeping the pin, and that is done.

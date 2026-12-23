@@ -157,6 +157,9 @@ inline PinRecord RetainedPinRecord(const RetainedPin& pin, size_t position) {
 // and a single window's tab strip is not. The record outlives the browser (crescent/kept_pins.h): a pin the session did not bring back to a window is still the Profile's.
 // nullopt when the Profile has no such record yet (no pin kept by an earlier run, and no window has held one since this one started).
 std::optional<std::vector<RetainedPin>> RetainedProfilePins(Profile* profile);
+// The page of the pin `identity` stays open as an ordinary tab and is about to be given another identity: noted with the pin's removal (kUnpinnedTabsPref), so that a
+// restore after a crash brings the tab back.
+void NotePinLeftOpen(content::WebContents* contents, const std::string& identity);
 // The identities of the pins removed from the Profile here (workspace_registry.h: kRemovedPinsPref), those not yet written included.
 std::set<std::string> RemovedProfilePins(Profile* profile);
 // The layout of a split view the Profile keeps pins of, by the id a RetainedPin's `split` names it by; nullopt when it keeps none.

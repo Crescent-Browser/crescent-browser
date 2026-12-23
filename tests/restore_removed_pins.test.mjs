@@ -13,7 +13,27 @@ test('every restored window is told the removed pins, whether or not a live wind
   const trim = patch.slice(from, patch.indexOf('+  }\n', from));
   const told = trim.indexOf('crescent::AddRemovedPins(profile_, &present);');
   assert.ok(told >= 0 && told < trim.indexOf('crescent::TabsToRestore('), 'told before the tabs are chosen');
+  // The unpinned page is made an ordinary tab before the choice, and only by the person's full restore: the pins-only start never brings it back.
+  const made = trim.search(/if \(!pins_only_ && !is_foreign_session_restore_\) \{\n\+\s*crescent::MakeUnpinned\(\*window, present\);/);
+  assert.ok(made > told && made < trim.indexOf('crescent::TabsToRestore('));
   assert.doesNotMatch(trim, /if \(!target \|\| !target->GetTabStripModel\(\)\)/);
+});
+
+test('a page an unpin leaves open is written down with the removal', () => {
+  const pins = read('crescent/window_pins.cc');
+  // In the same write as the removed pins, so both are committed together.
+  const save = pins.slice(pins.indexOf('void SaveKeptPins(Profile* profile) {'), pins.indexOf('std::vector<base::WeakPtr<Profile>>& KeptSavesDue()'));
+  assert.match(save, /removed = SaveLeftOpen\(profile, gone, names\) \|\| removed;/);
+  assert.ok(save.indexOf('SaveLeftOpen(') < save.indexOf('CommitPendingWrite()'));
+  const open = pins.slice(pins.indexOf('bool SaveLeftOpen('), pins.indexOf('void SaveKeptPins('));
+  assert.match(open, /tab->IsPinned\(\) \|\| IsPinClosing\(contents\) \|\| !gone\.contains/);
+  assert.match(open, /!removed\.contains\(entry\.first\)/);
+  // The two places that give the page left open another identity note it first.
+  for (const file of ['crescent/window_pins.cc', 'crescent/phone_sync_apply.cc']) {
+    assert.match(read(file), /NotePinLeftOpen\(tab->GetContents\(\), (truth\.identity|\*raw)\);\n\s*RenewIdentity\(tab->GetContents\(\)\);/);
+  }
+  assert.match(pins, /for \(const auto& \[identity, tab\] : LeftOpenPref\(profile->GetPrefs\(\)\)\) present->Unpinned\(identity, tab\);/);
+  assert.match(read('crescent/workspace_prefs.h'), /RegisterListPref\(kUnpinnedTabsPref\)/);
 });
 
 test('the removed pins are those written down and those an unpin still waiting names', () => {

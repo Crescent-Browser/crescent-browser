@@ -1094,7 +1094,7 @@ index 247c0069bf..462af84269 100644
 +#endif
 +}
 diff --git a/chrome/browser/sessions/session_restore.cc b/chrome/browser/sessions/session_restore.cc
-index 5d9598ac08..270066b903 100644
+index 5d9598ac08..4c4845fb7d 100644
 --- a/chrome/browser/sessions/session_restore.cc
 +++ b/chrome/browser/sessions/session_restore.cc
 @@ -2,8 +2,18 @@
@@ -1201,7 +1201,7 @@ index 5d9598ac08..270066b903 100644
      // Restores of a session from another device are not restores of this
      // profile's own session, and are not reported to observers.
      if (is_foreign_session_restore_) {
-@@ -636,6 +672,158 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -636,6 +672,163 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      return browser;
    }
  
@@ -1340,6 +1340,11 @@ index 5d9598ac08..270066b903 100644
 +    // A pin removed here since that session was written does not come back,
 +    // whichever window the saved one goes to.
 +    crescent::AddRemovedPins(profile_, &present);
++    // A page only unpinned since then comes back, with the rest of the
++    // window, as the ordinary tab the unpin left.
++    if (!pins_only_ && !is_foreign_session_restore_) {
++      crescent::MakeUnpinned(*window, present);
++    }
 +    TabStripModel* const model =
 +        target ? target->GetTabStripModel() : nullptr;
 +    for (int i = 0; model && i < model->IndexOfFirstNonPinnedTab(); ++i) {
@@ -1360,7 +1365,7 @@ index 5d9598ac08..270066b903 100644
    // We typically want to restore windows in order of creation.
    void SortWindowsByWindowId() {
      std::sort(windows_.begin(), windows_.end(),
-@@ -768,6 +956,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -768,6 +961,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
                                      read_error_);
      }
      RecordTabWindowDiff(profile_, counts);
@@ -1373,7 +1378,7 @@ index 5d9598ac08..270066b903 100644
      SessionRestore::on_session_restored_callbacks()->Notify(
          profile_, static_cast<int>(restored_tabs.size()));
      return result;
-@@ -813,10 +1007,23 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -813,10 +1012,23 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
  
      PruneWindows(windows);
  
@@ -1398,7 +1403,7 @@ index 5d9598ac08..270066b903 100644
        return FinishedTabCreation(false, false, restored_tabs);
      }
  
-@@ -860,11 +1067,19 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -860,11 +1072,19 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
  #endif  //  BUILDFLAG(IS_CHROMEOS)
  
      for (const std::unique_ptr<sessions::SessionWindow>& window : *windows) {
@@ -1419,7 +1424,7 @@ index 5d9598ac08..270066b903 100644
        const bool is_normal_window =
            window->type == sessions::SessionWindow::TYPE_NORMAL;
        const bool is_app_window =
-@@ -883,8 +1098,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -883,8 +1103,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
          counts->app_windows++;
        }
  
@@ -1434,7 +1439,7 @@ index 5d9598ac08..270066b903 100644
          // The first set of tabs is added to the existing browser.
          browser = browser_;
        } else {
-@@ -961,6 +1180,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -961,6 +1185,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
        RestoreTabsToBrowser(*window, browser, initial_tab_count,
                             browser == browser_to_activate, restored_tabs,
                             &new_group_ids, did_show_browser);
@@ -1447,7 +1452,7 @@ index 5d9598ac08..270066b903 100644
        // Newly created browsers should be shown by RestoreTabsToBrowser. If they
        // aren't shown, they are likely to be never shown.
        if (browser != browser_) {
-@@ -1036,7 +1261,11 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1036,7 +1266,11 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
  
      // Session cookies/storage needed for the session restore have now been
      // recreated by RestoreTab so it's safe to start deleting leftover data.
@@ -1460,7 +1465,7 @@ index 5d9598ac08..270066b903 100644
  
      return last_normal_browser ? last_normal_browser : last_app_browser;
    }
-@@ -1061,6 +1290,17 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1061,6 +1295,17 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      }
    }
  
@@ -1478,7 +1483,7 @@ index 5d9598ac08..270066b903 100644
    // Adds the tabs from |window| to |browser|. Normal tabs go after the existing
    // tabs but pinned tabs will be pushed in front.
    // If there are no existing tabs, the tab at |window.selected_tab_index| will
-@@ -1107,13 +1347,43 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1107,13 +1352,43 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      // base::Time) can be mapped onto the TimeTicks timeline WebContents wants.
      const base::Time now = base::Time::Now();
      const base::TimeTicks now_ticks = base::TimeTicks::Now();
@@ -1524,7 +1529,7 @@ index 5d9598ac08..270066b903 100644
  
        // Convert the last active time because WebContents needs a TimeTicks.
        const base::TimeTicks last_active_time_ticks =
-@@ -1126,8 +1396,17 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1126,8 +1401,17 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
        RestoreTab(tab, browser, is_active_browser, restored_tabs, new_group_ids,
                   &tabs_by_split_id, tab_index, is_selected_tab,
                   last_active_time_ticks, tab.last_active_time,
@@ -1543,7 +1548,7 @@ index 5d9598ac08..270066b903 100644
  
      for (const auto& pair : tabs_by_split_id) {
        const split_tabs::SplitTabId split_id = pair.first;
-@@ -1138,13 +1417,34 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1138,13 +1422,34 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
              browser->GetTabStripModel()->GetIndexOfTab(tab));
        }
  
@@ -1581,7 +1586,7 @@ index 5d9598ac08..270066b903 100644
    }
  
    // |tab_index| is ignored for pinned tabs which will always be pushed behind
-@@ -1163,7 +1463,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1163,7 +1468,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
                    bool is_selected_tab,
                    base::TimeTicks last_active_time_ticks,
                    base::Time last_active_time,
@@ -1591,7 +1596,7 @@ index 5d9598ac08..270066b903 100644
      // It's possible (particularly for foreign sessions) to receive a tab
      // without valid navigations. In that case, just skip it.
      // See crbug.com/40290475.
-@@ -1230,7 +1531,21 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1230,7 +1536,21 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      RestoredTab restored_tab(web_contents, is_selected_tab,
                               tab.extension_app_id.empty(), tab.pinned,
                               new_group, tab.split_id);
@@ -1614,7 +1619,7 @@ index 5d9598ac08..270066b903 100644
  
      if (tab.split_id) {
        // add tab to tabs_by_split_id.
-@@ -1241,7 +1556,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1241,7 +1561,8 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      }
  
      // If this isn't the selected tab, there's nothing else to do.
@@ -1624,7 +1629,7 @@ index 5d9598ac08..270066b903 100644
        return;
      }
  
-@@ -1394,6 +1710,14 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1394,6 +1715,14 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
      params.initial_visible_on_all_workspaces_state = visible_on_all_workspaces;
      params.creation_source =
          BrowserWindowCreateParams::CreationSource::kSessionRestore;
@@ -1639,7 +1644,7 @@ index 5d9598ac08..270066b903 100644
  
      if (extra_data.contains(
              tabs::VerticalTabStripStateController::kCollapsedKey)) {
-@@ -1576,6 +1900,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
+@@ -1576,6 +1905,12 @@ class SessionRestoreImpl : public BrowserCollectionObserver {
    // SessionRestoreObservers.
    const bool is_foreign_session_restore_;
  
@@ -1652,7 +1657,7 @@ index 5d9598ac08..270066b903 100644
    // Normal and app window counts restored for this profile, reported to
    // SessionRestoreObservers when the restore finishes. Tab counts are not
    // accumulated.
-@@ -1649,7 +1979,11 @@ BrowserWindowInterface* SessionRestore::RestoreSession(
+@@ -1649,7 +1984,11 @@ BrowserWindowInterface* SessionRestore::RestoreSession(
    CHECK(profile, base::NotFatalUntil::M163);
    CHECK(SessionServiceFactory::GetForProfile(profile),
          base::NotFatalUntil::M163);
@@ -1665,7 +1670,7 @@ index 5d9598ac08..270066b903 100644
  
    LogSessionServiceRestoreInitiatedEvent(profile, (behavior & SYNCHRONOUS) != 0,
                                           (behavior & RESTORE_BROWSER) != 0);
-@@ -1661,7 +1995,8 @@ BrowserWindowInterface* SessionRestore::RestoreSession(
+@@ -1661,7 +2000,8 @@ BrowserWindowInterface* SessionRestore::RestoreSession(
        (behavior & ALWAYS_CREATE_TABBED_BROWSER) != 0,
        (behavior & RESTORE_APPS) != 0, (behavior & RESTORE_BROWSER) != 0,
        /* log_event */ true, /* is_foreign_session_restore */ false,
