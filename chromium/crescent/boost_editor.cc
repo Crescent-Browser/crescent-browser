@@ -66,6 +66,7 @@
 #include "ui/views/controls/scroll_view.h"
 #include "ui/views/controls/textarea/textarea.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/layout_provider.h"
 #include "ui/views/view.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "url/gurl.h"
@@ -781,6 +782,7 @@ void BoostEditorPanel::ShowCode() {
   if (!window_) return;
   auto dialog = std::make_unique<views::DialogDelegate>();
   dialog->SetTitle(u"Code for " + base::UTF8ToUTF16(boost_.host));
+  dialog->set_margins(views::LayoutProvider::Get()->GetDialogInsetsForContentType(views::DialogContentType::kControl, views::DialogContentType::kControl));
   dialog->SetModalType(ui::mojom::ModalType::kWindow);
   dialog->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Save");
   dialog->SetButtonLabel(ui::mojom::DialogButton::kCancel, u"Cancel");

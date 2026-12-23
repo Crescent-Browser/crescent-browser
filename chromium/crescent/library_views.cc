@@ -163,6 +163,7 @@
 #include "ui/views/widget/widget_observer.h"
 #include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/layout_provider.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "ui/views/view_utils.h"
 // The list inside the sidebar (SidebarDownloadsPanel).
@@ -296,6 +297,7 @@ void ConfirmDelete(DownloadOwner owner, std::string guid) {
   const auto path = item->GetFullPath();
   auto dialog = std::make_unique<views::DialogDelegate>();
   dialog->SetTitle(u"Delete downloaded file?");
+  dialog->set_margins(views::LayoutProvider::Get()->GetDialogInsetsForContentType(views::DialogContentType::kText, views::DialogContentType::kText));
   dialog->SetModalType(ui::mojom::ModalType::kWindow);
   dialog->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Delete File");
   auto text = std::make_unique<views::Label>(u"Permanently delete “" +
@@ -303,6 +305,7 @@ void ConfirmDelete(DownloadOwner owner, std::string guid) {
   text->SetAllowCharacterBreak(true);
   text->SetMultiLine(true);
   text->SetMaximumWidth(380);
+  text->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   text->SetSubpixelRenderingEnabled(false);
   dialog->SetContentsView(std::move(text));
   dialog->SetAcceptCallback(base::BindOnce([](DownloadOwner owner, std::string guid, base::FilePath path) {
@@ -312,6 +315,7 @@ void ConfirmDelete(DownloadOwner owner, std::string guid) {
       if (success || !window) return;
       auto error = std::make_unique<views::DialogDelegate>();
       error->SetTitle(u"File could not be deleted");
+      error->set_margins(views::LayoutProvider::Get()->GetDialogInsetsForContentType(views::DialogContentType::kText, views::DialogContentType::kText));
       error->SetModalType(ui::mojom::ModalType::kWindow);
       error->SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk));
       error->SetContentsView(std::make_unique<views::Label>(u"The file may have moved or its permissions changed."));

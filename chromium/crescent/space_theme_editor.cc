@@ -116,6 +116,7 @@
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/textfield/textfield_controller.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/layout_provider.h"
 #include "ui/views/view.h"
 #include "ui/views/view_class_properties.h"
 #include "ui/views/view_observer.h"
@@ -605,6 +606,7 @@ void ShowSaveThemeDialog(gfx::NativeWindow parent, const ThemeSettings& look,
   SaveThemeView* view = content.get();
   auto dialog = std::make_unique<SaveThemeDialog>(view->GetWeakPtr());
   dialog->SetTitle(u"Save as Theme");
+  dialog->set_margins(views::LayoutProvider::Get()->GetDialogInsetsForContentType(views::DialogContentType::kControl, views::DialogContentType::kControl));
   dialog->SetModalType(ui::mojom::ModalType::kWindow);
   dialog->SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk) | static_cast<int>(ui::mojom::DialogButton::kCancel));
   dialog->SetButtonLabel(ui::mojom::DialogButton::kOk, u"Save");

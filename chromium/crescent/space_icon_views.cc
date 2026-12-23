@@ -591,15 +591,25 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
   // When the row overflows, keep the shown Space's icon in view once the row
   // has been laid out at its new size.
   reveal_selected_=true;
-  // And once more when the scroll area has taken the row's new size.
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE,base::BindOnce([](base::WeakPtr<SpaceSwitcher> self) {
-   if(self && !self->pressed_ && !self->drag_ && !self->queued_) self->RevealSelected();
-  },weak_.GetWeakPtr()));
+  // And again when the compositor has the row's new size: until its next frames it stops at the old end, one icon short of a new Space's.
+  RevealSoon(8);
   if(GetPreferredSize({})!=before) PreferredSizeChanged();
   InvalidateLayout();
   // New buttons have empty hit bounds until layout. This row is laid out now, before another click can target it, even between
   // compositor frames: it alone, not the window (a layout of the whole window costs tens of milliseconds with many tabs).
   if(IsDrawn()) DeprecatedLayoutImmediately();
+ }
+ // Reveals until the icon shows whole, looking at most `times`; the person's own scroll after that stays.
+ void RevealSoon(int times) {
+  reveal_timer_.Start(FROM_HERE,base::Milliseconds(32),base::BindOnce([](SpaceSwitcher* self,int left) {
+   if(self->pressed_ || self->drag_ || self->queued_) return;
+   for(views::View* child:self->children()) if(auto* button=views::AsViewClass<SpaceIconButton>(child); button && button->is_selected()) {
+    if(!button->size().IsEmpty() && button->GetVisibleBounds()==button->GetLocalBounds()) return;
+    self->RevealSelected();
+    if(left>1) self->RevealSoon(left-1);
+    return;
+   }
+  },base::Unretained(this),times));
  }
  // Brings the shown Space's icon into view when the row overflows.
  void RevealSelected() {
@@ -636,7 +646,7 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
  std::vector<IconSpec> specs_;bool built_=false;bool force_rebuild_=false;
  std::optional<IconDrag> drag_;raw_ptr<DragShadow> shadow_=nullptr;bool pressed_=false;bool spent_=false;bool rebuild_owed_=false;int scroll_step_=0;
  base::ScopedObservation<views::Widget,views::WidgetObserver> active_window_{this};
- base::RepeatingTimer scroll_timer_;std::unique_ptr<views::EventMonitor> keys_;
+ base::OneShotTimer reveal_timer_;base::RepeatingTimer scroll_timer_;std::unique_ptr<views::EventMonitor> keys_;
  base::WeakPtrFactory<SpaceSwitcher> weak_{this};
 };
 BEGIN_METADATA(SpaceSwitcher)
