@@ -268,7 +268,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
       if (!fields.saved_url.is_valid() || contents->GetLastCommittedURL() != fields.saved_url || !IsLoadedCopy(contents)) {
         continue;
       }
-      if (std::string title = RealTitle(PinPageTitle(contents), fields.saved_url); !title.empty()) {
+      if (std::string title = RealTitle(LoadedPinTitle(contents), fields.saved_url); !title.empty()) {
         live_titles.emplace(TabArchiveIdentity(contents), std::move(title));
       }
     }

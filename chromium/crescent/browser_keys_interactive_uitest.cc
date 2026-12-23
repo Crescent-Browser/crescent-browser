@@ -221,6 +221,30 @@ IN_PROC_BROWSER_TEST_F(PinTitleTest, APinThatShowsAnotherPageKeepsItsTitle) {
   ExpectOwnTitle();
 }
 
+// Two windows hold the pin: the one in front without a connection, the other with a title newer than the one kept.
+IN_PROC_BROWSER_TEST_F(PinTitleTest, ANewerTitleInAnotherWindowIsTaken) {
+  MakePin();
+  Press(ui::VKEY_N, kCtrl);
+  BrowserWindowInterface* second = nullptr;
+  ASSERT_TRUE(Soon([&] {
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+      if (window != browser()) second = window;
+      return true;
+    });
+    return second && second->GetTabStripModel()->count() > 0 && second->GetTabStripModel()->IsTabPinned(0);
+  }));
+  TabStripModel* pins = second->GetTabStripModel();
+  pins->ActivateTabAt(0);
+  content::WebContents* copy = pins->GetWebContentsAt(0);
+  ASSERT_TRUE(Soon([&] { return copy->GetTitle() == u"My own title" && !copy->IsLoading() && copy->GetPrimaryMainFrame()->GetLastCommittedURL().is_valid(); }));
+  ASSERT_TRUE(content::ExecJs(copy, "document.title = 'A newer title'"));
+  ASSERT_TRUE(Soon([&] { return copy->GetTitle() == u"A newer title"; }));
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  LoseTheConnection();
+  EXPECT_EQ(Sent(), "A newer title");
+  EXPECT_EQ(Kept(), "A newer title");
+}
+
 // The session brings the error page's title back with the tab.
 IN_PROC_BROWSER_TEST_F(PinTitleTest, PRE_ARestartKeepsTheTitleToo) {
   SessionStartupPref::SetStartupPref(browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
@@ -235,6 +259,29 @@ IN_PROC_BROWSER_TEST_F(PinTitleTest, ARestartKeepsTheTitleToo) {
   ExpectOwnTitle();
   ReadAgain();
   ExpectOwnTitle();
+}
+
+IN_PROC_BROWSER_TEST_F(PinTitleTest, PRE_ATitleNeverKnownIsNotTheHostAfterARestart) {
+  SessionStartupPref::SetStartupPref(browser()->GetProfile(), SessionStartupPref(SessionStartupPref::LAST));
+  // A page that never answered: neither the pin nor the history knows its title.
+  ASSERT_TRUE(embedded_test_server()->Start());
+  const GURL url = embedded_test_server()->GetURL("/page");
+  ASSERT_TRUE(embedded_test_server()->ShutdownAndWaitUntilComplete());
+  EXPECT_FALSE(content::NavigateToURL(page(), url));
+  ASSERT_TRUE(Soon([&] { return page()->GetPrimaryMainFrame()->IsErrorDocument() && page()->GetTitle() == u"127.0.0.1"; })) << page()->GetTitle();
+  Press(ui::VKEY_D, kCtrl);
+  ASSERT_TRUE(Soon([&] { return model()->GetActiveTab()->IsPinned(); }));
+  EXPECT_EQ(Sent(), "");
+  EXPECT_EQ(Kept(), "");
+  SessionServiceFactory::GetForProfile(browser()->GetProfile())->ResetFromCurrentBrowsers();
+}
+IN_PROC_BROWSER_TEST_F(PinTitleTest, ATitleNeverKnownIsNotTheHostAfterARestart) {
+  ASSERT_TRUE(Soon([&] { return model()->count() > 0 && model()->IsTabPinned(0); }));
+  EXPECT_EQ(model()->GetWebContentsAt(0)->GetTitle(), u"127.0.0.1");  // (else this test shows nothing)
+  EXPECT_EQ(Sent(), "");
+  ReadAgain();
+  EXPECT_EQ(Sent(), "");
+  EXPECT_EQ(Kept(), "");
 }
 
 IN_PROC_BROWSER_TEST_F(BrowserKeysTest, AClosedTabComesBack) {

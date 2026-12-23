@@ -194,8 +194,11 @@ bool IsPinClosing(content::WebContents* contents);
 // The tab shows the browser's own page for one that could not be loaded (no connection, an unknown host, a bad certificate). Its title is the host, which is no title of the page.
 bool ShowsErrorPage(content::WebContents* contents);
 
-// What the pin's own page is called: the tab's title, but the one the Profile kept for that page while the tab shows another page or an error page ("" when it kept none). With the
-// tab's own, a pin opened once without a connection would be called by its host in every window and, through sync, on every device.
+// The title the pin's own page gives now, in this tab: "" while the tab is not loaded, shows another page or an error page, or the page has none.
+std::string LoadedPinTitle(content::WebContents* contents);
+
+// What the pin's own page is called: LoadedPinTitle, else the title an unloaded tab holds, else the one the Profile kept for that page; "" when none is known. With the tab's own title,
+// a pin opened once without a connection would be called by its host in every window and, through sync, on every device.
 std::string PinPageTitle(content::WebContents* contents);
 
 // A loaded copy shows a newer title than the Profile kept for the pin: the Profile keeps that one (an empty title changes nothing), so it is still known when the window that showed it

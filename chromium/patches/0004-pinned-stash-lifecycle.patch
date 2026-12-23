@@ -4691,7 +4691,7 @@ index 0000000000..debb0831c4
 +  auto* state=Data(contents);
 +  auto library=profile->GetPrefs()->GetDict(kImportedLibraryPref).Clone();
 +  if(UpdateImportedTab(library,state->archive_identity,state->pinned_for_store,
-+      state->saved_url.spec(),base::UTF16ToUTF8(state->name.empty()?contents->GetTitle():state->name),base::UTF16ToUTF8(state->emoji),
++      state->saved_url.spec(),!state->name.empty()?base::UTF16ToUTF8(state->name):state->pinned_for_store?PinPageTitle(contents):base::UTF16ToUTF8(contents->GetTitle()),base::UTF16ToUTF8(state->emoji),
 +      state->space_id,state->folder_id,profile->GetPrefs()->GetDict(kWorkspaceRegistryPref)))
 +    profile->GetPrefs()->SetDict(kImportedLibraryPref,std::move(library));
 +  }

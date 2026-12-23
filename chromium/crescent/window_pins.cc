@@ -54,6 +54,7 @@
 #include "components/tabs/public/tab_interface.h"
 #include "components/url_formatter/url_formatter.h"
 #include "content/public/browser/navigation_controller.h"
+#include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
@@ -1746,17 +1747,39 @@ bool ShowsErrorPage(content::WebContents* contents) {
   return contents->GetPrimaryMainFrame()->IsErrorDocument();
 }
 
-std::string PinPageTitle(content::WebContents* contents) {
+namespace {
+// The address a pin's title is for.
+GURL PinPageURL(content::WebContents* contents) {
   const GURL saved = SavedURL(contents);
-  const GURL& shown = contents->GetLastCommittedURL();
-  const GURL& url = saved.is_valid() ? saved : shown;
-  const std::string kept = KeptTitle(Profile::FromBrowserContext(contents->GetBrowserContext()), TabArchiveIdentity(contents), url);
-  if (shown != url || ShowsErrorPage(contents)) return kept;
-  // A tab the session brought back is no error page any more, but still has its title until its page is there (also while it loads): the host, as components/error_page/common/localized_error.cc
-  // writes it. The frame has no address of its own until then.
-  const bool loaded = !IsStashed(contents) && !contents->WasDiscarded() && contents->GetPrimaryMainFrame()->GetLastCommittedURL() == shown;
-  if (!loaded && !kept.empty() && contents->GetTitle() == url_formatter::IDNToUnicode(url.GetHost())) return kept;
-  return base::UTF16ToUTF8(contents->GetTitle());
+  return saved.is_valid() ? saved : contents->GetLastCommittedURL();
+}
+// The title the tab's page has; "" for a page with none (WebContents::GetTitle gives such a page its address).
+std::u16string EntryTitle(content::WebContents* contents) {
+  auto* entry = contents->GetController().GetLastCommittedEntry();
+  return entry ? entry->GetTitle() : std::u16string();
+}
+}  // namespace
+
+std::string LoadedPinTitle(content::WebContents* contents) {
+  const GURL url = PinPageURL(contents);
+  // (A tab that is still loading what the session brought back has the page's entry, and its frame has no address yet.)
+  if (IsStashed(contents) || contents->WasDiscarded() || ShowsErrorPage(contents) || contents->GetLastCommittedURL() != url ||
+      contents->GetPrimaryMainFrame()->GetLastCommittedURL() != url) {
+    return std::string();
+  }
+  return base::UTF16ToUTF8(EntryTitle(contents));
+}
+
+std::string PinPageTitle(content::WebContents* contents) {
+  if (std::string title = LoadedPinTitle(contents); !title.empty()) return title;
+  const GURL url = PinPageURL(contents);
+  // A tab that is not loaded holds the title its page had. An error page's is not one, and after a restart nothing but the title itself tells: it is the host, as
+  // components/error_page/common/localized_error.cc writes it.
+  if (!ShowsErrorPage(contents) && contents->GetLastCommittedURL() == url) {
+    const std::u16string title = EntryTitle(contents);
+    if (!title.empty() && title != url_formatter::IDNToUnicode(url.GetHost())) return base::UTF16ToUTF8(title);
+  }
+  return KeptTitle(Profile::FromBrowserContext(contents->GetBrowserContext()), TabArchiveIdentity(contents), url);
 }
 
 void UpdateRetainedPinTitle(Profile* profile, const std::string& identity, const std::string& title) {
