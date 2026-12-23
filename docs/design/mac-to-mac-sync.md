@@ -448,6 +448,8 @@ A file that is there and cannot be read (or is damaged) is not a file that names
 
 The Hub goes by the same map. A Hub with an account (`crescent.hub_owner`) neither reads nor writes a Profile that the map gives to another, or to `?` unless the Hub already publishes it, and makes no round before the map is filled; Settings says that Profile's Spaces, folders and pins are not kept in step with your Hub. A Hub with no account keeps nothing apart. The Hub writes its account down for the Profiles it reads, once its Recovery Kit is saved.
 
+Leaving a Profile out takes nothing out of a vault that already holds it. So a Hub on this computer that is not yet the account's (turned on with no account) is looked into before it is given to one: when a Profile it has read is another account's, or cannot be told, or its own files cannot be read, it is retired whole ("Crescent Retired Hub …", never deleted) and the account starts with an empty Hub. The Profiles that only that Hub had synced are written down as the account's.
+
 What cannot be told: a pairing the person had already forgotten (its folder is deleted), so a Profile filled by it looks unsynced.
 
 ### 12.4 Tests of Phase B

@@ -51,6 +51,8 @@
 #include "crescent/mac_sync.h"
 #include "crescent/sync_cloud_qa.h"
 #include "crescent/sync_replica_service.h"
+#include "base/path_service.h"
+#include "chrome/common/chrome_paths.h"
 #include "crescent/phone_sync_collector.h"
 #include "crescent/profile_restoring.h"
 #include "chrome/common/pref_names.h"
@@ -2501,6 +2503,11 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
     }
     // The service names this Mac as this account's host: the Hub here is theirs.
     if (*role == "host" && !session_->account_id.empty() && local->GetString(kHubOwnerPref) != session_->account_id) {
+      // A Hub that is on this computer and not yet theirs is looked into first: what its vault holds is what the account's devices would join.
+      if (old_hub_on_disk_) {
+        GiveHubHere(std::move(session), std::move(action), std::move(done), status, std::move(body));
+        return;
+      }
       local->SetString(kHubOwnerPref, session_->account_id);
     }
     if (ReplicaIsStale(*role, registered_text, IsMine(ref.kind) ? ref.slot.relationship : std::string(), SignedInCount(), OwnerOfSlot(ref.kind))) {
@@ -2616,6 +2623,59 @@ void CloudAccount::OnSetupAnswerChecked(std::string session, std::string action,
 #endif
   std::move(done).Run("conflict");
 }
+
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+// The Hub on this computer becomes the account's only when its vault holds nothing but that account's library and nobody's (synced_accounts.h: JudgeHubClaim). Otherwise it is
+// moved aside whole, never deleted, and the account starts with an empty one; then the same answer is judged again.
+void CloudAccount::GiveHubHere(std::string session, std::string action, SetupReply done, int status, std::string body) {
+  auto* sync = mac_sync::MacSync::Get();
+  base::FilePath user_data;
+  // (whose library each Profile holds must be known, and a Hub that is starting is moved by nothing: the setup loop asks again)
+  if (!sync->SyncedAccountsKnown() || !base::PathService::Get(chrome::DIR_USER_DATA, &user_data) ||
+      phone_sync::PhoneSync::Get()->view().kind == phone_sync::View::Kind::kStarting) {
+    sync->LearnSyncedAccounts();
+    std::move(done).Run("busy");
+    return;
+  }
+  parking_host_ = true;  // (no other step of the setup until this one is through)
+  auto* local = g_browser_process->local_state();
+  const std::string account = session_->account_id;
+  file_runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(&mac_sync::JudgeHubClaim, user_data,
+                     mac_sync::PairingsIn(local->GetDict(kAccountReplicasPref), ReadLegacy(local), local->GetString(kHubOwnerPref)),
+                     local->GetDict(kSyncedAccountsPref).Clone(), account),
+      base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string session, std::string account, std::string action, SetupReply done, int status, std::string body,
+                        mac_sync::HubClaim claim) {
+        if (!self) return;
+        const bool set_aside = claim.set_aside;
+        auto judged = base::BindOnce([](base::WeakPtr<CloudAccount> self, std::string session, std::string account, std::string action, SetupReply done, int status, std::string body,
+                                        mac_sync::HubClaim claim, bool moved) {
+          if (!self) return;
+          self->parking_host_ = false;
+          if (!moved) {
+            std::move(done).Run("hostError");  // (nothing was given to anyone: the next look tries again)
+            return;
+          }
+          auto* local = g_browser_process->local_state();
+          if (claim.set_aside) {
+            base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
+            if (mac_sync::FillSyncedAccounts(&all, claim.own)) local->SetDict(kSyncedAccountsPref, std::move(all));
+            local->ClearPref(kHubVpnPref);  // (the VPN address recorded for that Hub went with it)
+            phone_sync::PhoneSync::Get()->CarryNoteToNextStart();  // where its files are, said on the new Hub's card
+          }
+          if (!self->session_ || self->phase_ != Phase::kSignedIn || self->session_->token != session) {
+            std::move(done).Run("changed");
+            return;
+          }
+          local->SetString(kHubOwnerPref, account);
+          self->OnSetupAnswerChecked(std::move(session), std::move(action), std::move(done), status, std::move(body), !claim.set_aside);
+        }, self, std::move(session), std::move(account), std::move(action), std::move(done), status, std::move(body), std::move(claim));
+        if (set_aside) phone_sync::PhoneSync::Get()->RetireHub(std::move(judged));
+        else std::move(judged).Run(true);
+      }, weak_.GetWeakPtr(), std::move(session), account, std::move(action), std::move(done), status, std::move(body)));
+}
+#endif
 
 void CloudAccount::DriveReplica(const std::string& relationship, bool registry_online, SetupReply done) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)

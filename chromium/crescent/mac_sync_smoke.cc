@@ -996,6 +996,69 @@ void SyncedAccountsOfARejoinCutShort() {
   Check(crescent::mac_sync::FillSyncedAccounts(&map, scan.found) && !HoldsAnotherAccountsLibrary(*map.FindString("Default"), "user@a"), "so the account that finishes the rejoin is not kept apart from its own library");
 }
 
+// A Hub turned on with no account took every Profile there was. Before it is given to an account, what it holds is looked at: another account's library in it, and it is
+// set aside.
+void HubClaimLooksIntoTheVault() {
+  using crescent::mac_sync::JudgeHubClaim;
+  using crescent::mac_sync::PairingsIn;
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a user data folder");
+  const base::FilePath root = dir.GetPath();
+  const auto put = [&root](const std::string& folder, const char* file, const std::string& text) {
+    const base::FilePath to = root.AppendASCII(folder);
+    return base::CreateDirectory(to) && base::WriteFile(to.AppendASCII(file), text);
+  };
+  const auto preferences = [](const std::string& id) { return "{\"crescent\":{\"profile_id\":\"" + id + "\"}}"; };
+  const auto record = [](std::initializer_list<const char*> ids) {
+    crescent::sync::Published published;
+    for (const char* id : ids) {
+      crescent::sync::Published::Entry entry;
+      entry.type = "profile";
+      entry.parent = "root";
+      entry.pos = "i";
+      published.entries[id] = entry;
+    }
+    return published.Serialize();
+  };
+  Check(put("Default", "Preferences", preferences("mine")) && put("Profile 1", "Preferences", preferences("as")), "the Profiles");
+  const auto none = PairingsIn({}, {}, "");
+  // What LearnSyncedAccounts writes while the Hub here has no owner: its own Profiles are "?", another account's keeps its name.
+  base::DictValue map;
+  map.Set("Default", "?");
+  map.Set("Profile 1", "user-a");
+  Check(!JudgeHubClaim(root, none, map, "user-b").set_aside, "with no Hub here there is nothing to look into");
+  Check(put("Crescent Sync", "hub.sqlite", "vault") && put("Crescent Sync", "published.json", record({"mine", "as"})) &&
+            put("Crescent Sync", "profiles.json", "{\"profiles\":{\"mine\":\"Default\",\"as\":\"Profile 1\"}}"),
+        "a Hub turned on with no account");
+  auto claim = JudgeHubClaim(root, none, map, "user-b");
+  Check(claim.set_aside, "it holds another account's library: it is not given to this one");
+  Check(claim.own == std::map<std::string, std::string>{{"Default", "user-b"}}, "what only it had synced goes to the new Hub, the other account's Profile does not");
+  Check(!JudgeHubClaim(root, none, map, "user-a").set_aside, "that account may have it");
+  // The ordinary case: a Hub used with no account, then signed in.
+  map.Set("Profile 1", "?");
+  claim = JudgeHubClaim(root, none, map, "user-b");
+  Check(!claim.set_aside && claim.own.empty(), "a Hub that holds nobody's library is kept as it is");
+  // Its library is known only from a set-aside copy, which names no owner.
+  Check(put("Crescent Retired Client 20261201-101010", "published.json", record({"as"})), "a set-aside copy");
+  claim = JudgeHubClaim(root, none, map, "user-b");
+  Check(claim.set_aside && claim.own.size() == 1 && claim.own.count("Default"), "whose it is cannot be told: set aside");
+  Check(base::DeletePathRecursively(root.AppendASCII("Crescent Retired Client 20261201-101010")), "the copy gone");
+  // A pairing's folder left by a rejoin cut short names it.
+  Check(put(crescent::cloud::ReplicaSlotFolder("user-a"), "relink-profiles.json", "{\"links\":[{\"folder\":\"Profile 1\",\"remote\":\"as\"}]}"), "staged links");
+  Check(JudgeHubClaim(root, none, map, "user-b").set_aside && !JudgeHubClaim(root, none, map, "user-a").set_aside, "what else is here counts too");
+  Check(base::DeletePathRecursively(root.AppendASCII(crescent::cloud::ReplicaSlotFolder("user-a"))), "the staged links gone");
+  // A record that cannot be read.
+  for (const char* cut : {"published.json", "profiles.json"}) {
+    Check(put("Crescent Sync", cut, ""), "a file of the Hub cut to nothing");
+    Check(JudgeHubClaim(root, none, map, "user-b").set_aside, "what the Hub holds cannot be told: set aside");
+    Check(base::DeleteFile(root.AppendASCII("Crescent Sync").AppendASCII(cut)), "gone again");
+  }
+  Check(!JudgeHubClaim(root, PairingsIn({}, {}, "user-b"), map, "user-b").set_aside, "the account's own Hub is its own");
+  Check(JudgeHubClaim(root, PairingsIn({}, {}, "user-a"), base::DictValue(), "user-b").set_aside &&
+            JudgeHubClaim(root, PairingsIn({}, {}, "user-a"), base::DictValue(), "user-b").own.empty(),
+        "another account's Hub is never given over, and nothing of it is taken");
+}
+
 // 2026-12-06 (real two-Mac run, fixed): the Hub Mac's J16/J13 and the added Profile's words.
 void RemovedRejoinAndKeep() {
   // J16: the removed Mac is told in words, never by the code, and the way back is said.
@@ -2518,6 +2581,7 @@ int main() {
   SyncedAccountsFromDisk();
   SyncedAccountsUnreadable();
   SyncedAccountsOfARejoinCutShort();
+  HubClaimLooksIntoTheVault();
   HubLeavesAnotherAccountsProfiles();
   AddedProfileRun();
   MassRemovals();

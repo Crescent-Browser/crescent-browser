@@ -370,6 +370,7 @@ void PhoneSync::TurnOnAs(keychain_retry::Ask ask) {
     return;  // (a start must not overtake a stop that is still being carried out; a second click while the first start waits for the Keychain adds no second prompt)
   }
   view_ = View();
+  view_.message = std::exchange(carried_note_, std::u16string());
   other_feed_->Clear();
   claims_scanned_ = false;  // each run reads the Profile folders afresh before it shows another computer's tabs
   claims_known_ = false;

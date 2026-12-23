@@ -41,6 +41,7 @@ inline constexpr char kUnknownAccount[] = "?";
 struct SavedPairings {
   std::vector<std::pair<std::string, std::string>> clients;  // (client folder, account id; "" when not recorded)
   std::string hub_owner;                                     // the account this computer's Hub belongs to, "" when not recorded
+  bool without_hub = false;                                  // what this computer's Hub holds is the question (JudgeHubClaim), not one of the answers
 };
 
 // The Profile folders each saved pairing's replica names as linked, by client folder: nullopt when there is a replica and it cannot be read; no entry when it was not asked.
@@ -142,43 +143,52 @@ inline std::map<std::string, std::string> Owners(const std::map<std::string, Cla
   return out;
 }
 
+// The Profile folders of this computer, by what each says of its Hub id (crescent.profile_id), and the folders beside them that hold sync files of their own.
+struct ProfileFolders {
+  std::map<std::string, std::vector<std::string>> of_id;  // Hub id -> the folders that hold it
+  std::set<std::string> with_id, unread;                  // Profiles that have synced under some id; Profiles whose id cannot be read
+  std::vector<base::FilePath> retired;                    // set aside
+  // Folders made for an account's pairing that none is recorded for: a rejoin stages the old links there (desktop_sync_join.cc: SetAsideRevoked) before the new pairing is
+  // saved, and the browser may quit between the two. The folder's name says whose it is.
+  std::vector<std::pair<std::string, std::string>> accounts;  // (folder, account)
+};
+
+inline ProfileFolders FindProfileFolders(const base::FilePath& user_data) {
+  ProfileFolders out;
+  base::FileEnumerator folders(user_data, /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
+  for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) {
+    const std::string name = folder.BaseName().AsUTF8Unsafe();
+    if (name.starts_with("Crescent Retired Hub ") || name.starts_with("Crescent Retired Client ")) {
+      out.retired.push_back(folder);
+      continue;
+    }
+    if (const std::string account = cloud::AccountOfSlotFolder(name); !account.empty()) {
+      out.accounts.emplace_back(name, account);
+      continue;
+    }
+    std::string text;
+    const FileState state = ReadWhole(folder.AppendASCII("Preferences"), &text);
+    if (state == FileState::kMissing) continue;
+    const auto preferences = state == FileState::kRead ? base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC) : std::nullopt;
+    if (!preferences) {
+      out.unread.insert(name);
+      continue;
+    }
+    if (const std::string* id = preferences->FindStringByDottedPath("crescent.profile_id"); id && !id->empty()) {
+      out.of_id[*id].push_back(name);
+      out.with_id.insert(name);
+    }
+  }
+  return out;
+}
+
 }  // namespace synced_accounts_internal
 
 // Profile folder -> the account whose library it has synced, or kUnknownAccount (also when more than one account claims it). Folders nothing claims are not listed. `links`:
 // what the saved pairings' replicas name (SavedLinks).
 inline SyncedScan ScanSyncedAccounts(const base::FilePath& user_data, const SavedPairings& pairings, const SavedLinks& links = {}) {
   namespace internal = synced_accounts_internal;
-  // Which folder holds which Hub id (crescent.profile_id), and the folders set aside.
-  std::map<std::string, std::vector<std::string>> folders_of_id;
-  std::set<std::string> with_id, unread;  // Profiles that have synced under some id; Profiles whose id cannot be read
-  std::vector<base::FilePath> retired;
-  // Folders made for an account's pairing that none is recorded for: a rejoin stages the old links there (desktop_sync_join.cc: SetAsideRevoked) before the new pairing is
-  // saved, and the browser may quit between the two. The folder's name says whose it is.
-  std::vector<std::pair<std::string, std::string>> unrecorded;  // (folder, account)
-  base::FileEnumerator folders(user_data, /*recursive=*/false, base::FileEnumerator::DIRECTORIES);
-  for (base::FilePath folder = folders.Next(); !folder.empty(); folder = folders.Next()) {
-    const std::string name = folder.BaseName().AsUTF8Unsafe();
-    if (name.starts_with("Crescent Retired Hub ") || name.starts_with("Crescent Retired Client ")) {
-      retired.push_back(folder);
-      continue;
-    }
-    if (const std::string account = cloud::AccountOfSlotFolder(name); !account.empty()) {
-      if (std::ranges::none_of(pairings.clients, [&name](const auto& client) { return client.first == name; })) unrecorded.emplace_back(name, account);
-      continue;
-    }
-    std::string text;
-    const internal::FileState state = internal::ReadWhole(folder.AppendASCII("Preferences"), &text);
-    if (state == internal::FileState::kMissing) continue;
-    const auto preferences = state == internal::FileState::kRead ? base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC) : std::nullopt;
-    if (!preferences) {
-      unread.insert(name);
-      continue;
-    }
-    if (const std::string* id = preferences->FindStringByDottedPath("crescent.profile_id"); id && !id->empty()) {
-      folders_of_id[*id].push_back(name);
-      with_id.insert(name);
-    }
-  }
+  const internal::ProfileFolders folders = internal::FindProfileFolders(user_data);
   // The pairings and the Hub first, then the set-aside copies, which name no owner.
   struct Source {
     base::FilePath folder;
@@ -187,12 +197,14 @@ inline SyncedScan ScanSyncedAccounts(const base::FilePath& user_data, const Save
   };
   std::vector<Source> sources;
   for (const auto& [folder, account] : pairings.clients) sources.push_back({user_data.AppendASCII(folder), account});
-  for (const auto& [folder, account] : unrecorded) sources.push_back({user_data.AppendASCII(folder), account});
-  if (base::PathExists(user_data.AppendASCII("Crescent Sync"))) sources.push_back({user_data.AppendASCII("Crescent Sync"), pairings.hub_owner});
-  for (const base::FilePath& folder : retired) sources.push_back({folder, std::string(), /*set_aside=*/true});
+  for (const auto& [folder, account] : folders.accounts) {
+    if (std::ranges::none_of(pairings.clients, [&folder](const auto& client) { return client.first == folder; })) sources.push_back({user_data.AppendASCII(folder), account});
+  }
+  if (!pairings.without_hub && base::PathExists(user_data.AppendASCII("Crescent Sync"))) sources.push_back({user_data.AppendASCII("Crescent Sync"), pairings.hub_owner});
+  for (const base::FilePath& folder : folders.retired) sources.push_back({folder, std::string(), /*set_aside=*/true});
   std::map<std::string, internal::Claims> claims;
   for (Source& source : sources) {
-    source.whole = internal::ReadSyncFolder(source.folder, source.account, folders_of_id, &claims);
+    source.whole = internal::ReadSyncFolder(source.folder, source.account, folders.of_id, &claims);
     const auto found = links.find(source.folder.BaseName().AsUTF8Unsafe());
     if (source.set_aside || found == links.end()) continue;
     if (!found->second) {
@@ -204,12 +216,12 @@ inline SyncedScan ScanSyncedAccounts(const base::FilePath& user_data, const Save
   // What nothing readable names may be named by what cannot be read.
   SyncedScan out;
   std::map<std::string, internal::Claims> guessed;
-  std::set<std::string> candidates = with_id;
-  candidates.insert(unread.begin(), unread.end());
+  std::set<std::string> candidates = folders.with_id;
+  candidates.insert(folders.unread.begin(), folders.unread.end());
   for (const Source& source : sources) {
-    if (!source.whole || !unread.empty()) out.complete = false;
+    if (!source.whole || !folders.unread.empty()) out.complete = false;
     for (const std::string& profile : candidates) {
-      if (claims.contains(profile) || (source.whole && !unread.contains(profile))) continue;
+      if (claims.contains(profile) || (source.whole && !folders.unread.contains(profile))) continue;
       internal::Claim(&guessed, profile, source.account);
     }
   }
@@ -245,6 +257,57 @@ inline std::set<std::string> FoldersKeptFromHub(const base::DictValue& map, cons
   for (const auto& [folder, account] : unsettled) {
     if (!map.FindString(folder)) judge(folder, account);
   }
+  return out;
+}
+
+// What a claim of this computer as the Personal Hub of `account` finds here (cloud_account.cc: before the Hub here is given the account). A Hub that was turned on with no
+// account took every Profile there was, another account's included, and what its vault holds is what the account's devices would join: leaving a folder out of later rounds
+// takes nothing out of it.
+struct HubClaim {
+  bool set_aside = false;                  // the vault here is not shown to hold only this account's library and nobody's: it is moved aside whole, never deleted
+  std::map<std::string, std::string> own;  // (set_aside) the Profiles that nothing but that vault has synced: written down as the account's, so that the new Hub takes them
+};
+
+// `map` is crescent.synced_accounts, filled (LearnSyncedAccounts); `pairings` as Local State has them now.
+inline HubClaim JudgeHubClaim(const base::FilePath& user_data, SavedPairings pairings, const base::DictValue& map, const std::string& account) {
+  namespace internal = synced_accounts_internal;
+  const base::FilePath hub = user_data.AppendASCII("Crescent Sync");
+  HubClaim out;
+  // A Hub that is the account's already keeps other accounts out by itself (FoldersKeptFromHub).
+  if (pairings.hub_owner == account || !base::PathExists(hub.AppendASCII("hub.sqlite"))) return out;
+  const bool nobodys = pairings.hub_owner.empty();
+  // The Profiles the Hub here has read: those its record and link lists name, and every one it has ever read (profiles.json: {"profiles":{id:folder}}).
+  std::map<std::string, internal::Claims> read;
+  bool whole = internal::ReadSyncFolder(hub, std::string(), internal::FindProfileFolders(user_data).of_id, &read);
+  std::string text;
+  const internal::FileState state = internal::ReadWhole(hub.AppendASCII("profiles.json"), &text);
+  if (state != internal::FileState::kMissing) {
+    const auto known = state == internal::FileState::kRead ? base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC) : std::nullopt;
+    const base::DictValue* profiles = known ? known->FindDict("profiles") : nullptr;
+    if (!profiles) whole = false;
+    else {
+      for (const auto [id, folder] : *profiles) {
+        if (folder.is_string()) read[folder.GetString()];
+      }
+    }
+  }
+  // Another account's Hub, or one that cannot be read, is not given to this account.
+  out.set_aside = !nobodys || !whole;
+  // What everything but that Hub says of the Profiles it read.
+  pairings.without_hub = true;
+  const SyncedScan others = ScanSyncedAccounts(user_data, pairings);
+  for (const auto& [folder, claim] : read) {
+    const std::string* written = map.FindString(folder);
+    std::string said = written && *written != kUnknownAccount ? *written : std::string();
+    if (said.empty()) {
+      if (const auto found = others.found.find(folder); found != others.found.end()) said = found->second;
+      else if (const auto held = others.unsettled.find(folder); held != others.unsettled.end()) said = held->second;
+    }
+    // (Nothing but the Hub names it: nobody's library, which the account takes with the Hub.)
+    if (!said.empty() && said != account) out.set_aside = true;
+    else if (nobodys) out.own[folder] = account;
+  }
+  if (!out.set_aside) out.own.clear();
   return out;
 }
 
