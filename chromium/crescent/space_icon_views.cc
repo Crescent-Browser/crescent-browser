@@ -300,6 +300,8 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
  void ScrolledByHand() {reveal_timer_.Stop();}
  void Press() {
   EndPress();
+  // The row must not move by itself under the pointer.
+  reveal_timer_.Stop();
   pressed_=true;
   if(views::Widget* window=GetWidget()?GetWidget()->GetPrimaryWindowWidget():nullptr) active_window_.Observe(window);
  }
