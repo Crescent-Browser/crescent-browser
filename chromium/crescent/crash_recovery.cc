@@ -32,7 +32,8 @@ void MakeUnpinned(sessions::SessionWindow& window, const PresentPins& present) {
   for (const auto& tab : window.tabs) {
     auto& data = tab->extra_data;
     const auto identity = data.find(kArchiveTabIdentityKey);
-    if (!tab->pinned || identity == data.end() || !present.WasUnpinned(identity->second, tab->tab_id.id())) continue;
+    // (One the pins-only start of this run put back was unpinned since, in front of the person: its tab is open, or they closed it. Left a removed pin, it is not restored.)
+    if (!tab->pinned || identity == data.end() || present.WasPutBack(tab->tab_id.id()) || !present.WasUnpinned(identity->second, tab->tab_id.id())) continue;
     tab->pinned = false;
     if (tab->split_id) parted.insert(*tab->split_id);
     data.erase(identity);

@@ -222,6 +222,29 @@ void TestUnpinnedAfterSecondCrash() {
   CHECK(crescent::TabsToRestore(AsRecovery(window), RecoveryMode::kAll, present) == std::vector<bool>({true}));
 }
 
+// The same run, no second crash: the pins-only start put the pin back, the person unpinned it (its tab stays open) and then answers Restore. The note matches the saved tab, which is
+// open already, or was closed by the person since: it is not restored either way.
+void TestUnpinnedThenRestore() {
+  sessions::SessionWindow window;
+  window.tabs.push_back(Saved(true, "a", 11, "https://a.example/"));
+  window.tabs.push_back(Saved(true, "b", 12, "https://b.example/", 0));  // two panes, pinned: the person separates them and unpins one
+  window.tabs.push_back(Saved(true, "c", 13, "https://c.example/", 0));
+  window.tabs.push_back(Saved(true, "d", 14, "https://d.example/"));     // removed by another computer before this run: not put back
+  const std::map<int, int> restored_from = {{501, 11}, {502, 12}, {503, 13}};
+  PresentPins present;
+  present.Removed("a");
+  present.Removed("b");
+  present.Removed("d");
+  present.Unpinned("a", 11);
+  present.Unpinned("b", 12);
+  present.Unpinned("d", 14);
+  present.Add("c", "https://c.example/", "space-a");
+  crescent::AddPutBack(present, restored_from);
+  crescent::MakeUnpinned(window, present);
+  CHECK(window.tabs[0]->pinned && window.tabs[1]->pinned && !window.tabs[3]->pinned);
+  CHECK(crescent::TabsToRestore(AsRecovery(window), RecoveryMode::kAll, present) == std::vector<bool>({false, false, false, true}));
+}
+
 void TestSelectedTab() {
   const std::vector<bool> keep = {true, false, true, false, true};
   CHECK_EQ(crescent::SelectedAfterTrim(keep, 0), 0);
@@ -331,6 +354,7 @@ int main() {
   TestRemoved();
   TestUnpinned();
   TestUnpinnedAfterSecondCrash();
+  TestUnpinnedThenRestore();
   TestSelectedTab();
   TestTodayOnly();
   TestGuardLifecycle();
