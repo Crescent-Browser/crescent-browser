@@ -450,6 +450,8 @@ The Hub goes by the same map. A Hub with an account (`crescent.hub_owner`) neith
 
 Leaving a Profile out takes nothing out of a vault that already holds it. So a Hub on this computer that is not yet the account's (turned on with no account) is looked into before it is given to one: when a Profile it has read is another account's, or cannot be told, or its own files cannot be read, it is retired whole ("Crescent Retired Hub …", never deleted) and the account starts with an empty Hub. The Profiles that only that Hub had synced are written down as the account's.
 
+A Hub starts from the Profile it is claimed from. A claim from a Profile the account's Hub would leave out is refused before anything is claimed (Welcome: sync data of an earlier join is here, so this computer can't host). The Hub names that Profile to the other computers (`hub.mac`) only once its tree has it.
+
 What cannot be told: a pairing the person had already forgotten (its folder is deleted), so a Profile filled by it looks unsynced.
 
 ### 12.4 Tests of Phase B

@@ -189,6 +189,7 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   // The Hub says which Profile hosts it and what this Mac is called (the `settings` record "hub.mac", mac_sync_policy.h), so that a joined Mac links the Profile signed in to the account to that
   // Profile. Written again whenever it differs from what was last written; a no-op while no Profile can be named (none or several signed in) or while it has not changed.
   void PublishHubMac();
+  void WriteHubMac(uint64_t hub_generation, std::string profile, std::string name, bool in_tree);
   void RetractVpnRoute(base::OnceCallback<void(bool)> done);
   // ---- Deleting a Profile (crescent/profile_delete_view.cc; docs/plans/profile-delete-and-snooze-integration.md) ----
   struct Deletion {

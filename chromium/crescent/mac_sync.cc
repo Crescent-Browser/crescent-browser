@@ -2382,8 +2382,7 @@ void MacSync::DoLinkStep(uint64_t id) {
   view_.own_spaces = static_cast<int>(facts.spaces);
   view_.own_pins = static_cast<int>(facts.pins + facts.favorites);
   // The Hub Profile it would be linked to must be live on the Hub.
-  const auto hub_profile = r.hub.find(remote);
-  const bool hub_has_profile = hub_profile != r.hub.end() && hub_profile->second.type == "profile" && hub_profile->second.parent == "root";
+  const bool hub_has_profile = IsLiveHubProfile(r.hub, remote);
   const bool another = !starter && profile == SignedInProfile() && HoldsAnotherAccounts(FolderOf(profile));
   const Choice choice = via_pending && !another ? Choice::kMerge : choice_;
   const LinkStep step = NextLinkStep(/*already_linked=*/false, hub_mac_known_absent_ && !via_pending, !remote.empty() && (via_pending || !hub_mac_known_absent_), readable, starter || (via_pending && !another),

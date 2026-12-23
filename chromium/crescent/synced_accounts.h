@@ -265,34 +265,38 @@ inline std::set<std::string> FoldersKeptFromHub(const base::DictValue& map, cons
 // takes nothing out of it.
 struct HubClaim {
   bool set_aside = false;                  // the vault here is not shown to hold only this account's library and nobody's: it is moved aside whole, never deleted
+  bool eligible = false;                   // the Profile the Hub starts from is one it reads: a Profile the Hub leaves out is one no other computer can be linked to
   std::map<std::string, std::string> own;  // (set_aside) the Profiles that nothing but that vault has synced: written down as the account's, so that the new Hub takes them
 };
 
 // `map` is crescent.synced_accounts, filled (LearnSyncedAccounts); `pairings` as Local State has them now.
-inline HubClaim JudgeHubClaim(const base::FilePath& user_data, SavedPairings pairings, const base::DictValue& map, const std::string& account) {
+inline HubClaim JudgeHubClaim(const base::FilePath& user_data, SavedPairings pairings, const base::DictValue& map, const std::string& account, const std::string& primary) {
   namespace internal = synced_accounts_internal;
   const base::FilePath hub = user_data.AppendASCII("Crescent Sync");
   HubClaim out;
+  const bool vault = base::PathExists(hub.AppendASCII("hub.sqlite"));
   // A Hub that is the account's already keeps other accounts out by itself (FoldersKeptFromHub).
-  if (pairings.hub_owner == account || !base::PathExists(hub.AppendASCII("hub.sqlite"))) return out;
-  const bool nobodys = pairings.hub_owner.empty();
+  const bool nobodys = pairings.hub_owner.empty(), theirs = pairings.hub_owner == account;
   // The Profiles the Hub here has read: those its record and link lists name, and every one it has ever read (profiles.json: {"profiles":{id:folder}}).
   std::map<std::string, internal::Claims> read;
-  bool whole = internal::ReadSyncFolder(hub, std::string(), internal::FindProfileFolders(user_data).of_id, &read);
-  std::string text;
-  const internal::FileState state = internal::ReadWhole(hub.AppendASCII("profiles.json"), &text);
-  if (state != internal::FileState::kMissing) {
-    const auto known = state == internal::FileState::kRead ? base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC) : std::nullopt;
-    const base::DictValue* profiles = known ? known->FindDict("profiles") : nullptr;
-    if (!profiles) whole = false;
-    else {
-      for (const auto [id, folder] : *profiles) {
-        if (folder.is_string()) read[folder.GetString()];
+  bool whole = true;
+  if (vault) {
+    whole = internal::ReadSyncFolder(hub, std::string(), internal::FindProfileFolders(user_data).of_id, &read);
+    std::string text;
+    const internal::FileState state = internal::ReadWhole(hub.AppendASCII("profiles.json"), &text);
+    if (state != internal::FileState::kMissing) {
+      const auto known = state == internal::FileState::kRead ? base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC) : std::nullopt;
+      const base::DictValue* profiles = known ? known->FindDict("profiles") : nullptr;
+      if (!profiles) whole = false;
+      else {
+        for (const auto [id, folder] : *profiles) {
+          if (folder.is_string()) read[folder.GetString()];
+        }
       }
     }
   }
   // Another account's Hub, or one that cannot be read, is not given to this account.
-  out.set_aside = !nobodys || !whole;
+  out.set_aside = vault && !theirs && (!nobodys || !whole);
   // What everything but that Hub says of the Profiles it read.
   pairings.without_hub = true;
   const SyncedScan others = ScanSyncedAccounts(user_data, pairings);
@@ -304,10 +308,19 @@ inline HubClaim JudgeHubClaim(const base::FilePath& user_data, SavedPairings pai
       else if (const auto held = others.unsettled.find(folder); held != others.unsettled.end()) said = held->second;
     }
     // (Nothing but the Hub names it: nobody's library, which the account takes with the Hub.)
-    if (!said.empty() && said != account) out.set_aside = true;
+    if (!theirs && !said.empty() && said != account) out.set_aside = true;
     else if (nobodys) out.own[folder] = account;
   }
   if (!out.set_aside) out.own.clear();
+  // Whether the account's Hub, this one or the empty one, reads the Profile it starts from (FoldersKeptFromHub, with what will be written down).
+  base::DictValue judged = map.Clone();
+  FillSyncedAccounts(&judged, others.found);
+  FillSyncedAccounts(&judged, out.own);
+  std::set<std::string> published;
+  if (!out.set_aside) {
+    for (const auto& [folder, claim] : read) published.insert(folder);
+  }
+  out.eligible = !FoldersKeptFromHub(judged, others.unsettled, account, published).contains(primary);
   return out;
 }
 
