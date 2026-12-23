@@ -54,6 +54,7 @@
 #include "crescent/imported_state.h"
 #include "crescent/phone_sync_collect.h"
 #include "crescent/quick_window.h"
+#include "crescent/removal_prefs.h"
 #include "crescent/sidebar_outline.h"
 #include "crescent/space_icon_policy.h"
 #include "crescent/window_pins.h"
@@ -276,6 +277,9 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
     UpdateRetainedPinTitle(profile, identity, title);
   }
   out.removed_pins = RemovedProfilePins(profile);
+  out.markers = ReadRemovalMarkers(prefs);
+  for (removals::Marker& pending : PendingPinMarkers(profile)) out.markers.push_back(std::move(pending));  // (a pin removed this moment: its marker is written with the next pass of the kept pins)
+  CheckRemovals(prefs);
   // A page of an import removed before it was ever a tab was no kept pin: the import says it is gone.
   out.removed_pins.merge(ImportedPinsRemovedUnmade(library));
   std::set<std::string> have;  // the identities of the pins collected so far
@@ -501,6 +505,7 @@ std::optional<CollectedProfile> ReadLoadedWithoutWindow(Profile* profile, const 
   if (listed) {
     listed->emptied_on_purpose = prefs->GetBoolean(kProfileSpacesRemovedPref);
     listed->removed_space = prefs->GetString(kProfileTrashedSpacePref);
+    listed->markers = ReadRemovalMarkers(prefs);
   }
   // A Profile that had a window in this run and has none now, while the browser goes on (not one whose session is still being put back, and not the windows closing at quit, which the next start
   // restores with the same tabs): the person closed its last window, so it has no open tabs, which the Hub's rows for it must say.
@@ -683,6 +688,18 @@ ProfileClaims ProfileIdClaims() {
 
 crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
                                                        const std::set<std::string>* excluded_folders) {
+  static const bool source_set = [] {
+    RemovalLedger::SetLoadedPrefsSource(base::BindRepeating([] {
+      std::vector<PrefService*> out;
+      if (auto* manager = g_browser_process->profile_manager()) {
+        for (Profile* profile : manager->GetLoadedProfiles())
+          if (profile->IsRegularProfile()) out.push_back(profile->GetPrefs());
+      }
+      return out;
+    }));
+    return true;
+  }();
+  (void)source_set;
   // Per Profile: its window with the most pins (the most recently used of equals).
   std::vector<Profile*> order;
   std::map<Profile*, std::vector<BrowserWindowInterface*>> windows_of;
@@ -714,6 +731,7 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
     std::string folder;
     CollectedProfile profile;
     bool read;  // with a window: its pins are read and it is covered
+    PrefService* prefs = nullptr;  // a loaded Profile's own preferences (null for one that is not loaded)
   };
   std::vector<Row> rows;
   std::set<std::string> ids_taken;
@@ -726,7 +744,7 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
       if (folders) {
         (*folders)[collected->id] = profile->GetPath().BaseName().AsUTF8Unsafe();
       }
-      rows.push_back({profile->GetPath().BaseName().AsUTF8Unsafe(), std::move(*collected), true});
+      rows.push_back({profile->GetPath().BaseName().AsUTF8Unsafe(), std::move(*collected), true, profile->GetPrefs()});
     }
   }
   // Every other Profile that exists is listed as well, with its Spaces and not read (no window, or one still restoring): a Space "Move its Spaces" took to it is then seen to have moved,
@@ -741,9 +759,11 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
         continue;  // not a linked Profile, or an excluded one: not listed, not read
       }
       std::optional<CollectedProfile> listed;
+      PrefService* listed_prefs = nullptr;
       if (Profile* loaded = manager->GetProfileByPath(path)) {
         if (!loaded->IsRegularProfile()) continue;
         listed = ReadLoadedWithoutWindow(loaded, ProfileName(loaded));
+        listed_prefs = loaded->GetPrefs();
       } else if (const auto cached = DiskReads().find(path); cached != DiskReads().end() && cached->second.profile) {
         listed = *cached->second.profile;
         listed->name = base::UTF16ToUTF8(entry->GetLocalProfileName());
@@ -751,15 +771,38 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
         listed->closed_all_windows = ProfilesThatHadAWindow().contains(listed->id) && !browser_shutdown::HasShutdownStarted() && !browser_shutdown::IsTryingToQuit();
       }
       if (listed && ids_taken.insert(listed->id).second) {
-        rows.push_back({path.BaseName().AsUTF8Unsafe(), std::move(*listed), false});
+        rows.push_back({path.BaseName().AsUTF8Unsafe(), std::move(*listed), false, listed_prefs});
       }
     }
   }
   std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return FolderBefore(a.folder, b.folder); });
   crescent::sync::PublishSnapshot snapshot;
+  // The record of deletions (removal_prefs.h) is for a collection that has the ids: a look with none (a dry one) says nothing of what was deleted.
+  RemovalLedger* ledger = RemovalLedger::Get();
+  crescent::removals::Noted noted;
+  noted.on = ids && ledger->ready();
+  if (noted.on) {
+    noted.vault = ledger->vault();
+    noted.file = ledger->file();
+  }
   for (const Row& row : rows) {
     // (A Profile with no window whose last Space the person deleted is listed, not covered, and marked `emptied`: its Spaces go to the Trash, its Favorites stay: EmptiedOnPurpose.)
-    AppendProfile(row.profile, &snapshot, ids, row.read);
+    AppendProfile(row.profile, &snapshot, ids, row.read, &noted);
+    // The first round that reads a marker adds the vault and the Hub's id of the thing, which never change after; written before any send (the send's commit holds the preference).
+    if (noted.on && row.prefs && ids) {
+      const std::string made_up = MadeUpHomeId(row.profile.id);
+      std::vector<crescent::removals::Marker> held = ReadRemovalMarkers(row.prefs);
+      if (crescent::removals::BindMarkers(&held, noted.vault, [&](const std::string&, const std::string& thing) { return thing == made_up ? thing : ids->HubId(row.profile.id, thing); }) > 0) {
+        WriteRemovalMarkers(row.prefs, held);
+      }
+    }
+  }
+  if (noted.on) {
+    // Markers that are finished, or whose thing is here again, end (the file first). Those made for another vault do nothing and are left; one the ids contradict is never used.
+    std::set<std::string> ended = noted.use.finished;
+    ended.insert(noted.withdrawn.begin(), noted.withdrawn.end());
+    ledger->Ended(ended);
+    if (!noted.use.contradicted.empty()) LOG(WARNING) << "removals: " << noted.use.contradicted.size() << " marker(s) do not agree with the ids kept; they are not used";
   }
   return snapshot;
 }

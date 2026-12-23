@@ -1515,6 +1515,24 @@
     "recovery_kit_name.h": {
       "provenance": "crescent"
     },
+    "removal_markers.h": {
+      "provenance": "crescent"
+    },
+    "removal_markers_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "removal_prefs.cc": {
+      "provenance": "crescent"
+    },
+    "removal_prefs.h": {
+      "provenance": "crescent"
+    },
+    "removal_repair.cc": {
+      "provenance": "crescent"
+    },
+    "removal_repair.h": {
+      "provenance": "crescent"
+    },
     "replica_slots.h": {
       "provenance": "crescent"
     },

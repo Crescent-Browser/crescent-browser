@@ -318,7 +318,7 @@ class Executor {
             return crescent::sync::SpaceHoldsOnlyWhatThePlanKnew(CollectPublishSnapshot(nullptr, &ids, &only, nullptr), hub_profile, space, name, icon, known);
           },
           place.profile->GetWeakPtr(), *ids_, std::set<std::string>(a.covers.begin(), a.covers.end()), a.profile, a.id, a.name, a.icon);
-      return RemoveLastSpaceNow(*from, *raw, std::move(unchanged));
+      return RemoveLastSpaceNow(*from, *raw, removals::Why::kApplied, std::move(unchanged));
     }
     const auto window = std::find_if(place.windows.begin(), place.windows.end(), [](BrowserWindowInterface* candidate) { return CanUseArchive(candidate); });
     if (window == place.windows.end()) {
@@ -345,7 +345,7 @@ class Executor {
     if (!SpaceMayBeDeletedBySync(*window, *raw)) {
       return false;
     }
-    RemoveSpaceNow(*window, *raw, into);
+    RemoveSpaceNow(*window, *raw, removals::Why::kApplied, into);
     const bool gone = !HasSpaceID(prefs->GetDict(kWorkspaceRegistryPref), *raw);
     if (gone && archived_) {
       crescent::mass_removal::NoteArchived(archived_, a.id, *raw, {a.profile, into, into_name});
@@ -488,7 +488,7 @@ class Executor {
       }
       KeepATab(window, closing);
     }
-    return DeleteFolderNow(place.profile, *raw);
+    return DeleteFolderNow(place.profile, *raw, removals::Why::kApplied);
   }
 
   // ---- Pins ----
@@ -641,11 +641,11 @@ class Executor {
         const int index = model->GetIndexOfTab(tab);
         if (index == TabStripModel::kNoTab) continue;
         // Closed on purpose: the Profile stops keeping it, also while its page asks whether to leave (window_pins.h).
-        ForgetPinWhenClosed(tab->GetContents());
+        ForgetPinWhenClosed(tab->GetContents(), removals::Why::kApplied);
         model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
       }
     }
-    ForgetRetainedPin(place.profile, *raw);
+    ForgetRetainedPin(place.profile, *raw, removals::Why::kApplied);
     PrefService* prefs = place.profile->GetPrefs();
     base::DictValue library = prefs->GetDict(kImportedLibraryPref).Clone();
     if (!library.empty() && IsValidImportedLibrary(library) && TombstoneImportedNodes(library, {*raw})) {
@@ -700,7 +700,7 @@ class Executor {
         for (tabs::TabInterface* tab : closing) {
           const int index = model->GetIndexOfTab(tab);
           if (index == TabStripModel::kNoTab) continue;
-          ForgetPinWhenClosed(tab->GetContents());  // closed on purpose: the Profile stops keeping it
+          ForgetPinWhenClosed(tab->GetContents(), removals::Why::kApplied);  // closed on purpose: the Profile stops keeping it
           model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
         }
       }
@@ -724,7 +724,7 @@ class Executor {
       RenewIdentity(tab->GetContents());
     }
     // Nothing to unpin (no copy here), or the placeholders are closed: the Profile stops keeping the pin, and that is done.
-    ForgetRetainedPin(place.profile, *raw);
+    ForgetRetainedPin(place.profile, *raw, removals::Why::kApplied);
     ForgetQueuedPinReports(place.profile, *raw);  // (an edit queued just before its window closed would otherwise make the pin the Profile's again)
     PrefService* prefs = place.profile->GetPrefs();
     base::DictValue library = prefs->GetDict(kImportedLibraryPref).Clone();

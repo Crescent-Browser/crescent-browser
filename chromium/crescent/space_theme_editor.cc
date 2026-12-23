@@ -1,4 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/removal_prefs.h"
 #include "crescent/space_theme_editor.h"
 #include "crescent/space_create_policy.h"
 #include "crescent/subtle_scroll.h"
@@ -2778,7 +2779,7 @@ class CreateSpacePanel : public views::View,
     done_ = true;
     if (editor_view_) editor_view_->Discard();
     if (how == CreatePanelExit::kBackToPrevious && !previous_.empty()) SwitchSpace(window_.get(), previous_);
-    RemoveSpaceNow(window_.get(), space_);
+    RemoveSpaceNow(window_.get(), space_, removals::Why::kDraft);
     Close();
     // The removal above can be refused (no Archive in the window, ...): the draft then goes with the sweep, after the panel has left.
     SweepOrphanDraftsSoon(owner_);
@@ -3231,8 +3232,8 @@ void RemoveDraftRecord(Profile* profile, const std::string& id) {
   auto registry = prefs->GetDict(kWorkspaceRegistryPref).Clone();
   auto folders = prefs->GetDict(kSidebarFoldersPref).Clone();
   if (!IsDraftSpaceId(registry, id) || !RemoveSpace(registry, folders, id)) return;
-  prefs->SetDict(kSidebarFoldersPref, std::move(folders));
-  prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
+  SetSidebarFolders(prefs, std::move(folders), removals::Why::kDraft);
+  SetSpaceRegistry(prefs, std::move(registry), removals::Why::kDraft);
 }
 }  // namespace
 
@@ -3259,7 +3260,7 @@ void SweepOrphanDrafts(Profile* profile) {
     }
   }
   for (const auto& id : orphans) {
-    if (window) RemoveSpaceNow(window, id);
+    if (window) RemoveSpaceNow(window, id, removals::Why::kDraft);
     if (SpaceRecord(prefs, id)) RemoveDraftRecord(profile, id);
   }
 }

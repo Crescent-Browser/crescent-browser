@@ -601,7 +601,7 @@ std::vector<base::WeakPtr<content::WebContents>> CloseTabsIntoArchive(
           if (page && page->IsPinned()) model->SetTabPinned(model->GetIndexOfTab(page.get()), false);
       }
       for (tabs::TabInterface* page : here())
-        if (!page->IsPinned()) ForgetRetainedPin(profile, TabArchiveIdentity(page->GetContents()));
+        if (!page->IsPinned()) ForgetRetainedPin(profile, TabArchiveIdentity(page->GetContents()), removals::Why::kPersonDeleted);
     }
     // Its record is of the Space that stays; so is the page, should it ask to be kept.
     for (tabs::TabInterface* page : here()) SetTabSpace(page->GetContents(), into);

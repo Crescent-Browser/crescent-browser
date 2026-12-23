@@ -18,6 +18,7 @@
 
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
+#include "crescent/removal_markers.h"
 
 class BrowserWindowInterface;
 class Profile;
@@ -95,8 +96,8 @@ bool NoteIfSpaceCannotMove(BrowserWindowInterface* window, const std::string& sp
 // Not for a Profile's last Space. Its pages are kept in the Archive under
 // `into` when that is another Space of the Profile (sync: the main Space the
 // pull leaves, which may not be first yet), else under the main Space.
-void RemoveSpaceNow(BrowserWindowInterface* window, const std::string& space_id,
-                    const std::string& into = std::string());
+// `why`: the person's own deletion (kPersonDeleted), the apply round's (kApplied: what another computer deleted) or a draft the person cancelled (kDraft); only the first writes markers.
+void RemoveSpaceNow(BrowserWindowInterface* window, const std::string& space_id, removals::Why why, const std::string& into = std::string());
 
 
 
@@ -104,7 +105,7 @@ void RemoveSpaceNow(BrowserWindowInterface* window, const std::string& space_id,
 // under way when this returns, and asking again meanwhile is quiet), every page of the Space (pins and Today tabs) goes into the Archive of the same Profile, and the Profile is left with no Space
 // (kProfileSpacesRemovedPref, kProfileTrashedSpacePref name it, so that sync never makes it again). False when the Space is still there (under way, refused, or no other Profile here has a Space to take the
 // window); true when it is gone. `unchanged` is looked at again right before the Space goes (after the window has moved): false keeps it.
-bool RemoveLastSpaceNow(BrowserWindowInterface* window, const std::string& space_id, base::RepeatingCallback<bool()> unchanged = base::RepeatingCallback<bool()>());
+bool RemoveLastSpaceNow(BrowserWindowInterface* window, const std::string& space_id, removals::Why why, base::RepeatingCallback<bool()> unchanged = base::RepeatingCallback<bool()>());
 // Whether every page of the Space can go into `window`'s Archive: what a Space another computer deleted has to find before it is deleted here (the ordinary one the person chooses is not asked).
 bool SpaceMayBeDeletedBySync(BrowserWindowInterface* window, const std::string& space_id);
 
@@ -141,7 +142,8 @@ void ConfirmDeleteFolder(BrowserWindowInterface* window, const std::string& fold
 // ConfirmDeleteFolder does once the person agrees: their pins close in every
 // window of the Profile. False when the folder is unknown or the Profile's
 // Spaces cannot be edited.
-bool DeleteFolderNow(Profile* profile, const std::string& folder_id);
+// `why`: kPersonDeleted for the person's Delete Folder, kApplied for a folder another computer deleted.
+bool DeleteFolderNow(Profile* profile, const std::string& folder_id, removals::Why why);
 
 // What a Space holds that is not yet a tab: the imported pins the materializer has not made (a collapsed folder's, a Space not opened yet), as the Manage Spaces card lists
 // them. A pinned split view of two pages is one row (`titles`/`urls` of both panes); any other pin is a row of one. In the Space's order.

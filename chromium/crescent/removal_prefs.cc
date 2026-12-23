@@ -1,0 +1,409 @@
+// Copyright 2026 Crescent Authors. MIT License.
+#include "crescent/removal_prefs.h"
+
+#include <algorithm>
+#include <optional>
+#include <utility>
+
+#include "base/command_line.h"
+#include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
+#include "base/functional/bind.h"
+#include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
+#include "base/logging.h"
+#include "base/no_destructor.h"
+#include "base/rand_util.h"
+#include "base/strings/string_number_conversions.h"
+#include "base/task/thread_pool.h"
+#include "base/time/time.h"
+#include "components/prefs/pref_service.h"
+#include "crescent/folder_registry.h"
+#include "crescent/phone_sync_files.h"
+#include "crescent/workspace_registry.h"
+
+namespace crescent {
+
+namespace {
+
+std::string Text(const base::DictValue& dict, const char* key) {
+  const std::string* value = dict.FindString(key);
+  return value ? *value : std::string();
+}
+
+std::set<std::string> IdsOf(const base::DictValue& dict, const char* list) {
+  std::set<std::string> out;
+  const base::ListValue* records = dict.FindList(list);
+  if (!records) return out;
+  for (const base::Value& value : *records) {
+    const base::DictValue* record = value.GetIfDict();
+    const std::string* id = record ? record->FindString("id") : nullptr;
+    if (id && !id->empty()) out.insert(*id);
+  }
+  return out;
+}
+
+// The ids of the Spaces that are drafts (a Space the person is still making): never marked, whatever the reason.
+std::set<std::string> DraftIds(const base::DictValue& registry) {
+  std::set<std::string> out;
+  const base::ListValue* spaces = registry.FindList("spaces");
+  if (!spaces) return out;
+  for (const base::Value& value : *spaces) {
+    const base::DictValue* record = value.GetIfDict();
+    if (record && IsDraftSpaceRecord(*record) && record->FindString("id")) out.insert(*record->FindString("id"));
+  }
+  return out;
+}
+
+// What a write named a reason for, by Profile, since the check last looked (QA only).
+std::map<PrefService*, std::set<std::string>>& Declared() {
+  static base::NoDestructor<std::map<PrefService*, std::set<std::string>>> declared;
+  return *declared;
+}
+// The ids each Profile's two lists held when the check last looked (QA only).
+struct Seen {
+  bool known = false;
+  std::set<std::string> spaces, folders;
+};
+std::map<PrefService*, Seen>& SeenLists() {
+  static base::NoDestructor<std::map<PrefService*, Seen>> seen;
+  return *seen;
+}
+int g_undeclared = 0;
+
+void Complain(const char* list, const std::set<std::string>& ids) {
+  if (ids.empty()) return;
+  g_undeclared += static_cast<int>(ids.size());
+  LOG(ERROR) << "removals: " << ids.size() << " " << list << " id(s) left a list with no marker and no named reason";
+}
+
+void WriteList(PrefService* prefs, const char* key, base::DictValue value, removals::Why why, bool spaces) {
+  const base::DictValue& old = prefs->GetDict(key);
+  const char* list = spaces ? "spaces" : "folders";
+  const std::set<std::string> before = IdsOf(old, list), after = IdsOf(value, list);
+  std::set<std::string> dropped;
+  for (const std::string& id : before)
+    if (!after.count(id)) dropped.insert(id);
+  if (spaces) {
+    for (const std::string& draft : DraftIds(old)) dropped.erase(draft);
+  }
+  std::vector<removals::Marker> added;
+  if (!dropped.empty()) {
+    if (removals::WritesMarker(why)) {
+      for (const std::string& id : dropped) added.push_back(NewMarker(spaces ? removals::kSpace : removals::kFolder, id));
+    } else if (CheckingRemovals()) {
+      Declared()[prefs].insert(dropped.begin(), dropped.end());
+    }
+  }
+  if (!added.empty()) AddMarkers(prefs, added);
+  prefs->SetDict(key, std::move(value));
+  // A thing that is in the list again is not deleted: its marker ends.
+  std::vector<removals::Marker> markers = ReadRemovalMarkers(prefs);
+  if (!markers.empty()) {
+    removals::Present present;
+    (spaces ? present.spaces : present.folders) = after;
+    std::set<std::string> withdrawn;
+    removals::DropPresent(&markers, present, false, !spaces, spaces, &withdrawn);
+    if (!withdrawn.empty()) RemovalLedger::Get()->Ended(withdrawn);
+  }
+  if (!added.empty()) prefs->CommitPendingWrite();  // (a deletion is written now, not with the next lazy write: a crash in between would bring the thing back)
+}
+
+}  // namespace
+
+std::vector<removals::Marker> ReadRemovalMarkers(PrefService* prefs) {
+  std::vector<removals::Marker> out;
+  if (!prefs->FindPreference(kRemovalMarkersPref)) return out;
+  for (const base::Value& value : prefs->GetList(kRemovalMarkersPref)) {
+    const base::DictValue* dict = value.GetIfDict();
+    if (!dict) continue;
+    removals::Marker marker;
+    marker.id = Text(*dict, "id");
+    marker.thing = Text(*dict, "thing");
+    marker.type = Text(*dict, "type");
+    marker.vault = Text(*dict, "vault");
+    marker.hub = Text(*dict, "hub");
+    if (removals::MarkerIsWhole(marker)) out.push_back(std::move(marker));
+  }
+  return out;
+}
+
+void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>& markers) {
+  base::ListValue list;
+  for (const removals::Marker& marker : markers) {
+    base::DictValue dict;
+    dict.Set("id", marker.id);
+    dict.Set("thing", marker.thing);
+    dict.Set("type", marker.type);
+    if (!marker.vault.empty()) dict.Set("vault", marker.vault);
+    if (!marker.hub.empty()) dict.Set("hub", marker.hub);
+    list.Append(std::move(dict));
+  }
+  prefs->SetList(kRemovalMarkersPref, std::move(list));
+}
+
+removals::Marker NewMarker(const char* type, const std::string& thing) {
+  removals::Marker marker;
+  marker.id = base::HexEncode(base::RandBytesAsVector(12));  // 24 characters of 0-9 and A-F
+  marker.type = type;
+  marker.thing = thing;
+  return marker;
+}
+
+void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& added) {
+  if (!prefs->FindPreference(kRemovalMarkersPref)) return;
+  std::vector<removals::Marker> markers = ReadRemovalMarkers(prefs);
+  bool changed = false;
+  for (const removals::Marker& marker : added) changed = removals::AddMarker(&markers, marker) || changed;
+  if (changed) WriteRemovalMarkers(prefs, markers);
+}
+
+void NoteDeleted(PrefService* prefs, const char* type, const std::set<std::string>& things) {
+  std::vector<removals::Marker> added;
+  for (const std::string& thing : things)
+    if (!thing.empty()) added.push_back(NewMarker(type, thing));
+  if (added.empty()) return;
+  AddMarkers(prefs, added);
+  prefs->CommitPendingWrite();
+}
+
+removals::Present PresentIn(PrefService* prefs) {
+  removals::Present out;
+  out.spaces = IdsOf(prefs->GetDict(kWorkspaceRegistryPref), "spaces");
+  out.folders = IdsOf(prefs->GetDict(kSidebarFoldersPref), "folders");
+  if (prefs->FindPreference(kKeptPinsPref)) {
+    for (const base::Value& value : prefs->GetList(kKeptPinsPref)) {
+      const base::DictValue* dict = value.GetIfDict();
+      const std::string* id = dict ? dict->FindString("id") : nullptr;
+      if (id && !id->empty()) out.pins.insert(*id);
+    }
+  }
+  return out;
+}
+
+void SetSpaceRegistry(PrefService* prefs, base::DictValue registry, removals::Why why) {
+  WriteList(prefs, kWorkspaceRegistryPref, std::move(registry), why, /*spaces=*/true);
+}
+
+void SetSidebarFolders(PrefService* prefs, base::DictValue folders, removals::Why why) {
+  WriteList(prefs, kSidebarFoldersPref, std::move(folders), why, /*spaces=*/false);
+}
+
+bool CheckingRemovals() {
+  static const bool on = [] {
+    const base::CommandLine* line = base::CommandLine::ForCurrentProcess();
+    return line && (line->HasSwitch("crescent-check-removals") || line->HasSwitch("crescent-phone-sync-qa"));
+  }();
+  return on;
+}
+
+void CheckRemovals(PrefService* prefs) {
+  if (!CheckingRemovals() || !prefs->FindPreference(kWorkspaceRegistryPref) || !prefs->FindPreference(kSidebarFoldersPref)) return;
+  Seen now;
+  now.known = true;
+  now.spaces = IdsOf(prefs->GetDict(kWorkspaceRegistryPref), "spaces");
+  now.folders = IdsOf(prefs->GetDict(kSidebarFoldersPref), "folders");
+  std::set<std::string> marked;
+  for (const removals::Marker& marker : ReadRemovalMarkers(prefs)) marked.insert(marker.thing);
+  std::set<std::string> declared;
+  if (const auto it = Declared().find(prefs); it != Declared().end()) {
+    declared = std::move(it->second);
+    Declared().erase(it);
+  }
+  Seen& last = SeenLists()[prefs];
+  if (last.known) {
+    for (const std::string& draft : DraftIds(prefs->GetDict(kWorkspaceRegistryPref))) marked.insert(draft);
+    // (a marker may have ended since the drop: the ledger's file says so; what ended was marked when it left)
+    std::set<std::string> ended = marked;
+    ended.insert(declared.begin(), declared.end());
+    Complain("Space", removals::UndeclaredDrops(last.spaces, now.spaces, ended, false));
+    Complain("folder", removals::UndeclaredDrops(last.folders, now.folders, ended, false));
+  }
+  last = std::move(now);
+}
+
+void DeclareDropped(PrefService* prefs, const std::set<std::string>& ids) {
+  if (CheckingRemovals()) Declared()[prefs].insert(ids.begin(), ids.end());
+}
+
+void CheckDropped(PrefService* prefs, const std::set<std::string>& dropped, const std::set<std::string>& marked) {
+  if (!CheckingRemovals()) return;
+  std::set<std::string> declared;
+  if (const auto it = Declared().find(prefs); it != Declared().end()) declared = it->second;
+  std::set<std::string> ended = marked;
+  ended.insert(declared.begin(), declared.end());
+  Complain("pin", removals::UndeclaredDrops(dropped, {}, ended, false));
+}
+
+int UndeclaredDropCount() {
+  return g_undeclared;
+}
+
+// ---------------------------------------------------------------- removals.json --
+
+namespace {
+
+constexpr int kFileVersion = 1;
+
+std::string Serialize(const removals::File& file) {
+  base::DictValue dict;
+  dict.Set("version", kFileVersion);
+  dict.Set("vault", file.vault);
+  base::ListValue finished;
+  for (const std::string& id : file.finished) finished.Append(id);
+  dict.Set("finished", std::move(finished));
+  dict.Set("watches", sync::WatchesToJson(file.watches));  // (the core's own text of them, kept as one string)
+  std::string text;
+  base::JSONWriter::Write(dict, &text);
+  return text;
+}
+
+std::optional<removals::File> Parse(const std::string& text) {
+  std::optional<base::DictValue> dict = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+  if (!dict || dict->FindInt("version") != kFileVersion) return std::nullopt;
+  removals::File file;
+  file.vault = Text(*dict, "vault");
+  if (const base::ListValue* finished = dict->FindList("finished")) {
+    for (const base::Value& value : *finished)
+      if (value.is_string() && removals::ValidMarkerId(value.GetString())) file.finished.push_back(value.GetString());
+  }
+  file.watches = sync::WatchesFromJson(Text(*dict, "watches"));
+  return file;
+}
+
+bool WriteFile(base::FilePath path, std::string text) {
+  base::CreateDirectory(path.DirName());
+  return base::ImportantFileWriter::WriteFileAtomically(path, text, "CrescentRemovals");
+}
+
+scoped_refptr<base::SequencedTaskRunner> FileRunner() {
+  static base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>> runner(
+      base::ThreadPool::CreateSequencedTaskRunner({base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::BLOCK_SHUTDOWN}));
+  return *runner;
+}
+
+// The preferences of the Profiles that are loaded: supplied by the host that reads Profiles (SetLoadedPrefsSource).
+RemovalLedger::PrefsSource& Source() {
+  static base::NoDestructor<RemovalLedger::PrefsSource> source;
+  return *source;
+}
+
+}  // namespace
+
+// static
+RemovalLedger* RemovalLedger::Get() {
+  static base::NoDestructor<RemovalLedger> ledger;
+  return ledger.get();
+}
+
+RemovalLedger::RemovalLedger() = default;
+RemovalLedger::~RemovalLedger() = default;
+
+void RemovalLedger::SetLoadedPrefsSource(PrefsSource source) {
+  Source() = std::move(source);
+}
+
+void RemovalLedger::Bind(const base::FilePath& file, const std::string& vault) {
+  if (vault.empty() || file.empty()) {
+    Unbind();
+    return;
+  }
+  if (ready_ && path_ == file && file_.vault == vault) return;
+  if (!ready_ && path_ == file && reading_vault_ == vault) return;  // being read
+  ++generation_;
+  path_ = file;
+  ready_ = false;
+  reading_vault_ = vault;
+  FileRunner()->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&phone_sync::ReadSyncFile, file),
+                                           base::BindOnce(&RemovalLedger::OnRead, weak_factory_.GetWeakPtr(), generation_, file, vault));
+}
+
+void RemovalLedger::Unbind() {
+  ++generation_;
+  ready_ = false;
+  path_.clear();
+  reading_vault_.clear();
+  file_ = removals::File();
+}
+
+void RemovalLedger::OnRead(uint64_t generation, base::FilePath file, std::string vault, std::optional<std::string> text) {
+  if (generation != generation_ || file != path_) return;
+  unreadable_ = false;
+  removals::File read;
+  if (!text) {
+    unreadable_ = true;  // taken for an empty file: nothing is lost by it (docs/plans/removals-without-questions.md, 7.2)
+  } else if (!text->empty()) {
+    if (std::optional<removals::File> parsed = Parse(*text)) {
+      read = std::move(*parsed);
+    } else {
+      unreadable_ = true;
+    }
+  }
+  file_ = removals::ForVault(std::move(read), vault);
+  removals::ExpireWatches(&file_, base::Time::Now().InMillisecondsSinceUnixEpoch());
+  ready_ = true;
+  reading_vault_.clear();
+  if (!waiting_ended_.empty()) {
+    std::set<std::string> ended = std::move(waiting_ended_);
+    waiting_ended_.clear();
+    Ended(ended);
+  }
+}
+
+void RemovalLedger::Write(base::OnceClosure then) {
+  FileRunner()->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&WriteFile, path_, Serialize(file_)),
+                                           base::BindOnce(
+                                               [](base::OnceClosure then, bool ok) {
+                                                 if (!ok) {
+                                                   LOG(WARNING) << "removals: removals.json could not be kept; the markers stay";
+                                                   return;
+                                                 }
+                                                 if (then) std::move(then).Run();
+                                               },
+                                               std::move(then)));
+}
+
+void RemovalLedger::Ended(const std::set<std::string>& ids) {
+  if (ids.empty()) return;
+  if (!ready_) {
+    waiting_ended_.insert(ids.begin(), ids.end());
+    return;
+  }
+  if (removals::Finish(&file_, ids)) {
+    Write(base::BindOnce(&RemovalLedger::DropEnded, weak_factory_.GetWeakPtr(), ids));  // the file first, then the preferences
+  } else {
+    DropEnded(ids);
+  }
+}
+
+void RemovalLedger::AddWatches(const std::vector<sync::RemovalWatch>& watches, int64_t now_ms) {
+  if (!ready_) return;
+  removals::KeepWatches(&file_, watches);
+  removals::ExpireWatches(&file_, now_ms);
+  Write(base::OnceClosure());
+}
+
+void RemovalLedger::WatchesRepaired(const std::vector<sync::RemovalWatch>& asked, std::vector<sync::RemovalWatch> rest, int64_t now_ms) {
+  if (!ready_) return;
+  const auto same = [](const sync::RemovalWatch& a, const sync::RemovalWatch& b) { return a.root == b.root && a.deletion == b.deletion; };
+  for (const sync::RemovalWatch& have : file_.watches) {
+    const bool was_asked = std::any_of(asked.begin(), asked.end(), [&](const sync::RemovalWatch& one) { return same(one, have); });
+    if (!was_asked) rest.push_back(have);  // made since the repair was asked
+  }
+  file_.watches = std::move(rest);
+  removals::ExpireWatches(&file_, now_ms);
+  Write(base::OnceClosure());
+}
+
+void RemovalLedger::DropEnded(const std::set<std::string>& ids) {
+  if (!Source()) return;
+  for (PrefService* prefs : Source().Run()) {
+    if (!prefs->FindPreference(kRemovalMarkersPref)) continue;
+    std::vector<removals::Marker> markers = ReadRemovalMarkers(prefs);
+    if (removals::DropEnded(&markers, ids) == 0) continue;
+    WriteRemovalMarkers(prefs, markers);
+    prefs->CommitPendingWrite();
+  }
+}
+
+}  // namespace crescent

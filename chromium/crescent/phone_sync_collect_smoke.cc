@@ -1670,6 +1670,90 @@ void APartialRestoreIsNotAnUnpin() {
 
 }  // namespace
 
+// What the person deleted here (crescent/removal_markers.h, docs/plans/removals-without-questions.md 7.1 and 7.2): the snapshot notes removals, a marker of this vault that is not finished names the thing's
+// Hub id, and the others do nothing.
+void DeletionsAreNoted() {
+  using crescent::removals::Marker;
+  using crescent::removals::Noted;
+  const CollectedProfile full = Full();
+  const auto marker = [](const std::string& id, const std::string& type, const std::string& thing, const std::string& vault = "", const std::string& hub = "") {
+    Marker m;
+    m.id = id;
+    m.type = type;
+    m.thing = thing;
+    m.vault = vault;
+    m.hub = hub;
+    return m;
+  };
+  const std::string gone_pin = "pin-gone", gone_folder = "folder-gone";
+  CollectedProfile read = full;
+  read.markers = {marker("m1", "pin", gone_pin), marker("m2", "folder", gone_folder), marker("m3", "space", "aaaaaaaa-0000-4000-8000-000000000009", "other-vault", "x_y"), marker("m4", "pin", "pin-1")};
+  const auto hub_id = [&](const std::string& raw) { return std::string(kProfile) + "_" + raw; };
+
+  PublishSnapshot off;
+  AppendProfile(read, &off);
+  Check(!off.removals_noted && off.removals.empty(), "with no record of deletions the snapshot notes none (a missing thing is trashed as it always was)");
+
+  Noted noted;
+  noted.on = true;
+  noted.vault = "vault-1";
+  PublishSnapshot on;
+  AppendProfile(read, &on, nullptr, true, &noted);
+  Check(on.removals_noted, "with it, the snapshot notes removals");
+  Check(on.removals.size() == 2 && on.removals.at(hub_id(gone_pin)) == "m1" && on.removals.at(hub_id(gone_folder)) == "m2", "a marker names the thing's Hub id, whatever its type");
+  Check(noted.use.other_vault.count("m3") == 1 && !on.removals.count("x_y"), "a marker made for another vault does nothing");
+  Check(noted.withdrawn == std::set<std::string>({"m4"}) && noted.use.finished.empty(), "a marker of a pin that is in the list again ends: the person has it");
+  Check(!on.removals.count(hub_id("pin-1")), "and names nothing");
+
+  // A finished marker does nothing, and a missing file finishes nothing.
+  Noted finished;
+  finished.on = true;
+  finished.vault = "vault-1";
+  finished.file.vault = "vault-1";
+  finished.file.finished = {"m1"};
+  PublishSnapshot after;
+  AppendProfile(read, &after, nullptr, true, &finished);
+  Check(after.removals.size() == 1 && !after.removals.count(hub_id(gone_pin)) && finished.use.finished.count("m1") == 1, "a marker that is in removals.json as finished does nothing");
+
+  // A marker whose Hub id the ids do not give now is never used: nothing is trashed for an id that changed.
+  read.markers = {marker("m5", "pin", gone_pin, "vault-1", "phone-made-id")};
+  Noted contradicted;
+  contradicted.on = true;
+  contradicted.vault = "vault-1";
+  PublishSnapshot unused;
+  AppendProfile(read, &unused, nullptr, true, &contradicted);
+  Check(unused.removals.empty() && contradicted.use.contradicted.count("m5") == 1, "a marker whose stored Hub id the ids contradict trashes nothing");
+  NodeIds ids;
+  ids.Keep(kProfile, gone_pin, "phone-made-id");
+  PublishSnapshot agreed;
+  Noted agree;
+  agree.on = true;
+  agree.vault = "vault-1";
+  AppendProfile(read, &agreed, &ids, true, &agree);
+  Check(agreed.removals.count("phone-made-id") == 1 && agree.use.contradicted.empty(), "and one the ids agree with is used");
+
+  // A Profile that is not read cannot say what is in its folders and pins: a marker for a thing the browser has not read is not withdrawn by their absence.
+  read.markers = {marker("m6", "pin", "pin-1"), marker("m7", "space", kHome)};
+  Noted unread;
+  unread.on = true;
+  unread.vault = "vault-1";
+  PublishSnapshot listed;
+  AppendProfile(read, &listed, nullptr, /*covered=*/false, &unread);
+  Check(unread.withdrawn == std::set<std::string>({"m7"}), "a Profile that is only listed withdraws by its Spaces, not by its pins");
+
+  // The Preferences file of a Profile with no window carries its markers.
+  const std::string windowless = std::string("{\"crescent\":{\"profile_id\":\"") + kProfile + "\",\"removal_markers\":[{\"id\":\"a1\",\"thing\":\"" + kHome + "\",\"type\":\"space\",\"vault\":\"v\",\"hub\":\"h\"},{\"id\":\"bad id\",\"thing\":\"x\",\"type\":\"pin\"}]}}";
+  const std::optional<CollectedProfile> parsed = ParseWindowlessProfile(windowless, "Work");
+  Check(parsed && parsed->markers.size() == 1 && parsed->markers[0].id == "a1" && parsed->markers[0].hub == "h", "a Profile with no window gives its markers, an unfit one left out");
+
+  // A new marker is something to send though no node changed; and so is its absence.
+  PublishSnapshot a = on, b = on;
+  b.removals.clear();
+  Check(SnapshotKey(a) != SnapshotKey(b), "a new marker changes what is sent");
+  b = on;
+  Check(SnapshotKey(a) == SnapshotKey(b), "the same markers do not");
+}
+
 int main(int argc, char** argv) {
   base::AtExitManager at_exit;
   base::CommandLine::Init(argc, argv);
@@ -1705,6 +1789,7 @@ int main(int argc, char** argv) {
   StripOrder();
   OwnFiles();
   APartialRestoreIsNotAnUnpin();
+  DeletionsAreNoted();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

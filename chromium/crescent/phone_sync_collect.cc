@@ -315,6 +315,23 @@ std::optional<CollectedProfile> ParseWindowlessProfile(std::string_view preferen
       for (const base::Value& entry : *removed)
         if (entry.is_string()) out->removed_pins.insert(entry.GetString());
     }
+    if (const base::ListValue* markers = crescent->FindList("removal_markers")) {
+      for (const base::Value& entry : *markers) {
+        const base::DictValue* dict = entry.GetIfDict();
+        if (!dict) continue;
+        const auto text = [dict](const char* key) {
+          const std::string* field = dict->FindString(key);
+          return field ? *field : std::string();
+        };
+        crescent::removals::Marker marker;
+        marker.id = text("id");
+        marker.thing = text("thing");
+        marker.type = text("type");
+        marker.vault = text("vault");
+        marker.hub = text("hub");
+        if (crescent::removals::MarkerIsWhole(marker)) out->markers.push_back(std::move(marker));
+      }
+    }
   }
   return out;
 }
@@ -333,7 +350,7 @@ std::string ParseProfileIdClaim(std::string_view preferences) {
   return ReadProfileIdClaim(preferences).value_or(std::string());
 }
 
-void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot* snapshot, const NodeIds* ids, bool covered) {
+void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot* snapshot, const NodeIds* ids, bool covered, crescent::removals::Noted* noted) {
   if (read.id.empty()) {
     return;
   }
@@ -372,6 +389,22 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
   // The browser keeps its pins across restarts and notes those removed (crescent/kept_pins.h), so that a pin lost at a start is told from one the person removed.
   snapshot->pins_kept = true;
   for (const std::string& identity : profile.removed_pins) snapshot->removed_pins[profile.id].insert(node_id(identity));
+  // The deletions the person made here (docs/plans/removals-without-questions.md, 7.1): a thing the browser lacks with no marker was lost, and is brought back. A Profile that is not read cannot say what
+  // is in its folders and pins, only its Spaces.
+  if (noted && noted->on) {
+    snapshot->removals_noted = true;
+    std::vector<crescent::removals::Marker> markers = read.markers;
+    crescent::removals::Present present;
+    for (const CollectedSpace& space : profile.spaces) present.spaces.insert(space.id);
+    for (const CollectedFolder& folder : profile.folders) present.folders.insert(folder.id);
+    for (const CollectedPin& pin : profile.pins) present.pins.insert(pin.identity);
+    crescent::removals::DropPresent(&markers, present, covered, covered, true, &noted->withdrawn);
+    const crescent::removals::Use use = crescent::removals::UseMarkers(markers, noted->vault, noted->file, [&](const std::string&, const std::string& thing) { return node_id(thing); });
+    for (const auto& [hub, marker] : use.removals) snapshot->removals[hub] = marker;
+    noted->use.finished.insert(use.finished.begin(), use.finished.end());
+    noted->use.other_vault.insert(use.other_vault.begin(), use.other_vault.end());
+    noted->use.contradicted.insert(use.contradicted.begin(), use.contradicted.end());
+  }
 
   std::set<std::string> space_ids;
   std::set<std::string> unclaimed_stand_ins;  // Spaces kept only as a place to open pages in: nothing of theirs is published, their open tabs included (a web tab opened there does not claim one)
@@ -568,6 +601,13 @@ uint64_t SnapshotKey(const crescent::sync::PublishSnapshot& snapshot, bool with_
   }
   for (const auto& [id, owner] : snapshot.removed_spaces) {
     text += "R" + id + "\t" + owner + "\n";
+  }
+  // A new marker is something to send, though no node changed.
+  if (snapshot.removals_noted) {
+    text += "M\n";
+    for (const auto& [id, marker] : snapshot.removals) {
+      text += "M" + id + "\t" + marker + "\n";
+    }
   }
   for (const crescent::sync::PublishNode& n : snapshot.nodes) {
     if (n.type == "tab" && !snapshot.open_tabs) {

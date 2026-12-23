@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/subtle_scroll.h"
+#include "crescent/removal_prefs.h"
 #include "crescent/profile_handoff.h"
 #include "crescent/cloud_account.h"
 #include "crescent/profile_delete.h"
@@ -294,7 +295,15 @@ InPlaceBefore BeforeOf(const base::DictValue& record) {
   before.name_was_default=record.FindBool("name_was_default").value_or(true);
   return before;
 }
-void RestoreDict(PrefService* prefs,const char* key,const base::DictValue& before) {
+// `why`: a rollback of an attempt (kImported) or the person's own Undo of an import (kPersonDeleted: what the import added and was sent is deleted, and gets markers).
+void RestoreDict(PrefService* prefs,const char* key,const base::DictValue& before,removals::Why why) {
+  const bool spaces=std::string_view(key)==kWorkspaceRegistryPref;
+  const bool folders=std::string_view(key)==kSidebarFoldersPref;
+  if(spaces||folders) {
+    if(spaces) SetSpaceRegistry(prefs,before.Clone(),why); else SetSidebarFolders(prefs,before.Clone(),why);
+    if(before.empty()) prefs->ClearPref(key);
+    return;
+  }
   if(before.empty()) prefs->ClearPref(key);
   else prefs->SetDict(key,before.Clone());
 }
@@ -420,9 +429,9 @@ class InPlaceImport : public base::RefCounted<InPlaceImport> {
     const std::vector<std::string> folder_ids=IdsOf(organization.folders,"folders");
     base::DictValue folders=std::move(organization.folders);
     CarryWelcome(prefs,space_ids.empty()?std::string():space_ids.front(),folders);
-    prefs->SetDict(kWorkspaceRegistryPref,std::move(organization.registry));
-    if(!folders.empty()) prefs->SetDict(kSidebarFoldersPref,std::move(folders));
-    else prefs->ClearPref(kSidebarFoldersPref);
+    SetSpaceRegistry(prefs,std::move(organization.registry),removals::Why::kImported);
+    if(!folders.empty()) SetSidebarFolders(prefs,std::move(folders),removals::Why::kImported);
+    else {SetSidebarFolders(prefs,base::DictValue(),removals::Why::kImported);prefs->ClearPref(kSidebarFoldersPref);}
     if(!organization.profile_icon.empty()) prefs->SetString(kProfileEmojiPref,organization.profile_icon);
     if(const auto* name=applied_.FindString("name")) SetProfileDisplayName(prefs,prefs::kProfileName,prefs::kProfileUsingDefaultName,base::UTF8ToUTF16(*name));
     if(const auto* crescent_profile=applied_.FindDict("crescent_profile")) {
@@ -633,8 +642,8 @@ void RollBackInPlace(Profile* profile,std::optional<import_default::Step> last_d
   const auto record=prefs->GetDict(kImportInPlaceUndoPref).Clone();
   const auto before=BeforeOf(record);
   if(plan.restore_organization) {
-    RestoreDict(prefs,kWorkspaceRegistryPref,before.registry);
-    RestoreDict(prefs,kSidebarFoldersPref,before.folders);
+    RestoreDict(prefs,kWorkspaceRegistryPref,before.registry,removals::Why::kImported);
+    RestoreDict(prefs,kSidebarFoldersPref,before.folders,removals::Why::kImported);
     if(before.emoji.empty()) prefs->ClearPref(kProfileEmojiPref); else prefs->SetString(kProfileEmojiPref,before.emoji);
     prefs->SetString(prefs::kProfileName,before.name);
     prefs->SetBoolean(prefs::kProfileUsingDefaultName,before.name_was_default);
@@ -799,8 +808,8 @@ void UndoInPlaceImport(Profile* profile,base::OnceCallback<void(std::u16string)>
           }
           if(list->empty()) folders=base::DictValue();
         }
-        RestoreDict(prefs,kWorkspaceRegistryPref,registry);
-        RestoreDict(prefs,kSidebarFoldersPref,folders);
+        RestoreDict(prefs,kWorkspaceRegistryPref,registry,removals::Why::kPersonDeleted);
+        RestoreDict(prefs,kSidebarFoldersPref,folders,removals::Why::kPersonDeleted);
         if(layout.rehome_welcome_refs && !home.empty()) {
           welcome.Set("welcome_space",home);
           if(auto* pending=welcome.FindList("pending_pins")) for(auto& pin:*pending) if(pin.is_dict()) pin.GetDict().Set("space",home);
@@ -1487,8 +1496,8 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
         made=made_before;
       }
     }
-    prefs->SetDict(kWorkspaceRegistryPref,std::move(registry));
-    if(!folders.empty()) prefs->SetDict(kSidebarFoldersPref,std::move(folders));
+    SetSpaceRegistry(prefs,std::move(registry),removals::Why::kImported);
+    if(!folders.empty()) SetSidebarFolders(prefs,std::move(folders),removals::Why::kImported);
     // A newer export's Archive adds to this Profile's (its look and settings are the Profile's own by now).
     if(const auto* source=merged.FindDict("crescent_profile"))
       if(const auto* archive=source->FindList("archive")) ImportArchive(prefs,*archive);
@@ -1566,11 +1575,11 @@ class ImportView : public views::View, public ui::SelectFileDialog::Listener,
     auto organization=BuildImportedOrganization(library);
     if(organization.registry.empty()) { Status(u"Source exceeds destination Space limits. Nothing published for this Profile."); keep_alive_.reset(); Busy(false);return; }
     auto* prefs=profile->GetPrefs();
-    prefs->SetDict(kWorkspaceRegistryPref,std::move(organization.registry));
+    SetSpaceRegistry(prefs,std::move(organization.registry),removals::Why::kImported);
     base::ListValue made;  // The folders this import writes (UpdateExisting).
     if(const auto* list=organization.folders.FindList("folders"))
       for(const auto& value:*list) made.Append(*value.GetDict().FindString("id"));
-    if(!organization.folders.empty()) prefs->SetDict(kSidebarFoldersPref,std::move(organization.folders));
+    if(!organization.folders.empty()) SetSidebarFolders(prefs,std::move(organization.folders),removals::Why::kImported);
     if(!organization.profile_icon.empty()) prefs->SetString(kProfileEmojiPref,organization.profile_icon);
     // A Crescent export brings its Profile's theme and settings; another
     // browser's Spaces colour Afterglow.

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "crescent/profile_delete_policy.h"
+#include "crescent/removal_markers.h"
 #include "crescent/window_pins_policy.h"
 
 class BrowserWindowInterface;
@@ -157,18 +158,20 @@ inline PinRecord RetainedPinRecord(const RetainedPin& pin, size_t position) {
 // and a single window's tab strip is not. The record outlives the browser (crescent/kept_pins.h): a pin the session did not bring back to a window is still the Profile's.
 // nullopt when the Profile has no such record yet (no pin kept by an earlier run, and no window has held one since this one started).
 std::optional<std::vector<RetainedPin>> RetainedProfilePins(Profile* profile);
-// The identities of the pins removed from the Profile here (workspace_registry.h: kRemovedPinsPref), those not yet written included.
+// The identities of the pins an older build noted as removed from the Profile (workspace_registry.h: kRemovedPinsPref). No longer written: a removal is a marker (removal_prefs.h).
 std::set<std::string> RemovedProfilePins(Profile* profile);
+// The markers of the pins removed here that the Profile's preferences do not hold yet (the next pass of the kept pins writes them).
+std::vector<removals::Marker> PendingPinMarkers(Profile* profile);
 // The layout of a split view the Profile keeps pins of, by the id a RetainedPin's `split` names it by; nullopt when it keeps none.
 std::optional<split_tabs::SplitTabVisualData> RetainedSplitLayout(Profile* profile, const std::string& split);
 
 // The person deleted a Space (`space`), or a folder and its subfolders (`folders`, `space` empty): the pins there were closed on purpose, which is not a window lacking them, so the
 // Profile no longer keeps them (they would otherwise read as pins whose Space has gone and be moved to another Space instead of trashed).
-void ForgetRetainedPins(Profile* profile, std::string_view space, const std::set<std::string>& folders);
+void ForgetRetainedPins(Profile* profile, std::string_view space, const std::set<std::string>& folders, removals::Why why);
 
 // One pin the person closed on purpose, by a command that does it for them (deleting a Space or a folder, moving a Space to another Profile, a feed item that has left its folder): it is
 // no longer one of the Profile's pins either.
-void ForgetRetainedPin(Profile* profile, const std::string& identity);
+void ForgetRetainedPin(Profile* profile, const std::string& identity, removals::Why why);
 // The same for the reports of that pin still waiting for the pass (NotifyPinChanged) whose page has gone and that say it is a pin (an edit made just before its window closed): the pass would read
 // them as the person's word and make the pin the Profile's again beside the open tab it became. A report of the unpin itself, and one whose page is still open, stay (window_pins_policy.h).
 void ForgetQueuedPinReports(Profile* profile, const std::string& identity);
@@ -180,7 +183,7 @@ void RehomeRetainedPins(Profile* profile, std::string_view from, std::string_vie
 // The same, for a pinned tab about to be closed by such a command. A page with a beforeunload handler stays, still pinned, until it or the person answers ("Leave site?"), and a pin a
 // window holds that the Profile does not keep is kept again (RetainPin): so the tab is marked as closing, the pin is forgotten now and again when the page is gone, and the person
 // keeping the page ("Stay") makes it an ordinary pin again.
-void ForgetPinWhenClosed(content::WebContents* contents);
+void ForgetPinWhenClosed(content::WebContents* contents, removals::Why why);
 
 // Whether a pinned tab is being closed that way and has not been kept: what the Profile has pinned leaves it out.
 bool IsPinClosing(content::WebContents* contents);

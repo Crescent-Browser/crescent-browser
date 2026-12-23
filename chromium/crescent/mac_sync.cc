@@ -52,6 +52,8 @@
 #include "chrome/common/chrome_constants.h"
 #include "crescent/import_persistence.h"
 #include "crescent/prefs_on_disk.h"
+#include "crescent/removal_prefs.h"
+#include "crescent/removal_repair.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/startup/startup_tab.h"
 #include "chrome/browser/ui/startup/startup_tab_provider.h"
@@ -360,6 +362,7 @@ struct MacSync::ReadResult {
   std::vector<sync::OtherSpaceTabs> other_tabs;
   std::optional<std::set<std::string>> other_members;
   std::string vault;
+  base::FilePath dir;  // this pairing's client folder: the sync data, removals.json among it
   std::optional<std::string> record, ids;  // published.json, ids.json: "" when not there yet, nullopt when they cannot be read
   std::string device;                      // this computer's own device id on the Hub (the replica's "status")
   bool hub_mac = false;
@@ -383,10 +386,9 @@ struct MacSync::SendResult {
   bool sharing = false;  // the send spoke for this computer's open tabs
   bool apply_owed = false;
   std::vector<std::string> purged_profiles, purged_ids;
-  std::vector<mass_removal::Held> held;  // Profiles whose mass removal this send left out for the person
-  std::set<std::string> kept;            // Profiles whose lost pages the person asked to get back (the record let go of them)
+  std::set<std::string> carried_out;     // the markers this send's deletions came to (the Hub has the thing in the Trash or purged), and the ones the Hub kept: both end (crescent/removal_prefs.h)
+  std::vector<sync::RemovalWatch> watches;  // the Spaces and folders this send trashed with a marker, watched for a page that arrives late
   std::vector<std::pair<std::string, std::string>> refused;  // (Hub Profile id, name) of the Profiles whose own send was refused: they rest, the others went
-  mass_removal::Answers used;
 };
 
 struct MacSync::Round {
@@ -398,6 +400,7 @@ struct MacSync::Round {
   bool reached = false;   // that pull reached the Hub in this round
   bool gate_pending = false;  // this round holds the publish gate (it was started by a look that said send)
   std::map<std::string, sync::HubNode> hub;
+  sync::RemovalEvidence evidence;  // what the confirmed state shows of removals (from the same tree)
   std::string record;
   phone_sync::NodeIds ids;
   uint64_t ids_revision = 0;
@@ -437,6 +440,7 @@ void ReadMembers(const std::string& status_text, MacSync::ReadResult* read) {
 MacSync::ReadResult ReadTask(bool pull, SyncReplicaService* service, base::FilePath dir) {
   MacSync::ReadResult read;
   read.ran = true;
+  read.dir = dir;
   if (pull) {
     const auto answer = ParseDict(service->Pull(6));
     read.pull_answered = AnswerOk(answer);  // (the Hub answered, whether or not this pull reached its head)
@@ -723,7 +727,7 @@ ReleaseOutcome ReleaseTask(std::string folder, std::string remote, bool keep_apa
   return out;
 }
 
-MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, mass_removal::Answers answers, SyncReplicaService* service, base::FilePath dir) {
+MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, SyncReplicaService* service, base::FilePath dir) {
   MacSync::SendResult out;
   out.ran = true;
   out.sharing = snapshot.open_tabs;
@@ -734,21 +738,8 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, mass_re
     out.error = "RECORD_UNREADABLE";  // sent without it, the browser's state would undo what the Hub has changed
     return out;
   }
-  out.used = mass_removal::AnswersFor(answers, mass_removal::SpokenFor(snapshot));
-  // A send that would trash most of a Profile waits for the person; what they chose to keep is let go of in the record first (mass_removal_policy.h).
-  const std::map<std::string, sync::HubNode> hub = sync::HubNodesOfAnswer(service->CallText("tree", "{}"));
-  mass_removal::SendFilter filter = mass_removal::FilterSend(&snapshot, *record, answers, &hub);
-  out.held = filter.held;
-  out.kept = filter.kept;
-  std::string record_text = *record;
-  if (filter.record_changed) {
-    if (!WriteWhole(file, filter.record)) {
-      out.error = "RECORD_NOT_SAVED";
-      return out;
-    }
-    record_text = filter.record;
-  }
-  if (!filter.send) return out;  // every Profile left to send is held
+  // (What the person deleted here goes at once, of any size: it has a marker. What is merely missing is brought back, and asks nothing.)
+  const std::string record_text = *record;
   const sync::HubCall call = [service](const std::string& action, const std::string& args) { return service->CallText(action, args); };
   const sync::PublishActor merge_actor{"sync", "mac-link"};
   // One Profile whose command is refused must not stop the others: each is then sent alone, and the refused one is named.
@@ -764,7 +755,16 @@ MacSync::SendResult SendTask(sync::PublishSnapshot snapshot, bool merge, mass_re
   out.apply_owed = result.apply_owed;
   out.purged_profiles = result.purged_profiles;
   out.purged_ids = result.purged_ids;
+  out.carried_out = result.carried_out;
+  out.carried_out.insert(result.kept.begin(), result.kept.end());
+  out.watches = result.watches;
   return out;
+}
+
+// The repair of a deletion that something arrived under (removal_repair.h), on the replica's own sequence.
+removals::RepairOutcome RepairTask(std::vector<sync::RemovalWatch> watches, SyncReplicaService* service, base::FilePath) {
+  const sync::HubCall call = [service](const std::string& action, const std::string& args) { return service->CallText(action, args); };
+  return removals::RepairWatches(call, watches);
 }
 
 }  // namespace
@@ -1358,6 +1358,27 @@ void MacSync::StartRound(RoundReason kind) {
   }
 }
 
+void MacSync::RepairRemovalWatches() {
+  RemovalLedger* ledger = RemovalLedger::Get();
+  if (!ledger->ready() || ledger->watches().empty() || repairing_) return;
+  repairing_ = true;
+  std::vector<sync::RemovalWatch> asked = ledger->watches();
+  if (!DesktopSyncJoin::Get()->PostToReplica<removals::RepairOutcome>(
+          base::BindOnce(&RepairTask, asked),
+          base::BindOnce(
+              [](base::WeakPtr<MacSync> self, std::vector<sync::RemovalWatch> asked, removals::RepairOutcome outcome) {
+                if (!self) return;
+                self->repairing_ = false;
+                if (outcome.ran) RemovalLedger::Get()->WatchesRepaired(asked, std::move(outcome.watches), NowMs());
+                if (outcome.commands > 0) {
+                  self->requested_ = true;  // what the repair moved comes into the browser
+                  self->not_before_ms_ = 0;
+                }
+              },
+              weak_.GetWeakPtr(), asked)))
+    repairing_ = false;
+}
+
 void MacSync::EndRound(uint64_t id, bool failed) {
   if (!round_ || round_->id != id) return;
   if (round_->gate_pending) gate_.Done(/*failed=*/true, 0);  // the send this look asked for did not happen: the gate backs off and asks again
@@ -1417,6 +1438,9 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   view_.last_synced = base::Time::Now();
   if (view_.phase == View::Phase::kHubSilent || view_.phase == View::Phase::kWaiting || view_.phase == View::Phase::kError) SetPhase(View::Phase::kSyncing);
   r.hub = sync::HubNodesOfAnswer(read.tree);
+  r.evidence = sync::RemovalEvidenceOfAnswer(read.tree);
+  // removals.json, beside the sync data of this pairing, is read for the vault before anything is sent or applied (docs/plans/removals-without-questions.md, 7.2); the same call again changes nothing.
+  if (!read.vault.empty()) RemovalLedger::Get()->Bind(read.dir.AppendASCII(kRemovalsFile), read.vault);
   live_hub_profiles_.clear();
   for (const sync::HubProfileInfo& info : sync::LiveHubProfiles(r.hub)) live_hub_profiles_.insert(info.id);
   links_ = read.links;
@@ -1563,7 +1587,7 @@ bool MacSync::ReleaseGone(uint64_t id) {
   Round& r = *round_;
   std::set<std::string> remotes;
   for (const auto& [folder, remote] : links_) remotes.insert(remote);
-  const std::set<std::string> hub_gone = sync::ProfilesGoneFromHub(remotes, r.hub);
+  const std::set<std::string> hub_gone = sync::ProfilesGoneFromHub(remotes, r.hub, &r.evidence);
   for (const auto& [folder, remote] : links_) {
     const bool local_deleted = ProfileDeleted(folder);
     const bool hub_deleted = hub_gone.contains(remote);
@@ -1682,7 +1706,7 @@ void MacSync::DismissNotice(const std::string& id) {
 
 void MacSync::AnswerHeld(mass_removal::Held shown, bool remove) {  // (by value: it may be one of view_.held)
   mass_removal::Answer(&answers_, shown, remove);
-  view_.held.erase(std::remove_if(view_.held.begin(), view_.held.end(), [&](const mass_removal::Held& held) { return held.direction == shown.direction && held.profile == shown.profile; }), view_.held.end());
+  view_.held.erase(std::remove_if(view_.held.begin(), view_.held.end(), [&](const mass_removal::Held& held) { return held.profile == shown.profile; }), view_.held.end());
   requested_ = true;  // a round that uses the answer, at once
   not_before_ms_ = 0;
   Notify();
@@ -2023,6 +2047,7 @@ void MacSync::PairingClosed() {
   library_decided_ = false;
   library_rests_.clear();
   ++pairing_generation_;  // a read still under way was asked of the pairing that is gone: OnRead refuses it
+  RemovalLedger::Get()->Unbind();  // (removals.json is of that pairing's vault)
   HubRediscovery::Get()->PairingClosed();  // (a look for the Hub of the pairing that closed ends with it)
   other_feed_->Clear();   // the others' tabs of a pairing that is closed are never shown, opened or copied
   other_vault_.clear();
@@ -2772,6 +2797,13 @@ void MacSync::ApplyStep(uint64_t id) {
     SaveStandIns(id);
     return;
   }
+  if (!RemovalLedger::Get()->ready()) {
+    // What the person deleted here is not known yet (removals.json is being read): a round now could bring a deleted thing back. The next one asks again.
+    requested_ = true;
+    not_before_ms_ = 0;
+    EndRound(id, false);
+    return;
+  }
   std::map<std::string, std::string> seen;
   sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(&seen, &r.ids, &folders, nullptr);
   if (phone_sync::ShareStore::Get()->loaded()) phone_sync::SetOpenTabFields(phone_sync::ShareStore::Get()->settings(), &snapshot);  // (with the open tabs in it, the plan knows which of this computer's pages another computer holds as an open tab)
@@ -2795,15 +2827,15 @@ void MacSync::ApplyStep(uint64_t id) {
   options.hold_mass_removals = true;
   options.device = r.device;  // a pin another computer or a phone unpinned is unpinned here too, and stays open (owner decision 2026-12-09)
   options.last_space_follows_trash = true;  // a Profile's last Space deleted on another computer is deleted here too (Delete Space, the pages in the Archive)
+  options.evidence = r.evidence;  // a node is removed here only on evidence in the confirmed state; one that is merely absent is kept and sent again (7.7)
   options.confirmed_removals = answers_.apply_remove;
   options.keep_profiles = answers_.apply_keep;
   const sync::ApplyPlan plan = sync::PlanApply(snapshot, record, r.hub, options);
   {
     std::vector<mass_removal::Held> fresh;
     for (const auto& held : plan.held) fresh.push_back(mass_removal::HeldApply(snapshot, held));
-    std::vector<mass_removal::Held> held = mass_removal::Replace(view_.held, mass_removal::Direction::kApply, fresh);
-    if (held != view_.held) {
-      view_.held = std::move(held);
+    if (fresh != view_.held) {
+      view_.held = std::move(fresh);
       Notify();
     }
     if (AnswersUsedBy(plan.error.empty(), plan.actions.size())) mass_removal::UseApplyAnswers(&answers_, plan.reached);
@@ -3071,6 +3103,7 @@ void MacSync::SendStep(uint64_t id) {
   // none, and icons this Mac has that the vault lacks are written (crescent/site_icon_sync.h). It looks later, on its own turn, so it does not hold this round.
   SiteIconSyncRoundApplied();
   LookSyncRoundApplied();
+  RepairRemovalWatches();  // (a Space or folder this computer threw away that something arrived under after the fact: 7.4)
   if (folders.empty() && r.reached && OwnTabsOwed(id, {})) return;
   if (!MaySend(r.reached, /*record_readable=*/true, /*ids_readable=*/true, r.actions_left > 0, wanted) || folders.empty()) {
     SetPhase(r.reached ? View::Phase::kUpToDate : view_.phase);
@@ -3081,7 +3114,7 @@ void MacSync::SendStep(uint64_t id) {
   }
   std::set<std::string> remotes;
   for (const auto& [folder, remote] : links_) remotes.insert(remote);
-  if (!phone_sync::ShareStore::Get()->loaded()) {  // not known yet whether this computer shares its tabs: a send that took sharing for off would take them off the Hub, and one that took it for on would publish them
+  if (!phone_sync::ShareStore::Get()->loaded() || !RemovalLedger::Get()->ready()) {  // not known yet whether this computer shares its tabs (a send that took sharing for off would take them off the Hub, and one that took it for on would publish them), or what the person deleted here (removals.json)
     EndRound(id, false);
     return;
   }
@@ -3125,7 +3158,7 @@ void MacSync::SendStep(uint64_t id) {
           self->EndRound(id, true);
           return;
         }
-        if (!DesktopSyncJoin::Get()->PostToReplica<SendResult>(base::BindOnce(&SendTask, std::move(snapshot), merge, self->answers_),
+        if (!DesktopSyncJoin::Get()->PostToReplica<SendResult>(base::BindOnce(&SendTask, std::move(snapshot), merge),
                                                                 base::BindOnce(
                                                                     [](base::WeakPtr<MacSync> self, uint64_t id, bool whole, SendResult sent) {
                                                                       sent.left_out = !whole;
@@ -3150,7 +3183,7 @@ void MacSync::SendStep(uint64_t id) {
     std::move(send).Run({});
     return;
   }
-  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kRemovedPinsPref}, base::BindOnce(
+  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref, kRemovalMarkersPref, kProfileTrashedSpacePref, kProfileSpacesRemovedPref, kProfileSyncIdPref}, base::BindOnce(
       [](std::map<base::FilePath, std::string> profile_of, base::OnceCallback<void(std::set<std::string>)> send, std::set<base::FilePath> missing) {
         std::set<std::string> unwritten;
         for (const base::FilePath& file : missing) unwritten.insert(profile_of[file]);
@@ -3169,7 +3202,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
   } else if (!failed && sent.ops > 0) {
     // A send this look did not ask for: the browser may have more; the next look decides.
   }
-  Qa(base::DictValue().Set("event", "published").Set("ops", static_cast<int>(sent.ops)).Set("tabs", static_cast<int>(sent.tabs)).Set("sharing", sent.sharing).Set("error", sent.error).Set("held", static_cast<int>(sent.held.size())).Set("kept", static_cast<int>(sent.kept.size()))
+  Qa(base::DictValue().Set("event", "published").Set("ops", static_cast<int>(sent.ops)).Set("tabs", static_cast<int>(sent.tabs)).Set("sharing", sent.sharing).Set("error", sent.error).Set("ended", static_cast<int>(sent.carried_out.size()))
          .Set("refused", static_cast<int>(sent.refused.size())));
   {
     // The Profiles whose own send was refused rest for a while; what is said in Settings is who rests.
@@ -3191,19 +3224,10 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
   // in the Hub's Trash would wait for the next change the person makes.
   send_owed_ = (failed || sent.left_out) && (r.send_owed || send_owed_);
   {
-    std::vector<mass_removal::Held> held = mass_removal::Replace(view_.held, mass_removal::Direction::kSend, sent.held);
-    if (held != view_.held) {
-      view_.held = std::move(held);
-      Notify();
-    }
-    if (!failed) {
-      for (const auto& [profile, ids] : sent.used.send_remove) answers_.send_remove.erase(profile);
-      for (const std::string& profile : sent.used.send_keep) answers_.send_keep.erase(profile);
-    }
-    if (!sent.kept.empty() && !failed) {
-      requested_ = true;  // what the browser lost comes back from the Hub: an apply round now
-      not_before_ms_ = 0;
-    }
+    // What the markers came to (the file first, then the preferences) and the watches of what was trashed (7.2, 7.4).
+    RemovalLedger* ledger = RemovalLedger::Get();
+    ledger->AddWatches(sent.watches, NowMs());
+    ledger->Ended(sent.carried_out);
   }
   if (!failed) {
     merge_actor_pending_ = false;
@@ -4342,10 +4366,9 @@ void MacSync::ProcessQaEdits(std::string text) {
     const std::string op = StringOf(*edit, "op");
     // What the person does in Settings (the answer to a held removal, an Add row): the same entry points the rows call.
     if (op == "answer") {
-      const mass_removal::Direction direction = StringOf(*edit, "direction") == "send" ? mass_removal::Direction::kSend : mass_removal::Direction::kApply;
       const std::string asked = StringOf(*edit, "profile");
       for (const mass_removal::Held& held : view_.held) {  // the question as Settings would show it; none, nothing to answer
-        if (held.direction != direction || held.profile != asked) continue;
+        if (held.profile != asked) continue;
         AnswerHeld(held, edit->FindBool("remove").value_or(false));
         break;  // (view_.held has changed)
       }

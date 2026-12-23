@@ -23,6 +23,7 @@
 #include "base/values.h"
 
 #include "crescent/phone_sync_snooze.h"
+#include "crescent/removal_markers.h"
 #include "crescent/profile_node_name.h"
 
 namespace base {
@@ -91,6 +92,8 @@ struct CollectedProfile {
   std::string removed_space;
   // The identities of the pins removed from the Profile here (kRemovedPinsPref): PublishSnapshot::removed_pins. Only a Profile that is read needs them.
   std::set<std::string> removed_pins;
+  // The deletions the person made here that sync has not finished with (crescent/removal_markers.h), those of pins not yet written included. Read for a Profile with a window or not.
+  std::vector<crescent::removals::Marker> markers;
 };
 
 // A registry record of a Space as the collector reads it (both readers, the open window's and the Preferences file's, use this one): its id, name, icon and whether it is a stand-in.
@@ -190,7 +193,10 @@ std::optional<std::string> ReadProfileIdClaim(std::string_view preferences);
 // into two Profiles from one source has one id in both), or are the ones `ids` says a phone gave them, the Spaces and the Favorites list aside; the pins and folders of one list are in
 // the order the sidebar shows them.
 // `covered` false lists a Profile that is not read (no window): its node and Spaces only, whatever `profile` holds besides, and it is not named among the Profiles the snapshot speaks for.
-void AppendProfile(const CollectedProfile& profile, crescent::sync::PublishSnapshot* snapshot, const NodeIds* ids = nullptr, bool covered = true);
+// `noted` (null: the snapshot does not note removals, and a thing the browser lacks is trashed as it always was): the record of deletions for this vault. With `on`, the snapshot notes removals
+// (PublishSnapshot::removals_noted), a thing that is lost is brought back and not trashed, and the markers that are unfinished and made for this vault become PublishSnapshot::removals; what the markers
+// came to is told in `noted`.
+void AppendProfile(const CollectedProfile& profile, crescent::sync::PublishSnapshot* snapshot, const NodeIds* ids = nullptr, bool covered = true, crescent::removals::Noted* noted = nullptr);
 
 // ---- Sharing this computer's open tabs (docs/device-open-tabs.md) ----
 // What the person chose in Settings, kept in `share.json` (kShareFolder): on by default (no file is the default), and this computer's name as the others call it ("" for the default: the name the system has

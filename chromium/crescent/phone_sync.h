@@ -282,6 +282,9 @@ class PhoneSync : private ProfileDeletionObserver {
   // A phone's changes, brought into the browser (native/core/sync/apply.h): on the Hub's "changed" event, once at the start and when a Profile can be read again (ApplyCoverage),
   // never while a send is under way (nor a send while this runs).
   void ApplyRound();
+  // removals.json is read for this Hub's vault before anything is sent or applied (docs/plans/removals-without-questions.md, 7.2); false while it is being read.
+  bool EnsureRemovalLedger();
+  void RepairRemovalWatches();
   void OnApplyRead(ApplyRead read);
   void SaveNodeIds();
   // The sharing choice (ShareStore): publishing and applying wait for it to be read; a change of it is sent at the next look.
@@ -331,7 +334,6 @@ class PhoneSync : private ProfileDeletionObserver {
   bool hub_mac_publishing_ = false;
   int hub_mac_looks_ = 0;
   void AfterSend(const PublishOutcome& outcome);
-  void NoteMassRemoval(const PublishOutcome& outcome);
   // What each approved device called itself (phone_sync_model.h: DeviceLabels), kept in devices.json beside the Hub's own files.
   void NoteApproved(const Request& request);
   void LoadDeviceLabels(base::OnceClosure then);
@@ -453,6 +455,8 @@ class PhoneSync : private ProfileDeletionObserver {
   std::unique_ptr<crescent::OtherComputersFeed> other_feed_;
   uint64_t hub_generation_ = 0;  // bumped each time a Hub service is opened (OnEncryptor): an apply read belongs to the one it was asked of
   bool node_ids_loaded_ = false;
+  bool ledger_reading_ = false;  // removals.json is being read
+  bool repairing_ = false;       // a repair of a deletion that something arrived under is under way
   bool node_ids_loading_ = false;
   bool record_unreadable_ = false;  // the person has been told that the record, or the ids, cannot be read
   bool applying_ = false;     // an apply round is under way

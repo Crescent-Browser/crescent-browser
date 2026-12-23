@@ -1,10 +1,10 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // What a held mass removal is, and what the person is asked (docs/design/mac-to-mac-sync.md, section 7). Pure: no Chromium types, so that mac_sync_smoke checks the words and the answers.
 //
-// A Mac holds a removal of more than 25 nodes that is also more than a quarter of a Profile (native/core/sync/publisher.h: IsMassRemoval). It is held in two places:
-//   - what the Hub brings in (apply): a Hub, a phone or another Mac removed a mass; this Mac keeps it and asks before it removes it here;
-//   - what this Mac would send (send): this Mac's Profile has a mass fewer pages than it last told the Hub, which is what a browser that lost its pages looks like; it asks before it tells the Hub.
-// Either way nothing is removed and nothing is sent for the held part, everything else goes on, and the question stays until it is answered (it is asked again after a restart).
+// A Mac holds a removal of more than 25 nodes that is also more than a quarter of a Profile (native/core/sync/publisher.h: IsMassRemoval) when what the Hub brings in (apply) removes it with no mark that the
+// person made it (an older version, a phone, a purged id nobody can tell about): this Mac keeps it and asks before it removes it here. What the person deletes on this computer is not asked about, of any size
+// (docs/plans/removals-without-questions.md, 7.10): it has a marker, and goes at once. What is merely missing is brought back, and asks nothing.
+// Nothing is removed for the held part, everything else goes on, and the question stays until it is answered (it is asked again after a restart).
 #ifndef CRESCENT_MASS_REMOVAL_POLICY_H_
 #define CRESCENT_MASS_REMOVAL_POLICY_H_
 
@@ -21,10 +21,7 @@
 
 namespace crescent::mass_removal {
 
-enum class Direction { kApply, kSend };
-
 struct Held {
-  Direction direction = Direction::kApply;
   std::string profile;       // the Profile's node id (the Hub's)
   std::string profile_name;  // what the person calls it, "" when it is not known
   size_t removed = 0, total = 0;
@@ -34,37 +31,23 @@ struct Held {
   bool operator==(const Held&) const = default;
 };
 
-// What the person has answered, per Profile and direction. `remove`: go on, it is meant, for the nodes the question was about. `keep`: undo it (the Hub gets the pages back, or this Mac gets them
-// back from the Hub): that removes nothing, so it is for the Profile, whatever has been added since.
+// What the person has answered, per Profile. `remove`: go on, it is meant, for the nodes the question was about. `keep`: keep them: that removes nothing, so it is for the Profile, whatever has been removed since.
 struct Answers {
-  sync::ApprovedRemovals apply_remove, send_remove;
-  std::set<std::string> apply_keep, send_keep;
-  bool empty() const { return apply_remove.empty() && apply_keep.empty() && send_remove.empty() && send_keep.empty(); }
+  sync::ApprovedRemovals apply_remove;
+  std::set<std::string> apply_keep;
+  bool empty() const { return apply_remove.empty() && apply_keep.empty(); }
 };
 // `shown`: the question as the person had it in front of them.
 inline void Answer(Answers* answers, const Held& shown, bool remove) {
-  sync::ApprovedRemovals& removing = shown.direction == Direction::kApply ? answers->apply_remove : answers->send_remove;
-  std::set<std::string>& keeping = shown.direction == Direction::kApply ? answers->apply_keep : answers->send_keep;
   if (remove) {
-    keeping.erase(shown.profile);
-    removing[shown.profile] = shown.ids;
+    answers->apply_keep.erase(shown.profile);
+    answers->apply_remove[shown.profile] = shown.ids;
   } else {
-    removing.erase(shown.profile);
-    keeping.insert(shown.profile);
+    answers->apply_remove.erase(shown.profile);
+    answers->apply_keep.insert(shown.profile);
   }
 }
 
-// The answers for the Profiles a round or a send looked at (`looked`), which it uses up. One for a Profile it did not look at (no window, resting, its file not written) stays for the round that does.
-inline Answers AnswersFor(const Answers& answers, const std::set<std::string>& looked) {
-  Answers out;
-  for (const std::string& profile : looked) {
-    if (const auto ids = answers.apply_remove.find(profile); ids != answers.apply_remove.end()) out.apply_remove.insert(*ids);
-    if (const auto ids = answers.send_remove.find(profile); ids != answers.send_remove.end()) out.send_remove.insert(*ids);
-    if (answers.apply_keep.count(profile)) out.apply_keep.insert(profile);
-    if (answers.send_keep.count(profile)) out.send_keep.insert(profile);
-  }
-  return out;
-}
 // The Profiles a snapshot speaks for: those it covers, or (none named) every one it lists.
 inline std::set<std::string> SpokenFor(const sync::PublishSnapshot& snapshot) {
   if (!snapshot.covered.empty()) return snapshot.covered;
@@ -82,27 +65,20 @@ inline void UseApplyAnswers(Answers* answers, const std::set<std::string>& reach
 
 // The lines in Settings. `who` is what removed them: "your Hub" for a joined Mac, "a phone or another Mac" for a Hub Mac.
 inline std::string Plural(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
-// `on_hub_mac`: this Mac IS the Hub, so the send side is not "told your Hub" (a Hub Mac's own Hub is the thing the pages are kept in): it says the Hub still has them.
-inline std::string Question(const Held& held, const std::string& who, bool on_hub_mac = false) {
+inline std::string Question(const Held& held, const std::string& who) {
   const std::string name = held.profile_name.empty() ? std::string("this Profile") : held.profile_name;
-  if (held.direction == Direction::kApply) {
-    std::string archive;
-    if (held.first_that_stays) {
-      archive = " If a Space is among them, its pages go to the Archive of the first Space that stays.";
-    } else if (!held.main_space.empty()) {
-      archive = " If a Space is among them, its pages go to the Archive of \xe2\x80\x9c" + held.main_space + "\xe2\x80\x9d.";
-    }
-    return "Held: " + who + " removed " + Plural(held.removed, "page or folder", "pages and folders") + " from " + name + " since this Mac last synced. Nothing has been removed here." + archive;
+  std::string archive;
+  if (held.first_that_stays) {
+    archive = " If a Space is among them, its pages go to the Archive of the first Space that stays.";
+  } else if (!held.main_space.empty()) {
+    archive = " If a Space is among them, its pages go to the Archive of \xe2\x80\x9c" + held.main_space + "\xe2\x80\x9d.";
   }
-  if (on_hub_mac) {
-    return "Held: " + name + " has " + Plural(held.removed, "page or folder", "pages and folders") + " fewer on this Mac than your Hub has. Nothing has been changed on your Hub, so your phones and other Macs still have them.";
-  }
-  return "Held: " + name + " has " + Plural(held.removed, "page or folder", "pages and folders") + " fewer on this Mac than it last told " + who + ". Nothing has been sent.";
+  return "Held: " + who + " removed " + Plural(held.removed, "page or folder", "pages and folders") + " from " + name + " since this Mac last synced. Nothing has been removed here." + archive;
 }
-inline std::string RemoveLabel(Direction direction) { return direction == Direction::kApply ? "Remove them here" : "Remove them everywhere"; }
-inline std::string KeepLabel(Direction direction) { return direction == Direction::kApply ? "Keep them" : "Bring them back here"; }
-inline std::string RemoveHint(Direction direction) { return direction == Direction::kApply ? "They are removed on this Mac too." : "They go to the Trash on your Hub and your other devices."; }
-inline std::string KeepHint(Direction direction) { return direction == Direction::kApply ? "They stay here and go back to your Hub." : "They come back from your Hub. Nothing is lost."; }
+inline std::string RemoveLabel() { return "Remove them here"; }
+inline std::string KeepLabel() { return "Keep them"; }
+inline std::string RemoveHint() { return "They are removed on this Mac too."; }
+inline std::string KeepHint() { return "They stay here and go back to your Hub."; }
 
 // The Profile's main Space as the snapshot lists it: the first Space under `profile` (the nodes with one parent are in the order the person sees them), nullptr when there is none.
 inline const sync::PublishNode* MainSpaceIn(const sync::PublishSnapshot& snapshot, const std::string& profile) {
@@ -203,14 +179,6 @@ inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string
   return !snapshot->covered.empty();
 }
 
-// ---- The send side: what a send does about a mass removal ----
-struct SendFilter {
-  std::vector<Held> held;   // the Profiles whose removal waits for the person (the send leaves them out entirely)
-  std::string record;       // the record to send against: the text given, or (the person chose "bring them back here") without the entries of what the browser lost
-  bool record_changed = false;
-  std::set<std::string> kept;  // the Profiles whose lost pages the record let go of: the Hub keeps them, and the next apply round brings them back
-  bool send = true;         // false: nothing is left to send after the held Profiles are left out
-};
 inline std::string NameIn(const sync::PublishSnapshot& snapshot, const std::string& profile) {
   for (const sync::PublishNode& node : snapshot.nodes) {
     if (node.type == "profile" && node.id == profile) return node.name;
@@ -220,7 +188,7 @@ inline std::string NameIn(const sync::PublishSnapshot& snapshot, const std::stri
 // The line for the removals a pull holds. The Space that would keep a removed Space's pages is named only when what is known now settles it: not when an unfinished Space, which the snapshot
 // leaves out, is the first one, not when the one it would name is itself among those to go, and not when the pull also reorders the Profile's Spaces.
 inline Held HeldApply(const sync::PublishSnapshot& snapshot, const sync::ApplyPlan::Held& held) {
-  Held out{Direction::kApply, held.profile, NameIn(snapshot, held.profile), held.removed, held.total};
+  Held out{held.profile, NameIn(snapshot, held.profile), held.removed, held.total};
   out.ids = held.ids;
   if (const sync::PublishNode* main = MainSpaceIn(snapshot, held.profile)) {
     out.first_that_stays = snapshot.unfinished_first.count(held.profile) || held.reorders_spaces || std::find(held.spaces.begin(), held.spaces.end(), main->id) != held.spaces.end();
@@ -228,69 +196,6 @@ inline Held HeldApply(const sync::PublishSnapshot& snapshot, const sync::ApplyPl
   }
   return out;
 }
-// Looks at what a send would trash (publisher.h: CountDropped) against the person's answers and changes `snapshot` and the record to match: a mass the person confirmed goes as any removal
-// does; one they said to keep is let go of in the record (nothing is trashed, the Hub keeps it); one nobody answered is left out of the send (the Profile is not spoken for). Pure.
-inline SendFilter FilterSend(sync::PublishSnapshot* snapshot, const std::string& record_text, const Answers& answers, const std::map<std::string, sync::HubNode>* hub = nullptr) {
-  SendFilter out;
-  out.record = record_text;
-  std::set<std::string> held_ids, keep_ids;
-  // `hub`: what the Hub already has in the Trash is not a removal this send would make (the browser took it from the Hub).
-  for (const sync::DroppedCount& count : sync::CountDropped(*snapshot, sync::Published::Parse(record_text), hub)) {
-    if (!count.mass() || sync::RemovalApproved(answers.send_remove, count.profile, count.ids)) continue;
-    if (answers.send_keep.count(count.profile)) {
-      keep_ids.insert(count.profile);
-      continue;
-    }
-    held_ids.insert(count.profile);
-    out.held.push_back({Direction::kSend, count.profile, NameIn(*snapshot, count.profile), count.dropped, count.total});
-    out.held.back().ids = count.ids;
-  }
-  if (!keep_ids.empty()) {
-    const sync::ForgetDroppedResult forgotten = sync::ForgetDropped(record_text, *snapshot, keep_ids);
-    if (forgotten.error.empty() && forgotten.changed) {
-      out.record = forgotten.record;
-      out.record_changed = true;
-      out.kept = keep_ids;
-    }
-  }
-  if (!held_ids.empty()) {
-    out.send = LeaveOut(snapshot, held_ids);
-  }
-  return out;
-}
-
-// What a send leaves behind, whichever path made it (the gate's send on a Hub Mac, the send an answer asks for, a joined Mac's round): the held lines of the send side as the send found them,
-// what the person answered used up by a send that went through, and, when they chose "Bring them back here" for a Profile (`kept`), an apply round that brings the pages back from the Hub.
-// The Hub Mac's send an answer asks for forgot all three (2026-12-06: "Bring them back here" cleared the question and brought nothing back, and the answer stayed to be used by the next mass removal).
-struct SendAftermath {
-  bool held_changed = false;
-  bool apply_again = false;
-};
-inline SendAftermath AfterSend(std::vector<Held>* shown, Answers* answers, const std::vector<Held>& held, Answers used, const std::set<std::string>& kept, bool failed);
-
-// The held lines of one direction replaced by a fresh reading (what the last round or send found), the other direction's untouched.
-inline std::vector<Held> Replace(std::vector<Held> held, Direction direction, const std::vector<Held>& fresh) {
-  std::vector<Held> out;
-  for (const Held& h : held) if (h.direction != direction) out.push_back(h);
-  for (const Held& h : fresh) out.push_back(h);
-  return out;
-}
-
-inline SendAftermath AfterSend(std::vector<Held>* shown, Answers* answers, const std::vector<Held>& held, Answers used, const std::set<std::string>& kept, bool failed) {
-  SendAftermath out;
-  std::vector<Held> next = Replace(*shown, Direction::kSend, held);
-  if (next != *shown) {
-    *shown = std::move(next);
-    out.held_changed = true;
-  }
-  if (!failed) {
-    for (const auto& [profile, ids] : used.send_remove) answers->send_remove.erase(profile);
-    for (const std::string& profile : used.send_keep) answers->send_keep.erase(profile);
-    out.apply_again = !kept.empty();
-  }
-  return out;
-}
-
 }  // namespace crescent::mass_removal
 
 #endif  // CRESCENT_MASS_REMOVAL_POLICY_H_

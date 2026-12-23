@@ -2,6 +2,8 @@
 #include "crescent/phone_sync.h"
 #include "crescent/look_sync_browser.h"
 #include "crescent/prefs_on_disk.h"
+#include "crescent/removal_prefs.h"
+#include "crescent/removal_repair.h"
 #include "crescent/site_icon_sync.h"
 #include "crescent/recovery_kit_file.h"
 #include "crescent/recovery_kit_name.h"
@@ -160,9 +162,8 @@ struct PhoneSync::PublishOutcome {
   bool apply_owed = false;  // the Hub holds something the browser has not taken: an apply round now (PublishResult::apply_owed)
   std::vector<std::string> purged_profiles, purged_ids;  // nodes of what was sent whose ids the Hub has purged: they get new ids
   std::map<std::string, std::string> profile_of;         // each node of what was sent -> its Profile, for telling whose a purged one was
-  std::vector<mass_removal::Held> held;                  // Profiles whose mass removal this send left out for the person (mass_removal_policy.h)
-  std::set<std::string> kept;                            // Profiles whose lost pages the person asked to get back: the record let go of them, and an apply round brings them back
-  mass_removal::Answers used;                            // the answers this send was made with: dropped once it went through
+  std::set<std::string> carried_out;                     // the markers this send's deletions came to (the Hub has the thing in the Trash or purged), and the ones the Hub kept: both end (crescent/removal_prefs.h)
+  std::vector<crescent::sync::RemovalWatch> watches;     // the Spaces and folders this send trashed with a marker, watched for a page that arrives late (native/core/sync/removals.h)
 };
 
 // What an operation on the record answered (ForgetDeletedProfile, UnmarkDeletedProfile, PurgeNow).
@@ -181,6 +182,7 @@ struct PhoneSync::ApplyRead {
   bool tree_read = false;    // the Hub answered with its tree
   std::string device;        // this computer's own device id on the Hub (its "status"), "" when it could not be read
   std::map<std::string, crescent::sync::HubNode> hub;  // that tree (empty in a new vault, or when it was not read)
+  crescent::sync::RemovalEvidence evidence;            // what the confirmed state shows of removals (the same answer): a node of the browser is removed only on this (ApplyOptions::evidence)
   std::map<std::string, std::string> trashed_by;       // the device that put each Space in the Hub's Trash (for a notice that says which device deleted it)
   // The open tabs of the other devices (the sidebar's "On your other computers"), read from the same tree, and the active members they are shown for (every member but this computer): nullopt
   // when the Hub's status could not be read, so that nothing is shown for a device not known to belong.
@@ -875,6 +877,61 @@ void PhoneSync::NoteRecordReadable(bool readable) {
 
 // What the browser has is looked at every few seconds, and what the gate (phone_sync_gate.h) says is the time to send is sent. Profiles with no window open are listed with their Spaces and
 // not covered (the collector), so closing every window does not drop anything.
+// removals.json, beside the sync data, is read for this Hub's vault before anything is sent or applied: the markers it names as finished do nothing, and nothing is taken for lost that the person deleted. False while it is
+// being read (the next look asks again).
+bool PhoneSync::EnsureRemovalLedger() {
+  RemovalLedger* ledger = RemovalLedger::Get();
+  if (ledger->ready()) return true;
+  if (ledger_reading_ || !holder_) return false;
+  ledger_reading_ = true;
+  runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(
+          [](Holder* holder) {
+            if (!holder->service) return std::string();
+            const std::optional<base::DictValue> status = base::JSONReader::ReadDict(holder->service->Call("status", "{}"), base::JSON_PARSE_RFC);
+            const std::string* vault = status ? status->FindString("vault") : nullptr;
+            return vault ? *vault : std::string();
+          },
+          holder_.get()),
+      base::BindOnce(
+          [](base::WeakPtr<PhoneSync> self, base::FilePath file, std::string vault) {
+            if (!self) return;
+            self->ledger_reading_ = false;
+            RemovalLedger::Get()->Bind(file, vault);
+          },
+          weak_factory_.GetWeakPtr(), Directory().AppendASCII(kRemovalsFile)));
+  return false;
+}
+
+// The watches of 7.4 are looked at once a round has brought the Hub's state in: what a late command put under a Space or folder this computer threw away is moved out, and the root ends its watch. Nothing is asked of the Hub
+// while it has none.
+void PhoneSync::RepairRemovalWatches() {
+  RemovalLedger* ledger = RemovalLedger::Get();
+  if (!ledger->ready() || ledger->watches().empty() || repairing_ || !holder_) return;
+  repairing_ = true;
+  runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(
+          [](Holder* holder, std::vector<crescent::sync::RemovalWatch> watches) {
+            crescent::removals::RepairOutcome outcome;
+            outcome.watches = watches;
+            if (!holder->service) return outcome;
+            SyncHubService* service = holder->service.get();
+            const crescent::sync::HubCall call = [service](const std::string& action, const std::string& args) { return service->Call(action, args); };
+            return crescent::removals::RepairWatches(call, watches);
+          },
+          holder_.get(), ledger->watches()),
+      base::BindOnce(
+          [](base::WeakPtr<PhoneSync> self, std::vector<crescent::sync::RemovalWatch> asked, crescent::removals::RepairOutcome outcome) {
+            if (!self) return;
+            self->repairing_ = false;
+            if (outcome.ran) RemovalLedger::Get()->WatchesRepaired(asked, std::move(outcome.watches), base::Time::Now().InMillisecondsSinceUnixEpoch());
+            if (outcome.commands > 0) self->apply_again_ = true;  // what the repair moved comes into the browser
+          },
+          weak_factory_.GetWeakPtr(), ledger->watches()));
+}
+
 void PhoneSync::PublishTick() {
   if (view_.kind == View::Kind::kOn && holder_ && (held_unreadable_ || link_unreadable_) && !move_hold_ && !profile_folders_loading_ && base::TimeTicks::Now() >= next_held_retry_) {
     next_held_retry_ = base::TimeTicks::Now() + base::Seconds(30);
@@ -912,6 +969,7 @@ void PhoneSync::PublishTick() {
     ShareStore::Get()->EnsureLoaded();
     return;
   }
+  if (!EnsureRemovalLedger()) return;
   if (++compaction_looks_ % 12 == 0) CheckCompaction();  // about once a minute
   CheckFileSweep();
   if (apply_again_) {
@@ -1136,6 +1194,13 @@ void PhoneSync::PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCal
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(done), std::move(unread)));
     return;
   }
+  if (!EnsureRemovalLedger()) {
+    // What the person deleted here is not known yet: a send that took a deleted thing for a lost one would let it go. The gate asks again.
+    PublishOutcome unread;
+    unread.error = "NOT_READY";
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(std::move(done), std::move(unread)));
+    return;
+  }
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot);
   // What the record may say was sent is on disk first: a pin, Space or folder the record names and the next start lacks reads as removed (publisher.h: PublishSnapshot::pins_kept).
   FlushPinSync();
@@ -1169,9 +1234,8 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
       base::BindOnce(
-          [](Holder* holder, crescent::sync::PublishSnapshot snapshot, base::FilePath file, std::map<std::string, std::string> profile_of, mass_removal::Answers answers) {
+          [](Holder* holder, crescent::sync::PublishSnapshot snapshot, base::FilePath file, std::map<std::string, std::string> profile_of) {
             PublishOutcome outcome;
-            outcome.used = mass_removal::AnswersFor(answers, mass_removal::SpokenFor(snapshot));
             outcome.profile_of = std::move(profile_of);
             outcome.sharing = snapshot.open_tabs;
             outcome.tabs = static_cast<size_t>(std::count_if(snapshot.nodes.begin(), snapshot.nodes.end(), [](const crescent::sync::PublishNode& n) { return n.type == "tab"; }));
@@ -1184,22 +1248,8 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
               outcome.error = "RECORD_UNREADABLE";  // sent without it, the browser's state would undo what phones have changed
               return outcome;
             }
-            // A send that would trash most of a Profile waits for the person (mass_removal_policy.h); what they chose to keep is let go of in the record first, so that nothing is trashed.
-            const std::map<std::string, crescent::sync::HubNode> hub = holder->service ? crescent::sync::HubNodesOfAnswer(holder->service->Call("tree", "{}")) : std::map<std::string, crescent::sync::HubNode>();
-            mass_removal::SendFilter filter = mass_removal::FilterSend(&snapshot, *record, answers, &hub);
-            outcome.held = filter.held;
-            outcome.kept = filter.kept;
+            // (What the person deleted here goes at once, of any size: it has a marker. What is merely missing is brought back, and asks nothing.)
             std::string record_text = *record;
-            if (filter.record_changed) {
-              if (!base::ImportantFileWriter::WriteFileAtomically(file, filter.record, "CrescentSyncPublished")) {
-                outcome.error = "RECORD_NOT_SAVED";
-                return outcome;
-              }
-              record_text = filter.record;
-            }
-            if (!filter.send) {
-              return outcome;  // every Profile that would be sent is held: nothing goes
-            }
             SyncHubService* service = holder->service.get();
             const crescent::sync::HubCall call = [service](const std::string& action, const std::string& args) { return service->Call(action, args); };
             const crescent::sync::PublishResult result = crescent::sync::PublishNow(snapshot, record_text, std::string(), call, nullptr, base::Time::Now().InMillisecondsSinceUnixEpoch());
@@ -1213,9 +1263,12 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
             outcome.apply_owed = result.apply_owed;
             outcome.purged_profiles = result.purged_profiles;
             outcome.purged_ids = result.purged_ids;
+            outcome.carried_out = result.carried_out;
+            outcome.carried_out.insert(result.kept.begin(), result.kept.end());
+            outcome.watches = result.watches;
             return outcome;
           },
-          holder_.get(), std::move(snapshot), file, std::move(profile_of), answers_),
+          holder_.get(), std::move(snapshot), file, std::move(profile_of)),
       std::move(done));
 }
 
@@ -1238,20 +1291,11 @@ void PhoneSync::SaveProfileFolders() {
 void PhoneSync::OnPublished(PublishOutcome outcome) {
   // Ops that were sent may not all have been taken: the next pass says (it has none when they were). The gate counts the passes, so one the Hub keeps refusing is not sent for ever.
   publish_gate_.Done(!outcome.error.empty() || outcome.left_out, outcome.ops);
-  NoteMassRemoval(outcome);
   AfterSend(outcome);
   if (apply_again_) {
     ApplyRound();
   }
   DrainRecordOps();
-}
-
-// A mass removal that waits for the person: shown in Settings until it is answered. What the person answered is used up by a send that went through, and "Bring them back here" asks for an apply
-// round. Every send does this, the gate's and the one an answer asks for (OnSendOp): the second did not, and an answer was then cleared without anything coming back.
-void PhoneSync::NoteMassRemoval(const PublishOutcome& outcome) {
-  const mass_removal::SendAftermath after = mass_removal::AfterSend(&view_.held, &answers_, outcome.held, outcome.used, outcome.kept, !outcome.error.empty());
-  if (after.held_changed) Notify();
-  if (after.apply_again) apply_again_ = true;  // what the browser lost comes back from the Hub
 }
 
 // What every send leaves to do, whoever made it: the trace, the person's line, an apply round the Hub's contents ask for, new ids for what the Hub has purged, and PurgeNow while a deleted
@@ -1265,6 +1309,10 @@ void PhoneSync::AfterSend(const PublishOutcome& outcome) {
          .Set("sharing", outcome.sharing)
          .Set("error", outcome.error));
   NoteRecordReadable(outcome.error != "RECORD_UNREADABLE");
+  // What the markers came to (the file first, then the preferences) and the watches of what was trashed (docs/plans/removals-without-questions.md, 7.2 and 7.4).
+  RemovalLedger* ledger = RemovalLedger::Get();
+  ledger->AddWatches(outcome.watches, base::Time::Now().InMillisecondsSinceUnixEpoch());
+  ledger->Ended(outcome.carried_out);
   if (outcome.apply_owed) {
     apply_again_ = true;  // PublishResult::apply_owed: no event from the Hub will ask for the round
   }
@@ -1309,6 +1357,10 @@ void PhoneSync::ApplyRound() {
     apply_again_ = true;  // the folders kept out of it are not known yet: the look that finds them read makes the round
     return;
   }
+  if (!EnsureRemovalLedger()) {
+    apply_again_ = true;  // what the person deleted here is not known yet (removals.json): a round now could bring a deleted thing back
+    return;
+  }
   if (applying_ || publish_gate_.in_flight() || record_commit_pending_ || record_op_running_ || !space_moves_.empty()) {
     apply_again_ = true;  // after the one under way (or the send, the operation on the record, the Space move)
     return;
@@ -1332,6 +1384,7 @@ void PhoneSync::ApplyRound() {
               read.other_members = crescent::sync::OtherWritersOfStatus(holder->service->Call("status", "{}"), &read.device);
               const std::string tree = holder->service->Call("tree", "{}");
               read.tree_read = ErrorOf(tree).empty();
+              read.evidence = crescent::sync::RemovalEvidenceOfAnswer(tree);
               // The open tabs of the others are read from the tree already in hand.
               read.hub = crescent::sync::HubNodesOfAnswer(tree, read.device, &read.other_tabs);
               // Which device put each trashed Space there: the notice that tells the person it went from here too names it.
@@ -1424,15 +1477,15 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   options.hold_mass_removals = true;
   options.device = read.device;  // a pin another computer unpinned is unpinned here too, and stays open (owner decision 2026-12-09)
   options.last_space_follows_trash = true;  // a Profile's last Space deleted on another computer is deleted here too (Delete Space, the pages in the Archive)
+  options.evidence = read.evidence;  // a node is removed here only on evidence in the confirmed state; one that is merely absent is kept and sent again (7.7)
   options.confirmed_removals = answers_.apply_remove;
   options.keep_profiles = answers_.apply_keep;
   const crescent::sync::ApplyPlan plan = crescent::sync::PlanApply(snapshot, crescent::sync::Published::Parse(read.record), read.hub, options);
   {
     std::vector<mass_removal::Held> fresh;
     for (const auto& held : plan.held) fresh.push_back(mass_removal::HeldApply(snapshot, held));
-    std::vector<mass_removal::Held> held = mass_removal::Replace(view_.held, mass_removal::Direction::kApply, fresh);
-    if (held != view_.held) {
-      view_.held = std::move(held);
+    if (fresh != view_.held) {
+      view_.held = std::move(fresh);
       Notify();
     }
     if (plan.error.empty()) mass_removal::UseApplyAnswers(&answers_, plan.reached);  // the answers were used by this round
@@ -1570,6 +1623,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   // and icons this computer has that the vault lacks are written (crescent/site_icon_sync.h).
   crescent::SiteIconSyncRoundApplied();
   crescent::LookSyncRoundApplied();
+  RepairRemovalWatches();  // (a Space or folder this computer threw away that something arrived under after the fact: 7.4)
   // A Space another computer deleted that is still here (refused: a page the Archive cannot hold, no Archive, no other Profile to take the window; or the window is moving): a Profile's last one is tried once in
   // five minutes (space_delete_policy.h), and nothing else asks for another round, so one is scheduled for when the wait is over. Closing the page that held it back lets the deletion finish on that round.
   if (!last_space_retry_scheduled_) {
@@ -1605,7 +1659,7 @@ void PhoneSync::CommitProfilePrefs(base::OnceCallback<void(std::set<std::string>
     std::move(then).Run({});
     return;
   }
-  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kRemovedPinsPref}, base::BindOnce(
+  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref, kRemovalMarkersPref, kProfileTrashedSpacePref, kProfileSpacesRemovedPref, kProfileSyncIdPref}, base::BindOnce(
       [](std::map<base::FilePath, std::string> profile_of, base::OnceCallback<void(std::set<std::string>)> then, std::set<base::FilePath> missing) {
         std::set<std::string> profiles;
         for (const base::FilePath& file : missing) profiles.insert(profile_of[file]);
@@ -1691,13 +1745,9 @@ void PhoneSync::DismissNotice() {
 
 void PhoneSync::AnswerHeld(mass_removal::Held shown, bool remove) {  // (by value: it may be one of view_.held)
   mass_removal::Answer(&answers_, shown, remove);
-  view_.held.erase(std::remove_if(view_.held.begin(), view_.held.end(), [&](const mass_removal::Held& held) { return held.direction == shown.direction && held.profile == shown.profile; }), view_.held.end());
-  if (shown.direction == mass_removal::Direction::kApply) {
-    apply_again_ = true;
-    ApplyRound();
-  } else {
-    send_owed_ = true;  // the record or the browser's state is sent now, whatever the gate says
-  }
+  view_.held.erase(std::remove_if(view_.held.begin(), view_.held.end(), [&](const mass_removal::Held& held) { return held.profile == shown.profile; }), view_.held.end());
+  apply_again_ = true;
+  ApplyRound();
   Notify();
 }
 
@@ -2532,7 +2582,6 @@ void PhoneSync::SendOp(int tries, int pass, SendDone done) {
 }
 
 void PhoneSync::OnSendOp(int tries, int pass, SendDone done, PublishOutcome outcome) {
-  NoteMassRemoval(outcome);
   AfterSend(outcome);
   auto finish = [this](SendDone done, BeforeDelete what, const std::string& error) {
     if (done) std::move(done).Run(what, error);
@@ -3521,6 +3570,7 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
   }
   struct StopResult { bool stopped; bool complete; bool had_hub = false; };
   stopping_ = true;
+  RemovalLedger::Get()->Unbind();  // (it is read again for whatever Hub runs next: another vault, another folder)
   Holder* holder = holder_.get();
   const bool active = view_.kind == View::Kind::kOn;
   runner_->PostTaskAndReplyWithResult(
@@ -4227,8 +4277,8 @@ void PhoneSync::OnHubLinkLook(bool tree_ok, std::map<std::string, crescent::sync
           fail(false);
           return;
         }
-        if (plan.spaces > 0) prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
-        if (plan.folders > 0) prefs->SetDict(kSidebarFoldersPref, std::move(sidebar));
+        if (plan.spaces > 0) SetSpaceRegistry(prefs, std::move(registry), removals::Why::kLinking);  // (linking: the Hub's Spaces take the place of the starter ones, which is no deletion)
+        if (plan.folders > 0) SetSidebarFolders(prefs, std::move(sidebar), removals::Why::kLinking);
       }
       // The Hub Profile's own name and emoji go into the folder, so that what the browser collects of it is the Hub Profile's text and the first send has none of its own to put over it. (Its theme is not
       // a thing this browser keeps: the seed gives X's record entry the browser's form of the text, SeedBrowserText, so the Hub's theme is never written over either.)
