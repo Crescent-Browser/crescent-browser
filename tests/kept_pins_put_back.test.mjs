@@ -24,7 +24,7 @@ test('a pass is asked for by the first window of a Profile, a window a restore m
 });
 
 test('a pin session restore brought back is told from one made since, and takes the saved identity it stands for', () => {
-  assert.match(pins, /if \(RestoredPins\(\)\[path\]\.contains\(TabArchiveIdentity\(contents\)\)\) own\.restored\.insert/);
+  assert.match(pins, /if \(RestoredPins\(\)\[path\]\.contains\(TabArchiveIdentity\(contents\)\)\) own\.restored\[TabArchiveIdentity\(contents\)\] = \{TabFolder\(contents\), IsFavorite\(contents\)\};/);
   assert.match(pins, /for \(const auto& \[restored, saved\] : stands\) TakeSavedIdentity\(profile\.get\(\), windows, restored, saved\);/);
   assert.match(pins, /data\[kArchiveTabIdentityKey\] = saved;\n\s*RestoreStash\(contents, data\);\n\s*SetPinned\(contents, true\);/);
   const patch = readFileSync(join(root, '..', 'patches', '0004-pinned-stash-lifecycle.patch'), 'utf8').replace(/\r\n/g, '\n');

@@ -1460,7 +1460,7 @@ void PutBackKeptPins(base::WeakPtr<Profile> profile, const base::FilePath& path)
       if (!normal || !tab->IsPinned()) continue;
       const GURL saved = SavedURL(contents);
       own.pins[TabArchiveIdentity(contents)] = {SpaceForTab(window, tab), (saved.is_empty() ? contents->GetURL() : saved).spec()};
-      if (RestoredPins()[path].contains(TabArchiveIdentity(contents))) own.restored.insert(TabArchiveIdentity(contents));
+      if (RestoredPins()[path].contains(TabArchiveIdentity(contents))) own.restored[TabArchiveIdentity(contents)] = {TabFolder(contents), IsFavorite(contents)};
     }
     if (normal) {
       windows.push_back(window);
