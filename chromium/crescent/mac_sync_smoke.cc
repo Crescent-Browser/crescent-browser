@@ -753,6 +753,43 @@ void RealMacRun() {
   Check(!after.apply_again && kept_for_later.send_keep.count("pa") == 1, "a send that failed uses nothing up and asks for nothing (the next send does)");
   after = AfterSend(&shown, &kept_for_later, {{Direction::kSend, "pa", "Work", 33, 45}}, {}, {}, /*failed=*/false);
   Check(after.held_changed && shown.size() == 2, "a send that still finds a mass removal shows its question again");
+  // An answer is used up only by a round or a send that looked at its Profile.
+  Answers two;
+  Answer(&two, {Direction::kSend, "pa", "Work", 33, 45, "", false, {"n1"}}, /*remove=*/true);
+  Answer(&two, {Direction::kSend, "pb", "Reading", 33, 45}, /*remove=*/false);
+  Answer(&two, {Direction::kApply, "pb", "Reading", 30, 40, "", false, {"n2"}}, /*remove=*/true);
+  Answer(&two, {Direction::kApply, "pa", "Work", 30, 40}, /*remove=*/false);
+  crescent::sync::PublishSnapshot looked;
+  for (const char* id : {"pa", "pb"}) {
+    crescent::sync::PublishNode node;
+    node.id = id;
+    node.type = "profile";
+    looked.nodes.push_back(node);
+  }
+  looked.removed_spaces = {{"s1", "pa"}, {"s2", "pb"}};
+  looked.emptied = {"pb"};
+  Check(SpokenFor(looked) == std::set<std::string>{"pa", "pb"}, "a snapshot that names no Profile speaks for each it lists");
+  for (const char* id : {"pa", "pb"}) {
+    crescent::sync::PublishNode space, tab;
+    space.id = std::string("space-") + id;
+    space.type = "space";
+    space.parent = id;
+    tab.id = std::string("tab-") + id;
+    tab.type = "tab";
+    tab.parent = "today:" + space.id;
+    looked.nodes.push_back(space);
+    looked.nodes.push_back(tab);
+  }
+  crescent::sync::PublishSnapshot none_left = looked;
+  Check(!LeaveOut(&none_left, {"pa", "pb"}), "with every Profile left out nothing may be sent");
+  Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
+  const Answers of_pa = AnswersFor(two, SpokenFor(looked));
+  Check(of_pa.send_remove.size() == 1 && of_pa.send_keep.empty() && of_pa.apply_remove.empty() && of_pa.apply_keep.count("pa"), "the answers of the Profile that is sent");
+  std::vector<Held> none_shown;
+  AfterSend(&none_shown, &two, {}, of_pa, {}, /*failed=*/false);
+  Check(two.send_remove.empty() && two.send_keep.count("pb"), "the other Profile's answer waits for its own send");
+  UseApplyAnswers(&two, {"pa"});
+  Check(two.apply_keep.empty() && two.apply_remove.count("pb"), "and for a round that reaches it");
   // Bug 5: the held question on the Hub Mac says the Hub still has the pages.
   const Held send{Direction::kSend, "pa", "Work", 33, 45};
   Check(Question(send, "your Hub").find("than it last told your Hub") != std::string::npos, "a joined Mac: what it last told its Hub");

@@ -9,14 +9,15 @@
 //   3. pins, renames, removals, Spaces, folders, Favorites, a new order and a move between Spaces arrive on the other side, in both Profiles;
 //   4. both browsers quit when asked and started again are still in step, and so after the Hub was gone for a while;
 //   5. ended by force in the middle of work, neither side loses anything it had;
-//   6. a removal of most of a Profile waits for an answer on the computer that would send it and on the one that would apply it, both ways;
-//   7. a computer whose Profile has a library of its own is asked to merge or keep it, and each answer does what it says.
+//   6. with its session files and its saved list of pins damaged, neither side loses a pin;
+//   7. a removal of most of a Profile waits for an answer on the computer that would send it and on the one that would apply it, both ways;
+//   8. a computer whose Profile has a library of its own is asked to merge or keep it, and each answer does what it says.
 // Usage: node tools/windows-sync-qa.mjs <chrome.exe> <scratch folder>
 // The run's folder is left in the scratch folder, with each side's traces and the browsers' output.
 import {execFile, spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
 import {createWriteStream} from 'node:fs';
-import {access, mkdir, mkdtemp, readFile, rename, rm, writeFile} from 'node:fs/promises';
+import {access, mkdir, mkdtemp, readdir, readFile, rename, rm, writeFile} from 'node:fs/promises';
 import {join, resolve} from 'node:path';
 import {setTimeout as pause} from 'node:timers/promises';
 import {promisify} from 'node:util';
@@ -392,6 +393,43 @@ async function main() {
   }
   await check('the joined computer ended by force in the middle of work loses nothing', () => endedByForce(client));
   await check('the Hub ended by force in the middle of work loses nothing', () => endedByForce(hub));
+
+  // The files a browser starts from are damaged while it is closed: its open windows (Sessions), and `spoil` changes the saved list of pins of each Profile. Nothing says the person removed
+  // a pin, so none may go, here or on the other side.
+  async function damaged(side, what, spoil) {
+    await inStep('the two libraries differ before the files are damaged');
+    const had = library(await nodesOf(hub));
+    await quit(side);
+    let spoiled = 0;
+    for (const entry of await readdir(side.data, {withFileTypes: true})) {
+      const file = join(side.data, entry.name, 'Preferences');
+      const text = entry.isDirectory() && await readFile(file, 'utf8').catch(() => '');
+      if (!text) continue;
+      const prefs = JSON.parse(text), kept = prefs.crescent?.kept_pins;
+      for (const folder of ['Sessions', 'Sessions_Encrypted']) {
+        for (const session of await readdir(join(side.data, entry.name, folder), {withFileTypes: true, recursive: true}).catch(() => [])) {
+          if (session.isFile()) await writeFile(join(session.parentPath, session.name), 'damaged');
+        }
+      }
+      if (!kept?.length) continue;
+      spoiled += kept.length;
+      spoil(prefs.crescent);
+      await writeFile(file, JSON.stringify(prefs));
+    }
+    if (spoiled < 5) throw Error(`the ${side.name} browser had saved only ${spoiled} pins`);
+    await start(side);
+    await inStep(`the two libraries differ after ${what} of the ${side.name} browser`);
+    await pause(30000);  // (a loss that only a later look would send is still a loss)
+    await inStep(`the two libraries differ a while after ${what} of the ${side.name} browser`);
+    const now = library(await nodesOf(hub)), lost = only(had, now), more = only(now, had);
+    if (lost.length || more.length) throw Error(`damaging ${what} of the ${side.name} browser lost ${JSON.stringify(lost)} and made ${JSON.stringify(more)}`);
+  }
+  for (const side of [client, hub]) {
+    const name = side === hub ? 'the Hub' : 'the joined computer';
+    await check(`${name} without its session files loses no pin`, () => damaged(side, 'the session files', () => {}));
+    await check(`${name} with a damaged list of pins loses none`, () => damaged(side, 'a part of the saved list', crescent => { for (let i = 0; i < crescent.kept_pins.length; i += 3) delete crescent.kept_pins[i].url; }));
+    await check(`${name} without its list of pins loses none`, () => damaged(side, 'the whole saved list', crescent => { delete crescent.kept_pins; }));
+  }
 
   // Fills a Space of the Hub with many pins and waits until both have them.
   async function bulk(name) {

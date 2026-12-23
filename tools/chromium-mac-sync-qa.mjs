@@ -545,8 +545,10 @@ try {
   const wave2 = bulkPins(home, 70, 'two');
   command(wave2.map(w => ({...w.op, id: w.id})));
   await until(() => inState(n => wave2.every(w => n.has(w.id))), 'the next 70 pages reached the browser', 90000);
+  // (The first question is asked by every round until it is answered: only a round after this removal is about the second.)
+  const asked = (await trace()).length;
   command(wave2.slice(0, 50).map(w => ({op: 'node.trash', id: w.id})));
-  await until(async () => (await trace()).filter(e => e.event === 'applied' && e.held >= 1).length >= 2, 'the second removal of 50 pages was held', 60000);
+  await until(async () => (await trace()).slice(asked).some(e => e.event === 'applied' && e.held >= 1 && e.heldRemoved === 50), 'the second removal of 50 pages was held', 60000);
   await edit([{op: 'answer', direction: 'apply', profile: P, remove: false}]);
   await until(async () => { const t = await hubTree(); return wave2.slice(0, 50).every(w => t.get(w.id)?.parent === home); }, '"Keep them" put the 50 pages back on the Hub', 90000);
   assert.ok(await inState(n => wave2.every(w => n.has(w.id))), 'and the browser still has them');
@@ -560,8 +562,9 @@ try {
   await edit([{op: 'answer', direction: 'send', profile: P, remove: false}]);  // "Bring them back here"
   await until(() => inState(n => wave2.every(w => n.has(w.id))), '"Bring them back here" brought the pages back from the Hub', 90000);
   assert.ok((await hubTree()).get(wave2[1].id).parent === home, 'and the Hub never lost them');
+  const sent = (await trace()).length;
   await edit(wave2.slice(0, 40).map(w => ({op: 'remove', type: 'pin', id: w.id})));
-  await until(async () => (await trace()).filter(e => e.event === 'published' && e.held >= 1).length >= 2, 'the same removal was held again', 90000);
+  await until(async () => (await trace()).slice(sent).some(e => e.event === 'published' && e.held >= 1), 'the same removal was held again', 90000);
   await edit([{op: 'answer', direction: 'send', profile: P, remove: true}]);  // "Remove them everywhere"
   await until(async () => { const t = await hubTree(); return wave2.slice(0, 40).every(w => t.get(w.id)?.parent === 'trash'); }, '"Remove them everywhere" trashed the 40 on the Hub', 90000);
 

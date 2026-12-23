@@ -16,7 +16,7 @@ const body = head => {
 
 test('a write that waited outside the Hub\'s sequence goes only into the vault it was made from', () => {
   const apply = phone.slice(phone.indexOf('const uint64_t generation = ++commit_generation_;'), phone.indexOf('record_commit_pending_ = true;'));
-  assert.match(apply, /JudgeRecordWrite\(self->claim_gate_, read_from, on_disk\)/);
+  assert.match(apply, /JudgeRecordWrite\(self->claim_gate_, read_from, unwritten\.empty\(\)\)/);
   assert.ok(apply.indexOf('JudgeRecordWrite') < apply.indexOf('WriteFileAtomically'), 'judged before it is written');
   assert.match(apply, /generation, claim_gate_\.generation\(\), Directory\(\)/);
   assert.match(body('void PhoneSync::SendCommitted('), /claim_gate_\.MaySend\(hub_generation\)/);

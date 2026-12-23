@@ -571,6 +571,21 @@ void SnapshotUpsert(Profile* profile, const PinFacts& facts, const std::string& 
   ScheduleKeptSave(profile);
 }
 
+// The identities of the pins session restore has brought back in this run, by Profile directory (NotePinRestored).
+std::map<base::FilePath, std::set<std::string>>& RestoredPins() {
+  static base::NoDestructor<std::map<base::FilePath, std::set<std::string>>> pins;
+  return *pins;
+}
+
+// Whether the Profile keeps the pin: by what its windows have built, by the list of the run before, or as one session restore has just brought back.
+bool KeepsPin(Profile* profile, const std::string& identity) {
+  if (const auto restored = RestoredPins().find(profile->GetPath()); restored != RestoredPins().end() && restored->second.contains(identity)) return true;
+  if (std::ranges::any_of(CarriedPins(profile), [&](const RetainedPin& pin) { return pin.identity == identity; })) return true;
+  const auto it = Snapshots().find(profile->GetPath());
+  return it != Snapshots().end() && it->second.specs.contains(identity);
+}
+
+// The Profile keeps the pin no more. The removal is noted for sync (kRemovedPinsPref).
 void SnapshotRemove(Profile* profile, const std::string& identity) {
   if (!identity.empty()) ProfileDropsPin(profile->GetPath(), identity);  // (remembered only while a fill names it)
   std::erase_if(CarriedPins(profile), [&](const RetainedPin& pin) { return pin.identity == identity; });
@@ -1145,8 +1160,10 @@ void FlushNotes() {
     }
     if (truth.pinned) {
       SnapshotUpsert(profile, truth, source ? PinPageTitle(source) : std::string());
-    } else {
+    } else if (KeepsPin(profile, truth.identity)) {
       SnapshotRemove(profile, truth.identity);
+    } else {
+      ProfileDropsPin(profile->GetPath(), truth.identity);  // an ordinary tab, moved or renamed: no pin was removed
     }
     ScheduleSnapshot(profile);
 
@@ -1374,12 +1391,6 @@ std::map<base::FilePath, std::set<std::string>>& PutBackPins() {
   return *pins;
 }
 
-// The identities of the pins session restore has brought back in this run, by Profile directory (NotePinRestored).
-std::map<base::FilePath, std::set<std::string>>& RestoredPins() {
-  static base::NoDestructor<std::map<base::FilePath, std::set<std::string>>> pins;
-  return *pins;
-}
-
 // A restored pin that stands for a saved one (kept_pins.h) is that pin: every copy of it takes the saved identity, so the Profile has one pin, now and at the next start.
 // What the copy shows is kept, as of any pin a window holds, and the identity it came back under is let go.
 void TakeSavedIdentity(Profile* profile, const std::vector<BrowserWindowInterface*>& windows, const std::string& held, const std::string& saved) {
@@ -1476,14 +1487,21 @@ void PutBackKeptPins(base::WeakPtr<Profile> profile, const base::FilePath& path)
   std::vector<BrowserWindowInterface*> windows;
   std::vector<PinsHeld> held;           // of each of `windows`
   std::set<std::string> elsewhere;      // the tabs of the Profile's other windows
+  std::set<std::string> pinned;         // the pins of `windows`
+  std::vector<std::pair<size_t, tabs::TabInterface*>> ordinary;  // their other tabs, by the window's place in `windows`
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
     if (window->GetProfile() != profile.get() || !window->GetTabStripModel()) return true;
     const bool normal = IsNormalProfileWindow(window, profile.get()) && !IsQuickWindow(window) && CanUseSpaces(window) && !window->GetTabStripModel()->closing_all();
     PinsHeld own;
     for (tabs::TabInterface* tab : *window->GetTabStripModel()) {
       content::WebContents* contents = tab->GetContents();
+      if (normal && !tab->IsPinned()) {
+        ordinary.emplace_back(windows.size(), tab);
+        continue;
+      }
       own.identities.insert(TabArchiveIdentity(contents));
-      if (!normal || !tab->IsPinned()) continue;
+      if (!normal) continue;
+      pinned.insert(TabArchiveIdentity(contents));
       const GURL saved = SavedURL(contents);
       own.pins[TabArchiveIdentity(contents)] = {SpaceForTab(window, tab), (saved.is_empty() ? contents->GetURL() : saved).spec()};
       if (RestoredPins()[path].contains(TabArchiveIdentity(contents))) own.restored[TabArchiveIdentity(contents)] = {TabFolder(contents), IsFavorite(contents)};
@@ -1500,11 +1518,12 @@ void PutBackKeptPins(base::WeakPtr<Profile> profile, const base::FilePath& path)
     PutBackAsked().erase(path);
     return;
   }
-  std::vector<std::string> spaces;
+  std::vector<std::string> spaces, drafts;
   if (const base::ListValue* list = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref).FindList("spaces")) {
     for (const base::Value& space : *list)
-      if (const std::string* id = space.is_dict() ? space.GetDict().FindString("id") : nullptr) spaces.push_back(*id);
+      if (const std::string* id = space.is_dict() ? space.GetDict().FindString("id") : nullptr) (IsDraftSpaceRecord(space.GetDict()) ? drafts : spaces).push_back(*id);
   }
+  spaces.insert(spaces.end(), drafts.begin(), drafts.end());  // (a pin whose Space was lost takes the first: not one still being made)
   std::map<std::string, std::string> folders;
   if (const base::ListValue* list = profile->GetPrefs()->GetDict(kSidebarFoldersPref).FindList("folders")) {
     for (const base::Value& folder : *list) {
@@ -1514,10 +1533,19 @@ void PutBackKeptPins(base::WeakPtr<Profile> profile, const base::FilePath& path)
     }
   }
   const std::vector<RetainedPin>& carried = CarriedPins(profile.get());
+  const std::set<std::string> removed = PinsRemovedHere(profile.get());
+  // An ordinary tab of an older session may have a pin's identity (the page was pinned after that session was written). It goes on as a page of its own, and the pin is put back beside
+  // it: with the pin's identity, moving it to another Space would read as unpinning the pin. The page of a pin the person unpinned keeps it, and so holds it.
+  for (const auto& [window, tab] : ordinary) {
+    const std::string identity = TabArchiveIdentity(tab->GetContents());
+    const bool kept = pinned.contains(identity) || std::ranges::find(carried, identity, &RetainedPin::identity) != carried.end();
+    if (kept && !removed.contains(identity)) RenewIdentity(tab->GetContents());
+    else held[window].identities.insert(identity);
+  }
   const std::vector<RetainedPin> order = WithCarriedPins(SnapshotPins(profile.get()), carried, {});
   std::map<std::string, std::string> stands;
   const std::vector<std::vector<RetainedPin>> back =
-      PinsToPutBack(order, carried, held, elsewhere, PinsRemovedHere(profile.get()), spaces, folders, &PutBackPins()[path], &stands);
+      PinsToPutBack(order, carried, held, elsewhere, removed, spaces, folders, &PutBackPins()[path], &stands);
   for (const auto& [restored, saved] : stands) TakeSavedIdentity(profile.get(), windows, restored, saved);
   for (size_t i = 0; i < windows.size(); ++i)
     if (!back[i].empty()) AddPinsBack(windows[i], order, back[i]);

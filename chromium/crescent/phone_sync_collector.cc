@@ -278,6 +278,8 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
     UpdateRetainedPinTitle(profile, identity, title);
   }
   out.removed_pins = RemovedProfilePins(profile);
+  // A page of an import removed before it was ever a tab was no kept pin: the import says it is gone.
+  out.removed_pins.merge(ImportedPinsRemovedUnmade(library));
   std::set<std::string> have;  // the identities of the pins collected so far
   if (std::optional<std::vector<RetainedPin>> retained = RetainedProfilePins(profile)) {
     for (const RetainedPin& kept : *retained) {
