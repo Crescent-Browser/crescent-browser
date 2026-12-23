@@ -133,6 +133,7 @@ jobs:
       - run: python3 -B tests/update_swap_script_test.py
       - run: python3 -B tools/update_pinned_keys_header.py --check
       - run: python3 -B tests/filter_list_manifest_test.py
+      - run: python3 -B tests/blocking_pack_manifest_test.py
       - run: python3 -B tests/filter_lists_dnr_test.py
       - run: python3 -B tests/notarize_test.py
       - run: python3 -B tests/stable_signature_test.py

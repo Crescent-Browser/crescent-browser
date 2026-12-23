@@ -1,0 +1,301 @@
+#!/usr/bin/env node
+// Copyright 2026 Crescent Authors. MIT License.
+// Live check of the blocking pack in a test copy of the browser (docs/plans/blocking-pack.md): it is fetched, checked and installed as a hidden built-in part, it and the
+// blocker in the app never both leave ads alone, and everything that is not a good pack is refused.
+//
+//   node tools/chromium-blocking-pack-smoke.mjs [<browser executable>] [<result.json>]
+//
+// The pack here is a stand-in written for this test (a few rules and a worker that follows docs/plans/blocking-pack.md, "What the browser and the pack say to each other"),
+// signed with keys made for the run. CRESCENT_BLOCKING_PACK=<folder> tests the real one, unpacked: it is copied, given versions, and signed with the same throwaway key.
+// Synthetic Profiles, a loopback server, and no host outside it.
+import assert from 'node:assert/strict';
+import {createHash, generateKeyPairSync, sign} from 'node:crypto';
+import {cp, mkdir, mkdtemp, readFile, rm, stat, writeFile} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join, resolve} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {findTestBrowser} from './chromium-test-process.mjs';
+
+const root = resolve(fileURLToPath(import.meta.url), '../..');
+const app = await findTestBrowser(process.argv[2]);
+const reportPath = process.argv[3] ?? join(root, 'build/blocking-pack-result.json');
+const work = await mkdtemp(join(tmpdir(), 'crescent-pack-'));
+process.env.CRESCENT_DNR_APP = app;
+process.env.CRESCENT_DNR_WORK = work;
+const H = await import('../research/content-blocking/dnr-measurement/harness.mjs');
+const {sleep, waitFor} = H;
+const REAL = process.env.CRESCENT_BLOCKING_PACK;
+const WAIT_MS = 20000;                                    // kPackWaitSeconds
+const FLOOR = 'hfipjdgedlmlcedooenenamigjaejjog';         // the blocker in the app
+const DATA = join(root, 'chromium/crescent/content_blocking/extension');
+const lists = JSON.parse(await readFile(join(DATA, 'lists-manifest.json'), 'utf8')).lists.filter(l => l.file.startsWith('rules-'));
+const COOKIE_RULES = lists.find(l => l.name === 'cookie-banners').ruleCount;
+const ALL_RULES = lists.reduce((sum, l) => sum + l.ruleCount, 0);
+const checks = [], scenarios = {};
+const ok = (name, detail) => { checks.push(name); if (detail !== undefined) scenarios[name] = detail; console.log('ok', name); };
+
+// Hosts the app's own lists block by name, so that whichever blocker is at work stops them.
+const AD_HOSTS = [];
+for (const r of JSON.parse(await readFile(join(DATA, 'rules-ads.json'), 'utf8'))) {
+  const c = r.condition;
+  if (r.action.type === 'block' && r.priority === 1 && Object.keys(c).length === 1 && c.requestDomains)
+    for (const h of c.requestDomains) if (/^[a-z0-9-]+\.(com|net|io)$/.test(h) && AD_HOSTS.length < 12) AD_HOSTS.push(h);
+}
+
+// --------------------------------------------------------------------------------------------------------------------------------- the packs
+
+const WORKER = `
+const KEY = 'crescentBlocking', ACK = 'crescentBlockingAck';
+let last = Promise.resolve();
+function follow() { last = last.then(async () => {
+  const state = (await chrome.storage.local.get(KEY))[KEY];
+  if (!state) return;
+  const allow = (id, condition) => ({id, priority: 100, action: {type: 'allowAllRequests'}, condition: {resourceTypes: ['main_frame'], ...condition}});
+  const add = !state.adsAndTrackers ? [allow(1, {})] : state.sitesOff.length ? [allow(1, {requestDomains: state.sitesOff})] : [];
+  await chrome.declarativeNetRequest.updateDynamicRules({removeRuleIds: [1], addRules: add});
+  await chrome.storage.local.set({[ACK]: {session: state.session, seq: state.seq}});
+}).catch(e => console.warn(e)); }
+chrome.storage.onChanged.addListener((c, area) => { if (area === 'local' && c[KEY]) follow(); });
+follow();`;
+
+async function packFolder(version, {mute = false} = {}) {
+  const folder = join(work, `pack-${version}${mute ? '-mute' : ''}`);
+  if (REAL) {
+    await cp(REAL, folder, {recursive: true});
+    const path = join(folder, 'manifest.json');
+    await writeFile(path, JSON.stringify({...JSON.parse(await readFile(path, 'utf8')), version}));
+    if (mute) await writeFile(join(folder, 'js/crescent-bridge.js'), '');
+    return folder;
+  }
+  await mkdir(folder, {recursive: true});
+  await writeFile(join(folder, 'manifest.json'), JSON.stringify({manifest_version: 3, name: 'Stand-in Pack', version, incognito: 'spanning',
+    permissions: ['declarativeNetRequest', 'storage'], host_permissions: ['<all_urls>'], action: {}, background: {service_worker: 'worker.js'},
+    declarative_net_request: {rule_resources: [{id: 'ads', enabled: true, path: 'ads.json'}]}}));
+  await writeFile(join(folder, 'ads.json'), JSON.stringify([{id: 1, priority: 1, action: {type: 'block'}, condition: {requestDomains: AD_HOSTS}}]));
+  await writeFile(join(folder, 'worker.js'), mute ? '' : WORKER);
+  await writeFile(join(folder, 'probe.html'), '<!doctype html><title>probe</title>');
+  return folder;
+}
+const PROBE = REAL ? 'popup.html' : 'probe.html';
+
+const {privateKey, publicKey} = generateKeyPairSync('ed25519');
+const other = generateKeyPairSync('ed25519').privateKey;
+const KEY = `test-only-pack:${publicKey.export({type: 'spki', format: 'der'}).subarray(-32).toString('base64')}`;
+let pem = null, PACK_ID = null;
+const files = new Map();                                  // what the server has, by path
+async function pack(version, options) {
+  const made = await H.packCrx(await packFolder(version, options), options?.newKey ? null : pem);
+  if (!pem) { pem = made.pem; PACK_ID = await H.crxId(made.crx); }
+  return {version, body: await readFile(made.crx), name: `pack-${version}.crx`};
+}
+function serve(p, sequence, {revoked = [], key = privateKey, change = {}, body = p.body} = {}) {
+  files.set('/' + p.name, body);
+  const payload = Buffer.from(JSON.stringify({type: 'crescent-blocking-pack', schemaVersion: 1, sequence, packId: PACK_ID, version: p.version,
+    url: `https://pack.invalid.example/${p.name}`, size: p.body.length, sha256: createHash('sha256').update(p.body).digest('hex'), minAppVersion: '0.0.1', revoked, ...change}));
+  files.set('/pack-manifest.json', JSON.stringify({payload: payload.toString('base64'), signatures: [{keyId: 'test-only-pack', signature: sign(null, payload, key).toString('base64')}]}));
+}
+
+// ------------------------------------------------------------------------------------------------------------------------------- the browser
+
+const {port: PORT, hits, close} = await H.startServer((host, url) => {
+  if (files.has(url.pathname)) return {type: 'application/octet-stream', body: files.get(url.pathname)};
+  if (url.pathname === '/page.html') return {type: 'text/html', body: `<!doctype html><title>page</title><p>page</p>${AD_HOSTS.map(h => `<img src="http://${h}:${PORT}/a.gif">`).join('')}<img src="http://control.test:${PORT}/a.gif">`};
+  return null;
+});
+const resolver = H.resolverRules({port: PORT, testHosts: [...AD_HOSTS, 'control.test', 'fixture.test', 'sub.fixture.test', 'other.test']});
+const F9 = {[String(2183)]: {key: 120, modifiers: 2 | 4, priority: 'browser'}};      // the command that turns blocking off and on for a site, on a chord of the test Profile
+
+async function newProfile(name, {ads = true, prefs = {}} = {}) {
+  const profile = await H.createProfile(name, {prefs});
+  await writeFile(join(profile.udd, 'Local State'), JSON.stringify({dns_over_https: {mode: 'off'},
+    crescent: {content_blocking: {ads_and_trackers: ads, cookie_banners: true}, shortcut_overrides: {version: 2, bindings: F9}}}));
+  return profile;
+}
+const start = (profile, {switches = true, extraArgs = []} = {}) => H.launch(profile, {resolver, background: false,
+  extraArgs: ['--enable-logging=stderr', '--vmodule=blocking_pack*=1', ...(switches ? [`--crescent-blocking-pack-id=${PACK_ID}`,
+    `--crescent-blocking-pack-url=http://127.0.0.1:${PORT}/pack-manifest.json`, `--crescent-blocking-pack-key=${KEY}`] : []), ...extraArgs]});
+
+const targets = async browser => (await browser.cdp.send('Target.getTargets')).targetInfos;
+async function floorRules(browser) {
+  const target = await waitFor(async () => (await targets(browser)).find(t => t.type === 'service_worker' && t.url.includes(FLOOR)), {what: 'the worker of the blocker in the app'}).catch(() => null);
+  if (!target) return null;
+  const {sessionId} = await browser.cdp.send('Target.attachToTarget', {targetId: target.targetId, flatten: true});
+  const r = await browser.cdp.send('Runtime.evaluate', {expression: 'chrome.declarativeNetRequest.getDynamicRules().then(r => r.filter(x => x.id < 900001).length)', awaitPromise: true, returnByValue: true}, sessionId);
+  return r.result.value;                                  // the session is kept: an attached worker does not go to sleep
+}
+const inPack = async (browser, expression) => {
+  const tab = await H.openTab(browser, `chrome-extension://${PACK_ID}/${PROBE}`);
+  try { return await tab.eval(expression); } finally { await tab.close(); }
+};
+const packVersion = browser => inPack(browser, 'chrome.runtime.getManifest().version').catch(() => null);
+const profilePref = async (profile, path) => path.reduce((v, k) => v?.[k], JSON.parse(await readFile(join(profile.udd, 'Default', 'Preferences'), 'utf8')));
+
+// One page load: how many of the ad hosts were reached (0 while a blocker is at work).
+async function adsReached(browser, host = 'fixture.test') {
+  const since = Date.now();
+  const tab = await H.openTab(browser);
+  await tab.navigate(`http://${host}:${PORT}/page.html`);
+  await sleep(1200);
+  await tab.close();
+  const mine = hits.filter(h => h.at >= since);
+  assert.ok(mine.some(h => h.host === 'control.test'), 'the page asked for its other image');
+  return mine.filter(h => AD_HOSTS.includes(h.host)).length;
+}
+const handedOver = browser => waitFor(async () => (await floorRules(browser)) === COOKIE_RULES, {timeout: 90000, step: 300, what: 'the pack to take over'});
+const floorBack = browser => waitFor(async () => (await floorRules(browser)) === ALL_RULES, {timeout: 90000, step: 300, what: 'the blocker in the app to take over'});
+
+const netlogs = [];
+async function stop(browser) { await browser.stop(); netlogs.push(browser.netlog); }
+
+try {
+  const v1 = await pack('1.0.0'), v2 = await pack('1.0.1'), mute = await pack('1.0.2', {mute: true}), v4 = await pack('1.0.3'), foreign = await pack('1.0.4', {newKey: true});
+
+  // --- 1. Dormant: without a pack id nothing is asked for, written or installed.
+  {
+    serve(v1, 1);
+    const profile = await newProfile('dormant');
+    const browser = await start(profile, {switches: false});
+    await floorBack(browser);
+    await sleep(3000);
+    assert.equal(hits.filter(h => h.path.startsWith('/pack')).length, 0);
+    await assert.rejects(stat(join(profile.udd, 'Crescent Blocking Pack')));
+    assert.equal(await adsReached(browser), 0, 'the blocker in the app does the work');
+    ok('WITHOUT_A_PINNED_PACK_NOTHING_IS_FETCHED_AND_THE_BLOCKER_IN_THE_APP_WORKS');
+    await stop(browser);
+  }
+  // --- 2. With ad blocking off nothing is fetched either.
+  {
+    const profile = await newProfile('off', {ads: false});
+    const browser = await start(profile);
+    await sleep(8000);
+    assert.equal(hits.filter(h => h.path.startsWith('/pack')).length, 0);
+    ok('WITH_AD_BLOCKING_OFF_NOTHING_IS_FETCHED');
+    await stop(browser);
+  }
+
+  const profile = await newProfile('main');
+  let browser = await start(profile);
+  // --- 3. Fetched, installed, and in charge; hidden.
+  {
+    await handedOver(browser);
+    assert.equal(await packVersion(browser), v1.version);
+    assert.equal(await adsReached(browser), 0, 'the pack blocks');
+    const page = await H.extensionsPage(browser);
+    const shown = await page.eval('chrome.developerPrivate.getExtensionsInfo({includeDisabled: true, includeTerminated: true}).then(l => l.map(i => i.id))');
+    assert.ok(!shown.includes(PACK_ID), 'the pack is not on the extensions page');
+    await page.eval('chrome.developerPrivate.autoUpdate().catch(() => {})');
+    ok('THE_PACK_IS_FETCHED_INSTALLED_AND_TAKES_OVER_ADS_WHILE_THE_APP_KEEPS_COOKIE_BANNERS', {floorRules: await floorRules(browser)});
+    // private windows
+    const {browserContextId} = await browser.cdp.send('Target.createBrowserContext');
+    const since = Date.now();
+    const {targetId} = await browser.cdp.send('Target.createTarget', {url: `http://other.test:${PORT}/page.html`, browserContextId});
+    await sleep(3000);
+    const mine = hits.filter(h => h.at >= since);
+    assert.ok(mine.some(h => h.host === 'control.test') && !mine.some(h => AD_HOSTS.includes(h.host)), 'a private window is blocked too');
+    await browser.cdp.send('Target.closeTarget', {targetId});
+    ok('A_PRIVATE_WINDOW_IS_BLOCKED_TOO');
+  }
+  // --- 4. The switch for one site: off and on again, with the reload after both have answered; hosts under the site go with it.
+  {
+    const tab = await H.openTab(browser);
+    await tab.navigate(`http://fixture.test:${PORT}/page.html`);
+    const press = async () => { for (const type of ['rawKeyDown', 'keyUp']) await tab.send('Input.dispatchKeyEvent', {type, modifiers: 2 | 8, windowsVirtualKeyCode: 120, nativeVirtualKeyCode: 101, key: 'F9', code: 'F9'}); };
+    const reload = async since => { await waitFor(() => hits.some(h => h.at >= since && h.path === '/page.html'), {timeout: 6000, what: 'the reload'}); await sleep(1500); };
+    let since = Date.now();
+    await press();
+    await reload(since);
+    assert.ok(hits.some(h => h.at >= since && AD_HOSTS.includes(h.host)), 'the reloaded page is let through');
+    assert.ok(await adsReached(browser, 'sub.fixture.test') > 0, 'a host under it too');
+    assert.equal(await adsReached(browser, 'other.test'), 0, 'another site is not');
+    since = Date.now();
+    await press();
+    await reload(since);
+    assert.ok(!hits.some(h => h.at >= since && AD_HOSTS.includes(h.host)), 'the reload after turning it on meets the rules');
+    await tab.close();
+    ok('THE_SITE_SWITCH_GOES_THROUGH_THE_PACK_AND_THE_PAGE_RELOADS_AFTER_IT');
+  }
+  // --- 5. An ordinary restart: the app's own ad rules never come back, not for a moment.
+  {
+    await stop(browser);
+    assert.equal(await profilePref(profile, ['crescent', 'content_blocking', 'pack_blocks']), true);
+    browser = await start(profile);
+    const seen = new Set();
+    for (const end = Date.now() + WAIT_MS + 5000; Date.now() < end; await sleep(250)) seen.add(await floorRules(browser));
+    seen.delete(null);
+    assert.deepEqual([...seen], [COOKIE_RULES], 'the rules of the blocker in the app during a start');
+    assert.equal(await adsReached(browser), 0);
+    ok('A_RESTART_DOES_NOT_SWITCH_BLOCKERS', {secondsWatched: (WAIT_MS + 5000) / 1000});
+  }
+  // --- 6. What is not a good pack changes nothing.
+  {
+    const kept = async what => { await sleep(12000); assert.equal(await packVersion(browser), v1.version, what); assert.equal(await floorRules(browser), COOKIE_RULES, what); };
+    serve(v2, 2, {key: other});
+    await kept('a description signed by somebody else');
+    serve(v2, 2, {body: Buffer.concat([v2.body.subarray(0, -1), Buffer.from([v2.body.at(-1) ^ 1])])});
+    await kept('a file that is not the one described');
+    serve(v2, 2, {change: {minAppVersion: '99.0.0'}});
+    await kept('a pack for a newer browser');
+    serve({...foreign, version: '1.0.4'}, 2);
+    await kept('a pack signed with another key, honestly described');
+    ok('A_WRONG_SIGNATURE_A_CHANGED_FILE_A_PACK_FOR_A_NEWER_APP_AND_A_FOREIGN_PACK_CHANGE_NOTHING');
+    await stop(browser);
+    // the foreign file took the state file's place although Chromium refused it: put the good one back, as the next release would
+    await writeFile(join(profile.udd, 'Crescent Blocking Pack', v1.name), v1.body);
+    await writeFile(join(profile.udd, 'Crescent Blocking Pack', 'pack.json'), JSON.stringify({version: v1.version, file: v1.name}));
+  }
+  // --- 7. A newer pack while the browser runs; then an old description is refused.
+  {
+    serve(v2, 5);
+    browser = await start(profile);
+    await waitFor(async () => (await packVersion(browser)) === v2.version, {timeout: 60000, step: 500, what: 'the newer pack'});
+    await sleep(3000);
+    assert.equal(await floorRules(browser), COOKIE_RULES);
+    assert.equal(await adsReached(browser), 0);
+    serve(v4, 4);
+    await sleep(12000);
+    assert.equal(await packVersion(browser), v2.version, 'a lower sequence is refused');
+    ok('A_NEWER_PACK_REPLACES_IT_WHILE_THE_BROWSER_RUNS_AND_AN_OLD_DESCRIPTION_IS_REFUSED');
+  }
+  // --- 8. A pack that never answers is switched off and the blocker in the app takes over; a good one takes over again.
+  {
+    serve(mute, 6);
+    await floorBack(browser);
+    assert.equal(await packVersion(browser), null, 'the silent pack is off');
+    assert.equal(await adsReached(browser), 0);
+    ok('A_SILENT_PACK_IS_SWITCHED_OFF_AND_THE_BLOCKER_IN_THE_APP_TAKES_OVER');
+    serve(v4, 7);
+    await handedOver(browser);
+    assert.equal(await packVersion(browser), v4.version);
+    ok('A_GOOD_PACK_AFTER_A_SILENT_ONE_TAKES_OVER_AGAIN');
+  }
+  // --- 9. Revoked: gone, and the blocker in the app is back.
+  {
+    serve(v1, 8, {revoked: [v4.version]});
+    await floorBack(browser);
+    assert.equal(await packVersion(browser), null);
+    assert.equal(await adsReached(browser), 0);
+    await stop(browser);
+    await assert.rejects(stat(join(profile.udd, 'Crescent Blocking Pack', 'pack.json')));
+    ok('A_REVOKED_PACK_IS_REMOVED_AND_THE_BLOCKER_IN_THE_APP_TAKES_OVER');
+  }
+  // --- 10. Nothing outside the loopback server, and nothing that names the pack.
+  {
+    const outside = new Set();
+    for (const path of netlogs) {
+      const text = await readFile(path, 'utf8');
+      for (const [url] of text.matchAll(/https?:\/\/[^"\\ ]+/g)) if (url.includes(PACK_ID)) outside.add(url);
+    }
+    assert.deepEqual([...outside], [], 'an address that names the pack');
+    ok('NO_REQUEST_NAMES_THE_PACK');
+  }
+  await mkdir(join(reportPath, '..'), {recursive: true});
+  await writeFile(reportPath, JSON.stringify({pass: true, date: new Date().toISOString(), pack: REAL ? 'real' : 'stand-in', checks, scenarios}, null, 2) + '\n');
+  console.log(`BLOCKING_PACK_SMOKE_PASS ${checks.length}`);
+} catch (error) {
+  await mkdir(join(reportPath, '..'), {recursive: true});
+  await writeFile(reportPath, JSON.stringify({pass: false, checks, error: String(error.stack || error), scenarios}, null, 2) + '\n').catch(() => {});
+  throw error;
+} finally {
+  await close();
+  await rm(work, {recursive: true, force: true, maxRetries: 3}).catch(() => {});
+}

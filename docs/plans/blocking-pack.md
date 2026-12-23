@@ -1,0 +1,52 @@
+# The blocking pack: ad blocking on the computer that updates itself
+
+Status (2026-12-23): **the browser's side is built and dormant.** No pack is pinned, so a release registers nothing, fetches nothing and blocks exactly as before. The pack's repository, its two keys and the job that publishes it do not exist yet; they are the owner's to create.
+
+## Why
+The blocker in the app has three lists, frozen at each release, and cannot run the small page scripts that stop video ads. Measured on real pages (about 1,500 home pages and 1,000 sites' inner pages, one city, signed out), today's blocker left ads on noticeably more sites than uBlock Origin, uBlock Origin Lite or Brave's engine, which could not be told apart; and those three showed no ads on the YouTube videos tried, where today's blocker did. Of the three, uBlock Origin Lite needs the least from this browser: it is an ordinary Manifest V3 extension with rules, so no request, frame or script hook has to be kept working in Chromium at every rebase.
+
+## What it is
+A **separate program under the GPL-3.0**: a modified copy of uBlock Origin Lite with a small bridge, in its own repository, published as a signed CRX file. This repository stays MIT and holds none of it: not its code, rules, scripts or lists. The app does not contain it either. The browser downloads it as its own file, runs it as an extension, and the two exchange one stored value (below).
+
+## How it is installed
+Chromium's external-extension route, at the location Chromium has for built-in parts it downloads (`kExternalComponent`): installed silently, enabled, not on the extensions page, one copy unpacked in each Profile. `chromium/patches/0013-blocking-pack.patch` is all it needs:
+
+| Change | Why |
+| --- | --- |
+| One provider in `external_provider_impl.cc` | Names the CRX file and its version. Chromium checks the signature against the pinned id, refuses older versions, and indexes the rules |
+| The id is skipped in `extension_updater.cc` | That location is auto-updated and an extension without an update address asks the Web Store, which would tell Google the id and version |
+| The id is skipped in `toolbar_actions_model.cc` | The shield is the control. The pack keeps its `action`: its worker uses it, and Chromium's blocked-request count expects one |
+
+The component loader was not used: it does not index static rules, and extensions loaded that way may run scripts where others may not (the Web Store, other extensions' pages). The provider answers from disk alone at every start, because Chromium uninstalls an extension its provider stops naming; that is also how a revoked pack is removed.
+
+## What the browser and the pack say to each other
+The browser writes `crescentBlocking` into the extension's `chrome.storage.local`, the same value the blocker in the app gets:
+
+`{v: 1, adsAndTrackers: bool, cookieBanners: bool, sitesOff: [host, …], session: string, seq: integer}`
+
+The pack applies it and, only when its rules and scripts have changed, writes `crescentBlockingAck: {session, seq}`. `adsAndTrackers: false` means block nothing. A host in `sitesOff` is off **with every host under it**. The pack ignores `cookieBanners`: hiding cookie banners stays with the blocker in the app.
+
+## Which of the two blocks (`blocking_handover.h`)
+One at a time. The pack is in charge once it has acknowledged the browser's latest write; the blocker in the app then keeps only cookie banners. At a start the last state is believed for 20 seconds, so an ordinary start does not install and remove 15,000 rules. A pack that does not answer in that time is switched off first and then the blocker in the app takes over: it could be blocking with no way for the person to stop it. Chromium enables it again at the next start, which gives it another try. A pack that is removed leaves the blocker in the app in charge at once; ads can show for the few seconds its rules take to install. A page reloads after a change only when every blocker concerned has acknowledged it.
+
+## The manifest and updates (`blocking_pack_service.cc`, `native/core/blocking_pack`)
+A minute after the start and every 4 to 6 hours, while ad blocking is on, the browser reads a small signed file from the pack repository's newest GitHub release, and downloads the pack only when the file names a newer one.
+
+`{"payload": "<base64 of the manifest>", "signatures": [{"keyId", "signature"}]}`, and the manifest: `type` ("crescent-blocking-pack"), `schemaVersion` (1), `sequence`, `packId`, `version`, `url`, `size`, `sha256`, `minAppVersion`, `revoked`.
+
+- Ed25519 over the manifest's bytes exactly as published. Checked in order: envelope, signature, fields, pack id, `sequence` not below the last one accepted, app version; then the file's size and SHA-256; then Chromium checks the CRX's own signature.
+- `revoked` lists versions a device must not use. A recall is a **new** version with older contents, because Chromium refuses to go back; if there is none, the version in use is revoked and the blocker in the app takes over.
+- Nothing expires. A failed fetch, a refused manifest or a wrong file changes nothing.
+- The requests carry no cookie, identifier or installed version, and may reach only that repository's releases (`request_policy.cc`).
+- `tools/release/blocking_pack_manifest.py` writes a manifest; `tests/fixtures/blocking-pack-manifest-vectors.json` holds the cases both sides pass.
+
+## Two keys, in two places
+Whoever can publish a pack can run code in every page, so one leaked secret must not be enough. The CRX is signed by the job that builds it. The manifest is signed by a second job, elsewhere, which rebuilds the pack from the same recorded inputs, compares it, runs the checks (known ad addresses blocked, well-known sites and sign-in pages not) and only then signs. Every release keeps its inputs, or a recall could not be built.
+
+## To turn it on (the owner)
+1. Publish the pack's repository, with its source, licence and notices.
+2. Create the two keys, in the two places. Put the CRX key's extension id in `kBlockingPackId` and the manifest key in `kBlockingPackKey` (`blocking_pack.h`).
+3. Before a release has them: memory and page-load cost, the pack next to the person's own blockers, sites that ask for a human check, the privacy page, the notices, and a legal look at the licences.
+
+## Not solved
+YouTube makes blocked viewers wait a few seconds before a video starts, with every blocker tried. Ads stitched into live streams (Twitch) are not removed. The pack follows one project, and Chromium's rule interface sets its limits. Guest windows have not been given the pack.

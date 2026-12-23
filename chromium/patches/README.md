@@ -145,3 +145,10 @@ launch, and two `deps +=` lines for `//crescent:onboarding_native`. The code is 
 `docs/plans/onboarding-cloud-checkout.md`. The exporter does not produce this file yet, so
 it needs adding to the exporter's areas (or the file keeping out of its removal) before the
 next export.
+
+## Blocking pack (0013)
+
+`0013-blocking-pack.patch` (2026-12-23) is written by hand, on top of the whole stack: one external-extension provider for the pack's CRX file, the pack's id left out of
+Chromium's extension updater and of the toolbar's buttons, the start and stop of `BlockingPackService` next to the updater's in `chrome_browser_main.cc`, and the build
+lines. All of it does nothing while no pack is pinned. The code is in `chromium/crescent/blocking_pack*`; see `docs/plans/blocking-pack.md`. As with `0012`, the exporter
+does not produce this file.

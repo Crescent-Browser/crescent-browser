@@ -143,6 +143,33 @@
     "attention_dot_smoke.cc": {
       "provenance": "crescent"
     },
+    "blocking_handover.h": {
+      "provenance": "crescent"
+    },
+    "blocking_handover_smoke.cc": {
+      "provenance": "crescent"
+    },
+    "blocking_pack.cc": {
+      "provenance": "crescent"
+    },
+    "blocking_pack.h": {
+      "provenance": "crescent"
+    },
+    "blocking_pack_endpoints.h": {
+      "provenance": "crescent"
+    },
+    "blocking_pack_loader.cc": {
+      "provenance": "crescent"
+    },
+    "blocking_pack_loader.h": {
+      "provenance": "crescent"
+    },
+    "blocking_pack_service.cc": {
+      "provenance": "crescent"
+    },
+    "blocking_pack_service.h": {
+      "provenance": "crescent"
+    },
     "boost_editor.cc": {
       "provenance": "crescent"
     },
@@ -2224,7 +2251,8 @@
       "0009-engine-media-and-network.patch",
       "0010-desktop-hub-client.patch",
       "0011-in-app-updater.patch",
-      "0012-onboarding-native.patch"
+      "0012-onboarding-native.patch",
+      "0013-blocking-pack.patch"
     ]
   }
 }
