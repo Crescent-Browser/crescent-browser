@@ -178,6 +178,7 @@ void SetSidebarFolders(PrefService* prefs, base::DictValue folders, removals::Wh
 
 bool CheckingRemovals() {
   static const bool on = [] {
+    if (!base::CommandLine::InitializedForCurrentProcess()) return false;
     const base::CommandLine* line = base::CommandLine::ForCurrentProcess();
     return line && (line->HasSwitch("crescent-check-removals") || line->HasSwitch("crescent-phone-sync-qa"));
   }();
