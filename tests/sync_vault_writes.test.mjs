@@ -22,6 +22,10 @@ test('a write that waited outside the Hub\'s sequence goes only into the vault i
   assert.match(body('void PhoneSync::SendCommitted('), /claim_gate_\.MaySend\(hub_generation\)/);
 });
 
+test('hub.mac is chosen among the hosts the tree has, in the task that reads the tree', () => {
+  assert.match(body('void PhoneSync::PublishHubMac('), /HubMacProfile\(candidates, crescent::sync::HubNodesOfAnswer\(holder->service->Call\("tree", "\{\}"\)\)\)/);
+});
+
 test('a vault that is moved takes what was waiting for it, and what memory held of it, with it', () => {
   assert.match(body('void PhoneSync::StopHost('), /if \(!archive\.empty\(\)\) claim_gate_\.Renew\(\);/);
   assert.match(body('void PhoneSync::Begin('), /device_labels_\.clear\(\);\n\s*device_labels_loaded_ = false;/);

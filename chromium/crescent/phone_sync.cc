@@ -3694,56 +3694,58 @@ void PhoneSync::PublishHubMac() {
   profile = QaHubProfile();  // (a test run, where nobody is signed in)
 #endif
   // The Profile that hosts the Hub is the one the account is signed in on; with none signed in, or Profiles of different accounts, nothing is said (a joined Mac then does not link by itself).
-  // Two Profiles signed in to the same account: the one the account service says hosts the Hub (the first by folder name that the Hub publishes when both do).
+  // Two Profiles signed in to the same account: the one the account service says hosts the Hub (the first by folder name that the Hub publishes and has when both do).
   // A Profile the Hub leaves out (another account's library, a held pair) is never named: a joined computer could not link to it.
-  const std::set<std::string> excluded = ExcludedFolders();
-  if (!profile) {
+  std::map<std::string, std::string> hosts;  // folder -> Hub id
+  if (profile) {
+    hosts[profile->GetPath().BaseName().AsUTF8Unsafe()] = ProfileSyncIdOf(profile->GetPrefs());
+  } else {
     if (!cloud::CloudAccount::SignedInProfilesShareOneAccount()) return;
     auto* manager = g_browser_process->profile_manager();
     if (!manager) return;
-    std::set<std::string> hosts;
-    std::map<std::string, Profile*> by_folder;
     for (const base::FilePath& path : cloud::CloudAccount::SignedInPaths(/*include_signing_out=*/false)) {
       Profile* candidate = manager->GetProfileByPath(path);
       auto* candidate_account = candidate ? cloud::CloudAccount::ForProfile(candidate) : nullptr;
       if (!candidate_account || !candidate_account->IsOnboardingHost()) continue;
-      const std::string folder = candidate->GetPath().BaseName().AsUTF8Unsafe();
-      hosts.insert(folder);
-      by_folder[folder] = candidate;
+      hosts[candidate->GetPath().BaseName().AsUTF8Unsafe()] = ProfileSyncIdOf(candidate->GetPrefs());
     }
-    const std::string chosen = crescent::mac_sync::HubMacFolder(hosts, excluded);
-    if (!chosen.empty()) profile = by_folder[chosen];
   }
-  if (!profile || excluded.contains(profile->GetPath().BaseName().AsUTF8Unsafe())) return;
-  const auto value = crescent::mac_sync::MakeHubMacValue(ProfileSyncIdOf(profile->GetPrefs()), crescent::ComputerName());
-  if (!value) return;
-  const std::string wanted = value->profile + "\n" + value->name;
-  if (wanted == hub_mac_written_) return;
+  const std::vector<std::string> candidates = crescent::mac_sync::HubMacCandidates(hosts, ExcludedFolders());
+  if (candidates.empty()) return;
+  const std::string name = crescent::ComputerName();
+  // (the first one that could be named is named already: there is nothing to look for in the tree)
+  if (const auto first = crescent::mac_sync::MakeHubMacValue(candidates.front(), name); first && first->profile + "\n" + first->name == hub_mac_written_) return;
   hub_mac_publishing_ = true;
   // Named only once the Hub's tree has it: a Profile that has not been sent yet is one a joined computer cannot link to.
   runner_->PostTaskAndReplyWithResult(
       FROM_HERE,
-      base::BindOnce([](Holder* holder, std::string id) {
-        return holder->service && crescent::mac_sync::IsLiveHubProfile(crescent::sync::HubNodesOfAnswer(holder->service->Call("tree", "{}")), id);
-      }, holder_.get(), value->profile),
-      base::BindOnce(&PhoneSync::WriteHubMac, weak_factory_.GetWeakPtr(), claim_gate_.generation(), value->profile, value->name));
+      base::BindOnce([](Holder* holder, std::vector<std::string> candidates) {
+        if (!holder->service) return std::string();
+        return crescent::mac_sync::HubMacProfile(candidates, crescent::sync::HubNodesOfAnswer(holder->service->Call("tree", "{}")));
+      }, holder_.get(), candidates),
+      base::BindOnce(&PhoneSync::WriteHubMac, weak_factory_.GetWeakPtr(), claim_gate_.generation(), name));
 #endif
 }
 
-void PhoneSync::WriteHubMac(uint64_t hub_generation, std::string profile, std::string name, bool in_tree) {
+void PhoneSync::WriteHubMac(uint64_t hub_generation, std::string name, std::string profile) {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
-  if (!in_tree || view_.kind != View::Kind::kOn || !holder_ || hub_generation != claim_gate_.generation()) {
+  if (profile.empty() || view_.kind != View::Kind::kOn || !holder_ || hub_generation != claim_gate_.generation()) {
     hub_mac_publishing_ = false;
     hub_mac_looks_ = 0;  // (asked again at the next look)
     return;
   }
-  std::string wanted = profile + "\n" + name;
+  const auto value = crescent::mac_sync::MakeHubMacValue(profile, name);
+  if (!value || value->profile + "\n" + value->name == hub_mac_written_) {
+    hub_mac_publishing_ = false;
+    return;
+  }
+  std::string wanted = value->profile + "\n" + value->name;
   Call("command",
        SettingsCommand(base::DictValue()
                            .Set("op", "collection.put")
                            .Set("collection", "settings")
                            .Set("key", "hub.mac")
-                           .Set("value", base::DictValue().Set("v", 1).Set("profile", profile).Set("name", name))
+                           .Set("value", base::DictValue().Set("v", 1).Set("profile", value->profile).Set("name", value->name))
                            .Set("scope", "all"),
                        "hub-mac"),
        base::BindOnce(

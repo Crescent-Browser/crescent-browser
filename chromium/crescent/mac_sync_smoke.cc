@@ -294,9 +294,16 @@ void HubMac() {
   const auto value = MakeHubMacValue("0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "Mac mini");
   Check(value && value->profile == "0f1e2d3c-aaaa-bbbb-cccc-1234567890ab" && value->name == "Mac mini", "the record says which Profile hosts the Hub and what the Mac is called");
   Check(!MakeHubMacValue("root", "Mac mini") && !MakeHubMacValue("0f1e2d3c-aaaa-bbbb-cccc-1234567890ab", "  "), "nothing is said without a Profile id or a name");
-  Check(HubMacFolder({"Default", "Profile 2"}, {}) == "Default" && HubMacFolder({"Profile 2"}, {"Default"}) == "Profile 2", "the record names the first host by folder name");
-  Check(HubMacFolder({"Default", "Profile 2"}, {"Default"}) == "Profile 2", "a host the Hub leaves out does not stand in the way of the next");
-  Check(HubMacFolder({"Default", "Profile 2"}, {"Default", "Profile 2"}).empty() && HubMacFolder({}, {}).empty(), "no host the Hub publishes: nothing is said");
+  struct Node { std::string type, parent; };
+  const std::map<std::string, std::string> hosts{{"Profile 2", "second"}, {"Default", "first"}};
+  const std::map<std::string, Node> both{{"first", {"profile", "root"}}, {"second", {"profile", "root"}}}, second_only{{"second", {"profile", "root"}}}, trashed{{"first", {"profile", "trash"}}, {"second", {"profile", "root"}}};
+  const auto named = [](const std::map<std::string, std::string>& of, const std::set<std::string>& excluded, const std::map<std::string, Node>& tree) {
+    return HubMacProfile(HubMacCandidates(of, excluded), tree);
+  };
+  Check(named(hosts, {}, both) == "first", "the record names the first host by folder name");
+  Check(named(hosts, {"Default"}, both) == "second", "a host the Hub leaves out does not stand in the way of the next");
+  Check(named(hosts, {}, second_only) == "second" && named(hosts, {}, trashed) == "second", "nor does one the tree does not have");
+  Check(named(hosts, {"Default", "Profile 2"}, both).empty() && named(hosts, {}, {}).empty() && named({}, {}, both).empty(), "no host the Hub publishes and has: nothing is said");
 }
 
 void Origin() {
