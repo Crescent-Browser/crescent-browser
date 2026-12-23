@@ -462,6 +462,7 @@ class PhoneSync : private ProfileDeletionObserver {
   uint64_t hub_generation_ = 0;  // bumped each time a Hub service is opened (OnEncryptor): an apply read belongs to the one it was asked of
   // ids.json could not be read (or is not there) while the record has things: nothing is sent until RecoverLostIds has matched them with what the Hub has (docs/plans/removals-without-questions.md, 7.8).
   bool ids_lost_ = false;
+  std::map<std::string, std::string> qa_places_;  // QA only: where each live node of the Hub was at the last look (the trace says how many have moved since)
   bool node_ids_loaded_ = false;
   bool ledger_reading_ = false;  // removals.json is being read
   bool node_ids_loading_ = false;

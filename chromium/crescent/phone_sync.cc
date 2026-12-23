@@ -1450,6 +1450,28 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   if (!read.tree_read) {
     return;  // the next look asks again, for the Profiles that are owed a round
   }
+  // For the damage tests (QA only): what the Hub has, counted, and how many of its live nodes are somewhere else than at the last look. Nothing of it is a name or an address.
+  if (base::CommandLine::ForCurrentProcess()->HasSwitch(kQaSwitch)) {
+    int spaces = 0, folders = 0, pins = 0, trashed = 0, duplicates = 0, moved = 0;
+    std::set<std::string> seen_spaces;
+    std::map<std::string, std::string> places;
+    for (const auto& [id, node] : read.hub) {
+      if (node.type != "space" && node.type != "folder" && node.type != "pin") continue;
+      if (node.parent == "trash") {
+        ++trashed;
+        continue;
+      }
+      ++(node.type == "space" ? spaces : node.type == "folder" ? folders : pins);
+      if (node.type == "space" && !seen_spaces.insert(node.parent + node.meta).second) ++duplicates;
+      places[id] = node.parent;
+    }
+    for (const auto& [id, parent] : places) {
+      const auto before = qa_places_.find(id);
+      if (before != qa_places_.end() && before->second != parent) ++moved;
+    }
+    qa_places_ = std::move(places);
+    Qa(base::DictValue().Set("event", "hub-look").Set("hubSpaces", spaces).Set("hubFolders", folders).Set("hubPins", pins).Set("hubTrashed", trashed).Set("hubDuplicateSpaces", duplicates).Set("hubMoved", moved));
+  }
   // A Profile that lost its Spaces has a stand-in Home: it becomes the first Space the Hub has for the Profile, before anything is planned or sent, as on a joined computer (BindStandIns). The ids, then the record, are
   // saved and the round comes again, with nothing changed in the browser and nothing sent.
   {
