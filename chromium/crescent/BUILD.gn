@@ -260,6 +260,9 @@ executable("download_choices_smoke") {
     "//testing/gtest",
   ]
   data_deps = [ "//chrome:packed_resources", "//ui/resources:ui_test_pak" ]
+  if (is_win) {
+    deps += [ "//chrome/install_static/test:test_support" ]
+  }
 }
 # The page bar above every page: the pure rules and the declarations other
 # targets call. Definitions are compiled into
@@ -479,10 +482,13 @@ executable("updater_smoke") {
   sources = [ "updater/updater_smoke.cc" ]
   deps = [ ":update_core", "//base", "//url" ]
 }
-executable("native_messaging_smoke") {
-  testonly = true
-  sources = [ "native_messaging_dirs.h", "native_messaging_smoke.cc" ]
-  deps = [ "//base" ]
+# Windows finds native messaging hosts in the registry: the folder lookup order is for macOS (and builds on Linux).
+if (!is_win) {
+  executable("native_messaging_smoke") {
+    testonly = true
+    sources = [ "native_messaging_dirs.h", "native_messaging_smoke.cc" ]
+    deps = [ "//base" ]
+  }
 }
 # Which keychain item holds a directory's Safe Storage key (port plan PR 3).
 source_set("keychain_namespace") {
@@ -490,10 +496,12 @@ source_set("keychain_namespace") {
   deps = [ "//base" ]
 }
 # Reading the directory for it (POSIX); the decision itself stays pure.
-source_set("keychain_files") {
-  sources = [ "keychain_files.cc", "keychain_files.h" ]
-  public_deps = [ ":keychain_namespace" ]
-  deps = [ "//base" ]
+if (!is_win) {
+  source_set("keychain_files") {
+    sources = [ "keychain_files.cc", "keychain_files.h" ]
+    public_deps = [ ":keychain_namespace" ]
+    deps = [ "//base" ]
+  }
 }
 if (is_mac) {
   source_set("keychain_startup") {
@@ -511,10 +519,13 @@ if (is_mac) {
     frameworks = [ "AppKit.framework" ]
   }
 }
-executable("keychain_namespace_smoke") {
-  testonly = true
-  sources = [ "keychain_namespace_smoke.cc" ]
-  deps = [ ":keychain_files", ":keychain_namespace", "//base" ]
+# Windows has no Keychain: its key is held by DPAPI, and there are no record files to read.
+if (!is_win) {
+  executable("keychain_namespace_smoke") {
+    testonly = true
+    sources = [ "keychain_namespace_smoke.cc" ]
+    deps = [ ":keychain_files", ":keychain_namespace", "//base" ]
+  }
 }
 # Asking the Keychain again when the person chooses Try again (keychain_retry_policy.h is the rule, pure; keychain_retry.cc gives it Chromium's OSCryptAsync). Chromium asks once at
 # launch and keeps the answer for the whole run; this hands out that answer for work nobody is waiting on and asks again, once, for work a person is waiting on. It is compiled into
@@ -767,6 +778,12 @@ source_set("theme_mixer") {
   public_deps = [ ":themes" ]
   deps = [ "//base", "//chrome/browser/ui/color:color_headers", "//skia", "//ui/color" ]
 }
+# Symbolic links and locked folders, or their stand-ins on Windows, for the smokes that check what happens with one.
+source_set("smoke_files") {
+  testonly = true
+  sources = [ "smoke_files.h" ]
+  public_deps = [ "//base", "//base/test:test_support" ]
+}
 # Test-only: loads the shipped themes from the staged source tree, as the browser does from its app.
 source_set("theme_test_support") {
   testonly = true
@@ -794,13 +811,13 @@ executable("user_themes_smoke") {
 executable("theme_save_smoke") {
   testonly = true
   sources = [ "look_history.h", "onboarding_spaces.h", "theme_save.h", "theme_save_smoke.cc" ]
-  deps = [ ":config_service", ":theme_files", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+  deps = [ ":config_service", ":smoke_files", ":theme_files", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
 # Live theme reload and Follow Omarchy: the browser's own start and watchers over temporary folders.
 executable("theme_live_smoke") {
   testonly = true
   sources = [ "look_history.h", "theme_choices.h", "theme_live_smoke.cc", "theme_save.h" ]
-  deps = [ ":config_service", ":theme_files", ":theme_mixer", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support", "//ui/gfx" ]
+  deps = [ ":config_service", ":smoke_files", ":theme_files", ":theme_mixer", ":theme_test_support", ":workspace_prefs", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support", "//ui/gfx" ]
 }
 # Native Prism logo mesh and faceted surface painters.
 source_set("prism") {
@@ -894,7 +911,7 @@ executable("command_bar_smoke") {
 executable("browser_import_smoke") {
   testonly = true
   sources = [ "browser_import_smoke.cc", "import_default_policy.h", "import_icon_policy.h", "other_device_file_policy.h" ]
-  deps = [ ":theme_test_support", ":core", ":login_database", ":themes", "//components/tab_groups", "//sql", "//third_party/boringssl", "//third_party/sqlite", "//ui/base" ]
+  deps = [ ":smoke_files", ":theme_test_support", ":core", ":login_database", ":themes", "//components/tab_groups", "//sql", "//third_party/boringssl", "//third_party/sqlite", "//ui/base" ]
 }
 
 # Real Mojo quarantine reply lifetime regression, without the full test suite.
@@ -1279,7 +1296,7 @@ source_set("config_service") {
 executable("config_reset_smoke") {
   testonly = true
   sources = [ "config_reset_smoke.cc" ]
-  deps = [ ":config_service", "//base", "//base/test:test_support" ]
+  deps = [ ":config_service", ":smoke_files", "//base", "//base/test:test_support" ]
 }
 executable("hooks_smoke") {
   testonly = true
@@ -1289,7 +1306,7 @@ executable("hooks_smoke") {
 executable("commands_file_smoke") {
   testonly = true
   sources = [ "commands_file_smoke.cc" ]
-  deps = [ ":config_service", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
+  deps = [ ":config_service", ":smoke_files", "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
 executable("links_file_smoke") {
   testonly = true
@@ -1304,7 +1321,7 @@ executable("file_settings_smoke") {
 executable("config_service_smoke") {
   testonly = true
   sources = [ "config_service_smoke.cc" ]
-  deps = [ ":config_service", "//base", "//base/test:test_support" ]
+  deps = [ ":config_service", ":smoke_files", "//base", "//base/test:test_support" ]
 }
 # The shipped defaults, inside the app as Contents/Resources/defaults (read-only; an update replaces them with the app).
 # macOS and Windows package them. On Windows they are the folder "defaults" next to chrome.exe (ConfigService::DefaultsFolderForApp). Linux packaging must ship defaults/** too (settings.toml, links.toml, commands.jsonc, keybindings.reference.toml, migrations, themes):
@@ -1393,9 +1410,13 @@ if (is_mac) {
     outputs = [ "{{bundle_resources_dir}}/crescent_blocking/{{source_file_part}}" ]
   }
 } else if (is_win) {
-  copy("crescent_blocking_extension") {
+  copy("crescent_blocking_extension_files") {
     sources = crescent_blocking_extension_files
     outputs = [ "$root_out_dir/resources/crescent_blocking/{{source_file_part}}" ]
+  }
+  # A data dependency, so that the files are in the list of what the browser needs at run time (gn desc ... runtime_deps).
+  group("crescent_blocking_extension") {
+    data_deps = [ ":crescent_blocking_extension_files" ]
   }
 }
 # The All Snoozed panel's list, row words and empty state (all_snoozed_policy.h).
@@ -1657,7 +1678,7 @@ executable("site_icon_store_smoke") {
 executable("theme_sync_smoke") {
   testonly = true
   sources = [ "theme_sync_smoke.cc" ]
-  deps = [ ":sync_crypto", ":theme_sync_host", ":theme_test_support", "//base", "//base/test:test_support" ]
+  deps = [ ":smoke_files", ":sync_crypto", ":theme_sync_host", ":theme_test_support", "//base", "//base/test:test_support" ]
 }
 portable_cpp("sync_link_smoke") {
   kind = "executable"

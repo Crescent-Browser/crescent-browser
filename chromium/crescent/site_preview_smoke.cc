@@ -140,6 +140,18 @@ void CheckAPreviewReplacesTheHoverCard() {
 
 }  // namespace
 
+// The card hangs under its Favorite. On a screen it is too tall for it gets shorter, and is not pushed over the sidebar.
+void CheckTheCardFitsBesideItsTile() {
+  using crescent::PreviewHeightFor;
+  CHECK_EQ(PreviewHeightFor(640, 100, 900), 640);  // room enough
+  CHECK_EQ(PreviewHeightFor(640, 184, 500), 484);  // 2560 x 1440 at 200%
+  CHECK_EQ(PreviewHeightFor(640, 700, 200), 640);  // a window at the bottom of the screen: the card goes above
+  CHECK_EQ(PreviewHeightFor(640, 220, 240), 224);  // 1920 x 1080 at 200%, the tile in the middle
+  CHECK_EQ(PreviewHeightFor(640, 194, 194), 178);  // 1366 x 768 at 150%, a tall taskbar
+  CHECK_EQ(PreviewHeightFor(640, 146, 146), 130);  // 1366 x 768 at 200%
+  CHECK_EQ(PreviewHeightFor(640, 60, 80), crescent::kMinPreviewHeight);
+}
+
 int main() {
   base::AtExitManager manager;
   CheckGmailKeepsTheFavoritesAccount();
@@ -148,6 +160,7 @@ int main() {
   CheckTheOtherAppsAreAsTheyWere();
   CheckEveryCardGivesTheDesktopPageRoom();
   CheckAPreviewReplacesTheHoverCard();
+  CheckTheCardFitsBesideItsTile();
   std::cout << "SITE_PREVIEW_ADDRESSES_PASS\n";
   return 0;
 }

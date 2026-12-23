@@ -24,6 +24,7 @@
 #include "base/test/test_io_thread.h"
 #include "base/threading/platform_thread.h"
 #include "base/time/time.h"
+#include "build/build_config.h"
 #include "chrome/browser/chrome_content_browser_client.h"
 #include "chrome/browser/download/bubble/download_bubble_prefs.h"
 #include "chrome/browser/download/bubble/download_bubble_update_service.h"
@@ -73,6 +74,10 @@
 #include "ui/views/metrics.h"
 #include "url/gurl.h"
 #include "url/origin.h"
+
+#if BUILDFLAG(IS_WIN)
+#include "chrome/install_static/test/scoped_install_details.h"
+#endif
 
 namespace crescent {
 namespace {
@@ -1061,7 +1066,7 @@ TEST_F(DownloadChoicesTest, RowsAreNamedWithoutAPlace) {
   // A right-to-left override in a name is not shown or spoken.
   auto reordering = Make({.danger = download::DOWNLOAD_DANGER_TYPE_DANGEROUS_FILE});
   ON_CALL(*reordering, GetFileNameToReportUser())
-      .WillByDefault(Return(base::FilePath("invoice\xe2\x80\xae" "fdp.dmg")));
+      .WillByDefault(Return(base::FilePath::FromUTF8Unsafe("invoice\xe2\x80\xae" "fdp.dmg")));
   EXPECT_EQ(DownloadRowName(reordering.get()), u"invoicefdp.dmg");
   EXPECT_EQ(ReadDownload(reordering.get()).warning_row_name.find(u'\u202e'), std::u16string::npos);
 }
@@ -1247,6 +1252,10 @@ std::unique_ptr<content::UnitTestTestSuite::ContentClients> CreateContentClients
 
 int main(int argc, char** argv) {
   base::PlatformThread::SetName("MainThread");
+#if BUILDFLAG(IS_WIN)
+  // A test browser process asks how Chrome is installed (as chrome/test/base/run_all_unittests.cc answers it).
+  install_static::ScopedInstallDetails install_details;
+#endif
   content::UnitTestTestSuite suite(new ChromeUnitTestSuite(argc, argv), base::BindRepeating(CreateContentClients));
   // The choices are tested as a build without Safe Browsing shows them.
   base::CommandLine::ForCurrentProcess()->AppendSwitchASCII(crescent::kSafeBrowsingProxySwitch, "off");

@@ -19,6 +19,8 @@
 #include "base/command_line.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/no_destructor.h"
+#include "base/strings/utf_string_conversions.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/timer/timer.h"
 #include "build/build_config.h"
@@ -35,6 +37,7 @@
 #include "chrome/browser/ui/views/frame/contents_web_view.h"
 #include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
+#include "chrome/browser/ui/views/side_panel/side_panel.h"
 #include "chrome/browser/ui/views/toolbar/app_menu.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/common/chrome_switches.h"
@@ -64,6 +67,7 @@
 #include "chrome/browser/ui/views/frame/browser_frame_view.h"
 #include "chrome/browser/ui/views/frame/browser_widget.h"
 #include "chrome/browser/ui/views/frame/layout/browser_view_layout_params.h"
+#include "chrome/browser/webshare/win/share_operation.h"
 #include "ui/gfx/geometry/size_conversions.h"
 #endif
 
@@ -492,6 +496,10 @@ std::optional<int> PageBarTitleHeight(const BrowserView* view) {
 
 bool IsPageBarDragPoint(BrowserView* view, const gfx::Point& point) {
   if (!view || !UsesPageBars(view) || !view->GetWidget() || view->GetWidget()->IsFullscreen()) return false;
+  // Above a side panel that starts below the window buttons (kPageBarButtonsAtEnd).
+  if (const SidePanel* panel = view->side_panel(); kPageBarButtonsAtEnd && panel && panel->IsDrawn() &&
+      point.y() >= 0 && point.y() < panel->y() && point.x() >= panel->x() && point.x() < panel->bounds().right())
+    return true;
   MultiContentsView* panes = view->multi_contents_view();
   if (!panes || !panes->IsDrawn()) return false;
   gfx::Point in_panes = point;
@@ -567,6 +575,16 @@ void SharePage(BrowserView* view, views::View* anchor) {
   const GURL url = CleanCopyURL(page->GetLastCommittedURL());
   if (url.is_valid() && url.SchemeIsHTTPOrHTTPS())
     ShowSharePicker(view->GetWidget()->GetNativeWindow(), anchor->GetBoundsInScreen(), DisplaySpec(url));
+#elif BUILDFLAG(IS_WIN)
+  PageBar* bar = view ? ActivePageBarView(view->browser()) : nullptr;
+  content::WebContents* page = bar ? bar->page() : nullptr;
+  const GURL url = page ? CleanCopyURL(page->GetLastCommittedURL()) : GURL();
+  if (!url.is_valid() || !url.SchemeIsHTTPOrHTTPS()) return;
+  // Windows' own share sheet, as a page's navigator.share() opens it. Windows shows one at a time; a new one ends the last.
+  static base::NoDestructor<std::unique_ptr<webshare::ShareOperation>> sharing;
+  *sharing = std::make_unique<webshare::ShareOperation>(base::UTF16ToUTF8(page->GetTitle()), std::string(), url, page);
+  view->GetWidget()->Activate();  // Windows refuses to share for a window that is not in front; the panel this came from may still be.
+  (*sharing)->Run({}, base::BindOnce([](blink::mojom::ShareError error) { LOG_IF(WARNING, error != blink::mojom::ShareError::OK) << "Crescent: the page was not shared: " << error; }));
 #endif
 }
 

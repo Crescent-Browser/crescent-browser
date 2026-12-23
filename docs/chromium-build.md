@@ -307,7 +307,9 @@ until the step that says so):
 4. `python3 tools/checkout-chromium.py --fetch` syncs, then
    `python3 tools/rebase_chromium_patches.py install --work build/rebase/<tag>` writes the resolved files (it refuses unless
    the checkout is at the report's commit and unmodified, and no marker is left), and
-   `python3 tools/export-chromium-patches.py` regenerates the area patches.
+   `python3 tools/export-chromium-patches.py` regenerates the area patches. It keeps the Windows patches (`0020`, `0021`);
+   if they no longer come off the merged files it says so and writes nothing, and `--fold-windows` then puts their edits
+   into the area patches.
 
 Tests: `tests/rebase_chromium_patches_test.py`, `tests/bump_chromium_pin_test.py`, `tests/patch_stream_test.py`.
 

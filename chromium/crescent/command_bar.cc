@@ -282,8 +282,11 @@ constexpr int kGuideAction = -2151;
 // An entry of the person's commands.jsonc (crescent/command_file_entries.h): opens a page; the row names the entry.
 constexpr int kUserCommandAction = -2152;
 
-const std::array<ActionSpec, 12>& Actions() {
-  static const std::array<ActionSpec, 12> actions{{
+// Windows has no File menu to hold the last five (sidebar_commands.h, kAppMenuNewCommands), so the bar lists them too.
+constexpr size_t kActionCount = BUILDFLAG(IS_WIN) ? 17 : 12;
+
+const std::array<ActionSpec, kActionCount>& Actions() {
+  static const std::array<ActionSpec, kActionCount> actions{{
       {kSplitRightCommandBarCommand, u"Add Right Split",
        {u"split right", u"new split", u"split view"}, &kSplitSceneRightIcon, false, true},
       {kSplitRightCommandBarCommand, u"Add Left Split",
@@ -310,6 +313,17 @@ const std::array<ActionSpec, 12>& Actions() {
        &vector_icons::kCelebrationIcon, false, false},
       {kGuideAction, u"Getting Started", {u"tutorial", u"learn crescent", u"guide"},
        &vector_icons::kLightbulbIcon, false, false},
+#if BUILDFLAG(IS_WIN)
+      {kBlankWindowCommand, u"Blank Window", {u"new blank window", u"empty window", u""},
+       &kOpenInNewIcon, false, false},
+      {kNewLittleCrescentWindowCommand, u"New Little Crescent Window",
+       {u"little crescent", u"little window", u"quick window"}, &kOpenInNewIcon, false, false},
+      {kNewDocumentCommand, u"New Document", {u"document", u"doc", u""}, &kAddIcon, false, false},
+      {kCopyFullPageCaptureCommand, u"Capture Full Page", {u"full page", u"full-page capture", u"screenshot"},
+       &kScreenshotRegionIcon, false, false},
+      {kCapturePortraitCommand, u"Capture in Portrait Mode", {u"portrait", u"screenshot", u""},
+       &kScreenshotRegionIcon, false, false},
+#endif
   }};
   return actions;
 }

@@ -31,6 +31,7 @@
 #include "crescent/config_service.h"
 #include "crescent/look_history.h"
 #include "crescent/onboarding_spaces.h"
+#include "crescent/smoke_files.h"
 #include "crescent/theme_files.h"
 #include "crescent/theme_save.h"
 #include "crescent/theme_test_support.h"
@@ -642,7 +643,7 @@ void SaveLooks() {
 std::vector<std::string> Entries(const base::FilePath& folder) {
   std::vector<std::string> names;
   base::FileEnumerator all(folder, /*recursive=*/true, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
-  for (base::FilePath path = all.Next(); !path.empty(); path = all.Next()) names.push_back(path.value().substr(folder.value().size()));
+  for (base::FilePath path = all.Next(); !path.empty(); path = all.Next()) names.push_back(path.AsUTF8Unsafe().substr(folder.AsUTF8Unsafe().size()));
   std::sort(names.begin(), names.end());
   return names;
 }
@@ -724,18 +725,19 @@ void Refusals() {
     signal(SIGXFSZ, old_handler);
     Require(!full.ok && full.message.starts_with("The theme could not be written"), "a full disk: " + full.message);
     Require(!base::PathExists(folder.Theme("broken")), "and its folder is gone, colors.toml and all");
+#else
+    std::cout << "SKIPPED (POSIX file size limit): a full disk leaves no theme folder\n";
 #endif
   }
-#if BUILDFLAG(IS_POSIX)
   for (bool themes_only : {false, true}) {
     Folder folder;
     const base::FilePath elsewhere = folder.dir.GetPath().AppendASCII("dotfiles");
     base::CreateDirectory(elsewhere);
     if (themes_only) {
       base::CreateDirectory(folder.Config());
-      Require(base::CreateSymbolicLink(elsewhere, folder.Themes()), "link the themes folder");
+      Require(crescent::MakeFolderLinkForTesting(elsewhere, folder.Themes()), "link the themes folder");
     } else {
-      Require(base::CreateSymbolicLink(elsewhere, folder.Config()), "link the config folder");
+      Require(crescent::MakeFolderLinkForTesting(elsewhere, folder.Config()), "link the config folder");
     }
     Saver saver(folder.Config());
     const auto result = saver.Save(s, "No");
@@ -745,14 +747,13 @@ void Refusals() {
   {
     Folder folder;
     base::CreateDirectory(folder.Themes());
-    Require(base::SetPosixFilePermissions(folder.Themes(), 0500), "read-only");
+    Require(crescent::SetModeForTesting(folder.Themes(), 0500), "read-only");
     Saver saver(folder.Config());
     const auto result = saver.Save(s, "No");
     Require(!result.ok && result.message.find("read-only") != std::string::npos, "a read-only folder: " + result.message);
-    base::SetPosixFilePermissions(folder.Themes(), 0700);
+    crescent::SetModeForTesting(folder.Themes(), 0700);
     Require(Entries(folder.Themes()).empty(), "nothing is left behind");
   }
-#endif
 }
 
 // The browser's own service: a run with a data directory of its own and the default config folder may not save.
@@ -761,7 +762,13 @@ void BrowserGate() {
   Require(home.CreateUniqueTempDir(), "temp home");
   auto environment = base::Environment::Create();
   const auto old_home = environment->GetVar("HOME");
-  environment->SetVar("HOME", home.GetPath().value());
+  environment->SetVar("HOME", home.GetPath().AsUTF8Unsafe());
+#if BUILDFLAG(IS_WIN)
+  // Windows takes the config folder from %APPDATA%, under the profile folder.
+  const auto old_appdata = environment->GetVar("APPDATA"), old_profile = environment->GetVar("USERPROFILE");
+  environment->SetVar("APPDATA", home.GetPath().AsUTF8Unsafe());
+  environment->SetVar("USERPROFILE", home.GetPath().AsUTF8Unsafe());
+#endif
   environment->UnSetVar("XDG_CONFIG_HOME");
   environment->UnSetVar(crescent::kConfigDirEnvironment);
   const auto folder = crescent::ConfigService::ResolveFolderFromProcess();
@@ -787,6 +794,10 @@ void BrowserGate() {
   crescent::ConfigService::SetDefaultsFolderForTesting(base::FilePath());
   base::CommandLine::ForCurrentProcess()->RemoveSwitch("user-data-dir");
   if (old_home) environment->SetVar("HOME", *old_home);
+#if BUILDFLAG(IS_WIN)
+  if (old_appdata) environment->SetVar("APPDATA", *old_appdata);
+  if (old_profile) environment->SetVar("USERPROFILE", *old_profile);
+#endif
 }
 
 }  // namespace
