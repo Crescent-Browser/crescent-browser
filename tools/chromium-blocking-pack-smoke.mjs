@@ -316,8 +316,13 @@ try {
     await handedOver(browser);
     assert.equal(await adsReached(browser), 0);
     ok('A_PROFILE_THAT_WAS_CLOSED_MEANWHILE_IS_PUT_RIGHT_WHEN_IT_OPENS');
+    // The state file is damaged while the Profile runs: the older descriptions stay refused, and a stop still reaches the Profile.
+    await writeFile(join(profile.udd, 'Crescent Blocking Pack', 'pack.json'), '{"sequence": 8, "vers');
+    await asked(serve(v2, 7), '/pack-manifest.json');
+    await sleep(6000);
+    assert.equal(await packVersion(browser), v1.version, 'an older description after the damage');
     for (const name of await readdir(join(profile.udd, 'Crescent Blocking Pack'))) if (name.endsWith('.crx')) await rm(join(profile.udd, 'Crescent Blocking Pack', name));
-    serve(null, 9);                                        // a stop reaches an open Profile even when somebody cleaned the folder
+    serve(null, 9);                                        // and with the pack's file gone too
     await floorBack(browser);
     assert.equal(await packVersion(browser), null);
     assert.equal(await adsReached(browser), 0);

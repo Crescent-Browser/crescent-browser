@@ -46,7 +46,7 @@ class BlockingPackService {
   void OnManifest(blocking_pack::Record record, bool file_here, std::optional<std::string> body);
   void Download(blocking_pack::Manifest manifest, blocking_pack::Record before);
   void OnDownloaded(blocking_pack::Manifest manifest, blocking_pack::Record before, base::FilePath file);
-  void OnWritten(bool notify, bool written);
+  void OnWritten(int64_t sequence, bool written);
   void Finish(const char* outcome);
   void SwitchChanged();
 

@@ -51,7 +51,7 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
         context_(context),
         local_state_(local_state),
         registry_(extensions::ExtensionRegistry::Get(context)),
-        handover_(PackBlockedLastTime(context)) {
+        handover_(PackBlockedLastTime(context, local_state)) {
     registry_observation_.Observe(registry_.get());
     local_.Init(local_state);
     local_.Add(kBlockAdsAndTrackersPref, base::BindRepeating(&Mirror::Changed, base::Unretained(this)));
@@ -122,8 +122,12 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
   }
 
  private:
-  static bool PackBlockedLastTime(content::BrowserContext* context) {
-    return !BlockingPackId().empty() && user_prefs::UserPrefs::Get(context)->GetBoolean(kBlockingPackBlocksPref);
+  // The switch is the whole browser's and may have gone off while this Profile was closed: that took the pack out of charge here too (blocking_handover.h).
+  static bool PackBlockedLastTime(content::BrowserContext* context, PrefService* local_state) {
+    if (BlockingPackId().empty()) return false;
+    PrefService* prefs = user_prefs::UserPrefs::Get(context);
+    if (prefs->GetBoolean(kBlockingPackBlocksPref) && !AdsAndTrackersBlocked(local_state)) prefs->SetBoolean(kBlockingPackBlocksPref, false);
+    return prefs->GetBoolean(kBlockingPackBlocksPref);
   }
 
   const extensions::Extension* Enabled(const std::string& id) const {

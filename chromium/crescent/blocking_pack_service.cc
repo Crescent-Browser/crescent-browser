@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/blocking_pack_service.h"
 
+#include <algorithm>
 #include <array>
 #include <string_view>
 #include <utility>
@@ -104,27 +105,28 @@ bool VerifyEd25519(std::string_view message, const std::array<uint8_t, 64>& sign
 
 // --------------------------------------------------------------------------------------------------------------------------------- on the disk thread
 
-bool IsTheFileDescribed(const base::FilePath& path, const blocking_pack::Pack& pack) {
+// The digest of a file, or nothing.
+std::string DigestOf(const base::FilePath& path) {
   base::File file(path, base::File::FLAG_OPEN | base::File::FLAG_READ);
-  if (!file.IsValid() || file.GetLength() != pack.size) return false;
+  if (!file.IsValid() || file.GetLength() > blocking_pack::kMaxPackBytes) return std::string();
   update::Sha256 hash;
   std::array<uint8_t, 1 << 16> buffer;
   for (;;) {
     const std::optional<size_t> read = file.ReadAtCurrentPos(base::span<uint8_t>(buffer));
-    if (!read) return false;
+    if (!read) return std::string();
     if (*read == 0) break;
     hash.Update(buffer.data(), *read);
   }
-  return update::Hex(hash.Finish()) == pack.sha256;
+  return update::Hex(hash.Finish());
 }
 
 struct OnDisk {
   BlockingPackState state;
-  bool file_here = false;
+  bool file_here = false;  // whole: a file that was cut short is fetched again
 };
 OnDisk LookOnDisk(const base::FilePath& directory) {
   OnDisk found{ReadBlockingPackState(directory)};
-  found.file_here = found.state.record.has_pack() && base::PathExists(directory.AppendASCII(found.state.record.file));
+  found.file_here = found.state.record.has_pack() && DigestOf(directory.AppendASCII(found.state.record.file)) == found.state.record.sha256;
   return found;
 }
 
@@ -146,7 +148,7 @@ void DeletePacksExcept(const base::FilePath& directory, const std::string& curre
 bool UsePack(const base::FilePath& directory, const base::FilePath& download, const blocking_pack::Manifest& manifest, const std::string& before) {
   const blocking_pack::Record record = blocking_pack::RecordFor(manifest);
   const base::FilePath crx = directory.AppendASCII(record.file);
-  const bool good = IsTheFileDescribed(download, *manifest.pack) && IsUsableBlockingPack(download, manifest.pack->version);
+  const bool good = base::GetFileSize(download) == manifest.pack->size && DigestOf(download) == manifest.pack->sha256 && IsUsableBlockingPack(download, manifest.pack->version);
   if (!good || !base::ReplaceFile(download, crx, nullptr)) {
     base::DeleteFile(download);
     return false;
@@ -225,6 +227,8 @@ void BlockingPackService::Check() {
                                                    [](base::WeakPtr<BlockingPackService> self, OnDisk found) {
                                                      if (!self) return;
                                                      if (found.state.read == BlockingPackState::Read::kNotNow) return self->Finish("the record cannot be read");
+                                                     // Two copies of the sequence: a damaged file does not open the door to an older pack.
+                                                     found.state.record.sequence = std::max(found.state.record.sequence, g_browser_process->local_state()->GetInt64(kBlockingPackSequencePref));
                                                      self->Fetch(std::move(found.state.record), found.file_here);
                                                    },
                                                    fetching_.GetWeakPtr()));
@@ -260,9 +264,8 @@ void BlockingPackService::OnManifest(blocking_pack::Record record, bool file_her
       blocking_pack::Record next = blocking_pack::RecordFor(*verdict.manifest);
       next.file = verdict.manifest->pack ? record.file : std::string();  // the same pack keeps its file
       writing_ = true;
-      base::ThreadPool::PostTaskAndReplyWithResult(
-          FROM_HERE, kDiskTraits, base::BindOnce(&WriteRecordFile, BlockingPackDirectory(), std::move(next)),
-          base::BindOnce(&BlockingPackService::OnWritten, weak_factory_.GetWeakPtr(), step == blocking_pack::Step::kDrop));
+      base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, kDiskTraits, base::BindOnce(&WriteRecordFile, BlockingPackDirectory(), std::move(next)),
+                                                   base::BindOnce(&BlockingPackService::OnWritten, weak_factory_.GetWeakPtr(), verdict.manifest->sequence));
       return;
     }
   }
@@ -293,19 +296,21 @@ void BlockingPackService::Download(blocking_pack::Manifest manifest, blocking_pa
 void BlockingPackService::OnDownloaded(blocking_pack::Manifest manifest, blocking_pack::Record before, base::FilePath file) {
   if (file.empty() || loader_->NetError() != net::OK || !MayUse(loader_->GetFinalURL())) return Finish("the pack could not be downloaded");
   writing_ = true;
+  const int64_t sequence = manifest.sequence;
   base::ThreadPool::PostTaskAndReplyWithResult(FROM_HERE, kDiskTraits,
                                                base::BindOnce(&UsePack, BlockingPackDirectory(), std::move(file), std::move(manifest), before.file),
-                                               base::BindOnce(&BlockingPackService::OnWritten, weak_factory_.GetWeakPtr(), /*notify=*/true));
+                                               base::BindOnce(&BlockingPackService::OnWritten, weak_factory_.GetWeakPtr(), sequence));
 }
 
-void BlockingPackService::OnWritten(bool notify, bool written) {
+void BlockingPackService::OnWritten(int64_t sequence, bool written) {
   writing_ = false;
   if (!written) {
     LOG(WARNING) << "Crescent: the blocking pack was not changed; what was in use stays.";
     return Finish("not changed");
   }
-  if (notify) NotifyBlockingPackChanged();
-  Finish(notify ? "changed" : "noted");
+  g_browser_process->local_state()->SetInt64(kBlockingPackSequencePref, sequence);
+  NotifyBlockingPackChanged();  // always: what a Profile has may differ from what a damaged file said it had
+  Finish("written");
 }
 
 }  // namespace crescent

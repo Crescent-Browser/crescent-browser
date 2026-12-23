@@ -62,8 +62,7 @@ struct BlockingPackState {
   enum class Read {
     kGood,        // `record` is what it says; empty where there is no file: this computer never had a pack
     kNotNow,      // it cannot be read at the moment: it may hold a sequence that must not be forgotten, so nobody does anything and everybody asks again later
-    kDamaged,     // it is not a record. No Profile loses its pack for that, and the next check writes a new one: it starts from no sequence, because a computer that waited for its
-                  // old one would never hear of a pack that is taken back
+    kDamaged,     // it is not a record. No Profile loses its pack for that, and the next check writes a new one
   };
   Read read = Read::kNotNow;
   blocking_pack::Record record;

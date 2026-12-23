@@ -40,6 +40,8 @@ inline constexpr char kBlockCookieBannersPref[] = "crescent.content_blocking.coo
 inline constexpr char kBlockingSitesOffPref[] = "crescent.content_blocking.sites_off";
 // Whether the blocking pack stopped ads and trackers in this Profile when it was last known (blocking_handover.h). Not a choice of the person's.
 inline constexpr char kBlockingPackBlocksPref[] = "crescent.content_blocking.pack_blocks";
+// Local state: a second copy of the sequence in the pack's state file, for when that file is damaged (blocking_pack_service.cc).
+inline constexpr char kBlockingPackSequencePref[] = "crescent.content_blocking.pack_sequence";
 
 // The most sites one Profile's list holds (one regular expression each in the extension's rules; Chromium allows 1,000 in all).
 inline constexpr size_t kMaxSitesOff = 500;

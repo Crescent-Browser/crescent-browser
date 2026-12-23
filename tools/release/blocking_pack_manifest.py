@@ -153,8 +153,8 @@ def main(argv=None):
         pack = {'version': version, 'url': args.url, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
     manifest = make_manifest(pack_id=pack_id, sequence=args.sequence, min_app_version=args.min_app_version, pack=pack)
     history = [json.loads(base64.b64decode(um.parse_strict(path.read_bytes())['payload'], validate=True)) for path in args.history]
-    if {before['sequence'] for before in history} != set(range(1, args.sequence)):
-        raise SystemExit('--history has to hold every description before this one: sequences 1 to ' + str(args.sequence - 1) + '.')
+    if sorted(before['sequence'] for before in history) != list(range(1, len(history) + 1)) or args.sequence != len(history) + 1:
+        raise SystemExit('--history has to hold every description before this one, sequences 1 to the last, and this one is the next.')
     check_after(manifest, history)
     envelope = dumps(sign(dumps(manifest), args.key_id, args.private_key.read_text()))
     if len(envelope) > 64 * 1024:
