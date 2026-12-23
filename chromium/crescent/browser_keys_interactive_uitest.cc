@@ -410,6 +410,21 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, APopupThatClosesItselfBringsItsProfilesW
   EXPECT_TRUE(Shows(browser()));
 }
 
+// An extension's sign-in popup is closed from outside, with its page still in it.
+IN_PROC_BROWSER_TEST_F(TwoProfilesTest, APopupClosedWithItsPageBringsAWindowBack) {
+  BrowserWindowInterface* const popup = CreateBrowserForPopup(browser()->GetProfile());
+  ASSERT_TRUE(ui_test_utils::BringBrowserWindowToFront(browser()));
+  PointAtSidebar();
+  TurnSideways(WHEEL_DELTA);
+  ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
+  other_.ExtractAsDangling()->GetWindow()->Close();
+  ASSERT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().size() == 2; }));
+  popup->GetWindow()->Close();
+  EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().size() == 1 && Shows(browser()); }));
+  Pause(base::Seconds(1));
+  EXPECT_TRUE(Shows(browser()));
+}
+
 // A Profile whose deletion was cancelled has lost its session service for the rest of the run.
 IN_PROC_BROWSER_TEST_F(TwoProfilesTest, ClosingTheShownWindowQuitsWithoutTheOthersSessionService) {
   PointAtSidebar();

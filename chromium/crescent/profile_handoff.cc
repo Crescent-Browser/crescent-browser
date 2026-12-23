@@ -28,6 +28,7 @@
 #include "crescent/memory_relief.h"
 #include "crescent/profile_delete.h"
 #include "crescent/profile_restoring.h"
+#include "crescent/quick_window.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
@@ -1823,8 +1824,8 @@ bool QuitsInsteadOfClosing(BrowserWindowInterface* closing) {
   static bool asked = false;  // the quit is a task that has not run yet
   if (!OnlyHiddenWindowsWouldBeLeft(closing)) return false;
   if (asked || BrowserCloseManager::IsWaitingForAnswer()) return true;  // one quit: it may be waiting for the answer about a page or a download
-  // A popup whose page closed itself (a sign-in that is done), not a click on Close: the browser goes on in a window of the popup's Profile, or else the one used last.
-  if (!IsHandOffWindow(closing) && closing->GetTabStripModel()->empty()) {
+  // A popup is closed by its page, by an extension's sign-in that is done, or by hand, and quits nothing: the browser goes on in a window of the popup's Profile, or else the one used last.
+  if (closing->GetType() != BrowserWindowInterface::TYPE_NORMAL && !IsQuickWindow(closing)) {
     BrowserWindowInterface* back = nullptr;
     bool same = false;
     ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* other) {
