@@ -256,6 +256,7 @@ class PhoneSync : private ProfileDeletionObserver {
   struct Pending {
     Deletion deletion;
     base::OnceCallback<void(bool)> outcome;
+    bool let_go = false;  // nobody asked for this deletion (a policy, a failed sign-in, Chromium itself): the record lets go of the Profile and the Hub keeps it (7.5)
     bool held = false;  // NoteDeletionBeforeIt decided the folder is held: decided once, not asked again (JudgeDeletionCertain)
   };
 
@@ -347,6 +348,9 @@ class PhoneSync : private ProfileDeletionObserver {
   void WithDeletedList(base::OnceClosure then);
   void SaveDeletedList();
   void ForgetOp(std::string id);
+  // The record lets go of the Profile `id` with nothing marked deleted and nothing purged: the Hub keeps it (docs/plans/removals-without-questions.md, 7.5). Once for each id at this start.
+  void LetGo(const std::string& id);
+  void ReleaseOp(std::string id);
   void OnForgot(std::string id, RecordOutcome outcome);
   void UnmarkOp(DeletedProfile profile);
   void OnUnmarked(DeletedProfile profile, RecordOutcome outcome);
@@ -363,6 +367,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void OnDeletionCertain(Pending pending);
   void ExpireMoveHolds();
   // ProfileDeletionObserver (chrome/browser/profiles/nuke_profile_directory_utils.h)
+  void OnProfileDeletionAsked(const base::FilePath& path, bool by_person) override;
   void OnProfileDeletionScheduled(const base::FilePath& path) override;
   void OnProfileDeletionCertain(const base::FilePath& path) override;
   void OnProfileDeletionCalledOff(const base::FilePath& path) override;
@@ -543,6 +548,8 @@ class PhoneSync : private ProfileDeletionObserver {
   int reconcile_ticks_ = 0;
   int reconcile_wait_ = 1, reconcile_countdown_ = 0;  // a walk that could not decide everything is tried again after a growing wait (looks of 2 s, at most half an hour)
   bool reconcile_logged_ = false;
+  std::set<base::FilePath> asked_deletions_;  // the Profiles whose deletion the person pressed (the picker, the settings page): noted before Chromium schedules it
+  std::set<std::string> released_;           // Profiles the record let go of at this start (LetGo)
   std::set<std::string> forgotten_;  // Profiles passed to ForgetDeletedProfile at this start: not again until a result asks for it
   base::RepeatingTimer reconcile_timer_;  // waits until the browser can be read, then walks the list once
   base::RepeatingTimer purge_timer_;      // PurgeNow once an hour while the Hub runs

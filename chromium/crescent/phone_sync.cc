@@ -1106,9 +1106,8 @@ void PhoneSync::AddGoneAndDeleted(crescent::sync::PublishSnapshot* snapshot, con
       const base::FilePath path = manager->user_data_dir().Append(base::FilePath::FromUTF8Unsafe(folder));
       return manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(path) && !IsProfileDirectoryMarkedForDeletion(path);
     };
-    for (const std::string& id : GoneProfiles(profile_folders_, seen, exists)) {
-      snapshot->covered.insert(id);
-    }
+    // A Profile whose folder is gone, or whose id changed, is no deletion anyone asked for: the record lets go of it and the Hub keeps it (it is no longer covered with nothing in it, which would trash it).
+    for (const std::string& id : GoneProfiles(profile_folders_, seen, exists)) LetGo(id);
   }
   for (const std::string& id : DeletedToCover(CoverableDeletedIds(deleted_), *snapshot)) {
     snapshot->covered.insert(id);  // not one the browser lists: a Profile it lists exists, and the list is walked at the next look
@@ -2027,6 +2026,45 @@ void PhoneSync::AbandonDeletion(const Deletion& deletion) {
       weak_factory_.GetWeakPtr(), deletion.id));
 }
 
+void PhoneSync::OnProfileDeletionAsked(const base::FilePath& path, bool by_person) {
+  if (by_person) asked_deletions_.insert(path);
+}
+
+void PhoneSync::LetGo(const std::string& id) {
+  if (id.empty() || !released_.insert(id).second) return;
+  RunRecordOp(base::BindOnce(&PhoneSync::ReleaseOp, weak_factory_.GetWeakPtr(), id));
+}
+
+void PhoneSync::ReleaseOp(std::string id) {
+  runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::FilePath file, std::string id) {
+            RecordOutcome out;
+            const std::optional<std::string> text = ReadRecordText(file);
+            if (!text) {
+              out.error = "RECORD_NOT_OPENED";
+              return out;
+            }
+            const crescent::sync::ReleaseResult result = crescent::sync::ReleaseProfile(*text, id);
+            out.error = result.error;
+            out.changed = result.changed;
+            if (result.error.empty() && result.changed) {
+              base::CreateDirectory(file.DirName());
+              out.wrote = base::ImportantFileWriter::WriteFileAtomically(file, result.record, "CrescentSyncPublished");
+            }
+            return out;
+          },
+          Directory().AppendASCII(kPublishedFile), id),
+      base::BindOnce(
+          [](base::WeakPtr<PhoneSync> self, std::string id, RecordOutcome outcome) {
+            if (!self) return;
+            if (!outcome.error.empty() || !outcome.wrote) self->released_.erase(id);  // (asked again at the next look)
+            self->FinishRecordOp();
+          },
+          weak_factory_.GetWeakPtr(), id));
+}
+
 void PhoneSync::OnProfileDeletionScheduled(const base::FilePath& path) {
   // A deletion of Chromium's own (an account policy that forbids the signed-in account, a failed sign-in) never passes through Crescent's dialog: it takes the Profile's place among the deletions in
   // progress now, so that no Space is moved into it before it is deleted (profile_delete.h).
@@ -2055,6 +2093,9 @@ void PhoneSync::JudgeDeletionCertain(const base::FilePath& path) {
   if (pending.deletion.folder.empty()) {
     pending.deletion.folder = path.BaseName().AsUTF8Unsafe();
   }
+  // Only a deletion the person asked for is theirs: Crescent's dialog, or the press of Chromium's own delete button (OnProfileDeletionAsked). Any other (a policy that forbids the signed-in account, a failed sign-in,
+  // Chromium itself) lets go of the Profile: its text leaves the record, nothing is marked deleted, nothing is purged, and the Hub keeps it.
+  pending.let_go = !from_dialog && asked_deletions_.erase(path) == 0;
   // The dialog's deletion was judged once, before it started (NoteDeletionBeforeIt); that answer stands and is not asked again. Any other deletion is judged here.
   if (from_dialog ? pending.held : IsHeldFolder(pending.deletion.folder)) {
     // A folder that holds a Hub Profile's id and is neither linked nor Hub-owned (a pending or rejoin pair, or a guarded kept-apart folder): its id is never put on the list of deleted Profiles and nothing is forgotten in the record for it,
@@ -2085,14 +2126,14 @@ void PhoneSync::JudgeDeletionCertain(const base::FilePath& path) {
             [](base::WeakPtr<PhoneSync> self, Pending pending, std::string from_file) {
               if (!self) return;
               pending.deletion.id = ResolveDeletedProfileId(pending.deletion.folder, std::string(), self->profile_folders_, from_file);
-              if (!pending.deletion.id.empty()) self->NoteDeleted({pending.deletion.id, pending.deletion.folder}, base::DoNothing());
+              if (!pending.deletion.id.empty() && !pending.let_go) self->NoteDeleted({pending.deletion.id, pending.deletion.folder}, base::DoNothing());
               base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::OnDeletionCertain, self->weak_factory_.GetWeakPtr(), std::move(pending)));
             },
             weak_factory_.GetWeakPtr(), std::move(pending)));
     return;
   }
   // Posted from the first line of Chromium's hook (it records the deletion in Local State right after this returns): a person's own deletion was put on the list before it started.
-  NoteDeleted({pending.deletion.id, pending.deletion.folder}, base::DoNothing());
+  if (!pending.let_go) NoteDeleted({pending.deletion.id, pending.deletion.folder}, base::DoNothing());
   // The rest is not inside Chromium's deletion: after it, on this sequence.
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::OnDeletionCertain, weak_factory_.GetWeakPtr(), std::move(pending)));
 }
@@ -2120,6 +2161,11 @@ void PhoneSync::OnProfileDeletionCalledOff(const base::FilePath& path) {
 
 // The deletion cannot be cancelled any more: the id goes on the list first (kept apart from published.json), and only then is it forgotten in the record.
 void PhoneSync::OnDeletionCertain(Pending pending) {
+  if (pending.let_go) {
+    LetGo(pending.deletion.id);  // (nobody asked for it: the Hub keeps the Profile)
+    if (pending.outcome) std::move(pending.outcome).Run(true);
+    return;
+  }
   if (!pending.deletion.id.empty()) {
     WithDeletedList(base::BindOnce(
         [](base::WeakPtr<PhoneSync> self, Deletion deletion) {
@@ -2305,11 +2351,7 @@ void PhoneSync::CoverLostProfiles() {
   nuked_covered_ = true;
   for (const DeletedProfile& profile : UnlistedNukedProfiles(chromium_deleted_at_start_, profile_folders_, deleted_)) {
     if (IsHeldFolder(profile.folder)) continue;  // (a held folder's id is never listed as deleted)
-    AddDeleted(&deleted_, profile);
-    SaveDeletedList();
-    if (forgotten_.insert(profile.id).second) {
-      RunRecordOp(base::BindOnce(&PhoneSync::ForgetOp, weak_factory_.GetWeakPtr(), profile.id));
-    }
+    LetGo(profile.id);  // (a Profile found gone at the start: nobody is known to have asked for it, so the Hub keeps it)
   }
   struct Absent {
     std::set<std::string> record_profiles;
@@ -2349,13 +2391,7 @@ void PhoneSync::CoverLostProfiles() {
             const DeletedList lost = DeletedByAbsence(absent.record_profiles, self->profile_folders_, self->profiles_present_, self->deleted_, [&](const std::string& folder) {
               return absent.folders_missing_on_disk.count(folder) > 0 && !manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(user_data_dir.AppendASCII(folder));
             });
-            for (const DeletedProfile& profile : lost) {
-              AddDeleted(&self->deleted_, profile);
-              self->SaveDeletedList();
-              if (self->forgotten_.insert(profile.id).second) {
-                self->RunRecordOp(base::BindOnce(&PhoneSync::ForgetOp, self, profile.id));
-              }
-            }
+            for (const DeletedProfile& profile : lost) self->LetGo(profile.id);  // (gone with no word of anyone asking: the Hub keeps it)
           },
           weak_factory_.GetWeakPtr(), user_data_dir));
 }
@@ -3790,11 +3826,7 @@ bool PhoneSync::StepMayAct(uint64_t generation) {
 }
 
 void PhoneSync::StartMintedForget(const crescent::hub_link::Job& job) {
-  crescent::DeletedProfile listed;
-  listed.id = job.minted;
-  listed.folder = job.folder;
-  if (AddDeleted(&deleted_, listed)) SaveDeletedList();
-  if (forgotten_.insert(job.minted).second) RunRecordOp(base::BindOnce(&PhoneSync::ForgetOp, weak_factory_.GetWeakPtr(), job.minted));
+  LetGo(job.minted);  // (a repaired identity is no deletion anyone asked for)
   apply_again_ = true;
 }
 
