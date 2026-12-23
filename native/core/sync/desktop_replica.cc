@@ -10,6 +10,7 @@
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/envelope.h"
 #include "native/core/sync/hosting_transfer.h"
+#include "native/core/sync/hub_server.h"
 #include "native/core/sync/pairing.h"
 #include "native/core/sync/pos.h"
 #include "native/core/sync/icon_sync.h"
@@ -337,6 +338,7 @@ Json DesktopReplica::Status() const {
   result.Set("hostedRecoverySaved", True(state_, "recoverySaved"));
   result.Set("hostedKitWaiting", KitWaiting());
   result.Set("routeVerified", True(state_, "routeVerified"));
+  if (True(state_, "testHub")) result.Set("testHub", true);
   if (!stopped_.empty()) result.Set("stopped", stopped_);
   if (vpn_route_) {
     result.Set("vpnHost", vpn_route_->Host());
@@ -1039,6 +1041,7 @@ Json DesktopReplica::PairStart(const std::string& code, const std::string& name)
       state.Set("invitationExpires", Int(qr, "exp"));
       state.Set("host", route.Host());
       state.Set("port", static_cast<int64_t>(route.port));
+      if (config_.ask_test_hub) state.Set("testHub", SaysTestHub(route, hub_key));
       SaveRelationship(state);
       route_ = route;
       if (!core_) {
@@ -1250,6 +1253,20 @@ std::string DesktopReplica::HelloRefusal(const DesktopHubRoute& route) {
   } catch (const ProtocolError&) {
   }
   return hub_key_matches ? std::string() : std::string("NOT_THIS_HUB");
+}
+
+bool DesktopReplica::SaysTestHub(const DesktopHubRoute& route, const std::string& hub_key) {
+  HttpRequest hello;
+  hello.method = "GET";
+  hello.target = "/v2/hello";
+  const HttpResponse greeting = Send(route, hello);
+  try {
+    const Json body = ParseJson(greeting.body);
+    const Json* hub = body.Get("hub");
+    return hub && hub->is_object() && Str(*hub, "publicKey") == hub_key && Str(*hub, "software") == kTestHubSoftware;
+  } catch (const ProtocolError&) {
+    return false;
+  }
 }
 
 // SPEC 10.7. The proof that an address is one the Hub itself stands behind, asked anonymously: a fresh nonce is all this Mac says (no device id, no cursor, nothing of the vault), and the answer is the

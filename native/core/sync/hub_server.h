@@ -57,6 +57,9 @@ struct HubServerEvents {
   LocateLimits locate_limits;
 };
 
+// The "software" that /v2/hello of a Hub made for tests gives (tools/dev_hub.cc). No browser's Hub gives it: the manual QA enrollment edits a library only on a Hub that says this (or one on this computer).
+inline constexpr char kTestHubSoftware[] = "Crescent dev Hub";
+
 class HubServer {
  public:
   // `desktop` is the device that hosts this Hub (its key is the Hub key). `software` is shown in /v2/hello.

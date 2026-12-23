@@ -441,7 +441,8 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
   SyncHubServiceOptions options;
   options.directory = Directory();
   options.encryptor = std::move(encryptor);
-  options.software = "Crescent Browser";
+  // (A Hub that a person runs for a manual test says so, and the QA enrollment may then edit it: tools/multi-mac-hub-qa.sh, mac_sync_policy.h: IsTestHub.)
+  options.software = SyncQaRun("crescent-test-hub-qa") ? sync::kTestHubSoftware : "Crescent Browser";
   options.bonjour_name = "Crescent Browser";
 #if BUILDFLAG(IS_WIN)
   // A test run's Hub listens on this computer only, and its codes say 127.0.0.1: nothing outside reaches it, and Windows Firewall has nothing to ask (tools/windows-sync-qa.mjs).

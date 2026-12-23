@@ -144,7 +144,7 @@ bool QaLibraryOpen() {
     if (cloud::IsTestSyncEndpoint(test)) run_origin = test.spec();
   }
 #endif
-  return MayEditForTest(DesktopSyncJoin::QaEnabled(), DesktopSyncJoin::Get()->hosted_origin().possibly_invalid_spec(), run_origin);
+  return MayEditForTest(DesktopSyncJoin::Get()->QaTestHub(), DesktopSyncJoin::Get()->hosted_origin().possibly_invalid_spec(), run_origin);
 }
 
 // The window that was most recently in front among the normal windows of regular Profiles (not private, not Guest), for a new Profile to take; null when there is none.
@@ -4300,7 +4300,7 @@ base::DictValue MacSync::PullFacts() {
 
 // What the collector reads of the linked Profiles now (what sync sees of the browser): the nodes, with their ids as the Hub has them.
 void MacSync::QaState(const phone_sync::NodeIds& ids) {
-  if (!QaOn()) return;
+  if (!QaOn() || !QaLibraryOpen()) return;  // (names and addresses: of a test library only)
   const std::set<std::string> folders = LinkedFolders();
   if (folders.empty()) return;
   const sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &ids, &folders, nullptr);

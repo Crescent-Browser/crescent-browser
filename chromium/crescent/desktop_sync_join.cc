@@ -120,6 +120,10 @@ bool DesktopSyncJoin::QaEnabled() {
 #endif
 }
 
+bool DesktopSyncJoin::QaTestHub() const {
+  return QaEnabled() && mac_sync::IsTestHub(view_.host, view_.test_hub);
+}
+
 bool DesktopSyncJoin::BlocksHosting() {
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
   const base::FilePath user_data = UserDataDirectory();
@@ -701,6 +705,7 @@ void DesktopSyncJoin::ConfirmQaProjection(std::string local_profile, int64_t cur
 }
 
 void DesktopSyncJoin::CaptureQaPin(std::string local_profile, std::string event_id) {
+  if (!QaTestHub()) return;
   Act(Request{.action = Action::kCapture, .local_profile = std::move(local_profile),
               .event_id = std::move(event_id)});
 }
@@ -750,7 +755,7 @@ void DesktopSyncJoin::OnEncryptor(Request request,
 #else
     const bool loopback_hub = false;
 #endif
-    worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_, hosted_, loopback_hub, publish_held_));
+    worker_.reset(new SyncReplicaService(dir, std::move(encryptor), cancelled_, hosted_, loopback_hub, publish_held_, /*ask_test_hub=*/QaEnabled()));
   }
   const Action action = request.action;
   runner_->PostTaskAndReplyWithResult(
@@ -864,6 +869,7 @@ void DesktopSyncJoin::OnResult(Action action, std::string result, std::string st
     view_.hub_public_key = ReadField(*replica, "hubPublicKey");
     view_.port = replica->FindInt("port").value_or(0);
     view_.route_verified = replica->FindBool("routeVerified").value_or(false);
+    view_.test_hub = replica->FindBool("testHub").value_or(false);
     view_.hosted_founder = replica->FindBool("hostedFounder").value_or(false);
     view_.hosted_kit_waiting = replica->FindBool("hostedKitWaiting").value_or(false);
     view_.hosted_stopped = ReadField(*replica, "stopped");

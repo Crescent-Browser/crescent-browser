@@ -85,6 +85,7 @@ class DesktopSyncJoin {
     bool profiles_truncated = false;
     bool nodes_truncated = false;
     bool route_verified = false;
+    bool test_hub = false;  // the manual QA enrollment only: the Hub said it is a test Hub when this computer paired
     int port = 0;
     int pending = 0;
     // The optional second route (a VPN address): the one this Mac verified, and what the Hub offered in the vault (end to end encrypted).
@@ -185,6 +186,8 @@ class DesktopSyncJoin {
   void RecordHostedPull(bool caught_up);
   // The sync origin of the open hosted replica, empty for a Personal Hub's.
   GURL hosted_origin() const;
+  // The manual QA enrollment with a test Hub: the only Hub a test may edit or write to its trace (mac_sync_policy.h: IsTestHub).
+  bool QaTestHub() const;
   // The folder of this pairing's replica (replica.sqlite, and what MacSync keeps beside it: published.json, ids.json).
   base::FilePath ClientDirectory() const;
 #endif

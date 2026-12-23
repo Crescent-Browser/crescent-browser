@@ -95,10 +95,11 @@ LocateLimits GenerousLocateLimits() {
 }
 
 struct HubFixture {
-  explicit HubFixture(OpenSslCrypto* provider, bool real_budget = false)
+  explicit HubFixture(OpenSslCrypto* provider, bool real_budget = false, const char* software = "Crescent Browser")
       : hub({.crypto = provider->table(),
              .device_store = device_store.table(),
              .hub_store = journal_store.table(),
+             .software = software,
              .now = Now,
              .events = {.pairing_request = [this](const Json& prompt) { pairing_prompt = prompt; },
                         .state_changed = {}, .log = {}, .move_changed = {}, .device_label = {},
@@ -181,6 +182,34 @@ Json Page(const char* title) {
 const Json* Find(const Json& nodes, const std::string& id) {
   for (const Json& node : nodes.items()) if (Str(node, "id") == id) return &node;
   return nullptr;
+}
+
+// A Hub says whether it is a test Hub (tools/dev_hub.cc), and only the manual QA enrollment asks, at pairing.
+void SaysItIsATestHub() {
+  OpenSslCrypto provider;
+  HubFixture person(&provider);
+  HubFixture test_hub(&provider, false, kTestHubSoftware);
+  CHECK_TEST(True(person.Call("confirmKit")));
+  CHECK_TEST(True(test_hub.Call("confirmKit")));
+  const std::atomic<bool> cancelled(false);
+  const auto said = [&](HubFixture& hub, bool ask) {
+    E2eStore disk;
+    const auto config = DesktopReplica::Config{
+        .crypto = provider.table(), .store = disk.table(),
+        .transport = [&](const DesktopHubRoute& route, const HttpRequest& request) {
+          return SendToDesktopHub(route, request, Clock::now() + std::chrono::seconds(3), cancelled, true);
+        },
+        .now = Now, .allow_loopback = true, .ask_test_hub = ask};
+    auto client = std::make_unique<DesktopReplica>(config);
+    CHECK_TEST(True(client->Open()));
+    CHECK_TEST(Str(client->PairStart(hub.Code(), "Test Mac"), "state") == "pending");
+    client = std::make_unique<DesktopReplica>(config);
+    CHECK_TEST(True(client->Open()));
+    return True(client->Status(), "testHub");
+  };
+  CHECK_TEST(said(test_hub, true));
+  CHECK_TEST(!said(person, true));
+  CHECK_TEST(!said(test_hub, false));
 }
 
 void JoinAndDeliver() {
@@ -1666,6 +1695,7 @@ int main(int argc, char** argv) {
   }
   JoinAndDeliver();
   CancelUnapprovedPairing();
+  SaysItIsATestHub();
   LinkedProfiles();
   ThemeCommands();
   IconCommands();

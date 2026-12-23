@@ -51,6 +51,8 @@ class DesktopReplica {
     std::function<HttpResponse(const DesktopHubRoute&, const HttpRequest&)> transport;
     std::function<int64_t()> now;
     bool allow_loopback = false;
+    // The manual QA enrollment: ask the Hub at pairing whether it is a test Hub (hub_server.h: kTestHubSoftware). Status() then says "testHub".
+    bool ask_test_hub = false;
     Transport hosted_transport{};
     // Which service a hosted replica belongs to ("production", "development"): kept in the sealed state, and state made for one
     // never opens for the other.
@@ -239,6 +241,7 @@ class DesktopReplica {
   Json ReplaceRouteIf(std::string_view host, int64_t port, uint32_t interface_index, const CommitGuard& guard);
   std::string LocateRefusal(const DesktopHubRoute& route);
   std::string HelloRefusal(const DesktopHubRoute& route);
+  bool SaysTestHub(const DesktopHubRoute& route, const std::string& hub_key);
 
   Config config_;
   std::unique_ptr<Crypto> crypto_;
