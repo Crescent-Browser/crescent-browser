@@ -1,5 +1,6 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// "On your other computers": a collapsed section under Today in each Space's sidebar, with the open tabs of the other computers and phones as grey, read-only rows grouped by computer
+// "On your other computers": a collapsed section under Today in each Space's sidebar, with the open tabs of the other computers and phones as grey, read-only rows, each with an icon at its end
+// that says which device has it (owner decision 2026-12-23), in the order of the devices
 // (owner decision 2026-12-09; docs/desktop-open-tabs-handoff.md section 4). A click opens that page here as a new Today tab. The row's menu has Open, Copy Link and Pin (a new pin); no
 // close, move or rename: another device's tab is never changed from here. The rules are crescent/other_computers_policy.h (with a smoke); this file is the views, compiled with the
 // browser view, and the store the apply round fills.
