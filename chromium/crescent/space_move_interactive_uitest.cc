@@ -22,6 +22,7 @@
 #include "chrome/browser/sessions/session_restore.h"
 #include "chrome/browser/sessions/session_service.h"
 #include "chrome/browser/sessions/session_service_factory.h"
+#include "chrome/browser/ui/startup/startup_tab.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
 #include "chrome/browser/ui/tabs/crescent_stash.h"
@@ -63,8 +64,8 @@ base::OnceClosure& Held() {
   return *held;
 }
 std::optional<bool>& Moved() {
-  static base::NoDestructor<std::optional<bool>> moved;
-  return *moved;
+  static std::optional<bool> moved;
+  return moved;
 }
 
 SpaceTabSpec Page(const char* identity, bool pinned, const std::string& folder = std::string()) {
