@@ -1070,7 +1070,7 @@ executable("phone_sync_smoke") {
 # What the browser has (a Profile's Spaces, folders and pins as plain values) as the publisher's snapshot; the reading of prefs and windows is phone_sync_collector.cc. other_computers_rules.cc
 # (the out-of-line members of the rules the "On your other computers" section needs) is here because the browser view and other_computers_smoke both depend on this set.
 source_set("phone_sync_collect") {
-  sources = [ "phone_sync_collect.cc", "phone_sync_collect.h", "profile_node_name.h", "held_folders.h", "hub_link_policy.h", "mac_sync_policy.h", "other_computers_rules.cc", "other_computers_rules.h", "phone_sync_files.h", "phone_sync_gate.h", "phone_sync_snooze.h", "phone_sync_strip.h" ]
+  sources = [ "phone_sync_collect.cc", "phone_sync_collect.h", "profile_node_name.h", "held_folders.h", "hub_link_policy.h", "mac_sync_policy.h", "other_computers_rules.cc", "other_computers_rules.h", "phone_sync_files.h", "phone_sync_gate.h", "phone_sync_snooze.h", "phone_sync_strip.h", "profile_id_file.h" ]
   deps = [ ":onboarding_public" ]
   public_deps = [ ":sync_core", "//base" ]
 }

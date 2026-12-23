@@ -20,10 +20,12 @@
 #include "base/files/file.h"
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
+#include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/memory/raw_ptr.h"
+#include "base/threading/thread_restrictions.h"
 #include "base/no_destructor.h"
 #include "base/strings/escape.h"
 #include "base/strings/utf_string_conversions.h"
@@ -54,6 +56,7 @@
 #include "crescent/command_bar.h"
 #include "crescent/imported_state.h"
 #include "crescent/phone_sync_collect.h"
+#include "crescent/profile_id_file.h"
 #include "crescent/quick_window.h"
 #include "crescent/removal_ledger.h"
 #include "crescent/removal_prefs.h"
@@ -229,12 +232,46 @@ bool RepairFoldersWithoutSpaces(PrefService* prefs) {
   return true;
 }
 
+// The ids that the other folders claim in their Preferences files (read by RefreshWindowlessProfiles), defined with them.
+std::set<std::string> IdsOfOtherFolders(const base::FilePath& except);
+
+// The Profile's sync id (docs/plans/removals-without-questions.md, 7.5): from the preference; else from the small file in the Profile's folder when no other Profile of this browser uses it; only else a new one is made.
+// The file is kept in step with the preference whenever it is read here, so that every place that sets the id on purpose is covered.
+std::string ProfileSyncIdFor(Profile* profile) {
+  PrefService* prefs = profile->GetPrefs();
+  const base::FilePath file = profile->GetPath().AppendASCII(kProfileIdFile);
+  std::string id = prefs->GetString(kProfileSyncIdPref);
+  std::optional<std::string> on_disk;
+  {
+    base::ScopedAllowBlocking allow_blocking;  // (a file of a few dozen bytes)
+    std::string text;
+    if (base::ReadFileToStringWithMaxSize(file, &text, 4096)) on_disk = ParseProfileId(text);
+    if (!base::Uuid::ParseLowercase(id).is_valid()) {
+      std::set<std::string> used = IdsOfOtherFolders(profile->GetPath());
+      if (auto* manager = g_browser_process->profile_manager()) {
+        for (Profile* other : manager->GetLoadedProfiles())
+          if (other != profile) used.insert(other->GetPrefs()->GetString(kProfileSyncIdPref));
+      }
+      if (MayTakeProfileId(on_disk, used)) {
+        id = *on_disk;
+        prefs->SetString(kProfileSyncIdPref, id);
+      }
+    }
+  }
+  id = ProfileSyncId(prefs);  // (made only when neither the preference nor the file had one)
+  if (ProfileIdFileNeedsWriting(on_disk, id)) {
+    base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
+                               base::BindOnce([](base::FilePath file, std::string text) { base::ImportantFileWriter::WriteFileAtomically(file, text, "CrescentProfileId"); }, file, SerializeProfileId(id)));
+  }
+  return id;
+}
+
 // nullopt when what the Profile has cannot be read as it is meant to be: a Space registry or a folder list that is there but not valid (damaged, or from a newer version) is not "no Spaces":
 // leaving it out of the snapshot leaves what the Hub was told as it is, where an empty list would have the Hub's Spaces trashed.
 std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<BrowserWindowInterface*>& windows, bool with_tabs = false) {
   PrefService* prefs = profile->GetPrefs();
   CollectedProfile out;
-  out.id = ProfileSyncId(prefs);
+  out.id = ProfileSyncIdFor(profile);
   out.name = ProfileName(profile);
   out.emoji = prefs->GetString(kProfileEmojiPref);
   out.removed_space = prefs->GetString(kProfileTrashedSpacePref);
@@ -476,6 +513,12 @@ struct DiskRead {
 std::map<base::FilePath, DiskRead>& DiskReads() {
   static base::NoDestructor<std::map<base::FilePath, DiskRead>> reads;
   return *reads;
+}
+std::set<std::string> IdsOfOtherFolders(const base::FilePath& except) {
+  std::set<std::string> out;
+  for (const auto& [path, read] : DiskReads())
+    if (path != except && !read.claimed_id.empty()) out.insert(read.claimed_id);
+  return out;
 }
 
 // The Profiles (their ids) that had a window the browser read in this run. UI thread only.

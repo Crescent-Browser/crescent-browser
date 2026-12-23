@@ -22,6 +22,7 @@
 #include "crescent/kept_pins.h"
 #include "crescent/mac_sync_policy.h"
 #include "crescent/phone_sync_collect.h"
+#include "crescent/profile_id_file.h"
 #include "crescent/phone_sync_files.h"
 #include "crescent/phone_sync_gate.h"
 #include "crescent/phone_sync_strip.h"
@@ -1754,6 +1755,18 @@ void DeletionsAreNoted() {
   Check(SnapshotKey(a) == SnapshotKey(b), "the same markers do not");
 }
 
+// The Profile's sync id in a file of its folder (profile_id_file.h): what it holds, when it is taken back, and when a copy of a folder does not take it.
+void ProfileIdFile() {
+  const std::string id = kProfile;
+  Check(crescent::ParseProfileId(crescent::SerializeProfileId(id)) == id, "the id is written as a line and read back");
+  Check(!crescent::ParseProfileId("not an id\n") && !crescent::ParseProfileId("") && !crescent::ParseProfileId(std::string(kProfile) + " x"), "text that is not one id alone is no id");
+  Check(!crescent::ParseProfileId("11111111-1111-4111-8111-11111111111G"), "and not a damaged one");
+  Check(crescent::MayTakeProfileId(id, {}), "a Profile that lost its id takes the file's when nobody else has it");
+  Check(!crescent::MayTakeProfileId(id, {id}), "not when another Profile of this browser holds it (a folder that was copied has the same file)");
+  Check(!crescent::MayTakeProfileId(std::nullopt, {}), "and nothing from a file that is missing or unreadable");
+  Check(crescent::ProfileIdFileNeedsWriting(std::nullopt, id) && crescent::ProfileIdFileNeedsWriting(std::string("other"), id) && !crescent::ProfileIdFileNeedsWriting(id, id), "the file is written when it is missing or says another id, not when it agrees");
+}
+
 int main(int argc, char** argv) {
   base::AtExitManager at_exit;
   base::CommandLine::Init(argc, argv);
@@ -1790,6 +1803,7 @@ int main(int argc, char** argv) {
   OwnFiles();
   APartialRestoreIsNotAnUnpin();
   DeletionsAreNoted();
+  ProfileIdFile();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }
