@@ -2695,8 +2695,6 @@ struct SpaceMove {
     if ((writes.last() == MoveStep::kOldRemoved || transferring) && !persist_failed) return;
     finished = true;
     watchdog.Stop();
-    // Taken back while its final mark was on its way to disk: the mark comes off before the receiving Profile's copy goes.
-    if (!ok && writes.last() == MoveStep::kFinalMarked) MarkMoveFinal(journal, false);
     if (GiveEmojiBackWhenMoveEnds(ok, persist_failed, writes.OldProfileLostIt(), !emoji_given.empty())) {
       // The Space is not in the receiving Profile any more, so the icon it lent the Profile goes too (unless the person has chosen another emoji since).
       if (Profile* receiving = LoadedProfile(target)) {
@@ -2915,15 +2913,20 @@ void AfterFinalMark(std::shared_ptr<SpaceMove> move, bool held) {
   if (move->finished) return;
   if (!held) {
     LOG(ERROR) << "a Space move could not be marked final; it is taken back";
-    return TakeBackMove(move);
+    // The mark may be on disk all the same (the files could not be read back): it comes off there before the receiving Profile's copy goes, or a start would finish a move whose copy is gone.
+    if (!move->writes.Take(MoveStep::kFinalUnmarked)) return LeaveMoveToTheNextStart(move);
+    MarkMoveFinal(move->journal, false);
+    CommitVerified(g_browser_process->local_state(), move->journal, MoveStep::kFinalUnmarkCommitted, base::BindOnce(&FinalMarkRemoved, move));
+    return;
   }
   move->writes.Take(MoveStep::kFinalCommitted);
-  move->transferring = true;  // (the watchdog waits: from here the move is finished, or left for the next start)
   GoOnUnlessHeld(MoveHold::kMarkedFinal, base::BindOnce(&TransferHubIds, move->journal, base::BindOnce(&AfterHubIdsMoved, move)));
 }
 // The point of no return (profile_delete_policy.h): the receiving Profile has everything on disk. The old Profile is not touched until the mark is read back and the Hub ids are moved.
 void MarkFinal(std::shared_ptr<SpaceMove> move) {
   if (move->finished) return;
+  if (!move->writes.Take(MoveStep::kFinalMarked)) return TakeBackMove(move);
+  move->transferring = true;  // (the watchdog waits from here, where the mark is on its way to disk: the move is finished, taken back with the mark off the disk, or left for the next start)
   MarkMoveFinal(move->journal, true);
   CommitVerified(g_browser_process->local_state(), move->journal, MoveStep::kFinalCommitted, base::BindOnce(&AfterFinalMark, move));
 }
@@ -2969,7 +2972,7 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
   {
     auto registry = source->GetPrefs()->GetDict(kWorkspaceRegistryPref).Clone();
     auto folders = source->GetPrefs()->GetDict(kSidebarFoldersPref).Clone();
-    if (!RemoveSpace(registry, folders, move->space_id, /*allow_last=*/true) || !move->writes.Take(MoveStep::kFinalMarked)) {
+    if (!RemoveSpace(registry, folders, move->space_id, /*allow_last=*/true)) {
       // The Space is not in the old Profile any more, or cannot be taken out of it: the move did not happen, whatever the receiving Profile now shows.
       return take_back("the Space cannot be taken out of the old Profile");
     }

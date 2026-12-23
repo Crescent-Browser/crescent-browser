@@ -83,6 +83,8 @@ std::optional<MoveDisk> MoveDiskFrom(const MoveJournalEntry& entry, const MoveFi
 std::vector<MoveStep> RecoveryAfterUnheldCommit(MoveStep failed) {
   using S = MoveStep;
   if (failed == S::kFinalUnmarkCommitted) return {};  // the mark stays: the next start finishes the move
+  // The mark may be on disk and only not have been read back: it comes off there before the receiving Profile's copy goes.
+  if (failed == S::kFinalCommitted) return {S::kFinalUnmarked, S::kFinalUnmarkCommitted, S::kReceivingUndone, S::kUndoCommitted, S::kJournalCleared, S::kClearCommitted};
   // What the move has written when the commit `failed` does not hold: everything before it in its steps (the commit itself is not taken: the move reads the file back and it is not there).
   MoveWrites writes;
   const bool undoing = failed == S::kUndoCommitted;
@@ -338,7 +340,7 @@ bool MoveStepMayFollow(std::optional<MoveStep> last, MoveStep next) {
     case S::kReceivingSessionWritten:
       return next == S::kFinalMarked || next == S::kReceivingUndone;
     case S::kFinalMarked:
-      return next == S::kFinalCommitted || next == S::kReceivingUndone;  // (a mark that did not reach the disk: taken back)
+      return next == S::kFinalCommitted || next == S::kFinalUnmarked;  // (a mark not seen on disk may be there all the same: it is taken off there before the receiving Profile's copy goes)
     case S::kFinalCommitted:
       return next == S::kHubIdsMoved || next == S::kFinalUnmarked;
     case S::kHubIdsMoved:

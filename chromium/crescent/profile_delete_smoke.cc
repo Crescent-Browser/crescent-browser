@@ -719,7 +719,8 @@ void TheWritesOfAMove() {
   Check(!writes.Take(S::kFinalMarked), "the mark does not follow the commit of the receiving Profile's registry: the pins first");
   writes.Take(S::kReceivingSessionWritten);
   writes.Take(S::kFinalMarked);
-  Check(writes.ReceivingHoldsIt() && !writes.MarkedFinal(), "with the mark only in memory the move can still be taken back");
+  Check(writes.MarkedFinal() && !writes.ReceivingHoldsIt() && !MoveStepMayFollow(S::kFinalMarked, S::kReceivingUndone) && SettleSteps(writes, false, false).empty(),
+        "with the mark on its way to disk the copy is not taken back before the mark is off the disk again");
   writes.Take(S::kFinalCommitted);
   Check(writes.MarkedFinal() && !writes.ReceivingHoldsIt() && !writes.OldProfileLostIt() && SettleSteps(writes, false, false).empty(), "with the mark on disk, settling leaves the entry for the start to finish");
   writes.Take(S::kHubIdsMoved);

@@ -321,7 +321,7 @@ enum class MoveStep {
   kOldRemoved,          // the old Profile's Preferences, in memory
   kOldCommitted,
   kKeptInOld,           // the receiving Profile no longer holds the Space (or is being deleted): the old one keeps it, the Hub ids go back, the entry is cleared
-  kFinalUnmarked,       // the Hub ids could not be saved: the mark is taken off again, the old Profile untouched
+  kFinalUnmarked,       // the mark was not seen on disk, or the Hub ids could not be saved: the mark is taken off again, the old Profile untouched
   kFinalUnmarkCommitted,
   kReceivingUndone,     // a move taken back: the receiving Profile's copy, gone in memory
   kUndoCommitted,
@@ -383,11 +383,11 @@ class MoveWrites {
   // Whether the receiving Profile has the Space (in memory) and the old one has not yet lost it: a move that is taken back now has to take the receiving Profile's copy out.
   bool ReceivingHoldsIt() const {
     return last_ && (*last_ == MoveStep::kReceivingAdopted || *last_ == MoveStep::kReceivingCommitted || *last_ == MoveStep::kReceivingSessionWritten ||
-                     *last_ == MoveStep::kFinalMarked || *last_ == MoveStep::kFinalUnmarkCommitted);
+                     *last_ == MoveStep::kFinalUnmarkCommitted);
   }
-  // The entry is final on disk and the old Profile has not lost the Space: nothing but finishing the move may settle it.
+  // The entry is final on disk, or may be, and the old Profile has not lost the Space: nothing but finishing the move may settle it.
   bool MarkedFinal() const {
-    return last_ && (*last_ == MoveStep::kFinalCommitted || *last_ == MoveStep::kHubIdsMoved || *last_ == MoveStep::kFinalUnmarked);
+    return last_ && (*last_ == MoveStep::kFinalMarked || *last_ == MoveStep::kFinalCommitted || *last_ == MoveStep::kHubIdsMoved || *last_ == MoveStep::kFinalUnmarked);
   }
   bool OldProfileLostIt() const { return last_ && (*last_ == MoveStep::kOldRemoved || *last_ == MoveStep::kOldCommitted); }
   // Whether the journal still has the entry, in memory (a move that wrote nothing has none to clear).
