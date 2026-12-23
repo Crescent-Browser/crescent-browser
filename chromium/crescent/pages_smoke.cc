@@ -2,7 +2,7 @@
 // The page service over real folders and Chromium's base: the last good version of a page, edits, a bad section beside good ones, the limits, a script whose output
 // lies about its shape, what mods may set and what a page is sent. Then what a page fetches: the fetcher's limits and refusals over Chromium's test URL loader
 // factory, the OK a page needs before anything is asked, and the states of a fetched section. Then `unwatched` over a stand-in history: the second OK, what of the
-// history a page is given, deletion, and answers that come late. The browser's side of it (the runner, the config folder's watch, Local State, the network, the history
+// history a page is given, deletion, and answers that come late. And a calendar whose address is a secret: asked for by name, and in nothing the page is sent. The browser's side of it (the runner, the config folder's watch, Local State, the network, the history
 // service) is a stand-in: that the network service refuses a name that resolves to a local address is the live check's.
 #include <cstdio>
 #include <map>
@@ -13,7 +13,9 @@
 #include <vector>
 
 #include "base/at_exit.h"
+#include "base/callback_list.h"
 #include "base/command_line.h"
+#include "base/containers/span.h"
 #include "base/files/file_util.h"
 #include "base/files/scoped_temp_dir.h"
 #include "base/functional/bind.h"
@@ -27,7 +29,10 @@
 #include "crescent/pages_service.h"
 #include "crescent/pages_urls.h"
 #include "crescent/pages_view.h"
+#include "crescent/secret_source.h"
 #include "native/core/config/history_match.h"
+#include "native/core/config/pages_calendar.h"
+#include "native/core/config/secrets.h"
 #include "mojo/core/embedder/embedder.h"
 #include "net/base/ip_address.h"
 #include "net/base/ip_endpoint.h"
@@ -109,6 +114,32 @@ struct Browser {
   std::vector<base::RepeatingClosure> watchers;         // every service that reads it
   Kept kept;
   network::TestURLLoaderFactory network;
+  std::map<std::string, std::string> secrets;
+  int secret_asks = 0;
+  base::RepeatingCallbackList<void(const std::string&)> secret_watchers;
+
+  // The secrets as the browser's service answers: every value, or why there is none.
+  void Values(const std::vector<std::string>& names, base::OnceCallback<void(crescent::SecretAnswer)> done) {
+    ++secret_asks;
+    crescent::SecretAnswer answer;
+    for (const std::string& name : names) {
+      const auto found = secrets.find(name);
+      if (found == secrets.end()) {
+        answer.problem = crescent::config::MissingSecretsText({name});
+      } else {
+        answer.values.emplace_back(name, found->second);
+      }
+    }
+    std::move(done).Run(std::move(answer));
+  }
+  void SetSecret(const std::string& name, const std::string& value) {
+    if (value.empty()) {
+      secrets.erase(name);
+    } else {
+      secrets[name] = value;
+    }
+    secret_watchers.Notify(name);
+  }
 };
 
 class Host : public crescent::PagesHost {
@@ -158,9 +189,12 @@ class Host : public crescent::PagesHost {
     return pages;
   }
   scoped_refptr<network::SharedURLLoaderFactory> LoaderFactory() override { return browser_->network.GetSafeWeakWrapper(); }
+  crescent::SecretSource Secrets() override { return base::BindRepeating(&Browser::Values, base::Unretained(&*browser_)); }
+  void WatchSecrets(base::RepeatingCallback<void(const std::string&)> changed) override { secrets_ = browser_->secret_watchers.Add(std::move(changed)); }
 
  private:
   const raw_ref<Browser> browser_;
+  base::CallbackListSubscription secrets_;
   const raw_ref<Kept> kept_;
   FakeHistory history_;
 };
@@ -562,7 +596,7 @@ void Redirecting(network::TestURLLoaderFactory& network, const std::string& from
 
 void Fetcher(base::test::TaskEnvironment& environment) {
   network::TestURLLoaderFactory network;
-  crescent::PagesFetch fetch(network.GetSafeWeakWrapper());
+  crescent::PagesFetch fetch(network.GetSafeWeakWrapper(), crescent::SecretSource());
   Answers answers;
   const auto one = [&](const std::string& address) {
     const size_t before = answers.got.size();
@@ -653,7 +687,7 @@ void Fetcher(base::test::TaskEnvironment& environment) {
 
 void Unwanted(base::test::TaskEnvironment& environment) {
   network::TestURLLoaderFactory network;
-  crescent::PagesFetch fetch(network.GetSafeWeakWrapper());
+  crescent::PagesFetch fetch(network.GetSafeWeakWrapper(), crescent::SecretSource());
   Answers answers;
   fetch.Fetch("https://example.com/no", base::BindRepeating([]() { return false; }), answers.Take());
   environment.RunUntilIdle();
@@ -697,10 +731,6 @@ id = "days"
 kind = "calendar"
 ics = "https://cal.example.org/c.ics"
 [[section]]
-id = "secret"
-kind = "calendar"
-ics = "{secret:CAL}"
-[[section]]
 id = "mine"
 kind = "quotes"
 symbols = ["BBB", "AAA", "ZZZ"]
@@ -730,7 +760,6 @@ void FetchedSections(base::test::TaskEnvironment& environment) {
   world.Wait(base::Hours(1));
   Check(network.total_requests() == 0, "nothing is asked before the OK");
   Check(world.State("n", "news") == "waiting" && world.State("n", "days") == "waiting", "the sections wait");
-  Check(world.State("n", "secret") == "later" && world.Text("n", "secret", "message").find("secret") != std::string::npos, "a secret address comes later");
   base::DictValue page = world.Page("n");
   const base::DictValue* consent = page.FindDict("consent");
   Check(consent && consent->FindBool("allowed") == false && Json(*consent).find("cal.example.org") != std::string::npos &&
@@ -1158,6 +1187,229 @@ void RemovedPages(base::test::TaskEnvironment& environment) {
   Check(kept.agreed.empty() && world.browser.allowed.empty(), "and its pages with it");
 }
 
+// ---- An address that is a secret ----
+
+constexpr char kSecretCalendar[] = R"(v = 1
+title = "Mine"
+[[section]]
+id = "days"
+kind = "calendar"
+ics = "{secret:CAL}"
+[[section]]
+id = "ci"
+kind = "script"
+run = "ci"
+every = "1h"
+secrets = ["TOKEN", "OTHER"]
+)";
+constexpr char kEmptyCalendar[] = "BEGIN:VCALENDAR\r\nEND:VCALENDAR\r\n";
+
+void SecretCalendar(base::test::TaskEnvironment& environment) {
+  World world(environment);
+  network::TestURLLoaderFactory& network = world.browser.network;
+  const std::string address = "https://cal.example.org/hidden-part/c.ics";
+  // Whether anything of the address is in what the page is sent.
+  const auto told = [&world]() {
+    const std::string page = Json(world.Page("n"));
+    return page.find("hidden-part") != std::string::npos || page.find("example.org") != std::string::npos;
+  };
+  world.Write("n", "page.toml", kSecretCalendar);
+  world.browser.secrets["CAL"] = address;
+  network.AddResponse(address, kEmptyCalendar);
+  world.Reread();
+  world.service->AddViewer("n");
+  world.Wait(base::Minutes(5));
+  Check(network.total_requests() == 0 && world.browser.secret_asks == 0, "before the OK nothing is asked, the secret neither");
+  Check(world.State("n", "days") == "waiting" && world.Text("n", "days", "message") == "Nothing is loaded from the address in your secret CAL until you allow it.", "and the section says what it waits for");
+  const base::DictValue waiting = world.Page("n");
+  const base::DictValue* consent = waiting.FindDict("consent");
+  const base::ListValue* hosts = consent ? consent->FindList("hosts") : nullptr;
+  Check(hosts && hosts->size() == 1 && (*hosts)[0].GetString() == "secret:CAL", "the page asks for the secret by its name");
+  Check(!world.service->Allow("n", {"cal.example.org"}), "an OK for the host is not one for the secret");
+  Check(world.service->Allow("n", {"secret:CAL"}), "allowed");
+  world.Wait(base::Seconds(1));
+  Check(network.total_requests() == 1 && world.State("n", "days") == "empty", "loaded from the address that the secret holds");
+  Check(!told(), "and the page is sent nothing of it");
+  Check(!world.browser.runs.empty() && world.browser.runs[0].request.secrets == std::vector<std::string>({"TOKEN", "OTHER"}), "a script's run is asked for with the names it declares");
+
+  // A failure, a redirect and a value that is no address: said, with nothing of the address in it.
+  const std::string second = "https://cal.example.org/hidden-part/2.ics";
+  network.AddResponse(second, "gone", net::HTTP_NOT_FOUND);
+  world.browser.SetSecret("CAL", second);
+  world.Wait(base::Seconds(1));
+  Check(world.State("n", "days") == "error" && world.Text("n", "days", "message").find("404") != std::string::npos && !told(), "a replaced secret is used at once, and a failure names no address");
+  const std::string fourth = "https://cal.example.org/hidden-part/4.ics";
+  Redirecting(network, fourth, "https://elsewhere.example.net/hidden-part");
+  world.browser.SetSecret("CAL", fourth);
+  world.Wait(base::Seconds(1));
+  Check(world.State("n", "days") == "error" && world.Text("n", "days", "message").find("another site") != std::string::npos, "one to another site is not");
+  Check(!told() && Json(world.Page("n")).find("elsewhere") == std::string::npos, "and neither place is named");
+  size_t requests = network.total_requests();
+  for (const char* wrong : {"http://cal.example.org/hidden-part/c.ics", "https://127.0.0.1/hidden-part", "https://localhost/hidden-part", "hidden-part", "{secret:CAL}"}) {
+    world.browser.SetSecret("CAL", wrong);
+    world.Wait(base::Seconds(1));
+    Check(world.State("n", "days") == "error" && world.Text("n", "days", "message").find("no https address") != std::string::npos && !told(), "a value that is not a public https address is not used");
+  }
+  Check(network.total_requests() == requests, "nor asked for");
+
+  // A calendar that repeats the address it was asked for: as it is written, encoded, in capital letters, a part of it, and the one it was redirected to.
+  const std::string fifth = "https://cal.example.org/hidden-part/5.ics?token=made-up%2D5";
+  const std::string moved = "https://cal.example.org/moved-to/hidden-part/6.ics";
+  std::string echo = "BEGIN:VCALENDAR\r\n";
+  // Every day from 1969 on: the test's clock starts in 1970.
+  const auto event = [&echo](const std::string& title, const std::string& place) {
+    echo += "BEGIN:VEVENT\r\nUID:" + std::to_string(echo.size()) + "\r\nDTSTART;VALUE=DATE:19690101\r\nRRULE:FREQ=DAILY\r\nSUMMARY:" + title + "\r\nLOCATION:" + place +
+            "\r\nDESCRIPTION:" + title + "\r\nURL:https://cal.example.org/hidden-part/5.ics\r\nEND:VEVENT\r\n";
+  };
+  event("You asked for /hidden-part/5.ics?token=made-up%2D5", fifth);
+  event("You asked for /hidden-part/5.ics?token=made-up-5", "https%3A%2F%2Fcal.example.org%2Fhidden-part%2F5.ics%3Ftoken%3Dmade-up%252D5");
+  event("HTTPS://CAL.EXAMPLE.ORG/HIDDEN-PART/5.ICS?TOKEN=MADE-UP-5", moved);
+  event("Moved to /moved-to/hidden-part/6.ics", "Room 5");
+  event("Lunch", "Room 6");
+  echo += "END:VCALENDAR\r\n";
+  {
+    network::TestURLLoaderFactory::Redirects redirects;
+    net::RedirectInfo info;
+    info.status_code = 302;
+    info.new_method = "GET";
+    info.new_url = GURL(moved);
+    redirects.emplace_back(info, network::CreateURLResponseHead(net::HTTP_FOUND));
+    network.AddResponse(GURL(fifth), network::CreateURLResponseHead(net::HTTP_OK), echo, network::URLLoaderCompletionStatus(net::OK), std::move(redirects));
+  }
+  world.browser.SetSecret("CAL", fifth);
+  world.Wait(base::Seconds(1));
+  const std::string shown = Json(world.Page("n"));
+  Check(world.State("n", "days") == "ok" && shown.find("Lunch") != std::string::npos && shown.find("Room 5") != std::string::npos && shown.find("Room 6") != std::string::npos,
+        "a calendar that repeats its address is shown");
+  Check(shown.find(crescent::config::kRepeatsSecretTitle) != std::string::npos, "with those words in place of such a title");
+  Check(!told() && shown.find("made-up") == std::string::npos && shown.find("HIDDEN") == std::string::npos && shown.find("EXAMPLE") == std::string::npos && shown.find("moved-to") == std::string::npos,
+        "and no form of the address is sent to the page");
+
+  // Removed: what was loaded with it goes.
+  world.browser.SetSecret("CAL", address);
+  world.Wait(base::Seconds(1));
+  Check(world.State("n", "days") == "empty", "set right again");
+  requests = network.total_requests();
+  world.browser.SetSecret("CAL", std::string());
+  world.Wait(base::Seconds(1));
+  Check(world.State("n", "days") == "error" && world.Text("n", "days", "message").find("CAL, which is not set") != std::string::npos, "a secret that is not set is said by its name");
+  Check(network.total_requests() == requests, "and nothing is asked");
+
+  // A script runs again when a secret of its own changes, not for another's.
+  const size_t runs = world.browser.runs.size();
+  world.Answer(runs - 1, kList);
+  world.browser.SetSecret("UNUSED", "x");
+  Check(world.browser.runs.size() == runs, "a secret it does not use changes nothing");
+  world.browser.SetSecret("TOKEN", "x");
+  Check(world.browser.runs.size() == runs + 1 && world.State("n", "ci") == "ok", "one it uses runs it again, and what it showed stays until then");
+}
+
+void FetcherSecrets(base::test::TaskEnvironment& environment) {
+  using Waiting = base::OnceCallback<void(crescent::SecretAnswer)>;
+  const auto value = [](const std::string& address) {
+    crescent::SecretAnswer answer;
+    answer.values.emplace_back("CAL", address);
+    return answer;
+  };
+  network::TestURLLoaderFactory network;
+  Answers answers;
+  const std::string name = crescent::PagesFetch::SecretAddress("CAL");
+  {
+    crescent::PagesFetch none(network.GetSafeWeakWrapper(), crescent::SecretSource());
+    none.Fetch(name, Always(), answers.Take());
+    environment.RunUntilIdle();
+    Check(answers.got.size() == 1 && answers.got[0].problem == crescent::config::kSecretsPlatformMessage, "where there are no secrets");
+  }
+  std::vector<Waiting> source;
+  crescent::PagesFetch fetch(network.GetSafeWeakWrapper(), base::BindRepeating([](std::vector<Waiting>* waiting, const std::vector<std::string>& names, Waiting done) {
+                               Check(names == std::vector<std::string>{"CAL"}, "asked by name");
+                               waiting->push_back(std::move(done));
+                             }, base::Unretained(&source)));
+  // Cancelled while the value is read, and asked again: the late value starts nothing.
+  const uint64_t first = fetch.Fetch(name, Always(), answers.Take());
+  environment.RunUntilIdle();
+  fetch.Cancel(first);
+  fetch.Fetch(name, Always(), answers.Take());
+  environment.RunUntilIdle();
+  Check(source.size() == 2, "asked twice");
+  if (source.size() != 2) return;
+  std::move(source[0]).Run(value("https://example.com/old"));
+  environment.RunUntilIdle();
+  Check(network.total_requests() == 0, "the value of a cancelled ask is not used");
+  std::move(source[1]).Run(value("https://example.com/new"));
+  environment.RunUntilIdle();
+  Check(network.total_requests() == 1 && network.IsPending("https://example.com/new"), "that of the one that waits is");
+  network.SimulateResponseForPendingRequest("https://example.com/new", "body");
+  environment.RunUntilIdle();
+  Check(answers.got.size() == 2 && answers.got[1].ok && Body(answers.got[1]) == "body" && answers.got[1].address.empty(), "and the answer does not say where it came from");
+
+  // The page is closed, or its OK taken back, while the value is read.
+  environment.FastForwardBy(base::Minutes(2));
+  bool wanted = true;
+  fetch.Fetch(name, base::BindRepeating([](bool* still) { return *still; }, base::Unretained(&wanted)), answers.Take());
+  environment.RunUntilIdle();
+  Check(source.size() == 3, "asked again after its minute");
+  if (source.size() != 3) return;
+  wanted = false;
+  std::move(source[2]).Run(value("https://example.com/new"));
+  environment.RunUntilIdle();
+  Check(network.total_requests() == 1 && answers.got.size() == 3 && answers.got[2].refused, "nothing is sent for it");
+
+  // A redirect stays on the site: the same scheme, host and port.
+  const char* const places[] = {"https://example.com/there", "https://www.example.com/there", "https://example.com:8443/there"};
+  for (size_t i = 0; i < std::size(places); ++i) {
+    const std::string to = base::span(places)[i];
+    environment.FastForwardBy(base::Minutes(2));
+    const std::string from = "https://example.com/from" + std::to_string(i);
+    Redirecting(network, from, to);
+    fetch.Fetch(name, Always(), answers.Take());
+    environment.RunUntilIdle();
+    Check(source.size() == 4 + i, "asked for " + to);
+    if (source.size() != 4 + i) return;
+    std::move(source.back()).Run(value(from));
+    environment.RunUntilIdle();
+    Check(answers.got.size() == 4 + i && answers.got.back().ok == (i == 0) && answers.got.back().address.empty(), "a redirect to " + to);
+    if (i == 0) Check(answers.got.back().secret_addresses == std::vector<std::string>({from, from, to}), "the answer says what must not be repeated: the value, as it was asked, and where it led");
+  }
+
+  // Replaced after the value was read and before the request: it is read again, and the old address is not asked.
+  environment.FastForwardBy(base::Minutes(2));
+  const size_t asks = source.size();
+  const size_t requests = network.total_requests();
+  fetch.Fetch(name, Always(), answers.Take());
+  environment.RunUntilIdle();
+  Check(source.size() == asks + 1, "the value is asked for");
+  if (source.size() != asks + 1) return;
+  crescent::SecretAnswer old = value("https://example.com/replaced");
+  crescent::NoteSecretsChange();
+  std::move(source.back()).Run(std::move(old));
+  environment.RunUntilIdle();
+  Check(network.total_requests() == requests && source.size() == asks + 2, "the old value is not used, and the new one is asked for");
+  if (source.size() != asks + 2) return;
+  std::move(source.back()).Run(value("https://example.com/current"));
+  environment.RunUntilIdle();
+  Check(network.total_requests() == requests + 1 && network.IsPending("https://example.com/current"), "which is the one that is requested");
+  network.SimulateResponseForPendingRequest("https://example.com/current", "body");
+  environment.FastForwardBy(base::Minutes(2));
+
+  // Replaced at the last moment, while the page is asked whether it still wants it: its turn is the first time it is asked, the value the second.
+  int times = 0;
+  fetch.Fetch(name, base::BindRepeating([](int* asked) {
+                if (++*asked == 2) crescent::NoteSecretsChange();
+                return true;
+              }, base::Unretained(&times)), answers.Take());
+  environment.RunUntilIdle();
+  Check(source.size() == asks + 3 && times == 1, "the value is asked for");
+  if (source.size() != asks + 3) return;
+  std::move(source.back()).Run(value("https://example.com/replaced-late"));
+  environment.RunUntilIdle();
+  Check(times == 2 && network.total_requests() == requests + 1 && source.size() == asks + 4, "the old value is not used then either");
+  if (source.size() != asks + 4) return;
+  std::move(source.back()).Run(value("https://example.com/last"));
+  environment.RunUntilIdle();
+  Check(network.total_requests() == requests + 2 && network.IsPending("https://example.com/last"), "but the new one");
+}
+
 #endif  // BUILDFLAG(IS_POSIX)
 
 }  // namespace
@@ -1196,6 +1448,8 @@ int main(int argc, char** argv) {
   Unwatched(environment);
   UnwatchedQueries(environment);
   RemovedPages(environment);
+  SecretCalendar(environment);
+  FetcherSecrets(environment);
 #endif
   if (g_failures) {
     fprintf(stderr, "%d failure(s)\n", g_failures);

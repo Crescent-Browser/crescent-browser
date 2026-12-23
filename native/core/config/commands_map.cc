@@ -6,6 +6,7 @@
 #include "native/core/config/mode_ids.h"
 #include "native/core/config/places.h"
 #include "native/core/config/program_rules.h"
+#include "native/core/config/secrets.h"
 #include "native/core/config/templates.h"
 
 #include <algorithm>
@@ -183,7 +184,7 @@ TemplateAllow WebAddressAllow(bool allow_title, Scope scope) {
   return allow;
 }
 
-// The address's placeholders, read by ScanTemplate and worded as a url entry has always worded them. `allow_title` is an open URL. {secret:NAME} is reserved.
+// The address's placeholders, read by ScanTemplate and worded as a url entry has always worded them. `allow_title` is an open URL. {secret:NAME} is refused.
 bool CheckPlaceholders(std::string_view url, std::string_view label, bool allow_title, Scope scope, bool* uses_query, bool* uses_page, bool* uses_title,
                        std::string* problem) {
   // The two sentences already shipped for a url entry: "placeholders are … and …" and "use … or …". An open URL adds {title}. A row's address has its own three.
@@ -201,7 +202,7 @@ bool CheckPlaceholders(std::string_view url, std::string_view label, bool allow_
       *problem = std::string(label) + " has a { with no } after it; placeholders are " + are;
       return false;
     case TemplateProblemKind::kSecret:
-      *problem = kSecretsMessage;
+      *problem = kSecretTemplateMessage;
       return false;
     case TemplateProblemKind::kNotAPlaceholder:
     case TemplateProblemKind::kNotHere:
@@ -1251,6 +1252,16 @@ CommandsOverlay CheckLocalCommands(const Value& local, const std::vector<std::st
   return result;
 }
 
+namespace {
+
+// A run, a provider, or a chain with a run step written in it.
+bool RunsOwnProgram(const CommandEntry& entry) {
+  if (entry.kind == CommandKind::kSteps) return std::ranges::any_of(entry.steps, [](const CommandStep& step) { return step.kind == StepKind::kRun; });
+  return entry.kind == CommandKind::kRun || entry.kind == CommandKind::kProvider;
+}
+
+}  // namespace
+
 CommandKeyIds KeyIdsOf(const std::vector<CommandEntry>& entries) {
   CommandKeyIds ids;
   for (const CommandEntry& entry : entries) (CommandRunsFromKey(entry) ? ids.runs : ids.waits).push_back(entry.id);
@@ -1316,13 +1327,8 @@ CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& norm
     bool unknown_key = false;
     for (size_t k = 0; k < entry.size(); ++k) {
       const std::string& key = entry.key(k);
-      if (key == kReservedSecretsKey) {
-        warn(kSecretsMessage);
-        unknown_key = true;
-        break;
-      }
       if (key != "id" && key != "title" && key != "url" && key != "open" && key != "steps" && key != "run" && key != "provider" && key != "timeout" && key != "notify" &&
-          key != "aliases" && key != "sites") {
+          key != kSecretsKey && key != "aliases" && key != "sites") {
         warn("unknown key " + Quoted(key) + "; use " + kCommandEntryKeys, CommandDiagnosticKind::kEntry, key);
         unknown_key = true;
         break;
@@ -1529,6 +1535,17 @@ CommandsResolved ResolveCommands(const Value& merged, const SiteNormalizer& norm
     }
     out.timeout_s = timeout_s;
     out.notify = notify_value;
+    if (const Value* secrets = entry.Find(kSecretsKey)) {
+      if (!RunsOwnProgram(out)) {
+        warn(kSecretsNeedProgramMessage);
+        continue;
+      }
+      std::string problem;
+      if (!ReadSecretNames(*secrets, &out.secrets, &problem)) {
+        warn(problem);
+        continue;
+      }
+    }
     const bool uses_query = out.uses_query;
 
     // The aliases.

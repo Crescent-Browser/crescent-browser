@@ -25,7 +25,18 @@ class SyncSqliteStore {
 
   // Opens (creating) the database file with owner-only permissions, or a private in-memory database when `path` is empty. False: unusable (another process
   // holds it, the file is not a database, the disk refuses); table() must not be handed to the core then.
-  bool Open(const base::FilePath& path);
+  bool Open(const base::FilePath& path) { return Open(path, Access::kCreate); }
+  // For a store that is judged before it is used (crescent/secrets_store.cc). Neither of the other two makes a file or a table, or changes the journal mode.
+  enum class Access {
+    kCreate,    // what Open(path) does
+    kExisting,  // read and write a file that is there. What a crash left in a log or a journal beside it is folded in, as by any opening
+    // Look at the file alone: no byte of it changes, nothing is made beside it, and no lock is taken. A log or a journal beside it is not read, so the caller makes sure that
+    // there is none, and that nothing writes meanwhile.
+    kReadOnly,
+  };
+  bool Open(const base::FilePath& path, Access access);
+  // There is no table in it: it was made, and its first write never ended. False also when that cannot be read.
+  bool IsEmpty();
   void Close();
   bool is_open() const { return db_ != nullptr; }
   // Folds the write-ahead log into the database and truncates it (PRAGMA wal_checkpoint(TRUNCATE)): after a purge, so that what it removed is not left in the log. Not inside a transaction.

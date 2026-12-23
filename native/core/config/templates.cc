@@ -3,6 +3,7 @@
 #include "native/core/config/templates.h"
 
 #include "native/core/config/places.h"
+#include "native/core/config/secrets.h"
 
 namespace crescent::config {
 
@@ -109,7 +110,7 @@ std::optional<PlaceholderUse> ParsePlaceholder(std::string_view name, size_t beg
   } else if (name.starts_with("secret:")) {
     use.kind = PlaceholderKind::kSecret;
     use.name = std::string(name.substr(7));
-    *problem = kSecretsMessage;
+    *problem = kSecretTemplateMessage;
     *kind = TemplateProblemKind::kSecret;
     return std::nullopt;
   } else {

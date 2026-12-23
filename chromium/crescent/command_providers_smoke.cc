@@ -10,6 +10,7 @@
 //   * two bars' queries are their own; the places are read when the program starts; a query goes with the menus.toml alias that made it;
 //   * a row shows its value's address only when Return opens it; the row that says why a provider cannot run leads once its alias and a space are typed;
 //   * the cache: a hit, its end after `cache_seconds`, a change of commands.jsonc or local/paths.toml, and nothing remembered from a private window;
+//   * a secret that changes: what was remembered goes, and a program that runs for an entry that names it is asked again;
 //   * Return on a row: a bare value opens, and {value}, {label} and {query} fill `open`, `run` and `steps`, under the rules a run entry is held to.
 // The program's output is read by the core (provider_rows.h) and the cache is the core's (provider_cache.h); ctest holds their limits.
 #include <stdio.h>
@@ -40,12 +41,14 @@
 #include "crescent/command_actions.h"
 #include "crescent/command_file_entries.h"
 #include "crescent/command_providers.h"
+#include "crescent/secret_source.h"
 #include "url/gurl.h"
 #include <native/core/config/commands_map.h>
 #include <native/core/config/jsonc.h>
 #include <native/core/config/loader.h>
 #include <native/core/config/menus_map.h>
 #include <native/core/config/program_rules.h>
+#include <native/core/config/secrets.h>
 #include <native/core/config/toml.h>
 
 namespace {
@@ -88,7 +91,7 @@ std::string Joined(const std::vector<std::string>& lines) {
 std::u16string W(const std::string& text) { return base::UTF8ToUTF16(text); }
 
 const char kEntries[] = R"({"commands": [
-  {"id": "user.tickets", "title": "Tickets", "aliases": ["t"], "provider": {"run": ["scripts/tickets", "{query}"], "max_rows": 3, "timeout_ms": 700}},
+  {"id": "user.tickets", "title": "Tickets", "aliases": ["t"], "provider": {"run": ["scripts/tickets", "{query}"], "max_rows": 3, "timeout_ms": 700}, "secrets": ["KEY"]},
   {"id": "user.open", "title": "Open", "aliases": ["o"], "provider": {"run": ["scripts/open"]}, "open": "https://e.example/{value}?l={label}&q={query}"},
   {"id": "user.run", "title": "Run", "aliases": ["r"], "provider": {"run": ["scripts/run", "{query}"], "min_chars": 0}, "run": ["scripts/act", "{value}", "{label}", "{query}"]},
   {"id": "user.chain", "title": "Chain", "aliases": ["c"], "provider": {"run": ["scripts/c"], "min_chars": 2},
@@ -326,6 +329,7 @@ void TheProgramStartsAfterAPauseAndALateAnswerIsDropped() {
   Check(request.kind == crescent::ScriptKind::kProvider && request.id == "user.tickets" && request.timeout == base::Milliseconds(700) &&
             request.declared_in == base::FilePath(FILE_PATH_LITERAL("/srv/config/commands.jsonc")),
         "as a provider, under its id, with its time limit and the file that declares it");
+  Check(request.secrets == std::vector<std::string>{"KEY"}, "and the names of its secrets");
   field.Type("t ab");
   field.state->Advance(base::Seconds(1));
   Check(field.state->runs.size() == 1 && field.state->cancelled.empty(), "the same text again asks nothing and cancels nothing");
@@ -381,6 +385,20 @@ void FailuresSayNoAnswer() {
     field.Type("t ab");
     field.state->Advance(kMoment);
     Check(field.state->runs.size() == 2, "and the next query is asked");
+  }
+  // A secret that is not set is for the person to put right: the row says it.
+  {
+    Field asking;
+    asking.Type("t a");
+    asking.state->Advance(kMoment);
+    if (asking.state->runs.size() == 1) {
+      ScriptResult result;
+      result.skipped = config::MissingSecretsText({"KEY"});
+      result.wants_secret = true;
+      std::move(asking.state->runs[0].done).Run(std::move(result));
+    }
+    Check(asking.Shown() == "Tickets: " + config::MissingSecretsText({"KEY"}) + " (off)", "a secret that is not set is said by its name: " + asking.Shown());
+    Check(asking.providers.cached_for_testing() == 0, "and is asked again next time");
   }
   // Output past 64 KiB fails even when the runner did not say so.
   Field field;
@@ -477,6 +495,79 @@ void AClosedBarAndAChangedEntry() {
   field.state->Answer(1, "Old\tv\n");
   field.state->Advance(kMoment);
   Check(field.state->runs.size() == 3 && field.state->Argv(2) == "scripts/open2" && field.Shown() == "Open: searching\xE2\x80\xA6 (off)", "with its program as it is now: " + field.Shown());
+}
+
+void AChangedSecret() {
+  // Entry t names the secret KEY, and o none.
+  Field field;
+  field.Type("t a");
+  field.state->Advance(kMoment);
+  field.state->Answer(0, "Old\thttps://a.example/\n");
+  Check(field.providers.cached_for_testing() == 1, "the rows are remembered");
+  field.Type("");
+  field.providers.SecretChanged("KEY");
+  Check(field.providers.cached_for_testing() == 0 && field.state->cancelled.empty(), "and not after the secret has changed");
+  field.Type("t a");
+  Check(field.Shown() == "Tickets: searching\xE2\x80\xA6 (off)", "the program is asked again: " + field.Shown());
+  // It changes again, before the program starts: that start reads it as it is then.
+  field.providers.SecretChanged("KEY");
+  field.state->Advance(kMoment);
+  Check(field.state->runs.size() == 2 && field.state->cancelled.empty(), "a program that has not started is started once");
+  // And while it runs: what it says is not used.
+  field.providers.SecretChanged("KEY");
+  Check(field.state->cancelled == std::vector<uint64_t>{2}, "one that runs is stopped");
+  field.state->Answer(1, "Old\thttps://a.example/\n");
+  Check(field.Shown() == "Tickets: searching\xE2\x80\xA6 (off)" && field.providers.cached_for_testing() == 0, "its answer is not shown and not remembered: " + field.Shown());
+  field.state->Advance(kMoment);
+  Check(field.state->runs.size() == 3 && field.state->Argv(2) == "scripts/tickets a", "and asked again for the same text: " + field.state->Argv(2));
+  field.state->Answer(2, "New\thttps://b.example/\n");
+  Check(field.Shown() == "New>https://b.example/" && field.providers.cached_for_testing() == 1, "which is what the bar shows: " + field.Shown());
+
+  // Another secret, or an entry that names none: its program goes on, and only is not remembered.
+  field.Type("t b");
+  field.state->Advance(kMoment);
+  field.providers.SecretChanged("OTHER");
+  Check(field.state->cancelled == std::vector<uint64_t>{2}, "another secret stops nothing");
+  field.state->Answer(3, "B\thttps://b.example/\n");
+  Check(field.Shown() == "B>https://b.example/", "and its answer is shown: " + field.Shown());
+  field.Type("o a");
+  field.state->Advance(kMoment);
+  field.providers.SecretChanged("KEY");
+  field.providers.SecretChanged("");
+  Check(field.state->cancelled == std::vector<uint64_t>{2}, "nor is the program of an entry that names none stopped");
+  // The key of all of them came back: any of them may read otherwise now.
+  field.Type("t c");
+  field.state->Advance(kMoment);
+  const size_t stopped = field.state->cancelled.size();
+  field.providers.SecretChanged("");
+  Check(field.state->cancelled.size() == stopped + 1, "a change of no name in particular is one of every name");
+}
+
+// A secret has changed on the disk, and the notice of it (SecretChanged) has not come yet.
+void AChangedSecretBeforeItsNotice() {
+  Field field;
+  field.Type("t a");
+  field.state->Advance(kMoment);
+  field.state->Answer(0, "Old\thttps://a.example/\n");
+  Check(field.providers.cached_for_testing() == 1, "the rows are remembered");
+  field.Type("");
+  crescent::NoteSecretsChange();
+  field.Type("t a");
+  Check(field.Shown() == "Tickets: searching\xE2\x80\xA6 (off)", "remembered rows are not given: " + field.Shown());
+  field.state->Advance(kMoment);
+  crescent::NoteSecretsChange();
+  field.state->Answer(1, "Old\thttps://a.example/\n");
+  Check(field.Shown() == "Tickets: searching\xE2\x80\xA6 (off)" && field.providers.cached_for_testing() == 0, "nor what a program says that ran meanwhile: " + field.Shown());
+  field.state->Advance(kMoment);
+  Check(field.state->runs.size() == 3, "it is asked again");
+  field.state->Answer(2, "New\thttps://b.example/\n");
+  Check(field.Shown() == "New>https://b.example/", "and that is shown: " + field.Shown());
+  // An entry that names no secret has nothing to do with it.
+  field.Type("o a");
+  field.state->Advance(kMoment);
+  crescent::NoteSecretsChange();
+  field.state->Answer(3, "Mine\tv\n");
+  Check(field.Shown() == "Mine", "the answer of one that names none is given: " + field.Shown());
 }
 
 // ---- Two bars, a change of the files or of the menus, and what a row and the reason row say ----
@@ -760,6 +851,8 @@ int main(int argc, char** argv) {
   FailuresSayNoAnswer();
   RememberedAnswers();
   AClosedBarAndAChangedEntry();
+  AChangedSecret();
+  AChangedSecretBeforeItsNotice();
   TwoBarsAskTheirOwnQueries();
   APlaceChangedBeforeTheStart();
   AMenuAliasThatGoesTakesTheQueryWithIt();

@@ -17,6 +17,7 @@
 #include "native/core/config/mod_panel_ids.h"
 #include "native/core/config/live_folders_map.h"  // kMaxLiveItemUrlBytes
 #include "native/core/config/program_rules.h"
+#include "native/core/config/secrets.h"
 #include "native/core/config/provider_rows.h"  // IsPlainWebAddress
 #include "native/core/config/templates.h"
 
@@ -274,7 +275,7 @@ bool ReadOrder(const Value& table, WidgetEntry* entry, std::string* problem) {
 // program are refused.
 bool ReadModSource(const Value& table, const Value& source, WidgetEntry* entry, std::string* problem) {
   constexpr std::string_view kPrefix = "mod:";
-  for (const char* key : {"exec", "interval", "on_click"}) {
+  for (const char* key : {"exec", "interval", kSecretsKey, "on_click"}) {
     if (table.Find(key) != nullptr) {
       *problem = std::string("a widget with source takes no ") + key + "; the mod fills it and its manifest says what a click does";
       return false;
@@ -325,6 +326,7 @@ bool ReadWidget(const Value& table, const EntryIds& ids, const CommandContext* c
   entry->status = std::move(program.status);
   if (!program.warn.empty()) notes->push_back(std::move(program.warn));
   if (const Value* interval = table.Find("interval"); interval != nullptr && !ReadInterval(*interval, &entry->interval_seconds, problem)) return false;
+  if (const Value* secrets = table.Find(kSecretsKey); secrets != nullptr && !ReadSecretNames(*secrets, &entry->secrets, problem)) return false;
   if (const Value* click = table.Find("on_click")) {
     std::string note;
     if (!ReadOnClick(*click, ids, entry, &note, problem)) return false;
@@ -339,10 +341,6 @@ bool ReadWidget(const Value& table, const EntryIds& ids, const CommandContext* c
 bool ReadPanel(const Value& table, PanelEntry* entry, std::vector<std::string>* notes, std::string* problem) {
   for (size_t k = 0; k < table.size(); ++k) {
     const std::string& key = table.key(k);
-    if (key == kReservedSecretsKey) {
-      *problem = kSecretsMessage;
-      return false;
-    }
     if (key != "mod" && key != "side" && key != "width" && key != "open_at_start" && key != "key") {
       *problem = "unknown key " + Quoted(key) + "; use " + kPanelEntryKeys;
       return false;
@@ -458,10 +456,7 @@ Read ReadLayout(const Value& merged, const EntryIds& ids, const CommandContext* 
     bool unknown_key = false;
     for (size_t k = 0; k < table.size() && !unknown_key; ++k) {
       const std::string& key = table.key(k);
-      if (key == kReservedSecretsKey) {
-        warn(kSecretsMessage, false);
-        unknown_key = true;
-      } else if (key != "slot" && key != "title" && key != "exec" && key != "source" && key != "interval" && key != "on_click" && key != "order" && key != "hidden") {
+      if (key != "slot" && key != "title" && key != "exec" && key != "source" && key != "interval" && key != kSecretsKey && key != "on_click" && key != "order" && key != "hidden") {
         warn("unknown key " + Quoted(key) + "; use " + kWidgetEntryKeys, false);
         unknown_key = true;
       }

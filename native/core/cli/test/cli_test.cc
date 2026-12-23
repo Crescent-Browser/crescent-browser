@@ -3691,7 +3691,7 @@ void LiveFoldersFiles(const Sandbox& box) {
   CheckCode(warned.code, 0, "a bad table is a warning");
   CheckHas(warned.out, "live-folders.toml", "the file is named");
   CheckHas(warned.out, "live.slow: every must be from 5m to 24h", "an interval out of range");
-  CheckHas(warned.out, "live.typo: unknown key \"evry\"; use name, space, profile, run, every and max_items", "a misspelled key");
+  CheckHas(warned.out, "live.typo: unknown key \"evry\"; use name, space, profile, run, every, max_items and secrets", "a misspelled key");
   Check(warned.out.find("live.review") == std::string::npos, "the good table is not mentioned");
   Check(Json(RunCli(box, {"config", "check", "--json", "--dir", folder.string()}).out, "live folders warned").GetInteger({"warningCount"}) == 2, "two warnings");
 
@@ -3950,6 +3950,41 @@ void DownloadsFiles(const Sandbox& box) {
 // layout.toml (v0.2 step 5, PR 5.7): each widget is read on its own, a click may name an entry of commands.jsonc, and local/layout.toml is laid over the shared file by
 // id. The limits are judged on the two together and said by the file that holds the widget that is left out.
 // pages.toml and pages/<name>/page.toml: read by the same code the browser will use, with the line and column of what does not parse.
+// A secret written in the clear is said for each file a person writes, by its line and kind and never by its text; its place in a secret is not.
+void SecretsInFiles(const Sandbox& box) {
+  g_section = "secrets in files";
+  const fs::path folder = box.root / "secrets-files";
+  const std::string token = "gh" "p_aB3dE6gH9kaB3dE6gH9kaB3dE6gH9kaB3dE6gH9k";
+  const std::string part = " looks like it holds a secret (a GitHub token); put it in a secret (Settings > Advanced > Secrets)";
+  const std::string live = "[live.r]\nname = \"R\"\nspace = \"Work\"\nrun = [\"scripts/r\"";
+  const std::string page = "[[section]]\nid = \"today\"\nkind = \"calendar\"\nics = \"{secret:CALENDAR_ICS}\"\n";
+  Write(folder / "live-folders.toml", live + "]\nsecrets = [\"PRS\"]\n");
+  Write(folder / "pages" / "morning" / "page.toml", page);
+  const Result clean = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  Check(Json(clean.out, "names only").GetInteger({"warningCount"}) == 0, "a file that holds names only has no warning");
+
+  Write(folder / "live-folders.toml", live + ", \"" + token + "\"]\n");
+  Write(folder / "local" / "live-folders.toml", "\n" + live + ", \"" + token + "\"]\n");
+  Write(folder / "commands.jsonc", "{ \"commands\": [\n{ \"id\": \"user.a\", \"title\": \"A\", \"run\": [\"/bin/echo\", \"" + token + "\"] }\n] }\n");
+  Write(folder / "local" / "commands.jsonc", "// " + token + "\n{ \"commands\": [] }\n");
+  Write(folder / "modes" / "focus.toml", "title = \"Focus\"\n# " + token + "\n");
+  Write(folder / "pages.toml", "# " + token + "\n");
+  Write(folder / "pages" / "morning" / "page.toml", page + "# " + token + "\n");
+  const Result found = RunCli(box, {"config", "check", "--json", "--dir", folder.string()});
+  const config::Value document = Json(found.out, "secrets in files");
+  const auto said = [&](const std::string& file, const std::string& line) { return HasFileWarning(FileNamed(document, file), "line " + line + part); };
+  Check(said("live-folders.toml", "4"), "a known file");
+  Check(said("local/live-folders.toml", "5"), "a file of local/, after the two are combined");
+  Check(said("commands.jsonc", "2"), "commands.jsonc, after the two are combined");
+  Check(said("local/commands.jsonc", "1"), "a comment is text that syncs too");
+  Check(said("modes/focus.toml", "2"), "a mode");
+  const Result text = RunCli(box, {"config", "check", "--dir", folder.string()});
+  CheckHas(text.out, "line 5" + part, "a page");
+  CheckHas(text.out, "line 1" + part, "pages.toml");
+  Check(document.GetInteger({"warningCount"}) == 7, "seven warnings, one for each file: " + std::to_string(document.GetInteger({"warningCount"}).value_or(-1)));
+  Check(found.out.find("aB3dE6gH9k") == std::string::npos && text.out.find("aB3dE6gH9k") == std::string::npos, "what looks like a secret is never repeated");
+}
+
 void PagesFiles(const Sandbox& box) {
   g_section = "pages";
   const std::string page_text =
@@ -6571,6 +6606,7 @@ int main(int argc, char** argv) {
   RulesFiles(box);
   DownloadsFiles(box);
   LayoutFiles(box);
+  SecretsInFiles(box);
   PagesFiles(box);
   SuperBoostFiles(box);
   ModsFiles(box);

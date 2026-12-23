@@ -1,5 +1,46 @@
 # Implementation status — 2026-11-13
 
+## Secrets (2026-12-23, v0.2 step 5, branch `v0.2/secrets`)
+
+**What was built.** A person keeps secrets by name in Settings > Advanced > Secrets. Config files hold only the names.
+- **The core** (`native/core/config/`): `secrets.*` (names, values, the `secrets` key), `secret_uses.*` (which entry uses which name), `secret_scan.*` (`LooksLikeSecret`; `crescent config check` warns with it, by line and kind, never with the text).
+- **The store** (`secrets_store.*`): `<data folder>/Crescent Secrets/secrets`, one for the browser. SQLite, values sealed through `SyncSealedStore`, names in the clear, a version row. Not set, locked, damaged and newer are four answers, and none of them changes the file. It is opened for each call and closed again.
+- **The service** (`secrets_service.*`): one for the browser, started before the programs. The system asks the person for the key again only for Add, Replace and Try again.
+- **Two uses.** `secrets = ["NAME"]` on commands (`run`, `run` steps, `provider`), Live Folders, widgets with `exec`, and page sections that run a script: `ScriptRunner` asks for the values before it looks at the files and gives them to that one process as `CRESCENT_SECRET_NAME`. And `ics = "{secret:NAME}"` on a page: `PagesFetch` fills it in for the request only, under the key `secret:NAME`, and follows a redirect only inside the same origin.
+- **Settings:** the names with where each is used, the names a file asks for and that are not set, Add, Replace, Remove, and Try again.
+
+**Departures and cuts.**
+- `{secret:NAME}` in a command's `url` stays refused: the address opens in a tab, so it would be in the address field, the history and the session files.
+- A page's consent is for the secret's name. A secret replaced with an address on another site does not ask again: only a person can replace it. The plan wanted the consent bound to the hosts; the page cannot name a host it must not tell.
+- There is no `crescent secret` command.
+- Widgets' programs do not run yet, so their names are only read and listed.
+- A script from elsewhere has no manifest of its own in the file, so its names come from what brings it (`CodeAskKind::kSecret`). The prompt lists them and a name added later needs a new approval; the core's tests cover it. No way in fills them yet.
+- Windows has no store, as it has no programs and no pages. Settings says so.
+- A Live Folder that failed for a missing secret waits for its next turn or Refresh Now. A page tries again at once.
+- When the file itself is damaged, Settings cannot repair it. The manual says which folder to move away.
+- Values are written over after use where the code holds them. The dialog's own copy, and what the network code and the started process hold, are not reached.
+
+**Known limits, in the manual.** A program can print what it got, its children inherit it, and the same user can look at a process's environment. Chromium's network process keeps the first 256 bytes of a request's address in a crash key while it starts the request, a network log records addresses, and Chromium's network state files may keep the calendar's host name.
+
+**Checks.** The core's tests, the touched ones also under AddressSanitizer, and the core built with the warning flags of the Linux build; the Node tests (`tests/secrets_wiring.test.mjs` is new) and the Python tests (one known failure: the ad-hoc release pipeline); provenance. No Chromium build: `secrets_smoke` (new), the additions to `script_runner_smoke`, `pages_smoke`, `command_actions_smoke`, `command_providers_smoke` and `live_script_smoke`, and `tools/chromium-secrets-live-smoke.mjs` (new) have not been run.
+
+**For a person to try, no smoke reaches it.** The Settings card: Add, Replace and Remove, where the focus starts in the dialog, two Settings windows open at once; a locked keychain, then Try again; the system's own keychain prompt; a command and a provider with a secret that is set and one that is not; a real private calendar address.
+
+**After review.**
+- **The field of the dialog** is a plain text field of the password kind (`secret_field.*`). The dialog model's own password field gave accessibility what was typed, unmasked, and had a button that shows it.
+- **A calendar that repeats its address.** A title that holds the address is replaced and a place is left out, in the core, before anything goes to the page (`RepeatsSecretAddress`). It covers the value as written, as it was requested and as it was redirected to, percent-encoded or decoded, in any capitals. Description and link of an event were never read. A part of the address alone is not recognised.
+- **Changed meanwhile.** The dialog carries the revision of the row it was opened for (the nonce of the sealed value, new at each write). The store compares it before it writes and does nothing when it is another one.
+- **A change while something starts.** A number goes up before each change. The program runner compares it right before the start, and the pages right before the request; when it moved, the value is read again. The command bar compares it before it gives remembered rows and before it gives the answer of a program that had a secret, so nothing old is shown before the notice of the change comes. What has started keeps its value. Between that comparison and the start itself a change can still slip in. There is no lock for it.
+- **Looking changes nothing.** An existing file is opened read-only to be judged (`SyncSqliteStore::Access`), and made or written to only by Add, Replace and Remove after that. The one exception: when a crash left a log or a journal beside it, SQLite folds that in at the next opening.
+- **Values without their data key:** nothing is added or replaced beside them. Remove works, and after the last one Add works again.
+- **Providers.** When a secret changes, the remembered rows of all providers go, and a program that runs for an entry that names the secret is stopped and asked again. Rows a bar already shows stay until its text changes.
+- **The scanner** does not flag `{secret:NAME}` for what the name looks like.
+- `secret_field_smoke` is new. It, the additions to the other smokes and the two new checks of the live test have not been run yet.
+
+**A must before anything brings in a script from elsewhere:** the names that an entry gives in `secrets` must be among the names that were approved for that script. Nothing checks this today, because nothing brings one in. Without it, a file that was approved with no secrets gets any that an entry names.
+
+**Later rows.** Sync must never take `Crescent Secrets`, and can use `LooksLikeSecret` before it sends a file. When widgets' programs run, set `ScriptRequest::secrets` from `WidgetEntry::secrets`. An agent's environment must never hold `CRESCENT_SECRET_*`: nothing but `ScriptRunner` writes those names.
+
 ## The Keybindings file tab (2026-12-23, v0.2 PR 5.11, branch `v0.2/keybindings-tab`)
 
 **What was built.** Settings > Shortcuts has two tabs, and the second shows `keybindings.toml` with what each line does. `DescribeKeybindingLines` (core) gives the notes from the reading that binds the keys (`ReadKeybindings`), for every kind of line: keys, sequences, side buttons, swipes, `hold:`, `preset`, `omit_defaults`, mod panels, SuperBoosts and entries of `commands.jsonc`. The config service makes the text and the notes on the file sequence (`keybindings_text()`, `keybindings_lines()`), at most 2,000 lines of 400 bytes, only while a tab is open: `SubscribeToKeybindingsText` gives a new subscriber what was last read, and nobody else hears of a change that is only the text's, so a saved comment draws no other Settings page again, also where it moves the lines below it (`SameButForLines`). In a file with a warning a moved line is everyone's news, since the warning names its line. The tab is changed in place, so the focus, a screen reader's place and the line at the top stay while the file changes. It writes nothing. Open in Editor looks at what the name leads to off the UI thread, and refuses a folder, anything the system would start, and on Windows a link, which the look does not follow there. On macOS and Linux it opens the resolved path.

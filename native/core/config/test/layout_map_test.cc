@@ -148,11 +148,13 @@ void OnlyWidgets() {
 
 void Keys() {
   g_section = "keys";
-  const std::string use = "; use slot, title, exec, source, interval, on_click, order and hidden";
+  const std::string use = "; use slot, title, exec, source, interval, secrets, on_click, order and hidden";
   Refused(kGood + "colour = 1\n", "unknown key \"colour\"" + use, "an unknown key");
   Refused(kGood + "every = \"5m\"\n", "unknown key \"every\"" + use, "a Live Folder's word");
   Refused(kGood + "run = [\"scripts/a\"]\n", "unknown key \"run\"" + use, "run is not exec");
-  Refused(kGood + "secrets = [\"A\"]\n", kSecretsMessage, "secrets are reserved");
+  Check(Clean(kGood + "secrets = [\"A\", \"B\", \"A\"]\n", "secrets").secrets == std::vector<std::string>({"A", "B"}), "the names a widget's program gets, each once");
+  Refused(kGood + "secrets = \"A\"\n", "secrets must be a list of 1 to 16 names in quotes, such as [\"API_TOKEN\"]", "a name that is no list");
+  Refused("slot = \"sidebar.top\"\nsource = \"mod:alex.pomodoro/timer\"\nsecrets = [\"A\"]\n", "a widget with source takes no secrets; the mod fills it and its manifest says what a click does", "a mod gets no secret");
   for (const char* wrong : {"Bad = 1", "name = \"x\""}) Check(Resolve(Table(kGood + wrong + "\n")).widgets.empty(), std::string("the whole table is ignored: ") + wrong);
 
   g_section = "ids";

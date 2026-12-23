@@ -10,6 +10,7 @@
 //   run = ["scripts/prs-to-review"]    # the program and its arguments: no shell, no placeholders in the arguments
 //   every = "10m"                      # 5m to 24h; default 30m
 //   max_items = 25                     # 1 to 50; default 25
+//   secrets = ["API_TOKEN"]            # optional: the program gets CRESCENT_SECRET_API_TOKEN (secrets.h)
 //
 // The id is the table's name ([a-z0-9][a-z0-9_-]{0,47}, entry_id.h). `name`, `space` and `run` are needed. A table that is wrong in any way (a key that does not exist, a
 // value of the wrong type, a name that is empty, a program that is not named in full, an `every` out of range) is ignored on its own, with one warning
@@ -64,7 +65,7 @@ inline constexpr size_t kMaxLiveItemUrlBytes = 2048;
 inline constexpr size_t kMaxLiveItemTitleBytes = 300;
 // What a program may print (ProgramLimits::keep_bytes of a Live Folder; more is a failure of the run, never read).
 inline constexpr size_t kMaxLiveOutputBytes = 256 * 1024;
-inline constexpr char kLiveEntryKeys[] = "name, space, profile, run, every and max_items";
+inline constexpr char kLiveEntryKeys[] = "name, space, profile, run, every, max_items and secrets";
 
 // One `[live.<id>]` table that reads cleanly.
 struct LiveFolderEntry {
@@ -75,6 +76,7 @@ struct LiveFolderEntry {
   std::vector<std::string> argv;  // the program and its arguments, as written; argv[0] is scripts/<name>, ~/..., a place or a full path
   int64_t every_seconds = kDefaultLiveEverySeconds;
   size_t max_items = kDefaultLiveItems;
+  std::vector<std::string> secrets;  // the names its program is given (secrets.h)
   bool local_only = false;  // the program is a full path: it works on this computer only
   bool inert = false;       // the program is {path:name} and this computer has no such place: the entry waits (it is not a mistake)
   std::string inert_code;   // kInertNoPath when inert, else empty

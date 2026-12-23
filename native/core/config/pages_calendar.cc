@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "native/core/config/pages_feed.h"  // CleanFetchedText, kMaxFetchBytes, kMaxFetchedText
+#include "native/core/config/secrets.h"     // RepeatsSecretAddress
 
 namespace crescent::config {
 
@@ -363,12 +364,19 @@ struct Raw {
   bool unreadable = false;
 };
 
-void Take(const Property& property, Raw* event) {
+// A text of the file, for the page. It is looked at whole, before it is cut.
+std::string FetchedText(std::string_view value, const std::vector<std::string>& secret_addresses, std::string_view instead) {
+  const std::string text = Unescape(value);
+  if (!secret_addresses.empty() && RepeatsSecretAddress(text, secret_addresses)) return std::string(instead);
+  return CleanFetchedText(text, kMaxFetchedText);
+}
+
+void Take(const Property& property, const std::vector<std::string>& secret_addresses, Raw* event) {
   const std::string& name = property.name;
   if (name == "SUMMARY") {
-    event->title = CleanFetchedText(Unescape(property.value), kMaxFetchedText);
+    event->title = FetchedText(property.value, secret_addresses, kRepeatsSecretTitle);
   } else if (name == "LOCATION") {
-    event->place = CleanFetchedText(Unescape(property.value), kMaxFetchedText);
+    event->place = FetchedText(property.value, secret_addresses, std::string_view());
   } else if (name == "UID") {
     event->uid = property.value.substr(0, 512);
   } else if (name == "DTSTART") {
@@ -417,7 +425,7 @@ struct Window {
 
 }  // namespace
 
-Calendar ReadCalendar(std::string_view bytes, const CivilDate& today, int days, const CalendarZone& zone) {
+Calendar ReadCalendar(std::string_view bytes, const CivilDate& today, int days, const CalendarZone& zone, const std::vector<std::string>& secret_addresses) {
   Calendar calendar;
   if (bytes.size() > kMaxFetchBytes) {
     calendar.problem = "is larger than 2 MiB";
@@ -449,7 +457,7 @@ Calendar ReadCalendar(std::string_view bytes, const CivilDate& today, int days, 
     } else if (property->name == "END") {
       if (!open.empty()) open.pop_back();
     } else if (!open.empty() && open.back() == "VEVENT") {
-      Take(*property, &events.back());
+      Take(*property, secret_addresses, &events.back());
     }
     return true;
   };

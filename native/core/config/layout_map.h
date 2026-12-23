@@ -9,8 +9,9 @@
 //   interval = "5m"                          # 30s to 24h; default 5m
 //   on_click = "https://github.com/pulls"    # optional: an http or https address, or a command's id
 //   order = 10                               # optional, lower first
+//   secrets = ["API_TOKEN"]                  # optional: the program gets CRESCENT_SECRET_API_TOKEN (secrets.h)
 //
-// A line that a mod fills has `source = "mod:<mod id>/<widget id>"` in place of `exec`, with no `interval` and no `on_click` (the mod's manifest says those):
+// A line that a mod fills has `source = "mod:<mod id>/<widget id>"` in place of `exec`, with no `interval`, no `secrets` and no `on_click` (the mod's manifest says those):
 //
 //   [widget.timer]
 //   slot = "sidebar.top"
@@ -76,7 +77,7 @@ inline constexpr size_t kMaxWidgetTitleBytes = kMaxCommandTitleBytes;
 inline constexpr int64_t kMinWidgetIntervalSeconds = 30;
 inline constexpr int64_t kMaxWidgetIntervalSeconds = 24 * 60 * 60;
 inline constexpr int64_t kDefaultWidgetIntervalSeconds = 5 * 60;
-inline constexpr char kWidgetEntryKeys[] = "slot, title, exec, source, interval, on_click, order and hidden";
+inline constexpr char kWidgetEntryKeys[] = "slot, title, exec, source, interval, secrets, on_click, order and hidden";
 inline constexpr char kLayoutOnlyWidgets[] = "layout.toml only declares widgets and panels";
 inline constexpr size_t kMaxPanels = 12;
 inline constexpr int64_t kMinPanelWidth = 360;  // Chromium's least width of a side panel's content
@@ -105,6 +106,7 @@ struct WidgetEntry {
   std::string mod_id;             // source = "mod:<mod id>/<widget id>": the mod that fills the line, and which of its widgets; both empty for a program
   std::string mod_widget;
   int64_t interval_seconds = kDefaultWidgetIntervalSeconds;
+  std::vector<std::string> secrets;  // the names the program is given (secrets.h)
   WidgetClick click = WidgetClick::kNone;
   std::string on_click;  // the address (trimmed) or the id; empty for kNone
   int64_t order = 0;

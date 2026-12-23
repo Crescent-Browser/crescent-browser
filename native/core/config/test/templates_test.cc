@@ -6,6 +6,7 @@
 
 #include "native/core/config/commands_map.h"
 #include "native/core/config/templates.h"
+#include "native/core/config/secrets.h"
 
 using crescent::config::CommandRunAllow;
 using crescent::config::CommandUrlAllow;
@@ -22,7 +23,7 @@ using crescent::config::TemplateValues;
 using crescent::config::kArgv0PlaceholderMessage;
 using crescent::config::kMaxTemplateArgBytes;
 using crescent::config::kMaxTemplateArgs;
-using crescent::config::kSecretsMessage;
+using crescent::config::kSecretTemplateMessage;
 
 namespace {
 
@@ -65,8 +66,7 @@ void Scan() {
   const TemplateScan path_host = ScanTemplate("https://example.com/{host}", CommandUrlAllow());
   Check(path_host.problem.empty(), "a host placeholder in the path is allowed");
   const TemplateScan secret = ScanTemplate("https://example.com/{secret:TOKEN}", CommandUrlAllow());
-  CheckEq(secret.problem, kSecretsMessage, "{secret:NAME} is reserved");
-  CheckEq(std::string(kSecretsMessage), "secrets come with Step 5's secrets work", "the reserved sentence");
+  CheckEq(secret.problem, kSecretTemplateMessage, "{secret:NAME} is refused");
   const TemplateScan open_brace = ScanTemplate("https://example.com/{query", CommandUrlAllow());
   CheckEq(open_brace.problem, "a { with no } after it", "an unclosed brace");
   const TemplateScan close_brace = ScanTemplate("https://example.com/}", CommandUrlAllow());
@@ -122,7 +122,7 @@ void Fill() {
   const crescent::config::FilledArgs query = FillArguments({"{query}"}, values, CommandRunAllow());
   CheckEq(query.problem, kArgv0PlaceholderMessage, "argv[0] refuses {query}");
   const crescent::config::FilledArgs secret = FillArguments({"echo", "{secret:TOKEN}"}, values, CommandRunAllow());
-  CheckEq(secret.problem, kSecretsMessage, "a later argument still reserves {secret:NAME}");
+  CheckEq(secret.problem, kSecretTemplateMessage, "a later argument refuses {secret:NAME}");
   const crescent::config::FilledArgs leading = FillArguments({"{path:notes}/bin"}, values, CommandRunAllow());
   Check(leading.ok && leading.args.size() == 1 && leading.args[0] == "/Users/example/Documents/Notes/bin", "a leading {path:name} on argv[0]");
 

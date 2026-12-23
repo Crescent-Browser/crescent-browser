@@ -863,6 +863,7 @@ struct FakeRun {
   uint64_t number = 0;
   std::string id;
   std::vector<std::string> argv;
+  std::vector<std::string> secrets;
   base::OnceCallback<void(crescent::ScriptResult)> done;
 };
 
@@ -886,7 +887,7 @@ class FakeBrowser : public crescent::LiveFolderHost {
     // The runner's own queue (program_queue.h): one Live Folder program runs, so many wait, and the rest are refused, later, as the runner refuses them.
     const config::ProgramAdmitted admitted = queue.Add(++last_run, config::ScriptKind::kLiveFolder, "");
     std::vector<FakeRun>& list = admitted.admission == config::ProgramAdmission::kRefused ? refused : runs;
-    list.push_back({last_run, request.id, request.argv, std::move(done)});
+    list.push_back({last_run, request.id, request.argv, request.secrets, std::move(done)});
     ++started;
     return last_run;
   }
@@ -1645,6 +1646,9 @@ void AnEntryThatChangesIsRunAtOnce() {
   Check(browser.Answer("review", Lists({"old"})), "the old program answers");
   Check(window->tabs.empty(), "its items are not taken");
   Check(browser.started == 3 && browser.runs.size() == 1 && browser.runs[0].argv == std::vector<std::string>{"scripts/other"}, "and the new program is run");
+  crescent::LiveFolderFileEntries::Get().SetResolvedForTesting(Entries("[live.review]\nname = \"Review\"\nspace = \"Work\"\nrun = [\"scripts/other\"]\nsecrets = [\"KEY\"]\n"));
+  Check(browser.Answer("review", Lists({"old"})) && window->tabs.empty(), "an entry that now names a secret is another one too");
+  Check(browser.runs.size() == 1 && browser.runs[0].secrets == std::vector<std::string>{"KEY"}, "and its program is run with that name");
 }
 
 void TheFullPassMakesAFolderWhoseSpaceCame() {

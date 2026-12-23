@@ -20,6 +20,7 @@
 #include "native/core/config/safe_mode.h"
 #include "native/core/config/templates.h"
 #include "native/core/config/toml.h"
+#include "native/core/config/secrets.h"
 
 using namespace crescent::config;
 
@@ -299,7 +300,7 @@ void Keys() {
   Refused("type = \"pdf\"\nname = \"{nom}\"\n", "name: {nom} is not a placeholder here; use {name}, {date}, {time}, {site} and {host}");
   Refused("type = \"pdf\"\nname = \"{name\"\n", "name: a { with no } after it");
   Refused("type = \"pdf\"\nname = \"a}\"\n", "name: a } with no { before it");
-  Refused("type = \"pdf\"\nname = \"{secret:K}\"\n", std::string("name: ") + kSecretsMessage);
+  Refused("type = \"pdf\"\nname = \"{secret:K}\"\n", std::string("name: ") + kSecretTemplateMessage);
 
   const std::string open = "open_with must be \"default\" or {path:name}";
   Refused("type = \"pdf\"\nopen_with = \"Preview\"\n", open);

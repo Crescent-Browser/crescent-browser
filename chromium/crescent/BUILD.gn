@@ -1025,6 +1025,9 @@ source_set("settings_icons") {
   public = [ "settings_icons.h" ]
   sources = [ "settings_icons.cc" ]
   public_deps = [ ":prism", ":workspace_prefs", "//ui/gfx" ]
+  if (!is_win) {
+    public_deps += [ ":secret_field" ]  # the Settings view, which is compiled into the browser, reaches it here
+  }
   deps = [ ":app_icon_resources", ":settings_brand_resources", "//base", "//cc/paint", "//skia", "//ui/gfx/codec" ]
 }
 executable("settings_icon_smoke") {
@@ -1472,6 +1475,12 @@ portable_cpp("config_core") {
     "native/core/config/rules_map.h",
     "native/core/config/safe_mode.cc",
     "native/core/config/safe_mode.h",
+    "native/core/config/secret_scan.cc",
+    "native/core/config/secret_scan.h",
+    "native/core/config/secret_uses.cc",
+    "native/core/config/secret_uses.h",
+    "native/core/config/secrets.cc",
+    "native/core/config/secrets.h",
     "native/core/config/serialize.cc",
     "native/core/config/settings_map.cc",
     "native/core/config/settings_map.h",
@@ -1541,9 +1550,11 @@ source_set("config_service") {
   # live_script_state.cc makes folders with the registry's own functions; themed_engine.cc hashes a target, and includes user_file_save.h (download_names carries it) for the
   # Windows write and the file layer (fs_core: publish.h, POSIX only) for the other systems.
   deps = [ ":download_names", ":read_regular_file", ":workspace_registry", "//crypto" ]
+  public_deps += [ ":secret_source" ]  # script_runner.h
   if (!is_win) {
     deps += [ ":fs_core" ]
     public_deps += [ ":code_trust" ]  # the browser's views reach the approval path through the service they already depend on
+    public_deps += [ ":secrets" ]     # and Settings, the startup wiring and the pages reach the secrets
   }
   if (is_mac) {
     sources += [ "command_path_mac.h", "command_path_mac.mm", "safe_mode_mac.mm" ]
@@ -1630,6 +1641,61 @@ executable("config_service_smoke") {
   testonly = true
   sources = [ "config_service_smoke.cc" ]
   deps = [ ":config_service", "//base", "//base/test:test_support" ]
+}
+# ---- Secrets (v0.2 step 5) ----
+# How a value reaches the one use that asks for it: a callback, so that the runner and the pages know nothing of the store.
+source_set("secret_source") {
+  sources = [ "secret_source.cc", "secret_source.h" ]
+  public_deps = [ ":config_core", "//base" ]
+}
+# The names and their sealed values, and the browser's one service over them. POSIX only, like the file layer and the program runner.
+if (!is_win) {
+  source_set("secrets") {
+    sources = [ "secrets_service.cc", "secrets_service.h", "secrets_store.cc", "secrets_store.h" ]
+    public_deps = [ ":config_core", ":secret_source", "//base", "//components/os_crypt/async/common" ]
+    deps = [ ":fs_core", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store" ]
+  }
+  # Real files and Chromium's SQLite with stand-ins for the keychain's key: what is not set, not to be had, damaged and newer; and no value in the clear.
+  executable("secrets_smoke") {
+    testonly = true
+    sources = [ "secrets_smoke.cc" ]
+    deps = [
+      ":config_core",
+      ":keychain_test_encryptors",
+      ":secret_source",
+      ":secrets",
+      ":sync_sqlite_store",
+      "//base",
+      "//base/test:test_support",
+      "//components/os_crypt/async/browser:test_support",
+      "//components/os_crypt/async/common",
+    ]
+  }
+}
+# The field of Settings that takes a value, and what accessibility is told of it while one is typed.
+if (!is_win) {
+  source_set("secret_field") {
+    sources = [ "secret_field.cc", "secret_field.h" ]
+    deps = [ "//ui/base", "//ui/base/ime", "//ui/views" ]
+  }
+  executable("secret_field_smoke") {
+    testonly = true
+    sources = [ "secret_field_smoke.cc" ]
+    deps = [
+      ":secret_field",
+      "//base",
+      "//base:i18n",
+      "//base/test:test_support",
+      "//ui/accessibility",
+      "//ui/accessibility:ax_enums_mojo",
+      "//ui/accessibility:test_support",
+      "//ui/base",
+      "//ui/base/ime",
+      "//ui/gfx",
+      "//ui/views",
+    ]
+    data_deps = [ "//ui/resources:ui_test_pak_data" ]
+  }
 }
 # ---- Code from elsewhere (v0.2 step 9) ----
 # The browser half of the code trust path: the approvals in the sealed store, and quarantine, the approval and the state of an item over the core's rules (code_trust.h). It makes the

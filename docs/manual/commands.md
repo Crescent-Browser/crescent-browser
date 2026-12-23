@@ -3,7 +3,7 @@
 
 `commands.jsonc` in [your config folder](config-folder.md) adds entries to the command bar. It is JSON with `//` and `/* */` comments, and a comma after the last item. One object, one list, `"commands"`.
 
-Each entry has an `id` that no other entry holds, a `title`, and **exactly one** of `url`, `open`, `steps`, `run` and `provider`. A `provider` may add one of `open`, `steps` or `run` next to it, on the same entry, as what Return does with a row. Optional keys are `aliases`, `sites`, `timeout` (a `run` entry, or a provider whose Return is a `run`) and `notify` (a `run` or a `steps` entry, or a provider whose Return is one of them). An entry that has a `timeout` and does not run a program, or has a `notify` and does not run a program or steps, is refused.
+Each entry has an `id` that no other entry holds, a `title`, and **exactly one** of `url`, `open`, `steps`, `run` and `provider`. A `provider` may add one of `open`, `steps` or `run` next to it, on the same entry, as what Return does with a row. Optional keys are `aliases`, `sites`, `secrets` (the names of [secrets](secrets.md) its programs get; only on an entry that runs a program), `timeout` (a `run` entry, or a provider whose Return is a `run`) and `notify` (a `run` or a `steps` entry, or a provider whose Return is one of them). An entry that has a `timeout` and does not run a program, or has a `notify` and does not run a program or steps, is refused.
 
 There are five kinds: `url`, `open`, `steps`, `run` and `provider`. The first four are rows of the command bar that Return runs. A `provider` lists, as you type, what your own program prints ([Live results](#live-results-providers)).
 
@@ -192,7 +192,7 @@ Type `issues`, a space, and what to look for. The first word must be the alias, 
 * Type part of the title or the alias, and the bar finds one row, "Issues: type what to search". Return on it does nothing.
 * After the alias, a space and at least `min_chars` characters, the program's rows lead the list, in the order it printed them. Crescent's own results fill the list below.
 * While the program runs, one row says "Issues: searching…". Return on it does nothing. The bar never waits for your program: you can go on typing, or pick another row.
-* When the program fails, takes too long or prints too much, the row says "Issues: no answer". It is not remembered, so the program is asked again the next time.
+* When the program fails, takes too long or prints too much, the row says "Issues: no answer". When it was not started because a secret is missing, the row says which. It is not remembered, so the program is asked again the next time.
 * When the program prints no rows, nothing is shown for it.
 * Each row shows its subtitle. With no `open`, `run` or `steps`, it also shows its address, because that is what Return opens. With one of them it shows no address, even when the value is one. Return runs what the entry says for that row (below).
 * With **Run my programs** off, or on a system where programs do not run, no program starts, and the entry's row says why: "Issues: turn on Run my programs". Once you have typed the alias and a space, that row leads the list, where the program's rows would be. Return on it does nothing. The same goes for any other reason the program cannot run, such as a folder this computer does not have.

@@ -5,6 +5,7 @@ A page is a folder `pages/<name>/` with a `page.toml` of up to 24 sections (`fee
 
 * The person presses **Allow** on a page before it loads anything (**Allow history** too for `unwatched`), and turns on **Run my programs** (Settings > Advanced) before it runs a script. Never do any of it for them.
 * Once those are given, a saved page can load and run at once. Draft with `html` only, and add the rest when the person has agreed.
+* A private calendar address is `ics = "{secret:NAME}"`: the person adds NAME in **Settings > Advanced > Secrets**. Never ask for the address or write it in a file.
 * The first `[[open]]` entry that matches wins; `default` is used when none does.
 * `crescent config check` reads `pages.toml` and every page. It shows the pages' folder names and the config folder's path, not titles or addresses.
 

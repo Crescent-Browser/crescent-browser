@@ -10,6 +10,7 @@
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/values.h"
+#include "build/build_config.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/profiles/profile.h"
 #include "components/prefs/pref_change_registrar.h"
@@ -21,6 +22,10 @@
 #include "crescent/pages_consent_prefs.h"
 #include "crescent/pages_service.h"
 #include "crescent/script_runner.h"
+#include "crescent/secret_source.h"
+#if !BUILDFLAG(IS_WIN)
+#include "crescent/secrets_service.h"
+#endif
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 
 namespace crescent {
@@ -113,11 +118,23 @@ class BrowserPagesHost : public PagesHost {
     return profile_->GetDefaultStoragePartition()->GetURLLoaderFactoryForBrowserProcess();
   }
 
+#if BUILDFLAG(IS_WIN)
+  SecretSource Secrets() override { return SecretSource(); }
+  void WatchSecrets(base::RepeatingCallback<void(const std::string&)>) override {}
+#else
+  SecretSource Secrets() override {
+    return base::BindRepeating(
+        [](const std::vector<std::string>& names, base::OnceCallback<void(SecretAnswer)> done) { SecretsService::Get().Values(names, std::move(done)); });
+  }
+  void WatchSecrets(base::RepeatingCallback<void(const std::string&)> changed) override { secrets_ = SecretsService::Get().OnChanged(std::move(changed)); }
+#endif
+
   void Follow(base::CallbackListSubscription changes) { changes_ = std::move(changes); }
 
  private:
   const raw_ptr<Profile> profile_;  // the service that owns this is the Profile's own data
   base::CallbackListSubscription changes_;
+  base::CallbackListSubscription secrets_;
   PrefChangeRegistrar allowed_;
   std::unique_ptr<HistorySource> history_;
 };

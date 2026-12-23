@@ -189,6 +189,7 @@ class CommandActions {
     config::OpenSpec open;
     std::vector<std::string> sites;  // kOpen or kRun made from an entry: where that entry is offered
     std::vector<std::string> argv;   // kRun
+    std::vector<std::string> secrets;  // kRun: of the entry the program is written in
     int timeout_s = 0;
     bool wait = true;
     int wait_ms = 0;

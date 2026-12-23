@@ -3,10 +3,12 @@
 
 #include <algorithm>
 #include <optional>
+#include <string_view>
 
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/location.h"
+#include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "net/base/ip_address.h"
 #include "net/base/load_flags.h"
@@ -27,9 +29,11 @@
 #include "services/network/public/mojom/url_loader_factory.mojom.h"
 #include "services/network/public/mojom/url_response_head.mojom.h"
 #include "url/gurl.h"
+#include "url/origin.h"
 #include <native/core/config/pages_feed.h>
 #include <native/core/config/pages_map.h>
 #include <native/core/config/pages_net.h>
+#include <native/core/config/secrets.h>
 
 namespace crescent {
 
@@ -43,7 +47,8 @@ constexpr net::NetworkTrafficAnnotationTag kPagesTrafficAnnotation = net::Define
         sender: "Crescent Browser, your own pages"
         description:
           "Downloads a feed or a calendar that a page the user wrote (pages/ "
-          "in the config folder) names, to show it on that page."
+          "in the config folder) names, to show it on that page. The address may be a secret the "
+          "user saved in Settings."
         trigger:
           "The page is open and the user has allowed it, in the page, to load "
           "from the hosts it names. Then again at the page's refresh time."
@@ -57,6 +62,8 @@ constexpr net::NetworkTrafficAnnotationTag kPagesTrafficAnnotation = net::Define
         policy_exception_justification: "Not implemented."
       })");
 
+constexpr char kSecretAddress[] = "secret:";
+
 constexpr char kLocalRefusal[] = "it is on this computer or a local network, which is not fetched";
 
 PageAnswer Failed(std::string problem) {
@@ -64,6 +71,8 @@ PageAnswer Failed(std::string problem) {
   answer.problem = std::move(problem);
   return answer;
 }
+
+bool IsSecretAddress(const std::string& address) { return address.starts_with(kSecretAddress); }
 
 // An answer from a place that is not one to fetch from. What the network service calls local it has already refused; a proxy's address is not the site's.
 bool FromSpecialAddress(const network::mojom::URLResponseHead& head) {
@@ -93,15 +102,18 @@ PagesFetch::Kept::Kept(const Kept&) = default;
 PagesFetch::Kept& PagesFetch::Kept::operator=(const Kept&) = default;
 PagesFetch::Kept::~Kept() = default;
 
-PagesFetch::PagesFetch(scoped_refptr<network::SharedURLLoaderFactory> factory) : factory_(std::move(factory)) {}
+PagesFetch::PagesFetch(scoped_refptr<network::SharedURLLoaderFactory> factory, SecretSource secrets) : factory_(std::move(factory)), secrets_(std::move(secrets)) {}
 PagesFetch::~PagesFetch() = default;
+
+// static
+std::string PagesFetch::SecretAddress(const std::string& name) { return kSecretAddress + name; }
 
 uint64_t PagesFetch::Fetch(const std::string& address, Wanted wanted, Done done) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const uint64_t ask = ++last_ask_;
   asks_[ask] = address;
   // The rule of an address, before anything is asked of the network.
-  if (!config::PageFetchHost(address) || !GURL(address).SchemeIs("https")) {
+  if (!IsSecretAddress(address) && (!config::PageFetchHost(address) || !GURL(address).SchemeIs("https"))) {
     base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
         FROM_HERE, base::BindOnce(&PagesFetch::Deliver, weak_.GetWeakPtr(), ask, std::move(done), Failed("only an https address with a host name is fetched")));
     return ask;
@@ -114,6 +126,7 @@ uint64_t PagesFetch::Fetch(const std::string& address, Wanted wanted, Done done)
   std::unique_ptr<Load>& load = loads_[address];
   if (!load) {
     load = std::make_unique<Load>();
+    load->id = ++last_load_;
     queue_.push_back(address);
   }
   Ask waiting;
@@ -136,7 +149,7 @@ void PagesFetch::Cancel(uint64_t ask) {
   if (load == loads_.end()) return;
   std::erase_if(load->second->waiting, [ask](const Ask& waiting) { return waiting.id == ask; });
   if (!load->second->waiting.empty()) return;
-  if (load->second->loader) --running_;
+  if (load->second->started) --running_;
   loads_.erase(load);
   std::erase(queue_, address);
   Next();
@@ -153,6 +166,7 @@ void PagesFetch::Next() {
       continue;
     }
     ++running_;
+    found->second->started = true;
     Start(address, *found->second);
   }
 }
@@ -169,8 +183,55 @@ bool PagesFetch::StillWanted(Load& load) {
 }
 
 void PagesFetch::Start(const std::string& address, Load& load) {
+  if (!IsSecretAddress(address)) {
+    Request(address, load, GURL(address));
+    return;
+  }
+  const uint64_t id = load.id;
+  if (!secrets_) {
+    SecretAnswer none;
+    none.problem = config::kSecretsPlatformMessage;
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PagesFetch::Filled, weak_.GetWeakPtr(), address, id, std::move(none)));
+    return;
+  }
+  // The answer is taken on a task of its own: a source that answers at once cannot end this load inside the call that started it.
+  secrets_.Run(std::vector<std::string>{address.substr(std::string_view(kSecretAddress).size())},
+               base::BindPostTaskToCurrentDefault(base::BindOnce(&PagesFetch::Filled, weak_.GetWeakPtr(), address, id)));
+}
+
+void PagesFetch::Filled(const std::string& address, uint64_t id, SecretAnswer secret) {
+  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+  const auto found = loads_.find(address);
+  if (found == loads_.end() || found->second->id != id) return;  // cancelled meanwhile, and perhaps asked again
+  // The person may have closed the page or taken the consent back while the value was read.
+  if (!StillWanted(*found->second)) {
+    --running_;
+    loads_.erase(found);
+    Next();
+    return;
+  }
+  // After everyone was asked, so that nothing runs between this and the request. A secret was changed since the value was read: it is read again. A request that is on its
+  // way keeps the value it was made with.
+  if (secret.generation != SecretsGeneration()) {
+    Start(address, *found->second);
+    return;
+  }
+  if (!secret.problem.empty() || secret.values.size() != 1) {
+    Finish(address, Failed(secret.problem.empty() ? std::string(config::kSecretsUnreadableMessage) : secret.problem));
+    return;
+  }
+  const GURL url(secret.values.front().second);
+  if (!config::PageFetchHost(secret.values.front().second) || !url.SchemeIs("https")) {
+    Finish(address, Failed("the secret holds no https address with a host name, which is all that is fetched"));
+    return;
+  }
+  found->second->secret_addresses = {secret.values.front().second, url.spec()};
+  Request(address, *found->second, url);
+}
+
+void PagesFetch::Request(const std::string& address, Load& load, const GURL& url) {
   auto request = std::make_unique<network::ResourceRequest>();
-  request->url = GURL(address);
+  request->url = url;
   request->credentials_mode = network::mojom::CredentialsMode::kOmit;
   request->referrer_policy = net::ReferrerPolicy::NO_REFERRER;
   request->load_flags = net::LOAD_DISABLE_CACHE | net::LOAD_DO_NOT_SAVE_COOKIES;
@@ -188,17 +249,20 @@ void PagesFetch::Start(const std::string& address, Load& load) {
   load.loader->DownloadToString(factory_.get(), base::BindOnce(&PagesFetch::Loaded, weak_.GetWeakPtr(), address), config::kMaxFetchBytes);
 }
 
-void PagesFetch::Redirected(const std::string& address, const GURL&, const net::RedirectInfo& redirect, const network::mojom::URLResponseHead& head,
+void PagesFetch::Redirected(const std::string& address, const GURL& from, const net::RedirectInfo& redirect, const network::mojom::URLResponseHead& head,
                             std::vector<std::string>*) {
   const auto found = loads_.find(address);
   if (found == loads_.end()) return;
   Load& load = *found->second;
+  if (IsSecretAddress(address)) load.secret_addresses.push_back(redirect.new_url.spec());
   if (++load.redirects > kPagesFetchRedirects) {
     Finish(address, Failed("it redirects more than " + std::to_string(kPagesFetchRedirects) + " times"));
   } else if (FromSpecialAddress(head)) {
     Finish(address, Failed(kLocalRefusal));
   } else if (!redirect.new_url.SchemeIs("https") || !config::PageFetchHost(redirect.new_url.spec())) {
     Finish(address, Failed("it redirects to an address that is not https with a host name, which is not fetched"));
+  } else if (IsSecretAddress(address) && !url::IsSameOriginWith(from, redirect.new_url)) {
+    Finish(address, Failed("it redirects to another site, which is not followed for an address that is a secret"));
   } else if (!StillWanted(load)) {
     --running_;
     loads_.erase(found);  // the loader goes: the redirect is not followed
@@ -216,7 +280,8 @@ void PagesFetch::Loaded(const std::string& address, std::optional<std::string> b
     PageAnswer answer;
     answer.ok = true;
     answer.body = base::MakeRefCounted<base::RefCountedString>(std::move(*body));
-    answer.address = loader.GetFinalURL().spec();
+    if (!IsSecretAddress(address)) answer.address = loader.GetFinalURL().spec();
+    answer.secret_addresses = std::move(found->second->secret_addresses);
     Finish(address, std::move(answer));
     return;
   }
@@ -240,7 +305,7 @@ void PagesFetch::Loaded(const std::string& address, std::optional<std::string> b
 void PagesFetch::Finish(std::string address, PageAnswer answer) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
   const auto found = loads_.find(address);
-  if (found == loads_.end() || !found->second->loader) return;
+  if (found == loads_.end() || !found->second->started) return;
   std::vector<Ask> waiting = std::move(found->second->waiting);
   --running_;
   loads_.erase(found);  // the loader goes: a redirect that was refused is not followed

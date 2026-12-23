@@ -33,6 +33,7 @@ max_items = 25                      # optional: 1 to 50, default 25
 | `run` | The program and its arguments, a list of text. No shell, and no placeholders. The first item is `scripts/<name>`, `~/…`, `{path:name}/…` or a full path (see [Programs Crescent runs](programs.md#what-a-program-must-be)). |
 | `every` | How often, as a number and a unit: `5m`, `90m`, `2h`, `1d`. From 5 minutes to 24 hours. Default 30 minutes. |
 | `max_items` | How many pages the folder keeps, 1 to 50. Default 25. |
+| `secrets` | Optional. The names of [secrets](secrets.md) the program gets, at most 16. |
 
 A table that is wrong in any way is ignored on its own, with one warning ("live.review: every must be from 5m to 24h"), and every other table still applies. At most 50 tables are used. Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** when you ask.
 

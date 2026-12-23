@@ -155,7 +155,7 @@ One scanner for every template in these files, **new** `native/core/config/templ
 | `{date}`, `{time}` | `2026-12-13`, `141502`, local time | `run`, download names |
 | `{value}`, `{label}` | a provider row's fields | a provider entry's `open` or `run` |
 | `{path:name}` and the folder words | section 0.4 | the start of a path |
-| `{secret:NAME}` | reserved | refused for now: "secrets come with Step 5's secrets work" |
+| `{secret:NAME}` | a secret kept in Settings > Advanced > Secrets | the whole of a page's `ics`, and nothing else; refused everywhere else |
 
 In a URL every value is escaped as today (`EscapeCommandText`), and no placeholder may sit between `//` and the first `/`. In an argument list each element is one argument: a value is put inside its element as it is, never split, never escaped, cut at its first NUL. `argv[0]` takes no placeholder except a leading `{path:name}`. At most 32 arguments, each at most 4,096 bytes once filled; a longer one refuses the run. When a file is read nothing is filled yet, so the file check counts the bytes written outside the placeholders (`ArgumentLength::kLiteral`: 4,090 bytes and `{query}` is kept), and the limit on the filled text holds in `CheckFilledPathArgument` and in the runner (`ArgumentLength::kFilled`). The manual warns that a value may start with `-`.
 
@@ -1210,7 +1210,7 @@ Order inside Step 5: 5.1 → 5.2 → 5.3, then 5.4 → 5.5 → 5.6, then 5.7 →
 | Step 2 | Ids on existing entries; `config-backups/`. This design adds no entry without an id. |
 | Step 4 | `mode set`, `mode list`, and reading a tab's tags, through the control channel. |
 | Step 5 sync | `RemoveTable` in the TOML editor; the `local_only` and inert reasons this design records (`NO_SPACE`, `NO_FOLDER`, `NO_PATH`, `NOT_RUN`). |
-| Step 5 secrets | `{secret:NAME}` in templates and `secrets = [ … ]` on an entry that runs a program. Both names are reserved now. |
+| Step 5 secrets | `{secret:NAME}` in templates and `secrets = [ … ]` on an entry that runs a program. Built: `{secret:NAME}` only as a page's `ics`; see `docs/manual/secrets.md`. |
 | Step 7 | Drawing widgets from `LayoutResolved` and `ReadWidgetOutput`; mods and SuperBoosts off in safe mode; the trust path for programs that arrive from elsewhere. |
 
 # Open questions for the owner

@@ -401,6 +401,7 @@ bool LiveFolderEngine::RunScript(LiveFolderProfile& profile, const std::string& 
   request.id = entry.id;
   request.declared_in = declared_in;
   request.argv = entry.argv;
+  request.secrets = entry.secrets;
   const uint64_t program_run =
       host_->RunProgram(std::move(request), base::BindOnce(&LiveFolderEngine::ScriptRan, weak_.GetWeakPtr(), folder_id, entry.id, input, token));
   if (const auto found = runs_.find(folder_id); found != runs_.end() && found->second.token == token) found->second.program_run = program_run;

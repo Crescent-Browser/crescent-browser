@@ -9,6 +9,7 @@
 #include "native/core/config/jsonc.h"
 #include "native/core/config/program_queue.h"
 #include "native/core/config/program_rules.h"
+#include "native/core/config/secrets.h"
 #include "native/core/config/templates.h"
 
 namespace crescent::config {
@@ -174,10 +175,7 @@ LiveFoldersResolved ResolveLiveFolders(const Value& merged, const CommandContext
     bool unknown_key = false;
     for (size_t k = 0; k < table.size() && !unknown_key; ++k) {
       const std::string& key = table.key(k);
-      if (key == kReservedSecretsKey) {
-        warn(kSecretsMessage);
-        unknown_key = true;
-      } else if (key != "name" && key != "space" && key != "profile" && key != "run" && key != "every" && key != "max_items") {
+      if (key != "name" && key != "space" && key != "profile" && key != "run" && key != "every" && key != "max_items" && key != kSecretsKey) {
         warn("unknown key " + Quoted(key) + "; use " + kLiveEntryKeys);
         unknown_key = true;
       }
@@ -223,6 +221,10 @@ LiveFoldersResolved ResolveLiveFolders(const Value& merged, const CommandContext
       continue;
     }
     if (const Value* max_items = table.Find("max_items"); max_items != nullptr && !ReadMaxItems(*max_items, &entry.max_items, &problem)) {
+      warn(problem);
+      continue;
+    }
+    if (const Value* secrets = table.Find(kSecretsKey); secrets != nullptr && !ReadSecretNames(*secrets, &entry.secrets, &problem)) {
       warn(problem);
       continue;
     }
@@ -447,6 +449,7 @@ std::string LiveRunInput(const LiveFolderEntry& entry) {
   add(entry.profile);
   add(std::to_string(entry.max_items));
   add(entry.inert ? "waits" : "");
+  for (const std::string& name : entry.secrets) add(name);
   return input;
 }
 

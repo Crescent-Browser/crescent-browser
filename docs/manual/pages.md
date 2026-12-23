@@ -38,8 +38,8 @@ Pages come from your config folder, so every Profile of yours shows the same pag
 | --- | --- |
 | `feed` | `feed`, `show` (1 to 50, default 5), `refresh` |
 | `calendar` | `ics`, `days` (1 to 14), `refresh` |
-| `quotes` | `symbols` (1 to 12), `source` (`script:<name>` or `mod:<id>`), `refresh` |
-| `script` | `run` (a file in `scripts/`), `every` (30 seconds to 24 hours) |
+| `quotes` | `symbols` (1 to 12), `source` (`script:<name>` or `mod:<id>`), `refresh`, `secrets` (with a script) |
+| `script` | `run` (a file in `scripts/`), `every` (30 seconds to 24 hours), `secrets` |
 | `html` | `file` (in the page's folder) |
 | `mod` | `mod` |
 | `unwatched` | `feed`, `show` (1 to 10), `refresh` |
@@ -52,7 +52,7 @@ On an open page:
 * `mod` shows what a mod sends with [`chrome.crescent.pages`](mods.md#what-a-mod-can-call-chromecrescent).
 * `feed` shows the newest items of an RSS, Atom or JSON Feed address. `calendar` shows the events of an iCalendar address for today, or for the next `days`. `quotes` shows the prices your own script or a mod sends.
 * `unwatched` shows the newest entries of a feed, up to `show`, that you have not opened in this Profile. It needs a second OK on the page: **Allow history** names the sites whose history is read (the feed's site; for YouTube, `youtube.com` and `youtu.be`). The history is compared inside the browser, on this computer: the page is given the entries it shows and nothing of your history. **Stop reading history** takes it back. The OK is for this page and exactly those sites, so a page that names other sites asks again. Removing a page from `pages/` forgets its OKs, this one and the one to load. An entry counts as opened when its address was visited: `http` or `https`, with or without `www.`, and for a YouTube video by the video's id. A link that redirects elsewhere, a visit on another device and history you deleted count as not opened. Entries on another site than the feed's are not looked up.
-* A calendar whose address is a secret, `{secret:NAME}`, comes in a later version and the page says so.
+* A calendar's `ics` may be a [secret](secrets.md), written `{secret:NAME}` and nothing else. The page asks you to allow that secret, never learns the address, and an error does not say it. `secrets = ["NAME"]` gives secrets to the script of a section. If a name is not set, the section says which.
 * A Private or Guest window shows nothing of your pages and fetches nothing for them.
 * You can pin a page like any other. Its pin stays on this computer: it is never synced or sent to a phone.
 * Pages are not shown on Windows yet.
@@ -77,7 +77,7 @@ Once you allow a site:
 * Addresses on this computer or your local network are never loaded, also when a public name points to one. Behind a proxy, the proxy looks up names, so Crescent can only refuse the names and numbers that are local as written.
 * Limit: a few special addresses (a translated or multicast one) are only seen to be special after the site answered. The request has been sent by then; the answer is thrown away.
 * Closing the page, or **Stop loading** anywhere, stops what is on its way.
-* At most 3 redirects, each to `https`. A redirect may lead to another public site.
+* At most 3 redirects, each to `https`. A redirect may lead to another public site. One from a secret address may only stay on the same site.
 * At most 2 MiB and 20 seconds. At most four requests at once. One address is loaded at most once a minute.
 * A section loads again every `refresh` while its page is open. Nothing loaded is written to disk.
 * If a load fails, the section keeps what it last had and says so.

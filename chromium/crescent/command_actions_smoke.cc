@@ -456,8 +456,8 @@ void TheChainStopsAfterTwoMinutes(base::test::TaskEnvironment& env) {
 void AProgramIsFilledFromTheWindowWhenItsStepRuns(base::test::TaskEnvironment& env) {
   CommandActions actions;
   auto host = HostWith(R"({"commands": [
-    {"id": "user.note", "title": "Note", "run": ["scripts/note", "{url}", "{host}", "{title}", "{space}", "{query}", "{downloads}/n-{title}.md"], "aliases": ["nt"], "timeout": 10},
-    {"id": "user.chain", "title": "Chain", "steps": [{"wait_ms": 100}, {"run": ["scripts/note", "{title}"]}]}]})");
+    {"id": "user.note", "title": "Note", "run": ["scripts/note", "{url}", "{host}", "{title}", "{space}", "{query}", "{downloads}/n-{title}.md"], "aliases": ["nt"], "timeout": 10, "secrets": ["KEY"]},
+    {"id": "user.chain", "title": "Chain", "secrets": ["OTHER"], "steps": [{"wait_ms": 100}, {"run": ["scripts/note", "{title}"]}]}]})");
   CommandRunOutcome outcome;
   bool ended = false;
   Check(Start(actions, host, "user.note", &outcome, &ended, u"typed text").empty(), "a run entry starts");
@@ -470,6 +470,7 @@ void AProgramIsFilledFromTheWindowWhenItsStepRuns(base::test::TaskEnvironment& e
   Check(request.kind == crescent::ScriptKind::kCommand && request.id == "user.note" && request.declared_in.value() == "/srv/config/commands.jsonc",
         "…as a command, under the entry's id, declared in commands.jsonc");
   Check(request.timeout == base::Seconds(10), "…with the entry's timeout");
+  Check(request.secrets == std::vector<std::string>{"KEY"}, "…and the names of its secrets");
   Check(ended && outcome.ok && host->notices.empty(), "…and a good run says nothing");
 
   // A step of a chain is filled when it runs, from the tab as it is then, and has the command's own time.
@@ -480,6 +481,7 @@ void AProgramIsFilledFromTheWindowWhenItsStepRuns(base::test::TaskEnvironment& e
   env.FastForwardBy(base::Seconds(1));
   Check(host->requests.size() == 1 && host->requests[0].argv == std::vector<std::string>{"scripts/note", "Changed during the wait"} && host->requests[0].timeout.is_zero() && host->requests[0].id == "user.chain",
         "a run step is filled when it runs, with the command's own time limit, under the chain's id");
+  Check(host->requests.size() == 1 && host->requests[0].secrets == std::vector<std::string>{"OTHER"}, "with the names of the chain's secrets, not the entry's before it");
 
   // A date and a time, in the shapes of 0.6.
   host = HostWith(R"({"commands": [{"id": "user.stamp", "title": "Stamp", "run": ["scripts/stamp", "{date}", "{time}"]}]})");

@@ -139,9 +139,11 @@ void IdRules() {
 
 void Keys() {
   g_section = "keys";
-  Refused(kGood + "colour = \"red\"\n", "unknown key \"colour\"; use name, space, profile, run, every and max_items", "an unknown key");
-  Refused(kGood + "evry = \"10m\"\n", "unknown key \"evry\"; use name, space, profile, run, every and max_items", "a misspelled key loses nothing quietly");
-  Refused(kGood + "secrets = [\"a\"]\n", kSecretsMessage, "secrets are not read yet");
+  Refused(kGood + "colour = \"red\"\n", "unknown key \"colour\"; use name, space, profile, run, every, max_items and secrets", "an unknown key");
+  Refused(kGood + "evry = \"10m\"\n", "unknown key \"evry\"; use name, space, profile, run, every, max_items and secrets", "a misspelled key loses nothing quietly");
+  Refused(kGood + "secrets = [\"a\"]\n", "secrets: item 1 is not a secret's name (A-Z, 0-9 and _, at most 64, not starting with a digit); write the name here and the value in Settings > Advanced > Secrets", "a name in lower case");
+  const LiveFoldersResolved secret = Resolve(Table(kGood + "secrets = [\"A\"]\n"));
+  Check(Clean(secret, "secrets") != nullptr && secret.entries[0].secrets == std::vector<std::string>({"A"}), "the names its program gets");
   Refused("space = \"Work\"\nrun = [\"scripts/prs\"]\n", "needs a name, the folder's name: name = \"Review\"", "no name");
   Refused("name = 3\nspace = \"Work\"\nrun = [\"scripts/prs\"]\n", "name must be text in quotes", "a name that is not text");
   Refused("name = \"  \"\nspace = \"Work\"\nrun = [\"scripts/prs\"]\n", "name is empty", "a blank name");
@@ -775,15 +777,16 @@ void RunInput() {
   renamed.name = "B";
   renamed.every_seconds = 600;
   Check(LiveRunInput(renamed) == first, "the name and `every` do not change what is run");
-  std::vector<LiveFolderEntry> changes(5, entry);
+  std::vector<LiveFolderEntry> changes(6, entry);
   changes[0].argv = {"scripts/a --all"};
   changes[1].space = "Home";
   changes[2].profile = "Personal";
   changes[3].max_items = 3;
   changes[4].inert = true;
+  changes[5].secrets = {"A"};
   std::set<std::string> inputs{first};
   for (const LiveFolderEntry& change : changes) inputs.insert(LiveRunInput(change));
-  Check(inputs.size() == 6, "the program, its arguments, the Space, the Profile, the count and a missing place do");
+  Check(inputs.size() == 7, "the program, its arguments, the Space, the Profile, the count, a missing place and the secrets do");
   Check(SetLiveScheduleInput(s, LiveRunInput(changes[0])) && s.failures == 0 && BeginLiveSchedule(s, false, 1002, 60'000), "a changed input is due at once, with no failures");
 }
 

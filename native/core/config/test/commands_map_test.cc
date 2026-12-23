@@ -16,6 +16,7 @@
 #include "native/core/config/loader.h"
 #include "native/core/config/places.h"
 #include "native/core/config/templates.h"
+#include "native/core/config/secrets.h"
 
 using namespace crescent::config;
 
@@ -202,7 +203,9 @@ void Placeholders() {
   CommandsResolved r = One(head + "https://e.com/{query}/{query}?u={url}&h={host}#{query}\"}");
   Check(r.entries.size() == 1 && r.entries[0].uses_query && r.entries[0].uses_page, "repeated placeholders, in the path, the query and the fragment");
   Refused(head + "https://e.com/{foo}\"}", "entry 1: url has {foo}, which isn't a placeholder; use {query}, {url} or {host}", "an unknown placeholder");
-  Refused(head + "https://e.com/{secret:TOKEN}\"}", "entry 1: secrets come with Step 5's secrets work", "{secret:NAME} is reserved");
+  Refused(head + "https://e.com/{secret:TOKEN}\"}", std::string("entry 1: ") + kSecretTemplateMessage, "{secret:NAME} is not for an address that opens in a tab");
+  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"open\": {\"url\": \"https://e.com/{secret:TOKEN}\"}}", std::string("entry 1: ") + kSecretTemplateMessage, "nor for open");
+  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"run\": [\"/bin/echo\", \"{secret:TOKEN}\"]}", std::string("entry 1: ") + kSecretTemplateMessage, "nor for an argument, which other programs can read");
   Refused(head + "https://e.com/{Query}\"}", "entry 1: url has {Query}, which isn't a placeholder; use {query}, {url} or {host}", "placeholders are lowercase");
   Refused(head + "https://e.com/{ query }\"}", "entry 1: url has a space or a control character; write a space as %20", "a space inside braces");
   Refused(head + "https://e.com/{}\"}", "entry 1: url has {}, which isn't a placeholder; use {query}, {url} or {host}", "empty braces");
@@ -287,12 +290,12 @@ void Sites() {
 void Shapes() {
   g_section = "shapes";
   Refused("{\"id\": \"user.a\", \"title\": \"T\", \"url\": \"https://e.com\", \"colour\": \"red\"}",
-         "entry 1: unknown key \"colour\"; use id, title, url, open, steps, run, provider, timeout, notify, aliases and sites", "an unknown key");
+         "entry 1: unknown key \"colour\"; use id, title, url, open, steps, run, provider, timeout, notify, secrets, aliases and sites", "an unknown key");
   Refused("{\"id\": \"user.a\", \"title\": \"T\", \"url\": \"https://e.com\", \"alises\": [\"a\"]}",
-         "entry 1: unknown key \"alises\"; use id, title, url, open, steps, run, provider, timeout, notify, aliases and sites", "a misspelled key");
+         "entry 1: unknown key \"alises\"; use id, title, url, open, steps, run, provider, timeout, notify, secrets, aliases and sites", "a misspelled key");
   Refused("{\"id\": \"user.a\", \"title\": \"T\", \"url\": \"https://e.com\", \"run\": [\"/bin/echo\"]}",
          "entry 1: has url and run; write exactly one of url, open, steps and run", "url and run together");
-  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"url\": \"https://e.com\", \"secrets\": [\"TOKEN\"]}", "entry 1: secrets come with Step 5's secrets work", "secrets is reserved");
+  Refused("{\"id\": \"user.a\", \"title\": \"T\", \"url\": \"https://e.com\", \"secrets\": [\"TOKEN\"]}", std::string("entry 1: ") + kSecretsNeedProgramMessage, "secrets on a page");
   Refused("\"just text\"", "entry 1: isn't an object; write it as { \"id\": ..., \"title\": ..., \"url\": ... }", "an entry that is text");
   Refused("[1]", "entry 1: isn't an object; write it as { \"id\": ..., \"title\": ..., \"url\": ... }", "an entry that is a list");
   Refused("5", "entry 1: isn't an object; write it as { \"id\": ..., \"title\": ..., \"url\": ... }", "an entry that is a number");
@@ -1548,7 +1551,7 @@ void Providers() {
   Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{downloads}/x\"]}"), "entry 1: provider.run may use {query} only; {downloads} is not a placeholder here", "a folder word");
   Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{path:notes}/x\"]}"), "entry 1: provider.run may use {query} only; {path:notes} is not a placeholder here", "a place after the program");
   Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{selection}\"]}"), "entry 1: {selection} is not a placeholder", "a name that is not a placeholder");
-  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{secret:TOKEN}\"]}"), std::string("entry 1: ") + kSecretsMessage, "a secret");
+  Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{secret:TOKEN}\"]}"), std::string("entry 1: ") + kSecretTemplateMessage, "a secret");
   Refused(ProviderJson("{\"run\": [\"/bin/echo\", \"{query\"]}"), "entry 1: a { with no } after it", "an unclosed brace");
   Refused(ProviderJson("{\"run\": [\"{query}\"]}"), std::string("entry 1: ") + kArgv0PlaceholderMessage, "{query} as the program");
   Refused(ProviderJson("{\"run\": [\"gh\", \"{query}\"]}"), "entry 1: write the full path, or name it in local/paths.toml", "a bare program");

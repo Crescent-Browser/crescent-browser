@@ -131,11 +131,19 @@ target_link_libraries(crescent_config_places_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_places_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_places COMMAND crescent_config_places_test)
 
-# Templates shared by the later files (v0.2 step 3, PR 3.1). {secret:NAME} is reserved.
+# Templates shared by the later files (v0.2 step 3, PR 3.1). {secret:NAME} is refused in all of them.
 add_executable(crescent_config_templates_test ${CMAKE_CURRENT_SOURCE_DIR}/test/templates_test.cc)
 target_link_libraries(crescent_config_templates_test PRIVATE crescent_config_core)
 target_compile_options(crescent_config_templates_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
 add_test(NAME crescent_config_templates COMMAND crescent_config_templates_test)
+
+# Secrets (v0.2 step 5): names, values, the environment, where each is used, and the scanner for a secret written in the clear. Every token in it is made up.
+add_executable(crescent_config_secrets_test ${CMAKE_CURRENT_SOURCE_DIR}/test/secrets_test.cc)
+target_link_libraries(crescent_config_secrets_test PRIVATE crescent_config_core)
+target_compile_options(crescent_config_secrets_test PRIVATE ${CRESCENT_STRICT} ${CRESCENT_NO_EXCEPTIONS})
+add_test(NAME crescent_config_secrets COMMAND crescent_config_secrets_test)
+# A scan that goes over a line more than a fixed number of times would take minutes on its largest cases.
+set_tests_properties(crescent_config_secrets PROPERTIES TIMEOUT 60)
 
 # Which programs may run (v0.2 step 3, PR 3.1). Nothing is started.
 add_executable(crescent_config_program_rules_test ${CMAKE_CURRENT_SOURCE_DIR}/test/program_rules_test.cc)

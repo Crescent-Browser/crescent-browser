@@ -44,6 +44,7 @@
 #include "crescent/settings_features.h"
 #include "crescent/settings_shortcuts.h"
 #include "crescent/command_file_entries.h"
+#include "crescent/command_providers.h"
 #include "crescent/config_service.h"
 #include "crescent/script_runner.h"
 #include "crescent/workspace_prefs.h"
@@ -57,6 +58,15 @@
 #include "crescent/sidebar_commands.h"
 #include "chrome/browser/browser_process.h"
 #include "build/build_config.h"
+#if !BUILDFLAG(IS_WIN)
+#include "base/files/file_path.h"
+#include "base/path_service.h"
+#include "chrome/common/chrome_paths.h"
+#include "components/os_crypt/async/common/encryptor.h"
+#include "crescent/keychain_retry.h"
+#include "crescent/secret_source.h"
+#include "crescent/secrets_service.h"
+#endif
 #if BUILDFLAG(IS_MAC)
 #include "crescent/hosted_move.h"
 #include "crescent/plan_end.h"
@@ -473,6 +483,24 @@ class ProgramsSwitchWatch {
   PrefChangeRegistrar registrar_;
   base::CallbackListSubscription on_terminating_;
 };
+#if !BUILDFLAG(IS_WIN)
+// The person's secrets (crescent/secrets_service.h): where they are kept and what seals them, and the program runner as one that asks for them. Once for the browser. The
+// system asks the person for its key again only when they saved a secret or pressed Try again.
+void StartSecrets() {
+  SecretsService& secrets = SecretsService::Get();
+  base::FilePath data_folder;
+  if (secrets.started() || !base::PathService::Get(chrome::DIR_USER_DATA, &data_folder)) return;
+  secrets.Start(data_folder, base::BindRepeating([](bool person_waits, SecretsService::KeyCallback done) {
+    keychain_retry::GetEncryptor(
+        g_browser_process ? g_browser_process->os_crypt_async() : nullptr, person_waits ? keychain_retry::Ask::kAgain : keychain_retry::Ask::kQuietly,
+        base::BindOnce([](SecretsService::KeyCallback given, scoped_refptr<os_crypt_async::Encryptor> key) { std::move(given).Run(std::move(key)); }, std::move(done)));
+  }));
+  ScriptRunner::Get().SetSecretSource(base::BindRepeating(
+      [](const std::vector<std::string>& names, base::OnceCallback<void(SecretAnswer)> done) { SecretsService::Get().Values(names, std::move(done)); }));
+  // What a provider's program said with a secret is not shown once the secret is another one.
+  static base::NoDestructor<base::CallbackListSubscription> providers(secrets.OnChanged(base::BindRepeating([](const std::string& name) { CommandProviders::Get().SecretChanged(name); })));
+}
+#endif
 DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CrescentAutoArchive, kAutoArchive)
 DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CrescentShortcutRegistration, kShortcutRegistration)
 DEFINE_OWNED_UI_CLASS_PROPERTY_KEY(CrescentPageFrameWatch, kPageFrameWatch)
@@ -549,6 +577,9 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
     MoveSavedShortcuts(ConfigService::Get(), g_browser_process->local_state());
   }
   EnsureHooksBrowser(browser);
+#if !BUILDFLAG(IS_WIN)
+  StartSecrets();  // before the programs, which may ask for one at once
+#endif
   ProgramsSwitchWatch::Ensure(g_browser_process->local_state());
   EnsureSharedQuotes(browser);
   EnsureBoosts(browser);

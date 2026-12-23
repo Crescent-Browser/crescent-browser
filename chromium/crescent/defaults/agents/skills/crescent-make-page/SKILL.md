@@ -24,7 +24,7 @@ A page is a folder `pages/<name>/` in the person's config folder with a `page.to
 
 **Order matters.** A page that you write or schedule can start a program at once when **Run my programs** is already on, or load from sites the person allowed for a page of that name before. So make a draft that only has `html`, and add the rest when they have agreed.
 
-A calendar address written as `{secret:NAME}` comes in a later version. Use a plain `https` address.
+A private calendar address is a secret. Write `ics = "{secret:NAME}"` with a name you choose (`A-Z`, `0-9`, `_`), and ask the person to add it in **Settings > Advanced > Secrets**. A script gets the ones named in its section's `secrets = ["NAME"]`, as `CRESCENT_SECRET_NAME`. Never ask for the value, and never write one in a file.
 
 ## 2. Make a draft
 

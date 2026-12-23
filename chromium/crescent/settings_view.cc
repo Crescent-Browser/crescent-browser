@@ -204,8 +204,14 @@
 #include "crescent/mods_engine.h"
 #include "crescent/start_pages.h"
 #include "crescent/start_pages_profile.h"
+#include "crescent/pages_profile.h"
+#include "crescent/pages_service.h"
+#include "crescent/secret_field.h"
+#include "crescent/secrets_service.h"
 #include "crescent/start_slot.h"
 #include <native/core/config/pages_map.h>
+#include <native/core/config/secret_uses.h>
+#include <native/core/config/secrets.h>
 #include "crescent/control_service.h"
 #include "native/core/control/grants.h"
 #include "native/core/control/script_log.h"
@@ -954,6 +960,50 @@ class AddLinkRouteDelegate : public ui::DialogModelDelegate {
   base::WeakPtr<BrowserWindowInterface> browser_;
   const std::vector<std::string> spaces_;
 };
+#if !BUILDFLAG(IS_WIN)
+// Settings > Advanced > Secrets: Add… (`name` empty: it is asked for) and Replace…. Only the shape of what was typed is checked here; the service (secrets_service.h) saves it
+// after the dialog has closed, and the card says what came of it.
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSecretNameField);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSecretNameError);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSecretTakenError);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSecretValueField);
+DEFINE_LOCAL_ELEMENT_IDENTIFIER_VALUE(kSecretValueError);
+class SecretDelegate : public ui::DialogModelDelegate {
+ public:
+  using Save = base::RepeatingCallback<void(const std::string& name, std::string value)>;
+  SecretDelegate(std::string name, std::vector<std::string> set, Save save) : name_(std::move(name)), set_(std::move(set)), save_(std::move(save)) {}
+  // The dialog owns it, and it is there while the person can press Save.
+  void SetValueField(views::Textfield* field) { value_.SetView(field); }
+  bool Accept() {
+    std::string name = name_;
+    bool bad_name = false;
+    bool taken = false;
+    if (name_.empty()) {
+      name = base::UTF16ToUTF8(base::TrimWhitespace(dialog_model()->GetTextfieldByUniqueId(kSecretNameField)->text(), base::TRIM_ALL));
+      bad_name = !config::IsSecretName(name);
+      taken = !bad_name && std::ranges::find(set_, name) != set_.end();
+      dialog_model()->SetVisible(kSecretNameError, bad_name);
+      dialog_model()->SetVisible(kSecretTakenError, taken);
+    }
+    const auto* field = static_cast<const views::Textfield*>(value_.view());
+    std::string value = field ? base::UTF16ToUTF8(field->GetText()) : std::string();
+    const bool bad_value = !config::SecretValueProblem(value).empty();
+    dialog_model()->SetVisible(kSecretValueError, bad_value);
+    if (bad_name || taken || bad_value) {
+      config::WipeText(&value);
+      return false;
+    }
+    save_.Run(name, std::move(value));
+    return true;
+  }
+
+ private:
+  const std::string name_;
+  const std::vector<std::string> set_;
+  const Save save_;
+  views::ViewTracker value_;
+};
+#endif
 class RenameProfileDelegate : public ui::DialogModelDelegate {
  public:
   RenameProfileDelegate(BrowserWindowInterface* browser, base::RepeatingClosure changed)
@@ -4507,6 +4557,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     ModeCard();
     ConfigFolderCard();
     ProgramsCard();
+    SecretsCard();
 #if !BUILDFLAG(IS_WIN)
     ScriptsCard();
 #endif
@@ -4697,6 +4748,158 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     Label(card, u"Programs run on macOS and Linux for now.", true);
 #endif
   }
+  // Settings > Advanced > Secrets (v0.2 step 5): the names that are set and those the config files ask for, with where each is used, and the only place that sets, replaces
+  // or removes one. A value is typed into a password field, goes to the service (crescent/secrets_service.h), and is never shown again.
+  void SecretsCard() {
+    if (browser_->GetProfile()->IsGuestSession() || browser_->GetProfile()->IsOffTheRecord()) return;
+    Header(u"Secrets");
+    auto* card = Card();
+#if BUILDFLAG(IS_WIN)
+    Note(card, u"Secrets are not on this system yet.");
+#else
+    SecretsService& service = SecretsService::Get();
+    if (!secrets_subscription_) {
+      secrets_subscription_ = service.OnChanged(base::BindRepeating(
+          [](base::WeakPtr<SettingsView> view, const std::string&) {
+            if (view) view->ListSecrets(false);
+          },
+          weak_.GetWeakPtr()));
+      const base::RepeatingClosure files_changed = base::BindRepeating(&SettingsView::SecretUsesChanged, weak_.GetWeakPtr());
+      if (auto* config = ConfigService::Get()) secrets_config_subscription_ = config->Subscribe(files_changed);
+      if (auto* pages = PagesServiceFor(browser_->GetProfile())) secrets_pages_subscription_ = pages->Subscribe(files_changed);
+      ListSecrets(false);
+    }
+    Action(card, u"Passwords and keys for your own files", u"Add…", base::BindRepeating(&SettingsView::AskSecret, weak_.GetWeakPtr(), std::string(), false), u"Add a secret…");
+    Label(card,
+          u"Your config files hold only a secret’s name. A page’s calendar address and the programs you start get its value. It is kept on this computer, sealed with a key "
+          u"from the system’s keychain, and is not shown again after you save it.",
+          true);
+    if (!secrets_result_.empty()) Note(card, secrets_result_);
+    if (!secrets_listing_) {
+      Note(card, u"Looking…");
+      return;
+    }
+    if (secrets_listing_->state != SecretsState::kOk) {
+      Action(card, base::UTF8ToUTF16(SecretsStateText(secrets_listing_->state)), u"Try again", base::BindRepeating(&SettingsView::ListSecrets, weak_.GetWeakPtr(), true),
+             u"Try to read the secrets again");
+    }
+    const bool safe_mode = SafeModeNow().on;
+    secret_uses_ = SecretUses();
+    for (const config::SecretRow& secret : config::SecretRows(secrets_listing_->names, secret_uses_)) {
+      const std::u16string name = base::UTF8ToUTF16(secret.name);
+      auto* row = Row(card, name);
+      const std::u16string used = safe_mode ? std::u16string(u"Safe mode is on: your config files are not read") : base::UTF8ToUTF16(config::SecretUsedByText(secret));
+      row->AddSubtitle(secret.set ? used : base::StrCat({u"Not set. ", used}));
+      auto button = [&](const std::u16string& text, const std::u16string& accessible_name, base::RepeatingClosure action) {
+        auto* added = row->AddChildView(std::make_unique<views::LabelButton>(std::move(action), text));
+        StyleButton(added);
+        added->GetViewAccessibility().SetName(accessible_name);
+      };
+      if (!secret.set) {
+        button(u"Add…", base::StrCat({u"Add ", name, u"…"}), base::BindRepeating(&SettingsView::AskSecret, weak_.GetWeakPtr(), secret.name, false));
+        continue;
+      }
+      button(u"Replace…", base::StrCat({u"Replace ", name, u"…"}), base::BindRepeating(&SettingsView::AskSecret, weak_.GetWeakPtr(), secret.name, true));
+      button(u"Remove…", base::StrCat({u"Remove ", name, u"…"}), base::BindRepeating(&SettingsView::AskSecretRemoval, weak_.GetWeakPtr(), secret.name));
+    }
+#endif
+  }
+#if !BUILDFLAG(IS_WIN)
+  // What the config files, and the pages of this Profile, name.
+  std::vector<config::SecretUse> SecretUses() const {
+    std::vector<config::SecretUse> uses;
+    if (const ConfigService* config = ConfigService::Get()) {
+      if (const auto* commands = config->commands_resolved()) config::AddCommandSecretUses(*commands, &uses);
+      if (const auto* folders = config->live_folders_resolved()) config::AddLiveFolderSecretUses(*folders, &uses);
+      if (const auto* layout = config->layout_resolved()) config::AddLayoutSecretUses(*layout, &uses);
+    }
+    if (const PagesService* pages = PagesServiceFor(browser_->GetProfile())) {
+      for (const LoadedPage& page : pages->snapshot().pages) {
+        if (page.loaded) config::AddPageSecretUses(page.file, &uses);
+      }
+    }
+    return uses;
+  }
+  // Both services tell of much that is not a name: the page is drawn again only for one.
+  void SecretUsesChanged() {
+    if (browser_ && section_ == kPageAdvanced && SecretUses() != secret_uses_) QueueSelect(kPageAdvanced);
+  }
+  // `again`: the person pressed Try again, so the system may ask them for the key.
+  void ListSecrets(bool again) {
+    const int ask = ++secrets_ask_;
+    SecretsService::Get().List(again, base::BindOnce(
+        [](base::WeakPtr<SettingsView> view, int asked, SecretsListing listing) {
+          if (!view || view->secrets_ask_ != asked) return;
+          view->secrets_listing_ = listing;
+          view->QueueSelect(kPageAdvanced);
+        },
+        weak_.GetWeakPtr(), ask));
+  }
+  // The revision of a secret as the page shows it. What the person confirms is for that one: if it was changed since, nothing is done.
+  std::string SecretRevision(const std::string& name) const {
+    if (!secrets_listing_) return std::string();
+    const auto found = secrets_listing_->revisions.find(name);
+    return found == secrets_listing_->revisions.end() ? std::string() : found->second;
+  }
+  // Add… with an empty `name`, or for a name a file asks for; Replace… for one that is set.
+  void AskSecret(const std::string& name, bool replace) {
+    if (!browser_ || !GetWidget() || (secret_dialog_ && !secret_dialog_->IsClosed())) return;
+    auto delegate = std::make_unique<SecretDelegate>(name, secrets_listing_ ? secrets_listing_->names : std::vector<std::string>(),
+                                                     base::BindRepeating(&SettingsView::SaveSecret, weak_.GetWeakPtr(), replace ? std::optional<std::string>(SecretRevision(name)) : std::nullopt));
+    auto* ptr = delegate.get();
+    ui::DialogModel::Builder builder(std::move(delegate));
+    builder.SetTitle(name.empty() ? std::u16string(u"Add a secret") : base::StrCat({replace ? u"Replace " : u"Add ", base::UTF8ToUTF16(name)}));
+    if (name.empty()) {
+      builder.AddTextfield(kSecretNameField, u"Name", std::u16string(), ui::DialogModelTextfield::Params().SetAccessibleName(u"Name of the secret"));
+      builder.AddParagraph(ui::DialogModelLabel(u"Use capital letters, digits and _, at most 64, and don’t start with a digit."), std::u16string(), kSecretNameError);
+      builder.AddParagraph(ui::DialogModelLabel(u"There is a secret with this name. Use Replace… to change it."), std::u16string(), kSecretTakenError);
+    }
+    views::Textfield* field = nullptr;
+    std::unique_ptr<views::View> row = MakeSecretField(u"Value", u"Value of the secret", &field);
+    ptr->SetValueField(field);
+    builder.AddCustomField(std::make_unique<views::BubbleDialogModelHost::CustomView>(std::move(row), views::BubbleDialogModelHost::FieldType::kControl, field), kSecretValueField);
+    builder.AddParagraph(ui::DialogModelLabel(u"Enter a value on one line, of at most 4096 bytes."), std::u16string(), kSecretValueError);
+    builder.AddOkButton(base::BindRepeating(&SecretDelegate::Accept, base::Unretained(ptr)), ui::DialogModel::Button::Params().SetLabel(u"Save"));
+    builder.AddCancelButton(base::DoNothing());
+    if (name.empty()) {
+      builder.SetInitiallyFocusedField(kSecretNameField);
+    } else {
+      builder.SetInitiallyFocusedField(kSecretValueField);
+    }
+    auto model = builder.Build();
+    if (name.empty()) {
+      model->SetVisible(kSecretNameError, false);
+      model->SetVisible(kSecretTakenError, false);
+    }
+    model->SetVisible(kSecretValueError, false);
+    secret_dialog_ = constrained_window::ShowBrowserModal(std::move(model), GetWidget()->GetNativeWindow())->GetWeakPtr();
+  }
+  void AskSecretRemoval(const std::string& name) {
+    if (!browser_ || !GetWidget() || (secret_dialog_ && !secret_dialog_->IsClosed())) return;
+    auto model = ui::DialogModel::Builder().SetTitle(base::StrCat({u"Remove ", base::UTF8ToUTF16(name), u"?"}))
+        .AddParagraph(ui::DialogModelLabel(u"What uses it stops working until you add it again. Crescent can’t show you its value first."))
+        .AddOkButton(base::BindOnce(&SettingsView::RemoveSecret, weak_.GetWeakPtr(), name, SecretRevision(name)), ui::DialogModel::Button::Params().SetLabel(u"Remove"))
+        .AddCancelButton(base::DoNothing()).Build();
+    secret_dialog_ = constrained_window::ShowBrowserModal(std::move(model), GetWidget()->GetNativeWindow())->GetWeakPtr();
+  }
+  // `revision`: none for Add….
+  void SaveSecret(std::optional<std::string> revision, const std::string& name, std::string value) {
+    auto saved = base::BindOnce(&SettingsView::SecretWritten, weak_.GetWeakPtr(), base::StrCat({name, " was saved."}));
+    if (revision) {
+      SecretsService::Get().Replace(name, std::move(value), *revision, std::move(saved));
+    } else {
+      SecretsService::Get().Add(name, std::move(value), std::move(saved));
+    }
+  }
+  void RemoveSecret(const std::string& name, const std::string& revision) {
+    SecretsService::Get().Remove(name, revision, base::BindOnce(&SettingsView::SecretWritten, weak_.GetWeakPtr(), base::StrCat({name, " was removed."})));
+  }
+  void SecretWritten(const std::string& done, SecretWrite result) {
+    secrets_result_ = base::UTF8ToUTF16(result == SecretWrite::kDone ? done : SecretWriteText(result));
+    GetViewAccessibility().AnnouncePolitely(secrets_result_);
+    ListSecrets(false);
+  }
+#endif
   // Settings > Advanced > Mode: which mode of modes/ is on. Not there while the folder has none. The page is drawn again when a mode goes on or off.
   void ModeCard() {
     const ConfigService* service = ConfigService::Get();
@@ -6640,6 +6843,13 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
   bool snapshots_loaded_ = false;
   bool snapshots_stale_ = true;
 #if !BUILDFLAG(IS_WIN)
+  // Settings > Advanced > Secrets: the names, never a value.
+  base::CallbackListSubscription secrets_subscription_, secrets_config_subscription_, secrets_pages_subscription_;
+  std::optional<SecretsListing> secrets_listing_;  // none until the first answer
+  std::vector<config::SecretUse> secret_uses_;     // as the card was drawn
+  std::u16string secrets_result_;                  // what came of the last change
+  int secrets_ask_ = 0;                            // the listing that is waited for; an earlier one is not used
+  base::WeakPtr<views::Widget> secret_dialog_;
   base::CallbackListSubscription scripts_subscription_;  // the Scripts card follows the grants
   std::vector<control::LogGroup> script_log_;
   bool script_log_read_ = false;

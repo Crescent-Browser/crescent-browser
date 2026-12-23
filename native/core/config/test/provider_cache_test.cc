@@ -338,6 +338,7 @@ void EveryField() {
       {"inert", [](CommandEntry* e) { e->inert = !e->inert; }},
       {"inert_code", [](CommandEntry* e) { e->inert_code = "NOT_RUN"; }},
       {"status", [](CommandEntry* e) { e->status += "x"; }},
+      {"secrets", [](CommandEntry* e) { e->secrets.push_back("A"); }},
   };
   for (const Change& change : changes) {
     CommandEntry copy = base;

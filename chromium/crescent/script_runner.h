@@ -11,6 +11,9 @@
 // It is then started with no shell, the arguments as their own bytes, the config folder as its working directory, nothing on its input, its own process group, and
 // TERM, then KILL five seconds later, when its time is up. Its environment is a hook's, with CRESCENT_KIND and CRESCENT_ID in place of CRESCENT_EVENT.
 //
+// An entry may name secrets (ScriptRequest::secrets). They are asked for (SetSecretSource) before the files are looked at, so that nothing waits between that look and the
+// start, and only that one process gets them, as CRESCENT_SECRET_<name>. One that is not set, or that cannot be read, means that the program does not start.
+//
 // The switch is read once more at the last moment, under the lock that Quit takes (HookProcessGroups), right before the process is made: a file check can be slow, and
 // a person who turns the switch off must not have a program start on an answer the switch no longer gives.
 //
@@ -46,6 +49,7 @@
 #include "base/sequence_checker.h"
 #include "base/time/time.h"
 #include "crescent/hook_process.h"
+#include "crescent/secret_source.h"
 #include <native/core/config/hooks.h>
 #include <native/core/config/program_rules.h>
 
@@ -68,6 +72,8 @@ struct ScriptRequest {
   std::vector<std::string> argv;
   // How long it may run. Zero is the kind's own; any other value is kept between the kind's least and most (a command's `timeout`, a provider's `timeout_ms`).
   base::TimeDelta timeout;
+  // The names of the secrets the entry asks for (config::ReadSecretNames). Their values go into this program's environment and nowhere else.
+  std::vector<std::string> secrets;
 };
 
 struct ScriptResult {
@@ -84,6 +90,8 @@ struct ScriptResult {
   bool cancelled = false;
   // Why it did not run, in a sentence for the person; empty when it was started.
   std::string skipped;
+  // It did not run because a secret it names is not set or cannot be read: what a person has to put right, where a failure is otherwise only counted.
+  bool wants_secret = false;
   // The full path of the file it was (or would have been) run as, where a link goes. Empty when the request never got as far as finding it.
   std::string resolved;
   // That file's real path (every link followed) at the moment it was started: what the config service ties a last run to. Empty when none could be worked out.
@@ -172,6 +180,8 @@ class ScriptRunner {
   // When this returns, no program is being started on an older answer: SetAllowed(false) waits for a start that is in progress, and none begins after it.
   void SetAllowed(bool allowed);
   bool allowed() const { return allowed_; }
+  // Where the values of an entry's secrets come from. Until it is set, and on Windows, a request that names one is refused. Kept over Quit and Start. UI thread.
+  void SetSecretSource(SecretSource source);
   // Why no program can start now, whatever it is (config::ProgramStartRefusal: the switch, or a system programs do not run on); empty when they can. UI thread.
   std::string StartRefusal() const;
 
@@ -207,6 +217,7 @@ class ScriptRunner {
   scoped_refptr<HookProcessGroups> groups_;  // of the processes started since the last Start; null after a Quit
   std::vector<scoped_refptr<HookProcessGroups>> retired_;  // those of earlier starts, until none of their leaders is left (KillLeftovers kills what remains)
   base::FilePath config_folder_;
+  SecretSource secret_source_;
   raw_ptr<ConfigService> service_ = nullptr;
   ReportCallback report_;
   uint64_t last_run_ = 0;
