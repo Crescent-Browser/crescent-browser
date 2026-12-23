@@ -577,6 +577,14 @@ std::set<std::string> RemovedImportedIds(const base::DictValue& library) {
   return out;
 }
 
+std::set<std::string> ImportedPinsRemovedUnmade(const base::DictValue& library) {
+  std::set<std::string> out;
+  if(library.empty() || !IsValidImportedLibrary(library)) return out;
+  for(const auto& n:*library.FindList("nodes"))
+    if(n.GetDict().FindBool("removed").value_or(false) && !n.GetDict().FindBool("materialized").value_or(false)) out.insert(*n.GetDict().FindString("id"));
+  return out;
+}
+
 bool ApplyRemovedRow(base::DictValue& library,const std::string& id,const std::set<std::string>& removed) {
   if(library.empty() || !IsValidImportedLibrary(library)) return false;
   auto draft=library.Clone();

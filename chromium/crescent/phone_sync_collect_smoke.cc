@@ -1613,16 +1613,32 @@ void APartialRestoreIsNotAnUnpin() {
 
   // The first start with the list kept at all: there is none, so the record is what says what the Profile had. The pins not restored are not trashed; the record lets go of them, and
   // the apply side brings them back (publisher_test: lost pins). One removed here is still sent.
-  crescent::sync::Published earlier = record;
-  earlier.pins_checked.clear();  // as a build that kept no list left it
   CollectedProfile started = Keeping(restored);
   started.removed_pins = {"pin-90"};
   PublishSnapshot first;
   AppendProfile(started, &first);
-  const crescent::sync::PublishPlan lost = crescent::sync::PlanPublish(first, earlier, "phsync01");
-  Check(first.pins_kept && first.removed_pins.size() == 1 && lost.released.size() == 19 && lost.ops == 1 && lost.after.pins_checked.size() == 1,
+  const crescent::sync::PublishPlan lost = crescent::sync::PlanPublish(first, record, "phsync01");
+  Check(first.pins_kept && first.removed_pins.size() == 1 && lost.released.size() == 19 && lost.ops == 1,
         "with no list yet only the pin removed here is sent as removed: " + std::to_string(lost.released.size()) + " kept, " + std::to_string(lost.ops) + " sent");
-  Check(crescent::sync::PlanPublish(SnapshotKeeping(restored), record, "phsync01").ops == 20, "once checked, a pin that is gone was removed");
+  // A saved list with a damaged entry loses that pin, on any start: nothing says it was removed, so it is not trashed either.
+  base::ListValue damaged = saved.Clone();
+  damaged[95].GetDict().Remove("url");
+  const std::vector<RetainedPin> read_damaged = crescent::WithCarriedPins(restored, crescent::DecodeKeptPins(damaged), {});
+  const crescent::sync::PublishPlan one_lost = crescent::sync::PlanPublish(SnapshotKeeping(read_damaged), record, "phsync01");
+  Check(read_damaged.size() == 99 && trashed(read_damaged) == 0 && one_lost.commands.empty() && one_lost.released.size() == 1, "a damaged entry of the saved list trashes nothing");
+
+  // What the windows get back: the pins no tab shows, each in its Space and folder while those are there.
+  std::vector<RetainedPin> kept(all.begin(), all.begin() + 5);
+  kept[1].space = "gone";
+  kept[1].folder = "gone-folder";
+  kept[2].folder = "f";
+  kept[3].folder = "elsewhere";
+  kept[4].favorite = true;
+  kept[4].folder = "f";
+  const std::vector<RetainedPin> back = crescent::PinsToBringBack(kept, {"pin-0"}, {kHome, "other"}, {{"f", kHome}, {"elsewhere", "other"}});
+  Check(back.size() == 4 && back[0].identity == "pin-1" && back[0].space == kHome && back[0].folder.empty(), "a pin whose Space is gone comes back in the first one");
+  Check(back.size() == 4 && back[1].folder == "f" && back[2].folder.empty() && back[3].folder.empty() && back[3].favorite, "a folder is kept only where it is in the pin's Space");
+  Check(crescent::PinsToBringBack(kept, {}, {}, {}).empty(), "with no Space there is nowhere to put one");
 
   // What is saved is read again as it was.
   RetainedPin full = all.front();

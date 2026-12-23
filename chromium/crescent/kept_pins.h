@@ -112,4 +112,23 @@ inline std::vector<RetainedPin> WithCarriedPins(std::vector<RetainedPin> now, co
   return out;
 }
 
+// The kept pins to make again in the Profile's windows once a start has settled: those of `before` that are no tab of any window (`tabs`), so that the person sees what sync is told the
+// Profile has. A Space or folder that is gone by now was not deleted with its pins (that takes them off the list): the pin goes to the first Space, or out of the folder. `spaces` are the
+// Profile's Spaces in order, `folder_space` says which Space each folder is in. With no Space there is no place for any, and they stay on the list.
+inline std::vector<RetainedPin> PinsToBringBack(const std::vector<RetainedPin>& before, const std::set<std::string>& tabs, const std::vector<std::string>& spaces,
+                                                const std::map<std::string, std::string>& folder_space) {
+  std::vector<RetainedPin> out;
+  if (spaces.empty()) return out;
+  const std::set<std::string> real(spaces.begin(), spaces.end());
+  for (const RetainedPin& kept : before) {
+    if (tabs.contains(kept.identity)) continue;
+    RetainedPin pin = kept;
+    if (!real.contains(pin.space)) pin.space = spaces.front();
+    const auto folder = folder_space.find(pin.folder);
+    if (pin.favorite || folder == folder_space.end() || folder->second != pin.space) pin.folder.clear();
+    out.push_back(std::move(pin));
+  }
+  return out;
+}
+
 }  // namespace crescent

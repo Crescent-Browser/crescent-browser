@@ -24,6 +24,8 @@ bool RemoveImportedRow(base::DictValue& library, const std::string& id);
 // its parent, in one write. The dialog applies it to the Preferences as they are after the unpin observers ran, so that neither the observers' changes nor the reparenting is lost (saving only the removal
 // flags left a page of a split of three pointing at the removed split).
 std::set<std::string> RemovedImportedIds(const base::DictValue& library);
+// Of those, the ones that were never made into a tab. (One that was made is the browser's pin, and lives on without its record here: a Space exported into another retires them all.)
+std::set<std::string> ImportedPinsRemovedUnmade(const base::DictValue& library);
 bool ApplyRemovedRow(base::DictValue& library, const std::string& id, const std::set<std::string>& removed);
 bool TombstoneImportedNodes(base::DictValue& library,const std::set<std::string>& ids);
 // Of the imported pins a Move meant to make (`wanted`), the ones to mark as made: only those a tab exists for now (`open`). A pin that did not appear stays pending in the import: still listed under

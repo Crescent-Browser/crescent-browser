@@ -54,6 +54,32 @@ inline void Answer(Answers* answers, const Held& shown, bool remove) {
   }
 }
 
+// The answers for the Profiles a round or a send looked at (`looked`), which it uses up. One for a Profile it did not look at (no window, resting, its file not written) stays for the round that does.
+inline Answers AnswersFor(const Answers& answers, const std::set<std::string>& looked) {
+  Answers out;
+  for (const std::string& profile : looked) {
+    if (const auto ids = answers.apply_remove.find(profile); ids != answers.apply_remove.end()) out.apply_remove.insert(*ids);
+    if (const auto ids = answers.send_remove.find(profile); ids != answers.send_remove.end()) out.send_remove.insert(*ids);
+    if (answers.apply_keep.count(profile)) out.apply_keep.insert(profile);
+    if (answers.send_keep.count(profile)) out.send_keep.insert(profile);
+  }
+  return out;
+}
+// The Profiles a snapshot speaks for: those it covers, or (none named) every one it lists.
+inline std::set<std::string> SpokenFor(const sync::PublishSnapshot& snapshot) {
+  if (!snapshot.covered.empty()) return snapshot.covered;
+  std::set<std::string> listed;
+  for (const sync::PublishNode& node : snapshot.nodes) if (node.type == "profile") listed.insert(node.id);
+  return listed;
+}
+// An apply round's answers used up: those of the Profiles it reached. `answers` is what the person has said by now, `reached` is ApplyPlan::reached.
+inline void UseApplyAnswers(Answers* answers, const std::set<std::string>& reached) {
+  for (const std::string& profile : reached) {
+    answers->apply_remove.erase(profile);
+    answers->apply_keep.erase(profile);
+  }
+}
+
 // The lines in Settings. `who` is what removed them: "your Hub" for a joined Mac, "a phone or another Mac" for a Hub Mac.
 inline std::string Plural(size_t n, const char* one, const char* many) { return std::to_string(n) + " " + (n == 1 ? one : many); }
 // `on_hub_mac`: this Mac IS the Hub, so the send side is not "told your Hub" (a Hub Mac's own Hub is the thing the pages are kept in): it says the Hub still has them.
@@ -159,6 +185,16 @@ inline SpacesGone::~SpacesGone() {
   if (at_end && !names.empty()) at_end(*this);
 }
 
+// Leaves `profiles` out of what `snapshot` speaks for. False when that is everything: nothing may be sent then (no name in `covered` would speak for every Profile).
+inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string>& profiles) {
+  if (profiles.empty()) return true;
+  std::set<std::string> covered = SpokenFor(*snapshot);
+  for (const std::string& id : profiles) covered.erase(id);
+  if (covered.empty()) return false;
+  snapshot->covered = std::move(covered);
+  return true;
+}
+
 // ---- The send side: what a send does about a mass removal ----
 struct SendFilter {
   std::vector<Held> held;   // the Profiles whose removal waits for the person (the send leaves them out entirely)
@@ -210,10 +246,7 @@ inline SendFilter FilterSend(sync::PublishSnapshot* snapshot, const std::string&
     }
   }
   if (!held_ids.empty()) {
-    std::set<std::string> covered = snapshot->covered;
-    if (covered.empty()) {  // an empty set speaks for every Profile listed: name them, less the held ones
-      for (const sync::PublishNode& node : snapshot->nodes) if (node.type == "profile") covered.insert(node.id);
-    }
+    std::set<std::string> covered = SpokenFor(*snapshot);  // (an empty set speaks for every Profile listed: they are named, less the held ones)
     for (const std::string& id : held_ids) covered.erase(id);
     out.send = !covered.empty();
     snapshot->covered = std::move(covered);

@@ -53,6 +53,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "crescent/command_bar.h"
+#include "crescent/folder_registry.h"
 #include "crescent/kept_pins.h"
 #include "crescent/quick_window.h"
 #include "crescent/space_menu.h"
@@ -494,11 +495,17 @@ std::vector<base::WeakPtr<Profile>>& SnapshotsDue() {
 }
 bool g_snapshot_posted = false;
 
+// Makes the kept pins no window shows into tabs again, once a run (defined with the fills).
+void BringBackKeptPins(Profile* profile);
+
 void RefreshDueSnapshots() {
   auto work = std::move(SnapshotsDue());
   SnapshotsDue().clear();
-  for (const auto& profile : work)
-    if (profile) RefreshSnapshot(profile.get());
+  for (const auto& profile : work) {
+    if (!profile) continue;
+    RefreshSnapshot(profile.get());
+    BringBackKeptPins(profile.get());
+  }
 }
 
 // A moment later, so a burst of changes is one pass.
@@ -910,6 +917,67 @@ std::vector<PinNote>& Notes() {
 bool g_notes_posted = false;
 
 void PostFlush(base::TimeDelta delay);
+
+// A session restore that brought back only part of the windows leaves kept pins (kept_pins.h) that no window shows: sync is told the Profile has them, and the person would see them on every
+// device but this one. Asked again after each snapshot until the Profile's windows have settled, then done for the run: from there on the windows and the list change together.
+void BringBackKeptPins(Profile* profile) {
+  static base::NoDestructor<std::set<base::FilePath>> done;
+  if (profile->IsOffTheRecord() || done->contains(profile->GetPath())) return;
+  if (ProfileIsRestoring(profile)) {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
+        FROM_HERE, base::BindOnce([](base::WeakPtr<Profile> profile) { ScheduleSnapshot(profile.get()); }, profile->GetWeakPtr()), base::Seconds(1));
+    return;
+  }
+  std::vector<BrowserWindowInterface*> windows;
+  std::set<std::string> tabs;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
+    if (!IsNormalProfileWindow(window, profile)) return true;
+    TabStripModel* model = window->GetTabStripModel();
+    for (int i = 0; i < model->count(); ++i) tabs.insert(TabArchiveIdentity(model->GetTabAtIndex(i)->GetContents()));
+    if (CanUseSpaces(window) && !IsQuickWindow(window) && !model->closing_all()) windows.push_back(window);
+    return true;
+  });
+  if (windows.empty()) return;
+  done->insert(profile->GetPath());
+
+  const base::DictValue& registry = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref);
+  const base::DictValue& folders = profile->GetPrefs()->GetDict(kSidebarFoldersPref);
+  std::vector<std::string> spaces;
+  if (!registry.empty() && IsValidWorkspaceRegistry(registry)) {
+    for (const base::Value& space : *registry.FindList("spaces"))
+      if (!IsDraftSpaceRecord(space.GetDict())) spaces.push_back(*space.GetDict().FindString("id"));
+  }
+  std::map<std::string, std::string> folder_space;
+  if (!folders.empty() && !spaces.empty() && IsValidSidebarFolders(folders, registry)) {
+    for (const base::Value& folder : *folders.FindList("folders")) folder_space.emplace(*folder.GetDict().FindString("id"), *folder.GetDict().FindString("space_id"));
+  }
+  std::vector<RetainedPin> missing = PinsToBringBack(CarriedPins(profile), tabs, spaces, folder_space);
+  std::erase_if(missing, [&](const RetainedPin& pin) { return UnpinReported(profile, pin.identity) || !GURL(pin.url).is_valid(); });
+  if (missing.empty()) return;
+  VLOG(1) << "pins: " << missing.size() << " kept pin(s) no window brought back";
+
+  auto plan = std::make_shared<FillPlan>();
+  plan->refs = std::make_shared<FillRefs>(profile->GetPath());
+  for (const RetainedPin& pin : WithCarriedPins(SnapshotPins(profile), CarriedPins(profile), {})) plan->order.push_back(pin.identity);
+  constexpr size_t kBatch = 25;
+  for (const RetainedPin& pin : missing) {
+    plan->refs->Name(pin.identity);
+    SpaceTabSpec spec;
+    spec.identity = pin.identity;
+    spec.url = pin.url;
+    spec.title = pin.title;
+    spec.folder = pin.folder;
+    spec.name = pin.name;
+    spec.emoji = pin.emoji;
+    spec.pinned = true;
+    spec.favorite = pin.favorite;
+    spec.snooze_until_ms = pin.snooze_until_ms;
+    spec.added_ms = pin.added_ms;
+    if (plan->batches.empty() || plan->batches.back().first != pin.space || plan->batches.back().second.size() >= kBatch) plan->batches.push_back({pin.space, {}});
+    plan->batches.back().second.push_back(std::move(spec));
+  }
+  for (BrowserWindowInterface* window : windows) AddBatch(window->GetWeakPtr(), plan, 0);
+}
 
 bool UnpinReported(const Profile* profile, const std::string& identity) {
   return std::ranges::any_of(Notes(), [&](const PinNote& note) {

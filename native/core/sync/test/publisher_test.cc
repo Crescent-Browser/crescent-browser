@@ -882,15 +882,14 @@ void ArrivesWhileAFolderIsTrashed() {
   Check(clean.error.empty() && places(&host)["fold1"] == "trash", "a folder that holds what was seen is trashed: " + clean.error);
 }
 
-// A host that keeps its pins across restarts and names the ones the person removed (PublishSnapshot::pins_kept): the first time, a pin the record holds that the browser lacks without
-// having removed it was lost, and comes back instead of being trashed.
+// A host that keeps its pins across restarts and names the ones the person removed (PublishSnapshot::pins_kept): a pin the record holds that the browser lacks without having removed it
+// was lost, at the first start and at any later one, and comes back instead of being trashed.
 void LostPins() {
   g_scenario = "lost pins";
   Host host;
   Published record;
   PublishSnapshot snap = Basic();
-  PlanAndApply(&host, snap, &record, "base");  // an earlier build's record: it has checked nothing
-  Check(record.pins_checked.empty() && record.Serialize().find("\"kc\"") == std::string::npos, "a host that does not keep pins leaves the record as it was");
+  PlanAndApply(&host, snap, &record, "base");
   auto without = [](PublishSnapshot from, const std::set<std::string>& ids) {
     std::erase_if(from.nodes, [&](const PublishNode& n) { return ids.count(n.id) > 0; });
     return from;
@@ -906,25 +905,27 @@ void LostPins() {
   PublishPlan plan = PlanAndApply(&host, now, &record, "a start that brought back nothing");
   Check(Count(plan, "node.trash") == 1 && plan.ops == 1, "the removed pin is trashed, and nothing else");
   Check(plan.released == std::set<std::string>{"pin1", "pin3", "fav1"}, "the record lets go of the lost ones");
-  Check(record.pins_checked == std::set<std::string>{"prof1"} && Published::Parse(record.Serialize()).pins_checked == record.pins_checked, "and remembers that the Profile was checked");
   std::set<std::string> made;
   for (const ApplyAction& action : PlanApply(now, record, HubNodes(host.hub->Call("tree", Json::MakeObject()))).actions)
     if (action.kind == ApplyAction::Kind::kCreate) made.insert(action.id);
   Check(made == std::set<std::string>{"pin1", "pin3", "fav1"}, "the browser gets them back");
-  // Once checked, a pin that is gone was removed, whether or not its removal is still named.
+  // At a later start, against a record made with the pins kept, it is the same: only what is named goes.
   now = snap;
   now.pins_kept = true;
   record = Published();
   Host again;
   PlanAndApply(&again, now, &record, "base");
-  plan = PlanAndApply(&again, without(now, {"pin1"}), &record, "an unpin");
-  Check(Count(plan, "node.trash") == 1 && plan.released.empty(), "a later unpin is sent");
-  // A Profile with no window speaks for nothing, and is not checked by being listed.
+  PublishSnapshot later = without(now, {"pin1", "fav1"});
+  later.removed_pins = {"fav1"};
+  Check(CountDropped(later, record, nullptr).size() == 1 && CountDropped(later, record, nullptr)[0].ids == std::set<std::string>{"fav1"}, "a pin lost later is not counted as removed");
+  plan = PlanAndApply(&again, later, &record, "an unpin, and a pin lost at a later start");
+  Check(Count(plan, "node.trash") == 1 && plan.released == std::set<std::string>{"pin1"}, "the unpin is sent, the lost pin is let go of");
+  // A Profile with no window speaks for nothing.
   record = Published();
-  PlanAndApply(&again, snap, &record, "an older record");
+  PlanAndApply(&again, snap, &record, "again");
   PublishSnapshot closed = without(now, {"pin1", "pin2", "pin3", "fav1"});
   closed.covered = {"someone-else"};
-  Check(PlanPublish(closed, record, "br0wser1").after.pins_checked.empty(), "not checked");
+  Check(PlanPublish(closed, record, "br0wser1").released.empty() && PlanPublish(closed, record, "br0wser1").ops == 0, "nothing is let go of or sent");
   // A Profile that was deleted takes its pins.
   PublishSnapshot deleted;
   deleted.pins_kept = true;
