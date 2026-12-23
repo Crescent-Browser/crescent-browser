@@ -34,6 +34,17 @@ namespace crescent {
 // before.
 bool MaybeOpenExternalLink(Profile* profile, const GURL& url, bool untrusted_launch);
 
+#if BUILDFLAG(IS_WIN)
+// Windows hands a link from another app over on a command line: a start's own, or a second start's passed to the running browser. StartupBrowserCreatorImpl calls
+// these so that it follows Settings > Links as MaybeOpenExternalLink does on macOS.
+// Whether Crescent opens this link, so the start leaves it out of its tabs.
+bool TakesCommandLineLink(Profile* profile, const GURL& url, bool untrusted_launch);
+// Opens a link it takes: after the current task, and once no session is being restored, beside the windows the start made.
+void OpenCommandLineLink(Profile* profile, const GURL& url);
+// A window of the Profile is open: a start that brought only links Crescent takes has none to make.
+bool HasMainWindow(Profile* profile);
+#endif
+
 // Tells links.toml's rules (link_file_routes.h) every Profile's name as Profiles shows it, so a rule whose `profile` names none can be reported. Called when a
 // window starts and whenever a Profile is added, renamed or removed.
 void PublishProfileNamesForLinkRoutes();

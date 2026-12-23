@@ -19,12 +19,25 @@
 #include <errno.h>
 #include <sys/stat.h>
 #else
+#include <windows.h>
+
 #include "base/files/file_enumerator.h"
+#include "base/win/scoped_handle.h"
 #endif
 
 namespace crescent {
 
 namespace {
+
+#if BUILDFLAG(IS_WIN)
+// A link or a junction whose target cannot be reached. It has a folder's attributes all the same, so only following it tells.
+bool LeadsNowhere(const base::FilePath& path) {
+  return base::IsLink(path) &&
+         !base::win::ScopedHandle(::CreateFileW(path.value().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                                                OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, nullptr))
+              .is_valid();
+}
+#endif
 
 void Warn(config::ThemeStatus* status, std::string line) {
   if (status->warnings.size() < config::kMaxThemeWarnings) {
@@ -168,7 +181,6 @@ void LoadOmarchy(const base::FilePath& omarchy_folder, const std::map<std::strin
 
 // The names of the folders in `themes` (a link to a folder is one, as in the rest of the config folder), looking at no more than kMaxThemeFolderEntries entries;
 // `cut_short` where there are more, `unreadable` where the folder is there and cannot be listed, `dangling` where an entry is a link that points nowhere.
-// The Windows branch, and LinkedThemeTargets below, need checking with the Windows port (#264).
 std::vector<std::string> ListThemeFolders(const base::FilePath& themes, bool* cut_short, bool* unreadable, bool* dangling) {
   std::vector<std::string> names;
   size_t entries = 0;
@@ -195,14 +207,28 @@ std::vector<std::string> ListThemeFolders(const base::FilePath& themes, bool* cu
     }
   }
 #else
-  base::FileEnumerator folder(themes, /*recursive=*/false, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES);
+  // As above: not there is "no themes"; a link to nowhere, and a folder that cannot be listed, may hold some.
+  if (LeadsNowhere(themes)) {
+    if (unreadable) *unreadable = true;
+    return names;
+  }
+  base::FileEnumerator folder(themes, /*recursive=*/false, base::FileEnumerator::FILES | base::FileEnumerator::DIRECTORIES, base::FilePath::StringType(),
+                              base::FileEnumerator::FolderSearchPolicy::MATCH_ONLY, base::FileEnumerator::ErrorPolicy::STOP_ENUMERATION);
   for (base::FilePath path = folder.Next(); !path.empty(); path = folder.Next()) {
     if (++entries > config::kMaxThemeFolderEntries) {
       *cut_short = true;
       break;
     }
-    if (folder.GetInfo().IsDirectory()) names.push_back(path.BaseName().AsUTF8Unsafe());
+    if (!folder.GetInfo().IsDirectory()) continue;
+    if (!LeadsNowhere(path)) {
+      names.push_back(path.BaseName().AsUTF8Unsafe());
+    } else if (dangling) {
+      *dangling = true;
+    }
   }
+  // A file where the folder should be holds no themes (FILE_ERROR_FAILED, as POSIX has ENOTDIR).
+  const base::File::Error error = folder.GetError();
+  if (unreadable) *unreadable = error != base::File::FILE_OK && error != base::File::FILE_ERROR_NOT_FOUND && base::DirectoryExists(themes);
 #endif
   return names;
 }
@@ -262,7 +288,15 @@ UserThemeFiles ReadUserThemes(const base::FilePath& config_folder, const std::ma
   bool cut_short = false;
   std::vector<std::string> names = ListThemeFolders(themes, &cut_short, &result.unreadable);
   // The config folder itself may be the link that leads nowhere.
+#if BUILDFLAG(IS_WIN)
+  // Or a folder around it, Crescent's own in %APPDATA%: up to the nearest one that is there, as config_service.cc looks for the files.
+  for (base::FilePath folder = config_folder; !result.unreadable; folder = folder.DirName()) {
+    result.unreadable = LeadsNowhere(folder);
+    if (base::PathExists(folder) || folder.DirName() == folder) break;
+  }
+#else
   result.unreadable = result.unreadable || (base::IsLink(config_folder) && !base::DirectoryExists(config_folder));
+#endif
   config::ThemeFolders chosen = config::SelectThemeFolders(std::move(names), cut_short);
 
   std::vector<config::ThemeSource> sources;
@@ -327,6 +361,13 @@ std::vector<base::FilePath> LinkedThemeTargets(const base::FilePath& config_fold
   if (config_folder.empty()) return targets;
   auto add = [&targets, dangling](const base::FilePath& link) {
     if (!base::IsLink(link)) return;
+#if BUILDFLAG(IS_WIN)
+    // MakeAbsoluteFilePath does not follow links here: the path stays the link's own, which the watcher opens through it.
+    if (LeadsNowhere(link)) {
+      *dangling = true;
+      return;
+    }
+#endif
     const base::FilePath target = base::MakeAbsoluteFilePath(link);
     // Only folders and regular files: a watcher opens what it watches, and a pipe would hold it for ever.
     if (target.empty()) {

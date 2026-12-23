@@ -1177,6 +1177,13 @@ void IdleWatch::Check() {
   const auto* pref = prefs->FindPreference(kQuickWindowIdlePref);
   const int minutes = pref && pref->GetValue()->is_int() ? pref->GetValue()->GetInt() : 0;
   if (!QuickWindowIdleExpired(minutes, now - inactive_since_)) return;
+#if !BUILDFLAG(IS_MAC)
+  // The only window on screen, with other Profiles' behind it: closing it would quit the browser, which nobody asked for.
+  if (OnlyHiddenWindowsWouldBeLeft(window_.get())) {
+    inactive_since_ = now;
+    return;
+  }
+#endif
   if (!ArchiveQuickWindowPage(window_.get())) {
     inactive_since_ = now;  // nothing to keep: stay, and look again a whole interval from now
     return;
@@ -1371,6 +1378,28 @@ void PublishProfileNamesForLinkRoutes() {
   }
   LinkFileRoutes::Get().SetProfileNames(std::move(names));
 }
+
+#if BUILDFLAG(IS_WIN)
+bool TakesCommandLineLink(Profile* profile, const GURL& url, bool untrusted_launch) {
+  if (!profile || !CanOpenWindowFor(profile)) return false;
+  const ExternalLinkFacts link{.setting_on = profile->GetPrefs()->GetBoolean(kQuickWindowPref),
+                               .off_the_record = profile->IsOffTheRecord(),
+                               .untrusted_launch = untrusted_launch,
+                               .web = url.SchemeIsHTTPOrHTTPS(),
+                               .window_open = true};  // the start ends with one
+  const bool routed = !link.off_the_record && RoutedSpace(profile, url).has_value();
+  return ExternalLinkDestinationFor(link, routed) != ExternalLinkDestination::kAsBefore;
+}
+
+void OpenCommandLineLink(Profile* profile, const GURL& url) {
+  OpenAfterRestore(profile, url);
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&OpenPendingLinks, false));
+}
+
+bool HasMainWindow(Profile* profile) {
+  return profile && MainWindow(profile);
+}
+#endif
 
 bool MaybeOpenExternalLink(Profile* profile, const GURL& url, bool untrusted_launch) {
   if (!profile) return false;

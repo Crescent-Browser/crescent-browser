@@ -9,6 +9,7 @@
 #include <vector>
 
 #include "crescent/now_playing.h"
+#include "crescent/profile_handoff.h"
 #include "crescent/tab_switcher.h"
 #include "ui/aura/window.h"
 #include "ui/aura/window_tree_host.h"
@@ -56,7 +57,26 @@ BOOL CALLBACK AddWindowAbove(HWND other, LPARAM data) {
   return TRUE;
 }
 
+HWND HandleOf(gfx::NativeWindow window) { return window && window->GetHost() ? window->GetHost()->GetAcceleratedWidget() : nullptr; }
+
 }  // namespace
+
+bool IsMinimizedFromMaximized(gfx::NativeWindow window) {
+  WINDOWPLACEMENT placement = {.length = sizeof(placement)};
+  HWND handle = HandleOf(window);
+  return handle && ::IsIconic(handle) && ::GetWindowPlacement(handle, &placement) && (placement.flags & WPF_RESTORETOMAXIMIZED);
+}
+
+void SetWindowCloaked(gfx::NativeWindow window, bool cloaked) {
+  const BOOL value = cloaked ? TRUE : FALSE;
+  if (HWND handle = HandleOf(window)) ::DwmSetWindowAttribute(handle, DWMWA_CLOAK, &value, sizeof(value));
+}
+
+bool IsForegroundApp() {
+  DWORD process = 0;
+  ::GetWindowThreadProcessId(::GetForegroundWindow(), &process);
+  return process == ::GetCurrentProcessId();
+}
 
 bool IsControlKeyHeld() { return IsKeyDown(VK_CONTROL); }
 
@@ -75,7 +95,7 @@ bool IsTrackingEvents() {
 // cloak, click-through ones, and display-sized see-through tool windows, which are overlays rather than something that covers the page (a full-screen player kept on top does cover it). Only bounds, styles and
 // owners are read: no titles or contents.
 std::vector<gfx::Rect> WindowsAbove(gfx::NativeWindow window) {
-  AboveSearch search = {.own = window && window->GetHost() ? window->GetHost()->GetAcceleratedWidget() : nullptr};
+  AboveSearch search = {.own = HandleOf(window)};
   if (search.own) ::EnumWindows(&AddWindowAbove, reinterpret_cast<LPARAM>(&search));
   return std::move(search.above);
 }

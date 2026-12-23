@@ -387,8 +387,12 @@ class PreviewController : public ProfileObserver {
         base::BindRepeating(&PreviewController::Drop, weak_.GetWeakPtr()));
     shown_delegate_ = warm_.front().delegate.get();
     warm_.front().hidden_since = base::TimeTicks();
+    SitePreview fitted = *pending_site_;
+    const gfx::Rect tile_bounds = tile->GetBoundsInScreen();
+    const gfx::Rect work_area = display::Screen::Get()->GetDisplayMatching(tile_bounds).work_area();
+    fitted.height = PreviewHeightFor(fitted.height, tile_bounds.y() - work_area.y(), work_area.bottom() - tile_bounds.bottom());
     auto view = std::make_unique<PreviewView>(
-        contents, *pending_site_,
+        contents, fitted,
         base::BindRepeating(&PreviewController::Create, weak_.GetWeakPtr(), pending_window_,
                             pending_site_->create));
     bubble_ = std::make_unique<views::BubbleDialogDelegate>(tile, views::BubbleBorder::TOP_LEFT);
