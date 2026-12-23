@@ -1108,6 +1108,55 @@ void SyncedAccountsOfASetAsideCutShort() {
   }
 }
 
+// An archive's binding file is read once a look. Held by another program then, and let go before the scan, the archive has been matched to no pairing and its replica not
+// asked: it must not count as read.
+void SyncedAccountsOfABindingHeld() {
+  using crescent::mac_sync::PairingsIn;
+  using crescent::mac_sync::SavedLinks;
+  using crescent::mac_sync::ScanSyncedAccounts;
+  using crescent::mac_sync::WithSetAsidePairings;
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a user data folder");
+  const base::FilePath root = dir.GetPath();
+  const auto put = [&root](const std::string& folder, const char* file, const std::string& text) {
+    const base::FilePath to = root.AppendASCII(folder);
+    return base::CreateDirectory(to) && base::WriteFile(to.AppendASCII(file), text);
+  };
+  const auto owner = [](const std::map<std::string, std::string>& map, const std::string& folder) { return map.count(folder) ? map.at(folder) : std::string(); };
+  const std::string a = crescent::cloud::ReplicaSlotFolder(crescent::cloud::ReplicaSlotKey("user-a"));
+  const std::string b = crescent::cloud::ReplicaSlotFolder(crescent::cloud::ReplicaSlotKey("user-b"));
+  const std::string retired = "Crescent Retired Client 20261223-000000";
+  const base::FilePath binding = root.AppendASCII(retired).AppendASCII("account");
+  base::DictValue slots;
+  slots.Set(crescent::cloud::ReplicaSlotKey("user-a"), base::DictValue().Set("relationship", "rel-a").Set("folder", a));
+  slots.Set(crescent::cloud::ReplicaSlotKey("user-b"), base::DictValue().Set("relationship", "rel-b").Set("folder", b));
+  Check(put("Default", "Preferences", "{\"crescent\":{\"profile_id\":\"mine\"}}") && put(b, "account", "rel-b") &&
+            put(b, "pending-links.json", "{\"links\":[{\"folder\":\"Default\",\"remote\":\"x\"}]}") && base::CreateDirectory(binding),
+        "one pairing names the Profile; an archive's binding file cannot be read");
+  auto pairings = WithSetAsidePairings(root, PairingsIn(slots, {}, ""));
+  Check(base::DeleteFile(binding) && put(retired, "account", "rel-a"), "let go before the scan");
+  base::DictValue map;
+  auto scan = ScanSyncedAccounts(root, pairings);
+  crescent::mac_sync::FillSyncedAccounts(&map, scan.found);
+  Check(!scan.complete && !map.FindString("Default") && owner(scan.unsettled, "Default") == "?", "the archive was not matched: the other pairing's name is not written down");
+  pairings = WithSetAsidePairings(root, PairingsIn(slots, {}, ""));
+  const SavedLinks stored{{retired, std::vector<std::string>{"Default"}}};
+  scan = ScanSyncedAccounts(root, pairings, stored);
+  Check(scan.complete && owner(scan.found, "Default") == "?", "the next look matches it and asks its replica: two accounts");
+  // The same of a matched archive whose own record cannot be read.
+  Check(base::CreateDirectory(root.AppendASCII(retired).AppendASCII(crescent::mac_sync::kSetAsideFile)), "its record cannot be read");
+  scan = ScanSyncedAccounts(root, pairings, SavedLinks{{retired, std::vector<std::string>()}});
+  Check(!scan.complete && !scan.found.count("Default") && owner(scan.unsettled, "Default") == "?", "nor is a matched archive with an unreadable record read");
+  // A guess is no better than a name while such a copy is not read.
+  Check(base::DeletePathRecursively(root.AppendASCII(retired)) && base::CreateDirectory(binding) && put("Profile 1", "Preferences", "{\"crescent\":{\"profile_id\":\"other\"}}") &&
+            put(b, "published.json", ""),
+        "a record cut short beside an archive whose binding cannot be read");
+  pairings = WithSetAsidePairings(root, PairingsIn(slots, {}, ""));
+  scan = ScanSyncedAccounts(root, pairings);
+  Check(owner(scan.unsettled, "Profile 1") == "?" && crescent::mac_sync::FoldersKeptFromHub({}, scan.unsettled, "user-b", {}).contains("Profile 1"),
+        "a Profile nothing names is not taken for the account of the file that is cut short");
+}
+
 // A Hub turned on with no account took every Profile there was. Before it is given to an account, what it holds is looked at: another account's library in it, and it is
 // set aside.
 void HubClaimLooksIntoTheVault() {
@@ -2999,6 +3048,7 @@ int main() {
   SyncedAccountsContested();
   SyncedAccountsOfARejoinCutShort();
   SyncedAccountsOfASetAsideCutShort();
+  SyncedAccountsOfABindingHeld();
   HubClaimLooksIntoTheVault();
   HubStartsFromAProfileItReads();
   HubRestsWhileItIsJudged();
