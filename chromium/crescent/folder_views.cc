@@ -229,6 +229,22 @@ class SidebarFolderGroup : public views::View {
  public:
   explicit SidebarFolderGroup(bool show_backdrop) : show_backdrop_(show_backdrop) {}
 
+  // The folder's rows (every child but its header) start `insets` in. In the
+  // collapsed sidebar, which is one icon wide, they do not: the indent would
+  // leave no room for their icons.
+  void SetRowInsets(const gfx::Insets& insets) {
+    row_insets_ = insets;
+    FitRows();
+  }
+  void OnBoundsChanged(const gfx::Rect& previous_bounds) override {
+    views::View::OnBoundsChanged(previous_bounds);
+    const bool one_icon = width() > 0 && width() <= kOneIconWidth;
+    if (one_icon == one_icon_) return;
+    one_icon_ = one_icon;
+    FitRows();
+    InvalidateLayout();
+  }
+
   void OnPaintBackground(gfx::Canvas* canvas) override {
     const auto* colors = GetColorProvider();
     if (!show_backdrop_ || children().size() <= 1 || !colors) return;
@@ -250,7 +266,25 @@ class SidebarFolderGroup : public views::View {
   }
 
  private:
+  // A little over the collapsed sidebar's rows (and what is left for a deep
+  // folder in the narrowest open sidebar): room for an icon, not for an indent.
+  static constexpr int kOneIconWidth = 48;
+  void FitRows() {
+    for (views::View* row : children()) {
+      if (row == children().front()) continue;  // the header
+      row->SetProperty(views::kMarginsKey, one_icon_ ? gfx::Insets() : row_insets_);
+      // A page's row holds its own space before the icon (a split's is in its
+      // layout). The collapsed row is 24 wide: the icon is in its middle.
+      if (auto* page = views::AsViewClass<views::LabelButton>(row)) {
+        gfx::Insets space = page->GetInsets();
+        space.set_left(one_icon_ ? 4 : 12);
+        page->SetBorder(views::CreateEmptyBorder(space));
+      }
+    }
+  }
   const bool show_backdrop_;
+  gfx::Insets row_insets_;
+  bool one_icon_ = false;
 };
 BEGIN_METADATA(SidebarFolderGroup)
 END_METADATA
@@ -1078,7 +1112,7 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     row_button_->SetHasInkDropActionOnClick(true);
     views::InkDrop::Get(row_button_.get())->SetMode(views::InkDropHost::InkDropMode::ON);
     // Without a color of its own the hover circle is Chromium's placeholder: red.
-    views::InkDrop::Get(row_button_.get())->SetBaseColor(kColorToolbarButtonIcon);
+    views::InkDrop::Get(row_button_.get())->SetBaseColor(kColorTabForegroundInactiveFrameActive);  // the icon's
     views::InstallCircleHighlightPathGenerator(row_button_.get());
     // Laid out always, drawn and hit while the row shows it (PinRowButtonView).
     row_button_->GetViewAccessibility().SetIsIgnored(true);
@@ -2943,6 +2977,7 @@ class CrescentFolderPanel : public views::View, public views::ViewObserver, publ
             base::NumberToString16(shown) + (shown == 1 ? u" tab shown" : u" tabs shown"));
       }
       AppendList(group, browser, children, pins, kept_tabs, id, depth + 1, filter);
+      group->SetRowInsets(FolderChildRowInsets(depth + 1));
       return parent->AddChildView(std::move(owned_group));
     }
   }

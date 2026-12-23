@@ -376,6 +376,29 @@ index 3ad170662f..cf2dc536ea 100644
      BrowserElementsViews* browser_elements_views =
          BrowserElementsViews::From(browser_window_interface_);
      if (global_scope || browser_full_screen) {
+diff --git a/chrome/browser/ui/toasts/toast_view.cc b/chrome/browser/ui/toasts/toast_view.cc
+index 698fdf1cbc..6802a2f05a 100644
+--- a/chrome/browser/ui/toasts/toast_view.cc
++++ b/chrome/browser/ui/toasts/toast_view.cc
+@@ -626,9 +626,15 @@ gfx::Rect ToastView::GetBubbleBounds() {
+       anchor_view->GetWidget()->GetWindowBoundsInScreen();
+ 
+   // A wide toast in a narrow browser window needs to be compressed to fit.
+-  const int minimum_margin = ChromeLayoutProvider::Get()->GetDistanceMetric(
+-                                 DISTANCE_TOAST_BUBBLE_BROWSER_WINDOW_MARGIN) -
+-                             views::BubbleBorder::kShadowBlur;
++  // Crescent: its own toasts have no shadow around them to take off. Without
++  // this they reach over the edge of a window whose page has no inset (Little
++  // Crescent).
++  const int minimum_margin =
++      crescent_accent_
++          ? 8
++          : ChromeLayoutProvider::Get()->GetDistanceMetric(
++                DISTANCE_TOAST_BUBBLE_BROWSER_WINDOW_MARGIN) -
++                views::BubbleBorder::kShadowBlur;
+   const int width =
+       std::min(preferred_size.width(),
+                std::max(anchor_widget_bounds.width() - 2 * minimum_margin, 0));
 diff --git a/chrome/browser/ui/toolbar/BUILD.gn b/chrome/browser/ui/toolbar/BUILD.gn
 index 042afd1703..c69da17019 100644
 --- a/chrome/browser/ui/toolbar/BUILD.gn
