@@ -5,9 +5,9 @@ called verified.
 """
 from pathlib import Path
 
-# Portable C++ built by the browser too: the sync core, the command layer (issues #64, #69), the snapshot writer, the config core (issue #279) and the update core, with their tests as smokes. CMake
+# Portable C++ built by the browser too: the sync core, the command layer (issues #64, #69), the snapshot writer, the config core (issue #279), the update core and the blocking pack's manifest, with their tests as smokes. CMake
 # files, READMEs and the headless dev Hub and the fake phone stay in the repository.
-PORTABLE_DIRECTORIES = ('sync', 'command', 'snapshot', 'config', 'update')
+PORTABLE_DIRECTORIES = ('sync', 'command', 'snapshot', 'config', 'update', 'blocking_pack')
 PORTABLE_SUFFIXES = ('.h', '.cc', '.c', '.txt', '.js')  # .js: the snapshot extractor, which the browser embeds
 PORTABLE_EXCLUDED = ('CMakeLists.txt', 'dev_hub.cc', 'fake_phone.cc')
 

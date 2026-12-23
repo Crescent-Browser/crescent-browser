@@ -47,6 +47,9 @@ class OverlayFilesTests(unittest.TestCase):
         for name in ('json_value.cc', 'manifest.cc', 'pinned_keys.h', 'test/logic_test.cc', 'test/releases.json', 'test/desktop-v0.1.1.update.json'):
             self.assertIn(f'native/core/update/{name}', self.files)
 
+    def test_the_blocking_pack_core_is_staged(self):
+        self.assertIn('native/core/blocking_pack/manifest.cc', self.files)
+
     def test_names_are_relative_and_clean(self):
         for name in self.files:
             self.assertFalse(Path(name).is_absolute(), name)

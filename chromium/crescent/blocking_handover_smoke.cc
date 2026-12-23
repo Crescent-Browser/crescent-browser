@@ -2,15 +2,16 @@
 // The changeover between the blocking pack and the blocker in the app (blocking_handover.h). Standard library only: CMake and the Chromium build both run it.
 #include "crescent/blocking_handover.h"
 
-#include <cstdio>
+#include <iostream>
+#include <string>
 
 using crescent::BlockingHandover;
 
 static int failures = 0;
-static void Check(bool ok, const char* what) {
+static void Check(bool ok, const std::string& what) {
   if (ok) return;
   ++failures;
-  std::fprintf(stderr, "FAIL %s\n", what);
+  std::cerr << "FAIL " << what << "\n";
 }
 
 int main() {
@@ -60,6 +61,6 @@ int main() {
     a = h.WaitEnded();
     Check(a.disable_pack && !a.write && !a.save, "a silent new pack is switched off; the floor was on all along");
   }
-  std::printf(failures ? "BLOCKING_HANDOVER_FAIL %d\n" : "BLOCKING_HANDOVER_PASS\n", failures);
+  std::cout << (failures ? "BLOCKING_HANDOVER_FAIL" : "BLOCKING_HANDOVER_PASS") << "\n";
   return failures ? 1 : 0;
 }
