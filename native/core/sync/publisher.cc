@@ -2079,7 +2079,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       continue;
     }
     // The browser has it (an address the Hub does not take, a folder that is not there): it was not removed, and the Hub keeps what it was last given.
-    if (refused.count(id) || !now.left_out.empty()) {  // (or it may be in a Profile that is left out: publisher.h)
+    if (refused.count(id)) {
       after.entries[id] = e;
       in_place.push_back(id);
       continue;
@@ -2241,6 +2241,12 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       }
     }
     let_go_of_staying();
+  }
+  // What is gone may be in a Profile that is left out, under another id (publisher.h): it waits. (Asked last: a pin that was lost is let go of above all the same, with the folders it was in.)
+  if (!now.left_out.empty()) {
+    for (const std::string& id : dropped_now) after.entries[id] = before.entries.at(id);
+    dropped_now.clear();
+    dropped_set.clear();
   }
   const uint64_t generation = before.generation + (dropped_now.empty() ? 0 : 1);
   after.generation = generation;
@@ -2945,13 +2951,17 @@ std::vector<DroppedCount> CountDropped(const PublishSnapshot& now, const Publish
     };
     // The folders and Spaces that hold a lost pin stay with it (PlanPublish), so they are no removal either.
     std::set<std::string> holding;
+    std::map<std::string, std::string> moved;  // what the person has moved here: the send moves it first
+    for (const PublishNode& n : now.nodes)
+      if (const auto known = record.entries.find(n.id); known != record.entries.end() && known->second.parent != n.parent) moved.emplace(n.id, n.parent);
     for (const auto& [lost, entry] : record.entries) {
       if (entry.gone_at || have.count(lost) || hub_hidden(lost) || !LostPin(now, lost, entry)) continue;
       std::string at = lost;
       for (size_t step = 0; step <= record.entries.size() + (hub ? hub->size() : 0); ++step) {
         const auto there = hub ? hub->find(at) : std::map<std::string, HubNode>::const_iterator();
         const auto known = record.entries.find(at);
-        if (hub && there != hub->end()) at = OwnerOf(there->second.parent);
+        if (const auto here = moved.find(at); here != moved.end()) at = OwnerOf(here->second);
+        else if (hub && there != hub->end()) at = OwnerOf(there->second.parent);
         else if (known != record.entries.end()) at = OwnerOf(known->second.parent);
         else break;
         if (!holding.insert(at).second) break;

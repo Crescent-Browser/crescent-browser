@@ -1009,6 +1009,28 @@ void LostPins() {
     for (const std::map<std::string, HubNode>* hub : {&there, static_cast<const std::map<std::string, HubNode>*>(nullptr)})
       for (const DroppedCount& count : CountDropped(lost, before, hub))
         for (const std::string& id : count.ids) Check(!holding.count(id), "a folder or Space that holds a lost pin is no removal: " + id);
+    // A folder the person took such a folder out of, and then deleted, is one.
+    PublishSnapshot nested = snap;
+    PublishNode outer, inner;
+    outer.id = "folder-outer"; outer.type = "folder"; outer.parent = space; outer.name = "Outer";
+    inner.id = "folder-inner"; inner.type = "folder"; inner.parent = "folder-outer"; inner.name = "Inner";
+    nested.nodes.push_back(outer);
+    nested.nodes.push_back(inner);
+    PublishNode page = *std::find_if(snap.nodes.begin(), snap.nodes.end(), [](const PublishNode& n) { return n.id == "pin1"; });
+    page.id = "pin-inner";
+    page.parent = "folder-inner";
+    nested.nodes.push_back(page);
+    Host outers;
+    Published had;
+    PlanAndApply(&outers, nested, &had, "base");
+    const std::map<std::string, HubNode> tree = HubNodes(outers.hub->Call("tree", Json::MakeObject()));
+    PublishSnapshot taken_out = without(nested, {"folder-outer", "pin-inner"});
+    taken_out.pins_kept = true;
+    for (PublishNode& n : taken_out.nodes) if (n.id == "folder-inner") n.parent = space;
+    for (const std::map<std::string, HubNode>* hub : {&tree, static_cast<const std::map<std::string, HubNode>*>(nullptr)}) {
+      const std::vector<DroppedCount> counts = CountDropped(taken_out, had, hub);
+      Check(counts.size() == 1 && counts.front().ids == std::set<std::string>{"folder-outer"}, "the emptied folder that was deleted is counted");
+    }
   }
   // An ordinary tab of an older session with a pin's id does not unpin it on the Hub; one the person unpinned does.
   {
@@ -1092,6 +1114,11 @@ void LostPins() {
     Check(moved.ops == 0 && moved.released.empty() && moved.after.Serialize() == kept, "a removal waits until every Profile is written");
     other.left_out.clear();
     Check(PlanPublish(other, record, "br0wser1").ops == 1, "and goes then");
+    // A pin that was lost there comes back all the same.
+    other.removed_pins.clear();
+    other.left_out = {"someone-else"};
+    const PublishPlan lost = PlanPublish(other, record, "br0wser1");
+    Check(lost.ops == 0 && lost.released == std::set<std::string>{"pin3"} && !lost.after.entries.count("pin3"), "a lost pin does not wait for the other Profile's files");
     unwritten.covered.clear();
     unwritten.left_out.clear();
     Check(PlanPublish(unwritten, record, "br0wser1").ops == 3, "written, all of it is");
