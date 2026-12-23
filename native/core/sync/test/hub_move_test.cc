@@ -432,7 +432,7 @@ struct Mac {
   int next = 0;
   size_t sent = 0, applied = 0, kept = 0, spaces_deleted = 0;
   bool send_held = false;                   // a send that would trash a large part of a Profile waits for the person (publisher.h: CountDropped)
-  std::set<std::string> send_confirmed;     // Profiles whose mass removal the person confirmed ("Remove them")
+  ApprovedRemovals send_confirmed;          // what the person agreed to remove ("Remove them")
 
   PublishSnapshot View(const std::map<std::string, HubNode>* hub) const {
     PublishSnapshot out = snap;
@@ -581,7 +581,7 @@ bool SendMayGo(Mac* m, const PublishSnapshot& view) {
   m->send_held = false;
   if (!g_apply.hold_mass_removals) return true;
   for (const DroppedCount& count : CountDropped(view, Published::Parse(m->record))) {
-    if (count.mass() && !m->send_confirmed.count(count.profile)) m->send_held = true;
+    if (count.mass() && !RemovalApproved(m->send_confirmed, count.profile, count.ids)) m->send_held = true;
   }
   return !m->send_held;
 }

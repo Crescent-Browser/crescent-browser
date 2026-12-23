@@ -51,6 +51,7 @@
 #include "chrome/browser/ui/profiles/profile_picker.h"
 #include "chrome/common/chrome_constants.h"
 #include "crescent/import_persistence.h"
+#include "crescent/prefs_on_disk.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/startup/startup_tab.h"
 #include "chrome/browser/ui/startup/startup_tab_provider.h"
@@ -1677,9 +1678,9 @@ void MacSync::DismissNotice(const std::string& id) {
   Notify();
 }
 
-void MacSync::AnswerHeld(mass_removal::Direction direction, const std::string& profile, bool remove) {
-  mass_removal::Answer(&answers_, direction, profile, remove);
-  view_.held.erase(std::remove_if(view_.held.begin(), view_.held.end(), [&](const mass_removal::Held& held) { return held.direction == direction && held.profile == profile; }), view_.held.end());
+void MacSync::AnswerHeld(mass_removal::Held shown, bool remove) {  // (by value: it may be one of view_.held)
+  mass_removal::Answer(&answers_, shown, remove);
+  view_.held.erase(std::remove_if(view_.held.begin(), view_.held.end(), [&](const mass_removal::Held& held) { return held.direction == shown.direction && held.profile == shown.profile; }), view_.held.end());
   requested_ = true;  // a round that uses the answer, at once
   not_before_ms_ = 0;
   Notify();
@@ -2792,7 +2793,7 @@ void MacSync::ApplyStep(uint64_t id) {
   options.hold_mass_removals = true;
   options.device = r.device;  // a pin another computer or a phone unpinned is unpinned here too, and stays open (owner decision 2026-12-09)
   options.last_space_follows_trash = true;  // a Profile's last Space deleted on another computer is deleted here too (Delete Space, the pages in the Archive)
-  options.confirmed_profiles = answers_.apply_remove;
+  options.confirmed_removals = answers_.apply_remove;
   options.keep_profiles = answers_.apply_keep;
   const sync::ApplyPlan plan = sync::PlanApply(snapshot, record, r.hub, options);
   {
@@ -2992,21 +2993,9 @@ void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceC
           PrefService* prefs = profile->GetPrefs();
           Expect check;
           check.file = profile->GetPath().Append(chrome::kPreferencesFilename);
-          // Every preference an apply round can change: a value it set must be on disk, and one it cleared must be gone from the file.
-          for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref}) {
-            const PrefService::Preference* pref = prefs->FindPreference(key);
-            if (!pref) continue;
-            if (pref->IsDefaultValue()) check.absent.push_back(key);
-            else check.present.Set(key, prefs->GetDict(key).Clone());
-          }
-          if (const PrefService::Preference* pref = prefs->FindPreference(::prefs::kProfileName)) {
-            if (pref->IsDefaultValue()) check.absent.push_back(::prefs::kProfileName);
-            else check.present.Set(::prefs::kProfileName, prefs->GetString(::prefs::kProfileName));
-          }
-          if (const PrefService::Preference* pref = prefs->FindPreference(::prefs::kProfileUsingDefaultName)) {
-            if (pref->IsDefaultValue()) check.absent.push_back(::prefs::kProfileUsingDefaultName);
-            else check.present.Set(::prefs::kProfileUsingDefaultName, prefs->GetBoolean(::prefs::kProfileUsingDefaultName));
-          }
+          // Every preference an apply round can change: a value it set must be on disk, and one it cleared must be gone from the file (prefs_on_disk.h; the pins are lists).
+          ExpectOnDisk(*prefs, {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref, ::prefs::kProfileName, ::prefs::kProfileUsingDefaultName},
+                       &check.present, &check.absent);
           // The Profile Attributes' own copy of the name (Local State, `profile.info_cache.<folder>.name`). The round WRITES the name pref, so the same stored name is what is verified: never the entry's display
           // name (GetLocalProfileName), which is an enterprise label for a managed Profile and then differs from `name` for good. Nothing was written when the pref holds its default.
           if (manager) {
@@ -3032,7 +3021,10 @@ void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceC
       },
       std::move(weak), std::move(done));
   auto barrier = base::BarrierClosure(profiles.size() + 1, std::move(verify));
-  for (Profile* profile : profiles) profile->GetPrefs()->CommitPendingWrite(barrier);
+  for (Profile* profile : profiles) {
+    for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref}) MarkForWriting(profile->GetPrefs(), key);  // (a write that failed is made again)
+    profile->GetPrefs()->CommitPendingWrite(barrier);
+  }
   if (g_browser_process && g_browser_process->local_state()) g_browser_process->local_state()->CommitPendingWrite(barrier);
   else barrier.Run();
 }
@@ -3126,7 +3118,34 @@ void MacSync::SendStep(uint64_t id) {
   }
   SetPhase(View::Phase::kSyncing);
   const bool merge = merge_actor_pending_;
-  if (!DesktopSyncJoin::Get()->PostToReplica<SendResult>(base::BindOnce(&SendTask, std::move(snapshot), merge, answers_), base::BindOnce(&MacSync::OnSent, weak_.GetWeakPtr(), id))) EndRound(id, true);
+  auto send = base::BindOnce(
+      [](base::WeakPtr<MacSync> self, uint64_t id, sync::PublishSnapshot snapshot, bool merge) {
+        if (!self || !self->round_ || self->round_->id != id) return;
+        if (!DesktopSyncJoin::Get()->PostToReplica<SendResult>(base::BindOnce(&SendTask, std::move(snapshot), merge, self->answers_), base::BindOnce(&MacSync::OnSent, self, id)))
+          self->EndRound(id, true);
+      },
+      weak_.GetWeakPtr(), id, std::move(snapshot), merge);
+  // What the record may say was sent is on disk first: a pin, Space or folder the record names and the next start lacks reads as removed
+  // (native/core/sync/publisher.h: PublishSnapshot::pins_kept). A write that failed holds the send (crescent/prefs_on_disk.h).
+  FlushPinSync();
+  std::vector<StoredPrefs> stores;
+  for (const auto& [folder, remote] : links_) {
+    if (Profile* profile = ProfileOfFolder(folder)) stores.push_back({profile->GetPrefs(), profile->GetPath().Append(chrome::kPreferencesFilename)});
+  }
+  if (stores.empty()) {
+    std::move(send).Run();
+    return;
+  }
+  CommitAndCheckOnDisk(stores, {kWorkspaceRegistryPref, kSidebarFoldersPref, kKeptPinsPref, kRemovedPinsPref}, base::BindOnce(
+      [](base::WeakPtr<MacSync> self, uint64_t id, base::OnceClosure send, bool on_disk) {
+        if (on_disk) {
+          std::move(send).Run();
+          return;
+        }
+        LOG(WARNING) << "sync: a Profile's pins could not be written; nothing is sent";
+        if (self) self->EndRound(id, true);
+      },
+      weak_.GetWeakPtr(), id, std::move(send)));
 }
 
 void MacSync::OnSent(uint64_t id, SendResult sent) {
@@ -3167,7 +3186,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
       Notify();
     }
     if (!failed) {
-      for (const std::string& profile : sent.used.send_remove) answers_.send_remove.erase(profile);
+      for (const auto& [profile, ids] : sent.used.send_remove) answers_.send_remove.erase(profile);
       for (const std::string& profile : sent.used.send_keep) answers_.send_keep.erase(profile);
     }
     if (!sent.kept.empty() && !failed) {
@@ -4312,7 +4331,13 @@ void MacSync::ProcessQaEdits(std::string text) {
     const std::string op = StringOf(*edit, "op");
     // What the person does in Settings (the answer to a held removal, an Add row): the same entry points the rows call.
     if (op == "answer") {
-      AnswerHeld(StringOf(*edit, "direction") == "send" ? mass_removal::Direction::kSend : mass_removal::Direction::kApply, StringOf(*edit, "profile"), edit->FindBool("remove").value_or(false));
+      const mass_removal::Direction direction = StringOf(*edit, "direction") == "send" ? mass_removal::Direction::kSend : mass_removal::Direction::kApply;
+      const std::string asked = StringOf(*edit, "profile");
+      for (const mass_removal::Held& held : view_.held) {  // the question as Settings would show it; none, nothing to answer
+        if (held.direction != direction || held.profile != asked) continue;
+        AnswerHeld(held, edit->FindBool("remove").value_or(false));
+        break;  // (view_.held has changed)
+      }
       continue;
     }
     if (op == "stop") {

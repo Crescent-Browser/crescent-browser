@@ -300,7 +300,8 @@ struct Mac {
   int next = 0;
   size_t sent = 0, applied = 0, kept = 0, spaces_deleted = 0;
   bool send_held = false;                   // a send that would trash a large part of a Profile waits for the person (publisher.h: CountDropped)
-  std::set<std::string> send_confirmed;     // Profiles whose mass removal the person confirmed ("Remove them")
+  ApprovedRemovals send_asked;              // what the held question is about
+  ApprovedRemovals send_confirmed;          // what the person agreed to remove ("Remove them")
   std::map<std::string, std::string> archive;  // this computer's Archive: a closed page, and the Space it is kept under
   std::string draft_first;                     // a Space not finished, at the front of this computer's registry: the snapshot leaves it out
   bool cannot_delete_last = false;             // no other Profile here has a Space for the window to move to: Delete Space refuses a Profile's last Space (space_menu.cc)
@@ -482,8 +483,11 @@ bool Make(Mac* m, const ApplyAction& a) {
 bool SendMayGo(Mac* m, const PublishSnapshot& view) {
   m->send_held = false;
   if (!g_apply.hold_mass_removals) return true;
+  m->send_asked.clear();
   for (const DroppedCount& count : CountDropped(view, Published::Parse(m->record))) {
-    if (count.mass() && !m->send_confirmed.count(count.profile)) m->send_held = true;
+    if (!count.mass() || RemovalApproved(m->send_confirmed, count.profile, count.ids)) continue;
+    m->send_held = true;
+    m->send_asked[count.profile] = count.ids;
   }
   return !m->send_held;
 }
@@ -1471,13 +1475,13 @@ void MassRemoval(uint64_t seed, bool joined_side, bool keep) {
     Check(loser.snap.nodes.size() == loser_before, "the lost pages are back (" + std::to_string(loser.snap.nodes.size()) + " of " + std::to_string(loser_before) + ")");
   } else {
     // "Remove them": the send goes out; the other Mac would remove 45 pages at once, so it holds them in turn until its person confirms.
-    loser.send_confirmed = {"pa"};
+    loser.send_confirmed = loser.send_asked;
     for (int i = 0; i < 3; ++i) { HubRound(&w, &hub_mac, false); JoinedRound(&w, &joined, false); }
     Check(!loser.send_held, "confirmed: the send goes");
     Check(LiveUnder(&w, "pa").size() < hub_before, "the Hub has them in the Trash");
     Check(other.snap.nodes.size() == other_before, "the other Mac holds its 45 removals too");
     ApplyOptions confirm = g_apply;
-    confirm.confirmed_profiles = {"pa"};
+    confirm.confirmed_removals = loser.send_confirmed;  // the other Mac is asked about the same pages
     const ApplyOptions saved = g_apply;
     g_apply = confirm;
     Settle(scene.get(), "after remove");

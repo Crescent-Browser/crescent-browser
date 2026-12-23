@@ -123,6 +123,7 @@ struct ApplyPlan {
     size_t removed = 0, total = 0;
     std::vector<std::string> spaces = {};  // the Spaces among them
     bool reorders_spaces = false;          // this plan also puts the Profile's Spaces in another order
+    std::set<std::string> ids = {};        // the nodes held: what the person's "remove" is about (ApplyOptions::confirmed_removals)
   };
   std::vector<Held> held;
 };
@@ -135,10 +136,11 @@ struct ApplyOptions {
   bool spaces_follow_trash = false;
   // Mass removal (publisher.h: IsMassRemoval): more than 25 nodes of a Profile and more than a quarter of what the browser holds there would go at once. Those removals are HELD, not made
   // and not answered: nothing of that Profile is removed or sent back (ApplyPlan::held says what waits), and everything else in the round is applied. The person's answer comes in as
-  // `confirmed_profiles` (they are removed as any removal is) or `keep_profiles` (the browser keeps them, and the Hub gets them back: the kept path every removal the browser refuses takes).
-  // Off by default, so that an older caller never holds anything.
+  // `confirmed_removals` (they are removed as any removal is) or `keep_profiles` (the browser keeps them, and the Hub gets them back: the kept path every removal the browser refuses takes).
+  // A confirmation is for the nodes the person was asked about (ApplyPlan::Held::ids): a mass removal that has grown since is held again. Off by default, so that an older caller never holds anything.
   bool hold_mass_removals = false;
-  std::set<std::string> confirmed_profiles, keep_profiles;  // Profile node ids
+  ApprovedRemovals confirmed_removals;
+  std::set<std::string> keep_profiles;  // Profile node ids
   // A Profile's name is synced like any other name (docs/design/mac-to-mac-sync.md section 5; owner decision 2026-12-07): the Hub's name for a Profile differs from what the record says the
   // browser last told it and the browser's own has not changed since: it is taken (kSetMeta, type "profile", `name` only). Both changed: the browser's stands and is sent. Both desktops turn it
   // on. Off, a Profile's text is left as the Hub has it (the phone sync of before). Only a Profile the snapshot covers is renamed: one the browser has open.
