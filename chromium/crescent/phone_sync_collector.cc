@@ -64,6 +64,11 @@
 namespace crescent::phone_sync {
 namespace {
 
+// A Profile whose pins are not yet as they will be is not read: still restoring, or with a restored pin the put-back pass may rename (window_pins.h).
+bool NotSettled(Profile* profile) {
+  return crescent::ProfileIsRestoring(profile) || RestoredPinsAwaitPutBack(profile);
+}
+
 // The Profile's stable id for the Hub: its own pref, made once.
 std::string ProfileSyncId(PrefService* prefs) {
   std::string id = prefs->GetString(kProfileSyncIdPref);
@@ -503,7 +508,7 @@ std::optional<CollectedProfile> ReadLoadedWithoutWindow(Profile* profile, const 
   // A Profile that had a window in this run and has none now, while the browser goes on (not one whose session is still being put back, and not the windows closing at quit, which the next start
   // restores with the same tabs): the person closed its last window, so it has no open tabs, which the Hub's rows for it must say.
   const bool quitting = browser_shutdown::HasShutdownStarted() || browser_shutdown::IsTryingToQuit();
-  if (listed && ProfilesThatHadAWindow().contains(id) && !crescent::ProfileIsRestoring(profile) && !quitting) {
+  if (listed && ProfilesThatHadAWindow().contains(id) && !NotSettled(profile) && !quitting) {
     listed->closed_all_windows = true;
   }
   return listed;
@@ -524,7 +529,7 @@ bool AnyProfileRestoring() {
   auto* manager = g_browser_process->profile_manager();
   if (!manager) return false;
   for (Profile* profile : manager->GetLoadedProfiles()) {
-    if (profile->IsRegularProfile() && crescent::ProfileIsRestoring(profile)) return true;
+    if (profile->IsRegularProfile() && NotSettled(profile)) return true;
   }
   return false;
 }
@@ -699,7 +704,7 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
     if (auto* manager = g_browser_process->profile_manager()) {
       if (ProfileAttributesEntry* entry = manager->GetProfileAttributesStorage().GetProfileAttributesWithPath(profile->GetPath())) ephemeral = entry->IsEphemeral();
     }
-    if (!ProfileMayBePublished(profile->IsRegularProfile(), crescent::ProfileIsRestoring(profile), IsProfileDirectoryMarkedForDeletion(profile->GetPath()), ephemeral)) {
+    if (!ProfileMayBePublished(profile->IsRegularProfile(), NotSettled(profile), IsProfileDirectoryMarkedForDeletion(profile->GetPath()), ephemeral)) {
       return true;
     }
     if (!windows_of.contains(profile)) {

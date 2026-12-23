@@ -1740,6 +1740,19 @@ void SavedPinsNoWindowHoldsArePutBack() {
   Check(stands == std::map<std::string, std::string>({{"C", "plain"}}), "one saved pin and one copy at a place are the same pin, though its folder differs");
 }
 
+// A send can come before the pass (before another Profile is deleted it does not wait): the Profile waits while the pass may still rename a restored pin.
+void SavedPinsAreNotSentTwice() {
+  using crescent::PutBackMayRename;
+  crescent::RetainedPin a, c;
+  a.identity = "A";
+  c.identity = "C";
+  Check(PutBackMayRename({a, c}, {"B", "C"}), "A did not come back and B is a pin the saved list never had: sent now, the Hub would get A and B");
+  Check(!PutBackMayRename({a, c}, {"A", "C"}), "once B has taken A's identity, and at an ordinary start, nothing waits");
+  Check(!PutBackMayRename({a, c}, {"A"}), "a saved pin that did not come back is put back under its own identity: nothing to wait for");
+  Check(!PutBackMayRename({a, c}, {"A", "C", "B"}), "with every saved pin back, one more stands for none");
+  Check(!PutBackMayRename({}, {"B"}), "with no saved list there is nothing to stand for");
+}
+
 // The passes of a run (kept_pins.h: PinsToPutBack): a popup's tab holds a pin while it is open only, and a window made after the pin was put back gets it too.
 void SavedPinsAreAskedAboutAgain() {
   using crescent::PinsHeld;
@@ -1825,6 +1838,7 @@ int main(int argc, char** argv) {
   APartialRestoreIsNotAnUnpin();
   SavedPinsNoWindowHoldsArePutBack();
   SavedPinsAreAskedAboutAgain();
+  SavedPinsAreNotSentTwice();
   printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

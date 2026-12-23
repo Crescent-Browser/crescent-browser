@@ -122,6 +122,13 @@ struct PinsHeld {
   std::map<std::string, std::pair<std::string, bool>> restored;
 };
 
+// Whether that pass could still give a restored pin a saved identity: one of the restored is not in the list as it was saved (`before`), and one of the saved did not come
+// back. Until the pass has run, the Hub would be told of both.
+inline bool PutBackMayRename(const std::vector<RetainedPin>& before, const std::set<std::string>& restored) {
+  const size_t came_back = static_cast<size_t>(std::ranges::count_if(before, [&](const RetainedPin& pin) { return restored.contains(pin.identity); }));
+  return came_back < before.size() && came_back < restored.size();
+}
+
 // The saved pins to put back then (window_pins.cc: PutBackKeptPins): those of `before` (as the list was saved, less what was removed since) that no window holds. A pin that session
 // restore brought back under an identity the list never had is, by its address in the same Space, one of the missing ones: it stands for that one and no other, and `stands` says
 // which (its identity -> the saved pin's). That is the one in the same folder, a Favorite for a Favorite; failing that, only when one saved pin and one such copy are left at that

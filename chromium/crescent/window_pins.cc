@@ -1336,7 +1336,8 @@ namespace {
 // A session restore may bring back fewer pins than the Profile keeps (a window left out, a session file cut short): they stay saved, and sync reports them as the Profile's,
 // but no window shows them and no new one copies them. So when the windows of a Profile are back, each saved pin that none holds is put into each of them, unloaded, in its
 // Space, folder and place (crescent/kept_pins.h: PinsToPutBack). That pass runs when the Profile's first window is there, and again when a window closes (it may have held the
-// only tab of a saved pin: a popup's, Little Crescent's) or a session restore makes one (the crash bubble's, after the pass: it lacks what the session never had).
+// only tab of a saved pin: a popup's, Little Crescent's), a session restore makes one (the crash bubble's, after the pass: it lacks what the session never had) or brings back
+// a pin the saved list does not have (NotePinRestored).
 constexpr base::TimeDelta kPutBackDelay = base::Seconds(3);
 
 // By Profile directory: those whose first window has asked, those with a pass waiting to run (one at a time), and what the passes of this run have put back.
@@ -1362,6 +1363,9 @@ std::map<base::FilePath, std::set<std::string>>& RestoredPins() {
 // A restored pin that stands for a saved one (kept_pins.h) is that pin: every copy of it takes the saved identity, so the Profile has one pin, now and at the next start.
 // What the copy shows is kept, as of any pin a window holds, and the identity it came back under is let go.
 void TakeSavedIdentity(Profile* profile, const std::vector<BrowserWindowInterface*>& windows, const std::string& held, const std::string& saved) {
+  std::set<std::string>& restored = RestoredPins()[profile->GetPath()];
+  restored.erase(held);
+  restored.insert(saved);
   if (const auto it = Snapshots().find(profile->GetPath()); it != Snapshots().end()) {
     Collected& snapshot = it->second;
     const bool there = snapshot.specs.contains(saved);
@@ -1934,7 +1938,11 @@ void NotePinLeftOpen(content::WebContents* contents, const std::string& identity
 void NotePinRestored(content::WebContents* contents, int pins_only_from) {
   Profile* profile = contents ? Profile::FromBrowserContext(contents->GetBrowserContext()) : nullptr;
   if (!profile || profile->IsOffTheRecord()) return;
-  RestoredPins()[profile->GetPath()].insert(TabArchiveIdentity(contents));
+  const std::string identity = TabArchiveIdentity(contents);
+  RestoredPins()[profile->GetPath()].insert(identity);
+  // (under an identity the saved list does not have: a pass is to see it, also in a window that was there before)
+  const std::vector<RetainedPin>& carried = CarriedPins(profile);
+  if (std::ranges::find(carried, identity, &RetainedPin::identity) == carried.end()) SchedulePutBack(profile);
   const SessionID tab = sessions::SessionTabHelper::IdForTab(contents);
   if (pins_only_from > 0 && tab.is_valid()) RestoredFrom()[tab.id()] = pins_only_from;
 }
@@ -1945,6 +1953,10 @@ void AddRemovedPins(Profile* profile, PresentPins* present) {
   for (const auto& [identity, tab] : LeftOpenPref(profile->GetPrefs())) present->Unpinned(identity, tab);
   if (const auto due = LeftOpenDue().find(profile->GetPath()); due != LeftOpenDue().end())
     for (const auto& [identity, tab] : due->second) present->Unpinned(identity, tab);
+}
+
+bool RestoredPinsAwaitPutBack(Profile* profile) {
+  return !profile->IsOffTheRecord() && PutBackPending().contains(profile->GetPath()) && PutBackMayRename(CarriedPins(profile), RestoredPins()[profile->GetPath()]);
 }
 
 std::set<std::string> RemovedProfilePins(Profile* profile) {
