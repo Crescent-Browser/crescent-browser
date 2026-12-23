@@ -58,8 +58,10 @@ bool IsHiddenByHandOff(BrowserWindowInterface* browser);
 bool OnlyHiddenWindowsWouldBeLeft(BrowserWindowInterface* closing);
 // Closing `closing` would leave only windows a Profile switch hid: a browser that runs with nothing on screen (on a Mac the Dock brings a window back). True: the browser quits as with Exit, once
 // this call is over, and the window stays until then; every Profile's windows are in its session, and the next start shows the one in front.
-// A popup quits nothing: a hidden window is shown again (false: the popup closes). Little Crescent's window is not one of those.
+// False for a popup, which quits nothing (BringWindowBackFor); Little Crescent's window is not one of those.
 bool QuitsInsteadOfClosing(BrowserWindowInterface* closing);
+// `closing` is closing now, nothing asks any more. If it is a popup and the last window on screen, a hidden window takes its place: one of its Profile, or else the one used last.
+void BringWindowBackFor(BrowserWindowInterface* closing);
 #endif
 
 // The first pull of a Mac that joined a Hub (first_pull_policy.h): a regular browser window of `profile` that is created and never shown, so that the Profile can be read and filled while the

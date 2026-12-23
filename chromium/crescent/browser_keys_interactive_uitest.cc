@@ -419,6 +419,16 @@ IN_PROC_BROWSER_TEST_F(TwoProfilesTest, APopupClosedWithItsPageBringsAWindowBack
   ASSERT_TRUE(Soon([&] { return IsHiddenByHandOff(browser()) && Shows(other_); }));
   other_.ExtractAsDangling()->GetWindow()->Close();
   ASSERT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().size() == 2; }));
+  // A page that asks first, and "Stay": nothing else has come up.
+  content::WebContents* const page = popup->GetTabStripModel()->GetActiveWebContents();
+  ASSERT_TRUE(content::NavigateToURL(page, GURL("data:text/html,<script>onbeforeunload=e=>e.preventDefault()</script>")));
+  content::PrepContentsForBeforeUnloadTest(page);
+  popup->GetWindow()->Close();
+  ui_test_utils::WaitForAppModalDialog()->view()->CancelAppModalDialog();
+  Pause(base::Seconds(1));
+  EXPECT_TRUE(Shows(popup));
+  EXPECT_TRUE(IsHiddenByHandOff(browser()));
+  ASSERT_TRUE(content::ExecJs(page, "onbeforeunload = null"));
   popup->GetWindow()->Close();
   EXPECT_TRUE(Soon([&] { return GetAllBrowserWindowInterfaces().size() == 1 && Shows(browser()); }));
   Pause(base::Seconds(1));
