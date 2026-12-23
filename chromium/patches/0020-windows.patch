@@ -874,10 +874,63 @@ index 59255f78f9..dfaf490be3 100644
      return WindowState::kFullscreen;
    }
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-index db24eea4a0..e549ae4ef9 100644
+index db24eea4a0..b764e65379 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-@@ -1290,6 +1290,13 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+@@ -940,6 +940,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+   // Crescent: a hidden sidebar shown from the page's edge floats over the
+   // page, so it is laid out after the page.
+   bool crescent_floating = false;
++  int crescent_top_space = 0;
+   if (IsParentedTo(views().vertical_tab_strip_region_view,
+                    views().browser_view)) {
+     if (layout_data_->tab_strip_type == TabStripType::kVertical) {
+@@ -981,24 +982,24 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+ 
+       // Crescent: with the sidebar on the right, the window's own controls (the
+       // traffic lights on the left, caption buttons on the right) are not over
+-      // the strip: the strip starts below the ones on its side (the
+-      // animation's own top offset counts the leading controls, which aren't
+-      // over a strip on the right), and the first page bar leaves the others
+-      // their room (crescent/page_bar.h).
+-      int crescent_strip_top = 0;
+-      if (crescent_right) {
+-        crescent_strip_top = base::ClampCeil(
+-            params.trailing_exclusion.ContentWithPadding().height());
+-      }
++      // the strip: the strip keeps its content below the ones on its side, and
++      // its backdrop goes on under them (the animation's own top offset counts
++      // the leading controls, which aren't over a strip on the right), and the
++      // first page bar leaves the others their room (crescent/page_bar.h).
++      crescent_top_space =
++          crescent_right
++              ? base::ClampCeil(
++                    params.trailing_exclusion.ContentWithPadding().height())
++              : 0;
+ 
+       vertical_tab_strip_bounds =
+           gfx::Rect(crescent_right ? params.visual_client_area.right() - vertical_tab_strip_width
+                                    : params.visual_client_area.x(),
+                     params.visual_client_area.y() +
+-                        (crescent_right ? crescent_strip_top : vertical_tab_strip_animation.top_offset),
++                        (crescent_right ? 0 : vertical_tab_strip_animation.top_offset),
+                     vertical_tab_strip_width,
+                     params.visual_client_area.height() -
+-                        (crescent_right ? crescent_strip_top : vertical_tab_strip_animation.top_offset));
++                        (crescent_right ? 0 : vertical_tab_strip_animation.top_offset));
+ 
+       if (layout_data_->window_state == WindowState::kFullscreenWithToolbar &&
+           layout_data_->separator_info.adjust_for_missing_separator) {
+@@ -1046,6 +1047,8 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
+         views().vertical_tab_strip_region_view->crescent_floating();
+     crescent_floating = layout_data_->tab_strip_type != TabStripType::kVertical &&
+                         floating && floating->shown() > 0.0;
++    views().vertical_tab_strip_region_view->SetCrescentTopSpace(
++        crescent_top_space);
+     if (!crescent_floating) {
+       layout.AddChild(views().vertical_tab_strip_region_view,
+                       vertical_tab_strip_bounds,
+@@ -1290,6 +1293,13 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(
            infobar_bounds.Inset(gfx::Insets::TLBR(
                0, base::ClampCeil(leading.width()), 0, 0));
          }
@@ -891,7 +944,7 @@ index db24eea4a0..e549ae4ef9 100644
        }
        params.SetTop(params.visual_client_area.y() + infobar_height);
      }
-@@ -1622,8 +1629,13 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
+@@ -1622,8 +1632,13 @@ gfx::Rect BrowserViewTabbedLayoutImpl::CalculateTopContainerLayout(
      if (bookmarks_visible && needs_exclusion &&
          crescent::UsesPageBars(views().browser_view)) {
        const auto leading = params.leading_exclusion.ContentWithPadding();
@@ -976,10 +1029,59 @@ index 7dcb9271d7..4f34ee9a04 100644
  
    if (chrome::CanOpenTaskManager()) {
 diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-index 009dd83dc7..c41e6c51b1 100644
+index 009dd83dc7..ac9faa31b8 100644
 --- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
 +++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
-@@ -983,6 +983,14 @@ void VerticalTabStripRegionView::AddTabStripView(
+@@ -358,6 +358,11 @@ bool VerticalTabStripRegionView::IsPositionInWindowCaption(
+     return false;
+   }
+ 
++  // Crescent: beside the caption buttons there is only the backdrop.
++  if (point.y() < crescent_top_space_) {
++    return true;
++  }
++
+   // Crescent: the Create a Space panel covers the sidebar under its header and
+   // all of it takes clicks. In an empty Space the bottom container below the
+   // tab list is the whole rest of the sidebar's height, and counts as window
+@@ -518,10 +523,11 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+           std::max({button_size.width() + 2 * horizontal_padding,
+                     tab_strip_size.width(), organizer_panel_size.width()})),
+       size_bounds.height().value_or(
+-          button_size.height() +
++          crescent_top_space_ + button_size.height() +
+           std::max(tab_strip_size.height(), organizer_panel_size.height()) +
+           vertical_padding));
+   gfx::Rect available(layout.host_size);
++  available.Inset(gfx::Insets::TLBR(crescent_top_space_, 0, 0, 0));
+ 
+   // There's a bit of padding at the bottom of the tabstrip.
+   available.Inset(gfx::Insets::TLBR(0, 0, vertical_padding, 0));
+@@ -531,7 +537,7 @@ views::ProposedLayout VerticalTabStripRegionView::CalculateProposedLayout(
+       {.child_view = top_button_container_.get(),
+        .visible = !crescent_library_,
+        .bounds = gfx::Rect(
+-           horizontal_padding, 0,
++           horizontal_padding, crescent_top_space_,
+            blending_with_organizer_tray
+                ? button_size.width()
+                : std::max(0, available.width() - 2 * horizontal_padding),
+@@ -925,6 +931,14 @@ void VerticalTabStripRegionView::SetOrganizerPanelShowPercent(double percent) {
+   InvalidateLayout(/*avoid_propagate_during_layout=*/true);
+ }
+ 
++void VerticalTabStripRegionView::SetCrescentTopSpace(int space) {
++  if (crescent_top_space_ == space) {
++    return;
++  }
++  crescent_top_space_ = space;
++  InvalidateLayout(/*avoid_propagate_during_layout=*/true);
++}
++
+ void VerticalTabStripRegionView::UpdatePanelClipAndOpacity() {
+   auto* const bg = background()->AsA<CustomCornersBackground>();
+   if (auto* wash = GetViewByID(crescent::kSidebarFacetWashViewId);
+@@ -983,6 +997,14 @@ void VerticalTabStripRegionView::AddTabStripView(
      list->SetBackgroundColor(std::nullopt);
      list->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
      list->SetOverflowGradientMask(views::ScrollView::GradientDirection::kVertical);
@@ -994,6 +1096,28 @@ index 009dd83dc7..c41e6c51b1 100644
      list->SetVerticalScrollBar(
          std::make_unique<VerticalTabStripScrollBar>(state_controller_));
      list->SetProperty(
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+index 19fc71288c..9b73da8cc9 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.h
+@@ -142,6 +142,9 @@ class VerticalTabStripRegionView final
+     return crescent_library_ && crescent_library_sets_width_;
+   }
+   void SetOrganizerPanelShowPercent(double percent);
++  // Crescent: room kept free at the top for the window's caption buttons, which
++  // lie over a sidebar on the right.
++  void SetCrescentTopSpace(int space);
+   void UpdatePanelClipAndOpacity();
+ 
+   views::Separator* tabs_separator_for_testing() {
+@@ -247,6 +250,7 @@ class VerticalTabStripRegionView final
+   bool crescent_library_sets_width_ = false;
+   raw_ptr<views::View> organizer_panel_view_ = nullptr;
+   double organizer_panel_show_percent_ = 0.0;
++  int crescent_top_space_ = 0;
+ 
+   raw_ptr<views::View> content_area_view_ = nullptr;
+   raw_ptr<VerticalTabStripTopContainer> top_button_container_ = nullptr;
 diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
 index 8a13dfcf20..9cc1cfc548 100644
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.cc

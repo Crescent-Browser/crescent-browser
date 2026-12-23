@@ -34,7 +34,9 @@
 #include "crescent/command_bar.h"
 #include "crescent/profile_handoff.h"
 #include "crescent/sidebar_interactive_test.h"
+#include "crescent/sidebar_list_scroll.h"
 #include "crescent/space_menu.h"
+#include "crescent/tab_appearance.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
 #include "ui/base/clipboard/test/test_clipboard.h"
@@ -45,6 +47,7 @@
 #include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/view_tracker.h"
 #include "ui/views/widget/widget_observer.h"
+#include "ui/views/window/non_client_view.h"
 
 #if BUILDFLAG(IS_WIN)
 #include <windows.h>
@@ -662,6 +665,21 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, F11AndBack) {
   EXPECT_TRUE(Soon([&] { return !browser()->GetWindow()->IsFullscreen() && window_bounds() == before; })) << window_bounds().ToString();
   Type("ok");
   EXPECT_TRUE(Soon([&] { return Text() == "ok"; })) << Text();
+}
+
+// On the right the caption buttons lie over the sidebar, whose backdrop goes on beside them; that part moves the window.
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ASidebarOnTheRightReachesTheTopAndMovesTheWindowThere) {
+  browser()->GetProfile()->GetPrefs()->SetInteger(kSidebarSidePref, 1);
+  views::View* const sidebar = browser_view().tab_strip_view();
+  ASSERT_TRUE(Soon([&] { return sidebar->x() > 0 && sidebar->bounds().right() == browser_view().width(); }));
+  EXPECT_EQ(sidebar->y(), 0);
+  views::NonClientView* const window = browser_view().GetWidget()->non_client_view();
+  gfx::Point strip(40, 12);
+  views::View::ConvertPointToTarget(sidebar, window, &strip);
+  EXPECT_EQ(window->NonClientHitTest(strip), HTCAPTION);
+  views::View* const list = sidebar->GetViewByID(kSidebarListScrollViewId);
+  ASSERT_TRUE(list);
+  EXPECT_GT(list->GetBoundsInScreen().y(), sidebar->GetBoundsInScreen().y() + 60);  // below the buttons and the header
 }
 
 IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ThePagesAddressIsCopied) {
