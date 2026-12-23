@@ -7,6 +7,9 @@
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/no_destructor.h"
+#include "components/sessions/core/session_types.h"
+#include "crescent/archive_keys.h"
+#include "crescent/pin_state.h"
 
 namespace crescent {
 
@@ -23,6 +26,28 @@ CrashPinsGuard::~CrashPinsGuard() = default;
 
 RestoredWindows::RestoredWindows() = default;
 RestoredWindows::~RestoredWindows() = default;
+
+void MakeUnpinned(sessions::SessionWindow& window, const PresentPins& present) {
+  for (const auto& tab : window.tabs) {
+    auto& data = tab->extra_data;
+    const auto identity = data.find(kArchiveTabIdentityKey);
+    if (!tab->pinned || identity == data.end() || !present.WasUnpinned(identity->second, tab->tab_id.id())) continue;
+    tab->pinned = false;
+    data.erase(identity);
+    PinState state;
+    state.saved_url = ReadSavedAddress(data[kRecoverySavedURLKey]);
+    std::optional<KeptPin> kept = ReadKeptPin(data[kRecoveryKeptPinKey]);
+    state.LeavePins(kept);
+    data[kRecoveryKeptPinKey] = WriteKeptPin(kept);
+    data[kRecoverySavedURLKey] = std::string();
+    data[kRecoveryStashedKey] = "0";
+    data[kRecoveryFavoriteKey] = "0";
+    data[kRecoveryFolderKey] = std::string();
+    data[kRecoverySnoozeKey] = "0";
+    data[kRecoveryPinAddedKey] = "0";
+    data[kRecoveryPinOpenedKey] = "0";
+  }
+}
 
 CrashPinsGuard& CrashPins() {
   static base::NoDestructor<CrashPinsGuard> guard;
