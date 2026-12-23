@@ -275,6 +275,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
   for (const auto& [identity, title] : live_titles) {
     UpdateRetainedPinTitle(profile, identity, title);
   }
+  out.removed_pins = RemovedProfilePins(profile);
   std::set<std::string> have;  // the identities of the pins collected so far
   if (std::optional<std::vector<RetainedPin>> retained = RetainedProfilePins(profile)) {
     for (const RetainedPin& kept : *retained) {

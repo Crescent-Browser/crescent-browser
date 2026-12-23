@@ -3126,7 +3126,26 @@ void MacSync::SendStep(uint64_t id) {
   }
   SetPhase(View::Phase::kSyncing);
   const bool merge = merge_actor_pending_;
-  if (!DesktopSyncJoin::Get()->PostToReplica<SendResult>(base::BindOnce(&SendTask, std::move(snapshot), merge, answers_), base::BindOnce(&MacSync::OnSent, weak_.GetWeakPtr(), id))) EndRound(id, true);
+  auto send = base::BindOnce(
+      [](base::WeakPtr<MacSync> self, uint64_t id, sync::PublishSnapshot snapshot, bool merge) {
+        if (!self || !self->round_ || self->round_->id != id) return;
+        if (!DesktopSyncJoin::Get()->PostToReplica<SendResult>(base::BindOnce(&SendTask, std::move(snapshot), merge, self->answers_), base::BindOnce(&MacSync::OnSent, self, id)))
+          self->EndRound(id, true);
+      },
+      weak_.GetWeakPtr(), id, std::move(snapshot), merge);
+  // The kept pins of the linked Profiles are on disk before the record may say that a pin was sent: one the record names and the next start's list lacks reads as removed
+  // (native/core/sync/publisher.h: PublishSnapshot::pins_kept).
+  FlushPinSync();
+  std::vector<PrefService*> prefs;
+  for (const auto& [folder, remote] : links_) {
+    if (Profile* profile = ProfileOfFolder(folder)) prefs.push_back(profile->GetPrefs());
+  }
+  if (prefs.empty()) {
+    std::move(send).Run();
+    return;
+  }
+  auto barrier = base::BarrierClosure(prefs.size(), std::move(send));
+  for (PrefService* service : prefs) service->CommitPendingWrite(barrier);
 }
 
 void MacSync::OnSent(uint64_t id, SendResult sent) {
