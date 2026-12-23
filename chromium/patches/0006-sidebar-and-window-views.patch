@@ -2813,7 +2813,7 @@ index 87b2cca2a3..db24eea4a0 100644
 +      background->SetUseBackgroundBlur(false);
 +    }
 +    auto* const shadow = region->shadow_frame();
-+    shadow->SetShadowCornerRadius(radius);
++    shadow->SetShadowCornerRadii(gfx::RoundedCornersF(0, 0, radius, radius));
 +    shadow->SetShadowOpacity(1.0);
 +    shadow->SetShadowVisible(true);
 +    region->UpdatePanelClipAndOpacity();
