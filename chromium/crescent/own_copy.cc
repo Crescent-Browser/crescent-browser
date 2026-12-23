@@ -7,25 +7,46 @@
 #if BUILDFLAG(IS_WIN)
 #include <windows.h>
 
-#include <string_view>
+#include <objidl.h>
+
+#include <algorithm>
 
 #include "base/compiler_specific.h"
-#include "base/strings/string_util_win.h"
+#include "base/containers/span.h"
+#include "base/pickle.h"
+#include "base/rand_util.h"
+#include "ui/base/clipboard/clipboard_format_type.h"
 #endif
 
 namespace crescent {
 
 namespace {
 
+#if !BUILDFLAG(IS_WIN)
 void WriteConfidential(const std::u16string& text) {
   ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
   writer.MarkAsConfidential();
   writer.WriteText(text);
 }  // (written as the writer goes)
+#else
+// The format beside the text that says which copy it is.
+ui::ClipboardFormatType MarkFormat() {
+  return ui::ClipboardFormatType::CustomPlatformType("Crescent Own Copy");
+}
 
-#if BUILDFLAG(IS_WIN)
+base::Pickle MarkOf(uint64_t mark) {
+  base::Pickle pickle;
+  pickle.WriteUInt64(mark);
+  return pickle;
+}
+
 const ClipboardCalls kSystemClipboard = {
-    &WriteConfidential,
+    [](const std::u16string& text, uint64_t mark) {
+      ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+      writer.MarkAsConfidential();
+      writer.WriteText(text);
+      writer.WritePickledData(MarkOf(mark), MarkFormat());
+    },  // (all of it is written as the writer goes, under one taking of the clipboard)
     [] {
       for (int tries = 0; tries < 5; ++tries) {  // (another program has it for a moment: as Chromium's own writer waits)
         if (::OpenClipboard(nullptr)) return true;
@@ -34,15 +55,15 @@ const ClipboardCalls kSystemClipboard = {
       return false;
     },
     [] { ::CloseClipboard(); },
-    [] { return static_cast<uint32_t>(::GetClipboardSequenceNumber()); },
-    [](const std::u16string& text) {
-      const HANDLE data = ::GetClipboardData(CF_UNICODETEXT);
+    [](uint64_t mark) {
+      const HANDLE data = ::GetClipboardData(MarkFormat().ToFormatEtc().cfFormat);
       const void* held = data ? ::GlobalLock(data) : nullptr;
       if (!held) return false;
-      // SAFETY: GlobalSize is how much is at `held`, and the text ends at its first NUL or there.
-      std::wstring_view there = UNSAFE_BUFFERS(std::wstring_view(static_cast<const wchar_t*>(held), ::GlobalSize(data) / sizeof(wchar_t)));
-      there = there.substr(0, there.find(L'\0'));
-      const bool same = there == base::AsWStringView(text);
+      // SAFETY: GlobalSize is how much is at `held`.
+      const auto there = UNSAFE_BUFFERS(base::span(static_cast<const uint8_t*>(held), ::GlobalSize(data)));
+      const base::Pickle wanted = MarkOf(mark);
+      // (the memory may be longer than what was put in it)
+      const bool same = there.size() >= wanted.size() && std::ranges::equal(there.first(wanted.size()), wanted.AsBytes());
       ::GlobalUnlock(data);
       return same;
     },
@@ -53,6 +74,9 @@ const ClipboardCalls* g_clipboard = &kSystemClipboard;
 
 }  // namespace
 
+OwnCopy::OwnCopy() = default;
+OwnCopy::~OwnCopy() = default;
+
 #if BUILDFLAG(IS_WIN)
 
 void SetClipboardCallsForTest(const ClipboardCalls* calls) {
@@ -60,21 +84,17 @@ void SetClipboardCallsForTest(const ClipboardCalls* calls) {
 }
 
 void OwnCopy::Write(const std::u16string& text) {
-  const uint32_t before = g_clipboard->sequence();
-  g_clipboard->write(text);
-  if (!g_clipboard->open()) return;  // (not seen to be there: left alone)
-  // A write that failed changes nothing, and what was there is not this copy. A code of an earlier write that is still there stays remembered.
-  if (g_clipboard->sequence() != before && g_clipboard->holds(text)) written_ = g_clipboard->sequence();
-  g_clipboard->close();
+  written_.push_back(base::RandUint64());
+  g_clipboard->write(text, written_.back());  // (whether it got there is seen when it is taken off)
 }
 
 bool OwnCopy::Remove() {
-  if (!written_) return true;
+  if (written_.empty()) return true;
   if (!g_clipboard->open()) return false;
   // Looked at and emptied under one taking of the clipboard: a copy made meanwhile cannot come between.
-  if (g_clipboard->sequence() == *written_) g_clipboard->empty();
+  if (std::ranges::any_of(written_, g_clipboard->marked)) g_clipboard->empty();
   g_clipboard->close();
-  written_.reset();
+  written_.clear();
   return true;
 }
 
