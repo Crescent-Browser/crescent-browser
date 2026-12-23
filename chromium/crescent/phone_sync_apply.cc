@@ -77,7 +77,7 @@ std::map<std::string, Place> Places(const std::set<std::string>* excluded_folder
       return true;
     }
     Profile* profile = window->GetProfile();
-    if (!profile->IsRegularProfile() || crescent::ProfileIsRestoring(profile) || !CanUseSpaces(window)) {
+    if (!profile->IsRegularProfile() || crescent::ProfileIsRestoring(profile) || crescent::RestoredPinsAwaitPutBack(profile) || !CanUseSpaces(window)) {
       return true;
     }
     if (!FolderMayBeRead(nullptr, excluded_folders, profile->GetPath().BaseName().AsUTF8Unsafe())) {

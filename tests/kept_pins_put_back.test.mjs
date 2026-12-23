@@ -23,6 +23,19 @@ test('a pass is asked for by the first window of a Profile, a window a restore m
   assert.match(pins, /void WatchClosingWindows\(\) \{ static base::NoDestructor<PutBackOnClose> watch; \}/);
 });
 
+test('a Profile is neither sent nor applied to while the pass may still rename a restored pin', () => {
+  const read = name => readFileSync(join(root, name), 'utf8').replace(/\r\n/g, '\n');
+  assert.match(pins, /return !profile->IsOffTheRecord\(\) && PutBackPending\(\)\.contains\(profile->GetPath\(\)\) && PutBackMayRename\(CarriedPins\(profile\), RestoredPins\(\)\[profile->GetPath\(\)\]\);/);
+  assert.match(body('void NotePinRestored('), /carried\.end\(\)\) SchedulePutBack\(profile\);/);
+  assert.match(body('void TakeSavedIdentity('), /restored\.erase\(held\);\n\s*restored\.insert\(saved\);/);
+  const collector = read('phone_sync_collector.cc');
+  assert.match(collector, /return crescent::ProfileIsRestoring\(profile\) \|\| RestoredPinsAwaitPutBack\(profile\);/);
+  assert.match(collector, /!NotSettled\(profile\) && !quitting/);
+  assert.match(collector, /profile->IsRegularProfile\(\) && NotSettled\(profile\)/);
+  assert.match(collector, /ProfileMayBePublished\(profile->IsRegularProfile\(\), NotSettled\(profile\),/);
+  assert.match(read('phone_sync_apply.cc'), /crescent::RestoredPinsAwaitPutBack\(profile\)/);
+});
+
 test('a pin session restore brought back is told from one made since, and takes the saved identity it stands for', () => {
   assert.match(pins, /if \(RestoredPins\(\)\[path\]\.contains\(TabArchiveIdentity\(contents\)\)\) own\.restored\[TabArchiveIdentity\(contents\)\] = \{TabFolder\(contents\), IsFavorite\(contents\)\};/);
   assert.match(pins, /for \(const auto& \[restored, saved\] : stands\) TakeSavedIdentity\(profile\.get\(\), windows, restored, saved\);/);
