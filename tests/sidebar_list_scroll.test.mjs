@@ -26,7 +26,7 @@ function added(path) {
 test('the region view puts the strip in one list scroller that takes its flex rule and margins', () => {
   const region = added('chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc');
   assert.match(region, /list->SetID\(crescent::kSidebarListScrollViewId\)/);
-  assert.match(region, /ScrollWithLayers::kEnabled/);
+  assert.match(read('chromium/crescent/subtle_scroll.cc'), /SidebarListScroll::SidebarListScroll\(\) : views::ScrollView\(views::ScrollView::ScrollWithLayers::kEnabled\)/);
   assert.match(region, /SetUseContentsPreferredSize\(true\)/);
   assert.match(region, /MinimumFlexSizeRule::kScaleToZero/, 'the list shrinks to the room the sidebar has; a scroll view has no minimum size of its own');
   assert.match(region, /VerticalTabStripScrollBar>\(state_controller_\)/, 'the bar the strip\'s two had');
@@ -125,4 +125,16 @@ test('pins that left for another window leave the folders where they were (a tor
   assert.match(folders, /case PinRowFolders::kPutBack: SetPinRowFolders\(drag, false\); break;/);
   assert.match(read('chromium/crescent/pin_row_drag.h'), /std::vector<std::string> dragged;/);
   assert.match(read('chromium/crescent/sidebar_row_drop.h'), /if \(!all_here\) return PinRowFolders::kPutBack;/);
+});
+
+test('the header kept on top follows a layout that moves the list back, and its backdrop is painted again where it lands (a taller window left it in the middle of the rows)', () => {
+  const region = added('chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc');
+  assert.match(region, /std::make_unique<crescent::SidebarListScroll>\(\)/, 'the list tells of its layouts');
+  const scroll = read('chromium/crescent/subtle_scroll.cc');
+  assert.match(scroll, /LayoutSuperclass<views::ScrollView>\(this\);\s*laid_out_\.Notify\(\);/, 'after the scroll view has moved the offset back');
+  const pinned = added('chrome/browser/ui/views/tabs/common/pinned_tab_container_view.cc');
+  assert.match(pinned, /laid_out->AddLaidOutCallback\(base::BindRepeating\(\s*&PinnedTabContainerView::CrescentUpdateStickyHeader,/);
+  assert.doesNotMatch(pinned, /RegisterPostLayoutCallback/, 'the scroll view has one, which TabStripView::EnableOverflowVisuals clears on the list');
+  assert.match(pinned, /painted_wash_origin_ != crescent::SidebarWashOriginIn\(this\)/);
+  assert.match(pinned, /backdrop->Moved\(\);/);
 });

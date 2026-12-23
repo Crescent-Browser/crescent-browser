@@ -151,14 +151,15 @@ inline std::string RowTitle(std::string_view title, std::string_view url) {
   return std::string(parsed.host()) + (parsed.port().empty() ? std::string() : ":" + std::string(parsed.port()));
 }
 
-// The row's name for a screen reader: "<title>, on <computer name>".
-inline std::string RowAccessibleName(std::string_view title, std::string_view label) { return std::string(title) + ", on " + std::string(label); }
-inline std::string GroupAccessibleName(std::string_view label, size_t tabs, bool stale, std::string_view date) {
-  std::string name = std::string(label) + ", " + std::to_string(tabs) + (tabs == 1 ? " tab" : " tabs");
-  if (stale) name += ", last updated " + std::string(date);
-  return name;
-}
+// The row's name for a screen reader: "<title>, on <computer name>", with when it was last heard of for a device that has been silent. `date` is "" for one that has not.
 inline std::string StaleNote(std::string_view date) { return "last updated " + std::string(date); }
+inline std::string RowAccessibleName(std::string_view title, std::string_view label, std::string_view date = "") {
+  return std::string(title) + ", on " + std::string(label) + (date.empty() ? std::string() : ", " + StaleNote(date));
+}
+// The words of the device icon at the row's end (owner decision 2026-12-23: the icon says which computer, where a heading over its rows did): "Open on <computer name>".
+inline std::string DeviceTooltip(std::string_view label, std::string_view date = "") {
+  return "Open on " + std::string(label) + (date.empty() ? std::string() : ", " + StaleNote(date));
+}
 
 // The section's header: "▸ On your other computers  3" while it is closed, "▾ ..." while it is open; the count is of the tabs in it.
 inline std::string HeaderText(bool open, size_t count) { return std::string(open ? "▾ " : "▸ ") + "On your other computers  " + std::to_string(count); }

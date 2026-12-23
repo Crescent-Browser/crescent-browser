@@ -46,6 +46,8 @@
 #include "components/viz/common/frame_timing_details.h"
 #include "crescent/cloud_account.h"
 #include "crescent/folder_registry.h"
+#include "crescent/other_computers.h"
+#include "crescent/phone_sync_collector.h"
 #include "crescent/space_menu.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_registry.h"
@@ -68,7 +70,7 @@ constexpr char kTickerURL[] =
     "data:text/html,<title>tick</title><script>let n=0;setInterval(()=>{document.title='tick '+(++n)},1000)</script>";
 
 struct BenchSpec {
-  int spaces = 1, pins = 12, folders = 3, today = 6, favorites = 2, collapsed = 0, iterations = 10;
+  int spaces = 1, pins = 12, folders = 3, today = 6, favorites = 2, collapsed = 0, iterations = 10, others = 0;
   bool seed = true;
 };
 
@@ -85,6 +87,7 @@ BenchSpec ParseSpec(const std::string& value) {
     if (kv[0] == "today") spec.today = v;
     if (kv[0] == "favorites") spec.favorites = v;
     if (kv[0] == "collapsed") spec.collapsed = std::min(100, v);
+    if (kv[0] == "others") spec.others = v;  // rows of "On your other computers", for each of two computers and a phone
     if (kv[0] == "iterations") spec.iterations = std::max(2, v);
   }
   return spec;
@@ -248,6 +251,21 @@ class SidebarBench {
     }
     marks_.Set("seed_tabs_ms", std::move(per_space_ms));
     if (!spaces.empty()) SwitchSpace(window_.get(), spaces[0]);
+    if (spec_.others > 0 && !spaces.empty()) {
+      other_computers::Section section;
+      const auto add = [&](const std::string& device, const std::string& label, bool phone, bool stale) {
+        other_computers::Group group{.device = device, .label = label, .phone = phone, .stale = stale, .updated_at = base::Time::Now().InMillisecondsSinceUnixEpoch()};
+        for (int i = 0; i < spec_.others; ++i) {
+          const std::string n = base::NumberToString(i);
+          group.rows.push_back({"bench-" + device + n, "https://example.com/" + device + n, i ? "Page " + n + " on " + label : "A page with a long title that is open on " + label});
+        }
+        section.groups.push_back(std::move(group));
+      };
+      add("a", "Mac mini", false, false);
+      add("b", "Studio", false, true);
+      add("c", "iPhone", true, false);
+      SetOtherComputerTabs(OtherComputersSource::kJoined, {{{phone_sync::ProfileSyncIdOf(prefs), spaces[0]}, std::move(section)}});
+    }
     marks_.Set("seed_total_ms", Ms(base::TimeTicks::Now() - start));
   }
 

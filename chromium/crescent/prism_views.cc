@@ -935,29 +935,46 @@ void BlendSidebarBackdrop(BrowserWindowInterface* browser, const ThemeTokens* to
 std::unique_ptr<views::View> CreateSidebarFacetWash(BrowserWindowInterface* browser) {
   return std::make_unique<SidebarFacetWash>(browser);
 }
-void PaintSidebarWashUnder(const views::View* view, gfx::Canvas* canvas) {
-  // The wash is a child of the sidebar's region view, under everything else in it.
+namespace {
+// The backdrop `view` is over: a child of the sidebar's region view, under everything else in it.
+SidebarFacetWash* SidebarWashUnder(const views::View* view) {
   for (const views::View* up = view ? view->parent() : nullptr; up; up = up->parent()) {
     for (views::View* child : up->children()) {
-      auto* wash = child->GetID() == kSidebarFacetWashViewId ? views::AsViewClass<SidebarFacetWash>(child) : nullptr;
-      if (!wash) continue;
-      // The region's own fill first: the wash is not opaque everywhere.
-      if (const views::Background* fill = up->background()) {
-        gfx::Point region;
-        views::View::ConvertPointToTarget(up, view, &region);
-        gfx::ScopedCanvas scoped(canvas);
-        canvas->Translate(region.OffsetFromOrigin());
-        fill->Paint(canvas, const_cast<views::View*>(up));
-      }
-      gfx::Point origin;
-      views::View::ConvertPointToTarget(wash, view, &origin);
-      wash->PaintLookAt(canvas, origin.OffsetFromOrigin());
-      return;
+      if (child->GetID() != kSidebarFacetWashViewId) continue;
+      if (auto* wash = views::AsViewClass<SidebarFacetWash>(child)) return wash;
     }
   }
+  return nullptr;
+}
+}  // namespace
+std::optional<gfx::Point> SidebarWashOriginIn(const views::View* view) {
+  const SidebarFacetWash* const wash = SidebarWashUnder(view);
+  if (!wash) return std::nullopt;
+  gfx::Point origin;
+  views::View::ConvertPointToTarget(wash, view, &origin);
+  return origin;
+}
+void PaintSidebarWashUnder(const views::View* view, gfx::Canvas* canvas) {
+  SidebarFacetWash* const wash = SidebarWashUnder(view);
+  if (!wash) return;
+  // The region's own fill first: the wash is not opaque everywhere.
+  views::View* const sidebar = wash->parent();
+  if (const views::Background* fill = sidebar->background()) {
+    gfx::Point region;
+    views::View::ConvertPointToTarget(sidebar, view, &region);
+    gfx::ScopedCanvas scoped(canvas);
+    canvas->Translate(region.OffsetFromOrigin());
+    fill->Paint(canvas, sidebar);
+  }
+  gfx::Point origin;
+  views::View::ConvertPointToTarget(wash, view, &origin);
+  wash->PaintLookAt(canvas, origin.OffsetFromOrigin());
 }
 base::CallbackListSubscription OnSidebarWashRepainted(base::RepeatingClosure repainted) {
   return SidebarFacetWash::WashRepaints().Add(std::move(repainted));
+}
+void RepaintSidebarWashCopies() {
+  SidebarFacetWash::WashRepaints().Notify();
 }
 
 bool IsWindowDragPoint(views::View* container, const gfx::Point& point) {
