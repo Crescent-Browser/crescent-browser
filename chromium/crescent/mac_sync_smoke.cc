@@ -1215,6 +1215,11 @@ struct ClaimRig {
   bool wanted = true, moves = true, answers = true;  // the account stays signed in; the vault can be moved; the move answers
   int stop_after = 0;  // the browser quits after this step (1 rest, 2 judge, 3 record, 4 move, 5 owners, 6 owner of the Hub); 0: it does not
   crescent::mac_sync::HubClaim claim;
+  // An apply round's record, planned from the vault that was there then, written when the Profiles' files are (ApplyRound).
+  void KeepRecord(uint64_t read_from, const std::string& text) {
+    if (crescent::hub_claim::JudgeRecordWrite(gate, read_from, true) != crescent::hub_claim::Record::kWrite) return;
+    Check(base::WriteFile(hub.AppendASCII("published.json"), text), "the record");
+  }
   bool Gone(int step) const { return stop_after && step > stop_after; }
   base::FilePath Archive() const { return root.AppendASCII("Crescent Retired Hub 20261223-000000"); }
 
@@ -1361,6 +1366,35 @@ void HubRestsWhileItIsJudged() {
     moving.Run();
     Check(moving.log == "rest judge retire wake " && !moving.gate.resting() && moving.owner.empty(), "a move that is dropped: awake: " + moving.log);
   }
+}
+
+// What an apply round planned waits for the Profiles' files. An account's claim that sets the vault aside in that wait, and a new vault after it, get none of it.
+void HubRecordWaitsOnTheProfiles() {
+  namespace claim = crescent::hub_claim;
+  {  // no claim: written into the vault it was read from
+    ClaimRig rig;
+    rig.KeepRecord(rig.gate.generation(), "plan");
+    Check(base::PathExists(rig.hub.AppendASCII("published.json")), "the record of a Hub that stayed is written");
+  }
+  {  // the vault is set aside and a new one made while the files are being written
+    ClaimRig rig;
+    rig.Sent("as", "Profile 1");  // the vault holds another account's Profile
+    const uint64_t read_from = rig.gate.generation();
+    rig.Give();
+    rig.Run();
+    Check(rig.end == "given" && !base::PathExists(rig.hub), "the old vault went");
+    Check(base::CreateDirectory(rig.hub), "the account's new one");
+    rig.gate.Renew();
+    rig.KeepRecord(read_from, "the old Hub's baseline");
+    Check(!base::PathExists(rig.hub.AppendASCII("published.json")), "the old vault's record is not written into the new one");
+  }
+  claim::Gate gate;
+  const uint64_t read_from = gate.generation();
+  Check(claim::JudgeRecordWrite(gate, read_from, false) == claim::Record::kNotOnDisk, "files that could not be written keep the record as it was");
+  gate.Rest();
+  Check(claim::JudgeRecordWrite(gate, read_from, true) == claim::Record::kOtherHub, "nothing is written while the Hub is looked into");
+  gate.Wake();
+  Check(claim::JudgeRecordWrite(gate, read_from, true) == claim::Record::kOtherHub, "nor what was planned before it was");
 }
 
 // The vault is moved before anything says whose its Profiles were: the record goes into it first, so that a browser that quits after any step and is started again gives the
@@ -2962,6 +2996,7 @@ int main() {
   HubStartsFromAProfileItReads();
   HubRestsWhileItIsJudged();
   HubClaimCutShort();
+  HubRecordWaitsOnTheProfiles();
   HubLeavesAnotherAccountsProfiles();
   AddedProfileRun();
   MassRemovals();

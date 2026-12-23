@@ -398,6 +398,11 @@ void PhoneSync::Begin(bool turned_on_by_person, keychain_retry::Ask ask) {
   deleted_loaded_ = false;
   deleted_loading_ = false;
   deleted_unreadable_ = false;
+  // The devices' names likewise: those of a Hub that was set aside are not written into the one that follows it.
+  device_labels_.clear();
+  device_labels_loaded_ = false;
+  labelling_.clear();
+  PublishLabels();
   {
     std::vector<base::OnceClosure> waiting = std::move(after_deleted_loaded_);
     after_deleted_loaded_.clear();
@@ -1582,11 +1587,22 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
     // person having deleted them and trashes on every device. When the browser was changed here, the Profiles are committed first and the record is written when they are.
     const uint64_t generation = ++commit_generation_;
     auto write = base::BindOnce(
-        [](base::WeakPtr<PhoneSync> self, uint64_t generation, base::FilePath file, std::string text, bool on_disk) {
+        [](base::WeakPtr<PhoneSync> self, uint64_t generation, uint64_t read_from, base::FilePath file, std::string text, bool on_disk) {
           if (!self || self->commit_generation_ != generation) {
             return;  // (the watchdog let go of this commit: a record written now would go over what was written since)
           }
-          if (!on_disk) {
+          // The vault this record was planned from may have been looked into for an account, or set aside and a new one made, while the Profiles were being written: a record of
+          // the old one in the new one would say its Profiles were sent already, and they never would be.
+          const hub_claim::Record judged = hub_claim::JudgeRecordWrite(self->claim_gate_, read_from, on_disk);
+          if (judged == hub_claim::Record::kOtherHub) {
+            self->prefs_unverified_ = !on_disk;
+            ++self->commit_generation_;
+            self->record_commit_pending_ = false;
+            self->apply_again_ = true;
+            self->DrainRecordOps();
+            return;
+          }
+          if (judged == hub_claim::Record::kNotOnDisk) {
             // The record must not name what the Profiles' files lack. The hold is let go of without it: the next round plans the same actions and finds them made.
             LOG(WARNING) << "phone sync: what a phone changed could not be written; the record stays as it was";
             self->prefs_unverified_ = true;
@@ -1610,7 +1626,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
             if (self->apply_again_) base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&PhoneSync::ApplyRound, self));
           }
         },
-        weak_factory_.GetWeakPtr(), generation, Directory().AppendASCII(kPublishedFile), record);
+        weak_factory_.GetWeakPtr(), generation, claim_gate_.generation(), Directory().AppendASCII(kPublishedFile), record);
     if (commit_first) {
       record_commit_pending_ = true;  // nothing reads or writes the record, or plans another round, until it is written
       // If a Profile's commit never answers (it went away meanwhile) the hold is let go of after 20 s, without the record: the next round plans the same actions and finds them made.
@@ -3829,6 +3845,7 @@ void PhoneSync::StopHost(base::FilePath archive, base::OnceCallback<void(bool)> 
   }
   struct StopResult { bool stopped; bool complete; bool had_hub = false; bool resume = false; };
   stopping_ = true;
+  if (!archive.empty()) claim_gate_.Renew();  // the vault goes: nothing still waiting to be written for it is written (hub_claim.h)
   Holder* holder = holder_.get();
   const bool active = view_.kind == View::Kind::kOn;
   runner_->PostTaskAndReplyWithResult(
