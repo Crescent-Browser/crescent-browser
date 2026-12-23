@@ -199,9 +199,8 @@ inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string
   for (const sync::PublishNode& node : snapshot->nodes) if (node.type == "space" && profiles.count(node.parent)) spaces.insert("today:" + node.id);
   std::erase_if(snapshot->nodes, [&](const sync::PublishNode& node) { return node.type == "tab" && spaces.count(node.parent) > 0; });
   std::erase_if(snapshot->removed_spaces, [&](const auto& removed) { return profiles.count(removed.second) > 0; });
-  if (covered.empty()) return false;
   snapshot->covered = std::move(covered);
-  return true;
+  return !snapshot->covered.empty();
 }
 
 // ---- The send side: what a send does about a mass removal ----
