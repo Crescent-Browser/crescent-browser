@@ -8,6 +8,7 @@
 #include "crescent/login_import.h"
 #include "base/base_paths.h"
 #include "base/json/json_writer.h"
+#include "base/json/json_reader.h"
 #include "base/base64.h"
 #include <algorithm>
 #include <array>
@@ -23,6 +24,13 @@
 #include "base/time/time.h"
 #include "build/build_config.h"
 #include "base/containers/span.h"
+#if BUILDFLAG(IS_WIN)
+#include <windows.h>
+
+#include "base/i18n/case_conversion.h"
+#include "base/strings/utf_string_conversions.h"
+#include "base/win/scoped_handle.h"
+#endif
 #if BUILDFLAG(IS_POSIX)
 #include "base/files/scoped_file.h"
 #include <fcntl.h>
@@ -54,18 +62,131 @@ base::File OpenNoLinks(const base::FilePath& path) {
   return base::File(path,base::File::FLAG_OPEN|base::File::FLAG_READ|base::File::FLAG_WIN_SHARE_DELETE);
 #endif
 }
-#if BUILDFLAG(IS_WIN)
-// Windows refuses to open a file another process holds without sharing it.
-bool HeldByAnother(const base::File& file,const base::FilePath& path) {
-  return !file.IsValid() && !base::DirectoryExists(path) &&
-         (file.error_details()==base::File::FILE_ERROR_IN_USE ||
-          file.error_details()==base::File::FILE_ERROR_ACCESS_DENIED);
-}
-#endif
 bool Linked(const base::FilePath& path) {
   for(auto p=path; p!=p.DirName(); p=p.DirName()) if(base::IsLink(p)) return true;
   return false;
 }
+#if BUILDFLAG(IS_WIN)
+// Windows refuses to open a file another process holds without sharing it
+// (a sharing violation). Access rules that forbid reading it, and a file on its
+// way out, are refused differently.
+bool HeldByAnother(const base::File& file) {
+  return !file.IsValid() && file.error_details()==base::File::FILE_ERROR_IN_USE;
+}
+bool Denied(const base::File& file,const base::FilePath& path) {
+  return !file.IsValid() && file.error_details()==base::File::FILE_ERROR_ACCESS_DENIED && !base::DirectoryExists(path);
+}
+// Where an open handle's file really is, whatever links led there, in the
+// casing on disk; empty when Windows won't say. (base::NormalizeFilePath gives
+// up at MAX_PATH.)
+std::wstring FinalPath(HANDLE handle) {
+  std::wstring path(MAX_PATH,L'\0');
+  constexpr DWORD kForm=FILE_NAME_NORMALIZED|VOLUME_NAME_DOS;
+  DWORD size=::GetFinalPathNameByHandleW(handle,path.data(),static_cast<DWORD>(path.size()),kForm);
+  if(size>=path.size()) {  // Then this is the size it needs.
+    path.resize(size);
+    size=::GetFinalPathNameByHandleW(handle,path.data(),static_cast<DWORD>(path.size()),kForm);
+  }
+  if(size==0 || size>=path.size()) return std::wstring();
+  path.resize(size);
+  return path;
+}
+std::wstring FinalPath(const base::FilePath& path) {
+  const base::win::ScopedHandle handle(::CreateFileW(path.value().c_str(),FILE_READ_ATTRIBUTES,
+      FILE_SHARE_READ|FILE_SHARE_WRITE|FILE_SHARE_DELETE,nullptr,OPEN_EXISTING,FILE_FLAG_BACKUP_SEMANTICS,nullptr));
+  return handle.is_valid() ? FinalPath(handle.Get()) : std::wstring();
+}
+#endif
+// The folder the person picked, through which every source file is opened.
+// Windows can't open a path one component from another, so there a file is
+// opened and then kept only if its handle says it is a disk file inside that
+// folder: a link swapped in after the checks gets nothing read.
+class SourceFolder {
+ public:
+  explicit SourceFolder(const base::FilePath& folder) {
+#if BUILDFLAG(IS_WIN)
+    within_=FinalPath(folder);
+    if(!within_.empty() && !within_.ends_with(L'\\')) within_+=L'\\';
+#endif
+  }
+  base::File Open(const base::FilePath& path) const {
+    base::File file=OpenNoLinks(path);
+#if BUILDFLAG(IS_WIN)
+    if(!file.IsValid()) return file;
+    base::File::Info info;
+    if(within_.empty() || ::GetFileType(file.GetPlatformFile())!=FILE_TYPE_DISK || !file.GetInfo(&info) ||
+        info.is_directory || !FinalPath(file.GetPlatformFile()).starts_with(within_))
+      return base::File(base::File::FILE_ERROR_SECURITY);
+#endif
+    return file;
+  }
+ private:
+#if BUILDFLAG(IS_WIN)
+  std::wstring within_;
+#endif
+};
+#if BUILDFLAG(IS_WIN)
+// On a PC "Local State" holds the browser's wrapped keys, and its settings
+// files secrets of their own: the parser is handed only what it reads from
+// them (NormalizeBrowserImport). Text that isn't JSON stops the import, as
+// where the parser gets the text; JSON that isn't an object counts as no file.
+template <typename Cut>
+std::string CutJson(const std::string& text,std::string& error,Cut cut) {
+  const auto value=base::JSONReader::Read(text,base::JSON_PARSE_RFC);
+  if(!value) {error="Malformed source JSON. Nothing imported.";return "null";}
+  if(!value->is_dict()) return "null";
+  return base::WriteJson(cut(value->GetDict())).value_or("null");
+}
+// The Profile names (profile.info_cache), each under its folder's own name
+// whatever the entry's casing. An entry without a folder is left out, so it
+// makes no Profile.
+base::DictValue ProfileNames(const base::DictValue& state,
+                             const std::vector<std::pair<std::string,base::FilePath>>& folders) {
+  base::DictValue cache;
+  if(const auto* all=state.FindDictByDottedPath("profile.info_cache")) for(const auto [key,value]:*all) {
+    const auto* entry=value.GetIfDict();
+    if(!entry) continue;
+    const auto wide=base::UTF8ToWide(key);
+    const auto folder=std::ranges::find_if(folders,[&](const auto& candidate) {
+      return !Linked(candidate.second) && base::FilePath::CompareEqualIgnoreCase(base::UTF8ToWide(candidate.first),wide);
+    });
+    // Of two entries for one folder, the one spelled like it.
+    if(folder==folders.end() || (key!=folder->first && cache.FindDict(folder->first))) continue;
+    base::DictValue named;
+    if(const auto* name=entry->FindString("name")) named.Set("name",*name);
+    cache.Set(folder->first,std::move(named));
+  }
+  return base::DictValue().Set("profile",base::DictValue().Set("info_cache",std::move(cache)));
+}
+// The extension records of a settings file, cut to the fields the parser
+// reads. A record that isn't an object stays one, to be reported.
+base::DictValue ExtensionRecords(const base::DictValue& preferences) {
+  base::DictValue extensions;
+  const auto* all=preferences.FindDict("extensions");
+  for(const char* list:{"settings","opsettings"}) {
+    const auto* entries=all?all->FindDict(list):nullptr;
+    if(!entries) continue;
+    base::DictValue records;
+    for(const auto [id,record]:*entries) {
+      const auto* fields=record.GetIfDict();
+      if(!fields) {records.Set(id,base::Value());continue;}
+      base::DictValue kept;
+      for(const char* key:{"location","was_installed_by_default","from_webstore","disable_reasons","state",
+                           "blacklist_state","omaha_blocklist_state","extension_telemetry_service_blocklist_state"})
+        if(const auto* field=fields->Find(key)) kept.Set(key,field->Clone());
+      if(const auto* manifest=fields->FindDict("manifest")) {
+        base::DictValue named;
+        for(const char* key:{"name","manifest_version"})
+          if(const auto* field=manifest->Find(key)) named.Set(key,field->Clone());
+        kept.Set("manifest",std::move(named));
+      }
+      records.Set(id,std::move(kept));
+    }
+    extensions.Set(list,std::move(records));
+  }
+  return base::DictValue().Set("extensions",std::move(extensions));
+}
+#endif
 bool Locked(const base::FilePath& path) {
   for(const char* name:{"SingletonLock","SingletonCookie","parent.lock"}) {
     const auto p=path.AppendASCII(name);
@@ -274,6 +395,14 @@ std::string UsualSourceFolderWords(const ImportSourceInfo& source) {
   return "~/Library/Application Support/"+std::string(source.folder);
 #endif
 }
+bool ImportOffersPasswords(const ImportSourceInfo& source) {
+  return !BUILDFLAG(IS_WIN) && !source.safe_storage.empty();
+}
+namespace internal {
+bool SourceFileOpensForTesting(const base::FilePath& folder,const base::FilePath& file) {
+  return SourceFolder(folder).Open(file).IsValid();
+}
+}
 bool SourceNeedsKey(const base::FilePath& selected,const std::string& browser) {
   const auto* source=FindImportSource(browser);
   if(!SourceSafeStorage::CanRead() || !source || source->safe_storage.empty() || !selected.IsAbsolute() ||
@@ -316,16 +445,24 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
   // reported in the preview, never removed.
   out.source_running=Locked(selected) || Locked(root);
 #if BUILDFLAG(IS_WIN)
-  // A Chromium data folder picked itself or one level up is one source.
-  const auto identity=(source->family==ImportFamily::kChromium?root:selected).NormalizePathSeparators().StripTrailingSeparators();
+  // A Chromium data folder picked itself or one level up is one source, and so
+  // is one typed in another casing: Windows' own name for it, else its path
+  // with the case folded away.
+  const auto& picked=source->family==ImportFamily::kChromium?root:selected;
+  std::wstring identity=FinalPath(picked);
+  if(identity.empty())
+    identity=base::UTF16ToWide(base::i18n::FoldCase(base::WideToUTF16(
+        picked.NormalizePathSeparators().StripTrailingSeparators().value())));
+  out.instance=ImportUUID(base::WideToUTF8(identity)+"/"+browser);
 #else
-  const auto& identity=selected;
+  out.instance=ImportUUID(selected.AsUTF8Unsafe()+"/"+browser);
 #endif
-  out.instance=ImportUUID(identity.AsUTF8Unsafe()+"/"+browser);
   // Asks the Keychain only if a Profile's files are encrypted-only.
   if(!shared_key || shared_key->account()!=source->safe_storage)
     shared_key=base::MakeRefCounted<SourceSafeStorage>(source->safe_storage);
   SourceSafeStorage& safe_storage=*shared_key;
+  // Where the source's files must lie (an export: the file's own folder).
+  const SourceFolder folder(source->file?selected.DirName():selected);
   size_t bytes=0;
   // `held`, where given, is set instead of failing the import when the running
   // browser holds the file and Windows won't let us open it.
@@ -334,14 +471,20 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
     if(!base::PathExists(path)) return "null";
     base::File::Info before,after;
     std::string text;
-    auto file=OpenNoLinks(path);
+    auto file=folder.Open(path);
 #if BUILDFLAG(IS_WIN)
-    // A file being replaced refuses for a moment; one the browser holds stays so.
-    for(int wait=0;wait<3 && HeldByAnother(file,path);++wait) {
+    // A file being replaced refuses for a moment; one the browser holds, or one
+    // this user may not read, stays so.
+    for(int wait=0;wait<3 && (HeldByAnother(file) || Denied(file,path));++wait) {
       base::PlatformThread::Sleep(base::Milliseconds(100));
-      file=OpenNoLinks(path);
+      file=folder.Open(path);
     }
-    if(HeldByAnother(file,path)) {
+    if(Denied(file,path)) {
+      out.error="Windows doesn't let Crescent read “"+path.BaseName().AsUTF8Unsafe()+
+          "” there. Check who may open it, then preview again. Nothing has been imported.";
+      return "null";
+    }
+    if(HeldByAnother(file)) {
       if(held) *held=true;
       else if(source->file) out.error="Another program is using that file. Close it, then preview again. Nothing has been imported.";
       else out.error=std::string(source->name)+" is using a file Crescent needs. Quit "+std::string(source->name)+
@@ -364,7 +507,7 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
     // times for a consistent copy, then keep the last complete read.
     for(int attempt=0;attempt<3;++attempt) {
       if(attempt>0) {
-        file=OpenNoLinks(path);
+        file=folder.Open(path);
         if(!file.IsValid() || !file.GetInfo(&before) || before.size<0 ||
             before.size>static_cast<int64_t>(kFileLimit)) break;
       }
@@ -395,14 +538,23 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
     else out.json=std::move(json);
     return out;
   }
+  const auto candidates=ProfileCandidates(root,*source);
   bool names_held=false;
-  const auto local_state=read(root.AppendASCII("Local State"),&names_held);
+  auto local_state=read(root.AppendASCII("Local State"),&names_held);
+#if BUILDFLAG(IS_WIN)
+  local_state=CutJson(local_state,out.error,[&](const base::DictValue& state) {return ProfileNames(state,candidates);});
+#endif
   std::string json="{\"browser\":"+Quote(browser)+",\"local_state\":"+local_state;
   if(names_held) json+=",\"local_state_held\":true";
-  if(arc) json+=",\"arc\":"+read(selected.AppendASCII("StorableSidebar.json"));
+  if(arc) {
+    // Arc may hold its sidebar while it runs: the rest still comes, and it's said.
+    bool held=false;
+    const auto sidebar=read(selected.AppendASCII("StorableSidebar.json"),&held);
+    json+=held?std::string(",\"arc_held\":true"):",\"arc\":"+sidebar;
+  }
   json+=",\"profiles\":[";
   bool first=true; size_t profiles=0;
-  for(const auto& [key,path]:ProfileCandidates(root,*source)) {
+  for(const auto& [key,path]:candidates) {
     if(Linked(path)) {
       if(base::PathExists(path.AppendASCII(gecko?"prefs.js":"Preferences"))) out.error="A source Profile is linked outside its data folder. Nothing imported.";
       continue;
@@ -494,8 +646,12 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
     } else {
       bookmarks=read_or_note(path.AppendASCII("Bookmarks"),"bookmarks");
     }
-    const auto preferences=read_or_note(path.AppendASCII("Preferences"),"preferences");
-    const auto secure_preferences=read_or_note(path.AppendASCII("Secure Preferences"),"secure_preferences");
+    auto preferences=read_or_note(path.AppendASCII("Preferences"),"preferences");
+    auto secure_preferences=read_or_note(path.AppendASCII("Secure Preferences"),"secure_preferences");
+#if BUILDFLAG(IS_WIN)
+    preferences=CutJson(preferences,out.error,ExtensionRecords);
+    secure_preferences=CutJson(secure_preferences,out.error,ExtensionRecords);
+#endif
     const bool opaque_store=!source->opaque_tab_store.empty() &&
         base::PathExists(path.AppendASCII(source->opaque_tab_store));
     json+="{\"key\":"+Quote(key)+",\"opaque_tab_store\":"+(opaque_store?"true":"false");
@@ -520,7 +676,10 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
         ",\"secure_preferences\":"+secure_preferences+"}";
   }
   json+="]}";
-  if(profiles==0 && !base::PathExists(root.AppendASCII("Local State")) && out.error.empty()) {
+  // Where "Local State" may name Profiles that have no Preferences here (not on
+  // a PC, where only folders make Profiles).
+  const bool named_only=!BUILDFLAG(IS_WIN) && base::PathExists(root.AppendASCII("Local State"));
+  if(profiles==0 && !named_only && out.error.empty()) {
     // Usually the wrong folder, or another browser's: say which one is expected.
     const auto usual=UsualSourceFolderWords(*source);
     out.error="No "+std::string(source->name)+" Profiles in that folder. Choose "+std::string(source->name)+
@@ -547,7 +706,8 @@ base::FilePath SourceProfileFolder(const base::FilePath& selected,const ImportSo
   const auto root=ProfilesRoot(selected,source);
   // The older single-Profile layout (see RootIsProfile).
   if(profile_key==kRootProfileKey && RootIsProfile(root,source)) return root;
-  return root.AppendASCII(profile_key);
+  // A folder's name is whatever its browser or the person made it.
+  return root.Append(base::FilePath::FromUTF8Unsafe(profile_key));
 }
 // A source's SQLite database file (Favicons, Login Data): regular, unlinked,
 // at most `limit` bytes, read whole without opening it as a database. A
@@ -555,27 +715,40 @@ base::FilePath SourceProfileFolder(const base::FilePath& selected,const ImportSo
 // "-journal" file (TRUNCATE mode), which is empty between writes, so a copy
 // is taken only while that is empty and the file didn't change during the
 // read. After a few tries the file is left out and `busy` set. Empty when
-// missing, linked, over-large or busy.
-std::string ReadDatabaseFile(const base::FilePath& path,size_t limit,bool* busy) {
+// missing, linked, over-large or busy. On Windows, where the file is shared
+// with a browser at work, a write-ahead log beside it (not in the file yet) or
+// a commit during the copy (SQLite's change counter) leaves it out too.
+std::string ReadDatabaseFile(const SourceFolder& folder,const base::FilePath& path,size_t limit,bool* busy) {
   if(Linked(path) || !base::PathExists(path)) return std::string();
   const base::FilePath journal(path.value()+FILE_PATH_LITERAL("-journal"));
+#if BUILDFLAG(IS_WIN)
+  // The size Windows reports for a path lags behind while another process has
+  // the file open, so ask an open handle. One that can't be opened is in use.
+  auto pending=[&](const base::FilePath& log) {
+    if(Linked(log)) return true;
+    if(!base::PathExists(log)) return false;
+    const auto file=folder.Open(log);
+    return !file.IsValid() || file.GetLength()!=0;
+  };
+  auto writing=[&] {return pending(journal) || pending(base::FilePath(path.value()+L"-wal"));};
+  // Bytes 24 to 27 of the header; zeros in a file too short to have them.
+  auto change_counter=[](base::File& file) {
+    std::array<uint8_t,4> counter{};
+    if(!file.ReadAndCheck(24,counter)) counter={};
+    file.Seek(base::File::FROM_BEGIN,0);
+    return counter;
+  };
+#else
   auto writing=[&] {
     if(Linked(journal)) return true;
-#if BUILDFLAG(IS_WIN)
-    // The size Windows reports for a path lags behind while another process has
-    // the file open, so ask an open handle. One that can't be opened is in use.
-    if(!base::PathExists(journal)) return false;
-    const auto file=OpenNoLinks(journal);
-    return !file.IsValid() || file.GetLength()!=0;
-#else
     const auto size=base::GetFileSize(journal);
     return size && *size>0;
-#endif
   };
+#endif
   for(int attempt=0;attempt<4;++attempt) {
     if(attempt>0) base::PlatformThread::Sleep(base::Milliseconds(250));
     if(writing()) continue;
-    auto file=OpenNoLinks(path);
+    auto file=folder.Open(path);
     base::File::Info before,after;
     if(!file.IsValid() || !file.GetInfo(&before) || before.is_directory || before.size<=0 ||
         before.size>static_cast<int64_t>(limit)) return std::string();
@@ -583,8 +756,14 @@ std::string ReadDatabaseFile(const base::FilePath& path,size_t limit,bool* busy)
     struct stat status={};
     if(fstat(file.GetPlatformFile(),&status)!=0 || !S_ISREG(status.st_mode)) return std::string();
 #endif
+#if BUILDFLAG(IS_WIN)
+    const auto counter=change_counter(file);
+#endif
     std::string bytes(static_cast<size_t>(before.size),'\0');
     if(!file.ReadAtCurrentPosAndCheck(base::as_writable_byte_span(bytes)) || !file.GetInfo(&after)) return std::string();
+#if BUILDFLAG(IS_WIN)
+    if(change_counter(file)!=counter) continue;
+#endif
     if(before.size==after.size && before.last_modified==after.last_modified && !writing()) return bytes;
   }
   if(busy) *busy=true;
@@ -603,8 +782,9 @@ LoginDataFiles ReadSourceLoginData(const base::FilePath& selected,const std::str
       !SourceSafeStorage::CanRead()) return out;
   const auto profile=SourceProfileFolder(selected,*source,profile_key);
   if(profile.empty()) return out;
+  const SourceFolder folder(selected);
   for(const char* name:{"Login Data","Login Data For Account"}) {
-    auto bytes=ReadDatabaseFile(profile.AppendASCII(name),kMaxLoginDatabaseBytes,&out.busy);
+    auto bytes=ReadDatabaseFile(folder,profile.AppendASCII(name),kMaxLoginDatabaseBytes,&out.busy);
     if(!bytes.empty()) out.databases.push_back(std::move(bytes));
   }
   return out;
@@ -615,7 +795,7 @@ std::string ReadSourceFavicons(const base::FilePath& selected, const std::string
   if(!source || !source->favicons) return std::string();
   const auto profile=SourceProfileFolder(selected,*source,profile_key);
   if(profile.empty()) return std::string();
-  return ReadDatabaseFile(profile.AppendASCII("Favicons"),96*1024*1024,nullptr);
+  return ReadDatabaseFile(SourceFolder(selected),profile.AppendASCII("Favicons"),96*1024*1024,nullptr);
 }
 SourcePageIcons::SourcePageIcons()=default;
 SourcePageIcons::SourcePageIcons(SourcePageIcons&&)=default;
@@ -630,12 +810,15 @@ SourcePageIcons ReadSourcePageIcons(const base::FilePath& selected,const std::st
   const auto* source=FindImportSource(browser);
   if(source && source->family==ImportFamily::kArc && selected.IsAbsolute() && !selected.ReferencesParent() && !Linked(selected)) {
     const auto folder=selected.AppendASCII("SidebarItemsFaviconCache");
+    const SourceFolder source_folder(selected);
     size_t bytes=0;
     if(!Linked(folder) && base::DirectoryExists(folder)) for(const auto& [item,page]:pages) {
       if(item.empty() || page.empty() || out.picture_of.contains(page)) continue;
       std::array<uint8_t,MD5_DIGEST_LENGTH> name;
       MD5(reinterpret_cast<const uint8_t*>(item.data()),item.size(),name.data());
-      auto file=OpenNoLinks(folder.AppendASCII(base::ToLowerASCII(base::HexEncode(name))));
+      const auto cached=folder.AppendASCII(base::ToLowerASCII(base::HexEncode(name)));
+      if(base::IsLink(cached)) continue;  // (POSIX's open refuses one by itself; Windows' follows it.)
+      auto file=source_folder.Open(cached);
       base::File::Info info;
       if(!file.IsValid() || !file.GetInfo(&info) || info.is_directory || info.size<=0 || info.size>kMaxPicture) continue;
 #if BUILDFLAG(IS_POSIX)

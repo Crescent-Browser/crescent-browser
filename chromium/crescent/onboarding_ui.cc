@@ -224,7 +224,7 @@ DetectedSources DetectSources() {
     if (!found && !source.primary) continue;
     if (found) detected.second.emplace(source.id, folder);
     // Saved passwords can't be read on a PC, so none are offered there.
-    const bool passwords = !BUILDFLAG(IS_WIN) && !source.safe_storage.empty();
+    const bool passwords = ImportOffersPasswords(source);
     base::ListValue tags;
     ForEachImportTag(source, [&](std::string_view tag) { tags.Append(std::string(tag)); });
     detected.first.Append(base::DictValue()

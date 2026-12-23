@@ -50,6 +50,15 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
 // Profile keeps its bookmarks or session files only encrypted. Existence and
 // times only; blocking. Lets the UI say so before macOS asks.
 bool SourceNeedsKey(const base::FilePath& selected, const std::string& browser);
+// Whether `source`'s saved passwords are offered: it keeps them encrypted with a
+// key, and not on a PC, where that key can't be had.
+bool ImportOffersPasswords(const ImportSourceInfo& source);
+namespace internal {
+// Whether a source read would open `file` with `folder` the one picked: on
+// Windows not when it really lies outside that folder. Without the checks of
+// links that come before, so a smoke can see this one.
+bool SourceFileOpensForTesting(const base::FilePath& folder, const base::FilePath& file);
+}  // namespace internal
 // The bytes of source Profile `profile_key`'s "Favicons" database (empty for a
 // browser without one, or a missing, linked, over-large or busy file). Read
 // without opening it as a database or locking it, and only while its browser
