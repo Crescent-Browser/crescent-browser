@@ -1,16 +1,22 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/sync_blob_store.h"
 
-#include <unistd.h>
-
 #include <algorithm>
 
 #include "base/containers/span.h"
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
-#include "base/posix/eintr_wrapper.h"
+#include "build/build_config.h"
 #include <native/core/sync/json.h>
+
+#if BUILDFLAG(IS_WIN)
+#include <windows.h>
+#else
+#include <unistd.h>
+
+#include "base/posix/eintr_wrapper.h"
+#endif
 
 namespace crescent {
 namespace {
@@ -18,6 +24,24 @@ namespace {
 // Only the names the Hub gives a file (64 lower-case hex digits), so that nothing else ever becomes a path.
 bool IsHash(const std::string& hash) {
   return hash.size() == 64 && std::all_of(hash.begin(), hash.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+// The folder, for this person only. On Windows it is under their own app data, whose access list already says so.
+bool CreatePrivateFolder(const base::FilePath& folder) {
+  if (!base::CreateDirectory(folder)) return false;
+#if BUILDFLAG(IS_POSIX)
+  base::SetPosixFilePermissions(folder, base::FILE_PERMISSION_USER_MASK);
+#endif
+  return true;
+}
+
+// A second name for the same file; false where the disk cannot make one.
+bool HardLink(const base::FilePath& file, const base::FilePath& name) {
+#if BUILDFLAG(IS_WIN)
+  return ::CreateHardLinkW(name.value().c_str(), file.value().c_str(), nullptr);
+#else
+  return HANDLE_EINTR(link(file.value().c_str(), name.value().c_str())) == 0;
+#endif
 }
 
 }  // namespace
@@ -38,8 +62,7 @@ bool SyncBlobStore::Has(const std::string& hash) {
 bool SyncBlobStore::Put(const std::string& hash, const sync::Bytes& sealed) {
   const base::FilePath path = PathOf(hash);
   if (path.empty()) return false;
-  if (!base::CreateDirectory(directory_)) return false;
-  base::SetPosixFilePermissions(directory_, base::FILE_PERMISSION_USER_MASK);
+  if (!CreatePrivateFolder(directory_)) return false;
   // A link left under the name is replaced, not followed: the rename of the temporary file takes its place.
   return base::ImportantFileWriter::WriteFileAtomically(path, std::string_view(reinterpret_cast<const char*>(sealed.data()), sealed.size()), "CrescentSyncBlob");
 }
@@ -70,14 +93,13 @@ std::vector<std::pair<std::string, int64_t>> SyncBlobStore::List() {
 }
 
 bool SyncBlobStore::LinkFiles(const base::FilePath& from, const base::FilePath& to) {
-  if (!base::CreateDirectory(to)) return false;
-  base::SetPosixFilePermissions(to, base::FILE_PERMISSION_USER_MASK);
+  if (!CreatePrivateFolder(to)) return false;
   SyncBlobStore source(from);
   for (const auto& [hash, size] : source.List()) {  // files under a hash's name only: no link, no half-written file
     const base::FilePath file = source.PathOf(hash), target = to.AppendASCII(hash);
     // The name is taken away first: a copy onto a name already linked would write into the file the other folder holds.
     if (!base::DeleteFile(target)) return false;
-    if (HANDLE_EINTR(link(file.value().c_str(), target.value().c_str())) != 0 && !base::CopyFile(file, target)) return false;
+    if (!HardLink(file, target) && !base::CopyFile(file, target)) return false;
   }
   return true;
 }

@@ -262,7 +262,7 @@ def main(argv=None):
     review.add_argument('--new', required=True)
     args = parser.parse_args(argv)
     if args.command == 'check':
-        revision = json.loads((ROOT / 'tools/chromium-target.json').read_text())['revision']
+        revision = json.loads((ROOT / 'tools/chromium-target.json').read_text(encoding='utf-8'))['revision']
         problems = check(args.source, revision, args.patch)
         for line in problems[:30]:
             print(line)

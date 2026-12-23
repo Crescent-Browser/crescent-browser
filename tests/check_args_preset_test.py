@@ -32,6 +32,22 @@ class Preset(unittest.TestCase):
                           prod['use_thin_lto'], prod['symbol_level']), ('true', 'false', '2', 'true', '0'))
         self.assertEqual(preset.main([]), 0)
 
+    def test_the_windows_file_is_the_development_file_without_the_mac_keys_and_with_the_cpu(self):
+        text = preset.WINDOWS.read_text(encoding='utf-8')
+        dev, windows = preset.parse(DEV), preset.parse(text)
+        self.assertEqual(preset.check_windows(dev, windows), [])
+        self.assertEqual(set(dev) - set(windows), {'use_system_xcode', 'mac_min_system_version'})
+        self.assertEqual(set(windows) - set(dev), {'target_cpu'})
+        for changed in (text + 'use_system_xcode = true\n', text + 'is_asan = true\n',
+                        text.replace('target_cpu = "x64"', 'target_cpu = "arm64"'), text.replace('target_cpu = "x64"\n', ''),
+                        text.replace('use_siso = false', 'use_siso = true'), text.replace('google_api_key = ""\n', '')):
+            with self.subTest(changed=changed[-60:]):
+                self.assertNotEqual(preset.check_windows(dev, preset.parse(changed)), [])
+        with tempfile.TemporaryDirectory() as temp:
+            wrong = Path(temp) / 'windows.gn'
+            wrong.write_text(text + 'is_asan = true\n', encoding='utf-8')
+            self.assertEqual(preset.main(['--windows', str(wrong)]), 1)
+
     def test_security_settings_cannot_be_weakened_or_added(self):
         for line in ('is_asan = true', 'dcheck_always_on = false', 'use_libcxx_hardening = false',
                      'enable_backup_ref_ptr_support = false', 'v8_enable_sandbox = false', 'is_cfi = false',

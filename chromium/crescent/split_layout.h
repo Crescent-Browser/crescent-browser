@@ -80,9 +80,10 @@ inline std::vector<double> RemovePane(const std::vector<double>& fractions, int 
 // buttons needing more); the rounding remainder goes to the widest page, so
 // the lengths and dividers always add up to `total`. In a row too tight for
 // that, the first page still takes up to `first_need` beyond its even share
-// while the others keep `rest_min` (both given together).
+// while the others keep `rest_min` (both given together), and then the last page
+// up to `last_need` from those between.
 inline std::vector<int> PaneLengths(const std::vector<double>& fractions, int total, int divider, int min_length,
-                                    int first_min = 0, int rest_min = 0, int first_need = 0) {
+                                    int first_min = 0, int rest_min = 0, int first_need = 0, int last_need = 0) {
   const int n = static_cast<int>(fractions.size());
   if (n == 0) return {};
   const int available = std::max(0, total - divider * (n - 1));
@@ -121,6 +122,14 @@ inline std::vector<int> PaneLengths(const std::vector<double>& fractions, int to
   if (rest_min > 0) {
     const int keep = std::min(floor, rest_min);
     first_takes(std::min(first_need, available - (n - 1) * keep), keep);
+    for (int lack = n > 2 ? last_need - lengths.back() : 0; lack > 0;) {
+      auto widest = std::max_element(lengths.begin() + 1, lengths.end() - 1);
+      const int take = std::min(lack, *widest - keep);
+      if (take <= 0) break;
+      *widest -= take;
+      lengths.back() += take;
+      lack -= take;
+    }
   }
   return lengths;
 }

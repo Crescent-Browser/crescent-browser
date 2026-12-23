@@ -10,6 +10,7 @@
 #include <memory>
 #include <optional>
 
+#include "build/build_config.h"
 #include "ui/gfx/geometry/rect.h"
 
 class BrowserView;
@@ -90,12 +91,20 @@ std::optional<int> PageBarTitleHeight(const BrowserView* browser_view);
 // `point` (browser view coordinates) is on the empty part of a bar or on the
 // margin above the bars: it drags the window.
 bool IsPageBarDragPoint(BrowserView* browser_view, const gfx::Point& point);
-// The narrowest a split pane at `index` (0 leads) may be with bars; 0 without.
+// Whether the window buttons are at the end of the first row of bars, over the
+// last pane of a side-by-side split (Windows), and not at its start (macOS).
+inline constexpr bool kPageBarButtonsAtEnd = BUILDFLAG(IS_WIN);
+// The narrowest a split pane may be with bars, 0 without: index 0 is the pane
+// the window buttons share (the first; the last with kPageBarButtonsAtEnd), any
+// other index every other pane.
 int PageBarPaneFloor(const BrowserView* browser_view, int index);
-// In a row too tight for all the floors, what the leading pane still takes from
+// In a row too tight for all the floors, what the pane at index 0 still takes from
 // the others (page_bar_policy.h, PageBarFirstPaneNeed) while they keep
 // PageBarPaneEssential; both 0 without bars.
 int PageBarLeadingPaneNeed(const BrowserView* browser_view);
+// What the pane at the other end of the row needs then, for the sidebar's toggle
+// and "Private": 0 where those share a pane with the window buttons.
+int PageBarFarPaneNeed(const BrowserView* browser_view);
 int PageBarPaneEssential(const BrowserView* browser_view);
 // `page_area` (browser view coordinates) without the first row of bars: what
 // the floating sidebar covers and reveals from.

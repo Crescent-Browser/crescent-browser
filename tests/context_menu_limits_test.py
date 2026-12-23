@@ -7,11 +7,11 @@ root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'tools'))
 import patch_stream  # noqa: E402
 
-policy = (root / 'chromium/crescent/page_capture_policy.h').read_text()
-main_patch = (root / 'chromium/patches/0004-pinned-stash-lifecycle.patch').read_text()
-engine_patch = (root / 'chromium/patches/0009-engine-media-and-network.patch').read_text()
-capture = (root / 'chromium/crescent/page_capture.cc').read_text()
-quick = (root / 'chromium/crescent/quick_window.cc').read_text()
+policy = (root / 'chromium/crescent/page_capture_policy.h').read_text(encoding='utf-8')
+main_patch = (root / 'chromium/patches/0004-pinned-stash-lifecycle.patch').read_text(encoding='utf-8')
+engine_patch = (root / 'chromium/patches/0009-engine-media-and-network.patch').read_text(encoding='utf-8')
+capture = (root / 'chromium/crescent/page_capture.cc').read_text(encoding='utf-8')
+quick = (root / 'chromium/crescent/quick_window.cc').read_text(encoding='utf-8')
 
 
 def added_lines(patch, path):
@@ -129,7 +129,7 @@ class ContextMenuFixes(unittest.TestCase):
 
     # P2 (sixth review): the smoke must compile on Windows
     def test_the_save_smoke_uses_no_posix_only_api_outside_a_posix_guard(self):
-        smoke = (root / 'chromium/crescent/sidebar_policy_smoke.cc').read_text()
+        smoke = (root / 'chromium/crescent/sidebar_policy_smoke.cc').read_text(encoding='utf-8')
         guards = []  # the open #if conditions, innermost last
         posix_only = re.compile(r'SHOW_SYM_LINKS|\bumask\(|\bfchmod\(|\blstat\(|\bmode_t\b|\bS_I[A-Z]+|CreateSymbolicLink|\bstat_wrapper_t')
         seen = 0
@@ -225,7 +225,7 @@ class ContextMenuFixes(unittest.TestCase):
         self.assertIn('Notify(context.browser, ImageCaptureFailedText());', refusal)
         self.assertNotIn('CHECK(', decode)
         # the C++ rule is checked in sidebar_policy_smoke
-        smoke = (root / 'chromium/crescent/sidebar_policy_smoke.cc').read_text()
+        smoke = (root / 'chromium/crescent/sidebar_policy_smoke.cc').read_text(encoding='utf-8')
         for bad in ('CaptureReplyShapeValid(48, 32, 48 * 32 * 4 - 1)', 'CaptureReplyShapeValid(48, 32, 48 * 32 * 4 + 1)',
                     'CaptureReplyShapeValid(12000, 12000, 12000ull * 12000 * 4)', 'CaptureReplyShapeValid(65536, 65536, 0)'):
             self.assertIn('CHECK(!crescent::' + bad, smoke)
@@ -239,7 +239,7 @@ class ContextMenuFixes(unittest.TestCase):
 
     # P1 (fourth review): a save to a path the person chose must not register its folder with ImportantFileWriterCleaner
     def test_a_save_to_a_chosen_path_never_reaches_important_file_writer(self):
-        saver = (root / 'chromium/crescent/user_file_save.h').read_text()
+        saver = (root / 'chromium/crescent/user_file_save.h').read_text(encoding='utf-8')
         code = '\n'.join(l for l in saver.splitlines() if not l.lstrip().startswith('//'))
         self.assertNotIn('ImportantFileWriter', code)
         self.assertNotIn('important_file_writer', code)
@@ -279,28 +279,28 @@ class ContextMenuFixes(unittest.TestCase):
         self.assertIn('keeps an existing destination\'s access controls', saver)  # why the name-based replace is kept
         # every Save panel in the browser writes through it: the capture, the export and the Recovery Kit
         crescent_dir = root / 'chromium/crescent'
-        users = [f for f in sorted(crescent_dir.glob('*.cc')) if 'SELECT_SAVEAS_FILE' in f.read_text()]
+        users = [f for f in sorted(crescent_dir.glob('*.cc')) if 'SELECT_SAVEAS_FILE' in f.read_text(encoding='utf-8')]
         self.assertEqual({f.name for f in users}, {'page_capture.cc', 'settings_view.cc', 'phone_sync.cc'})
         for f in users:
-            self.assertIn('SaveToUserPath(', f.read_text(), f.name)
+            self.assertIn('SaveToUserPath(', f.read_text(encoding='utf-8'), f.name)
         writer = capture[capture.index('bool WriteCard('):capture.index('class CaptureSaver')]
         self.assertIn('SaveToUserPath(path,', writer)
         self.assertIn('UserFileMode::kKeepExisting', writer)  # the capture keeps a replaced file's permissions
         self.assertNotIn('ImportantFileWriter', capture)
         self.assertNotIn('important_file_writer.h', capture)
-        settings = (crescent_dir / 'settings_view.cc').read_text()
+        settings = (crescent_dir / 'settings_view.cc').read_text(encoding='utf-8')
         self.assertNotIn('ImportantFileWriter', settings)
         export = settings[settings.index('if (export_data_) {'):]
         self.assertIn('crescent::SaveToUserPath(path, data)', export[:export.index('SetDownloadFolder(file.path());')])
-        kit = (crescent_dir / 'phone_sync.cc').read_text()
+        kit = (crescent_dir / 'phone_sync.cc').read_text(encoding='utf-8')
         kit = kit[kit.index('class KitFileSaver'):]
         self.assertIn('crescent::SaveToUserPath(path, kit)', kit[:kit.index('void Finish(KitFileResult result)')])
         self.assertNotIn('ImportantFileWriter', kit[:kit.index('void Finish(KitFileResult result)')])
         # the header is wired into the build and the C++ test
-        build = (crescent_dir / 'BUILD.gn').read_text()
+        build = (crescent_dir / 'BUILD.gn').read_text(encoding='utf-8')
         self.assertIn('public = [ "download_names.h", "user_file_save.h" ]', build)
         self.assertIn('"user_file_save.h", "floating_sidebar_policy.h"', build)
-        smoke = (crescent_dir / 'sidebar_policy_smoke.cc').read_text()
+        smoke = (crescent_dir / 'sidebar_policy_smoke.cc').read_text(encoding='utf-8')
         self.assertIn('USER_FILE_SAVE_PASS', smoke)
         # the C++ test covers the handle-written file, the mode before the replace, a symbolic link and chunking
         save_test = smoke[smoke.index('void UserFileSave()'):smoke.index('USER_FILE_SAVE_PASS')]
@@ -373,7 +373,7 @@ class ContextMenuFixes(unittest.TestCase):
         self.assertNotIn('GetPosixFilePermissions', writer)
         self.assertNotIn('chmod', writer)
 
-    def test_the_stack_still_applies_to_the_pinned_files_it_touches(self):
+    def test_the_patch_headers_name_the_two_context_menu_files(self):
         patches = sorted((root / 'chromium/patches').glob('*.patch'))
         files = patch_stream.files_of(patches)
         self.assertIn('third_party/blink/renderer/core/page/context_menu_controller.cc', files)

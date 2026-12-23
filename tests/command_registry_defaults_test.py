@@ -28,9 +28,9 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'tools'))
 import chromium_default_keys  # noqa: E402
 
-TABLE = (ROOT / 'native/core/config/command_registry_table.h').read_text()
-FIXTURE = json.loads(chromium_default_keys.OUTPUT.read_text())
-ANDROID = json.loads(chromium_default_keys.ANDROID.read_text())
+TABLE = (ROOT / 'native/core/config/command_registry_table.h').read_text(encoding='utf-8')
+FIXTURE = json.loads(chromium_default_keys.OUTPUT.read_text(encoding='utf-8'))
+ANDROID = json.loads(chromium_default_keys.ANDROID.read_text(encoding='utf-8'))
 ANDROID_ROWS = [tuple(row) for row in ANDROID['rows']]
 SYSTEMS = ('macos', 'linux', 'windows')
 
@@ -66,7 +66,7 @@ def crescent(system):
 
 def header_list(name):
     """The string literals of one array in chromium/crescent/default_keys.h."""
-    text = (ROOT / 'chromium/crescent/default_keys.h').read_text()
+    text = (ROOT / 'chromium/crescent/default_keys.h').read_text(encoding='utf-8')
     return re.findall(r'"([^"]+)"', re.search(re.escape(name) + r'\[\] = \{(.*?)\};', text, re.S).group(1))
 
 
@@ -79,7 +79,7 @@ class RegistryCoversTheRepository(unittest.TestCase):
 
 class AgainstChromium(unittest.TestCase):
     def test_the_fixture_is_of_the_pinned_chromium(self):
-        pinned = json.loads((ROOT / 'tools/chromium-target.json').read_text())['revision']
+        pinned = json.loads((ROOT / 'tools/chromium-target.json').read_text(encoding='utf-8'))['revision']
         self.assertEqual(FIXTURE['revision'], pinned, 'run python3 tools/chromium_default_keys.py on the new checkout')
         self.assertEqual(ANDROID['revision'], pinned, 'run python3 tools/chromium_default_keys.py --android on the new checkout')
 
@@ -170,7 +170,7 @@ class AgainstChromium(unittest.TestCase):
 
     def preset(self):
         """{(system, chord): command target, or '' for a key that goes}."""
-        text = (ROOT / 'native/core/config/keybindings_map.cc').read_text()
+        text = (ROOT / 'native/core/config/keybindings_map.cc').read_text(encoding='utf-8')
         body = re.search(r'kChromePreset\[\] = \{(.*?)\n\};', text, re.S).group(1)
         rows = re.findall(r'\{"([^"]*)", "([^"]*)", (true|false), (true|false), (true|false)\}', body)
         self.assertEqual(len(rows), body.count('{"'), 'a preset row this test cannot read')
@@ -273,7 +273,7 @@ class Patches(unittest.TestCase):
         for system in ('macos', 'linux', 'windows'):
             self.assertEqual(self.rows(after, system), self.rows(before, system), system)
         # And the fill leaves Android's table alone.
-        header = (ROOT / 'chromium/crescent/default_keys.h').read_text()
+        header = (ROOT / 'chromium/crescent/default_keys.h').read_text(encoding='utf-8')
         fill = re.search(r'void UseRegistryAccelerators\(.*?\n\}', header, re.S).group(0)
         self.assertRegex(fill, r'(?s)#if !BUILDFLAG\(IS_ANDROID\) && !BUILDFLAG\(IS_CHROMEOS\)\n.*std::erase_if.*table\.insert.*\n#endif')
 
@@ -332,19 +332,19 @@ class Sources(unittest.TestCase):
         missing = None
         if not table.is_file():
             missing = 'needs the Chromium checkout (.cache/chromium/src), which hosted CI does not have'
-        elif 'crescent/default_keys.h' not in table.read_text():
+        elif 'crescent/default_keys.h' not in table.read_text(encoding='utf-8'):
             missing = 'the Chromium checkout does not have the Crescent patches'
         if missing:
             if named:
                 raise AssertionError(f'CRESCENT_CHROMIUM_SRC={named}: {missing}')
             raise unittest.SkipTest(missing)
         cls.source = source
-        cls.table = table.read_text()
+        cls.table = table.read_text(encoding='utf-8')
 
     def test_the_fixture_is_up_to_date(self):
-        self.assertEqual(chromium_default_keys.render(chromium_default_keys.extract(self.source)), chromium_default_keys.OUTPUT.read_text(),
+        self.assertEqual(chromium_default_keys.render(chromium_default_keys.extract(self.source)), chromium_default_keys.OUTPUT.read_text(encoding='utf-8'),
                          'run python3 tools/chromium_default_keys.py, then answer each difference in the registry or the preset')
-        self.assertIn('Cmd =', (self.source / chromium_default_keys.COCOA).read_text())
+        self.assertIn('Cmd =', (self.source / chromium_default_keys.COCOA).read_text(encoding='utf-8'))
 
     def test_android_has_the_table_it_had(self):
         self.assertEqual(chromium_default_keys.android_table(self.table), ANDROID_ROWS)
@@ -355,7 +355,7 @@ class Sources(unittest.TestCase):
         text = chromium_default_keys.preprocess(self.table, 'macos')
         reserved = re.search(r'kReservedCommandIds\[\] = \{(.*?)\n\};', text, re.S).group(1)
         reserved = set(re.findall(r'IDC_\w+', reserved))
-        shortcuts = (ROOT / 'chromium/crescent/settings_shortcuts.cc').read_text()
+        shortcuts = (ROOT / 'chromium/crescent/settings_shortcuts.cc').read_text(encoding='utf-8')
         both = re.search(r'bool DefaultsToUseBoth\(int command\) \{(.*?)\n\}', shortcuts, re.S).group(1)
         both = set(re.findall(r'command == (\w+)', both))
         self.assertEqual(both, {'IDC_FIND', 'IDC_PRINT'})

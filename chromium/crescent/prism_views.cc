@@ -25,6 +25,7 @@
 #include "base/functional/bind.h"
 #include "base/scoped_observation.h"
 #include "base/strings/utf_string_conversions.h"
+#include "build/build_config.h"
 #include "cc/paint/paint_flags.h"
 #include "cc/paint/paint_shader.h"
 #include "chrome/app/chrome_command_ids.h"
@@ -584,6 +585,7 @@ bool ReleaseHiddenBackdrops() {
 // on a Mac that syncs through a Hub elsewhere, and on the Mac that is the Hub the Hub indicator (a Hub icon and "Hub · 3 devices"). From the Profile's real state: this Mac's connection to the Hub (MacSync, DesktopSyncJoin),
 // whether the Hub is on this Mac (CloudAccount, PhoneSync) and how many other devices are connected to it now (HubPresence), and whether a move of the library to or from Crescent Cloud, or a Crescent Cloud plan that ends,
 // waits for the person (HostedMove, PlanEnd). What shows, and the words, are decided in crescent/sync_status_policy.h; a click opens Settings > Account, and the tooltip and the accessible name say it in a sentence.
+#if BUILDFLAG(IS_MAC)
 SyncStatusPhase StatusPhaseOf(mac_sync::View::Phase phase) {
   using Phase = mac_sync::View::Phase;
   switch (phase) {
@@ -600,9 +602,11 @@ SyncStatusPhase StatusPhaseOf(mac_sync::View::Phase phase) {
   }
   return SyncStatusPhase::kOff;
 }
+#endif
 
 SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
   SyncStatusFacts facts;
+#if BUILDFLAG(IS_MAC)  // The sync services are only built on macOS so far: elsewhere sync is off, and the chip stays hidden.
   if (!profile || !profile->IsRegularProfile()) return facts;  // Incognito and Guest do not sync
   auto* sync = mac_sync::MacSync::Get();
   const mac_sync::View view = sync->view();
@@ -630,6 +634,7 @@ SyncStatusFacts SyncStatusFactsFor(Profile* profile) {
   facts.move = hosted_move::NeedFor(move.state, move.problem);
   facts.plan = plan_end::NeedFor(plan_end::PlanEnd::Get()->view());
   if (const HostedFollow::View& follow = HostedFollow::Get()->view(); follow.waiting) facts.moved_waiting = base::UTF8ToUTF16(hosted_follow::WaitingText(follow.computer));
+#endif
   return facts;
 }
 
@@ -715,6 +720,7 @@ class SyncStatusButton : public views::Button {
     GetViewAccessibility().SetRole(ax::mojom::Role::kButton);
     // Changes come as the sync services announce them (MacSync, the connection, the account): the same notifications Settings > Account redraws on.
     const auto changed = base::BindRepeating(&SyncStatusButton::Changed, weak_.GetWeakPtr());
+#if BUILDFLAG(IS_MAC)
     mac_subscription_ = mac_sync::MacSync::Get()->Subscribe(changed);
     join_subscription_ = DesktopSyncJoin::Get()->Subscribe(changed);
     move_subscription_ = hosted_move::HostedMove::Get()->Subscribe(changed);
@@ -722,6 +728,7 @@ class SyncStatusButton : public views::Button {
     follow_subscription_ = HostedFollow::Get()->Subscribe(changed);
     hub_subscription_ = phone_sync::PhoneSync::Get()->Subscribe(changed);               // the Hub on this Mac starting, running, stopped
     presence_subscription_ = hub_presence::HubPresence::Get()->Subscribe(changed);     // and the devices connected to it
+#endif
     if (auto* account = cloud::CloudAccount::ForProfile(browser->GetProfile())) account_subscription_ = account->Subscribe(changed);
     SetVisible(false);  // until the Profile's state says there is something to show
     Update();

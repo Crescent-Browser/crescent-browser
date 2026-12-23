@@ -811,6 +811,9 @@
     "imported_state.h": {
       "provenance": "crescent"
     },
+    "input_state_win.cc": {
+      "provenance": "crescent"
+    },
     "join_prompt.h": {
       "provenance": "crescent"
     },
@@ -1452,6 +1455,9 @@
     "quick_window_hotkey_mac.mm": {
       "provenance": "crescent"
     },
+    "quick_window_hotkey_win.cc": {
+      "provenance": "crescent"
+    },
     "quick_window_policy.h": {
       "provenance": "crescent"
     },
@@ -1999,6 +2005,9 @@
     "sync_store_smoke.cc": {
       "provenance": "crescent"
     },
+    "tab_appearance.cc": {
+      "provenance": "crescent"
+    },
     "tab_appearance.h": {
       "provenance": "crescent"
     },
@@ -2224,7 +2233,9 @@
       "0009-engine-media-and-network.patch",
       "0010-desktop-hub-client.patch",
       "0011-in-app-updater.patch",
-      "0012-onboarding-native.patch"
+      "0012-onboarding-native.patch",
+      "0020-windows.patch",
+      "0021-windows-brand-assets.patch"
     ]
   }
 }

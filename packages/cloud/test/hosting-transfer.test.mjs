@@ -1225,11 +1225,11 @@ const editCloud = (directory, sql, ...values) => {
 
 test('JS Hub: a connection kept open across a discard and a seed of another vault of the same length uses the stored chain (P1)', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'crescent-hosting-stale-chain-'));
-  t.after(() => rmSync(directory, { recursive: true, force: true }));
   const path = join(directory, 'computer.sqlite');
   // Two live connections to one personal Hub's database.
   const held = new SqliteHub(path), other = new SqliteHub(path);
-  t.after(() => { held.close(); other.close(); });
+  // Closed first: Windows does not delete an open database.
+  t.after(() => { held.close(); other.close(); rmSync(directory, { recursive: true, force: true }); });
   const source = key('stale-chain-source'), destination = key('stale-chain-destination');
   const vault = w.create.vault;
   const step = (hub, operation, input) => hub.hostingTransfer(operation, input,

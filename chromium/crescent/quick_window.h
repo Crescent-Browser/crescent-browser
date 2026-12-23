@@ -56,7 +56,7 @@ bool CanOpenQuickWindow(Profile* profile);
 bool IsQuickWindow(BrowserWindowInterface* browser);
 
 // The global hotkey (Settings › Links, kQuickWindowHotkeyPref): a key combination that works from any app and opens a
-// Quick Window on the Start Page, where typing opens the command bar. macOS only (quick_window_hotkey_mac.mm); one
+// Quick Window on the Start Page, where typing opens the command bar. macOS and Windows (quick_window_hotkey_mac.mm, quick_window_hotkey_win.cc); one
 // combination for the whole app, the one the Profile that set it last asked for. SyncQuickWindowHotkey registers
 // what `profile`'s setting says (or removes it when it is the one that holds it and now says Off); whether the
 // system accepted it (another app may own the combination) is QuickWindowHotkeyRegistered.

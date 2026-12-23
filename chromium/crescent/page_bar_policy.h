@@ -96,7 +96,7 @@ inline bool PageBarShowsContentSetting(toolbar_ui_api::mojom::ContentSettingImag
 
 struct PageBarRequest {
   int width = 0;             // The bar's width.
-  int leading = 0;           // Room the window buttons take at its leading end.
+  int leading = 0;           // Room the window buttons take at its leading end (on Windows, its trailing one: the sums are the same).
   bool closable = false;     // A pane with its own close button (crescent/split_row.h SplitPageShowsClose).
   bool toggle = false;       // The sidebar toggle (first bar, sidebar hidden).
   int private_width = 0;     // The "Private" label with its text; 0 when none.

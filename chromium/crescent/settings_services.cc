@@ -37,8 +37,8 @@
 #include "crescent/plan_end.h"
 #include "crescent/plan_end_cover.h"
 #include "crescent/hub_move.h"
-#include "crescent/import_in_place_gate.h"
 #endif
+#include "crescent/import_in_place_gate.h"
 #include "crescent/pin_state.h"
 #include "crescent/window_pins.h"
 #include "base/functional/bind.h"

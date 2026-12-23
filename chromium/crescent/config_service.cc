@@ -83,7 +83,9 @@
 
 #include <aclapi.h>
 
+#include "base/win/access_token.h"
 #include "base/win/scoped_handle.h"
+#include "base/win/sid.h"
 #endif
 
 #if BUILDFLAG(IS_MAC)
@@ -276,7 +278,7 @@ Fingerprint MakeFingerprint(const base::FilePath& folder, const base::FilePath& 
   base::win::ScopedHandle handle(::CreateFileW(path.value().c_str(), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
                                                OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS, nullptr));
   BY_HANDLE_FILE_INFORMATION by_handle;
-  if (!handle.IsValid() || !::GetFileInformationByHandle(handle.Get(), &by_handle)) {
+  if (!handle.is_valid() || !::GetFileInformationByHandle(handle.Get(), &by_handle)) {
     fingerprint.presence = Presence::kUnreadable;
     return fingerprint;
   }
@@ -288,31 +290,38 @@ Fingerprint MakeFingerprint(const base::FilePath& folder, const base::FilePath& 
   return fingerprint;
 }
 
+#if BUILDFLAG(IS_WIN)
+enum class Owner { kNobody, kThisUser, kSystem, kAnother };
+
+// Who owns what is there: kNobody when nothing is, kAnother also when the owner cannot be read.
+Owner OwnerOf(const base::FilePath& path) {
+  base::win::ScopedHandle file(::CreateFileW(path.value().c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+                                             FILE_FLAG_BACKUP_SEMANTICS, nullptr));
+  if (!file.is_valid()) return base::PathExists(path) ? Owner::kAnother : Owner::kNobody;
+  PSID owner = nullptr;
+  PSECURITY_DESCRIPTOR descriptor = nullptr;
+  if (::GetSecurityInfo(file.Get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor) != ERROR_SUCCESS) return Owner::kAnother;
+  const std::optional<base::win::AccessToken> token = base::win::AccessToken::FromCurrentProcess();
+  // What an elevated prompt or an installer writes belongs to the Administrators group or the system: they can change anything here anyway, and it is no other person's.
+  Owner found = Owner::kAnother;
+  if (token && token->User().Equal(owner)) {
+    found = Owner::kThisUser;
+  } else if (token && (base::win::Sid::FromKnownSid(base::win::WellKnownSid::kBuiltinAdministrators).Equal(owner) ||
+                       base::win::Sid::FromKnownSid(base::win::WellKnownSid::kLocalSystem).Equal(owner))) {
+    found = Owner::kSystem;
+  }
+  ::LocalFree(descriptor);
+  return found;
+}
+#endif
+
 // Whether something is there that belongs to another user. On Windows also true for one whose owner cannot be read.
 bool OwnedByAnother(const base::FilePath& path) {
 #if BUILDFLAG(IS_POSIX)
   base::stat_wrapper_t info;
   return base::File::Stat(path, &info) == 0 && info.st_uid != geteuid();
 #elif BUILDFLAG(IS_WIN)
-  base::win::ScopedHandle file(::CreateFileW(path.value().c_str(), READ_CONTROL, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
-                                             FILE_FLAG_BACKUP_SEMANTICS, nullptr));
-  if (!file.IsValid()) return base::PathExists(path);
-  PSID owner = nullptr;
-  PSECURITY_DESCRIPTOR descriptor = nullptr;
-  if (::GetSecurityInfo(file.Get(), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION, &owner, nullptr, nullptr, nullptr, &descriptor) != ERROR_SUCCESS) return true;
-  bool another = true;
-  HANDLE token = nullptr;
-  if (::OpenProcessToken(::GetCurrentProcess(), TOKEN_QUERY, &token)) {
-    base::win::ScopedHandle closes(token);
-    DWORD size = 0;
-    ::GetTokenInformation(token, TokenUser, nullptr, 0, &size);
-    std::vector<uint8_t> user(size);
-    if (size && ::GetTokenInformation(token, TokenUser, user.data(), size, &size)) {
-      another = !::EqualSid(owner, reinterpret_cast<const TOKEN_USER*>(user.data())->User.Sid);
-    }
-  }
-  ::LocalFree(descriptor);
-  return another;
+  return OwnerOf(path) == Owner::kAnother;
 #else
   return false;
 #endif
@@ -432,19 +441,26 @@ bool KeepMetadata(const base::FilePath& from, const base::FilePath& to) {
   return fchmod(copy.get(), was.st_mode & 07777) == 0;  // last: a change of owner and an access list both move the mode
 }
 #elif BUILDFLAG(IS_WIN)
-// Gives `to` the security descriptor (owner, group and access list) and the attributes of `from`: the rename that follows keeps only what the new file has.
-// False when any of them is not kept, and for another user's file.
+// Gives `to` the access list and the attributes of `from`: the rename that follows keeps only what the new file has. False when any of them is not kept, and for
+// another user's file. The owner is not set where it is right already: that takes a right of its own, which a folder a person may only modify (the usual one on a
+// second drive) does not give. Only an elevated process may give a file to the Administrators group or the system: the copy of such a file stays this user's
+// (callers have asked first whether this user may write the original). The group means nothing to Windows itself.
 bool KeepMetadata(const base::FilePath& from, const base::FilePath& to) {
-  if (OwnedByAnother(from)) return false;
-  constexpr SECURITY_INFORMATION kParts = OWNER_SECURITY_INFORMATION | GROUP_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+  const Owner owner = OwnerOf(from);
+  if (owner != Owner::kThisUser && owner != Owner::kSystem) return false;
+  // An elevated process's new files can be the Administrators group's.
+  const SECURITY_INFORMATION parts =
+      DACL_SECURITY_INFORMATION | (owner == Owner::kThisUser && OwnerOf(to) != Owner::kThisUser ? OWNER_SECURITY_INFORMATION : 0);
   DWORD size = 0;
-  ::GetFileSecurityW(from.value().c_str(), kParts, nullptr, 0, &size);
+  ::GetFileSecurityW(from.value().c_str(), parts, nullptr, 0, &size);
   if (!size) return false;
   std::vector<uint8_t> descriptor(size);
-  if (!::GetFileSecurityW(from.value().c_str(), kParts, descriptor.data(), size, &size) ||
-      !::SetFileSecurityW(to.value().c_str(), kParts, descriptor.data())) {
+  if (!::GetFileSecurityW(from.value().c_str(), parts, descriptor.data(), size, &size) ||
+      !::SetFileSecurityW(to.value().c_str(), parts, descriptor.data())) {
     return false;
   }
+  // An access list may say less for the owner than for others, and this user owns the copy now: it must not lock them out of the next save.
+  if (owner == Owner::kSystem && !base::PathIsWritable(to)) return false;
   const DWORD attributes = ::GetFileAttributesW(from.value().c_str());
   return attributes != INVALID_FILE_ATTRIBUTES && ::SetFileAttributesW(to.value().c_str(), attributes);
 }
@@ -547,8 +563,8 @@ bool IsProblem(const config::FileStatus& status) {
   return status.state == config::FileState::kError || status.state == config::FileState::kUnreadable || status.state == config::FileState::kTooLarge;
 }
 
-// Crescent's own version, for post-update: on macOS the app's CFBundleShortVersionString (a release sets its own there, over the engine's); on Linux the
-// release version that tools/release/ci_build.py writes next to the program. A Linux build without that file has none, and runs no post-update.
+// Crescent's own version, for post-update: on macOS the app's CFBundleShortVersionString (a release sets its own there, over the engine's); on Linux and
+// Windows the release version that the release tools write next to the program. A build without that file has none, and runs no post-update.
 std::string BrowserVersion() {
 #if BUILDFLAG(IS_MAC)
   CFTypeRef value = CFBundleGetValueForInfoDictionaryKey(CFBundleGetMainBundle(), CFSTR("CFBundleShortVersionString"));
@@ -556,7 +572,7 @@ std::string BrowserVersion() {
   return text ? base::SysCFStringRefToUTF8(text) : std::string();
 #else
   std::string text;
-#if BUILDFLAG(IS_LINUX)
+#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
   base::FilePath folder;
   if (!base::PathService::Get(base::DIR_EXE, &folder) || !base::ReadFileToStringWithMaxSize(folder.AppendASCII("crescent-version"), &text, 64)) {
     return std::string();
@@ -2099,7 +2115,9 @@ class ConfigService::Worker {
     }
     const base::FilePath path = UserPath(name);
     base::FilePath target = base::MakeAbsoluteFilePath(path);
+#if BUILDFLAG(IS_POSIX)
     if (target.empty()) target = base::ReadSymbolicLinkAbsolute(path).value_or(base::FilePath());
+#endif
     if (target.empty()) {
       entry->target_watcher.reset();
       entry->watched_target.clear();

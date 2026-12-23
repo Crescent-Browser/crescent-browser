@@ -1,3 +1,8 @@
+# Text files are LF on every system. With core.autocrlf, Git for Windows' default, a fresh clone would otherwise turn sources and
+# patches into CRLF, which breaks `git apply` and the overlay digests.
+* text=auto eol=lf
+# Patches are kept byte for byte.
+*.patch -text
 # Unified patch context lines contain a single space by design.
 chromium/patches/*.patch -whitespace
 # The conformance vectors are hashed byte for byte (packages/protocol/vectors/manifest.json), so they are checked out with LF on every
