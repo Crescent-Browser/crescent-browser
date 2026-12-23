@@ -103,8 +103,8 @@ inline GURL WithGoogleAccount(const std::string& origin_and_product, const Googl
 }  // namespace site_preview_internal
 
 // How tall the card is on a screen with `above` and `below` points free over and under the tile: `wanted`, or what the roomier side has, so that the card does not lie on the tile and the rest of
-// the sidebar. Never less than a page can be used in.
-inline constexpr int kMinPreviewHeight = 200;  // (a 1920 x 1080 screen at 200% has about 220 on either side of a tile in the middle of it)
+// the sidebar. The least is what the shortest screen has on the roomier side of a tile in the middle of it (768 pixels at 200%, with a taskbar): below that the system would move the card.
+inline constexpr int kMinPreviewHeight = 120;
 inline constexpr int kPreviewScreenGap = 16;  // the card's shadow, and some air to the edge of the screen
 inline int PreviewHeightFor(int wanted, int above, int below) {
   return std::min(wanted, std::max(kMinPreviewHeight, std::max(above, below) - kPreviewScreenGap));
