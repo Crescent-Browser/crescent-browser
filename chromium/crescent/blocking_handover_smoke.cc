@@ -20,7 +20,7 @@ int main() {
     auto a = h.Started();
     Check(!a.wait && !a.write && !h.pack_blocks(), "without a pack the floor blocks and nothing waits");
     a = h.Written();
-    Check(!a.wait, "a switch without a pack waits for nobody");
+    Check(!a.wait && !a.write && !a.save, "a switch without a pack waits for nobody");
     a = h.PackLoaded();
     Check(a.write && a.wait && !h.pack_blocks(), "a new pack is told the state, and the floor blocks until it answers");
     a = h.PackAcknowledged();
@@ -57,6 +57,12 @@ int main() {
     h.Started();
     auto a = h.WaitEnded();
     Check(!a.disable_pack && a.write && a.save && !h.pack_blocks(), "a pack that never comes back after a start leaves the floor");
+    {
+      BlockingHandover away(true);
+      away.Started();
+      auto b = away.Written();
+      Check(b.write && b.save && b.stop_waiting && !away.pack_blocks(), "a switch while the pack is away does not wait for it");
+    }
     h.PackLoaded();
     a = h.WaitEnded();
     Check(a.disable_pack && !a.write && !a.save, "a silent new pack is switched off; the floor was on all along");

@@ -17,6 +17,11 @@
 #include "base/files/file_path.h"
 #include "base/functional/callback.h"
 #include "base/version.h"
+#include "native/core/blocking_pack/manifest.h"
+
+namespace extensions {
+class Extension;
+}
 
 namespace crescent {
 
@@ -39,22 +44,27 @@ std::string BlockingPackTestValue(const char* name);
 // The id in use: the pinned one, or a test copy's throwaway one. Empty when there is no pack.
 const std::string& BlockingPackId();
 bool IsBlockingPack(std::string_view extension_id);
+// The pack as this browser installs it, and not an extension that a developer loaded under the same id: only this one is told the person's sites, believed, hidden and removed.
+bool IsManagedBlockingPack(const extensions::Extension* extension);
 
-// The folder, in the browser's user data directory, that holds the pack for every Profile, and the file in it that names the copy to install.
+// The folder, in the browser's user data directory, that holds the pack for every Profile, and the file in it that names the one to install.
 base::FilePath BlockingPackDirectory();
 inline constexpr char kBlockingPackStateFile[] = "pack.json";
 
-struct InstalledBlockingPack {
+// The pack a Profile is to have: the file and the version inside it.
+struct BlockingPackFile {
   base::FilePath crx;
   base::Version version;
 };
 
-// The parsed contents of the state file, `{"version": "2026.1223.1", "file": "pack-2026.1223.1.crx"}`: the file is a plain name inside `directory`. Nothing when it
-// says anything else.
-std::optional<InstalledBlockingPack> ParseBlockingPackState(const base::FilePath& directory, std::string_view json);
+// What the state file says (blocking): nothing when there is no usable one.
+std::optional<blocking_pack::Record> ReadBlockingPackRecord(const base::FilePath& directory);
+// The pack it names, if its file is there. Nothing means that no Profile is to have a pack.
+std::optional<BlockingPackFile> ReadBlockingPackFile(const base::FilePath& directory);
 
-// Reads the state file (blocking). Nothing when there is no usable copy, its CRX file included: the pack is then not listed and Chromium removes an installed one.
-std::optional<InstalledBlockingPack> ReadBlockingPackState(const base::FilePath& directory);
+// Is this a pack Chromium will take: signed by the key our id stands for, and of this version? Chromium checks the same when it installs the file, in each Profile and long
+// after the file took the place of the last good one; so it is asked first.
+bool IsUsableBlockingPack(const base::FilePath& crx, const std::string& version);
 
 // The state file was changed while the browser runs: every Profile's loader reads it again. On the UI thread.
 base::CallbackListSubscription SubscribeToBlockingPackChanges(base::RepeatingClosure on_change);

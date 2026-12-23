@@ -23,7 +23,13 @@ bool OpenSslVerify(std::string_view message, const std::array<uint8_t, 64>& sign
 }
 
 const char* StepName(blocking_pack::Step step) {
-  return step == blocking_pack::Step::kKeep ? "keep" : step == blocking_pack::Step::kDownload ? "download" : "drop";
+  switch (step) {
+    case blocking_pack::Step::kKeep: return "keep";
+    case blocking_pack::Step::kNote: return "note";
+    case blocking_pack::Step::kDownload: return "download";
+    case blocking_pack::Step::kDrop: return "drop";
+  }
+  return "";
 }
 
 }  // namespace
@@ -49,7 +55,7 @@ int main(int argc, char** argv) {
     CHECK_EQ(result, entry.Get("result")->string);
     CHECK_EQ(verdict.manifest.has_value(), result == "accept");
     if (verdict.manifest) {
-      CHECK_EQ(verdict.manifest->version, entry.Get("version")->string);
+      CHECK_EQ(verdict.manifest->pack ? verdict.manifest->pack->version : std::string(), entry.Get("version")->string);
       CHECK_EQ(verdict.manifest->sequence, static_cast<int64_t>(entry.Get("sequence")->number));
     }
     if (result == "accept") {  // a retired key signs nothing
@@ -60,9 +66,23 @@ int main(int argc, char** argv) {
   }
   for (const Value& entry : vectors.Get("steps")->values) {
     blocking_pack::Manifest manifest;
-    manifest.version = entry.Get("version")->string;
-    for (const Value& version : entry.Get("revoked")->values) manifest.revoked.push_back(version.string);
-    CHECK_EQ(std::string(StepName(blocking_pack::NextStep(manifest, entry.Get("installed")->string))), entry.Get("step")->string);
+    manifest.sequence = static_cast<int64_t>(entry.Get("sequence")->number);
+    if (const std::string& version = entry.Get("pack")->string; !version.empty()) manifest.pack = blocking_pack::Pack{version, "", 1, "digest of " + version};
+    blocking_pack::Record record;
+    if (const Value& has = *entry.Get("has"); has.is_array()) {
+      const std::string& version = has.values[1].string;
+      record.sequence = static_cast<int64_t>(has.values[0].number);
+      if (!version.empty()) record = {record.sequence, version, "pack.crx", has.values.size() > 2 ? has.values[2].string : "digest of " + version};
+    }
+    CHECK_EQ(std::string(StepName(blocking_pack::NextStep(manifest, record))), entry.Get("step")->string);
+    if (entry.Get("step")->string != "keep") {  // and carrying it out leaves nothing to do
+      CHECK(blocking_pack::NextStep(manifest, blocking_pack::RecordFor(manifest)) == blocking_pack::Step::kKeep);
+    }
+  }
+  for (const Value& entry : vectors.Get("records")->values) {
+    const auto record = blocking_pack::ReadRecord(entry.Get("json")->string);
+    CHECK_EQ(record.has_value(), entry.Get("good")->boolean);
+    if (record) CHECK_EQ(blocking_pack::WriteRecord(*blocking_pack::ReadRecord(blocking_pack::WriteRecord(*record))), blocking_pack::WriteRecord(*record));
   }
   CHECK(!blocking_pack::CompareVersions("1..2", "1") && !blocking_pack::CompareVersions("", "1") && !blocking_pack::CompareVersions("1.", "1"));
 

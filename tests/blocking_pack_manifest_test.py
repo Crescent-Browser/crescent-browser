@@ -20,8 +20,9 @@ import update_manifest as um  # noqa: E402
 VECTORS = ROOT / 'tests/fixtures/blocking-pack-manifest-vectors.json'
 PACK = 'abcdefghijklmnopabcdefghijklmnop'
 KEY, OTHER = 'test-only-pack-1', 'test-only-pack-2'
-BASE = dict(pack_id=PACK, version='2026.1223.1', url='https://github.com/x/y/releases/download/v1/pack.crx', size=1000,
-            sha256='ab' * 32, sequence=7, min_app_version='0.2.0', revoked=['2026.1220.1'])
+PACK_1 = {'version': '2026.1223.1', 'url': 'https://github.com/Crescent-Browser/crescent-blocking-pack/releases/download/v1/pack.crx', 'size': 1000,
+          'sha256': 'ab' * 32}
+BASE = dict(pack_id=PACK, sequence=7, min_app_version='0.2.0', pack=PACK_1)
 
 
 def build_vectors(ed25519):
@@ -63,31 +64,42 @@ def build_vectors(ed25519):
         case('repeated-member', 'malformed', '{"payload":"","payload":"","signatures":[]}'),
         case('payload-not-json', 'invalid-field', envelope(raw=b'nothing')),
     ]
+    cases.append(case('no-pack', 'accept', envelope(bpm.make_manifest(**{**BASE, 'pack': None})), version='', sequence=7))
     for name, change in {
             'unknown-field': {'note': 1}, 'other-type': {'type': 'crescent-filter-lists'}, 'other-schema': {'schemaVersion': 2},
             'sequence-zero': {'sequence': 0}, 'sequence-fraction': {'sequence': 1.5}, 'pack-id-short': {'packId': 'abc'},
-            'version-text': {'version': '1.0-beta'}, 'version-five-numbers': {'version': '1.2.3.4.5'}, 'url-http': {'url': 'http://github.com/x'},
-            'size-zero': {'size': 0}, 'size-too-large': {'size': bpm.MAX_PACK + 1}, 'sha256-upper': {'sha256': 'AB' * 32},
-            'app-version-short': {'minAppVersion': '0.2'}, 'revoked-text': {'revoked': '2026.1220.1'},
-            'revoked-not-a-version': {'revoked': ['all']}}.items():
+            'app-version-short': {'minAppVersion': '0.2'}, 'pack-text': {'pack': 'none'}, 'pack-empty': {'pack': {}}}.items():
         cases.append(case(name, 'invalid-field', envelope({**good, **change})))
-    missing = {k: v for k, v in good.items() if k != 'revoked'}
+    for name, change in {
+            'pack-unknown-field': {'note': 1}, 'version-text': {'version': '1.0-beta'}, 'version-five-numbers': {'version': '1.2.3.4.5'},
+            'url-http': {'url': 'http://github.com/x'}, 'size-zero': {'size': 0}, 'size-too-large': {'size': bpm.MAX_PACK + 1},
+            'sha256-upper': {'sha256': 'AB' * 32}}.items():
+        cases.append(case(name, 'invalid-field', envelope({**good, 'pack': {**PACK_1, **change}})))
+    missing = {k: v for k, v in good.items() if k != 'pack'}
     cases.append(case('missing-field', 'invalid-field', envelope(missing)))
     public = base64.b64encode(ed25519.public_key(pems[KEY])).decode()
     return {'comment': 'Written by tests/blocking_pack_manifest_test.py --write-vectors. Throwaway keys, whose private halves were never written anywhere.',
             'keys': [{'keyId': KEY, 'publicKey': public}], 'cases': cases,
+            # a manifest for `pack` (its version, or none; a digest that goes with it) under `sequence`, against what the computer has
             'steps': [
-                {'version': '2.0', 'revoked': [], 'installed': '', 'step': 'download'},
-                {'version': '2.0', 'revoked': [], 'installed': '1.9.9.9', 'step': 'download'},
-                {'version': '2.0', 'revoked': [], 'installed': '2', 'step': 'keep'},
-                {'version': '2.0', 'revoked': [], 'installed': '2.1', 'step': 'keep'},
-                {'version': '2.0', 'revoked': ['2.1'], 'installed': '2.1.0', 'step': 'drop'},
-                {'version': '2.2', 'revoked': ['2.1'], 'installed': '2.1', 'step': 'download'},
-                {'version': '2.0', 'revoked': ['1.0'], 'installed': '2.0', 'step': 'keep'},
-                {'version': '2.0', 'revoked': ['2.1'], 'installed': '', 'step': 'download'},
-                {'version': '2.0', 'revoked': ['2.0.0'], 'installed': '2.0', 'step': 'drop'},
-                {'version': '2.0', 'revoked': ['2.0'], 'installed': '', 'step': 'keep'},
-                {'version': '2.0', 'revoked': ['2.0'], 'installed': '1.0', 'step': 'keep'},
+                {'sequence': 2, 'pack': '2.0', 'has': None, 'step': 'download'},
+                {'sequence': 2, 'pack': '2.0', 'has': [1, ''], 'step': 'download'},
+                {'sequence': 2, 'pack': '2.0', 'has': [1, '1.0'], 'step': 'download'},
+                {'sequence': 2, 'pack': '1.0', 'has': [1, '2.0'], 'step': 'download'},
+                {'sequence': 2, 'pack': '2.0', 'has': [2, '2.0'], 'step': 'keep'},
+                {'sequence': 3, 'pack': '2.0', 'has': [2, '2.0'], 'step': 'note'},
+                {'sequence': 3, 'pack': '2.0', 'has': [2, '2.0', 'other contents'], 'step': 'download'},
+                {'sequence': 2, 'pack': '', 'has': [1, '1.0'], 'step': 'drop'},
+                {'sequence': 2, 'pack': '', 'has': [1, ''], 'step': 'note'},
+                {'sequence': 2, 'pack': '', 'has': [2, ''], 'step': 'keep'},
+                {'sequence': 2, 'pack': '', 'has': None, 'step': 'note'},
+            ],
+            'records': [
+                {'json': '{"sequence": 7}', 'good': True}, {'json': '{"sequence": 7, "version": "1.0", "file": "p-1.crx", "sha256": "%s"}' % ('ab' * 32), 'good': True},
+                *({'json': text, 'good': False} for text in (
+                    '', '{}', '{"sequence": 0}', '{"sequence": 7, "version": "1.0"}', '{"version": "1.0", "file": "p-1.crx"}',
+                    *('{"sequence": 7, "version": "1.0", "file": "%s", "sha256": "%s"}' % (name, 'ab' * 32) for name in ('../p.crx', 'a/p.crx', '.crx', 'p.zip', '')),
+                    '{"sequence": 7, "version": "x", "file": "p-1.crx", "sha256": "%s"}' % ('ab' * 32), '{"sequence": 7, "version": "1.0", "file": "p-1.crx", "sha256": "ab"}')),
             ]}
 
 
@@ -112,7 +124,12 @@ class BlockingPackManifest(unittest.TestCase):
     def test_vectors_are_the_ones_this_file_writes(self):
         """Everything but the keys and what they sign."""
         def shape(vectors):
-            return [(c['name'], c['result'], c['device']) for c in vectors['cases']], vectors['steps']
+            def payload(c):
+                try:
+                    return base64.b64decode(json.loads(c['envelope'])['payload'], validate=True).decode()
+                except ValueError:
+                    return None
+            return [(c['name'], c['result'], c['device'], payload(c)) for c in vectors['cases']], vectors['steps'], vectors['records']
         self.assertEqual(shape(json.loads(VECTORS.read_text())), shape(build_vectors(um.backend())))
 
     def test_create_reads_the_id_and_the_version_from_the_pack(self):
@@ -122,12 +139,12 @@ class BlockingPackManifest(unittest.TestCase):
             crx, key, out = Path(tmp) / 'p.crx', Path(tmp) / 'k.pem', Path(tmp) / 'm.json'
             crx.write_bytes(fake_crx())
             key.write_text(pem)
-            bpm.main(['create', '--crx', str(crx), '--url', 'https://github.com/x', '--sequence', '3', '--min-app-version', '0.2.0',
+            bpm.main(['create', '--crx', str(crx), '--url', PACK_1['url'], '--sequence', '3', '--min-app-version', '0.2.0',
                       '--key-id', KEY, '--private-key', str(key), '--output', str(out)])
             envelope = json.loads(out.read_text())
             payload = base64.b64decode(envelope['payload'])
             manifest = json.loads(payload)
-            self.assertEqual((manifest['packId'], manifest['version'], manifest['size']),
+            self.assertEqual((manifest['packId'], manifest['pack']['version'], manifest['pack']['size']),
                              (bpm.extension_id(b'a public key'), '1.2.3', crx.stat().st_size))
             self.assertTrue(ed25519.verify(ed25519.public_key(pem), payload, base64.b64decode(envelope['signatures'][0]['signature'])))
 
@@ -137,10 +154,12 @@ class BlockingPackManifest(unittest.TestCase):
         with self.assertRaises(ValueError):
             bpm.read_crx(b'PK not a crx at all')
 
-    def test_what_is_revoked_is_a_version(self):
-        with self.assertRaises(ValueError):
-            bpm.make_manifest(**{**BASE, 'revoked': ['all']})
-        self.assertEqual(bpm.make_manifest(**{**BASE, 'revoked': [BASE['version']]})['revoked'], [BASE['version']])
+    def test_the_tool_refuses_what_the_browser_would(self):
+        for change in ({'sequence': 0}, {'sequence': 2 ** 53}, {'pack_id': 'x'}, {'min_app_version': '1'}, {'pack': {**PACK_1, 'size': 0}},
+                       {'pack': {**PACK_1, 'url': 'https://github.com/someone/else/releases/download/v1/pack.crx'}},
+                       {'pack': {**PACK_1, 'url': 'https://release-assets.githubusercontent.com/x'}}, {'pack': {**PACK_1, 'version': 'all'}}):
+            with self.assertRaises(ValueError, msg=str(change)):
+                bpm.make_manifest(**{**BASE, **change})
 
 
 if __name__ == '__main__':

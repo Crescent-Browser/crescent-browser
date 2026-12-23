@@ -1,19 +1,20 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/blocking_pack_loader.h"
 
-#include <optional>
 #include <utility>
 
 #include "base/functional/bind.h"
 #include "base/memory/scoped_refptr.h"
+#include "base/task/single_thread_task_runner.h"
 #include "base/task/thread_pool.h"
-#include "base/values.h"
-#include "crescent/blocking_pack.h"
+#include "extensions/browser/extension_registrar.h"
+#include "extensions/browser/uninstall_reason.h"
+#include "extensions/common/extension.h"
 
 namespace crescent {
 namespace {
 
-base::DictValue ListingFor(const std::optional<InstalledBlockingPack>& pack) {
+base::DictValue ListingFor(const std::optional<BlockingPackFile>& pack) {
   base::DictValue listing;
   if (!pack) return listing;
   base::DictValue entry;
@@ -25,28 +26,85 @@ base::DictValue ListingFor(const std::optional<InstalledBlockingPack>& pack) {
 
 }  // namespace
 
-BlockingPackLoader::BlockingPackLoader() = default;
+BlockingPackLoader::BlockingPackLoader(content::BrowserContext* context) : context_(context) {}
 BlockingPackLoader::~BlockingPackLoader() = default;
 
 void BlockingPackLoader::StartLoading() {
-  changes_ = SubscribeToBlockingPackChanges(base::BindRepeating(&BlockingPackLoader::Read, base::Unretained(this), /*first=*/false));
-  Read(/*first=*/true);
+  owed_ = true;
+  if (!registry_.IsObserving()) {
+    changes_ = SubscribeToBlockingPackChanges(base::BindRepeating(&BlockingPackLoader::Read, base::Unretained(this)));
+    registry_.Observe(extensions::ExtensionRegistry::Get(context_));
+  }
+  Read();
 }
 
-void BlockingPackLoader::Read(bool first) {
+void BlockingPackLoader::Read() {
   if (!has_owner()) return;
+  if (reading_) {
+    changed_ = true;
+    return;
+  }
+  reading_ = true;
   base::ThreadPool::PostTaskAndReplyWithResult(
       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::SKIP_ON_SHUTDOWN},
-      base::BindOnce([](const base::FilePath& directory) { return ListingFor(ReadBlockingPackState(directory)); }, BlockingPackDirectory()),
-      base::BindOnce(&BlockingPackLoader::Done, base::WrapRefCounted(this), first));
+      base::BindOnce(&ReadBlockingPackFile, BlockingPackDirectory()), base::BindOnce(&BlockingPackLoader::OnRead, base::WrapRefCounted(this)));
 }
 
-void BlockingPackLoader::Done(bool first, base::DictValue listing) {
-  if (first) {
+void BlockingPackLoader::OnRead(std::optional<BlockingPackFile> wanted) {
+  reading_ = false;
+  if (std::exchange(changed_, false)) return Read();
+  wanted_ = std::move(wanted);
+  known_ = true;
+  Reconcile();
+}
+
+// A pack here that is newer than the one to have, or that is here when there is to be none. Only a pack that came this way: an extension a developer loaded under the same id
+// is theirs.
+bool BlockingPackLoader::InstalledIsNotWanted() const {
+  if (!registry_.IsObserving()) return false;
+  const extensions::Extension* installed = extensions::ExtensionRegistry::Get(context_)->GetInstalledExtension(BlockingPackId());
+  return IsManagedBlockingPack(installed) && (!wanted_ || wanted_->version < installed->version());
+}
+
+void BlockingPackLoader::Reconcile() {
+  if (!known_ || !has_owner() || !registry_.IsObserving()) return;
+  if (!removing_ && InstalledIsNotWanted()) {
+    removing_ = true;
+    extensions::ExtensionRegistrar::Get(context_)->UninstallExtension(
+        BlockingPackId(), extensions::UNINSTALL_REASON_ORPHANED_EXTERNAL_EXTENSION, nullptr,
+        base::BindOnce(
+            [](scoped_refptr<BlockingPackLoader> loader) {
+              loader->removing_ = false;
+              loader->ReconcileSoon();
+            },
+            base::WrapRefCounted(this)));
+  }
+  Publish(ListingFor(removing_ ? std::nullopt : wanted_));
+}
+
+void BlockingPackLoader::ReconcileSoon() {
+  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&BlockingPackLoader::Reconcile, base::WrapRefCounted(this)));
+}
+
+void BlockingPackLoader::Publish(base::DictValue listing) {
+  if (std::exchange(owed_, false)) {
+    published_ = listing.Clone();
     LoadFinished(std::move(listing));
-  } else {
+  } else if (listing != published_) {
+    published_ = listing.Clone();
     OnUpdated(std::move(listing));
   }
+}
+
+// An installation that was under way when the pack to have changed ends here.
+void BlockingPackLoader::OnExtensionInstalled(content::BrowserContext*, const extensions::Extension* extension, bool) {
+  if (IsBlockingPack(extension->id())) ReconcileSoon();
+}
+
+void BlockingPackLoader::OnShutdown(extensions::ExtensionRegistry*) {
+  registry_.Reset();
+  changes_ = {};
+  context_ = nullptr;
 }
 
 }  // namespace crescent

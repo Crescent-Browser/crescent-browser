@@ -83,17 +83,20 @@ const other = generateKeyPairSync('ed25519').privateKey;
 const KEY = `test-only-pack:${publicKey.export({type: 'spki', format: 'der'}).subarray(-32).toString('base64')}`;
 let pem = null, PACK_ID = null;
 const files = new Map();                                  // what the server has, by path
-async function pack(version, options) {
-  const made = await H.packCrx(await packFolder(version, options), options?.newKey ? null : pem);
+async function pack(version, options) {                    // `inside`: the version its own manifest has, when that is another one
+  const made = await H.packCrx(await packFolder(options?.inside ?? version, options), options?.newKey ? null : pem);
   if (!pem) { pem = made.pem; PACK_ID = await H.crxId(made.crx); }
   return {version, body: await readFile(made.crx), name: `pack-${version}.crx`};
 }
-function serve(p, sequence, {revoked = [], key = privateKey, change = {}, body = p.body} = {}) {
-  files.set('/' + p.name, body);
-  const payload = Buffer.from(JSON.stringify({type: 'crescent-blocking-pack', schemaVersion: 1, sequence, packId: PACK_ID, version: p.version,
-    url: `https://pack.invalid.example/${p.name}`, size: p.body.length, sha256: createHash('sha256').update(p.body).digest('hex'), minAppVersion: '0.0.1', revoked, ...change}));
+// What the server answers from now on. `p`: a pack, or null for "use no pack".
+function serve(p, sequence, {key = privateKey, change = {}, body = p?.body} = {}) {
+  if (p) files.set('/' + p.name, body);
+  const payload = Buffer.from(JSON.stringify({type: 'crescent-blocking-pack', schemaVersion: 1, sequence, packId: PACK_ID, minAppVersion: '0.0.1',
+    pack: p && {version: p.version, url: `https://pack.invalid.example/${p.name}`, size: p.body.length, sha256: createHash('sha256').update(p.body).digest('hex')}, ...change}));
   files.set('/pack-manifest.json', JSON.stringify({payload: payload.toString('base64'), signatures: [{keyId: 'test-only-pack', signature: sign(null, payload, key).toString('base64')}]}));
+  return Date.now();
 }
+const asked = (since, path) => waitFor(() => hits.some(h => h.at >= since && h.path === path), {timeout: 30000, step: 200, what: `a request for ${path}`});
 
 // ------------------------------------------------------------------------------------------------------------------------------- the browser
 
@@ -102,7 +105,7 @@ const {port: PORT, hits, close} = await H.startServer((host, url) => {
   if (url.pathname === '/page.html') return {type: 'text/html', body: `<!doctype html><title>page</title><p>page</p>${AD_HOSTS.map(h => `<img src="http://${h}:${PORT}/a.gif">`).join('')}<img src="http://control.test:${PORT}/a.gif">`};
   return null;
 });
-const resolver = H.resolverRules({port: PORT, testHosts: [...AD_HOSTS, 'control.test', 'fixture.test', 'sub.fixture.test', 'other.test']});
+const resolver = H.resolverRules({port: PORT, testHosts: [...AD_HOSTS, 'control.test', 'fixture.test', 'sub.fixture.test', 'other.test', 'www.co.uk', 'shop.co.uk']});
 const F9 = {[String(2183)]: {key: 120, modifiers: 2 | 4, priority: 'browser'}};      // the command that turns blocking off and on for a site, on a chord of the test Profile
 
 async function newProfile(name, {ads = true, prefs = {}} = {}) {
@@ -149,7 +152,8 @@ const netlogs = [];
 async function stop(browser) { await browser.stop(); netlogs.push(browser.netlog); }
 
 try {
-  const v1 = await pack('1.0.0'), v2 = await pack('1.0.1'), mute = await pack('1.0.2', {mute: true}), v4 = await pack('1.0.3'), foreign = await pack('1.0.4', {newKey: true});
+  const v1 = await pack('1.0.0'), v2 = await pack('1.0.1'), mute = await pack('1.0.2', {mute: true}), v4 = await pack('1.0.3'), foreign = await pack('1.0.4', {newKey: true}), mislabelled = await pack('1.0.5', {inside: '1.0.0'});
+  const record = async profile => JSON.parse(await readFile(join(profile.udd, 'Crescent Blocking Pack', 'pack.json'), 'utf8'));
 
   // --- 1. Dormant: without a pack id nothing is asked for, written or installed.
   {
@@ -157,8 +161,9 @@ try {
     const profile = await newProfile('dormant');
     const browser = await start(profile, {switches: false});
     await floorBack(browser);
-    await sleep(3000);
+    await sleep(75000);                                    // the first check would come after a minute
     assert.equal(hits.filter(h => h.path.startsWith('/pack')).length, 0);
+    assert.ok(!(await readFile(browser.netlog, 'utf8')).includes('crescent-blocking-pack'), 'nor from the real address');
     await assert.rejects(stat(join(profile.udd, 'Crescent Blocking Pack')));
     assert.equal(await adsReached(browser), 0, 'the blocker in the app does the work');
     ok('WITHOUT_A_PINNED_PACK_NOTHING_IS_FETCHED_AND_THE_BLOCKER_IN_THE_APP_WORKS');
@@ -229,20 +234,21 @@ try {
   }
   // --- 6. What is not a good pack changes nothing.
   {
-    const kept = async what => { await sleep(12000); assert.equal(await packVersion(browser), v1.version, what); assert.equal(await floorRules(browser), COOKIE_RULES, what); };
-    serve(v2, 2, {key: other});
-    await kept('a description signed by somebody else');
-    serve(v2, 2, {body: Buffer.concat([v2.body.subarray(0, -1), Buffer.from([v2.body.at(-1) ^ 1])])});
-    await kept('a file that is not the one described');
-    serve(v2, 2, {change: {minAppVersion: '9999.0.0'}});
-    await kept('a pack for a newer browser');
-    serve({...foreign, version: '1.0.4'}, 2);
-    await kept('a pack signed with another key, honestly described');
-    ok('A_WRONG_SIGNATURE_A_CHANGED_FILE_A_PACK_FOR_A_NEWER_APP_AND_A_FOREIGN_PACK_CHANGE_NOTHING');
+    const kept = async (what, since, path) => {
+      await asked(since, path);
+      await sleep(6000);
+      assert.equal(await packVersion(browser), v1.version, what);
+      assert.equal(await floorRules(browser), COOKIE_RULES, what);
+      assert.deepEqual(await record(profile), before, `${what}: the record`);
+    };
+    const before = await record(profile);
+    await kept('a description signed by somebody else', serve(v2, 2, {key: other}), '/pack-manifest.json');
+    await kept('a pack for a newer browser', serve(v2, 2, {change: {minAppVersion: '9999.0.0'}}), '/pack-manifest.json');
+    await kept('a file that is not the one described', serve(v2, 2, {body: Buffer.concat([v2.body.subarray(0, -1), Buffer.from([v2.body.at(-1) ^ 1])])}), '/' + v2.name);
+    await kept('a pack signed with another key, honestly described', serve(foreign, 2), '/' + foreign.name);
+    await kept('a pack that is another version than it is said to be', serve(mislabelled, 2), '/' + mislabelled.name);
+    ok('A_WRONG_SIGNATURE_A_CHANGED_FILE_A_PACK_FOR_A_NEWER_APP_A_FOREIGN_AND_A_MISLABELLED_PACK_CHANGE_NOTHING');
     await stop(browser);
-    // the foreign file took the state file's place although Chromium refused it: put the good one back, as the next release would
-    await writeFile(join(profile.udd, 'Crescent Blocking Pack', v1.name), v1.body);
-    await writeFile(join(profile.udd, 'Crescent Blocking Pack', 'pack.json'), JSON.stringify({version: v1.version, file: v1.name}));
   }
   // --- 7. A newer pack while the browser runs; then an old description is refused.
   {
@@ -252,9 +258,10 @@ try {
     await sleep(3000);
     assert.equal(await floorRules(browser), COOKIE_RULES);
     assert.equal(await adsReached(browser), 0);
-    serve(v4, 4);
-    await sleep(12000);
+    await asked(serve(v4, 4), '/pack-manifest.json');
+    await sleep(6000);
     assert.equal(await packVersion(browser), v2.version, 'a lower sequence is refused');
+    assert.equal((await record(profile)).sequence, 5);
     ok('A_NEWER_PACK_REPLACES_IT_WHILE_THE_BROWSER_RUNS_AND_AN_OLD_DESCRIPTION_IS_REFUSED');
   }
   // --- 8. A pack that never answers is switched off and the blocker in the app takes over; a good one takes over again.
@@ -264,27 +271,65 @@ try {
     assert.equal(await packVersion(browser), null, 'the silent pack is off');
     assert.equal(await adsReached(browser), 0);
     ok('A_SILENT_PACK_IS_SWITCHED_OFF_AND_THE_BLOCKER_IN_THE_APP_TAKES_OVER');
+    await stop(browser);
+    browser = await start(profile);
+    await waitFor(() => packVersion(browser), {timeout: 15000, what: 'the silent pack to be tried again'});
+    await waitFor(async () => !(await packVersion(browser)), {timeout: 60000, step: 1000, what: 'it to be switched off again'});
+    assert.equal(await floorRules(browser), ALL_RULES);
+    ok('THE_NEXT_START_TRIES_A_SILENT_PACK_AGAIN');
     serve(v4, 7);
     await handedOver(browser);
     assert.equal(await packVersion(browser), v4.version);
     ok('A_GOOD_PACK_AFTER_A_SILENT_ONE_TAKES_OVER_AGAIN');
   }
-  // --- 9. Revoked, with an older version to go back to; then revoked with none.
+  // --- 9. Taken back: an older pack, also in a Profile that was closed meanwhile; then none.
   {
-    serve(v1, 8, {revoked: [v4.version]});
+    await stop(browser);
+    const second = {extraArgs: ['--profile-directory=Profile 2']};
+    browser = await start(profile, second);
+    await handedOver(browser);
+    assert.equal(await packVersion(browser), v4.version, 'the second Profile has the pack that is about to be taken back');
+    await stop(browser);
+    browser = await start(profile);
+    serve(v1, 8);
     await waitFor(async () => (await packVersion(browser)) === v1.version, {timeout: 60000, step: 500, what: 'the older pack'});
     await handedOver(browser);
     assert.equal(await adsReached(browser), 0);
-    ok('A_REVOKED_PACK_GIVES_WAY_TO_THE_OLDER_ONE_THAT_IS_NAMED');
-    serve(v1, 9, {revoked: [v4.version, v1.version]});
+    assert.equal((await record(profile)).sequence, 8);
+    await stop(browser);
+    ok('A_PACK_IS_TAKEN_BACK_FOR_AN_OLDER_ONE');
+    browser = await start(profile, second);
+    await waitFor(async () => (await packVersion(browser)) === v1.version, {timeout: 60000, step: 500, what: 'the older pack in the Profile that was closed'});
+    await handedOver(browser);
+    assert.equal(await adsReached(browser), 0);
+    ok('A_PROFILE_THAT_WAS_CLOSED_MEANWHILE_IS_PUT_RIGHT_WHEN_IT_OPENS');
+    serve(null, 9);
     await floorBack(browser);
     assert.equal(await packVersion(browser), null);
     assert.equal(await adsReached(browser), 0);
     await stop(browser);
-    await assert.rejects(stat(join(profile.udd, 'Crescent Blocking Pack', 'pack.json')));
+    assert.deepEqual(await record(profile), {sequence: 9});
+    browser = await start(profile);
+    await floorBack(browser);
+    assert.equal(await packVersion(browser), null);
+    await stop(browser);
     ok('WITH_NO_PACK_TO_USE_IT_IS_REMOVED_AND_THE_BLOCKER_IN_THE_APP_TAKES_OVER');
   }
-  // --- 10. Nothing outside the loopback server, and nothing that names the pack.
+  // --- 10. A site the pack cannot leave alone by itself: the blocker in the app does the work, for that site as for the others.
+  {
+    serve(v1, 1);
+    const narrow = await newProfile('narrow', {prefs: {crescent: {content_blocking: {sites_off: ['co.uk']}}}});
+    browser = await start(narrow);
+    await waitFor(() => packVersion(browser), {timeout: 60000, step: 500, what: 'the pack'});
+    await sleep(3000);
+    assert.equal(await floorRules(browser), ALL_RULES);
+    assert.ok(await adsReached(browser, 'www.co.uk') > 0, 'the site that is off');
+    assert.equal(await adsReached(browser, 'shop.co.uk'), 0, 'somebody else\'s site under the same registry');
+    assert.equal(await adsReached(browser, 'fixture.test'), 0);
+    await stop(browser);
+    ok('A_REGISTRY_IN_THE_LIST_OF_SITES_KEEPS_THE_BLOCKER_IN_THE_APP_AT_WORK');
+  }
+  // --- 11. Nothing outside the loopback server, and nothing that names the pack.
   {
     const outside = new Set();
     for (const path of netlogs) {

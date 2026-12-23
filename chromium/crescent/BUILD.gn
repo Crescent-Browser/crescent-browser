@@ -1127,7 +1127,7 @@ executable("phone_sync_delete_smoke") {
 # Blocking ads, trackers and cookie banners on the computer (docs/plans/content-blocking-desktop.md): the rules that need no browser, with a smoke.
 source_set("content_blocking_policy") {
   public = [ "content_blocking_policy.h" ]
-  public_deps = [ "//base", "//url" ]
+  public_deps = [ "//base", "//net", "//url" ]
 }
 executable("content_blocking_smoke") {
   testonly = true
@@ -1161,6 +1161,8 @@ source_set("blocking_pack") {
     ":update_core",
     "//chrome/common:constants",
     "//components/crx_file",
+    "//extensions/common",
+    "//third_party/zlib/google:zip",
   ]
 }
 # The preferences of it, and what the browser tells the built-in extension when they change. Declarations only reach chrome/browser through these two targets.

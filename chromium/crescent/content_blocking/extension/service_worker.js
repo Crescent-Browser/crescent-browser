@@ -50,6 +50,7 @@ function normalizeState(raw) {
     adsAndTrackers: state.adsAndTrackers !== false,
     cookieBanners: state.cookieBanners !== false,
     sitesOff: [...new Set(sites)].sort().slice(0, MAX_SITES),
+    narrowSites: Array.isArray(state.narrowSites) ? state.narrowSites : [],   // those of them that cover no host under them (gov.uk)
     session: typeof state.session === 'string' && /^[a-z0-9]{1,64}$/.test(state.session) ? state.session : '',   // which browser run wrote it, and the number of the write
     seq: Number.isSafeInteger(state.seq) && state.seq >= 0 ? state.seq : 0,
   };
@@ -60,10 +61,11 @@ async function readState() {
   return normalizeState(stored[STATE_KEY]);
 }
 
-// Is blocking off for a page's host? A site in the list covers itself and every host under it.
-function siteIsOff(sites, host) {
-  const chain = domainChain(String(host || '').toLowerCase());
-  return sites.some(site => chain.includes(site));
+// Is blocking off for a page's host? A site in the list covers itself and every host under it, or, a narrow one, itself and its "www." form.
+function siteIsOff(state, host) {
+  host = String(host || '').toLowerCase();
+  const chain = domainChain(host);
+  return state.sitesOff.some(site => (state.narrowSites.includes(site) ? host === site || host === 'www.' + site : chain.includes(site)));
 }
 
 async function readJson(name) {
@@ -73,13 +75,15 @@ async function readJson(name) {
 
 // ------------------------------------------------------------------------------------------------------------------------------ network rules
 
-function siteRule(host, index) {
+function siteRule(host, index, narrow) {
   const escaped = host.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   return {
     id: SITE_ID_BASE + index, priority: SITE_PRIORITY, action: {type: 'allowAllRequests'},
-    condition: {regexFilter: '^https?://([^/:@]+\\.)?' + escaped + '(:[0-9]+)?([/?#]|$)', resourceTypes: ['main_frame']},
+    condition: {regexFilter: '^https?://(' + (narrow ? 'www' : '[^/:@]+') + '\\.)?' + escaped + '(:[0-9]+)?([/?#]|$)', resourceTypes: ['main_frame']},
   };
 }
+
+const siteRules = state => state.sitesOff.map((site, index) => siteRule(site, index, state.narrowSites.includes(site)));
 
 const regexChecked = new Map();
 async function regexIsSupported(rule) {
@@ -295,7 +299,7 @@ async function applySitesOnly() {
     return true;
   }
   const report = {regexLeftOut: 0};
-  const sites = await usable(state.sitesOff.map(siteRule), report);
+  const sites = await usable(siteRules(state), report);
   // every id of the per-site range is removed (an id that is not installed is ignored): the block is replaced whole, whatever the record says it held
   const remove = [];
   for (let i = 0; i < SITE_SPAN; i++) remove.push(SITE_ID_BASE + i);
@@ -360,7 +364,7 @@ async function reconcile() {
   }
 
   // The per-site rules: replaced as a set when they are not what the list says (at most 500 of them).
-  const sites = await usable(state.sitesOff.map(siteRule), {regexLeftOut: 0});
+  const sites = await usable(siteRules(state), {regexLeftOut: 0});
   const haveSites = installed.get('sites') || [];
   const sitesInPlace = JSON.stringify(haveSites.map(ruleIdentity).sort()) === JSON.stringify(sites.map(ruleIdentity).sort());
   const siteLeftOut = state.sitesOff.length - sites.length;
@@ -444,7 +448,7 @@ const own = (object, key) => (object && typeof object === 'object' && Object.pro
 // page that found no usable index (the fallback); content_script.js works out the same answer from the index, and tests/content_blocking_script.test.mjs holds the two equal.
 async function selectorsFor(host, tokens) {
   const state = await readState();
-  if (!state.cookieBanners || siteIsOff(state.sitesOff, host)) return {on: false, selectors: []};
+  if (!state.cookieBanners || siteIsOff(state, host)) return {on: false, selectors: []};
   const data = await hiding();
   const chain = domainChain(String(host).toLowerCase());
   if (chain.some(domain => data.noHiding.includes(domain))) return {on: true, selectors: []};

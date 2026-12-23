@@ -3,11 +3,13 @@
 learn which pack is current. native/core/blocking_pack is the browser's verifier; both pass
 tests/fixtures/blocking-pack-manifest-vectors.json.
 
-  blocking_pack_manifest.py create --crx PACK.crx --url URL --sequence N --min-app-version V [--revoked VERSION ...]
+  blocking_pack_manifest.py create --crx PACK.crx --url URL --sequence N --min-app-version V
                                    --key-id ID --private-key PEM --output FILE
+  blocking_pack_manifest.py none   --pack-id ID --sequence N --min-app-version V --key-id ID --private-key PEM --output FILE
   blocking_pack_manifest.py show   FILE
 
-`--revoked` lists versions a browser must stop using. Naming the pack's own version there tells every browser to use no pack.
+Every browser moves to the pack that is named, newer or older than its own: to take a bad pack back, name the last good one under
+a higher sequence. `none` tells every browser to use no pack.
 
 The pack's id and version are read from the CRX itself. Nothing here creates a key, and no key belongs in a repository: the
 description's key is the owner's, and is another key than the one the CRX is signed with.
@@ -30,6 +32,8 @@ TYPE = 'crescent-blocking-pack'
 VERSION = re.compile(r'\d{1,9}(\.\d{1,9}){0,3}')
 APP_VERSION = re.compile(r'(0|[1-9]\d{0,4})(\.(0|[1-9]\d{0,4})){2}')
 MAX_PACK = 64 * 1024 * 1024
+# The one place a browser downloads a pack from (chromium/crescent/blocking_pack_endpoints.h).
+PACK_URL = re.compile(r'https://github\.com/Crescent-Browser/crescent-blocking-pack/releases/download/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+')
 
 
 def _varint(data, at):
@@ -80,13 +84,15 @@ def read_crx(data):
     return crx_id, version
 
 
-def make_manifest(*, pack_id, version, url, size, sha256, sequence, min_app_version, revoked=()):
-    if not VERSION.fullmatch(version) or any(not VERSION.fullmatch(v) for v in revoked):
-        raise ValueError('A pack version is 1 to 4 numbers.')
-    if not APP_VERSION.fullmatch(min_app_version) or not url.startswith('https://') or sequence < 1 or not 0 < size <= MAX_PACK:
-        raise ValueError('A field of the description is not usable.')
-    return {'type': TYPE, 'schemaVersion': 1, 'sequence': sequence, 'packId': pack_id, 'version': version, 'url': url,
-            'size': size, 'sha256': sha256, 'minAppVersion': min_app_version, 'revoked': list(revoked)}
+def make_manifest(*, pack_id, sequence, min_app_version, pack=None):
+    """`pack`: {'version', 'url', 'size', 'sha256'}, or None for "use no pack". Refuses what the browser would refuse."""
+    if type(sequence) is not int or not 1 <= sequence < 2 ** 53 or not re.fullmatch('[a-p]{32}', pack_id) or not APP_VERSION.fullmatch(min_app_version):
+        raise ValueError('The sequence, the pack id or the minimum app version is not usable.')
+    if pack is not None and (set(pack) != {'version', 'url', 'size', 'sha256'} or not VERSION.fullmatch(pack['version']) or type(pack['size']) is not int
+                             or not 0 < pack['size'] <= MAX_PACK or not re.fullmatch('[0-9a-f]{64}', pack['sha256'])
+                             or not PACK_URL.fullmatch(pack['url'])):
+        raise ValueError('The pack is not described in a way the browser accepts.')
+    return {'type': TYPE, 'schemaVersion': 1, 'sequence': sequence, 'packId': pack_id, 'minAppVersion': min_app_version, 'pack': pack}
 
 
 def sign(manifest_bytes, key_id, private_pem, ed25519=None):
@@ -106,12 +112,14 @@ def main(argv=None):
     create = sub.add_parser('create')
     create.add_argument('--crx', type=Path, required=True)
     create.add_argument('--url', required=True)
-    create.add_argument('--sequence', type=int, required=True)
-    create.add_argument('--min-app-version', required=True)
-    create.add_argument('--revoked', nargs='*', default=[])
-    create.add_argument('--key-id', required=True)
-    create.add_argument('--private-key', type=Path, required=True)
-    create.add_argument('--output', type=Path, required=True)
+    none = sub.add_parser('none')
+    none.add_argument('--pack-id', required=True)
+    for command in (create, none):
+        command.add_argument('--sequence', type=int, required=True)
+        command.add_argument('--min-app-version', required=True)
+        command.add_argument('--key-id', required=True)
+        command.add_argument('--private-key', type=Path, required=True)
+        command.add_argument('--output', type=Path, required=True)
     show = sub.add_parser('show')
     show.add_argument('file', type=Path)
     args = parser.parse_args(argv)
@@ -119,12 +127,15 @@ def main(argv=None):
         envelope = um.parse_strict(args.file.read_bytes())
         print(base64.b64decode(envelope['payload'], validate=True).decode())
         return 0
-    data = args.crx.read_bytes()
-    pack_id, version = read_crx(data)
-    manifest = make_manifest(pack_id=pack_id, version=version, url=args.url, size=len(data), sha256=hashlib.sha256(data).hexdigest(),
-                             sequence=args.sequence, min_app_version=args.min_app_version, revoked=args.revoked)
+    if args.command == 'none':
+        pack_id, pack = args.pack_id, None
+    else:
+        data = args.crx.read_bytes()
+        pack_id, version = read_crx(data)
+        pack = {'version': version, 'url': args.url, 'size': len(data), 'sha256': hashlib.sha256(data).hexdigest()}
+    manifest = make_manifest(pack_id=pack_id, sequence=args.sequence, min_app_version=args.min_app_version, pack=pack)
     args.output.write_bytes(dumps(sign(dumps(manifest), args.key_id, args.private_key.read_text())))
-    print(f'{pack_id} {version}, sequence {args.sequence}')
+    print(f"{pack_id} {pack['version'] if pack else 'none'}, sequence {args.sequence}")
     return 0
 
 

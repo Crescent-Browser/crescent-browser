@@ -6,7 +6,8 @@
 //   second). One setting for every Profile on this computer, kept in local state.
 // - A list of sites with blocking off, per Profile. The key of a site is its host, lowercase, without a leading "www.", as the phone keys it. Only http and https pages
 //   have one. A site that is off is off with every host under it (example.com covers shop.example.com): the blocking pack knows no narrower rule, and the two blockers
-//   and the shield must agree. The phone covers the exact host only. The list holds at most kMaxSitesOff sites, is sorted, has no duplicates, and is emptied when the Profile's browsing data is cleared for all
+//   and the shield must agree. Except where the hosts under it are other people's (IsNarrowSite): gov.uk, the key of www.gov.uk, is not all of the government. The phone covers
+//   the exact host only. The list holds at most kMaxSitesOff sites, is sorted, has no duplicates, and is emptied when the Profile's browsing data is cleared for all
 //   time (history, or cookies and other site data) *of web origins*: a clear that names only extension origins (an extension holding the browsing-data permission can
 //   ask for that) does not touch it. Deleting a Profile deletes its folder, and the list with it.
 // - The shield in the page bar shows only on an http or https page of a normal (not private) window, only while at least one switch is on, and only where the
@@ -31,7 +32,9 @@
 #include "base/json/json_writer.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
+#include "net/base/registry_controlled_domains/registry_controlled_domain.h"
 #include "url/gurl.h"
+#include "url/url_util.h"
 
 namespace crescent {
 
@@ -41,8 +44,6 @@ inline constexpr char kBlockCookieBannersPref[] = "crescent.content_blocking.coo
 inline constexpr char kBlockingSitesOffPref[] = "crescent.content_blocking.sites_off";
 // Whether the blocking pack stopped ads and trackers in this Profile when it was last known (blocking_handover.h). Not a choice of the person's.
 inline constexpr char kBlockingPackBlocksPref[] = "crescent.content_blocking.pack_blocks";
-// Local state: the sequence of the last description of the pack this browser accepted (native/core/blocking_pack/manifest.h).
-inline constexpr char kBlockingPackSequencePref[] = "crescent.content_blocking.pack_sequence";
 
 // The most sites one Profile's list holds (one regular expression each in the extension's rules; Chromium allows 1,000 in all).
 inline constexpr size_t kMaxSitesOff = 500;
@@ -94,9 +95,22 @@ inline std::vector<std::string> NormalizeSitesOff(const std::vector<std::string>
   return sites;
 }
 
+// A site that covers itself (and its "www." form) and nothing under it: a registry, under which anybody may have a site ("gov.uk", "github.io"), or a name without a dot.
+inline bool IsNarrowSite(const std::string& site) {
+  if (site.find('.') == std::string::npos) return true;
+  return !url::HostIsIPAddress(site) && net::registry_controlled_domains::HostIsRegistryIdentifier(site, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+}
+
+// Can the blocking pack leave this site alone, and only it? It covers every host under a site, so not a registry; and "all-urls" is its word for everything. While the
+// list has such a site, the blocker in the app does the work in the Profile.
+inline bool PackCanLeaveSiteAlone(const std::string& site) {
+  if (site.find('.') == std::string::npos) return site != "all-urls" && !net::registry_controlled_domains::HostIsRegistryIdentifier(site, net::registry_controlled_domains::INCLUDE_PRIVATE_REGISTRIES);
+  return !IsNarrowSite(site);
+}
+
 // Whether `site` is `host` or a host above it ("example.com" covers "shop.example.com", never "badexample.com").
 inline bool SiteCovers(const std::string& site, const std::string& host) {
-  return host == site || (host.size() > site.size() && host[host.size() - site.size() - 1] == '.' && base::EndsWith(host, site));
+  return host == site || (host.size() > site.size() && host[host.size() - site.size() - 1] == '.' && base::EndsWith(host, site) && !IsNarrowSite(site));
 }
 
 // The entry of the list that turns blocking off for a host: the host's own, or that of a host above it. The widest when there are several.
@@ -266,13 +280,17 @@ inline bool BlockingAvailabilityRebuildsSection(size_t section) { return section
 // What the browser writes into the built-in extension's chrome.storage.local, as JSON (the extension reads it as an object): the state, the run of the browser that wrote it and
 // the number of the write.
 inline base::DictValue MirrorValue(bool ads_and_trackers, bool cookie_banners, const std::vector<std::string>& sites_off, const std::string& session, int seq) {
-  base::ListValue sites;
-  for (const std::string& key : NormalizeSitesOff(sites_off)) sites.Append(key);
+  base::ListValue sites, narrow;
+  for (const std::string& key : NormalizeSitesOff(sites_off)) {
+    sites.Append(key);
+    if (IsNarrowSite(key)) narrow.Append(key);
+  }
   base::DictValue value;
   value.Set("v", 1);
   value.Set("adsAndTrackers", ads_and_trackers);
   value.Set("cookieBanners", cookie_banners);
   value.Set("sitesOff", std::move(sites));
+  value.Set("narrowSites", std::move(narrow));  // those of them that do not cover the hosts under them: the extension has no list of registries
   value.Set("session", session);
   value.Set("seq", seq);
   return value;

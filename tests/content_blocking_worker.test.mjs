@@ -57,7 +57,7 @@ function expected(state) {
   if (state.adsAndTrackers) out.push(...FIXTURE.ads, ...FIXTURE.trackers.filter(r => !r.condition.regexFilter));
   if (state.cookieBanners) out.push(...FIXTURE['cookie-banners']);
   state.sitesOff.forEach((host, i) => out.push({id: 900001 + i, priority: 10, action: {type: 'allowAllRequests'},
-    condition: {regexFilter: '^https?://([^/:@]+\\.)?' + host.replace(/\./g, '\\.') + '(:[0-9]+)?([/?#]|$)', resourceTypes: ['main_frame']}}));
+    condition: {regexFilter: '^https?://(' + (state.narrowSites?.includes(host) ? 'www' : '[^/:@]+') + '\\.)?' + host.replace(/\./g, '\\.') + '(:[0-9]+)?([/?#]|$)', resourceTypes: ['main_frame']}}));
   return sortRules(out);
 }
 
@@ -189,7 +189,7 @@ test('switches: each list follows its switch, ads and trackers together', async 
 
 test('sites: a site turned off is one rule, turned on again it is gone, and the rules of the lists stay', async () => {
   const {st, worker} = await installFresh(ON);
-  const off = {...ON, sitesOff: ['a.example', 'b.example']};
+  const off = {...ON, sitesOff: ['a.example', 'b.example'], narrowSites: ['b.example']};
   setState(st, off); await worker.changed(); assertInPlace(st, off);
   const one = {...ON, sitesOff: ['b.example']};
   setState(st, one); await worker.changed(); assertInPlace(st, one);

@@ -4,16 +4,22 @@
 #include <utility>
 
 #include "base/command_line.h"
+#include "base/containers/span.h"
 #include "base/files/file_util.h"
 #include "base/json/json_reader.h"
 #include "base/no_destructor.h"
+#include "base/numerics/byte_conversions.h"
 #include "base/path_service.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "base/values.h"
 #include "build/build_config.h"
 #include "chrome/common/chrome_paths.h"
+#include "components/crx_file/crx_verifier.h"
 #include "components/crx_file/id_util.h"
+#include "extensions/common/extension.h"
 #include "native/core/update/updater.h"
+#include "third_party/zlib/google/zip_reader.h"
 
 #if BUILDFLAG(IS_MAC)
 #include "base/apple/foundation_util.h"
@@ -23,11 +29,12 @@ namespace crescent {
 namespace {
 
 constexpr size_t kMaxStateSize = 4096;
+constexpr size_t kMaxExtensionManifestSize = 1024 * 1024;
 
-// Only the Mac app has a test identity; everywhere else the switch is not read.
+// A development or QA build (com.crescentbrowser.macos.dev, .qa, .qa.<run>). An identity that is not known is not one, and only the Mac app has them.
 bool IsTestCopy() {
 #if BUILDFLAG(IS_MAC)
-  return !update::IsReleaseBundleId(base::apple::BaseBundleID());
+  return base::StartsWith(base::apple::BaseBundleID(), base::StrCat({update::kReleaseBundleId, "."}));
 #else
   return false;
 #endif
@@ -58,32 +65,52 @@ bool IsBlockingPack(std::string_view extension_id) {
   return !extension_id.empty() && extension_id == BlockingPackId();
 }
 
+bool IsManagedBlockingPack(const extensions::Extension* extension) {
+  return extension && IsBlockingPack(extension->id()) && extension->location() == extensions::mojom::ManifestLocation::kExternalComponent;
+}
+
 base::FilePath BlockingPackDirectory() {
   base::FilePath user_data;
   if (!base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) return base::FilePath();
   return user_data.AppendASCII("Crescent Blocking Pack");
 }
 
-std::optional<InstalledBlockingPack> ParseBlockingPackState(const base::FilePath& directory, std::string_view json) {
-  std::optional<base::DictValue> state = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
-  if (!state) return std::nullopt;
-  const std::string* version = state->FindString("version");
-  const std::string* file = state->FindString("file");
-  if (!version || !file || !base::EndsWith(*file, ".crx")) return std::nullopt;
-  for (const char c : *file) {
-    if (!base::IsAsciiAlphaNumeric(c) && c != '.' && c != '-' && c != '_') return std::nullopt;  // a name, never a path
-  }
-  InstalledBlockingPack pack{directory.AppendASCII(*file), base::Version(*version)};
-  if (file->front() == '.' || !pack.version.IsValid()) return std::nullopt;
-  return pack;
-}
-
-std::optional<InstalledBlockingPack> ReadBlockingPackState(const base::FilePath& directory) {
+std::optional<blocking_pack::Record> ReadBlockingPackRecord(const base::FilePath& directory) {
   std::string json;
   if (directory.empty() || !base::ReadFileToStringWithMaxSize(directory.AppendASCII(kBlockingPackStateFile), &json, kMaxStateSize)) return std::nullopt;
-  std::optional<InstalledBlockingPack> pack = ParseBlockingPackState(directory, json);
-  if (!pack || !base::PathExists(pack->crx)) return std::nullopt;
-  return pack;
+  return blocking_pack::ReadRecord(json);
+}
+
+std::optional<BlockingPackFile> ReadBlockingPackFile(const base::FilePath& directory) {
+  const std::optional<blocking_pack::Record> record = ReadBlockingPackRecord(directory);
+  if (!record || !record->has_pack()) return std::nullopt;
+  BlockingPackFile file{directory.AppendASCII(record->file), base::Version(record->version)};
+  if (!file.version.IsValid() || !base::PathExists(file.crx)) return std::nullopt;
+  return file;
+}
+
+bool IsUsableBlockingPack(const base::FilePath& crx, const std::string& version) {
+  std::string id;
+  if (crx_file::Verify(crx, crx_file::VerifierFormat::CRX3, {}, {}, nullptr, &id, nullptr) != crx_file::VerifierResult::OK_FULL || !IsBlockingPack(id)) return false;
+  // "Cr24", the format's number and the header's length, the header, and then an ordinary ZIP file.
+  std::string bytes;
+  if (!base::ReadFileToStringWithMaxSize(crx, &bytes, blocking_pack::kMaxPackBytes)) return false;
+  const auto data = base::as_byte_span(bytes);
+  if (data.size() < 12) return false;
+  const size_t header = base::U32FromLittleEndian(data.subspan<8, 4>());
+  if (header > data.size() - 12) return false;
+  bytes.erase(0, 12 + header);
+  zip::ZipReader archive;
+  if (!archive.OpenFromString(bytes)) return false;
+  while (const zip::ZipReader::Entry* entry = archive.Next()) {
+    if (entry->path != base::FilePath(FILE_PATH_LITERAL("manifest.json"))) continue;
+    std::string text;
+    if (!archive.ExtractCurrentEntryToString(kMaxExtensionManifestSize, &text)) return false;
+    const std::optional<base::DictValue> manifest = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
+    const std::string* found = manifest ? manifest->FindString("version") : nullptr;
+    return found && base::Version(*found) == base::Version(version);
+  }
+  return false;
 }
 
 base::CallbackListSubscription SubscribeToBlockingPackChanges(base::RepeatingClosure on_change) { return Changes().Add(std::move(on_change)); }

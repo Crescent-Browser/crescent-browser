@@ -31,9 +31,11 @@
 #include "extensions/browser/api/storage/storage_area_namespace.h"
 #include "extensions/browser/api/storage/storage_frontend.h"
 #include "extensions/browser/disable_reason.h"
+#include "extensions/browser/extension_prefs.h"
 #include "extensions/browser/extension_registrar.h"
 #include "extensions/browser/extension_registry.h"
 #include "extensions/browser/extension_registry_observer.h"
+#include "extensions/browser/extension_system.h"
 #include "extensions/browser/unloaded_extension_reason.h"
 #include "extensions/common/extension.h"
 
@@ -41,6 +43,7 @@ namespace crescent {
 namespace {
 
 const char kMirrorUserDataKey[] = "crescent.content_blocking_mirror";
+constexpr base::TimeDelta kFloorPatience = base::Seconds(30);
 constexpr base::TimeDelta kPackPoll = base::Milliseconds(500);  // how often the pack's acknowledgment is looked for while one is awaited
 
 class Mirror : public base::SupportsUserData::Data, public extensions::ExtensionRegistryObserver {
@@ -62,7 +65,8 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
       return;
     }
     Do(handover_.Started());
-    if (Enabled(BlockingPackId())) {
+    extensions::ExtensionSystem::Get(context)->ready().Post(FROM_HERE, base::BindOnce(&Mirror::TryTheSilentPackAgain, weak_factory_.GetWeakPtr()));
+    if (ThePack()) {
       Do(handover_.PackLoaded());
     } else {
       Write();
@@ -84,22 +88,29 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
   // What has been applied by every blocker that has to: the floor, and the pack where it is loaded. Nothing until all of them have answered in this run.
   void ReadAck(base::OnceCallback<void(std::optional<ContentBlockingAck>)> done) {
     if (!handover_.pack_loaded()) {
-      ReadAckOf(kBlockingExtensionId, std::move(done));
+      if (handover_.pack_blocks()) {
+        std::move(done).Run(std::nullopt);  // away for a moment: the floor may have answered, but it is not blocking ads
+        return;
+      }
+      ReadAckOf(Enabled(kBlockingExtensionId), std::move(done));
       return;
     }
-    ReadAckOf(BlockingPackId(), base::BindOnce(&Mirror::PackAckRead, weak_factory_.GetWeakPtr(), std::move(done)));
+    ReadAckOf(ThePack(), base::BindOnce(&Mirror::PackAckRead, weak_factory_.GetWeakPtr(), std::move(done)));
   }
 
-  // The state, to both blockers under one number. The floor is told to leave ads and trackers alone while the pack has them.
+  // The state, to both blockers under one number. The floor is told to leave ads and trackers alone while the pack has them, and the pack to leave everything alone while the
+  // list has a site that it cannot leave alone by itself.
   void Write() {
     if (detached_) return;
     const bool ads = AdsAndTrackersBlocked(local_state_);
     const extensions::Extension* floor = Enabled(kBlockingExtensionId);
-    const extensions::Extension* pack = Enabled(BlockingPackId());
+    const extensions::Extension* pack = ThePack();
     if (!floor && !pack) return;  // written when one loads
     ++seq_;
-    if (pack) WriteTo(pack, ads);
-    if (floor) WriteTo(floor, ads && !handover_.pack_blocks());
+    const bool pack_can = std::ranges::all_of(BlockingSitesOff(user_prefs::UserPrefs::Get(context_)), PackCanLeaveSiteAlone);
+    if (pack) WriteTo(pack, ads && pack_can);
+    if (floor) WriteTo(floor, ads && !(handover_.pack_blocks() && pack_can));
+    if (floor && !BlockingPackId().empty()) floor_check_.Start(FROM_HERE, floor_patience_, base::BindOnce(&Mirror::CheckTheFloor, base::Unretained(this)));
   }
 
   // A switch or the list of sites changed.
@@ -117,6 +128,36 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
     return detached_ || id.empty() ? nullptr : registry_->enabled_extensions().GetByID(id);
   }
 
+  const extensions::Extension* ThePack() const {
+    const extensions::Extension* pack = Enabled(BlockingPackId());
+    return IsManagedBlockingPack(pack) ? pack : nullptr;
+  }
+
+  // The floor has to follow too: rules it did not remove would block next to the pack's, and rules it did not add would leave nobody blocking. It answers when it has. If it
+  // has not after a while, it is told again, less and less often.
+  void CheckTheFloor() {
+    ReadAckOf(Enabled(kBlockingExtensionId), base::BindOnce(
+                                        [](base::WeakPtr<Mirror> self, std::optional<ContentBlockingAck> ack) {
+                                          if (!self) return;
+                                          if (ack && ack->session == self->session_ && ack->seq >= self->seq_) {
+                                            self->floor_patience_ = kFloorPatience;
+                                            return;
+                                          }
+                                          self->floor_patience_ = std::min(self->floor_patience_ * 2, base::Hours(1));
+                                          self->Write();
+                                        },
+                                        weak_factory_.GetWeakPtr()));
+  }
+
+  // The pack was switched off here, in an earlier run, for not answering. Nobody else can switch it off: it is on no page.
+  void TryTheSilentPackAgain() {
+    if (detached_) return;
+    const extensions::Extension* pack = registry_->disabled_extensions().GetByID(BlockingPackId());
+    if (IsManagedBlockingPack(pack) && extensions::ExtensionPrefs::Get(context_)->HasOnlyDisableReason(pack->id(), extensions::disable_reason::DISABLE_USER_ACTION)) {
+      extensions::ExtensionRegistrar::Get(context_)->EnableExtension(BlockingPackId());
+    }
+  }
+
   void WriteTo(const extensions::Extension* extension, bool ads_and_trackers) {
     base::DictValue values;
     values.Set(kBlockingMirrorKey,
@@ -125,8 +166,7 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
                                                     std::move(values), base::DoNothing());
   }
 
-  void ReadAckOf(const std::string& id, base::OnceCallback<void(std::optional<ContentBlockingAck>)> done) {
-    const extensions::Extension* extension = Enabled(id);
+  void ReadAckOf(const extensions::Extension* extension, base::OnceCallback<void(std::optional<ContentBlockingAck>)> done) {
     if (!extension) {
       std::move(done).Run(std::nullopt);
       return;
@@ -142,7 +182,7 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
       std::move(done).Run(std::nullopt);
       return;
     }
-    ReadAckOf(kBlockingExtensionId, base::BindOnce(
+    ReadAckOf(Enabled(kBlockingExtensionId), base::BindOnce(
                                         [](base::OnceCallback<void(std::optional<ContentBlockingAck>)> done, int pack_seq, std::optional<ContentBlockingAck> floor) {
                                           if (floor) floor->seq = std::min(floor->seq, pack_seq);
                                           std::move(done).Run(std::move(floor));
@@ -178,7 +218,7 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
   }
 
   void LookForPackAck() {
-    ReadAckOf(BlockingPackId(), base::BindOnce(
+    ReadAckOf(ThePack(), base::BindOnce(
                                     [](base::WeakPtr<Mirror> self, std::optional<ContentBlockingAck> ack) {
                                       if (!self || !ack || !self->pack_wait_.IsRunning()) return;
                                       if (ack->session == self->session_ && ack->seq >= self->seq_) self->Do(self->handover_.PackAcknowledged());
@@ -192,6 +232,7 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
     if (detached_) return;
     detached_ = true;
     StopWaiting();
+    floor_check_.Stop();
     registry_observation_.Reset();
     local_.Reset();
     profile_.Reset();
@@ -217,7 +258,7 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
 
   void OnExtensionLoaded(content::BrowserContext*, const extensions::Extension* extension) override {
     if (detached_) return;
-    if (IsBlockingPack(extension->id())) {
+    if (IsManagedBlockingPack(extension)) {
       Do(handover_.PackLoaded());
       return;
     }
@@ -227,7 +268,7 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
   }
 
   void OnExtensionUnloaded(content::BrowserContext*, const extensions::Extension* extension, extensions::UnloadedExtensionReason reason) override {
-    if (IsBlockingPack(extension->id())) {
+    if (IsManagedBlockingPack(extension)) {
       if (!detached_ && reason != extensions::UnloadedExtensionReason::PROFILE_SHUTDOWN) {
         Do(handover_.PackUnloaded(reason == extensions::UnloadedExtensionReason::UPDATE));
       }
@@ -245,6 +286,8 @@ class Mirror : public base::SupportsUserData::Data, public extensions::Extension
   BlockingHandover handover_;
   base::OneShotTimer pack_wait_;
   base::RepeatingTimer pack_poll_;
+  base::OneShotTimer floor_check_;
+  base::TimeDelta floor_patience_ = kFloorPatience;
   PrefChangeRegistrar local_;
   PrefChangeRegistrar profile_;
   base::RepeatingClosureList availability_;

@@ -6,7 +6,7 @@
 // - The pack's rules work before its worker has started, so at a start the last state is believed for kPackWaitSeconds: an ordinary start does not install and then
 //   remove the floor's 15,000 rules.
 // - A pack that stays silent is switched off and only then does the floor take over. It may be blocking all the same, and nobody could stop it: its switches go
-//   through the worker that does not answer, and it is not on the extensions page. Chromium switches it on again at the next start, which gives it another chance.
+//   through the worker that does not answer, and it is not on the extensions page. The next start switches it on again, which gives it another chance.
 // - A pack that is gone (removed, crashed, never installed) leaves the floor at once; one that is being replaced by a newer version gets the same wait to come back.
 #pragma once
 
@@ -44,8 +44,9 @@ class BlockingHandover {
     return LeaveToFloor(Actions{.stop_waiting = true});
   }
 
-  // A switch or the list of sites changed and was written to both.
-  Actions Written() { return pack_loaded_ ? Actions{.wait = true} : Actions{}; }
+  // A switch or the list of sites changed and was written to both. A pack that is not there cannot follow: the floor takes over at once, so that the page the person is
+  // looking at is not reloaded with nobody blocking.
+  Actions Written() { return pack_loaded_ ? Actions{.wait = true} : LeaveToFloor(Actions{.stop_waiting = true}); }
 
   // The pack has applied the latest write.
   Actions PackAcknowledged() {

@@ -83,6 +83,15 @@ int main() {
   {
     std::vector<std::string> nested = NormalizeSitesOff({"example.com", "shop.example.com", "other.example"});
     Check(CoveringSiteOff(nested, "a.shop.example.com") == "example.com", "the widest site names the page");
+    const std::vector<std::string> narrow = NormalizeSitesOff({"gov.uk", "github.io", "intranet", "127.0.0.1", "example.co.uk"});
+    Check(SiteIsOff(narrow, "gov.uk") && !SiteIsOff(narrow, "service.gov.uk") && SiteIsOff(narrow, "github.io") && !SiteIsOff(narrow, "someone.github.io") &&
+              !SiteIsOff(narrow, "wiki.intranet") && SiteIsOff(narrow, "shop.example.co.uk"),
+          "www.gov.uk being off says nothing of the other sites of gov.uk");
+    Check(!PackCanLeaveSiteAlone("gov.uk") && !PackCanLeaveSiteAlone("all-urls") && !PackCanLeaveSiteAlone("com") && PackCanLeaveSiteAlone("localhost") &&
+              PackCanLeaveSiteAlone("127.0.0.1") && PackCanLeaveSiteAlone("example.co.uk"),
+          "the sites the pack cannot leave alone without leaving others alone too");
+    const base::DictValue told = MirrorValue(true, true, narrow, "s", 1);
+    Check(*told.FindList("narrowSites") == base::ListValue().Append("github.io").Append("gov.uk").Append("intranet"), "the extension is told which sites are narrow");
     Check(SetSiteOff(nested, "a.shop.example.com", false) == SiteChange::kChanged && nested == std::vector<std::string>{"other.example"},
           "turning blocking on for a page takes out every site that had it off there");
   }

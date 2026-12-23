@@ -53,7 +53,7 @@ index 8e9561d15c..9e3d4a1b73 100644
      "//crescent:core",
      "//crescent:sidebar_commands",
 diff --git a/chrome/browser/extensions/external_provider_impl.cc b/chrome/browser/extensions/external_provider_impl.cc
-index ba8b69a1b0..2dd7286507 100644
+index ba8b69a1b0..db4f4ff174 100644
 --- a/chrome/browser/extensions/external_provider_impl.cc
 +++ b/chrome/browser/extensions/external_provider_impl.cc
 @@ -49,6 +49,8 @@
@@ -65,7 +65,7 @@ index ba8b69a1b0..2dd7286507 100644
  #include "extensions/browser/extension_prefs.h"
  #include "extensions/browser/extension_registry.h"
  #include "extensions/browser/external_install_info.h"
-@@ -953,6 +955,20 @@ void ExternalProviderImpl::CreateExternalProviders(
+@@ -953,6 +955,21 @@ void ExternalProviderImpl::CreateExternalProviders(
        ManifestLocation::kInvalidLocation, ManifestLocation::kExternalComponent,
        Extension::FROM_WEBSTORE | Extension::WAS_INSTALLED_BY_DEFAULT));
  
@@ -73,7 +73,8 @@ index ba8b69a1b0..2dd7286507 100644
 +  // built-in part (crescent/blocking_pack.h). Not registered without a pack id.
 +  if (!crescent::BlockingPackId().empty()) {
 +    auto blocking_pack_provider = std::make_unique<ExternalProviderImpl>(
-+        service, base::MakeRefCounted<crescent::BlockingPackLoader>(), profile,
++        service, base::MakeRefCounted<crescent::BlockingPackLoader>(profile),
++        profile,
 +        ManifestLocation::kExternalComponent,
 +        ManifestLocation::kInvalidLocation,
 +        Extension::WAS_INSTALLED_BY_DEFAULT);
@@ -123,7 +124,7 @@ index 042afd1703..bd95870b5c 100644
        "//chrome/browser/ui:ui_features",
        "//chrome/browser/ui/extensions",
 diff --git a/chrome/browser/ui/toolbar/toolbar_actions_model.cc b/chrome/browser/ui/toolbar/toolbar_actions_model.cc
-index f35b42be33..c8fc512e8a 100644
+index f35b42be33..516b2ad712 100644
 --- a/chrome/browser/ui/toolbar/toolbar_actions_model.cc
 +++ b/chrome/browser/ui/toolbar/toolbar_actions_model.cc
 @@ -34,6 +34,7 @@
@@ -140,7 +141,7 @@ index f35b42be33..c8fc512e8a 100644
      const extensions::Extension* extension) {
 +  // Crescent: the blocking pack is a hidden part of the browser; the shield in
 +  // the sidebar is its control.
-+  if (crescent::IsBlockingPack(extension->id())) {
++  if (crescent::IsManagedBlockingPack(extension)) {
 +    return false;
 +  }
 +

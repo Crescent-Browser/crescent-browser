@@ -4,6 +4,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <initializer_list>
+#include <utility>
 
 #include "native/core/update/json_value.h"
 #include "native/core/update/version.h"
@@ -72,34 +74,42 @@ std::optional<std::array<int64_t, 4>> VersionParts(std::string_view text) {
   return parts;
 }
 
+bool IsPackFileName(std::string_view name) {
+  constexpr std::string_view kSuffix = ".crx";
+  if (name.size() <= kSuffix.size() || name.size() > 128 || name.front() == '.' || name.substr(name.size() - kSuffix.size()) != kSuffix) return false;
+  return std::all_of(name.begin(), name.end(), [](char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c == '.' || c == '-' || c == '_';
+  });
+}
+
+bool AreStrings(const Value& object, std::initializer_list<std::string_view> names) {
+  return std::all_of(names.begin(), names.end(), [&object](std::string_view name) { return object.Get(name)->is_string(); });
+}
+
+std::optional<Pack> ReadPack(const Value& value) {
+  if (!HasOnly(value, {"version", "url", "size", "sha256"}) || !AreStrings(value, {"version", "url", "sha256"})) return std::nullopt;
+  const auto size = PositiveInteger(value.Get("size"));
+  Pack pack{value.Get("version")->string, value.Get("url")->string, size.value_or(0), value.Get("sha256")->string};
+  if (!size || *size > kMaxPackBytes || !VersionParts(pack.version) || !update::ValidManifestUrl(pack.url) || !IsSha256(pack.sha256)) return std::nullopt;
+  return pack;
+}
+
 std::optional<Manifest> ReadManifest(std::string_view bytes) {
   Value root;
-  if (!update::json::Parse(bytes, &root)) return std::nullopt;
-  if (!HasOnly(root, {"type", "schemaVersion", "sequence", "packId", "version", "url", "size", "sha256", "minAppVersion", "revoked"})) return std::nullopt;
-  for (const char* name : {"type", "packId", "version", "url", "sha256", "minAppVersion"}) {
-    if (!root.Get(name)->is_string()) return std::nullopt;
-  }
-  Manifest manifest;
-  const auto schema = PositiveInteger(root.Get("schemaVersion"));
-  const auto sequence = PositiveInteger(root.Get("sequence"));
-  const auto size = PositiveInteger(root.Get("size"));
-  if (root.Get("type")->string != "crescent-blocking-pack" || schema != 1 || !sequence || !size || *size > kMaxPackBytes) return std::nullopt;
-  manifest.sequence = *sequence;
-  manifest.size = *size;
-  manifest.pack_id = root.Get("packId")->string;
-  manifest.version = root.Get("version")->string;
-  manifest.url = root.Get("url")->string;
-  manifest.sha256 = root.Get("sha256")->string;
-  manifest.min_app_version = root.Get("minAppVersion")->string;
-  if (!IsPackId(manifest.pack_id) || !VersionParts(manifest.version) || !update::ValidManifestUrl(manifest.url) || !IsSha256(manifest.sha256) ||
-      !update::ParseVersion(manifest.min_app_version)) {
+  if (!update::json::Parse(bytes, &root) || !HasOnly(root, {"type", "schemaVersion", "sequence", "packId", "minAppVersion", "pack"}) ||
+      !AreStrings(root, {"type", "packId", "minAppVersion"})) {
     return std::nullopt;
   }
-  const Value* revoked = root.Get("revoked");
-  if (!revoked->is_array() || revoked->values.size() > 256) return std::nullopt;
-  for (const Value& version : revoked->values) {
-    if (!version.is_string() || !VersionParts(version.string)) return std::nullopt;
-    manifest.revoked.push_back(version.string);
+  Manifest manifest;
+  const auto sequence = PositiveInteger(root.Get("sequence"));
+  if (root.Get("type")->string != "crescent-blocking-pack" || PositiveInteger(root.Get("schemaVersion")) != 1 || !sequence) return std::nullopt;
+  manifest.sequence = *sequence;
+  manifest.pack_id = root.Get("packId")->string;
+  manifest.min_app_version = root.Get("minAppVersion")->string;
+  if (!IsPackId(manifest.pack_id) || !update::ParseVersion(manifest.min_app_version)) return std::nullopt;
+  if (const Value& pack = *root.Get("pack"); pack.type != Value::Type::kNull) {
+    manifest.pack = ReadPack(pack);
+    if (!manifest.pack) return std::nullopt;
   }
   return manifest;
 }
@@ -162,12 +172,36 @@ std::optional<int> CompareVersions(std::string_view a, std::string_view b) {
   return *left < *right ? -1 : *left == *right ? 0 : 1;
 }
 
-Step NextStep(const Manifest& manifest, std::string_view installed) {
-  const auto revoked = [&manifest](std::string_view version) {
-    return std::any_of(manifest.revoked.begin(), manifest.revoked.end(), [version](const std::string& entry) { return CompareVersions(entry, version) == 0; });
-  };
-  if (!revoked(manifest.version) && (installed.empty() || CompareVersions(installed, manifest.version).value_or(-1) < 0)) return Step::kDownload;
-  return !installed.empty() && revoked(installed) ? Step::kDrop : Step::kKeep;
+std::string WriteRecord(const Record& record) {
+  std::string out = "{\"sequence\": " + std::to_string(record.sequence);
+  if (record.has_pack()) {
+    out += ", \"version\": \"" + record.version + "\", \"file\": \"" + record.file + "\", \"sha256\": \"" + record.sha256 + "\"";
+  }
+  return out + "}\n";
+}
+
+std::optional<Record> ReadRecord(std::string_view json) {
+  Value root;
+  if (!update::json::Parse(json, &root) || !root.is_object()) return std::nullopt;
+  const auto sequence = PositiveInteger(root.Get("sequence"));
+  if (!sequence) return std::nullopt;
+  if (HasOnly(root, {"sequence"})) return Record{*sequence, {}, {}, {}};
+  if (!HasOnly(root, {"sequence", "version", "file", "sha256"}) || !AreStrings(root, {"version", "file", "sha256"})) return std::nullopt;
+  Record record{*sequence, root.Get("version")->string, root.Get("file")->string, root.Get("sha256")->string};
+  if (!VersionParts(record.version) || !IsPackFileName(record.file) || !IsSha256(record.sha256)) return std::nullopt;
+  return record;
+}
+
+Record RecordFor(const Manifest& manifest) {
+  if (!manifest.pack) return Record{manifest.sequence, {}, {}, {}};
+  // The sequence in the name: a pack published again under its old version does not take the place of a file a Profile may be reading.
+  return Record{manifest.sequence, manifest.pack->version, "pack-" + manifest.pack->version + "-" + std::to_string(manifest.sequence) + ".crx", manifest.pack->sha256};
+}
+
+Step NextStep(const Manifest& manifest, const Record& record) {
+  if (!manifest.pack && record.has_pack()) return Step::kDrop;
+  if (manifest.pack && (!record.has_pack() || record.sha256 != manifest.pack->sha256 || record.version != manifest.pack->version)) return Step::kDownload;
+  return manifest.sequence > record.sequence ? Step::kNote : Step::kKeep;
 }
 
 }  // namespace crescent::blocking_pack

@@ -1,5 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
-// The signed description of the current blocking pack (docs/plans/blocking-pack.md, "The manifest"): which file to download, and which older packs a device must drop.
+// The signed description of the current blocking pack (docs/plans/blocking-pack.md, "The manifest"): which pack to use, and where its file is.
 // It is what `tools/release/blocking_pack_manifest.py` writes. The pack itself is a CRX file with a signature of its own, by another key.
 //
 //   {"payload": "<base64 of the manifest's bytes>", "signatures": [{"keyId": "...", "signature": "<base64, 64 bytes>"}]}
@@ -22,15 +22,18 @@ namespace crescent::blocking_pack {
 inline constexpr size_t kMaxEnvelopeBytes = 64 * 1024;
 inline constexpr int64_t kMaxPackBytes = 64 * 1024 * 1024;
 
-struct Manifest {
-  int64_t sequence = 0;  // never goes down
-  std::string pack_id;   // the extension's id
-  std::string version;   // the extension's version, 1 to 4 numbers
+// The pack every browser should be using.
+struct Pack {
+  std::string version;  // the extension's version, 1 to 4 numbers
   std::string url;
   int64_t size = 0;
-  std::string sha256;           // 64 lowercase hex digits
+  std::string sha256;  // 64 lowercase hex digits
+};
+struct Manifest {
+  int64_t sequence = 0;         // never goes down; a pack may
+  std::string pack_id;          // the extension's id
   std::string min_app_version;  // MAJOR.MINOR.PATCH
-  std::vector<std::string> revoked;  // versions a device must not use; `version` itself may be one
+  std::optional<Pack> pack;     // none: use no pack, whichever is installed
 };
 
 enum class Result {
@@ -60,14 +63,26 @@ Verdict Verify(std::string_view envelope, const std::vector<update::PinnedKey>& 
 // An extension's version compared number by number, missing ones being 0. Nothing when either is not 1 to 4 numbers of at most 9 digits.
 std::optional<int> CompareVersions(std::string_view a, std::string_view b);
 
-enum class Step {
-  kKeep,      // nothing to do
-  kDownload,  // fetch the named pack and use it
-  kDrop,      // the pack in use is revoked and nothing newer is named: remove it, and use the blocker in the app
+// What this computer holds, as the one file that says so (`pack.json`): the last manifest that was carried out and, unless that was "no pack", the file it named. One
+// file, replaced whole, so that the pack in use and the sequence that protects it from being taken back never disagree.
+//   {"sequence": 7, "version": "2026.1223.1", "file": "pack-2026.1223.1-7.crx", "sha256": "..."}     or     {"sequence": 8}
+struct Record {
+  int64_t sequence = 0;
+  std::string version, file, sha256;  // all empty: no pack
+  bool has_pack() const { return !file.empty(); }
 };
-// What an accepted manifest asks of a device whose pack in use is `installed` (empty: none). A pack in use is only ever replaced by a newer one (Chromium refuses the
-// rest). So a recall either names a new version with older contents, which replaces the bad one at once; or revokes the bad one and names an older version, which is
-// installed at the next check after the bad one is gone; or revokes the version it names itself, which means that there is no pack to use.
-Step NextStep(const Manifest& manifest, std::string_view installed);
+std::string WriteRecord(const Record& record);
+// Nothing when it is not one. `file` is a plain name ending in .crx, never a path.
+std::optional<Record> ReadRecord(std::string_view json);
+Record RecordFor(const Manifest& manifest);
+
+enum class Step {
+  kKeep,      // the record already says what the manifest says
+  kNote,      // the same pack, or none as before, under a newer sequence: write the record
+  kDownload,  // fetch the named pack, then write the record
+  kDrop,      // write a record with no pack
+};
+// What an accepted manifest asks of this computer. The manifest names the one pack to use, newer or older than the one here, or none: going back is an ordinary change.
+Step NextStep(const Manifest& manifest, const Record& record);
 
 }  // namespace crescent::blocking_pack

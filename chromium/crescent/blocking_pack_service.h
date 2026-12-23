@@ -3,8 +3,8 @@
 // the pack's small signed description, and downloads the pack only when that names a newer one. It writes the pack and its state file; every Profile then installs it from
 // disk (blocking_pack_loader.h). Without a pinned key, or with ad blocking switched off, it asks for nothing.
 //
-// A fetch that fails, a description that is not accepted or a file that is not the one described changes nothing: the pack in use stays, and without one the blocker in the app does
-// the work. The pack is taken away only by a description, signed like any other, that revokes the version in use.
+// The description names the one pack to use, newer or older than the one here, or none. A fetch that fails, a description that is not accepted or a file that is not the one described
+// changes nothing: the pack in use stays, and without one the blocker in the app does the work.
 #pragma once
 
 #include <memory>
@@ -16,6 +16,7 @@
 #include "base/functional/callback.h"
 #include "base/memory/weak_ptr.h"
 #include "base/timer/wall_clock_timer.h"
+#include "components/prefs/pref_change_registrar.h"
 #include "native/core/blocking_pack/manifest.h"
 #include "url/gurl.h"
 
@@ -39,14 +40,15 @@ class BlockingPackService {
   explicit BlockingPackService(const std::string& app_version);
 
   void ScheduleNext(base::TimeDelta delay);
+  // One check, in order. Everything up to a downloaded file is given up when ad blocking is switched off (fetching_); what is written to disk after that is finished.
   void Check();
-  void OnManifest(std::optional<std::string> body);
-  void OnInstalledVersion(blocking_pack::Manifest manifest, std::string installed);
-  void Download(blocking_pack::Manifest manifest);
-  void OnDownloaded(blocking_pack::Manifest manifest, base::FilePath file);
-  void OnChanged(int64_t sequence, bool changed);
-  void Accepted(int64_t sequence);
+  void Fetch(blocking_pack::Record record);
+  void OnManifest(blocking_pack::Record record, std::optional<std::string> body);
+  void Download(blocking_pack::Manifest manifest, blocking_pack::Record before);
+  void OnDownloaded(blocking_pack::Manifest manifest, blocking_pack::Record before, base::FilePath file);
+  void OnWritten(bool notify, bool written);
   void Finish(const char* outcome);
+  void SwitchChanged();
 
   std::unique_ptr<network::SimpleURLLoader> NewLoader(const GURL& url) const;
   bool MayUse(const GURL& url) const;
@@ -57,6 +59,9 @@ class BlockingPackService {
   std::vector<update::PinnedKey> keys_;
   base::WallClockTimer timer_;
   std::unique_ptr<network::SimpleURLLoader> loader_;
+  PrefChangeRegistrar switch_;
+  bool writing_ = false;  // the disk is being changed: another check waits for it
+  base::WeakPtrFactory<BlockingPackService> fetching_{this};
   base::WeakPtrFactory<BlockingPackService> weak_factory_{this};
 };
 

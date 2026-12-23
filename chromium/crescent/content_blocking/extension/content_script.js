@@ -102,7 +102,8 @@
     if (state.cookieBanners === false) return true;
     const sites = list(state.sitesOff).filter(site => typeof site === 'string' && HOST.test(site));
     const chain = domainChain(host);
-    return [...new Set(sites)].sort().slice(0, MAX_SITES).some(site => chain.includes(site));
+    const narrow = list(state.narrowSites);   // a site that covers no host under it (gov.uk, when www.gov.uk is off)
+    return [...new Set(sites)].sort().slice(0, MAX_SITES).some(site => (narrow.includes(site) ? host === site || host === 'www.' + site : chain.includes(site)));
   }
 
   function usableIndex(index) {

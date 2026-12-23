@@ -17,31 +17,33 @@ Chromium's external-extension route, at the location Chromium has for built-in p
 | The id is skipped in `extension_updater.cc` | That location is auto-updated and an extension without an update address asks the Web Store, which would tell Google the id and version |
 | The id is skipped in `toolbar_actions_model.cc` | The shield is the control. The pack keeps its `action`: its worker uses it, and Chromium's blocked-request count expects one |
 
-The component loader was not used: it does not index static rules, and extensions loaded that way may run scripts where others may not (the Web Store, other extensions' pages). The provider answers from disk alone at every start, because Chromium uninstalls an extension its provider stops naming; that is also how a revoked pack is removed.
+The component loader was not used: it does not index static rules, and extensions loaded that way may run scripts where others may not (the Web Store, other extensions' pages). The provider answers from disk alone at every start, because Chromium uninstalls an extension its provider stops naming.
+
+One file, `pack.json`, says which pack is in use and under which sequence, and is replaced whole. **Every Profile moves to the pack it names**, newer, older or none, whenever that Profile is open (`blocking_pack_loader.cc`): Chromium installs a newer version by itself, and for an older one the newer is uninstalled first. A Profile that was closed when a bad pack was taken back is put right when it opens.
 
 ## What the browser and the pack say to each other
 The browser writes `crescentBlocking` into the extension's `chrome.storage.local`, the same value the blocker in the app gets:
 
-`{v: 1, adsAndTrackers: bool, cookieBanners: bool, sitesOff: [host, …], session: string, seq: integer}`
+`{v: 1, adsAndTrackers: bool, cookieBanners: bool, sitesOff: [host, …], narrowSites: [host, …], session: string, seq: integer}`
 
-The pack applies it and, only when its rules and scripts have changed, writes `crescentBlockingAck: {session, seq}`. `adsAndTrackers: false` means block nothing. A host in `sitesOff` is off **with every host under it**. The pack ignores `cookieBanners`: hiding cookie banners stays with the blocker in the app.
+The pack applies it and, only when its rules and scripts have changed, writes `crescentBlockingAck: {session, seq}`. `adsAndTrackers: false` means block nothing, in pages that are already open too. A host in `sitesOff` is off **with every host under it**. `narrowSites` names those of them that are not (`gov.uk`, the key of `www.gov.uk`: a registry, under which other people have sites); a pack that covers every host under a site cannot leave only them alone, so while a Profile's list has one the browser tells the pack to block nothing there and the blocker in the app does the work. The pack ignores `cookieBanners`: hiding cookie banners stays with the blocker in the app.
 
 ## Which of the two blocks (`blocking_handover.h`)
-One at a time. The pack is in charge once it has acknowledged the browser's latest write; the blocker in the app then keeps only cookie banners. At a start the last state is believed for 20 seconds, so an ordinary start does not install and remove 15,000 rules. A pack that does not answer in that time is switched off first and then the blocker in the app takes over: it could be blocking with no way for the person to stop it. Chromium enables it again at the next start, which gives it another try. A pack that is removed leaves the blocker in the app in charge at once; ads can show for the few seconds its rules take to install. A page reloads after a change only when every blocker concerned has acknowledged it.
+One at a time. The pack is in charge once it has acknowledged the browser's latest write; the blocker in the app then keeps only cookie banners. At a start the last state is believed for 20 seconds, so an ordinary start does not install and remove 15,000 rules. A pack that does not answer in that time is switched off first and then the blocker in the app takes over: it could be blocking with no way for the person to stop it. The next start enables it again, which gives it another try. A pack that is removed leaves the blocker in the app in charge at once; ads can show for the few seconds its rules take to install. The blocker in the app has to acknowledge too, and is told again if it does not. A page reloads after a change only when every blocker concerned has acknowledged it. Only an extension that came by the route above is told anything or believed.
 
 ## The manifest and updates (`blocking_pack_service.cc`, `native/core/blocking_pack`)
 A minute after the start and every 4 to 6 hours, while ad blocking is on, the browser reads a small signed file from the pack repository's newest GitHub release, and downloads the pack only when the file names a newer one.
 
-`{"payload": "<base64 of the manifest>", "signatures": [{"keyId", "signature"}]}`, and the manifest: `type` ("crescent-blocking-pack"), `schemaVersion` (1), `sequence`, `packId`, `version`, `url`, `size`, `sha256`, `minAppVersion`, `revoked`.
+`{"payload": "<base64 of the manifest>", "signatures": [{"keyId", "signature"}]}`, and the manifest: `type` ("crescent-blocking-pack"), `schemaVersion` (1), `sequence`, `packId`, `minAppVersion` and `pack`: `{"version", "url", "size", "sha256"}`, or `null`.
 
-- Ed25519 over the manifest's bytes exactly as published. Checked in order: envelope, signature, fields, pack id, `sequence` not below the last one accepted, app version; then the file's size and SHA-256; then Chromium checks the CRX's own signature.
-- `revoked` lists versions a device must not use. Chromium never replaces a pack by an older one, so there are three recalls: publish a **new** version with older contents, which replaces the bad one at once; or revoke the bad one and name an older version, which is installed at the next check after the bad one is gone (the blocker in the app covers the time between); or revoke the named version itself: no pack, the blocker in the app does the work.
+- Ed25519 over the manifest's bytes exactly as published. Checked in order: envelope, signature, fields, pack id, `sequence` not below the last one carried out, app version. Then the file: size, SHA-256, the CRX's own signature and id, and the version inside it, all before it takes the place of the pack in use.
+- The manifest names the one pack to use. **Taking a pack back** is naming the last good one under a higher sequence; `null` means use no pack, and the blocker in the app does the work.
 - Nothing expires. A failed fetch, a refused manifest or a wrong file changes nothing.
-- The requests carry no cookie, identifier or installed version, and may reach only that repository's releases (`request_policy.cc`).
+- The requests carry no cookie, identifier or installed version. They start only at that repository's releases and may be redirected only to GitHub's file hosts. Switching ad blocking off drops a request that is on its way.
 - `tools/release/blocking_pack_manifest.py` writes a manifest; `tests/fixtures/blocking-pack-manifest-vectors.json` holds the cases both sides pass.
 
 ## Two keys, in two places
-Whoever can publish a pack can run code in every page, so one leaked secret must not be enough. The CRX is signed by the job that builds it. The manifest is signed by a second job, elsewhere, which rebuilds the pack from the same recorded inputs, compares it, runs the checks (known ad addresses blocked, well-known sites and sign-in pages not) and only then signs. Every release keeps its inputs, or a recall could not be built.
+Whoever can publish a pack can run code in every page, so one leaked secret must not be enough. The CRX is signed by the job that builds it. The manifest is signed by a second job, elsewhere, which rebuilds the pack from the same recorded inputs, compares it, runs the checks (known ad addresses blocked, well-known sites and sign-in pages not) and only then signs. Every release keeps its inputs, and the same inputs give the same file.
 
 ## To turn it on (the owner)
 1. Publish the pack's repository, with its source, licence and notices.
@@ -49,4 +51,4 @@ Whoever can publish a pack can run code in every page, so one leaked secret must
 3. Before a release has them: memory and page-load cost, the pack next to the person's own blockers, sites that ask for a human check, the privacy page, the notices, and a legal look at the licences.
 
 ## Not solved
-YouTube makes blocked viewers wait a few seconds before a video starts, with every blocker tried. Ads stitched into live streams (Twitch) are not removed. The pack follows one project, and Chromium's rule interface sets its limits. Guest windows have not been given the pack.
+YouTube makes blocked viewers wait a few seconds before a video starts, with every blocker tried. Ads stitched into live streams (Twitch) are not removed. The pack follows one project, and Chromium's rule interface sets its limits. Its page scripts go by the address of each frame, not of the page: with a site off, they still run in frames of other sites inside it, and not in its own frames inside other sites. Guest windows have not been given the pack.
