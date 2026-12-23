@@ -10,15 +10,19 @@
 
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
+#include "base/json/json_writer.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_view_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/values.h"
 #include "content/public/browser/devtools_agent_host.h"
 #include "content/public/browser/navigation_handle.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "crescent/cloud_endpoints.h"
 #include "crescent/phone_sync.h"
+#include "crescent/script_marks.h"
 #include "native/core/control/capabilities.h"
 #include "native/core/control/page_read.h"
 #include "native/core/control/page_rules.h"
@@ -63,6 +67,29 @@ control::Json ToJson(const base::DictValue& dict) {
   return out;
 }
 
+// The method that runs a script's own text in the page.
+constexpr std::string_view kEvaluate = "Runtime.evaluate";
+
+// The method that takes a picture.
+constexpr std::string_view kPicture = "Page.captureScreenshot";
+
+// What a script gave back, as JSON on one line: its numbers whole, which ToJson's are not. Empty when it gave nothing that has a JSON form.
+std::string ValueText(const base::DictValue& result) {
+  const base::Value* const value = result.FindByDottedPath("result.value");
+  return value ? base::WriteJsonWithOptions(*value, base::OPTIONS_OMIT_DOUBLE_TYPE_PRESERVATION).value_or(std::string()) : std::string();
+}
+
+// The id an answer starts with, for one that is not parsed whole.
+std::optional<int> LeadingId(std::string_view text) {
+  constexpr std::string_view kPrefix = "{\"id\":";
+  if (!text.starts_with(kPrefix)) return std::nullopt;
+  const std::string_view digits = text.substr(kPrefix.size(), 12);
+  const size_t end = digits.find_first_not_of("0123456789");
+  int id = 0;
+  if (end == 0 || end == std::string_view::npos || !base::StringToInt(digits.substr(0, end), &id)) return std::nullopt;
+  return id;
+}
+
 control::CdpReply GoneReply() {
   control::CdpReply reply;
   reply.gone = true;
@@ -98,6 +125,7 @@ PageDevToolsClient::PageDevToolsClient(content::WebContents* page, base::Repeati
 
 PageDevToolsClient::~PageDevToolsClient() {
   if (host_) host_->DetachClient(this);
+  PictureLost();
   AnswerAllGone();
 }
 
@@ -152,6 +180,8 @@ void PageDevToolsClient::Send(uint64_t read, std::string_view method, const cont
     return Post(read, std::move(done), std::move(refused));
   }
   waiting_.emplace(id, std::make_pair(read, std::move(done)));
+  if (method == kEvaluate) evaluating_.insert(id);
+  if (method == kPicture) PictureSent(id, params);
   host_->DispatchProtocolMessage(this, base::as_byte_span(message));
 }
 
@@ -165,6 +195,9 @@ void PageDevToolsClient::LetGo(uint64_t read, std::string_view method, const con
 int PageDevToolsClient::Message(std::string_view method, const control::Json& params, std::string* message) {
   std::string text;
   if (!control::IsAllowedPageCdpMethod(method) || !control::WriteJson(params, &text)) return 0;
+  // A script's own text runs in the context of a throwaway session that goes on, and in no other, whatever was asked for: a page never changes its context.
+  if (method == kEvaluate && (!web_contents() || ScriptContextPlace(web_contents()->GetBrowserContext()).empty())) return 0;
+  if (method == kPicture && picture_) return 0;
   const int id = ++last_id_;
   // The method is one of the list's, which is plain ASCII: it needs no escaping.
   *message = "{\"id\":" + base::NumberToString(id) + ",\"method\":\"" + std::string(method) + "\",\"params\":" + text + "}";
@@ -175,27 +208,24 @@ int PageDevToolsClient::Message(std::string_view method, const control::Json& pa
 void PageDevToolsClient::DispatchProtocolMessage(content::DevToolsAgentHost*, base::span<const uint8_t> message) {
   // A message over the limit is not parsed: nothing in a page may make the browser build a tree of that size. The call it answers is told the page is too large to
   // read; an event of that size is dropped.
-  if (message.size() > control::kMaxCdpMessage) {
-    const std::string_view text = base::as_string_view(message);
-    constexpr std::string_view kPrefix = "{\"id\":";
-    if (!text.starts_with(kPrefix)) return;
-    int id = 0;
-    const std::string_view digits = text.substr(kPrefix.size(), 12);
-    const size_t end = digits.find_first_not_of("0123456789");
-    if (end == 0 || end == std::string_view::npos || !base::StringToInt(digits.substr(0, end), &id)) return;
-    const auto found = waiting_.find(id);
-    if (found == waiting_.end()) return;
-    const uint64_t read = found->second.first;
-    Reply done = std::move(found->second.second);
-    waiting_.erase(found);
+  // A picture is larger than a page is let be, has a limit of its own, and is made by the browser.
+  const std::optional<int> leading = LeadingId(base::as_string_view(message));
+  const bool picture = leading && PictureAnswered(*leading);
+  if (message.size() > (picture ? control::kMaxCdpPicture : control::kMaxCdpMessage)) {
     control::CdpReply reply;
     reply.too_large = true;
     reply.error = "The page is too large to read.";
-    return Post(read, std::move(done), std::move(reply));
+    return AnswerUnread(base::as_string_view(message), std::move(reply));
   }
   const std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(base::as_string_view(message), base::JSON_PARSE_RFC);
-  if (!parsed) return;
+  if (!parsed) {
+    // Nested deeper than is read, or text that is no Unicode: the call is answered, and not left to wait.
+    control::CdpReply reply;
+    reply.error = "What the page answered cannot be read.";
+    return AnswerUnread(base::as_string_view(message), std::move(reply));
+  }
   if (const std::optional<int> id = parsed->FindInt("id")) {
+    const bool evaluated = evaluating_.erase(*id) > 0;
     const auto found = waiting_.find(*id);
     if (found == waiting_.end()) return;
     const uint64_t read = found->second.first;
@@ -207,15 +237,59 @@ void PageDevToolsClient::DispatchProtocolMessage(content::DevToolsAgentHost*, ba
       reply.error = text ? *text : std::string("The page could not do that.");
     } else {
       reply.ok = true;
-      if (const base::DictValue* result = parsed->FindDict("result")) reply.result = ToJson(*result);
+      if (const base::DictValue* result = parsed->FindDict("result")) {
+        reply.result = ToJson(*result);
+        if (std::string value = evaluated ? ValueText(*result) : std::string(); !value.empty()) reply.result.Set("resultJson", std::move(value));
+      }
     }
     return Post(read, std::move(done), std::move(reply));
   }
   // An event of the page is of no use to a read: none is listened to.
 }
 
+void PageDevToolsClient::PictureSent(int id, const control::Json& params) {
+  picture_ = Picture();
+  picture_->id = id;
+  picture_->resized = params.is_object() && params.Has("clip");
+  content::RenderWidgetHostView* const view = web_contents() ? web_contents()->GetRenderWidgetHostView() : nullptr;
+  if (!view) return;
+  picture_->frame = web_contents()->GetPrimaryMainFrame()->GetGlobalId();
+  picture_->view_size = view->GetViewBounds().size();
+}
+
+bool PageDevToolsClient::PictureAnswered(int id) {
+  if (!picture_ || picture_->id != id) return false;
+  picture_.reset();
+  return true;
+}
+
+void PageDevToolsClient::PictureLost() {
+  if (!picture_) return;
+  const Picture lost = *picture_;
+  picture_.reset();
+  content::WebContents* const page = web_contents();
+  if (!lost.resized || !page || page->IsBeingDestroyed()) return;
+  // As Crescent's own capture of a whole page does (page_capture.cc, RestoreAndGiveUp): the view that was made larger, which may be in the back/forward cache by
+  // now, and the page settings without the capture's.
+  content::RenderFrameHost* const frame = content::RenderFrameHost::FromID(lost.frame);
+  if (content::RenderWidgetHostView* const view = frame ? frame->GetView() : nullptr) view->SetSize(lost.view_size);
+  page->NotifyPreferencesChanged();
+}
+
+void PageDevToolsClient::AnswerUnread(std::string_view message, control::CdpReply reply) {
+  const std::optional<int> id = LeadingId(message);
+  const auto found = id ? waiting_.find(*id) : waiting_.end();
+  if (found == waiting_.end()) return;
+  const uint64_t read = found->second.first;
+  Reply done = std::move(found->second.second);
+  waiting_.erase(found);
+  evaluating_.erase(*id);
+  Post(read, std::move(done), std::move(reply));
+}
+
 void PageDevToolsClient::AgentHostClosed(content::DevToolsAgentHost*) {
   host_ = nullptr;
+  PictureLost();
   AnswerAllGone();
 }
 
@@ -256,6 +330,7 @@ void PageDevToolsClient::DidOpenRequestedURL(content::WebContents*, content::Ren
 void PageDevToolsClient::PrimaryPageChanged(content::Page&) {
   // Another document: what a read was bound to is gone, and what it still waits for is answered as moved.
   ++document_;
+  PictureLost();
   std::map<int, std::pair<uint64_t, Reply>> waiting;
   waiting.swap(waiting_);
   for (auto& [id, entry] : waiting) Post(entry.first, std::move(entry.second), MovedReply());

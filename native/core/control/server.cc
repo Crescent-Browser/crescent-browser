@@ -30,7 +30,6 @@ struct Arrives {
 // here (`instances` is the tool's own and has its own words below).
 constexpr auto kArrives = std::to_array<Arrives>({
     {"get.styles", "4.8"},
-    {"screenshot", "4.10"},    {"eval", "4.10"},
 });
 
 constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "config.reload", "theme.check", "theme.render", "mods.list", "mods.add", "mods.update", "commands.list", "commands.run", "tabs.list",
@@ -43,7 +42,7 @@ constexpr auto kAnswered = std::to_array<std::string_view>({"status", "log", "co
                                                             "is.enabled", "is.checked", "click", "dblclick", "fill", "type",
                                                             "press", "hover", "focus", "select", "check", "uncheck", "scroll",
                                                             "scrollintoview", "find.role", "find.text", "find.label", "find.placeholder",
-                                                            "find.testid"});
+                                                            "find.testid", "eval", "screenshot"});
 
 std::string Words(const Verb& verb) { return std::string(verb.words); }
 
@@ -200,7 +199,7 @@ std::string FrontProfile(std::span<const WindowFacts> by_activation) {
 }
 
 bool PrivateWindowOpen(std::span<const WindowFacts> windows) {
-  return std::ranges::any_of(windows, [](const WindowFacts& window) { return window.private_or_guest && !window.minimized; });
+  return std::ranges::any_of(windows, [](const WindowFacts& window) { return window.private_or_guest && !window.throwaway && !window.minimized; });
 }
 
 // ---- The window of `commands run` ----

@@ -14,6 +14,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -37,6 +38,15 @@ bool IsTabLabel(std::string_view label);
 // The number of "t<N>", N from 1 with no leading zero. Nothing for any other word.
 std::optional<uint64_t> ParseTabNumber(std::string_view text);
 std::string TabIdOf(uint64_t number);
+
+// ---- Throwaway sessions (section 4.3) ----
+//
+// A session started with `--isolated` has a browser context of its own. Everything of it (its tabs, its windows, its pages) is named by its place, which stands
+// where a Profile's directory does: "Default/isolated-3". A directory's name has no "/", so no Profile, and no `--profile`, is ever called that. A session's
+// place never changes, and a tab cannot go from one place to another, so what is found in a place is of that throwaway context and of nothing else.
+bool IsIsolatedPlace(std::string_view place);
+// The directory of the Profile a place belongs to; of any other word, the word.
+std::string OwnerOf(std::string_view place);
 
 struct SessionTab {
   uint64_t number = 0;
@@ -67,7 +77,7 @@ struct PageSession {
   PageSession& operator=(PageSession&&);
   ~PageSession();
 
-  std::string profile_dir;
+  std::string profile_dir;  // or its place, for a throwaway session
   std::string name;
   uint64_t serial = 0;  // never used again in this launch: what a grant for this session is held by
   std::string key;      // the secret the browser made for it
@@ -86,6 +96,7 @@ struct PageSession {
   // A tab of the session with this archive id.
   const SessionTab* ByIdentity(std::string_view identity) const;
   const SessionTab* Active() const { return ByLive(active); }
+  bool isolated() const { return IsIsolatedPlace(profile_dir); }
 };
 
 // A tab a script holds.
@@ -103,7 +114,21 @@ class PageSessions {
 
   PageSession* Find(std::string_view profile_dir, std::string_view name);
   const PageSession* Find(std::string_view profile_dir, std::string_view name) const;
-  // How many sessions this Profile has.
+  // The place of the throwaway session of this name that the Profile has, or empty.
+  std::string IsolatedPlaceOf(const std::string& owner, const std::string& name) const;
+  // The throwaway session in this place, or null: a place holds one.
+  PageSession* InPlace(std::string_view place);
+  // Where the Profile's next throwaway session will be. It is that place until a session has started there, and never again after.
+  std::string NextIsolatedPlace(const std::string& owner) const;
+  // Every place a throwaway session is in now.
+  std::vector<std::string> IsolatedPlaces() const;
+  // Whether a throwaway session of this name ended by something else than `close`: its script may not know, and would go on in the person's own Profile.
+  // Until `close` (Forget) or another throwaway session of that name.
+  bool EndedIsolated(const std::string& owner, const std::string& name) const { return ended_.contains(Key(owner, name)); }
+  // Whether the name is of a throwaway session of the Profile's, one that goes on or one that ended so. Without an owner, of any Profile's.
+  bool IsThrowaway(const std::string& owner, const std::string& name) const;
+  bool Forget(const std::string& owner, const std::string& name) { return ended_.erase(Key(owner, name)) > 0; }
+  // How many sessions this Profile has, throwaway ones included.
   size_t CountOf(std::string_view profile_dir) const;
   // The session that holds this tab, or null.
   const PageSession* HolderOf(std::string_view live) const;
@@ -115,7 +140,7 @@ class PageSessions {
   bool Activate(PageSession& session, std::string_view live);
   // Takes the tab out of the session that holds it. The active tab is then the newest left.
   bool Remove(std::string_view live, LetGo why = LetGo::kClosed);
-  // Remove, for a tab that was closed: a session that `close` was asked for ends with its last tab. The holder of one that ended, else empty.
+  // Remove, for a tab that was closed: a session that `close` was asked for ends with its last tab, and so does a throwaway one, always. The holder of one that ended, else empty.
   std::string Release(std::string_view live, LetGo why);
   // Ends the session. The holder of its grants, or empty when there was none.
   std::string End(std::string_view profile_dir, std::string_view name);
@@ -142,8 +167,12 @@ class PageSessions {
   bool Holds(std::string_view live, uint64_t session, uint64_t document) const;
 
  private:
-  using Key = std::pair<std::string, std::string>;  // Profile directory, name
+  using Key = std::pair<std::string, std::string>;  // Profile directory or place, name
+  // Notes a throwaway session that is about to go.
+  void Ended(const PageSession& session);
   std::map<Key, PageSession> sessions_;
+  std::set<Key> ended_;  // by the owner's directory
+  uint64_t last_place_ = 0;
   uint64_t last_serial_ = 0;
   uint64_t next_ref_ = 1;
 };

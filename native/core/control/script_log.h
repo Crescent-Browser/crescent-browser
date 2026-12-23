@@ -35,6 +35,7 @@ struct LogContext {
   std::string session;              // the name of the page session the request is about; empty with none. Never its secret.
   // The whole ids of what was acted on, as the browser holds them. Empty: the id-shaped words of the request's "ids" are recorded instead.
   std::vector<std::string> ids;
+  bool throwaway = false;           // of a throwaway session: the line says so, and no address, whatever the request has: nothing of that context is kept
   std::string page_address;         // the address of the page the verb acted on: only its site is kept
   std::string verdict;              // "ok", "error", "denied", "asked" or kNotLoadedVerdict
   std::string code;                 // the error code, or how a prompt ended

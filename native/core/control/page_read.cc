@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -13,7 +14,7 @@ namespace crescent::control {
 namespace {
 
 constexpr auto kReadVerbs = std::to_array<std::string_view>({"snapshot", "get.text", "get.html", "get.value", "get.attr", "get.title", "get.url", "get.count",
-                                                             "get.box", "is.visible", "is.enabled", "is.checked", "wait"});
+                                                             "get.box", "is.visible", "is.enabled", "is.checked", "wait", "eval", "screenshot"});
 
 // The attributes a script may read, for `get attr` and in an attribute selector: one list for every element. Beside them, `aria-*` but for the three that say
 // what a control holds or is described by. Everything else (`value`, `srcdoc`, `formaction`, `data-*`, `style`, the handlers of events) is refused.
@@ -482,6 +483,11 @@ std::optional<Error> CheckReadArgs(const Request& request) {
     if (!name || !PlainAttributeName(*name)) return BadArgs("An attribute's name is letters, digits, \"-\", \"_\", \".\" and \":\", and starts with a letter.");
     if (!IsReadableAttribute(*name)) return MakeError(ErrorCode::kUnsupported, "A script may not read that attribute. It may read the attributes that say what an element is, not what a person typed.");
   }
+  if (verb == "eval") {
+    const std::string* script = StringArg(request, "script");
+    if (!script || script->empty()) return BadArgs("eval needs a script to run.");
+    if (script->size() > kMaxEvalScript) return MakeError(ErrorCode::kTooLarge, "A script for eval is at most " + std::to_string(kMaxEvalScript >> 10) + " KiB.");
+  }
   if (verb != "wait") return std::nullopt;
 
   const char* const kinds[] = {"selector", "ms", "text", "url", "load"};
@@ -510,10 +516,29 @@ std::optional<Error> CheckReadArgs(const Request& request) {
   return std::nullopt;
 }
 
+std::optional<PictureArea> PictureAreaFor(int64_t width, int64_t height, double scale) {
+  if (width < 1 || height < 1 || !std::isfinite(scale) || scale <= 0) return std::nullopt;
+  const double page_width = std::ceil(static_cast<double>(width) / scale);
+  const double page_height = std::ceil(static_cast<double>(height) / scale);
+  const double side = kMaxPictureSide / scale;
+  const double wide = std::max(1.0, std::floor(std::min(page_width, side)));
+  const double high = std::max(1.0, std::floor(std::min({page_height, side, kMaxPicturePixels / (wide * scale * scale)})));
+  PictureArea area;
+  area.width = static_cast<int64_t>(wide);
+  area.height = static_cast<int64_t>(high);
+  area.cut = wide < page_width || high < page_height;
+  return area;
+}
+
 Error UnknownRefError(uint64_t number) {
   return MakeError(ErrorCode::kUnknownRef,
                    RefWord(number) + " is not in this tab's last snapshot: it is from an earlier one, from another tab or session, or the page has changed since. Take a "
                                      "new snapshot with `crescent snapshot`.");
+}
+
+Error EvalNotAllowed() {
+  return MakeError(ErrorCode::kEvalNotAllowed,
+                   "A script runs its own code only in a throwaway session, never in your Profile, whatever is allowed. `crescent open --isolated <url>` starts one.");
 }
 
 Error SiteChangedError(const std::string& site, bool acting) {
@@ -542,13 +567,26 @@ Reply FinishRead(Reply reply, ReadOutcome outcome, const ReadJob& job, PageSessi
   }
   const PageSession* const holder = sessions.HolderOf(job.live);
   SessionTab* const tab = sessions.TabOf(job.live);
+  // What a script gave back came from the page it was sent to, and may well have sent the tab elsewhere.
+  if (job.verb == "eval") {
+    reply.data = std::move(outcome.data);
+    if (!tab || !holder || holder->serial != job.session || !site_now) {
+      reply.data.Set("tabClosed", true);
+    } else if (tab->document != job.document) {
+      reply.data.Set("navigated", true);
+      reply.data.Set("refsValid", false);
+    }
+    return reply;
+  }
+  // In a throwaway session no site was asked about, and none is refused.
+  const bool any_site = IsIsolatedPlace(job.profile_dir);
   // An act that was done is said to be done, with what it did to the tab: the page has another document, another site, or is gone.
   if (outcome.acted) {
     Json data = std::move(outcome.data);
     if (const Json* named = reply.data.is_object() ? reply.data.Get("tab") : nullptr) data.Set("tab", *named);
     if (!site_now || !tab || !holder || holder->serial != job.session) {
       data.Set("tabClosed", true);
-    } else if (*site_now != job.site) {
+    } else if (!any_site && *site_now != job.site) {
       data.Set("navigated", true);
       data.Set("site", *site_now);
       data.Set("refsValid", false);
@@ -561,7 +599,7 @@ Reply FinishRead(Reply reply, ReadOutcome outcome, const ReadJob& job, PageSessi
   }
   if (!holder || !tab || holder->serial != job.session || !site_now) return refuse(MakeError(ErrorCode::kTabGone, "The session no longer has the tab."));
   // Only what was read on the site that was allowed is given.
-  if (*site_now != job.site) return refuse(SiteChangedError(*site_now));
+  if (!any_site && *site_now != job.site) return refuse(SiteChangedError(*site_now));
   // The page has another document: what was read belongs to the one that is gone, and a ref of the old one is none. So does a `wait`, but for one that waits for
   // an address, which is for another page by its nature.
   if (tab->document != job.document && !(job.verb == "wait" && !job.url.empty())) {

@@ -3,6 +3,7 @@
 // their numbers, what is never shown (a secret's value, what is in a frame of another origin), long text, the functions that run in the page, and the reader
 // that asks the page, against a port that answers from a script. There is no browser here.
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <functional>
 #include <map>
@@ -586,7 +587,7 @@ void SelectorsAndArgs() {
   Check(!selector("") && !selector("a\nb") && !selector(std::string("a\0b", 3)) && !selector(std::string(kMaxSelector + 1, 'a')), "an empty, long or broken word is none");
   Check(selector(std::string(kMaxSelector, 'a')).has_value(), "the longest is allowed");
 
-  Check(IsReadVerb("snapshot") && IsReadVerb("wait") && IsReadVerb("get.box") && IsReadVerb("is.checked") && !IsReadVerb("click") && !IsReadVerb("open") && !IsReadVerb("get.styles"),
+  Check(IsReadVerb("snapshot") && IsReadVerb("wait") && IsReadVerb("get.box") && IsReadVerb("is.checked") && IsReadVerb("screenshot") && !IsReadVerb("click") && !IsReadVerb("open") && !IsReadVerb("get.styles"),
         "which verbs read");
 
   const auto code = [](const std::string& verb, const std::string& args) {
@@ -784,6 +785,7 @@ struct FakePort : CdpPort {
   std::multimap<int64_t, std::function<void()>> tasks;
   int64_t now = 0;
   bool during_send = false;
+  bool silent = false;  // nothing sent is ever answered
   // The page's documents: a read is bound to the one there is when it opens, and a message to another is not sent.
   uint64_t document = 1;
   bool navigating = false;
@@ -816,6 +818,7 @@ struct FakePort : CdpPort {
         during_send = false;
       }
     }
+    if (silent) return;
     tasks.emplace(now, [this, read, done = std::move(done), reply = std::move(reply)] {
       if (!closed.contains(read)) done(reply);
     });
@@ -878,6 +881,8 @@ struct FakePageHost : PageHost {
   std::string site = "https://example.com";
   std::string frame = "MAIN";
   bool exists = true;
+  bool may_capture = true;
+  double device_scale = 1;
   std::optional<PageTabFacts> PageTab(const std::string&, const std::string&) override {
     if (!exists) return std::nullopt;
     PageTabFacts facts;
@@ -886,6 +891,8 @@ struct FakePageHost : PageHost {
     facts.site = site;
     facts.frame = frame;
     facts.attachable = true;
+    facts.may_capture = may_capture;
+    facts.device_scale = device_scale;
     return facts;
   }
   bool TabAway(const std::string&, const std::string&) override { return false; }
@@ -1595,6 +1602,272 @@ void Guards() {
   }
 }
 
+// ---- eval ----
+
+void Evaluating() {
+  g_section = "eval";
+  const auto args_code = [](const std::string& script) {
+    Request request;
+    request.verb = "eval";
+    request.args = Json::MakeObject();
+    request.args.Set("script", script);
+    const std::optional<Error> error = CheckReadArgs(request);
+    return error ? error->code : std::string();
+  };
+  CheckEq(args_code("document.title"), "", "a script");
+  CheckEq(args_code(""), "bad_args", "no script");
+  CheckEq(args_code(std::string(kMaxEvalScript, 'a')), "", "the longest");
+  CheckEq(args_code(std::string(kMaxEvalScript + 1, 'a')), "too_large", "one byte more");
+
+  FakePageHost host;
+  ReadJob job = Job("eval");
+  job.profile_dir = "Default/isolated-1";
+  job.site.clear();
+  job.script = "document.title + \"\\n\"";
+  const auto run = [&host](FakePort& port, const ReadJob& what, CdpReply answer) {
+    port.script = [&answer](const FakePort::Sent&) { return answer; };
+    Ended ended;
+    auto reader = Read(port, host, what, ended);
+    port.Run();
+    return ended;
+  };
+  const auto json = [](const Ended& ended) {
+    const Json* text = ended.outcome.data.Get("resultJson");
+    return text && text->is_string() ? text->as_string() : std::string("<none>");
+  };
+  {
+    FakePort port;
+    const Ended ended = run(port, job, Ok(R"({"result":{"type":"object"},"resultJson":"{\"a\":1.5}"})"));
+    CheckEq(ended.code(), "", "a value");
+    CheckEq(json(ended), R"({"a":1.5})", "is given as the JSON it was, fractions and all");
+    Check(port.sent.size() == 1 && port.sent[0].method == "Runtime.evaluate", "one message, and nothing else is asked of the page");
+    const Json& params = port.sent[0].params;
+    std::string text;
+    WriteJson(params, &text);
+    CheckEq(text, R"({"expression":"document.title + \"\\n\"","includeCommandLineAPI":false,"userGesture":false,"awaitPromise":true,"returnByValue":true,"timeout":10000})",
+            "the script whole, no command-line helpers, no gesture, bounded");
+  }
+  {  // Nowhere but in a throwaway session, whatever planned it.
+    for (const char* dir : {"Default", "Profile 1", ""}) {
+      FakePort port;
+      ReadJob wrong = job;
+      wrong.profile_dir = dir;
+      const Ended ended = run(port, wrong, Ok(R"({"result":{"type":"number"},"resultJson":"2"})"));
+      CheckEq(ended.code(), "eval_not_allowed", std::string("eval in \"") + dir + "\"");
+      Check(port.sent.empty(), "and nothing was sent");
+    }
+  }
+  const auto code = [&](CdpReply answer) {
+    FakePort port;
+    return run(port, job, std::move(answer));
+  };
+  CheckEq(json(code(Ok(R"({"result":{"type":"undefined"}})"))), "null", "undefined is null");
+  for (const char* value : {"NaN", "Infinity", "-0", "12n"}) {
+    const Ended ended = code(Ok(std::string(R"({"result":{"type":"number","unserializableValue":")") + value + R"("}})"));
+    CheckEq(ended.code(), "eval_failed", std::string(value) + " is no JSON");
+    Check(ended.outcome.error && Has(ended.outcome.error->message, value), "and is named");
+  }
+  {
+    const Ended ended = code(Ok(R"({"result":{"type":"object"},"exceptionDetails":{"text":"Uncaught","exception":{"type":"object","description":"TypeError: x is not a function\n    at <anonymous>:1:1"}}})"));
+    CheckEq(ended.code(), "eval_failed", "what it threw");
+    Check(Has(ended.outcome.error->message, "TypeError: x is not a function"), "is said");
+    const Ended text = code(Ok(R"({"result":{"type":"string"},"exceptionDetails":{"text":"Uncaught","exception":{"type":"string","value":"plain words"}}})"));
+    Check(text.outcome.error && Has(text.outcome.error->message, "plain words"), "also a text thrown");
+    const Ended bare = code(Ok(R"x({"exceptionDetails":{"text":"Uncaught (in promise)"}})x"));
+    Check(bare.outcome.error && Has(bare.outcome.error->message, "in promise"), "and one with no value");
+    std::string many;
+    for (int i = 0; i < 2000; ++i) many += "\xC3\xA9";
+    const Ended cut = code(Ok(R"({"exceptionDetails":{"text":")" + many + R"("}})"));
+    Check(cut.outcome.error && cut.outcome.error->message.size() < kMaxEvalError + 100 && crescent::sync::ValidUtf8(cut.outcome.error->message), "cut between two characters");
+  }
+  {
+    const std::string most(kMaxEvalResult - 2, 'a');
+    const auto result = [](const std::string& text) {
+      CdpReply reply;
+      reply.ok = true;
+      reply.result = Json::MakeObject();
+      reply.result.Set("resultJson", "\"" + text + "\"");
+      return reply;
+    };
+    CheckEq(code(result(most)).code(), "", "the largest result");
+    CheckEq(code(result(most + "a")).code(), "too_large", "one byte more");
+    CdpReply huge;
+    huge.too_large = true;
+    const Ended ended = code(huge);
+    Check(ended.code() == "too_large" && Has(ended.outcome.error->message, "gave back"), "and one the browser did not read");
+  }
+  {
+    CdpReply ended_by_page;
+    ended_by_page.error = "Execution was terminated";
+    CheckEq(code(ended_by_page).code(), "timeout", "a script that never let go");
+    CheckEq(code(Failed()).code(), "eval_failed", "what the protocol would not do");
+    CheckEq(code(Gone()).code(), "tab_gone", "the tab closed");
+    CdpReply moved;
+    moved.moved = true;
+    const Ended ended = code(moved);
+    Check(ended.code() == "navigation_failed" && Has(ended.outcome.error->message, "not undone"), "the tab went elsewhere before the end, and that is not said to be harmless");
+  }
+  {  // A script that waits for ever ends with the call, at its ten seconds.
+    FakePort port;
+    port.silent = true;
+    Ended ended;
+    auto reader = Read(port, host, job, ended);
+    port.Run();
+    CheckEq(ended.code(), "timeout", "no answer");
+    CheckEq(std::to_string(ended.at), std::to_string(kEvalLimitMs), "after ten seconds");
+    Check(port.closes.size() == 1, "and what is left of it is dropped");
+  }
+  {  // The page it was sent to is still held to be there.
+    FakePort port;
+    ReadJob gone = job;
+    gone.document_holds = [] { return false; };
+    CheckEq(run(port, gone, Ok("{}")).code(), "navigation_failed", "another document by then");
+    Check(port.sent.empty(), "is not given the script");
+  }
+  {  // The value stands wherever the tab went after it.
+    PageSessions sessions;
+    PageSession* const session = sessions.Start("Default/isolated-1", "default", "key", 0);
+    sessions.Add(*session, "L1", "id-1", "", true);
+    ReadJob done = job;
+    done.session = session->serial;
+    done.document = sessions.TabOf("L1")->document;
+    Reply start;
+    start.id = "7";
+    start.ok = true;
+    ReadOutcome outcome;
+    outcome.data.Set("resultJson", "1");
+    const std::string elsewhere = "https://elsewhere.example";
+    Reply stayed = FinishRead(start, outcome, done, sessions, &elsewhere);
+    Check(stayed.ok && stayed.data.Get("resultJson") && !stayed.data.Has("navigated"), "the site is nobody's to ask about");
+    sessions.DropRefs("L1");
+    Reply moved = FinishRead(start, outcome, done, sessions, &elsewhere);
+    Check(moved.ok && moved.data.Get("navigated") && moved.data.Get("resultJson")->as_string() == "1", "another document since: said, with the value");
+    ReadJob read = done;
+    read.verb = "get.title";
+    read.document = sessions.TabOf("L1")->document;
+    Check(FinishRead(start, outcome, read, sessions, &elsewhere).ok, "a read there is held to no site");
+    read.document -= 1;
+    CheckEq(FinishRead(start, outcome, read, sessions, &elsewhere).error.code, "navigation_failed", "but to its document");
+    sessions.End("Default/isolated-1", "default");
+    Reply ended = FinishRead(start, outcome, done, sessions, nullptr);
+    Check(ended.ok && ended.data.Has("tabClosed"), "the tab went with the script");
+  }
+}
+
+// ---- screenshot ----
+
+void Pictures() {
+  g_section = "screenshot";
+  // How much of a page a picture of the whole of it takes.
+  const auto area = [](int64_t width, int64_t height, double scale) {
+    const std::optional<PictureArea> taken = PictureAreaFor(width, height, scale);
+    return taken ? std::to_string(taken->width) + "x" + std::to_string(taken->height) + (taken->cut ? " cut" : "") : std::string("none");
+  };
+  CheckEq(area(1280, 4000, 1), "1280x4000", "a page is taken whole");
+  CheckEq(area(2560, 8000, 2), "1280x4000", "in the units of the view");
+  CheckEq(area(2561, 8001, 2), "1281x4001", "rounded up");
+  CheckEq(area(1000, 16000, 1), "1000x16000", "the longest side");
+  CheckEq(area(1000, 16001, 1), "1000x16000 cut", "one pixel more is cut");
+  CheckEq(area(16001, 100, 1), "16000x100 cut", "and so is a wide one");
+  CheckEq(area(4000, 8000, 1), "4000x8000", "the most pixels");
+  CheckEq(area(4000, 8001, 1), "4000x8000 cut", "one row more is cut");
+  CheckEq(area(4000, 40000, 2), "2000x4000 cut", "counted in device pixels");
+  CheckEq(area(0, 100, 1) + area(100, 0, 1) + area(100, 100, 0) + area(100, 100, -1) + area(100, 100, std::nan("")), "nonenonenonenonenone", "a page with no size");
+
+  FakePageHost host;
+  const ReadJob view = Job("screenshot");
+  ReadJob whole = view;
+  whole.full = true;
+  const CdpReply shot = Ok(R"({"data":"iVBORw0KGgo="})");
+  const auto text_of = [](const Json& json) {
+    std::string text;
+    WriteJson(json, &text);
+    return text;
+  };
+  {
+    FakePort port;
+    port.script = [&shot](const FakePort::Sent&) { return shot; };
+    Ended ended;
+    auto reader = Read(port, host, view, ended);
+    port.Run();
+    CheckEq(ended.code(), "", "a picture");
+    CheckEq(text_of(ended.outcome.data), R"({"png":"iVBORw0KGgo="})", "is given as it came");
+    Check(port.sent.size() == 1 && port.sent[0].method == "Page.captureScreenshot" && text_of(port.sent[0].params) == R"({"format":"png"})", "of what the view shows, and nothing is run in the page");
+    Check(port.TakeTab("Default\nL1"), "the tab is let go of");
+  }
+  {
+    FakePort port;
+    host.device_scale = 2;
+    port.script = [&shot](const FakePort::Sent& sent) { return sent.method == "Page.getLayoutMetrics" ? Ok(R"({"contentSize":{"width":2560,"height":40000},"cssContentSize":{"width":1,"height":1}})") : shot; };
+    Ended ended;
+    auto reader = Read(port, host, whole, ended);
+    port.Run();
+    CheckEq(text_of(ended.outcome.data), R"({"png":"iVBORw0KGgo=","cut":true})", "a long page is cut, and that is said");
+    Check(port.sent.size() == 2 && text_of(port.sent[1].params) == R"({"format":"png","captureBeyondViewport":true,"clip":{"x":0,"y":0,"width":1280,"height":6250,"scale":1}})",
+          "the page is measured, and the picture is bounded: " + (port.sent.size() == 2 ? text_of(port.sent[1].params) : std::string()));
+    host.device_scale = 1;
+  }
+  const auto code = [&](const ReadJob& job, const std::function<CdpReply(const FakePort::Sent&)>& script) {
+    FakePort port;
+    port.script = script;
+    Ended ended;
+    auto reader = Read(port, host, job, ended);
+    port.Run();
+    Check(ended.times == 1, "it ends once");
+    Check(ended.outcome.error && !ended.outcome.data.Has("png"), "with no picture when it failed");
+    return ended.code();
+  };
+  CheckEq(code(whole, [](const FakePort::Sent&) { return Ok("{}"); }), "internal", "a page that tells no size");
+  CheckEq(code(view, [](const FakePort::Sent&) { return Ok("{}"); }), "internal", "a reply with no picture");
+  CheckEq(code(view, [](const FakePort::Sent&) { return Failed(); }), "internal", "a picture that failed");
+  CheckEq(code(view, [](const FakePort::Sent&) { return Gone(); }), "tab_gone", "the tab closed");
+  CheckEq(code(view, [](const FakePort::Sent&) {
+            CdpReply huge;
+            huge.too_large = true;
+            return huge;
+          }), "too_large", "one too large to give");
+  {  // The site or the document changed while it was taken: it is not given.
+    CheckEq(code(view, [&](const FakePort::Sent&) {
+              host.site = "https://bank.example";
+              return shot;
+            }), "site_not_allowed", "a picture of a site that was not allowed");
+    host.site = "https://example.com";
+    CheckEq(code(view, [&](const FakePort::Sent&) {
+              host.frame = "OTHER";
+              return shot;
+            }), "navigation_failed", "nor of another document");
+    host.frame = "MAIN";
+  }
+  {  // A page a rule covers is not pictured, also when the rule comes while it is.
+    host.may_capture = false;
+    FakePort port;
+    Ended ended;
+    auto reader = Read(port, host, view, ended);
+    port.Run();
+    CheckEq(ended.code(), "not_for_scripts", "a page no picture may be taken of");
+    Check(port.sent.empty(), "nothing is asked of it");
+    host.may_capture = true;
+    CheckEq(code(view, [&](const FakePort::Sent&) {
+              host.may_capture = false;
+              return shot;
+            }), "not_for_scripts", "a rule that came meanwhile");
+    host.may_capture = true;
+  }
+  {  // One at a time on a tab, and none during an act.
+    FakePort port;
+    port.script = [&shot](const FakePort::Sent&) { return shot; };
+    Ended one, two;
+    auto first = Read(port, host, view, one);
+    auto second = Read(port, host, view, two);
+    port.Run();
+    Check(one.code().empty() && two.code() == "busy", "two at once: " + one.code() + ", " + two.code());
+    Ended third;
+    auto again = Read(port, host, view, third);
+    port.Run();
+    CheckEq(third.code(), "", "the next one goes");
+  }
+}
+
 // ---- What a finished read does to the tab ----
 
 void Finishing() {
@@ -1981,6 +2254,8 @@ int main() {
   Readers();
   Guards();
   Finishing();
+  Evaluating();
+  Pictures();
   Binding();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;

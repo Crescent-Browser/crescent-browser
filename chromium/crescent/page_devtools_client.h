@@ -10,6 +10,7 @@
 #include <stdint.h>
 
 #include <map>
+#include <optional>
 #include <set>
 #include <string>
 #include <string_view>
@@ -20,8 +21,10 @@
 #include "base/memory/scoped_refptr.h"
 #include "base/memory/weak_ptr.h"
 #include "content/public/browser/devtools_agent_host_client.h"
+#include "content/public/browser/global_routing_id.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "native/core/control/page_reader.h"
+#include "ui/gfx/geometry/size.h"
 
 class GURL;
 
@@ -52,9 +55,11 @@ class PageDevToolsClient : public content::DevToolsAgentHostClient, public conte
   // Binds a read to the main frame's committed document, as it is now. 0 when nothing is attached, or a navigation to another document is under way in the
   // primary main frame.
   uint64_t Open();
-  // Sends one protocol method, with these parameters, for a read. `done` runs once, from a task of its own, with what the page answered; or, with nothing sent,
+  // Sends one protocol method, with these parameters, for a read. `Runtime.evaluate` is sent only to a page of a throwaway session (script_marks.h): to any other
+  // it is as if it were not on the list. `done` runs once, from a task of its own, with what the page answered; or, with nothing sent,
   // when the method is not on the list (page_rules.h), when the tab has another document than the read's or is going to one (`moved`), or when nothing is
-  // attached or the read is not open (then the tab is gone).
+  // attached or the read is not open (then the tab is gone). `Page.captureScreenshot` is sent once at a time: not before the last one was answered, also when the
+  // read that asked for it has ended.
   void Send(uint64_t read, std::string_view method, const control::Json& params, Reply done);
   // The read is over: what it still waits for is dropped at once, and nothing answers it later.
   void Close(uint64_t read);
@@ -94,6 +99,13 @@ class PageDevToolsClient : public content::DevToolsAgentHostClient, public conte
   int Message(std::string_view method, const control::Json& params, std::string* message);
   // Everything that waits for an answer gets "the tab is gone".
   void AnswerAllGone();
+  // Notes the picture being taken, and that it was answered: Chromium gives the page its size back as it answers.
+  void PictureSent(int id, const control::Json& params);
+  bool PictureAnswered(int id);
+  // The page of a picture that will not be answered gets back the size and the settings that taking all of it had changed.
+  void PictureLost();
+  // Answers the call that `message`, which was not parsed, is the answer to.
+  void AnswerUnread(std::string_view message, control::CdpReply reply);
   // Posts the answer of a message to the read that sent it, unless the read was closed by then, or is gone with the client.
   static void Deliver(base::WeakPtr<PageDevToolsClient> client, uint64_t read, Reply done, control::CdpReply reply);
   void Post(uint64_t read, Reply done, control::CdpReply reply);
@@ -101,6 +113,15 @@ class PageDevToolsClient : public content::DevToolsAgentHostClient, public conte
   scoped_refptr<content::DevToolsAgentHost> host_;  // null while not attached
   int last_id_ = 0;
   std::map<int, std::pair<uint64_t, Reply>> waiting_;  // by message: the read that sent it, and where its answer goes
+  std::set<int> evaluating_;             // the messages that run a script's own text
+  // A picture that was asked for and not answered.
+  struct Picture {
+    int id = 0;
+    bool resized = false;                   // it is of the whole page, for which Chromium makes the page's view as large
+    content::GlobalRenderFrameHostId frame;
+    gfx::Size view_size;                    // before that
+  };
+  std::optional<Picture> picture_;
   uint64_t document_ = 1;                // the committed main-frame document: another one each time the primary page changes
   std::set<int64_t> navigations_;        // the navigations to another document that began in the primary main frame and have not ended
   uint64_t last_read_ = 0;

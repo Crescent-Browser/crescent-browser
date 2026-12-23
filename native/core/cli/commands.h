@@ -108,6 +108,8 @@ int RunFindText(const Invocation& invocation, Context& context);
 int RunFindLabel(const Invocation& invocation, Context& context);
 int RunFindPlaceholder(const Invocation& invocation, Context& context);
 int RunFindTestid(const Invocation& invocation, Context& context);
+int RunEval(const Invocation& invocation, Context& context);
+int RunScreenshot(const Invocation& invocation, Context& context);
 
 // A link that looks like one of Crescent's but is not this app's: a retired skill, an older or moved app. Only ever reported.
 struct OldLink {

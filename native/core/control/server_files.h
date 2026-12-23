@@ -9,6 +9,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "native/core/control/run_dir.h"
@@ -56,6 +57,22 @@ void RemoveControlFiles(const ControlPaths& paths, unsigned long uid, const std:
 // <pid>.json. Those two go only when <pid>.json names this data folder or is not there. When it names another one, that browser has the id now: only
 // endpoint.json goes, whether or not the socket answers.
 void RemoveStaleControlFiles(const ControlPaths& paths, unsigned long uid);
+
+// ---- What a throwaway session has on disk ----
+
+// A throwaway session's browser context is in memory. What its pages download is not: it goes to <data folder>/Crescent Control/sessions/<id>/downloads, which goes
+// when the session does. Every id is in the record beside that folder before its own folder is made, and leaves it only once the folder is gone, so the next start
+// removes what a crash left by the record alone, and nothing for looking like a session's.
+inline constexpr char kSessionsFolderName[] = "sessions";
+inline constexpr char kSessionsRecordName[] = "throwaway-sessions";
+// 32 of 0-9 and a-f.
+bool IsSessionFolderId(std::string_view id);
+// Makes the folder of a new id. `control_folder` is ControlPaths::ControlFolder(). False with why, and then nothing may be downloaded there.
+bool MakeSessionDownloads(const std::string& control_folder, unsigned long uid, const std::string& id, std::string* downloads, std::string* why);
+// Removes the folder of this id with all that is in it, a link as the link it is. False when something of it is left: the record keeps it for the next start.
+bool RemoveSessionFolder(const std::string& control_folder, unsigned long uid, const std::string& id);
+// Once at the browser's start: the folders in the record.
+void RemoveLeftSessionFolders(const std::string& control_folder, unsigned long uid);
 
 // ---- The script log ----
 

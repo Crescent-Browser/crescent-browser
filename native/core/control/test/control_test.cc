@@ -296,7 +296,7 @@ void Errors() {
       {"limit_reached", 1},     {"unknown_command", 1}, {"command_not_runnable", 4}, {"command_disabled", 1}, {"unknown_ref", 1},     {"tab_gone", 1},
       {"tab_locked", 1},        {"tab_in_split", 1},      {"tab_pinned", 1},      {"tab_would_ask", 1},      {"not_for_scripts", 4},      {"busy", 1},      {"site_not_allowed", 4}, {"not_editable", 1},       {"read_only", 1},        {"disabled", 1},         {"not_checkable", 1},
       {"option_not_found", 1},  {"not_multiple", 1},    {"element_covered", 1},      {"element_hidden", 1},      {"malformed_value", 1},     {"timeout", 1},          {"navigation_failed", 1}, {"secret_field", 1},
-      {"eval_not_allowed", 4},  {"unsupported", 1},     {"internal", 1},
+      {"eval_not_allowed", 4},  {"eval_failed", 1},     {"unsupported", 1},     {"internal", 1},
   };
   Check(AllErrorCodes().size() == expected.size(), "the codes are section 2.5's: " + std::to_string(AllErrorCodes().size()));
   std::set<std::string> seen;
@@ -924,6 +924,7 @@ void LogLines() {
 
   request.verb = "eval";
   request.args = Object({{"script", "abc"}});
+  Check(!Has(LogLine(context, request), "\"script\""), "and not the script");
   Check(Has(LogLine(context, request), R"("length":3,"sha256":"ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")"), "eval records a length and its SHA-256");
   Check(!Has(LogLine(context, request), "\"abc\""), "and not the script");
 
@@ -1767,10 +1768,10 @@ void Dispatch() {
   CheckEq(code(check("status", Object({{"extra", true}}))), "bad_args", "an argument it does not take");
   CheckEq(code(check("tabs.close", Object({{"extra", true}}))), "bad_args", "the arguments before the grant");
   CheckEq(code(check("status", Json::MakeObject(), "Nobody")), "not_found", "a Profile that is not there");
-  const Checked moves = check("screenshot", Json::MakeObject());
+  const Checked moves = check("instances", Json::MakeObject());
   Check(code(moves) == "unsupported" && moves.capability.empty(), "nobody is asked to allow what has no handler");
-  const Checked later = check("eval", Object({{"script", "1"}}));
-  Check(code(later) == "unsupported" && Has(later.error->message, "PR 4.10"), "a granted verb with no handler yet");
+  const Checked runs = check("eval", Object({{"script", "1"}}));
+  Check(code(runs).empty() && runs.capability == "page.isolated", "eval needs the grant of a throwaway session, whichever session it names");
 
   // commands run: the command's class decides.
   const Checked safe = check("commands.run", Object({{"id", "tab.new"}}));
@@ -1819,7 +1820,7 @@ void Dispatch() {
                                          "is.enabled", "is.checked", "mods.list",   "mods.add",    "mods.update",
                                          "click",     "dblclick",      "fill",        "type",          "press",       "hover",        "focus",
                                          "select",    "check",         "uncheck",     "scroll",        "scrollintoview", "find.role", "find.text",
-                                         "find.label", "find.placeholder", "find.testid"};
+                                         "find.label", "find.placeholder", "find.testid", "eval", "screenshot"};
     Check(answered == built.contains(name), name + ": answered");
     if (name == "instances") {
       Check(NotBuiltYet(verb).code == "unsupported" && !ArrivesInPr(name), "instances is the tool's");
@@ -2126,6 +2127,72 @@ void ServerFiles() {
   Write(paths.SocketPath(), "stale");
   Write(paths.InstancePath(), "stale");
   Check(PrepareControlFiles(paths, me, &why) && !Exists(paths.SocketPath()) && !Exists(paths.InstancePath()), "stale files of this id go: " + why);
+}
+
+// The folder a throwaway session's downloads go to, and what removes it.
+void SessionFolders() {
+  g_section = "session folders";
+  Folder root;
+  const unsigned long me = geteuid();
+  const std::string control = root.path + "/control";
+  const std::string sessions = control + "/" + kSessionsFolderName;
+  const std::string record = control + "/" + kSessionsRecordName;
+  const std::string one(32, 'a');
+  const std::string two(32, 'b');
+  const std::string stranger(32, 'c');
+  std::string downloads;
+  std::string why;
+  Check(!MakeSessionDownloads(control, me, one, &downloads, &why) && !Exists(control), "no control folder: nothing is made");
+  MakeFolder(control);
+  for (const std::string& bad : {std::string(), std::string("../x"), std::string(31, 'a'), std::string(32, 'A'), std::string(32, '/')}) {
+    Check(!MakeSessionDownloads(control, me, bad, &downloads, &why) && !RemoveSessionFolder(control, me, bad), "not an id: " + bad);
+  }
+  Check(!Exists(sessions) && !Exists(record), "and nothing was made for it");
+
+  Check(MakeSessionDownloads(control, me, one, &downloads, &why) && downloads == sessions + "/" + one + "/downloads", "made: " + why);
+  struct stat info;
+  Check(stat(downloads.c_str(), &info) == 0 && (info.st_mode & 0777) == 0700, "nobody else may look in");
+  Check(ReadFile(record) == one + "\n", "and recorded");
+  Check(MakeSessionDownloads(control, me, two, &downloads, &why) && ReadFile(record) == one + "\n" + two + "\n", "a second one: " + why);
+
+  // What a page saved, and a link out of the folder.
+  Write(sessions + "/" + one + "/downloads/page.html", "x");
+  MakeFolder(sessions + "/" + one + "/downloads/page_files");
+  Write(sessions + "/" + one + "/downloads/page_files/a.css", "x");
+  MakeFolder(root.path + "/mine");
+  Write(root.path + "/mine/file", "mine");
+  Check(symlink((root.path + "/mine").c_str(), (sessions + "/" + one + "/downloads/link").c_str()) == 0, "linked");
+  Check(RemoveSessionFolder(control, me, one) && !Exists(sessions + "/" + one), "it goes with all that is in it");
+  Check(ReadFile(root.path + "/mine/file") == "mine", "and a link in it is not followed");
+  Check(ReadFile(record) == two + "\n", "the record has the other one still");
+  Check(RemoveSessionFolder(control, me, one), "one that is gone is gone");
+
+  // After a crash: what the record names, and nothing for its looks.
+  MakeFolder(sessions + "/" + stranger);
+  RemoveLeftSessionFolders(control, me);
+  Check(!Exists(sessions + "/" + two) && Exists(sessions + "/" + stranger), "the next start removes what the record names, and no other folder");
+  Check(ReadFile(record).empty(), "and the record is empty");
+
+  // A link where the folder of the sessions should be, or where a session's was.
+  Check(MakeSessionDownloads(control, me, two, &downloads, &why), "made again: " + why);
+  std::filesystem::rename(sessions, root.path + "/moved");
+  Check(symlink((root.path + "/moved").c_str(), sessions.c_str()) == 0, "linked");
+  RemoveLeftSessionFolders(control, me);
+  Check(Exists(root.path + "/moved/" + two) && !RemoveSessionFolder(control, me, two), "nothing is removed through a link");
+  Check(ReadFile(record) == two + "\n", "and the record keeps it");
+  Check(!MakeSessionDownloads(control, me, one, &downloads, &why), "nor made through one");
+  unlink(sessions.c_str());
+  std::filesystem::rename(root.path + "/moved", sessions);
+  RemoveLeftSessionFolders(control, me);
+  Check(!Exists(sessions + "/" + two) && !Exists(sessions + "/" + one), "until the folder is there again");
+
+  // A record that cannot be believed: nothing is made, and nothing is removed.
+  Check(MakeSessionDownloads(control, me, one, &downloads, &why), "made: " + why);
+  std::filesystem::rename(record, root.path + "/record");
+  Check(symlink((root.path + "/record").c_str(), record.c_str()) == 0, "linked");
+  RemoveLeftSessionFolders(control, me);
+  Check(Exists(sessions + "/" + one) && !MakeSessionDownloads(control, me, two, &downloads, &why), "a record that is a link");
+  Check(!Exists(sessions + "/" + two), "no folder without a record of it");
 }
 
 // What a browser that did not quit cleanly left behind, looked at by the next one of the same data folder.
@@ -4023,11 +4090,12 @@ void PageRuleTables() {
   g_section = "page rules";
   // The one list of protocol methods, spelled out again here: what the read verbs and the verbs that act send, and nothing else.
   const std::vector<std::string_view> allowed = {"Accessibility.getFullAXTree", "DOM.focus",                 "DOM.getNodeForLocation", "DOM.resolveNode",     "DOM.scrollIntoViewIfNeeded",
-                                                 "Input.dispatchKeyEvent",      "Input.dispatchMouseEvent",  "Input.insertText",    "Page.createIsolatedWorld",
-                                                 "Runtime.callFunctionOn",      "Runtime.releaseObjectGroup"};
+                                                 "Input.dispatchKeyEvent",      "Input.dispatchMouseEvent",  "Input.insertText",    "Page.captureScreenshot", "Page.createIsolatedWorld",
+                                                 "Page.getLayoutMetrics",
+                                                 "Runtime.callFunctionOn",      "Runtime.evaluate",          "Runtime.releaseObjectGroup"};
   const std::span<const std::string_view> methods = PageCdpMethods();
   Check(std::vector<std::string_view>(methods.begin(), methods.end()) == allowed, "the protocol methods are exactly the allowed ones");
-  for (const char* method : {"Page.navigate", "Runtime.evaluate", "Runtime.enable", "Network.getAllCookies", "Target.attachToTarget", "Page.enable", "Page.getFrameTree", "Page.setLifecycleEventsEnabled", "Page.handleJavaScriptDialog", "DOM.setFileInputFiles", "DOM.getDocument", "Input.dispatchDragEvent", "Input.synthesizeTapGesture", ""}) {
+  for (const char* method : {"Page.navigate", "Runtime.enable", "Network.getAllCookies", "Target.attachToTarget", "Page.enable", "Page.getFrameTree", "Page.setLifecycleEventsEnabled", "Page.printToPDF", "Page.captureSnapshot", "Page.startScreencast", "Page.handleJavaScriptDialog", "DOM.setFileInputFiles", "DOM.getDocument", "Input.dispatchDragEvent", "Input.synthesizeTapGesture", ""}) {
     Check(!IsAllowedPageCdpMethod(method), std::string("not sent: ") + method);
   }
 
@@ -4461,7 +4529,7 @@ void PageVerbs() {
                                              "get.title",  "get.url",   "get.count", "get.box",  "is.visible", "is.enabled", "is.checked",
                                              "click",      "dblclick",  "fill",     "type",      "press",      "hover",      "focus",       "select",     "check",
                                              "uncheck",    "scroll",    "scrollintoview",        "find.role",  "find.text",  "find.label",  "find.placeholder",
-                                             "find.testid"};
+                                             "find.testid", "eval",     "screenshot"};
     Check(IsPageVerb(verb.name) == page.contains(verb.name), std::string(verb.name) + ": whether it is a page verb");
   }
   Check(FindVerb("tab.adopt")->capability == "tabs.adopt", "handing a tab over is asked for by its own capability");
@@ -5603,6 +5671,266 @@ void DraggedTabs() {
 }
 
 // The one navigation followed, and what else ends the wait for it.
+// ---- Throwaway sessions ----
+
+// A browser with a throwaway context for each place a tab is opened in, beside the person's windows: all are in one list, so what is not told apart shows.
+struct FakeContexts : FakePages {
+  int windows = 0;
+  OpenedTab OpenTab(const std::string& profile_dir, const std::string& window, const std::string& space, const std::string& url, bool background) override {
+    if (!IsIsolatedPlace(profile_dir) || !window.empty()) return FakePages::OpenTab(profile_dir, window, space, url, background);
+    WindowTabs made_window;
+    made_window.id = "T" + std::to_string(++windows);
+    made_window.profile_dir = profile_dir;
+    made_window.normal = true;
+    facts.windows.push_back(made_window);
+    return FakePages::OpenTab(profile_dir, made_window.id, space, url, background);
+  }
+  // A tab the page or the person opens in that window.
+  std::string PopUp(const std::string& window, const std::string& id, const std::string& url) {
+    for (WindowTabs& each : facts.windows) {
+      if (each.id != window) continue;
+      TabFacts tab;
+      tab.id = id;
+      tab.live = window + "/" + id;
+      tab.loaded = true;
+      each.tabs.push_back(tab);
+    }
+    urls[id] = url;
+    return window + "/" + id;
+  }
+  void CloseWindow(const std::string& window) {
+    std::erase_if(facts.windows, [&window](const WindowTabs& each) { return each.id == window; });
+  }
+};
+
+// As the dispatcher does: the place, a look at it, the place again (the look may have ended the session), then the plan and what it does.
+Paged InPlace(FakeContexts& host, PageSessions& sessions, const std::string& verb, const Json& args, const std::string& name = "default", int64_t now = 1000,
+              std::string* at = nullptr) {
+  Request request;
+  request.id = "1";
+  request.verb = verb;
+  request.args = args;
+  request.session = name;
+  Paged paged;
+  PagePlace place = ChoosePlace(request, "Default", sessions);
+  if (!place.error) {
+    SweepSessions(sessions, place.dir, host.facts, host, now);
+    place = ChoosePlace(request, "Default", sessions);
+  }
+  if (at) *at = place.dir;
+  if (place.error) {
+    paged.plan.error = place.error;
+    return paged;
+  }
+  paged.plan = PlanPageVerb(request, place.dir, host.facts, sessions, host);
+  if (paged.plan.error) return paged;
+  PageReads reads;
+  reads.tabs = IsIsolatedPlace(place.dir);
+  paged.result = RunPageVerb(request, paged.plan, place.dir, host.facts, sessions, host, host, reads, now, &paged.log);
+  return paged;
+}
+
+void Throwaways() {
+  g_section = "throwaway sessions";
+  const Json flag = Object({{"url", "https://example.com/"}, {"isolated", true}});
+  const Json here = Object({{"url", "https://example.com/"}});
+  const Json script = Object({{"script", "1+1"}});
+  Check(!IsIsolatedPlace("Default") && !IsIsolatedPlace("Profile 1") && !IsIsolatedPlace("isolated-1") && IsIsolatedPlace("Default/isolated-1"), "a place is not a directory");
+  CheckEq(OwnerOf("Profile 1/isolated-12"), "Profile 1", "whose it is");
+  CheckEq(OwnerOf("Profile 1"), "Profile 1", "a directory is its own");
+
+  {  // eval in the person's Profile: refused whatever there is, and before anything is asked or looked at.
+    FakeContexts host;
+    PageSessions sessions;
+    CheckEq(InPlace(host, sessions, "eval", script).code(), "eval_not_allowed", "eval with no session");
+    Page(host, sessions, "open", here);
+    const Paged refused = InPlace(host, sessions, "eval", script);
+    CheckEq(refused.code(), "eval_not_allowed", "eval in the person's Profile");
+    Check(refused.plan.capability != "page.act:https://example.com" && refused.plan.target.live.empty(), "with no tab looked at");
+    CheckEq(Planned(host, sessions, "eval", script).error->code, "eval_not_allowed", "the plan refuses it too, whoever chose the place");
+    Request twice = ListOf("eval", script);
+    host.facts.private_window_open = true;
+    CheckEq(ChoosePlace(twice, "Default", sessions).error->code, "eval_not_allowed", "a private window of the person's changes nothing");
+    CheckEq(InPlace(host, sessions, "open", flag).code(), "bad_args", "--isolated does not turn a session of the Profile into another kind");
+    Check(host.windows == 0 && sessions.size() == 1, "and nothing was made");
+  }
+  {
+    FakeContexts host;
+    PageSessions sessions;
+    std::string place;
+    const Paged first = InPlace(host, sessions, "open", flag, "default", 1000, &place);
+    CheckEq(place, "Default/isolated-1", "the place of the first");
+    CheckEq(first.plan.capability, "page.isolated", "the one grant it needs");
+    Check(first.plan.window.empty() && host.windows == 1, "in a window made for it, and not in one of the person's");
+    CheckEq(Joined(host.calls), "open Default/isolated-1 [T1] [] https://example.com/ behind", "behind");
+    CheckHas(first.data(), "\"isolated\":true", "the reply says so");
+    Check(first.result.navigate && first.result.navigate->profile_dir == place, "the load is looked for in that context");
+    CheckHas(first.data(), "\"sessionKey\":\"secret-1\"", "with a key of its own");
+    // The name alone finds it from now on.
+    const Paged moved = InPlace(host, sessions, "open", Object({{"url", "https://example.org/"}}), "default", 1000, &place);
+    Check(moved.code().empty() && place == "Default/isolated-1" && moved.result.navigate->kind == PageNavigation::Kind::kLoad, "a later call finds it by its name");
+    for (const char* verb : {"snapshot", "get.text", "click", "reload", "back", "eval", "tab.list", "wait", "screenshot"}) {
+      Json args = Json::MakeObject();
+      if (std::string_view(verb) == "get.text" || std::string_view(verb) == "click" || std::string_view(verb) == "wait") args.Set("selector", "p");
+      if (std::string_view(verb) == "eval") args = script;
+      const Paged done = InPlace(host, sessions, verb, args);
+      Check(done.code().empty() && done.plan.capability == "page.isolated", std::string(verb) + " needs page.isolated and no site: " + done.code() + " " + done.plan.capability);
+      if (done.result.read) Check(done.result.read->site.empty() && done.result.read->profile_dir == place, std::string(verb) + " is held to no site");
+      if (std::string_view(verb) == "eval") CheckEq(done.result.read->script, "1+1", "the script goes with it");
+    }
+    CheckHas(InPlace(host, sessions, "tab.list", Json::MakeObject()).data(), "\"url\"", "its addresses are the script's own");
+    CheckEq(InPlace(host, sessions, "tab.adopt", Object({{"tab", "active"}})).code(), "bad_args", "it takes no tab of the person's");
+    {
+      Request adopt = ListOf("tab.adopt", Object({{"tab", "active"}}));
+      CheckEq(PlanPageVerb(adopt, place, host.facts, sessions, host).error->code, "bad_args", "nor by the plan");
+      const PagePlace chosen = ChoosePlace(adopt, "Default", sessions);
+      Check(chosen.error && chosen.error->code == "bad_args", "and it is refused before the plan");
+    }
+    // A tab of the person's is nowhere in it, and one of its tabs is nowhere in theirs.
+    const PageSession* const held = sessions.Find(place, "default");
+    Check(held && held->tabs.size() == 1 && held->tabs[0].live == "T1/new-1", "it holds its own tab and none of the person's");
+    CheckEq(InPlace(host, sessions, "tab.adopt", Object({{"tab", "new-1"}}), "other").code(), "not_found", "a session of the Profile cannot be handed its tab");
+    // A second name in the Profile sees nothing of it.
+    Page(host, sessions, "open", here, "", false, "mine");
+    Check(sessions.Find("Default", "mine") && sessions.Find("Default", "mine")->tabs.size() == 1 && sessions.CountOf("Default") == 2, "both kinds count");
+    // A pop-up, and a tab the person opens in that window, are the session's.
+    host.PopUp("T1", "pop", "https://popup.example/");
+    CheckHas(InPlace(host, sessions, "tab.list", Json::MakeObject()).data(), "\"tab\":\"t2\"", "a pop-up is a tab of the session");
+    Check(sessions.Find(place, "default")->Active()->number == 1, "and not the active one");
+    CheckEq(InPlace(host, sessions, "tab.close", Object({{"tab", "t2"}})).code(), "", "which it may close");
+    // `close` ends all of it, and gives the name back.
+    host.PopUp("T1", "pop2", "https://popup.example/");
+    const Paged closed = InPlace(host, sessions, "close", Json::MakeObject());
+    CheckHas(closed.data(), "\"closed\":true,\"tabsClosed\":2", "close takes every tab, asked to or not");
+    Check(closed.result.ended.size() == 1 && sessions.IsolatedPlaces().empty(), "and the place is let go of");
+    host.CloseWindow("T1");
+    InPlace(host, sessions, "open", here, "default", 1000, &place);
+    CheckEq(place, "Default", "the name is free for a session in the Profile");
+    InPlace(host, sessions, "close", Json::MakeObject());
+    InPlace(host, sessions, "open", flag, "default", 1000, &place);
+    CheckEq(place, "Default/isolated-2", "and a place is never used twice");
+  }
+  // However it ends but by `close`, its script does not go on in the person's Profile without knowing.
+  for (const char* way : {"window", "tab", "idle", "stop all", "stop", "end"}) {
+    FakeContexts host;
+    PageSessions sessions;
+    std::string place;
+    InPlace(host, sessions, "open", flag, "default", 1000, &place);
+    int64_t now = 2000;
+    const std::string_view how = way;
+    if (how == "window") host.CloseWindow("T1");
+    if (how == "tab") CheckEq(InPlace(host, sessions, "tab.close", Json::MakeObject()).code(), "", "the last tab closes");
+    if (how == "idle") now = 1000 + kSessionIdleMs;
+    if (how == "stop all") sessions.EndAll();
+    if (how == "stop") CheckEq(sessions.Release("T1/new-1", LetGo::kTakenBack).substr(0, 8), "session:", "its last tab taken back ends it");
+    if (how == "end") sessions.End(place, "default");
+    for (const char* verb : {"open", "snapshot", "click", "eval", "tab.list", "tab.new", "screenshot"}) {
+      Json args = Json::MakeObject();
+      if (std::string_view(verb) == "open") args = here;
+      if (std::string_view(verb) == "click") args.Set("selector", "p");
+      if (std::string_view(verb) == "eval") args = script;
+      CheckEq(InPlace(host, sessions, verb, args, "default", now).code(), "tab_gone", std::string(verb) + " after it ended by " + way);
+    }
+    Check(sessions.size() == 0 && sessions.IsolatedPlaces().empty(), std::string("nothing of it is left: ") + way);
+    std::string next;
+    CheckEq(InPlace(host, sessions, "open", flag, "default", now, &next).code(), "", "--isolated starts another");
+    CheckEq(next, "Default/isolated-2", "in a new place");
+    CheckEq(InPlace(host, sessions, "eval", script, "default", now).code(), "", "where eval runs");
+    InPlace(host, sessions, "close", Json::MakeObject(), "default", now);
+  }
+  {
+    FakeContexts host;
+    PageSessions sessions;
+    InPlace(host, sessions, "open", flag);
+    host.CloseWindow("T1");
+    CheckEq(InPlace(host, sessions, "snapshot", Json::MakeObject()).code(), "tab_gone", "gone");
+    CheckHas(InPlace(host, sessions, "close", Json::MakeObject()).data(), "\"closed\":false", "close after it ended");
+    std::string place;
+    CheckEq(InPlace(host, sessions, "open", here, "default", 1000, &place).code(), "", "frees the name");
+    CheckEq(place, "Default", "for the Profile");
+  }
+  {  // Whose name it is, for the log's line of a call that was refused before its place was looked for.
+    FakeContexts host;
+    PageSessions sessions;
+    InPlace(host, sessions, "open", here, "mine");
+    Check(!sessions.IsThrowaway("Default", "default"), "no session yet");
+    InPlace(host, sessions, "open", flag);
+    Check(sessions.IsThrowaway("Default", "default") && sessions.IsThrowaway("", "default"), "one that goes on, also when the call's Profile is not known");
+    Check(!sessions.IsThrowaway("Default", "mine") && !sessions.IsThrowaway("", "mine"), "not one in the Profile");
+    Check(!sessions.IsThrowaway("Profile 1", "default"), "nor the same name in another Profile");
+    host.CloseWindow("T1");
+    CheckEq(InPlace(host, sessions, "snapshot", Json::MakeObject()).code(), "tab_gone", "it ends");
+    Check(sessions.IsThrowaway("Default", "default") && sessions.IsThrowaway("", "default") && !sessions.IsThrowaway("Profile 1", "default"), "one that ended");
+    InPlace(host, sessions, "close", Json::MakeObject());
+    Check(!sessions.IsThrowaway("Default", "default") && !sessions.IsThrowaway("", "default"), "until close");
+  }
+  {  // Two calls that both wait to start one: the second finds the first's.
+    FakeContexts host;
+    PageSessions sessions;
+    Request request = ListOf("open", flag);
+    const std::string one = ChoosePlace(request, "Default", sessions).dir;
+    CheckEq(ChoosePlace(request, "Default", sessions).dir, one, "asked twice before anything started, the same place");
+    InPlace(host, sessions, "open", flag);
+    CheckEq(ChoosePlace(request, "Default", sessions).dir, one, "and it is that session's");
+    request.session = "two";
+    CheckEq(ChoosePlace(request, "Default", sessions).dir, "Default/isolated-2", "another name has another");
+    Check(!sessions.Start("Default/isolated-1", "two", "k", 0) && !sessions.Start("Default/isolated-9", "two", "k", 0), "no session starts in a place that is taken, or was not given");
+    CheckEq(ChoosePlace(request, "", sessions).error->code, "no_window", "no Profile, no context");
+  }
+  {  // Four sessions of a Profile, of either kind.
+    FakeContexts host;
+    PageSessions sessions;
+    for (const char* name : {"a", "b"}) CheckEq(InPlace(host, sessions, "open", flag, name).code(), "", "a throwaway one");
+    for (const char* name : {"c", "d"}) CheckEq(InPlace(host, sessions, "open", here, name).code(), "", "one in the Profile");
+    CheckEq(InPlace(host, sessions, "open", flag, "e").code(), "limit_reached", "no fifth of one kind");
+    CheckEq(InPlace(host, sessions, "open", here, "e").code(), "limit_reached", "nor of the other");
+    Check(host.windows == 2, "nothing was made for it");
+  }
+  {  // The log keeps no address of it.
+    LogContext context;
+    context.throwaway = true;
+    context.page_address = "https://secret-site.example/a";
+    context.profile = "Default";
+    Request request = ListOf("open", Object({{"url", "https://other-secret.example/"}, {"isolated", true}}));
+    const std::string line = LogLine(context, request);
+    Check(!Has(line, "secret") && Has(line, "\"site\":\"\"") && Has(line, "\"throwaway\":true"), "no address, and which kind it was: " + line);
+    const std::string later = LogLine(context, ListOf("open", Object({{"url", "https://other-secret.example/"}})));
+    Check(!Has(later, "secret") && Has(later, "\"site\":\"\""), "nor of a later call, which says --isolated no more: " + later);
+    context.throwaway = false;
+    Check(!Has(LogLine(context, request), "throwaway"), "said of nothing else");
+    // One that was refused, by whatever: it is no throwaway session's, and has a page of the Profile's before it.
+    context.verdict = "refused";
+    for (const char* code : {"bad_args", "no_window", "tab_gone", "limit_reached", "not_allowed"}) {
+      context.code = code;
+      for (const char* verb : {"open", "tab.new"}) {
+        request.verb = verb;
+        const std::string refused = LogLine(context, request);
+        Check(!Has(refused, "secret") && Has(refused, "\"site\":\"\""), "no address of one that was refused: " + refused);
+      }
+    }
+    request.args = Object({{"url", "https://other-secret.example/"}, {"isolated", 1}});
+    Check(!Has(LogLine(context, request), "secret"), "nor when the flag itself was wrong");
+    request.args = Object({{"url", "https://other-secret.example/"}, {"isolated", false}});
+    Check(Has(LogLine(context, request), "\"site\":\"https://other-secret.example\""), "and a call that did not ask for one says its site");
+  }
+  {  // Its windows are no private window of the person's, and no target of anything else.
+    WindowFacts window;
+    window.profile_dir = "Default/isolated-1";
+    window.normal = true;
+    window.private_or_guest = true;
+    window.throwaway = true;
+    window.id = "9";
+    const std::vector<WindowFacts> windows = {window};
+    Check(!PrivateWindowOpen(windows), "it does not stand in the way of handing a tab over");
+    CheckEq(FrontProfile(windows), "", "it makes no Profile the active one");
+    CheckEq(ChooseWindow(std::string("9"), false, "Default", windows).error->code, "private_window", "no command runs in it");
+    Check(!ChoosePromptWindow("", "Default", windows) && !ChoosePromptWindow("9", "Default", windows), "nothing is asked in it");
+    WindowFacts person = window;
+    person.throwaway = false;
+    Check(PrivateWindowOpen(std::vector<WindowFacts>{window, person}), "a private window of the person's still counts beside it");
+  }
+}
+
 void LoadEnds() {
   g_section = "load ends";
   using O = NavigationOutcome;
@@ -5795,6 +6123,7 @@ int main(int argc, char** argv) {
   Organising();
   Answers();
   ServerFiles();
+  SessionFolders();
   StaleFiles();
   ScriptLog();
   RecentLog();
@@ -5818,6 +6147,7 @@ int main(int argc, char** argv) {
   ClosingTabs();
   DraggedTabs();
   LoadEnds();
+  Throwaways();
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? 0 : 1;
 }

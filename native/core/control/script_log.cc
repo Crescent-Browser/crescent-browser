@@ -45,6 +45,10 @@ std::string LogLine(const LogContext& context, const Request& request) {
     if (const std::string* url = StringArg(request, "url")) address = *url;
   }
 
+  // Nor for a call that asked for a throwaway session and got none, whatever refused it.
+  const Json* const isolated = request.args.is_object() ? request.args.Get("isolated") : nullptr;
+  if (context.throwaway || (isolated && !(isolated->is_bool() && !isolated->as_bool()))) address.clear();
+
   std::string chat;
   if (context.chat) chat = Plain(context.chat->substr(0, context.chat->find(':')), 64, "-_");
 
@@ -68,6 +72,7 @@ std::string LogLine(const LogContext& context, const Request& request) {
   line.Set("tab", Plain(context.tab, 64, "-_"));
   // Which script session's tab: "t1" is one tab in each. Only a name in the form of one, and never the secret, should a caller have put it there.
   if (IsSessionName(context.session) && context.session != request.session_key) line.Set("session", context.session);
+  if (context.throwaway) line.Set("throwaway", true);
   // Which tabs or which Space: the browser's ids when it acted, else what the caller asked for, where it has the form of an id (never other text of the caller's).
   std::vector<std::string> ids;
   for (const std::string& id : context.ids) ids.push_back(Plain(id, 64, "-_"));

@@ -49,7 +49,7 @@ enum class ErrorCode {
   kNotFound, kAmbiguous, kNotArchivable, kLastSpace, kInvalidName, kLimitReached,                           // Crescent's own things
   kUnknownCommand, kCommandNotRunnable, kCommandDisabled, kNotForScripts, kBusy,                                       // commands run
   kUnknownRef, kTabGone, kTabLocked, kTabInSplit, kTabPinned, kTabWouldAsk, kSiteNotAllowed, kNotEditable, kReadOnly, kDisabled, kNotCheckable,    // pages
-  kOptionNotFound, kNotMultiple, kElementCovered, kElementHidden, kMalformedValue, kTimeout, kNavigationFailed, kSecretField, kEvalNotAllowed, kUnsupported,
+  kOptionNotFound, kNotMultiple, kElementCovered, kElementHidden, kMalformedValue, kTimeout, kNavigationFailed, kSecretField, kEvalNotAllowed, kEvalFailed, kUnsupported,
   kBadSelector,  // a CSS selector a script may not use (it could tell what was typed into a field)
   kInternal,
 };

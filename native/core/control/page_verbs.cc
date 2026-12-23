@@ -16,6 +16,7 @@ namespace {
 constexpr auto kPageVerbs = std::to_array<std::string_view>(
     {"open", "back", "forward", "reload", "close", "tab.list", "tab.new", "tab.select", "tab.close", "tab.adopt"});
 constexpr std::string_view kBlankPage = "about:blank";
+constexpr std::string_view kIsolatedCapability = "page.isolated";
 
 const std::string* StringArg(const Request& request, const char* key) {
   if (!request.args.is_object()) return nullptr;
@@ -268,11 +269,36 @@ std::optional<NavigationOutcome> LoadWatch::Stopped() {
   return std::nullopt;
 }
 
-PagePlan PlanPageVerb(const Request& request,
-                      const std::string& profile_dir,
-                      const BrowsingFacts& facts,
-                      const PageSessions& sessions,
-                      PageHost& pages) {
+PagePlace ChoosePlace(const Request& request, const std::string& profile_dir, const PageSessions& sessions) {
+  const auto refuse = [&profile_dir](ErrorCode code, std::string message) { return PagePlace{profile_dir, MakeError(code, std::move(message))}; };
+  const std::string place = sessions.IsolatedPlaceOf(profile_dir, request.session);
+  if (!place.empty()) {
+    if (request.verb == "tab.adopt") return refuse(ErrorCode::kBadArgs, "A throwaway session takes no tab of yours. Use another --session to adopt one.");
+    return {place, std::nullopt};
+  }
+  const bool ordinary = sessions.Find(profile_dir, request.session) != nullptr;
+  if (Flag(request, "isolated")) {
+    if (ordinary) return refuse(ErrorCode::kBadArgs, "That session is one in your Profile. Give --isolated another --session, or `crescent close` it first.");
+    if (profile_dir.empty()) return {profile_dir, NoWindow()};
+    return {sessions.NextIsolatedPlace(profile_dir), std::nullopt};
+  }
+  if (!ordinary && request.verb != "close" && sessions.EndedIsolated(profile_dir, request.session)) {
+    return refuse(ErrorCode::kTabGone,
+                  "The throwaway session of that name has ended. `crescent open --isolated <url>` starts another; after `crescent close`, the name is free for one in your "
+                  "Profile.");
+  }
+  if (request.verb == "eval") return {profile_dir, EvalNotAllowed()};
+  return {profile_dir, std::nullopt};
+}
+
+namespace {
+
+PagePlan PlanIn(const Request& request,
+                const std::string& profile_dir,
+                const BrowsingFacts& facts,
+                const PageSessions& sessions,
+                PageHost& pages) {
+  const bool isolated = IsIsolatedPlace(profile_dir);
   PagePlan plan;
   plan.capability = "open";
   const std::vector<const WindowTabs*> windows = ScriptWindows(facts, profile_dir);
@@ -284,6 +310,8 @@ PagePlan PlanPageVerb(const Request& request,
     return std::move(plan);
   };
   if (session) plan.target.session = session->serial;
+  if (request.verb == "eval" && !isolated) return refuse(EvalNotAllowed());
+  if (request.verb == "tab.adopt" && isolated) return refuse(BadArgs("A throwaway session takes no tab of yours."));
   // The tab the call is about, and what it shows now.
   std::optional<PageTabFacts> shown;
   const auto look = [&](const std::string& live) {
@@ -302,6 +330,8 @@ PagePlan PlanPageVerb(const Request& request,
   // A new tab goes to the window used most recently.
   const auto new_tab = [&]() -> std::optional<Error> {
     if (!session && sessions.CountOf(profile_dir) >= kMaxSessionsPerProfile) return Full();
+    // The first tab of a throwaway session makes its window, with its context.
+    if (isolated && !session) return std::nullopt;
     if (windows.empty()) return NoWindow();
     plan.window = windows.front()->id;
     return std::nullopt;
@@ -414,6 +444,19 @@ PagePlan PlanPageVerb(const Request& request,
   return plan;
 }
 
+}  // namespace
+
+PagePlan PlanPageVerb(const Request& request,
+                      const std::string& profile_dir,
+                      const BrowsingFacts& facts,
+                      const PageSessions& sessions,
+                      PageHost& pages) {
+  PagePlan plan = PlanIn(request, profile_dir, facts, sessions, pages);
+  // Nothing in it is the person's, so one grant covers all of it, and none of theirs does.
+  if (IsIsolatedPlace(profile_dir)) plan.capability = std::string(kIsolatedCapability);
+  return plan;
+}
+
 PageResult RunPageVerb(const Request& request,
                        const PagePlan& plan,
                        const std::string& profile_dir,
@@ -440,6 +483,7 @@ PageResult RunPageVerb(const Request& request,
   };
   const auto done = [&](Json data) {
     if (!key.empty()) data.Set("sessionKey", key);
+    if (!key.empty() && IsIsolatedPlace(profile_dir)) data.Set("isolated", true);
     result.reply = Done(request, std::move(data));
     return std::move(result);
   };
@@ -496,7 +540,7 @@ PageResult RunPageVerb(const Request& request,
     job.profile_dir = profile_dir;
     job.live = plan.target.live;
     job.session = session ? session->serial : 0;
-    job.site = plan.target.site;
+    if (!IsIsolatedPlace(profile_dir)) job.site = plan.target.site;
     const SessionTab* tab = job.live.empty() ? nullptr : sessions.TabOf(job.live);
     // A ref was found in the document the call was planned in, and the person may have been asked since.
     job.document = plan.ref ? plan.document : (tab ? tab->document : 0);
@@ -509,6 +553,8 @@ PageResult RunPageVerb(const Request& request,
     if (const std::string* text = StringArg(request, "text")) job.text = *text;
     if (const std::string* url = StringArg(request, "url")) job.url = *url;
     if (const std::string* load = StringArg(request, "load")) job.load = *load;
+    if (const std::string* script = StringArg(request, "script")) job.script = *script;
+    job.full = Flag(request, "full");
     if (request.args.is_object()) {
       if (const Json* ms = request.args.Get("ms"); ms && ms->is_int()) job.ms = ms->as_int();
       if (const Json* timeout = request.args.Get("timeout"); timeout && timeout->is_int()) job.timeout_ms = timeout->as_int();
@@ -531,6 +577,16 @@ PageResult RunPageVerb(const Request& request,
   }
   if (request.verb == "close") {
     Json data = Json::MakeObject();
+    // A throwaway session goes whole, with its context: nothing in it is kept, and no page of it is asked.
+    if (session && session->isolated()) {
+      const int64_t tabs = static_cast<int64_t>(session->tabs.size());
+      result.ended.push_back(sessions.End(profile_dir, request.session));
+      sessions.Forget(OwnerOf(profile_dir), request.session);
+      data.Set("closed", true);
+      data.Set("tabsClosed", tabs);
+      return done(std::move(data));
+    }
+    sessions.Forget(profile_dir, request.session);
     bool closes_tabs = false;
     if (session && Flag(request, "tabs")) {
       std::vector<const SessionTab*> opened;    // to close
@@ -701,6 +757,12 @@ std::vector<std::string> SweepSessions(PageSessions& sessions, const std::string
   for (const HeldTab& held : sessions.Controlled()) {
     if (held.profile_dir != profile_dir || present.contains(held.live) || !pages.TabAway(profile_dir, held.live)) continue;
     present.emplace(held.live, sessions.HolderOf(held.live)->ByLive(held.live)->identity);
+  }
+  if (PageSession* const session = sessions.InPlace(profile_dir)) {
+    // In the order their windows have them. One a session holds already is not added again.
+    for (const WindowTabs* window : ScriptWindows(facts, profile_dir)) {
+      for (const TabFacts& tab : window->tabs) sessions.Add(*session, tab.live, tab.id, std::string(), /*opened=*/true);
+    }
   }
   for (std::string& holder : sessions.Prune(profile_dir, present)) ended.push_back(std::move(holder));
   return ended;

@@ -173,6 +173,8 @@ constexpr int kChipHeight = 24;
 // The chip of a page that a script holds; in a narrow bar the second alone, and in the narrowest its icon.
 constexpr char16_t kScriptWords[] = u"A script is using this tab \u00b7 Stop";
 constexpr char16_t kScriptStop[] = u"Stop";
+// What the label of a window that keeps nothing says.
+std::u16string PrivateWords(const PageBarRole& role) { return role.throwaway ? u"Script session" : u"Private"; }
 
 gfx::Rect ButtonBounds(int x, int height) {
   return gfx::Rect(x, (height - kPageBarButton) / 2, kPageBarButton, kPageBarButton);
@@ -772,7 +774,7 @@ PageBarRequest PageBar::Request() const {
   request.leading = role_.buttons_room;
   request.closable = ClosesPage();
   request.toggle = role_.toggle;
-  request.private_width = role_.private_label ? private_->FullWidth(u"Private") + kPageBarGap : 0;
+  request.private_width = role_.private_label ? private_->FullWidth(PrivateWords(role_)) + kPageBarGap : 0;
   if (IsScriptPage(page())) {
     request.script_width = script_->FullWidth(kScriptWords) + kPageBarGap;
     request.stop_width = script_->FullWidth(kScriptStop) + kPageBarGap;
@@ -825,8 +827,10 @@ void PageBar::Layout(PassKey) {
   if (plan.reload) x += kSlot;
   private_->SetVisible(plan.private_label);
   if (plan.private_label) {
-    private_->Update(kIncognitoIcon, u"Private", plan.private_text, colors_.text, colors_.hover);
-    const int w = plan.private_text ? private_->FullWidth(u"Private") : kPageBarButton;
+    const std::u16string words = PrivateWords(role_);
+    private_->SetName(role_.throwaway ? words : std::u16string(u"Private window"));
+    private_->Update(role_.throwaway ? vector_icons::kCodeIcon : kIncognitoIcon, words, plan.private_text, colors_.text, colors_.hover);
+    const int w = plan.private_text ? private_->FullWidth(words) : kPageBarButton;
     private_->SetBounds(x, icon_y, w, kChipHeight);
     x += w + kPageBarGap;
   }

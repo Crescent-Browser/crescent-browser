@@ -29,9 +29,11 @@ struct CdpReply {
   bool ok = false;
   bool gone = false;       // the tab is gone, or nothing is attached to it
   bool moved = false;      // the page has another document, or is going to one: the message was not sent, or its answer is not the one this read asked for
-  Json result;             // when ok
+  // When ok. A number with a fraction is rounded, as the core's JSON has none: so the value `Runtime.evaluate` gives is not here but in `resultJson`, the
+  // JSON of it as text, whole.
+  Json result;
   std::string error;       // the protocol's own message, when not
-  bool too_large = false;  // the page's answer was over kMaxCdpMessage and was not read
+  bool too_large = false;  // the page's answer was over kMaxCdpMessage (a picture: kMaxCdpPicture) and was not read
 };
 
 // What an act has caused so far, as the browser sees it (CdpPort::Effects).
@@ -164,6 +166,13 @@ class PageReader : public std::enable_shared_from_this<PageReader> {
   void ReadSnapshot();
   void FinishSnapshot();
   void ReadTitleOrUrl();
+  void ReadEval();
+  void ReadScreenshot();
+  void TakePicture(Json params, bool cut);
+  // Whether the page may be pictured now, and its device scale; else the read ends saying why not.
+  bool MayPicture(double* scale);
+  // Holds the tab for this call alone (CdpPort::TakeTab), or ends it.
+  bool HoldTab();
   void ReadWait();
   void Poll();
   void PollElement();
@@ -194,6 +203,7 @@ class PageReader : public std::enable_shared_from_this<PageReader> {
   bool made_objects_ = false;
   bool sent_ = false;    // an act's input was sent: from here on the page's moving is what the act did
   bool landed_ = false;  // the input that does the act was answered
+  bool evaluated_ = false;  // `eval` was answered: what it gave stands, wherever the tab goes
   bool final_ = false;   // that input was sent: a dialog that opens now is its answer
   std::string taken_;    // the tab this act holds (CdpPort::TakeTab)
   bool mouse_down_ = false;

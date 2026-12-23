@@ -34,6 +34,8 @@ struct PageTabFacts {
   bool attachable = false;  // MayAttachToPage (page_rules.h)
   bool loaded = true;       // it has its page: not unloaded, discarded or waiting to be opened
   std::string frame;        // the DevTools id of the primary main frame, as the browser has it; empty when it has none
+  bool may_capture = true;  // no rule of an organization covers pictures of the page, and Crescent is not taking one of its own
+  double device_scale = 1;  // device pixels to one of the view's
 };
 
 // A tab is named by TabFacts::live, and found in whichever window it is in now.
@@ -164,6 +166,17 @@ struct PageTarget {
 // Why what the person was asked about is not what would be acted on now (tab_gone), or nothing.
 std::optional<Error> CheckSameTarget(const PageTarget& asked, const PageTarget& now);
 
+// Where a page call acts: the Profile's directory, or the place of a throwaway session (page_session.h). `error` when it can act nowhere.
+struct PagePlace {
+  std::string dir;
+  std::optional<Error> error;
+};
+// `--isolated` starts a throwaway session, or goes on in the one of that name; a later call finds that session by its name alone. A name is one session of the
+// Profile's, of either kind. Refused here, before any window or tab is looked at: `eval` in anything but a throwaway session (eval_not_allowed), handing one a
+// tab of the person's, `--isolated` for the name of an ordinary session, and a call by the name of a throwaway session that ended without `close`: it would
+// go on in the person's own Profile, which is not what its script thinks.
+PagePlace ChoosePlace(const Request& request, const std::string& profile_dir, const PageSessions& sessions);
+
 struct PagePlan {
   std::optional<Error> error;
   std::string capability;  // "open", "tabs.close", "page.act:<site>" or "tabs.adopt:<live id>"
@@ -186,7 +199,8 @@ std::optional<Error> CheckAsked(const PageTarget& asked, const PagePlan& now);
 std::optional<Error> CheckWaited(const PageTarget& asked, const PagePlan& now);
 // What `tab adopt` says while a private or Guest window is open and not minimized (PrivateWindowOpen).
 Error PrivateWindowError();
-// `facts` are the Profile's, read as the call is looked at; its private windows and every other Profile's are never used.
+// `facts` are the Profile's, read as the call is looked at; its private windows and every other Profile's are never used. `profile_dir` is a PagePlace's: in a
+// throwaway session's, `facts` are of that context alone, every verb needs `page.isolated`, and no site is asked about.
 PagePlan PlanPageVerb(const Request& request,
                       const std::string& profile_dir,
                       const BrowsingFacts& facts,
@@ -221,6 +235,7 @@ PageResult RunPageVerb(const Request& request,
 Reply FinishNavigation(Reply reply, const NavigationResult& result, const PageReads& reads, ActionLog* log);
 
 // Before a call, and from time to time: ends the sessions that ran out and drops the tabs the person closed. A tab that is in no window only for now stays.
+// In a throwaway session's place every tab is the session's, whoever opened it: a pop-up, or one the person opened in that window.
 // The holders of those that ended.
 std::vector<std::string> SweepSessions(PageSessions& sessions, const std::string& profile_dir, const BrowsingFacts& facts, PageHost& pages, int64_t now_ms);
 

@@ -654,7 +654,8 @@ CommandTable DefaultCommands() {
 
   // The actions: each has --json, --user-data-dir and --profile after its own arguments.
   const auto add_action = [&table](const char* route, const char* summary, std::vector<Arg> args, std::vector<Example> examples, const char* done,
-                                   const char* failed, const char* wrong, Handler run, std::vector<std::string> aliases = {}, bool page_act = false) {
+                                   const char* failed, const char* wrong, Handler run, std::vector<std::string> aliases = {}, bool page_act = false,
+                                   bool quiet_words = false) {
     args.push_back({"json", Arg::Kind::kFlag, "", "Print one line of JSON: success, then data or error and code."});
     args.push_back({"user-data-dir", Arg::Kind::kOption, "path", "Ask the browser of this data folder (a full path)."});
     args.push_back({"profile", Arg::Kind::kOption, "name", "Act in this Profile, by name or directory."});
@@ -666,7 +667,7 @@ CommandTable DefaultCommands() {
         {4, "The browser refused: a grant is missing or was denied, or no script may do this."},
         {5, "The tool and the running browser speak different versions of the protocol."}};
     if (page_act) exits.push_back({control::kExitNotConfirmed, "Input was sent to the page, and it is not known that the act was done. Look at the page before you run it again."});
-    table.Add({route, summary, std::move(args), std::move(examples), std::move(exits), run, /*envelope=*/true, std::move(aliases), /*quiet_words=*/page_act});
+    table.Add({route, summary, std::move(args), std::move(examples), std::move(exits), run, /*envelope=*/true, std::move(aliases), /*quiet_words=*/page_act || quiet_words});
   };
   const char* const wrong_use = "The command was used wrongly, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE holds something that cannot be used.";
   const Arg ids{"id", Arg::Kind::kPositional, "", "The tabs: each an id from `tabs list`, its first 8 characters or more, \"active\", or a session's t1.", true, false, true};
@@ -799,15 +800,19 @@ CommandTable DefaultCommands() {
     add_action(route, summary, std::move(args), std::move(examples), done, page_failed, wrong_use, std::move(run), std::move(aliases));
   };
   const Arg focus{"focus", Arg::Kind::kFlag, "", "Show the tab. Without it a script's tabs stay behind yours."};
+  const Arg isolated{"isolated", Arg::Kind::kFlag, "",
+                     "Start a throwaway session: a window of its own with no cookie, sign-in or extension of yours, where no site is asked about, `eval` runs, and nothing is kept. "
+                     "The next commands find it by --session."};
   add_page("open", "Show an address in the session's tab, opening one when it has none",
-           {{"url", Arg::Kind::kPositional, "", "The address; \"example.com\" means https://example.com.", true}, focus},
-           {{"crescent open example.com", "The session's tab, or a new one behind yours, loads the page."}}, "The page loaded, or is still loading.", RunOpen, {"goto", "navigate"});
+           {{"url", Arg::Kind::kPositional, "", "The address; \"example.com\" means https://example.com.", true}, focus, isolated},
+           {{"crescent open example.com", "The session's tab, or a new one behind yours, loads the page."},
+            {"crescent open --isolated localhost:3000 --session check", "A throwaway session called check. `crescent close --session check` ends it."}}, "The page loaded, or is still loading.", RunOpen, {"goto", "navigate"});
   add_page("back", "Go back in the session's tab", {}, {{"crescent back", "The page before. Crescent asks you about the site first."}},
            "The page loaded, or is still loading.", RunBack);
   add_page("forward", "Go forward in the session's tab", {}, {{"crescent forward", "The page after."}}, "The page loaded, or is still loading.", RunForward);
   add_page("reload", "Reload the session's tab", {}, {{"crescent reload", "Load the page again."}}, "The page loaded, or is still loading.", RunReload);
   add_page("close", "End the session", {{"tabs", Arg::Kind::kFlag, "", "Also close the tabs the session opened. Tabs you handed over stay, and so does any pin, any tab in a split view and any tab whose page asks before it is left."}},
-           {{"crescent close", "The session ends and its tabs stay open."}, {"crescent close --tabs", "The tabs it opened go to the Archive too."}},
+           {{"crescent close", "The session ends and its tabs stay open; a throwaway session goes with its window."}, {"crescent close --tabs", "The tabs it opened go to the Archive too."}},
            "The session ended, or there was none.", RunClose);
   add_page("tab", "List the session's tabs, or make one active", {{"tab", Arg::Kind::kPositional, "", "A tab's id, such as t2, or its label."}},
            {{"crescent tab", "The session's tabs."}, {"crescent tab docs", "The tab labelled docs is the one the next commands use."}},
@@ -815,7 +820,7 @@ CommandTable DefaultCommands() {
   add_page("tab new", "Open a new tab of the session",
            {{"url", Arg::Kind::kPositional, "", "The address; a blank page without it."},
             {"label", Arg::Kind::kOption, "label", "A name for the tab: a letter, then letters, digits, - and _."},
-            focus},
+            focus, isolated},
            {{"crescent tab new example.com --label docs", "A second tab of the session, called docs."}}, "The tab was opened.", RunTabNew);
   add_page("tab close", "Close a tab of the session; a pin, a tab in a split view or a page that asks before it is left is refused", {{"tab", Arg::Kind::kPositional, "", "A tab's id or label; the active tab without it."}},
            {{"crescent tab close t2", "A tab the session opened. One you handed over is asked for first."}},
@@ -865,6 +870,27 @@ CommandTable DefaultCommands() {
            {{"crescent wait \"#results\"", "Until the element shows."}, {"crescent wait 500", "Half a second."}, {"crescent wait --text Done", "Until the page says Done."},
             {"crescent wait --load load", "Until the page has loaded."}},
            "What was waited for happened.", RunWait);
+
+  {
+    std::vector<Arg> args = {{"script", Arg::Kind::kPositional, "", "The JavaScript, at most 256 KiB. A promise it ends with is waited for. One that starts with a dash goes after --.", true}, session};
+    add_action("eval", "Run JavaScript in the page of a throwaway session", std::move(args),
+               {{"crescent eval \"document.title\"", "The title, as JSON. The session was started with --isolated."}}, "It ran, and what it gave was printed as JSON.",
+               "The browser answered with an error (the script threw, took more than ten seconds, or gave more than 1 MiB or something JSON does not have; the tab went elsewhere; no tab in "
+               "the session), its reply could not be used, it did not answer in time, or it closed the connection. What the script did until then is not undone.",
+               wrong_use, RunEval, {}, /*page_act=*/false, /*quiet_words=*/true);
+  }
+
+  add_action("screenshot", "Take a picture of the page and write it to a new PNG file",
+             {{"path", Arg::Kind::kPositional, "", "The file to write. Its folder is there and the file is not: nothing is written over. Without it, a new file in your temporary folder."},
+              {"full", Arg::Kind::kFlag, "", "The whole page, not only what its view shows."},
+              session},
+             {{"crescent screenshot", "Prints where the picture is. Crescent asks you about the site first."}, {"crescent screenshot page.png --full", "The whole page, in page.png of this folder."}},
+             "The picture was written, and its full path printed.",
+             "The browser answered with an error (no tab in the session, a page that went away, a picture too large to give), its reply could not be used, it did not answer in time, it closed the "
+             "connection, or the file could not be written. No other file was changed.",
+             "The command was used wrongly, something is at that path already, its folder is not there or cannot be used, or CRESCENT_USER_DATA_DIR, CRESCENT_CONTROL_ENDPOINT or CRESCENT_CAUSE "
+             "holds something that cannot be used.",
+             RunScreenshot);
 
   // ---- Acting on the page, in agent-browser's words ----
   const char* const act_failed =

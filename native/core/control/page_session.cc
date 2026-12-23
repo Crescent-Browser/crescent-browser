@@ -12,7 +12,13 @@ bool IsDigit(char c) { return c >= '0' && c <= '9'; }
 // The form "t<digits>", whatever the digits.
 bool LooksLikeTabId(std::string_view text) { return text.size() > 1 && text.front() == 't' && std::all_of(text.begin() + 1, text.end(), IsDigit); }
 
+constexpr std::string_view kIsolated = "/isolated-";
+
 }  // namespace
+
+bool IsIsolatedPlace(std::string_view place) { return place.find(kIsolated) != std::string_view::npos; }
+
+std::string OwnerOf(std::string_view place) { return std::string(place.substr(0, place.find(kIsolated))); }
 
 bool IsSessionName(std::string_view name) {
   if (name.empty() || name.size() > kMaxSessionName) return false;
@@ -77,7 +83,45 @@ const PageSession* PageSessions::Find(std::string_view profile_dir, std::string_
 }
 
 size_t PageSessions::CountOf(std::string_view profile_dir) const {
-  return static_cast<size_t>(std::ranges::count_if(sessions_, [profile_dir](const auto& item) { return item.first.first == profile_dir; }));
+  const std::string owner = OwnerOf(profile_dir);
+  return static_cast<size_t>(std::ranges::count_if(sessions_, [&owner](const auto& item) { return OwnerOf(item.first.first) == owner; }));
+}
+
+std::string PageSessions::IsolatedPlaceOf(const std::string& owner, const std::string& name) const {
+  for (const auto& [key, session] : sessions_) {
+    if (key.second == name && session.isolated() && OwnerOf(key.first) == owner) return key.first;
+  }
+  return std::string();
+}
+
+bool PageSessions::IsThrowaway(const std::string& owner, const std::string& name) const {
+  const auto is = [&](std::string_view of, const std::string& called) { return called == name && (owner.empty() || of == owner); };
+  return std::ranges::any_of(sessions_, [&is](const auto& item) { return item.second.isolated() && is(OwnerOf(item.first.first), item.first.second); }) ||
+         std::ranges::any_of(ended_, [&is](const Key& ended) { return is(ended.first, ended.second); });
+}
+
+PageSession* PageSessions::InPlace(std::string_view place) {
+  if (!IsIsolatedPlace(place)) return nullptr;
+  for (auto& [key, session] : sessions_) {
+    if (key.first == place) return &session;
+  }
+  return nullptr;
+}
+
+std::string PageSessions::NextIsolatedPlace(const std::string& owner) const {
+  return OwnerOf(owner) + std::string(kIsolated) + std::to_string(last_place_ + 1);
+}
+
+std::vector<std::string> PageSessions::IsolatedPlaces() const {
+  std::vector<std::string> places;
+  for (const auto& [key, session] : sessions_) {
+    if (session.isolated()) places.push_back(key.first);
+  }
+  return places;
+}
+
+void PageSessions::Ended(const PageSession& session) {
+  if (session.isolated()) ended_.insert(Key(OwnerOf(session.profile_dir), session.name));
 }
 
 const PageSession* PageSessions::HolderOf(std::string_view live) const {
@@ -90,6 +134,12 @@ const PageSession* PageSessions::HolderOf(std::string_view live) const {
 PageSession* PageSessions::Start(const std::string& profile_dir, const std::string& name, const std::string& key, int64_t now_ms) {
   if (PageSession* found = Find(profile_dir, name)) return found;
   if (CountOf(profile_dir) >= kMaxSessionsPerProfile) return nullptr;
+  if (IsIsolatedPlace(profile_dir)) {
+    // One session to a place, and a place once.
+    if (profile_dir != NextIsolatedPlace(profile_dir)) return nullptr;
+    ++last_place_;
+    ended_.erase(Key(OwnerOf(profile_dir), name));
+  }
   PageSession& session = sessions_[Key(profile_dir, name)];
   session.profile_dir = profile_dir;
   session.name = name;
@@ -136,13 +186,14 @@ std::string PageSessions::Release(std::string_view live, LetGo why) {
   const Key key(holder->profile_dir, holder->name);
   Remove(live, why);
   const PageSession& session = sessions_.at(key);
-  return session.ending && session.tabs.empty() ? End(key.first, key.second) : std::string();
+  return (session.ending || session.isolated()) && session.tabs.empty() ? End(key.first, key.second) : std::string();
 }
 
 std::string PageSessions::End(std::string_view profile_dir, std::string_view name) {
   const auto found = sessions_.find(Key(profile_dir, name));
   if (found == sessions_.end()) return std::string();
   std::string holder = found->second.holder();
+  Ended(found->second);
   sessions_.erase(found);
   return holder;
 }
@@ -151,6 +202,7 @@ std::vector<std::string> PageSessions::Expire(int64_t now_ms) {
   std::vector<std::string> ended;
   std::erase_if(sessions_, [&](const auto& item) {
     if (now_ms - item.second.used_ms < kSessionIdleMs) return false;
+    Ended(item.second);
     ended.push_back(item.second.holder());
     return true;
   });
@@ -159,7 +211,10 @@ std::vector<std::string> PageSessions::Expire(int64_t now_ms) {
 
 std::vector<std::string> PageSessions::EndAll() {
   std::vector<std::string> ended;
-  for (const auto& [key, session] : sessions_) ended.push_back(session.holder());
+  for (const auto& [key, session] : sessions_) {
+    ended.push_back(session.holder());
+    Ended(session);
+  }
   sessions_.clear();
   return ended;
 }
@@ -173,7 +228,8 @@ std::vector<std::string> PageSessions::Prune(std::string_view profile_dir, const
   }
   std::vector<std::string> ended;
   std::erase_if(sessions_, [&](const auto& item) {
-    if (item.first.first != profile_dir || !item.second.ending || !item.second.tabs.empty()) return false;
+    if (item.first.first != profile_dir || !(item.second.ending || item.second.isolated()) || !item.second.tabs.empty()) return false;
+    Ended(item.second);
     ended.push_back(item.second.holder());
     return true;
   });

@@ -14,6 +14,10 @@ namespace crescent::control {
 namespace {
 
 constexpr const char* kWorldName = "crescent";
+constexpr const char* kEvalTimedOut = "The script did not end within ten seconds. What it did until then is not undone.";
+constexpr const char* kEvalTooLarge = "The script gave back more than 1 MiB. What it did is not undone: give back less.";
+constexpr const char* kPictureTooLarge = "The picture is too large to give. Without --full it is smaller.";
+static_assert(kMaxEvalResult == size_t{1} << 20 && kEvalLimitMs == 10000, "the two texts above say so");
 
 // One count for every read of the run: each read has an object group of its own, so letting go of one read's objects cannot reach another's.
 std::atomic<uint64_t> g_reads{0};
@@ -28,6 +32,14 @@ std::string TextField(const Json& value, const char* key) {
 bool BoolField(const Json& value, const char* key) {
   const Json* field = Field(value, key);
   return field && field->is_bool() && field->as_bool();
+}
+
+// At most kMaxEvalError bytes, cut between two characters.
+std::string Shortened(const std::string& text) {
+  if (text.size() <= kMaxEvalError) return text;
+  size_t end = kMaxEvalError;
+  while (end > 0 && (static_cast<unsigned char>(text[end]) & 0xC0) == 0x80) --end;
+  return text.substr(0, end) + "…";
 }
 
 Json ObjectParams(const char* key, Json value) {
@@ -100,10 +112,15 @@ void PageReader::Begin() {
   int64_t limit = kReadLimitMs;
   if (job_.verb == "wait") limit = (job_.ms >= 0 ? job_.ms + 1000 : job_.timeout_ms + kReadLimitMs);
   if (IsActVerb(job_.verb)) limit = kActLimitMs;
+  if (job_.verb == "eval") {
+    // Whatever was planned: nothing of a caller's runs in a page of the person's.
+    if (!IsIsolatedPlace(job_.profile_dir)) return Fail(EvalNotAllowed());
+    limit = kEvalLimitMs;
+  }
   // An act whose input was sent is not said to have failed: what became of it is not known, and it is not sent again.
   Later(limit, [this] {
     if (sent_) return Report();
-    Fail(MakeError(ErrorCode::kTimeout, "The page did not answer in time."));
+    Fail(MakeError(ErrorCode::kTimeout, job_.verb == "eval" ? kEvalTimedOut : "The page did not answer in time."));
   });
   if (job_.verb == "get.html") return Fail(MakeError(ErrorCode::kUnsupported, "get html is not in this version of Crescent."));
   if (job_.verb == "wait" && job_.load == "networkidle") return Fail(MakeError(ErrorCode::kUnsupported, "wait --load networkidle is not in this version of Crescent."));
@@ -113,6 +130,8 @@ void PageReader::Begin() {
   Bind([this] {
     if (IsActVerb(job_.verb)) return StartAct();
     if (job_.verb == "snapshot") return ReadSnapshot();
+    if (job_.verb == "eval") return ReadEval();
+    if (job_.verb == "screenshot") return ReadScreenshot();
     if (job_.verb == "wait") return ReadWait();
     if (job_.verb == "get.count") return ReadCount();
     ReadElement();
@@ -177,7 +196,7 @@ void PageReader::Call(const std::string& method, Json params, std::function<void
     std::shared_ptr<PageReader> self = weak.lock();
     if (!self || self->finished_) return;
     if (reply.too_large) {
-      self->Fail(MakeError(ErrorCode::kTooLarge, "The page is too large to read."));
+      self->Fail(MakeError(ErrorCode::kTooLarge, self->job_.verb == "eval" ? kEvalTooLarge : self->job_.verb == "screenshot" ? kPictureTooLarge : "The page is too large to read."));
       return;
     }
     then(std::move(reply));
@@ -225,7 +244,7 @@ void PageReader::Succeed(Json data) {
 void PageReader::Finish(ReadOutcome outcome) {
   if (finished_) return;
   // An act that sent its input is past this check: the reply says where the tab went (FinishRead).
-  if (std::optional<Error> error = sent_ ? std::nullopt : Changed(nullptr)) {
+  if (std::optional<Error> error = sent_ || evaluated_ ? std::nullopt : Changed(nullptr)) {
     made_objects_ = false;
     outcome = ReadOutcome();
     outcome.error = std::move(error);
@@ -358,6 +377,118 @@ void PageReader::CallInWorld(const char* function, Json arguments, std::function
       if (Broken(reply)) return;
       then(reply);
     });
+  });
+}
+
+// ---- eval ----
+
+void PageReader::ReadEval() {
+  Json params = Json::MakeObject();
+  params.Set("expression", job_.script);
+  // The page's own world and nothing beside it: no command-line helpers, and no gesture of a person's.
+  params.Set("includeCommandLineAPI", false);
+  params.Set("userGesture", false);
+  params.Set("awaitPromise", true);
+  params.Set("returnByValue", true);
+  // Ends a script that never lets go. One that waits is ended by the limit of the call (Begin).
+  params.Set("timeout", kEvalLimitMs);
+  Call("Runtime.evaluate", std::move(params), [this](CdpReply reply) {
+    if (reply.gone) return Fail(MakeError(ErrorCode::kTabGone, "The tab closed before the script ended."));
+    if (reply.moved) {
+      return Fail(MakeError(ErrorCode::kNavigationFailed, "The tab went to another page before the script ended. What it did until then is not undone."));
+    }
+    evaluated_ = true;
+    const auto threw = [this](const std::string& what) { Fail(MakeError(ErrorCode::kEvalFailed, "The script failed: " + Shortened(what))); };
+    if (!reply.ok) {
+      if (reply.error.find("terminated") != std::string::npos) return Fail(MakeError(ErrorCode::kTimeout, kEvalTimedOut));
+      return threw(reply.error);
+    }
+    const Json* result = Field(reply.result, "result");
+    if (const Json* details = Field(reply.result, "exceptionDetails")) {
+      const Json* exception = Field(*details, "exception");
+      // What was thrown says it best: an Error's text, else the value itself.
+      std::string what = exception ? TextField(*exception, "description") : std::string();
+      if (what.empty() && exception) what = TextField(*exception, "value");
+      return threw(what.empty() ? TextField(*details, "text") : what);
+    }
+    Json data = Json::MakeObject();
+    const std::string json = TextField(reply.result, "resultJson");
+    if (!json.empty()) {
+      if (json.size() > kMaxEvalResult) return Fail(MakeError(ErrorCode::kTooLarge, kEvalTooLarge));
+      data.Set("resultJson", json);
+    } else if (result && TextField(*result, "type") == "undefined") {
+      data.Set("resultJson", "null");
+    } else {
+      const std::string value = result ? TextField(*result, "unserializableValue") : std::string();
+      return threw((value.empty() ? std::string("what it gave back") : value) + " cannot be written as JSON. Give back a text of it.");
+    }
+    Succeed(std::move(data));
+  });
+}
+
+// ---- screenshot ----
+
+bool PageReader::HoldTab() {
+  const std::string tab = job_.profile_dir + "\n" + job_.live;
+  if (!cdp_.TakeTab(tab)) {
+    Fail(MakeError(ErrorCode::kBusy, "Another command is acting on that tab. Run this one when it has answered."));
+    return false;
+  }
+  taken_ = tab;
+  return true;
+}
+
+bool PageReader::MayPicture(double* scale) {
+  std::optional<PageTabFacts> facts;
+  if (!Guard(&facts)) return false;
+  if (!facts || !facts->may_capture) {
+    Fail(MakeError(ErrorCode::kNotForScripts, "No picture may be taken of this page now: a rule of your organization covers it, or Crescent is taking one."));
+    return false;
+  }
+  if (scale) *scale = facts->device_scale;
+  return true;
+}
+
+void PageReader::ReadScreenshot() {
+  // A picture of the whole page makes its view as large as the page for a moment: no act goes to it then, and no other picture.
+  if (!HoldTab()) return;
+  double scale = 1;
+  if (!MayPicture(&scale)) return;
+  Json params = ObjectParams("format", "png");
+  if (!job_.full) return TakePicture(std::move(params), false);
+  Call("Page.getLayoutMetrics", Json::MakeObject(), [this, scale, params = std::move(params)](CdpReply reply) mutable {
+    if (Broken(reply)) return;
+    const Json* size = Field(reply.result, "contentSize");
+    const Json* width = size ? Field(*size, "width") : nullptr;
+    const Json* height = size ? Field(*size, "height") : nullptr;
+    const std::optional<PictureArea> area = width && height && width->is_int() && height->is_int() ? PictureAreaFor(width->as_int(), height->as_int(), scale) : std::nullopt;
+    if (!area) return Fail(MakeError(ErrorCode::kInternal, "The page has no size to take a picture of."));
+    Json clip = Json::MakeObject();
+    clip.Set("x", int64_t{0});
+    clip.Set("y", int64_t{0});
+    clip.Set("width", area->width);
+    clip.Set("height", area->height);
+    clip.Set("scale", int64_t{1});
+    params.Set("captureBeyondViewport", true);
+    params.Set("clip", std::move(clip));
+    TakePicture(std::move(params), area->cut);
+  });
+}
+
+void PageReader::TakePicture(Json params, bool cut) {
+  Call("Page.captureScreenshot", std::move(params), [this, cut](CdpReply reply) {
+    if (reply.gone || reply.moved) {
+      Broken(reply);
+      return;
+    }
+    std::string png = reply.ok ? TextField(reply.result, "data") : std::string();
+    if (png.empty()) return Fail(MakeError(ErrorCode::kInternal, "The picture could not be taken. Run the command again."));
+    // A rule may have come to cover the page meanwhile.
+    if (!MayPicture(nullptr)) return;
+    Json data = Json::MakeObject();
+    data.Set("png", std::move(png));
+    if (cut) data.Set("cut", true);
+    Succeed(std::move(data));
   });
 }
 

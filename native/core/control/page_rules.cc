@@ -22,8 +22,11 @@ constexpr auto kPageCdpMethods = std::to_array<std::string_view>({
     "Input.dispatchKeyEvent",            // press and type
     "Input.dispatchMouseEvent",          // click, dblclick, hover, check and the wheel
     "Input.insertText",                  // fill
+    "Page.captureScreenshot",            // screenshot
     "Page.createIsolatedWorld",          // where the fixed functions run
+    "Page.getLayoutMetrics",             // screenshot --full: how large the page is
     "Runtime.callFunctionOn",            // the fixed functions of page_read.cc and page_act.cc
+    "Runtime.evaluate",                  // eval, in a throwaway session alone: page_devtools_client.cc refuses it for a page of any other context
     "Runtime.releaseObjectGroup",        // lets go of the objects a read made
 });
 

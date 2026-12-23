@@ -52,6 +52,7 @@
 #include "chrome/browser/ui/tabs/tab_strip_model_observer.h"
 #include "chrome/browser/ui/unload_controller.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
+#include "chrome/browser/ui/window_metadata/window_metadata_controller.h"
 #include "components/download/public/common/download_item.h"
 #include "components/javascript_dialogs/tab_modal_dialog_manager.h"
 #include "components/prefs/pref_service.h"
@@ -70,6 +71,7 @@
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/reload_type.h"
 #include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/render_widget_host_view.h"
 #include "content/public/browser/web_contents.h"
 #include "content/public/browser/web_contents_observer.h"
 #include "crescent/browser_import.h"
@@ -84,8 +86,10 @@
 #include "crescent/keep_loaded.h"
 #include "crescent/mods_add.h"
 #include "crescent/mods_engine.h"
+#include "crescent/page_capture.h"
 #include "crescent/page_devtools_client.h"
 #include "crescent/pin_state.h"
+#include "crescent/script_contexts.h"
 #include "crescent/script_marks.h"
 #include "crescent/space_menu.h"
 #include "crescent/themed_service.h"
@@ -97,8 +101,11 @@
 #include "crescent/workspace_registry.h"
 #include "native/core/control/capabilities.h"
 #include "native/core/control/page_reader.h"
+#include "native/core/control/page_session.h"
 #include "native/core/control/page_verbs.h"
 #include "native/core/control/run_dir.h"
+#include "native/core/control/server_files.h"
+#include "net/base/filename_util.h"
 #include "net/base/net_errors.h"
 #include "net/base/schemeful_site.h"
 #include "ui/base/base_window.h"
@@ -120,6 +127,18 @@ namespace crescent {
 namespace {
 
 std::string DirOf(Profile* profile) { return profile->GetPath().BaseName().AsUTF8Unsafe(); }
+
+// What the control channel calls the tabs and windows of this Profile by: its directory for one of the person's, the session's place for the context of a
+// throwaway session that goes on (native/core/control/page_session.h), and nothing for any other: a private or Guest window is never found by a place, though its
+// Profile has a directory's path.
+std::string PlaceOf(Profile* profile) { return profile->IsRegularProfile() ? DirOf(profile) : ScriptContextPlace(profile); }
+
+// Whether a script may reach a tab of this window. Pop-ups count in a throwaway session, whose pages opened them.
+bool IsScriptWindow(BrowserWindowInterface* browser) {
+  if (IsOpenNormalWindow(browser)) return !PlaceOf(browser->GetProfile()).empty();
+  return browser->GetType() == BrowserWindowInterface::TYPE_POPUP && !browser->IsDeleteScheduled() && !browser->GetTabStripModel()->closing_all() &&
+         control::IsIsolatedPlace(PlaceOf(browser->GetProfile()));
+}
 
 std::string NumberOf(BrowserWindowInterface* browser) { return base::NumberToString(browser->GetSessionID().id()); }
 
@@ -170,9 +189,10 @@ std::vector<control::SpaceFacts> SpacesOf(const base::DictValue& registry) {
 control::WindowTabs WindowTabsOf(BrowserWindowInterface* window) {
   control::WindowTabs out;
   out.id = NumberOf(window);
-  out.profile_dir = DirOf(window->GetProfile());
-  out.normal = IsOpenNormalWindow(window);
-  out.private_or_guest = !window->GetProfile()->IsRegularProfile();
+  // Nothing asks for the tabs of a window that no script may reach (BrowsingOf).
+  out.profile_dir = PlaceOf(window->GetProfile());
+  out.normal = IsScriptWindow(window);
+  out.private_or_guest = out.profile_dir.empty();
   out.active_space = ActiveSpace(window);
   TabStripModel* const strip = window->GetTabStripModel();
   tabs::TabInterface* const active = strip->GetActiveTab();
@@ -244,6 +264,14 @@ Profile* LoadedProfile(const std::string& profile_dir) {
 
 control::BrowsingFacts BrowsingOf(const std::string& profile_dir, bool settle_pins) {
   control::BrowsingFacts facts;
+  if (control::IsIsolatedPlace(profile_dir)) {
+    // A throwaway session has windows and tabs, and nothing else.
+    ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&facts, &profile_dir](BrowserWindowInterface* browser) {
+      if (IsScriptWindow(browser) && PlaceOf(browser->GetProfile()) == profile_dir) facts.windows.push_back(WindowTabsOf(browser));
+      return true;
+    });
+    return facts;
+  }
   Profile* const profile = LoadedProfile(profile_dir);
   if (!profile) return facts;
   // Carrying a pin's change to the other windows adds and closes tabs, so it comes before the first of them is read.
@@ -284,6 +312,22 @@ tabs::TabInterface* ListedTabOf(BrowserWindowInterface* window, const std::strin
   return nullptr;
 }
 
+// The normal window used last of the throwaway session in this place.
+BrowserWindowInterface* ThrowawayWindow(const std::string& place) {
+  BrowserWindowInterface* found = nullptr;
+  ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&found, &place](BrowserWindowInterface* browser) {
+    if (IsOpenNormalWindow(browser) && ScriptContextPlace(browser->GetProfile()) == place) found = browser;
+    return !found;
+  });
+  return found;
+}
+
+// A window of a throwaway session says what it is, whatever its page is called.
+void TitleThrowaway(const std::string& number) {
+  BrowserWindowInterface* const window = FindWindow(number);
+  if (window && IsScriptContext(window->GetProfile())) WindowMetadataController::From(window)->SetWindowUserTitle("Script session");
+}
+
 // The tab a page session holds, in the window it is in now; nothing when it closed, or is where no script may reach it.
 struct ReachedTab {
   raw_ptr<BrowserWindowInterface> window = nullptr;
@@ -299,14 +343,14 @@ ReachedTab FindLive(const std::string& live) {
   tabs::TabInterface* const tab = TabOfLive(live);
   if (!tab || !IsListedTab(tab)) return {};
   BrowserWindowInterface* const window = tab->GetBrowserWindowInterface();
-  if (!window || !IsOpenNormalWindow(window) || !window->GetProfile()->IsRegularProfile()) return {};
+  if (!window || !IsScriptWindow(window)) return {};
   return {window, tab};
 }
 
-// The same, only when it is the Profile's in this directory: what is looked at later is never taken from another.
+// The same, only when it is the Profile's in this directory, or the throwaway session's in this place: what is looked at later is never taken from another.
 ReachedTab FindLiveIn(const std::string& profile_dir, const std::string& live) {
   const ReachedTab held = FindLive(live);
-  return held.window && DirOf(held.window->GetProfile()) == profile_dir ? held : ReachedTab();
+  return held.window && PlaceOf(held.window->GetProfile()) == profile_dir ? held : ReachedTab();
 }
 
 // The tab an action names: the live tab itself when the call was about one, else the window's tab with that archive id.
@@ -535,7 +579,7 @@ void TellNewDocument(std::string live) {
 
 class BrowserControlHost : public ControlHost, public TabStripModelObserver, public BrowserCollectionObserver {
  public:
-  BrowserControlHost();
+  explicit BrowserControlHost(std::string control_folder);
   BrowserControlHost(const BrowserControlHost&) = delete;
   BrowserControlHost& operator=(const BrowserControlHost&) = delete;
   ~BrowserControlHost() override;
@@ -565,6 +609,7 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
       control::WindowFacts facts{DirOf(profile), IsOpenNormalWindow(browser), !profile->IsRegularProfile(), NumberOf(browser)};
       // A private or Guest window counts while it is on screen.
       facts.minimized = browser->GetWindow() && browser->GetWindow()->IsMinimized();
+      facts.throwaway = IsScriptContext(profile);
       windows.push_back(std::move(facts));
       return true;
     });
@@ -649,14 +694,18 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     const GURL address(url);  // the dispatcher has refused what is not one to open; a page session's empty tab is about:blank
     if (!address.is_valid() || !(address.SchemeIsHTTPOrHTTPS() || address.IsAboutBlank())) return failed(control::OpenResult::kNotLoaded);
     const bool made = window.empty();
-    BrowserWindowInterface* const browser = made ? NewWindow(profile_dir) : WindowForScript(window);
-    if (!browser || DirOf(browser->GetProfile()) != profile_dir) return failed(control::OpenResult::kNoWindow);
+    const bool throwaway = control::IsIsolatedPlace(profile_dir);
+    // In a throwaway session never the window that was named, which may be a pop-up: the last one that takes tabs.
+    BrowserWindowInterface* const browser = throwaway ? (made ? NewThrowaway(profile_dir) : ThrowawayWindow(profile_dir))
+                                                      : (made ? NewWindow(profile_dir) : WindowForScript(window));
+    if (!browser || PlaceOf(browser->GetProfile()) != profile_dir) return failed(control::OpenResult::kNoWindow);
     base::WeakPtr<content::NavigationHandle> navigation;
     // Its pins, as for any other new window, and only once it is known to stay: a request left by a window that went would give the next one the pins. The fill is a
     // posted task, so asking here is in time for it.
-    content::WebContents* const page = OpenScriptTab(browser, address, space, made, !background, [&] { if (made) RequestWindowPinsFor(browser); }, &navigation);
+    content::WebContents* const page = OpenScriptTab(browser, address, space, made, !background, [&] { if (made && !throwaway) RequestWindowPinsFor(browser); }, &navigation);
     if (!page) {
       if (made) browser->GetWindow()->Close();  // it was never shown
+      if (made && throwaway) contexts_.End(profile_dir);
       return failed(control::OpenResult::kNotLoaded);
     }
     if (made) {
@@ -836,12 +885,14 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     facts.loaded = IsLoadedTab(held.tab);
     // The id the DevTools protocol gives the primary main frame, which is what `Page.createIsolatedWorld` names.
     if (content::RenderFrameHost* const frame = page->GetPrimaryMainFrame()) facts.frame = frame->GetDevToolsFrameToken().ToString();
+    facts.may_capture = CanCaptureContents(page);
+    if (content::RenderWidgetHostView* const view = page->GetRenderWidgetHostView()) facts.device_scale = view->GetDeviceScaleFactor();
     return facts;
   }
 
   bool TabAway(const std::string& profile_dir, const std::string& live) override {
     tabs::TabInterface* const tab = TabOfLive(live);
-    if (!tab || !tab->GetProfile()->IsRegularProfile() || DirOf(tab->GetProfile()) != profile_dir) return false;
+    if (!tab || profile_dir.empty() || PlaceOf(tab->GetProfile()) != profile_dir) return false;
     bool in_a_window = false;
     ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
       in_a_window = browser->GetTabStripModel()->GetIndexOfTab(tab) != TabStripModel::kNoTab;
@@ -1022,10 +1073,12 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     effects.dialog = (scripts && scripts->HasDialogOrPendingDialog()) || (dialogs && dialogs->IsDialogActive()) || (window && HasDialog(window));
     for (const download::DownloadItem* item : DownloadsOf(page)) {
       if (act->second.downloads.contains(item->GetGuid())) continue;
-      std::string name = item->GetTargetFilePath().BaseName().AsUTF8Unsafe();
-      if (name.empty()) name = item->GetSuggestedFilename();
-      if (name.empty()) name = item->GetURL().ExtractFileName();
-      effects.download = name.empty() ? std::string("download") : name;
+      // Its file has no name yet at first: the name is then made as Chromium will make it, from what the server says, the page and the address.
+      const base::FilePath target = item->GetTargetFilePath();
+      const base::FilePath file = target.empty() ? net::GenerateFileName(item->GetURL(), item->GetContentDisposition(), /*referrer_charset=*/std::string(),
+                                                                         item->GetSuggestedFilename(), item->GetMimeType(), "download")
+                                                 : target.BaseName();
+      effects.download = file.AsUTF8Unsafe();
       break;
     }
     return effects;
@@ -1096,7 +1149,7 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     return mods;
   }
 
-  void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions) override {
+  void ShowSessions(const std::vector<control::HeldTab>& tabs, size_t sessions, const std::vector<std::string>& places) override {
     held_.clear();
     for (const control::HeldTab& tab : tabs) held_.emplace(tab.profile_dir, tab.live);
     // From the first session on, a held tab that is moved, or given another page, keeps its mark at once.
@@ -1104,6 +1157,7 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
       tracker_ = std::make_unique<BrowserTabStripTracker>(this, nullptr);
       tracker_->Init();
     }
+    contexts_.Keep(places);
     Mark();
     SetScriptSessionCount(sessions);
   }
@@ -1112,6 +1166,11 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
   // restored from the Dock later is not looked at.
   void OnBrowserCreated(BrowserWindowInterface* browser) override {
     if (browser->GetProfile()->IsRegularProfile()) return;
+    if (IsScriptContext(browser->GetProfile())) {
+      // A script's own, not a private window of the person's. The window is still being made.
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&TitleThrowaway, NumberOf(browser)));
+      return;
+    }
     if (ControlService* const service = ControlService::OfBrowser()) service->PrivateWindowAdded();
   }
 
@@ -1119,6 +1178,10 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
   void OnTabStripModelChanged(TabStripModel* strip, const TabStripModelChange& change, const TabStripSelectionChange& selection) override {
     // With no session only a tab coming in is looked at: one that was between two windows when the last session ended still shows its mark.
     if (held_.empty() && change.type() != TabStripModelChange::kInserted) return;
+    if (const std::string place = ScriptContextPlace(strip->profile()); !place.empty() && change.type() != TabStripModelChange::kSelectionOnly) {
+      // Once this change is over: a tab that came is the session's, and with the last window the session ends.
+      base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&BrowserControlHost::TellThrowaway, weak_.GetWeakPtr(), place));
+    }
     if (change.type() == TabStripModelChange::kReplaced) {
       // A discard or a swap puts another page in the tab: the mark goes with the tab, and what waited for the old page is over.
       const TabStripModelChange::Replace* const replace = change.GetReplace();
@@ -1143,6 +1206,26 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
   }
 
  private:
+  // The window of a throwaway session that starts, with its context, not shown yet.
+  BrowserWindowInterface* NewThrowaway(const std::string& place) {
+    Profile* const owner = LoadedProfile(control::OwnerOf(place));
+    Profile* const profile = owner ? contexts_.Make(owner, place) : nullptr;
+    if (!profile) return nullptr;
+    BrowserWindowInterface* const window = CreateBrowserWindow(BrowserWindowCreateParams(*profile, /*from_user_gesture=*/true));
+    if (window) {
+      TitleThrowaway(NumberOf(window));
+    } else {
+      contexts_.End(place);
+    }
+    return window;
+  }
+
+  void TellThrowaway(const std::string& place) {
+    // A tab the person drags is in no window for a while.
+    const bool away = std::ranges::any_of(held_, [this, &place](const auto& held) { return held.first == place && TabAway(place, held.second); });
+    if (ControlService* const service = ControlService::OfBrowser()) service->ThrowawayChanged(place, away || ThrowawayWindow(place));
+  }
+
   // Closes a tab of `browser` as ⌘W would, and says what became of it, all within this call: a script's close never waits. The tab is looked at again here, as
   // the close is about to run, whoever holds it and however the caller named it, and nothing is done to a pane of a split view, to a pin (the open copy of one,
   // or the copy that waits unloaded), to a tab whose page asks before it is left or has an unload handler to run, or to a tab of a window that is itself
@@ -1164,7 +1247,11 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
     return control::CloseOutcome::kWouldAsk;
   }
 
-  bool IsHeld(tabs::TabInterface* tab) const { return held_.contains({DirOf(tab->GetProfile()), LiveOf(tab)}); }
+  // Never one of a private or Guest window, whose Profile has the path of a directory and no place.
+  bool IsHeld(tabs::TabInterface* tab) const {
+    const std::string place = PlaceOf(tab->GetProfile());
+    return !place.empty() && held_.contains({place, LiveOf(tab)});
+  }
 
   void Refresh() {
     refresh_posted_ = false;
@@ -1182,8 +1269,8 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
       attached.push_back(kept == clients_.end() ? std::make_unique<PageDevToolsClient>(page, base::BindRepeating(&TellNewDocument, live)) : std::move(*kept));
     };
     ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* browser) {
-      if (!browser->GetProfile()->IsRegularProfile()) return true;
-      const std::string dir = DirOf(browser->GetProfile());
+      const std::string dir = PlaceOf(browser->GetProfile());
+      if (dir.empty()) return true;
       for (tabs::TabInterface* tab : *browser->GetTabStripModel()) {
         content::WebContents* const page = tab->GetContents();
         // The one tab the session holds, of its own Profile: never another copy of a pin.
@@ -1221,7 +1308,8 @@ class BrowserControlHost : public ControlHost, public TabStripModelObserver, pub
   }
 
   std::unique_ptr<ControlPrompt> prompt_;
-  std::set<std::pair<std::string, std::string>> held_;  // Profile directory and tab, of the sessions
+  ScriptContexts contexts_;
+  std::set<std::pair<std::string, std::string>> held_;  // Profile directory or place, and tab, of the sessions
   std::unique_ptr<BrowserTabStripTracker> tracker_;
   bool refresh_posted_ = false;
   std::vector<std::unique_ptr<PageLoad>> loads_;
@@ -1252,7 +1340,7 @@ BrowserControlHost::ActWatch::ActWatch(ActWatch&&) = default;
 BrowserControlHost::ActWatch& BrowserControlHost::ActWatch::operator=(ActWatch&&) = default;
 BrowserControlHost::ActWatch::~ActWatch() = default;
 
-BrowserControlHost::BrowserControlHost() {
+BrowserControlHost::BrowserControlHost(std::string control_folder) : contexts_(std::move(control_folder)) {
   if (GlobalBrowserCollection* const browsers = GlobalBrowserCollection::GetInstance()) browsers_.Observe(browsers);
 }
 BrowserControlHost::~BrowserControlHost() = default;
@@ -1300,7 +1388,9 @@ void StartControlService(const base::FilePath& user_data_dir) {
 #endif
   options.io_runner = content::GetIOThreadTaskRunner({});
   options.local_state = g_browser_process->local_state();
-  options.host = std::make_unique<BrowserControlHost>();
+  control::ControlPaths paths;
+  paths.user_data_dir = user_data_dir.value();
+  options.host = std::make_unique<BrowserControlHost>(paths.ControlFolder());
   if (ConfigService* const config_service = ConfigService::Get()) options.config = config_service->AsWeakPtr();
   options.read_version = base::BindRepeating(&ConfigService::AppVersion);
 #if BUILDFLAG(IS_MAC)
