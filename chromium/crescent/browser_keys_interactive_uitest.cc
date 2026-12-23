@@ -31,6 +31,7 @@
 #include "components/javascript_dialogs/app_modal_dialog_queue.h"
 #include "components/javascript_dialogs/app_modal_dialog_view.h"
 #include "components/prefs/pref_service.h"
+#include "content/public/browser/render_frame_host.h"
 #include "content/public/test/browser_test_utils.h"
 #include "net/test/embedded_test_server/embedded_test_server.h"
 #include "net/test/embedded_test_server/http_request.h"
@@ -179,7 +180,7 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, APinOpenedWithoutAConnectionKeepsItsTitl
 
   ASSERT_TRUE(embedded_test_server()->ShutdownAndWaitUntilComplete());
   chrome::Reload(browser(), WindowOpenDisposition::kCurrentTab);
-  ASSERT_TRUE(Soon([&] { return ShowsErrorPage(page()) && page()->GetTitle() == u"127.0.0.1"; })) << page()->GetTitle();
+  ASSERT_TRUE(Soon([&] { return page()->GetPrimaryMainFrame()->IsErrorDocument() && page()->GetTitle() == u"127.0.0.1"; })) << page()->GetTitle();
   EXPECT_EQ(sent(), "My own title");
   EXPECT_EQ(kept(), "My own title");
   // A pin change reads the pins of the window anew.
