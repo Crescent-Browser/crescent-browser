@@ -260,7 +260,7 @@ index 22fe33a44c..e9588cbceb 100644
      "//ui/base:features",
    ]
 diff --git a/chrome/browser/ui/browser_command_controller.cc b/chrome/browser/ui/browser_command_controller.cc
-index 63d9acc51f..040642b449 100644
+index 63d9acc51f..74277622f5 100644
 --- a/chrome/browser/ui/browser_command_controller.cc
 +++ b/chrome/browser/ui/browser_command_controller.cc
 @@ -738,7 +738,14 @@ bool BrowserCommandController::IsReservedCommandOrKey(
@@ -279,6 +279,18 @@ index 63d9acc51f..040642b449 100644
    return crescent::IsCrescentWindowCommand(command_id) ||
           IsReservedCommand(command_id);
  }
+@@ -1466,7 +1473,11 @@ void BrowserCommandController::UpdateCommandsForIncognitoAvailability() {
+ 
+   if (!IsShowingMainUI()) {
+     command_updater_->UpdateCommandEnabled(IDC_IMPORT_SETTINGS, false);
++#if !BUILDFLAG(IS_WIN)
++    // Crescent: Ctrl+, opens Settings from Little Crescent and from a popup
++    // too. On macOS its menu item does, which is the application's.
+     command_updater_->UpdateCommandEnabled(IDC_OPTIONS, false);
++#endif
+   }
+ }
+ 
 diff --git a/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc b/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc
 index 9f57d54c46..91325836b2 100644
 --- a/chrome/browser/ui/exclusive_access/fullscreen_controller_interactive_browsertest.cc
@@ -876,6 +888,25 @@ index 7dcb9271d7..4f34ee9a04 100644
    }
  
    if (chrome::CanOpenTaskManager()) {
+diff --git a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+index 6dd4a89352..c3ab29a06f 100644
+--- a/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
++++ b/chrome/browser/ui/views/frame/vertical_tab_strip_region_view.cc
+@@ -984,6 +984,14 @@ void VerticalTabStripRegionView::AddTabStripView(
+     list->SetBackgroundColor(std::nullopt);
+     list->SetHorizontalScrollBarMode(views::ScrollView::ScrollBarMode::kDisabled);
+     list->SetOverflowGradientMask(views::ScrollView::GradientDirection::kVertical);
++    // The rows fade out at the list's ends and pass under the Favorites: the
++    // scroller's own line there would be a second one under the header's.
++    for (const auto side : {views::OverflowIndicatorAlignment::kTop,
++                            views::OverflowIndicatorAlignment::kBottom}) {
++      list->SetCustomOverflowIndicator(side, std::make_unique<views::View>(),
++                                       /*thickness=*/0,
++                                       /*fills_opaquely=*/false);
++    }
+     list->SetVerticalScrollBar(
+         std::make_unique<VerticalTabStripScrollBar>(state_controller_));
+     list->SetProperty(
 diff --git a/chrome/browser/ui/views/location_bar/location_bar_view.cc b/chrome/browser/ui/views/location_bar/location_bar_view.cc
 index 8a13dfcf20..9cc1cfc548 100644
 --- a/chrome/browser/ui/views/location_bar/location_bar_view.cc
@@ -1174,6 +1205,52 @@ index 1b93620a63..b3ea6c8456 100644
               base::FEATURE_ENABLED_BY_DEFAULT
  #else
               base::FEATURE_DISABLED_BY_DEFAULT
+diff --git a/ui/views/animation/ink_drop_util.cc b/ui/views/animation/ink_drop_util.cc
+index bf25bf623f..7ddf7c6ec3 100644
+--- a/ui/views/animation/ink_drop_util.cc
++++ b/ui/views/animation/ink_drop_util.cc
+@@ -7,6 +7,7 @@
+ #include <cmath>
+ 
+ #include "base/check_op.h"
++#include "build/build_config.h"
+ #include "ui/gfx/geometry/point3_f.h"
+ #include "ui/gfx/geometry/transform.h"
+ #include "ui/gfx/geometry/vector2d_f.h"
+@@ -54,6 +55,11 @@ gfx::Transform GetTransformSubpixelCorrection(const gfx::Transform& transform,
+ }
+ 
+ bool UsingPlatformHighContrastInkDrop(const View* view) {
++#if BUILDFLAG(IS_WIN)
++  // Crescent: the interface does not take the colors of a contrast theme
++  // (Widget::GetColorProviderKey()), so its highlights stay as they are too.
++  return false;
++#else
+   // When there's no widget (e.g. in various tests), calling `GetNativeTheme()`
+   // below would result in `DCHECK()` failure.
+   if (!view->GetWidget()) {
+@@ -65,6 +71,7 @@ bool UsingPlatformHighContrastInkDrop(const View* view) {
+              ui::ColorProviderKey::ForcedColors::kNone &&
+          native_theme->preferred_contrast() ==
+              ui::NativeTheme::PreferredContrast::kMore;
++#endif
+ }
+ 
+ }  // namespace views
+diff --git a/ui/views/controls/button/label_button.cc b/ui/views/controls/button/label_button.cc
+index 1c77664e69..f5a8af1a04 100644
+--- a/ui/views/controls/button/label_button.cc
++++ b/ui/views/controls/button/label_button.cc
+@@ -112,6 +112,9 @@ gfx::ImageSkia LabelButton::GetImage(ButtonState state) const {
+   // against the opaque ink drop highlight (hover, pressed, or activated).
+   const ui::NativeTheme* theme = GetWidget() ? GetNativeTheme() : nullptr;
+   if (theme &&
++#if BUILDFLAG(IS_WIN)
++      UsingPlatformHighContrastInkDrop(this) &&  // Crescent: never here.
++#endif
+       theme->forced_colors() != ui::ColorProviderKey::ForcedColors::kNone) {
+     const bool is_hover_or_pressed =
+         (state == STATE_HOVERED || state == STATE_PRESSED);
 diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
 index 3c02443398..b2c8e91450 100644
 --- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc

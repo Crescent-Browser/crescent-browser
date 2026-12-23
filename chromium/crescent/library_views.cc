@@ -2404,6 +2404,7 @@ class SpaceRowGhost : public views::View {
   auto* label=row->AddChildView(std::make_unique<views::Label>(title));
   label->SetSubpixelRenderingEnabled(false);label->SetAutoColorReadabilityEnabled(false);label->SetEnabledColor(SkColor(tokens.panel_text));
   label->SetElideBehavior(gfx::ELIDE_TAIL);
+  label->SetHorizontalAlignment(gfx::ALIGN_LEFT);
   row_layout->SetFlexForView(label,1);
   reason_=AddChildView(std::make_unique<views::Label>());
   reason_->SetFontList(gfx::FontList().DeriveWithSizeDelta(-2));
