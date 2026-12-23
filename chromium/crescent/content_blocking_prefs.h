@@ -19,11 +19,13 @@ namespace crescent {
 inline void RegisterBlockingLocalStatePrefs(PrefRegistrySimple* registry) {
   registry->RegisterBooleanPref(kBlockAdsAndTrackersPref, true);
   registry->RegisterBooleanPref(kBlockCookieBannersPref, true);
+  registry->RegisterInt64Pref(kBlockingPackSequencePref, 0);
   // The default-browser trial's record is Local State too, and this is the Local State registration that is already wired into startup.
   RegisterDefaultBrowserTrialLocalStatePrefs(registry);
 }
 
 inline void RegisterBlockingProfilePrefs(user_prefs::PrefRegistrySyncable* registry) {
+  registry->RegisterBooleanPref(kBlockingPackBlocksPref, false);
   registry->RegisterListPref(kBlockingSitesOffPref);
 }
 

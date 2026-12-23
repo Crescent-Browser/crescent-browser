@@ -102,6 +102,17 @@ void FirstPartyHostedSync() {
 void FirstPartyUpdater() {
   CHECK(Allowed("crescent_updater", "https://crescentbrowser.com/releases.json"));
   CHECK(Allowed("crescent_updater", "https://github.com/Crescent-Browser/crescent-browser/releases/download/desktop-v0.1.1/Crescent-Browser-v0.1.1-macos-arm64.dmg.update.json"));
+  // The blocking pack: its own repository's releases and nothing else, the app's own included.
+  CHECK(Allowed("crescent_blocking_pack", "https://github.com/Crescent-Browser/crescent-blocking-pack/releases/latest/download/pack-manifest.json"));
+  CHECK(Allowed("crescent_blocking_pack", "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sp=r"));
+  CHECK(!Allowed("crescent_blocking_pack", "https://github.com/Crescent-Browser/crescent-browser/releases/download/desktop-v0.1.1/x.crx"));
+  CHECK(Allowed("crescent_blocking_pack", "https://github.com/Crescent-Browser/crescent-blocking-pack/releases/download/v1/pack.crx"));
+  CHECK(!Allowed("crescent_blocking_pack", "https://github.com/Crescent-Browser/crescent-blocking-pack/issues"));
+  CHECK(!Allowed("crescent_blocking_pack", "https://github.com/Crescent-Browser/crescent-blocking-pack/releases/tag/v1"));
+  CHECK(!Allowed("crescent_blocking_pack", "https://github.com:8443/Crescent-Browser/crescent-blocking-pack/releases/download/v1/pack.crx"));
+  CHECK(!Allowed("crescent_blocking_pack", "http://127.0.0.1:8080/pack-manifest.json"));
+  CHECK(Allowed("crescent_blocking_pack_test", "http://127.0.0.1:8080/pack-manifest.json"));
+  CHECK(!Allowed("crescent_blocking_pack_test", "https://github.com/Crescent-Browser/crescent-blocking-pack/releases/latest/download/pack-manifest.json"));
   CHECK(Allowed("crescent_updater", "https://release-assets.githubusercontent.com/github-production-release-asset/1/2?sp=r"));
   CHECK(Allowed("crescent_updater", "https://objects.githubusercontent.com/github-production-release-asset/1/2?sp=r"));
   CHECK(!Allowed("crescent_updater", "http://127.0.0.1:8791/releases.json"));  // loopback is a test copy's, by its own annotation

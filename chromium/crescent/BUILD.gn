@@ -447,7 +447,7 @@ executable("pin_state_smoke") {
 # Fail-closed policy for the browser's own requests to Google (PR 7); linked
 # into the network service.
 source_set("request_policy") {
-  sources = [ "cloud_endpoints.h", "request_policy.cc", "request_policy.h", "updater/updater_endpoints.h" ]
+  sources = [ "blocking_pack_endpoints.h", "cloud_endpoints.h", "request_policy.cc", "request_policy.h", "updater/updater_endpoints.h" ]
   public_deps = [ "//base" ]
   deps = [ "//net", "//url" ]
 }
@@ -1167,6 +1167,31 @@ executable("boost_smoke") {
   sources = [ "boost_policy.h", "boost_store.h", "boost_smoke.cc" ]
   deps = [ "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
+# The changeover between the blocking pack and the blocker in the app (blocking_handover.h), and the pack's signed description.
+executable("blocking_handover_smoke") {
+  testonly = true
+  sources = [ "blocking_handover.h", "blocking_handover_smoke.cc" ]
+}
+portable_cpp("blocking_pack_core") {
+  kind = "source_set"
+  sources = [ "native/core/blocking_pack/manifest.cc", "native/core/blocking_pack/manifest.h" ]
+  public_configs = [ ":sync_include" ]
+  public_deps = [ ":update_core" ]
+}
+# Which extension the blocking pack is, and which copy of it is on this computer (blocking_pack.h). blocking_pack_loader.cc and blocking_pack_service.cc are compiled in
+# //chrome/browser/extensions: the first is its ExternalLoader, the second uses the browser process.
+source_set("blocking_pack") {
+  sources = [ "blocking_pack.cc" ]
+  public = [ "blocking_pack.h", "blocking_pack_endpoints.h", "updater/updater_endpoints.h" ]
+  public_deps = [ ":blocking_pack_core", "//base", "//url" ]
+  deps = [
+    ":update_core",
+    "//chrome/common:constants",
+    "//components/crx_file",
+    "//extensions/common",
+    "//third_party/zlib/google:zip",
+  ]
+}
 # The preferences of it, and what the browser tells the built-in extension when they change. Declarations only reach chrome/browser through these two targets.
 source_set("content_blocking_prefs") {
   public = [ "content_blocking_prefs.h", "default_browser_trial_policy.h", "default_browser_trial_prefs.h" ]
@@ -1185,10 +1210,11 @@ source_set("content_blocking_history") {
 }
 
 source_set("content_blocking_mirror") {
-  sources = [ "content_blocking_mirror.cc" ]
+  sources = [ "blocking_handover.h", "content_blocking_mirror.cc" ]
   public = [ "content_blocking_mirror.h" ]
   public_deps = [ "//base" ]
   deps = [
+    ":blocking_pack",
     ":content_blocking_prefs",
     "//components/prefs",
     "//components/user_prefs",
@@ -1839,6 +1865,7 @@ group("sync_core_smokes") {
     ":other_computers_smoke",
     ":phone_sync_delete_smoke",
     ":profile_delete_smoke",
+    ":blocking_handover_smoke",
     ":content_blocking_smoke",
     ":sync_header_smoke",
     ":sync_network_smoke",
