@@ -121,8 +121,17 @@ void LabelsAndFallbacks() {
   Check(RowAccessibleName("A page", "Studio") == "A page, on Studio", "a row reads as <title>, on <computer name>");
   Check(RowAccessibleName("A page", "Studio", "Nov 20") == "A page, on Studio, last updated Nov 20", "a row of a silent device says when it was heard of");
   Check(DeviceTooltip("Studio") == "Open on Studio" && DeviceTooltip("Studio", "Nov 20") == "Open on Studio, last updated Nov 20", "the device icon's words");
-  Check(SectionAccessibleName(false, 3) == "On your other computers, 3 tabs, collapsed" && SectionAccessibleName(true, 1) == "On your other computers, 1 tab, expanded", "the section's name");
-  Check(HeaderText(false, 3) == "▸ On your other computers  3" && HeaderText(true, 0) == "▾ On your other computers  0", "the header: ▸ closed, ▾ open, then the count");
+  Group mini, windows, unnamed, phone;
+  mini.label = "Study Mac mini";
+  windows.label = "Study Windows";
+  unnamed.label = LabelFor("", "windows");
+  phone.label = LabelFor("", "ios");
+  Check(WhereText({mini}) == "On Study Mac mini", "one computer is named in the header");
+  Check(WhereText({mini, windows}) == "On your other computers" && NamesText({mini, windows}) == "Study Mac mini, Study Windows", "several are named when the pointer rests on the header");
+  Check(WhereText({unnamed}) == "On your other computers" && WhereText({phone}) == "On your other computers", "a device that wrote no name is not called \"Computer\" there");
+  Check(CountText(1) == "1 tab" && CountText(2) == "2 tabs", "the count says what it counts");
+  Check(SectionAccessibleName(false, WhereText({mini}), 3) == "On Study Mac mini, 3 tabs, collapsed" && SectionAccessibleName(true, "On your other computers", 1) == "On your other computers, 1 tab, expanded", "the section's name");
+  Check(HeaderText(false, "On Study Mac mini") == "▸ On Study Mac mini" && HeaderText(true, "On your other computers") == "▾ On your other computers", "the header: ▸ closed, ▾ open");
   Check(StaleNote("Nov 20") == "last updated Nov 20", "the note on a silent device");
 }
 

@@ -786,6 +786,9 @@ base::FilePath ShareFile() {
 void ShareStore::EnsureLoaded() {
   if (state_.loaded() || loading_) return;
   loading_ = true;
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  system_name_ = ComputerName();
+#endif
   runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadSyncFile, ShareFile()), base::BindOnce(&ShareStore::OnRead, weak_.GetWeakPtr()));
 }
 
@@ -1470,6 +1473,13 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
       other_feed_->SetMembers(std::move(read.other_members));
       break;
     case crescent::other_computers::FeedUpdate::kRowsAndMembers:
+      if (device_labels_loaded_) {  // Settings lists a computer by the name it has now (the next look at the members shows it)
+        std::map<std::string, std::string> said;
+        for (const crescent::sync::OtherSpaceTabs& space : read.other_tabs) {
+          for (const crescent::sync::OtherDevice& one : space.devices) said[one.device] = one.name;
+        }
+        if (TakeNewNames(&device_labels_, said)) SaveDeviceLabels();
+      }
       other_feed_->Read(std::move(read.other_tabs), std::move(read.other_members));
       project_other_computers = base::ScopedClosureRunner(base::BindOnce(&crescent::OtherComputersFeed::Project, base::Unretained(other_feed_.get())));
       break;

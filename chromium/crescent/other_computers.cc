@@ -291,6 +291,35 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
 BEGIN_METADATA(OtherComputerRow)
 END_METADATA
 
+// The section's header: whose tabs these are, and how many at its end. A long computer name is cut, the count never is.
+class OtherComputersHeader : public views::LabelButton {
+  METADATA_HEADER(OtherComputersHeader, views::LabelButton)
+
+ public:
+  OtherComputersHeader(PressedCallback callback, const std::string& text, size_t count) : LabelButton(std::move(callback), base::UTF8ToUTF16(text)) {
+    SetHorizontalAlignment(gfx::ALIGN_LEFT);
+    SetMinSize(gfx::Size(0, 28));
+    count_ = AddChildView(std::make_unique<views::Label>(base::UTF8ToUTF16(other_computers::CountText(count))));
+    count_->SetEnabledColor(kColorTabForegroundInactiveFrameActive);
+    count_->SetCanProcessEventsWithinSubtree(false);  // a click on it is a click on the header
+    count_->GetViewAccessibility().SetIsIgnored(true);  // (the header's own name says it)
+    count_->SetPaintToLayer();
+    count_->layer()->SetFillsBoundsOpaquely(false);
+    count_->layer()->SetOpacity(other_computers::kRowOpacity);
+    SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0, kRowLead, 0, count_->GetPreferredSize().width() + kDeviceIconTail + 6)));
+  }
+  void Layout(PassKey) override {
+    LayoutSuperclass<views::LabelButton>(this);
+    const int width_of_count = count_->GetPreferredSize().width();
+    count_->SetBounds(width() - kDeviceIconTail - width_of_count, 0, width_of_count, height());
+  }
+
+ private:
+  raw_ptr<views::Label> count_ = nullptr;
+};
+BEGIN_METADATA(OtherComputersHeader)
+END_METADATA
+
 // The section: a header that folds it (closed until the person opens it, and the window remembers), and under it the computers' tabs, in a list that scrolls past kMaxVisibleRows.
 class OtherComputersSection : public views::View {
   METADATA_HEADER(OtherComputersSection, views::View)
@@ -371,13 +400,11 @@ class OtherComputersSection : public views::View {
     RemoveAllChildViews();
     if (auto* layout = static_cast<views::BoxLayout*>(GetLayoutManager())) layout->set_between_child_spacing(SidebarRowGap());
     const size_t count = section.count();
-    auto* header = AddChildView(std::make_unique<views::LabelButton>(base::BindRepeating(&OtherComputersSection::Toggle, base::Unretained(this)),
-                                                                     base::UTF8ToUTF16(other_computers::HeaderText(open_, count))));
-    header->SetTextSubpixelRenderingEnabled(false);
-    header->SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    header->SetMinSize(gfx::Size(0, 28));
-    header->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0, kRowLead, 0, 0)));
-    header->GetViewAccessibility().SetName(base::UTF8ToUTF16(other_computers::SectionAccessibleName(open_, count)));
+    const std::string where = other_computers::WhereText(section.groups);
+    auto* header = AddChildView(std::make_unique<OtherComputersHeader>(base::BindRepeating(&OtherComputersSection::Toggle, base::Unretained(this)),
+                                                                       other_computers::HeaderText(open_, where), count));
+    header->SetTooltipText(base::UTF8ToUTF16(other_computers::NamesText(section.groups)));
+    header->GetViewAccessibility().SetName(base::UTF8ToUTF16(other_computers::SectionAccessibleName(open_, where, count)));
     if (open_) {
       auto scroll = std::make_unique<views::ScrollView>();
       UseSubtleScrollBars(scroll.get());

@@ -243,10 +243,12 @@ void FloatingSidebar() {
   // The page sits below a 40 DIP toolbar in a 1000 x 700 window.
   const gfx::Rect page(0, 40, 1000, 660);
 
-  // The card keeps the docked width, inset 7 from the page; it slides in from
-  // just off the leading edge and is clamped to a narrow page.
+  // The card keeps the docked width, inset 7 from the page's leading and bottom
+  // edges and with no gap to the bar above it; it slides in from just off the
+  // leading edge and is clamped to a narrow page.
   const gfx::Rect card = crescent::FloatingSidebarBounds(page, 260, 1.0);
-  CHECK(card == gfx::Rect(7, 47, 260, 646));
+  CHECK(card == gfx::Rect(7, 40, 260, 653));
+  CHECK_EQ(card.y(), page.y());
   const gfx::Rect off = crescent::FloatingSidebarBounds(page, 260, 0.0);
   CHECK_EQ(off.right(), page.x());
   CHECK_EQ(off.y(), card.y());

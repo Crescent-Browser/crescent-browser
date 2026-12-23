@@ -533,9 +533,10 @@ std::string SerializeShareSettings(const ShareSettings& settings) {
   return out;
 }
 
-std::string ShownComputerName(std::string_view typed) {
+std::string ShownComputerName(std::string_view typed, std::string_view system_name) {
+  const std::string_view name_to_use = base::TrimWhitespaceASCII(typed, base::TRIM_ALL).empty() ? system_name : typed;
   // The publisher cuts, cleans and defaults the name by one rule (native/core/sync/publisher.h: DeviceLabelJson); this is that rule's answer.
-  const std::optional<base::DictValue> label = base::JSONReader::ReadDict(crescent::sync::DeviceLabelJson(std::string(typed), std::string()), base::JSON_PARSE_RFC);
+  const std::optional<base::DictValue> label = base::JSONReader::ReadDict(crescent::sync::DeviceLabelJson(std::string(name_to_use), std::string()), base::JSON_PARSE_RFC);
   const std::string* name = label ? label->FindString("name") : nullptr;
   return name ? *name : std::string("Computer");
 }
@@ -553,7 +554,7 @@ std::string ThisPlatform() {
 void SetOpenTabFields(const ShareSettings& settings, crescent::sync::PublishSnapshot* snapshot, const std::map<std::string, crescent::sync::OpenTabSaved>* saved) {
   snapshot->open_tabs = settings.open_tabs;
   if (saved && settings.open_tabs) snapshot->open_tab_saved = *saved;  // (not copied while the tabs are not shared: nothing reads it then)
-  snapshot->device_name = ShownComputerName(settings.name);
+  snapshot->device_name = ShownComputerName(settings.name, settings.system_name);
   snapshot->device_platform = ThisPlatform();
 }
 
