@@ -28,8 +28,8 @@ namespace crescent {
 struct FloatingSidebarMetrics {
   int edge = 14;         // The reveal strip along the page's leading edge.
   int margin = 24;       // The widest window margin beyond the page that is part of the strip.
-  int inset = 7;         // The card's gap to the page's top, leading and bottom edges.
-  int radius = 12;       // The card's corners.
+  int inset = 7;         // The card's gap to the page's leading and bottom edges. At the top there is none: it hangs from the bar above the page.
+  int radius = 12;       // The card's bottom corners. The top ones are square, against that bar.
   int exit_margin = 30;  // How far past the card the pointer may stray.
   bool on_right = false;  // The sidebar is on the right edge: everything mirrors.
   base::TimeDelta retreat_delay = base::Milliseconds(300);
@@ -49,11 +49,11 @@ struct FloatingSidebarMetrics {
 inline gfx::Rect FloatingSidebarBounds(const gfx::Rect& page, int width, double shown,
                                        const FloatingSidebarMetrics& m = {}) {
   const int w = std::clamp(width, 0, std::max(0, page.width() - 2 * m.inset));
-  const int h = std::max(0, page.height() - 2 * m.inset);
+  const int h = std::max(0, page.height() - m.inset);
   const double slide = 1.0 - std::clamp(shown, 0.0, 1.0);
   const int slid = base::ClampRound(slide * (w + m.inset));
   const int x = m.on_right ? page.right() - m.inset - w + slid : page.x() + m.inset - slid;
-  return gfx::Rect(x, page.y() + m.inset, w, h);
+  return gfx::Rect(x, page.y(), w, h);
 }
 
 // Whether `pointer` is on the strip that reveals the card: the page's own

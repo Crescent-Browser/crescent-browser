@@ -1283,7 +1283,7 @@ index 59255f78f9..dfaf490be3 100644
      return WindowState::kFullscreen;
    }
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
-index db24eea4a0..0990d87b20 100644
+index b3303f9a43..89c09eb470 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 +++ b/chrome/browser/ui/views/frame/layout/browser_view_tabbed_layout_impl.cc
 @@ -940,6 +940,7 @@ BrowserViewTabbedLayoutImpl::CalculateProposedLayout(

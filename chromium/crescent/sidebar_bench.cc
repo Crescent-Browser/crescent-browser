@@ -70,7 +70,7 @@ constexpr char kTickerURL[] =
     "data:text/html,<title>tick</title><script>let n=0;setInterval(()=>{document.title='tick '+(++n)},1000)</script>";
 
 struct BenchSpec {
-  int spaces = 1, pins = 12, folders = 3, today = 6, favorites = 2, collapsed = 0, iterations = 10, others = 0;
+  int spaces = 1, pins = 12, folders = 3, today = 6, favorites = 2, collapsed = 0, iterations = 10, others = 0, other_devices = 3;
   bool seed = true;
 };
 
@@ -88,6 +88,7 @@ BenchSpec ParseSpec(const std::string& value) {
     if (kv[0] == "favorites") spec.favorites = v;
     if (kv[0] == "collapsed") spec.collapsed = std::min(100, v);
     if (kv[0] == "others") spec.others = v;  // rows of "On your other computers", for each of two computers and a phone
+    if (kv[0] == "other_devices") spec.other_devices = v;  // only the first of them
     if (kv[0] == "iterations") spec.iterations = std::max(2, v);
   }
   return spec;
@@ -254,6 +255,7 @@ class SidebarBench {
     if (spec_.others > 0 && !spaces.empty()) {
       other_computers::Section section;
       const auto add = [&](const std::string& device, const std::string& label, bool phone, bool stale) {
+        if (static_cast<int>(section.groups.size()) >= spec_.other_devices) return;
         other_computers::Group group{.device = device, .label = label, .phone = phone, .stale = stale, .updated_at = base::Time::Now().InMillisecondsSinceUnixEpoch()};
         for (int i = 0; i < spec_.others; ++i) {
           const std::string n = base::NumberToString(i);
@@ -261,7 +263,7 @@ class SidebarBench {
         }
         section.groups.push_back(std::move(group));
       };
-      add("a", "Mac mini", false, false);
+      add("a", "Study Mac mini", false, false);
       add("b", "Studio", false, true);
       add("c", "iPhone", true, false);
       SetOtherComputerTabs(OtherComputersSource::kJoined, {{{phone_sync::ProfileSyncIdOf(prefs), spaces[0]}, std::move(section)}});
