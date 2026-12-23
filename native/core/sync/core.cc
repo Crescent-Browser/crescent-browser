@@ -588,6 +588,10 @@ Json DeviceCore::ApplyJournal(const Json& input) {
         note_removed(state, change.id);
         return;
       }
+      if (change.created) {  // an id made again is no longer one that was closed
+        const auto at = std::find(removed_noted_.begin(), removed_noted_.end(), change.id);
+        if (at != removed_noted_.end()) { removed_noted_.erase(at); removed_dirty_ = true; }
+      }
       if (!record_) return;
       const auto node = state.nodes.find(change.id);
       if (node != state.nodes.end()) record_->Changed(node->second, seq);
@@ -916,16 +920,22 @@ Json DeviceCore::ConfirmedViewJson() const { Json r = Ok(); r.Set("state", Seria
 Json DeviceCore::RemovalEvidenceJson() const {
   const State& confirmed = replica_->confirmed();
   Json hidden = Json::MakeArray(), purged = Json::MakeArray(), closed = Json::MakeArray();
+  // In the Trash or under something that is, each node looked at once: what the chain above it showed is remembered for all of it.
+  std::map<std::string, bool> known;
   for (const auto& [id, node] : confirmed.nodes) {
-    std::string at = node.parent;
-    bool in_trash = at == "trash";
-    for (size_t step = 0; !in_trash && step <= confirmed.nodes.size(); ++step) {
-      const size_t colon = at.find(':');  // today:X, fav:X, archive:X belong to X
-      const auto up = confirmed.nodes.find(colon == std::string::npos ? at : at.substr(colon + 1));
-      if (up == confirmed.nodes.end()) break;
-      at = up->second.parent;
-      in_trash = at == "trash";
+    std::vector<std::string> path;
+    std::string at = id;
+    bool in_trash = false;
+    for (size_t step = 0; step <= confirmed.nodes.size(); ++step) {
+      if (const auto seen = known.find(at); seen != known.end()) { in_trash = seen->second; break; }
+      const auto here = confirmed.nodes.find(at);
+      if (here == confirmed.nodes.end()) break;
+      path.push_back(at);
+      if (here->second.parent == "trash") { in_trash = true; break; }
+      const size_t colon = here->second.parent.find(':');  // today:X, fav:X, archive:X belong to X
+      at = colon == std::string::npos ? here->second.parent : here->second.parent.substr(colon + 1);
     }
+    for (const std::string& step : path) known[step] = in_trash;
     if (in_trash) hidden.Push(Json(id));
   }
   for (const std::string& id : confirmed.tombstones) purged.Push(Json(id));

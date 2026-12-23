@@ -4,6 +4,7 @@
 // are tried with fake phones paired through Handle (no sockets).
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -8761,7 +8762,9 @@ void ADeletionTakesOnlyWhatThePersonHad() {
       Check(w == "page" ? plan.watches.empty() : (plan.watches.size() == 1 && plan.watches[0].root == "fold3"), w + ": only a folder that went whole is watched");
       Check(ReadRemovalPos(hub.at("pinC").pos) == MarkerOf("pinC"), w + ": each carries its own mark");
       std::set<std::string> made;
-      for (const ApplyAction& action : PlanApply(gone, record, hub).actions)
+      PublishSnapshot settled = gone;
+      settled.removals.clear();  // (the markers have ended: carried out or kept)
+      for (const ApplyAction& action : PlanApply(settled, record, hub).actions)
         if (action.kind == ApplyAction::Kind::kCreate) made.insert(action.id);
       Check(made.count("space3") && made.count(kept) && !made.count("pinA") && !made.count("pinC"), w + ": the browser makes the Space again with only that");
     } else {
@@ -8934,6 +8937,150 @@ void RepairingADeletion() {
   Check(unread.commands.empty() && unread.watches.size() == 1, "an empty tree: every watch waits");
 }
 
+
+// A Profile whose last Space was deleted and that has no window lets the snapshot speak for it, and no more: a Space nothing names, and what is in it, was lost.
+void AnEmptiedProfileTrashesOnlyWhatIsNamed() {
+  g_scenario = "an emptied Profile";
+  PublishSnapshot snap = Basic();
+  snap.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  snap.nodes.push_back(Group("s1", "space", "prof2", "S1"));
+  snap.nodes.push_back(Group("s2", "space", "prof2", "S2"));
+  snap.nodes.push_back(Pin("pin-in-s1", "s1", "https://example.com/s1"));
+  snap.nodes.push_back(Pin("pin-in-s2", "s2", "https://example.com/s2"));
+  snap = Noted(snap);
+  Host host;
+  Published record;
+  PlanAndApply(&host, snap, &record, "base");
+  PublishSnapshot now = Noted(snap);
+  Erase(&now, {"s1", "s2", "pin-in-s1", "pin-in-s2"});
+  now.covered = {"prof1"};
+  now.emptied = {"prof2"};
+  now.removed_spaces = {{"s1", "prof2"}};
+  const PublishPlan plan = PlanAndApply(&host, now, &record, "S1 deleted as the apparent last Space, and S2 lost");
+  const std::map<std::string, HubNode> hub = HubOf(&host);
+  Check(hub.at("s1").parent == "trash", "the Space that was deleted goes");
+  Check(hub.at("s2").parent == "prof2" && hub.at("pin-in-s2").parent == "s2", "the Space nothing names stays, with what is in it");
+  Check(plan.released.count("s2") && plan.released.count("pin-in-s2"), "and the record lets go of them");
+}
+
+// A first attempt that put a folder in the Trash and had a later command refused: isolation does not lose what the first attempt did.
+void IsolationKeepsWhatTheFirstAttemptDid() {
+  g_scenario = "isolation keeps the first attempt";
+  PublishSnapshot snap = Noted(Basic());
+  snap.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  Host host;
+  Published record;
+  PlanAndApply(&host, snap, &record, "base");
+  PublishSnapshot now = Noted(snap, {"fold1", "pin3"});
+  Erase(&now, {"fold1", "pin3"});
+  PublishNode imported = Pin("imp", "space1", "https://example.com/imp");
+  imported.imported = true;  // made by a command of its own, after the trash
+  now.nodes.push_back(imported);
+  bool refused_once = false;
+  const HubCall call = [&](const std::string& action, const std::string& args) -> std::string {
+    if (action == "command" && !refused_once && args.find("\"imp\"") != std::string::npos) { refused_once = true; return "{\"ok\":false,\"error\":\"BUSY\"}"; }
+    return host.hub->CallText(action, args);
+  };
+  std::vector<std::string> refused;
+  const PublishResult result = PublishNowIsolated(now, record.Serialize(), "", call, nullptr, &refused);
+  Check(refused_once && result.error.empty(), "the second command was refused once, and the isolated send went through");
+  Check(result.carried_out.count(MarkerOf("fold1")) && result.carried_out.count(MarkerOf("pin3")), "the folder's marker is carried out");
+  Check(result.watches.size() == 1 && result.watches[0].root == "fold1", "and its watch is kept, though the record already said it was dropped");
+}
+
+// An unpinned tab: with pins_kept the new marker is enough, and it ends once the Hub shows the pin as this computer's own open tab.
+void AnUnpinnedPinsMarkerEnds() {
+  g_scenario = "an unpinned pin's marker";
+  Host host;
+  Published record;
+  PublishSnapshot snap = Noted(Basic());
+  PlanAndApply(&host, snap, &record, "base");
+  const std::string device = S(host.hub->Call("status", Json::MakeObject()), "device");
+  PublishSnapshot now = Noted(snap, {"pin1"});
+  Erase(&now, {"pin1"});
+  now.open_tabs = true;
+  now.device = device;
+  PublishNode tab;
+  tab.id = "pin1"; tab.type = "tab"; tab.parent = "today:space1"; tab.url = "https://example.com/tab";
+  now.nodes.push_back(tab);
+  const Json tree = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents = HubParents(tree);
+  const std::map<std::string, HubNode> nodes = HubNodes(tree);
+  const PublishPlan plan = PlanPublish(now, record, "br0wser1", &parents, &nodes);
+  Check(plan.opened == std::set<std::string>{"pin1"} && plan.carried_out.count(MarkerOf("pin1")), "the new marker alone makes it this computer's open tab, and its marker ends");
+  for (const Json& command : plan.commands) Check(Ok(host.Command(command)), "the Hub takes it");
+  // Later the record has no entry for it: the Hub's own held tab still ends the marker.
+  Published later = plan.after;
+  later.entries.erase("pin1");
+  const Json tree2 = host.hub->Call("tree", Json::MakeObject());
+  const std::map<std::string, std::string> parents2 = HubParents(tree2);
+  const std::map<std::string, HubNode> nodes2 = HubNodes(tree2);
+  const PublishPlan again = PlanPublish(now, later, "br0wser1", &parents2, &nodes2);
+  Check(again.carried_out.count(MarkerOf("pin1")), "also when the record has no entry for it any more");
+}
+
+// A Space the Hub has moved to another Profile is not this deletion's to throw away: its marker ends as kept.
+void ACrossProfileReleaseIsKept() {
+  g_scenario = "a cross-Profile release";
+  PublishSnapshot snap = Basic();
+  snap.nodes.push_back(Group("prof2", "profile", "root", "Other"));
+  snap = Noted(snap);
+  Host host;
+  Published record;
+  PlanAndApply(&host, snap, &record, "base");
+  Check(Ok(host.Command(PhoneCommand(OneOp(MoveOp("space2", "prof2", "m"))))), "a phone moves the Space to the other Profile");
+  PublishSnapshot now = Noted(snap, {"space2"});
+  Erase(&now, {"space2"});
+  const std::map<std::string, std::string> parents = HubParents(host.hub->Call("tree", Json::MakeObject()));
+  const std::map<std::string, HubNode> nodes = HubOf(&host);
+  const PublishPlan plan = PlanPublish(now, record, "br0wser1", &parents, &nodes);
+  Check(HubOf(&host).at("space2").parent == "prof2" && plan.released.count("space2"), "it is left where the Hub has it");
+  Check(plan.kept.count(MarkerOf("space2")) && !plan.carried_out.count(MarkerOf("space2")), "and its marker ends as kept, not carried out");
+}
+
+// A marker of one character is a marker all the same, and a Space or folder it trashes is watched.
+void AOneCharacterMarkerIsWatched() {
+  g_scenario = "a one-character marker";
+  Host host;
+  Published record;
+  PublishSnapshot snap = Noted(Basic());
+  PlanAndApply(&host, snap, &record, "base");
+  PublishSnapshot now = Noted(snap);
+  Erase(&now, {"space2"});
+  now.removals["space2"] = "x";
+  const PublishPlan plan = PlanAndApply(&host, now, &record, "a Space deleted with the marker x");
+  Check(plan.watches.size() == 1 && plan.watches[0].deletion == "x" && ReadRemovalPos(HubOf(&host).at("space2").pos) == std::string("x"), "watched, and marked");
+}
+
+// Planning many separate deletions: the work grows with what is deleted, not with the square of it.
+void ManyDeletionsArePlannedFast() {
+  g_scenario = "many deletions";
+  double seconds[2] = {0, 0};
+  size_t sizes[2] = {250, 1000};
+  for (int run = 0; run < 2; ++run) {
+    PublishSnapshot snap = Noted(Basic());
+    for (size_t i = 0; i < sizes[run]; ++i) {
+      snap.nodes.push_back(Group("bf" + std::to_string(i), "folder", "space1", "F"));
+      snap.nodes.push_back(Pin("bp" + std::to_string(i), "bf" + std::to_string(i), "https://example.com/" + std::to_string(i)));
+    }
+    Published record;
+    Host host;
+    PlanAndApply(&host, snap, &record, "base");
+    PublishSnapshot now = Basic();
+    now = Noted(now);
+    for (size_t i = 0; i < sizes[run]; ++i) { now.removals["bf" + std::to_string(i)] = "m" + std::to_string(i); now.removals["bp" + std::to_string(i)] = "p" + std::to_string(i); }
+    const Json tree = host.hub->Call("tree", Json::MakeObject());
+    const std::map<std::string, std::string> parents = HubParents(tree);
+    const std::map<std::string, HubNode> nodes = HubNodes(tree);
+    const auto began = std::chrono::steady_clock::now();
+    const PublishPlan plan = PlanPublish(now, record, "br0wser1", &parents, &nodes);
+    seconds[run] = std::chrono::duration<double>(std::chrono::steady_clock::now() - began).count();
+    Check(plan.watches.size() == sizes[run], "a watch for each");
+  }
+  std::fprintf(stderr, "(planning %zu deletions: %.2f s, %zu: %.2f s)\n", sizes[0], seconds[0], sizes[1], seconds[1]);
+  Check(seconds[1] < 4 * 6 * std::max(seconds[0], 0.05), "four times the deletions take far less than sixteen times as long");
+}
+
 int main() {
   if (std::getenv("CRESCENT_ONLY_REMOVALS")) {  // the removals-without-questions scenarios alone
     RemovalMarks();
@@ -8941,6 +9088,12 @@ int main() {
     MarkersFindTheirThing();
     ADeletionTakesOnlyWhatThePersonHad();
     RepairingADeletion();
+    AnEmptiedProfileTrashesOnlyWhatIsNamed();
+    IsolationKeepsWhatTheFirstAttemptDid();
+    AnUnpinnedPinsMarkerEnds();
+    ACrossProfileReleaseIsKept();
+    AOneCharacterMarkerIsWatched();
+    ManyDeletionsArePlannedFast();
     std::printf("%d checks, %d failures\n", g_checks, g_failures);
     return g_failures == 0 ? 0 : 1;
   }
@@ -8994,6 +9147,12 @@ int main() {
   MarkersFindTheirThing();
   ADeletionTakesOnlyWhatThePersonHad();
   RepairingADeletion();
+  AnEmptiedProfileTrashesOnlyWhatIsNamed();
+  IsolationKeepsWhatTheFirstAttemptDid();
+  AnUnpinnedPinsMarkerEnds();
+  ACrossProfileReleaseIsKept();
+  AOneCharacterMarkerIsWatched();
+  ManyDeletionsArePlannedFast();
   OtherDevicesOpenTabs();
   FirstPublish();
   ImportedPins();

@@ -309,8 +309,7 @@ bool LostNode(const PublishSnapshot& now, const std::string& id, const Published
     return RemovalOf(now, id, e).empty();
   }
   if (e.type != "folder" && e.type != "space") return false;
-  // (what the host listed for a Profile whose last Space is gone, with no window to read, was removed with it)
-  if (!now.removals_noted || (now.emptied.count(e.owner) && !now.covered.count(e.owner))) return false;
+  if (!now.removals_noted) return false;
   return RemovalOf(now, id, e).empty();
 }
 
@@ -1527,7 +1526,42 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     without.entries.erase(n.id);
     never_sent = true;
   }
-  const Published& before = never_sent ? without : record;
+  const Published& base = never_sent ? without : record;
+  // A removal the person made whose marker is outstanding, when the Hub's own state still has the thing live (a lost outbox, a record saved after the send): it is sent again, also when the record has
+  // the thing as dropped or not at all. The marker is bound to the Hub id, which is evidence enough for a thing in a Profile this plan speaks for.
+  Published repeated;
+  bool any_repeated = false;
+  if (now.removals_noted && hub_parents && hub && !hub_parents->empty() && !now.removals.empty()) {
+    std::set<std::string> have;
+    for (const PublishNode& n : now.nodes) have.insert(n.id);
+    const auto live_profile = [&](std::string id) -> std::string {  // the Profile the Hub has `id` live under
+      for (size_t step = 0; step <= hub_parents->size() + 1; ++step) {
+        const auto at = hub_parents->find(id);
+        if (at == hub_parents->end() || at->second == "trash") return std::string();
+        if (at->second == "root") return id;
+        id = OwnerOf(at->second);
+      }
+      return std::string();
+    };
+    for (const auto& [id, marker] : now.removals) {
+      const auto node = hub->find(id);
+      if (have.count(id) || node == hub->end() || !node->second.held_device.empty() || (node->second.type != "pin" && node->second.type != "folder" && node->second.type != "space")) continue;
+      const std::string profile = live_profile(id);
+      if (profile.empty() || !(now.covered.empty() || now.covered.count(profile))) continue;
+      const auto known = base.entries.find(id);
+      if (known != base.entries.end() && !known->second.gone_at) continue;  // live in the record: the usual plan trashes it
+      if (!any_repeated) { repeated = base; any_repeated = true; }
+      Published::Entry& e = repeated.entries[id];
+      e.type = node->second.type;
+      e.parent = node->second.parent;
+      e.pos = node->second.pos;
+      e.meta = node->second.meta;
+      e.content = node->second.content;
+      e.gone_at = 0;
+      e.owner = profile;
+    }
+  }
+  const Published& before = any_repeated ? repeated : base;
 
   // 1. What can be published at all: clean, one of each id, the same type as before.
   std::vector<Item> items;
@@ -1544,7 +1578,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       // Nor does it unpin one of a Profile this snapshot does not speak for (one left out of the send).
       const bool a_pin = pin != before.entries.end() && !pin->second.gone_at && pin->second.type == "pin";
       const bool spoken_for = a_pin && (now.covered.empty() || now.covered.count(pin->second.owner));
-      if (a_pin && (!spoken_for || (now.pins_kept && !RemovedHere(now, given.id, pin->second)))) {
+      if (a_pin && (!spoken_for || (now.pins_kept && RemovalOf(now, given.id, pin->second).empty()))) {
         plan.skipped.push_back({given.id, "STILL_PINNED"});
         still_pinned.insert(given.id);
         continue;
@@ -1870,6 +1904,11 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     for (size_t k = 0; k < n; ++k) {
       const Item& item = items[kids[k]];
       reached[kids[k]] = true;
+      // A joined computer never makes a Profile: when the Hub does not have it (a vault restored to before it existed), nothing of it is sent until the Hub does.
+      if (now.keep_profile_places && item.node.type == "profile" && hub && !hub->empty() && !hub->count(item.node.id)) {
+        if (const auto kept = before.entries.find(item.node.id); kept != before.entries.end()) after.entries[item.node.id] = kept->second;
+        continue;
+      }
       // Another device's open tab (see `held`), or this device's own under an id the browser lists as anything but a pin: nothing is written, the record keeps what it had.
       if (held.count(item.node.id) || (own_held.count(item.node.id) && item.node.type != "pin")) {
         if (const auto kept = before.entries.find(item.node.id); kept != before.entries.end()) after.entries[item.node.id] = kept->second;
@@ -2126,7 +2165,21 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     }
     // (What the Hub already has in the Trash, or no longer has, is the Hub's removal that the browser took: nothing to bring back, and it is dropped here as ever.)
     const bool the_hubs_removal = now.removals_noted && view.known() && (!view.Parent(id, &ignored) || view.HiddenUnder(id, std::set<std::string>()));
-    if (listed_profiles.count(e.owner) && LostNode(now, id, e) && !the_hubs_removal) {  // (a Profile that is not listed any more was deleted: it takes its pins)
+    bool lost = LostNode(now, id, e);
+    // A Profile whose last Space the person deleted and that has no window only lets the snapshot speak for it: each Space needs evidence of its own (a marker, or the note of the deleted last Space),
+    // and what is in a Space that has it goes with it. A Space the record has and nothing names was lost, and so is what is in it.
+    if (now.removals_noted && !lost && now.emptied.count(e.owner) && !now.covered.count(e.owner) && (e.type == "pin" || e.type == "folder" || e.type == "space") && RemovalOf(now, id, e).empty()) {
+      bool evidence = false;
+      std::string at = id;
+      for (size_t step = 0; step <= before.entries.size() && !evidence; ++step) {
+        const auto up = before.entries.find(at);
+        if (up == before.entries.end() || up->second.type == "profile") break;
+        evidence = !RemovalOf(now, at, up->second).empty();
+        at = OwnerOf(up->second.parent);
+      }
+      lost = !evidence;
+    }
+    if (listed_profiles.count(e.owner) && lost && !the_hubs_removal) {  // (a Profile that is not listed any more was deleted: it takes its pins)
       plan.released.insert(id);
       in_place.push_back(id);
       continue;
@@ -2296,13 +2349,14 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       const std::string there = view.LiveProfile(id);
       if (!there.empty() && there != kept.owner && !dropped_set.count(there)) {
         plan.released.insert(id);
+        carried.erase(id);  // (protected: its marker is reported as kept)
         continue;
       }
       // Hidden already when its chain in the Hub (after this plan's moves) reaches the Trash or a node dropped in this very plan, which this plan trashes or finds hidden: not by what
       // the record says was dropped earlier, since a phone may have brought that back.
       if (!view.HiddenUnder(id, dropped_set)) {
         // A Space or folder the person removed with a marker is watched from now on (7.4): what another computer's late command puts inside it is repaired by RepairRemovals.
-        if (removal.size() > 1 && (kept.type == "space" || kept.type == "folder") && !mark_pos(removal).empty()) {
+        if ((kept.type == "space" || kept.type == "folder") && !mark_pos(removal).empty()) {
           RemovalWatch watch;
           watch.root = id;
           watch.deletion = removal;
@@ -2312,8 +2366,19 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
           const auto on_hub = hub ? hub->find(id) : std::map<std::string, HubNode>::const_iterator();
           watch.parent = hub && on_hub != hub->end() && ValidPos(on_hub->second.pos) ? on_hub->second.parent : parent_now;
           watch.pos = hub && on_hub != hub->end() && ValidPos(on_hub->second.pos) ? on_hub->second.pos : kept.pos;
-          for (const auto& [other, up] : *hub_parents) {
-            if (other != id && view.Inside(other, id)) watch.went.insert(other);
+          {  // what is under it on the Hub, down through the children index (the Hub's own, checked against where this plan has moved things)
+            std::vector<std::string> stack = {id};
+            while (!stack.empty()) {
+              const std::string key = stack.back();
+              stack.pop_back();
+              const auto under = hub_kids.find(key);
+              if (under == hub_kids.end()) continue;
+              for (const std::string& kid : under->second) {
+                std::string actual;
+                if (!view.Parent(kid, &actual) || actual != key || !watch.went.insert(kid).second) continue;
+                stack.push_back(kid);
+              }
+            }
           }
           plan.watches.push_back(std::move(watch));
         }
@@ -2326,6 +2391,8 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
   }
   // What each marker came to (PublishPlan::carried_out, ::kept): the thing is in the Trash or gone, or it stays.
   if (now.removals_noted) {
+    std::set<std::string> in_browser_as_page;  // (a node of the snapshot that is not an open tab: a pin that was unpinned is a tab under its own id)
+    for (const PublishNode& n : now.nodes) if (n.type != "tab") in_browser_as_page.insert(n.id);
     for (const auto& [id, marker] : now.removals) {
       if (carried.count(id)) {
         plan.carried_out.insert(marker);
@@ -2333,6 +2400,8 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
         plan.kept.insert(marker);
       } else if (const auto known = before.entries.find(id); known != before.entries.end() && known->second.gone_at && !index.count(id)) {
         plan.carried_out.insert(marker);  // dropped by an earlier plan
+      } else if (view.known() && !in_browser_as_page.count(id) && (!view.Parent(id, &ignored) || view.HiddenUnder(id, std::set<std::string>()) || held.count(id) || own_held.count(id) || plan.opened.count(id))) {
+        plan.carried_out.insert(marker);  // the thing is in the Trash or gone, or is a device's open tab (an unpinned pin): also when the record has no entry for it
       }
     }
     for (const std::string& marker : plan.carried_out) plan.kept.erase(marker);
@@ -2606,8 +2675,12 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
     if (snapshot.removals_noted && !after.is_null()) {
       const std::map<std::string, HubNode> shown = HubNodes(after);
       const RemovalEvidence evidence = RemovalEvidenceOf(after);
+      // This computer's own open tab in the confirmed state is the end of an unpinned pin's marker too.
+      std::map<std::string, HubNode> confirmed_nodes;
+      if (evidence.known && !snapshot.device.empty()) confirmed_nodes = HubNodes(AnswerOf(call("confirmedTree", "{}")));
       const auto removed_on_hub = [&](const std::string& id) {
-        if (evidence.known) return evidence.hidden.count(id) > 0 || evidence.purged.count(id) > 0;
+        if (const auto own = confirmed_nodes.find(id); own != confirmed_nodes.end() && own->second.held_device == snapshot.device) return true;
+        if (evidence.known) return evidence.hidden.count(id) > 0 || evidence.purged.count(id) > 0 || evidence.closed.count(id) > 0;
         return shown.count(id) == 0 || HiddenIn(shown, id);
       };
       std::map<std::string, std::string> hub_id_of;  // marker id -> the Hub id it names
@@ -2681,11 +2754,8 @@ PublishResult PublishNowIsolated(const PublishSnapshot& snapshot, const std::str
       for (const PublishNode& n : snapshot.nodes) if (n.type == "profile") profiles.push_back(n.id);
     }
     if (profiles.size() < 2) return all;
-    PublishResult total = all;
+    PublishResult total = all;  // (what the first attempt carried out before a command was refused stays: the record already says it is dropped)
     total.error.clear();
-    total.carried_out.clear();  // (what each Profile's own send tells, from the record the one before left)
-    total.kept.clear();
-    total.watches.clear();
     std::string record = all.record;
     size_t refusals = 0;
     for (const std::string& profile : profiles) {
@@ -2697,7 +2767,10 @@ PublishResult PublishNowIsolated(const PublishSnapshot& snapshot, const std::str
       total.apply_owed = total.apply_owed || one.apply_owed;
       total.carried_out.insert(one.carried_out.begin(), one.carried_out.end());
       total.kept.insert(one.kept.begin(), one.kept.end());
-      total.watches.insert(total.watches.end(), one.watches.begin(), one.watches.end());
+      for (const RemovalWatch& watch : one.watches) {
+        const bool have = std::any_of(total.watches.begin(), total.watches.end(), [&](const RemovalWatch& w) { return w.root == watch.root && w.deletion == watch.deletion; });
+        if (!have) total.watches.push_back(watch);
+      }
       total.purged_profiles.insert(total.purged_profiles.end(), one.purged_profiles.begin(), one.purged_profiles.end());
       total.purged_ids.insert(total.purged_ids.end(), one.purged_ids.begin(), one.purged_ids.end());
       if (one.error.rfind("COMMAND_REFUSED", 0) == 0) {
