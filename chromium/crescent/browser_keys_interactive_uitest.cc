@@ -420,6 +420,25 @@ IN_PROC_BROWSER_TEST_F(OtherIdentityTest, UnpinnedAtOnceItStaysUnpinned) {
   EXPECT_TRUE(Kept().empty());
   EXPECT_TRUE(RemovedProfilePins(browser()->GetProfile()).contains(kSaved));
 }
+
+// Two saved pins of one page, and the session has one of them. That one is closed at once: the other is put back.
+class TwoPinsOfAPageTest : public KeptPinsTest {
+  void Change(const std::string& identity, base::ListValue& kept) override {
+    ASSERT_EQ(kept.size(), 1u);
+    base::DictValue other = kept.front().GetDict().Clone();
+    other.Set("id", kSaved);
+    kept.Append(std::move(other));
+  }
+};
+IN_PROC_BROWSER_TEST_F(TwoPinsOfAPageTest, PRE_UnpinningOneLeavesTheOther) { Leave(/*pinned=*/true); }
+IN_PROC_BROWSER_TEST_F(TwoPinsOfAPageTest, UnpinningOneLeavesTheOther) {
+  ASSERT_TRUE(Soon([&] { return Pinned() == std::vector<std::string>{Left()}; }));
+  model()->ActivateTabAt(0);
+  Press(ui::VKEY_D, kCtrl);
+  EXPECT_TRUE(Soon([&] { return Pinned() == std::vector<std::string>{kSaved}; }));
+  EXPECT_EQ(Kept(), (std::set<std::string>{kSaved}));
+  EXPECT_FALSE(RemovedProfilePins(browser()->GetProfile()).contains(kSaved));
+}
 IN_PROC_BROWSER_TEST_F(OtherIdentityTest, PRE_LeftAloneItTakesTheSavedIdentity) { Leave(/*pinned=*/true); }
 IN_PROC_BROWSER_TEST_F(OtherIdentityTest, LeftAloneItTakesTheSavedIdentity) {
   EXPECT_TRUE(Soon([&] { return Pinned() == std::vector<std::string>{kSaved}; }));

@@ -996,6 +996,20 @@ void LostPins() {
   older.removed_pins = {{"prof1", pins_in_space}};
   plan = PlanAndApply(&long_address, older, &record, "a Space the person deleted");
   Check(HubParents(long_address.hub->Call("tree", Json::MakeObject())).at(space) == "trash", "the Space deleted goes");
+  // Nothing is asked about when pins were lost with the folders and the Space they were in: those stay with them.
+  {
+    PublishSnapshot lost = without(now, in_space);
+    lost.removed_pins.clear();
+    Published before;
+    Host fresh;
+    PlanAndApply(&fresh, snap, &before, "base");
+    const std::map<std::string, HubNode> there = HubNodes(fresh.hub->Call("tree", Json::MakeObject()));
+    std::set<std::string> holding;
+    for (const std::string& pin : pins_in_space) for (std::string at = there.at(pin).parent; there.count(at); at = there.at(at).parent) holding.insert(at);
+    for (const std::map<std::string, HubNode>* hub : {&there, static_cast<const std::map<std::string, HubNode>*>(nullptr)})
+      for (const DroppedCount& count : CountDropped(lost, before, hub))
+        for (const std::string& id : count.ids) Check(!holding.count(id), "a folder or Space that holds a lost pin is no removal: " + id);
+  }
   // An ordinary tab of an older session with a pin's id does not unpin it on the Hub; one the person unpinned does.
   {
     Host tabs;
@@ -1069,6 +1083,15 @@ void LostPins() {
     const PublishPlan waits = PlanPublish(unwritten, record, "br0wser1");
     Check(waits.ops == 0 && waits.released.empty() && waits.after.Serialize() == kept, "nothing of it is sent");
     Check(SnapshotOfProfiles(unwritten, {"someone-else"}).nodes.size() == unwritten.nodes.size(), "sent alone, another Profile still knows what is in it");
+    // Nor is anything trashed in another Profile meanwhile: a page moved from there into this one has another id here.
+    PublishSnapshot other = without(now, {"pin3"});
+    other.removed_pins = {{"prof1", {"pin3"}}};
+    other.covered = {"prof1"};
+    other.left_out = {"someone-else"};
+    const PublishPlan moved = PlanPublish(other, record, "br0wser1");
+    Check(moved.ops == 0 && moved.released.empty() && moved.after.Serialize() == kept, "a removal waits until every Profile is written");
+    other.left_out.clear();
+    Check(PlanPublish(other, record, "br0wser1").ops == 1, "and goes then");
     unwritten.covered.clear();
     unwritten.left_out.clear();
     Check(PlanPublish(unwritten, record, "br0wser1").ops == 3, "written, all of it is");

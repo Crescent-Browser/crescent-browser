@@ -1256,7 +1256,7 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
       base::BindOnce(
           [](Holder* holder, crescent::sync::PublishSnapshot snapshot, base::FilePath file, std::map<std::string, std::string> profile_of, mass_removal::Answers answers) {
             PublishOutcome outcome;
-            outcome.used = mass_removal::AnswersFor(answers, mass_removal::SpokenFor(snapshot));
+            outcome.used = mass_removal::UsedBySend(answers, snapshot);
             outcome.profile_of = std::move(profile_of);
             outcome.sharing = snapshot.open_tabs;
             outcome.tabs = static_cast<size_t>(std::count_if(snapshot.nodes.begin(), snapshot.nodes.end(), [](const crescent::sync::PublishNode& n) { return n.type == "tab"; }));

@@ -785,6 +785,9 @@ void RealMacRun() {
   Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 5 && looked.nodes.back().id == "space-pb", "one that could not be written is left out, the other is sent");
   const Answers of_pa = AnswersFor(two, SpokenFor(looked));
   Check(of_pa.send_remove.size() == 1 && of_pa.send_keep.empty() && of_pa.apply_remove.empty() && of_pa.apply_keep.count("pa"), "the answers of the Profile that is sent");
+  crescent::sync::PublishSnapshot unwritten = looked;
+  Check(LeaveOutUnwritten(&unwritten, {"pb"}) && unwritten.left_out == std::set<std::string>{"pb"} && UsedBySend(two, unwritten).send_remove.empty() && UsedBySend(two, looked).send_remove.size() == 1,
+        "while a Profile's files are not written nothing is removed, so an agreed removal waits");
   std::vector<Held> none_shown;
   AfterSend(&none_shown, &two, {}, of_pa, {}, /*failed=*/false);
   Check(two.send_remove.empty() && two.send_keep.count("pb"), "the other Profile's answer waits for its own send");

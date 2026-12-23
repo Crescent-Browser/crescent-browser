@@ -2079,7 +2079,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       continue;
     }
     // The browser has it (an address the Hub does not take, a folder that is not there): it was not removed, and the Hub keeps what it was last given.
-    if (refused.count(id)) {
+    if (refused.count(id) || !now.left_out.empty()) {  // (or it may be in a Profile that is left out: publisher.h)
       after.entries[id] = e;
       in_place.push_back(id);
       continue;
@@ -2943,6 +2943,20 @@ std::vector<DroppedCount> CountDropped(const PublishSnapshot& now, const Publish
       }
       return false;
     };
+    // The folders and Spaces that hold a lost pin stay with it (PlanPublish), so they are no removal either.
+    std::set<std::string> holding;
+    for (const auto& [lost, entry] : record.entries) {
+      if (entry.gone_at || have.count(lost) || hub_hidden(lost) || !LostPin(now, lost, entry)) continue;
+      std::string at = lost;
+      for (size_t step = 0; step <= record.entries.size() + (hub ? hub->size() : 0); ++step) {
+        const auto there = hub ? hub->find(at) : std::map<std::string, HubNode>::const_iterator();
+        const auto known = record.entries.find(at);
+        if (hub && there != hub->end()) at = OwnerOf(there->second.parent);
+        else if (known != record.entries.end()) at = OwnerOf(known->second.parent);
+        else break;
+        if (!holding.insert(at).second) break;
+      }
+    }
     std::map<std::string, DroppedCount> by_profile;
     for (const auto& [id, e] : record.entries) {
       if (e.gone_at || e.type == "profile" || e.owner.empty()) continue;
@@ -2950,7 +2964,7 @@ std::vector<DroppedCount> CountDropped(const PublishSnapshot& now, const Publish
       DroppedCount& count = by_profile[e.owner];
       count.profile = e.owner;
       ++count.total;
-      if (!have.count(id) && !hub_hidden(id) && !LostPin(now, id, e)) {  // (a lost pin is brought back, not sent: nothing to ask about)
+      if (!have.count(id) && !hub_hidden(id) && !holding.count(id) && !LostPin(now, id, e)) {  // (a lost pin is brought back, not sent: nothing to ask about)
         ++count.dropped;
         count.ids.insert(id);
       }

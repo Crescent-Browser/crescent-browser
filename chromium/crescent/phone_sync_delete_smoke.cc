@@ -101,6 +101,7 @@ struct ModelProfile {
   bool exists = true;
   bool window = true;  // with a window its pages are read and it is covered; without, it is listed with its Spaces
   bool ephemeral = false;  // a temporary Profile (a policy can force them): never published
+  std::set<std::string> had;  // every pin it was seen with
   CollectedProfile data;
 };
 
@@ -132,7 +133,13 @@ struct Host {
   // What the browser has (CollectPublishSnapshot): every Profile that exists, one with no window as its Spaces and not covered.
   PublishSnapshot Looked() {
     PublishSnapshot s;
-    for (const ModelProfile& p : profiles) {
+    for (ModelProfile& p : profiles) {
+      // The model loses no pin: one it had and has no more was unpinned, or went with its Space or to another Profile, and the browser notes each of these (window_pins.cc: SnapshotRemove).
+      p.data.removed_pins = p.had;
+      for (const CollectedPin& pin : p.data.pins) {
+        p.had.insert(pin.identity);
+        p.data.removed_pins.erase(pin.identity);
+      }
       if (p.exists && ProfileMayBePublished(true, false, false, p.ephemeral)) AppendProfile(p.data, &s, &ids, p.window);  // (the collector: CollectPublishSnapshot)
     }
     return s;
@@ -570,7 +577,7 @@ void AOnePurgedPin() {
 
 // 8. The Hub ids of a moved Space go with it only when the move is final (the review's fourth finding). A move that is taken back must leave the old Profile's ids as they were: a pin a phone
 // made has the phone's id, bound in the ids; moving the binding to the receiving Profile first and taking the move back left the pin in the old Profile under an id of the browser's own,
-// a second node on the Hub, and the phone's original in the Trash. The binding that goes with a move is in the journal, so a start that finds the move done completes it.
+// a second node on the Hub beside the phone's original. The binding that goes with a move is in the journal, so a start that finds the move done completes it.
 void AMoveTakenBackKeepsTheHubIds() {
   for (const bool moved_early : {false, true}) {
     g_scenario = moved_early ? "a move taken back, the Hub ids moved before it was final (the old order)" : "a move taken back, the Hub ids move only when it is final";
@@ -597,7 +604,7 @@ void AMoveTakenBackKeepsTheHubIds() {
     if (!moved_early) {
       Check(after.ops == 0 && h.hub.Live(phone_pin) && h.hub.Live(Hid(kA, kSpaceA, h)) && h.hub.Live(Hid(kA, "pin-a1", h)), "nothing is sent and the Space and its pins stay as they were");
     } else {
-      Check(!h.hub.Live(phone_pin) && after.ops > 0, "(the old order sent the pin again under another id and trashed the phone's: the test sees it)");
+      Check(h.hub.Live(phone_pin) && h.hub.Live(Hid(kA, raw, h)) && after.ops > 0, "(the old order sent the pin again under another id, beside the phone's, which nobody removed: the test sees it)");
     }
   }
 }
