@@ -1514,8 +1514,8 @@ class WelcomeHandler : public content::WebUIMessageHandler {
         if (args.size() > 3 && args[3].is_list())
           for (const auto& token : args[3].GetList())
             if (token.is_string() && !token.GetString().empty()) run.tokens.push_back(token.GetString());
-        run.passwords = !BUILDFLAG(IS_WIN) && args.size() > 4 && args[4].is_bool() && args[4].GetBool() && source &&
-                        !source->safe_storage.empty();
+        run.passwords = args.size() > 4 && args[4].is_bool() && args[4].GetBool() && source &&
+                        ImportOffersPasswords(*source);
         auto_run = std::move(run);
       }
       switch (ShowBrowserImportFor(web_ui()->GetWebContents(), window, source ? std::string(source->name) : std::string(),

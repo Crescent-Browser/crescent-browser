@@ -220,9 +220,9 @@ base::DictValue ExtensionRecords(const base::DictValue& preferences) {
         if(const auto* field=fields->Find(key)) kept.Set(key,Typed(*field,Type::BOOLEAN));
       // A number, or a list of which only whether it is empty is read.
       if(const auto* reasons=fields->Find("disable_reasons")) {
-        if(const auto* list=reasons->GetIfList()) {
+        if(const auto* several=reasons->GetIfList()) {
           base::ListValue numbers;
-          for(const auto& reason:*list) numbers.Append(Typed(reason,Type::INTEGER));
+          for(const auto& reason:*several) numbers.Append(Typed(reason,Type::INTEGER));
           kept.Set("disable_reasons",std::move(numbers));
         } else {
           kept.Set("disable_reasons",Typed(*reasons,Type::INTEGER));
@@ -454,7 +454,11 @@ std::string UsualSourceFolderWords(const ImportSourceInfo& source) {
 #endif
 }
 bool ImportOffersPasswords(const ImportSourceInfo& source) {
-  return !BUILDFLAG(IS_WIN) && !source.safe_storage.empty();
+#if BUILDFLAG(IS_WIN)
+  return false;
+#else
+  return !source.safe_storage.empty();
+#endif
 }
 namespace internal {
 bool SourceFileOpensForTesting(const base::FilePath& folder,const base::FilePath& file) {
@@ -737,7 +741,11 @@ ImportSnapshotBytes ReadBrowserImportSnapshot(const base::FilePath& selected,
   json+="]}";
   // Where "Local State" may name Profiles that have no Preferences here (not on
   // a PC, where only folders make Profiles).
-  const bool named_only=!BUILDFLAG(IS_WIN) && base::PathExists(root.AppendASCII("Local State"));
+#if BUILDFLAG(IS_WIN)
+  constexpr bool named_only=false;
+#else
+  const bool named_only=base::PathExists(root.AppendASCII("Local State"));
+#endif
   if(profiles==0 && !named_only && out.error.empty()) {
     // Usually the wrong folder, or another browser's: say which one is expected.
     const auto usual=UsualSourceFolderWords(*source);
