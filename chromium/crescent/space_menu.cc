@@ -2903,6 +2903,14 @@ void AfterHubIdsMoved(std::shared_ptr<SpaceMove> move, IdsTransfer result) {
   if (!source || !CanEditSpaces(source) || !move->writes.Take(MoveStep::kHubIdsMoved)) return LeaveMoveToTheNextStart(move);
   LoseMovedSpace(move, source);
 }
+base::RepeatingCallback<void(MoveHold, base::OnceClosure)>& MoveHolds() {
+  static base::NoDestructor<base::RepeatingCallback<void(MoveHold, base::OnceClosure)>> hold;  // HoldSpaceMovesForTesting
+  return *hold;
+}
+void GoOnUnlessHeld(MoveHold at, base::OnceClosure go_on) {
+  if (MoveHolds()) return MoveHolds().Run(at, std::move(go_on));
+  std::move(go_on).Run();
+}
 void AfterFinalMark(std::shared_ptr<SpaceMove> move, bool held) {
   if (move->finished) return;
   if (!held) {
@@ -2911,7 +2919,13 @@ void AfterFinalMark(std::shared_ptr<SpaceMove> move, bool held) {
   }
   move->writes.Take(MoveStep::kFinalCommitted);
   move->transferring = true;  // (the watchdog waits: from here the move is finished, or left for the next start)
-  TransferHubIds(move->journal, base::BindOnce(&AfterHubIdsMoved, move));
+  GoOnUnlessHeld(MoveHold::kMarkedFinal, base::BindOnce(&TransferHubIds, move->journal, base::BindOnce(&AfterHubIdsMoved, move)));
+}
+// The point of no return (profile_delete_policy.h): the receiving Profile has everything on disk. The old Profile is not touched until the mark is read back and the Hub ids are moved.
+void MarkFinal(std::shared_ptr<SpaceMove> move) {
+  if (move->finished) return;
+  MarkMoveFinal(move->journal, true);
+  CommitVerified(g_browser_process->local_state(), move->journal, MoveStep::kFinalCommitted, base::BindOnce(&AfterFinalMark, move));
 }
 
 // The pins are in the receiving Profile's session on disk, and everything is looked at once more in this very task before the move is made final.
@@ -2960,9 +2974,7 @@ void AfterSessionWritten(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, 
       return take_back("the Space cannot be taken out of the old Profile");
     }
   }
-  // The point of no return (profile_delete_policy.h): the receiving Profile has everything on disk. The old Profile is not touched until the mark is read back and the Hub ids are moved.
-  MarkMoveFinal(move->journal, true);
-  CommitVerified(g_browser_process->local_state(), move->journal, MoveStep::kFinalCommitted, base::BindOnce(&AfterFinalMark, move));
+  GoOnUnlessHeld(MoveHold::kSessionWritten, base::BindOnce(&MarkFinal, move));
 }
 
 void FinishMove(std::shared_ptr<SpaceMove> move, AdoptedSpace adopted, BrowserWindowInterface* shown) {
@@ -4414,6 +4426,8 @@ std::u16string MoveRowToOtherProfile(BrowserWindowInterface* from, bool is_folde
   FlushSession(target, base::BindOnce(&AfterRowSessionWritten, move));
   return std::u16string();
 }
+
+void HoldSpaceMovesForTesting(base::RepeatingCallback<void(MoveHold, base::OnceClosure)> hold) { MoveHolds() = std::move(hold); }
 
 void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space_id, const base::FilePath& target, base::OnceCallback<void(bool)> done, base::RepeatingCallback<bool()> may_go_on) {
   if (may_go_on && !may_go_on.Run()) {

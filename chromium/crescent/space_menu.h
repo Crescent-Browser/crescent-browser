@@ -75,6 +75,11 @@ void RefreshSpaceTitle(BrowserWindowInterface* browser);
 void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space_id,
                         const base::FilePath& target, base::OnceCallback<void(bool)> done = {}, base::RepeatingCallback<bool()> may_go_on = {});
 
+// Tests only: a move stops at each of these points and goes on when `go_on` is run. Never run (and never destroyed, which takes the move back), it leaves on disk what a browser that stopped there
+// leaves. kSessionWritten: the receiving Profile has all of it, the entry has no mark. kMarkedFinal: the mark is on disk, the old Profile is as it was.
+enum class MoveHold { kSessionWritten, kMarkedFinal };
+void HoldSpaceMovesForTesting(base::RepeatingCallback<void(MoveHold at, base::OnceClosure go_on)> hold);
+
 // At the start of the browser: a move that was interrupted (the browser quit or crashed after the receiving Profile had the Space and before the old one lost it) is taken back, so that no
 // Space is left in two Profiles' registries.
 void RepairInterruptedSpaceMoves();

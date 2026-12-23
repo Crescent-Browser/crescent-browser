@@ -1930,6 +1930,9 @@
     "space_menu.h": {
       "provenance": "crescent"
     },
+    "space_move_interactive_uitest.cc": {
+      "provenance": "crescent"
+    },
     "space_move_row.h": {
       "provenance": "crescent"
     },
