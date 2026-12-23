@@ -2098,7 +2098,7 @@ base::OnceCallback<mac_sync::HubClaim()> HubJudgement(const std::string& account
   }
   auto* local = g_browser_process->local_state();
   return base::BindOnce(&mac_sync::JudgeHubClaim, user_data, mac_sync::PairingsIn(local->GetDict(kAccountReplicasPref), ReadLegacy(local), local->GetString(kHubOwnerPref)),
-                        local->GetDict(kSyncedAccountsPref).Clone(), account, primary.BaseName().AsUTF8Unsafe());
+                        local->GetDict(kSyncedAccountsPref).Clone(), account, primary.BaseName().AsUTF8Unsafe(), sync->UnsettledAccounts());
 }
 }  // namespace
 #endif
@@ -2686,8 +2686,7 @@ void CloudAccount::GiveHubHere(std::string session, std::string action, SetupRep
   });
   steps.retired = base::BindOnce([](const mac_sync::HubClaim& claim) {
     auto* local = g_browser_process->local_state();
-    base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
-    if (mac_sync::FillSyncedAccounts(&all, claim.own)) local->SetDict(kSyncedAccountsPref, std::move(all));
+    mac_sync::MacSync::Get()->WriteSyncedAccounts(claim.own, /*linked=*/false);
     local->ClearPref(kHubVpnPref);  // (the VPN address recorded for that Hub went with it)
     phone_sync::PhoneSync::Get()->CarryNoteToNextStart();  // where its files are, said on the new Hub's card
   });

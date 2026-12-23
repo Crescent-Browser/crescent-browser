@@ -392,13 +392,18 @@ inline SyncedScan ScanSyncedAccounts(const base::FilePath& user_data, const Save
   return synced_accounts_internal::ScanFolders(user_data, synced_accounts_internal::FindProfileFolders(user_data), pairings, links);
 }
 
-// Adds what was found to the map. An account already written down stays; an unknown owner gives way to one that can be named. True when the map changed.
-inline bool FillSyncedAccounts(base::DictValue* map, const std::map<std::string, std::string>& found) {
+// Adds what was found to the map: the one place a name is given to a folder. An account already written down stays, and an unknown owner gives way to one that can be named;
+// `linked`: the folder is linked to that account's library now, which is written over what was. `held` is what a look holds (SyncedScan::unsettled): a name that what could not
+// be read may contradict is written as unknown, which a look that reads everything names. True when the map changed.
+inline bool FillSyncedAccounts(base::DictValue* map, const std::map<std::string, std::string>& found, const std::map<std::string, std::string>& held = {}, bool linked = false) {
   bool changed = false;
   for (const auto& [folder, account] : found) {
     const std::string* known = map->FindString(folder);
-    if (known && (*known != kUnknownAccount || account == kUnknownAccount)) continue;
-    map->Set(folder, account);
+    if (known && (*known == account || (!linked && *known != kUnknownAccount))) continue;
+    const auto hold = held.find(folder);
+    const std::string name = hold == held.end() || hold->second == account ? account : std::string(kUnknownAccount);
+    if (known && *known == name) continue;
+    map->Set(folder, name);
     changed = true;
   }
   return changed;
@@ -431,8 +436,10 @@ struct HubClaim {
   std::map<std::string, std::string> own;  // (set_aside) the Profiles that nothing but that vault has synced: written down as the account's, so that the new Hub takes them
 };
 
-// `map` is crescent.synced_accounts, filled (LearnSyncedAccounts); `pairings` as Local State has them now.
-inline HubClaim JudgeHubClaim(const base::FilePath& user_data, SavedPairings pairings, const base::DictValue& map, const std::string& account, const std::string& primary) {
+// `map` is crescent.synced_accounts, filled (LearnSyncedAccounts); `pairings` as Local State has them now; `held` what that run's looks hold, which asked the pairings'
+// replicas, as this one does not.
+inline HubClaim JudgeHubClaim(const base::FilePath& user_data, SavedPairings pairings, const base::DictValue& map, const std::string& account, const std::string& primary,
+                              const std::map<std::string, std::string>& held = {}) {
   namespace internal = synced_accounts_internal;
   const base::FilePath hub = user_data.AppendASCII("Crescent Sync");
   HubClaim out;
@@ -468,7 +475,8 @@ inline HubClaim JudgeHubClaim(const base::FilePath& user_data, SavedPairings pai
     std::string said = written && *written != kUnknownAccount ? *written : std::string();
     if (said.empty()) {
       if (const auto found = others.found.find(folder); found != others.found.end()) said = found->second;
-      else if (const auto held = others.unsettled.find(folder); held != others.unsettled.end()) said = held->second;
+      else if (const auto unread = others.unsettled.find(folder); unread != others.unsettled.end()) said = unread->second;
+      if (const auto hold = held.find(folder); hold != held.end()) said = said.empty() || said == hold->second ? hold->second : std::string(kUnknownAccount);
     }
     // (Nothing but the Hub names it: nobody's library, which the account takes with the Hub.)
     if (!theirs && !said.empty() && said != account) out.set_aside = true;
@@ -477,13 +485,15 @@ inline HubClaim JudgeHubClaim(const base::FilePath& user_data, SavedPairings pai
   if (!out.set_aside) out.own.clear();
   // Whether the account's Hub, this one or the empty one, reads the Profile it starts from (FoldersKeptFromHub, with what will be written down).
   base::DictValue judged = map.Clone();
-  FillSyncedAccounts(&judged, others.found);
-  FillSyncedAccounts(&judged, out.own);
+  FillSyncedAccounts(&judged, others.found, held);
+  FillSyncedAccounts(&judged, out.own, held);
+  std::map<std::string, std::string> unsettled = held;
+  unsettled.insert(others.unsettled.begin(), others.unsettled.end());
   std::set<std::string> published;
   if (!out.set_aside) {
     for (const auto& [folder, claim] : read) published.insert(folder);
   }
-  out.eligible = !FoldersKeptFromHub(judged, others.unsettled, account, published).contains(primary);
+  out.eligible = !FoldersKeptFromHub(judged, unsettled, account, published).contains(primary);
   return out;
 }
 

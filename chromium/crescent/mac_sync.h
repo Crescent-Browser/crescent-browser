@@ -125,6 +125,10 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   std::set<std::string> FoldersKeptFromHub(const std::set<std::string>& published) const;
   // The Hub has read these folders for its account: whose library they hold is written down, as a joined computer writes it when it links one.
   void NoteHubRead(const std::map<std::string, std::string>& id_folders);
+  // What this run's looks hold (SyncedScan::unsettled).
+  const std::map<std::string, std::string>& UnsettledAccounts() const { return unsettled_accounts_; }
+  // The one writer of names into kSyncedAccountsPref: each is judged against that hold (synced_accounts.h: FillSyncedAccounts). True when something was written.
+  bool WriteSyncedAccounts(const std::map<std::string, std::string>& found, bool linked);
   // "Sync now": a round at once, whatever the back-off.
   void SyncNow();
   // Whether what was last pulled is recent enough to plan themes and site icons from (theme_sync_browser.cc, site_icon_sync.cc).

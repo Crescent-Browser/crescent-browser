@@ -1157,6 +1157,45 @@ void SyncedAccountsOfABindingHeld() {
         "a Profile nothing names is not taken for the account of the file that is cut short");
 }
 
+// Every name written down goes through FillSyncedAccounts with what the run's looks hold: the open pairing's links, the Hub's reads and a claim's Profiles alike.
+void SyncedAccountsHeldAreNotWritten() {
+  using crescent::mac_sync::FillSyncedAccounts;
+  using crescent::mac_sync::JudgeHubClaim;
+  using crescent::mac_sync::PairingsIn;
+  base::DictValue map;
+  const auto written = [&map](const char* folder) {
+    const std::string* account = map.FindString(folder);
+    return account ? *account : std::string();
+  };
+  const std::map<std::string, std::string> held{{"Default", "?"}, {"Profile 1", "user-a"}};
+  Check(FillSyncedAccounts(&map, {{"Default", "user-a"}, {"Profile 1", "user-a"}, {"Profile 2", "user-a"}}, held, /*linked=*/true) && written("Default") == "?",
+        "a link to a Profile nobody can tell about is not written down as the pairing's");
+  Check(written("Profile 1") == "user-a" && written("Profile 2") == "user-a", "one held as that account, or not held, is");
+  Check(!FillSyncedAccounts(&map, {{"Default", "user-a"}}, held, /*linked=*/true) && written("Default") == "?", "nor on the next pull");
+  Check(FillSyncedAccounts(&map, {{"Profile 1", "user-b"}}, held, /*linked=*/true) && written("Profile 1") == "?", "linked to another account than the one it is held as: nobody can tell");
+  map.Set("Profile 3", "user-a");
+  Check(!FillSyncedAccounts(&map, {{"Profile 3", "user-a"}}, {{"Profile 3", "?"}}, /*linked=*/true) && written("Profile 3") == "user-a", "what was written before the hold stays");
+  Check(FillSyncedAccounts(&map, {{"Default", "user-a"}}) && written("Default") == "user-a", "a later look that reads everything names it");
+
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a user data folder");
+  const base::FilePath root = dir.GetPath();
+  const auto put = [&root](const std::string& folder, const char* file, const std::string& text) {
+    const base::FilePath to = root.AppendASCII(folder);
+    return base::CreateDirectory(to) && base::WriteFile(to.AppendASCII(file), text);
+  };
+  Check(put("Default", "Preferences", "{\"crescent\":{\"profile_id\":\"mine\"}}") && put("Crescent Sync", "hub.sqlite", "vault") &&
+            put("Crescent Sync", "profiles.json", "{\"profiles\":{\"mine\":\"Default\"}}"),
+        "nobody's Hub, which has read the Profile");
+  const auto none = PairingsIn({}, {}, "");
+  auto claim = JudgeHubClaim(root, none, {}, "user-b", "Default");
+  Check(!claim.set_aside && claim.eligible, "with nothing held the account takes it");
+  claim = JudgeHubClaim(root, none, {}, "user-b", "Default", {{"Default", "?"}});
+  Check(claim.set_aside && claim.own.empty() && !claim.eligible, "held: the vault is not given, the Profile not written down as the account's, and no Hub starts from it");
+  claim = JudgeHubClaim(root, none, {}, "user-b", "Default", {{"Default", "user-b"}});
+  Check(!claim.set_aside && claim.eligible, "held as this account's own: nothing changes");
+}
+
 // A Hub turned on with no account took every Profile there was. Before it is given to an account, what it holds is looked at: another account's library in it, and it is
 // set aside.
 void HubClaimLooksIntoTheVault() {
@@ -3049,6 +3088,7 @@ int main() {
   SyncedAccountsOfARejoinCutShort();
   SyncedAccountsOfASetAsideCutShort();
   SyncedAccountsOfABindingHeld();
+  SyncedAccountsHeldAreNotWritten();
   HubClaimLooksIntoTheVault();
   HubStartsFromAProfileItReads();
   HubRestsWhileItIsJudged();
