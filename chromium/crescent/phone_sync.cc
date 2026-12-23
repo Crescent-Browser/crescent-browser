@@ -2425,21 +2425,21 @@ void PhoneSync::QueueSendOwed(bool something_to_send_from) {
   }
 }
 
-void PhoneSync::SendBeforeDeletion(SendDone done) {
-  SyncStepBeforeDelete(std::move(done), 0);
+void PhoneSync::SendBeforeDeletion(const base::FilePath& deleted, SendDone done) {
+  SyncStepBeforeDelete(deleted, std::move(done), 0);
 }
 
 // What phone sync is at the delete (profile_delete_policy.h: SyncStateBeforeDelete): off is silent, running sends, starting is waited for, one that did not start is a send that failed.
-void PhoneSync::SyncStepBeforeDelete(SendDone done, int waits) {
+void PhoneSync::SyncStepBeforeDelete(base::FilePath deleted, SendDone done, int waits) {
   runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce([](base::FilePath file) { return base::PathExists(file); }, Directory().AppendASCII(kEnabledFile)),
-                                      base::BindOnce(&PhoneSync::OnTurnedOn, weak_factory_.GetWeakPtr(), std::move(done), waits));
+                                      base::BindOnce(&PhoneSync::OnTurnedOn, weak_factory_.GetWeakPtr(), std::move(deleted), std::move(done), waits));
 }
 
-void PhoneSync::OnTurnedOn(SendDone done, int waits, bool turned_on) {
+void PhoneSync::OnTurnedOn(base::FilePath deleted, SendDone done, int waits, bool turned_on) {
   // The line that says the delete is waiting for phone sync goes as soon as the wait is over, however it ends (a send, a failed one, or phone sync off).
   const std::u16string waiting = u"Waiting for phone sync to start before the Profile is deleted…";
   const SyncView view = view_.kind == View::Kind::kOn ? SyncView::kOn : view_.kind == View::Kind::kStarting ? SyncView::kStarting : view_.kind == View::Kind::kError ? SyncView::kError : SyncView::kOff;
-  const SyncBeforeDelete step = SyncStateBeforeDelete(view, turned_on || view_.kind != View::Kind::kOff, waits);
+  const SyncBeforeDelete step = SyncStateBeforeDelete(view, turned_on || view_.kind != View::Kind::kOff, waits, ProfilePinsUnread(deleted));
   if (step != SyncBeforeDelete::kWait && view_.message == waiting) {
     view_.message.clear();
     Notify();
@@ -2456,15 +2456,15 @@ void PhoneSync::OnTurnedOn(SendDone done, int waits, bool turned_on) {
       RunRecordOp(base::BindOnce(&PhoneSync::SendOp, weak_factory_.GetWeakPtr(), 0, 0, std::move(done)));
       return;
     case SyncBeforeDelete::kBehind:
-      // Turned on and not running (it did not start, or took too long): the same as a send that failed.
-      std::move(done).Run(BeforeDelete::kGoOnBehind, view_.error.empty() ? std::string("NOT_RUNNING") : view_.error);
+      // Turned on and not running (it did not start, or took too long), or the Profile stayed unread: the same as a send that failed.
+      std::move(done).Run(BeforeDelete::kGoOnBehind, view_.error.empty() ? std::string(view == SyncView::kOn ? "NOT_READY" : "NOT_RUNNING") : view_.error);
       return;
     case SyncBeforeDelete::kWait:
-      if (waits == 0) {
+      if (waits == 0 && view != SyncView::kOn) {
         Tell(waiting);
       }
       base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
-          FROM_HERE, base::BindOnce(&PhoneSync::SyncStepBeforeDelete, weak_factory_.GetWeakPtr(), std::move(done), waits + 1), base::Milliseconds(kStartWaitMs));
+          FROM_HERE, base::BindOnce(&PhoneSync::SyncStepBeforeDelete, weak_factory_.GetWeakPtr(), std::move(deleted), std::move(done), waits + 1), base::Milliseconds(kStartWaitMs));
       return;
   }
 }

@@ -144,6 +144,10 @@ void SyncStates() {
   Check(SyncStateBeforeDelete(SyncView::kStarting, true, kStartWaits) == SyncBeforeDelete::kBehind, "starting for too long: a send that failed");
   Check(SyncStateBeforeDelete(SyncView::kOff, true, 0) == SyncBeforeDelete::kWait && SyncStateBeforeDelete(SyncView::kOff, true, kStartWaits) == SyncBeforeDelete::kBehind, "turned on but not started yet (the launch): wait, then a send that failed");
   Check(SyncStateBeforeDelete(SyncView::kError, true, 0) == SyncBeforeDelete::kBehind, "turned on and it did not start: a send that failed, at once");
+  Check(SyncStateBeforeDelete(SyncView::kOn, true, 0, true) == SyncBeforeDelete::kWait && SyncStateBeforeDelete(SyncView::kOn, true, kStartWaits - 1, true) == SyncBeforeDelete::kWait,
+        "the Profile being deleted is not read yet: the send waits for it, or it would go without its pins");
+  Check(SyncStateBeforeDelete(SyncView::kOn, true, kStartWaits, true) == SyncBeforeDelete::kBehind, "and unread for too long: a send that failed, and the person is told");
+  Check(SyncStateBeforeDelete(SyncView::kOff, false, 0, true) == SyncBeforeDelete::kOff, "with phone sync off nothing is waited for");
 }
 
 void TheList() {

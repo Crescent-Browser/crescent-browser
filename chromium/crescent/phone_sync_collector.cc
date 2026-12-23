@@ -534,6 +534,12 @@ bool AnyProfileRestoring() {
   return false;
 }
 
+bool ProfilePinsUnread(const base::FilePath& path) {
+  auto* manager = g_browser_process->profile_manager();
+  Profile* profile = manager ? manager->GetProfileByPath(path) : nullptr;
+  return profile && NotSettled(profile);
+}
+
 void RefreshWindowlessProfiles(base::OnceClosure done) {
   auto* manager = g_browser_process->profile_manager();
   struct Job {

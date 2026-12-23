@@ -10,6 +10,7 @@
 #include <set>
 #include <string>
 
+#include "base/files/file_path.h"
 #include "base/functional/callback.h"
 
 #include <native/core/sync/publisher.h>
@@ -67,6 +68,8 @@ void RefreshWindowlessProfiles(base::OnceClosure done);
 // this computer's open tabs is sent or taken away from the Hub on the strength of it (phone_sync_collect.h: OwnTabsWithoutCoverage). UI thread only.
 bool BrowserIsQuitting();
 bool AnyProfileRestoring();
+// The loaded Profile in `path` is one a snapshot leaves out for now: still restoring, or with a restored pin the put-back pass may rename. UI thread only.
+bool ProfilePinsUnread(const base::FilePath& path);
 
 }  // namespace crescent::phone_sync
 

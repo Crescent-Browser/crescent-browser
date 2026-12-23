@@ -430,10 +430,11 @@ SendWithNoWindowRule SendWithNoWindow() {
   return {BeforeDelete::kGoOnBehind, true};
 }
 
-SyncBeforeDelete SyncStateBeforeDelete(SyncView view, bool turned_on, int waits) {
+SyncBeforeDelete SyncStateBeforeDelete(SyncView view, bool turned_on, int waits, bool unread) {
   switch (view) {
     case SyncView::kOn:
-      return SyncBeforeDelete::kSend;
+      if (!unread) return SyncBeforeDelete::kSend;
+      return waits >= kStartWaits ? SyncBeforeDelete::kBehind : SyncBeforeDelete::kWait;
     case SyncView::kError:
       return SyncBeforeDelete::kBehind;
     case SyncView::kStarting:

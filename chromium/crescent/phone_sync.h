@@ -181,7 +181,7 @@ class PhoneSync : private ProfileDeletionObserver {
   // Step 0: sends the browser's state and waits for it to go through (as many passes as the publisher has ops, at most three, and kSendTries tries), then runs `done` with what to do:
   // kGoOn (it went through, or phone sync is off, or the record cannot be read and the delete replaces it) or kGoOnBehind (it keeps failing: the delete goes on, and the person is told) and the error.
   using SendDone = base::OnceCallback<void(BeforeDelete, const std::string& error)>;
-  void SendBeforeDeletion(SendDone done);
+  void SendBeforeDeletion(const base::FilePath& deleted, SendDone done);
   // Just before webui::DeleteProfileAtPath: the Profile is about to be deleted by the person. `outcome` runs once, true when the deletion became certain (it was handed to the core:
   // ForgetDeletedProfile, once the list of deleted Profiles has the id) and false when it was called off (a page answered "Leave site?" with Stay; a send follows).
   void ExpectDeletion(Deletion deletion, base::OnceCallback<void(bool deleted)> outcome);
@@ -326,8 +326,8 @@ class PhoneSync : private ProfileDeletionObserver {
   void LoadDeviceLabels(base::OnceClosure then);
   void SaveDeviceLabels();
   void SendOp(int tries, int pass, SendDone done);
-  void SyncStepBeforeDelete(SendDone done, int waits);
-  void OnTurnedOn(SendDone done, int waits, bool turned_on);
+  void SyncStepBeforeDelete(base::FilePath deleted, SendDone done, int waits);
+  void OnTurnedOn(base::FilePath deleted, SendDone done, int waits, bool turned_on);
   void ForgetWithIds(std::string id, std::optional<std::string> ids_text);
   void RetryReconcile();
   void OnSendOp(int tries, int pass, SendDone done, PublishOutcome outcome);

@@ -413,9 +413,11 @@ SendWithNoWindowRule SendWithNoWindow();
 // What a delete does about phone sync, from what phone sync is at that moment. `kOff`: it is turned off (no marker): nothing to send, and nothing to say. `kWait`: it is turned on and
 // not running yet (starting, or the browser is still at its launch): the send has to wait for it, with a cap (kStartWaits looks, kStartWaitMs apart); then it is a send that failed.
 // `kSend`: running. `kBehind`: turned on and it did not start: no send is possible, which is a send that failed (the delete goes on and the person is told).
+// `unread`: the Profile being deleted cannot be read yet (phone_sync_collector.h: ProfilePinsUnread). A send now would leave its pins out and still go through, so it is waited for
+// with the same cap, and then it is a send that failed too.
 enum class SyncView { kOff, kStarting, kOn, kError };
 enum class SyncBeforeDelete { kOff, kWait, kSend, kBehind };
-SyncBeforeDelete SyncStateBeforeDelete(SyncView view, bool turned_on, int waits);
+SyncBeforeDelete SyncStateBeforeDelete(SyncView view, bool turned_on, int waits, bool unread = false);
 inline constexpr int kStartWaits = 30;
 inline constexpr int kStartWaitMs = 500;
 
