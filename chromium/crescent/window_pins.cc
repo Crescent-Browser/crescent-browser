@@ -53,6 +53,7 @@
 #include "content/public/browser/web_contents_observer.h"
 #include "content/public/browser/web_contents_user_data.h"
 #include "crescent/command_bar.h"
+#include "crescent/crash_recovery.h"
 #include "crescent/kept_pins.h"
 #include "crescent/quick_window.h"
 #include "crescent/space_menu.h"
@@ -917,6 +918,14 @@ bool UnpinReported(const Profile* profile, const std::string& identity) {
   });
 }
 
+// The pins removed from the Profile, those whose unpin is still waiting for its pass included.
+std::set<std::string> PinsRemovedHere(Profile* profile) {
+  std::set<std::string> removed = RemovedProfilePins(profile);
+  for (const PinNote& note : Notes())
+    if (note.profile.get() == profile && !note.facts.pinned && note.kind != PinChangeKind::kLoad) removed.insert(note.facts.identity);
+  return removed;
+}
+
 void ReportPinnedHere(tabs::TabInterface* tab) {
   TRACE_EVENT0("views", "Crescent.WindowPins.ReportPinnedHere");
   // Pinning the tab reported it already (crescent_stash.cc SetPinned); the report now says how it came to be a pin.
@@ -1306,8 +1315,7 @@ void PutBackKeptPins(base::WeakPtr<Profile> profile) {
   }
   const std::vector<RetainedPin>& carried = CarriedPins(profile.get());
   const std::vector<RetainedPin> order = WithCarriedPins(SnapshotPins(profile.get()), carried, {});
-  std::vector<RetainedPin> missing = KeptPinsToPutBack(order, carried, held, RemovedProfilePins(profile.get()), spaces, folders);
-  std::erase_if(missing, [&](const RetainedPin& pin) { return UnpinReported(profile.get(), pin.identity); });
+  const std::vector<RetainedPin> missing = KeptPinsToPutBack(order, carried, held, PinsRemovedHere(profile.get()), spaces, folders);
   if (missing.empty()) return;
 
   auto plan = std::make_shared<FillPlan>();
@@ -1754,6 +1762,10 @@ void FlushPinSync() {
   FlushNotes();  // (the task already posted for these finds nothing left to do)
   RefreshDueSnapshots();
   SaveDueKeptPins();
+}
+
+void AddRemovedPins(Profile* profile, PresentPins* present) {
+  for (const std::string& identity : PinsRemovedHere(profile)) present->Removed(identity);
 }
 
 std::set<std::string> RemovedProfilePins(Profile* profile) {

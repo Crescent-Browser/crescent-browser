@@ -20,7 +20,6 @@ test('the first window of a Profile asks once for its saved pins to be put back'
 test('they are put back after the windows are restored, never one removed, into every window', () => {
   const put = body('void PutBackKeptPins(base::WeakPtr<Profile> profile) {');
   assert.match(put, /if \(ProfileIsRestoring\(profile\.get\(\)\) \|\| TabDragController::IsActive\(\)\) \{\n\s*SchedulePutBack\(profile\.get\(\)\);\n\s*return;/);
-  assert.match(put, /KeptPinsToPutBack\(order, carried, held, RemovedProfilePins\(profile\.get\(\)\), spaces, folders\)/);
-  assert.match(put, /UnpinReported\(profile\.get\(\), pin\.identity\)/);
+  assert.match(put, /KeptPinsToPutBack\(order, carried, held, PinsRemovedHere\(profile\.get\(\)\), spaces, folders\)/);
   assert.match(put, /for \(BrowserWindowInterface\* window : windows\) AddBatch\(window->GetWeakPtr\(\), plan, 0\);/);
 });
