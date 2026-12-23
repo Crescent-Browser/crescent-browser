@@ -2008,6 +2008,12 @@
     "sync_bonjour_win.cc": {
       "provenance": "crescent"
     },
+    "sync_bonjour_win.h": {
+      "provenance": "crescent"
+    },
+    "sync_bonjour_win_smoke.cc": {
+      "provenance": "crescent"
+    },
     "sync_client_available.h": {
       "provenance": "crescent"
     },

@@ -1524,13 +1524,20 @@ source_set("sync_bonjour") {
   sources = [ "sync_bonjour.cc", "sync_bonjour.h" ]
   public_deps = [ "//base" ]
   if (is_win) {
-    sources += [ "sync_bonjour_win.cc", "sync_dns_sd.h" ]
+    sources += [ "sync_bonjour_win.cc", "sync_bonjour_win.h", "sync_dns_sd.h" ]
     libs = [ "dnsapi.lib", "ws2_32.lib" ]
   }
 }
 executable("sync_dns_sd_smoke") {
   testonly = true
   sources = [ "sync_dns_sd.h", "sync_dns_sd_smoke.cc" ]
+}
+if (is_win) {
+  executable("sync_bonjour_win_smoke") {
+    testonly = true
+    sources = [ "sync_bonjour_win_smoke.cc" ]
+    deps = [ ":sync_bonjour", "//base" ]
+  }
 }
 if (is_mac) {
   executable("sync_bonjour_smoke") {
@@ -1965,6 +1972,7 @@ group("sync_core_smokes") {
   if (is_win) {
     deps += [
       ":private_folder_smoke",
+      ":sync_bonjour_win_smoke",  # stand-ins for windns.h: nothing is asked of the network
       ":windows_firewall_smoke",
     ]
   }
