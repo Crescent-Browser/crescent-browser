@@ -267,8 +267,22 @@ try {
     if (scenario === 'folders' || scenario === 'both') delete c.sidebar_folders;
     if (scenario === 'old') { c.workspace_registry = older.workspace_registry; if (older.sidebar_folders) c.sidebar_folders = older.sidebar_folders; else delete c.sidebar_folders; }
     if (scenario === 'markers-lost') { delete c.removal_markers; }
-    if (scenario === 'profile-id') delete c.profile_id;
+    if (scenario === 'profile-id' || scenario === 'profile-id-both') delete c.profile_id;
   });
+  if (scenario === 'profile-id-both') await rm(join(profile, 'Default', 'crescent-profile-id.txt'), {force: true});  // (the id is in neither: the link of the folder gives it back)
+  const localStateFile = join(profile, 'Local State');
+  const editLocalState = async f => { const state = JSON.parse(await readFile(localStateFile, 'utf8')); f(state); await writeFile(localStateFile, JSON.stringify(state)); };
+  if (scenario === 'copied-folder') {
+    // The folder is copied (to another place on this computer) with its Preferences damaged: the copy carries the file with the original's id, and must not take it.
+    const {cp} = await import('node:fs/promises');
+    await cp(join(profile, 'Default'), join(profile, 'Profile 2'), {recursive: true});
+    const copied = JSON.parse(await readFile(join(profile, 'Profile 2', 'Preferences'), 'utf8')); delete copied.crescent.profile_id; await writeFile(join(profile, 'Profile 2', 'Preferences'), JSON.stringify(copied));
+    await editLocalState(state => { state.profile.info_cache['Profile 2'] = {...state.profile.info_cache.Default, name: 'A copy'}; state.profile.last_active_profiles = ['Default', 'Profile 2']; });
+  }
+  if (scenario === 'new-profile') {
+    // A Profile made now (its folder does not exist): it gets its id within a moment, on a computer that has joined a Hub.
+    await editLocalState(state => { state.profile.info_cache['Profile 9'] = {name: 'Brand new'}; state.profile.last_active_profiles = ['Default', 'Profile 9']; });
+  }
   if (flag('--ledger') === 'drop') await rm(join(profile, 'Crescent Sync Client', 'removals.json'), {force: true});
   for (const f of (flag('--drop-file') ?? '').split(',').filter(Boolean)) await rm(join(profile, 'Crescent Sync Client', f), {force: true});
   const mark = (await trace()).length; await startBrowser();
@@ -284,7 +298,17 @@ try {
   console.log(`${label} | states ${states.length}, last has ${end ? end.nodes.length : '?'} nodes, missing: ${end ? wanted2.filter(w => !end.nodes.some(n => n.id === w)).map(w => w.slice(-6)).join(',') : '?'}; events: ${[...new Set((await trace()).slice(mark).map(e => e.event))].join(',')}`);
   const moved = [...placeBefore].filter(([k, p]) => hubAfter.has(k) && hubAfter.get(k).parent !== p).map(([k]) => k.slice(-6));
   report(`nothing moved on the Hub (${moved.length} moved: ${moved.slice(0, 5).join(',')})`, moved.length === 0);
-  { const pf = JSON.parse(await readFile(prefsFile, 'utf8')).crescent ?? {}; const idFile = await readFile(join(profile, 'Default', 'crescent-profile-id.txt'), 'utf8').catch(() => 'none'); console.log(`${label} | profile id now ${String(pf.profile_id).slice(0, 8)} (Hub's ${P.slice(0, 8)}), id file ${idFile.trim().slice(0, 8)}, state profile ${end?.nodes?.find(n => n.type === 'profile')?.id?.slice(0, 8)}`); }
+  { const pf = JSON.parse(await readFile(prefsFile, 'utf8')).crescent ?? {}; const idFile = await readFile(join(profile, 'Default', 'crescent-profile-id.txt'), 'utf8').catch(() => 'none'); console.log(`${label} | profile id now ${String(pf.profile_id).slice(0, 8)} (Hub's ${P.slice(0, 8)}), id file ${idFile.trim().slice(0, 8)}, state profile ${end?.nodes?.find(n => n.type === 'profile')?.id?.slice(0, 8)}`);
+    if (scenario.startsWith('profile-id') || scenario === 'copied-folder' || scenario === 'new-profile') report(`the Profile has the Hub's id again, and its file says it`, pf.profile_id === P && idFile.trim() === P && end?.nodes?.find(n => n.type === 'profile')?.id === P); }
+  if (scenario === 'copied-folder' || scenario === 'new-profile') {
+    await browser.stop(); await pause(1500);
+    const folder = scenario === 'copied-folder' ? 'Profile 2' : 'Profile 9';
+    const other = JSON.parse(await readFile(join(profile, folder, 'Preferences'), 'utf8').catch(() => '{}')).crescent ?? {};
+    const otherFile = (await readFile(join(profile, folder, 'crescent-profile-id.txt'), 'utf8').catch(() => '')).trim();
+    const valid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+    report(`${folder} has an id of its own (${String(other.profile_id).slice(0, 8)}), not the Hub's, and its file says it`, valid.test(other.profile_id ?? '') && other.profile_id !== P && otherFile === other.profile_id);
+    report('and the Hub got no second Profile of the Hub\'s id (the copy is not linked)', [...hubAfter.values()].filter(n => n.type === 'profile' && n.id === P).length === 1);
+  }
   { const cr = JSON.parse(await readFile(prefsFile, 'utf8')).crescent ?? {}; console.log(`${label} | registry spaces: ${(cr.workspace_registry?.spaces ?? []).map(sp => sp.name + (sp.standin ? '(standin)' : '')).join(', ')}; stand-in events: ${(await trace()).slice(mark).filter(e => /stand/.test(e.event)).length}`); }
   report('and the browser has them again', !!end && wanted2.every(w => end.nodes.some(n => n.id === w)));
   await browser.stop(); hubSay('quit'); await pause(500); hub.kill('SIGTERM'); await rm(dir, {recursive: true, force: true}); process.exit(0);

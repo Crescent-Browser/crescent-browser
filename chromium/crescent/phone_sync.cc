@@ -235,7 +235,6 @@ PhoneSync::PhoneSync()
   SetProfileDeletionObserver(this);
   {
     // What the person asked to delete before the last quit or kill (a small file, read once).
-    base::ScopedAllowBlocking allow;
     std::string text;
     if (base::ReadFileToStringWithMaxSize(Directory().AppendASCII(kAskedFile), &text, 1 << 20)) {
       const std::optional<base::DictValue> parsed = base::JSONReader::ReadDict(text, base::JSON_PARSE_RFC);
@@ -309,11 +308,8 @@ void PhoneSync::RunQaDeletions() {
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
   if (!file || !manager) return;
   std::string text;
-  {
-    base::ScopedAllowBlocking allow;
-    if (!base::ReadFileToStringWithMaxSize(*file, &text, 1 << 20)) return;
-    base::DeleteFile(*file);
-  }
+  if (!base::ReadFileToStringWithMaxSize(*file, &text, 1 << 20)) return;
+  base::DeleteFile(*file);
   for (const std::string_view line : base::SplitStringPiece(text, "\n", base::TRIM_WHITESPACE, base::SPLIT_WANT_NONEMPTY)) {
     const std::optional<base::DictValue> command = base::JSONReader::ReadDict(line, base::JSON_PARSE_RFC);
     const std::string* folder = command ? command->FindString("folder") : nullptr;
@@ -2093,7 +2089,7 @@ void PhoneSync::OnProfileDeletionAsked(const base::FilePath& path, bool by_perso
 
 void PhoneSync::KeepAskedFolders() {
   const base::FilePath directory = Directory();
-  base::ScopedAllowBlocking allow;  // (a few bytes, once for each deletion the person asks for; it must be done before the deletion begins)
+  // (A few bytes, written on this thread: it must be on disk before the deletion begins.)
   const base::FilePath file = directory.AppendASCII(kAskedFile);
   if (asked_folders_.empty()) {
     base::DeleteFile(file);
