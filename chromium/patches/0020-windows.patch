@@ -1103,10 +1103,10 @@ index c9a4a701a7..5094f4a692 100644
    const std::wstring html_prog_id(GetBrowserProgId(suffix));
    for (auto association : ShellUtil::kPotentialFileAssociations) {
 diff --git a/components/constrained_window/constrained_window_views.cc b/components/constrained_window/constrained_window_views.cc
-index cd235694d9..593dc98f80 100644
+index cd235694d9..ab3d12a493 100644
 --- a/components/constrained_window/constrained_window_views.cc
 +++ b/components/constrained_window/constrained_window_views.cc
-@@ -367,6 +367,33 @@ views::Widget* CreateBrowserModalDialogViews(views::DialogDelegate* dialog,
+@@ -367,6 +367,35 @@ views::Widget* CreateBrowserModalDialogViews(views::DialogDelegate* dialog,
          ->OnPositionRequiresUpdate();
      ConfigureDesiredBoundsDelegate(dialog, host);
    }
@@ -1127,9 +1127,11 @@ index cd235694d9..593dc98f80 100644
 +                                    : widget->GetWindowBoundsInScreen();
 +      gfx::Rect place(window.CenterPoint(), size);
 +      place.Offset(-size.width() / 2, -size.height() / 2);
-+      place.AdjustToFit(display::Screen::Get()
-+                            ->GetDisplayMatching(window)
-+                            .work_area());
++      place.AdjustToFit(
++          display::Screen::Get()
++              ->GetDisplayNearestWindow((over ? over.get() : widget)
++                                            ->GetNativeWindow())
++              .work_area());
 +      return place;
 +    };
 +    dialog->set_desired_bounds_delegate(
@@ -1214,6 +1216,25 @@ index 1c77664e69..f5a8af1a04 100644
        theme->forced_colors() != ui::ColorProviderKey::ForcedColors::kNone) {
      const bool is_hover_or_pressed =
          (state == STATE_HOVERED || state == STATE_PRESSED);
+diff --git a/ui/views/controls/scroll_view.cc b/ui/views/controls/scroll_view.cc
+index bfa697bdbc..b948df4fc4 100644
+--- a/ui/views/controls/scroll_view.cc
++++ b/ui/views/controls/scroll_view.cc
+@@ -1005,8 +1005,14 @@ void ScrollView::Layout(PassKey) {
+ 
+   ConstrainScrollToBounds(header_viewport_, header_,
+                           scroll_with_layers_enabled_);
++  const gfx::PointF offset_before = CurrentOffset();
+   ConstrainScrollToBounds(contents_viewport_, contents_,
+                           scroll_with_layers_enabled_);
++  // Whoever keeps other views in step with the scroll offset (Crescent: the
++  // Favorites kept on top of the sidebar's list) hears of this change too.
++  if (scroll_synchronizer_count_ > 0 && CurrentOffset() != offset_before) {
++    on_contents_scrolled_.Notify();
++  }
+   SchedulePaint();
+   UpdateScrollBarPositions();
+   if (contents_) {
 diff --git a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc b/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc
 index 3c02443398..b2c8e91450 100644
 --- a/ui/views/widget/desktop_aura/desktop_window_tree_host_win.cc

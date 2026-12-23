@@ -219,6 +219,8 @@ inline constexpr int kSpaceRowScrollViewID = 2188;  // The row's scroll area.
 inline constexpr int kSidebarFooterViewID = 2186;
 std::unique_ptr<views::View> CreateSpaceSwitcher(BrowserWindowInterface* browser);
 void RefreshSpaceSwitcher(BrowserWindowInterface* browser);
+// The person scrolled the row (its scroll area's contents): it no longer brings the shown Space's icon into view by itself.
+void SpaceRowScrolledByHand(views::View* row);
 void ShowSpaceIconPicker(BrowserWindowInterface* browser, std::string id);
 void ShowProfileIconPicker(BrowserWindowInterface* browser);
 void CloseLibrary(BrowserWindowInterface* browser);

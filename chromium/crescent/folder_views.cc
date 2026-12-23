@@ -1859,6 +1859,7 @@ class SpaceRowScrollView : public views::ScrollView {
                                                                                  : event->y_offset();
     const float x = std::clamp(before.x() - delta, 0.f, limit);
     if (x == before.x()) return;
+    SpaceRowScrolledByHand(contents());
     ScrollToOffset(gfx::PointF(x, before.y()));
     event->SetHandled();
     event->StopPropagation();
@@ -1871,6 +1872,7 @@ class SpaceRowScrollView : public views::ScrollView {
     const gfx::PointF before = CurrentOffset();
     const float x = std::clamp(before.x() - SidewaysWheelDelta(event.x_offset(), event.y_offset()), 0.f, limit);
     if (x == before.x()) return false;
+    SpaceRowScrolledByHand(contents());
     ScrollToOffset(gfx::PointF(x, before.y()));
     return true;
   }
