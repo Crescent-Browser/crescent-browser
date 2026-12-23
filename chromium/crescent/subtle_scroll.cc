@@ -216,7 +216,23 @@ std::unique_ptr<views::ScrollView> MakeSubtleScrollView(ui::ColorVariant ink) {
   return scroll;
 }
 
-// What the sidebar's one tab-list scroller scrolls (crescent/sidebar_list_scroll.h).
+// The sidebar's one tab-list scroller (crescent/sidebar_list_scroll.h).
+SidebarListScroll::SidebarListScroll() : views::ScrollView(views::ScrollView::ScrollWithLayers::kEnabled) {}
+SidebarListScroll::~SidebarListScroll() = default;
+
+void SidebarListScroll::Layout(PassKey) {
+  LayoutSuperclass<views::ScrollView>(this);
+  laid_out_.Notify();
+}
+
+base::CallbackListSubscription SidebarListScroll::AddLaidOutCallback(base::RepeatingClosure laid_out) {
+  return laid_out_.Add(std::move(laid_out));
+}
+
+BEGIN_METADATA(SidebarListScroll)
+END_METADATA
+
+// What it scrolls.
 SidebarListBox::SidebarListBox() = default;
 SidebarListBox::~SidebarListBox() = default;
 
