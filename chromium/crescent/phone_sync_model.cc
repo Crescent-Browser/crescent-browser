@@ -282,6 +282,18 @@ DeviceLabels WithTreeLabels(DeviceLabels kept, std::string_view tree) {
   return kept;
 }
 
+bool TakeNewNames(DeviceLabels* kept, const std::map<std::string, std::string>& said) {
+  bool changed = false;
+  for (const auto& [id, reported] : said) {
+    const auto had = kept->find(id);
+    const std::string name = Plain(reported);
+    if (had == kept->end() || name.empty() || name == "Computer" || name == had->second.name) continue;
+    had->second.name = name;
+    changed = true;
+  }
+  return changed;
+}
+
 int NextJoinedNumber(const DeviceLabels& labels) {
   int highest = 0;
   for (const auto& entry : labels) highest = std::max(highest, entry.second.joined);
