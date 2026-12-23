@@ -440,7 +440,7 @@ class PhoneSync : private ProfileDeletionObserver {
   // The other devices' open tabs the Hub's tree last showed, and what the sidebar shows of them ("On your other computers", crescent/other_computers.h): kept between rounds, projected through
   // node_ids_ after a round has adopted the Hub's Spaces, and aged by a timer.
   std::unique_ptr<crescent::OtherComputersFeed> other_feed_;
-  uint64_t hub_generation_ = 0;  // bumped each time a Hub service is opened (OnEncryptor): an apply read belongs to the one it was asked of
+  uint64_t hub_generation_ = 0;  // bumped each time a Hub service is opened (OnEncryptor) and when its vault is set aside (StopHost): an apply read belongs to the one it was asked of
   bool node_ids_loaded_ = false;
   bool node_ids_loading_ = false;
   bool record_unreadable_ = false;  // the person has been told that the record, or the ids, cannot be read
