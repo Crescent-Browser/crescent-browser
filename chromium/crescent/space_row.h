@@ -131,6 +131,8 @@ inline std::vector<SpaceRowEntry> CurrentSpaceRow() {
 void SaveSpaceRowOrder(base::WeakPtr<BrowserWindowInterface> window, std::vector<SpaceRowEntry> shown, size_t from, size_t to);
 // Whether a pending move to another Profile (a journal entry in Local State) names this Space: it is neither lifted nor moved until the move ends.
 bool SpaceMovesNow(const std::string& profile, const std::string& space);
+// Whether a move of this Space ("": of any Space of the Profile) is being settled by this process: neither it nor its Profile is deleted meanwhile (space_menu.cc).
+bool SpaceMoveUnderWay(const std::string& profile, const std::string& space);
 
 // A Profile was removed for good: its places in the row go.
 inline void ForgetSpaceRowProfile(const base::FilePath& path) {

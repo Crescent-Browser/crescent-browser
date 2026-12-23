@@ -95,6 +95,43 @@ std::vector<MoveStep> RecoveryAfterUnheldCommit(MoveStep failed) {
   return SettleSteps(writes, /*ok=*/false, keep_journal);
 }
 
+std::optional<MoveRepair> RepairAtStart(const MoveJournalEntry& entry, const MoveProfileFacts& old_profile, const MoveProfileFacts& receiving) {
+  if (!old_profile.exists || !receiving.exists) return MoveRepair::kClear;
+  if (old_profile.unreadable || receiving.unreadable) return std::nullopt;
+  return RepairEntryOf(entry, old_profile.spaces, receiving.spaces);
+}
+
+bool IsUnreadableFile(const MoveFile& file) {
+  return !file.missing && !(file.text && IsJsonObjectText(*file.text));
+}
+
+bool OldProfileMayLoseIt(bool receiving_has_space, bool receiving_being_deleted) {
+  return receiving_has_space && !receiving_being_deleted;
+}
+
+std::set<std::string> PagesThatWent(const std::optional<std::vector<std::string>>& copied, const std::vector<MovePageSeen>& old_pages, const std::vector<MovePageSeen>& receiving_pages) {
+  if (copied) return {copied->begin(), copied->end()};
+  std::set<std::string> went;
+  for (const MovePageSeen& page : old_pages) {
+    if (std::ranges::any_of(receiving_pages, [&](const MovePageSeen& there) { return there.identity == page.identity || (there.address == page.address && there.title == page.title); }))
+      went.insert(page.identity);
+  }
+  return went;
+}
+
+AfterIds AfterIdsTransfer(IdsTransfer result, bool can_give_back) {
+  if (result == IdsTransfer::kSaved || result == IdsTransfer::kUnreadable) return AfterIds::kGoOn;
+  return result == IdsTransfer::kNotSaved && can_give_back ? AfterIds::kGiveBack : AfterIds::kLeave;
+}
+
+std::set<std::string> PinsKeptInLivingSpaces(const std::vector<std::pair<std::string, std::string>>& pins, const std::set<std::string>& registry_ids) {
+  std::set<std::string> kept;
+  for (const auto& [identity, space] : pins) {
+    if (registry_ids.count(space)) kept.insert(identity);
+  }
+  return kept;
+}
+
 bool LocalStateHasEntry(std::string_view local_state, const MoveJournalEntry& entry) {
   const std::optional<base::Value> root = base::JSONReader::Read(local_state, base::JSON_PARSE_RFC);
   const base::DictValue* dict = root ? root->GetIfDict() : nullptr;
@@ -204,6 +241,14 @@ std::optional<MoveJournalEntry> ParseMoveJournalEntry(const base::Value& value) 
   const base::Value* final = dict->Find("final");
   if (!adopted || !binding || (final && !final->is_bool())) return std::nullopt;
   MoveJournalEntry entry{*source, *target, *space, *adopted, *binding, final && final->GetBool()};
+  if (const base::Value* list = dict->Find("copied")) {
+    if (!list->is_list()) return std::nullopt;
+    entry.copied.emplace();
+    for (const base::Value& identity : list->GetList()) {
+      if (!identity.is_string()) return std::nullopt;
+      entry.copied->push_back(identity.GetString());
+    }
+  }
   if (!IsValidMoveJournalEntry(entry)) return std::nullopt;
   return entry;
 }
@@ -212,6 +257,11 @@ base::DictValue MoveJournalDict(const MoveJournalEntry& entry) {
   base::DictValue written = base::DictValue().Set("source", entry.source).Set("target", entry.target).Set("space", entry.space).Set("adopted", entry.adopted);
   if (!entry.binding.empty()) written.Set("binding", entry.binding);
   if (entry.final) written.Set("final", true);
+  if (entry.copied) {
+    base::ListValue copied;
+    for (const std::string& identity : *entry.copied) copied.Append(identity);
+    written.Set("copied", std::move(copied));
+  }
   return written;
 }
 
@@ -226,11 +276,11 @@ bool MarkMoveEntry(base::ListValue& pending, const MoveJournalEntry& entry, bool
   return false;
 }
 
-bool SpaceIsMoving(const base::ListValue& pending, const std::string& profile, const std::string& space) {
+bool SpaceIsMoving(const base::ListValue& pending, const std::string& profile, const std::string& space, const std::function<bool(const MoveJournalEntry&)>& under_way) {
   for (const base::Value& value : pending) {
     const std::optional<MoveJournalEntry> entry = ParseMoveJournalEntry(value);
-    if (!entry) continue;
-    if ((entry->source == profile && entry->space == space) || (entry->target == profile && entry->adopted == space)) return true;
+    if (!entry || (under_way && !under_way(*entry))) continue;
+    if ((entry->source == profile && (space.empty() || entry->space == space)) || (entry->target == profile && (space.empty() || entry->adopted == space))) return true;
   }
   return false;
 }
@@ -292,7 +342,9 @@ bool MoveStepMayFollow(std::optional<MoveStep> last, MoveStep next) {
     case S::kFinalCommitted:
       return next == S::kHubIdsMoved || next == S::kFinalUnmarked;
     case S::kHubIdsMoved:
-      return next == S::kOldRemoved;
+      return next == S::kOldRemoved || next == S::kKeptInOld;
+    case S::kKeptInOld:
+      return next == S::kJournalCleared;
     case S::kFinalUnmarked:
       return next == S::kFinalUnmarkCommitted;
     case S::kFinalUnmarkCommitted:

@@ -219,8 +219,9 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   // own token (Begin returns it, End gives it back), so that one that gives up does not release another; a token no one gives back is let go after a minute.
   uint64_t BeginSpaceMove();
   void EndSpaceMove(uint64_t token);
-  // The move is final: the Space's Hub ids go with it to the receiving Profile. `done` (when given) runs with whether the ids file, read back, holds them: the move's entry is cleared only then.
-  void NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(bool)> done = base::OnceCallback<void(bool)>());
+  // The move is final: the Space's Hub ids go with it to the receiving Profile. `done` (when given) runs with how that ended: kSaved when the ids file, read back, holds them; kUnreadable when the file
+  // cannot be read. It does not run while the file is still being read (phone sync starting), so the caller bounds its wait.
+  void NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done = base::OnceCallback<void(IdsTransfer)>());
   // Before a move is written down: the Hub id each of the Space's nodes has in the old Profile now (ResolveMovedHubs), read from the ids in memory or, when they are not loaded (phone sync is
   // off or starting), from their file. `then` gets the move with them; one whose ids cannot be read comes back without (its transfer then looks at the ids as they are, when it is made).
   void ResolveMovedSpace(MovedSpace moved, base::OnceCallback<void(MovedSpace)> then);
@@ -387,7 +388,7 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   // An imported Profile nobody has opened yet is read through a window that is never shown, so that the Hub has its Spaces too (mac_sync_policy.h: "The whole library on every Mac"). One at a time.
   void PrepareLibraryWindow(const std::set<std::string>& excluded);
   void RegenerateProfileIds(const std::set<std::string>& profile_ids);
-  void ApplyMovedSpaces();
+  void ApplyMovedSpaces(bool ids_unreadable = false);
   void OnDeletionCertain(Pending pending);
   void ExpireMoveHolds();
   // ProfileDeletionObserver (chrome/browser/profiles/nuke_profile_directory_utils.h)
@@ -600,7 +601,7 @@ class PhoneSync : private ProfileDeletionObserver, private net::NetworkChangeNot
   base::RepeatingTimer purge_timer_;      // PurgeNow once an hour while the Hub runs
   struct PendingMove {
     MovedSpace moved;
-    base::OnceCallback<void(bool)> done;
+    base::OnceCallback<void(IdsTransfer)> done;
   };
   std::vector<PendingMove> pending_moves_;  // Spaces moved while the ids were not loaded
   base::CallbackListSubscription on_terminating_;  // Shutdown() as the app terminates (from the first start)

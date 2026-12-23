@@ -506,6 +506,10 @@ class Flow : public std::enable_shared_from_this<Flow> {
       Fail(u"The Profile the Spaces were to move to is being deleted, so nothing was deleted. Open the dialog again and choose another.");
       return;
     }
+    if (SpaceMoveUnderWay(SpaceRowProfileName(path_), std::string())) {
+      Fail(UnsettledMoveNote() + u" The Profile was not deleted.");
+      return;
+    }
     token_ = BeginDeletion(path_);
     if (!token_) {
       Fail(u"This Profile is already being deleted.");
@@ -841,6 +845,11 @@ void ShowDeleteProfileDialog(gfx::NativeWindow parent, const base::FilePath& pro
 }
 
 void DeleteProfileAfterConfirmation(gfx::NativeWindow parent, const base::FilePath& profile_path, base::OnceCallback<void(bool)> done) {
+  if (SpaceMoveUnderWay(SpaceRowProfileName(profile_path), std::string())) {
+    ShowNote(parent, u"The Profile was not deleted", UnsettledMoveNote());
+    if (done) std::move(done).Run(false);
+    return;
+  }
   std::shared_ptr<DeletionToken> token = BeginDeletion(profile_path);
   if (!token || !OthersRemain()) {
     ShowNote(parent, u"The Profile was not deleted", token ? LastProfileNote() : std::u16string(u"This Profile is already being deleted."));

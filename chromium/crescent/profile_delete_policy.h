@@ -212,17 +212,19 @@ MovePage RetainedPinInAMove(bool favorite, bool is_pin_address);
 //      here a start FINISHES the move and never takes it back (after it the receiving Profile's copy may be the only one with what the person did since);
 //   4. then the Hub ids go with the Space, saved and read back, before the old Profile can be read as having lost anything;
 //   5. then the old Profile loses it in one task (tabs closed, saved pins forgotten, the Space's id recorded as dead in the same write, so that a tab of it its session file still has is swept),
-//      and its Preferences are committed and read back;
+//      and its Preferences are committed and read back. In that same task the receiving Profile still holds the Space and is not being deleted, or the old one keeps it (kKeptInOld);
 //   6. only then the journal is cleared and committed.
 // A move taken back (it did not finish) undoes step 2 the same way: the receiving Profile's copy goes, is committed, and only then the journal is cleared. If the Hub ids cannot be saved the old
 // Profile has not been touched: the ids go back, the mark is taken off (read back) and the move is taken back; if that cannot be saved either, the mark stays, both Profiles keep the Space, and
-// the next start finishes the move.
+// the next start finishes the move. A Hub ids file that cannot be read does not hold a move: it goes on without them.
 // The moved pins are tabs of the receiving Profile, kept by its session writer, which writes on a 2.5 s timer after a change (Chromium's CommandStorageManager). A crash in that time would leave
 // the receiving Profile with the Space and without its pins once the old Profile has lost both. So after the pins are in its tab strip the move makes the session write NOW and waits until the
 // backend has appended it without an error (kReceivingSessionWritten), and only then does the old Profile lose the Space. Until then a crash leaves the Space in both registries, and the start
 // takes the move back (the old Profile has all of it; so does one whose entry was never marked final).
 // KNOWN LIMIT (written down, not fixed): the session is made to write and the write is checked for an error; it is not read back from the file, and a disk that accepts a write and loses it
 // (a failure after the write call) is outside what a process can see.
+// KNOWN LIMIT: a Today page opened in the receiving Profile's Space in the seconds between the copy and the mark, followed by a crash, is closed with the take-back.
+// KNOWN LIMIT: a Space moved back to the old Profile after a crash and before that Profile has opened a window can show its old tabs twice (duplicates, nothing lost).
 // The journal names the Space under both ids: `space` in the old Profile and `adopted` in the receiving one (which is not the old one when the receiving Profile already had that id).
 struct MoveJournalEntry {
   std::string source, target;  // the two Profiles' folders in the user data directory
@@ -230,6 +232,7 @@ struct MoveJournalEntry {
   std::string adopted;         // its id in the receiving Profile
   std::string binding;         // the Hub ids that go with the Space when the move is final (crescent/phone_sync_collect.h: MovedSpaceToJson), "" when there is none to move
   bool final = false;          // the receiving Profile has all of it on disk: a start finishes the move. An entry of an earlier build has no mark
+  std::optional<std::vector<std::string>> copied;  // the identities of the pages (pins and Today) the move copied: only these leave with the Space. An entry of an earlier build has no list
   bool operator==(const MoveJournalEntry&) const = default;
 };
 // Whether an entry that was read from Local State can be acted on: plain folder names, two different Profiles, both ids named.
@@ -245,7 +248,8 @@ bool MarkMoveEntry(base::ListValue& pending, const MoveJournalEntry& entry, bool
 // Whether Space `space` of Profile `profile` (folder names) is one of the two copies a pending journal entry names (the Local State list). Until the entry is settled neither copy is lifted
 // (the Space bar's icon, a card on the Spaces page) or moved on: after a move whose old Profile could not be saved, a second move from the receiving Profile would leave the old Profile's disk and
 // the third Profile each with the Space. An entry whose Profile is gone, or that can now be written, is settled at the next start.
-bool SpaceIsMoving(const base::ListValue& pending, const std::string& profile, const std::string& space);
+// `space` "" is any Space of the Profile. `under_way`, when given, limits it to the entries whose move this process is still settling: neither such a Space nor its Profile is deleted meanwhile.
+bool SpaceIsMoving(const base::ListValue& pending, const std::string& profile, const std::string& space, const std::function<bool(const MoveJournalEntry&)>& under_way = {});
 // What the person is told when a move cannot be saved, and when another of that Space is refused until it is.
 std::u16string UnsettledMoveNote();
 
@@ -260,6 +264,34 @@ enum class MoveRepair { kClear, kRollBack, kFinish, kComplete };
 MoveRepair RepairOf(bool old_profile_has_space, bool receiving_profile_has_adopted, bool final = false);
 // The same for a journal entry and the ids of the Spaces each Profile's registry holds on disk: the old Profile is asked for `space`, the receiving one for `adopted`.
 MoveRepair RepairEntryOf(const MoveJournalEntry& entry, const std::set<std::string>& old_profile_space_ids, const std::set<std::string>& receiving_profile_space_ids);
+// What a start knows of one of an entry's two Profiles when it chooses the repair.
+struct MoveProfileFacts {
+  bool exists = false;      // the browser has the Profile (one that is gone holds nothing)
+  bool unreadable = false;  // its Preferences are there and cannot be read: it would load with defaults, and what it holds is not known
+  std::set<std::string> spaces;
+};
+// RepairEntryOf from those; a Profile that is gone leaves nothing to do but clear the entry. nullopt: one cannot be read, so the entry is kept and looked at again at the next start.
+std::optional<MoveRepair> RepairAtStart(const MoveJournalEntry& entry, const MoveProfileFacts& old_profile, const MoveProfileFacts& receiving);
+// Asked in the very task in which the old Profile would lose the Space: only while the receiving one still holds it and is not being deleted.
+bool OldProfileMayLoseIt(bool receiving_has_space, bool receiving_being_deleted);
+// A page of a Space as a Profile has it: a tab of it, or a pin the Profile keeps.
+struct MovePageSeen {
+  std::string identity, address, title;
+};
+// The identities of the old Profile's pages that went with the Space, and so leave it: those on the entry's list. An entry of an earlier build has none: only the pages the receiving Profile has, by
+// identity or, failing that, by address and title.
+std::set<std::string> PagesThatWent(const std::optional<std::vector<std::string>>& copied, const std::vector<MovePageSeen>& old_pages, const std::vector<MovePageSeen>& receiving_pages);
+// How the move's Hub ids ended up (crescent/phone_sync.h: NoteMovedSpace).
+enum class IdsTransfer {
+  kSaved,       // the ids file, read back, holds them
+  kNotSaved,    // the write did not hold
+  kUnreadable,  // the ids file is there and cannot be read: no start may ever read it
+  kNoAnswer,    // nothing came back in time
+};
+// What a final move does next. An unreadable file does not hold the move: it goes on without the ids. Ids that did not save leave the old Profile untouched: they are given back and the move is taken
+// back (`can_give_back`), or else, as when nothing answered, the mark stays and the next start finishes it.
+enum class AfterIds { kGoOn, kGiveBack, kLeave };
+AfterIds AfterIdsTransfer(IdsTransfer result, bool can_give_back);
 // The id the receiving Profile's copy has, which is the one that is taken out of it (never `space`: the receiving Profile may have a Space of its own with that id).
 std::string IdToTakeOut(const MoveJournalEntry& entry);
 
@@ -274,6 +306,7 @@ enum class MoveStep {
   kHubIdsMoved,         // the Hub ids are the receiving Profile's, saved and read back
   kOldRemoved,          // the old Profile's Preferences, in memory
   kOldCommitted,
+  kKeptInOld,           // the receiving Profile no longer holds the Space (or is being deleted): the old one keeps it, the Hub ids go back, the entry is cleared
   kFinalUnmarked,       // the Hub ids could not be saved: the mark is taken off again, the old Profile untouched
   kFinalUnmarkCommitted,
   kReceivingUndone,     // a move taken back: the receiving Profile's copy, gone in memory
@@ -307,6 +340,8 @@ std::optional<MoveDisk> MoveDiskFrom(const MoveJournalEntry& entry, const MoveFi
 // in memory its copy is taken out again before the entry is cleared; a loss that cannot be undone (the old Profile's removal, or the undo itself, not on disk) leaves the entry in place so that the
 // next start settles it. These are the steps the move takes from the step before the failed commit.
 std::vector<MoveStep> RecoveryAfterUnheldCommit(MoveStep failed);
+// A file that is there and says nothing: it could not be read, or is not JSON.
+bool IsUnreadableFile(const MoveFile& file);
 // From the text of a file (Local State, a Profile's Preferences): whether it has the entry in crescent.pending_space_moves, and whether the Profile's Space registry has the id.
 bool LocalStateHasEntry(std::string_view local_state, const MoveJournalEntry& entry);
 // Whether a file's text is a JSON object at all. A commit is verified by reading the file back, and a file that cannot be read is not one without the entry or without the Space: it is unreadable,
@@ -385,6 +420,9 @@ bool RehomeKeptPin(const std::string& identity, const std::string& space, std::s
 std::vector<size_t> TabsLeftByAMove(const std::vector<std::string>& tab_identities, const std::set<std::string>& moved_identities);
 std::vector<std::string> PinsLeftByAMove(const std::vector<std::string>& kept_in_space, const std::set<std::string>& moved_identities);
 bool IsDeadSpace(const std::vector<std::string>& dead, const std::string& id);
+// The identities of the pins (identity, Space) a Profile keeps in a Space its registry has. A dead Space's tab with one of them closes without the Profile forgetting that pin: it is not this tab's
+// (a move that did not carry it put it in Home).
+std::set<std::string> PinsKeptInLivingSpaces(const std::vector<std::pair<std::string, std::string>>& pins, const std::set<std::string>& registry_ids);
 // Which of a Profile's tabs a sweep closes: those whose Space id is dead and that the registry does not have again (`registry_ids`). It has no notion of time: it is asked whenever a window of the
 // Profile restores or gains tabs, however long after the rollback that is.
 std::vector<size_t> TabsOfDeadSpaces(const std::vector<std::string>& dead, const std::set<std::string>& registry_ids, const std::vector<std::string>& tab_spaces);

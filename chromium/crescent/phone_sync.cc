@@ -755,6 +755,7 @@ void PhoneSync::OnNodeIdsRead(std::optional<std::string> text) {
   std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
   if (!ids) {
     NoteRecordReadable(false);  // nothing is sent or brought in without them; the next look reads again
+    ApplyMovedSpaces(/*ids_unreadable=*/true);  // a move that waits for them does not wait for that
     return;
   }
   node_ids_ = std::move(*ids);
@@ -1846,7 +1847,7 @@ void PhoneSync::ExpireMoveHolds() {
 
 // ---------------------------------------------------------------- Spaces moved --
 
-void PhoneSync::NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(bool)> done) {
+void PhoneSync::NoteMovedSpace(MovedSpace moved, base::OnceCallback<void(IdsTransfer)> done) {
   pending_moves_.push_back({std::move(moved), std::move(done)});
   ApplyMovedSpaces();
 }
@@ -1871,29 +1872,36 @@ void PhoneSync::ResolveMovedSpace(MovedSpace moved, base::OnceCallback<void(Move
 
 namespace {
 // Whether the ids file, read back, holds every move: the answer a move's entry waits for before it is cleared.
-bool IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves) {
+IdsTransfer IdsFileHolds(const base::FilePath& file, const std::vector<MovedSpace>& moves) {
   const std::optional<std::string> text = ReadSyncFile(file);
   const std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
-  if (!ids) return false;
+  if (!ids) return IdsTransfer::kNotSaved;
   for (const MovedSpace& moved : moves) {
-    if (!MovedSpaceHolds(moved, *ids)) return false;
+    if (!MovedSpaceHolds(moved, *ids)) return IdsTransfer::kNotSaved;
   }
-  return true;
+  return IdsTransfer::kSaved;
 }
-void RunAll(std::vector<base::OnceCallback<void(bool)>> dones, bool ok) {
-  for (base::OnceCallback<void(bool)>& done : dones) {
-    if (done) std::move(done).Run(ok);
+void RunAll(std::vector<base::OnceCallback<void(IdsTransfer)>> dones, IdsTransfer result) {
+  for (base::OnceCallback<void(IdsTransfer)>& done : dones) {
+    if (done) std::move(done).Run(result);
   }
 }
 }  // namespace
 
-void PhoneSync::ApplyMovedSpaces() {
+void PhoneSync::ApplyMovedSpaces(bool ids_unreadable) {
   if (pending_moves_.empty()) {
+    return;
+  }
+  if (ids_unreadable) {
+    // Those who wait are told, and go on without the ids. The moves stay queued: a later read that works binds them.
+    std::vector<base::OnceCallback<void(IdsTransfer)>> dones;
+    for (PendingMove& pending : pending_moves_) dones.push_back(std::move(pending.done));
+    base::SequencedTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&RunAll, std::move(dones), IdsTransfer::kUnreadable));
     return;
   }
   if (node_ids_loaded_) {
     std::vector<MovedSpace> moves;
-    std::vector<base::OnceCallback<void(bool)>> dones;
+    std::vector<base::OnceCallback<void(IdsTransfer)>> dones;
     for (PendingMove& pending : pending_moves_) {
       KeepMovedSpace(pending.moved, &node_ids_);
       moves.push_back(std::move(pending.moved));
@@ -1907,7 +1915,7 @@ void PhoneSync::ApplyMovedSpaces() {
   if (view_.kind == View::Kind::kOff || view_.kind == View::Kind::kError) {
     // Phone sync is off: the ids are in their file, which is read when it starts. Written there, on the sequence, so that they are bound whenever it does, and read back.
     std::vector<MovedSpace> moves;
-    std::vector<base::OnceCallback<void(bool)>> dones;
+    std::vector<base::OnceCallback<void(IdsTransfer)>> dones;
     for (PendingMove& pending : pending_moves_) {
       moves.push_back(std::move(pending.moved));
       dones.push_back(std::move(pending.done));
@@ -1920,7 +1928,7 @@ void PhoneSync::ApplyMovedSpaces() {
               const std::optional<std::string> text = ReadSyncFile(file);
               std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
               if (!ids) {
-                return false;  // unreadable ids are left as they are, and the move's entry stays
+                return IdsTransfer::kUnreadable;  // left as they are; the move goes on without them (profile_delete_policy.h: AfterIdsTransfer)
               }
               bool bound = false;
               for (const MovedSpace& moved : moves) {
@@ -1929,7 +1937,7 @@ void PhoneSync::ApplyMovedSpaces() {
               if (bound) {
                 base::CreateDirectory(file.DirName());
                 if (!base::ImportantFileWriter::WriteFileAtomically(file, ids->Serialize(), "CrescentSyncIds")) {
-                  return false;
+                  return IdsTransfer::kNotSaved;
                 }
               }
               return IdsFileHolds(file, moves);
@@ -1937,7 +1945,8 @@ void PhoneSync::ApplyMovedSpaces() {
             Directory().AppendASCII(kIdsFile), moves),
         base::BindOnce(&RunAll, std::move(dones)));
   }
-  // Else the ids are being read (phone sync is starting): OnNodeIdsRead binds them.
+  // Else the ids are being read (phone sync is starting): OnNodeIdsRead binds them. With phone sync running, a read that failed is tried again now: the looks wait while a Space moves.
+  if (view_.kind == View::Kind::kOn && !node_ids_loading_) LoadNodeIds();
 }
 
 // ---------------------------------------------------------------- the host's list of deleted Profiles --
