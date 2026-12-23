@@ -21,8 +21,10 @@
 #include "chrome/browser/ui/browser_tabstrip.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface_iterator.h"
+#include "chrome/browser/ui/side_panel/side_panel_ui.h"
 #include "chrome/browser/ui/views/frame/browser_view.h"
 #include "chrome/browser/ui/views/frame/browser_widget.h"
+#include "chrome/browser/ui/views/side_panel/side_panel.h"
 #include "chrome/test/base/ui_test_utils.h"
 #include "components/constrained_window/constrained_window_views.h"
 #include "components/javascript_dialogs/app_modal_dialog_controller.h"
@@ -683,6 +685,23 @@ IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ASidebarOnTheRightReachesTheTopAndMovesT
   views::View* const list = sidebar->GetViewByID(kSidebarListScrollViewId);
   ASSERT_TRUE(list);
   EXPECT_GT(list->GetBoundsInScreen().y(), sidebar->GetBoundsInScreen().y() + 60);  // below the buttons and the header
+}
+
+// A side panel in the window's upper corner leaves the caption buttons their row, or they lie over its own pin and close.
+IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ASidePanelStartsBelowTheCaptionButtons) {
+  SidePanelUI::From(browser())->Show(SidePanelEntryId::kBookmarks);
+  SidePanel* const panel = browser_view().side_panel();
+  ASSERT_TRUE(Soon([&] { return panel->IsDrawn() && panel->width() > 100 && panel->bounds().right() == browser_view().width(); }));
+  views::NonClientView* const window = browser_view().GetWidget()->non_client_view();
+  const auto hit = [&](int x, int y) {
+    gfx::Point point(x, y);
+    views::View::ConvertPointToTarget(&browser_view(), window, &point);
+    return window->NonClientHitTest(point);
+  };
+  const int right = browser_view().width();
+  EXPECT_EQ(hit(right - 20, 20), HTCLOSE);
+  EXPECT_EQ(hit(right - 20, panel->y() + 8), HTCLIENT);
+  EXPECT_EQ(hit(panel->x() + 40, 12), HTCAPTION);  // beside them, the row moves the window
 }
 
 IN_PROC_BROWSER_TEST_F(BrowserKeysTest, ThePagesAddressIsCopied) {

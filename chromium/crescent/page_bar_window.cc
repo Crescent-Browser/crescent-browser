@@ -37,6 +37,7 @@
 #include "chrome/browser/ui/views/frame/contents_web_view.h"
 #include "chrome/browser/ui/views/frame/horizontal_tab_strip_region_view.h"
 #include "chrome/browser/ui/views/frame/multi_contents_view.h"
+#include "chrome/browser/ui/views/side_panel/side_panel.h"
 #include "chrome/browser/ui/views/toolbar/app_menu.h"
 #include "chrome/browser/ui/views/toolbar/toolbar_view.h"
 #include "chrome/common/chrome_switches.h"
@@ -495,6 +496,10 @@ std::optional<int> PageBarTitleHeight(const BrowserView* view) {
 
 bool IsPageBarDragPoint(BrowserView* view, const gfx::Point& point) {
   if (!view || !UsesPageBars(view) || !view->GetWidget() || view->GetWidget()->IsFullscreen()) return false;
+  // Above a side panel that starts below the window buttons (kPageBarButtonsAtEnd).
+  if (const SidePanel* panel = view->side_panel(); kPageBarButtonsAtEnd && panel && panel->IsDrawn() &&
+      point.y() >= 0 && point.y() < panel->y() && point.x() >= panel->x() && point.x() < panel->bounds().right())
+    return true;
   MultiContentsView* panes = view->multi_contents_view();
   if (!panes || !panes->IsDrawn()) return false;
   gfx::Point in_panes = point;
