@@ -966,6 +966,9 @@ void PaintSidebarWashUnder(const views::View* view, gfx::Canvas* canvas) {
 base::CallbackListSubscription OnSidebarWashRepainted(base::RepeatingClosure repainted) {
   return SidebarFacetWash::WashRepaints().Add(std::move(repainted));
 }
+void RepaintSidebarWashCopies() {
+  SidebarFacetWash::WashRepaints().Notify();
+}
 
 bool IsWindowDragPoint(views::View* container, const gfx::Point& point) {
   if (!container || !container->IsDrawn() || !container->HitTestPoint(point)) return false;

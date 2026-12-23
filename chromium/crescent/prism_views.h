@@ -40,6 +40,8 @@ void PaintSidebarWashUnder(const views::View* view, gfx::Canvas* canvas);
 std::optional<gfx::Point> SidebarWashOriginIn(const views::View* view);
 // Run whenever any window's backdrop repaints (a look, its fade or a swipe's blend), for those copies.
 base::CallbackListSubscription OnSidebarWashRepainted(base::RepeatingClosure repainted);
+// Has those copies painted again though the backdrop did not change: one was painted while its place was moved (a swipe).
+void RepaintSidebarWashCopies();
 // Repaints the window's sidebar backdrop (a Space look changed).
 void RepaintSidebarBackdrop(BrowserWindowInterface* browser);
 // While a swipe drags toward another Space, the window's sidebar backdrop is
