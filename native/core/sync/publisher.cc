@@ -2142,6 +2142,20 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     }
     std::erase_if(dropped_now, [&](const std::string& id) { return !dropped_set.count(id); });
   }
+  // Nothing that belongs to another Profile is thrown away: what a phone has moved under a Profile that stays is that Profile's now. Asked before the folders below are judged: what is
+  // let go of here may be in one of them, and trashing the folder would take it all the same.
+  if (view.known()) {
+    std::vector<std::string> theirs;
+    for (const std::string& id : dropped_now) {
+      const std::string there = view.LiveProfile(id);
+      if (!there.empty() && there != before.entries.at(id).owner && !dropped_set.count(there)) theirs.push_back(id);
+    }
+    for (const std::string& id : theirs) {
+      dropped_set.erase(id);
+      plan.released.insert(id);
+    }
+    std::erase_if(dropped_now, [&](const std::string& id) { return !dropped_set.count(id); });
+  }
   // A folder the browser dropped may hold, on the Hub, what the browser never had in it: a page a phone added while this computer was offline (apply.cc does not make it: its folder is
   // gone here), or one moved in there. To trash the folder would take that with it, unseen, and no answer to a question about a removal covered it. So such a folder stays, with the
   // dropped folders above it, and apply.h brings it back with what is left in it: what the person did remove still goes, each on its own. A folder with no page in it keeps nothing, and a
@@ -2195,12 +2209,6 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       std::string actual;
       if (!view.Parent(id, &actual)) {  // the Hub does not have it any more (purged), or never did: nothing to trash, nothing to move out later
         if (kept.deleted_profile) after.entries[id] = std::move(kept);  // a Profile the person deleted is still PurgeNow's to see to the end: the journal may hold some of it yet
-        continue;
-      }
-      // Nothing that belongs to another Profile is thrown away: what a phone has moved under a Profile that stays is that Profile's now.
-      const std::string there = view.LiveProfile(id);
-      if (!there.empty() && there != kept.owner && !dropped_set.count(there)) {
-        plan.released.insert(id);
         continue;
       }
       // Hidden already when its chain in the Hub (after this plan's moves) reaches the Trash or a node dropped in this very plan, which this plan trashes or finds hidden: not by what
