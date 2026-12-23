@@ -837,6 +837,41 @@ void ArrivesWhileAFolderIsTrashed() {
     Check(next.error.empty(), "the next send goes through: " + next.error);
     Check(at["fold1"] == "space1" && at[page] == "fold1" && at["pin3"] == "trash", "it keeps the folder for that page, and trashes what was deleted");
   }
+  // A send of more than one command: the first moves a page elsewhere, and the phone moves that very page into the folder before the command that trashes it. That the send
+  // had moved it is no reason to take it to the Trash with the folder.
+  {
+    Host many;
+    Published kept;
+    PublishSnapshot big = Basic();
+    PlanAndApply(&many, big, &kept, "base");
+    std::erase_if(big.nodes, [](const PublishNode& n) { return n.id == "fold1" || n.id == "pin3" || n.id == "pin1"; });
+    big.nodes.push_back(Pin("pin1", "space2", "https://example.com/a"));
+    for (size_t i = 0; i < kMaxPublishOps; ++i) big.nodes.push_back(Pin("new" + std::to_string(i), "space2", "https://example.com/new/" + std::to_string(i)));
+    int commands = 0;
+    bool arrived = false;
+    const HubCall call = [&](const std::string& action, const std::string& args) {
+      if (action == "command") {
+        ++commands;
+        if (!arrived && args.find("\"node.trash\"") != std::string::npos) {
+          arrived = true;
+          Check(commands > 1 && places(&many)["pin1"] == "space2", "an earlier command of the send moved the page away");
+          Json ops = Json::MakeArray();
+          ops.Push(MoveOp("pin1", "fold1", "t"));
+          Check(Ok(many.Command(PhoneCommand(ops))), "the phone moves it into the folder");
+        }
+      }
+      return many.hub->CallText(action, args);
+    };
+    const PublishResult refused = PublishNow(big, kept.Serialize(), "br0wser1", call);
+    std::map<std::string, std::string> at = places(&many);
+    Check(arrived && refused.error == "COMMAND_REFUSED:CHANGED", "the Trash in a later command is refused: " + refused.error);
+    Check(at["fold1"] == "space1" && at["pin1"] == "fold1", "the folder and the page in it stay live");
+    const PublishResult next = PublishNow(big, refused.record, "br0wser1", call);
+    at = places(&many);
+    Check(next.error.empty(), "the next send goes through: " + next.error);
+    // The send's own move was overtaken by the phone's before it could be read back, so it is made again, and the folder, which the page has then left, goes.
+    Check(at["pin1"] == "space2" || (at["pin1"] == "fold1" && at["fold1"] == "space1"), "with the page still live: pin1 in " + at["pin1"] + ", fold1 in " + at["fold1"]);
+  }
   // Nothing new in it: the same send with the condition goes through at once.
   Host host;
   Published record;
