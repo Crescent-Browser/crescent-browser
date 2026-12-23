@@ -1130,7 +1130,7 @@ executable("profile_delete_smoke") {
 # A joined Mac's sync rules (mac_sync_policy.h, change_origin.h, the collector's limits): pure, with synthetic values.
 executable("mac_sync_smoke") {
   testonly = true
-  sources = [ "mac_sync_smoke.cc", "mac_sync_policy.h", "first_pull_policy.h", "change_origin.cc", "change_origin.h", "welcome_window_policy.h", "site_icon_sync_policy.h", "workspace_registry.h" ]
+  sources = [ "mac_sync_smoke.cc", "mac_sync_policy.h", "first_pull_policy.h", "change_origin.cc", "change_origin.h", "welcome_window_policy.h", "site_icon_sync_policy.h", "workspace_registry.h", "synced_accounts.h", "replica_slots.h" ]
   deps = [ ":phone_sync_collect", ":sync_crypto", ":sync_core", "//base" ]
 }
 # Moving the Hub to another computer (issue #274): the two state machines, the preconditions, the words and the swap and demote steps (hub_move_policy.h), pure.

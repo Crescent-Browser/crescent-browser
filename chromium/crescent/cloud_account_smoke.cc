@@ -229,6 +229,9 @@ void ReplicaSlotRules() {
   CHECK_EQ(ReplicaSlotKey("a/b").find('/'), std::string::npos);
   CHECK_NE(ReplicaSlotKey("a~b"), ReplicaSlotKey("a_b"));  // injective: "~" is never written as itself
   CHECK_EQ(ReplicaSlotKey(std::string(80, '.')), "");       // too long once encoded: it names no folder
+  // And back: what a saved slot says of whose it is (synced_accounts.h).
+  for (const std::string_view id : {"acct-a_1", "../x", "a b", "a~b", "user@example|7"}) CHECK_EQ(AccountOfSlotKey(ReplicaSlotKey(id)), id);
+  CHECK(AccountOfSlotKey("").empty() && AccountOfSlotKey("~").empty() && AccountOfSlotKey("~2").empty() && AccountOfSlotKey("~zz").empty() && AccountOfSlotKey("a b").empty() && AccountOfSlotKey("~61").empty());
   CHECK_EQ(ReplicaSlotFolder("acct-a"), "Crescent Sync Client acct-a");
   CHECK_EQ(ReplicaSlotFolder(""), "");
   CHECK(IsClientFolderName("Crescent Sync Client") && IsClientFolderName("Crescent Sync Client acct-a"));

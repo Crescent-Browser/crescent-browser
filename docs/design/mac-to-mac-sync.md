@@ -435,6 +435,12 @@ A commit is not proof of a write (2026-12-23): `CommitPendingWrite` replies also
 
 One thing is accepted: a pin removed while offline on a version that kept no removal markers (released builds up to `desktop-v0.1.5`) comes back once after the upgrade, because the first plan of a Profile lets go of a pin the browser lacks instead of trashing it (`publisher.h`: `pins_checked`). A pin that comes back can be removed again; a pin trashed on every device by mistake is worse.
 
+### Whose library a Profile synced (2026-12-23)
+
+`crescent.synced_accounts` (Local State, Profile folder -> account id) keeps one account's pages out of another's library. A released build did not write it, so at every start it is filled from what that build left on disk (`synced_accounts.h`): each pairing's record and link lists, the Hub's record, the records of set-aside folders, and each Profile's `crescent.profile_id`. No round runs and no Profile is added to a library until that is done, and the entry for a Profile is written before the link that brings another library into it. A Profile that was synced for an owner no file names (a Hub or a pairing from before owners were recorded, a set-aside folder, two accounts) is written as `?`: it is kept on this computer, and the signed-in account's Hub gets a new Profile. Nothing is asked for it. This also keeps apart the Profile of a person who used phone sync without an account and joins a Hub later; that is the safe side.
+
+What cannot be told: a pairing the person had already forgotten (its folder is deleted), so a Profile filled by it looks unsynced.
+
 ### 12.4 Tests of Phase B
 
 The numbers are in `docs/implementation-status.md` (the Phase B entry). In short: the oracle (`two_desktop_test.cc`, Delete Space on both Macs in the random runs, a Profile deleted on each side, a mass removal on each side answered both ways), `apply_test.cc` (Space deletion, the last Space, mass removal), the replica test (`Watch` against a real listener), `mac_sync_smoke` and `phone_sync_smoke` (the pure rules, the words, the labels), `tools/chromium-mac-sync-qa.mjs` (the real browser), and the mutation checks.

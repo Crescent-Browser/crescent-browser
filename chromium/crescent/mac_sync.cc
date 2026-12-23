@@ -58,6 +58,8 @@
 #include "chrome/common/chrome_constants.h"
 #include "crescent/import_persistence.h"
 #include "crescent/prefs_on_disk.h"
+#include "crescent/replica_slots_prefs.h"
+#include "crescent/synced_accounts.h"
 #include "chrome/browser/ui/chrome_pages.h"
 #include "chrome/browser/ui/startup/startup_tab.h"
 #include "chrome/browser/ui/startup/startup_tab_provider.h"
@@ -342,6 +344,18 @@ void NoteSynced(const std::string& folder) {
   local->SetDict(kSyncedAccountsPref, std::move(all));
 }
 
+bool SyncedFor(const std::string& folder) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  return local && local->GetDict(kSyncedAccountsPref).FindString(folder);
+}
+
+void ForgetSynced(const std::string& folder) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local) return;
+  base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
+  if (all.Remove(folder)) local->SetDict(kSyncedAccountsPref, std::move(all));
+}
+
 bool HoldsAnotherAccounts(const std::string& folder) {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
   const std::string* synced = local ? local->GetDict(kSyncedAccountsPref).FindString(folder) : nullptr;
@@ -462,6 +476,7 @@ struct MacSync::Round {
   std::string pending_link_folder;  // a link made from the pending list: it comes off the list once it is made
   // The link under way: what to put back if it does not complete (the Profile's own sync id, which the link replaces with the Hub Profile's before anything is committed).
   std::string link_folder, link_old_id, link_remote;
+  bool link_noted = false;  // this link is the first thing written down of whose library the folder holds
   bool link_task_asked = false;  // the replica's link task was posted (it may be running, or have run)
   bool link_settled = false;     // the link's task answered (FinishLink): the id stays or went back, and nothing of this round is left to undo
   bool first_join_done = false;
@@ -861,6 +876,7 @@ void MacSync::TakeOtherMembers(uint64_t asked_under, ReadResult& read) {
 void MacSync::Start() {
   if (started_) return;
   started_ = true;
+  LearnSyncedAccounts();
   timer_.Start(FROM_HERE, base::Milliseconds(kLookEveryMs), base::BindRepeating(&MacSync::Tick, base::Unretained(this)));
   sweep_due_ms_ = base::Time::Now().InMillisecondsSinceUnixEpoch() + kSweepAfterStartMs;
   share_subscription_ = phone_sync::ShareStore::Get()->Subscribe(base::BindRepeating(&MacSync::OnShareChanged, base::Unretained(this)));
@@ -868,6 +884,31 @@ void MacSync::Start() {
   // Wake sources besides the interval and the Hub's long poll: the network changed (Wi-Fi to a tailnet, a cable), and the Mac woke from sleep.
   net::NetworkChangeNotifier::AddNetworkChangeObserver(this);
   base::PowerMonitor::GetInstance()->AddPowerSuspendObserver(this);
+}
+
+// Which account's library each Profile synced, from what is on this computer (synced_accounts.h): once a start. Until it is written down no round runs and no Profile is added
+// to a library, so that nothing is linked without knowing whose pages a Profile holds.
+void MacSync::LearnSyncedAccounts() {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  base::FilePath user_data;
+  if (synced_accounts_known_ || learning_synced_accounts_ || !local || !base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) return;
+  learning_synced_accounts_ = true;
+  SavedPairings pairings = PairingsIn(local->GetDict(kAccountReplicasPref), cloud::ReadLegacy(local), local->GetString(kHubOwnerPref));
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+      base::BindOnce(&ReadSyncedAccounts, user_data, std::move(pairings)), base::BindOnce(&MacSync::OnSyncedAccountsRead, weak_.GetWeakPtr()));
+}
+
+void MacSync::OnSyncedAccountsRead(std::map<std::string, std::string> found) {
+  learning_synced_accounts_ = false;
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local) return;
+  base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
+  if (FillSyncedAccounts(&all, found)) {
+    local->SetDict(kSyncedAccountsPref, std::move(all));
+    local->CommitPendingWrite();
+  }
+  synced_accounts_known_ = true;
 }
 
 void MacSync::OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) {
@@ -1397,7 +1438,7 @@ void MacSync::OnSwept(std::string answer) {
 }
 
 void MacSync::StartRound(RoundReason kind) {
-  if (round_) return;
+  if (round_ || !synced_accounts_known_) return;  // (LearnSyncedAccounts: a few files read at the start)
   round_ = std::make_unique<Round>();
   round_->id = ++round_counter_;
   round_->pairing = pairing_generation_;
@@ -1802,7 +1843,7 @@ void MacSync::WriteLibraryMemory(const LibraryMemory& memory) {
 MacSync::LibraryWork MacSync::LibraryWorkNow() {
   LibraryWork work;
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
-  if (!manager) return work;
+  if (!manager || !synced_accounts_known_) return work;
   const auto replica = DesktopSyncJoin::Get()->view();
   const int64_t now = NowMs();
   const auto rests = [&](const std::string& key) {
@@ -2400,6 +2441,9 @@ void MacSync::DoLinkStep(uint64_t id) {
   r.link_folder = FolderOf(profile);
   r.link_old_id = old_id;
   r.link_remote = remote;
+  // Whose library is about to come into this Profile is written down first; it goes again if the link does not complete and nothing was written for the folder before.
+  r.link_noted = !SyncedFor(r.link_folder);
+  NoteSynced(r.link_folder);
   if (old_id != remote) prefs->SetString(kProfileSyncIdPref, remote);
   // A Hub Profile with no Space (its last one was deleted on another computer) stays with none: the starter's own first Space is a stand-in that is not sent (StarterSpaceIsStandIn).
   bool hub_has_a_space = false;
@@ -2456,7 +2500,10 @@ void MacSync::DoLinkStep(uint64_t id) {
           else self->round_->link_task_asked = true;
         },
         weak, id, std::move(record), std::move(folder), std::move(remote), std::move(pending_folder));
-    profile->GetPrefs()->CommitPendingWrite(std::move(commit));
+    auto both = base::BarrierClosure(2, std::move(commit));  // the Profile's id, and whose library it takes
+    profile->GetPrefs()->CommitPendingWrite(both);
+    if (auto* local = g_browser_process ? g_browser_process->local_state() : nullptr) local->CommitPendingWrite(both);
+    else both.Run();
   };
   auto next = base::BindOnce(after_ids, weak_.GetWeakPtr(), id, baseline.record, folder, remote, r.pending_link_folder, profile->GetWeakPtr());
   if (ids_changed) {
@@ -2475,6 +2522,7 @@ void MacSync::RollBackLinkId() {
   if (profile && RestoresLinkId(phone_sync::ProfileSyncIdIfAny(profile->GetPrefs()), round_->link_old_id, round_->link_remote)) {
     profile->GetPrefs()->SetString(kProfileSyncIdPref, round_->link_old_id);
   }
+  if (round_->link_noted) ForgetSynced(round_->link_folder);
 }
 
 // What the Profile's id is restored to for a link whose round is gone: only when it still holds the Hub Profile's id (a person's later change of it is theirs).

@@ -2095,6 +2095,9 @@
     "sync_store_smoke.cc": {
       "provenance": "crescent"
     },
+    "synced_accounts.h": {
+      "provenance": "crescent"
+    },
     "tab_appearance.cc": {
       "provenance": "crescent"
     },

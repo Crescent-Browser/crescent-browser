@@ -55,6 +55,22 @@ inline std::string ReplicaSlotKey(std::string_view account_id) {
   return key;
 }
 
+// The account a slot key was made from. "" for a key ReplicaSlotKey cannot have made.
+inline std::string AccountOfSlotKey(std::string_view key) {
+  std::string account;
+  const auto digit = [](char c) { return c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1; };
+  for (size_t i = 0; i < key.size(); ++i) {
+    if (key[i] != '~') {
+      account.push_back(key[i]);
+      continue;
+    }
+    if (i + 2 >= key.size() || digit(key[i + 1]) < 0 || digit(key[i + 2]) < 0) return std::string();
+    account.push_back(static_cast<char>(digit(key[i + 1]) * 16 + digit(key[i + 2])));
+    i += 2;
+  }
+  return ReplicaSlotKey(account) == key ? account : std::string();
+}
+
 // The folder a NEW pairing of this slot uses. "" for no key.
 inline std::string ReplicaSlotFolder(std::string_view key) {
   return key.empty() ? std::string() : std::string(kLegacyClientFolder) + " " + std::string(key);

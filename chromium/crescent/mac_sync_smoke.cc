@@ -12,6 +12,9 @@
 #include <utility>
 #include <vector>
 
+#include "base/files/file_path.h"
+#include "base/files/file_util.h"
+#include "base/files/scoped_temp_dir.h"
 #include "crescent/change_origin.h"
 #include "crescent/first_pull_policy.h"
 #include "crescent/held_folders.h"
@@ -19,6 +22,7 @@
 #include "crescent/mass_removal_policy.h"
 #include "crescent/phone_sync_collect.h"
 #include "crescent/site_icon_sync_policy.h"
+#include "crescent/synced_accounts.h"
 #include "crescent/unplaced_policy.h"
 #include "crescent/welcome_window_policy.h"
 #include "crescent/workspace_registry.h"
@@ -792,6 +796,77 @@ void AddedProfileRun() {
 // END second two-Mac run 2026-12-06
 
 }  // namespace
+
+// What a released build left on disk says whose library each Profile has synced, so that the next account to sign in here is not asked to merge it into its own.
+void SyncedAccountsFromDisk() {
+  using LinkStep = crescent::mac_sync::LinkStep;
+  base::ScopedTempDir dir;
+  Check(dir.CreateUniqueTempDir(), "a user data folder");
+  const base::FilePath root = dir.GetPath();
+  const auto put = [&root](const std::string& folder, const char* file, const std::string& text) {
+    const base::FilePath to = root.AppendASCII(folder);
+    return base::CreateDirectory(to) && base::WriteFile(to.AppendASCII(file), text);
+  };
+  const auto record = [](const std::vector<std::string>& profiles) {
+    crescent::sync::Published published;
+    for (const std::string& id : profiles) {
+      crescent::sync::Published::Entry entry;
+      entry.type = "profile";
+      entry.parent = "root";
+      entry.pos = "i";
+      published.entries[id] = entry;
+    }
+    return published.Serialize();
+  };
+  const auto preferences = [](const std::string& id) { return "{\"crescent\":{\"profile_id\":\"" + id + "\"}}"; };
+  bool made = put("Default", "Preferences", preferences("hub-profile-a")) &&
+              put("Profile 1", "Preferences", preferences("own-hub-profile")) &&
+              put("Profile 2", "Preferences", preferences("never-synced")) &&
+              put("Profile 3", "Preferences", preferences("retired-hub-profile")) &&
+              put("Profile 4", "Preferences", preferences("two-accounts")) &&
+              put("Profile 5", "Preferences", "{}") &&
+              // user-a's pairing, saved by the released build: its record, and a link a rejoin kept.
+              put("Crescent Sync Client user-a", "published.json", record({"hub-profile-a", "two-accounts", "a-profile-not-here"})) &&
+              put("Crescent Sync Client user-a", "relink-profiles.json", "{\"links\":[{\"folder\":\"Profile 5\",\"remote\":\"x\"}]}") &&
+              // (user-c's record has a row nothing can read: the rest of it still counts.)
+              put("Crescent Sync Client user-c", "published.json", "{\"v\":1,\"nodes\":[{\"id\":\"row\"},{\"id\":\"two-accounts\",\"t\":\"profile\",\"p\":\"root\",\"o\":\"i\"}]}") &&
+              // This computer's own Hub, and one it retired (whose owner is no longer written anywhere).
+              put("Crescent Sync", "published.json", record({"own-hub-profile"})) &&
+              put("Crescent Retired Hub 20261201-101010", "published.json", record({"retired-hub-profile", "hub-profile-a"}));
+  Check(made, "the folders of a released build");
+  base::DictValue slots;
+  for (const char* account : {"user-a", "user-c"}) {
+    crescent::cloud::ReplicaSlot slot;
+    slot.key = crescent::cloud::ReplicaSlotKey(account);
+    slot.folder = crescent::cloud::ReplicaSlotFolder(slot.key);
+    slot.relationship = "hub";
+    slots = crescent::cloud::WriteSlot(std::move(slots), slot);
+  }
+  const auto found = crescent::mac_sync::ReadSyncedAccounts(root, crescent::mac_sync::PairingsIn(slots, {}, "user-h"));
+  const auto owner = [&found](const std::string& folder) { return found.count(folder) ? found.at(folder) : std::string(); };
+  Check(owner("Default") == "user-a", "a Profile an account's record names is that account's, also with a set-aside copy of no named owner");
+  Check(owner("Profile 5") == "user-a", "and one its link list names");
+  Check(owner("Profile 1") == "user-h", "what this computer's Hub published is its owner's");
+  Check(owner("Profile 2").empty(), "a Profile no record names is nobody's");
+  Check(owner("Profile 3") == "?" && owner("Profile 4") == "?", "synced for an owner that cannot be named, or claimed by two: unknown");
+  base::DictValue map;
+  Check(crescent::mac_sync::FillSyncedAccounts(&map, found) && !crescent::mac_sync::FillSyncedAccounts(&map, found), "written down once");
+  for (const char* folder : {"Default", "Profile 3"}) {
+    const std::string* synced = map.FindString(folder);
+    const bool another = synced && HoldsAnotherAccountsLibrary(*synced, "user-b");
+    Check(another && NextLinkStep(false, false, true, true, false, true, Choice::kNone, another) == LinkStep::kKeepApart, "after the upgrade another account's sign-in keeps it apart and asks nothing");
+  }
+  map.Set("Profile 6", "user-a");
+  Check(!crescent::mac_sync::FillSyncedAccounts(&map, {{"Profile 6", "user-b"}, {"Default", "?"}}), "what is written down stays");
+  map.Set("Profile 7", "?");
+  Check(crescent::mac_sync::FillSyncedAccounts(&map, {{"Profile 7", "user-a"}}) && *map.FindString("Profile 7") == "user-a", "an unknown owner gives way to a named one");
+  // The legacy pairing with no owner recorded: whose is unknown.
+  Check(put("Crescent Sync Client", "published.json", record({"never-synced"})), "a pairing from before accounts were recorded");
+  crescent::cloud::LegacyReplica legacy;
+  legacy.relationship = "hub";
+  const auto with_legacy = crescent::mac_sync::ReadSyncedAccounts(root, crescent::mac_sync::PairingsIn({}, legacy, ""));
+  Check(with_legacy.count("Profile 2") && with_legacy.at("Profile 2") == "?" && with_legacy.at("Profile 1") == "?", "an owner never recorded is unknown, for the pairing and for the Hub");
+}
 
 // 2026-12-06 (real two-Mac run, fixed): the Hub Mac's J16/J13 and the added Profile's words.
 void RemovedRejoinAndKeep() {
@@ -2309,6 +2384,7 @@ int main() {
   RelinkByID();
   RealMacRun();
   RemovedRejoinAndKeep();
+  SyncedAccountsFromDisk();
   AddedProfileRun();
   MassRemovals();
   HostedRounds();

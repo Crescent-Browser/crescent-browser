@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/phone_sync.h"
 #include "crescent/look_sync_browser.h"
+#include "crescent/mac_sync.h"
 #include "crescent/prefs_on_disk.h"
 #include "crescent/site_icon_sync.h"
 #include "crescent/recovery_kit_file.h"
@@ -318,6 +319,7 @@ void PhoneSync::StartIfEnabled() {
   }
   checked_at_launch_ = true;
 #if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  mac_sync::MacSync::Get()->LearnSyncedAccounts();  // (every start, so that what a Hub or a pairing here synced is written down while its owner is still recorded)
   if (DesktopSyncJoin::QaEnabled()) {
     DesktopSyncJoin::Get()->StartIfEnabled();
     return;
