@@ -1389,6 +1389,8 @@ void WindowlessProfiles() {
         "a registry that is there and cannot be read is not 'no Spaces': nothing is listed");
   const std::optional<CollectedProfile> none = ParseWindowlessProfile(head + "\"workspace_registry\":{}}}", "x");
   Check(none && none->spaces.empty(), "an empty registry is a Profile with no Space yet");
+  const std::optional<CollectedProfile> unpinned = ParseWindowlessProfile(head + "\"removed_pins\":[\"gone\",7],\"workspace_registry\":{}}}", "x");
+  Check(unpinned && unpinned->removed_pins == std::set<std::string>{"gone"}, "the pins removed here are read from the file");
   // A Profile whose last Space the person deleted (kProfileSpacesRemovedPref): the Preferences file says so, and only then is it spoken for with no window (EmptiedOnPurpose).
   const std::optional<CollectedProfile> emptied = ParseWindowlessProfile(head + "\"spaces_removed\":true,\"workspace_registry\":{}}}", "x");
   Check(emptied && emptied->emptied_on_purpose && emptied->spaces.empty() && EmptiedOnPurpose(*emptied), "a Profile emptied on purpose is read as one");
@@ -1608,6 +1610,19 @@ void APartialRestoreIsNotAnUnpin() {
 
   // One a window holds that the list has not taken is read from the window, not from what was saved.
   Check(crescent::WithCarriedPins(restored, all, {"pin-85"}).size() == 99, "a pin a window holds is not carried beside it");
+
+  // The first start with the list kept at all: there is none, so the record is what says what the Profile had. The pins not restored are not trashed; the record lets go of them, and
+  // the apply side brings them back (publisher_test: lost pins). One removed here is still sent.
+  crescent::sync::Published earlier = record;
+  earlier.pins_checked.clear();  // as a build that kept no list left it
+  CollectedProfile started = Keeping(restored);
+  started.removed_pins = {"pin-90"};
+  PublishSnapshot first;
+  AppendProfile(started, &first);
+  const crescent::sync::PublishPlan lost = crescent::sync::PlanPublish(first, earlier, "phsync01");
+  Check(first.pins_kept && first.removed_pins.size() == 1 && lost.released.size() == 19 && lost.ops == 1 && lost.after.pins_checked.size() == 1,
+        "with no list yet only the pin removed here is sent as removed: " + std::to_string(lost.released.size()) + " kept, " + std::to_string(lost.ops) + " sent");
+  Check(crescent::sync::PlanPublish(SnapshotKeeping(restored), record, "phsync01").ops == 20, "once checked, a pin that is gone was removed");
 
   // What is saved is read again as it was.
   RetainedPin full = all.front();

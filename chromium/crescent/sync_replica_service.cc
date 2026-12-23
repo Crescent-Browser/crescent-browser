@@ -175,7 +175,8 @@ void LoadHostedRequest(scoped_refptr<HostedNetwork> network,
                        size_t response_limit,
                        scoped_refptr<HostedReply> reply) {
   const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
-  if (*cancelled || remaining.count() <= 0) {
+  // (A sign-out may have begun since the worker asked: nothing of the library starts after it.)
+  if (*cancelled || remaining.count() <= 0 || (call.withheld && call.withheld())) {
     reply->completed.Signal();
     return;
   }
@@ -272,13 +273,15 @@ SyncReplicaService::SyncReplicaService(
     std::shared_ptr<std::atomic<bool>> cancelled,
     scoped_refptr<HostedNetwork> hosted,
     bool loopback_hub,
-    std::shared_ptr<std::atomic<bool>> publish_held)
+    std::shared_ptr<std::atomic<bool>> publish_held,
+    bool ask_test_hub)
     : directory_(std::move(directory)),
       encryptor_(std::move(encryptor)),
       cancelled_(std::move(cancelled)),
       hosted_(std::move(hosted)),
       loopback_hub_(loopback_hub),
-      publish_held_(std::move(publish_held)) {}
+      publish_held_(std::move(publish_held)),
+      ask_test_hub_(ask_test_hub) {}
 SyncReplicaService::~SyncReplicaService() = default;
 
 std::string SyncReplicaService::Open() {
@@ -302,6 +305,7 @@ std::string SyncReplicaService::Open() {
           },
           .now = [] { return base::Time::Now().InMillisecondsSinceUnixEpoch(); },
           .allow_loopback = loopback_hub_,
+          .ask_test_hub = ask_test_hub_,
         };
     if (publish_held_) config.publish_held = [held = publish_held_] { return held->load(); };
     if (hosted_) {

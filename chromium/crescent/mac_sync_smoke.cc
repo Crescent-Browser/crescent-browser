@@ -75,7 +75,9 @@ void Eligible() {
 }
 
 void TestEdits() {
-  Check(MayEditForTest(true, "", ""), "the manual QA enrollment's Hub is a test library");
+  Check(MayEditForTest(true, "", ""), "a test Hub of the manual QA enrollment holds a test library");
+  Check(IsTestHub("127.0.0.1", false) && IsTestHub("192.168.1.20", true), "a test Hub is on this computer, or said it is one");
+  Check(!IsTestHub("192.168.1.20", false) && !IsTestHub("10.0.0.2", false) && !IsTestHub("", false), "the enrollment's flag alone makes no test Hub of a person's");
   Check(MayEditForTest(false, "http://127.0.0.1:4100/", "http://127.0.0.1:4100/"), "so is the sync service on this computer that the run named");
   Check(!MayEditForTest(false, "https://sync.crescentbrowser.com/", "http://127.0.0.1:4100/"), "a deployed Cloud library is not edited, whatever the run named");
   Check(!MayEditForTest(false, "http://127.0.0.1:4101/", "http://127.0.0.1:4100/"), "nor another server on this computer");
@@ -149,6 +151,11 @@ void Linking() {
   Check(NextLinkStep(false, false, true, true, false, true, Choice::kKeep) == S::kKeepApart, "keep leaves it and makes a new Profile for the Hub's library");
   Check(NextLinkStep(false, false, true, true, false, false, Choice::kMerge) == S::kWaitForProfile, "neither starter nor own library (cannot tell yet): wait, whatever was chosen");
   Check(NextLinkStep(false, false, true, true, true, false, Choice::kKeep) == S::kLinkNow, "a starter Profile links whatever the choice");
+  Check(NextLinkStep(false, false, true, true, false, true, Choice::kNone, true) == S::kKeepApart && NextLinkStep(false, false, true, true, false, true, Choice::kMerge, true) == S::kKeepApart,
+        "what another account's library put in a Profile is never merged into this one's: nothing is asked, and a new Profile gets the Hub's library");
+  Check(NextLinkStep(false, false, true, true, true, false, Choice::kNone, true) == S::kLinkNow, "with nothing of its own left in it, it links");
+  Check(HoldsAnotherAccountsLibrary("user-a", "user-b") && !HoldsAnotherAccountsLibrary("user-a", "user-a") && !HoldsAnotherAccountsLibrary("", "user-b") && !HoldsAnotherAccountsLibrary("user-a", ""),
+        "another account's is one synced for a different account, when both are known");
 }
 
 void Rounds() {

@@ -278,6 +278,12 @@ class HubView {
   std::map<std::string, std::string> moved_;
 };
 
+// Whether the browser's lacking the record's entry `id` says nothing of the person having removed it (publisher.h: PublishSnapshot::pins_kept): a pin of a Profile that is read, whose
+// kept pins have not been checked against this record yet, and that was not removed here.
+bool LostPin(const PublishSnapshot& now, const Published& record, const std::string& id, const Published::Entry& e) {
+  return now.pins_kept && e.type == "pin" && !record.pins_checked.count(e.owner) && (now.covered.empty() || now.covered.count(e.owner)) && !now.removed_pins.count(id);
+}
+
 }  // namespace
 
 std::optional<Json> PublishPinContent(const std::string& url, const std::string& title) {
@@ -305,6 +311,11 @@ bool ReadRecord(const std::string& text, Published* out) {
     if (const Json* dow = root.Get("dow"); dow && dow->is_array()) {
       for (const Json& id : dow->items()) {
         if (id.is_string() && (id.as_string() == "*" || ValidId(id.as_string()))) out->owed.insert(id.as_string());
+      }
+    }
+    if (const Json* kc = root.Get("kc"); kc && kc->is_array()) {
+      for (const Json& id : kc->items()) {
+        if (id.is_string() && ValidId(id.as_string())) out->pins_checked.insert(id.as_string());
       }
     }
     const Json* sz = root.Get("sz");
@@ -428,6 +439,11 @@ std::string Published::Serialize() const {
     Json list = Json::MakeArray();
     for (const std::string& id : owed) list.Push(id);
     root.Set("dow", std::move(list));
+  }
+  if (!pins_checked.empty()) {
+    Json list = Json::MakeArray();
+    for (const std::string& id : pins_checked) list.Push(id);
+    root.Set("kc", std::move(list));
   }
   root.Set("nodes", std::move(nodes));
   if (!tabs.empty()) {  // (only a record that shared open tabs has these: every other record is written as it always was)
@@ -1565,6 +1581,12 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
   Published after;
   after.generation = before.generation;
   after.owed = before.owed;
+  after.pins_checked = before.pins_checked;
+  std::set<std::string> listed_profiles;
+  for (const PublishNode& n : now.nodes) if (n.type == "profile") listed_profiles.insert(n.id);
+  if (now.pins_kept) {
+    for (const std::string& id : listed_profiles) if (now.covered.empty() || now.covered.count(id)) after.pins_checked.insert(id);
+  }
   std::map<std::string, std::vector<std::string>> record_kids;  // what the Hub was told is under each parent
   for (const auto& [id, e] : before.entries) record_kids[e.parent].push_back(id);
   for (const std::string& id : retained) after.entries[id] = before.entries.at(id);
@@ -2033,6 +2055,10 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       after.entries[id] = e;
       continue;
     }
+    if (listed_profiles.count(e.owner) && !pin_ids.count(id) && LostPin(now, before, id, e)) {  // (a Profile that is not listed any more was deleted: it takes its pins)
+      plan.released.insert(id);
+      continue;
+    }
     dropped_now.push_back(id);
     dropped_set.insert(id);
   }
@@ -2111,6 +2137,42 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       }
     }
     for (const std::string& id : stopped) {
+      dropped_set.erase(id);
+      plan.released.insert(id);
+    }
+    std::erase_if(dropped_now, [&](const std::string& id) { return !dropped_set.count(id); });
+  }
+  // A folder the browser dropped may hold, on the Hub, what the browser never had in it: a page a phone added while this computer was offline (apply.cc does not make it: its folder is
+  // gone here), or one moved in there. To trash the folder would take that with it, unseen, and no answer to a question about a removal covered it. So such a folder stays, with the
+  // dropped folders above it, and apply.h brings it back with what is left in it: what the person did remove still goes, each on its own. A folder with no page in it keeps nothing, and a
+  // Space or a Profile the person deletes takes everything it has on the Hub (apply_test: a Profile's last Space deleted with a phone's pin).
+  if (view.known()) {
+    std::set<std::string> folders, staying;
+    for (const std::string& id : dropped_now) {
+      if (before.entries.at(id).type == "folder") folders.insert(id);
+    }
+    if (!folders.empty()) {
+      for (const auto& [id, parent] : *hub_parents) {
+        if (dropped_set.count(id) || plan.opened.count(id)) continue;  // the person's own removal, or a pin that is this device's open tab now
+        if (hub) {
+          if (const auto node = hub->find(id); node != hub->end() && node->second.type == "folder") continue;
+        }
+        std::vector<std::string> above;  // the dropped folders it is in
+        std::string at = id;
+        for (size_t step = 0; step <= hub_parents->size() + 1; ++step) {
+          std::string up;
+          if (!view.Parent(at, &up) || up == "trash") break;
+          if (up == "root") {  // live
+            staying.insert(above.begin(), above.end());
+            break;
+          }
+          at = StripFav(up);
+          if (folders.count(at)) above.push_back(at);
+          else if (dropped_set.count(at)) break;  // in a Space or Profile that goes
+        }
+      }
+    }
+    for (const std::string& id : staying) {
       dropped_set.erase(id);
       plan.released.insert(id);
     }
@@ -2369,6 +2431,8 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
 PublishSnapshot SnapshotOfProfiles(const PublishSnapshot& snapshot, const std::set<std::string>& profiles) {
   PublishSnapshot out;
   out.keep_profile_places = snapshot.keep_profile_places;
+  out.pins_kept = snapshot.pins_kept;
+  out.removed_pins = snapshot.removed_pins;  // (ids of pins: only those of the Profiles this publish speaks for are looked at)
   out.open_tabs = snapshot.open_tabs;
   out.device_name = snapshot.device_name;
   out.device_platform = snapshot.device_platform;
@@ -2732,6 +2796,7 @@ ReleaseResult ReleaseProfile(const std::string& record_text, const std::string& 
       if (id == profile || UnderProfile(record, id, profile, &unknown) || (unknown && e.owner == profile)) doomed.push_back(id);
     }
     bool changed = record.owed.erase(profile) > 0;
+    changed = record.pins_checked.erase(profile) > 0 || changed;
     for (const std::string& id : doomed) {
       record.entries.erase(id);
       changed = true;
@@ -2773,7 +2838,7 @@ std::vector<DroppedCount> CountDropped(const PublishSnapshot& now, const Publish
       DroppedCount& count = by_profile[e.owner];
       count.profile = e.owner;
       ++count.total;
-      if (!have.count(id) && !hub_hidden(id)) {
+      if (!have.count(id) && !hub_hidden(id) && !LostPin(now, record, id, e)) {  // (a lost pin is brought back, not sent: nothing to ask about)
         ++count.dropped;
         count.ids.insert(id);
       }
@@ -3391,6 +3456,7 @@ void ForgetPurged(Published* record, const std::string& profile, const History& 
     if (it->second.owner == profile && !hub.nodes.count(it->first)) it = record->tabs.erase(it); else ++it;
   }
   record->owed.erase(profile);  // nothing is owed to a Profile that is gone
+  record->pins_checked.erase(profile);
 }
 
 constexpr int64_t kDayInMs = 24LL * 60 * 60 * 1000;

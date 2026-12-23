@@ -144,7 +144,7 @@ bool QaLibraryOpen() {
     if (cloud::IsTestSyncEndpoint(test)) run_origin = test.spec();
   }
 #endif
-  return MayEditForTest(DesktopSyncJoin::QaEnabled(), DesktopSyncJoin::Get()->hosted_origin().possibly_invalid_spec(), run_origin);
+  return MayEditForTest(DesktopSyncJoin::Get()->QaTestHub(), DesktopSyncJoin::Get()->hosted_origin().possibly_invalid_spec(), run_origin);
 }
 
 // The window that was most recently in front among the normal windows of regular Profiles (not private, not Guest), for a new Profile to take; null when there is none.
@@ -327,6 +327,24 @@ bool IsEmptied(Profile* profile) {
 
 std::string FolderOf(Profile* profile) {
   return profile->GetPath().BaseName().AsUTF8Unsafe();
+}
+
+// The Profile in `folder` syncs the library of the account whose pairing is open: written down for the next account that signs in here (kSyncedAccountsPref).
+void NoteSynced(const std::string& folder) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string& account = DesktopSyncJoin::Get()->account_owner();
+  if (!local || account.empty() || folder.empty()) return;
+  const std::string* known = local->GetDict(kSyncedAccountsPref).FindString(folder);
+  if (known && *known == account) return;
+  base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
+  all.Set(folder, account);
+  local->SetDict(kSyncedAccountsPref, std::move(all));
+}
+
+bool HoldsAnotherAccounts(const std::string& folder) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string* synced = local ? local->GetDict(kSyncedAccountsPref).FindString(folder) : nullptr;
+  return synced && HoldsAnotherAccountsLibrary(*synced, DesktopSyncJoin::Get()->account_owner());
 }
 
 // Whether a regular Profile of this browser other than the one in `folder` already holds `id` as its Hub id (as its pref says: nothing is made). Two Profiles here never hold one id.
@@ -1461,6 +1479,7 @@ void MacSync::OnRead(uint64_t id, ReadResult read) {
   for (const sync::HubProfileInfo& info : sync::LiveHubProfiles(r.hub)) live_hub_profiles_.insert(info.id);
   links_ = read.links;
   view_.linked = !links_.empty();
+  for (const auto& [folder, remote] : links_) NoteSynced(folder);
   // The other computers' open tabs: kept as read, a read of another vault replaces them, and they are shown through the ids as they are now (the ones of the last round; a Space this round
   // adopts is mapped, and shown, when the round has installed its ids: SendStep).
   if (!read.vault.empty() && read.vault != other_vault_) {
@@ -1828,6 +1847,9 @@ MacSync::LibraryWork MacSync::LibraryWorkNow() {
     WriteLibraryMemory(memory);
   }
   held.merge(managed);
+  for (const std::string& folder : folders) {
+    if (HoldsAnotherAccounts(folder)) held.insert(folder);  // (never put into this account's library by itself)
+  }
   for (const std::string& folder : folders) {
     if (rests(folder)) held.insert(folder);
   }
@@ -2272,9 +2294,10 @@ void MacSync::DoLinkStep(uint64_t id) {
   // The Hub Profile it would be linked to must be live on the Hub.
   const auto hub_profile = r.hub.find(remote);
   const bool hub_has_profile = hub_profile != r.hub.end() && hub_profile->second.type == "profile" && hub_profile->second.parent == "root";
-  const Choice choice = via_pending ? Choice::kMerge : choice_;
-  const LinkStep step = NextLinkStep(/*already_linked=*/false, hub_mac_known_absent_ && !via_pending, !remote.empty() && (via_pending || !hub_mac_known_absent_), readable, starter || via_pending,
-                                     HasOwnLibrary(facts), choice);
+  const bool another = !starter && profile == SignedInProfile() && HoldsAnotherAccounts(FolderOf(profile));
+  const Choice choice = via_pending && !another ? Choice::kMerge : choice_;
+  const LinkStep step = NextLinkStep(/*already_linked=*/false, hub_mac_known_absent_ && !via_pending, !remote.empty() && (via_pending || !hub_mac_known_absent_), readable, starter || (via_pending && !another),
+                                     HasOwnLibrary(facts), choice, another);
   if (via_pending) {
     Qa(base::DictValue().Set("event", "link-decide").Set("step", static_cast<int>(step)).Set("starter", starter).Set("readable", readable).Set("spaces", static_cast<int>(facts.spaces))
            .Set("folders", static_cast<int>(facts.folders)).Set("pins", static_cast<int>(facts.pins)).Set("hubHasProfile", hub_has_profile));
@@ -2492,6 +2515,7 @@ void MacSync::FinishLink(uint64_t id, bool ok) {
     EndRound(id, true);
     return;
   }
+  NoteSynced(round_->link_folder);
   // (The Hub's other Profiles were planned when the pull began, before this link: ReconcilePull makes them once the Hub's own Profile is linked, one reserved folder each.)
   merge_actor_pending_ = true;  // the first send after a link is the link's merge
   coverage_.Reset();
@@ -3171,7 +3195,26 @@ void MacSync::SendStep(uint64_t id) {
   }
   SetPhase(View::Phase::kSyncing);
   const bool merge = merge_actor_pending_;
-  if (!DesktopSyncJoin::Get()->PostToReplica<SendResult>(base::BindOnce(&SendTask, std::move(snapshot), merge, answers_), base::BindOnce(&MacSync::OnSent, weak_.GetWeakPtr(), id))) EndRound(id, true);
+  auto send = base::BindOnce(
+      [](base::WeakPtr<MacSync> self, uint64_t id, sync::PublishSnapshot snapshot, bool merge) {
+        if (!self || !self->round_ || self->round_->id != id) return;
+        if (!DesktopSyncJoin::Get()->PostToReplica<SendResult>(base::BindOnce(&SendTask, std::move(snapshot), merge, self->answers_), base::BindOnce(&MacSync::OnSent, self, id)))
+          self->EndRound(id, true);
+      },
+      weak_.GetWeakPtr(), id, std::move(snapshot), merge);
+  // The kept pins of the linked Profiles are on disk before the record may say that a pin was sent: one the record names and the next start's list lacks reads as removed
+  // (native/core/sync/publisher.h: PublishSnapshot::pins_kept).
+  FlushPinSync();
+  std::vector<PrefService*> prefs;
+  for (const auto& [folder, remote] : links_) {
+    if (Profile* profile = ProfileOfFolder(folder)) prefs.push_back(profile->GetPrefs());
+  }
+  if (prefs.empty()) {
+    std::move(send).Run();
+    return;
+  }
+  auto barrier = base::BarrierClosure(prefs.size(), std::move(send));
+  for (PrefService* service : prefs) service->CommitPendingWrite(barrier);
 }
 
 void MacSync::OnSent(uint64_t id, SendResult sent) {
@@ -4281,7 +4324,7 @@ base::DictValue MacSync::PullFacts() {
 
 // What the collector reads of the linked Profiles now (what sync sees of the browser): the nodes, with their ids as the Hub has them.
 void MacSync::QaState(const phone_sync::NodeIds& ids) {
-  if (!QaOn()) return;
+  if (!QaOn() || !QaLibraryOpen()) return;  // (names and addresses: of a test library only)
   const std::set<std::string> folders = LinkedFolders();
   if (folders.empty()) return;
   const sync::PublishSnapshot snapshot = phone_sync::CollectPublishSnapshot(nullptr, &ids, &folders, nullptr);

@@ -10,6 +10,7 @@
 #include "native/core/sync/desktop.h"
 #include "native/core/sync/envelope.h"
 #include "native/core/sync/hosting_transfer.h"
+#include "native/core/sync/hub_server.h"
 #include "native/core/sync/pairing.h"
 #include "native/core/sync/pos.h"
 #include "native/core/sync/icon_sync.h"
@@ -337,6 +338,7 @@ Json DesktopReplica::Status() const {
   result.Set("hostedRecoverySaved", True(state_, "recoverySaved"));
   result.Set("hostedKitWaiting", KitWaiting());
   result.Set("routeVerified", True(state_, "routeVerified"));
+  if (True(state_, "testHub")) result.Set("testHub", true);
   if (!stopped_.empty()) result.Set("stopped", stopped_);
   if (vpn_route_) {
     result.Set("vpnHost", vpn_route_->Host());
@@ -397,11 +399,15 @@ HttpResponse DesktopReplica::SendWithFallback(const HttpRequest& request) {
         request.target.compare(prefix.size(), 4, "/v2/") != 0) return {.status = 0, .headers = {}, .body = {}};
     HttpRequest inner = request;
     inner.target.erase(0, prefix.size());
+    bool stops_on_sign_out = false;
     if (inner.method == "POST" && inner.target == "/v2/ops") {
-      push_refusal_ = PushRefusal(inner);
+      push_refusal_ = PushRefusal(inner, &stops_on_sign_out);
       if (!push_refusal_.empty()) return {.status = 0, .headers = {}, .body = {}};
     }
-    HttpResponse response = config_.hosted_transport(request);
+    HttpRequest outer = request;
+    // The transport starts it later, on another thread: a sign-out begun in between still stops it there.
+    if (stops_on_sign_out) outer.withheld = config_.publish_held;
+    HttpResponse response = config_.hosted_transport(outer);
     if (response.body.size() > ResponseBodyLimit(inner.target)) return {.status = 0, .headers = {}, .body = {}};
     return response;
   }
@@ -1039,6 +1045,7 @@ Json DesktopReplica::PairStart(const std::string& code, const std::string& name)
       state.Set("invitationExpires", Int(qr, "exp"));
       state.Set("host", route.Host());
       state.Set("port", static_cast<int64_t>(route.port));
+      if (config_.ask_test_hub) state.Set("testHub", SaysTestHub(route, hub_key));
       SaveRelationship(state);
       route_ = route;
       if (!core_) {
@@ -1252,6 +1259,20 @@ std::string DesktopReplica::HelloRefusal(const DesktopHubRoute& route) {
   return hub_key_matches ? std::string() : std::string("NOT_THIS_HUB");
 }
 
+bool DesktopReplica::SaysTestHub(const DesktopHubRoute& route, const std::string& hub_key) {
+  HttpRequest hello;
+  hello.method = "GET";
+  hello.target = "/v2/hello";
+  const HttpResponse greeting = Send(route, hello);
+  try {
+    const Json body = ParseJson(greeting.body);
+    const Json* hub = body.Get("hub");
+    return hub && hub->is_object() && Str(*hub, "publicKey") == hub_key && Str(*hub, "software") == kTestHubSoftware;
+  } catch (const ProtocolError&) {
+    return false;
+  }
+}
+
 // SPEC 10.7. The proof that an address is one the Hub itself stands behind, asked anonymously: a fresh nonce is all this Mac says (no device id, no cursor, nothing of the vault), and the answer is the
 // pinned Hub key's signature over that nonce, the endpoints the Hub listens on and its clock. An address a relay or another Hub merely forwards to the real Hub is not among them.
 std::string DesktopReplica::LocateRefusal(const DesktopHubRoute& route) {
@@ -1414,7 +1435,7 @@ namespace {
 bool OnlyOwnTabOps(const Json& ops);  // (below, with the guard)
 }  // namespace
 
-std::string DesktopReplica::PushRefusal(const HttpRequest& request) const {
+std::string DesktopReplica::PushRefusal(const HttpRequest& request, bool* stops_on_sign_out) const {
   const Json envelope = ParseJson(request.body);
   const std::string id = Str(envelope, "commandId");
   const auto seq = core_->ids_.find(id);
@@ -1424,7 +1445,9 @@ std::string DesktopReplica::PushRefusal(const HttpRequest& request) const {
   const Json* ops = queued->second.command.Get("ops");
   if (!ops || !ops->is_array()) return "UNSAFE_QUEUED_CAPTURE";
   // Signing out: nothing of a library goes any more. The Hub takes this device's commands in the order they were made, so a queued edit also keeps back what was queued after it.
-  if (config_.publish_held && config_.publish_held() && !OnlyOwnTabOps(*ops)) return "SIGNING_OUT";
+  const bool library = !OnlyOwnTabOps(*ops);
+  if (stops_on_sign_out) *stops_on_sign_out = library;
+  if (config_.publish_held && config_.publish_held() && library) return "SIGNING_OUT";
   // Only the founder setup method can queue this reserved command.
   if (True(state_, "founder") && id == kHostedProfileCommand) return {};
   // Queued while this computer was itself the Hub, before it uploaded the vault: no link rule applied to them then. Held to one now they would wait for ever.

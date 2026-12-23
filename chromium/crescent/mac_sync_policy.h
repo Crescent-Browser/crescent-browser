@@ -37,10 +37,15 @@ inline bool MayRun(const Eligibility& e) {
   return e.joined && e.saved_replica_is_this_accounts;  // a signed-in Mac cannot be stopped: `join_paused` is not looked at
 }
 
-// Whether a test run may make its edits (--crescent-mac-sync-qa-edits) in the library that is open: only a test library, never a person's. That is the Hub of the manual QA enrollment
-// (`test_enrollment`), or a hosted library whose sync service is the one on this computer that this run named (`run_origin`, empty when it named none).
-inline bool MayEditForTest(bool test_enrollment, std::string_view open_hosted_origin, std::string_view run_origin) {
-  return test_enrollment || (!run_origin.empty() && open_hosted_origin == run_origin);
+// Whether the Hub that the manual QA enrollment paired with is a test Hub. The enrollment's flag alone does not say so: a developer's build can pair with their own Hub. A test Hub is on this computer
+// (a loopback `host`), or said it is one when this computer paired with it (native/core/sync/tools/dev_hub.cc; `said`).
+inline bool IsTestHub(std::string_view host, bool said) {
+  return said || host.starts_with("127.");
+}
+// Whether a test run may make its edits (--crescent-mac-sync-qa-edits) in the library that is open, and write what is in it to its trace: only a test library, never a person's. That is a test Hub of the
+// manual QA enrollment (`test_hub`), or a hosted library whose sync service is the one on this computer that this run named (`run_origin`, empty when it named none).
+inline bool MayEditForTest(bool test_hub, std::string_view open_hosted_origin, std::string_view run_origin) {
+  return test_hub || (!run_origin.empty() && open_hosted_origin == run_origin);
 }
 
 // ---- Which card Settings > Account shows for the sync of this Mac ----
@@ -399,12 +404,19 @@ enum class LinkStep {
   kKeepApart,       // the person chose to keep this Profile on this Mac only: a new Profile gets the Hub's library
 };
 enum class Choice { kNone, kMerge, kKeep };
-inline LinkStep NextLinkStep(bool already_linked, bool hub_mac_known_absent, bool hub_mac_present, bool profile_readable, bool starter, bool has_own_library, Choice choice) {
+// `synced_for`: the account whose library this computer's Profile has synced (Local State, kSyncedAccountsPref), "" for none.
+inline bool HoldsAnotherAccountsLibrary(std::string_view synced_for, std::string_view account) {
+  return !synced_for.empty() && !account.empty() && synced_for != account;
+}
+// `another_accounts`: the Profile holds what another account's library put there. It is never merged into this one's, and the person is not asked: the Hub's library gets a new Profile.
+inline LinkStep NextLinkStep(bool already_linked, bool hub_mac_known_absent, bool hub_mac_present, bool profile_readable, bool starter, bool has_own_library, Choice choice,
+                             bool another_accounts = false) {
   if (already_linked) return LinkStep::kNothing;
   if (!hub_mac_present) return hub_mac_known_absent ? LinkStep::kUpdateHubMac : LinkStep::kWaitForHubMac;
   if (!profile_readable) return LinkStep::kWaitForProfile;
   if (starter) return LinkStep::kLinkNow;
   if (!has_own_library) return LinkStep::kWaitForProfile;
+  if (another_accounts) return LinkStep::kKeepApart;
   switch (choice) {
     case Choice::kMerge: return LinkStep::kLinkNow;
     case Choice::kKeep: return LinkStep::kKeepApart;

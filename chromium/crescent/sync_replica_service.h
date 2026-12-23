@@ -89,7 +89,9 @@ class SyncReplicaService {
                      // For a test run of two browsers on one computer only (desktop_sync_join.cc): the Hub it joins listens on 127.0.0.1, and nothing else is asked.
                      bool loopback_hub = false,
                      // Set from the UI sequence when this computer starts to sign out: from then on only its own open-tab commands are sent (DesktopReplica::Config::publish_held).
-                     std::shared_ptr<std::atomic<bool>> publish_held = {});
+                     std::shared_ptr<std::atomic<bool>> publish_held = {},
+                     // The manual QA enrollment (DesktopReplica::Config::ask_test_hub).
+                     bool ask_test_hub = false);
   ~SyncReplicaService();
 
   std::string Open();
@@ -155,6 +157,7 @@ class SyncReplicaService {
   const scoped_refptr<HostedNetwork> hosted_;
   const bool loopback_hub_;
   const std::shared_ptr<std::atomic<bool>> publish_held_;
+  const bool ask_test_hub_;
   std::unique_ptr<State> state_;
 };
 

@@ -1555,7 +1555,7 @@ void CloudAccount::OnEntitlementBilling(std::string token, std::string access, s
 bool CloudAccount::OpenHostedReplica() {
   const auto service = SyncServiceOrigin(origin_);
   if (!service || !session_ || phase_ != Phase::kSignedIn || AccountId().empty() || !SignedInProfilesShareOneAccount() ||
-      HostsHubHere() || OtherPairingHere() || (!SavedRelationship().empty() && !HostedSlot()) ||
+      HostsHubHere() || OtherPairingRefusesCloud(OtherPairingHere(), HostedChosen(), ReplicaJoined()) || (!SavedRelationship().empty() && !HostedSlot()) ||
       (old_hub_on_disk_ && !HostedSlot())) {
     return false;
   }

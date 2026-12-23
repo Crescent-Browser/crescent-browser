@@ -439,7 +439,8 @@ void PhoneSync::OnEncryptor(bool turned_on_by_person, uint64_t start, scoped_ref
   SyncHubServiceOptions options;
   options.directory = Directory();
   options.encryptor = std::move(encryptor);
-  options.software = "Crescent Browser";
+  // (A Hub that a person runs for a manual test says so, and the QA enrollment may then edit it: tools/multi-mac-hub-qa.sh, mac_sync_policy.h: IsTestHub.)
+  options.software = SyncQaRun("crescent-test-hub-qa") ? sync::kTestHubSoftware : "Crescent Browser";
   options.bonjour_name = "Crescent Browser";
 #if BUILDFLAG(IS_WIN)
   options.hands_over = false;  // a move is signed by hub_move.h, which is the Mac's
@@ -1183,6 +1184,18 @@ void PhoneSync::PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCal
     return;
   }
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot);
+  // The kept pins are on disk before the record may say that a pin was sent: one the record names and the next start's list lacks reads as removed (publisher.h: PublishSnapshot::pins_kept).
+  FlushPinSync();
+  CommitProfilePrefs(base::BindOnce(&PhoneSync::SendCommitted, weak_factory_.GetWeakPtr(), hub_generation_, std::move(snapshot), std::move(done)));
+}
+
+void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done) {
+  if (!holder_ || hub_generation != hub_generation_) {  // the Hub this send was for has stopped meanwhile
+    PublishOutcome stopped;
+    stopped.error = "NOT_RUNNING";
+    std::move(done).Run(std::move(stopped));
+    return;
+  }
   const base::FilePath file = Directory().AppendASCII(kPublishedFile);
   std::map<std::string, std::string> profile_of = ProfilesOfNodes(snapshot);
   runner_->PostTaskAndReplyWithResult(

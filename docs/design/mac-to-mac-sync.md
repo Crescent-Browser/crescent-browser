@@ -159,6 +159,7 @@ Why not one shared list: a tab closed on one Mac would have to close on the othe
 | One moves a pin, the other deletes it | The pin stays where it was moved; the Hub gets it back (`apply.h:10-13`). |
 | One edits a pin's address, the other deletes it | The pin is deleted on both. |
 | One deletes a folder, the other adds a pin to it while offline | The folder and the pin stay on both: the pin was never sent, and a folder is removed only with everything in it (`apply.cc:473`). This is why a joined Mac does not queue while the Hub is off. |
+| The same, and the one that added the pin was first | The same: the one that deleted the folder sends the removal of what it had in it, each on its own, and keeps the folder, which comes back with what it never had there (`publisher.cc`, `PlanPublish`). A Space or a Profile that is deleted takes everything in it. |
 | Both reorder a list | The order the Hub ordered later. |
 | Both rename the same Profile (2026-12-07, section 17) | Each Mac's own rename stands and is sent; the rename the Hub got last is then on the Hub and both Macs. |
 
@@ -199,6 +200,7 @@ No wire change. Every item is a pure function or an option, with the Hub as the 
 | Private windows | **F** Not regular Profiles, so never collected and never applied to (finding 6). **P** A smoke and a real-browser check assert it for Incognito and Guest. |
 | A Profile that is not linked | **P** Not in the snapshot at all (neither listed nor covered), and apply refuses any action outside the covered Profiles (`phone_sync_collect.h:213-216`). |
 | Pause, account switch | **P** The loop stops; the pairing folder, the links and the record stay (`workspace_prefs.h:31-34`). On resume the round is an ordinary three-way round. |
+| Another account signs in | Each account keeps its own pairing. What one account's library put in a Profile (`crescent.synced_accounts`) is never merged or added into another's by itself: the other account's library opens in a new Profile, as **Keep them on this Mac only** would, with no question. It may join a library of its own on Crescent Cloud beside the first account's pairing; it may not make one there while that pairing is here. |
 | The Hub is gone (account service) | **F** `ForgetAccountReplica` deletes the client folder and touches no Profile (`desktop_sync_join.h:86-90`). **P** `MacSync` stops first. Every Profile keeps what it shows. |
 | Retired Hub joins another | **P** Its Profiles have their own content, so the choice in section 3.2 is shown. Its old Hub folder is left where `RetireHub` put it. |
 | Revoke | **P** The Hub Mac's device list names Macs ("MacBook Pro · Mac"), kept in a small file at approval, since the platform is otherwise lost a day after pairing (`core.h:27`). Remove is today's `Revoke`. |
@@ -207,6 +209,7 @@ No wire change. Every item is a pure function or an option, with the Hub as the 
 | Mass removal | **P** A round that would remove more than 25 nodes and more than a quarter of a Profile holds the removals and asks in Settings: "Your Hub removed 212 pins since this Mac last synced." with **Remove them here** and **Keep them** (which sends them back). Everything else in the round is applied. Both Macs. |
 | Undo | **P** A page removed by sync is in the Archive or Recently Closed, and bringing it back sends it back. A Space removed by sync has its pages in the main Space's Archive. A merged Profile cannot be un-merged; the export from before the link is the way back. **Stop syncing this Mac** removes nothing. |
 | Encryption | **F** Unchanged: a joined Mac is an ordinary member, every command is sealed and signed, the store's secret spaces are sealed (`sync_replica_service.cc:27-30`). The record and ids files hold names and addresses in plain text, as `Crescent Sync/published.json` and Chromium's own Preferences do. |
+| QA switches | A test edits (`--crescent-mac-sync-qa-edits`) and traces (`--crescent-mac-sync-qa`) a library only when it is a test library: a test Hub of the manual QA enrollment, or the sync service on this computer that the run named. The enrollment's flag alone is not enough, since a developer's build can pair with their own Hub: a test Hub is on this computer (loopback), or said at pairing that it is one (`/v2/hello` software `Crescent dev Hub`: `dev_hub`, or a browser Hub started with `--crescent-test-hub-qa`; `mac_sync_policy.h: IsTestHub`). A QA pairing made before this rule is made again. |
 
 ## 8. Implementation plan
 

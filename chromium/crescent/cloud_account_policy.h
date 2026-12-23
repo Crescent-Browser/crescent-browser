@@ -423,6 +423,13 @@ inline ReplicaOwner OwnerOfSlot(SlotKind kind) {
   return ReplicaOwner::kNone;
 }
 
+// Another account's pairing is saved on this computer. An account may still join its own library on Crescent Cloud: each account keeps its pairing (replica_slots.h), and what another one synced is
+// never put into its library (mac_sync_policy.h: HoldsAnotherAccountsLibrary). It may not make a library of what is here (`founds`) until its own pairing has `joined`: that would upload what the
+// other account synced.
+inline bool OtherPairingRefusesCloud(bool other_pairing_here, bool founds, bool joined) {
+  return other_pairing_here && founds && !joined;
+}
+
 // A joining Mac has JOINED its Hub once its replica has left the first full pull: it is enrolled (it holds the vault) and the replica is past "pairing" and "bootstrap" (the
 // replica's own durable needsBootstrap flag, desktop_replica.cc: Status). "blocked" is not evidence either way (it hides that flag), and a failed later pull never undoes it.
 inline bool ReplicaFirstPullDone(std::string_view phase, bool has_vault) {

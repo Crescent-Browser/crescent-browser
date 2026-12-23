@@ -95,10 +95,11 @@ LocateLimits GenerousLocateLimits() {
 }
 
 struct HubFixture {
-  explicit HubFixture(OpenSslCrypto* provider, bool real_budget = false)
+  explicit HubFixture(OpenSslCrypto* provider, bool real_budget = false, const char* software = "Crescent Browser")
       : hub({.crypto = provider->table(),
              .device_store = device_store.table(),
              .hub_store = journal_store.table(),
+             .software = software,
              .now = Now,
              .events = {.pairing_request = [this](const Json& prompt) { pairing_prompt = prompt; },
                         .state_changed = {}, .log = {}, .move_changed = {}, .device_label = {},
@@ -181,6 +182,34 @@ Json Page(const char* title) {
 const Json* Find(const Json& nodes, const std::string& id) {
   for (const Json& node : nodes.items()) if (Str(node, "id") == id) return &node;
   return nullptr;
+}
+
+// A Hub says whether it is a test Hub (tools/dev_hub.cc), and only the manual QA enrollment asks, at pairing.
+void SaysItIsATestHub() {
+  OpenSslCrypto provider;
+  HubFixture person(&provider);
+  HubFixture test_hub(&provider, false, kTestHubSoftware);
+  CHECK_TEST(True(person.Call("confirmKit")));
+  CHECK_TEST(True(test_hub.Call("confirmKit")));
+  const std::atomic<bool> cancelled(false);
+  const auto said = [&](HubFixture& hub, bool ask) {
+    E2eStore disk;
+    const auto config = DesktopReplica::Config{
+        .crypto = provider.table(), .store = disk.table(),
+        .transport = [&](const DesktopHubRoute& route, const HttpRequest& request) {
+          return SendToDesktopHub(route, request, Clock::now() + std::chrono::seconds(3), cancelled, true);
+        },
+        .now = Now, .allow_loopback = true, .ask_test_hub = ask};
+    auto client = std::make_unique<DesktopReplica>(config);
+    CHECK_TEST(True(client->Open()));
+    CHECK_TEST(Str(client->PairStart(hub.Code(), "Test Mac"), "state") == "pending");
+    client = std::make_unique<DesktopReplica>(config);
+    CHECK_TEST(True(client->Open()));
+    return True(client->Status(), "testHub");
+  };
+  CHECK_TEST(said(test_hub, true));
+  CHECK_TEST(!said(person, true));
+  CHECK_TEST(!said(test_hub, false));
 }
 
 void JoinAndDeliver() {
@@ -1270,12 +1299,15 @@ void HostedVault() {
   // The service's signed refusal of every write (a lapsed plan), or of new members only (a full plan).
   std::string refuse_writes, refuse_members;
   std::function<void()> before_member;  // what another computer does just before a membership record arrives
+  bool signing_out = false;
+  std::function<bool()> withheld;  // HttpRequest::withheld of the last push
   std::string prefix;
   auto transport = [&](const HttpRequest& request) {
     ++hosted_requests;
     if (offline) return Down();
     CHECK_TEST(request.target.starts_with(prefix + "/v2/"));
     const std::string route = request.target.substr(prefix.size());
+    if (route == "/v2/ops") withheld = request.withheld;
     const std::string device = request.headers.at("Crescent-Device");
     const std::string signature = request.headers.at("Crescent-Signature");
     const RequestParts signed_request{request.method, request.target, ToBytes(request.body),
@@ -1331,7 +1363,8 @@ void HostedVault() {
   };
   auto config = [&](E2eStore& disk) {
     return DesktopReplica::Config{.crypto = provider.table(), .store = disk.table(),
-        .transport = {}, .now = Now, .hosted_transport = transport, .hosted_realm = "production"};
+        .transport = {}, .now = Now, .hosted_transport = transport, .hosted_realm = "production",
+        .publish_held = [&] { return signing_out; }};
   };
   auto founder = std::make_unique<DesktopReplica>(config(founder_disk));
   CHECK_TEST(True(founder->Open()));
@@ -1437,6 +1470,17 @@ void HostedVault() {
   refuse_writes.clear();
   CHECK_TEST(True(joining.Sync(), "complete") && Int(joining.Status(), "pending") == 0);
   CHECK_TEST(!joining.Status().Has("stopped"));
+  // A push of anything of the library takes the sign-out hold with it: the transport starts the request later, on another thread, and asks again just before.
+  CHECK_TEST(withheld && !withheld());
+  signing_out = true;
+  CHECK_TEST(withheld());
+  // This computer's own open tabs and label still go while it signs out, and nothing stops them later.
+  Json own_label = Object({{"op", "collection.put"}, {"collection", "devices"}, {"key", Str(joining.Status(), "device")}});
+  own_label.Set("value", Object({{"name", "Joining Mac"}, {"platform", "macos"}}));
+  const Json own = Object({{"id", "own-label"}, {"actor", Object({{"type", "user"}})}, {"ops", Ops({own_label})}});
+  CHECK_TEST(True(ParseJson(joining.CallText("command", CanonicalJson(Object({{"command", own}}))))));
+  CHECK_TEST(True(joining.Sync(), "complete") && Int(joining.Status(), "pending") == 0 && !withheld);
+  signing_out = false;
   // State made for one service never opens for the other.
   {
     auto elsewhere = config(client_disk);
@@ -1666,6 +1710,7 @@ int main(int argc, char** argv) {
   }
   JoinAndDeliver();
   CancelUnapprovedPairing();
+  SaysItIsATestHub();
   LinkedProfiles();
   ThemeCommands();
   IconCommands();
