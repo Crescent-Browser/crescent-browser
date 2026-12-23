@@ -252,3 +252,12 @@ Round 2 adds the history lines: `CRESCENT_THEME_ON_CHANGED`, `CRESCENT_SPACES_ON
 ## rules.toml in the browser (0022)
 
 `0022-rules-browser.patch` is made against the stack through `0021`. It is small: `browser_actions.cc` (Cmd+D puts a new pin where `rules.toml`'s `pin_to` says) and `views/frame/BUILD.gn` (`rules_browser.cc`). The rest is in `chromium/crescent/rules_file.*` and `rules_browser.*`.
+
+## Key triggers (0023)
+
+`0023-key-triggers.patch` is made against the stack through `0022`. It is what the lines of `keybindings.toml` that are not one key need from Chromium; the code is in `chromium/crescent/key_trigger*` and `key_sequences*`.
+
+- `chrome_command_dispatcher_delegate.mm`: the first key of a sequence is looked up before the single keys, after Keyboard Lock and an extension's shortcut.
+- `browser_view.cc`: `PreHandleKeyboardEvent` offers a page's key to the sequences (the path of a key sent through the DevTools protocol); a bound three-finger swipe is taken in `OnGestureEvent`.
+- `browser_web_contents_delegate`: `PreHandleMouseEvent` takes a bound side button over a page, and ends a sequence's wait on a press.
+- The three `BUILD.gn` files: the targets these need.

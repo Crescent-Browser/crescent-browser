@@ -193,7 +193,7 @@ constexpr KeyHint kHoldHints[] = {{"option", "Alt"}, {"opt", "Alt"},     {"contr
                                   {"meta", "Cmd"},   {"super", "Cmd"},   {"win", "Cmd"},      {"mod", "Cmd"}};
 
 // The switch (KeyTriggerActs), in the order of KeyTriggerKind: chord, sequence, hold, mouse button, gesture. A version that runs a kind turns it on here.
-std::array<bool, 5> g_trigger_acts = {true, false, false, false, false};
+std::array<bool, 5> g_trigger_acts = {true, true, false, true, true};
 
 // What a chord the system keeps is told.
 std::string Kept(std::string_view written, std::string_view use, Os os) {
@@ -1048,6 +1048,7 @@ KeybindingsResolved Resolve(std::string_view text, Os os, std::span<const std::s
     const auto below = keys.find(chord);
     KeyBinding binding;
     if (below != keys.end()) {
+      out.beneath.push_back(below->second);
       binding.taken_from = below->second.id;
       binding.taken_from_line = below->second.source == KeySource::kFile;
     } else if (const CommandInfo* shipped = ShippedHolder(chord, os)) {

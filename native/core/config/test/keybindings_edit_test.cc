@@ -1042,10 +1042,10 @@ void EveryCommand() {
 }
 
 // A sequence in the file takes its first chord: Settings neither writes nor removes its lines, and no change of one chord gets the key back.
-// Turns sequences on for one test, as the browser's later version will have them, and puts the switch back.
+// Turns sequences on (or off) for one test and puts the switch back.
 class SequencesAct {
  public:
-  SequencesAct() : was_(SetKeyTriggerActsForTesting(KeyTriggerKind::kSequence, true)) {}
+  explicit SequencesAct(bool acts = true) : was_(SetKeyTriggerActsForTesting(KeyTriggerKind::kSequence, acts)) {}
   ~SequencesAct() { SetKeyTriggerActsForTesting(KeyTriggerKind::kSequence, was_); }
 
  private:
@@ -1067,9 +1067,10 @@ std::string WithoutSequences(const std::string& text) {
 
 const std::string kSequence = "\"Mod+G A\" = \"space.previous\"\n";
 
-// As the browser is now: every change is made as if the sequence lines were not there.
+// Sequences turned off: every change is made as if their lines were not there.
 void SequencesNotActing() {
-  Check(!KeyTriggerActs(KeyTriggerKind::kSequence), "sequences do not act");
+  Check(KeyTriggerActs(KeyTriggerKind::kSequence), "sequences act");
+  const SequencesAct off(false);
   const std::string plain = "[macos]\n\"Mod+Alt+K\" = \"tab.new\"\n";
   const std::string mine = plain + kSequence;
   KeybindingsChange all;
@@ -1232,12 +1233,13 @@ void SequencesAndGivenKeys() {
 
 // A sequence hides what a line does with its first chord; a change that would not hold beneath it is refused.
 void SequencesAndTheLineLimit() {
+  const SequencesAct off(false);
   // A line taken away brings a sequence inside the limit, and it would take its first chord: here the key being recorded, or another.
   std::string past = "[macos]\n\"Mod+Alt+9\" = \"\"\n\"Mod+Alt+8\" = \"user.board\"\n";
   for (size_t i = 0; i < kMaxKeybindingLines - 2; ++i) past += "\"unused" + std::to_string(i) + "\" = \"\"\n";
   const std::string held = past + "\"Mod+Alt+9 A\" = \"space.previous\"\n";
   const std::string other = past + "\"Mod+Alt+7 A\" = \"space.previous\"\n";
-  Check(Apply(held, Record("user.board", "Mod+Alt+9")).ok && Apply(other, Record("user.board", std::nullopt)).ok, "as the browser is now, nothing comes to act");
+  Check(Apply(held, Record("user.board", "Mod+Alt+9")).ok && Apply(other, Record("user.board", std::nullopt)).ok, "with sequences off, nothing comes to act");
   const SequencesAct acting;
   const std::string refused = "Settings can't make this change in keybindings.toml; edit the file";
   Check(Apply(held, Record("user.board", "Mod+Alt+9")).problem == refused, "the recorded key would do nothing alone");
@@ -1265,9 +1267,10 @@ void SequencesAndTheLineLimit() {
 
 // Inspect Element's only key starts a sequence: its fallback on Shift+Cmd+C must go on working, as it does when nothing took a key.
 void SequencesAndTheFallbackKey() {
+  const SequencesAct off(false);
   const std::string text = "[macos]\n\"Mod+Alt+C A\" = \"space.next\"\n";
   const auto keeps = [](const std::string& file) { return KeepsFallbackKey(Resolve(file), Os::kMac, "devtools.inspect"); };
-  Check(keeps("") && keeps(text) && Keys(text, "devtools.inspect") == "Mod+Alt+C:default", "as the browser is now, the key is its own");
+  Check(keeps("") && keeps(text) && Keys(text, "devtools.inspect") == "Mod+Alt+C:default", "with sequences off, the key is its own");
   Check(!keeps("[macos]\n\"Mod+Alt+C\" = \"\"\n"), "turned off by the person, the fallback goes with it");
   const SequencesAct acting;
   const KeybindingsResolved resolved = Resolve(text);

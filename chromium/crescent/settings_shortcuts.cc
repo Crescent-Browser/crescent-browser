@@ -262,6 +262,10 @@ std::vector<std::pair<std::vector<std::string>, config::KeyChord>>& SuperBoostKe
   static base::NoDestructor<std::vector<std::pair<std::vector<std::string>, config::KeyChord>>> keys;
   return *keys;
 }
+base::RepeatingClosureList& FileRereadSubscribers() {
+  static base::NoDestructor<base::RepeatingClosureList> subscribers;
+  return *subscribers;
+}
 base::RepeatingClosureList& FileKeymapSubscribers() {
   static base::NoDestructor<base::RepeatingClosureList> subscribers;
   return *subscribers;
@@ -279,7 +283,9 @@ class FileKeybindingsFollower : public ConfigObserver {
     Take();
   }
   void OnConfigFileChanged(const std::string& file, const config::Value&, const config::FileStatus&) override {
-    if (file == config::kKeybindingsFileName) Take();
+    if (file != config::kKeybindingsFileName) return;
+    Take();
+    FileRereadSubscribers().Notify();
   }
   void OnModeChanged() override { Take(); }
 
@@ -316,55 +322,85 @@ std::optional<config::KeyChord> ChordForAccelerator(const ui::Accelerator& accel
   return chord;
 }
 
+FileTrigger::FileTrigger() = default;
+FileTrigger::FileTrigger(const FileTrigger&) = default;
+FileTrigger& FileTrigger::operator=(const FileTrigger&) = default;
+FileTrigger::~FileTrigger() = default;
+
 FileKeymap BuildFileKeymap(const config::KeybindingsResolved& resolved, const std::set<std::string>& present) {
   FileKeymap keymap;
   std::map<std::string, int> entries;
   std::map<std::string, int> modes;
-  for (const config::KeyBinding& binding : resolved.keys) {
-    if (binding.target != config::KeyTarget::kMode || !present.contains(binding.id.substr(std::string_view(config::kModeKeyPrefix).size()))) continue;
-    const int next = kFirstModeKeyId + static_cast<int>(modes.size());
-    if (next <= kLastModeKeyId) modes.emplace(binding.id, next);
+  // The modes that have a file get their numbers first, so that lines for ones that do not crowd out nothing.
+  for (const auto* lines : {&resolved.keys, &resolved.triggers, &resolved.beneath}) {
+    for (const config::KeyBinding& binding : *lines) {
+      if (binding.target != config::KeyTarget::kMode || !present.contains(binding.id.substr(std::string_view(config::kModeKeyPrefix).size()))) continue;
+      const int next = kFirstModeKeyId + static_cast<int>(modes.size());
+      if (next <= kLastModeKeyId) modes.emplace(binding.id, next);
+    }
+  }
+  // The number a line's target runs as, noting what stands behind the numbers that are no command's; false for one that cannot run here.
+  const auto number_of = [&keymap, &entries, &modes](const config::KeyBinding& binding, std::optional<int>* command) {
+    switch (binding.target) {
+      case config::KeyTarget::kNone:
+        return true;
+      case config::KeyTarget::kCommand:
+        *command = CommandNumber(binding.id);
+        return command->has_value();
+      case config::KeyTarget::kAction:
+        if (binding.id == "split.add_left") *command = kAddLeftSplitKeyId;
+        if (binding.id == "welcome.open") *command = kWelcomeKeyId;
+        if (binding.id == "guide.open") *command = kGettingStartedKeyId;
+        if (binding.id == "mode.off") *command = kModeOffKeyId;
+        if (binding.id == "mode.show") *command = kModeShowKeyId;
+        if (!command->has_value()) return false;
+        keymap.targets[**command] = binding.id;
+        return true;
+      case config::KeyTarget::kEntry: {
+        const int next = kFirstEntryKeyId + static_cast<int>(entries.size());
+        const auto found = entries.find(binding.id);
+        if (found == entries.end() && next > kLastEntryKeyId) return false;
+        *command = found == entries.end() ? entries.emplace(binding.id, next).first->second : found->second;
+        keymap.targets[**command] = binding.id;
+        return true;
+      }
+      case config::KeyTarget::kMode: {
+        const int next = kFirstModeKeyId + static_cast<int>(modes.size());
+        const auto found = modes.find(binding.id);
+        if (found == modes.end() && next > kLastModeKeyId) return false;
+        *command = found == modes.end() ? modes.emplace(binding.id, next).first->second : found->second;
+        keymap.targets[**command] = binding.id;
+        return true;
+      }
+    }
+    return false;
+  };
+  for (const config::KeyBinding& binding : resolved.beneath) {
+    const auto accelerator = AcceleratorForChord(binding.chord);
+    FileKey key;
+    key.priority = PriorityOf(binding.priority);
+    key.kept = binding.source == config::KeySource::kShipped;
+    if (accelerator && number_of(binding, &key.command)) keymap.beneath[*accelerator] = key;
   }
   for (const config::KeyBinding& binding : resolved.keys) {
+    if (!binding.taken_from.empty()) {
+      if (const auto from = CommandNumber(binding.taken_from)) keymap.taken.insert(*from);
+    }
     const auto accelerator = AcceleratorForChord(binding.chord);
     if (!accelerator) continue;
     FileKey key;
     key.priority = PriorityOf(binding.priority);
     key.kept = binding.source == config::KeySource::kShipped;
-    switch (binding.target) {
-      case config::KeyTarget::kNone:
-        break;
-      case config::KeyTarget::kCommand:
-        key.command = CommandNumber(binding.id);
-        if (!key.command) continue;
-        break;
-      case config::KeyTarget::kAction:
-        if (binding.id == "split.add_left") key.command = kAddLeftSplitKeyId;
-        if (binding.id == "welcome.open") key.command = kWelcomeKeyId;
-        if (binding.id == "guide.open") key.command = kGettingStartedKeyId;
-        if (binding.id == "mode.off") key.command = kModeOffKeyId;
-        if (binding.id == "mode.show") key.command = kModeShowKeyId;
-        if (!key.command) continue;
-        keymap.targets[*key.command] = binding.id;
-        break;
-      case config::KeyTarget::kEntry: {
-        const int next = kFirstEntryKeyId + static_cast<int>(entries.size());
-        const auto found = entries.find(binding.id);
-        if (found == entries.end() && next > kLastEntryKeyId) continue;
-        key.command = found == entries.end() ? entries.emplace(binding.id, next).first->second : found->second;
-        keymap.targets[*key.command] = binding.id;
-        break;
-      }
-      case config::KeyTarget::kMode: {
-        const int next = kFirstModeKeyId + static_cast<int>(modes.size());
-        const auto found = modes.find(binding.id);
-        if (found == modes.end() && next > kLastModeKeyId) continue;
-        key.command = found == modes.end() ? modes.emplace(binding.id, next).first->second : found->second;
-        keymap.targets[*key.command] = binding.id;
-        break;
-      }
-    }
+    if (!number_of(binding, &key.command)) continue;
     keymap.keys[*accelerator] = key;
+  }
+  for (const config::KeyBinding& binding : resolved.triggers) {
+    if (!config::KeyTriggerActs(binding.trigger.kind)) continue;
+    FileTrigger trigger;
+    trigger.trigger = binding.trigger;
+    trigger.id = binding.id;
+    if (!number_of(binding, &trigger.command)) continue;
+    keymap.triggers.push_back(std::move(trigger));
   }
   for (const config::ShownKey& shown : resolved.shown) {
     const auto command = CommandNumber(shown.id);
@@ -424,6 +460,18 @@ void SetFileKeymap(FileKeymap keymap) {
   FileKeymapSubscribers().Notify();
 }
 
+base::CallbackListSubscription SubscribeFileReread(base::RepeatingClosure callback) {
+  return FileRereadSubscribers().Add(std::move(callback));
+}
+
+bool StartsASequence(const FileKeymap& keymap, const ui::Accelerator& accelerator) {
+  if (keymap.triggers.empty()) return false;
+  const auto chord = ChordForAccelerator(accelerator);
+  return chord && std::ranges::any_of(keymap.triggers, [&chord](const FileTrigger& trigger) {
+    return trigger.trigger.kind == config::KeyTriggerKind::kSequence && trigger.trigger.strokes.front() == *chord;
+  });
+}
+
 base::CallbackListSubscription SubscribeFileKeymap(base::RepeatingClosure callback) {
   return FileKeymapSubscribers().Add(std::move(callback));
 }
@@ -457,8 +505,26 @@ bool HasKey(const std::vector<ShortcutOverride>& overrides, const FileKeymap& ke
   const auto taken = [&overrides](const ui::Accelerator& key) {
     return std::ranges::any_of(overrides, [&key](const auto& item) { return item.accelerator == key; });
   };
-  return std::ranges::any_of(keymap.keys, [&](const auto& entry) { return entry.second.command == command && !taken(entry.first); }) ||
+  return keymap.taken.contains(command) ||  // a sequence has it: the key is not gone by the person's choice
+         std::ranges::any_of(keymap.keys, [&](const auto& entry) { return entry.second.command == command && !taken(entry.first); }) ||
          std::ranges::any_of(DefaultKeysFor(command), [&](const ui::Accelerator& key) { return !keymap.keys.contains(key) && !taken(key); });
+}
+
+}  // namespace
+
+namespace {
+
+// Whether `accelerator` starts sequences and none of them runs in this window (`absent`): a first key of nothing is a key like any other.
+bool StartsOnlyAbsentSequences(const FileKeymap& keymap, const ui::Accelerator& accelerator, const base::RepeatingCallback<bool(const std::string&)>& absent) {
+  const auto chord = ChordForAccelerator(accelerator);
+  if (!chord) return false;
+  bool any = false;
+  for (const FileTrigger& trigger : keymap.triggers) {
+    if (trigger.trigger.kind != config::KeyTriggerKind::kSequence || trigger.trigger.strokes.front() != *chord) continue;
+    if (!trigger.command || !IsKeybindingTargetId(*trigger.command) || !absent.Run(trigger.id)) return false;
+    any = true;
+  }
+  return any;
 }
 
 }  // namespace
@@ -472,6 +538,11 @@ ShortcutResolution ResolveBoundShortcut(const std::vector<ShortcutOverride>& ove
     return std::ranges::any_of(overrides, [command](const auto& item) { return item.command == command; });
   };
   const FileKey* key = FindFileKey(keymap, accelerator);
+  // A first key whose sequences all run nothing here is as without them: what the file says of that chord alone, "nothing" too.
+  if (key && !key->command && absent && StartsOnlyAbsentSequences(keymap, accelerator, absent)) {
+    const auto under = keymap.beneath.find(accelerator);
+    key = under == keymap.beneath.end() ? nullptr : &under->second;
+  }
   if (key && key->command && absent) {
     const auto target = keymap.targets.find(*key->command);
     if (target != keymap.targets.end() && absent.Run(target->second)) key = nullptr;
@@ -509,6 +580,11 @@ std::optional<std::optional<ui::Accelerator>> ChosenShortcut(PrefService* prefs,
 std::optional<ShortcutPriority> FileShortcutPriority(PrefService* prefs, int command, const ui::Accelerator& pressed) {
   if (SavedShortcutPriority(prefs, command)) return std::nullopt;
   const FileKey* key = FindFileKey(ActiveFileKeymap(), pressed);
+  if (key && !key->command) {
+    // A first key of sequences that do not run here runs what the line beneath says (ResolveBoundShortcut), with that line's priority.
+    const auto under = ActiveFileKeymap().beneath.find(pressed);
+    if (under != ActiveFileKeymap().beneath.end()) key = &under->second;
+  }
   if (!key || key->kept || key->command != command) return std::nullopt;
   return key->priority;
 }
@@ -607,15 +683,27 @@ std::u16string ChordText(const config::KeyChord& chord) {
   return accelerator ? accelerator->GetShortcutText() : base::UTF8ToUTF16(config::KeyChordText(chord, kKeySystem));
 }
 
-// What a command is called in Settings; an entry of commands.jsonc goes by its id.
-std::u16string CommandName(const std::string& id) {
+}  // namespace
+
+std::u16string CommandDisplayName(const std::string& id) {
   for (const auto& item : kSettingsShortcutCommands)
     if (item.name == id) return std::u16string(item.label);
   const config::CommandInfo* command = config::FindCommand(id);
   return base::UTF8ToUTF16(command ? command->description : std::string_view(id));
 }
 
-}  // namespace
+std::vector<std::u16string> ShortcutTriggersOf(const ConfigService* service, int command) {
+  std::vector<std::u16string> triggers;
+  const config::KeybindingsResolved* read = service ? service->keybindings_resolved() : nullptr;
+  if (!read) return triggers;
+  for (const config::KeyBinding& binding : read->triggers) {
+    if (!config::KeyTriggerActs(binding.trigger.kind) || binding.target != config::KeyTarget::kCommand || CommandNumber(binding.id) != command) continue;
+    std::u16string text;
+    for (const config::KeyChord& stroke : binding.trigger.strokes) text += (text.empty() ? u"" : u" ") + ChordText(stroke);
+    triggers.push_back(binding.trigger.kind == config::KeyTriggerKind::kSequence ? text : base::UTF8ToUTF16(config::KeyTriggerText(binding.trigger, kKeySystem)));
+  }
+  return triggers;
+}
 
 std::u16string_view ShortcutKeySourceName(ShortcutKeySource source) {
   switch (source) {
@@ -774,7 +862,7 @@ std::u16string DescribeKeybindingsResult(const config::KeybindingsSaved& result)
     if (result.taken) {
       const std::u16string key = ChordText(result.taken->chord);
       if (result.taken->id.empty()) return key + u" is used by text editing or the system.";
-      return key + u" is already used by " + CommandName(result.taken->id) + u".";
+      return key + u" is already used by " + CommandDisplayName(result.taken->id) + u".";
     }
     std::u16string message = base::UTF8ToUTF16(result.message);
     if (!message.empty() && message.back() != u'.') message += u'.';
@@ -783,7 +871,7 @@ std::u16string DescribeKeybindingsResult(const config::KeybindingsSaved& result)
   std::u16string text;
   for (const config::TakenKey& key : result.still_taken) {
     if (!text.empty()) text += u" ";
-    text += ChordText(key.chord) + u" stays with " + CommandName(key.id) + u".";
+    text += ChordText(key.chord) + u" stays with " + CommandDisplayName(key.id) + u".";
   }
   return text;
 }

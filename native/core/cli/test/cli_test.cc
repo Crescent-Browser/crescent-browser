@@ -475,22 +475,22 @@ void ConfigCheck(const Sandbox& box) {
   Check(noted_file && FileWarnings(noted_file).empty(), "no warnings");
   Result noted_text = RunCli(box, {"config", "check", "--dir", triggers.string()});
   const config::Value* notes = noted_file ? noted_file->Get({"notes"}) : nullptr;
-  const std::string not_yet = "not used yet; this version reads it but does not act on it, so nothing changes";
-  Check(notes && notes->size() == 2 && notes->item(0).string_value() == "line 2: " + not_yet && notes->item(1).string_value() == "line 3: " + not_yet,
-        "a note for each line, in order: " + noted.out);
-  CheckHas(noted_text.out, "note: line 2: " + not_yet, "a note in words");
-  CheckHas(noted_text.out, "note: line 3: " + not_yet, "and the next");
+  const std::string displaced = "line 2: Mod+G no longer runs Find Next; it starts a sequence";
+  const std::string replaced = "line 3: replaces Back on that button";
+  Check(notes && notes->size() == 2 && notes->item(0).string_value() == displaced && notes->item(1).string_value() == replaced, "a note for each line, in order: " + noted.out);
+  CheckHas(noted_text.out, "note: " + displaced, "a note in words");
+  CheckHas(noted_text.out, "note: " + replaced, "and the next");
   CheckNo(noted_text.out, "warning:", "no warning");
-  // A key bound alone beside a sequence that starts with it is in use as it is; what is wrong among the other triggers is a warning.
+  // A key bound alone beside a sequence that starts with it is skipped; what is wrong among the other triggers is a warning.
   Write(triggers / "keybindings.toml", "[macos]\n\"Mod+G A\" = \"space.previous\"\n\"Mod+G\" = \"tab.search\"\n\"hold:Alt+K\" = \"page.find\"\n\"Mod+G A B\" = \"tab.new\"\n");
   Result refused = RunCli(box, {"config", "check", "--json", "--dir", triggers.string()});
   CheckCode(refused.code, 0, "a skipped trigger is a warning");
   const config::Value refused_document = Json(refused.out, "refused");
   const std::vector<std::string> said = FileWarnings(FileNamed(refused_document, "keybindings.toml"));
-  Check(said == std::vector<std::string>({"line 4: hold works with one modifier key for now",
+  Check(said == std::vector<std::string>({"line 3: Mod+G starts the sequence on line 2, so it cannot run tab.search alone", "line 4: hold works with one modifier key for now",
                                           "line 5: Mod+G A B starts with the whole sequence on line 2, so it cannot run tab.new"}),
         "in the reader's words: " + refused.out);
-  Check(refused_document.GetInteger({"warningCount"}) == 2, "both are counted");
+  Check(refused_document.GetInteger({"warningCount"}) == 3, "all are counted");
 
   // open, steps and run are checked here.
   const fs::path forms = box.root / "forms";

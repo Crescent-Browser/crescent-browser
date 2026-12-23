@@ -1,0 +1,136 @@
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn b/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
+index 38eb79c..260a74d 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
++++ b/chrome/browser/ui/browser_web_contents_delegate/BUILD.gn
+@@ -12,6 +12,7 @@ if (!is_android) {
+       "browser_web_contents_delegate.h",
+     ]
+     deps = [
++      "//crescent:key_trigger_hooks",
+       "//crescent:page_bar_public",
+       "//base",
+       "//chrome/browser:file_select_helper",
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+index 5fb5d59..dbf771c 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.cc
+@@ -5,6 +5,7 @@
+ #include "chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h"
+ 
+ #include "crescent/peek.h"
++#include "crescent/key_trigger_hooks.h"
+ #include "crescent/page_bar.h"
+ 
+ #include "base/check_deref.h"
+@@ -385,6 +386,10 @@ void BrowserWebContentsDelegate::ExitPictureInPicture() {
+   PictureInPictureWindowManager::GetInstance()->ExitPictureInPicture();
+ }
+ 
++bool BrowserWebContentsDelegate::PreHandleMouseEvent(content::WebContents* source, const blink::WebMouseEvent& event) {
++  return crescent::HandleBoundMouseEvent(&*browser_, source, event);
++}
++
+ content::KeyboardEventProcessingResult
+ BrowserWebContentsDelegate::PreHandleKeyboardEvent(
+     content::WebContents* source,
+diff --git a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h
+index e472bcf..6b0243c 100644
+--- a/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h
++++ b/chrome/browser/ui/browser_web_contents_delegate/browser_web_contents_delegate.h
+@@ -55,6 +55,8 @@ class BrowserWebContentsDelegate : public content::WebContentsDelegate {
+   content::PictureInPictureResult EnterPictureInPicture(
+       content::WebContents* web_contents) override;
+   void ExitPictureInPicture() override;
++  // Crescent: a side button of the mouse that keybindings.toml binds, over a page.
++  bool PreHandleMouseEvent(content::WebContents* source, const blink::WebMouseEvent& event) override;
+   content::KeyboardEventProcessingResult PreHandleKeyboardEvent(
+       content::WebContents* source,
+       const input::NativeWebKeyboardEvent& event) override;
+diff --git a/chrome/browser/ui/cocoa/BUILD.gn b/chrome/browser/ui/cocoa/BUILD.gn
+index bedfee3..74209ed 100644
+--- a/chrome/browser/ui/cocoa/BUILD.gn
++++ b/chrome/browser/ui/cocoa/BUILD.gn
+@@ -119,6 +119,7 @@ source_set("cocoa") {
+ 
+   deps = [
+     "//crescent:default_keys",
++    "//crescent:key_trigger_hooks",
+     "//crescent:sidebar_commands",
+     "//chrome/app:command_ids",
+     "//chrome/app/theme:chrome_unscaled_resources_grit",
+diff --git a/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm b/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm
+index 5e38869..10a6efd 100644
+--- a/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm
++++ b/chrome/browser/ui/cocoa/chrome_command_dispatcher_delegate.mm
+@@ -8,6 +8,7 @@
+ #include "base/check.h"
+ #include "chrome/app/chrome_command_ids.h"
+ #include "chrome/browser/global_keyboard_shortcuts_mac.h"
++#include "crescent/key_trigger_hooks.h"
+ #include "crescent/plan_end_gate.h"
+ #include "crescent/sidebar_commands.h"
+ #include "components/input/native_web_keyboard_event.h"
+@@ -100,6 +101,9 @@
+   //
+   // By not passing the event to AppKit, we do lose out on the brief
+   // highlighting of the NSMenu.
++  // Crescent: the first key of a sequence of keybindings.toml is looked up where the single keys are: after Keyboard Lock and an extension's shortcut, above.
++  if (crescent::StartKeySequence(event)) return ui::PerformKeyEquivalentResult::kHandled;
++
+   CommandForKeyEventResult result = CommandForKeyEvent(event);
+   // Ignore new tab/window events if |event| is a key repeat to prevent
+   // users from accidentally opening too many empty tabs or windows.
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 8f7de7c..e4dc2b2 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -1115,6 +1115,11 @@ source_set("browser_view") {
+   deps += [ "//crescent:onboarding_native" ]
+   deps += [ "//crescent:mod_panel_hooks_public", "//crescent:mod_panels_policy" ]
+   deps += [ "//crescent:superboost_service" ]
++  # keybindings.toml's sequences (crescent/key_triggers.h).
++  deps += [ "//crescent:key_trigger_hooks", "//crescent:key_triggers" ]
++  if (is_mac) {
++    deps += [ "//chrome/browser/lifetime:termination_notification", "//crescent:key_sequences_mac" ]
++  }
+   if (!is_win) {
+     deps += [ "//crescent:control_service" ]
+     # code_trust_prompt.cc starts and stops mods (crescent/mods_engine.h): a copy of a mod that is approved is turned off in every Profile first.
+diff --git a/chrome/browser/ui/views/frame/browser_view.cc b/chrome/browser/ui/views/frame/browser_view.cc
+index ae2b45f..0026608 100644
+--- a/chrome/browser/ui/views/frame/browser_view.cc
++++ b/chrome/browser/ui/views/frame/browser_view.cc
+@@ -20,6 +20,7 @@
+ #include "chrome/browser/ui/views/tabs/common/tab_collection_node.h"
+ #include "chrome/browser/ui/views/tabs/common/tab_group_view.h"
+ #include "chrome/browser/ui/views/frame/browser_view.h"
++#include "crescent/key_trigger_hooks.h"
+ #include "crescent/mod_panel_hooks.h"
+ #include "crescent/peek.h"
+ #include "crescent/plan_end_gate.h"
+@@ -3413,6 +3414,13 @@ void BrowserView::ShowAppMenu() {
+ 
+ content::KeyboardEventProcessingResult BrowserView::PreHandleKeyboardEvent(
+     const NativeWebKeyboardEvent& event) {
++#if BUILDFLAG(IS_MAC)
++  // Crescent: the sequences of keybindings.toml (crescent/key_sequences_mac.h). AppKit's key equivalents start one in chrome_command_dispatcher_delegate.mm; a
++  // key that did not pass there, one a script sends for one, is offered to them here, its release too.
++  if (crescent::HandleSequenceKey(browser_.get(), event)) {
++    return content::KeyboardEventProcessingResult::HANDLED;
++  }
++#endif
+   if ((event.GetType() != blink::WebInputEvent::Type::kRawKeyDown) &&
+       (event.GetType() != blink::WebInputEvent::Type::kKeyUp)) {
+     return content::KeyboardEventProcessingResult::NOT_HANDLED;
+@@ -5321,6 +5329,11 @@ void BrowserView::Layout(PassKey) {
+ }
+ 
+ void BrowserView::OnGestureEvent(ui::GestureEvent* event) {
++  // Crescent: a three-finger swipe keybindings.toml binds runs its command in place of Back, Forward or nothing.
++  if (event->type() == ui::EventType::kGestureSwipe && crescent::HandleBoundSwipe(browser(), *event)) {
++    event->SetHandled();
++    return;
++  }
+   int command;
+   if (GetGestureCommand(event, &command) &&
+       chrome::IsCommandEnabled(browser(), command)) {

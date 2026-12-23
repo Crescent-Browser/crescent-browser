@@ -3483,6 +3483,11 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
         matches |= ShortcutSearchMatches(shortcut_query_, label, name);
         text += (text.empty() ? u"" : u",  ") + name + u" · " + std::u16string(ShortcutKeySourceName(key.source));
       }
+      // Its sequences, mouse buttons and swipes: lines of the file only, which Settings shows and never changes.
+      for (const std::u16string& name : ShortcutTriggersOf(ConfigService::Get(), entry.id)) {
+        matches |= ShortcutSearchMatches(shortcut_query_, label, name);
+        text += (text.empty() ? u"" : u",  ") + name + u" · File";
+      }
       if (!matches) continue;
       // A row is the button that edits it: the command at the start (and its new name from menus.toml), its keys at the end, after the mark when the menus take the
       // command out of the command bar. What the row says is crescent/menu_bar.h's MenuShortcutRow.

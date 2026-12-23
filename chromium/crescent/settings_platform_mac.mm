@@ -1,7 +1,11 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #import <Cocoa/Cocoa.h>
 #include <string_view>
+#include "crescent/key_sequences_mac.h"
+#include "crescent/key_trigger_hooks.h"
 #include "crescent/mac_fn_key.h"
+#include "crescent/notices.h"
+#include "crescent/plan_end_gate.h"
 #include "crescent/mod_panel_hooks.h"
 #include "crescent/native_menu_shortcuts_mac.h"
 #include "crescent/settings_icons.h"
@@ -13,10 +17,16 @@
 #include "chrome/browser/global_keyboard_shortcuts_mac.h"
 #include "chrome/browser/app_controller_mac.h"
 #include "chrome/browser/browser_process.h"
+#include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/ui/accelerator_table.h"
 #include "chrome/browser/ui/browser_window/public/global_browser_collection.h"
+#include "ui/base/base_window.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "base/apple/owned_objc.h"
+#include "base/no_destructor.h"
+#include "chrome/browser/ui/toasts/api/toast_id.h"
+#include "chrome/browser/ui/toasts/toast_controller.h"
+#include "ui/views/focus/focus_manager.h"
 #include "components/input/native_web_keyboard_event.h"
 #include "ui/content_accelerators/accelerator_util.h"
 #include "ui/base/accelerators/platform_accelerator_cocoa.h"
@@ -165,6 +175,8 @@ ShortcutResolution ResolveMacShortcut(NSEvent* event, int default_command) {
   auto* browser = collection->FindBrowserWithWindow(gfx::NativeWindow(event.window));
   if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return {false, fallback};
   const auto accelerator = AcceleratorWithHeldFn(EventAccelerator(event), event, file);
+  // A sequence's first key that is the input method's (a dead key) is as if the file did not name it: nothing here takes it from the text field.
+  if (StartsASequence(file, accelerator) && KeyGoesToInputMethod(event, MacInputMethodIsOn())) return {false, fallback};
   auto resolved = ResolveBoundShortcut(keys, file, accelerator, fallback, ModPanelKeyAbsentFor(browser));
   if (resolved.customized) return resolved;
   // Moving a menu binding must not uncover a legacy alias it used to shadow.
@@ -183,6 +195,84 @@ std::optional<ui::Accelerator> KeyBeingHandled() {
   if (ActiveFileKeymap().keys.empty() || event.type != NSEventTypeKeyDown) return std::nullopt;
   return AcceleratorWithHeldFn(EventAccelerator(event), event, ActiveFileKeymap());
 }
+// ---- Sequences of keys (crescent/key_sequences_mac.h) ----
+namespace {
+class BrowserSequenceDelegate final : public KeySequenceMonitor::Delegate {
+ public:
+  bool Handles(NSWindow* window) override {
+    if (plan_end::Blocked()) return false;
+    auto* browser = BrowserOf(window);
+    if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return false;
+    // A page that records shortcuts (chrome://extensions/shortcuts) has the keys to itself.
+    auto* widget = views::Widget::GetWidgetForNativeWindow(gfx::NativeWindow(window));
+    return !widget || !widget->GetFocusManager() || !widget->GetFocusManager()->shortcut_handling_suspended();
+  }
+  base::RepeatingCallback<bool(const std::string&)> AbsentIn(NSWindow* window) override {
+    auto* browser = BrowserOf(window);
+    return browser ? ModPanelKeyAbsentFor(browser) : base::RepeatingCallback<bool(const std::string&)>();
+  }
+  void Run(NSWindow* window, int command) override {
+    if (auto* browser = BrowserOf(window)) RunTriggerCommand(browser, command);
+  }
+  void ShowNotice(NSWindow* window, const std::u16string& text) override {
+    if (auto* browser = BrowserOf(window)) ShowTextNotice(browser, text);
+  }
+  void HideNotice(NSWindow* window) override {
+    auto* browser = BrowserOf(window);
+    if (auto* toasts = browser ? ToastController::From(browser) : nullptr) toasts->CloseCrescentToast(ToastId::kCrescentCapture);
+  }
+  bool IsFullScreen(NSWindow* window) override {
+    auto* browser = BrowserOf(window);
+    return browser && browser->GetWindow()->IsFullscreen();
+  }
+  bool InputMethodIsOn() override { return MacInputMethodIsOn(); }
+
+ private:
+  static BrowserWindowInterface* BrowserOf(NSWindow* window) {
+    auto* collection = g_browser_process && g_browser_process->GetFeatures() ? GlobalBrowserCollection::GetInstance() : nullptr;
+    return collection ? collection->FindBrowserWithWindow(gfx::NativeWindow(window)) : nullptr;
+  }
+};
+
+KeySequenceMonitor& Sequences() {
+  static base::NoDestructor<BrowserSequenceDelegate> delegate;
+  static base::NoDestructor<KeySequenceMonitor> monitor(delegate.get());
+  return *monitor;
+}
+void TakeSequences() { Sequences().SetKeymap(ActiveFileKeymap()); }
+}  // namespace
+
+void StartKeySequences() {
+  struct Subscriptions {
+    base::CallbackListSubscription changed, read_again, terminating;
+  };
+  static base::NoDestructor<Subscriptions> held;
+  if (held->changed) return;
+  held->changed = SubscribeFileKeymap(base::BindRepeating(&TakeSequences));
+  held->read_again = SubscribeFileReread(base::BindRepeating(&TakeSequences));
+  held->terminating = browser_shutdown::AddAppTerminatingCallback(base::BindOnce([] {
+    held->changed = {};
+    held->read_again = {};
+    Sequences().Shutdown();
+  }));
+  TakeSequences();
+}
+
+bool StartKeySequence(NSEvent* event) { return Sequences().Start(event); }
+
+bool HandleSequenceKey(BrowserWindowInterface* browser, const input::NativeWebKeyboardEvent& event) {
+  const auto type = event.GetType();
+  const bool press = type == blink::WebInputEvent::Type::kRawKeyDown || type == blink::WebInputEvent::Type::kKeyDown;
+  if (!browser || !browser->GetWindow() || (!press && type != blink::WebInputEvent::Type::kKeyUp)) return false;
+  // A person's key has an AppKit event of a window. One the DevTools protocol made has none, or one of no window.
+  NSEvent* native = event.os_event.Get();
+  if (native.window) return press && Sequences().Start(native);
+  return Sequences().HandleSynthesized(browser->GetWindow()->GetNativeWindow().GetNativeNSWindow(), ui::GetAcceleratorFromNativeWebKeyboardEvent(event),
+                                       event.GetModifiers() & blink::WebInputEvent::kIsAutoRepeat, !press);
+}
+
+void EndKeySequence() { Sequences().End(); }
+
 bool GetMacSettingsShortcut(int command, ui::Accelerator* accelerator) {
   const auto* value = AcceleratorsCocoa::GetInstance()->GetAcceleratorForCommand(command);
   if (!value) return false;

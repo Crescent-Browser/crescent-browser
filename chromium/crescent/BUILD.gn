@@ -960,6 +960,48 @@ source_set("shortcut_prefs") {
   deps = [ ":config_service" ]
 }
 
+# The triggers of keybindings.toml that are not one key: sequences, mouse buttons and swipes. key_trigger_hooks is what Chromium's window calls
+# (0023-key-triggers.patch); its definitions are compiled into //chrome/browser/ui/views/frame:browser_view.
+source_set("key_trigger_hooks") {
+  public = [ "key_trigger_hooks.h" ]
+  public_deps = [ "//build:buildflag_header_h" ]
+}
+source_set("key_triggers") {
+  public = [ "key_triggers.h" ]
+  sources = [ "key_triggers.cc" ]
+  public_deps = [ ":config_core", ":shortcut_prefs", "//base", "//ui/events:events_base" ]
+  deps = [ ":default_keys", ":sidebar_commands", "//ui/base" ]
+}
+if (is_mac) {
+  source_set("key_sequences_mac") {
+    # mac_fn_key.h is public: settings_platform_mac.mm in browser_view reads Fn with it too.
+    public = [ "key_sequences_mac.h", "mac_fn_key.h" ]
+    sources = [ "key_sequences_mac.mm" ]
+    public_deps = [ ":key_triggers", "//base", "//ui/base" ]
+    deps = [ "//ui/events", "//ui/events:events_base" ]
+    frameworks = [ "Carbon.framework", "Cocoa.framework" ]
+  }
+  # Sequences with real NSEvents: each way a wait ends, the clashes, and that a key in no sequence passes untouched.
+  executable("key_sequences_smoke") {
+    testonly = true
+    sources = [ "key_sequences_smoke.mm" ]
+    deps = [
+      ":key_sequences_mac",
+      ":key_triggers",
+      ":shortcut_prefs",
+      ":sidebar_commands",
+      "//base",
+      "//base/test:test_support",
+      "//components/prefs",
+      "//components/prefs:test_support",
+      "//ui/base",
+      "//ui/events",
+      "//ui/events:events_base",
+    ]
+    frameworks = [ "Carbon.framework", "Cocoa.framework" ]
+  }
+}
+
 # keybindings.toml applied (issue #282): lookup, live reload, the targets without a command number and Settings' choices above the file.
 executable("file_keybindings_smoke") {
   testonly = true

@@ -25,8 +25,8 @@
 // this file (keybindings_edit.h). Choices it saved before it did so sit above all of these layers until they have moved into the file (the browser applies them;
 // KeybindingsClashWarnings reports where they meet the file).
 //
-// Triggers. The browser acts on chords only (KeyTriggerActs): a line of another kind is read, checked and reported, changes nothing, and gets a note that
-// says so. Sequences past the limit are ignored, and of two where one is the start of the other the longer is skipped. Once sequences act, one also takes its
+// Triggers. The browser acts on chords, sequences, mouse buttons and swipes (KeyTriggerActs): a hold is read, checked and reported, changes nothing, and gets a
+// note that says so. Sequences past the limit are ignored, and of two where one is the start of the other the longer is skipped. A sequence also takes its
 // first chord: a line that binds that chord alone is skipped, and a default key there is off (a note, not a warning). A line that turns a key or a sequence
 // off ("") clashes with nothing.
 // The chords are in KeybindingsResolved::keys; sequences, holds, mouse buttons and gestures are in ::triggers, so that code that only knows chords never binds
@@ -145,7 +145,7 @@ struct KeyTrigger {
   auto operator<=>(const KeyTrigger&) const = default;
 };
 
-// The one switch for what the browser acts on. A chord always. Another kind only once the browser has the code that runs it: until then its lines take no key
+// The one switch for what the browser acts on. A chord always. Another kind (all but hold, today) only once the browser has the code that runs it: until then its lines take no key
 // and change no key.
 bool KeyTriggerActs(KeyTriggerKind kind);
 // For tests of what a later version will do: turns a kind on or off and returns what it was.
@@ -214,6 +214,9 @@ struct KeybindingsResolved {
   // browser acts on one: KeyTriggerActs. A sequence turned off ("") is left out; a hold, button or gesture turned off is here with kNone, since its default
   // will have to be stopped.
   std::vector<KeyBinding> triggers;
+  // What the file, the preset or a group turned off made of a chord that a sequence then took (`keys` has it as starts_sequence): for a caller that finds none of
+  // those sequences can run. A chord with nothing here has its shipped meaning.
+  std::vector<KeyBinding> beneath;
   std::vector<ShownKey> shown;
   std::vector<std::string> warnings;  // "line 4: ..."
   size_t more_warnings = 0;

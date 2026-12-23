@@ -1,5 +1,46 @@
 # Implementation status — 2026-11-13
 
+## Key triggers after review (2026-12-23, branch `v0.2/key-triggers`)
+
+**What changed in the two sections below.** The first key of a sequence is looked up where the single keys are (`chrome_command_dispatcher_delegate.mm`, after Keyboard Lock and an extension's shortcut); the event monitor is there only while a wait is on or a key it took is still down. A key with Command or Control that is no next step ends the wait and is handled as usual, and so does Escape in full screen. A dead key, or a key that would start composing, is the input method's where the focus takes text (an input context, or secure input). The releases of taken keys are taken. Menus, sheets, a closing window, another key window and each read of the file end a wait; the monitor and subscriptions go at quit. A side button's release is taken only for its own press on the same document. Where a sequence's target is missing, the chord means what the file says of it alone (`KeybindingsResolved::beneath`). A swipe is three fingers on a touchpad.
+
+**Not changed: a boost's default key.** It never competes with a sequence: a first chord is in the file's keys, and a boost gets a default only on a chord the file says nothing about.
+
+**Cuts.** A release macOS never delivers (some keys held with Command) leaves the monitor in until the same key is pressed again or Crescent goes to the back. With an input method on, a later key without Command or Control does not continue a sequence in a text field.
+
+**For a person to try.** A first key with an extension's shortcut and with Keyboard Lock on it; a plain function key as a first key (AppKit may not offer it as a key equivalent; it is then caught from the page only); a dead key in a page's password field; Escape in full screen; that the notice does not take the keyboard. The live smoke sends DevTools keys with macOS key codes, which reach the browser through `PreHandleKeyboardEvent`, not through AppKit.
+
+## Side buttons and three-finger swipes (2026-12-23, v0.2 PR 5.13, branch `v0.2/key-triggers`)
+
+**What was built.** `mouse:4`, `mouse:5` and `gesture:swipe3_*` lines run their commands (`KeyTriggerActs`). A side button is taken in `BrowserWebContentsDelegate::PreHandleMouseEvent` (press and release, so the page sees neither; the command runs on release), which is also where a click in a page ends a sequence's wait for keys a script sent. A swipe is taken in `BrowserView::OnGestureEvent` before Chromium's Back and Forward. With no line, both do what they did; with `""`, nothing. Patch `0021` has both hooks.
+
+**Departures and cuts.**
+- A side button works over a page only, not over the sidebar or the toolbar, and only in ordinary windows. A page inside another page that has its own delegate behaves as before.
+- `priority` on these lines is ignored.
+
+**Checks.** As below, with `key_sequences_smoke` now covering which line a button or a swipe runs and the live smoke the side buttons. No Chromium build.
+
+**For a person to try, no smoke reaches it.** A real mouse's side buttons; a three-finger swipe on a trackpad with the system's Trackpad settings leaving three fingers to apps, over a page and over the sidebar.
+
+## Key sequences on macOS (2026-12-23, v0.2 PR 5.12, branch `v0.2/key-triggers`)
+
+**What was built.** A line such as `"Mod+G A" = "space.previous"` runs its command (`KeyTriggerActs` now says so for sequences). A local event monitor gives the keys of a wait to `KeySequenceSession` (`key_triggers.h`, `key_sequences_mac.mm`). A key that starts no sequence, with no wait running, goes on as the same event. A wait is 1.5 s, shown as a toast with what can follow. Escape, a key that completes nothing and a key with no name are taken; a click, another window, a window or the app losing the keyboard, an input method composing, a changed file and time end it. Keys sent through the DevTools protocol have no system event and come in from `BrowserView::PreHandleKeyboardEvent`; they and a person's keys do not finish each other's waits. Menus show no key for a default the first key took; Settings rows show the sequence as `⌘G A · File`. Patch `0021`, written by hand against the stack through `0020`.
+
+**Departures and cuts.**
+- The keys of a wait are never handed to the page afterwards: a broken sequence gives the page nothing. This includes a system-like key such as Cmd+Q pressed during a wait, which only ends it.
+- `priority` on a sequence's line is ignored.
+- Sequences run in ordinary browser windows only (not Little Crescent or web app windows), and leave a locked key, a redispatched key and a window with suspended shortcuts alone.
+- The command bar and other child windows behave as they do for single keys.
+- A shortcut saved in Settings on a first key, not yet moved into the file, is left out by the move (it stays in the backup).
+- Only commands of the Settings list show their sequences there; entries of `commands.jsonc` do not.
+- For the release notes: a line or a default on a sequence's first key stops working alone.
+
+**Checks.** The core's tests (also under AddressSanitizer for those touched, and with the warning flags), the Node and Python tests (one known Python failure: the ad-hoc release pipeline), provenance, and the patches applied in order with `git apply`. No Chromium build: `key_sequences_smoke` (real `NSEvent`s) and `tools/chromium-key-triggers-live-smoke.mjs` have not been run.
+
+**For a person to try, no smoke reaches it.** Keys typed with a Japanese or Chinese input method, dead keys, full screen, DevTools, a Private window, and that the toast shows and does not take the keyboard.
+
+**Later rows.** `hold:` (5.14) is still checked and not acted on; it needs its own events, and should end a sequence's wait when it acts.
+
 ## Page actions for scripts (v0.2, step 4, row 4.9, branch `v0.2/page-act`)
 
 **What was built.** `click`, `dblclick`, `fill`, `type`, `press`, `hover`, `focus`, `select`, `check`, `uncheck`, `scroll`, `scrollintoview` and `find role|text|label|placeholder|testid`, in the protocol, the tool and the browser. Each needs `page.act` of the tab's site and runs in the session's active tab. An act is a `PageReader` job (`page_act.cc`): it is bound to the site and document as a read is, looks at the element with a fixed function in the isolated world, looks again after the pointer is over it, and only then sends input. Input is never sent twice. The protocol list grew by six methods: `DOM.focus`, `DOM.getNodeForLocation`, `DOM.scrollIntoViewIfNeeded`, `Input.dispatchKeyEvent`, `Input.dispatchMouseEvent`, `Input.insertText`. In the browser the tab is kept drawing while it is acted on (a capturer count), and dialogs, new tabs, downloads and navigations are reported in the reply. Two new error codes: `element_covered`, `element_hidden`.
