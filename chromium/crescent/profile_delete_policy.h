@@ -232,6 +232,13 @@ bool IsValidMoveJournalEntry(const MoveJournalEntry& entry);
 // and holds the Space under the one id; any other field (a list of snapshot files an earlier build wrote) is read past.
 std::optional<MoveJournalEntry> ParseMoveJournalEntry(const base::Value& value);
 
+// Whether Space `space` of Profile `profile` (folder names) is one of the two copies a pending journal entry names (the Local State list). Until the entry is settled neither copy is lifted
+// (the Space bar's icon, a card on the Spaces page) or moved on: after a move whose old Profile could not be saved, a second move from the receiving Profile would leave the old Profile's disk and
+// the third Profile each with the Space. An entry whose Profile is gone, or that can now be written, is settled at the next start.
+bool SpaceIsMoving(const base::ListValue& pending, const std::string& profile, const std::string& space);
+// What the person is told when a move cannot be saved, and when another of that Space is refused until it is.
+std::u16string UnsettledMoveNote();
+
 // What the start does for an entry, from the two registries as the disk has them, by the ids each holds the Space under. Both hold it: the move is taken back (the old Profile has all of
 // it). Otherwise the entry is only cleared (the move was done, or never got as far as the receiving Profile). Never both removed: the receiving Profile's own Space (one with the old
 // Space's id, when `adopted` is another) is never touched, because only `adopted` is removed from it.

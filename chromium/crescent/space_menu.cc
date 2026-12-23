@@ -2934,7 +2934,10 @@ void MoveIntoNewProfile(Window window, std::string id, base::FilePath target, bo
               FROM_HERE, base::BindOnce(&MoveIntoNewProfile, window, id, target, /*retried=*/true), base::Milliseconds(1500));
           return;
         }
-        if (FindSpace(window->GetProfile()->GetPrefs(), id) && window->GetWindow())
+        if (!window->GetWindow()) return;
+        if (SpaceMovesNow(SpaceRowProfileName(window->GetProfile()->GetPath()), id))
+          ShowProfileNote(window->GetWindow()->GetNativeWindow(), u"The Space was not moved", UnsettledMoveNote());
+        else if (FindSpace(window->GetProfile()->GetPrefs(), id))
           ShowProfileNote(window->GetWindow()->GetNativeWindow(), u"The Space was not moved",
                           u"The new Profile was made, but the Space could not be moved into it. Nothing was changed; choose the Profile in Set Profile to try again.");
       },
@@ -3773,6 +3776,10 @@ std::set<std::string> OpenPageIdentitiesHeldBy(Profile* profile, bool normal_win
 bool NoteIfSpaceCannotMove(BrowserWindowInterface* window, const std::string& space_id) {
   Profile* profile = window ? window->GetProfile() : nullptr;
   if (!profile) return false;
+  if (SpaceMovesNow(SpaceRowProfileName(profile->GetPath()), space_id)) {
+    ShowProfileNote(window->GetWindow() ? window->GetWindow()->GetNativeWindow() : gfx::NativeWindow(), u"The Space was not moved", UnsettledMoveNote());
+    return true;
+  }
   // The move's own capture is asked (the same rule, whichever way it stops): a Profile is not made for a move it would stop.
   const Captured captured = CaptureSpace(profile, space_id);
   if (captured.gone) {
@@ -4118,9 +4125,9 @@ void MoveSpaceToProfile(BrowserWindowInterface* window, const std::string& space
     if (done) std::move(done).Run(false);
     return;
   }
-  // A Space that holds a saved page (snapshot) or an imported page never opened is not moved, and the person who asked from a menu is told why (the delete dialog, which waits for an answer, says it
-  // itself). The flows that create a Profile for it ask first (NoteIfSpaceCannotMove), so that no Profile is made for a move that is refused.
-  if (CaptureSpace(source, space_id).stops) {
+  // A Space that holds a saved page (snapshot) or an imported page never opened is not moved, nor one a pending move names (SpaceIsMoving), and the person who asked from a menu is told why (the delete
+  // dialog, which waits for an answer, says it itself). The flows that create a Profile for it ask first (NoteIfSpaceCannotMove), so that no Profile is made for a move that is refused.
+  if (SpaceMovesNow(SpaceRowProfileName(source->GetPath()), space_id) || CaptureSpace(source, space_id).stops) {
     if (done) {
       std::move(done).Run(false);
     } else {

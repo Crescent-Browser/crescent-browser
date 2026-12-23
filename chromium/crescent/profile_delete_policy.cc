@@ -184,6 +184,19 @@ std::optional<MoveJournalEntry> ParseMoveJournalEntry(const base::Value& value) 
   return entry;
 }
 
+bool SpaceIsMoving(const base::ListValue& pending, const std::string& profile, const std::string& space) {
+  for (const base::Value& value : pending) {
+    const std::optional<MoveJournalEntry> entry = ParseMoveJournalEntry(value);
+    if (!entry) continue;
+    if ((entry->source == profile && entry->space == space) || (entry->target == profile && entry->adopted == space)) return true;
+  }
+  return false;
+}
+
+std::u16string UnsettledMoveNote() {
+  return u"A move of this Space has not been saved yet. Nothing was deleted, and its pages may show in both Profiles until it is. Restart Crescent, then try again. If this comes back, make sure the disk is not full.";
+}
+
 MoveRepair RepairOf(bool old_profile_has_space, bool receiving_profile_has_adopted) {
   if (MoveNeedsRollBack(old_profile_has_space, receiving_profile_has_adopted)) return MoveRepair::kRollBack;
   return !old_profile_has_space && receiving_profile_has_adopted ? MoveRepair::kComplete : MoveRepair::kClear;

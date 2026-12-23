@@ -31,6 +31,14 @@ test('the header has the Space icon as a button, the name, the Profile chip and 
   assert.ok(header.indexOf('SpaceProfileChip') < header.indexOf('kBrushFilledIcon'), 'the chip first, then the brush');
 });
 
+test('a Space that a pending move names is not moved on, nor is a Profile made for it', () => {
+  const menu = read('space_menu.cc');
+  const move = menu.slice(menu.indexOf('void MoveSpaceToProfile('));
+  assert.ok(move.indexOf('SpaceMovesNow(') > 0 && move.indexOf('SpaceMovesNow(') < move.indexOf('MovesInProgress().Begin('), 'asked before the move starts');
+  const note = menu.slice(menu.indexOf('bool NoteIfSpaceCannotMove('), menu.indexOf('size_t SnapshotsInRow('));
+  assert.match(note, /SpaceMovesNow\(/, 'and before a new Profile is made for it');
+});
+
 test('the Profile list is the Space menu\'s own: one function, the same model and commands', () => {
   const menu = read('space_menu.cc');
   assert.match(read('space_menu.h'), /void ShowSpaceProfileMenu\(/);

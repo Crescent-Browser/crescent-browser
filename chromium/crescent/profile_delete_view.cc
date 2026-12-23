@@ -56,6 +56,7 @@
 #include "crescent/profile_delete_policy.h"
 #include "crescent/settings_profile_counts.h"
 #include "crescent/space_menu.h"
+#include "crescent/space_row.h"
 #include "crescent/workspace_commands.h"
 #include "crescent/workspace_prefs.h"
 #include "crescent/workspace_registry.h"
@@ -808,7 +809,9 @@ void Flow::OnMoved(size_t index, bool ok) {
   if (index != next_ || stopped_) return;
   if (!ok) {
     stopped_ = true;
-    Fail(page_arrived_ ? PageArrivedBeforeMoveNote() : std::u16string(u"A Space could not be moved, so nothing was deleted. Spaces moved so far stay moved."));
+    Fail(page_arrived_ ? PageArrivedBeforeMoveNote()
+         : SpaceMovesNow(SpaceRowProfileName(path_), move_ids_[index]) ? UnsettledMoveNote()
+                                                                       : std::u16string(u"A Space could not be moved, so nothing was deleted. Spaces moved so far stay moved."));
     return;
   }
   ++next_;

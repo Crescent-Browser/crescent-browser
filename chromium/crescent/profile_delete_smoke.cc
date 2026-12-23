@@ -566,6 +566,34 @@ void TheWritesOfAMove() {
         "a move is taken back only when both Profiles hold the Space; it is completed (its Hub ids move) only when the old Profile has lost it and the receiving one has it");
 }
 
+// ---------------------------------------------------------------- a second move while the first is not settled (issue #123) --
+
+// A->B saves B's copy and cannot save A's removal: the entry stays and the move is over. A move of B's copy on to C used to go through (moves were kept apart by the Profile they start from);
+// after a restart A has the Space on disk and B does not, so A's entry is only cleared, and A and C both keep it. With SpaceIsMoving the second move is refused until the start has settled it.
+void ASecondMove() {
+  for (const Ids& ids : {Ids{"S", "S", ""}, Ids{"S", "S2", "S"}}) {
+    const MoveJournalEntry entry = EntryOf(ids);
+    base::ListValue pending;
+    pending.Append(base::DictValue().Set("source", entry.source).Set("target", entry.target).Set("space", entry.space).Set("adopted", entry.adopted));
+    const auto copies_after = [&](bool refuse_what_an_entry_names) {
+      Registry a = {ids.old_id}, b = {ids.adopted}, c;  // as the disks have them: A's removal was never written
+      if (!ids.own.empty()) b.insert(ids.own);
+      if (!refuse_what_an_entry_names || !SpaceIsMoving(pending, entry.target, ids.adopted)) {
+        b.erase(ids.adopted);
+        c.insert(ids.adopted);
+      }
+      if (RepairEntryOf(entry, a, b) == MoveRepair::kRollBack) b.erase(IdToTakeOut(entry));
+      return a.count(ids.old_id) + b.count(ids.adopted) + c.count(ids.adopted);
+    };
+    Check(copies_after(false) == 2, "the old rule lets the receiving Profile's copy be moved on, and a restart leaves the Space in two Profiles: the walk sees it");
+    Check(copies_after(true) == 1, "a Space a pending entry names is not moved on: one copy after the restart");
+    Check(SpaceIsMoving(pending, entry.source, ids.old_id) && SpaceIsMoving(pending, entry.target, ids.adopted), "the entry holds the Space in both Profiles, each under its own id");
+    if (!ids.own.empty()) Check(!SpaceIsMoving(pending, entry.target, ids.own), "the receiving Profile's own Space with the old id is not held");
+    Check(!SpaceIsMoving(pending, "Profile 3", ids.adopted) && !SpaceIsMoving(base::ListValue(), entry.target, ids.adopted), "another Profile's Space is not held, and nothing is once the entry is cleared");
+  }
+  Check(Has(UnsettledMoveNote(), u"Restart Crescent") && Has(UnsettledMoveNote(), u"Nothing was deleted") && !Has(UnsettledMoveNote(), u"Mac"), "the note says what to do, in our own words");
+}
+
 // ---------------------------------------------------------------- the pages a move carries --
 
 // The review's second finding: a pinned local file, an extension's page and a chrome:// page are pins the browser supports, and a move queued them for closure and carried none (it only looked
@@ -1311,6 +1339,7 @@ int main() {
   TheList();
   Reconciling();
   TheWritesOfAMove();
+  ASecondMove();
   ProfilesBeingDeleted();
   Favorites();
   PagesInAMove();
