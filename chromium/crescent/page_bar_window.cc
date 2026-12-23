@@ -497,9 +497,13 @@ std::optional<int> PageBarTitleHeight(const BrowserView* view) {
 bool IsPageBarDragPoint(BrowserView* view, const gfx::Point& point) {
   if (!view || !UsesPageBars(view) || !view->GetWidget() || view->GetWidget()->IsFullscreen()) return false;
   // Above a side panel that starts below the window buttons (kPageBarButtonsAtEnd).
-  if (const SidePanel* panel = view->side_panel(); kPageBarButtonsAtEnd && panel && panel->IsDrawn() &&
-      point.y() >= 0 && point.y() < panel->y() && point.x() >= panel->x() && point.x() < panel->bounds().right())
-    return true;
+  if (const SidePanel* panel = view->side_panel(); kPageBarButtonsAtEnd && panel && panel->IsDrawn()) {
+    const gfx::Rect shown = panel->GetMirroredBounds();
+    if (point.y() >= 0 && point.y() < shown.y() && point.x() >= shown.x() && point.x() < shown.right()) {
+      const views::View* under = view->GetEventHandlerForPoint(point);  // (not a bookmark or an infobar there)
+      if (under == view || (under && std::string_view(under->GetClassName()) == "MainBackgroundRegionView")) return true;
+    }
+  }
   MultiContentsView* panes = view->multi_contents_view();
   if (!panes || !panes->IsDrawn()) return false;
   gfx::Point in_panes = point;

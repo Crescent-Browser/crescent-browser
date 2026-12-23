@@ -379,6 +379,12 @@ bool ClaimFirstRestore(const std::string& profile) {
   return true;
 }
 
+// Session restore, or the start after a crash, is bringing windows of `profile` back. (Not ProfileIsRestoring: an import that
+// was cut short can hold that one for the whole run, and the person's own clicks count then.)
+bool RestoresWindows(const Profile* profile) {
+  return SessionRestore::IsRestoring(profile) || CrashPinsRestoreActive(profile->GetPath().AsUTF8Unsafe());
+}
+
 // Records the front Profile whenever the person shows or activates a window (the Profile picker, the Dock, a click), not
 // only on a hand-off: after a crash, a Profile they opened this way is the one in front. A Profile's own first restore
 // is left out (the session restore activates windows too, and that is not their choice).
@@ -386,6 +392,9 @@ class FrontActivationObserver : public BrowserCollectionObserver {
  public:
   void OnBrowserActivated(BrowserWindowInterface* browser) override {
     if (!IsHandOffWindow(browser) || OpenRestores().contains(ProfileDirectoryName(browser))) return;
+    // On Windows a window is active as soon as it is shown, which the restore does before it calls RestoreHandedOffWindow:
+    // the hidden Profile's window would count as the one in front, and stay on screen beside the other.
+    if (!SpentRestores().contains(ProfileDirectoryName(browser)) && RestoresWindows(browser->GetProfile())) return;
     RememberFront(browser);
   }
 };
@@ -2007,6 +2016,18 @@ void RestoreHandedOffWindow(BrowserWindowInterface* browser, const std::map<std:
                            if (ShouldHideAfterCrash(facts)) HideCrashRestoredWindow(window, /*attempts_left=*/60);
                          },
                          first_restore, browser->GetWeakPtr())));
+}
+
+base::ScopedClosureRunner CrashedStart(Profile* profile) {
+  if (ExitTypeService::GetLastSessionExitType(profile->GetOriginalProfile()) != ExitType::kCrashed) return {};
+  // Before its window shows: that activation is not the person's.
+  ObserveActivations();
+  ClaimFirstRestore(profile->GetPath().BaseName().AsUTF8Unsafe());
+  return base::ScopedClosureRunner(base::BindOnce([](base::FilePath path) {
+    for (auto* browser : GetAllBrowserWindowInterfaces()) {
+      if (browser->GetProfile()->GetPath() == path) RestoreHandedOffWindow(browser, {});
+    }
+  }, profile->GetPath()));
 }
 
 void HandOffToWindow(BrowserWindowInterface* from, BrowserWindowInterface* target) {

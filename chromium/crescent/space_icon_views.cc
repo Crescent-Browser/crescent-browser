@@ -1,4 +1,5 @@
 // Copyright 2026 Crescent Authors. MIT License.
+#include <algorithm>
 #include <functional>
 #include "base/trace_event/trace_event.h"
 #include "crescent/sidebar_refresh_policy.h"
@@ -607,9 +608,10 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
   // compositor frames: it alone, not the window (a layout of the whole window costs tens of milliseconds with many tabs).
   if(IsDrawn()) DeprecatedLayoutImmediately();
  }
- // Reveals until the icon shows whole, looking at most `times`; the person's own scroll after that stays.
+ // Reveals until the icon shows whole, looking at most `times`, each time after twice the wait: a browser that is still starting
+ // takes seconds to its first frames. The person's own scroll after that stays.
  void RevealSoon(int times) {
-  reveal_timer_.Start(FROM_HERE,base::Milliseconds(32),base::BindOnce([](SpaceSwitcher* self,int left) {
+  reveal_timer_.Start(FROM_HERE,base::Milliseconds(32<<(8-std::clamp(times,1,8))),base::BindOnce([](SpaceSwitcher* self,int left) {
    if(self->pressed_ || self->drag_ || self->queued_) return;
    for(views::View* child:self->children()) if(auto* button=views::AsViewClass<SpaceIconButton>(child); button && button->is_selected()) {
     if(!button->size().IsEmpty() && button->GetVisibleBounds()==button->GetLocalBounds()) return;
