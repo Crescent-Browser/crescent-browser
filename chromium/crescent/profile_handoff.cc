@@ -291,8 +291,9 @@ PlaceTaken TakeWindowPlace(BrowserWindowInterface* from, BrowserWindowInterface*
   facts.source_minimized = source->IsMinimized();
   facts.source_maximized = source->IsMaximized() || (facts.source_minimized && IsMinimizedFromMaximized(source->GetNativeWindow()));
   facts.target_maximized = target->IsMaximized();
+  facts.same_bounds = target->GetBounds() == source->GetBounds();
   facts.same_place = target->GetRestoredBounds() == source->GetRestoredBounds() &&
-                     (facts.source_minimized || target->GetBounds() == source->GetBounds());
+                     (facts.source_minimized || facts.same_bounds);
 #endif
   const WindowStatePlan plan = PlanWindowState(facts);
   gfx::Rect bounds = plan.use_restored_bounds ? source->GetRestoredBounds() : source->GetBounds();

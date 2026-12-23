@@ -321,8 +321,11 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
  // floating card gone): Views gives a hidden view no release, so the press is
  // called off now and a waiting rebuild is made. Should the row show again with
  // the button still down, that release is neither a click nor a drop.
+ // Shown again, also with its whole window (another Profile's comes forward): the shown Space's icon comes into view, since a
+ // hidden window's row cannot scroll, no frame being drawn.
  void VisibilityChanged(views::View*,bool visible) override {
-  if(visible || !pressed_) return;
+  if(visible) {RevealSoon(8);return;}
+  if(!pressed_) return;
   EndPress();
   spent_=true;
  }
@@ -632,8 +635,8 @@ class SpaceSwitcher : public views::View, public ui::EventObserver, public views
   // Not before the row has a size and its scroll area is shown: the request stays
   // until a layout that has them (a window just made lays the row out empty first).
   views::ScrollView* scroll=Scroller();
-  // A viewport that changed width (the sidebar resized) shows the selected icon again.
-  if(scroll && scroll->width()!=viewport_width_) {viewport_width_=scroll->width();reveal_selected_=true;}
+  // A viewport that changed width (the sidebar resized) shows the selected icon again, and once more when the compositor has the new size.
+  if(scroll && scroll->width()!=viewport_width_) {viewport_width_=scroll->width();reveal_selected_=true;RevealSoon(8);}
   if(!reveal_selected_ || !scroll || width()<=0 || scroll->width()<=0) return;
   reveal_selected_=false;
   RevealSelected();
