@@ -376,6 +376,7 @@ struct MacSync::ReadResult {
 
 struct MacSync::SendResult {
   bool ran = false;
+  bool left_out = false;  // a Profile whose files could not be written was not sent: another round, after the wait of a failed one
   std::string error;
   size_t ops = 0;
   size_t tabs = 0;       // the open tabs the snapshot of this send held (a count, for the trace)
@@ -3126,7 +3127,7 @@ void MacSync::SendStep(uint64_t id) {
         if (!DesktopSyncJoin::Get()->PostToReplica<SendResult>(base::BindOnce(&SendTask, std::move(snapshot), merge, self->answers_),
                                                                 base::BindOnce(
                                                                     [](base::WeakPtr<MacSync> self, uint64_t id, bool whole, SendResult sent) {
-                                                                      if (!whole && sent.ran && sent.error.empty()) sent.error = "PREFS_NOT_SAVED";  // (what was left out is tried again)
+                                                                      sent.left_out = !whole;
                                                                       if (self) self->OnSent(id, std::move(sent));
                                                                     },
                                                                     self, id, unwritten.empty())))
@@ -3162,7 +3163,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
   Round& r = *round_;
   const bool failed = !sent.ran || !sent.error.empty();
   if (r.gate_pending) {
-    gate_.Done(failed, sent.ops);
+    gate_.Done(failed || sent.left_out, sent.ops);
     r.gate_pending = false;
   } else if (!failed && sent.ops > 0) {
     // A send this look did not ask for: the browser may have more; the next look decides.
@@ -3187,7 +3188,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
   }
   // Whatever the record says the publisher still has to answer is owed until a send that went through: a send that failed (the Hub went quiet) must not forget it, or what an apply round put back
   // in the Hub's Trash would wait for the next change the person makes.
-  send_owed_ = failed && (r.send_owed || send_owed_);
+  send_owed_ = (failed || sent.left_out) && (r.send_owed || send_owed_);
   {
     std::vector<mass_removal::Held> held = mass_removal::Replace(view_.held, mass_removal::Direction::kSend, sent.held);
     if (held != view_.held) {
@@ -3232,7 +3233,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
     // Nothing was sent: the browser and the Hub agree.
   }
   QaState(r.ids);
-  EndRound(id, failed);
+  EndRound(id, failed || sent.left_out);
 }
 
 // ---------------------------------------------------------------- what Welcome and Settings show --

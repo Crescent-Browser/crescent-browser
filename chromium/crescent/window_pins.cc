@@ -476,6 +476,14 @@ void SnapshotUpsert(Profile* profile, const PinFacts& facts, const std::string& 
   ScheduleKeptSave(profile);
 }
 
+// Whether the Profile keeps the pin: by what its windows have built, or by the list of the run before.
+bool KeepsPin(Profile* profile, const std::string& identity) {
+  if (std::ranges::any_of(CarriedPins(profile), [&](const RetainedPin& pin) { return pin.identity == identity; })) return true;
+  const auto it = Snapshots().find(profile->GetPath());
+  return it != Snapshots().end() && it->second.specs.contains(identity);
+}
+
+// The Profile keeps the pin no more. The removal is noted for sync (kRemovedPinsPref).
 void SnapshotRemove(Profile* profile, const std::string& identity) {
   if (!identity.empty()) ProfileDropsPin(profile->GetPath(), identity);  // (remembered only while a fill names it)
   std::erase_if(CarriedPins(profile), [&](const RetainedPin& pin) { return pin.identity == identity; });
@@ -495,7 +503,7 @@ std::vector<base::WeakPtr<Profile>>& SnapshotsDue() {
 }
 bool g_snapshot_posted = false;
 
-// Makes the kept pins no window shows into tabs again, once a run (defined with the fills).
+// Makes the kept pins no window shows into tabs again, after a start (defined with the fills).
 void BringBackKeptPins(Profile* profile);
 
 void RefreshDueSnapshots() {
@@ -919,26 +927,43 @@ bool g_notes_posted = false;
 void PostFlush(base::TimeDelta delay);
 
 // A session restore that brought back only part of the windows leaves kept pins (kept_pins.h) that no window shows: sync is told the Profile has them, and the person would see them on every
-// device but this one. Asked again after each snapshot until the Profile's windows have settled, then done for the run: from there on the windows and the list change together.
+// device but this one. Looked at again a few seconds after each go (a window may close in the middle of one), and done for the run once every kept pin is in a window: from there on the windows
+// and the list change together.
 void BringBackKeptPins(Profile* profile) {
-  static base::NoDestructor<std::set<base::FilePath>> done;
-  if (profile->IsOffTheRecord() || done->contains(profile->GetPath())) return;
-  if (ProfileIsRestoring(profile)) {
+  constexpr int kGoes = 5;
+  static base::NoDestructor<std::map<base::FilePath, int>> goes;
+  static base::NoDestructor<std::set<base::FilePath>> waiting;
+  if (profile->IsOffTheRecord() || waiting->contains(profile->GetPath())) return;
+  int& made = (*goes)[profile->GetPath()];
+  if (made >= kGoes) return;
+  const auto again = [profile](base::TimeDelta delay) {
+    waiting->insert(profile->GetPath());
     base::SingleThreadTaskRunner::GetCurrentDefault()->PostDelayedTask(
-        FROM_HERE, base::BindOnce([](base::WeakPtr<Profile> profile) { ScheduleSnapshot(profile.get()); }, profile->GetWeakPtr()), base::Seconds(1));
+        FROM_HERE, base::BindOnce([](base::FilePath path, base::WeakPtr<Profile> profile) {
+          waiting->erase(path);
+          if (profile) BringBackKeptPins(profile.get());
+        }, profile->GetPath(), profile->GetWeakPtr()), delay);
+  };
+  if (ProfileIsRestoring(profile)) {
+    again(base::Seconds(1));
     return;
   }
   std::vector<BrowserWindowInterface*> windows;
-  std::set<std::string> tabs;
+  std::map<std::string, std::vector<tabs::TabHandle>> ordinary;  // the tabs that are not pinned, by identity
+  std::set<std::string> pinned;
   ForEachCurrentBrowserWindowInterfaceOrderedByActivation([&](BrowserWindowInterface* window) {
     if (!IsNormalProfileWindow(window, profile)) return true;
     TabStripModel* model = window->GetTabStripModel();
-    for (int i = 0; i < model->count(); ++i) tabs.insert(TabArchiveIdentity(model->GetTabAtIndex(i)->GetContents()));
+    for (int i = 0; i < model->count(); ++i) {
+      tabs::TabInterface* tab = model->GetTabAtIndex(i);
+      const std::string identity = TabArchiveIdentity(tab->GetContents());
+      if (tab->IsPinned()) pinned.insert(identity);
+      else ordinary[identity].push_back(tab->GetHandle());
+    }
     if (CanUseSpaces(window) && !IsQuickWindow(window) && !model->closing_all()) windows.push_back(window);
     return true;
   });
-  if (windows.empty()) return;
-  done->insert(profile->GetPath());
+  if (windows.empty()) return;  // (the next window asks again)
 
   const base::DictValue& registry = profile->GetPrefs()->GetDict(kWorkspaceRegistryPref);
   const base::DictValue& folders = profile->GetPrefs()->GetDict(kSidebarFoldersPref);
@@ -951,9 +976,20 @@ void BringBackKeptPins(Profile* profile) {
   if (!folders.empty() && !spaces.empty() && IsValidSidebarFolders(folders, registry)) {
     for (const base::Value& folder : *folders.FindList("folders")) folder_space.emplace(*folder.GetDict().FindString("id"), *folder.GetDict().FindString("space_id"));
   }
-  std::vector<RetainedPin> missing = PinsToBringBack(CarriedPins(profile), tabs, spaces, folder_space);
+  std::vector<RetainedPin> missing = PinsToBringBack(CarriedPins(profile), pinned, spaces, folder_space);
   std::erase_if(missing, [&](const RetainedPin& pin) { return UnpinReported(profile, pin.identity) || !GURL(pin.url).is_valid(); });
-  if (missing.empty()) return;
+  if (missing.empty()) {
+    made = kGoes;
+    return;
+  }
+  ++made;
+  // An ordinary tab of an older session may have a kept pin's identity (it was pinned after that session was written). The pin comes back beside it, and the tab goes on as a page of its own.
+  for (const RetainedPin& pin : missing) {
+    const auto twins = ordinary.find(pin.identity);
+    if (twins == ordinary.end()) continue;
+    for (const tabs::TabHandle& twin : twins->second)
+      if (tabs::TabInterface* tab = twin.Get()) RenewIdentity(tab->GetContents());
+  }
   VLOG(1) << "pins: " << missing.size() << " kept pin(s) no window brought back";
 
   auto plan = std::make_shared<FillPlan>();
@@ -977,6 +1013,7 @@ void BringBackKeptPins(Profile* profile) {
     plan->batches.back().second.push_back(std::move(spec));
   }
   for (BrowserWindowInterface* window : windows) AddBatch(window->GetWeakPtr(), plan, 0);
+  again(base::Seconds(5));
 }
 
 bool UnpinReported(const Profile* profile, const std::string& identity) {
@@ -1109,8 +1146,10 @@ void FlushNotes() {
     }
     if (truth.pinned) {
       SnapshotUpsert(profile, truth, source ? base::UTF16ToUTF8(source->GetTitle()) : std::string());
-    } else {
+    } else if (KeepsPin(profile, truth.identity)) {
       SnapshotRemove(profile, truth.identity);
+    } else {
+      ProfileDropsPin(profile->GetPath(), truth.identity);  // an ordinary tab, moved or renamed: no pin was removed
     }
     ScheduleSnapshot(profile);
 

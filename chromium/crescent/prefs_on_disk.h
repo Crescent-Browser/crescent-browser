@@ -34,7 +34,7 @@ void ExpectOnDisk(const PrefService& prefs, const std::vector<std::string>& keys
 
 // Writes every store now and reads the files back. `then` gets the files that do not hold the named preferences as they were at this call, or hold one that had no value then: empty when
 // everything is on disk. Each named list or dictionary is marked for writing first, so that a write that failed before is made again by this one. A preference not registered is left out.
-// `then` is always run, and once: a store that has not answered after `patience` (its Profile went away in the middle of it) counts as not written, with all the others of the call.
+// `then` is always run, and once: a store that has not answered after `patience` (its Profile went away in the middle of it) counts as not written; the others are looked at then.
 inline constexpr base::TimeDelta kCommitPatience = base::Seconds(20);
 void CommitAndCheckOnDisk(const std::vector<StoredPrefs>& stores, const std::vector<std::string>& keys, base::OnceCallback<void(std::set<base::FilePath>)> then,
                           base::TimeDelta patience = kCommitPatience);

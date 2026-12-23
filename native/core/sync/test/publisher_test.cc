@@ -896,7 +896,7 @@ void LostPins() {
   };
   PublishSnapshot now = without(snap, {"pin1", "pin2", "pin3", "fav1"});
   now.pins_kept = true;
-  now.removed_pins = {"pin2"};
+  now.removed_pins = {{"prof1", {"pin2"}}, {"prof2", {"pin1"}}};  // (pin1 was moved here from another Profile, which noted that it went)
   const PublishSnapshot part = SnapshotOfProfiles(now, {"prof1"});
   Check(part.pins_kept && part.removed_pins == now.removed_pins, "a send for one Profile keeps both");
   const std::map<std::string, HubNode> before = HubNodes(host.hub->Call("tree", Json::MakeObject()));
@@ -916,10 +916,61 @@ void LostPins() {
   Host again;
   PlanAndApply(&again, now, &record, "base");
   PublishSnapshot later = without(now, {"pin1", "fav1"});
-  later.removed_pins = {"fav1"};
+  later.removed_pins = {{"prof1", {"fav1"}}};
   Check(CountDropped(later, record, nullptr).size() == 1 && CountDropped(later, record, nullptr)[0].ids == std::set<std::string>{"fav1"}, "a pin lost later is not counted as removed");
   plan = PlanAndApply(&again, later, &record, "an unpin, and a pin lost at a later start");
   Check(Count(plan, "node.trash") == 1 && plan.released == std::set<std::string>{"pin1"}, "the unpin is sent, the lost pin is let go of");
+  // An address the Hub does not take is not a removal: the Hub keeps the pin as it was, and so does the record.
+  PublishSnapshot changed = snap;
+  changed.pins_kept = true;
+  for (PublishNode& n : changed.nodes) if (n.id == "pin1") n.url = "https://example.com/" + std::string(9000, 'a');
+  Host long_address;
+  record = Published();
+  PlanAndApply(&long_address, snap, &record, "base");
+  plan = PlanAndApply(&long_address, changed, &record, "a pin whose address is too long now");
+  Check(plan.skipped.size() == 1 && plan.ops == 0 && plan.released.empty() && record.entries.count("pin1") && !record.entries.at("pin1").gone_at, "it is not trashed");
+  // The Space that held a lost pin was lost with it (preferences of an older day): it is not trashed over it. Removed by the person, with its pins named, it goes.
+  const std::map<std::string, HubNode> tree = HubNodes(long_address.hub->Call("tree", Json::MakeObject()));
+  const auto space_of = [&tree](std::string id) {
+    for (int step = 0; step < 20 && tree.count(id) && tree.at(id).type != "space"; ++step) id = tree.at(id).parent;
+    return id;
+  };
+  const std::string space = space_of("pin1");
+  std::set<std::string> in_space, pins_in_space;
+  for (const PublishNode& n : now.nodes) {
+    if (n.type == "profile" || space_of(n.id) != space) continue;
+    in_space.insert(n.id);
+    if (n.type == "pin") pins_in_space.insert(n.id);
+  }
+  PublishSnapshot older = without(now, in_space);
+  Check(tree.at(space).type == "space" && pins_in_space.size() >= 1, "a Space with pins in it");
+  Published kept_record = record;
+  plan = PlanAndApply(&long_address, older, &kept_record, "a Space the preferences lost");
+  Check(plan.released.count(space) && HubParents(long_address.hub->Call("tree", Json::MakeObject())).at(space) != "trash", "the Space stays with its pins");
+  older.removed_pins = {{"prof1", pins_in_space}};
+  plan = PlanAndApply(&long_address, older, &record, "a Space the person deleted");
+  Check(HubParents(long_address.hub->Call("tree", Json::MakeObject())).at(space) == "trash", "the Space deleted goes");
+  // An ordinary tab of an older session with a pin's id does not unpin it on the Hub; one the person unpinned does.
+  {
+    Host tabs;
+    record = Published();
+    PlanAndApply(&tabs, snap, &record, "base");
+    PublishSnapshot stale = without(now, {"pin1"});
+    stale.open_tabs = true;
+    stale.device = "device-1";
+    PublishNode tab;
+    tab.id = "pin1";
+    tab.type = "tab";
+    tab.parent = "today:" + space;
+    tab.url = "https://example.com/tab";
+    stale.nodes.push_back(tab);
+    const std::map<std::string, HubNode> hub = HubNodes(tabs.hub->Call("tree", Json::MakeObject()));
+    const std::map<std::string, std::string> parents = HubParents(tabs.hub->Call("tree", Json::MakeObject()));
+    const PublishPlan still = PlanPublish(stale, record, "br0wser1", &parents, &hub);
+    Check(still.opened.empty() && still.released.empty() && still.after.entries.count("pin1") && !still.after.entries.at("pin1").gone_at, "a tab of an older session leaves the pin alone");
+    stale.removed_pins = {{"prof1", {"pin1"}}};
+    Check(PlanPublish(stale, record, "br0wser1", &parents, &hub).opened == std::set<std::string>{"pin1"}, "a pin the person unpinned is this computer's open tab");
+  }
   // A Profile with no window speaks for nothing.
   record = Published();
   PlanAndApply(&again, snap, &record, "again");

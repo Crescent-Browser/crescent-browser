@@ -68,7 +68,7 @@ struct PublishSnapshot {
   // the browser merely lacks was lost (a session restore that brought back part of the windows, a saved list that is damaged, one an older build never kept), which must not read as the person
   // unpinning it. Such a pin is not trashed: the record lets go of it and apply.h brings it back.
   bool pins_kept = false;
-  std::set<std::string> removed_pins;  // the Hub ids of the pins that were removed here (by the person, or a command made for them)
+  std::map<std::string, std::set<std::string>> removed_pins;  // by the Profile they were removed from (its node id): the Hub ids of the pins that were removed here (by the person, or a command made for them)
   // The "home-<profile>" ids that a real Space of the browser is (or was) bound to (the host's id binding: a starter Space a link bound to the Hub's Home, or a Home applied from the Hub). When such a Space is gone from the
   // snapshot, the person deleted it, and the Hub's node goes to the Trash as any Space does. An id not in here that the browser stops listing is just not claimed any more and is left on the Hub.
   std::set<std::string> bound_homes;

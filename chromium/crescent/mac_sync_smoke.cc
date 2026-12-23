@@ -716,9 +716,12 @@ void RealMacRun() {
     node.type = "profile";
     looked.nodes.push_back(node);
   }
+  looked.removed_spaces = {{"s1", "pa"}, {"s2", "pb"}};
+  looked.emptied = {"pb"};
   Check(SpokenFor(looked) == std::set<std::string>{"pa", "pb"}, "a snapshot that names no Profile speaks for each it lists");
-  Check(!LeaveOut(&looked, {"pa", "pb"}) && looked.covered.empty(), "with every Profile left out nothing may be sent");
-  Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && !LeaveOut(&looked, {"pa"}), "one that could not be written is left out, the other is sent");
+  crescent::sync::PublishSnapshot none_left = looked;
+  Check(!LeaveOut(&none_left, {"pa", "pb"}), "with every Profile left out nothing may be sent");
+  Check(LeaveOut(&looked, {"pb"}) && looked.covered == std::set<std::string>{"pa"} && looked.removed_spaces.size() == 1 && looked.removed_spaces.count("s1") && looked.emptied.empty() && looked.nodes.size() == 2, "one that could not be written is left out, the other is sent");
   const Answers of_pa = AnswersFor(two, SpokenFor(looked));
   Check(of_pa.send_remove.size() == 1 && of_pa.send_keep.empty() && of_pa.apply_remove.empty() && of_pa.apply_keep.count("pa"), "the answers of the Profile that is sent");
   std::vector<Held> none_shown;

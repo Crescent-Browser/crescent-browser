@@ -185,11 +185,15 @@ inline SpacesGone::~SpacesGone() {
   if (at_end && !names.empty()) at_end(*this);
 }
 
-// Leaves `profiles` out of what `snapshot` speaks for. False when that is everything: nothing may be sent then (no name in `covered` would speak for every Profile).
+// Leaves `profiles` out of what `snapshot` speaks for: nothing of theirs is taken for removed. They stay listed, so that a Space moved into one of them is seen to have moved. False when that is everything: nothing may be sent then (no name in `covered` would speak for every Profile).
 inline bool LeaveOut(sync::PublishSnapshot* snapshot, const std::set<std::string>& profiles) {
   if (profiles.empty()) return true;
   std::set<std::string> covered = SpokenFor(*snapshot);
-  for (const std::string& id : profiles) covered.erase(id);
+  for (const std::string& id : profiles) {
+    covered.erase(id);
+    snapshot->emptied.erase(id);  // (a deleted last Space is told whether the Profile is covered or not)
+  }
+  std::erase_if(snapshot->removed_spaces, [&](const auto& removed) { return profiles.count(removed.second) > 0; });
   if (covered.empty()) return false;
   snapshot->covered = std::move(covered);
   return true;
@@ -246,10 +250,7 @@ inline SendFilter FilterSend(sync::PublishSnapshot* snapshot, const std::string&
     }
   }
   if (!held_ids.empty()) {
-    std::set<std::string> covered = SpokenFor(*snapshot);  // (an empty set speaks for every Profile listed: they are named, less the held ones)
-    for (const std::string& id : held_ids) covered.erase(id);
-    out.send = !covered.empty();
-    snapshot->covered = std::move(covered);
+    out.send = LeaveOut(snapshot, held_ids);
   }
   return out;
 }

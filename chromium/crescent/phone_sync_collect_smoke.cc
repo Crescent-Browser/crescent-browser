@@ -1590,7 +1590,7 @@ void APartialRestoreIsNotAnUnpin() {
   };
 
   const std::vector<RetainedPin> restored(all.begin(), all.begin() + 80);
-  Check(trashed(restored) == 20 && !crescent::sync::IsMassRemoval(20, 100), "from the windows alone, the 20 pins not restored would be trashed, and without a question");
+  Check(trashed(restored) == 0 && crescent::sync::PlanPublish(SnapshotKeeping(restored), record, "phsync01").released.size() == 20, "from the windows alone, the 20 pins not restored are lost, not removed");
   const std::vector<RetainedPin> whole = crescent::WithCarriedPins(restored, crescent::DecodeKeptPins(saved), {});
   Check(whole.size() == 100 && trashed(whole) == 0 && crescent::sync::PlanPublish(SnapshotKeeping(whole), record, "phsync01").commands.empty(), "with the saved list, nothing is sent");
 
@@ -1606,7 +1606,11 @@ void APartialRestoreIsNotAnUnpin() {
   std::vector<RetainedPin> unpinned = all;
   unpinned.erase(unpinned.begin() + 90);
   const std::vector<RetainedPin> after = crescent::WithCarriedPins(restored, crescent::DecodeKeptPins(crescent::EncodeKeptPins(unpinned)), {});
-  Check(after.size() == 99 && trashed(after) == 1, "an unpin from before the restart is still sent");
+  CollectedProfile noted = Keeping(after);
+  noted.removed_pins = {"pin-90"};
+  PublishSnapshot unpin;
+  AppendProfile(noted, &unpin);
+  Check(after.size() == 99 && crescent::sync::PlanPublish(unpin, record, "phsync01").ops == 1, "an unpin from before the restart is still sent");
 
   // One a window holds that the list has not taken is read from the window, not from what was saved.
   Check(crescent::WithCarriedPins(restored, all, {"pin-85"}).size() == 99, "a pin a window holds is not carried beside it");
@@ -1618,7 +1622,7 @@ void APartialRestoreIsNotAnUnpin() {
   PublishSnapshot first;
   AppendProfile(started, &first);
   const crescent::sync::PublishPlan lost = crescent::sync::PlanPublish(first, record, "phsync01");
-  Check(first.pins_kept && first.removed_pins.size() == 1 && lost.released.size() == 19 && lost.ops == 1,
+  Check(first.pins_kept && first.removed_pins.size() == 1 && first.removed_pins.begin()->second.size() == 1 && lost.released.size() == 19 && lost.ops == 1,
         "with no list yet only the pin removed here is sent as removed: " + std::to_string(lost.released.size()) + " kept, " + std::to_string(lost.ops) + " sent");
   // A saved list with a damaged entry loses that pin, on any start: nothing says it was removed, so it is not trashed either.
   base::ListValue damaged = saved.Clone();

@@ -152,6 +152,7 @@ struct PhoneSync::Holder {
 
 struct PhoneSync::PublishOutcome {
   std::string error;  // "" when every command went through
+  bool left_out = false;  // a Profile whose files could not be written was not sent: it is owed, whatever became of the others
   size_t ops = 0;     // the ops the Hub took
   size_t skipped = 0;
   size_t tabs = 0;          // the open tabs the snapshot of this send held (a count, for the trace)
@@ -1144,10 +1145,10 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
     std::move(done).Run(std::move(unwritten));
     return;
   }
-  if (!unwritten_profiles.empty()) {  // the others are sent now, and the gate asks again for these
+  if (!unwritten_profiles.empty()) {  // the others are sent now, and the gate asks again for these after its wait
     done = base::BindOnce(
         [](base::OnceCallback<void(PublishOutcome)> done, PublishOutcome outcome) {
-          if (outcome.error.empty()) outcome.error = "PREFS_NOT_SAVED";
+          outcome.left_out = true;
           std::move(done).Run(std::move(outcome));
         },
         std::move(done));
@@ -1231,7 +1232,7 @@ void PhoneSync::SaveProfileFolders() {
 
 void PhoneSync::OnPublished(PublishOutcome outcome) {
   // Ops that were sent may not all have been taken: the next pass says (it has none when they were). The gate counts the passes, so one the Hub keeps refusing is not sent for ever.
-  publish_gate_.Done(!outcome.error.empty(), outcome.ops);
+  publish_gate_.Done(!outcome.error.empty() || outcome.left_out, outcome.ops);
   NoteMassRemoval(outcome);
   AfterSend(outcome);
   if (apply_again_) {
@@ -2525,6 +2526,13 @@ void PhoneSync::OnSendOp(int tries, int pass, SendDone done, PublishOutcome outc
     if (done) std::move(done).Run(what, error);
     FinishRecordOp();
   };
+  if (outcome.left_out && outcome.error.empty()) {
+    if (done) {
+      outcome.error = "PREFS_NOT_SAVED";  // a deletion waits for all of it
+    } else {
+      publish_gate_.Invalidate();  // the gate asks again for what was left out, at its own pace
+    }
+  }
   if (outcome.error.empty()) {
     if (outcome.ops > 0 && pass + 1 < crescent::phone_sync::PublishGate::kPasses) {
       SendOp(tries, pass + 1, std::move(done));  // the Hub may not have taken every op: another pass says
