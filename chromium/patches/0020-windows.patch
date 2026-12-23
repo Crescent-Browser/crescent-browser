@@ -742,6 +742,22 @@ index 4681fc3fde..fc3b639058 100644
    views::CloseRequestResult result = views::CloseRequestResult::kCanClose;
    if (!browser_->GetTabStripModel()->empty()) {
      // Tab strip isn't empty.  Hide the frame (so it appears to have closed
+diff --git a/chrome/browser/ui/views/frame/browser_widget.cc b/chrome/browser/ui/views/frame/browser_widget.cc
+index 77b14e7145..7f76f40d08 100644
+--- a/chrome/browser/ui/views/frame/browser_widget.cc
++++ b/chrome/browser/ui/views/frame/browser_widget.cc
+@@ -526,6 +526,11 @@ ui::ColorProviderKey BrowserWidget::GetColorProviderKey() const {
+   // Pass nullptr for `custom_theme` since `key.custom_theme` is populated
+   // below via `GetCustomTheme()`.
+   ui::ColorProviderKey key = GetNativeTheme()->GetColorProviderKey(nullptr);
++#if BUILDFLAG(IS_WIN)
++  // Crescent: as in Widget::GetColorProviderKey().
++  key.contrast_mode = ui::ColorProviderKey::ContrastMode::kNormal;
++  key.forced_colors = ui::ColorProviderKey::ForcedColors::kNone;
++#endif
+ 
+   BrowserWindowInterface* const browser = browser_view_->browser();
+   Profile* const profile = browser->GetProfile();
 diff --git a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc b/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
 index 59255f78f9..dfaf490be3 100644
 --- a/chrome/browser/ui/views/frame/layout/browser_view_layout_delegate_impl.cc
@@ -1175,3 +1191,34 @@ index 3c02443398..b2c8e91450 100644
      return;
    }
  
+diff --git a/ui/views/widget/widget.cc b/ui/views/widget/widget.cc
+index 360f0de443..8b05df2932 100644
+--- a/ui/views/widget/widget.cc
++++ b/ui/views/widget/widget.cc
+@@ -2712,6 +2712,14 @@ ui::ColorProviderKey Widget::GetColorProviderKey() const {
+   ui::ColorProviderKey key =
+       parent_ ? parent_->GetColorProviderKey()
+               : GetNativeTheme()->GetColorProviderKey(GetCustomTheme());
++#if BUILDFLAG(IS_WIN)
++  // Crescent paints its windows, menus and rows in its own themes. The colors
++  // of a Windows contrast theme would only reach the text: black on a dark
++  // sidebar. The interface keeps its theme, with more contrast; pages get the
++  // contrast theme (GetRendererColorMap()).
++  key.contrast_mode = ui::ColorProviderKey::ContrastMode::kNormal;
++  key.forced_colors = ui::ColorProviderKey::ForcedColors::kNone;
++#endif
+ 
+   // Widgets may have specific overrides set on the Widget itself that should
+   // apply specifically to themselves and their children, apply these here.
+@@ -2739,6 +2747,11 @@ ui::RendererColorMap Widget::GetRendererColorMap(
+   auto key = GetColorProviderKey();
+   key.color_mode = color_mode;
+   key.forced_colors = forced_colors;
++#if BUILDFLAG(IS_WIN)
++  // Crescent: GetColorProviderKey() leaves this out for the interface.
++  key.contrast_mode =
++      GetNativeTheme()->GetColorProviderKey(nullptr).contrast_mode;
++#endif
+   ui::ColorProvider* color_provider =
+       ui::ColorProviderManager::Get().GetColorProviderFor(key);
+   CHECK(color_provider);
