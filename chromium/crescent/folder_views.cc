@@ -1077,6 +1077,8 @@ class FolderPinButton : public views::LabelButton, public views::ContextMenuCont
     row_button_->set_focus_changed(base::BindRepeating([](FolderPinButton* row) { row->UpdateRowButton(); }, base::Unretained(this)));
     row_button_->SetHasInkDropActionOnClick(true);
     views::InkDrop::Get(row_button_.get())->SetMode(views::InkDropHost::InkDropMode::ON);
+    // Without a color of its own the hover circle is Chromium's placeholder: red.
+    views::InkDrop::Get(row_button_.get())->SetBaseColor(kColorToolbarButtonIcon);
     views::InstallCircleHighlightPathGenerator(row_button_.get());
     // Laid out always, drawn and hit while the row shows it (PinRowButtonView).
     row_button_->GetViewAccessibility().SetIsIgnored(true);
@@ -3070,6 +3072,8 @@ class SidebarCreateButton : public views::ImageButton,
     GetViewAccessibility().SetName(u"Create new…");
     SetPreferredSize(gfx::Size(32, 32));
     views::ConfigureVectorImageButton(this);
+    // Without a color of its own the hover circle is Chromium's placeholder: red.
+    views::InkDrop::Get(this)->SetBaseColor(kColorToolbarButtonIcon);
     SetImageModel(views::Button::STATE_NORMAL, ui::ImageModel::FromVectorIcon(
         kAddIcon, kColorToolbarButtonIcon, 20));
     auto icon = [](const gfx::VectorIcon& v) {
