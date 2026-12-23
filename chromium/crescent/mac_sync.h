@@ -35,6 +35,7 @@
 #include "crescent/first_pull_policy.h"
 #include "crescent/hosted_watch_socket.h"
 #include "crescent/mac_sync_policy.h"
+#include "crescent/synced_accounts.h"
 #include "crescent/mass_removal_policy.h"
 #include "crescent/unplaced_policy.h"
 #include "crescent/phone_sync.h"
@@ -115,8 +116,15 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   // Called when the joining Mac's replica is launched (desktop_sync_join.cc: StartIfEnabled); idempotent. The loop itself rests until this Mac has joined its Hub.
   void Start();
   // Which account's library each Profile here has synced is filled from what sync left on this computer (synced_accounts.h): once a start, also with sync off, before a Hub's
-  // owner is forgotten or anything is linked. Idempotent.
+  // owner is forgotten or anything is linked. Idempotent. Until it has answered (a file it could not read is looked at twice more, a few seconds apart) no round runs.
   void LearnSyncedAccounts();
+  bool SyncedAccountsKnown() const { return synced_accounts_known_; }
+  // The account whose library the Profile in `folder` has synced, kUnknownAccount for one that cannot be named, "" for none.
+  std::string SyncedAccountOf(const std::string& folder) const;
+  // The Profile folders this computer's Hub leaves alone, for another account's library in them (synced_accounts.h: FoldersKeptFromHub). `published`: the Hub's own folders.
+  std::set<std::string> FoldersKeptFromHub(const std::set<std::string>& published) const;
+  // The Hub has read these folders for its account: whose library they hold is written down, as a joined computer writes it when it links one.
+  void NoteHubRead(const std::map<std::string, std::string>& id_folders);
   // "Sync now": a round at once, whatever the back-off.
   void SyncNow();
   // Whether what was last pulled is recent enough to plan themes and site icons from (theme_sync_browser.cc, site_icon_sync.cc).
@@ -351,8 +359,11 @@ class MacSync : private net::NetworkChangeNotifier::NetworkChangeObserver, priva
   base::RepeatingTimer timer_;
   base::OneShotTimer round_watchdog_;  // a round that never ends (a callback that never came back) is let go of after five minutes
   bool started_ = false;
-  void OnSyncedAccountsRead(std::map<std::string, std::string> found);
+  void ScanSyncedAccountsNow(base::FilePath user_data, SavedPairings pairings, SavedLinks links);
+  void OnSyncedAccountsRead(SyncedScan scan);
   bool synced_accounts_known_ = false, learning_synced_accounts_ = false;  // LearnSyncedAccounts
+  int synced_account_looks_ = 0;                                           // looks that could not read everything
+  std::map<std::string, std::string> unsettled_accounts_;                  // SyncedScan::unsettled
   uint64_t round_counter_ = 0;
   // A link task asked for by a round that ended before its answer: (round id, local folder, the Profile's own id before the link, the Hub Profile's id). Its answer decides the Profile's id.
   struct CutLink {

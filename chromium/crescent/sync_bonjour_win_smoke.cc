@@ -180,6 +180,20 @@ void Registration() {
   Check(crescent::DnsSdHeldForTest() == 0, "until its callback comes");
 }
 
+// The system's callback can come at any moment, also while a cancelled registration is being let go of. It must find the registration either still there for the
+// withdrawal it begins, or over: never begin one and have what the system was handed for it released all the same.
+void CallbackAsACancelledOneIsLetGo() {
+  g_system = System();
+  crescent::SetDnsSdCallsForTest(&kStandIns, kForget, [] { g_system.add->pRegisterCompletionCallback(ERROR_SUCCESS, g_system.add->pQueryContext, nullptr); });
+  crescent::SyncBonjour hub;
+  Check(hub.Start("Crescent Smoke", 1234, {{"h", "x"}}), "a registration is asked for");
+  hub.Stop();
+  Wait();
+  Check(g_system.removes == 0 || crescent::DnsSdHeldForTest() == 1, "a withdrawal the system has not answered keeps what it was handed");
+  Check(g_system.removes == 0 && crescent::DnsSdHeldForTest() == 0, "one that comes as it is let go of is too late to begin one");
+  crescent::SetDnsSdCallsForTest(&kStandIns, kForget);
+}
+
 void Retry() {
   const crescent::SyncBonjour::Txt txt = {{"h", "x"}};
   g_system = System();
@@ -191,6 +205,14 @@ void Retry() {
   Check(hub.Retry() && g_system.add != nullptr, "and the name is asked for again");
   g_system.add->pRegisterCompletionCallback(ERROR_SUCCESS, g_system.add->pQueryContext, nullptr);
   Check(hub.registered() && hub.error() == 0 && !hub.Retry(), "one that is registered is left as it is");
+  // What macOS's responder says when it takes a service back (Add clear, no error): not one still waited for, so it is asked for again. (Windows reports no such thing.)
+  hub.status()->Reported(false);
+  Check(!hub.registered() && hub.error() == 0 && hub.status()->withdrawn(), "one taken back is not on the network, and was refused nothing");
+  g_system.add = nullptr;
+  Check(hub.Retry() && g_system.add != nullptr, "it is asked for again");
+  Check(!hub.status()->withdrawn() && !hub.Retry(), "and the new request is waited for");
+  g_system.remove->pRegisterCompletionCallback(ERROR_SUCCESS, g_system.remove->pQueryContext, nullptr);
+  g_system.add->pRegisterCompletionCallback(ERROR_SUCCESS, g_system.add->pQueryContext, nullptr);
   hub.Stop();
   g_system.remove->pRegisterCompletionCallback(ERROR_SUCCESS, g_system.remove->pQueryContext, nullptr);
   Check(!hub.Retry(), "and nothing is asked for again after Stop");
@@ -207,6 +229,7 @@ int main() {
   CancelNotConfirmed();
   AnsweredInsideTheCall();
   Registration();
+  CallbackAsACancelledOneIsLetGo();
   Retry();
   crescent::SetDnsSdCallsForTest(nullptr, kForget);
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

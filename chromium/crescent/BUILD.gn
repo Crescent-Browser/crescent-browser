@@ -1529,10 +1529,14 @@ source_set("sync_bonjour") {
   }
 }
 # A copied pairing code is taken off the clipboard again (own_copy.h, used by phone_sync.cc), on a stand-in clipboard.
+source_set("own_copy") {
+  sources = [ "own_copy.cc", "own_copy.h" ]
+  public_deps = [ "//base", "//ui/base/clipboard" ]
+}
 executable("own_copy_smoke") {
   testonly = true
-  sources = [ "own_copy.h", "own_copy_smoke.cc" ]
-  deps = [ "//base", "//ui/base/clipboard", "//ui/base/clipboard:clipboard_test_support" ]
+  sources = [ "own_copy_smoke.cc" ]
+  deps = [ ":own_copy", "//base", "//ui/base/clipboard", "//ui/base/clipboard:clipboard_test_support" ]
 }
 executable("sync_dns_sd_smoke") {
   testonly = true
@@ -1602,8 +1606,8 @@ source_set("sync_hub_service") {
   public_deps = [ ":sync_bonjour", ":sync_core", ":sync_http_host", ":sync_network", "//base" ]
   deps = [ ":private_folder", ":sync_blob_store", ":sync_crypto", ":sync_sealed_store", ":sync_sqlite_store", "//components/os_crypt/async/common" ]
   if (is_mac || is_win) {
-    # (shown by phone_sync.cc, which is built with the browser view)
-    public_deps += [ ":join_prompt" ]
+    # (shown by phone_sync.cc, which is built with the browser view; :own_copy is used there too)
+    public_deps += [ ":join_prompt", ":own_copy" ]
   }
   if (is_win) {
     # (read by phone_sync.cc and opened by settings_view.cc, likewise)

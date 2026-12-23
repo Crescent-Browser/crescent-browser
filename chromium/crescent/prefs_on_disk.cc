@@ -44,21 +44,22 @@ void MarkForWriting(PrefService* prefs, const std::string& key) {
   }
 }
 
+void ExpectOnDisk(const PrefService& prefs, const std::vector<std::string>& keys, base::DictValue* present, std::vector<std::string>* absent) {
+  for (const std::string& key : keys) {
+    const PrefService::Preference* preference = prefs.FindPreference(key);
+    if (!preference) continue;
+    if (preference->IsDefaultValue()) absent->push_back(key);
+    else present->Set(key, preference->GetValue()->Clone());
+  }
+}
+
 void CommitAndCheckOnDisk(const std::vector<StoredPrefs>& stores, const std::vector<std::string>& keys, base::OnceCallback<void(bool)> then) {
   std::vector<Expected> expected;
   for (const StoredPrefs& store : stores) {
     Expected one;
     one.file = store.file;
-    for (const std::string& key : keys) {
-      const PrefService::Preference* preference = store.prefs->FindPreference(key);
-      if (!preference) continue;
-      if (preference->IsDefaultValue()) {
-        one.absent.push_back(key);
-        continue;
-      }
-      MarkForWriting(store.prefs, key);
-      one.present.Set(key, store.prefs->GetValue(key).Clone());
-    }
+    for (const std::string& key : keys) MarkForWriting(store.prefs, key);
+    ExpectOnDisk(*store.prefs, keys, &one.present, &one.absent);
     expected.push_back(std::move(one));
   }
   auto check = base::BindOnce(

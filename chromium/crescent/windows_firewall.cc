@@ -57,15 +57,18 @@ std::optional<Rule> ReadRule(INetFwRule* rule, const base::FilePath& program) {
   base::win::ScopedVariant interfaces;
   const bool some_interfaces = SUCCEEDED(rule->get_Interfaces(interfaces.Receive())) && interfaces.type() != VT_EMPTY && interfaces.type() != VT_NULL;
   const std::wstring remote_ports = Text(rule, &INetFwRule::get_RemotePorts);
-  read.narrowed = some_interfaces || (!remote_ports.empty() && remote_ports != L"*") || !OpenTo(Text(rule, &INetFwRule::get_RemoteAddresses)) ||
+  read.some_addresses = !OpenTo(Text(rule, &INetFwRule::get_RemoteAddresses));
+  read.narrowed = some_interfaces || (!remote_ports.empty() && remote_ports != L"*") || read.some_addresses ||
                   !OpenTo(Text(rule, &INetFwRule::get_LocalAddresses)) || !OpenTo(Text(rule, &INetFwRule::get_InterfaceTypes));
   read.elsewhere = !Text(rule, &INetFwRule::get_ServiceName).empty();
   ComPtr<INetFwRule3> extended;
   if (SUCCEEDED(rule->QueryInterface(IID_PPV_ARGS(&extended)))) {
     long secure = 0;
-    read.narrowed = read.narrowed || !Text(extended.Get(), &INetFwRule3::get_LocalUserOwner).empty() || !Text(extended.Get(), &INetFwRule3::get_LocalUserAuthorizedList).empty() ||
-                    !Text(extended.Get(), &INetFwRule3::get_RemoteUserAuthorizedList).empty() || !Text(extended.Get(), &INetFwRule3::get_RemoteMachineAuthorizedList).empty() ||
-                    (SUCCEEDED(extended->get_SecureFlags(&secure)) && secure != 0);
+    const bool for_someone = !Text(extended.Get(), &INetFwRule3::get_LocalUserOwner).empty() || !Text(extended.Get(), &INetFwRule3::get_LocalUserAuthorizedList).empty() ||
+                             !Text(extended.Get(), &INetFwRule3::get_RemoteUserAuthorizedList).empty() || !Text(extended.Get(), &INetFwRule3::get_RemoteMachineAuthorizedList).empty() ||
+                             (SUCCEEDED(extended->get_SecureFlags(&secure)) && secure != 0);
+    read.narrowed = read.narrowed || for_someone;
+    read.some_addresses = read.some_addresses && !for_someone;
     read.elsewhere = read.elsewhere || (!read.this_program && !Text(extended.Get(), &INetFwRule3::get_LocalAppPackageId).empty());
   }
   return read;

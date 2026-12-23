@@ -167,6 +167,10 @@ class SyncReplicaService {
 std::string StageReplicaFromHub(const base::FilePath& hub_dir, const base::FilePath& client_dir, scoped_refptr<const os_crypt_async::Encryptor> encryptor, const std::string& move_json,
                                 const std::string& host, int port, const std::string& links_json);
 
+// The Profile folders the pairing in `client_dir` names as linked, read from its replica.sqlite without opening the pairing: none when it has no replica, nullopt when it has
+// one that cannot be read (no key, or another connection holds it). Blocking: the replica's sequence only.
+std::optional<std::vector<std::string>> SavedLinkFoldersAt(const base::FilePath& client_dir, scoped_refptr<const os_crypt_async::Encryptor> encryptor);
+
 // Asks the address what a Hub's unauthenticated /v2/hello says (over the same bounded transport a joining Mac syncs with): the public key of the Hub that answered, "" when
 // something answered that is not a Hub, nullopt when nothing did (or `host` is not a private IPv4 address). Blocking: a worker sequence only. With `loopback_only`, only
 // 127.0.0.1 is asked (the Hub on this Mac, to compare with what its VPN address answers).

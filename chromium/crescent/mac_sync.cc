@@ -358,9 +358,7 @@ void ForgetSynced(const std::string& folder) {
 }
 
 bool HoldsAnotherAccounts(const std::string& folder) {
-  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
-  const std::string* synced = local ? local->GetDict(kSyncedAccountsPref).FindString(folder) : nullptr;
-  return synced && HoldsAnotherAccountsLibrary(*synced, DesktopSyncJoin::Get()->account_owner());
+  return HoldsAnotherAccountsLibrary(MacSync::Get()->SyncedAccountOf(folder), DesktopSyncJoin::Get()->account_owner());
 }
 
 // Whether a regular Profile of this browser other than the one in `folder` already holds `id` as its Hub id (as its pref says: nothing is made). Two Profiles here never hold one id.
@@ -888,28 +886,76 @@ void MacSync::Start() {
 }
 
 // Which account's library each Profile synced, from what is on this computer (synced_accounts.h): once a start. Until it is written down no round runs and no Profile is added
-// to a library, so that nothing is linked without knowing whose pages a Profile holds.
+// to a library, so that nothing is linked without knowing whose pages a Profile holds. The saved pairings' replicas are asked for their links first: a link may be in no file.
+// What a look could not read is written down as far as it can be (the owner of a pairing or a Hub), and looked at again a little later; after the last look what is held stays held.
 void MacSync::LearnSyncedAccounts() {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
   base::FilePath user_data;
   if (synced_accounts_known_ || learning_synced_accounts_ || !local || !base::PathService::Get(chrome::DIR_USER_DATA, &user_data)) return;
   learning_synced_accounts_ = true;
   SavedPairings pairings = PairingsIn(local->GetDict(kAccountReplicasPref), cloud::ReadLegacy(local), local->GetString(kHubOwnerPref));
-  base::ThreadPool::PostTaskAndReplyWithResult(
-      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
-      base::BindOnce(&ReadSyncedAccounts, user_data, std::move(pairings)), base::BindOnce(&MacSync::OnSyncedAccountsRead, weak_.GetWeakPtr()));
+  std::vector<std::string> folders;
+  for (const auto& [folder, account] : pairings.clients) folders.push_back(folder);
+  if (folders.empty()) {
+    ScanSyncedAccountsNow(std::move(user_data), std::move(pairings), SavedLinks());
+    return;
+  }
+  DesktopSyncJoin::Get()->ReadSavedLinks(std::move(folders), base::BindOnce(&MacSync::ScanSyncedAccountsNow, weak_.GetWeakPtr(), std::move(user_data), std::move(pairings)));
 }
 
-void MacSync::OnSyncedAccountsRead(std::map<std::string, std::string> found) {
-  learning_synced_accounts_ = false;
+void MacSync::ScanSyncedAccountsNow(base::FilePath user_data, SavedPairings pairings, SavedLinks links) {
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE, base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN},
+      base::BindOnce(&ScanSyncedAccounts, std::move(user_data), std::move(pairings), std::move(links)), base::BindOnce(&MacSync::OnSyncedAccountsRead, weak_.GetWeakPtr()));
+}
+
+void MacSync::OnSyncedAccountsRead(SyncedScan scan) {
   auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
-  if (!local) return;
+  if (!local) {
+    learning_synced_accounts_ = false;
+    return;
+  }
   base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
-  if (FillSyncedAccounts(&all, found)) {
+  if (FillSyncedAccounts(&all, scan.found)) {
     local->SetDict(kSyncedAccountsPref, std::move(all));
     local->CommitPendingWrite();
   }
+  unsettled_accounts_ = std::move(scan.unsettled);
+  if (!scan.complete && synced_account_looks_ < 2) {
+    // (a file held open by another program, or a replica still being closed: a moment later)
+    base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(FROM_HERE, base::BindOnce([](base::WeakPtr<MacSync> self) {
+      if (!self) return;
+      self->learning_synced_accounts_ = false;
+      self->LearnSyncedAccounts();
+    }, weak_.GetWeakPtr()), base::Seconds(++synced_account_looks_ == 1 ? 2 : 8));
+    return;
+  }
+  if (!scan.complete) LOG(WARNING) << "mac sync: not every sync file here can be read; Profiles they might name are kept apart from other accounts";
+  learning_synced_accounts_ = false;
   synced_accounts_known_ = true;
+}
+
+std::set<std::string> MacSync::FoldersKeptFromHub(const std::set<std::string>& published) const {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local) return {};
+  return mac_sync::FoldersKeptFromHub(local->GetDict(kSyncedAccountsPref), unsettled_accounts_, local->GetString(kHubOwnerPref), published);
+}
+
+void MacSync::NoteHubRead(const std::map<std::string, std::string>& id_folders) {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  const std::string owner = local ? local->GetString(kHubOwnerPref) : std::string();
+  if (owner.empty() || !synced_accounts_known_) return;
+  base::DictValue all = local->GetDict(kSyncedAccountsPref).Clone();
+  std::map<std::string, std::string> read;
+  for (const auto& [id, folder] : id_folders) read[folder] = owner;
+  if (FillSyncedAccounts(&all, read)) local->SetDict(kSyncedAccountsPref, std::move(all));  // (an owner already named stays)
+}
+
+std::string MacSync::SyncedAccountOf(const std::string& folder) const {
+  auto* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (const std::string* synced = local ? local->GetDict(kSyncedAccountsPref).FindString(folder) : nullptr) return *synced;
+  const auto held = unsettled_accounts_.find(folder);
+  return held == unsettled_accounts_.end() ? std::string() : held->second;
 }
 
 void MacSync::OnNetworkChanged(net::NetworkChangeNotifier::ConnectionType type) {
@@ -2223,6 +2269,7 @@ ProfileAccountLine MacSync::AccountLineFor(Profile* profile) const {
   facts.hub_mac = account->IsOnboardingHost();
   facts.joined_mac = !facts.hub_mac && (account->HasAccountReplica() || account->SavedReplicaOwner() == cloud::ReplicaOwner::kThisAccount);
   facts.linked = IsLinkedProfile(profile);
+  facts.kept_from_hub = facts.hub_mac && phone_sync::PhoneSync::Get()->KeptFromHub(FolderOf(profile));
   return AccountLineOf(facts);
 }
 
@@ -3111,21 +3158,9 @@ void MacSync::CommitProfilesVerified(std::vector<Profile*> profiles, base::OnceC
           PrefService* prefs = profile->GetPrefs();
           Expect check;
           check.file = profile->GetPath().Append(chrome::kPreferencesFilename);
-          // Every preference an apply round can change: a value it set must be on disk, and one it cleared must be gone from the file.
-          for (const char* key : {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref}) {
-            const PrefService::Preference* pref = prefs->FindPreference(key);
-            if (!pref) continue;
-            if (pref->IsDefaultValue()) check.absent.push_back(key);
-            else check.present.Set(key, prefs->GetDict(key).Clone());
-          }
-          if (const PrefService::Preference* pref = prefs->FindPreference(::prefs::kProfileName)) {
-            if (pref->IsDefaultValue()) check.absent.push_back(::prefs::kProfileName);
-            else check.present.Set(::prefs::kProfileName, prefs->GetString(::prefs::kProfileName));
-          }
-          if (const PrefService::Preference* pref = prefs->FindPreference(::prefs::kProfileUsingDefaultName)) {
-            if (pref->IsDefaultValue()) check.absent.push_back(::prefs::kProfileUsingDefaultName);
-            else check.present.Set(::prefs::kProfileUsingDefaultName, prefs->GetBoolean(::prefs::kProfileUsingDefaultName));
-          }
+          // Every preference an apply round can change: a value it set must be on disk, and one it cleared must be gone from the file (prefs_on_disk.h; the pins are lists).
+          ExpectOnDisk(*prefs, {kWorkspaceRegistryPref, kSidebarFoldersPref, kImportedLibraryPref, kKeptPinsPref, kRemovedPinsPref, ::prefs::kProfileName, ::prefs::kProfileUsingDefaultName},
+                       &check.present, &check.absent);
           // The Profile Attributes' own copy of the name (Local State, `profile.info_cache.<folder>.name`). The round WRITES the name pref, so the same stored name is what is verified: never the entry's display
           // name (GetLocalProfileName), which is an enterprise label for a managed Profile and then differs from `name` for good. Nothing was written when the pref holds its default.
           if (manager) {

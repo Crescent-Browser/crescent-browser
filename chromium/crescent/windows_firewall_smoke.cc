@@ -64,6 +64,12 @@ void Judgement() {
   Check(On(kPrivate, {narrow_allow}) == Verdict::kUnknown, "an allow with limits and no other: cannot be told");
   Check(On(kPrivate, {narrow_allow, Program(false, kPrivate)}) == Verdict::kAllowed, "beside a broad allow it changes nothing");
   Check(On(kPrivate, {narrow_allow, Program(true, kPrivate)}) == Verdict::kBlocked, "and a block stands over it");
+  const Rule some_addresses = {.narrowed = true, .some_addresses = true};  // every program and port, for some remote addresses
+  Check(On(kPrivate, {some_addresses}) == Verdict::kUnknown, "an allow for some addresses that names no program and no port may let a device in");
+  Check(On(kPublic, {Rule{.profiles = kPrivate, .narrowed = true, .some_addresses = true}}) == Verdict::kPublicNetwork, "but not on a network it is not for");
+  Check(On(kPrivate, {Rule{.protocol = 17, .narrowed = true, .some_addresses = true}}) == Verdict::kNoRule, "nor one for another protocol");
+  // Windows makes such a rule for every Store app, narrowed to its user: it says nothing of this browser, and "no rule" stays said.
+  Check(On(kPrivate, {Rule{.narrowed = true}}) == Verdict::kNoRule, "an open rule narrowed to a user or an interface is not taken for one");
   Rule service = narrowed;
   service.names_program = service.this_program = false;
   service.elsewhere = true;

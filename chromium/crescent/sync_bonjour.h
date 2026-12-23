@@ -39,8 +39,8 @@ class SyncBonjour {
   bool Start(const std::string& name, int port, const Txt& txt);
   // Withdraws the service and waits for the responder's callbacks to finish. Safe to call twice; Start may be called again.
   void Stop();
-  // Asks again for an advertisement the responder refused or never took: the same name, port and TXT as the last Start. True when a new request was made. False for one
-  // that is registered or still waited for, and after Stop. The status() object is then a new one.
+  // Asks again for an advertisement the responder refused, never took or took back: the same name, port and TXT as the last Start. True when a new request was made. False
+  // for one that is registered or still waited for, and after Stop. The status() object is then a new one.
   bool Retry();
 
   bool running() const { return ref_ != nullptr; }
@@ -56,6 +56,13 @@ class SyncBonjour {
     bool registered() const { return registered_; }
     int error() const { return error_; }
     std::string name() const;
+    // The responder had it and reports it gone, with no error (not one whose first answer is still to come: that one is waited for).
+    bool withdrawn() const { return withdrawn_; }
+    // The responder says the service came onto the network (`added`) or left it.
+    void Reported(bool added) {
+      registered_ = added;
+      withdrawn_ = !added;
+    }
 
    private:
     friend class base::RefCountedThreadSafe<Status>;
@@ -63,6 +70,7 @@ class SyncBonjour {
     friend struct Callbacks;
     ~Status();
     std::atomic<bool> registered_{false};
+    std::atomic<bool> withdrawn_{false};
     std::atomic<int> error_{0};
     mutable base::Lock lock_;
     std::string name_;

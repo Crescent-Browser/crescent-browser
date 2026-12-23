@@ -25,8 +25,9 @@ struct DnsSdCalls {
   void (*free_records)(PDNS_RECORD);
 };
 
-// nullptr puts the system's calls back. `forget_after` is how long an object the system is done with is still kept.
-void SetDnsSdCallsForTest(const DnsSdCalls* calls, base::TimeDelta forget_after);
+// nullptr puts the system's calls back. `forget_after` is how long an object the system is done with is still kept. `before_let_go` runs between the decision to let go
+// of a cancelled registration and the release of it: where a late callback of the system's can land.
+void SetDnsSdCallsForTest(const DnsSdCalls* calls, base::TimeDelta forget_after, void (*before_let_go)() = nullptr);
 // How many registrations, browses and resolves are still held for the system.
 size_t DnsSdHeldForTest();
 

@@ -1653,17 +1653,26 @@ std::map<std::string, HubNode> DesktopReplica::ProfileNodes() const {
   return HubNodes(core_->ConfirmedViewJson());
 }
 
-std::vector<DesktopReplica::Link> DesktopReplica::LinkedProfiles() const {
+std::vector<DesktopReplica::Link> DesktopReplica::LinksIn(const Json& state) {
   std::vector<Link> links;
-  if (const Json* list = state_.Get("links"); list && list->is_array()) {
+  if (const Json* list = state.Get("links"); list && list->is_array()) {
     for (const Json& one : list->items()) links.push_back({Str(one, "local"), Str(one, "remote")});
   }
   // An earlier QA build's single binding is one link (it was a dedicated Profile bound to a Hub Profile).
-  const std::string local = Str(state_, "localProfile"), remote = Str(state_, "remoteProfile");
+  const std::string local = Str(state, "localProfile"), remote = Str(state, "remoteProfile");
   if (!local.empty() && !remote.empty() && std::none_of(links.begin(), links.end(), [&](const Link& l) { return l.remote == remote || l.local == local; })) {
     links.push_back({local, remote});
   }
   return links;
+}
+
+std::vector<DesktopReplica::Link> DesktopReplica::LinkedProfiles() const {
+  return LinksIn(state_);
+}
+
+std::vector<DesktopReplica::Link> DesktopReplica::SavedLinks(const crescent_store* table) {
+  const auto state = Store(table).GetJson(kSealedSpace, kRelationshipKey);
+  return state ? LinksIn(*state) : std::vector<Link>();
 }
 
 Json DesktopReplica::LinkProfile(const std::string& local_profile, const std::string& remote_profile) {

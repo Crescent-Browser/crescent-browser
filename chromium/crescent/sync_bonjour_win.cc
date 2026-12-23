@@ -51,6 +51,7 @@ const DnsSdCalls kSystemCalls = {
 };
 const DnsSdCalls* g_calls = &kSystemCalls;
 base::TimeDelta g_forget_after = kForgetAfter;
+void (*g_before_let_go)() = nullptr;  // the smoke's: a callback that comes just as a cancelled registration is let go of
 
 // Whether a cancel's answer says the system has let go.
 bool Cancelled(DWORD result) {
@@ -161,8 +162,11 @@ struct SyncBonjour::Callbacks {
                                                                                    [](scoped_refptr<Registration> registration, uint64_t id) {
                                                                                      {
                                                                                        base::AutoLock lock(registration->lock);
+                                                                                       // One a callback has come for is that callback's to end: a withdrawal it began holds what is here until it is answered.
                                                                                        if (registration->state != Registration::State::kRegistering) return;
+                                                                                       registration->state = Registration::State::kGone;  // in the same step: a callback from here on begins nothing
                                                                                      }
+                                                                                     if (g_before_let_go) g_before_let_go();
                                                                                      Gone(*registration, id);
                                                                                    },
                                                                                    std::move(registration), id),
@@ -541,7 +545,8 @@ void BrowseSession::Resolved(size_t index, DWORD result, const DNS_SERVICE_INSTA
 
 }  // namespace
 
-void SetDnsSdCallsForTest(const DnsSdCalls* calls, base::TimeDelta forget_after) {
+void SetDnsSdCallsForTest(const DnsSdCalls* calls, base::TimeDelta forget_after, void (*before_let_go)()) {
+  g_before_let_go = before_let_go;
   g_calls = calls ? calls : &kSystemCalls;
   g_forget_after = calls ? forget_after : kForgetAfter;
 }

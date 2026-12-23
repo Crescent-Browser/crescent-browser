@@ -4,37 +4,44 @@
 #ifndef CRESCENT_OWN_COPY_H_
 #define CRESCENT_OWN_COPY_H_
 
+#include <stdint.h>
+
 #include <optional>
 #include <string>
 
-#include "ui/base/clipboard/clipboard.h"
+#include "build/build_config.h"
+#if !BUILDFLAG(IS_WIN)
 #include "ui/base/clipboard/clipboard_sequence_number_token.h"
-#include "ui/base/clipboard/scoped_clipboard_writer.h"
+#endif
 
 namespace crescent {
 
+#if BUILDFLAG(IS_WIN)
+// What OwnCopy asks of the Windows clipboard, so that its smoke can stand in for it and the PC's own is not touched.
+struct ClipboardCalls {
+  void (*write)(const std::u16string&);  // a confidential copy (kept out of the clipboard's history and cloud copy)
+  bool (*open)();                        // takes the clipboard: no program changes it until close(). False: another one has it.
+  void (*close)();
+  uint32_t (*sequence)();                // changes with everything that is put on the clipboard
+  bool (*holds)(const std::u16string&);  // (while taken) its text is exactly this
+  void (*empty)();                       // (while taken)
+};
+void SetClipboardCallsForTest(const ClipboardCalls* calls);  // nullptr puts the system's back
+#endif
+
 class OwnCopy {
  public:
-  // Puts `text` on the clipboard, marked confidential (kept out of the clipboard's history and cloud copy).
-  void Write(const std::u16string& text) {
-    {
-      ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
-      writer.MarkAsConfidential();
-      writer.WriteText(text);
-    }  // (written as the writer goes)
-    written_ = ui::Clipboard::GetForCurrentThread()->GetSequenceNumber(ui::ClipboardBuffer::kCopyPaste);
-  }
-
-  // Empties the clipboard if nothing was copied after Write(). Safe to call when nothing was written.
-  void Remove() {
-    if (!written_) return;
-    ui::Clipboard* clipboard = ui::Clipboard::GetForCurrentThread();
-    if (clipboard && clipboard->GetSequenceNumber(ui::ClipboardBuffer::kCopyPaste) == *written_) clipboard->Clear(ui::ClipboardBuffer::kCopyPaste);
-    written_.reset();
-  }
+  // Puts `text` on the clipboard. It is remembered as this browser's only when it got there.
+  void Write(const std::u16string& text);
+  // Empties the clipboard if nothing was copied after Write(). Safe to call when nothing was written. False: the clipboard could not be had just now, ask again.
+  bool Remove();
 
  private:
+#if BUILDFLAG(IS_WIN)
+  std::optional<uint32_t> written_;
+#else
   std::optional<ui::ClipboardSequenceNumberToken> written_;
+#endif
 };
 
 }  // namespace crescent

@@ -35,6 +35,8 @@ struct Rule {
   // It holds only for some addresses, ports of the other end, interfaces or users: whether it holds here is not judged. When it would change the answer, the answer is
   // "cannot be told".
   bool narrowed = false;
+  // Narrowed to some remote addresses, and to no user or computer in particular (a Store app's rule is narrowed to its user).
+  bool some_addresses = false;
   // It is about a service, or a Store app and no program of ours: it can never be about this browser, and is not looked at.
   bool elsewhere = false;
 };
@@ -96,8 +98,10 @@ inline Verdict JudgeNetwork(const Profile& network, const std::vector<Rule>& rul
       may_block = true;
       continue;
     }
-    // A rule for no program in particular counts when it names the port: an open rule of another kind may carry limits that are not read here.
+    // A rule for no program in particular counts when it names the port: an open rule of another kind may carry limits that are not read here. One for some remote
+    // addresses may hold for the device that asks, so "no rule" cannot be said beside it, though it names neither.
     if (rule.names_program || (!rule.ports.empty() && rule.ports != "*")) (rule.narrowed ? may_allow : allowed) = true;
+    else if (rule.some_addresses) may_allow = true;
   }
   if (allowed || network.allows_by_default) return may_block ? Verdict::kUnknown : Verdict::kAllowed;
   return may_allow ? Verdict::kUnknown : Verdict::kNoRule;

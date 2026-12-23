@@ -675,9 +675,32 @@ void PhoneSync::WhenFoldersLoaded(base::OnceClosure then) {
   LoadProfileFolders();
 }
 
+std::set<std::string> PhoneSync::FoldersOfAnotherAccount() const {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  std::set<std::string> published;
+  for (const auto& [id, folder] : profile_folders_) published.insert(folder);
+  return mac_sync::MacSync::Get()->FoldersKeptFromHub(published);
+#else
+  return {};
+#endif
+}
+
+bool PhoneSync::OwnershipKnown() {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  PrefService* local = g_browser_process ? g_browser_process->local_state() : nullptr;
+  if (!local || local->GetString(kHubOwnerPref).empty() || mac_sync::MacSync::Get()->SyncedAccountsKnown()) return true;
+  mac_sync::MacSync::Get()->LearnSyncedAccounts();  // (a Hub turned on before anything else asked)
+  return false;
+#else
+  return true;
+#endif
+}
+
 std::set<std::string> PhoneSync::ExcludedFolders() const {
   std::set<std::string> out = held_folders_;
   auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+  // The Hub is its account's: a Profile that holds another account's library is not the Hub's to read or to write, however it came to be here.
+  for (const std::string& folder : FoldersOfAnotherAccount()) out.insert(folder);
   for (const std::string& folder : crescent::hub_link::HeldByState(hub_link_state_)) out.insert(folder);
   if ((held_unreadable_ || link_unreadable_) && manager) {
     // Every Profile folder of the browser that profiles.json does not name (not linked, not published before) is held until the lists can be read.
@@ -933,7 +956,7 @@ void PhoneSync::PublishTick() {
     next_held_retry_ = base::TimeTicks::Now() + base::Seconds(30);
     LoadProfileFolders(/*held_only=*/true);  // (a list of held folders that could not be read is read again: until it is, the folders this Hub does not know stay out)
   }
-  if (view_.kind != View::Kind::kOn || !holder_ || !profile_folders_loaded_ || move_hold_) {
+  if (view_.kind != View::Kind::kOn || !holder_ || !profile_folders_loaded_ || move_hold_ || !OwnershipKnown()) {
     return;
   }
   // A link step whose answer never came (a Profile load or a pref commit that was lost) is given up on: its job stays held, and is tried again in half a minute. Its late answer, if it comes, is dropped.
@@ -1265,6 +1288,9 @@ void PhoneSync::SendCommitted(uint64_t hub_generation, crescent::sync::PublishSn
 }
 
 void PhoneSync::NoteProfilesSeen(const std::map<std::string, std::string>& seen) {
+#if BUILDFLAG(IS_MAC) || BUILDFLAG(IS_WIN)
+  if (view_.recovery_kit_saved) mac_sync::MacSync::Get()->NoteHubRead(seen);  // (a Hub nobody has finished setting up is nobody's library yet: it can still be released)
+#endif
   bool changed = NoteProfileFolders(&profile_folders_, seen);
   for (const auto& [id, folder] : seen) changed = profiles_present_.insert(id).second || changed;  // a Profile that is read is present
   if (changed) SaveProfileFolders();
@@ -1350,7 +1376,7 @@ void PhoneSync::ApplyRound() {
   if (view_.kind != View::Kind::kOn || !holder_ || !node_ids_loaded_ || !ShareStore::Get()->loaded() || move_hold_) {
     return;
   }
-  if (!profile_folders_loaded_) {
+  if (!profile_folders_loaded_ || !OwnershipKnown()) {
     apply_again_ = true;  // the folders kept out of it are not known yet: the look that finds them read makes the round
     return;
   }
@@ -1711,8 +1737,7 @@ void PhoneSync::CopyPairingCode() {
 
 void PhoneSync::RemoveEndedCode() {
   if (copied_code_.empty() || view_.pairing_url == copied_code_) return;
-  copied_code_.clear();
-  code_copy_.Remove();
+  if (code_copy_.Remove()) copied_code_.clear();  // (a clipboard another program has just then is asked for again at the next look)
 }
 
 void PhoneSync::Tell(const std::u16string& message) {
@@ -2551,7 +2576,7 @@ void PhoneSync::SendOp(int tries, int pass, SendDone done) {
     finish(std::move(done), BeforeDelete::kGoOn, std::string());
     return;
   }
-  if (!profile_folders_loaded_ || !node_ids_loaded_) {
+  if (!profile_folders_loaded_ || !node_ids_loaded_ || !OwnershipKnown()) {
     // Not ready: counts as a try that did not go through.
     const BeforeDelete next = AfterSendBeforeDelete(true, "NOT_READY", tries + 1);
     if (next == BeforeDelete::kTryAgain) {
