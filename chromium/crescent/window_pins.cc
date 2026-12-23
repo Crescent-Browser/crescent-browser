@@ -263,6 +263,13 @@ std::vector<RetainedPin>& CarriedPins(Profile* profile) {
   return it->second;
 }
 
+// The pins removed from each Profile (SnapshotRemove) since its preferences were last written, by Profile directory.
+std::map<base::FilePath, std::set<std::string>>& RemovalsDue() {
+  static base::NoDestructor<std::map<base::FilePath, std::set<std::string>>> due;
+  return *due;
+}
+constexpr size_t kMaxRemovedPins = 4096;
+
 // Whether a report still waiting for its pass says the pin was unpinned (defined with the reports).
 bool UnpinReported(const Profile* profile, const std::string& identity);
 
@@ -275,11 +282,33 @@ void SaveKeptPins(Profile* profile) {
   std::erase_if(pins, [&](const RetainedPin& pin) { return UnpinReported(profile, pin.identity); });
   base::ListValue list = EncodeKeptPins(pins);
   const base::ListValue& saved = prefs->GetList(kKeptPinsPref);
-  if (list == saved) return;
   std::set<std::string> left;
   for (const RetainedPin& pin : pins) left.insert(pin.identity);
-  const bool removed = std::ranges::any_of(DecodeKeptPins(saved), [&](const RetainedPin& pin) { return !left.contains(pin.identity); });
-  prefs->SetList(kKeptPinsPref, std::move(list));
+  std::set<std::string> gone;
+  if (const auto due = RemovalsDue().find(profile->GetPath()); due != RemovalsDue().end()) {
+    gone = std::move(due->second);
+    RemovalsDue().erase(due);
+  }
+  for (const RetainedPin& pin : DecodeKeptPins(saved))
+    if (!left.contains(pin.identity)) gone.insert(pin.identity);
+  // The removals are noted beside the list (kRemovedPinsPref); a pin that is one of the Profile's again is taken off.
+  bool removed = false;
+  if (prefs->FindPreference(kRemovedPinsPref)) {
+    base::ListValue noted;
+    for (const base::Value& entry : prefs->GetList(kRemovedPinsPref))
+      if (entry.is_string() && !left.contains(entry.GetString()) && !gone.contains(entry.GetString())) noted.Append(entry.GetString());
+    for (const std::string& identity : gone)
+      if (!left.contains(identity)) noted.Append(identity);
+    while (noted.size() > kMaxRemovedPins) noted.erase(noted.begin());
+    if (noted != prefs->GetList(kRemovedPinsPref)) {
+      prefs->SetList(kRemovedPinsPref, std::move(noted));
+      removed = !gone.empty();
+    }
+  }
+  if (list != saved) {
+    removed = removed || !gone.empty();
+    prefs->SetList(kKeptPinsPref, std::move(list));
+  }
   // A removal is written now, not with the next lazy write: a crash in between would bring the pin back.
   if (removed) prefs->CommitPendingWrite();
 }
@@ -289,6 +318,13 @@ std::vector<base::WeakPtr<Profile>>& KeptSavesDue() {
   return *due;
 }
 bool g_kept_save_posted = false;
+
+void SaveDueKeptPins() {
+  auto work = std::move(KeptSavesDue());
+  KeptSavesDue().clear();
+  for (const auto& due_profile : work)
+    if (due_profile) SaveKeptPins(due_profile.get());
+}
 
 // At the next turn of the loop, so that a burst of changes is one write.
 void ScheduleKeptSave(Profile* profile) {
@@ -300,10 +336,7 @@ void ScheduleKeptSave(Profile* profile) {
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce([] {
         g_kept_save_posted = false;
-        auto work = std::move(KeptSavesDue());
-        KeptSavesDue().clear();
-        for (const auto& due_profile : work)
-          if (due_profile) SaveKeptPins(due_profile.get());
+        SaveDueKeptPins();
       }));
 }
 
@@ -445,6 +478,7 @@ void SnapshotUpsert(Profile* profile, const PinFacts& facts, const std::string& 
 void SnapshotRemove(Profile* profile, const std::string& identity) {
   if (!identity.empty()) ProfileDropsPin(profile->GetPath(), identity);  // (remembered only while a fill names it)
   std::erase_if(CarriedPins(profile), [&](const RetainedPin& pin) { return pin.identity == identity; });
+  if (!identity.empty() && !profile->IsOffTheRecord()) RemovalsDue()[profile->GetPath()].insert(identity);  // (a private window's directory is the Profile's own)
   ScheduleKeptSave(profile);
   const auto it = Snapshots().find(profile->GetPath());
   if (it == Snapshots().end()) return;
@@ -1624,6 +1658,18 @@ bool PinShownElsewhere(const tabs::TabInterface* tab) {
 void FlushPinSync() {
   FlushNotes();  // (the task already posted for these finds nothing left to do)
   RefreshDueSnapshots();
+  SaveDueKeptPins();
+}
+
+std::set<std::string> RemovedProfilePins(Profile* profile) {
+  std::set<std::string> out;
+  if (profile->IsOffTheRecord()) return out;
+  if (profile->GetPrefs()->FindPreference(kRemovedPinsPref)) {
+    for (const base::Value& entry : profile->GetPrefs()->GetList(kRemovedPinsPref))
+      if (entry.is_string()) out.insert(entry.GetString());
+  }
+  if (const auto due = RemovalsDue().find(profile->GetPath()); due != RemovalsDue().end()) out.insert(due->second.begin(), due->second.end());
+  return out;
 }
 
 void NotifyPinChanged(content::WebContents* contents, PinChangeKind kind) {

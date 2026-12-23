@@ -311,6 +311,10 @@ std::optional<CollectedProfile> ParseWindowlessProfile(std::string_view preferen
   if (out) {
     out->emptied_on_purpose = crescent->FindBool("spaces_removed").value_or(false);
     if (const std::string* trashed = crescent->FindString("trashed_space")) out->removed_space = *trashed;
+    if (const base::ListValue* removed = crescent->FindList("removed_pins")) {
+      for (const base::Value& entry : *removed)
+        if (entry.is_string()) out->removed_pins.insert(entry.GetString());
+    }
   }
   return out;
 }
@@ -365,6 +369,9 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     if (comma == std::string::npos) break;
     start = comma + 1;
   }
+  // The browser keeps its pins across restarts and notes those removed (crescent/kept_pins.h), so that a pin lost at a start is told from one the person removed.
+  snapshot->pins_kept = true;
+  for (const std::string& identity : profile.removed_pins) snapshot->removed_pins.insert(node_id(identity));
 
   std::set<std::string> space_ids;
   std::set<std::string> unclaimed_stand_ins;  // Spaces kept only as a place to open pages in: nothing of theirs is published, their open tabs included (a web tab opened there does not claim one)

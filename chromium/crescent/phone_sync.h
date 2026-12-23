@@ -321,6 +321,7 @@ class PhoneSync : private ProfileDeletionObserver {
   crescent::sync::PublishSnapshot BuildSnapshot(std::map<std::string, std::string>* seen, const NodeIds* ids = nullptr, bool* read_any = nullptr);
   void AddGoneAndDeleted(crescent::sync::PublishSnapshot* snapshot, const std::map<std::string, std::string>& seen);
   void PostSend(crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done);
+  void SendCommitted(uint64_t hub_generation, crescent::sync::PublishSnapshot snapshot, base::OnceCallback<void(PublishOutcome)> done);  // PostSend, its kept pins on disk
   std::string hub_mac_written_;     // "<profile id>\n<name>" as last written to the vault
   bool hub_mac_publishing_ = false;
   int hub_mac_looks_ = 0;
