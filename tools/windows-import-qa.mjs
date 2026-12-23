@@ -184,6 +184,8 @@ try {
   console.log('     Chrome after it quit: ' + JSON.stringify(chromeNow));
   check('its open tabs are listed now, and nothing is said about files in use', !chromeNow.heldNote && chromeNow.profiles[0].items >= previews.find(p => p.id === 'chrome').profiles[0].items + 3, chromeNow);
   await shot('2-review-again');
+  const tokens = await evaluate(`[...document.querySelectorAll('#review input[data-token]')].filter(b => b.checked).map(b => b.dataset.token)`);
+  check('all five Profiles are chosen', tokens.length === 5, tokens);
   await evaluate(`document.getElementById('start-import').click()`);
   await waitFor(`window.crescentWelcome.step === 4`);
   await shot('3-progress');
@@ -198,17 +200,27 @@ try {
     }
     return out;
   };
-  const text = JSON.stringify(Object.values(await imported()).map(p => p.crescent));
-  for (const name of ['alpha', 'beta', 'gamma', 'delta', 'Reading ü']) check(`the running browser’s bookmark or folder "${name}" came across`, text.includes(name.startsWith('Reading') ? name : `${site}/${name}`));
-  const openTabs = ['one', 'two', 'three'].filter(name => text.includes(`${site}/${name}`));
-  check('its open tabs came across', openTabs.length === 3, openTabs);
-  const count = Object.keys(await imported()).length;
+  // Each imported Profile's library, by the source Profile it came from.
+  const libraries = async () => Object.fromEntries(Object.values(await imported()).map(p => p.crescent?.imported_library).filter(Boolean).map(l => [l.source_token, l]));
+  const same = (a, b) => JSON.stringify([...a].sort()) === JSON.stringify([...b].sort());
+  const kept = await libraries();
+  check('each chosen Profile is in a Profile of its own', same(Object.keys(kept), tokens), {tokens, kept: Object.keys(kept)});
+  const nodes = Object.values(kept).find(l => l.source_browser === 'Chrome')?.nodes ?? [];
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const path = n => n ? [...path(byId.get(n.parent_id)), n.title] : [];
+  for (const [name, folders] of [['alpha', 'Bookmarks bar'], ['beta', 'Bookmarks bar/Reading ü'], ['gamma', 'Bookmarks bar/Reading ü'], ['delta', 'Other bookmarks']]) {
+    const found = nodes.filter(n => n.url === `${site}/${name}`);
+    check(`the bookmark "${name}" came across once, in ${folders}`, found.length === 1 && found[0].category === 'bookmark' && path(byId.get(found[0].parent_id)).join('/') === folders, found);
+  }
+  const openTabs = nodes.filter(n => n.category === 'today').map(n => n.url);
+  check('its open tabs came across as open tabs, each once', ['one', 'two', 'three'].every(name => openTabs.filter(url => url === `${site}/${name}`).length === 1), openTabs);
   browser.close(); page.close();
   check('the browser quits when asked', await quit(crescent));
   crescent = start('crescent', at('crescent-data'), `--crescent-accounts-origin=${accounts.origin}`, `--crescent-import-source-root=${root}`, 'about:blank');
   await port(crescent);
   await pause(8000);
-  check('started again, it has the same Profiles', running(crescent) && Object.keys(await imported()).length === count, count);
+  const again = await libraries();
+  check('started again, it has the same Profiles with the same pages', running(crescent) && same(Object.keys(again), tokens) && tokens.every(t => same(again[t].nodes.map(n => n.id), kept[t].nodes.map(n => n.id))), Object.keys(again));
   await quit(crescent);
 } catch (error) {
   check('the run', false, String(error.stack || error));

@@ -27,11 +27,15 @@ constexpr std::array<uint8_t, 16> kIv = {' ', ' ', ' ', ' ', ' ', ' ', ' ', ' ',
 constexpr char kMockKeychainSwitch[] = "use-mock-keychain";
 constexpr char kMockPassword[] = "mock_password";
 
-// Set by a Windows smoke only (AllowMockKeychainForTesting).
+#if BUILDFLAG(IS_WIN)
+// Set by a smoke only (AllowMockKeychainForTesting).
 bool g_mock_allowed_on_windows = false;
+#endif
 
 bool MockKeychain() {
-  if (BUILDFLAG(IS_WIN) && !g_mock_allowed_on_windows) return false;
+#if BUILDFLAG(IS_WIN)
+  if (!g_mock_allowed_on_windows) return false;
+#endif
   return base::CommandLine::ForCurrentProcess()->HasSwitch(kMockKeychainSwitch);
 }
 
@@ -53,11 +57,17 @@ bool Derive(const std::string& password, base::span<const uint8_t> salt,
 }  // namespace
 
 bool SourceSafeStorage::CanRead() {
-  return BUILDFLAG(IS_MAC) || MockKeychain();
+#if BUILDFLAG(IS_MAC)
+  return true;
+#else
+  return MockKeychain();
+#endif
 }
 
 void SourceSafeStorage::AllowMockKeychainForTesting() {
+#if BUILDFLAG(IS_WIN)
   g_mock_allowed_on_windows = true;
+#endif
 }
 
 SourceSafeStorage::SourceSafeStorage(std::string_view account) : account_(account) {}
