@@ -2707,7 +2707,12 @@ bool MacSync::BindStandIns(Round& r) {
     // Never a Space the record has as this Mac's (one of another Profile here, deleted there but not yet sent, say; one whose deletion was sent can come back, moved, and is free): its entry would be taken as the record of the stand-in, and the stand-in's name and
     // icon sent over it as an edit.
     const std::string space = !now_id.empty() && sync::IsHubSpaceOf(now_id, remote, r.hub) ? now_id
-        : FirstHubSpace(remote, r.hub, [&](const std::string& id) { return HasLiveEntry(published, id) || HeldByAnother(r.ids, folder, id); });
+        : FirstHubSpace(remote, r.hub, [&](const std::string& id) {
+          // A Space the record has as this Mac's and this Profile still has is taken; one the record has and the Profile lost (its registry was lost: nothing says it was deleted) is free for the Home to stand for.
+          const std::optional<std::string> there = r.ids.RawId(remote, id);
+          const bool here = there && HasSpaceID(profile->GetPrefs()->GetDict(kWorkspaceRegistryPref), *there);
+          return (HasLiveEntry(published, id) && here) || HeldByAnother(r.ids, folder, id);
+        });
     if (space.empty()) {
       // A binding whose record was not saved, to a Space the Hub no longer has (it went to the Trash meanwhile): let go, so the stand-in is a stand-in again and never sent as that Space, out of the Trash.
       if (!now_id.empty()) {
