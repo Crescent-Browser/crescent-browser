@@ -175,7 +175,8 @@ void LoadHostedRequest(scoped_refptr<HostedNetwork> network,
                        size_t response_limit,
                        scoped_refptr<HostedReply> reply) {
   const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
-  if (*cancelled || remaining.count() <= 0) {
+  // (A sign-out may have begun since the worker asked: nothing of the library starts after it.)
+  if (*cancelled || remaining.count() <= 0 || (call.withheld && call.withheld())) {
     reply->completed.Signal();
     return;
   }

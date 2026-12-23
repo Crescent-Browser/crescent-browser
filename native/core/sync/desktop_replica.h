@@ -226,7 +226,8 @@ class DesktopReplica {
   bool Ready() const;
   bool BoundProfilePresent() const;
   std::string CaptureState(const std::string& id, int64_t device_seq) const;
-  std::string PushRefusal(const HttpRequest& request) const;
+  // `stops_on_sign_out`: whether the push carries anything of the library, which the hold on publishing keeps back.
+  std::string PushRefusal(const HttpRequest& request, bool* stops_on_sign_out = nullptr) const;
   // The general rule for what a linked joined computer may send (commands made through CallText): only node.create, node.move, node.setMeta, node.setContent and node.trash, or,
   // alone in their command, the collection ops that write theme records (theme_sync.h: ThemeOpsAllowed) or site icon puts (icon_sync.h: IconOpsAllowed); never node.purge, another collection op or the Trash of a Profile;
   // every node under a linked Profile. `at_send`: the check made again before the command goes out, against the view

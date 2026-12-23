@@ -22,6 +22,9 @@ struct HttpRequest {
   std::string target;                          // path and query, as sent
   std::map<std::string, std::string> headers;  // names in lower case
   std::string body;
+  // Set on a push that must not go once this computer has begun to sign out (DesktopReplica::Config::publish_held). A transport that starts the request later, on another thread, asks it just before: true, and it is
+  // not sent.
+  std::function<bool()> withheld{};
   // Who sent it, the address of the connection as text ("192.168.0.7"), when the host knows; empty otherwise. Used only to budget the anonymous routes (locate_budget.h); never part of any signature.
   std::string peer;
 };
