@@ -86,6 +86,9 @@ struct Noted {
   File file;
   Use use;                          // out: what the markers of the Profiles read came to
   std::set<std::string> withdrawn;  // out: the markers whose thing is in the lists again
+  // out, by Hub id, for the publisher (the core's PublishSnapshot::stand_in_spaces and ::displaced, when it has them): the starter Homes that are untouched (never published), and the pins, split pages and folders
+  // placed in the first Space only because their own Space and folder are missing here (they stay where the Hub has them: 7.6).
+  std::set<std::string> stand_in_spaces, displaced;
 };
 
 }  // namespace crescent::removals

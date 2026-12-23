@@ -457,6 +457,11 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
     }
     return folder_ids.contains(folder) ? folder : space_ids.contains(space) ? space : default_space;
   };
+  // Whether neither the folder nor the Space a pin or folder is in exists here: it is put in the first Space, which is not its place.
+  auto OwnPlaceMissing = [&](const std::string& folder, const std::string& space) { return !folder_ids.contains(folder) && !space_ids.contains(space) && !default_space.empty(); };
+  if (noted) {
+    for (const std::string& raw : unclaimed_stand_ins) noted->stand_in_spaces.insert(node_id(raw));
+  }
   const std::string favorites = "fav:" + profile.id;
   std::map<std::string, Under> under;  // by the parent's raw id (or the Favorites list's)
   std::set<std::string> seen_folders;
@@ -466,6 +471,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
       continue;
     }
     const std::string parent = shared_parent(folder.parent, folder.space);
+    if (noted && OwnPlaceMissing(folder.parent, folder.space)) noted->displaced.insert(node_id(folder.id));
     under[parent].folders.push_back(i);
   }
   std::set<std::string> pin_ids;
@@ -477,6 +483,7 @@ void AppendProfile(const CollectedProfile& read, crescent::sync::PublishSnapshot
       continue;
     }
     const std::string parent = pin.favorite ? favorites : shared_parent(pin.folder, pin.space);
+    if (noted && !pin.favorite && OwnPlaceMissing(pin.folder, pin.space)) noted->displaced.insert(node_id(pin.identity));
     under[parent].pins.push_back(i);
   }
 
