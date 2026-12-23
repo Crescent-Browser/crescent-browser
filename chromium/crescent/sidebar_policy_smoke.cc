@@ -2737,6 +2737,10 @@ void QuickWindow() {
   CHECK(crescent::ExternalLinkDestinationFor({.untrusted_launch = true}, true) == ExternalLinkDestination::kAsBefore);
   CHECK(crescent::ExternalLinkDestinationFor({.web = false}, true) == ExternalLinkDestination::kAsBefore);
   CHECK(crescent::ExternalLinkDestinationFor({.window_open = false}, true) == ExternalLinkDestination::kAsBefore);
+  // A rule of rules.toml takes a link to its Space with no window open too; nothing else about it changes.
+  CHECK(crescent::ExternalLinkDestinationFor({.window_open = false}, true, true) == ExternalLinkDestination::kRoutedSpace);
+  CHECK(crescent::ExternalLinkDestinationFor({.untrusted_launch = true, .window_open = false}, true, true) == ExternalLinkDestination::kAsBefore);
+  CHECK(crescent::ExternalLinkDestinationFor({.off_the_record = true, .window_open = false}, true, true) == ExternalLinkDestination::kAsBefore);
   // Centred at 1000×720 in a large work area, stepping down-right per open
   // window and wrapping after six.
   const gfx::Rect screen(0, 25, 1920, 1055);

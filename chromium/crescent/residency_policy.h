@@ -66,6 +66,13 @@ inline std::optional<UnloadBlock> AutomaticUnloadBlock(const ResidencyFacts& f) 
   return std::nullopt;
 }
 
+// Whether an archive time that a rule of rules.toml set waits for this pass: what keeps a page from being released keeps such a rule from closing its tab, so no
+// work is lost. A page that is not loaded has nothing more to lose by being closed, whatever that says of the rest.
+inline bool ArchiveByRuleWaits(ResidencyFacts f) {
+  f.loaded = true;
+  return AutomaticUnloadBlock(f).has_value();
+}
+
 // Closing a pin normally stashes it (unloads the page, keeps the pin). A pin
 // the user keeps loaded is only left, not unloaded.
 inline bool ClosingPinUnloadsPage(bool kept_loaded) {

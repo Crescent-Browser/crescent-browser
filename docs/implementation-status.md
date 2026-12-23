@@ -1,5 +1,61 @@
 # Implementation status — 2026-11-13
 
+## rules.toml in the browser: after review (2026-12-23, v0.2 step 5, branch `v0.2/rules-browser`)
+
+**What changed.** This replaces what the two sections below say of the same things.
+- The move of `links.toml` is gone, with its write and backup. Settings > Links has **Copy as Rules**: the text goes on the clipboard (`config::LinksAsRules`); no file is written. It is off, with the reason, for a shared Space name (loaded Profiles), a mistake in `links.toml`, or no routes.
+- A rule's `archive_after` does not close a busy tab (`ArchiveByRuleWaits`, the facts unloading looks at). The Profile's own time is unchanged.
+- `rules.toml` is no longer read on the UI thread at launch. A link from another app that arrives before the service's first load waits for it, at most 1.5 s. `settings.toml`, `links.toml` and the themes are still read there, as before.
+- With no window open, a rule's `space` applies to a link from another app: the new window is made and the tab goes into it, after the session restore if one starts.
+- A Space being made is no destination for a rule.
+- Cmd+D notes before the pin whether a tab was in a group or split view; such a tab does not leave its Space, and a notice says so.
+- Keep Loaded has one watcher for each tab and looks at the one that changed. The 25 places go to the first that match, not the first in the sidebar.
+- Texts of `rules.toml` shown in Settings go through `ShownText`.
+
+**Known, not changed.**
+- The Profile's own auto-archive time does not look at typed input, the camera or microphone, window or screen sharing, Keep Loaded, or an open Peek. It skips the tab in front, pins, groups and splits, tabs that play, are captured, have Picture in Picture or a leave-page handler.
+- `links.toml`'s routes and the Profile's own link rules can still name a Space that is being made.
+- A link that waited at launch opens through the path queued links use, also when there is no `rules.toml`.
+
+**Checks.** As below, run again. Nothing in `chromium/` has been compiled; `rules_file_smoke`, `residency_smoke`, `sidebar_policy_smoke` and the live smoke have not been run.
+
+**Live checks no test reaches:** a link that launches the browser, with a rule, with and without session restore, and with no `rules.toml`; a link with all windows closed and session restore on and off; a tab with typed text past a rule's archive time; Copy as Rules and its off state; Cmd+D on a grouped tab and on a split pane.
+
+## rules.toml in the browser: archive, Keep Loaded, Peek and tags (2026-12-23, v0.2 step 5, PR 5.3, branch `v0.2/rules-browser`)
+
+**What was built.**
+- `peek`: each of the three ways into Peek from a link (`peek.cc`: a link that leaves a pin's site, Shift-click, a link that opens a new tab) asks the source page's rules (`PeekOnForPage`).
+- `archive_after`: the pass asks each tab's rules (`ArchiveHoursFor`). It runs with the Profile's choice at Never when a rule sets a time, and archives nothing while that choice cannot be read.
+- `keep_loaded`: a second flag in `keep_loaded.h`, never saved or copied (`IsKeptLoadedByPerson` in the four save and copy places of `0004`). `RulesWindowWatch` sets it when a tab arrives, its address or title changes, or the rules are read again, for at most 25 tabs of a window. The tab menu names the rule (`0021`).
+- Tags feed `tagged` within one reading of the rules for one page. Nothing shows or stores them.
+- A switch for tests, not in official builds: `--crescent-qa-archive-hour-seconds=N`.
+
+**Departures and cuts.**
+- The Archive entry does not say which rule archived a tab (the plan's mitigation of its risk).
+- "Keep N Tabs Loaded" on a selection cannot undo a rule's keep.
+- A tab kept by a rule is restored like any other after a restart; it is not loaded early.
+
+**Checks (5.2 and 5.3).** The core's tests (also built with the missing-initializer warnings, and `rules_map` under AddressSanitizer), the Node and Python tests (one known Python failure: the ad-hoc release pipeline), provenance, and the whole patch stack applied in order to pristine copies. `tests/rules_wiring.test.mjs` reads the wiring no smoke reaches. Nothing in `chromium/` has been compiled, and `rules_file_smoke` and `tools/chromium-rules-live-smoke.mjs` have not been run.
+
+**Live checks no test reaches:** a link from another app to a rule's Space (also one that launches the browser); the notice after a pin goes to another Space; Peek from a pin's link and from a new-tab link with `peek = false`; Keep Loaded's menu row, a rule-kept page surviving memory relief, and not staying kept after a restart once the rule is gone; Settings > Links, its button and the diff; a Private window.
+
+## rules.toml in the browser: Spaces, pins and the move of links.toml (2026-12-23, v0.2 step 5, PR 5.2, branch `v0.2/rules-browser`)
+
+**What was built.** The browser acts on `space` and `pin_to`. `crescent/rules_file.*` holds the rules and the pure decisions, `crescent/rules_browser.*` the window half.
+- `space`: in `RouteLinkForProfile`, before `links.toml` and the Profile's own rules, so a link that launched the browser follows it too (the startup read).
+- `pin_to`: Cmd+D (`kActionWindowPinTab`, `0021`). `MoveTarget` gained `follow`: the window stays in its Space and says `Pinned to Work › Reviews`.
+- Settings > Links lists the `space` rules (read only) above `links.toml`'s routes, shows the files' problems and what the Profile lacks, and has **Move links.toml into rules.toml…** (`ConfigService::ConvertLinksToRules`): a question first, the write of `rules.toml` only over what it was made from and with `links.toml` unchanged, then `links.toml` renamed to `links.toml.bak.<seconds>` without replacing anything.
+- `local/rules.toml` is read. Names a Profile lacks are in `config-status.json` (`ConfigService::SetRulesNotes`).
+- A Private or Guest window: Cmd+D moves nothing and nothing about its pages is read or written. A link from another app never opens in one.
+
+**Departures and cuts.**
+- `space` is for links from other apps only, as the plan has it (open question 11). A link clicked in a page is not moved.
+- A name two Spaces share is refused for `space` and `pin_to`. The plan had the first one used with a note. `links.toml` is unchanged (the first one).
+- Cmd+D only. Pinning by drag, by menu or over the control channel does not look at the rules.
+- The list in Settings follows the sidebar's order of folders as the preference stores them.
+
+**What later rows need.** `0021` is made against the stack through `0020`. `RulesFile::Get()` and `RuleOutcomeForPage` are the one way to ask the rules about a page.
+
 ## `downloads.toml` in the browser (2026-12-23, v0.2 step 5, PRs 5.5 and 5.6, branch `v0.2/downloads-browser`)
 
 The browser applies the folder, name and clean-after of the download rules of [the core](#downloadstoml-the-rules-in-the-core-2026-12-20-v02-step-5-branch-v02downloads-core). `open_with` is not built. **Not built with Chromium yet.**

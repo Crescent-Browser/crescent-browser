@@ -30,7 +30,7 @@ Write exactly one of `site` and `contains`. A rule with both or neither, an empt
 
 ## Order
 
-For a link, the file's rules that apply to the Profile come first, in the order written, then the Profile's own rules from Settings > Links. The first rule that matches wins. So write the more specific rule first.
+For a link, the rules of [`rules.toml`](rules.md) that set `space` come first. Then the file's rules that apply to the Profile come, in the order written, then the Profile's own rules from Settings > Links. The first rule that matches wins. So write the more specific rule first.
 
 A rule whose Space the Profile does not have is skipped for that Profile, and a rule whose `profile` names no Profile is reported. `crescent config check` cannot know the Profiles' or Spaces' names (only the running browser does): check `config-status.json` after the edit, and ask the person for the exact names if you are not sure. Settings never writes this file.
 

@@ -68,6 +68,7 @@
 #include "components/vector_icons/vector_icons.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/web_contents.h"
+#include "crescent/config_service.h"
 #include "crescent/crescent_export.h"
 #include "crescent/link_file_routes.h"
 #include "crescent/link_routing.h"
@@ -75,6 +76,7 @@
 #include "crescent/prism_views.h"
 #include "crescent/profile_handoff.h"
 #include "crescent/quick_window_policy.h"
+#include "crescent/rules_file.h"
 #include "crescent/settings_features.h"
 #include "crescent/shortcut_tooltip.h"
 #include "crescent/space_icon_policy.h"
@@ -1326,6 +1328,66 @@ void OpenAfterRestore(Profile* profile, const GURL& url) {
     pending.deadline.Start(FROM_HERE, kRestoreWait, base::BindOnce(&OpenPendingLinks, true));
 }
 
+// The Space a rule of rules.toml sends a link to, if one does.
+std::optional<std::string> SpaceByRule(Profile* profile, const GURL& url) {
+  return RuleSpaceForLink(LinkRouteProfileName(profile), profile->GetPrefs()->GetDict(kWorkspaceRegistryPref), url);
+}
+
+// No window of the Profile is open and a rule names a Space: the window is made here and the link goes into it. Making it may start a session restore (the startup
+// settings), which the link then waits for. False when no rule names a Space or no window can be made.
+bool OpenByRuleInNewWindow(Profile* profile, const GURL& url) {
+  const std::optional<std::string> space = SpaceByRule(profile, url);
+  if (!space) return false;
+  BrowserWindowInterface* main = RevealMainWindow(profile);
+  if (!main) return false;
+  if (SessionRestore::IsAnySessionCurrentlyRestoring()) {
+    OpenAfterRestore(profile, url);
+  } else {
+    OpenTabInSpace(main, url, *space);
+  }
+  return true;
+}
+
+// rules.toml is read off the UI thread, so a link from another app that arrives before the config service's first load waits for it, at most this long; after that
+// it opens as it would with no rule.
+constexpr base::TimeDelta kRulesWait = base::Milliseconds(1500);
+struct LinksAwaitingRules {
+  std::vector<std::pair<base::WeakPtr<Profile>, GURL>> links;
+  base::CallbackListSubscription loaded;
+  base::OneShotTimer deadline;
+};
+LinksAwaitingRules& AwaitingRules() {
+  static base::NoDestructor<LinksAwaitingRules> waiting;
+  return *waiting;
+}
+void OpenLinksAwaitingRules(bool deadline) {
+  LinksAwaitingRules& waiting = AwaitingRules();
+  const ConfigService* service = ConfigService::Get();
+  if (!deadline && service && !service->loaded()) return;
+  auto links = std::move(waiting.links);
+  waiting.links.clear();
+  waiting.loaded = {};
+  waiting.deadline.Stop();
+  for (const auto& [profile, url] : links) {
+    if (!profile) continue;
+    if (SessionRestore::IsAnySessionCurrentlyRestoring()) {
+      OpenAfterRestore(profile.get(), url);
+    } else if (MainWindow(profile.get()) || !OpenByRuleInNewWindow(profile.get(), url)) {
+      OpenLink(profile.get(), url);
+    }
+  }
+}
+void OpenAfterRulesRead(ConfigService* service, Profile* profile, const GURL& url) {
+  LinksAwaitingRules& waiting = AwaitingRules();
+  waiting.links.emplace_back(profile->GetWeakPtr(), url);
+  if (waiting.deadline.IsRunning()) return;
+  // Posted: windows are not opened from inside the service's own notice.
+  waiting.loaded = service->Subscribe(base::BindRepeating([] {
+    base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(FROM_HERE, base::BindOnce(&OpenLinksAwaitingRules, false));
+  }));
+  waiting.deadline.Start(FROM_HERE, kRulesWait, base::BindOnce(&OpenLinksAwaitingRules, true));
+}
+
 }  // namespace
 
 #if BUILDFLAG(IS_MAC)
@@ -1378,6 +1440,11 @@ bool MaybeOpenExternalLink(Profile* profile, const GURL& url, bool untrusted_lau
   // While a plan that ended covers the browser, a link from another app waits behind the panel as a tab, not in a window of its own over it.
   if (plan_end::Blocked()) return false;
 #endif
+  if (ConfigService* service = ConfigService::Get();
+      service && !service->loaded() && !profile->IsOffTheRecord() && !untrusted_launch && url.SchemeIsHTTPOrHTTPS()) {
+    OpenAfterRulesRead(service, profile, url);
+    return true;
+  }
   const bool restoring = SessionRestore::IsAnySessionCurrentlyRestoring();
   const ExternalLinkFacts link{.setting_on = profile->GetPrefs()->GetBoolean(kQuickWindowPref),
                                .off_the_record = profile->IsOffTheRecord(),
@@ -1386,10 +1453,14 @@ bool MaybeOpenExternalLink(Profile* profile, const GURL& url, bool untrusted_lau
                                .window_open = restoring || MainWindow(profile) != nullptr};
   const std::optional<std::string> space =
       link.off_the_record ? std::nullopt : RoutedSpace(profile, url);
-  const ExternalLinkDestination destination = ExternalLinkDestinationFor(link, space.has_value());
+  // With no window open only a rule of rules.toml takes a link to its Space; a route of links.toml leaves it as before.
+  const bool by_rule = space && SpaceByRule(profile, url).has_value();
+  const ExternalLinkDestination destination = ExternalLinkDestinationFor(link, space.has_value(), by_rule);
   if (destination == ExternalLinkDestination::kAsBefore) return false;
   if (restoring) {
     OpenAfterRestore(profile, url);
+  } else if (!link.window_open) {
+    return OpenByRuleInNewWindow(profile, url);
   } else if (destination == ExternalLinkDestination::kRoutedSpace) {
     BrowserWindowInterface* main = RevealMainWindow(profile);
     if (!main) return false;

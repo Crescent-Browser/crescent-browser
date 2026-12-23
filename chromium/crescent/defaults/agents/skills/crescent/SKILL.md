@@ -27,7 +27,7 @@ Decide what kind of change it is, then read the guide for that file.
 | --- | --- | --- |
 | A setting that Settings also has: tab size, sidebar side, Peek, Little Crescent, search options, content blocking | `settings.toml` | [settings.md](settings.md) |
 | Links from other apps to open in a chosen Space | `links.toml` | [links.md](links.md) |
-| Rules about a site's pages (where Cmd+D pins them, Peek, archiving, staying loaded): written and checked now, **not applied by the browser yet** | `rules.toml` | [rules.md](rules.md) |
+| Rules about a site's pages (where Cmd+D pins them, Peek, archiving, staying loaded, which Space a link opens in) | `rules.toml` | [rules.md](rules.md) |
 | A line in the sidebar that a mod fills, or where a mod's panel sits. (A widget that runs your own program is checked, **not run yet**.) | `layout.toml` | The comments at the top of the shipped example, and the `crescent-make-mod` skill |
 | A site restyled, parts of it hidden, or a script on it | `superboosts/<name>/` | [superboosts.md](superboosts.md), and the `crescent-make-boost` skill |
 | A page of their own (feeds, calendar, prices, a script) and when a new tab opens it | `pages/<name>/`, `pages.toml` | [pages.md](pages.md), and the `crescent-make-page` skill |
@@ -91,7 +91,7 @@ notes = "~/Documents/Notes"
 
 A name is lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 32 bytes, and there are at most 100. A value is an absolute path or starts with `~/`. `..` is not allowed. `crescent config check` reports a bad line. `{path:name}` may be written in an `open` path or a `run` program (see [commands.md](commands.md)). The browser does not open that path or start that program yet. A name that is not in this file is kept, and the check says to choose the folder on this computer.
 
-`local/commands.jsonc`, `local/menus.toml`, `local/live-folders.toml`, `local/rules.toml`, `local/downloads.toml` and `local/layout.toml`, when they exist, are read by `crescent config check`. The running browser applies `local/layout.toml`; it does not apply the other five yet, so do not put an entry or a menu only there. `settings.toml`, `links.toml` and `keybindings.toml` have no `local/` file: do not create one.
+`local/commands.jsonc`, `local/menus.toml`, `local/live-folders.toml`, `local/rules.toml`, `local/downloads.toml` and `local/layout.toml`, when they exist, are read by `crescent config check`. The running browser applies `local/layout.toml` and `local/rules.toml`; it does not apply the other four yet, so do not put an entry or a menu only there. `settings.toml`, `links.toml` and `keybindings.toml` have no `local/` file: do not create one.
 
 ## If Crescent will not start
 

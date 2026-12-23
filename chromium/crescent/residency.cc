@@ -1,6 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 #include "crescent/residency.h"
 
+#include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/media/webrtc/media_capture_devices_dispatcher.h"
 #include "chrome/browser/media/webrtc/media_stream_capture_indicator.h"
 #include "chrome/browser/resource_coordinator/lifecycle_unit_state.mojom.h"
@@ -92,17 +93,38 @@ bool IsTabKeptLoaded(tabs::TabInterface* tab) {
   return tab && IsKeptLoaded(tab->GetContents());
 }
 
-void SetTabKeptLoaded(tabs::TabInterface* tab, bool kept) {
-  if (!tab || !tab->GetContents()) return;
-  SetKeepLoaded(tab->GetContents(), kept);
-  // Freezing reads the flag when it decides; ask it to decide again now, so a
-  // frozen page thaws as soon as the user keeps it loaded.
+namespace {
+
+// Freezing reads the flag when it decides; ask it to decide again now, so a
+// frozen page thaws as soon as it is kept loaded.
+void DecideFreezingAgain(content::WebContents* contents) {
   if (!performance_manager::PerformanceManager::IsAvailable()) return;
-  auto page = performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(
-      tab->GetContents());
+  auto page = performance_manager::PerformanceManager::GetPrimaryPageNodeForWebContents(contents);
   auto* freezing = performance_manager::PerformanceManager::GetGraph()
                        ->GetRegisteredObjectAs<performance_manager::FreezingPolicy>();
   if (page && freezing) freezing->UpdateFrozenStateForPage(page.get());
+}
+
+}  // namespace
+
+void SetTabKeptLoaded(tabs::TabInterface* tab, bool kept) {
+  if (!tab || !tab->GetContents()) return;
+  SetKeepLoaded(tab->GetContents(), kept);
+  DecideFreezingAgain(tab->GetContents());
+}
+
+void SetTabKeptByRule(tabs::TabInterface* tab, const std::string& rule) {
+  content::WebContents* contents = tab ? tab->GetContents() : nullptr;
+  if (!contents || KeptLoadedRule(contents) == rule) return;
+  SetKeptByRuleFlag(contents, rule);
+  DecideFreezingAgain(contents);
+}
+
+bool IsTabKeptByRule(tabs::TabInterface* tab) { return tab && !KeptLoadedRule(tab->GetContents()).empty(); }
+
+std::u16string KeepLoadedMenuLabel(tabs::TabInterface* tab) {
+  const std::string rule = tab ? KeptLoadedRule(tab->GetContents()) : std::string();
+  return rule.empty() ? std::u16string(u"Keep Loaded") : u"Keep Loaded (rule " + base::UTF8ToUTF16(rule) + u")";
 }
 
 std::optional<UnloadBlock> TabUnloadBlock(tabs::TabInterface* tab) {

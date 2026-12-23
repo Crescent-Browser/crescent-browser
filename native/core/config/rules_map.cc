@@ -577,8 +577,9 @@ RuleOutcome EvaluateRules(const RulesResolved& rules, const RuleSubject& subject
     if (!rule.profile.empty() && !SameName(rule.profile, subject.profile)) continue;
 
     // As links.toml does: a Space the Profile does not have is passed over, and a later rule can name another. The name is literal: "." is a name here.
+    // A name two Spaces share is refused too: the rule cannot say which one it means.
     if (rule.space && !out.space &&
-        std::any_of(subject.spaces.begin(), subject.spaces.end(), [&](const std::string& name) { return SameName(*rule.space, name); })) {
+        std::count_if(subject.spaces.begin(), subject.spaces.end(), [&](const std::string& name) { return SameName(*rule.space, name); }) == 1) {
       out.space = {*rule.space, rule.id};
     }
     if (rule.pin_to && !out.pin_to) out.pin_to = {*rule.pin_to, rule.id};
@@ -615,7 +616,10 @@ PinPlace FindPinPlace(const PinTarget& target, std::string_view current_space_id
                           : "No Space named " + ShownText(target.space) + " in this Profile";
     return out;
   }
-  if (same_name > 1) out.notes.push_back("this Profile has " + std::to_string(same_name) + " Spaces named " + Quoted(target.space) + "; the first is used");
+  if (same_name > 1) {
+    out.problem = "This Profile has " + std::to_string(same_name) + " Spaces named " + ShownText(target.space);
+    return out;
+  }
   std::string parent;
   for (size_t depth = 0; depth < target.folder.size(); ++depth) {
     const NamedFolder* folder = nullptr;
@@ -641,97 +645,90 @@ PinPlace FindPinPlace(const PinTarget& target, std::string_view current_space_id
   return out;
 }
 
-LinksConversion LinksAsRules(std::string_view links_toml, std::string_view rules_toml, std::string_view local_rules_toml, const PatternNormalizer& normalizer) {
-  LinksConversion out;
+std::vector<std::string> CheckRuleNames(const RulesResolved& rules, std::string_view profile_name, const std::vector<NamedSpace>& spaces,
+                                        const std::vector<std::string>& all_profile_names) {
+  std::vector<std::string> out;
+  const std::string profile = ShownText(profile_name);
+  for (const Rule& rule : rules.rules) {
+    const std::string start = "rule " + rule.id + ": ";
+    const auto say = [&](std::string line) {
+      line = start + line;
+      if (std::find(out.begin(), out.end(), line) == out.end()) out.push_back(std::move(line));
+    };
+    if (!rule.profile.empty() && !SameName(rule.profile, profile_name)) {
+      if (!all_profile_names.empty() &&
+          std::none_of(all_profile_names.begin(), all_profile_names.end(), [&](const std::string& name) { return SameName(rule.profile, name); })) {
+        say("no Profile is named " + Quoted(rule.profile));
+      }
+      continue;
+    }
+    if (rule.space) {
+      const auto count = std::count_if(spaces.begin(), spaces.end(), [&](const NamedSpace& space) { return SameName(*rule.space, space.name); });
+      if (count == 0) say("Profile " + profile + " has no Space named " + ShownText(*rule.space));
+      if (count > 1) say("Profile " + profile + " has " + std::to_string(count) + " Spaces named " + ShownText(*rule.space));
+    }
+    if (!rule.pin_to) continue;
+    // "./Folder" is looked for in the tab's own Space when Cmd+D is pressed: here it is missing only when no Space has the folders.
+    if (rule.pin_to->space == PinTarget::kCurrentSpace) {
+      std::string problem;
+      const bool somewhere = std::any_of(spaces.begin(), spaces.end(), [&](const NamedSpace& space) {
+        const PinPlace place = FindPinPlace(*rule.pin_to, space.id, spaces);
+        if (!place.ok && problem.empty()) problem = place.problem;
+        return place.ok;
+      });
+      if (!somewhere && !problem.empty()) say("Profile " + profile + ": " + problem);
+      continue;
+    }
+    const PinPlace place = FindPinPlace(*rule.pin_to, std::string_view(), spaces);
+    if (!place.ok) say("Profile " + profile + ": " + place.problem);
+  }
+  return out;
+}
+
+LinksAsRulesText LinksAsRules(const LinksResolved& links, const PatternNormalizer& normalizer) {
+  LinksAsRulesText out;
   const auto refuse = [&](std::string why) {
     out.problem = std::move(why);
     return out;
   };
-  // Without the browser's rule a pattern would be read another way, and a moved route could match other addresses.
-  if (!normalizer) return refuse("links.toml cannot be moved without the browser's rule for reading a pattern");
-  const ParseResult old = Parse(links_toml);
-  if (!old.ok) return refuse("links.toml can't be read: line " + std::to_string(old.error.line) + ": " + old.error.message);
-  const LinksResolved links = ResolveLinks(old.value, normalizer);
+  // Without the browser's rule a pattern would be read another way, and a copied route could match other addresses.
+  if (!normalizer) return refuse("links.toml cannot be copied without the browser's rule for reading a pattern");
   // A route that links.toml reports is not among `routes`: it would be lost without a word.
   if (!links.warnings.empty()) return refuse("links.toml has a problem to fix first: " + links.warnings.front());
-  if (links.routes.empty()) {
-    out.ok = true;
-    out.rules_toml = std::string(rules_toml);
-    return out;
-  }
-  const ParseResult shared = Parse(rules_toml);
-  if (!shared.ok) return refuse("rules.toml can't be read: line " + std::to_string(shared.error.line) + ": " + shared.error.message);
-  const ParseResult local = Parse(local_rules_toml);
-  if (!local.ok) return refuse("local/rules.toml can't be read: line " + std::to_string(local.error.line) + ": " + local.error.message);
-
-  // Every route is a rule by the id link-<n>, so none may be taken.
-  std::set<std::string> ids;
-  for (const FileRoute& route : links.routes) ids.insert("link-" + std::to_string(route.number));
-  for (const auto& [file, value] : {std::pair<const char*, const Value*>{"rules.toml", &shared.value}, {"local/rules.toml", &local.value}}) {
-    const Value* tables = value->Find(kRuleTable);
-    if (!tables) continue;
-    if (!tables->IsTable()) return refuse(std::string(file) + ": rule must be a table of rules, such as [rule.work]");
-    for (const std::string& id : ids) {
-      if (tables->Find(id)) return refuse(std::string(file) + " already has rule." + id);
-    }
-  }
-  // The new rules get the largest `order`: a lower one comes first, and equal ones follow the files' order, the shared file before local/.
+  if (links.routes.empty()) return refuse("links.toml has no routes");
   constexpr int64_t kLast = std::numeric_limits<int64_t>::max();
-  std::string text(rules_toml);
-  if (!text.empty() && text.back() != '\n') text += "\n";
-  if (!text.empty()) text += "\n";
-  text +=
-      "# Moved from links.toml. A lower `order` comes first, and rules with the same `order` come in the file's order. Each of these has the largest `order`\n"
-      "# there is, so every rule with a smaller one comes before them. Give one a smaller `order` to rank it higher.\n";
-  bool first = true;
+  std::string text =
+      "# Copied from links.toml: paste at the end of rules.toml, then take these routes out of links.toml.\n"
+      "# Each rule has the largest `order` there is, so every rule with a smaller one comes before them.\n";
   const auto line = [&](const char* key, const std::string& value) {
     std::string quoted;
     // Text that was read from a TOML file is always valid UTF-8, which is all Serialize refuses a string for.
     if (Serialize(Value::MakeString(value), &quoted)) text += std::string(key) + " = " + quoted + "\n";
   };
   for (const FileRoute& route : links.routes) {
-    if (!first) text += "\n";
-    first = false;
-    text += "[rule.link-" + std::to_string(route.number) + "]\n";
+    text += "\n[rule.link-" + std::to_string(route.number) + "]\n";
     line(route.match == LinkMatch::kSite ? "site" : "contains", route.pattern);
     line("space", route.space);
     if (!route.profile.empty()) line("profile", route.profile);
     text += "order = " + std::to_string(kLast) + "\n";
   }
-
-  // Read back what would be written, the file alone (as another computer reads it) and with local/: no rule is left out for the limit, every route is there and
-  // says the same, and no rule with `space` falls behind them. Nothing else can change what is in use: the ids are new, and the new rules add no tag.
+  // Read back what is given: every route is there and says the same.
   const ParseResult written = Parse(text);
-  if (!written.ok) return refuse("rules.toml cannot take the new rules: " + written.error.message);
-  const Value none;
-  for (const Value* other : {&none, &local.value}) {
-    const Read after = ReadRules(OverlayEntries(written.value, *other, kRuleTable).merged, normalizer);
-    std::map<std::string_view, const Rule*> used;
-    bool moved = false;
-    for (const Rule& rule : after.rules) {
-      used.emplace(rule.id, &rule);
-      if (ids.contains(rule.id)) {
-        moved = true;
-      } else if (moved && rule.space) {
-        // Only a local/ rule with the largest `order` can be here. It routes links today, and links.toml's would come before it.
-        return refuse("local/rules.toml has a rule with space and the largest order there is; give it a smaller one");
-      }
-    }
-    const bool full = std::any_of(after.problems.begin(), after.problems.end(), [](const Problem& p) { return p.kind == Problem::Kind::kLimit; });
-    if (full) return refuse("rules.toml would hold more than " + std::to_string(kMaxRules) + " rules");
-    for (const FileRoute& route : links.routes) {
-      const auto found = used.find("link-" + std::to_string(route.number));
-      const Rule* rule = found == used.end() ? nullptr : found->second;
-      // A rule holds `contains` as links.toml normalized the route.
-      const bool same_pattern = rule && (route.match == LinkMatch::kSite ? rule->sites == std::vector<std::string>{route.pattern}
-                                                                         : rule->contains == route.pattern);
-      if (!same_pattern || rule->space != std::optional<std::string>(route.space) || rule->profile != route.profile) {
-        return refuse("links.toml route " + std::to_string(route.number) + " cannot be written as a rule that says the same");
-      }
+  if (!written.ok) return refuse("the routes cannot be written as rules: " + written.error.message);
+  const Read after = ReadRules(written.value, normalizer);
+  std::map<std::string_view, const Rule*> read;
+  for (const Rule& rule : after.rules) read.emplace(rule.id, &rule);
+  for (const FileRoute& route : links.routes) {
+    const auto found = read.find("link-" + std::to_string(route.number));
+    const Rule* rule = found == read.end() ? nullptr : found->second;
+    // A rule holds `contains` as links.toml normalized the route.
+    const bool same_pattern = rule && (route.match == LinkMatch::kSite ? rule->sites == std::vector<std::string>{route.pattern} : rule->contains == route.pattern);
+    if (!same_pattern || rule->space != std::optional<std::string>(route.space) || rule->profile != route.profile) {
+      return refuse("links.toml route " + std::to_string(route.number) + " cannot be written as a rule that says the same");
     }
   }
   out.ok = true;
-  out.rules_toml = std::move(text);
+  out.text = std::move(text);
   return out;
 }
 

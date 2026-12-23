@@ -274,6 +274,10 @@ void Spaces() {
   Check(!EvaluateRules(r, page).space && EvaluateRules(r, page).peek, "none there: no Space");
   page.spaces.clear();
   Check(!EvaluateRules(r, page).space, "no Spaces given");
+  page.spaces = {"Home", " home "};
+  Check(!EvaluateRules(r, page).space, "a name two Spaces share is refused");
+  page.spaces = {"Home", "home", "Work"};
+  CheckEq(By(EvaluateRules(r, page).space), "after", "and a later rule can name another");
   // A Space's name is compared as links.toml compares it: two that differ by an accented capital are two.
   const RulesResolved greek = Resolve("[rule.a]\nsite = \"a.com\"\nspace = \"\xCE\xAC\xCE\xBB\"\n");
   page.spaces = {"\xCE\x86\xCE\xBB"};
@@ -723,23 +727,28 @@ void Places() {
   const std::vector<NamedSpace> spaces = {
       {"s1", "Home", {}},
       {"s2", "Work", {{"f1", "Reviews", ""}, {"f2", "Mine", "f1"}, {"f3", "Mine", ""}, {"f4", "In/Out", ""}, {"f5", "Reviews", ""}, {"f6", "Deep", "f5"}}},
-      {"s3", "work", {{"f7", "Other", ""}}},
+      {"s3", "Play", {{"f7", "Other", ""}}},
+      {"s4", "Twin", {}},
+      {"s5", "twin", {{"f8", "Other", ""}}},
   };
   const auto find = [&](const std::string& value, const std::string& current = "s1") { return FindPinPlace(Pin(value), current, spaces); };
   const PinPlace top = find("\"Home\"", "s2");
   Check(top.ok && top.space_id == "s1" && top.folder_id.empty() && top.notes.empty() && top.problem.empty(), "the top of a Space");
   const PinPlace nested = find("\"WORK/reviews/mine\"");
   Check(nested.ok && nested.space_id == "s2" && nested.folder_id == "f2", "names match whatever the capitals, and a folder in a folder");
-  CheckLines(nested.notes, {"this Profile has 2 Spaces named \"WORK\"; the first is used", "Work has 2 folders named \"reviews\"; the first is used"}, "the notes");
+  CheckLines(nested.notes, {"Work has 2 folders named \"reviews\"; the first is used"}, "the notes");
   Check(find("\"Work/Mine\"").folder_id == "f3", "a folder is looked for at its own level");
   Check(find("'Work/In\\/Out'").folder_id == "f4", "a name with a slash");
-  const PinPlace current = find("\".\"", "s3");
-  Check(current.ok && current.space_id == "s3" && current.folder_id.empty() && current.notes.empty(), "the tab's own Space, not the first of its name");
-  Check(find("\"./Other\"", "s3").folder_id == "f7", "a folder of the tab's own Space");
+  const PinPlace shared = find("\"Twin\"");
+  Check(!shared.ok && shared.space_id.empty(), "a name two Spaces share is refused");
+  CheckEq(shared.problem, "This Profile has 2 Spaces named Twin", "the sentence");
+  const PinPlace current = find("\".\"", "s5");
+  Check(current.ok && current.space_id == "s5" && current.folder_id.empty() && current.notes.empty(), "the tab's own Space, though its name is shared");
+  Check(find("\"./Other\"", "s5").folder_id == "f8", "a folder of the tab's own Space");
 
-  const PinPlace no_space = find("\"Play/x\"");
+  const PinPlace no_space = find("\"Nope/x\"");
   Check(!no_space.ok && no_space.space_id.empty(), "no such Space");
-  CheckEq(no_space.problem, "No Space named Play in this Profile", "the sentence");
+  CheckEq(no_space.problem, "No Space named Nope in this Profile", "the sentence");
   const PinPlace no_folder = find("\"Work/Nope\"");
   Check(!no_folder.ok && no_folder.space_id.empty() && no_folder.folder_id.empty() && no_folder.notes.empty(), "no such folder: nothing is used");
   CheckEq(no_folder.problem, "Work has no folder Nope", "the sentence");
@@ -748,6 +757,27 @@ void Places() {
   CheckEq(find("\"./Reviews\"").problem, "Home has no folder Reviews", "the tab's Space is named");
   CheckEq(find("\".\"", "gone").problem, "This tab is in no Space of this Profile", "a tab whose Space is not known");
   CheckEq(FindPinPlace(Pin("\"\""), "s1", spaces).problem, "pin_to is empty", "a target that was not read");
+}
+
+void Names() {
+  g_section = "names";
+  const RulesResolved rules = Resolve(
+      "[rule.a]\nsite = \"a.com\"\nspace = \"Nope\"\n"
+      "[rule.b]\nsite = \"b.com\"\nspace = \"Twin\"\n"
+      "[rule.c]\nsite = \"c.com\"\npin_to = \"Work/Gone\"\n"
+      "[rule.d]\nsite = \"d.com\"\npin_to = \"./Gone\"\n"
+      "[rule.e]\nsite = \"e.com\"\npin_to = \"./Here\"\n"
+      "[rule.f]\nsite = \"f.com\"\nspace = \"Nope\"\nprofile = \"Other\"\n"
+      "[rule.g]\nsite = \"g.com\"\nspace = \"Nope\"\nprofile = \"Nobody\"\n"
+      "[rule.h]\nsite = \"h.com\"\nspace = \"Work\"\npin_to = \"Work\"\n");
+  const std::vector<NamedSpace> spaces = {{"s1", "Work", {{"f1", "Here", ""}}}, {"s2", "Twin", {}}, {"s3", "twin", {}}};
+  CheckLines(CheckRuleNames(rules, "Personal", spaces, {"Personal", "Other"}),
+             {"rule a: Profile Personal has no Space named Nope", "rule b: Profile Personal has 2 Spaces named Twin",
+              "rule c: Profile Personal: Work has no folder Gone", "rule d: Profile Personal: Work has no folder Gone",
+              "rule g: no Profile is named \"Nobody\""},
+             "what is named and not there");
+  CheckLines(CheckRuleNames(rules, "Personal", spaces, {}).size() == 4 ? std::vector<std::string>{} : std::vector<std::string>{"x"}, {},
+             "with no list of Profiles, no Profile is said to be missing");
 }
 
 void Matching() {
@@ -775,13 +805,6 @@ void Matching() {
 
 std::string Route(const std::string& site, const std::string& space) { return "[[route]]\nsite = \"" + site + "\"\nspace = \"" + space + "\"\n"; }
 
-// `count` rules with the ids <prefix>0, <prefix>1, ...
-std::string ManyRules(const std::string& prefix, int count) {
-  std::string out;
-  for (int i = 0; i < count; ++i) out += "[rule." + prefix + std::to_string(i) + "]\nsite = \"" + prefix + std::to_string(i) + ".com\"\npeek = true\n";
-  return out;
-}
-
 // The browser's rule for a site and a `contains` text as far as these tests need it: it makes A to Z small and keeps every other letter.
 std::optional<std::string> Browser(LinkMatch, std::string_view text) {
   std::string out(text);
@@ -791,12 +814,12 @@ std::optional<std::string> Browser(LinkMatch, std::string_view text) {
   return out;
 }
 
-LinksConversion Convert(const std::string& links, const std::string& rules, const std::string& local) { return LinksAsRules(links, rules, local, Browser); }
+LinksAsRulesText Copied(const std::string& links) { return LinksAsRules(ResolveLinks(ParseOrDie(links), Browser), Browser); }
 
-// Nothing is converted, and this is why.
-void Kept(const std::string& links, const std::string& rules, const std::string& local, const std::string& why) {
-  const LinksConversion out = Convert(links, rules, local);
-  Check(!out.ok && out.rules_toml.empty(), "refused: " + why);
+// No text is given, and this is why.
+void Kept(const std::string& links, const std::string& why) {
+  const LinksAsRulesText out = Copied(links);
+  Check(!out.ok && out.text.empty(), "refused: " + why);
   CheckEq(out.problem.substr(0, why.size()), why, "why");
 }
 
@@ -806,114 +829,65 @@ void Links() {
       "[[route]]\nsite = \"GitHub.com\"\nspace = \"Work\"\nid = \"gh\"\n"
       "[[route]]\ncontains = \"Jira\"\nspace = \"My \\\"Own\\\" Space\"\nprofile = \"Personal\"\n";
   const std::string why =
-      "# Moved from links.toml. A lower `order` comes first, and rules with the same `order` come in the file's order. Each of these has the largest `order`\n"
-      "# there is, so every rule with a smaller one comes before them. Give one a smaller `order` to rank it higher.\n";
+      "# Copied from links.toml: paste at the end of rules.toml, then take these routes out of links.toml.\n"
+      "# Each rule has the largest `order` there is, so every rule with a smaller one comes before them.\n";
   const std::string last = "order = 9223372036854775807\n";
-  const LinksConversion empty = Convert(links, "", "");
-  Check(empty.ok && empty.problem.empty(), "into no rules.toml");
-  CheckEq(empty.rules_toml,
-          why + "[rule.link-1]\nsite = \"github.com\"\nspace = \"Work\"\n" + last + "\n" +
+  const LinksAsRulesText copied = Copied(links);
+  Check(copied.ok && copied.problem.empty(), "copied");
+  CheckEq(copied.text,
+          why + "\n[rule.link-1]\nsite = \"github.com\"\nspace = \"Work\"\n" + last + "\n" +
               "[rule.link-2]\ncontains = \"jira\"\nspace = \"My \\\"Own\\\" Space\"\nprofile = \"Personal\"\n" + last,
           "one rule for each route");
-  const RulesResolved rules = Resolve(empty.rules_toml);
+  const RulesResolved rules = Resolve(copied.text);
   CheckLines(rules.warnings, {}, "the text reads without a warning");
   CheckEq(Ids(rules), "link-1 link-2 ", "in the routes' order");
   CheckEq(EvaluateRules(rules, Page("gist.github.com", "")).space->value, "Work", "a site route");
   CheckEq(EvaluateRules(rules, Page("a.com", "a.com/JIRA/1")).space->value, "My \"Own\" Space", "a contains route");
   Check(!EvaluateRules(rules, Page("a.com", "a.com/JIRA/1", "", "Work")).space, "for one Profile");
 
-  // A rule with a smaller `order` comes before the moved ones, wherever it is written; the person's text is kept as it was.
-  const std::string mine = "# mine\n[rule.late]\nsite = \"github.com\"\nspace = \"Home\"\norder = 10\n[rule.quiet]\nsite = \"a.com\"\npeek = true\norder = 99";
-  const LinksConversion after = Convert(links, mine, "");
-  Check(after.ok && after.rules_toml.starts_with(mine + "\n\n" + why + "[rule.link-1]\n"), "added after what is there");
-  CheckEq(By(EvaluateRules(Resolve(after.rules_toml), Page("github.com", "")).space), "late", "a rule there was still wins over the route");
-  const std::string moved = Convert(links, "", "").rules_toml;
-  const std::string later = "[rule.later]\nsite = \"github.com\"\nspace = \"Home\"\n";
-  CheckEq(By(EvaluateRules(Resolve(moved + later), Page("github.com", "")).space), "later", "a rule written later wins, with no order");
-  CheckEq(By(EvaluateRules(Resolve(moved + later + "order = 1000000\n"), Page("github.com", "")).space), "later", "and with a large one");
-  CheckEq(By(EvaluateRules(Resolve(moved + later + "order = 9223372036854775807\n"), Page("github.com", "")).space), "link-1",
-          "with the same order it comes after them, as the file has it");
-  const std::string local = "[rule.here]\nsite = \"github.com\"\nspace = \"Home\"\norder = 20\n";
-  const LinksConversion with_local = Convert(links, "", local);
-  Check(with_local.ok, "with a local file");
-  CheckEq(By(EvaluateRules(CombineRuleFiles(ParseOrDie(with_local.rules_toml), ParseOrDie(local)).resolved, Page("github.com", "")).space), "here",
-          "a local rule comes before them");
-  // At the largest order the files' order decides: a shared rule stays before the moved ones, a local one would fall behind them.
-  const std::string top = "[rule.top]\nsite = \"github.com\"\nspace = \"Home\"\norder = 9223372036854775807\n";
-  const LinksConversion shared_top = Convert(links, top, "");
-  Check(shared_top.ok, "a shared rule with the largest order");
-  CheckEq(By(EvaluateRules(Resolve(shared_top.rules_toml), Page("github.com", "")).space), "top", "stays first");
-  const std::string behind = "local/rules.toml has a rule with space and the largest order there is; give it a smaller one";
-  Kept(links, "", top, behind);
-  Kept(links, top, "[rule.top]\nsite = \"b.com\"\nspace = \"Home\"\norder = 9223372036854775807\n", behind);
-  // Only a rule that is used and sets a Space counts.
-  Check(Convert(links, "", "[rule.p]\nsite = \"a.com\"\npeek = true\norder = 9223372036854775807\n").ok, "only a rule with space counts");
-  const std::string ignored = "[rule.off]\nsite = \"x.com\"\nspace = false\norder = 9223372036854775807\n";
-  Check(Convert(links, "", ignored).ok, "a rule that is ignored routes nothing");
+  // Pasted after the person's rules, one with a smaller `order` still comes before the copied ones.
+  const std::string mine = "# mine\n[rule.late]\nsite = \"github.com\"\nspace = \"Home\"\norder = 10\n";
+  CheckEq(By(EvaluateRules(Resolve(mine + copied.text), Page("github.com", "")).space), "late", "a rule there was still wins over the route");
 
-  // A pattern is read with the browser's rule, which keeps a capital outside ASCII: the moved rule matches the addresses the route matched, and no others.
+  // A pattern is read with the browser's rule, which keeps a capital outside ASCII: the copied rule matches the addresses the route matched, and no others.
   // The addresses are what /caf%C3%89 and /caf%C3%A9 read as.
   for (const auto& [written, kept, matched, other] :
        {std::tuple<std::string, std::string, std::string, std::string>{"CAF\xC3\x89", "caf\xC3\x89", "caf\xC3\x89", "caf\xC3\xA9"},
         {"Caf\xC3\xA9", "caf\xC3\xA9", "caf\xC3\xA9", "caf\xC3\x89"}}) {
-    const LinksConversion cafe = Convert("[[route]]\ncontains = \"" + written + "\"\nspace = \"Work\"\n", "", "");
-    const RulesResolved moved_cafe = ResolveRules(ParseOrDie(cafe.rules_toml), Browser);
-    Check(cafe.ok && moved_cafe.rules.size() == 1 && moved_cafe.rules[0].contains == kept, "the pattern the browser stores: " + kept);
+    const LinksAsRulesText cafe = Copied("[[route]]\ncontains = \"" + written + "\"\nspace = \"Work\"\n");
+    const RulesResolved pasted = ResolveRules(ParseOrDie(cafe.text), Browser);
+    Check(cafe.ok && pasted.rules.size() == 1 && pasted.rules[0].contains == kept, "the pattern the browser stores: " + kept);
     for (const std::string& address : {"a.com/" + matched, "a.com/CAF" + matched.substr(3)}) {
-      Check(ContainsMatches(kept, address) && EvaluateRules(moved_cafe, Page("a.com", address)).space.has_value(), "matched: " + address);
+      Check(ContainsMatches(kept, address) && EvaluateRules(pasted, Page("a.com", address)).space.has_value(), "matched: " + address);
     }
     for (const std::string& address : {"a.com/" + other, "a.com/CAF" + other.substr(3)}) {
-      Check(!ContainsMatches(kept, address) && !EvaluateRules(moved_cafe, Page("a.com", address)).space.has_value(), "not matched: " + address);
+      Check(!ContainsMatches(kept, address) && !EvaluateRules(pasted, Page("a.com", address)).space.has_value(), "not matched: " + address);
     }
   }
-  const LinksConversion unread = LinksAsRules(links, "", "", PatternNormalizer());
-  Check(!unread.ok && unread.rules_toml.empty(), "nothing is converted without the browser's rule");
-  CheckEq(unread.problem, "links.toml cannot be moved without the browser's rule for reading a pattern", "why");
-  // The written rules are read back with the same rule: one that reads its own pattern another way is refused.
-  const LinksConversion twice = LinksAsRules(links, "", "", [](LinkMatch, std::string_view text) -> std::optional<std::string> {
+  const LinksResolved resolved = ResolveLinks(ParseOrDie(links), Browser);
+  const LinksAsRulesText unread = LinksAsRules(resolved, PatternNormalizer());
+  Check(!unread.ok && unread.text.empty(), "nothing is copied without the browser's rule");
+  CheckEq(unread.problem, "links.toml cannot be copied without the browser's rule for reading a pattern", "why");
+  // The text is read back with the same rule: one that reads its own pattern another way is refused.
+  const LinksAsRulesText twice = LinksAsRules(resolved, [](LinkMatch, std::string_view text) -> std::optional<std::string> {
     return "x" + *Browser(LinkMatch::kContains, text);
   });
   CheckEq(twice.problem, "links.toml route 1 cannot be written as a rule that says the same", "read back with the browser's rule");
 
   // Two routes where only the second's Space is in the Profile: the second is used, as links.toml uses it.
-  const LinksConversion both = Convert(Route("a.com", "Gone") + Route("a.com", "Home"), "", "");
-  CheckEq(By(EvaluateRules(Resolve(both.rules_toml), Page("a.com", "")).space), "link-2", "the fallback stays");
-  CheckLines(Resolve(both.rules_toml).warnings, {"rule link-2 sets space only when the Space Gone is missing: rule link-1 matches the same pages first"},
-             "a repeated route is said");
-
-  // A links.toml with no routes changes nothing, whatever the rules hold.
-  for (const std::string& rules_text : {std::string("# mine\n"), std::string("[rule.a\n"), top}) {
-    const LinksConversion none = Convert("# nothing yet\n", rules_text, top);
-    Check(none.ok && none.rules_toml == rules_text, "no routes, nothing added");
-  }
+  const LinksAsRulesText both = Copied(Route("a.com", "Gone") + Route("a.com", "Home"));
+  CheckEq(By(EvaluateRules(Resolve(both.text), Page("a.com", "")).space), "link-2", "the fallback stays");
 
   // All or nothing.
-  Kept("[[route]\n", "", "", "links.toml can't be read: line 1: ");
-  Kept("[[route]]\nspace = \"Home\"\n" + Route("a.com", "Work"), "", "", "links.toml has a problem to fix first: route 1: needs site or contains");
-  Kept(links, "[rule.a\n", "", "rules.toml can't be read: line 1: ");
-  Kept(links, "", "x =\n", "local/rules.toml can't be read: line 1: ");
-  Kept(links, "[rule.link-2]\nsite = \"a.com\"\npeek = true\n", "", "rules.toml already has rule.link-2");
-  Kept(links, "", "[rule.link-1]\n", "local/rules.toml already has rule.link-1");
-  Kept(links, "rule = 1\n", "", "rules.toml: rule must be a table of rules, such as [rule.work]");
-  Kept(links, "", "rule = []\n", "local/rules.toml: rule must be a table of rules, such as [rule.work]");
-  Kept(links, "rule = {}\n", "", "rules.toml cannot take the new rules: ");
-
-  // The limit of rules, of the file alone and with local/.
-  const std::string full = "rules.toml would hold more than 200 rules";
-  Check(Convert(links, ManyRules("r", 198), "").ok, "198 and two routes");
-  Kept(links, ManyRules("r", 199), "", full);
-  Kept(links, ManyRules("r", 200), "", full);
-  Kept(links, ManyRules("r", 201), "", full);
-  Kept(links, ManyRules("r", 100), ManyRules("l", 99), full);
-  // The file alone is over, though local/ takes enough of it away: another computer reads the file alone.
-  Kept(links, ManyRules("r", 199), "[rule.r0]\nsite = \"a.com\"\n[rule.r1]\nsite = \"a.com\"\n", full);
+  Kept("# nothing yet\n", "links.toml has no routes");
+  Kept("[[route]]\nspace = \"Home\"\n" + Route("a.com", "Work"), "links.toml has a problem to fix first: route 1: needs site or contains");
 
   // A route that cannot read back as it is written refuses too: links.toml keeps an em space at an end of a name, and a rule drops it.
   const std::string em = "\xE2\x80\x83";
   const std::string first_route = Route("a.com", "Work");
-  Kept(first_route + Route("b.com", "Home" + em), "", "", "links.toml route 2 cannot be written as a rule that says the same");
-  Kept(first_route + "[[route]]\ncontains = \"q" + em + "\"\nspace = \"Home\"\n", "", "", "links.toml route 2 cannot be written as a rule that says the same");
-  Kept(first_route + Route("b.com", "Home") + "profile = \"Personal" + em + "\"\n", "", "", "links.toml route 2 cannot be written as a rule that says the same");
+  Kept(first_route + Route("b.com", "Home" + em), "links.toml route 2 cannot be written as a rule that says the same");
+  Kept(first_route + "[[route]]\ncontains = \"q" + em + "\"\nspace = \"Home\"\n", "links.toml route 2 cannot be written as a rule that says the same");
+  Kept(first_route + Route("b.com", "Home") + "profile = \"Personal" + em + "\"\n", "links.toml route 2 cannot be written as a rule that says the same");
 }
 
 void Wiring() {
@@ -948,7 +922,8 @@ void ShippedDefault(const std::string& path) {
   Check(r.rules.empty() && r.warnings.empty(), "it sets nothing and has no warnings");
   Check(parsed.value.size() == 0, "every line is a comment");
   Check(UserExample(kRulesFileName, text).rfind("# Your own rules.toml for Crescent Browser.", 0) == 0, "Copy example gives it the person's header");
-  Check(text.find("does not act on a rule yet") != std::string::npos, "it says that the browser does not act on it");
+  Check(text.find("Saving the file moves and archives nothing") != std::string::npos, "it says that an edit moves and archives nothing");
+  Check(text.find("does not act on") == std::string::npos, "it no longer says that the browser does nothing with it");
   // Uncommented, what the file shows is good: from the first "# [rule." on, each "# " line is a line of the example.
   const size_t start = text.find("\n# [rule.");
   Check(start != std::string::npos, "it shows the [rule.<id>] form");
@@ -984,6 +959,7 @@ int main(int argc, char** argv) {
   Local();
   PinTargets();
   Places();
+  Names();
   Matching();
   Links();
   Wiring();

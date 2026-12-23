@@ -4724,7 +4724,7 @@ index 0000000000..debb0831c4
 +  service->AddTabExtraData(helper->window_id(), helper->session_id(),
 +                           kFavoriteKey, state->favorite ? "1" : "0");
 +  service->AddTabExtraData(helper->window_id(), helper->session_id(),
-+                           kKeepLoadedKey, IsKeptLoaded(contents) ? "1" : "0");
++                           kKeepLoadedKey, IsKeptLoadedByPerson(contents) ? "1" : "0");
 +  service->AddTabExtraData(helper->window_id(), helper->session_id(),
 +                           kSnoozeUntilKey, base::NumberToString(state->snooze_until_ms));
 +  service->AddTabExtraData(helper->window_id(), helper->session_id(),
@@ -5029,13 +5029,13 @@ index 0000000000..debb0831c4
 +}
 +
 +void SetKeepLoaded(content::WebContents* contents, bool kept) {
-+  if (!contents || IsKeptLoaded(contents) == kept) return;
++  if (!contents || IsKeptLoadedByPerson(contents) == kept) return;
 +  SetKeptLoadedFlag(contents, kept);
 +  Persist(contents);
 +}
 +
 +void CopyStash(content::WebContents* from, content::WebContents* to) {
-+  SetKeptLoadedFlag(to, IsKeptLoaded(from));
++  SetKeptLoadedFlag(to, IsKeptLoadedByPerson(from));
 +  Data(to)->favorite = Data(from)->favorite;
 +  Data(to)->pinned_for_store = Data(from)->pinned_for_store;
 +  Data(to)->saved_url = Data(from)->saved_url;
@@ -5190,7 +5190,7 @@ index 0000000000..debb0831c4
 +  (*data)[kPinNameKey] = base::UTF16ToUTF8(state->name);
 +  (*data)[kPinEmojiKey] = base::UTF16ToUTF8(state->emoji);
 +  (*data)[kFavoriteKey] = state->favorite ? "1" : "0";
-+  (*data)[kKeepLoadedKey] = IsKeptLoaded(contents) ? "1" : "0";
++  (*data)[kKeepLoadedKey] = IsKeptLoadedByPerson(contents) ? "1" : "0";
 +  (*data)[kSnoozeUntilKey] = base::NumberToString(state->snooze_until_ms);
 +  (*data)[kPinAddedKey] = base::NumberToString(state->added_ms);
 +  (*data)[kPinOpenedKey] = base::NumberToString(state->opened_ms);

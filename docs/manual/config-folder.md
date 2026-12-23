@@ -64,7 +64,7 @@ When you sync (so far, [your themes](themes.md#sync-your-themes)), Crescent reme
 
 ### links.toml
 
-Rules that send a link from another app to a Space you choose. The first rule that matches wins, and these come before the rules you add in **Settings > Links**.
+Rules that send a link from another app to a Space you choose. The first rule that matches wins. These come after the rules of [`rules.toml`](rules.md) that set `space`, and before the rules you add in **Settings > Links**.
 
 ```toml
 [[route]]
@@ -72,7 +72,7 @@ site = "github.com"    # or: contains = "jira"
 space = "Work"         # the Space's name, as the sidebar shows it
 ```
 
-Add `profile = "Personal"` to use a rule in one Profile only. Add `id = "github-work"` to name a rule for syncing later: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 48 bytes. A rule without an id works the same and is never synced; Crescent never writes an id into your file. A rule whose id is wrong, or that an earlier rule already has, is ignored and listed as a warning in Settings > Links and in `config-status.json`. Settings never changes this file. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration applies (see [Updates](#updates)).
+Add `profile = "Personal"` to use a rule in one Profile only. Add `id = "github-work"` to name a rule for syncing later: lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 48 bytes. A rule without an id works the same and is never synced; Crescent never writes an id into your file. A rule whose id is wrong, or that an earlier rule already has, is ignored and listed as a warning in Settings > Links and in `config-status.json`. Crescent writes this file only for **Copy example** and **Reset…** (when you ask) and when a new version's migration applies (see [Updates](#updates)). **Settings > Links > Copy as Rules** gives its routes as text for `rules.toml` and writes nothing (see [Rules](rules.md#from-linkstoml)).
 
 ### rules.toml
 
@@ -86,7 +86,7 @@ pin_to = "Work/Reviews"
 tag = ["+work"]
 ```
 
-**This version reads and checks the file, and the browser does not act on it yet**; a later version will. The whole file is described in [Rules](rules.md). A link from another app is routed by `links.toml` today. Settings never changes `rules.toml`. Crescent writes it only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
+The whole file is described in [Rules](rules.md). A rule that sets `space` comes before `links.toml`. Crescent writes `rules.toml` only for **Copy example** and **Reset…** (when you ask) and when a new version's migration replaces an example you have not changed (see [Updates](#updates)).
 
 ### layout.toml
 
@@ -280,7 +280,7 @@ Nothing runs until you put a hook there; Crescent ships none and never copies, c
 
 `local/live-folders.toml` is another Live Folders file, laid over the shared one by id as `local/menus.toml` is. `crescent config check` reads it. **The browser does not read it yet.**
 
-`local/rules.toml` is another rules file. A rule there replaces the shared rule with the same id as a whole, and its rules come after the shared ones. `crescent config check` reads it; the browser does not act on either rules file yet ([Rules](rules.md#this-computer-only)).
+`local/rules.toml` is another rules file. A rule there replaces the shared rule with the same id as a whole, and its rules come after the shared ones. `crescent config check` reads it; the browser reads it too ([Rules](rules.md#this-computer-only)).
 
 `local/downloads.toml` is another download rules file, laid over the shared one by id in the same way. Its rules that replace nothing come after the shared ones. A folder written in it must still be inside your home folder. `crescent config check` reads it. **The browser does not read it yet.**
 

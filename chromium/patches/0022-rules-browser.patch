@@ -1,0 +1,62 @@
+diff --git a/chrome/browser/ui/browser_actions.cc b/chrome/browser/ui/browser_actions.cc
+index 686a7e7..7439a95 100644
+--- a/chrome/browser/ui/browser_actions.cc
++++ b/chrome/browser/ui/browser_actions.cc
+@@ -8,6 +8,7 @@
+ #include "crescent/command_bar.h"
+ #include "crescent/download_indicator.h"
+ #include "crescent/keyboard_parity.h"
++#include "crescent/rules_browser.h"
+ #include "crescent/sidebar_commands.h"
+ #include "crescent/tab_switcher.h"
+ #include "crescent/workspace_commands.h"
+@@ -3520,7 +3521,11 @@ void BrowserActions::InitializeToolbarAndMiscActions() {
+                 auto weak_tab = tab ? tab->GetWeakPtr()
+                                     : base::WeakPtr<tabs::TabInterface>();
+                 const bool was_pinned = tab && tab->IsPinned();
++                // Crescent: a new pin goes where rules.toml's pin_to says
++                // (crescent/rules_browser.h).
++                const auto pinning = crescent::TabsAboutToBePinned(bwi);
+                 chrome::PinTab(bwi);
++                crescent::PinByRules(bwi, pinning);
+                 if (weak_tab && weak_tab->GetBrowserWindowInterface() == bwi &&
+                     weak_tab->IsPinned() != was_pinned) {
+                   crescent::PlayInteractionFeedback(bwi->GetProfile(), false);
+diff --git a/chrome/browser/ui/tabs/tab_menu_model.cc b/chrome/browser/ui/tabs/tab_menu_model.cc
+index cfc2b7b..7bad7ab 100644
+--- a/chrome/browser/ui/tabs/tab_menu_model.cc
++++ b/chrome/browser/ui/tabs/tab_menu_model.cc
+@@ -931,7 +931,8 @@ void TabMenuModel::Build(tabs::TabHandle context_tab) {
+ 
+   // Crescent residency: Keep Loaded, and Unload with the reason it can't run.
+   if (num_tabs == 1 && tab_interface_ && tab_interface_->GetContents()) {
+-    AddCheckItem(kKeepLoadedCommand, u"Keep Loaded");
++    // A rule of rules.toml that keeps the tab loaded is named, and the row is off.
++    AddCheckItem(kKeepLoadedCommand, crescent::KeepLoadedMenuLabel(tab_interface_.get()));
+     const auto block = crescent::TabUnloadBlock(tab_interface_.get());
+     AddItem(kUnloadTabCommand,
+             block ? std::u16string(crescent::UnloadBlockLabel(*block)) : u"Unload Tab");
+@@ -1209,8 +1210,9 @@ bool TabMenuModel::IsEnabledAt(size_t index) const {
+     if (!tab_interface_ ||
+         tab_strip_->GetIndexOfTab(tab_interface_.get()) == TabStripModel::kNoTab)
+       return false;
+-    return command == kKeepLoadedCommand ||
+-           !crescent::TabUnloadBlock(tab_interface_.get());
++    if (command == kKeepLoadedCommand)
++      return !crescent::IsTabKeptByRule(tab_interface_.get());
++    return !crescent::TabUnloadBlock(tab_interface_.get());
+   }
+   if (command == kMoveToCommand) return crescent::CanMoveTabsTo(CrescentSelection());
+   if (command == kTakeSnapshotTabCommand || command == kOpenLivePageTabCommand || command == kCopyLivePageLinkCommand)
+diff --git a/chrome/browser/ui/views/frame/BUILD.gn b/chrome/browser/ui/views/frame/BUILD.gn
+index 8f7de7c..a7c0038 100644
+--- a/chrome/browser/ui/views/frame/BUILD.gn
++++ b/chrome/browser/ui/views/frame/BUILD.gn
+@@ -785,6 +785,7 @@ source_set("browser_view") {
+   sources += [ "//crescent/superboost_zap.cc" ]    # Zap's picking mode (superboost/extension/zap.js) and its write
+   # Crescent: mods' side panels (crescent/mod_panels.h) and what the side panel and the layout ask of them.
+   sources += [ "//crescent/mod_panels.cc" ]
++  sources += [ "//crescent/rules_browser.cc" ]  # rules.toml in a window: Cmd+D's place and the notes (crescent/rules_browser.h)
+   if (!is_mac) {
+     sources += [ "//crescent/change_origin.cc" ]  # macOS has it above, with the Hub client. Windows too: closes ask it who is acting
+   }

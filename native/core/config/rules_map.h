@@ -1,7 +1,7 @@
 // Copyright 2026 Crescent Authors. MIT License.
 // rules.toml (v0.2 step 5, PR 5.1): rules that say what Crescent does with a page. The portable half: reading the tables, checking each rule on its own, the
-// limits, the order, which rule decides each action for one page, where `pin_to` points, and the text links.toml turns into. The browser does not act on the
-// file yet (PR 5.2 and 5.3 add that). Design: docs/plans/v0.2/files-and-rules.md, (f) rules.toml.
+// limits, the order, which rule decides each action for one page, where `pin_to` points, and the text links.toml turns into. The browser half is
+// chromium/crescent/rules_file.h and rules_browser.h. Design: docs/plans/v0.2/files-and-rules.md, (f) rules.toml.
 //
 //   [rule.gh-prs]                 # the rule's id (entry_id.h)
 //   site = "github.com"           # conditions: site, contains, title, tagged, profile. A rule matches when every one it writes holds; it needs one.
@@ -25,7 +25,7 @@
 //   tag            a list of "+name" and "-name"; a name is [a-z0-9][a-z0-9_-]{0,31}
 //
 // Evaluation: the rules are walked once, in order. A rule that matches adds and removes its tags at once, so a later rule can use `tagged`. For every other
-// action the first matching rule that sets it wins; for `space`, the first whose Space the Profile has, as links.toml does.
+// action the first matching rule that sets it wins; for `space`, the first whose Space the Profile has, as links.toml does (a name two Spaces share is refused).
 //
 // A rule that is wrong in any way (a key that does not exist, a value of the wrong type or out of its range, no condition, no action) is ignored on its own,
 // with one warning ("rule figma: ..."; the status line and Settings put "rules.toml: " in front); every other rule still applies. Two rules with the same
@@ -56,6 +56,7 @@ namespace crescent::config {
 
 // The file this reads (loader.h's kKnownFiles has it too).
 inline constexpr char kRulesFileName[] = "rules.toml";
+inline constexpr char kLocalRulesFileName[] = "local/rules.toml";
 
 inline constexpr size_t kMaxRules = 200;
 inline constexpr size_t kMaxRuleSites = 10;
@@ -196,25 +197,29 @@ struct PinPlace {
 };
 
 // Where `target` is in the Profile whose Spaces are `spaces`, in the sidebar's order. `current_space_id` is the Space the tab is in, for ".". Names match as
-// SameName says. Where two have the name, the first is used, with a note. Nothing that is missing is made: the target is then not found, and the rule's action
+// SameName says. A name that two Spaces share is refused. Where two folders have the name, the first is used, with a note. Nothing that is missing is made: the target is then not found, and the rule's action
 // is skipped. A rule's `space` is not looked up here: "." is a name there, not the tab's own Space.
 PinPlace FindPinPlace(const PinTarget& target, std::string_view current_space_id, const std::vector<NamedSpace>& spaces);
 
+// What the rules name that is not there in one Profile, one line each ("rule jira: Profile Personal has no Space named Work"): a `space` or a `pin_to` Space or
+// folder that the Profile does not have, a Space name two of its Spaces share, and a `profile` that names none of `all_profile_names` (none is said when they are
+// not known). A rule that applies to another Profile is left to that Profile.
+std::vector<std::string> CheckRuleNames(const RulesResolved& rules, std::string_view profile_name, const std::vector<NamedSpace>& spaces,
+                                        const std::vector<std::string>& all_profile_names);
+
 // ---- links.toml ----
 
-struct LinksConversion {
+struct LinksAsRulesText {
   bool ok = false;
-  std::string rules_toml;  // when ok: what rules.toml is to hold, the old text with the new rules after it
-  std::string problem;     // when !ok: why nothing is converted; links.toml stays as it is
+  std::string text;     // when ok: TOML to paste at the end of rules.toml
+  std::string problem;  // when !ok: why there is no text
 };
 
-// rules.toml with what links.toml's routes say added to it: one [rule.link-<n>] for each route, n being the route's number in links.toml, in the routes' order.
-// `links_toml`, `rules_toml` and `local_rules_toml` are the three files' texts (empty when there is none). `normalizer` is the browser's own rule for a site and a
-// `contains` text (FileRouteNormalizer, link_file_routes.h), and has no default: the routes are read with it, and so are the written rules, so that they match the
-// addresses the browser matched. The new rules have the largest `order` there is, with a comment: a rule with a smaller `order` comes before them, and among equal
-// orders the files' order decides, so a rule with that same `order` written after them loses to them. They are ordinary rules: they count toward kMaxRules. It
-// converts everything or nothing: a route links.toml reports, a taken id, the limit of rules or anything else that would change what is in use refuses, with
-// `problem` saying why. A links.toml with no routes leaves rules.toml as it is. Only a caller that has written `rules_toml` may set links.toml aside.
-LinksConversion LinksAsRules(std::string_view links_toml, std::string_view rules_toml, std::string_view local_rules_toml, const PatternNormalizer& normalizer);
+// What links.toml's routes amount to, as rules: one [rule.link-<n>] for each route, n being the route's number in links.toml, in the routes' order, under a comment
+// that says to take the routes out of links.toml after pasting. Nothing is read or written here. `normalizer` is the browser's own rule for a site and a `contains`
+// text (FileRouteNormalizer, link_file_routes.h), and has no default: the text is read back with it, so that the rules match the addresses the routes matched. The
+// rules have the largest `order` there is, so a rule with a smaller `order` comes before them. It gives everything or nothing: a route links.toml reports, no route,
+// or a route that would not read back the same refuses, with `problem` saying why.
+LinksAsRulesText LinksAsRules(const LinksResolved& links, const PatternNormalizer& normalizer);
 
 }  // namespace crescent::config

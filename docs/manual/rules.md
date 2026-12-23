@@ -3,7 +3,7 @@
 
 `rules.toml`, in [the config folder](config-folder.md), holds rules about pages: which Space a link opens in, where Cmd+D pins a page, whether Peek is on, when a tab is archived, whether it stays loaded, and tags.
 
-**This version of Crescent reads and checks the file. The browser does not act on a rule yet**; a later version will. Until then, send links from other apps to a Space with [`links.toml`](config-folder.md#linkstoml).
+Crescent asks the rules when the thing happens, with the address and title the page has then. A change to the file applies to the next link, Cmd+D, click or archive pass: nothing you already have is moved, archived or unloaded when you save it, except that `keep_loaded` is looked at again at once. A Private or Guest window has no rules. Without a `rules.toml` nothing is different.
 
 To start from Crescent's commented example, choose **Settings > Advanced > Config folder > Copy example** on the `rules.toml` row. To check what you wrote, run [`crescent config check`](agents.md).
 
@@ -63,7 +63,13 @@ A rule needs at least one.
 
 A tag's name is lowercase letters, digits, `-` and `_`, starting with a letter or digit, at most 32 bytes. A tab holds at most 16 tags; a tag added past that is left out.
 
-`archive_after` offers the five choices Settings has. `peek = false` turns Peek off on matching pages; `peek = true` turns it on there even when Settings has it off.
+`archive_after` offers the five choices Settings has. It takes the place of the Profile's choice for a matching tab of Today, also when that choice is Never. Pins, split views, groups, the tab in front and pages that are playing or would ask before leaving are never archived, as always. An archived tab is in the Archive like any other. A rule's time also waits, until a later pass, while a tab has input you typed, uses the camera or microphone or shares a tab, window or screen, has a Picture in Picture window or a Peek open, or is kept loaded.
+
+`peek = false` turns Peek off for links on matching pages; `peek = true` turns it on there even when Settings has it off. It is the page the link is on that is matched, not the page it goes to. It covers all three ways a link opens in Peek: Shift-click, a link that leaves a pin's site, and a link that opens a new tab.
+
+`keep_loaded = true` keeps a matching tab loaded while it matches. Its menu says `Keep Loaded (rule <id>)`, checked, and cannot be unchecked there. It is not saved with the tab, so after Crescent restarts a sleeping pin is not loaded until you open it. At most 25 tabs of a window are kept by rules, the first that match (in the sidebar's order when the rules are read), and when one stops matching the next that waited takes its place; `config-status.json` says when there are more.
+
+Tags are only for other rules (`tagged`). They are worked out each time a page is asked about, and nothing shows or stores them.
 
 ### pin_to
 
@@ -78,23 +84,23 @@ pin_to = { space = "Work", folder = ["Reviews", "Mine"] }
 
 A `/` inside a name is written `\/`. TOML does not allow that in double quotes, so write the value in single quotes: `pin_to = 'Work/Input\/Output'`. In the table form a `/` is written as it is.
 
-Names are matched as `links.toml` matches a Space's name: capitals of Latin, Greek and Cyrillic letters and spaces at the ends do not matter. When two Spaces or folders have the name, the first one in the sidebar is used. Nothing is ever created: if the Space or a folder on the way is not there, the pin goes where it would without the rule, with a message such as `No Space named Work in this Profile` or `Work has no folder Reviews`. A later rule does not take its place.
+Names are matched as `links.toml` matches a Space's name: capitals of Latin, Greek and Cyrillic letters and spaces at the ends do not matter. A name that two Spaces share is refused, for `space` and for `pin_to`. When two folders in one place have the name, the first one in the sidebar is used. Nothing is ever created: if the Space or a folder on the way is not there, the pin goes where it would without the rule, with a message such as `No Space named Work in this Profile` or `Work has no folder Reviews`. A later rule does not take its place.
+
+A rule's `pin_to` is for a tab that Cmd+D pins. It does nothing to a tab that is pinned already, and nothing when you pin by dragging or from a menu. When the pin goes to another Space, the window stays where it is and says where the pin went. A split pane stays where it is.
 
 ## Order
 
 1. Rules are sorted by `order` (a whole number, 0 if you leave it out, lower first). Rules with the same `order` keep their order in the file.
 2. They are read once, in that order. A rule that matches adds and removes its tags at once, so a later rule can use `tagged`.
-3. For every other action, the first matching rule that sets it wins. A later rule cannot change it. For `space`, a rule that names a Space the Profile does not have is passed over, as in `links.toml`, so a later rule can name another. Its tags and other actions still apply.
+3. For every other action, the first matching rule that sets it wins. A later rule cannot change it. For `space`, a rule that names a Space the Profile does not have, or a name two Spaces share, is passed over, so a later rule can name another. Its tags and other actions still apply.
 
-For a link from another app the order is: rules that set `space`, then `links.toml`, then the Profile's own rules in Settings. The first match wins.
+For a link from another app the order is: rules that set `space`, then `links.toml`, then the Profile's own rules in Settings. The first match wins. With no window open, a rule's `space` still applies: the link opens in that Space of the new window. A route of `links.toml` or Settings does not then.
 
-## Routes moved from links.toml
+A link that arrives while Crescent is still starting waits for the rules to be read, for at most a second and a half; then it opens as it would with no rule.
 
-A later version can move the routes of `links.toml` into `rules.toml`, from **Settings > Links**. This version does not.
+## From links.toml
 
-* Each route becomes a rule, `link-1`, `link-2` and so on. They are rules like the ones you write.
-* They count toward the 200-rule limit. The limit is counted in the order of the file, so in a nearly full file write new rules above them.
-* Their `order` is the largest there is, `9223372036854775807`, with a comment that says so. A lower `order` comes first, and rules with the same `order` keep their order in the file. So every rule with a smaller `order` comes before them. A rule with that same `order`, written below them, comes after them.
+**Settings > Links > Copy as Rules** puts the routes of `links.toml` on the clipboard as rules, ready to paste at the end of `rules.toml`; afterwards, take the routes out of `links.toml`. It is off, and says why, when a route names a Space name that two Spaces of an open Profile share, or when `links.toml` has a mistake.
 
 ## This computer only
 
@@ -112,4 +118,4 @@ Two more messages keep a rule and tell you about it:
 
 A mistake in the file's writing itself (a bracket or a quote that is not closed) means the file cannot be read; the check names the line.
 
-The check cannot know the names of your Profiles, Spaces or folders. It also reads a `site` more simply than the browser does.
+A rule that names a Profile, Space or folder that is not there is listed in `config-status.json` and in Settings > Links, and the page behaves as without that rule. The check cannot know the names of your Profiles, Spaces or folders. It also reads a `site` more simply than the browser does.

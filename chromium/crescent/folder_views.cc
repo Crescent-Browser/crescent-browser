@@ -3923,6 +3923,12 @@ bool MoveTabsTo(const std::vector<tabs::TabInterface*>& tabs, const MoveTarget& 
     for (const auto& weak : moving)
       if (weak) SnoozeTab(weak.get(), target.snooze_until_ms);
     RefreshSpaces(browser, false);
+  } else if (cross && !target.follow) {
+    std::vector<tabs::TabInterface*> left;
+    for (const auto& weak : moving)
+      if (weak) left.push_back(weak.get());
+    KeepSpaceTabInFront(browser, left);
+    RefreshSpaces(browser, false);
   } else if (cross) {
     // The Space opens on the tab in front, or the first moved tab, that is awake: a sleeping pin stays asleep.
     tabs::TabInterface* open = active_moves && !IsTabAsleep(active) ? active : nullptr;
