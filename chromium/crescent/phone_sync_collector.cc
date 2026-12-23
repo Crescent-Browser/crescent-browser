@@ -25,7 +25,6 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/memory/raw_ptr.h"
-#include "base/threading/thread_restrictions.h"
 #include "base/no_destructor.h"
 #include "base/strings/escape.h"
 #include "base/strings/utf_string_conversions.h"
@@ -235,31 +234,53 @@ bool RepairFoldersWithoutSpaces(PrefService* prefs) {
 // The ids that the other folders claim in their Preferences files (read by RefreshWindowlessProfiles), defined with them.
 std::set<std::string> IdsOfOtherFolders(const base::FilePath& except);
 
-// The Profile's sync id (docs/plans/removals-without-questions.md, 7.5): from the preference; else from the small file in the Profile's folder when no other Profile of this browser uses it; only else a new one is made.
-// The file is kept in step with the preference whenever it is read here, so that every place that sets the id on purpose is covered.
+// What the small id file of each Profile's folder held when it was read (off the UI thread). UI thread only.
+struct IdFileRead {
+  bool asked = false, read = false;
+  std::optional<std::string> id;
+};
+std::map<base::FilePath, IdFileRead>& IdFiles() {
+  static base::NoDestructor<std::map<base::FilePath, IdFileRead>> files;
+  return *files;
+}
+void AskIdFile(const base::FilePath& file) {
+  IdFileRead& entry = IdFiles()[file];
+  if (entry.asked) return;
+  entry.asked = true;
+  base::ThreadPool::PostTaskAndReplyWithResult(
+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+      base::BindOnce([](base::FilePath file) {
+        std::string text;
+        return base::ReadFileToStringWithMaxSize(file, &text, 4096) ? ParseProfileId(text) : std::nullopt;
+      }, file),
+      base::BindOnce([](base::FilePath file, std::optional<std::string> id) {
+        IdFileRead& entry = IdFiles()[file];
+        entry.read = true;
+        entry.id = std::move(id);
+      }, file));
+}
+
+// The Profile's sync id (docs/plans/removals-without-questions.md, 7.5): from the preference; else from the small file in the Profile's folder when no other Profile of this browser uses it; only else a new one is
+// made, and never before the file has been read ("" until then: the Profile is read at the next look). The file is kept in step with the preference whenever it is looked at here, so that every place that sets
+// the id on purpose is covered.
 std::string ProfileSyncIdFor(Profile* profile) {
   PrefService* prefs = profile->GetPrefs();
   const base::FilePath file = profile->GetPath().AppendASCII(kProfileIdFile);
+  AskIdFile(file);
+  const IdFileRead& on_disk = IdFiles()[file];
   std::string id = prefs->GetString(kProfileSyncIdPref);
-  std::optional<std::string> on_disk;
-  {
-    base::ScopedAllowBlocking allow_blocking;  // (a file of a few dozen bytes)
-    std::string text;
-    if (base::ReadFileToStringWithMaxSize(file, &text, 4096)) on_disk = ParseProfileId(text);
-    if (!base::Uuid::ParseLowercase(id).is_valid()) {
-      std::set<std::string> used = IdsOfOtherFolders(profile->GetPath());
-      if (auto* manager = g_browser_process->profile_manager()) {
-        for (Profile* other : manager->GetLoadedProfiles())
-          if (other != profile) used.insert(other->GetPrefs()->GetString(kProfileSyncIdPref));
-      }
-      if (MayTakeProfileId(on_disk, used)) {
-        id = *on_disk;
-        prefs->SetString(kProfileSyncIdPref, id);
-      }
+  if (!base::Uuid::ParseLowercase(id).is_valid()) {
+    if (!on_disk.read) return std::string();
+    std::set<std::string> used = IdsOfOtherFolders(profile->GetPath());
+    if (auto* manager = g_browser_process->profile_manager()) {
+      for (Profile* other : manager->GetLoadedProfiles())
+        if (other != profile) used.insert(other->GetPrefs()->GetString(kProfileSyncIdPref));
     }
+    if (MayTakeProfileId(on_disk.id, used)) prefs->SetString(kProfileSyncIdPref, *on_disk.id);
   }
   id = ProfileSyncId(prefs);  // (made only when neither the preference nor the file had one)
-  if (ProfileIdFileNeedsWriting(on_disk, id)) {
+  if (on_disk.read && ProfileIdFileNeedsWriting(on_disk.id, id)) {
+    IdFiles()[file].id = id;  // (written now: the next look finds it)
     base::ThreadPool::PostTask(FROM_HERE, {base::MayBlock(), base::TaskPriority::BEST_EFFORT},
                                base::BindOnce([](base::FilePath file, std::string text) { base::ImportantFileWriter::WriteFileAtomically(file, text, "CrescentProfileId"); }, file, SerializeProfileId(id)));
   }
@@ -272,6 +293,7 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
   PrefService* prefs = profile->GetPrefs();
   CollectedProfile out;
   out.id = ProfileSyncIdFor(profile);
+  if (out.id.empty()) return std::nullopt;  // (its id file has not been read yet: next look)
   out.name = ProfileName(profile);
   out.emoji = prefs->GetString(kProfileEmojiPref);
   out.removed_space = prefs->GetString(kProfileTrashedSpacePref);
