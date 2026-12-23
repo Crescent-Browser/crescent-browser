@@ -177,7 +177,12 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
   auto hub_hidden = [&](const std::string& id) -> bool {
     std::string at = id;
     for (size_t step = 0; step <= limit; ++step) {
-      if (restored.count(at)) return false;
+      if (restored.count(at)) {
+        // What is under a node that comes back comes back with it, except under a deletion the person made (a mark, 7.10): that keeps only what the browser has that was not sent, and what is
+        // above it, and the rest of what went with the deletion is still removed.
+        const HubNode* root = hub_at(at);
+        if (at == id || !root || root->parent != "trash" || !IsRemovalPos(root->pos)) return false;
+      }
       const HubNode* n = hub_at(at);
       if (!n) return false;
       if (n->parent == "trash") return true;

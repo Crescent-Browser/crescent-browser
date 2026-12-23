@@ -27,7 +27,7 @@ std::optional<std::string> ReadRemovalPos(const std::string& pos);
 inline bool IsRemovalPos(const std::string& pos) { return ReadRemovalPos(pos).has_value(); }
 
 // ---- The watch (7.4) ----
-// A Space or folder this computer threw away with its own plan, which the Hub had in the Trash with `went` under it. A page another computer made inside it, and whose command waits in a queue
+// A Space or folder this computer threw away with its own plan, which the Hub has in the Trash (or will, when the command waiting in the outbox is delivered) with `went` under it. A page another computer made inside it, and whose command waits in a queue
 // for days, lands under it in the Trash after the fact: RepairRemovals brings the root back with only that, and what went stays in the Trash.
 struct RemovalWatch {
   std::string root;      // the Space or folder (its Hub id)
@@ -35,6 +35,8 @@ struct RemovalWatch {
   std::string parent;    // where the root was on the Hub (a Profile, a Space or a folder): where it goes back to
   std::string pos;       // its position there
   std::set<std::string> went;  // the Hub ids under it when the plan trashed it
+  bool in_trash = false;       // RepairRemovals has seen the root in the Trash with this deletion's mark in the confirmed state (before that, a root at its place is a trash still on its way)
+  int64_t at = 0;              // when (milliseconds, the snapshot's now_ms; 0 when it had none): the host may let go of a watch that old (say, 30 days)
 };
 std::string WatchesToJson(const std::vector<RemovalWatch>& watches);
 // Whatever of `text` can be read (an empty list for text that is not one). Never throws.

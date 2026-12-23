@@ -2306,6 +2306,7 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
           RemovalWatch watch;
           watch.root = id;
           watch.deletion = removal;
+          watch.at = now.now_ms;
           std::string parent_now;
           view.Parent(id, &parent_now);
           const auto on_hub = hub ? hub->find(id) : std::map<std::string, HubNode>::const_iterator();
@@ -2615,8 +2616,9 @@ PublishResult PublishNow(const PublishSnapshot& given, const std::string& record
         const auto id = hub_id_of.find(marker);
         if (id != hub_id_of.end() && removed_on_hub(id->second)) result.carried_out.insert(marker);
       }
+      // A trash waiting in the outbox (not in the confirmed state yet) is watched all the same: that is the case a late page is for. RepairRemovals waits for it to arrive.
       for (const RemovalWatch& watch : plan.watches) {
-        if (shown.count(watch.root) && removed_on_hub(watch.root) && (evidence.known ? evidence.hidden.count(watch.root) > 0 : shown.at(watch.root).parent == "trash")) result.watches.push_back(watch);
+        if (shown.count(watch.root) && shown.at(watch.root).parent == "trash") result.watches.push_back(watch);
       }
     }
     result.kept = plan.kept;

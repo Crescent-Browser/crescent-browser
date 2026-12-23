@@ -79,6 +79,8 @@ std::string WatchesToJson(const std::vector<RemovalWatch>& watches) {
     one.Set("deletion", w.deletion);
     one.Set("parent", w.parent);
     one.Set("pos", w.pos);
+    if (w.at) one.Set("at", w.at);
+    if (w.in_trash) one.Set("inTrash", 1);
     Json went = Json::MakeArray();
     for (const std::string& id : w.went) went.Push(Json(id));
     one.Set("went", std::move(went));
@@ -99,6 +101,8 @@ std::vector<RemovalWatch> WatchesFromJson(const std::string& text) {
       w.deletion = StrOf(one, "deletion");
       w.parent = StrOf(one, "parent");
       w.pos = StrOf(one, "pos");
+      if (const Json* at = one.Get("at"); at && at->is_int()) w.at = at->as_int();
+      if (const Json* seen = one.Get("inTrash"); seen && seen->is_int() && seen->as_int() == 1) w.in_trash = true;
       w.went = IdsOf(one, "went");
       if (!w.root.empty() && !w.deletion.empty() && !w.parent.empty() && !w.pos.empty()) out.push_back(std::move(w));
     }
@@ -178,14 +182,21 @@ RepairResult RepairRemovals(const std::vector<RemovalWatch>& watches, const std:
   for (const auto& [id, node] : confirmed) kids[node.parent].push_back(id);
   Json cleaning = Json::MakeArray();
   std::vector<Json> restores;
-  for (const RemovalWatch& watch : watches) {
+  for (RemovalWatch watch : watches) {
     const auto root = confirmed.find(watch.root);
     const auto mark = root != confirmed.end() ? ReadRemovalPos(root->second.pos) : std::nullopt;
+    // The trash is not in the confirmed state yet (this computer's own command is still waiting to be delivered): the root is where it was. Nothing to do but wait. (Once it has been seen in the
+    // Trash, the root at its place again is the repair done, or someone's own putting back.)
+    if (root != confirmed.end() && root->second.parent == watch.parent && root->second.pos == watch.pos && !watch.in_trash) {
+      result.watches.push_back(watch);
+      continue;
+    }
     // Over: purged or gone; no longer in the Trash (put back, or inside something that went); or in the Trash by another deletion (or none).
     if (root == confirmed.end() || root->second.parent != "trash" || !mark || *mark != watch.deletion) {
       result.ended.push_back(watch.root);
       continue;
     }
+    watch.in_trash = true;
     // What is under it that did not go with it, and the nodes on the way to each such thing.
     std::set<std::string> path = {watch.root}, fresh;
     std::vector<std::pair<std::string, std::vector<std::string>>> walk = {{watch.root, {watch.root}}};
