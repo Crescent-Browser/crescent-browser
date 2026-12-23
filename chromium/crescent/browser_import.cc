@@ -18,7 +18,6 @@
 #include "base/memory/raw_ptr.h"
 #include "base/memory/raw_ref.h"
 #include "base/json/json_writer.h"
-#include "build/build_config.h"
 #include "crypto/hash.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/strings/string_util.h"
@@ -26,8 +25,7 @@
 #include "url/gurl.h"
 
 namespace crescent {
-// Off on Windows until it knows where browsers keep their data there (import_sources.h has macOS folders).
-BASE_FEATURE(kBrowserImportPreview,"CrescentBrowserImportPreview",BUILDFLAG(IS_WIN) ? base::FEATURE_DISABLED_BY_DEFAULT : base::FEATURE_ENABLED_BY_DEFAULT);
+BASE_FEATURE(kBrowserImportPreview,"CrescentBrowserImportPreview",base::FEATURE_ENABLED_BY_DEFAULT);
 std::string ImportUUID(const std::string& key) {
   auto digest = base::SHA1HashString(key);
   std::string hex = base::ToLowerASCII(base::HexEncode(digest));
@@ -936,9 +934,19 @@ BrowserImportResult NormalizeBrowserImport(const base::DictValue& snapshot,
         BookmarkTitles titles({source->FindDict("bookmarks"),source->FindDict("account_bookmarks")});
         ChromiumSession(*session,parser,titles);
       }
+    // What the running browser held open, so it wasn't read (Windows).
+    bool session_held=false;
+    if(const auto* held=source->FindList("held_files")) for(const auto& file:*held) {
+      if(!file.is_string()) continue;
+      const auto& name=file.GetString();
+      if(name=="session") {session_held=true;parser.Issue("sessions","source-session-locked");}
+      else if(name=="bookmarks" || name=="account_bookmarks") parser.Issue(name,"source-bookmarks-locked");
+      else if(name=="preferences" || name=="secure_preferences") parser.Issue(name,"source-settings-locked");
+    }
+    if(snapshot.FindBool("local_state_held").value_or(false)) parser.Issue("profile","source-names-locked");
     if(source_info->family==ImportFamily::kGecko) {
       if(const auto* session=source->FindDict("session")) Gecko(*session,parser);
-      else parser.Issue("session","missing-session");
+      else if(!session_held) parser.Issue("session","missing-session");
     }
     if(source_info->family==ImportFamily::kCrescent) {
       if(crescent_export) CrescentExportReader{raw_ref(parser)}.Read(*crescent_export,crescent_profile);
@@ -947,6 +955,8 @@ BrowserImportResult NormalizeBrowserImport(const base::DictValue& snapshot,
     if(parser.spaces.empty()) parser.Space("home","Home");
     const auto home=*parser.spaces.front().GetDict().FindString("id");
     if(source->FindBool("bookmarks_locked").value_or(false)) parser.Issue("bookmarks","encrypted-bookmarks-locked");
+    // Only an encrypted session, where no key can be had: it wasn't opened.
+    if(source->FindBool("session_encrypted").value_or(false)) parser.Issue("sessions","encrypted-session-locked");
     // Encrypted copies the key didn't open, where an older plain copy was used.
     if(const auto* older=source->FindList("older_copies")) for(const auto& file:*older) {
       if(!file.is_string()) continue;
