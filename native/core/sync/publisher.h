@@ -393,6 +393,9 @@ struct RescueResult {
 // `purged` is RemovalEvidence::purged of the answer of "tree": the ids the Hub has purged, which may not be made again.
 RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, const std::map<std::string, HubNode>& optimistic, const Published& record, const std::set<std::string>& profiles, int64_t now_ms,
                            RescueState* state, const std::set<std::string>& purged, const std::string& pos_suffix);
+// The vault's Profile when it has exactly one (one in the Trash counts too); "" otherwise. The one case in which a thing's Profile is certain with nothing else to say it: a guess could show a page
+// of one Profile in another.
+std::string OnlyProfileOf(const std::map<std::string, HubNode>& tree);
 // Where the things of a Profile with no Space that can take them go: its Home. A live one that nothing is in is used as it is (`*create` false); otherwise a new Space named "Home" is to be made (`*create`
 // true) under an id from the Profile and the first number free in `tree` and among the `purged` ids, the same for every computer that reads the same tree.
 std::string RescueHome(const std::map<std::string, HubNode>& tree, const std::set<std::string>& purged, const std::string& profile, bool* create);

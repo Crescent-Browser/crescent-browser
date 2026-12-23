@@ -9268,6 +9268,23 @@ void NothingGoesUnmarked() {
   RescueOrphans(ConfirmedHubOf(&plain), HubOf(&plain), plain_record, {"prof1"}, 0, &state, {}, "resc0001");
   const RescueResult result = RescueOrphans(ConfirmedHubOf(&plain), HubOf(&plain), plain_record, {"prof1"}, 2 * kOrphanWaitMs, &state, {}, "resc0001");
   Check(!MovedTo(OpsOf(result), "late").empty(), "the late page is an orphan and is moved out: " + MovedTo(OpsOf(result), "late"));
+  // With a second Profile in the vault nothing says whose the split was: a computer that publishes only one of them does not take the page for its own, and writes no mark in its name.
+  for (const bool in_trash : {false, true}) {
+    Host two;
+    Published two_record;
+    PlanAndApply(&two, snap, &two_record, "base");
+    Check(Ok(two.Command(PhoneCommand(OneOp(CreateAt("prof2", "profile", "root", "z", "Two"))))), "another Profile, which this computer does not publish");
+    if (in_trash) Check(Ok(two.Command(PhoneCommand(OneOp([] { Json op = Json::MakeObject(); op.Set("op", "node.trash"); op.Set("id", "prof2"); return op; }())))), "and it is in the Trash");
+    Check(Ok(two.Command(PhoneCommand(made))) && Ok(two.Command(PhoneCommand(gone))), "a split whose two pages were deleted");
+    Check(Ok(two.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "sp", "c", "late"))))), "a late page in it");
+    RescueState waits;
+    RescueOrphans(ConfirmedHubOf(&two), HubOf(&two), two_record, {"prof1"}, 0, &waits, {}, "resc0001");
+    Check(MovedTo(OpsOf(RescueOrphans(ConfirmedHubOf(&two), HubOf(&two), two_record, {"prof1"}, 2 * kOrphanWaitMs, &waits, {}, "resc0001")), "late").empty(), "the page's Profile is not guessed");
+    PublishSnapshot one_covered = marked;
+    one_covered.covered = {"prof1"};
+    PlanAndApply(&two, one_covered, &two_record, "a marker for the split, from a snapshot of one Profile");
+    Check(!IsRemovalPos(HubOf(&two).at("sp").pos), "the split's Profile is not guessed either");
+  }
 }
 
 // Leaving the Trash: only by the person's own undo; never for somebody else's deletion, whatever the record says.

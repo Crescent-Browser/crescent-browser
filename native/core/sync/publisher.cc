@@ -1557,12 +1557,9 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
         const auto known = base.entries.find(id);
         if (known != base.entries.end()) profile = known->second.owner;
       }
-      if (profile.empty() && node->second.type == "split" && node->second.parent == "trash") {  // (dissolved by the reducer when its pages went: the one Profile this snapshot speaks for)
-        if (now.covered.size() == 1) profile = *now.covered.begin();
-        else if (now.covered.empty()) {
-          for (const PublishNode& n : now.nodes) if (n.type == "profile") profile = profile.empty() ? n.id : std::string("?");
-          if (profile == "?") profile.clear();
-        }
+      if (profile.empty() && node->second.type == "split" && node->second.parent == "trash") {  // (dissolved by the reducer when its pages went: its Profile is certain only when the vault has one. The markers of every Profile come with each part
+        // of a snapshot, so the one this part speaks for says nothing.)
+        profile = OnlyProfileOf(*hub);
       }
       if (profile.empty() || !(now.covered.empty() || now.covered.count(profile))) continue;
       if (node->second.type == "split") {

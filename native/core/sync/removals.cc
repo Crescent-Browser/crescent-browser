@@ -265,6 +265,16 @@ std::string LivePlaceAbove(const std::map<std::string, HubNode>& nodes, const Pu
   return std::string();
 }
 
+std::string OnlyProfileOf(const std::map<std::string, HubNode>& nodes) {
+  std::string only;
+  for (const auto& [id, node] : nodes) {
+    if (node.type != "profile") continue;
+    if (!only.empty()) return std::string();
+    only = id;
+  }
+  return only;
+}
+
 std::string RescueHome(const std::map<std::string, HubNode>& nodes, const std::set<std::string>& purged, const std::string& profile, bool* create) {
   // A live Home that nothing is in is taken as it is (what is put in it makes it real). One in the Trash, or purged, or that is not the Profile's is not used: a new Space is made under an id taken
   // from the Profile and the first number free in the tree and among the purged ids, so that two computers that read the same tree make the same one.
@@ -306,11 +316,11 @@ RescueResult RescueOrphans(const std::map<std::string, HubNode>& confirmed, cons
       profile = owner->second;
     } else if (!tag && node.type == "split" && tree.Kids(container).size() < 2) {
       // A split with fewer than two members in the Trash and no mark: the reducer dissolved it when its pages were deleted (each with a mark), and what a late page put in it is left under it. Its Profile is
-      // the one the record knows it or its page in, else the only one this computer publishes.
+      // the one the record knows it or its page in, else the vault's, when the vault has only one. That this computer publishes only one says nothing: the page may be another Profile's.
       const auto known = record.entries.find(container);
       if (known != record.entries.end() && profiles.count(known->second.owner)) profile = known->second.owner;
       else if (const auto page = tree.Kids(container).empty() ? record.entries.end() : record.entries.find(tree.Kids(container)[0]); page != record.entries.end() && profiles.count(page->second.owner)) profile = page->second.owner;
-      else if (profiles.size() == 1) profile = *profiles.begin();
+      else if (const std::string only = OnlyProfileOf(confirmed); profiles.count(only)) profile = only;
     }
     if (profile.empty()) continue;  // not marked, or a Profile this computer does not publish: nothing here is its business
     std::string place;
