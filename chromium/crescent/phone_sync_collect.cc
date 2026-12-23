@@ -226,6 +226,14 @@ std::optional<std::string> NodeIds::RawId(const std::string& profile, const std:
   return key.substr(prefix.size());
 }
 
+// A SHA-1 of the text shaped as a UUID (as crescent/browser_import.cc's ImportUUID does): a made-up local id, not a security digest.
+std::string AdoptedRawId(const std::string& profile, const std::string& hub_id, int salt) {
+  std::string hex = base::ToLowerASCII(base::HexEncode(base::SHA1HashString("crescent/phone-sync/" + profile + "/" + hub_id + "#" + base::NumberToString(salt))));
+  hex[12] = '5';
+  hex[16] = '8';
+  return hex.substr(0, 8) + "-" + hex.substr(8, 4) + "-" + hex.substr(12, 4) + "-" + hex.substr(16, 4) + "-" + hex.substr(20, 12);
+}
+
 std::string NodeIds::Adopt(const std::string& profile, const std::string& hub_id, const std::function<bool(const std::string& raw)>& taken) {
   if (std::optional<std::string> raw = RawId(profile, hub_id); raw && base::Uuid::ParseLowercase(*raw).is_valid()) {
     return *raw;  // one the browser had (it comes back with its id), or one already made
@@ -235,13 +243,7 @@ std::string NodeIds::Adopt(const std::string& profile, const std::string& hub_id
     raw = uuid.AsLowercaseString();
   }
   // Anything else (or a UUID the Profile already uses for something else) gets one made from it: the same text always gives the same id, unless that one is taken too.
-  for (int salt = 0; raw.empty() || taken(raw) || hub_of_.contains(profile + "_" + raw); ++salt) {
-    // A SHA-1 of the text shaped as a UUID (as crescent/browser_import.cc's ImportUUID does): a made-up local id, not a security digest.
-    std::string hex = base::ToLowerASCII(base::HexEncode(base::SHA1HashString("crescent/phone-sync/" + profile + "/" + hub_id + "#" + base::NumberToString(salt))));
-    hex[12] = '5';
-    hex[16] = '8';
-    raw = hex.substr(0, 8) + "-" + hex.substr(8, 4) + "-" + hex.substr(12, 4) + "-" + hex.substr(16, 4) + "-" + hex.substr(20, 12);
-  }
+  for (int salt = 0; raw.empty() || taken(raw) || hub_of_.contains(profile + "_" + raw); ++salt) raw = AdoptedRawId(profile, hub_id, salt);
   if (profile + "_" + raw != hub_id) {
     Bind(profile + "_" + raw, hub_id);
   }

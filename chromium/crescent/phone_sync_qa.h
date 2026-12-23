@@ -17,7 +17,7 @@ namespace crescent::phone_sync {
 
 // Whether a field of an event may be written to the trace. Anything not listed here is left out, whatever the caller passes.
 constexpr bool IsQaTraceField(std::string_view key) {
-  for (const char* field : {"event", "port", "state", "advertising", "bonjourError", "error", "ops", "skipped", "actions", "made", "refused", "reached", "reason", "beforeDelete", "recordChanged", "replaced", "tabs", "sharing", "unpinned", "forgot", "deleted", "unnamed", "ended", "undeclared", "why", "space", "standIn", "hasSyncId", "removedOnPurpose", "folder", "step"}) {
+  for (const char* field : {"event", "port", "state", "advertising", "bonjourError", "error", "ops", "skipped", "actions", "made", "refused", "reached", "reason", "beforeDelete", "recordChanged", "replaced", "tabs", "sharing", "unpinned", "forgot", "deleted", "unnamed", "ended", "undeclared", "why", "space", "standIn", "hasSyncId", "removedOnPurpose", "folder", "step", "count", "how", "type", "unreadable"}) {
     if (key == field) {
       return true;
     }

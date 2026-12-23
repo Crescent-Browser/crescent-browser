@@ -6,7 +6,12 @@
 // Scenarios: registry (registry removed), folders (folders removed), both, old (registry and folders as they were before the new things), markers-lost (the removal markers removed), profile-id (the Profile's id
 // removed), none (nothing: use with --drop-file <names in the Profile's sync folder> or --ledger drop to remove ids.json, published.json, removals.json). delete: what the person deletes (26 pins, a folder, a
 // Space, and a Space deleted one second before the browser is killed) goes to the Hub's Trash with no question.
-// Each check prints "<label> | <what> | OK" or FAIL.
+// Each check prints "<label> | <what> | OK" or FAIL, and the run ends with one "ROW {json}" line (trashed, moved, doubled, back, error) for the table.
+// With no --scenario this tool runs every row of the table itself (one browser run each, in turn) and prints the one table:
+//   node tools/chromium-damage-matrix.mjs <browser binary> --dev-hub <crescent_dev_hub> [--only registry,ids-both] [--more 15]
+// Rows: registry, folders, both (registry and folders), old (both a day old), prefs-all (Preferences removed whole), published (published.json), ids-one, ids-both, ids-old (ids.json and its backup a day old: the bindings made since
+// are gone), removals, markers-lost, profile-id, local-state (Local State without one Profile), session (the session files), delete (26 pins, a folder with pages, a Space, one more killed a second after), delete-offline.
+// The host's rows are in tools/chromium-damage-matrix-host.mjs.
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {randomUUID} from 'node:crypto';
@@ -23,6 +28,37 @@ const binary = await findTestBrowser(process.argv[2]);
 const flag = name => { const i = process.argv.indexOf(name); return i === -1 ? undefined : process.argv[i + 1]; };
 const devHub = flag('--dev-hub');
 if (!devHub) throw Error('Give --dev-hub <crescent_dev_hub binary> (cmake -S native/core/sync -B build/sync -G Ninja && cmake --build build/sync --target crescent_dev_hub).');
+// No --scenario: every row of the table, one browser run each, in turn; their "ROW" lines make the one table at the end.
+if (!flag('--scenario')) {
+  const rows = [
+    ['registry', ['--scenario', 'registry']], ['folders', ['--scenario', 'folders']], ['both', ['--scenario', 'both']], ['old (both a day old)', ['--scenario', 'old']],
+    ['prefs-all', ['--scenario', 'prefs-all']], ['published.json', ['--scenario', 'none', '--drop-file', 'published.json']],
+    ['ids.json (one copy)', ['--scenario', 'ids-one']], ['ids.json (both copies)', ['--scenario', 'ids-both']], ['ids.json (a day old)', ['--scenario', 'ids-old']],
+    ['removals.json', ['--scenario', 'none', '--ledger', 'drop']], ['markers', ['--scenario', 'markers-lost']], ['profile id', ['--scenario', 'profile-id']],
+    ['Local State, one Profile out', ['--scenario', 'local-state']], ['session files', ['--scenario', 'session']],
+    ['delete: 26 pins, folder, Space; killed 1 s after', ['--scenario', 'delete']], ['delete: the same offline', ['--scenario', 'delete-offline']],
+  ];
+  const only = (flag('--only') ?? '').split(',').filter(Boolean);
+  const results = [];
+  for (const [name, args] of rows) {
+    if (only.length && !only.some(o => name.startsWith(o))) continue;
+    const out = await new Promise(done => {
+      let text = '';
+      const child = spawn(process.execPath, [new URL(import.meta.url).pathname, process.argv[2], '--dev-hub', devHub, '--label', name, ...args, ...process.argv.slice(3).filter((a, i, all) => ['--more', '--headed'].includes(a) || ['--more'].includes(all[i - 1]))], {stdio: ['ignore', 'pipe', 'pipe']});
+      child.stdout.on('data', d => { text += d; });
+      child.stderr.on('data', d => { text += d; });
+      child.on('close', () => done(text));
+    });
+    const line = out.split('\n').find(l => l.startsWith('ROW '));
+    results.push(line ? JSON.parse(line.slice(4)) : {label: name, error: 'the run failed: ' + out.trim().split('\n').slice(-2).join(' / ').slice(0, 160)});
+    console.error(out.split('\n').filter(l => l.startsWith(name + ' |')).join('\n'));
+  }
+  const cell = (v, bad) => v === undefined || v === null ? '?' : bad(v) ? v + ' !' : String(v);
+  console.log('| row | trashed on the Hub | moved | doubled | everything back (s, max 120) | error left |');
+  console.log('|---|---|---|---|---|---|');
+  for (const r of results) console.log(`| ${r.label} | ${cell(r.trashed, v => v !== 0)} | ${cell(r.moved, v => v !== 0)} | ${cell(r.doubled, v => v !== 0)} | ${r.back === null ? 'NOT BACK !' : cell(r.back, () => false)} | ${r.error ? r.error + ' !' : 'none'} |`);
+  process.exit(0);
+}
 const headed = process.argv.includes('--headed');
 // --empty-registry: the starter Profile has no Space at all (the sidebar gives it one only when something needs it): linking gives it its first Space, which becomes the Hub's first.
 const emptyRegistry = process.argv.includes('--empty-registry');
@@ -98,10 +134,11 @@ try {
   await writeFile(join(profile, 'Default', 'Preferences'), JSON.stringify({crescent: {onboarding: {completed: true}, ...(ownLibrary ? {workspace_registry: {version: 1, spaces: [{id: rawS1, name: 'Home (this Mac\'s name)'}, {id: rawOnly, name: 'Only here'}]}} : emptyRegistry ? {} : {workspace_registry: {version: 1, spaces: [{id: randomUUID(), name: 'Space 1'}]}})}}));
   // The Hub: its own Profile P (the one that "hosts" it) with two Spaces, a folder, three pins and a Favorite.
   const port = await freePort();
-  hub = spawn(devHub, ['--state', join(dir, 'hub'), '--host', lan.address, '--port', String(port), '--auto-approve', '--no-bonjour', '--hub-mac-profile', P, '--hub-mac-name', 'Hub Mini', '--code-file', files.code],
+  const startHub = () => { hub = spawn(devHub, ['--state', join(dir, 'hub'), '--host', lan.address, '--port', String(port), '--auto-approve', '--no-bonjour', '--hub-mac-profile', P, '--hub-mac-name', 'Hub Mini', '--code-file', files.code],
     {stdio: ['pipe', 'pipe', 'pipe']});
-  hub.stdout.on('data', d => hubLog.push(d.toString()));
-  hub.stderr.on('data', d => hubLog.push(d.toString()));
+    hub.stdout.on('data', d => hubLog.push(d.toString()));
+    hub.stderr.on('data', d => hubLog.push(d.toString())); };
+  startHub();
   await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub made a pairing code', 20000);
   const Q = randomUUID();  // another Profile the Hub has: made for this Mac, once, at the first join (B2)
   command([
@@ -200,68 +237,89 @@ try {
   await pauseFor('library-arrived');
 
 
-  // ---- From here: folders, Spaces and pins lost with preferences damaged, and what the person deleted (docs/plans/removals-without-questions.md, "Proof") ----
-  const {readdir} = await import('node:fs/promises');
+  // ---- From here: folders, Spaces and pins lost with preferences or the sync files damaged, and what the person deleted (docs/plans/removals-without-questions.md, "Proof") ----
   await until(async () => { const st = await lastState(); return st && MORE.every(m => st.nodes.some(n => n.id === m)); }, 'the more pins arrived');
   await pause(8000);
   const prefsFile = join(profile, 'Default', 'Preferences');
+  const clientDir = join(profile, 'Crescent Sync Client');
   const editPrefs = async f => { const p = JSON.parse(await readFile(prefsFile, 'utf8')); f(p.crescent ?? (p.crescent = {})); await writeFile(prefsFile, JSON.stringify(p)); };
   const scenario = flag('--scenario') ?? 'registry';
-  const kinds = state => { const out = {space: 0, folder: 0, pin: 0}; for (const n of state.nodes) if (n.type in out) out[n.type]++; return out; };
   const liveKinds = tree => { const out = {space: 0, folder: 0, pin: 0}; for (const n of live(tree)) if (n.type in out) out[n.type]++; return out; };
   const trashedCount = tree => [...tree.values()].filter(n => n.parent === 'trash').length;
   const edit = async edits => writeFile(files.edits, JSON.stringify(edits));
   const label = flag('--label') ?? scenario;
   const report = (what, ok) => console.log(`${label} | ${what} | ${ok ? 'OK' : 'FAIL'}`);
+  const row = extra => console.log('ROW ' + JSON.stringify({label, ...extra}));
+  // Seconds until `check` holds (polled), or null after `ms`.
+  const waited = async (check, ms) => { const t0 = Date.now(); for (;;) { if (await check().catch(() => false)) return Math.round((Date.now() - t0) / 1000); if (Date.now() - t0 > ms) return null; await pause(1500); } };
+  const placesOf = tree => new Map([...tree].filter(([, n]) => n.parent !== 'trash').map(([k, n]) => [k, n.parent]));
+  const movedBetween = (before, after) => [...before].filter(([k, p]) => after.has(k) && after.get(k).parent !== p && after.get(k).parent !== 'trash').map(([k]) => k.slice(-6));
+  // More live Spaces, folders or pins than before, and two live Spaces of one name: something made twice.
+  const doubledBetween = (before, after) => {
+    const a = liveKinds(before), b = liveKinds(after);
+    const names = new Map(); for (const n of live(after)) if (n.type === 'space') names.set(n.name, (names.get(n.name) ?? 0) + 1);
+    return Math.max(0, b.space - a.space) + Math.max(0, b.folder - a.folder) + Math.max(0, b.pin - a.pin) + [...names.values()].filter(c => c > 1).length;
+  };
+  const lastError = async mark => (await trace()).slice(mark).filter(e => e.event === 'phase').at(-1)?.error ?? '';
+  const finish = async () => { await browser.stop(); hubSay('quit'); await pause(500); hub.kill('SIGTERM'); if (process.env.CRESCENT_QA_KEEP) console.error('kept ' + dir); else await rm(dir, {recursive: true, force: true}); process.exit(0); };
 
-  if (scenario === 'delete') {
-    // What the person deletes goes to the other computer at once, with no question, of any size; also when the browser is killed a second after.
-    const NS = id(), NF = id();
+  if (scenario === 'delete' || scenario === 'delete-offline') {
+    // What the person deletes goes to the other computer at once, with no question, of any size; also when the browser is killed a second after, and when the Hub cannot be reached meanwhile.
+    const offline = scenario === 'delete-offline';
+    const NS = id(), NF = id(), KS = id(), KP = id();
     const pins = Array.from({length: 30}, () => id());
-    await edit([{op: 'create', type: 'space', id: NS, name: 'Big space'}, {op: 'create', type: 'folder', id: NF, parent: NS, name: 'Big folder'}, ...pins.map((p, i) => ({op: 'create', type: 'pin', id: p, parent: i < 28 ? NF : NS, url: 'https://example.com/big' + i, title: 'Big ' + i}))]);
-    const hubId = raw => raw;
-    await until(async () => { const t = await hubTree(); return pins.every(p => t.has(hubId(p))); }, 'the new things reached the Hub', 120000);
-    const before = trashedCount(await hubTree());
+    await edit([{op: 'create', type: 'space', id: NS, name: 'Big space'}, {op: 'create', type: 'folder', id: NF, parent: NS, name: 'Big folder'}, ...pins.map((p, i) => ({op: 'create', type: 'pin', id: p, parent: i < 28 ? NF : NS, url: 'https://example.com/big' + i, title: 'Big ' + i})),
+      {op: 'create', type: 'space', id: KS, name: 'Killed space'}, {op: 'create', type: 'pin', id: KP, parent: KS, url: 'https://example.com/k', title: 'K'}]);
+    await until(async () => { const t = await hubTree(); return pins.every(p => t.has(p)) && t.has(KP); }, 'the new things reached the Hub', 120000);
+    await pause(3000);
+    const before = await hubTree(), trashedBefore = trashedCount(before), placesBefore = placesOf(before);
     const mark = (await trace()).length;
+    if (offline) { hubSay('quit'); await pause(500); hub.kill('SIGTERM'); await pause(1500); }
+    const trashed = async ids => { const t = await hubTree(); return ids.every(i => t.get(i)?.parent === 'trash'); };
+    const deleted = [...pins, NF, NS, KS, KP];
     await edit(pins.slice(0, 26).map(p => ({op: 'remove', type: 'pin', id: p})));  // 26 pins: more than the old limit
-    await until(async () => { const t = await hubTree(); return pins.slice(0, 26).every(p => t.get(hubId(p))?.parent === 'trash'); }, '26 pins deleted here went to the Hub\'s Trash with no question', 120000);
-    report('26 pins deleted at once reached the Trash', true);
+    if (!offline) { report('26 pins deleted at once reached the Trash', !!await waited(() => trashed(pins.slice(0, 26)), 120000)); }
+    await pause(offline ? 2000 : 0);
     await edit([{op: 'remove', type: 'folder', id: NF}]);
-    await until(async () => (await hubTree()).get(hubId(NF))?.parent === 'trash', 'a folder deleted here went to the Trash', 120000);
-    report('a folder deleted here reached the Trash', true);
+    if (!offline) report('a folder with pages deleted here reached the Trash', !!await waited(() => trashed([NF]), 120000));
+    await pause(offline ? 2000 : 0);
     await edit([{op: 'remove', type: 'space', id: NS}]);
-    await until(async () => (await hubTree()).get(hubId(NS))?.parent === 'trash', 'a Space deleted here went to the Trash', 120000);
-    report('a Space deleted here reached the Trash', true);
-    report('no question was asked', !(await trace()).slice(mark).some(e => e.held));
-    // A deletion made and the browser killed a second later: it still goes, once, and nothing comes back.
-    const KS = id(), KP = id();
-    await edit([{op: 'create', type: 'space', id: KS, name: 'Killed space'}, {op: 'create', type: 'pin', id: KP, parent: KS, url: 'https://example.com/k', title: 'K'}]);
-    await until(async () => (await hubTree()).get(hubId(KS))?.parent === P, 'the Space to be killed reached the Hub', 120000).catch(() => null);
+    if (!offline) report('a Space deleted here reached the Trash', !!await waited(() => trashed([NS]), 120000));
+    await pause(offline ? 2000 : 0);
     await edit([{op: 'remove', type: 'space', id: KS}]);
     await pause(1000);
-    await browser.kill();
+    await browser.kill();  // killed a second after the last deletion
+    if (offline) { startHub(); await until(() => readFile(files.code, 'utf8').catch(() => ''), 'the Hub is back', 20000); }
     await startBrowser();
-    await until(async () => (await hubTree()).get(hubId(KS))?.parent === 'trash', 'the Space deleted just before a kill went to the Trash after the restart', 150000);
+    const t0 = Date.now();
+    const back = await waited(() => trashed(deleted), 120000);
     await pause(20000);
     const after = await hubTree();
-    report('the Space deleted just before the kill is in the Trash and stayed', after.get(hubId(KS))?.parent === 'trash' && !(await lastState()).nodes.some(n => n.id === hubId(KS)));
-    report('only what was deleted is in the Trash', trashedCount(after) === before + 26 + 1 + 1 + 1 + 1 + 0 || trashedCount(after) >= before + 29);
-    await browser.stop(); hubSay('quit'); await pause(500); hub.kill('SIGTERM'); await rm(dir, {recursive: true, force: true}); process.exit(0);
+    const extra = trashedCount(after) - trashedBefore - deleted.length;  // trashed beyond what the person deleted
+    const moved = movedBetween(placesBefore, after).filter(k => !deleted.some(d => d.endsWith(k)));
+    report(`everything deleted is in the Trash (${deleted.length}) and stayed`, back !== null && deleted.every(d => after.get(d)?.parent === 'trash'));
+    report('no question was asked', !(await trace()).slice(mark).some(e => e.held));
+    row({trashed: extra, moved: moved.length, doubled: doubledBetween(before, after), back, error: await lastError(mark)});
+    await finish();
   }
 
-  // Something new is made here and told to the Hub; the preferences are then damaged or put back as they were a moment ago; nothing may be trashed, and everything comes back.
+  // Something new is made here and told to the Hub; the preferences or files are then damaged or put back as they were a moment ago; nothing may be trashed, moved or made twice, and everything comes back.
   const NS = id(), NF = id(), NP = id(), ES = id();
-  const hubId = raw => raw;
-  let older = null;  // the Profile's registry and folders as they were before the new things (the "day old" copy)
+  const UH = randomUUID(), UHP = randomUUID();  // a Space and a pin the Hub made under plain ids (as a phone does): the browser binds them (ids.json)
+  let older = null;  // the Profile's registry, folders and ids as they were before the new things (the "day old" copy)
   await browser.stop(); await pause(1500);
   await editPrefs(c => { older = {workspace_registry: structuredClone(c.workspace_registry), sidebar_folders: structuredClone(c.sidebar_folders)}; });
+  older.ids = {a: await readFile(join(clientDir, 'ids.json'), 'utf8').catch(() => null), b: await readFile(join(clientDir, 'ids.json.backup'), 'utf8').catch(() => null)};
   await startBrowser();
   await until(async () => (await lastState()), 'the browser read its Profile', 90000);
+  command([create(UH, 'space', P, 'u', {name: 'Made on a phone'}), create(UHP, 'pin', UH, 'i', {url: 'https://example.com/uhp', title: 'Phone pin'})]);
+  await until(async () => { const st = await lastState(); return st && st.nodes.some(n => n.id === UH) && st.nodes.some(n => n.id === UHP); }, 'the phone\'s Space reached the browser', 120000);
   await edit([{op: 'create', type: 'space', id: NS, name: 'Made later'}, {op: 'create', type: 'space', id: ES, name: 'Empty one'}, {op: 'create', type: 'folder', id: NF, parent: S1, name: 'New folder'}, {op: 'create', type: 'pin', id: NP, parent: NF, url: 'https://example.com/np', title: 'New pin'}]);
-  await until(async () => { const t = await hubTree(); return t.has(hubId(NS)) && t.has(hubId(NF)) && t.has(hubId(NP)) && t.has(hubId(ES)); }, 'the new things reached the Hub', 120000);
+  await until(async () => { const t = await hubTree(); return t.has(NS) && t.has(NF) && t.has(NP) && t.has(ES); }, 'the new things reached the Hub', 120000);
   await pause(5000);
-  const hubBefore = await hubTree(), placeBefore = new Map([...hubBefore].map(([k, n]) => [k, n.parent])), trashedBefore = trashedCount(hubBefore), liveBefore = liveKinds(hubBefore);
+  const hubBefore = await hubTree(), placeBefore = placesOf(hubBefore), trashedBefore = trashedCount(hubBefore);
   await browser.stop(); await pause(1500);
+  const wasIds = await readFile(join(clientDir, 'ids.json'), 'utf8').catch(() => null);
   await editPrefs(c => {
     if (scenario === 'registry' || scenario === 'both') delete c.workspace_registry;
     if (scenario === 'folders' || scenario === 'both') delete c.sidebar_folders;
@@ -269,25 +327,30 @@ try {
     if (scenario === 'markers-lost') { delete c.removal_markers; }
     if (scenario === 'profile-id') delete c.profile_id;
   });
-  if (flag('--ledger') === 'drop') await rm(join(profile, 'Crescent Sync Client', 'removals.json'), {force: true});
-  for (const f of (flag('--drop-file') ?? '').split(',').filter(Boolean)) await rm(join(profile, 'Crescent Sync Client', f), {force: true});
+  if (scenario === 'prefs-all') for (const f of ['Preferences', 'Secure Preferences']) await rm(join(profile, 'Default', f), {force: true});
+  if (scenario === 'ids-one') await rm(join(clientDir, 'ids.json'), {force: true});
+  if (scenario === 'ids-both') for (const f of ['ids.json', 'ids.json.backup']) await rm(join(clientDir, f), {force: true});
+  if (scenario === 'ids-old') for (const [f, text] of [['ids.json', older.ids.a], ['ids.json.backup', older.ids.b]]) text === null ? await rm(join(clientDir, f), {force: true}) : await writeFile(join(clientDir, f), text);
+  if (scenario === 'local-state') { const f = join(profile, 'Local State'); const ls = JSON.parse(await readFile(f, 'utf8')); delete ls.profile?.info_cache?.['Profile 1']; await writeFile(f, JSON.stringify(ls)); }
+  if (scenario === 'session') for (const d of ['Sessions', 'Sessions_Encrypted']) await rm(join(profile, 'Default', d), {recursive: true, force: true});
+  if (flag('--ledger') === 'drop') await rm(join(clientDir, 'removals.json'), {force: true});
+  for (const f of (flag('--drop-file') ?? '').split(',').filter(Boolean)) await rm(join(clientDir, f), {force: true});
   const mark = (await trace()).length; await startBrowser();
-  await until(async () => (await trace()).slice(mark).filter(e => e.event === 'state')[0], 'the browser reads its Profile again', 90000).catch(() => null);
-  await pause(90000);
+  const wanted2 = [NS, ES, NF, NP, UH, UHP];
+  const back = await waited(async () => { const st = (await trace()).slice(mark).filter(e => e.event === 'state').at(-1); return st && wanted2.every(w => st.nodes.some(n => n.id === w)); }, 120000);
+  await pause(back === null ? 5000 : 30000);  // a late trashing or move would show in this time
   const hubAfter = await hubTree(), end = (await trace()).slice(mark).filter(e => e.event === 'state').at(-1);
-  const liveAfter = liveKinds(hubAfter), trashedAfter = trashedCount(hubAfter);
-  const wanted2 = [NS, ES, NF, NP].map(hubId);
+  const trashedAfter = trashedCount(hubAfter), liveBefore = liveKinds(hubBefore), liveAfter = liveKinds(hubAfter);
+  const moved = movedBetween(placeBefore, hubAfter), doubled = doubledBetween(hubBefore, hubAfter);
   report(`nothing new in the Hub's Trash (${trashedBefore} -> ${trashedAfter})`, trashedAfter === trashedBefore);
-  report(`the Hub still has them live (spaces ${liveBefore.space} -> ${liveAfter.space}, folders ${liveBefore.folder} -> ${liveAfter.folder}, pins ${liveBefore.pin} -> ${liveAfter.pin})`, wanted2.every(w => live(hubAfter).some(n => n.id === w)) && liveAfter.space >= liveBefore.space && liveAfter.folder >= liveBefore.folder && liveAfter.pin >= liveBefore.pin);
-  console.log('EVENTS ' + (await trace()).slice(mark).filter(e => e.event !== 'look').map(e => JSON.stringify(e).slice(0, 160)).slice(0, 14).join('\n'));
-  const states = (await trace()).slice(mark).filter(e => e.event === 'state');
-  console.log(`${label} | states ${states.length}, last has ${end ? end.nodes.length : '?'} nodes, missing: ${end ? wanted2.filter(w => !end.nodes.some(n => n.id === w)).map(w => w.slice(-6)).join(',') : '?'}; events: ${[...new Set((await trace()).slice(mark).map(e => e.event))].join(',')}`);
-  const moved = [...placeBefore].filter(([k, p]) => hubAfter.has(k) && hubAfter.get(k).parent !== p).map(([k]) => k.slice(-6));
+  report(`the Hub still has them live (spaces ${liveBefore.space} -> ${liveAfter.space}, folders ${liveBefore.folder} -> ${liveAfter.folder}, pins ${liveBefore.pin} -> ${liveAfter.pin})`, wanted2.every(w => live(hubAfter).some(n => n.id === w)));
   report(`nothing moved on the Hub (${moved.length} moved: ${moved.slice(0, 5).join(',')})`, moved.length === 0);
-  { const pf = JSON.parse(await readFile(prefsFile, 'utf8')).crescent ?? {}; const idFile = await readFile(join(profile, 'Default', 'crescent-profile-id.txt'), 'utf8').catch(() => 'none'); console.log(`${label} | profile id now ${String(pf.profile_id).slice(0, 8)} (Hub's ${P.slice(0, 8)}), id file ${idFile.trim().slice(0, 8)}, state profile ${end?.nodes?.find(n => n.type === 'profile')?.id?.slice(0, 8)}`); }
-  { const cr = JSON.parse(await readFile(prefsFile, 'utf8')).crescent ?? {}; console.log(`${label} | registry spaces: ${(cr.workspace_registry?.spaces ?? []).map(sp => sp.name + (sp.standin ? '(standin)' : '')).join(', ')}; stand-in events: ${(await trace()).slice(mark).filter(e => /stand/.test(e.event)).length}`); }
-  report('and the browser has them again', !!end && wanted2.every(w => end.nodes.some(n => n.id === w)));
-  await browser.stop(); hubSay('quit'); await pause(500); hub.kill('SIGTERM'); await rm(dir, {recursive: true, force: true}); process.exit(0);
+  report(`nothing made twice (${doubled})`, doubled === 0);
+  console.log('EVENTS ' + (await trace()).slice(mark).filter(e => e.event !== 'look').map(e => JSON.stringify(e).slice(0, 160)).slice(0, 24).join('\n'));
+  { const cr = JSON.parse(await readFile(prefsFile, 'utf8').catch(() => '{}')).crescent ?? {}; console.log(`${label} | registry spaces: ${(cr.workspace_registry?.spaces ?? []).map(sp => sp.name + (sp.standin ? '(standin)' : '')).join(', ')}`); }
+  report(`everything back in the browser (${back === null ? 'not within 120 s' : back + ' s'})`, !!end && wanted2.every(w => end.nodes.some(n => n.id === w)));
+  row({trashed: trashedAfter - trashedBefore, moved: moved.length, doubled, back, error: await lastError(mark)});
+  await finish();
 } catch (error) {
   console.error(hubLog.join('').slice(-3000));
   console.error((await readFile(files.trace, 'utf8').catch(() => '')).split('\n').filter(l => !l.includes('"event":"state"')).slice(-40).join('\n'));

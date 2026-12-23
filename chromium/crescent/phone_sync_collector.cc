@@ -24,6 +24,7 @@
 #include "base/functional/bind.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "base/json/json_reader.h"
 #include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
 #include "base/strings/escape.h"
@@ -54,6 +55,9 @@
 #include "crescent/browser_import.h"
 #include "crescent/command_bar.h"
 #include "crescent/imported_state.h"
+#include "base/command_line.h"
+#include "crescent/mac_sync.h"
+#include "crescent/phone_sync.h"
 #include "crescent/phone_sync_collect.h"
 #include "crescent/profile_id_file.h"
 #include "crescent/quick_window.h"
@@ -496,6 +500,11 @@ std::optional<CollectedProfile> ReadProfile(Profile* profile, const std::vector<
   // A stand-in Space that the person has put a pin or a folder in is theirs for good: the flag goes from the registry now, not only from this snapshot (a pin removed again later does not take the Space back from the Hub).
   for (CollectedSpace& space : out.spaces) {
     if (!space.stand_in || !StandInIsClaimed(out, space) || !prefs->IsUserModifiablePreference(kWorkspaceRegistryPref)) continue;
+    {
+      size_t pins_there = 0;
+      for (const CollectedPin& one : out.pins) if (!one.favorite && one.space == space.id) ++pins_there;
+      TraceHomeEvent(base::DictValue().Set("event", "stand-in-claimed").Set("space", space.id).Set("count", static_cast<int>(pins_there)));
+    }
     base::DictValue registry_copy = prefs->GetDict(kWorkspaceRegistryPref).Clone();
     for (base::Value& value : *registry_copy.FindList("spaces")) {
       if (base::DictValue* record = value.GetIfDict(); record && Str(*record, "id") == space.id) { record->Remove(kSpaceStandInKey); record->Remove(kSpaceStandInPinsKey); }
@@ -917,6 +926,12 @@ crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std
   return snapshot;
 }
 
+void TraceHomeEvent(base::DictValue line) {
+  const auto* command_line = base::CommandLine::ForCurrentProcess();
+  if (command_line->HasSwitch("crescent-mac-sync-qa")) crescent::mac_sync::MacSync::Get()->TraceHub(line.Clone());
+  if (command_line->HasSwitch("crescent-phone-sync-qa")) PhoneSync::Get()->Trace(std::move(line));
+}
+
 bool HasLiveEntry(const crescent::sync::Published& published, const std::string& id) {
   const auto entry = published.entries.find(id);
   return entry != published.entries.end() && entry->second.gone_at == 0;
@@ -1013,6 +1028,92 @@ bool BindStandIns(const std::vector<StandInProfile>& profiles, NodeIds& ids, con
     trace(base::DictValue().Set("event", "stand-in").Set("folder", folder).Set("space", space));
   }
   return bound;
+}
+
+bool RecordHasThings(const std::string& record) {
+  const crescent::sync::Published published = crescent::sync::Published::Parse(record);
+  return std::ranges::any_of(published.entries, [](const auto& entry) { return entry.second.gone_at == 0 && (entry.second.type == "space" || entry.second.type == "folder" || entry.second.type == "pin"); });
+}
+
+namespace {
+std::string TextOf(const std::string& json, const char* key) {
+  const std::optional<base::DictValue> dict = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+  const std::string* text = dict ? dict->FindString(key) : nullptr;
+  return text ? *text : std::string();
+}
+}  // namespace
+
+bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record_text,
+                    base::FunctionRef<void(base::DictValue)> trace) {
+  const crescent::sync::Published record = crescent::sync::Published::Parse(record_text);
+  const std::map<std::string, std::string> profile_of = ProfilesOfNodes(snapshot);
+  std::set<std::string> have;
+  for (const crescent::sync::PublishNode& node : snapshot.nodes) have.insert(node.id);
+  const auto kind = [](const std::string& type) { return type == "space" || type == "folder" || type == "pin"; };
+  bool changed = false;
+  for (const std::string& profile : profiles) {
+    if (!snapshot.covered.contains(profile)) continue;
+    // The record's things the browser has no node for, that the Hub has live and nobody deleted.
+    std::vector<std::pair<std::string, const crescent::sync::Published::Entry*>> lost;
+    for (const auto& [id, entry] : record.entries) {
+      if (entry.gone_at != 0 || entry.owner != profile || !kind(entry.type) || have.contains(id)) continue;
+      const auto on_hub = hub.find(id);
+      if (on_hub == hub.end() || on_hub->second.parent == "trash" || snapshot.removals.contains(id) || snapshot.removed_spaces.contains(id)) continue;
+      const auto removed = snapshot.removed_pins.find(profile);
+      if (removed != snapshot.removed_pins.end() && removed->second.contains(id)) continue;
+      lost.emplace_back(id, &entry);
+    }
+    if (lost.empty()) continue;
+    // The browser's nodes the Hub and the record have nothing of: new here, or the same thing under another id.
+    std::vector<std::pair<std::string, const crescent::sync::PublishNode*>> fresh;  // raw id, node
+    for (const crescent::sync::PublishNode& node : snapshot.nodes) {
+      if (!kind(node.type) || snapshot.made_up_spaces.contains(node.id) || record.entries.contains(node.id) || hub.contains(node.id)) continue;
+      const auto owner = profile_of.find(node.id);
+      if (owner == profile_of.end() || owner->second != profile) continue;
+      if (const std::optional<std::string> raw = ids.RawId(profile, node.id)) fresh.emplace_back(*raw, &node);
+    }
+    if (fresh.empty()) continue;
+    std::set<std::string> taken;  // fresh nodes already matched
+    const auto bind = [&](const std::string& hub_id, size_t at, const char* how) {
+      ids.Keep(profile, fresh[at].first, hub_id);
+      taken.insert(fresh[at].first);
+      changed = true;
+      trace(base::DictValue().Set("event", "ids-recovered").Set("how", how).Set("type", fresh[at].second->type).Set("space", hub_id));
+    };
+    std::vector<std::pair<std::string, const crescent::sync::Published::Entry*>> left;
+    for (const auto& one : lost) {
+      bool found = false;
+      for (size_t i = 0; i < fresh.size() && !found; ++i) {
+        if (taken.contains(fresh[i].first) || fresh[i].second->type != one.second->type) continue;
+        bool same = fresh[i].first == base::ToLowerASCII(one.first);
+        for (int salt = 0; salt < 3 && !same; ++salt) same = fresh[i].first == AdoptedRawId(profile, one.first, salt);
+        if (same) {
+          bind(one.first, i, "id");
+          found = true;
+        }
+      }
+      if (!found) left.push_back(one);
+    }
+    // What is left, one of a kind: the same address, the same name, or the only Space either side has.
+    for (const auto& one : left) {
+      const std::string type = one.second->type;
+      const std::string text = type == "pin" ? TextOf(one.second->content, "url") : TextOf(one.second->meta, "name");
+      std::vector<size_t> same;
+      size_t alone = 0, others = 0;
+      for (size_t i = 0; i < fresh.size(); ++i) {
+        if (taken.contains(fresh[i].first) || fresh[i].second->type != type) continue;
+        ++alone;
+        if (!text.empty() && (type == "pin" ? fresh[i].second->url : fresh[i].second->name) == text) same.push_back(i);
+      }
+      for (const auto& two : left) if (two.second->type == type) ++others;
+      if (same.size() == 1 && std::ranges::count_if(left, [&](const auto& two) { return two.second->type == type && (type == "pin" ? TextOf(two.second->content, "url") : TextOf(two.second->meta, "name")) == text; }) == 1) {
+        bind(one.first, same.front(), "text");
+      } else if (type == "space" && alone == 1 && others == 1) {
+        for (size_t i = 0; i < fresh.size(); ++i) if (!taken.contains(fresh[i].first) && fresh[i].second->type == type) { bind(one.first, i, "only-space"); break; }
+      }
+    }
+  }
+  return changed;
 }
 
 }  // namespace crescent::phone_sync

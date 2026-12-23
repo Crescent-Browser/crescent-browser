@@ -279,7 +279,7 @@ class PhoneSync : private ProfileDeletionObserver {
   void OnPublished(PublishOutcome outcome);
   // The ids of what a phone made (ids.json): read at the start, and again at the next look while the file cannot be read.
   void LoadNodeIds();
-  void OnNodeIdsRead(std::optional<std::string> text);
+  void OnNodeIdsRead(std::optional<std::string> text, bool record_has_things);
   // Whether the record of what was sent, and the ids with it, can be read: while they can't, nothing is sent or brought in and the person is told why.
   void NoteRecordReadable(bool readable);
   // A phone's changes, brought into the browser (native/core/sync/apply.h): on the Hub's "changed" event, once at the start and when a Profile can be read again (ApplyCoverage),
@@ -460,6 +460,8 @@ class PhoneSync : private ProfileDeletionObserver {
   // node_ids_ after a round has adopted the Hub's Spaces, and aged by a timer.
   std::unique_ptr<crescent::OtherComputersFeed> other_feed_;
   uint64_t hub_generation_ = 0;  // bumped each time a Hub service is opened (OnEncryptor): an apply read belongs to the one it was asked of
+  // ids.json could not be read (or is not there) while the record has things: nothing is sent until RecoverLostIds has matched them with what the Hub has (docs/plans/removals-without-questions.md, 7.8).
+  bool ids_lost_ = false;
   bool node_ids_loaded_ = false;
   bool ledger_reading_ = false;  // removals.json is being read
   bool node_ids_loading_ = false;

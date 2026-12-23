@@ -35,6 +35,9 @@ namespace crescent::phone_sync {
 crescent::sync::PublishSnapshot CollectPublishSnapshot(std::map<std::string, std::string>* folders, const NodeIds* ids, const std::set<std::string>* only_folders,
                                                        const std::set<std::string>* excluded_folders);
 
+// A line for each QA trace that is switched on (the joined computer's, the Hub's); nothing, and no object made, when neither is.
+void TraceHomeEvent(base::DictValue line);
+
 // Whether the record has `id` as a node this computer still has (not one it dropped, which the Hub has in the Trash or has since brought back).
 bool HasLiveEntry(const crescent::sync::Published& published, const std::string& id);
 // The first Space, by position, of the Hub's Profile `remote` ("" for none): the one a stand-in or a starter Space stands for. `held`: one another Profile here still has (moved on the Hub, not here yet) is never
@@ -50,6 +53,16 @@ struct StandInProfile {
 // and on the computer that hosts the Hub (all its Profiles). True when `ids` or `record` changed: the caller saves the ids, then the record, and ends the round with nothing changed in the browser and nothing sent.
 // `trace` gets the QA lines: each binding, and why a stand-in was not bound (once for each reason a folder gives).
 bool BindStandIns(const std::vector<StandInProfile>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, std::string& record, base::FunctionRef<void(base::DictValue)> trace);
+
+// ids.json says which of this browser's things is which on the Hub, where the two differ (phone_sync_collect.h: NodeIds). When it is lost, or a day old, a thing the record says this computer has on the Hub (live,
+// its own, no mark that the person deleted it) is one the browser has no node for, and the browser has a node the Hub has not: the same thing under another id. They are matched, as a first join matches
+// them: by the id the browser gave it when it adopted the Hub's (the Hub's own id when that is a UUID, else the one made from it: AdoptedRawId), else a Space with the only Space of its Profile that
+// lacks one (the starter Space bound to the Hub's first), a pin by its address, a folder by its name, each alone of its kind. Nothing is changed in the browser, nothing is sent: the caller saves `ids` and
+// ends the round (docs/plans/removals-without-questions.md, 7.8). `snapshot` is the browser as it reads now (covered Profiles only), `profiles` the Hub Profiles this computer speaks for. True when `ids` changed.
+bool RecoverLostIds(const crescent::sync::PublishSnapshot& snapshot, const std::set<std::string>& profiles, NodeIds& ids, const std::map<std::string, crescent::sync::HubNode>& hub, const std::string& record,
+                    base::FunctionRef<void(base::DictValue)> trace);
+// Whether a record that has things of the Profiles this computer speaks for, with no ids.json to say which is which: the ids are then taken for lost, and nothing is sent until RecoverLostIds has looked.
+bool RecordHasThings(const std::string& record);
 
 // How many pins the Profile has (what the snapshot would list of it: the pins its windows hold, the ones it keeps and an import's not made yet) and how many of them are Favorites, for the
 // dialog that deletes it; nullopt for a Profile with no window open that the browser keeps no pins for (never opened since it started): not known, not 0.

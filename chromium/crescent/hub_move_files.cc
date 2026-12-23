@@ -15,6 +15,7 @@
 #include "base/values.h"
 #include "components/prefs/pref_service.h"
 #include "crescent/held_folders.h"
+#include "crescent/phone_sync_collect.h"
 #include "crescent/phone_sync_files.h"
 #include "crescent/phone_sync_model.h"
 #include "crescent/profile_delete_policy.h"
@@ -36,6 +37,18 @@ std::string StrOf(const base::DictValue& dict, const char* key) {
 bool WriteWhole(const base::FilePath& path, const std::string& text) {
   return base::ImportantFileWriter::WriteFileAtomically(path, text, "CrescentHubMove");
 }
+
+// ids.json is kept twice (phone_sync_collect.h: WriteIdsFile). A move of the Hub carries what is read of the two, and writes both copies where it goes, so that the new Hub is as well kept as the old one was.
+// True when there is no ids.json at all, or it was carried; false when one is there and what is read of it is empty or not whole (the move waits).
+namespace {
+bool CarryIds(const base::FilePath& from_folder, const base::FilePath& to_folder) {
+  const base::FilePath from = from_folder.AppendASCII("ids.json");
+  if (!base::PathExists(from) && !base::PathExists(from.AddExtensionASCII("backup"))) return true;
+  const std::optional<std::string> text = phone_sync::ReadIdsFile(from);
+  if (!text || text->empty() || !phone_sync::NodeIds::Read(*text)) return false;
+  return phone_sync::WriteIdsFile(to_folder.AppendASCII("ids.json"), *text);
+}
+}  // namespace
 
 std::string ClientFolderOf(const std::string& account) { return cloud::ReplicaSlotFolder(cloud::ReplicaSlotKey(account)); }
 
@@ -145,7 +158,8 @@ bool WriteStagedHubRecords(const base::FilePath& staged, const HubRecords& in) {
   }
   // What this computer's own joined-computer record says it told the Hub becomes the record of what this Hub told its browser (the same format: SPEC-wise the same `Published`), and the ids
   // of what other devices made: both carried so that the new Hub's first publish sends nothing it should not.
-  for (const char* name : {"published.json", "ids.json"}) {
+  if (!CarryIds(in.client_dir, staged)) ok = false;
+  for (const char* name : {"published.json"}) {
     const base::FilePath from = in.client_dir.AppendASCII(name);
     if (!base::PathExists(from)) continue;
     std::string text;
@@ -194,7 +208,8 @@ bool FinishStagedClient(const base::FilePath& hub, const base::FilePath& partial
 
 bool CopyHubRecords(const base::FilePath& hub, const base::FilePath& staging) {
   // What this Hub last told its browser and the ids it knows: the joined computer's own record, so that its first round sends nothing it should not and brings nothing back.
-  for (const char* name : {"published.json", "ids.json"}) {
+  if (!CarryIds(hub, staging)) return false;
+  for (const char* name : {"published.json"}) {
     const base::FilePath from = hub.AppendASCII(name);
     if (!base::PathExists(from)) continue;
     std::string text;

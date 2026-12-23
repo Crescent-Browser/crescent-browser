@@ -132,6 +132,9 @@ std::string MadeUpHomeId(const std::string& profile_id);
 // The Hub's id for a Space, folder or pin of a Profile is "<profile id>_<its id>" (its id in the browser being a lowercase UUID). A node a phone made has an id of the phone's choosing (an
 // uppercase UUID, say): the browser makes it with an id of its own, and keeps which Hub id that stands for, so that it is published under the phone's id and not as a second node.
 // Kept between runs as text (crescent sync's ids.json).
+// The browser's id for a node the Hub made as `hub_id`, when its own (a UUID) cannot be used: the same text always gives the same id (NodeIds::Adopt takes the first `salt` that is free).
+std::string AdoptedRawId(const std::string& profile, const std::string& hub_id, int salt);
+
 class NodeIds {
  public:
   NodeIds();

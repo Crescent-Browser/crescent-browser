@@ -84,6 +84,7 @@
 #include "crescent/residency.h"
 #include "crescent/profile_delete_policy.h"
 #include "base/command_line.h"
+#include "crescent/kept_pins.h"
 #include "crescent/mac_sync.h"
 #include "crescent/phone_sync.h"
 #include "crescent/phone_sync_collector.h"
@@ -1916,13 +1917,6 @@ class DeadSpaceWatcher : public BrowserCollectionObserver, public TabStripModelO
 // Nothing else is touched: a registry that has Spaces, or that cannot be written or read, is left as it is; Incognito and Guest have no Spaces.
 }  // namespace
 
-// A line for each trace file that is switched on (the QA switches of the joined computer and of the Hub's; none in normal use).
-static void TraceFirstSpace(base::DictValue line) {
-  const auto* command_line = base::CommandLine::ForCurrentProcess();
-  if (command_line->HasSwitch("crescent-mac-sync-qa")) mac_sync::MacSync::Get()->TraceHub(line.Clone());
-  if (command_line->HasSwitch("crescent-phone-sync-qa")) phone_sync::PhoneSync::Get()->Trace(std::move(line));
-}
-
 std::string GiveProfileItsFirstSpace(Profile* profile, std::string_view why, std::optional<bool> stand_in) {
   if (!profile || !profile->IsRegularProfile()) return {};
   PrefService* prefs = profile->GetPrefs();
@@ -1944,6 +1938,12 @@ std::string GiveProfileItsFirstSpace(Profile* profile, std::string_view why, std
     MarkStandInIfSpacesWereLost(registry, has_sync_id, removed_on_purpose);
   }
   const bool marked = IsStandInSpaceRecord(registry.FindList("spaces")->front().GetDict());
+  // The pins the Profile kept from before are not the person's pins in the stand-in, wherever they are put (the session, the kept pins that come back): none of them makes it theirs.
+  if (marked) {
+    std::set<std::string> carried;
+    for (const RetainedPin& pin : DecodeKeptPins(prefs->GetList(kKeptPinsPref))) if (!pin.favorite) carried.insert(pin.identity);
+    NoteStandInInheritedPins(registry, home_id, carried);
+  }
   const std::string removed = prefs->GetString(kProfileRemovedSpacePref);
   prefs->SetDict(kWorkspaceRegistryPref, std::move(registry));
   prefs->ClearPref(kProfileSpacesRemovedPref);  // it has a Space again: sync reads it as any Profile
@@ -1951,7 +1951,7 @@ std::string GiveProfileItsFirstSpace(Profile* profile, std::string_view why, std
   // What the Space that was deleted left in the Profile's Archive (it stayed under that Space's id, which no Space has now) is now the new Home's, so the Profile's own Archived Tabs lists it once the Profile is in use again.
   if (!removed.empty() && !home_id.empty() && removed != home_id) MoveArchiveOfSpace(profile, removed, home_id, /*take_unopened=*/false);
   const base::DictValue line = base::DictValue().Set("event", "first-space").Set("why", std::string(why)).Set("space", home_id).Set("standIn", marked).Set("hasSyncId", has_sync_id).Set("removedOnPurpose", removed_on_purpose);
-  TraceFirstSpace(line.Clone());
+  phone_sync::TraceHomeEvent(line.Clone());
   return home_id;
 }
 

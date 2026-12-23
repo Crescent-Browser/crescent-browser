@@ -512,6 +512,7 @@ void PhoneSync::OnStarted(uint64_t start, StartResult result) {
   profile_folders_loading_ = false;
   LoadProfileFolders();
   node_ids_loaded_ = false;
+  ids_lost_ = false;
   node_ids_loading_ = false;
   compaction_looks_ = 0;
   compaction_ = CompactionClock();  // (the baselines are read again from the file and the Hub: a restart does not start the day over)
@@ -659,13 +660,30 @@ bool PhoneSync::IsHeldFolder(const std::string& folder) const {
 
 void PhoneSync::LoadNodeIds() {
   node_ids_loading_ = true;
-  runner_->PostTaskAndReplyWithResult(FROM_HERE, base::BindOnce(&ReadIdsFile, Directory().AppendASCII(kIdsFile)),
-                                      base::BindOnce(&PhoneSync::OnNodeIdsRead, weak_factory_.GetWeakPtr()));
+  runner_->PostTaskAndReplyWithResult(
+      FROM_HERE,
+      base::BindOnce(
+          [](base::FilePath dir) {
+            std::optional<std::string> ids = ReadIdsFile(dir.AppendASCII(kIdsFile));
+            const std::optional<std::string> record = ReadSyncFile(dir.AppendASCII(kPublishedFile));
+            return std::make_pair(std::move(ids), record && RecordHasThings(*record));
+          },
+          Directory()),
+      base::BindOnce([](base::WeakPtr<PhoneSync> self, std::pair<std::optional<std::string>, bool> read) {
+        if (self) self->OnNodeIdsRead(std::move(read.first), read.second);
+      }, weak_factory_.GetWeakPtr()));
 }
 
-void PhoneSync::OnNodeIdsRead(std::optional<std::string> text) {
+void PhoneSync::OnNodeIdsRead(std::optional<std::string> text, bool record_has_things) {
   node_ids_loading_ = false;
   std::optional<NodeIds> ids = text ? NodeIds::Read(*text) : std::nullopt;
+  // Neither copy is there, or neither can be read, while the record has things: the ids are lost. They are made again from the Hub and the record (RecoverLostIds, in the first apply round) and nothing is sent
+  // until then. A file that cannot be read with no record of things stays a wait, as before.
+  if ((!ids || text->empty()) && record_has_things) {
+    ids = NodeIds();
+    ids_lost_ = true;
+    Qa(base::DictValue().Set("event", "ids-lost").Set("reason", text ? "empty" : "unreadable"));
+  }
   if (!ids) {
     NoteRecordReadable(false);  // nothing is sent or brought in without them; the next look reads again
     return;
@@ -941,6 +959,11 @@ void PhoneSync::PublishTick() {
     return;
   }
   if (!EnsureRemovalLedger()) return;
+  if (ids_lost_) {  // nothing is sent while the ids are being made again: a round that looks at them comes first
+    apply_again_ = true;
+    ApplyRound();
+    return;
+  }
   if (++compaction_looks_ % 12 == 0) CheckCompaction();  // about once a minute
   CheckFileSweep();
   if (apply_again_) {
@@ -1453,6 +1476,19 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   crescent::sync::PublishSnapshot snapshot = CollectPublishSnapshot(nullptr, &node_ids_, nullptr, &excluded);
   SetOpenTabFields(ShareStore::Get()->settings(), &snapshot);  // (with the open tabs in it, the plan knows which of this computer's pages another computer holds as an open tab: ApplyOptions::device)
   apply_coverage_.Done(snapshot.covered);
+  // Things the record says this computer has on the Hub, which the browser has under other ids (ids.json lost, or a day old): matched with the browser's own, the ids saved, nothing sent meanwhile.
+  if (!snapshot.covered.empty()) {
+    std::set<std::string> speaks_for;
+    for (const auto& [id, folder] : profile_folders_) speaks_for.insert(id);
+    if (RecoverLostIds(snapshot, speaks_for, node_ids_, read.hub, read.record, [this](base::DictValue event) { Qa(std::move(event)); })) {
+      ids_lost_ = false;
+      SaveNodeIds();
+      apply_again_ = true;
+      publish_gate_.Invalidate();
+      return;
+    }
+    ids_lost_ = false;
+  }
   // With no window open the browser read none of its Profiles (`covered` is empty, which the plan reads as "every Profile it lists"): no round is made. A page made in a Profile with no window
   // has nowhere to show, and a Profile that is owed a round is not reached by one that read nothing (the core keeps it owed). The window that opens covers a Profile that was not covered before
   // and the next look makes the round (ApplyCoverage::Due), so nothing is asked for again here.
