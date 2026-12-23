@@ -21,6 +21,7 @@
 #include "base/task/cancelable_task_tracker.h"
 #include "base/task/single_thread_task_runner.h"
 #include "base/time/time.h"
+#include "cc/paint/paint_flags.h"
 #include "chrome/app/vector_icons/vector_icons.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/color/chrome_color_id.h"
@@ -32,6 +33,7 @@
 #include "crescent/page_icon.h"
 #include "crescent/phone_sync_collector.h"
 #include "crescent/sidebar_keys.h"
+#include "crescent/split_row.h"
 #include "crescent/subtle_scroll.h"
 #include "crescent/tab_appearance.h"
 #include "crescent/url_display.h"
@@ -42,7 +44,11 @@
 #include "ui/base/models/image_model.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/events/keycodes/keyboard_codes.h"
+#include "ui/color/color_provider.h"
 #include "ui/compositor/layer.h"
+#include "ui/gfx/canvas.h"
+#include "ui/gfx/geometry/rect_f.h"
+#include "ui/native_theme/native_theme.h"
 #include "ui/views/accessibility/view_accessibility.h"
 #include "ui/views/border.h"
 #include "ui/views/context_menu_controller.h"
@@ -149,7 +155,9 @@ void Grayscale(views::View* view) {
   for (views::View* child : view->children()) Grayscale(child);
 }
 
-// The device icon at a row's end, and the room it takes there (the rows' own buttons are 16, 8 from the edge).
+// The rows stand where the sidebar's own do: 12 from its edges, the page's icon 8 further in, rounded by 8 under the pointer.
+constexpr int kSectionInset = 12, kRowLead = 8, kRowRadius = 8;
+// The device icon at a row's end, and the room it takes there (centred where the sidebar's rows have their button).
 constexpr int kDeviceIconSize = 14, kDeviceIconTail = 9, kDeviceIconRoom = kDeviceIconSize + kDeviceIconTail + 6;
 
 // One page of another computer: grey, with its icon and title, and the icon of the device that has it. Return opens none (the sidebar's rows, crescent/sidebar_keys.h). Its menu: Open, Copy Link, Pin.
@@ -176,7 +184,7 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
     MarkSidebarTabRow(this);
     SetTextSubpixelRenderingEnabled(false);
     SetHorizontalAlignment(gfx::ALIGN_LEFT);
-    SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(3, 0, 3, kDeviceIconRoom)));
+    SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(3, kRowLead, 3, kDeviceIconRoom)));
     // Which device has the page: a computer's or a phone's icon, with its name when the pointer rests on it. A click on it is a click on the row.
     device_icon_ = AddChildView(std::make_unique<views::ImageView>(
         ui::ImageModel::FromVectorIcon(phone ? kMobileIcon : kDesktopWindowsIcon, kColorTabForegroundInactiveFrameActive, kDeviceIconSize)));
@@ -196,6 +204,17 @@ class OtherComputerRow : public views::LabelButton, public views::ContextMenuCon
 
   ~OtherComputerRow() override { EndMenu(); }
 
+  // The row under the pointer, or pressed, as the sidebar's own rows show it (crescent/split_row.h).
+  void OnPaintBackground(gfx::Canvas* canvas) override {
+    views::LabelButton::OnPaintBackground(canvas);
+    if ((GetState() != STATE_HOVERED && GetState() != STATE_PRESSED) || !GetColorProvider()) return;
+    const ui::NativeTheme* theme = GetNativeTheme();
+    const bool contrast = theme && theme->preferred_contrast() == ui::NativeTheme::PreferredContrast::kMore;
+    cc::PaintFlags flags;
+    flags.setAntiAlias(true);
+    flags.setColor(SkColorSetA(GetColorProvider()->GetColor(kColorTabForegroundInactiveFrameActive), SplitRowHoverAlpha(contrast)));
+    canvas->DrawRoundRect(gfx::RectF(GetLocalBounds()), kRowRadius, flags);
+  }
   void Layout(PassKey) override {
     LayoutSuperclass<views::LabelButton>(this);
     device_icon_->SetBounds(width() - kDeviceIconTail - kDeviceIconSize, (height() - kDeviceIconSize) / 2, kDeviceIconSize, kDeviceIconSize);  // (mirrored by the view system)
@@ -279,7 +298,7 @@ class OtherComputersSection : public views::View {
  public:
   explicit OtherComputersSection(BrowserWindowInterface* window) : window_(window->GetWeakPtr()) {
     SetID(kOtherComputersViewId);
-    SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(0, 8), SidebarRowGap()));
+    SetLayoutManager(std::make_unique<views::BoxLayout>(views::BoxLayout::Orientation::kVertical, gfx::Insets::VH(0, kSectionInset), SidebarRowGap()));
     subscription_ = Store::Get().Subscribe(base::BindRepeating(&OtherComputersSection::ScheduleUpdate, base::Unretained(this)));
     SetVisible(false);
   }
@@ -357,6 +376,7 @@ class OtherComputersSection : public views::View {
     header->SetTextSubpixelRenderingEnabled(false);
     header->SetHorizontalAlignment(gfx::ALIGN_LEFT);
     header->SetMinSize(gfx::Size(0, 28));
+    header->SetBorder(views::CreateEmptyBorder(gfx::Insets::TLBR(0, kRowLead, 0, 0)));
     header->GetViewAccessibility().SetName(base::UTF8ToUTF16(other_computers::SectionAccessibleName(open_, count)));
     if (open_) {
       auto scroll = std::make_unique<views::ScrollView>();
