@@ -56,6 +56,24 @@ void Residency() {
   busy.playing_media = true;
   busy.edited = true;
   CHECK(crescent::ManualUnloadBlock(busy) == UnloadBlock::kVisible);
+  // The automatic archive, at the Profile's own time: each fact that protects a page holds its tab, loaded or not; Keep Loaded and a Peek do not.
+  CHECK(!crescent::ArchiveWaits(ResidencyFacts()));
+  for (auto member : {&ResidencyFacts::visible, &ResidencyFacts::visible_split_pane, &ResidencyFacts::capturing, &ResidencyFacts::picture_in_picture,
+                      &ResidencyFacts::playing_media, &ResidencyFacts::edited, &ResidencyFacts::beforeunload}) {
+    ResidencyFacts f;
+    f.*member = true;
+    CHECK(crescent::ArchiveWaits(f));
+    f.loaded = false;
+    CHECK(crescent::ArchiveWaits(f));
+  }
+  for (auto member : {&ResidencyFacts::kept_loaded, &ResidencyFacts::owns_peek}) {
+    ResidencyFacts f;
+    f.*member = true;
+    CHECK(!crescent::ArchiveWaits(f));
+  }
+  ResidencyFacts gone_tab;
+  gone_tab.loaded = false;
+  CHECK(!crescent::ArchiveWaits(gone_tab));
   // A rule's archive time waits for anything that keeps a page from being released.
   CHECK(!crescent::ArchiveByRuleWaits(ResidencyFacts()));
   for (auto member : {&ResidencyFacts::visible, &ResidencyFacts::visible_split_pane, &ResidencyFacts::capturing, &ResidencyFacts::picture_in_picture,

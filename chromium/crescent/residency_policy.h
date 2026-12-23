@@ -66,6 +66,15 @@ inline std::optional<UnloadBlock> AutomaticUnloadBlock(const ResidencyFacts& f) 
   return std::nullopt;
 }
 
+// Whether the automatic archive leaves a tab for this pass, whichever time it is: what protects a page whoever asks protects its tab from being closed by itself.
+// Keep Loaded and an open Peek are not among these: they say nothing of work that closing would lose, and the Profile's own time does not ask them. A page that is
+// not loaded has nothing more to lose.
+inline bool ArchiveWaits(const ResidencyFacts& facts) {
+  ResidencyFacts now = facts;
+  now.loaded = true;
+  return ProtectedRegardless(now).has_value();
+}
+
 // Whether an archive time that a rule of rules.toml set waits for this pass: what keeps a page from being released keeps such a rule from closing its tab, so no
 // work is lost. A page that is not loaded has nothing more to lose by being closed, whatever that says of the rest.
 inline bool ArchiveByRuleWaits(ResidencyFacts f) {

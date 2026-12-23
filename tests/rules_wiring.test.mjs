@@ -86,3 +86,14 @@ test('Copy as Rules writes the clipboard and no file', () => {
   assert.ok(copy.includes('ui::ScopedClipboardWriter(ui::ClipboardBuffer::kCopyPaste).WriteText(base::UTF8ToUTF16(text));'));
   assert.equal(count(read('chromium/crescent/config_service.cc'), 'LinksAsRules'), 0);
 });
+
+test('the Profile\'s own archive time waits for typed input and capture, and every kind of sharing counts', () => {
+  const services = read('chromium/crescent/settings_services.cc');
+  assert.ok(services.includes('crescent::IsSavablePinURL(contents->GetLastCommittedURL())) &&'));
+  assert.ok(services.includes('!crescent::ArchiveWaits(crescent::TabResidencyFacts(tab));'));
+  const residency = read('chromium/crescent/residency.cc');
+  for (const kind of ['IsCapturingUserMedia', 'IsBeingMirrored', 'IsCapturingTab', 'IsCapturingWindow', 'IsCapturingDisplay']) {
+    assert.ok(residency.includes(`indicator->${kind}(contents)`), kind);
+  }
+  assert.ok(residency.includes('facts.edited = page->HadFormInteraction() || page->HadUserEdits();'));
+});
