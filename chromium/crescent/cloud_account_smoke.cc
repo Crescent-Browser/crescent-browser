@@ -1082,8 +1082,23 @@ void HubMoveAnswers() {
   CHECK(HubMoveBody("lookup", "", "", "", 0) == R"({"action":"lookup"})");
 }
 
+void ProfileKeptForSync() {
+  using crescent::cloud::KeepsProfileForSync;
+  // A Mac that joined, on Crescent Cloud or on a Hub, and the Mac that is the Hub: each goes on with no window open.
+  CHECK(KeepsProfileForSync({.signed_in = true, .joined = true}));
+  CHECK(KeepsProfileForSync({.signed_in = true, .hosts_hub = true}));
+  // Nothing to sync, signed out, or on its way to be deleted: unloaded as any other Profile.
+  CHECK(!KeepsProfileForSync({.signed_in = true}));
+  CHECK(!KeepsProfileForSync({.hosts_hub = true, .joined = true}));
+  CHECK(!KeepsProfileForSync({.signed_in = true, .hosts_hub = true, .joined = true, .being_deleted = true}));
+  CHECK(!KeepsProfileForSync({.signed_in = true, .joined = true, .ephemeral = true}));
+  // Two Profiles signed in: neither is kept, so that closing one leaves the other to sync.
+  CHECK(!KeepsProfileForSync({.signed_in = true, .joined = true, .other_signed_in = true}));
+}
+
 int main() {
   HostedCrescentCloud();
+  ProfileKeptForSync();
   Classification();
   HubMoveAnswers();
   NativeSocialSignIn();

@@ -181,6 +181,11 @@ void LoadHostedRequest(scoped_refptr<HostedNetwork> network,
     reply->completed.Signal();
     return;
   }
+  const scoped_refptr<network::SharedURLLoaderFactory> factory = network->factory();
+  if (!factory) {
+    reply->completed.Signal();
+    return;
+  }
   const GURL url = network->origin().Resolve(call.target);
   if (!url.is_valid() || url.DeprecatedGetOriginAsURL() != network->origin() || url.PathForRequest() != call.target) {
     reply->completed.Signal();
@@ -210,7 +215,7 @@ void LoadHostedRequest(scoped_refptr<HostedNetwork> network,
   loader->SetTimeoutDuration(base::Milliseconds(remaining.count()));
   auto* stream = new HostedStream(std::move(loader), std::move(cancelled),
                                   response_limit, std::move(reply));
-  stream->Start(network->factory());
+  stream->Start(factory.get());
 }
 
 sync::HttpResponse SendHostedRequest(
@@ -266,7 +271,11 @@ HostedNetwork::HostedNetwork(scoped_refptr<base::SequencedTaskRunner> runner,
                              scoped_refptr<network::SharedURLLoaderFactory> factory, GURL origin, std::string realm)
     : base::RefCountedDeleteOnSequence<HostedNetwork>(std::move(runner)),
       factory_(std::move(factory)), origin_(std::move(origin)), realm_(std::move(realm)) {}
+HostedNetwork::HostedNetwork(scoped_refptr<base::SequencedTaskRunner> runner, FactoryGetter getter, GURL origin, std::string realm)
+    : base::RefCountedDeleteOnSequence<HostedNetwork>(std::move(runner)),
+      getter_(std::move(getter)), origin_(std::move(origin)), realm_(std::move(realm)) {}
 HostedNetwork::~HostedNetwork() = default;
+scoped_refptr<network::SharedURLLoaderFactory> HostedNetwork::factory() const { return getter_ ? getter_.Run() : factory_; }
 
 SyncReplicaService::SyncReplicaService(
     base::FilePath directory,
