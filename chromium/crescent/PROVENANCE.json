@@ -1105,6 +1105,24 @@
     "keep_loaded.h": {
       "provenance": "crescent"
     },
+    "key_sequences_mac.h": {
+      "provenance": "crescent"
+    },
+    "key_sequences_mac.mm": {
+      "provenance": "crescent"
+    },
+    "key_sequences_smoke.mm": {
+      "provenance": "crescent"
+    },
+    "key_trigger_hooks.h": {
+      "provenance": "crescent"
+    },
+    "key_triggers.cc": {
+      "provenance": "crescent"
+    },
+    "key_triggers.h": {
+      "provenance": "crescent"
+    },
     "keyboard_parity.cc": {
       "provenance": "crescent"
     },
@@ -2998,7 +3016,8 @@
       "0019-superboost-js.patch",
       "0020-mod-history.patch",
       "0021-download-rules.patch",
-      "0022-rules-browser.patch"
+      "0022-rules-browser.patch",
+      "0023-key-triggers.patch"
     ]
   }
 }

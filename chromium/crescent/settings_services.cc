@@ -2,6 +2,18 @@
 #include "base/command_line.h"
 #include "base/strings/string_number_conversions.h"
 #include "crescent/boost_engine.h"
+#include "crescent/key_trigger_hooks.h"
+#include "crescent/key_triggers.h"
+#include "crescent/mod_panel_hooks.h"
+#include "crescent/peek.h"
+#include "base/no_destructor.h"
+#include "base/task/sequenced_task_runner.h"
+#include "content/public/browser/global_routing_id.h"
+#include "content/public/browser/render_frame_host.h"
+#include "content/public/browser/web_contents.h"
+#include "chrome/browser/ui/browser_commands.h"
+#include "third_party/blink/public/common/input/web_mouse_event.h"
+#include "ui/events/event.h"
 #include "crescent/cloud_account.h"
 #include "crescent/hooks_browser.h"
 #include "crescent/phone_sync.h"
@@ -527,6 +539,9 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
   if (browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return;
   // keybindings.toml (once for the browser).
   FollowFileKeybindings(ConfigService::Get());
+#if BUILDFLAG(IS_MAC)
+  StartKeySequences();
+#endif
   // Once for each start, until they have moved: the shortcuts Settings saved before it wrote that file.
   static bool saved_shortcuts_looked_at = false;
   if (!saved_shortcuts_looked_at && ConfigService::Get() && g_browser_process->local_state()) {
@@ -582,4 +597,52 @@ void EnsureSettingsServices(BrowserWindowInterface* browser) {
   // for the Profile, a while after its session has been restored, then each day (crescent/archive_views.cc).
   StartArchiveKeeping(browser->GetProfile());
 }
+// ---- keybindings.toml: the mouse's side buttons and three-finger swipes (crescent/key_trigger_hooks.h) ----
+
+void RunTriggerCommand(BrowserWindowInterface* browser, int command) {
+  base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
+      FROM_HERE, base::BindOnce(
+                     [](base::WeakPtr<BrowserWindowInterface> window, int command) {
+                       // As a key does: while a Peek shows, its own commands are the Peek's.
+                       if (window && !PeekHandlesCommand(window.get(), command)) chrome::ExecuteCommand(window.get(), command);
+                     },
+                     browser->GetWeakPtr(), command));
+}
+
+namespace {
+// The line for a button or swipe in a window that runs the file's shortcuts (an ordinary one).
+std::optional<DeviceAction> LineFor(BrowserWindowInterface* browser, config::KeyTriggerKind kind, std::string_view device) {
+  if (!browser || browser->GetType() != BrowserWindowInterface::TYPE_NORMAL) return std::nullopt;
+  return BoundDevice(ActiveFileKeymap(), kind, device, ModPanelKeyAbsentFor(browser));
+}
+}  // namespace
+
+bool HandleBoundMouseEvent(BrowserWindowInterface* browser, content::WebContents* page, const blink::WebMouseEvent& event) {
+  const auto type = event.GetType();
+  if (type != blink::WebInputEvent::Type::kMouseDown && type != blink::WebInputEvent::Type::kMouseUp) return false;
+#if BUILDFLAG(IS_MAC)
+  if (type == blink::WebInputEvent::Type::kMouseDown) EndKeySequence();
+#endif
+  if (event.button != blink::WebPointerProperties::Button::kBack && event.button != blink::WebPointerProperties::Button::kForward) return false;
+  static SideButtons buttons;  // one mouse, so one for the browser
+  const int button = event.button == blink::WebPointerProperties::Button::kBack ? 4 : 5;
+  // The document under the pointer: another after a navigation, and in another tab.
+  const content::GlobalRenderFrameHostId frame = page->GetPrimaryMainFrame()->GetGlobalId();
+  const uint64_t document = (static_cast<uint64_t>(static_cast<uint32_t>(frame.child_id.value())) << 32) | static_cast<uint32_t>(frame.frame_routing_id);
+  const auto line = LineFor(browser, config::KeyTriggerKind::kMouse, button == 4 ? "4" : "5");
+  // The press is taken too, so that the page never sees half a click.
+  if (type == blink::WebInputEvent::Type::kMouseDown) return buttons.Down(button, document, line);
+  const SideButtons::Release release = buttons.Up(button, document, line);
+  if (release.run) RunTriggerCommand(browser, *release.run);
+  return release.taken;
+}
+
+bool HandleBoundSwipe(BrowserWindowInterface* browser, const ui::GestureEvent& event) {
+  const auto device = SwipeDevice(event.details());
+  if (!device) return false;
+  const auto line = LineFor(browser, config::KeyTriggerKind::kGesture, *device);
+  if (line && line->command) RunTriggerCommand(browser, *line->command);
+  return line.has_value();
+}
+
 }  // namespace crescent

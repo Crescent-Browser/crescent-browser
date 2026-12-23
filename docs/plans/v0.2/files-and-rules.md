@@ -1024,7 +1024,7 @@ A declared widget that does nothing may confuse. The status line says so, and th
 
 The value is what any line takes: a command id, an entry id, `""`, a table with `priority`, or `mode:<id>`. Lines with `mouse:` and `gesture:` are about a device: when keys sync later, they are never sent.
 
-**Sequences in use.** After the first chord Crescent waits 1.5 s for the next stroke and shows a notice with what can follow ("Mod+G:  A Previous Space   S Next Space"). Escape, or a key that completes nothing, ends the wait; that key is not passed to the page. A chord that starts a sequence does nothing alone.
+**Sequences in use.** After the first chord Crescent waits 1.5 s for the next stroke and shows a notice with what can follow ("Mod+G:  A Previous Space   S Next Space"). A key that is no next step ends the wait. With Command or Control it is then handled as usual at once (Cmd+Q quits, Cmd+W closes); a plain key, or one with Shift or Option, is not passed on, and neither is Escape, except in full screen, where it also leaves full screen. A dead key, or a key that would start composing, is the input method's wherever the focus takes text: it neither starts nor feeds a sequence. A chord that starts a sequence does nothing alone.
 
 **Clash warnings.** Each skipped line is one warning with its line number, as today.
 

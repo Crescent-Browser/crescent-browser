@@ -124,7 +124,7 @@ Your system's own settings, or another program, may take other keys; Crescent ca
 
 A line can also name a sequence of keys, a modifier held alone, a side button of the mouse or a three-finger swipe. The value is what any line takes: a command, one of your own, `""`, or a table with `priority`.
 
-**This version reads and checks these lines, but does not act on them yet.** Nothing changes: the first key of a sequence still does what it did, and so do the mouse buttons and swipes.
+Sequences, side buttons and swipes run their commands. **This version reads and checks `hold:` lines, but does not act on them yet.**
 
 ```toml
 # keybindings.toml
@@ -153,7 +153,21 @@ On Linux and Windows a line that cannot work there is skipped, with the reason. 
 - One sequence that is the start of another (`Mod+G A` and `Mod+G A B`): the longer one. To switch off a sequence of `[all]` on one computer, write it with `""` in that computer's section.
 - `hold:` with anything but one modifier: `hold works with one modifier key for now`.
 
-**Notes.** `crescent config check` gives each of these lines that it read a note under `keybindings.toml`: `not used yet; this version reads it but does not act on it, so nothing changes`. Notes are not counted as warnings and do not show in **Settings > Advanced**.
+**Sequences in the browser.** After the first key Crescent waits 1.5 seconds for the next, and shows what can follow (`⌘G:  A Previous Space   S Next Space`). After a second key of a three-key sequence it waits 1.5 seconds again.
+
+- The first key of a sequence does nothing alone, and neither the page nor Crescent gets it. A line that binds that key alone is skipped, with a warning. A default key there is off: `Mod+G` no longer runs Find Next, and its menu item shows no key.
+- A key that is not a next step ends the wait. One with Cmd or Ctrl then does what it always does, at once: Cmd+Q quits, Cmd+W closes, Cmd+S saves. A plain key, or one with Shift or Option, goes nowhere. So does Escape, except in full screen, where it also leaves full screen. The keys pressed before it are not handed to the page.
+- A click, a menu that opens, a dialog, the window closing or losing the keyboard, Crescent going to the back, and `keybindings.toml` being read again also end it. So does time: the next key is then an ordinary key.
+- Dead keys and input methods come first. Where the focus takes text, a dead key never starts or continues a sequence, and nor does a key that an input method would compose with: the text field gets it. So an Option chord that is a dead key on your present keyboard (Option+E on the U.S. layout) does not start a sequence while a text field has the focus. With an input method on, type the later keys outside a text field, or use keys with Cmd or Ctrl.
+- A held key counts once, and the release of a key a sequence took does not reach the page either.
+- Where Crescent looks for the first key, the same things come first as for a single key: a page that holds keys with Keyboard Lock, and an extension's shortcut.
+- A sequence works in an ordinary browser window, not in a Little Crescent window or a web app's window.
+- Keys that are in no sequence are not held back or changed.
+- A sequence whose command is not there (a mod's panel in a Profile without that mod) is as if its line were not in the file: a line or default for its first key alone works there again.
+
+**Buttons and swipes in the browser.** A side button works over a page, in an ordinary window; the command runs as the button comes up over the page it went down on. A button or swipe with a line does that and no longer goes back or forward; with `""` it does nothing; without a line it does what it did. Only a three-finger swipe on a trackpad counts. macOS gives Crescent one only when the system does not use it itself: in **System Settings > Trackpad > More Gestures**, "Swipe between pages" needs three fingers, and Mission Control and the full-screen app swipes need another number. `priority` does not apply to sequences, buttons or swipes: they never go to the page first.
+
+**Notes.** `crescent config check` notes under `keybindings.toml` what a line takes over (`Mod+G no longer runs Find Next; it starts a sequence`, `replaces Back on that button`), and gives each `hold:` line `not used yet; this version reads it but does not act on it, so nothing changes`. Notes are not counted as warnings and do not show in **Settings > Advanced**.
 
 ### Mistakes
 
@@ -169,7 +183,7 @@ Each row shows the command's keys and where each comes from: **Default** (Cresce
 
 - **Record a key** and it replaces the command's keys: one line for the new key, and a `""` line for each default or preset key it replaces. Other keys you had written for that command are removed. Who gets the key first is written on the same line, as `{ command = "…", priority = "…" }`, when you choose it.
 - **A key that is in use** is refused, whether a default, the preset or your file gives it, however your file spells it (`Mod+J`, `Cmd+J`). A default key your file turned off is free.
-- **Lines of a sequence or another [trigger](#more-ways-to-trigger)** are never written or removed by Settings, and do not change what it does.
+- **Lines of a sequence or another [trigger](#more-ways-to-trigger)** show in the command's row (`⌘G A · File`), and are never written or removed by Settings. It refuses to record the first key of a sequence, or to set that key's priority.
 - **Reset This Shortcut** gives the command its default and preset keys on this computer. It removes the lines of your own section that bind the command, and the `""` lines for its default and preset keys. It **never changes `[all]`**: where a line there would still change the command, it adds a line to your section that says otherwise (`""` for a key that `[all]` adds to the command), so other computers sharing the file keep theirs. If a line of yours gave one of its default keys to another command, that line stays and Settings says so.
 - **Reset All Shortcuts** does that for every command. Lines for your own commands (`user.`) and `preset` stay.
 

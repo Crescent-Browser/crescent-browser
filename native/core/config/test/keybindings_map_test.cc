@@ -53,6 +53,22 @@ class Acting {
   std::vector<std::pair<KeyTriggerKind, bool>> was_;
 };
 
+// Only chords act for one test, as the version before this one had it, and puts the switch back.
+class ChordsOnly {
+ public:
+  ChordsOnly() {
+    for (KeyTriggerKind kind : {KeyTriggerKind::kSequence, KeyTriggerKind::kHold, KeyTriggerKind::kMouse, KeyTriggerKind::kGesture}) {
+      was_.emplace_back(kind, SetKeyTriggerActsForTesting(kind, false));
+    }
+  }
+  ~ChordsOnly() {
+    for (const auto& [kind, acts] : was_) SetKeyTriggerActsForTesting(kind, acts);
+  }
+
+ private:
+  std::vector<std::pair<KeyTriggerKind, bool>> was_;
+};
+
 std::string Name(Os os) { return os == Os::kMac ? "macOS" : os == Os::kLinux ? "Linux" : "Windows"; }
 
 const std::vector<std::string> kEntries = {"user.board", "crescent.docs"};
@@ -953,9 +969,29 @@ std::vector<std::string> NotYet(std::initializer_list<int> lines) {
   return out;
 }
 
-// As the browser is now: only chords act. Everything else is read, checked and reported, and no key is any different for it.
+// What the browser acts on today: everything but holding a key.
+void SwitchAsNow() {
+  for (KeyTriggerKind kind : kAllKinds) Check(KeyTriggerActs(kind) == (kind != KeyTriggerKind::kHold), "all but hold act");
+  Exactly(Resolve("[macos]\n\"hold:Alt\" = \"tab.new\"\n\"mouse:4\" = \"tab.next\"\n\"gesture:swipe3_up\" = \"tab.new\"\n\"Mod+Alt+G A\" = \"space.next\"\n"), {},
+          {std::string("line 2: ") + kNotYet, "line 3: replaces Back on that button"}, "a hold has its note; a button says what it replaces");
+}
+
+// What a sequence's first chord means without it is kept, for a window where none of its sequences can run.
+void Beneath() {
+  const std::string sequence = "[all]\n\"Mod+Alt+G A\" = \"space.next\"\n";
+  const KeybindingsResolved none = Resolve(sequence);
+  Check(none.beneath.empty(), "nothing said of the chord: its shipped meaning");
+  const KeybindingsResolved run = Resolve(sequence + "\"Mod+Alt+G\" = \"tab.new\"\n");
+  Check(run.beneath.size() == 1 && run.beneath[0].id == "tab.new" && run.beneath[0].target == KeyTarget::kCommand, "a line for it alone");
+  const KeybindingsResolved off = Resolve(sequence + "\"Mod+Alt+G\" = \"\"\n");
+  Check(off.beneath.size() == 1 && off.beneath[0].target == KeyTarget::kNone, "a line that turns it off");
+  const ChordsOnly chords;
+  Check(Resolve(sequence + "\"Mod+Alt+G\" = \"tab.new\"\n").beneath.empty(), "no sequence acts: nothing is beneath");
+}
+
+// A kind that does not act is read, checked and reported, and no key is any different for it.
 void NotActing() {
-  for (KeyTriggerKind kind : kAllKinds) Check(KeyTriggerActs(kind) == (kind == KeyTriggerKind::kChord), "only chords act");
+  const ChordsOnly off;
 
   // With the trigger lines and without them, the keys are the same: shipped, preset, turned off and the file's own.
   const std::string base = "preset = \"chrome\"\nomit_defaults = [\"splits\"]\n[all]\n\"Mod+G\" = \"tab.search\"\n[macos]\n\"Mod+Alt+9\" = \"tab.new\"\n";
@@ -988,6 +1024,7 @@ void NotActing() {
 
 // One kind turned on changes nothing for the others (the versions that run them come one at a time).
 void OneKindAtATime() {
+  const ChordsOnly off;
   const std::string text = "[all]\n\"Mod+G A\" = \"space.next\"\n\"mouse:4\" = \"tab.new\"\n";
   {
     const Acting acting({KeyTriggerKind::kSequence});
@@ -1162,6 +1199,7 @@ void TwoWordKeys() {
 
 // A row left out takes its own note with it, and no other row's: not one with the same trigger, and not one on the same line.
 void SkippedRowsAndNotes() {
+  const ChordsOnly off;
   Exactly(Resolve("[all]\n\"Mod+G A B\" = \"tab.new\"\n[macos]\n\"Cmd+G A B\" = \"space.previous\"\n\"Mod+G A\" = \"space.next\"\n"),
           {"line 4: Mod+G A B starts with the whole sequence on line 5, so it cannot run space.previous"}, NotYet({2, 5}), "a row that was written over");
   Exactly(Resolve("macos = { \"Mod+G A\" = \"space.next\", \"Mod+G A B\" = \"tab.new\" }\n"),
@@ -1218,6 +1256,8 @@ int main(int argc, char** argv) {
   ClashRules();
   SequenceLimit();
   SettingsAndTriggers();
+  SwitchAsNow();
+  Beneath();
   NotActing();
   OneKindAtATime();
   LimitThenClashes();

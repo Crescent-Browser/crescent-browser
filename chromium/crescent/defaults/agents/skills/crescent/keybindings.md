@@ -41,7 +41,10 @@ A key that people type or move the cursor with needs `Mod`, `Cmd`, `Ctrl`, `Alt`
 
 A line can also name a sequence, a held modifier, a side button or a three-finger swipe. The value is what any line takes.
 
-**This version checks these lines but does not act on them yet.** Nothing changes: no key, button or swipe does anything different. Tell the person that before you write one.
+Sequences, side buttons and swipes work. **This version checks `hold:` lines but does not act on them yet**: tell the person that before you write one.
+
+* The first key of a sequence does nothing alone: a command it ran by itself (such as Find Next on `Mod+G`) no longer runs from it. Say so when you write one. Crescent waits 1.5 s for the next key and shows what can follow. A key with Cmd or Ctrl that is not a next step ends the wait and does what it always does; in a text field a dead key, or a key an input method would compose with, is the field's and not the sequence's.
+* A side button or swipe with a line no longer goes back or forward. A button works over a page. A swipe needs the Trackpad settings to leave three fingers to apps.
 
 ```toml
 # keybindings.toml
@@ -58,7 +61,7 @@ A line can also name a sequence, a held modifier, a side button or a three-finge
 * `hold:` takes one of `Alt`, `Ctrl`, `Shift`, `Cmd`, `Fn`. `mouse:` takes `4` (back) or `5` (forward). `gesture:` takes `swipe3_left`, `swipe3_right`, `swipe3_up` or `swipe3_down`.
 * Sequences, `hold:` and swipes work on macOS only: write them under `[macos]`.
 * Of two sequences where one starts the other, the longer is skipped.
-* `crescent config check` prints `warning:` for a line that is skipped, and `note: … not used yet` for each of these lines that it read.
+* `crescent config check` prints `warning:` for a line that is skipped, and `note:` for what a line takes over, or for a `hold:` line that it is not used yet.
 
 ## The command names
 

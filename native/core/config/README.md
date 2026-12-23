@@ -329,7 +329,7 @@ The browser half (`chromium/crescent/command_file_entries.*`, `command_bar.cc`) 
 
 **Triggers** (`ParseKeyTrigger`, `KeyTrigger`): a chord (`ParseKeyChord`, unchanged), a sequence of two or three strokes, `hold:<modifier>`, `mouse:4` or `mouse:5`, `gesture:swipe3_<direction>`. The first stroke of a sequence follows the chord rules; later ones may be plain keys; none is Escape or a key the system keeps. Sequences, holds and gestures are refused off macOS. `KeyTriggerText` writes one back.
 
-**The switch** (`KeyTriggerActs`, in `keybindings_map.cc`): which kinds the browser acts on. Only chords, now. A line of another kind is read, checked and reported, takes and changes no key, and gets the note "not used yet". A version that runs a kind turns it on there; `SetKeyTriggerActsForTesting` lets the tests run both states.
+**The switch** (`KeyTriggerActs`, in `keybindings_map.cc`): which kinds the browser acts on. All but `hold:`, now. A line of a kind that does not act is read, checked and reported, takes and changes no key, and gets the note "not used yet". A version that runs a kind turns it on there; `SetKeyTriggerActsForTesting` lets the tests run both states.
 
 **The result.** `keys` holds chords only, one for each chord that differs from the shipped one, so a caller that knows nothing of triggers never binds a sequence by its first stroke. `triggers` holds the sequences, holds, buttons and gestures of the file, without the skipped ones, in the order of their lines, each a `KeyBinding` with the same targets as a chord. `warnings` are lines that were skipped. `notes` (`KeyNote`: line and text) are about lines that are no mistake; `config check` prints them, `FileStatus::notes` carries them, and neither counts them as problems.
 
