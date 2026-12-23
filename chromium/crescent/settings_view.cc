@@ -182,6 +182,7 @@
 #include "ui/base/accelerators/accelerator.h"
 #include "ui/color/color_provider_key.h"
 #include "ui/views/layout/box_layout.h"
+#include "ui/views/layout/layout_provider.h"
 #include "ui/views/window/dialog_delegate.h"
 #include "ui/views/widget/widget.h"
 #include "ui/views/widget/widget_observer.h"
@@ -3467,6 +3468,7 @@ class SettingsView : public views::View, public TemplateURLServiceObserver,
     if (!browser_ || !GetWidget() || (previews_dialog_ && !previews_dialog_->IsClosed())) return;
     auto dialog = std::make_unique<views::DialogDelegate>();
     dialog->SetTitle(u"Previews");
+    dialog->set_margins(views::LayoutProvider::Get()->GetDialogInsetsForContentType(views::DialogContentType::kControl, views::DialogContentType::kControl));
     dialog->SetModalType(ui::mojom::ModalType::kWindow);
     dialog->SetButtons(static_cast<int>(ui::mojom::DialogButton::kOk));
     dialog->SetShowCloseButton(true);
