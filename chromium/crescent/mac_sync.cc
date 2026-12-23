@@ -2846,7 +2846,7 @@ void MacSync::ApplyStep(uint64_t id) {
   {
     // Everything this makes in the browser is sync's (change_origin.h).
     ScopedChangeOrigin origin(ChangeActor::kSync, merge_actor_pending_ ? "mac-link" : "hub");
-    done = phone_sync::ApplyToBrowser(plan, snapshot, &r.ids, nullptr, &refused, &r.spaces_gone.archived, kActionsAtOnce);
+    done = phone_sync::ApplyToBrowser(plan, snapshot, &r.ids, nullptr, &refused, &r.spaces_gone.archived, kActionsAtOnce, removals::Why::kApplied);
   }
   const size_t made = static_cast<size_t>(std::count(done.begin(), done.end(), true));
   const bool changed_browser = made > 0;
@@ -3202,7 +3202,7 @@ void MacSync::OnSent(uint64_t id, SendResult sent) {
   } else if (!failed && sent.ops > 0) {
     // A send this look did not ask for: the browser may have more; the next look decides.
   }
-  Qa(base::DictValue().Set("event", "published").Set("ops", static_cast<int>(sent.ops)).Set("tabs", static_cast<int>(sent.tabs)).Set("sharing", sent.sharing).Set("error", sent.error).Set("ended", static_cast<int>(sent.carried_out.size()))
+  Qa(base::DictValue().Set("event", "published").Set("ops", static_cast<int>(sent.ops)).Set("tabs", static_cast<int>(sent.tabs)).Set("sharing", sent.sharing).Set("error", sent.error).Set("ended", static_cast<int>(sent.carried_out.size())).Set("undeclared", UndeclaredDropCount())
          .Set("refused", static_cast<int>(sent.refused.size())));
   {
     // The Profiles whose own send was refused rest for a while; what is said in Settings is who rests.
@@ -4460,7 +4460,7 @@ void MacSync::ProcessQaEdits(std::string text) {
   }
   if (links_.empty()) return;  // (nothing is linked yet: only the answer to the choice could be made)
   size_t refused = 0;
-  const std::vector<bool> done = phone_sync::ApplyToBrowser(plan, snapshot, &ids_cache_, nullptr, &refused);
+  const std::vector<bool> done = phone_sync::ApplyToBrowser(plan, snapshot, &ids_cache_, nullptr, &refused, nullptr, static_cast<size_t>(-1), removals::Why::kPersonDeleted);  // (the QA edits stand for the person: a removal is a deletion with a marker)
   if (std::find(done.begin(), done.end(), true) != done.end()) FlushPinSync();
   DesktopSyncJoin::Get()->PostToReplica<bool>(base::BindOnce(&WriteIdsTask, ids_cache_.Serialize()), base::BindOnce([](bool) {}));
   Qa(base::DictValue().Set("event", "qa-edits").Set("edits", static_cast<int>(plan.actions.size())).Set("made", static_cast<int>(std::count(done.begin(), done.end(), true))));

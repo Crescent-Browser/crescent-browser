@@ -103,8 +103,8 @@ struct PinPlace {
 
 class Executor {
  public:
-  Executor(NodeIds* ids, crescent::mass_removal::ArchivedSpaces* archived, const std::set<std::string>* excluded_folders)
-      : ids_(ids), archived_(archived), places_(Places(excluded_folders)) { PauseSpaceRefresh(true); }
+  Executor(NodeIds* ids, crescent::mass_removal::ArchivedSpaces* archived, const std::set<std::string>* excluded_folders, removals::Why why)
+      : ids_(ids), archived_(archived), why_(why), places_(Places(excluded_folders)) { PauseSpaceRefresh(true); }
   ~Executor() {
     PauseSpaceRefresh(false);
     // Every window shows the Spaces of every Profile (its footer, the Library): all of them are refreshed. A window whose open page a phone moved to another Space follows it.
@@ -318,7 +318,7 @@ class Executor {
             return crescent::sync::SpaceHoldsOnlyWhatThePlanKnew(CollectPublishSnapshot(nullptr, &ids, &only, nullptr), hub_profile, space, name, icon, known);
           },
           place.profile->GetWeakPtr(), *ids_, std::set<std::string>(a.covers.begin(), a.covers.end()), a.profile, a.id, a.name, a.icon);
-      return RemoveLastSpaceNow(*from, *raw, removals::Why::kApplied, std::move(unchanged));
+      return RemoveLastSpaceNow(*from, *raw, why_, std::move(unchanged));
     }
     const auto window = std::find_if(place.windows.begin(), place.windows.end(), [](BrowserWindowInterface* candidate) { return CanUseArchive(candidate); });
     if (window == place.windows.end()) {
@@ -345,7 +345,7 @@ class Executor {
     if (!SpaceMayBeDeletedBySync(*window, *raw)) {
       return false;
     }
-    RemoveSpaceNow(*window, *raw, removals::Why::kApplied, into);
+    RemoveSpaceNow(*window, *raw, why_, into);
     const bool gone = !HasSpaceID(prefs->GetDict(kWorkspaceRegistryPref), *raw);
     if (gone && archived_) {
       crescent::mass_removal::NoteArchived(archived_, a.id, *raw, {a.profile, into, into_name});
@@ -488,7 +488,7 @@ class Executor {
       }
       KeepATab(window, closing);
     }
-    return DeleteFolderNow(place.profile, *raw, removals::Why::kApplied);
+    return DeleteFolderNow(place.profile, *raw, why_);
   }
 
   // ---- Pins ----
@@ -641,11 +641,11 @@ class Executor {
         const int index = model->GetIndexOfTab(tab);
         if (index == TabStripModel::kNoTab) continue;
         // Closed on purpose: the Profile stops keeping it, also while its page asks whether to leave (window_pins.h).
-        ForgetPinWhenClosed(tab->GetContents(), removals::Why::kApplied);
+        ForgetPinWhenClosed(tab->GetContents(), why_);
         model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
       }
     }
-    ForgetRetainedPin(place.profile, *raw, removals::Why::kApplied);
+    ForgetRetainedPin(place.profile, *raw, why_);
     PrefService* prefs = place.profile->GetPrefs();
     base::DictValue library = prefs->GetDict(kImportedLibraryPref).Clone();
     if (!library.empty() && IsValidImportedLibrary(library) && TombstoneImportedNodes(library, {*raw})) {
@@ -700,7 +700,7 @@ class Executor {
         for (tabs::TabInterface* tab : closing) {
           const int index = model->GetIndexOfTab(tab);
           if (index == TabStripModel::kNoTab) continue;
-          ForgetPinWhenClosed(tab->GetContents(), removals::Why::kApplied);  // closed on purpose: the Profile stops keeping it
+          ForgetPinWhenClosed(tab->GetContents(), why_);  // closed on purpose: the Profile stops keeping it
           model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_NONE);
         }
       }
@@ -724,7 +724,7 @@ class Executor {
       RenewIdentity(tab->GetContents());
     }
     // Nothing to unpin (no copy here), or the placeholders are closed: the Profile stops keeping the pin, and that is done.
-    ForgetRetainedPin(place.profile, *raw, removals::Why::kApplied);
+    ForgetRetainedPin(place.profile, *raw, why_);
     ForgetQueuedPinReports(place.profile, *raw);  // (an edit queued just before its window closed would otherwise make the pin the Profile's again)
     PrefService* prefs = place.profile->GetPrefs();
     base::DictValue library = prefs->GetDict(kImportedLibraryPref).Clone();
@@ -882,6 +882,7 @@ class Executor {
 
   raw_ptr<NodeIds> ids_;
   raw_ptr<crescent::mass_removal::ArchivedSpaces> archived_;
+  const removals::Why why_;  // whose removals these are: the apply round's (kApplied: no marker), or, for the QA edits that stand for the person, the person's
   std::map<std::string, Place> places_;
   std::set<raw_ptr<BrowserWindowInterface>> follow_;
 };
@@ -889,11 +890,11 @@ class Executor {
 }  // namespace
 
 std::vector<bool> ApplyToBrowser(const ApplyPlan& plan, const crescent::sync::PublishSnapshot& snapshot, NodeIds* ids, const std::set<std::string>* excluded_folders, size_t* refused,
-                                 crescent::mass_removal::ArchivedSpaces* archived, size_t limit) {
+                                 crescent::mass_removal::ArchivedSpaces* archived, size_t limit, removals::Why why) {
   if (plan.actions.empty()) {
     return {};
   }
-  Executor executor(ids, archived, excluded_folders);
+  Executor executor(ids, archived, excluded_folders, why);
   return RunApplyActions(plan, snapshot, [&executor](const ApplyAction& action) { return executor.Run(action); }, refused, limit);
 }
 

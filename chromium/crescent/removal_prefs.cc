@@ -91,9 +91,8 @@ void WriteList(PrefService* prefs, const char* key, base::DictValue value, remov
   if (!dropped.empty()) {
     if (removals::WritesMarker(why)) {
       for (const std::string& id : dropped) added.push_back(NewMarker(spaces ? removals::kSpace : removals::kFolder, id));
-    } else if (CheckingRemovals()) {
-      Declared()[prefs].insert(dropped.begin(), dropped.end());
     }
+    if (CheckingRemovals()) Declared()[prefs].insert(dropped.begin(), dropped.end());  // (a marker or a named reason: the check at the next look finds nothing to say of these)
   }
   if (!added.empty()) AddMarkers(prefs, added);
   prefs->SetDict(key, std::move(value));
@@ -156,29 +155,6 @@ void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& added) 
   bool changed = false;
   for (const removals::Marker& marker : added) changed = removals::AddMarker(&markers, marker) || changed;
   if (changed) WriteRemovalMarkers(prefs, markers);
-}
-
-void NoteDeleted(PrefService* prefs, const char* type, const std::set<std::string>& things) {
-  std::vector<removals::Marker> added;
-  for (const std::string& thing : things)
-    if (!thing.empty()) added.push_back(NewMarker(type, thing));
-  if (added.empty()) return;
-  AddMarkers(prefs, added);
-  prefs->CommitPendingWrite();
-}
-
-removals::Present PresentIn(PrefService* prefs) {
-  removals::Present out;
-  out.spaces = IdsOf(prefs->GetDict(kWorkspaceRegistryPref), "spaces");
-  out.folders = IdsOf(prefs->GetDict(kSidebarFoldersPref), "folders");
-  if (prefs->FindPreference(kKeptPinsPref)) {
-    for (const base::Value& value : prefs->GetList(kKeptPinsPref)) {
-      const base::DictValue* dict = value.GetIfDict();
-      const std::string* id = dict ? dict->FindString("id") : nullptr;
-      if (id && !id->empty()) out.pins.insert(*id);
-    }
-  }
-  return out;
 }
 
 void SetSpaceRegistry(PrefService* prefs, base::DictValue registry, removals::Why why) {

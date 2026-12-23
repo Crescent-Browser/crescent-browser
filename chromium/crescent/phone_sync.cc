@@ -1307,6 +1307,8 @@ void PhoneSync::AfterSend(const PublishOutcome& outcome) {
          .Set("skipped", static_cast<int>(outcome.skipped))
          .Set("tabs", static_cast<int>(outcome.tabs))
          .Set("sharing", outcome.sharing)
+         .Set("ended", static_cast<int>(outcome.carried_out.size()))
+         .Set("undeclared", UndeclaredDropCount())  // (ids that left a list with no marker and no named reason: always 0 when the check is off)
          .Set("error", outcome.error));
   NoteRecordReadable(outcome.error != "RECORD_UNREADABLE");
   // What the markers came to (the file first, then the preferences) and the watches of what was trashed (docs/plans/removals-without-questions.md, 7.2 and 7.4).
@@ -1521,7 +1523,7 @@ void PhoneSync::OnApplyRead(ApplyRead read) {
   const uint64_t ids_before = node_ids_.revision();
   size_t refused = 0;
   mass_removal::ArchivedSpaces archived;  // (where the pages of the Spaces that go are put)
-  const std::vector<bool> done = ApplyToBrowser(plan, snapshot, &node_ids_, &excluded, &refused, &archived);
+  const std::vector<bool> done = ApplyToBrowser(plan, snapshot, &node_ids_, &excluded, &refused, &archived, static_cast<size_t>(-1), removals::Why::kApplied);
   if (node_ids_.revision() != ids_before) {
     SaveNodeIds();  // before the record: a record that names a phone's node is never kept without the browser's id for it
   }

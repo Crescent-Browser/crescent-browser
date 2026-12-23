@@ -32,15 +32,10 @@ std::vector<removals::Marker> ReadRemovalMarkers(PrefService* prefs);
 // Writes the list (no commit).
 void WriteRemovalMarkers(PrefService* prefs, const std::vector<removals::Marker>& markers);
 
-// The person deleted these things (`type`: removals::kPin, kFolder or kSpace): a marker for each, in the same change of preferences as the list the things left, committed at once. A thing
-// that has a marker already gets no second.
-void NoteDeleted(PrefService* prefs, const char* type, const std::set<std::string>& things);
-// The same for a marker made in advance (a pin removed now and written with the next pass of the kept pins): the ids it will have.
+// A marker for a thing the person deleted (its id made now: a pin removed this moment gets its marker written with the next pass of the kept pins).
 removals::Marker NewMarker(const char* type, const std::string& thing);
+// Adds the markers (a thing that has one already gets no second); no commit: the caller commits with the list the things left.
 void AddMarkers(PrefService* prefs, const std::vector<removals::Marker>& markers);
-
-// The ids of the Spaces and folders the Profile has now, and the pins it keeps.
-removals::Present PresentIn(PrefService* prefs);
 
 // The lists that can drop an id, written with the reason. A marker is written for each id that left, when `why` is the person's own deletion; the markers of things that are in the new list are
 // dropped. The write is committed at once when a marker was written. There is no default for the reason.
@@ -48,10 +43,12 @@ void SetSpaceRegistry(PrefService* prefs, base::DictValue registry, removals::Wh
 void SetSidebarFolders(PrefService* prefs, base::DictValue folders, removals::Why why);
 
 // The check of 7.1: every id that leaves a list has a marker or a named reason. On with --crescent-check-removals and in QA runs of sync (--crescent-phone-sync-qa); it logs and counts, and never
-// stops the browser. `CheckRemovals` looks at the Profile's two lists against what was seen of them last (call it once for each look); `NoteDropped` is for the pins, which have a list of their own.
+// stops the browser. `CheckRemovals` looks at the Profile's two lists against what was seen of them last (call it once for each look). The pins have a list of their own: a caller that lets one go for a
+// named reason says so (`DeclareDropped`), and the one that writes the list asks whether each id that left it has a marker or a reason (`CheckDropped`).
 bool CheckingRemovals();
 void CheckRemovals(PrefService* prefs);
-void NoteDropped(PrefService* prefs, const std::set<std::string>& ids, bool declared);
+void DeclareDropped(PrefService* prefs, const std::set<std::string>& ids);
+void CheckDropped(PrefService* prefs, const std::set<std::string>& dropped, const std::set<std::string>& marked);
 int UndeclaredDropCount();
 
 // removals.json: what has come of the markers (finished ones, and the watches of 7.4), one file for the sync data of this role and vault. The ledger is read before anything is sent or applied;
