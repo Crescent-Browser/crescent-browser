@@ -227,7 +227,7 @@ struct PublishPlan {
   // Per marker (PublishSnapshot::removals; the marker's id): carried out (the Hub has the thing in the Trash or purged, by this plan or already), or kept (the thing stays, with what the Hub has
   // that this computer never had: 7.4). A marker for a thing the record never had is in neither. The host ends the marker on either.
   std::set<std::string> carried_out, kept;
-  // The Spaces and folders THIS plan trashed with a marker (not one already in the Trash): what RepairRemovals watches (7.4).
+  // The Spaces and folders THIS plan trashed with a marker (not one already in the Trash): what RepairRemovals watches (7.4). Whatever strangers were under them moved first (RescueOps).
   std::vector<RemovalWatch> watches;
 };
 
@@ -358,19 +358,41 @@ PublishSnapshot SnapshotOfProfiles(const PublishSnapshot& snapshot, const std::s
 PublishResult PublishNowIsolated(const PublishSnapshot& snapshot, const std::string& record_text, const std::string& pos_suffix, const HubCall& call, const PublishActor* actor,
                                  std::vector<std::string>* refused, int64_t now_ms = 0);
 
-// ---- Repairing a deletion (7.4) ----
-// What the watches (PublishPlan::watches, kept by the host: WatchesToJson) ask of the Hub now, from the CONFIRMED tree (HubNodes of the answer of "confirmedTree"). A watch whose root is in the Trash
-// with this deletion's own mark and has something under it that did not go with it (a page, an empty folder or a Space's folder that another computer made and whose command came late) is
-// repaired in two steps that the next call tells apart by what the tree shows: first what went with the deletion, in the root and in each folder on the way to the new thing, is trashed one by one
-// while the root is hidden (commands of at most 256 ops each); when none is left, the root goes back where it was, with only the new things in it. The root's Trash position then ends the watch;
-// so do a root that is purged, one that is no longer in the Trash, and one the Trash holds with another deletion's mark (or none): a later deletion by someone else stands. Nothing here is
-// a change until a command is applied, so a call made twice, or after a restart between two commands, asks for the same again. `watches` is what to keep: those still waiting.
+// ---- What somebody else put in a deleted Space or folder (7.4) ----
+// What the person deletes goes whole. What another computer or a phone put in it, and this computer never had (a stranger), moves to the nearest place that is left, with the same id: a pin, a split
+// as a whole, a folder with what is in it, an empty folder. Not open tabs, not Today or Archive rows. A pin that is a stranger inside a split the person had is moved out alone. A folder that has to
+// change its Space cannot move under its own id (no desktop can follow it): a new folder is made there with the old one's name and look, its pages and splits are moved into it, the same for folders inside,
+// and the old folders stay in what is trashed. The new ids come from the old id and the deletion's (RescuedFolderId), so that a second round or a second computer makes the same folder.
+// The place is, for a folder, the closest live folder or Space above it; for a Space, the first live Space of its Profile. A place that this plan deletes, or that is in the Trash, is none.
+struct RescueIndex {
+  explicit RescueIndex(const std::map<std::string, HubNode>& tree);
+  const std::map<std::string, HubNode>* tree;
+  std::map<std::string, std::vector<std::string>> kids;  // by parent, in (pos, id) order
+  const std::vector<std::string>& Kids(const std::string& key) const;
+  bool Live(const std::string& id) const;  // in the tree, and not in the Trash or under something that is
+};
+std::string RescuedFolderId(const std::string& folder, const std::string& deletion);
+// The top-most strangers under `root`. `known(id)`: the record had it (or the deletion meant it). `visited`: what was walked through, which is what went with the deletion.
+std::vector<std::string> StrangersUnder(const RescueIndex& index, const std::string& root, const std::function<bool(const std::string&)>& known, std::set<std::string>* visited);
+// The nearest live place for what is under `root` (a Space or folder) given the places above it, nearest first (`chain`) and the Profile; "" when there is none.
+std::string RescuePlace(const RescueIndex& index, bool root_is_space, const std::string& profile, const std::vector<std::string>& chain, const std::set<std::string>& excluded, const std::string& root);
+// The ops that take `stranger` to `place` (appended after what `tails` already put there). `cross_space`: the place is in another Space than the stranger's. `skip(id)`: ops already waiting for that node.
+void RescueOps(const RescueIndex& index, const std::string& stranger, const std::string& place, bool cross_space, const std::string& deletion, const std::string& pos_suffix,
+               std::map<std::string, std::string>* tails, const std::function<bool(const std::string&)>& skip, std::vector<Json>* ops);
+
+// What the watches (PublishPlan::watches, kept by the host: WatchesToJson) ask of the Hub now, from the CONFIRMED tree (HubNodes of the answer of "confirmedTree"; `optimistic`, the view, tells what
+// this computer has queued already: a move waiting for the same stranger is not made again). A watch whose root is in the Trash with this deletion's own mark and has a stranger under it is repaired
+// in one step: the moves of RescueOps to the nearest live place. A watch goes on after the publisher's own moves too (a destination may have gone meanwhile), and while the trash is still on its way, whether
+// or not the root has been moved meanwhile (its places are brought up to date from the confirmed tree). It ends when the root is purged, is live again after it was seen in the Trash, or carries another
+// deletion's mark (or none): a later deletion by someone else stands. With no live place it waits. A call made twice, or after a restart, asks for the same again. `watches` is what to keep.
 struct RepairResult {
   std::vector<Json> commands;          // for DesktopHub "command", in order
   std::vector<RemovalWatch> watches;   // the ones that go on
-  std::vector<std::string> ended;      // the roots of the watches that ended (repaired, superseded, purged or gone)
+  std::vector<std::string> ended;      // the roots of the watches that ended
+  std::set<std::string> waiting;       // the roots that still have a stranger to place (the host keeps such a watch past 30 days)
 };
-RepairResult RepairRemovals(const std::vector<RemovalWatch>& watches, const std::map<std::string, HubNode>& confirmed);
+RepairResult RepairRemovals(const std::vector<RemovalWatch>& watches, const std::map<std::string, HubNode>& confirmed, const std::map<std::string, HubNode>* optimistic = nullptr,
+                            const std::string& pos_suffix = "br0wser1");
 
 // ---- Open tabs (SPEC 6.10) ----
 // The command that removes every open tab of `device` from the Hub's lists and deletes its label (`tab.forget` and `collection.delete devices/<device>`): what a computer sends when the

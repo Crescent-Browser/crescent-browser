@@ -181,10 +181,7 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     std::string at = id;
     for (size_t step = 0; step <= limit; ++step) {
       if (restored.count(at)) {
-        // What is under a node that comes back comes back with it, except under a deletion the person made (a mark, 7.10): that keeps only what the browser has that was not sent, and what is
-        // above it, and the rest of what went with the deletion is still removed.
-        const HubNode* root = hub_at(at);
-        if (!opted_in || at == id || !root || root->parent != "trash" || !IsRemovalPos(root->pos)) return false;
+        return false;
       }
       const HubNode* n = hub_at(at);
       if (!n) return false;
@@ -615,6 +612,42 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
     // (A Space under a Profile that is in the Trash is never removed here: it "went with something that stays", the Profile, which the stabilising pass below keeps whole.)
     if (removable && !changed_here && b->parent == rec->parent && b->pos == rec->pos && !put_in_the_discarded(id)) removing.insert(id);
   }
+  // What the person deleted goes whole (7.4): what this browser has inside it that was never sent moves first to the nearest live place, and then the removal takes the rest. Only for a host that opted in.
+  std::vector<std::string> rescues;  // the ids moved out, in the browser's order
+  std::map<std::string, std::string> rescue_to;
+  if (opted_in) {
+    const auto live_place = [&](const std::string& id) {  // a Space or folder the browser has that neither goes nor is in the Trash on the Hub
+      return target.count(id) && (type_at(id) == "space" || type_at(id) == "folder") && !removing.count(id) && !hub_hidden(id);
+    };
+    for (const std::string& id : browser_order) {
+      if (!target.count(id) || removing.count(id) || type_at(id) == "profile" || type_at(id) == "space") continue;
+      const std::string up = StripFav(target.at(id).first);
+      if (!removing.count(up) || !marked_removal(up)) continue;  // (the top of what is unsent: its parent is something the person deleted)
+      std::string place;
+      bool space_mode = false;
+      for (std::string at = up; !at.empty() && place.empty();) {
+        if (removing.count(at)) {
+          if (type_at(at) == "space") { space_mode = true; break; }
+        } else if (live_place(at)) {
+          place = at;
+          break;
+        }
+        const auto t = target.find(at);
+        if (t == target.end() || type_at(at) == "profile") break;
+        at = StripFav(t->second.first);
+      }
+      if (space_mode) {
+        const std::string profile = target_profile(up);
+        for (const std::string& other : browser_order) {
+          if (type_at(other) == "space" && target_profile(other) == profile && live_place(other) && !now.made_up_spaces.count(other)) { place = other; break; }
+        }
+      }
+      if (place.empty()) continue;  // nowhere to go: what holds it stays, whole, as it did
+      rescues.push_back(id);
+      rescue_to[id] = place;
+    }
+    for (const std::string& id : rescues) target[id].first = rescue_to[id];
+  }
   std::map<std::string, std::vector<std::string>> target_kids;
   for (const auto& [id, place] : target) target_kids[place.first].push_back(id);
   // What stays is worked out again whenever something is taken out of `removing`: a folder whose pins are held or kept stays with them, and a Profile's last Space is looked at again.
@@ -626,8 +659,8 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       bool keep = unpublished_under.count(*it) > 0;
       for (const std::string& kid : target_kids[*it]) keep = keep || !removing.count(kid);
       const std::string root = removed_with(*it);
-      // What went with something that stays is kept whole, unless the person's own marked deletion took it: then only what the browser has that was not sent stays, and what is above it.
-      keep = keep || (root != *it && target.count(root) && !removing.count(root) && !marked_removal(*it));
+      // What went with something that stays is kept whole.
+      keep = keep || (root != *it && target.count(root) && !removing.count(root));
       // A Profile always keeps one Space: of those that would all go, the first (by id) stays, and the Hub gets it back.
       // That guards against losing a Space by accident (a Space the Hub just does not show). It does not stand in the way of a deletion the person made: when the Hub has the Profile with no live Space
       // at all, every Space of it is in the Trash or gone (a Profile's last Space deleted with Delete Space on another computer), and the browser's go too, the Profile being left with none
@@ -790,6 +823,15 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       }
     }
   }
+  for (const std::string& id : rescues) {
+    ApplyAction action;
+    action.kind = ApplyAction::Kind::kRescue;
+    action.id = id;
+    action.type = type_at(id);
+    action.profile = profile_of(id);
+    action.parent = rescue_to.at(id);
+    add(std::move(action));
+  }
   for (const char* type : {"pin", "folder", "space"}) {
     for (const std::string& id : browser_order) {
       if (!removing.count(id) || type_at(id) != type || removing.count(StripFav(target.at(id).first))) continue;  // what is in a folder or Space that goes, goes with it
@@ -801,6 +843,13 @@ ApplyPlan Pass(const PublishSnapshot& now, const Published& record, const std::m
       action.parent = target.at(id).first;
       if (action.type == "space" && reorders(action.parent)) action.order = order_wanted(action.parent);
       action.may_be_last = last_removals.count(id) > 0;
+      for (const std::string& moved : rescues) {  // what has to be out first: the unsent things whose chain of places leads up to this one
+        std::string at = moved;
+        for (size_t step = 0; step <= browser.size() + 1 && browser.count(at); ++step) {
+          at = StripFav(browser.at(at)->parent);
+          if (at == id) { action.out_first.push_back(moved); break; }
+        }
+      }
       if (action.may_be_last) {
         // The Space's name and icon as the browser has them, untruncated: the record's form is the publisher's (cut to 256 bytes), which a long registry name would never equal.
         const auto local = std::find_if(now.nodes.begin(), now.nodes.end(), [&](const PublishNode& n) { return n.id == id; });

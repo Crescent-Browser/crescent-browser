@@ -46,6 +46,9 @@ struct ApplyAction {
                   // whose Profile this plan also puts in an order (a kOrder), `order` is that order: its pages are kept under the first of it (ArchiveSpaceOf). Else it is empty.
     kUnpin,       // another computer made `id` (a pin this computer published, or a page this computer has open) its open tab (SPEC 6.10, owner decision 2026-12-09): the pin leaves Pinned and the page
                   // stays open in Today, in the same Space, as this computer's own open tab under an id of its own (the Hub's `id` is the other computer's row now, and never published again from here)
+    kRescue,      // `id` (a pin, a split with its pages, or a folder with what is in it) that this browser has and never sent goes to `parent`, the nearest live Space or folder, BEFORE the Space or folder that
+                  // holds it is removed (the Hub has it in the Trash with a mark: the person deleted it, 7.4). A folder that changes its Space is made again by the host's own function, which gives new ids;
+                  // the browser tells the publisher by what it has afterwards (a node it never sent is created there). Only for a host that has opted in (ApplyOptions::evidence).
     kOrder,       // the list `parent` (a profile: its Spaces; a Space or folder: its folders and pins; "fav:<profile>": its Favorites) is to be in the order `order`. Members the
                   // browser has that `order` does not name (what cannot be published: an address that is not a web page) keep their place after the member before them.
   };
@@ -59,6 +62,9 @@ struct ApplyAction {
   // For a kRemove of a Space: it may be the Profile's last Space (the Hub has the Profile with none, and the Space is in the Hub's Trash: the person deleted it with Delete Space elsewhere). The host removes it
   // as Delete Space does for a Profile's last Space, and the Profile is left with none.
   bool may_be_last = false;
+  // For a kRemove of what the person deleted elsewhere: the ids of what this browser has that was never sent and is inside it, which a kRescue moves out first. The host refuses the removal when any of
+  // them is still inside, or when it finds anything else in there that was never sent; the plan stays right when a kRescue is reported as not done (nothing in the record changes for it).
+  std::vector<std::string> out_first;
   // With `may_be_last`: the Hub ids of the pins and folders (in them too) that the plan knew were in the Space and removes with it. The host looks at the Space again right before it deletes it
   // (SpaceHoldsOnlyWhatThePlanKnew): one the person made since is not among these, and the Space stays.
   std::vector<std::string> covers;  // (and `name`, `icon` are the Space's as the browser has them, for the same look)

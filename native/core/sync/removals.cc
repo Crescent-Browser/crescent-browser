@@ -2,6 +2,7 @@
 #include "native/core/sync/removals.h"
 
 #include <algorithm>
+#include <functional>
 #include <string>
 #include <vector>
 
@@ -77,8 +78,10 @@ std::string WatchesToJson(const std::vector<RemovalWatch>& watches) {
     Json one = Json::MakeObject();
     one.Set("root", w.root);
     one.Set("deletion", w.deletion);
-    one.Set("parent", w.parent);
-    one.Set("pos", w.pos);
+    one.Set("profile", w.profile);
+    Json chain = Json::MakeArray();
+    for (const std::string& id : w.chain) chain.Push(Json(id));
+    one.Set("chain", std::move(chain));
     if (w.at) one.Set("at", w.at);
     if (w.in_trash) one.Set("inTrash", 1);
     Json went = Json::MakeArray();
@@ -99,12 +102,12 @@ std::vector<RemovalWatch> WatchesFromJson(const std::string& text) {
       RemovalWatch w;
       w.root = StrOf(one, "root");
       w.deletion = StrOf(one, "deletion");
-      w.parent = StrOf(one, "parent");
-      w.pos = StrOf(one, "pos");
+      w.profile = StrOf(one, "profile");
+      if (const Json* chain = one.Get("chain"); chain && chain->is_array()) for (const Json& id : chain->items()) if (id.is_string()) w.chain.push_back(id.as_string());
       if (const Json* at = one.Get("at"); at && at->is_int()) w.at = at->as_int();
       if (const Json* seen = one.Get("inTrash"); seen && seen->is_int() && seen->as_int() == 1) w.in_trash = true;
       w.went = IdsOf(one, "went");
-      if (!w.root.empty() && !w.deletion.empty() && !w.parent.empty() && !w.pos.empty()) out.push_back(std::move(w));
+      if (!w.root.empty() && !w.deletion.empty() && !w.profile.empty()) out.push_back(std::move(w));
     }
   } catch (...) {
     out.clear();
@@ -138,15 +141,17 @@ RemovalEvidence RemovalEvidenceOfAnswer(const std::string& tree_answer) {
   }
 }
 
-// ---- The repair (publisher.h: RepairRemovals) ----
+
+// ---- Strangers (publisher.h: RescueIndex) ----
 
 namespace {
-Json TrashOp(const std::string& id, const std::string& pos) {
-  Json op = Json::MakeObject();
-  op.Set("op", "node.trash");
-  op.Set("id", id);
-  if (!pos.empty()) op.Set("pos", pos);
-  return op;
+bool IsPage(const HubNode& node) { return node.type == "pin" || node.type == "split"; }
+bool Held(const HubNode& node) { return node.type == "tab" || !node.held_device.empty(); }
+std::string Hex16(uint64_t v) {
+  static const char kHex[] = "0123456789abcdef";
+  std::string out(16, '0');
+  for (int i = 15; i >= 0; --i, v >>= 4) out[static_cast<size_t>(i)] = kHex[v & 15];
+  return out;
 }
 Json CommandOf(Json ops) {
   Json actor = Json::MakeObject();
@@ -157,111 +162,224 @@ Json CommandOf(Json ops) {
   command.Set("ops", std::move(ops));
   return command;
 }
-// Whether `id` is in the Trash or under something that is.
-bool HiddenInTrash(const std::map<std::string, HubNode>& tree, const std::string& id) {
+}  // namespace
+
+RescueIndex::RescueIndex(const std::map<std::string, HubNode>& t) : tree(&t) {
+  for (const auto& [id, node] : t) kids[node.parent].push_back(id);
+  for (auto& [parent, list] : kids) {
+    std::sort(list.begin(), list.end(), [&t](const std::string& a, const std::string& b) {
+      const HubNode &x = t.at(a), &y = t.at(b);
+      return x.pos != y.pos ? x.pos < y.pos : a < b;
+    });
+  }
+}
+const std::vector<std::string>& RescueIndex::Kids(const std::string& key) const {
+  static const std::vector<std::string> kNone;
+  const auto found = kids.find(key);
+  return found != kids.end() ? found->second : kNone;
+}
+bool RescueIndex::Live(const std::string& id) const {
   std::string at = id;
-  for (size_t step = 0; step <= tree.size(); ++step) {
-    const auto node = tree.find(at);
-    if (node == tree.end()) return false;
-    if (node->second.parent == "trash") return true;
-    at = node->second.parent.rfind("fav:", 0) == 0 ? node->second.parent.substr(4) : node->second.parent;
+  for (size_t step = 0; step <= tree->size(); ++step) {
+    const auto node = tree->find(at);
+    if (node == tree->end()) return false;
+    const std::string& up = node->second.parent;
+    if (up == "trash") return false;
+    if (up == "root") return true;
+    const size_t colon = up.find(':');
+    at = colon == std::string::npos ? up : up.substr(colon + 1);
   }
   return false;
 }
-// A page, folder or split under a Space or folder that the Hub holds there itself. Open tabs and Today's rows are under a Today list, not under the node, and are never among them.
-bool IsContent(const HubNode& node) { return node.type == "pin" || node.type == "folder" || node.type == "split"; }
+
+std::string RescuedFolderId(const std::string& folder, const std::string& deletion) {
+  uint64_t h = 1469598103934665603ull;  // FNV-1a: a fixed function, the same on every computer
+  for (const char c : folder + "/" + deletion) h = (h ^ static_cast<unsigned char>(c)) * 1099511628211ull;
+  return "rf-" + Hex16(h);
+}
+
+std::vector<std::string> StrangersUnder(const RescueIndex& index, const std::string& root, const std::function<bool(const std::string&)>& known, std::set<std::string>* visited) {
+  std::vector<std::string> out;
+  std::vector<std::string> stack = {root};
+  while (!stack.empty()) {
+    const std::string at = stack.back();
+    stack.pop_back();
+    for (const std::string& kid : index.Kids(at)) {
+      const HubNode& node = index.tree->at(kid);
+      if (Held(node) || (node.type != "pin" && node.type != "folder" && node.type != "split")) continue;
+      bool mine = known(kid);
+      if (node.type == "split" && !mine) {  // a split the person had holds a page of theirs
+        for (const std::string& page : index.Kids(kid)) mine = mine || known(page);
+      }
+      if (mine) {
+        if (visited) visited->insert(kid);
+        stack.push_back(kid);
+      } else {
+        out.push_back(kid);
+      }
+    }
+  }
+  return out;
+}
+
+std::string RescuePlace(const RescueIndex& index, bool root_is_space, const std::string& profile, const std::vector<std::string>& chain, const std::set<std::string>& excluded, const std::string& root) {
+  const auto usable = [&](const std::string& id) {
+    const auto node = index.tree->find(id);
+    return node != index.tree->end() && id != root && !excluded.count(id) && index.Live(id);
+  };
+  if (root_is_space) {
+    for (const std::string& id : index.Kids(profile)) {
+      if (index.tree->at(id).type == "space" && usable(id)) return id;
+    }
+    return std::string();
+  }
+  for (const std::string& id : chain) {
+    const auto node = index.tree->find(id);
+    if (node != index.tree->end() && (node->second.type == "folder" || node->second.type == "space") && usable(id)) return id;
+  }
+  return std::string();
+}
+
+namespace {
+// The position after what is already last under `parent`.
+std::string AppendPos(const RescueIndex& index, const std::string& parent, const std::string& suffix, std::map<std::string, std::string>* tails) {
+  std::string last;
+  if (const auto t = tails->find(parent); t != tails->end()) {
+    last = t->second;
+  } else {
+    for (const std::string& id : index.Kids(parent)) last = index.tree->at(id).pos;  // (in order: the last one)
+  }
+  std::string pos;
+  try {
+    pos = PosBetween(last.empty() ? nullptr : &last, nullptr, suffix);
+  } catch (const ProtocolError&) {
+    pos = PosBetween(nullptr, nullptr, suffix);  // no room after the last: a position of its own, which the reducer orders by id among equals
+  }
+  (*tails)[parent] = pos;
+  return pos;
+}
+void Rescue(const RescueIndex& index, const std::string& node_id, const std::string& place, bool cross_space, const std::string& deletion, const std::string& suffix,
+            std::map<std::string, std::string>* tails, const std::function<bool(const std::string&)>& skip, std::vector<Json>* ops) {
+  const HubNode& node = index.tree->at(node_id);
+  if (node.type == "folder" && cross_space) {
+    std::string fresh = RescuedFolderId(node_id, deletion);
+    const bool made_and_gone = index.tree->count(fresh) > 0 && !index.Live(fresh);  // the person deleted the new folder since: what comes late goes to the place itself, not into it
+    if (made_and_gone) fresh = place;
+    if (!made_and_gone && !index.tree->count(fresh) && !skip(fresh)) {
+      Json op = Json::MakeObject();
+      op.Set("op", "node.create");
+      op.Set("id", fresh);
+      op.Set("type", "folder");
+      op.Set("parent", place);
+      op.Set("pos", AppendPos(index, place, suffix, tails));
+      try { op.Set("meta", ParseJson(node.meta.empty() ? std::string("{\"name\":\"Folder\"}") : node.meta)); } catch (const ProtocolError&) { op.Set("meta", ParseJson("{\"name\":\"Folder\"}")); }
+      ops->push_back(std::move(op));
+    }
+    for (const std::string& kid : index.Kids(node_id)) {
+      const HubNode& inner = index.tree->at(kid);
+      if (Held(inner)) continue;
+      if (inner.type == "folder") {
+        Rescue(index, kid, fresh, true, deletion, suffix, tails, skip, ops);
+      } else if ((IsPage(inner)) && !skip(kid)) {
+        Json op = Json::MakeObject();
+        op.Set("op", "node.move");
+        op.Set("id", kid);
+        op.Set("parent", fresh);
+        op.Set("pos", AppendPos(index, fresh, suffix, tails));
+        ops->push_back(std::move(op));
+      }
+    }
+    return;
+  }
+  if (skip(node_id)) return;
+  Json op = Json::MakeObject();
+  op.Set("op", "node.move");
+  op.Set("id", node_id);
+  op.Set("parent", place);
+  op.Set("pos", AppendPos(index, place, suffix, tails));
+  ops->push_back(std::move(op));
+}
 }  // namespace
 
-RepairResult RepairRemovals(const std::vector<RemovalWatch>& watches, const std::map<std::string, HubNode>& confirmed) {
+void RescueOps(const RescueIndex& index, const std::string& stranger, const std::string& place, bool cross_space, const std::string& deletion, const std::string& pos_suffix,
+               std::map<std::string, std::string>* tails, const std::function<bool(const std::string&)>& skip, std::vector<Json>* ops) {
+  Rescue(index, stranger, place, cross_space, deletion, pos_suffix, tails, skip, ops);
+}
+
+RepairResult RepairRemovals(const std::vector<RemovalWatch>& watches, const std::map<std::string, HubNode>& confirmed, const std::map<std::string, HubNode>* optimistic, const std::string& pos_suffix) {
   RepairResult result;
   if (confirmed.empty()) {  // a tree that could not be read says nothing: every watch waits
     result.watches = watches;
     return result;
   }
-  std::map<std::string, std::vector<std::string>> kids;  // the real parents only: Today, Archive and Favorites lists are other keys
-  for (const auto& [id, node] : confirmed) kids[node.parent].push_back(id);
-  Json cleaning = Json::MakeArray();
-  std::vector<Json> restores;
+  const RescueIndex index(confirmed);
+  std::set<std::string> roots;
+  for (const RemovalWatch& watch : watches) roots.insert(watch.root);
+  // What this computer has queued already: a node the view has elsewhere than the confirmed state does, or a node only the view has.
+  const auto queued = [&](const std::string& id) {
+    if (!optimistic) return false;
+    const auto there = optimistic->find(id), here = confirmed.find(id);
+    if (there == optimistic->end()) return false;
+    return here == confirmed.end() || there->second.parent != here->second.parent;
+  };
+  Json ops = Json::MakeArray();
+  std::map<std::string, std::string> tails;
   for (RemovalWatch watch : watches) {
     const auto root = confirmed.find(watch.root);
-    const auto mark = root != confirmed.end() ? ReadRemovalPos(root->second.pos) : std::nullopt;
-    // The trash is not in the confirmed state yet (this computer's own command is still waiting to be delivered): the root is where it was. Nothing to do but wait. (Once it has been seen in the
-    // Trash, the root at its place again is the repair done, or someone's own putting back.)
-    if (root != confirmed.end() && root->second.parent == watch.parent && root->second.pos == watch.pos && !watch.in_trash) {
-      result.watches.push_back(watch);
-      continue;
-    }
-    // Over: purged or gone; no longer in the Trash (put back, or inside something that went); or in the Trash by another deletion (or none).
-    if (root == confirmed.end() || root->second.parent != "trash" || !mark || *mark != watch.deletion) {
+    if (root == confirmed.end()) {  // purged
       result.ended.push_back(watch.root);
       continue;
     }
-    watch.in_trash = true;
-    // What is under it that did not go with it, and the nodes on the way to each such thing.
-    std::set<std::string> path = {watch.root}, fresh;
-    std::vector<std::pair<std::string, std::vector<std::string>>> walk = {{watch.root, {watch.root}}};
-    while (!walk.empty()) {
-      const auto [at, above] = walk.back();
-      walk.pop_back();
-      const auto under = kids.find(at);
-      if (under == kids.end()) continue;
-      for (const std::string& kid : under->second) {
-        const HubNode& node = confirmed.at(kid);
-        if (!IsContent(node)) continue;
-        std::vector<std::string> chain = above;
-        chain.push_back(kid);
-        if (!watch.went.count(kid)) {
-          fresh.insert(kid);
-          path.insert(above.begin(), above.end());
-          continue;  // (what is inside a new node is new with it)
-        }
-        walk.push_back({kid, chain});
+    const auto mark = ReadRemovalPos(root->second.pos);
+    if (root->second.parent == "trash") {
+      if (!mark || *mark != watch.deletion) {  // another deletion's (or none): a later deletion by someone else stands
+        result.ended.push_back(watch.root);
+        continue;
       }
-    }
-    // A folder that went and holds something new is on the way too: found by its new child (above), and walked into for its own children.
-    if (fresh.empty()) {
-      result.watches.push_back(watch);  // nothing yet: a late command may still come
-      continue;
-    }
-    // Where the root goes back: only where something still lives.
-    const auto parent = confirmed.find(watch.parent);
-    const bool parent_lives = parent != confirmed.end() && parent->second.parent != "trash" && !HiddenInTrash(confirmed, watch.parent);
-    if (!parent_lives) {
-      result.ended.push_back(watch.root);
-      continue;
-    }
-    std::vector<std::string> to_clean;
-    for (const std::string& node : path) {
-      const auto under = kids.find(node);
-      if (under == kids.end()) continue;
-      for (const std::string& kid : under->second) {
-        if (watch.went.count(kid) && !path.count(kid) && IsContent(confirmed.at(kid))) to_clean.push_back(kid);
-      }
-    }
-    const std::string pos = MakeRemovalPos(watch.deletion);
-    if (!to_clean.empty()) {
-      for (const std::string& id : to_clean) {
-        if (cleaning.items().size() >= kMaxPublishOps) {
-          result.commands.push_back(CommandOf(std::move(cleaning)));
-          cleaning = Json::MakeArray();
-        }
-        cleaning.Push(TrashOp(id, pos));
-      }
+      watch.in_trash = true;
     } else {
-      Json move = Json::MakeObject();
-      move.Set("op", "node.move");
-      move.Set("id", watch.root);
-      move.Set("parent", watch.parent);
-      move.Set("pos", watch.pos);
-      Json ops = Json::MakeArray();
-      ops.Push(std::move(move));
-      restores.push_back(CommandOf(std::move(ops)));
+      if (watch.in_trash) {  // live again
+        result.ended.push_back(watch.root);
+        continue;
+      }
+      // The trash is still on its way (a command waiting in an outbox), and the root may have been moved meanwhile: the places above it are brought up to date.
+      watch.chain.clear();
+      std::string at = root->second.parent;
+      for (size_t step = 0; step <= confirmed.size(); ++step) {
+        const size_t colon = at.find(':');
+        const std::string owner = colon == std::string::npos ? at : at.substr(colon + 1);
+        const auto up = confirmed.find(owner);
+        if (up == confirmed.end()) break;
+        watch.chain.push_back(owner);
+        if (up->second.type == "profile") { watch.profile = owner; break; }
+        at = up->second.parent;
+      }
+      result.watches.push_back(std::move(watch));
+      continue;
     }
-    result.watches.push_back(watch);
+    // In the Trash with this deletion's mark: whatever is under it that did not go with it is somebody else's, and is moved to the nearest live place.
+    std::set<std::string> visited;
+    const std::vector<std::string> strangers = StrangersUnder(index, watch.root, [&](const std::string& id) { return watch.went.count(id) > 0; }, &visited);
+    const bool space = root->second.type == "space";
+    const std::string place = strangers.empty() ? std::string() : RescuePlace(index, space, watch.profile, watch.chain, roots, watch.root);
+    if (!strangers.empty()) result.waiting.insert(watch.root);
+    if (!place.empty()) {
+      for (const std::string& stranger : strangers) {
+        if (queued(stranger)) continue;
+        std::vector<Json> moves;
+        RescueOps(index, stranger, place, space, watch.deletion, pos_suffix, &tails, [&](const std::string& id) { return queued(id) || (optimistic && optimistic->count(id) > 0 && !confirmed.count(id)); }, &moves);
+        for (Json& op : moves) {
+          if (ops.items().size() >= kMaxPublishOps) {
+            result.commands.push_back(CommandOf(std::move(ops)));
+            ops = Json::MakeArray();
+          }
+          ops.Push(std::move(op));
+        }
+      }
+    }
+    result.watches.push_back(std::move(watch));
   }
-  if (!cleaning.items().empty()) result.commands.push_back(CommandOf(std::move(cleaning)));
-  // The roots go back only when nothing is left to clean anywhere in this call: one watch's restore does not wait on another's, but a watch with cleaning to do has no restore.
-  for (Json& restore : restores) result.commands.push_back(std::move(restore));
+  if (!ops.items().empty()) result.commands.push_back(CommandOf(std::move(ops)));
   return result;
 }
 

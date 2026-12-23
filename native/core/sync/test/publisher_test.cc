@@ -3867,6 +3867,8 @@ bool MakeIt(PublishSnapshot* browser, const ApplyAction& a) {
       if (a.title_changed) at(a.id)->title = a.title;
       if (a.snooze_changed) at(a.id)->snooze = a.snooze;
       return true;
+    case ApplyAction::Kind::kRescue:  // only for a host that has opted in (ApplyOptions::evidence): none of these scenarios does
+      return false;
     case ApplyAction::Kind::kUnpin:  // only for a pin another computer holds as an open tab: no scenario here has one (apply_test.cc plays it)
       return false;
     case ApplyAction::Kind::kRemove: {
@@ -8728,9 +8730,10 @@ void MarkersFindTheirThing() {
   Check(part.removals_noted && part.removals.size() == 2 && part.removals.count("spaceB"), "a send for one Profile keeps every marker");
 }
 
-// 7.4, planning side: a Space, as a folder, that holds on the Hub what this computer never had stays with only that; what it had goes. The plan says which marker was carried out and which was kept.
-void ADeletionTakesOnlyWhatThePersonHad() {
-  g_scenario = "a deletion takes only what the person had";
+// 7.4, planning side: what the person deletes goes whole. What somebody else put in it, which this computer never had, moves first to the nearest place that is left: with the same id inside a Space,
+// as a new folder (derived id) when a folder has to change its Space. Not open tabs, not Today or Archive rows. The plan says which marker was carried out and which was kept.
+void ADeletionGoesWhole() {
+  g_scenario = "a deletion goes whole";
   PublishSnapshot base = Noted(Basic());
   base.nodes.push_back(Group("space3", "space", "prof1", "Third"));
   base.nodes.push_back(Group("fold3", "folder", "space3", "Folder"));
@@ -8740,66 +8743,94 @@ void ADeletionTakesOnlyWhatThePersonHad() {
   const std::set<std::string> all = {"space3", "fold3", "pinA", "pinB", "pinC"};
   PublishSnapshot gone = Noted(base, all);
   Erase(&gone, all);
-  // Something nobody here had: a page in the folder, an empty folder in the Space, a Today row and an Archive row.
-  for (const char* what : {"page", "empty folder", "today row", "archive row"}) {
+  const auto order_of = [](const PublishPlan& plan) {
+    std::vector<std::string> lines;
+    for (const Json& command : plan.commands)
+      for (const Json& op : command.Get("ops")->items()) lines.push_back(S(op, "op") + " " + S(op, "id") + (S(op, "op") == "node.move" ? " -> " + S(op, "parent") : std::string()));
+    return lines;
+  };
+  const auto index_of = [](const std::vector<std::string>& lines, const std::string& prefix) {
+    return std::find_if(lines.begin(), lines.end(), [&](const std::string& line) { return line.rfind(prefix, 0) == 0; }) - lines.begin();
+  };
+  for (const char* what : {"page", "empty folder", "folder with pages and a folder", "today row", "archive row"}) {
     Host host;
     Published record;
     PlanAndApply(&host, base, &record, "base");
     const std::string w = what;
     if (w == "page") Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("phone-pin", "pin", "fold3", "t", "phone"))))), "the phone adds a page to the folder");
     if (w == "empty folder") Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("phone-folder", "folder", "space3", "t", "Phone folder"))))), "the phone adds an empty folder");
+    if (w == "folder with pages and a folder") {
+      Json ops = Json::MakeArray();
+      ops.Push(CreateAt("pf", "folder", "space3", "t", "Phone folder"));
+      ops.Push(CreateAt("pf-pin", "pin", "pf", "t", "in pf"));
+      ops.Push(CreateAt("pf-inner", "folder", "pf", "u", "Inner"));
+      ops.Push(CreateAt("pf-inner-pin", "pin", "pf-inner", "t", "deep"));
+      Check(Ok(host.Command(PhoneCommand(ops))), "the phone adds a folder with a page and a folder in it");
+    }
     if (w == "today row") Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("phone-tab", "tab", "today:space3", "t", "row"))))), "a Today row");
     if (w == "archive row") Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("phone-arch", "pin", "archive:space3", "t", "archived"))))), "an Archive row");
     const PublishPlan plan = PlanAndApply(&host, gone, &record, std::string("the Space deleted, ") + what);
     const std::map<std::string, HubNode> hub = HubOf(&host);
-    if (w == "page" || w == "empty folder") {
-      const std::string kept = w == "page" ? "phone-pin" : "phone-folder";
-      Check(hub.at("space3").parent == "prof1" && hub.at(kept).parent != "trash", w + ": the Space stays live with what it never had");
-      Check(w == "empty folder" || hub.at("fold3").parent == "space3", w + ": and the folder on the way");
-      Check(hub.at("pinC").parent == "trash" && (w == "empty folder" || (hub.at("pinA").parent == "trash" && hub.at("pinB").parent == "trash")), w + ": what it had goes, one by one");
-      Check(w == "page" || (hub.at("fold3").parent == "trash" && hub.at("pinA").parent == "fold3"), w + ": a folder it had that holds nothing new goes, with what is in it");
-      Check(plan.kept.count(MarkerOf("space3")) && !plan.carried_out.count(MarkerOf("space3")) && plan.carried_out.count(MarkerOf("pinA")), w + ": its marker is kept, the pins' are carried out");
-      Check(w == "page" ? plan.watches.empty() : (plan.watches.size() == 1 && plan.watches[0].root == "fold3"), w + ": only a folder that went whole is watched");
-      Check(ReadRemovalPos(hub.at("pinC").pos) == MarkerOf("pinC"), w + ": each carries its own mark");
-      std::set<std::string> made;
-      PublishSnapshot settled = gone;
-      settled.removals.clear();  // (the markers have ended: carried out or kept)
-      for (const ApplyAction& action : PlanApply(settled, record, hub).actions)
-        if (action.kind == ApplyAction::Kind::kCreate) made.insert(action.id);
-      Check(made.count("space3") && made.count(kept) && !made.count("pinA") && !made.count("pinC"), w + ": the browser makes the Space again with only that");
-    } else {
-      Check(hub.at("space3").parent == "trash" && Count(plan, "node.trash") == 1, w + ": a Space with nothing else on the Hub goes whole, in one trash");
-      Check(ReadRemovalPos(hub.at("space3").pos) == MarkerOf("space3"), w + ": with its mark");
-      Check(plan.kept.empty() && plan.carried_out.size() == all.size(), w + ": every marker carried out");
-      Check(plan.watches.size() == 1 && plan.watches[0].root == "space3" && plan.watches[0].deletion == MarkerOf("space3") && plan.watches[0].parent == "prof1", w + ": the Space is watched");
-      Check(plan.watches[0].went == std::set<std::string>{"fold3", "pinA", "pinB", "pinC"}, w + ": with the ids that went with it, and not the Today or Archive rows");
+    const std::vector<std::string> lines = order_of(plan);
+    Check(hub.at("space3").parent == "trash" && ReadRemovalPos(hub.at("space3").pos) == MarkerOf("space3"), w + ": the Space goes whole, with its mark");
+    Check(hub.at("fold3").parent == "space3" && hub.at("pinA").parent == "fold3" && hub.at("pinC").parent == "space3", w + ": what it had goes with it, not piece by piece");
+    Check(plan.kept.empty() && plan.carried_out.size() == all.size(), w + ": every marker is carried out");
+    Check(index_of(lines, "node.trash space3") == static_cast<long>(lines.size()) - 1 || w == "page", w + ": the trash of the root comes after the moves");
+    Check(plan.watches.size() == 1 && plan.watches[0].root == "space3" && plan.watches[0].deletion == MarkerOf("space3") && plan.watches[0].profile == "prof1" && plan.watches[0].chain == std::vector<std::string>{"prof1"},
+          w + ": the Space is watched, with the places above it");
+    Check(plan.watches[0].went == std::set<std::string>{"fold3", "pinA", "pinB", "pinC"}, w + ": went is what the record had: no stranger, no Today or Archive row");
+    if (w == "page") {
+      Check(hub.at("phone-pin").parent == "space1" && index_of(lines, "node.move phone-pin") < index_of(lines, "node.trash space3"), w + ": the page is in the first live Space, moved before the trash");
     }
+    if (w == "empty folder") {
+      const std::string fresh = RescuedFolderId("phone-folder", MarkerOf("space3"));
+      Check(hub.count(fresh) && hub.at(fresh).parent == "space1" && S(ParseJson(hub.at(fresh).meta), "name") == "Phone folder", w + ": a new folder with the old one's name is made in the other Space (a folder cannot change its Space)");
+      Check(hub.at("phone-folder").parent == "space3", w + ": and the old one stays in what is trashed");
+    }
+    if (w == "folder with pages and a folder") {
+      const std::string fresh = RescuedFolderId("pf", MarkerOf("space3")), inner = RescuedFolderId("pf-inner", MarkerOf("space3"));
+      Check(hub.count(fresh) && hub.count(inner) && hub.at(inner).parent == fresh && hub.at("pf-pin").parent == fresh && hub.at("pf-inner-pin").parent == inner && hub.at(fresh).parent == "space1", w + ": the folders are made again, and their pages moved into them");
+    }
+    if (w == "today row") Check(hub.at("phone-tab").parent == "today:space3", w + ": the row stays where it was");
   }
-  // Another device's open tab under the Space is not "something this computer never had".
-  Host held;
-  Published record;
-  PlanAndApply(&held, base, &record, "base");
-  PublishSnapshot probe = gone;
-  probe.open_tabs = true;
-  probe.device = "this-device";
-  Check(Ok(held.Command(PhoneCommand(OneOp(CreateAt("their-tab", "tab", "today:space3", "t", "theirs"))))), "another device's tab");
-  const PublishPlan with_tab = PlanAndApply(&held, probe, &record, "deleted with another device's open tab");
-  Check(HubOf(&held).at("space3").parent == "trash" && with_tab.watches.size() == 1, "it does not hold the Space back");
-  // A folder is the same as a Space: it stays for a page it never had, and goes whole when there is none.
+  // A folder deleted inside a Space that stays: a page of somebody else's moves, with its own id, to the Space (the closest live place above).
   Host folder;
   Published folder_record;
   PlanAndApply(&folder, base, &folder_record, "base");
   Check(Ok(folder.Command(PhoneCommand(OneOp(CreateAt("phone-in-fold", "pin", "fold3", "t", "phone"))))), "a page in the folder");
   PublishSnapshot only_folder = Noted(base, {"fold3", "pinA", "pinB"});
   Erase(&only_folder, {"fold3", "pinA", "pinB"});
-  const PublishPlan stays = PlanAndApply(&folder, only_folder, &folder_record, "the folder deleted");
-  Check(HubOf(&folder).at("fold3").parent == "space3" && stays.kept.count(MarkerOf("fold3")) && HubOf(&folder).at("pinA").parent == "trash", "the folder stays with the page, and its own pins go");
-  Host whole;
-  Published whole_record;
-  PlanAndApply(&whole, base, &whole_record, "base");
-  const PublishPlan goes = PlanAndApply(&whole, only_folder, &whole_record, "the folder deleted, nothing new in it");
-  Check(HubOf(&whole).at("fold3").parent == "trash" && goes.watches.size() == 1 && goes.watches[0].root == "fold3" && goes.watches[0].went == std::set<std::string>{"pinA", "pinB"}, "the folder goes whole and is watched");
-  // PublishNow tells the same from the Hub's own tree: carried out and watches.
+  const PublishPlan moved = PlanAndApply(&folder, only_folder, &folder_record, "the folder deleted");
+  Check(HubOf(&folder).at("fold3").parent == "trash" && HubOf(&folder).at("phone-in-fold").parent == "space3" && moved.watches.size() == 1 && moved.watches[0].chain == (std::vector<std::string>{"space3", "prof1"}), "the page is in the Space, the folder went whole");
+  // The first live Space is not one that goes with it, nor the same one: two Spaces deleted, the page goes to the third.
+  Host two;
+  Published two_record;
+  PlanAndApply(&two, base, &two_record, "base");
+  Check(Ok(two.Command(PhoneCommand(OneOp(CreateAt("stray", "pin", "space3", "t", "stray"))))), "a page in space3");
+  PublishSnapshot two_gone = Noted(base, {"space3", "fold3", "pinA", "pinB", "pinC", "space1", "fold1", "pin1", "pin2", "pin3", "fav1"});
+  Erase(&two_gone, {"space3", "fold3", "pinA", "pinB", "pinC", "space1", "fold1", "pin1", "pin2", "pin3"});
+  PlanAndApply(&two, two_gone, &two_record, "space3 and space1 deleted");
+  Check(HubOf(&two).at("stray").parent == "space2" && HubOf(&two).at("space1").parent == "trash", "the page goes to the Space that is left");
+  // The Profile's last Space with something in it that is not the person's: it stays, since there is nowhere to send it; what the person deleted of it goes on its own.
+  Host last;
+  Published last_record;
+  PlanAndApply(&last, base, &last_record, "base");
+  Check(Ok(last.Command(PhoneCommand(OneOp(CreateAt("stray", "pin", "space3", "t", "stray"))))), "a page in space3");
+  PublishSnapshot last_gone = Noted(base, {"space1", "space2", "space3", "fold1", "fold3", "pin1", "pin2", "pin3", "pinA", "pinB", "pinC", "fav1"});
+  Erase(&last_gone, {"space1", "space2", "space3", "fold1", "fold3", "pin1", "pin2", "pin3", "pinA", "pinB", "pinC"});
+  const PublishPlan stays = PlanAndApply(&last, last_gone, &last_record, "every Space deleted");
+  Check(HubOf(&last).at("space3").parent == "prof1" && HubOf(&last).at("stray").parent == "space3" && stays.kept.count(MarkerOf("space3")) && HubOf(&last).at("pinC").parent == "trash", "the last Space stays with the page, and its own pages go");
+  // An open tab of another device is not a stranger.
+  Host held;
+  Published held_record;
+  PlanAndApply(&held, base, &held_record, "base");
+  PublishSnapshot probe = gone;
+  probe.open_tabs = true;
+  probe.device = "this-device";
+  Check(Ok(held.Command(PhoneCommand(OneOp(CreateAt("their-tab", "tab", "today:space3", "t", "theirs"))))), "another device's tab");
+  const PublishPlan with_tab = PlanAndApply(&held, probe, &held_record, "deleted with another device's open tab");
+  Check(HubOf(&held).at("space3").parent == "trash" && with_tab.watches.size() == 1 && with_tab.kept.empty(), "it does not hold the Space back, and is not moved");
+  // PublishNow tells the same from the Hub's own tree: carried out and watches; a deletion already in the Trash is not watched by the plan that finds it there.
   Host now_host;
   const HubCall call = [&now_host](const std::string& action, const std::string& args) { return now_host.hub->CallText(action, args); };
   const PublishResult first = PublishNow(base, "", "", call);
@@ -8807,20 +8838,55 @@ void ADeletionTakesOnlyWhatThePersonHad() {
   const PublishResult sent = PublishNow(only_folder, first.record, "", call);
   Check(sent.error.empty() && sent.carried_out.count(MarkerOf("fold3")) && sent.watches.size() == 1 && sent.kept.empty(), "PublishNow reports the markers and the watch of what went in");
   const PublishResult again = PublishNow(only_folder, sent.record, "", call);
-  Check(again.watches.empty(), "a deletion already in the Trash is not watched by the plan that finds it there");
-  Check(again.carried_out.count(MarkerOf("fold3")), "though its marker is carried out");
+  Check(again.watches.empty() && again.carried_out.count(MarkerOf("fold3")), "a deletion already in the Trash is not watched again, though its marker is carried out");
 }
 
-// 7.4, the watch: what another computer's late command puts under a deleted Space or folder is repaired by RepairRemovals, in two steps, without a loop, and only for the deletion the watch is for.
+// A split a phone made in a deleted Space moves as a whole, with its pages; a late folder that has to change its Space is made again under the same new id by whoever repairs it, and once.
+void ASplitAndALateFolderMove() {
+  g_scenario = "a split and a late folder";
+  PublishSnapshot base = Noted(Basic());
+  base.nodes.push_back(Group("space3", "space", "prof1", "Third"));
+  base.nodes.push_back(Pin("pinC", "space3", "https://example.com/C"));
+  Host host;
+  Published record;
+  PlanAndApply(&host, base, &record, "base");
+  Json split = Json::MakeObject();
+  split.Set("op", "node.create"); split.Set("id", "sp"); split.Set("type", "split"); split.Set("parent", "space3"); split.Set("pos", "t");
+  split.Set("layout", ParseJson("{\"orientation\":\"horizontal\",\"children\":[\"sp-a\",\"sp-b\"],\"ratios\":[5000,5000],\"focus\":\"sp-a\"}"));
+  Json ops = Json::MakeArray();
+  ops.Push(split);
+  ops.Push(CreateAt("sp-a", "pin", "sp", "a", "left"));
+  ops.Push(CreateAt("sp-b", "pin", "sp", "b", "right"));
+  Check(Ok(host.Command(PhoneCommand(ops))), "a phone makes a split with two pages in the Space");
+  PublishSnapshot gone = Noted(base, {"space3", "pinC"});
+  Erase(&gone, {"space3", "pinC"});
+  const PublishPlan plan = PlanAndApply(&host, gone, &record, "the Space deleted");
+  const std::map<std::string, HubNode> hub = HubOf(&host);
+  Check(hub.at("sp").parent == "space1" && hub.at("sp-a").parent == "sp" && hub.at("sp-b").parent == "sp" && hub.at("space3").parent == "trash", "the split moved as a whole, with its pages");
+  Check(plan.watches.size() == 1 && !plan.watches[0].went.count("sp"), "and it is not among what went");
+  // A folder that arrives late in a Space: made again in the first live Space under one id, however many times and by whoever asks.
+  Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("late-folder", "folder", "space3", "t", "Late folder"))))), "a folder arrives late");
+  Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("late-pin", "pin", "late-folder", "t", "late page"))))), "with a page");
+  const RepairResult first = RepairRemovals(plan.watches, ConfirmedHubOf(&host), nullptr, "comp0001"), second = RepairRemovals(plan.watches, ConfirmedHubOf(&host), nullptr, "comp0001");
+  Check(first.commands.size() == 1 && CanonicalJson(first.commands[0]) == CanonicalJson(second.commands[0]), "two computers asking make the same ops");
+  for (const Json& command : first.commands) Check(Ok(host.Command(command)), "the Hub takes them");
+  const std::string fresh = RescuedFolderId("late-folder", plan.watches[0].deletion);
+  const std::map<std::string, HubNode> after = HubOf(&host);
+  Check(after.count(fresh) && after.at(fresh).parent == "space1" && after.at("late-pin").parent == fresh, "one new folder, with the page in it");
+  Check(RepairRemovals(first.watches, ConfirmedHubOf(&host)).commands.empty(), "and nothing more is asked");
+}
+
+// The watch: what a late command puts under a deleted Space or folder is moved out by RepairRemovals, one step at a time, to the nearest live place; idempotent, restart-proof.
 void RepairingADeletion() {
   g_scenario = "repairing a deletion";
   PublishSnapshot base = Noted(Basic());
   base.nodes.push_back(Group("fold3", "folder", "space2", "Folder"));
+  base.nodes.push_back(Group("deep", "folder", "fold3", "Deep"));
   base.nodes.push_back(Pin("pinA", "fold3", "https://example.com/A"));
-  base.nodes.push_back(Pin("pinB", "fold3", "https://example.com/B"));
-  base.nodes.push_back(Pin("pinC", "space2", "https://example.com/C"));
-  PublishSnapshot gone = Noted(base, {"space2", "fold3", "pinA", "pinB", "pinC"});
-  Erase(&gone, {"space2", "fold3", "pinA", "pinB", "pinC"});
+  base.nodes.push_back(Pin("pinC", "deep", "https://example.com/C"));
+  const std::set<std::string> ids = {"space2", "fold3", "deep", "pinA", "pinC", "pin2x"};
+  PublishSnapshot gone = Noted(base, {"space2", "fold3", "deep", "pinA", "pinC"});
+  Erase(&gone, {"space2", "fold3", "deep", "pinA", "pinC"});
   const auto run = [](Host* host, const RepairResult& result, const std::string& what) {
     for (const Json& command : result.commands) {
       Check(command.Get("ops")->items().size() <= kMaxPublishOps, what + ": a command has at most 256 ops");
@@ -8830,88 +8896,93 @@ void RepairingADeletion() {
   Host host;
   Published record;
   PlanAndApply(&host, base, &record, "base");
-  const PublishPlan plan = PlanAndApply(&host, gone, &record, "A deletes the Space");
-  Check(plan.watches.size() == 1, "one watch");
+  const PublishPlan plan = PlanAndApply(&host, gone, &record, "the Space deleted");
+  Check(plan.watches.size() == 1 && plan.watches[0].went == std::set<std::string>{"fold3", "deep", "pinA", "pinC"}, "one watch");
   std::vector<RemovalWatch> watches = plan.watches;
   RepairResult result = RepairRemovals(watches, ConfirmedHubOf(&host));
-  Check(result.commands.empty() && result.watches.size() == 1 && result.ended.empty(), "nothing new under it yet: nothing to do, and the watch stays");
-  // B's command, late: a page in the folder and a page in the Space, under the root in the Trash.
-  Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("pinQ", "pin", "fold3", "t", "Q"))))), "B's page arrives under the folder, in the Trash");
-  Check(HubOf(&host).at("pinQ").parent == "fold3" && HubOf(&host).at("space2").parent == "trash", "the Hub took it where it was meant");
-  result = RepairRemovals(watches, ConfirmedHubOf(&host));
-  Check(result.commands.size() == 1 && result.watches.size() == 1, "first: one command that cleans");
-  std::set<std::string> cleaned;
-  for (const Json& op : result.commands[0].Get("ops")->items()) {
-    Check(S(op, "op") == "node.trash" && ReadRemovalPos(S(op, "pos")) == MarkerOf("space2"), "each is a trash with the deletion's own mark");
-    cleaned.insert(S(op, "id"));
-  }
-  Check(cleaned == std::set<std::string>{"pinA", "pinB", "pinC"}, "what went with the deletion, in the Space and in the folder on the way, and not the folder or Q");
-  RepairResult twice = RepairRemovals(watches, ConfirmedHubOf(&host));
-  Check(CanonicalJson(twice.commands.empty() ? Json() : twice.commands[0]) == CanonicalJson(result.commands[0]), "asked twice, it asks for the same: nothing is done until a command is applied");
-  // A restart between batches: the watches come back from their text.
-  watches = WatchesFromJson(WatchesToJson(watches));
-  Check(watches.size() == 1 && watches[0].went == plan.watches[0].went && watches[0].deletion == plan.watches[0].deletion && watches[0].pos == plan.watches[0].pos, "the watches survive their text");
-  Check(WatchesFromJson("not json").empty() && WatchesFromJson("[{\"root\":1}]").empty(), "and a text that is not one reads as none");
-  result = RepairRemovals(watches, ConfirmedHubOf(&host));
-  run(&host, result, "clean");
-  watches = WatchesFromJson(WatchesToJson(result.watches));  // (what the host keeps: it has seen the Space in the Trash)
-  Check(watches.size() == 1 && watches[0].in_trash, "the watch has seen the Space in the Trash");
-  Check(HubOf(&host).at("space2").parent == "trash" && HubOf(&host).at("pinA").parent == "trash", "after cleaning the Space is still hidden");
+  Check(result.commands.empty() && result.watches.size() == 1 && result.ended.empty() && result.watches[0].in_trash, "nothing under it yet: nothing to do, and the watch stays");
+  watches = result.watches;
+  // A page arrives late, deep inside, and then another beside it: each is moved when it is seen, whichever time.
+  Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("late1", "pin", "deep", "t", "late one"))))), "a late page arrives in the nested folder");
   result = RepairRemovals(watches, ConfirmedHubOf(&host));
   Check(result.commands.size() == 1 && result.commands[0].Get("ops")->items().size() == 1 && S(result.commands[0].Get("ops")->items()[0], "op") == "node.move" &&
-            S(result.commands[0].Get("ops")->items()[0], "id") == "space2" && S(result.commands[0].Get("ops")->items()[0], "parent") == "prof1", "second: the Space goes back where it was");
-  run(&host, result, "restore");
-  watches = result.watches;
-  const std::map<std::string, HubNode> hub = HubOf(&host);
-  Check(hub.at("space2").parent == "prof1" && hub.at("fold3").parent == "space2" && hub.at("pinQ").parent == "fold3", "the Space is back with the folder and Q in it");
-  Check(hub.at("pinA").parent == "trash" && hub.at("pinB").parent == "trash" && hub.at("pinC").parent == "trash", "and what went stays in the Trash");
+            S(result.commands[0].Get("ops")->items()[0], "id") == "late1" && S(result.commands[0].Get("ops")->items()[0], "parent") == "space1", "one move, to the first live Space");
+  const RepairResult twice = RepairRemovals(watches, ConfirmedHubOf(&host));
+  Check(CanonicalJson(twice.commands[0]) == CanonicalJson(result.commands[0]), "asked twice, it asks for the same");
+  // (what is queued already is not asked for again)
+  std::map<std::string, HubNode> view = HubOf(&host);
+  view["late1"].parent = "space1";
+  Check(RepairRemovals(watches, ConfirmedHubOf(&host), &view).commands.empty(), "a move already waiting for the same page is not queued again");
+  watches = WatchesFromJson(WatchesToJson(result.watches));
+  Check(watches.size() == 1 && watches[0].went == plan.watches[0].went && watches[0].chain == plan.watches[0].chain && watches[0].profile == "prof1" && watches[0].in_trash, "the watches survive their text");
+  Check(WatchesFromJson("not json").empty() && WatchesFromJson("[{\"root\":1}]").empty(), "and a text that is not one reads as none");
+  run(&host, result, "first");
+  Check(HubOf(&host).at("late1").parent == "space1" && HubOf(&host).at("space2").parent == "trash" && HubOf(&host).at("pinC").parent == "deep", "the late page is out; what the person deleted stays in the Trash, whole");
+  Check(Ok(host.Command(PhoneCommand(OneOp(CreateAt("late2", "pin", "fold3", "t", "late two"))))), "a second late page, between two rounds");
   result = RepairRemovals(watches, ConfirmedHubOf(&host));
-  Check(result.commands.empty() && result.watches.empty() && result.ended == std::vector<std::string>{"space2"}, "then the watch ends, and asks for nothing more");
-
-  // More than 256 deleted direct children and one new page: 256 cleans in one command, the 257th op is the restore, on its own, after the clean is confirmed.
-  for (const size_t children : {static_cast<size_t>(256), static_cast<size_t>(300)}) {
-    PublishSnapshot big = Noted(Basic());
-    PublishSnapshot big_gone = Noted(Basic());
-    std::set<std::string> ids = {"fold9"};
-    big.nodes.push_back(Group("fold9", "folder", "space1", "Big"));
-    for (size_t i = 0; i < children; ++i) {
-      big.nodes.push_back(Pin("kid" + std::to_string(i), "fold9", "https://example.com/k" + std::to_string(i)));
-      ids.insert("kid" + std::to_string(i));
-    }
-    Host many;
-    Published many_record;
-    PlanAndApply(&many, big, &many_record, "base");
-    PublishSnapshot removed = Noted(Basic());
-    for (const std::string& id : ids) removed.removals[id] = MarkerOf(id);
-    const PublishPlan gone_plan = PlanAndApply(&many, removed, &many_record, "the folder deleted");
-    Check(gone_plan.watches.size() == 1 && gone_plan.watches[0].went.size() == children, "a watch for the big folder");
-    Check(Ok(many.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "fold9", "t", "late"))))), "one new page, late");
-    std::vector<RemovalWatch> big_watches = gone_plan.watches;
-    size_t commands = 0, ops = 0;
-    for (int round = 0; round < 6; ++round) {
-      RepairResult step = RepairRemovals(big_watches, ConfirmedHubOf(&many));
-      if (step.commands.empty()) break;
-      commands += step.commands.size();
-      for (const Json& command : step.commands) ops += command.Get("ops")->items().size();
-      run(&many, step, "big repair");
-      big_watches = step.watches;
-    }
-    Check(ops == children + 1, "a folder with " + std::to_string(children) + " deleted children and a new page: " + std::to_string(children + 1) + " operations in all (" + std::to_string(ops) + ")");
-    Check(commands == (children + 255) / 256 + 1, "in commands of at most 256 operations, the restore last: " + std::to_string(commands));
-    const std::map<std::string, HubNode> after = HubOf(&many);
-    size_t in_trash = 0;
-    for (size_t i = 0; i < children; ++i) in_trash += after.at("kid" + std::to_string(i)).parent == "trash";
-    Check(after.at("fold9").parent == "space1" && after.at("late").parent == "fold9" && in_trash == children, "the folder is back with the late page only");
+  Check(result.commands.size() == 1 && S(result.commands[0].Get("ops")->items()[0], "id") == "late2", "the watch went on, and moves the second");
+  run(&host, result, "second");
+  watches = result.watches;
+  result = RepairRemovals(watches, ConfirmedHubOf(&host));
+  Check(result.commands.empty() && result.watches.size() == 1 && result.waiting.empty(), "then it asks for nothing, and goes on watching");
+  // No live Space in the Profile: the watch waits.
+  Host sole;
+  Published sole_record;
+  PublishSnapshot one = Noted(Basic());
+  Erase(&one, {"space2"});
+  PlanAndApply(&sole, one, &sole_record, "base");
+  PublishSnapshot one_gone = Noted(one, {"space1", "fold1", "pin1", "pin2", "pin3"});
+  Erase(&one_gone, {"space1", "fold1", "pin1", "pin2", "pin3"});
+  const PublishPlan sole_plan = PlanAndApply(&sole, one_gone, &sole_record, "the only Space deleted");
+  Check(Ok(sole.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "fold1", "t", "late"))))), "a late page");
+  const RepairResult waits = RepairRemovals(sole_plan.watches, ConfirmedHubOf(&sole));
+  Check(waits.commands.empty() && waits.watches.size() == 1 && waits.waiting.count("space1"), "no live Space: it waits, and says a page is waiting");
+  // More than 256 strangers: commands of at most 256 ops each.
+  Host many;
+  Published many_record;
+  PublishSnapshot big = Noted(Basic());
+  big.nodes.push_back(Group("fold9", "folder", "space1", "Big"));
+  PlanAndApply(&many, big, &many_record, "base");
+  PublishSnapshot big_gone = Noted(Basic(), {"fold9"});
+  const PublishPlan big_plan = PlanAndApply(&many, big_gone, &many_record, "the folder deleted");
+  for (size_t block = 0; block < 2; ++block) {
+    Json late = Json::MakeArray();
+    for (size_t i = block * 150; i < block * 150 + 150; ++i) late.Push(CreateAt("late" + std::to_string(i), "pin", "fold9", "t", "late"));
+    Check(Ok(many.Command(PhoneCommand(late))), "150 pages arrive late");
   }
-
-  // A later deliberate deletion by someone else stands: the root is in the Trash with another mark, or none, or not at all.
+  const RepairResult lots = RepairRemovals(big_plan.watches, ConfirmedHubOf(&many));
+  size_t moves = 0;
+  for (const Json& command : lots.commands) moves += command.Get("ops")->items().size();
+  Check(lots.commands.size() == 2 && moves == 300, "300 moves in two commands");
+  run(&many, lots, "many");
+  Check(HubOf(&many).at("late299").parent == "space1" && RepairRemovals(lots.watches, ConfirmedHubOf(&many)).commands.empty(), "all are out, and nothing more is asked");
+  // A queued deletion whose root was moved while it waited: the trash lands where the root is now, and the places above it were brought up to date.
+  {
+    Host queued;
+    Published queued_record;
+    PlanAndApply(&queued, base, &queued_record, "base");
+    const PublishPlan queued_plan = PlanPublish(gone, queued_record, "br0wser1", nullptr, nullptr);  // (the commands wait: nothing is sent)
+    RemovalWatch watch;
+    watch.root = "fold3"; watch.deletion = "m-fold3-0001"; watch.profile = "prof1"; watch.chain = {"space2", "prof1"}; watch.went = {"deep", "pinA", "pinC"};
+    (void)queued_plan;
+    Check(Ok(queued.Command(PhoneCommand(OneOp(MoveOp("fold3", "space1", "m"))))), "a phone moves the folder to another Space while the deletion waits");
+    RepairResult waiting = RepairRemovals({watch}, ConfirmedHubOf(&queued));
+    Check(waiting.commands.empty() && waiting.watches.size() == 1 && waiting.watches[0].chain == (std::vector<std::string>{"space1", "prof1"}) && !waiting.watches[0].in_trash, "the root is live, moved: the watch stays and its places are the new ones");
+    Json trash = Json::MakeObject();
+    trash.Set("op", "node.trash"); trash.Set("id", "fold3"); trash.Set("pos", MakeRemovalPos("m-fold3-0001"));
+    Check(Ok(queued.Command(PhoneCommand(OneOp(trash)))), "the deletion arrives");
+    Check(Ok(queued.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "fold3", "t", "late"))))), "and a late page");
+    waiting = RepairRemovals(waiting.watches, ConfirmedHubOf(&queued));
+    Check(waiting.commands.size() == 1 && S(waiting.commands[0].Get("ops")->items()[0], "parent") == "space1", "the page goes to the Space the folder was moved to");
+  }
+  // A later deletion by someone else stands; a root purged or live again ends the watch; a parent in the Trash too is no place.
   struct Case { const char* what; std::function<void(Host*)> change; };
   const std::vector<Case> cases = {
       {"another deletion's mark", [](Host* h) {
          Json restore = MoveOp("space2", "prof1", "m"), trash = Json::MakeObject();
          trash.Set("op", "node.trash"); trash.Set("id", "space2"); trash.Set("pos", MakeRemovalPos("someone-elses-delete-1"));
          Json ops = Json::MakeArray(); ops.Push(restore); ops.Push(trash);
-         Check(Ok(h->Command(PhoneCommand(ops))), "B restores the Space and deletes it again, with Q in it");
+         Check(Ok(h->Command(PhoneCommand(ops))), "B restores the Space and deletes it again, with a page in it");
        }},
       {"no mark", [](Host* h) {
          Json restore = MoveOp("space2", "prof1", "m"), trash = Json::MakeObject();
@@ -8926,17 +8997,33 @@ void RepairingADeletion() {
     Host other;
     Published other_record;
     PlanAndApply(&other, base, &other_record, "base");
-    const PublishPlan mine = PlanAndApply(&other, gone, &other_record, "A deletes the Space");
-    Check(Ok(other.Command(PhoneCommand(OneOp(CreateAt("pinQ", "pin", "fold3", "t", "Q"))))), "Q arrives");
+    const PublishPlan mine = PlanAndApply(&other, gone, &other_record, "the Space deleted");
+    std::vector<RemovalWatch> seen = RepairRemovals(mine.watches, ConfirmedHubOf(&other)).watches;  // (the watch has seen it in the Trash)
+    Check(Ok(other.Command(PhoneCommand(OneOp(CreateAt("pinQ", "pin", "fold3", "t", "Q"))))), "a page arrives");
     c.change(&other);
-    const RepairResult over = RepairRemovals(mine.watches, ConfirmedHubOf(&other));
-    Check(over.commands.empty() && over.watches.empty() && over.ended == std::vector<std::string>{"space2"}, std::string(c.what) + ": the watch ends and repairs nothing");
+    const RepairResult over = RepairRemovals(seen, ConfirmedHubOf(&other));
+    Check(over.commands.empty() && over.watches.empty() && over.ended == std::vector<std::string>{"space2"}, std::string(c.what) + ": the watch ends and moves nothing");
   }
-  // A tree that could not be read says nothing.
+  // A folder whose parent is in the Trash too: the next place up is used, or none.
+  {
+    Host nested;
+    Published nested_record;
+    PlanAndApply(&nested, base, &nested_record, "base");
+    PublishSnapshot f_gone = Noted(base, {"fold3", "deep", "pinA", "pinC"});
+    Erase(&f_gone, {"fold3", "deep", "pinA", "pinC"});
+    const PublishPlan f_plan = PlanAndApply(&nested, f_gone, &nested_record, "the folder deleted");
+    Check(f_plan.watches.size() == 1 && f_plan.watches[0].chain == (std::vector<std::string>{"space2", "prof1"}), "a watch for the folder");
+    Json trash = Json::MakeObject();
+    trash.Set("op", "node.trash"); trash.Set("id", "space2");
+    Check(Ok(nested.Command(PhoneCommand(OneOp(trash)))), "somebody trashes the Space it was in");
+    Check(Ok(nested.Command(PhoneCommand(OneOp(CreateAt("late", "pin", "fold3", "t", "late"))))), "a late page");
+    const RepairResult r = RepairRemovals(f_plan.watches, ConfirmedHubOf(&nested));
+    Check(r.commands.empty() && r.watches.size() == 1, "the Space is in the Trash: no place there (and none above it but the Profile): it waits");
+  }
   const RepairResult unread = RepairRemovals(plan.watches, {});
   Check(unread.commands.empty() && unread.watches.size() == 1, "an empty tree: every watch waits");
+  (void)ids;
 }
-
 
 // A Profile whose last Space was deleted and that has no window lets the snapshot speak for it, and no more: a Space nothing names, and what is in it, was lost.
 void AnEmptiedProfileTrashesOnlyWhatIsNamed() {
@@ -9086,8 +9173,9 @@ int main() {
     RemovalMarks();
     LostThingsAreKept();
     MarkersFindTheirThing();
-    ADeletionTakesOnlyWhatThePersonHad();
+    ADeletionGoesWhole();
     RepairingADeletion();
+    ASplitAndALateFolderMove();
     AnEmptiedProfileTrashesOnlyWhatIsNamed();
     IsolationKeepsWhatTheFirstAttemptDid();
     AnUnpinnedPinsMarkerEnds();
@@ -9145,8 +9233,9 @@ int main() {
   RemovalMarks();
   LostThingsAreKept();
   MarkersFindTheirThing();
-  ADeletionTakesOnlyWhatThePersonHad();
+  ADeletionGoesWhole();
   RepairingADeletion();
+  ASplitAndALateFolderMove();
   AnEmptiedProfileTrashesOnlyWhatIsNamed();
   IsolationKeepsWhatTheFirstAttemptDid();
   AnUnpinnedPinsMarkerEnds();

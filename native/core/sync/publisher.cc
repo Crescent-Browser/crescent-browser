@@ -1737,17 +1737,6 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     sink->push_back(std::move(op));
     view.Move(id, "trash");
   };
-  // What the browser took from the Hub's own removal (7.4): live in the record, not in the browser, and in the Trash on the Hub (apply.h took it out of the browser). A node that comes back must
-  // not bring it back with it, so it is hidden again first, as a dropped one is. Only for a host that notes removals: the rest of the plan is what it was.
-  std::set<std::string> taken_from_hub;
-  if (now.removals_noted && view.known()) {
-    std::set<std::string> have;
-    for (const PublishNode& n : now.nodes) have.insert(n.id);
-    for (const auto& [id, e] : before.entries) {
-      if (e.gone_at || e.type == "profile" || have.count(id) || held.count(id) || own_held.count(id)) continue;
-      if (hub_parents->count(id) && view.HiddenUnder(id, std::set<std::string>())) taken_from_hub.insert(id);
-    }
-  }
   const auto mark_pos = [](const std::string& marker) { return marker.empty() || marker == "-" ? std::string() : MakeRemovalPos(marker); };
 
   // The nodes the walk below will reach: only those get a place, so only those are not cleaned up when a node comes back (one that will be skipped stays hidden).
@@ -1775,11 +1764,6 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
   // with it, not closed, and a snapshot that cannot read that Profile cannot say it was closed: it comes back with the node (plan.revived), whatever its place. What was dropped at another
   // time was closed on its own, and stays so.
   auto clean_below = [&](const Item& item, uint64_t revive = 0, const std::string& landing = std::string()) {
-    // The mark of the deletion this node is in the Trash under, when it has one: what the browser took from the Hub's removal goes back under the same mark.
-    std::string hidden_mark;
-    if (hub) {
-      if (const auto there = hub->find(item.node.id); there != hub->end() && there->second.parent == "trash" && IsRemovalPos(there->second.pos)) hidden_mark = there->second.pos;
-    }
     std::vector<std::string> keys = {item.node.id};
     if (item.node.type == "profile") keys.push_back(FavKey(item.node.id));
     if (view.known()) {
@@ -1804,9 +1788,6 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
               trash_now(kid, now.removals_noted ? mark_pos(known->second.mark) : std::string());  // hidden again; what is under it goes with it
               plan.cleaned.insert(kid);
             }
-          } else if (taken_from_hub.count(kid) && !will_reach.count(kid) && !blocked(kid)) {
-            trash_now(kid, hidden_mark);  // the browser took this removal from the Hub: it stays in the Trash when its folder comes back
-            plan.cleaned.insert(kid);
           } else if (seen.insert(kid).second) {
             stack.push_back(kid);  // a phone's node, or one of ours that is live: what is under it comes back with it all the same
           }
@@ -2289,17 +2270,14 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       }
     }
     for (const std::string& id : dropped_now) {
-      const std::string& type = before.entries.at(id).type;
-      if (type == "folder" || (now.removals_noted && type == "space")) folders.insert(id);  // (a Space is a folder here: it stays with only what this computer never had)
+      // (A host that notes removals does not leave a folder or Space for what it holds that was never here: that is moved out of it, below.)
+      if (!now.removals_noted && before.entries.at(id).type == "folder") folders.insert(id);
     }
     if (!folders.empty()) {
-      std::set<std::string> has_kids;  // the Hub's parents: a folder that is one of them holds something, which is looked at on its own
-      for (const auto& [id, parent] : *hub_parents) has_kids.insert(StripFav(parent));
       for (const auto& [id, parent] : *hub_parents) {
         if (dropped_set.count(id) || plan.opened.count(id)) continue;  // the person's own removal, or a pin that is this device's open tab now
         if (hub) {
-          // An empty folder nobody here had counts as something that stays (7.4), with a host that notes removals; any folder that holds something is looked at through what it holds.
-          if (const auto node = hub->find(id); node != hub->end() && node->second.type == "folder" && !(now.removals_noted && !has_kids.count(id))) continue;
+          if (const auto node = hub->find(id); node != hub->end() && node->second.type == "folder") continue;
         }
         std::vector<std::string> above;  // the dropped folders it is in
         std::string at = id;
@@ -2319,6 +2297,53 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
     for (const std::string& id : staying) {
       dropped_set.erase(id);
       plan.released.insert(id);
+    }
+    std::erase_if(dropped_now, [&](const std::string& id) { return !dropped_set.count(id); });
+  }
+  // What the person deletes goes whole, and what somebody else put in it, which this computer never had, moves first to the nearest place that is left (7.4). A Space or folder that has such a stranger and
+  // no place to send it to stays instead (the Profile's last Space, say), and what the person deleted of it goes on its own.
+  std::map<std::string, std::vector<std::string>> strangers_of;  // by the root the person deleted
+  std::map<std::string, std::set<std::string>> went_of;
+  std::map<std::string, std::string> place_of, profile_of_root;
+  std::optional<RescueIndex> rescue_index;
+  if (now.removals_noted && view.known() && hub && !hub->empty()) {
+    rescue_index.emplace(*hub);
+    const auto known = [&before](const std::string& id) { return before.entries.count(id) > 0; };
+    for (bool again = true; again;) {
+      again = false;
+      for (const std::string& id : dropped_now) {
+        if (!dropped_set.count(id) || strangers_of.count(id) || went_of.count(id)) continue;
+        const Published::Entry& e = before.entries.at(id);
+        if ((e.type != "space" && e.type != "folder") || RemovalOf(now, id, e).empty() || view.HiddenUnder(id, dropped_set)) continue;  // (not the top of what goes, or in the Trash already)
+        std::set<std::string> visited;
+        std::vector<std::string> strangers = StrangersUnder(*rescue_index, id, known, &visited);
+        std::string profile;
+        std::vector<std::string> chain;
+        for (std::string at = id; chain.size() <= hub->size();) {
+          const auto node = hub->find(at);
+          if (node == hub->end()) break;
+          const size_t colon = node->second.parent.find(':');
+          const std::string up = colon == std::string::npos ? node->second.parent : node->second.parent.substr(colon + 1);
+          if (up == "root" || up == "trash" || !hub->count(up)) break;
+          chain.push_back(up);
+          if (hub->at(up).type == "profile") { profile = up; break; }
+          at = up;
+        }
+        if (!strangers.empty()) {
+          const std::string place = RescuePlace(*rescue_index, e.type == "space", profile, chain, dropped_set, id);
+          if (place.empty()) {  // nowhere to send them: it stays
+            dropped_set.erase(id);
+            plan.released.insert(id);
+            again = true;
+            break;
+          }
+          place_of[id] = place;
+          strangers_of[id] = std::move(strangers);
+        }
+        went_of[id] = std::move(visited);
+        profile_of_root[id] = profile;
+        place_of.emplace(id, std::string());
+      }
     }
     std::erase_if(dropped_now, [&](const std::string& id) { return !dropped_set.count(id); });
   }
@@ -2355,29 +2380,30 @@ PublishPlan PlanPublish(const PublishSnapshot& now, const Published& record, con
       // Hidden already when its chain in the Hub (after this plan's moves) reaches the Trash or a node dropped in this very plan, which this plan trashes or finds hidden: not by what
       // the record says was dropped earlier, since a phone may have brought that back.
       if (!view.HiddenUnder(id, dropped_set)) {
-        // A Space or folder the person removed with a marker is watched from now on (7.4): what another computer's late command puts inside it is repaired by RepairRemovals.
-        if ((kept.type == "space" || kept.type == "folder") && !mark_pos(removal).empty()) {
+        // A Space or folder the person removed with a marker: what somebody else put in it moves out first, and then it is watched, so that a late page is found (7.4).
+        if ((kept.type == "space" || kept.type == "folder") && !mark_pos(removal).empty() && went_of.count(id)) {
           RemovalWatch watch;
           watch.root = id;
           watch.deletion = removal;
           watch.at = now.now_ms;
-          std::string parent_now;
-          view.Parent(id, &parent_now);
-          const auto on_hub = hub ? hub->find(id) : std::map<std::string, HubNode>::const_iterator();
-          watch.parent = hub && on_hub != hub->end() && ValidPos(on_hub->second.pos) ? on_hub->second.parent : parent_now;
-          watch.pos = hub && on_hub != hub->end() && ValidPos(on_hub->second.pos) ? on_hub->second.pos : kept.pos;
-          {  // what is under it on the Hub, down through the children index (the Hub's own, checked against where this plan has moved things)
-            std::vector<std::string> stack = {id};
-            while (!stack.empty()) {
-              const std::string key = stack.back();
-              stack.pop_back();
-              const auto under = hub_kids.find(key);
-              if (under == hub_kids.end()) continue;
-              for (const std::string& kid : under->second) {
-                std::string actual;
-                if (!view.Parent(kid, &actual) || actual != key || !watch.went.insert(kid).second) continue;
-                stack.push_back(kid);
-              }
+          watch.profile = profile_of_root[id];
+          for (std::string at = id; watch.chain.size() <= hub->size();) {
+            const auto node = hub->find(at);
+            if (node == hub->end()) break;
+            const size_t colon = node->second.parent.find(':');
+            const std::string up = colon == std::string::npos ? node->second.parent : node->second.parent.substr(colon + 1);
+            if (up == "root" || up == "trash" || !hub->count(up)) break;
+            watch.chain.push_back(up);
+            at = up;
+          }
+          watch.went = went_of[id];
+          if (const auto found = strangers_of.find(id); found != strangers_of.end()) {
+            std::map<std::string, std::string> tails;
+            std::vector<Json> moves;
+            for (const std::string& stranger : found->second) RescueOps(*rescue_index, stranger, place_of[id], kept.type == "space", removal, pos_suffix, &tails, [](const std::string&) { return false; }, &moves);
+            for (Json& op : moves) {
+              const std::string target = op.Get("id")->as_string(), parent = op.Get("parent")->as_string();
+              if (!blocked(target)) { sink->push_back(op); view.Move(target, parent); }
             }
           }
           plan.watches.push_back(std::move(watch));
