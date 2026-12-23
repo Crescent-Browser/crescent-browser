@@ -74,7 +74,10 @@ base::DictValue Records(const char* list, const std::vector<std::pair<std::strin
   base::ListValue records;
   for (const auto& [id, space] : ids_and_spaces) {
     base::DictValue record = base::DictValue().Set("id", id).Set("name", id);
-    if (!space.empty()) record.Set("space_id", space).Set("parent_id", "");
+    if (!space.empty()) {
+      record.Set("space_id", space);
+      record.Set("parent_id", "");
+    }
     records.Append(std::move(record));
   }
   return base::DictValue().Set("version", 1).Set(list, std::move(records));
@@ -121,7 +124,7 @@ void EveryThingGetsItsOwnMarker() {
     prefs->SetDict(crescent::kWorkspaceRegistryPref, spaces({"s1", "s3"}));
     crescent::SetSidebarFolders(prefs.get(), Records("folders", {}), why);
     crescent::SetSpaceRegistry(prefs.get(), spaces({"s1"}), why);
-    Check(crescent::ReadRemovalMarkers(prefs.get()).empty(), std::string("no marker for ") + crescent::removals::WhyName(why));
+    Check(crescent::ReadRemovalMarkers(prefs.get()).empty(), (std::string("no marker for ") + crescent::removals::WhyName(why)).c_str());
   }
   // A draft Space that goes is never marked, even as the person's.
   base::ListValue draft_list;
