@@ -325,12 +325,12 @@ class PhoneSync : private ProfileDeletionObserver {
   void NoteApproved(const Request& request);
   void LoadDeviceLabels(base::OnceClosure then);
   void SaveDeviceLabels();
-  void SendOp(int tries, int pass, SendDone done);
+  void SendOp(int tries, int pass, base::FilePath deleted, SendDone done);
   void SyncStepBeforeDelete(base::FilePath deleted, SendDone done, int waits);
   void OnTurnedOn(base::FilePath deleted, SendDone done, int waits, bool turned_on);
   void ForgetWithIds(std::string id, std::optional<std::string> ids_text);
   void RetryReconcile();
-  void OnSendOp(int tries, int pass, SendDone done, PublishOutcome outcome);
+  void OnSendOp(int tries, int pass, base::FilePath deleted, SendDone done, PublishOutcome outcome);
   // The list of deleted Profiles (deleted-profiles.json), loaded when first needed.
   void WithDeletedList(base::OnceClosure then);
   void SaveDeletedList();
