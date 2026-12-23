@@ -1140,6 +1140,18 @@ executable("boost_smoke") {
   sources = [ "boost_policy.h", "boost_store.h", "boost_smoke.cc" ]
   deps = [ "//base", "//base/test:test_support", "//components/prefs", "//components/prefs:test_support" ]
 }
+# Which extension the blocking pack is, and which copy of it is on this computer (blocking_pack.h). blocking_pack_loader.cc is compiled in
+# //chrome/browser/extensions, whose ExternalLoader it is.
+source_set("blocking_pack") {
+  sources = [ "blocking_pack.cc" ]
+  public = [ "blocking_pack.h" ]
+  public_deps = [ "//base" ]
+  deps = [
+    ":update_core",
+    "//chrome/common:constants",
+    "//components/crx_file",
+  ]
+}
 # The preferences of it, and what the browser tells the built-in extension when they change. Declarations only reach chrome/browser through these two targets.
 source_set("content_blocking_prefs") {
   public = [ "content_blocking_prefs.h", "default_browser_trial_policy.h", "default_browser_trial_prefs.h" ]
